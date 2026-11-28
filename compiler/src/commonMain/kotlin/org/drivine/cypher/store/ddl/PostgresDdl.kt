@@ -654,7 +654,7 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
          * (drivine4j#421), and the `_list_key` function a sort calls (drivine-cypher-spec#284); 12 keys an unlink's targets with a
          * text id marked apart from a temporal value or a number that reads alike (drivine-cypher-spec#391).
          */
-        const val VERSION = "drivine:12"
+        const val VERSION = "drivine:13"
 
         /** The function the store of the graph [graph] keeps that works out a temporal value's sort key: see [temporalKey]. */
         fun temporalKeyName(graph: String) = "${graph}_temporal_key"

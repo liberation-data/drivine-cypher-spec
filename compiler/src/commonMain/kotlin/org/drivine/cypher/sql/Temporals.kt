@@ -94,19 +94,10 @@ class Temporals(
     }
 
     /**
-     * The duration text [text], or the statement failing by name where its seconds go past the microsecond, as it moves a
-     * moment ([add]): a store's [local] and [utc] take no duration, so it is read through the store's function where it
-     * keeps one ([TemporalSql.heldDurationMicros]), else tested here, a written one as it compiles.
+     * The text [text] as a store's timestamp is read of it to the microsecond: [toMicros], but as it is where the store's own
+     * read cuts the rest ([TemporalSql.cutsPastMicros]), and SQL that cut it again would be written for nothing.
      */
-    private fun heldDuration(text: String): String {
-        val refusing = refuse ?: return text
-        if (text == "NULL") return text
-        LITERAL.matchEntire(text)?.let { quoted ->
-            return if (SUB_MICRO_REGEX.containsMatchIn(quoted.groupValues[1].replace("''", "'"))) refusing(SUB_MICRO, text) else text
-        }
-        sql.heldDurationMicros(text)?.let { return it }
-        return shared(listOf(text)) { (t) -> "CASE WHEN ${sql.matches(t, literal(sql.regex(SUB_MICRO_DIGITS)))} THEN ${refusing(SUB_MICRO, "''")} ELSE $t END" }
-    }
+    private fun cut(text: String): String = if (sql.cutsPastMicros) text else toMicros(text)
 
     /** The store's timestamp of the text [text] of [kind] on its wall clock, of a text [held] to the microsecond. */
     private fun local(text: String, kind: Temporal) = sql.local(held(text, listOf(kind)), kind)
@@ -233,8 +224,15 @@ class Temporals(
      */
     fun format(timestamp: String, kind: Temporal, offset: String? = null): String = written(formatted(timestamp, kind, offset))
 
-    private fun formatted(timestamp: String, kind: Temporal, offset: String? = null): String = shared(listOf(timestamp)) { (t) -> sql.asAd(timestamp, listOf(t)) {
-        val time = "${sql.toChar}($t, 'HH24:MI:SS') || ${fraction(t)}"
+    /**
+     * [format] with [past] more nanoseconds past the timestamp's microsecond, a SQL number from 0 to 999, which no store's
+     * timestamp keeps: its fraction written in nine digits where [past] isn't 0 (drivine-cypher-spec#246). Not [written],
+     * as it may hold more than six digits.
+     */
+    private fun formatPast(timestamp: String, kind: Temporal, offset: String?, past: String): String = formatted(timestamp, kind, offset, past)
+
+    private fun formatted(timestamp: String, kind: Temporal, offset: String? = null, past: String? = null): String = shared(listOf(timestamp)) { (t) -> sql.asAd(timestamp, listOf(t)) {
+        val time = "${sql.toChar}($t, 'HH24:MI:SS') || ${fraction(t, past)}"
         val text = when (kind) {
             Temporal.DATE -> sql.date(t)
             Temporal.LOCAL_DATE_TIME -> "${sql.date(t, "\"T\"")} || $time"
@@ -253,9 +251,10 @@ class Temporals(
         else "CASE WHEN $long THEN ${refusing(LONG_YEAR, "CAST($t AS ${sql.textType})")} ELSE $written END"
     } }
 
-    /** A second's fraction as Java writes one: none for a whole second, else three digits or six. */
-    private fun fraction(timestamp: String): String = shared(listOf(sql.micros(timestamp))) { (f) ->
-        "CASE WHEN $f = '000000' THEN '' WHEN SUBSTR($f, 4, 3) = '000' THEN '.' || SUBSTR($f, 1, 3) ELSE '.' || $f END"
+    /** A second's fraction as Java writes one: none for a whole second, else three digits, six, or nine where [past] nanoseconds follow its microsecond. */
+    private fun fraction(timestamp: String, past: String? = null): String = shared(listOf(sql.micros(timestamp))) { (f) ->
+        val micros = "CASE WHEN $f = '000000' THEN '' WHEN SUBSTR($f, 4, 3) = '000' THEN '.' || SUBSTR($f, 1, 3) ELSE '.' || $f END"
+        if (past == null) micros else "CASE WHEN $past = 0 THEN $micros ELSE '.' || $f || ${sql.toChar}($past, 'FM000') END"
     }
 
     /**
@@ -468,12 +467,15 @@ class Temporals(
      */
     fun over(date: Base?, time: Base?, fields: Map<String, String>, timezone: String?, kind: Temporal): String {
         val bases = listOfNotNull(date, time).distinct()
-        // A base that gives only the date, or one of a value that is a date, gives nothing of a fraction of a second: it is read
-        // cut to the microsecond, not refused. One that gives the time is held, as its fraction is the value's (#302).
-        fun read(base: Base) = if (kind == Temporal.DATE || base != time) toMicros(base.text) else held(base.text, base.kinds)
-        // A `nanosecond` laid over may go past the microsecond, so the value is not [written], as [of]'s is not.
-        val mark: (String) -> String = if ("nanosecond" in fields && kind != Temporal.DATE) { text -> text } else ::written
-        return mark(shared(bases.map(::read)) { texts ->
+        // Each base is read cut to the microsecond, which a store's timestamp keeps. A base that gives the time gives the value's
+        // fraction where no field lays one over it, so the nanoseconds past its microsecond are read off its text and laid over
+        // as its `nanosecond`'s last three digits (#302, drivine-cypher-spec#246).
+        val past = time?.takeIf { kind != Temporal.DATE && FRACTION.none { it in fields } }?.let { pastMicros(it.text) }
+        // A `nanosecond` laid over, or the base's, may go past the microsecond, so the value is not [written], as [of]'s is not.
+        val mark: (String) -> String = if (("nanosecond" in fields || past != null) && kind != Temporal.DATE) { text -> text } else ::written
+        return mark(shared(bases.map { cut(it.text) } + listOfNotNull(past)) { all ->
+            val texts = all.take(bases.size)
+            val pastOf = if (past != null) all.last() else null
             fun text(base: Base) = texts[bases.indexOf(base)]
             val clocks = bases.map { clock(text(it), it.kinds) }
             shared(clocks) { bound ->
@@ -490,10 +492,10 @@ class Temporals(
                 }
                 val open = own != null && time.kinds.any { !it.zoned }
                 val made = when {
-                    !kind.zoned -> overFields(day, clock, fields, null, kind)
-                    timezone == null -> overFields(day, clock, fields, own?.let { if (open) "COALESCE($it, 'Z')" else it }, kind)
-                    own == null -> overFields(day, clock, fields, timezone, kind)
-                    else -> moved(overFields(day, clock, fields, if (open) "COALESCE($own, $timezone)" else own, kind), kind, timezone)
+                    !kind.zoned -> overFields(day, clock, fields, null, kind, pastOf)
+                    timezone == null -> overFields(day, clock, fields, own?.let { if (open) "COALESCE($it, 'Z')" else it }, kind, pastOf)
+                    own == null -> overFields(day, clock, fields, timezone, kind, pastOf)
+                    else -> moved(overFields(day, clock, fields, if (open) "COALESCE($own, $timezone)" else own, kind, pastOf), kind, timezone)
                 }
                 // A value given that is null, or of a kind that hasn't what it is to give, or a time zone an expression gives that
                 // is null or none, fails as on Neo4j: its date is the day 0, which every store fails on, written of the condition
@@ -512,12 +514,16 @@ class Temporals(
         kinds.singleOrNull()?.let { sql.local(text, it) }
             ?: ofKinds(listOf(text), Temporal.instants.filter { it in kinds }) { kind -> sql.local(text, kind) }
 
-    /** [over]'s value of the wall clocks [day] and [clock] (null where none is given), laid over by [fields], with the offset [offset]. */
-    private fun overFields(day: String?, clock: String?, fields: Map<String, String>, offset: String?, kind: Temporal): String {
+    /**
+     * [over]'s value of the wall clocks [day] and [clock] (null where none is given), laid over by [fields], with the offset
+     * [offset]; the clock's fraction with [past] nanoseconds more past its microsecond, where they are given.
+     */
+    private fun overFields(day: String?, clock: String?, fields: Map<String, String>, offset: String?, kind: Temporal, past: String? = null): String {
         val time = buildMap {
             listOf("hour" to "HOUR", "minute" to "MINUTE").forEach { (name, part) -> (fields[name] ?: clock?.let { sql.extract(part, it) })?.let { put(name, it) } }
             (fields["second"] ?: clock?.let { wholeSecond(it) })?.let { put("second", it) }
             if (FRACTION.any { it in fields }) putAll(fields.filterKeys { it in FRACTION })
+            else if (clock != null && past != null) put("nanosecond", "(${sql.number(sql.micros(clock))} * 1000 + $past)")
             else if (clock != null) put("microsecond", sql.number(sql.micros(clock)))
         }
         if (kind == Temporal.LOCAL_TIME || kind == Temporal.TIME) return of(time, offset, kind)
@@ -548,10 +554,21 @@ class Temporals(
         }
     }
 
-    /** The text of [kind], zoned, the same moment as the text [text] of it at the offset's text [timezone]. */
+    /**
+     * The text of [kind], zoned, the same moment as the text [text] of it at the offset's text [timezone]: the moment of its text
+     * cut to the microsecond moved, and the nanoseconds past it written after (drivine-cypher-spec#246).
+     */
     private fun moved(text: String, kind: Temporal, timezone: String): String = shared(listOf(text, timezone)) { (t, z) ->
-        format(sql.addTime(utc(t, kind), "0", zoneField(z, "offsetSeconds").sql), kind, offset(z))
+        val past = pastMicros(t)
+        formatPast(sql.addTime(sql.utc(cut(t), kind), "0", zoneField(z, "offsetSeconds").sql), kind, offset(z), past)
     }
+
+    /**
+     * The nanoseconds past the microsecond of the fraction of a second the temporal text [text] holds, its seventh to ninth
+     * digits, from 0 to 999: 0 where it has none, of whatever kind the text is.
+     */
+    private fun pastMicros(text: String): String =
+        "COALESCE(${sql.integer("SUBSTR(${sql.group(text, literal(sql.regex(PAST_DIGITS)), 1)} || '00', 1, 3)")}, 0)"
 
     /**
      * A field of the text [text] of [kind], by Cypher's name for it: a number, or for `timezone` and `offset` a
@@ -569,8 +586,8 @@ class Temporals(
         // milliseconds, which count toward zero before 1970, take them back as nanoseconds read off the text.
         val epoch = sql.epoch
         if (name == "epochSeconds" || name == "epochMillis") return shared(listOf(text)) { (t) ->
-            val moment = sql.utc(toMicros(t), kind)
-            val past = textField(t, kind, "nanosecond")?.let { sql.mod(it, "1000") } ?: "0"
+            val moment = sql.utc(cut(t), kind)
+            val past = pastOf(t)
             if (sql.exactTime) exactEpoch(moment, name, past)
             else "${sql.trunc}((${sql.secondsBetween(epoch, moment)} + $past * 0.000000001)${if (name == "epochMillis") " * 1000" else ""})"
         }.let { Field(it, text = false) }
@@ -578,7 +595,7 @@ class Temporals(
         textField(text, kind, name)?.let { return Field(it, text = false) }
         if (name == "year") sql.textYear(text, kind)?.let { return Field(it, text = false) }
         // A field read from the timestamp once is read where it is: bound, a stored date's year was a subquery for each row.
-        val local = sql.local(toMicros(text), kind)
+        val local = sql.local(cut(text), kind)
         return Field(if (name in READ_ONCE) clockField(local, name) else shared(listOf(local)) { (t) -> clockField(t, name) }, text = false)
     }
 
@@ -688,12 +705,74 @@ class Temporals(
     )
 
     /** The text of [kind] the duration text [duration] after the text [text] of it, or with [sign] -1 before: a zoned value keeps its offset. */
-    fun add(text: String, kind: Temporal, duration: String, sign: Int): String =
-        // A duration's seconds past the microsecond are refused too, the moment moved by them being a store's timestamp; a date
-        // takes the whole days of a duration's time alone, so its fraction is no matter there (drivine4j#421).
-        written(shared(listOf(held(text, listOf(kind)), if (kind == Temporal.DATE) duration else heldDuration(duration))) { (t, d) ->
-            format(moved(sql.local(t, kind), d, sign, if (kind == Temporal.DATE) "1 = 1" else null), kind, offset(t, kind, kind))
-        })
+    fun add(text: String, kind: Temporal, duration: String, sign: Int): String {
+        // A date takes the whole days of a duration's time alone, so its fraction is no matter there.
+        if (kind == Temporal.DATE) return written(shared(listOf(text, duration)) { (t, d) -> format(moved(sql.local(t, kind), d, sign, "1 = 1"), kind) })
+        // No store's timestamp keeps a nanosecond past the microsecond (drivine-cypher-spec#246): the value's text is read cut to the
+        // microsecond and the duration's seconds less theirs past it, and those of each are added beside the store's timestamp, a
+        // microsecond carried into it where they come to one, and written after its six digits.
+        // A text the compiler wrote holds six digits at most, and a duration written in the statement is read as it compiles.
+        val known = pastKnown(text)
+        val knownDuration = durationPastOfLiteral(duration)
+        if (known == "0" && knownDuration == "0") return written(shared(listOf(text, duration)) { (t, d) -> format(moved(sql.local(t, kind), d, sign), kind, offset(t, kind, kind)) })
+        return shared(listOf(text, duration)) { (t, d) ->
+            // Nothing past the duration's microsecond carries nothing: the value's nanoseconds are written after the moved timestamp.
+            if (knownDuration == "0") return@shared shared(listOf(known ?: pastMicros(t))) { (pv) ->
+                formatPast(moved(sql.local(cut(t), kind), d, sign), kind, offset(t, kind, kind), pv)
+            }
+            shared(listOf(known ?: pastMicros(t), knownDuration ?: durationPast(d))) { (pv, pd) ->
+                // A store of exact time adds the value's nanoseconds with the duration's, carrying them itself, and cuts the moved
+                // timestamp to the microsecond: what it cut is their sum's nanoseconds past a microsecond, from 0 to 999.
+                if (sql.exactTime) return@shared shared(listOf("($pv ${if (sign < 0) "-" else "+"} $pd)")) { (total) ->
+                    val less = if (sign < 0) "$pv" else "(-$pv)"
+                    formatPast(moved(sql.local(cut(t), kind), d, sign, less = less), kind, offset(t, kind, kind), sql.mod("(${sql.mod(total, "1000")} + 1000)", "1000"))
+                }
+                shared(listOf("($pv ${if (sign < 0) "-" else "+"} $pd)")) { (total) ->
+                    shared(listOf("CASE WHEN $total >= 1000 THEN 1 WHEN $total < 0 THEN -1 ELSE 0 END")) { (carry) ->
+                        // The microsecond carried goes with the duration's own: its time less the nanoseconds past its
+                        // microsecond, and a microsecond more or less, of its sign.
+                        val less = if (sign < 0) "($pd + 1000 * $carry)" else "($pd - 1000 * $carry)"
+                        formatPast(moved(sql.local(cut(t), kind), d, sign, less = less), kind, offset(t, kind, kind), "($total - 1000 * $carry)")
+                    }
+                }
+            }
+        }
+    }
+
+    /** The nanoseconds past the microsecond of the temporal text [text]: as it compiles where it is known ([pastKnown]), else read off it. */
+    private fun pastOf(text: String): String = pastKnown(text) ?: pastMicros(text)
+
+    /** [pastOfLiteral], or 0 of a text the compiler wrote, which holds six digits at most ([written]): null where only the store can tell. */
+    private fun pastKnown(text: String): String? = pastOfLiteral(text) ?: if (text in written || text == "NULL") "0" else null
+
+    /** The nanoseconds past the microsecond of the temporal text [text] where it is a SQL literal, worked out as it compiles: else null. */
+    private fun pastOfLiteral(text: String): String? = LITERAL.matchEntire(text)?.let { quoted ->
+        Regex(PAST_DIGITS).find(quoted.groupValues[1])?.groupValues?.get(1)?.padEnd(3, '0')?.toInt()?.toString() ?: "0"
+    }
+
+    /** The nanoseconds past the microsecond of the duration text [duration]'s seconds, of its sign, where it is a SQL literal: else null. */
+    private fun durationPastOfLiteral(duration: String): String? = LITERAL.matchEntire(duration)?.let { quoted ->
+        val text = quoted.groupValues[1].replace("''", "'")
+        val groups = Temporal.DURATION.regex.matchEntire(text)?.groupValues ?: return null
+        val past = Regex(PAST_DIGITS).find(groups[16])?.groupValues?.get(1)?.padEnd(3, '0')?.toInt() ?: 0
+        val negative = (groups[1] == "-") != groups[16].startsWith("-")
+        (if (negative) -past else past).toString()
+    }
+
+    /**
+     * The nanoseconds past the microsecond of the duration text [duration]'s seconds, from -999 to 999, of its sign: what
+     * [add] takes off the duration's time ([moved]'s `less`) and adds beside the store's timestamp.
+     */
+    private fun durationPast(duration: String): String {
+        // Read off its seconds' text alone, the seventh to ninth digits after their point: no other part holds a fraction of a
+        // second as a duration's text writes it.
+        val seconds = Temporal.DURATION_PARTS.getValue("seconds").let { (pattern, group) -> sql.group(duration, literal(sql.regex(pattern)), group) }
+        return shared(listOf(seconds)) { (g) ->
+            val point = sql.position(g, "'.'")
+            val sign = "CASE WHEN SUBSTR($duration, 1, 1) = '-' THEN -1 ELSE 1 END * CASE WHEN SUBSTR($g, 1, 1) = '-' THEN -1 ELSE 1 END"
+            "CASE WHEN $point > 0 THEN ${sql.integer("SUBSTR(SUBSTR($g, $point + 7) || '000', 1, 3)")} * $sign ELSE 0 END"
+        }
+    }
 
     /**
      * [add] for a text of whatever kind its shape tells: read as a wall clock once, whatever its kind, the duration
@@ -708,14 +787,15 @@ class Temporals(
     /**
      * The timestamp [timestamp] the duration text [duration] later, or with [sign] -1 earlier. Where [date], a SQL
      * condition, holds, the duration's time is taken in whole days alone, as Cypher adds one to a date: a date less
-     * `PT1H` is the same date, less `PT25H` the day before.
+     * `PT1H` is the same date, less `PT25H` the day before. [less] nanoseconds, of the duration's sign, are taken off its
+     * time first: those past its microsecond, which [add] adds beside the timestamp.
      */
-    private fun moved(timestamp: String, duration: String, sign: Int, date: String? = null): String {
+    private fun moved(timestamp: String, duration: String, sign: Int, date: String? = null, less: String = "0"): String {
         val s = if (sign < 0) "-" else ""
         if (sql.exactTime) return exactParts(duration) { months, days, wholeSeconds, nanos ->
             val months = "$s($months)"
             if (date == null) {
-                sql.addExactTime(sql.addMonths(timestamp, months), "$s($days)", "$s($wholeSeconds)", "$s($nanos)")
+                sql.addExactTime(sql.addMonths(timestamp, months), "$s($days)", "$s($wholeSeconds)", if (less == "0") "$s($nanos)" else "$s($nanos - $less)")
             } else {
                 // A date takes the whole days of the duration's time alone, counted toward zero, as below.
                 shared(listOf(wholeSeconds, nanos)) { (sec, n) ->
@@ -728,7 +808,7 @@ class Temporals(
             }
         }
         val parts = parts(duration)
-        val seconds = if (date == null) parts.seconds else shared(listOf(parts.seconds)) { (sec) -> "CASE WHEN $date THEN ${sql.truncatedQuotient(sec, "86400")} * 86400 ELSE $sec END" }
+        val seconds = if (date == null) (if (less == "0") parts.seconds else "(${parts.seconds} - $less * 0.000000001)") else shared(listOf(parts.seconds)) { (sec) -> "CASE WHEN $date THEN ${sql.truncatedQuotient(sec, "86400")} * 86400 ELSE $sec END" }
         return sql.addTime(sql.addMonths(timestamp, "$s(${parts.months})"), "$s(${parts.days})", "$s($seconds)")
     }
 
@@ -1037,49 +1117,80 @@ class Temporals(
         shared(listOf(fromKind, toKind)) { (fk, tk) ->
             fun other(kind: String, body: (Temporal) -> String) =
                 "CASE ${Temporal.instants.joinToString(" ") { "WHEN $kind = '${it.function}' THEN ${body(it)}" }} END"
-            val a = byTag(fk, fromText) { k, t -> other(tk) { o -> side(t, k, o) } }
-            val b = byTag(tk, toText) { k, t -> other(fk) { o -> side(t, k, o) } }
+            val a = sides { of -> byTag(fk, fromText) { k, t -> other(tk) { o -> of(side(t, k, o)) } } }
+            val b = sides { of -> byTag(tk, toText) { k, t -> other(fk) { o -> of(side(t, k, o)) } } }
             val times = TIMES.joinToString(", ") { "'${it.function}'" }
             between(a, b, unit) { x, y -> "CASE WHEN $fk IN ($times) OR $tk IN ($times) THEN 0 ELSE ${sql.monthsBetween(x, y)} END" }
         }
 
     /**
+     * A side of [between]: the store's timestamp of a value's text cut to the microsecond, [timestamp], and the nanoseconds
+     * its fraction holds past the microsecond, [past], a SQL number from 0 to 999, which no store's timestamp keeps
+     * (drivine-cypher-spec#246).
+     */
+    private class Side(val timestamp: String, val past: String)
+
+    /**
      * The text [text] of [kind] as [between] reads it beside a value of [other]: where either is a time of day, a value with
      * a date is read as its time of day, of the other's kind, so a date is its midnight (drivine4j#418); two zoned values
-     * are read as the moments they are, and otherwise each on its wall clock.
+     * are read as the moments they are, and otherwise each on its wall clock. A conversion keeps the fraction, so the
+     * nanoseconds past the microsecond are read off the text as it is.
      */
-    private fun side(text: String, kind: Temporal, other: Temporal): String {
+    private fun side(text: String, kind: Temporal, other: Temporal): Side {
         val (t, of) = if ((kind in TIMES || other in TIMES) && kind !in TIMES) convert(text, kind, other) to other else text to kind
-        return if (kind.zoned && other.zoned) utc(t, of) else local(t, of)
+        val micros = cut(t)
+        return Side(if (kind.zoned && other.zoned) sql.utc(micros, of) else sql.local(micros, of), pastOf(text))
     }
 
-    /** [between] of two timestamps, [from] and [to], read as [side] reads them, with the whole [months] between them. */
-    private fun between(from: String, to: String, unit: String?, months: (String, String) -> String): String = shared(listOf(from, to)) { (a, b) ->
-        val months = months(a, b)
-        if (sql.exactTime) exactBetween(a, b, months, unit) else when (unit) {
-            "months" -> text(Parts(months, "0", "0"))
-            "days" -> text(Parts("0", sql.truncatedQuotient(sql.secondsBetween(a, b), "86400"), "0"))
-            "seconds" -> text(Parts("0", "0", sql.secondsBetween(a, b)))
-            else -> shared(listOf(months)) { (m) ->
-                shared(listOf(sql.secondsBetween(sql.addMonths(a, m), b))) { (rest) -> text(Parts(m, "${sql.truncatedQuotient(rest, "86400")}", "($rest - ${sql.truncatedQuotient(rest, "86400")} * 86400)")) }
+    /** [side] of a `CASE` of sides, one a pair of kinds: its timestamps in one `CASE`, and its nanoseconds past them in another. */
+    private fun sides(case: ((Side) -> String) -> String): Side = Side(case { it.timestamp }, case { it.past })
+
+    /**
+     * [between] of two sides, [from] and [to], read as [side] reads them, with the whole [months] between two timestamps.
+     * The time between them is the time between their timestamps, and the nanoseconds past the microsecond of [to] less
+     * those of [from], exactly. The months are counted between [from]'s timestamp and [to]'s moved a microsecond toward
+     * it where [to]'s time of day is earlier past the microsecond, as a calendar counts the months to a time of day that
+     * comes earlier: a whole microsecond earlier is no nearer than that, and its date is the one it would be.
+     */
+    private fun between(from: Side, to: Side, unit: String?, months: (String, String) -> String): String =
+        shared(listOf(from.timestamp, to.timestamp, from.past, to.past)) { (a, b, pa, pb) ->
+            fun micro(t: String, sign: String) = if (sql.exactTime) sql.addExactTime(t, "0", "0", "${sign}1000") else sql.addTime(t, "0", "${sign}0.000001")
+            val none = from.past == "0" && to.past == "0"
+            val end = if (none) b
+                else "CASE WHEN $b > $a AND $pb < $pa THEN ${micro(b, "-")} WHEN $b < $a AND $pb > $pa THEN ${micro(b, "")} ELSE $b END"
+            shared(listOf(months(a, end))) { (m) ->
+                val past = if (none) "0" else "($pb - $pa)"
+                if (sql.exactTime) exactBetween(a, b, m, past, unit) else {
+                    fun seconds(x: String) = if (none) sql.secondsBetween(x, b) else "(${sql.secondsBetween(x, b)} + $past * 0.000000001)"
+                    when (unit) {
+                        "months" -> text(Parts(m, "0", "0"))
+                        "days" -> text(Parts("0", sql.truncatedQuotient(seconds(a), "86400"), "0"))
+                        "seconds" -> text(Parts("0", "0", seconds(a)))
+                        else -> shared(listOf(seconds(sql.addMonths(a, m)))) { (rest) -> text(Parts(m, "${sql.truncatedQuotient(rest, "86400")}", "($rest - ${sql.truncatedQuotient(rest, "86400")} * 86400)")) }
+                    }
+                }
             }
         }
-    }
 
     /**
      * [between] on a store whose time is exact ([TemporalSql.exactTime]): of the whole seconds from [a] to [b], floored, and
-     * the nanoseconds past them, in whole numbers alone, so the duration's seconds are exact (drivine4j#418) over the whole
-     * range of years, where a count of nanoseconds would overflow past ±292 years.
+     * the nanoseconds past them, with [past] more, from -999 to 999, carried into the seconds, in whole numbers alone, so the
+     * duration's seconds are exact (drivine4j#418) over the whole range of years, where a count of nanoseconds would
+     * overflow past ±292 years.
      */
-    private fun exactBetween(a: String, b: String, months: String, unit: String?): String = when (unit) {
-        "months" -> text(Parts(months, "0", "0"))
-        "days" -> sql.exactBetween(a, b).let { (s, n) -> shared(listOf(s, n)) { (sec, ns) -> text(Parts("0", wholeDays(sec, ns), "0")) } }
-        "seconds" -> sql.exactBetween(a, b).let { (s, n) -> exactText("0", "0", s, n) }
-        else -> shared(listOf(months)) { (m) ->
-            sql.exactBetween(sql.addMonths(a, m), b).let { (s, n) ->
-                shared(listOf(s, n)) { (sec, ns) ->
-                    shared(listOf(wholeDays(sec, ns))) { (d) -> exactText(m, d, "($sec - $d * 86400)", ns) }
-                }
+    private fun exactBetween(a: String, b: String, months: String, past: String, unit: String?): String {
+        fun span(x: String, body: (String, String) -> String) = sql.exactBetween(x, b).let { (s, n) ->
+            if (past == "0") shared(listOf(s, n)) { (sec, ns) -> body(sec, ns) }
+            else shared(listOf(s, "($n + $past)")) { (sec, ns) ->
+                shared(listOf("($sec + ($ns >= 1000000000) - ($ns < 0))", "($ns - ($ns >= 1000000000) * 1000000000 + ($ns < 0) * 1000000000)")) { (s2, n2) -> body(s2, n2) }
+            }
+        }
+        return when (unit) {
+            "months" -> text(Parts(months, "0", "0"))
+            "days" -> span(a) { sec, ns -> text(Parts("0", wholeDays(sec, ns), "0")) }
+            "seconds" -> span(a) { sec, ns -> exactText("0", "0", sec, ns) }
+            else -> span(sql.addMonths(a, months)) { sec, ns ->
+                shared(listOf(wholeDays(sec, ns))) { (d) -> exactText(months, d, "($sec - $d * 86400)", ns) }
             }
         }
     }
@@ -1141,6 +1252,9 @@ class Temporals(
 
         /** A fraction of a second past six digits, its first six in the group: see `toMicros`. */
         private val PAST_MICROS = Regex("([.][0-9]{6})[0-9]+")
+
+        /** The seventh to ninth digits of a fraction of a second, its group 1, where it has any: see [pastMicros]. */
+        private const val PAST_DIGITS = "[.][0-9]{6}([0-9]{1,3})"
 
         /** A SQL text literal, its text in the group, each `'` written twice. */
         private val LITERAL = Regex("""'((?:[^']|'')*)'""")

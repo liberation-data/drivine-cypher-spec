@@ -56,6 +56,13 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
      */
     open val exactTime: Boolean = false
 
+    /**
+     * Whether the store's [local] and [utc] of a text with more than six digits of a second cut it to the microsecond, as
+     * SQLite's host function does, and not round it, as Postgres's and Oracle's casts do: then [Temporals] needn't cut the
+     * text first (drivine-cypher-spec#246).
+     */
+    open val cutsPastMicros: Boolean = false
+
     /** Where [exactTime]: [timestamp] [days], [seconds] and [nanos] later, whole numbers each, the nanoseconds any number of them. */
     open fun addExactTime(timestamp: String, days: String, seconds: String, nanos: String): String =
         throw UnsupportedOperationException("This store adds a number of seconds: see addTime.")
@@ -242,11 +249,6 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
      */
     open fun heldMicros(text: String, kinds: List<Temporal>): String? = null
 
-    /**
-     * The duration text [text], read so that it fails by name where its seconds go past the microsecond, the text written
-     * once; null where the store can't, and [Temporals] tests it first (drivine4j#421).
-     */
-    open fun heldDurationMicros(text: String): String? = null
 
     /**
      * [text], or where its fraction of a second goes past the microsecond, the text with [SUB_MICRO_WRITTEN] in place of its

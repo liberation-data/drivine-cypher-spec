@@ -90,16 +90,15 @@ internal object HostTemporalArithmetic {
         val kind = moment.kind!!
         val text = moment.v!!
         val (months, days, wholeSeconds, nanos) = exactParts(duration.v!!, sign)
-        // A fraction of a second past the microsecond, the moment's or the duration's, fails by name, as the inline SQL fails it:
-        // each step writes SQLite's timestamp, which keeps microseconds (drivine4j#421). A date takes the whole days of the
-        // duration's time alone, so the duration's fraction is no matter there.
-        if ((kind != Temporal.DATE && nanos % 1000 != 0L) || SUB_MICRO.containsMatchIn(text)) {
-            // Named by what holds the nanoseconds: the moment's text, or the duration's seconds.
-            val holds = if (SUB_MICRO.containsMatchIn(text)) text else SECONDS.find(duration.v)?.value ?: duration.v
-            throw IllegalArgumentException("${Temporals.SUB_MICRO} $holds")
-        }
+        // Each step writes SQLite's timestamp, which keeps microseconds: the nanoseconds past them, the moment's and the
+        // duration's, are added beside it, a microsecond carried into it where they come to one, and written after its six
+        // digits, as the inline SQL adds them (drivine-cypher-spec#246). A date takes the whole days of the duration's time
+        // alone, so the duration's fraction is no matter there.
         var clock = HostTemporal.local(text, kind)
-        clock = timestamp(LocalDateTime(JavaTime.plusMonths(clock.date, months), clock.time))
+        val total = if (kind == Temporal.DATE) 0L else clock.nanosecond % 1000 + nanos % 1000
+        val carry = if (total >= 1000) 1L else if (total < 0) -1L else 0L
+        val past = total - 1000 * carry
+        clock = timestamp(LocalDateTime(JavaTime.plusMonths(timestamp(clock).date, months), timestamp(clock).time))
         val (seconds, fraction) = if (kind == Temporal.DATE) {
             // A date takes the whole days of the duration's time alone, counted toward zero.
             val toward = when {
@@ -108,7 +107,7 @@ internal object HostTemporalArithmetic {
                 else -> 0
             }
             (wholeSeconds / 86400 - toward) * 86400 to 0L
-        } else wholeSeconds to nanos
+        } else wholeSeconds to nanos - nanos % 1000 + carry * 1000
         clock = LocalDateTime(JavaTime.plusDays(clock.date, days), clock.time)
         clock = JavaTime.plus(clock, seconds, 0)
         clock = timestamp(JavaTime.plus(clock, 0, fraction))
@@ -116,7 +115,7 @@ internal object HostTemporalArithmetic {
         // of day writes no year, so it takes any.
         val dated = kind != Temporal.LOCAL_TIME && kind != Temporal.TIME
         if (dated && (clock.year > 9999 || clock.year < -9999)) throw IllegalArgumentException("${Temporals.LONG_YEAR} ${SqliteTimestamps.write(clock)}")
-        return format(SqliteTimestamps.write(clock), kind, if (kind.zoned) offset(text) else null)
+        return format(SqliteTimestamps.write(clock), kind, if (kind.zoned) offset(text) else null, past)
     }
 
     /**
@@ -170,11 +169,13 @@ internal object HostTemporalArithmetic {
     }
 
     /** The text of [kind] of the SQLite timestamp [timestamp], with [offset] where zoned, as `Temporals.format` writes it. */
-    private fun format(timestamp: String, kind: Temporal, offset: String?): String {
+    private fun format(timestamp: String, kind: Temporal, offset: String?, past: Long = 0): String {
         val date = timestamp.substringBefore('T')
         val clock = timestamp.substringAfter('T')
         val micros = clock.substringAfter('.', "000000").padEnd(6, '0').take(6)
+        // Nine digits where [past] nanoseconds follow the timestamp's microsecond, as the inline SQL writes them.
         val fraction = when {
+            past != 0L -> ".$micros${past.toString().padStart(3, '0')}"
             micros == "000000" -> ""
             micros.substring(3) == "000" -> "." + micros.substring(0, 3)
             else -> ".$micros"
@@ -210,12 +211,6 @@ internal object HostTemporalArithmetic {
         val (m, d, s) = Temporals.durationParts(duration.v!!)
         return Temporals.durationText(m.divide(divisor, QUOTIENT), d.divide(divisor, QUOTIENT), s.divide(divisor, QUOTIENT), PLACES)
     }
-
-    /** A fraction of a second with a digit past the sixth that isn't 0: see [Temporals.SUB_MICRO_DIGITS]. */
-    private val SUB_MICRO = Regex(Temporals.SUB_MICRO_DIGITS)
-
-    /** A duration text's seconds, as it ends with them. */
-    private val SECONDS = Regex("""-?[0-9.]+S$""")
 
     /** The groups of [Temporal.DURATION] of its years, months, weeks, days, hours and minutes. */
     private val WHOLE_GROUPS = listOf(3, 5, 7, 9, 12, 14)
