@@ -8338,14 +8338,16 @@ abstract class SqlCypherCompiler(
          * writes as a value of another kind ([Value.Json.known]) is refused, as Neo4j refuses it when it plans the statement. One
          * whose kind it leaves open, a property, a parameter's member or an item, read as a [predicate] (a WHERE, a CASE's WHEN,
          * NOT, XOR, a quantifier's condition) fails the statement by name as it runs where it turns out of another kind, as Neo4j
-         * fails it ("Don't know how to treat that as a predicate"), where it gave null (drivine4j#420). Neo4j's AND and OR test no
+         * fails it ("Don't know how to treat that as a predicate"), where it gave null (drivine4j#420): a number or a text. A list
+         * and a map are null as before, where Neo4j reads a list as true where it holds an item and false where it is empty, and a
+         * map as true (measured on 2026.10.1). Neo4j's AND and OR test no
          * kind of a side they read (`n.v AND true` of 123 is 123), so a side of them is no predicate here, and is null.
          */
         fun bool(value: Value, predicate: Boolean = true): String = when (value) {
             is Value.Bool -> value.sql
             is Value.Json -> value.known?.takeIf { it != Value.Known.BOOLEAN }?.let { throw CompilerException("${it.noun.replaceFirstChar(Char::uppercase)} is not a condition, as in Neo4j.") }
                 ?: if (predicate && value.known == null && value.temporal == null) shared(comparable(value)) { (x) ->
-                    "CASE WHEN NOT ${isJsonNull(x)} AND NOT ${isTruth(x)} THEN (${textFailure(NOT_A_CONDITION, typeOf(x))} IS NULL) ELSE ${boolOf(x)} END"
+                    "CASE WHEN NOT ${isJsonNull(x)} AND ${typeOf(x)} IN ('number', 'string') THEN (${textFailure(NOT_A_CONDITION, typeOf(x))} IS NULL) ELSE ${boolOf(x)} END"
                 } else boolOf(comparable(value))
             else -> throw CompilerException("A node, a relationship or a path is not a condition.")
         }
@@ -8591,7 +8593,7 @@ abstract class SqlCypherCompiler(
          */
         const val TRUTH_ARITHMETIC = "Arithmetic of a truth value and a number fails, as in Neo4j:"
 
-        /** A value of open kind as a condition (AND, OR, XOR, NOT, WHERE), of a JSON type the message ends with (drivine4j#420). */
+        /** A value of open kind read as a predicate (NOT, XOR, a WHERE, a CASE's WHEN, a quantifier's or a list's filter), of a JSON type the message ends with (drivine4j#420). */
         const val NOT_A_CONDITION = "A condition takes a truth value or null, as in Neo4j, not a value of the JSON type"
 
         /**
