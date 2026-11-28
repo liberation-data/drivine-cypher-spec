@@ -316,7 +316,7 @@ class Temporals(
         // A year the statement gives is tested, bound once and the text made of the bound name, so the test writes no second
         // copy (#263). One read off a value the store holds, as a truncation or a date's own reads it, is held already.
         // A value made of a `nanosecond` may hold one past the microsecond, so its text is not [written]: where a store's
-        // timestamp is read of it, [held] tests it (drivine-cypher-spec#302).
+        // timestamp is read of it, it is read cut to the microsecond and the nanoseconds past it off its text (drivine-cypher-spec#302, #246).
         val mark: (String) -> String = if (fields["nanosecond"] != null) { text -> text } else ::written
         if (refuse != null && year != null && givenYear) return mark(yearHeld(year) { y -> nanosKept(fields + ("year" to y), timezone, kind) })
         return mark(nanosKept(fields, timezone, kind))
@@ -326,7 +326,7 @@ class Temporals(
      * [made], its text holding every nanosecond of the fields (drivine-cypher-spec#302). [made] is worked out through the
      * store's timestamp, which keeps microseconds, so where the `nanosecond` field goes past them its last three digits are
      * written into the text after: a value made, compared, sorted, written or read as it is keeps them, as on Neo4j, and one
-     * worked out through a store's timestamp ([held]) fails by name, as drivine4j#421 has it.
+     * worked out through a store's timestamp keeps them beside it (drivine-cypher-spec#246).
      */
     private fun nanosKept(fields: Map<String, String>, timezone: String?, kind: Temporal): String {
         val nanos = fields["nanosecond"]
@@ -470,7 +470,7 @@ class Temporals(
         // Each base is read cut to the microsecond, which a store's timestamp keeps. A base that gives the time gives the value's
         // fraction where no field lays one over it, so the nanoseconds past its microsecond are read off its text and laid over
         // as its `nanosecond`'s last three digits (#302, drivine-cypher-spec#246).
-        val past = time?.takeIf { kind != Temporal.DATE && FRACTION.none { it in fields } }?.let { pastMicros(it.text) }
+        val past = time?.takeIf { kind != Temporal.DATE && FRACTION.none { it in fields } }?.let { pastOf(it.text) }?.takeIf { it != "0" }
         // A `nanosecond` laid over, or the base's, may go past the microsecond, so the value is not [written], as [of]'s is not.
         val mark: (String) -> String = if (("nanosecond" in fields || past != null) && kind != Temporal.DATE) { text -> text } else ::written
         return mark(shared(bases.map { cut(it.text) } + listOfNotNull(past)) { all ->
@@ -559,8 +559,10 @@ class Temporals(
      * cut to the microsecond moved, and the nanoseconds past it written after (drivine-cypher-spec#246).
      */
     private fun moved(text: String, kind: Temporal, timezone: String): String = shared(listOf(text, timezone)) { (t, z) ->
-        val past = pastMicros(t)
-        formatPast(sql.addTime(sql.utc(cut(t), kind), "0", zoneField(z, "offsetSeconds").sql), kind, offset(z), past)
+        // A text known to hold six digits at most ([pastKnown]) is moved as before, its text [written].
+        val moment = sql.addTime(sql.utc(cut(t), kind), "0", zoneField(z, "offsetSeconds").sql)
+        val past = pastOf(t)
+        if (past == "0") format(moment, kind, offset(z)) else formatPast(moment, kind, offset(z), past)
     }
 
     /**
@@ -747,14 +749,17 @@ class Temporals(
 
     /** The nanoseconds past the microsecond of the temporal text [text] where it is a SQL literal, worked out as it compiles: else null. */
     private fun pastOfLiteral(text: String): String? = LITERAL.matchEntire(text)?.let { quoted ->
-        Regex(PAST_DIGITS).find(quoted.groupValues[1])?.groupValues?.get(1)?.padEnd(3, '0')?.toInt()?.toString() ?: "0"
+        pastIn(quoted.groupValues[1]).toString()
     }
+
+    /** The nanoseconds past the microsecond of the text [text], as [pastMicros] reads them: 0 where it has none. */
+    private fun pastIn(text: String): Int = PAST_DIGITS_REGEX.find(text)?.groupValues?.get(1)?.padEnd(3, '0')?.toInt() ?: 0
 
     /** The nanoseconds past the microsecond of the duration text [duration]'s seconds, of its sign, where it is a SQL literal: else null. */
     private fun durationPastOfLiteral(duration: String): String? = LITERAL.matchEntire(duration)?.let { quoted ->
         val text = quoted.groupValues[1].replace("''", "'")
         val groups = Temporal.DURATION.regex.matchEntire(text)?.groupValues ?: return null
-        val past = Regex(PAST_DIGITS).find(groups[16])?.groupValues?.get(1)?.padEnd(3, '0')?.toInt() ?: 0
+        val past = pastIn(groups[16])
         val negative = (groups[1] == "-") != groups[16].startsWith("-")
         (if (negative) -past else past).toString()
     }
@@ -1255,6 +1260,9 @@ class Temporals(
 
         /** The seventh to ninth digits of a fraction of a second, its group 1, where it has any: see [pastMicros]. */
         private const val PAST_DIGITS = "[.][0-9]{6}([0-9]{1,3})"
+
+        /** [PAST_DIGITS], compiled once. */
+        private val PAST_DIGITS_REGEX = Regex(PAST_DIGITS)
 
         /** A SQL text literal, its text in the group, each `'` written twice. */
         private val LITERAL = Regex("""'((?:[^']|'')*)'""")
