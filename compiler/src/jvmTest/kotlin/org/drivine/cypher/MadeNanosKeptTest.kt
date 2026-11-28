@@ -9,8 +9,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * drivine-cypher-spec#302: a value made of a `nanosecond` field keeps its nine digits, and is refused by name (drivine4j#421)
- * only where a store's timestamp is read of it. What the stores give is the spec's, in `temporal.yaml` ("A nanosecond past the
+ * drivine-cypher-spec#302: a value made of a `nanosecond` field keeps its nine digits, and keeps them where a store's timestamp
+ * is read of it too, its nanoseconds past the microsecond worked out beside it (drivine-cypher-spec#246). What the stores give is the spec's, in `temporal.yaml` ("A nanosecond past the
  * microsecond"): this is each path that reads such a value, run on SQLite, and the SQL each SQL store is given.
  */
 class MadeNanosKeptTest {
@@ -27,18 +27,18 @@ class MadeNanosKeptTest {
     }
 
     @Test
-    fun `a value made over a base with a nanosecond field is refused where it is moved and kept where it is read`() {
+    fun `a value made over a base with a nanosecond field keeps its nanoseconds where it is moved and where it is read`() {
         val made = "localtime({time: localtime('12:00'), nanosecond: \$n})"
         assertTrue("12:00:00.645876123" in sqlite("RETURN $made AS r", mapOf("n" to 645876123)))
-        // It was marked as the compiler's own text of six digits, so moved untested: 12:00:01.645876, its nanoseconds cut.
-        assertEquals("refused", sqlite("RETURN $made + duration('PT1S') AS r", mapOf("n" to 645876123)))
-        assertEquals("refused", sqlite("RETURN localdatetime({year: 2024, week: 1, hour: 0, minute: 0, second: 0, nanosecond: 645876123}) + duration('PT1S') AS r"))
+        // Not marked as the compiler's own text of six digits: moved as 12:00:01.645876 once, its nanoseconds cut.
+        assertTrue("12:00:01.645876123" in sqlite("RETURN $made + duration('PT1S') AS r", mapOf("n" to 645876123)))
+        assertTrue("2024-01-01T00:00:01.645876123" in sqlite("RETURN localdatetime({year: 2024, week: 1, hour: 0, minute: 0, second: 0, nanosecond: 645876123}) + duration('PT1S') AS r"))
     }
 
     @Test
-    fun `a moment made over one with an offset is refused where a nanosecond field moves it to another time zone`() {
+    fun `a moment made over one with an offset keeps its nanoseconds where a nanosecond field moves it to another time zone`() {
         // Moved through the store's timestamp in UTC; over a local value it takes the time zone as it is, and keeps its digits.
-        assertEquals("refused", sqlite("RETURN datetime({datetime: datetime('2024-01-01T00:00Z'), nanosecond: 645876123, timezone: '+05:00'}) AS r"))
+        assertTrue("2024-01-01T05:00:00.645876123+05:00" in sqlite("RETURN datetime({datetime: datetime('2024-01-01T00:00Z'), nanosecond: 645876123, timezone: '+05:00'}) AS r"))
         assertTrue("00:00:00.645876123+05:00" in sqlite("RETURN datetime({datetime: localdatetime('2024-01-01T00:00'), nanosecond: 645876123, timezone: '+05:00'}) AS r"))
     }
 
