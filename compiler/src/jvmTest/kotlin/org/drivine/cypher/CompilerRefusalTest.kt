@@ -309,11 +309,20 @@ class CompilerRefusalTest {
                 assertThrows<CompilerException>(cypher) { compiler().compile(cypher, mapOf("k" to 1)) }.message,
                 cypher,
             )
-            // A value whose kind is known only when the row is read, a property, a parameter or an unwound item, is compiled, as
-            // Neo4j plans it; and so are null and the kinds each takes.
+            // A parameter given a value of another kind than AND, IN or a property takes is refused, as Neo4j 2026.10.2 refuses it
+            // when it plans the statement (Type mismatch for parameter: expected Boolean but was Integer, drivine4j#420).
+            for ((given, message) in listOf(
+                ("RETURN \$p AND true" to mapOf("p" to 1)) to "AND takes a truth value, not an integer, as in Neo4j.",
+                ("RETURN 1 IN \$p" to mapOf("p" to 1)) to "IN takes a list, not an integer, as in Neo4j.",
+                ("RETURN \$p.num" to mapOf("p" to 1)) to "An integer has no properties, as in Neo4j.",
+            )) {
+                val (statement, parameters) = given
+                assertEquals(message, assertThrows<CompilerException>(statement) { compiler().compile(statement, parameters) }.message, statement)
+            }
+            // A value whose kind is known only when the row is read, a property or an unwound item, is compiled, as Neo4j plans
+            // it; and so are null and the kinds each takes.
             listOf(
                 "MATCH (n) WHERE n.flag AND NOT n.other RETURN n" to emptyMap(),
-                "RETURN \$p AND true" to mapOf("p" to 1),
                 "MATCH (n) RETURN n.x.y, n.x[0], 1 IN n.x, range(0, n.x), properties(n.x)" to emptyMap(),
                 "UNWIND [{a: 1}] AS m RETURN m.a, m['a']" to emptyMap(),
                 "RETURN NOT null, null XOR true, null.num, null[0], [1, 2, 3][null], 1 IN null, properties(null)" to emptyMap(),
