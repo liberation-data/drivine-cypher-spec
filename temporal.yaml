@@ -1204,11 +1204,14 @@ cases:
         cypher: "MATCH (n:CyTemporal {id: 'ns'}) RETURN [n.at.dayOfWeek, n.at.week, n.at.ordinalDay, n.at.quarter, n.t.hour]"
         rows: [[1, 1, 1, 1, 12]]
       - only: [neo4j, sql]
-        cypher: "CREATE (:CyTemporal {id: 'epochs', after: datetime('2024-01-01T00:00:00.999999999Z'), first: datetime('1970-01-01T00:00:00.000000001Z'), whole: datetime('1969-12-31T23:59:59Z')})"
-      - note: "A moment before 1970 with a fraction is #442's."
+        cypher: "CREATE (:CyTemporal {id: 'epochs', after: datetime('2024-01-01T00:00:00.999999999Z'), first: datetime('1970-01-01T00:00:00.000000001Z'), whole: datetime('1969-12-31T23:59:59Z'), half: datetime('1969-12-31T23:59:59.5Z'), before: datetime('1969-12-31T23:59:59.000000001Z'), beforeMilli: datetime('1969-12-31T23:59:59.999000001Z')})"
+      - note: "Floored, as Neo4j counts them: a moment a fraction of a second before 1970 is -1 second, and -1 millisecond before its next whole one (#442)."
         only: [neo4j, sql]
-        cypher: "MATCH (n:CyTemporal {id: 'epochs'}) RETURN [n.after.epochSeconds, n.after.epochMillis, n.first.epochSeconds, n.first.epochMillis, n.whole.epochSeconds]"
-        rows: [[1704067200, 1704067200999, 0, 0, -1]]
+        cypher: "MATCH (n:CyTemporal {id: 'epochs'}) RETURN [n.after.epochSeconds, n.after.epochMillis, n.first.epochSeconds, n.first.epochMillis, n.whole.epochSeconds, n.half.epochSeconds, n.half.epochMillis, n.before.epochSeconds, n.before.epochMillis, n.beforeMilli.epochSeconds, n.beforeMilli.epochMillis]"
+        rows: [[1704067200, 1704067200999, 0, 0, -1, -1, -500, -1, -1000, -1, -1]]
+      - only: [neo4j, sql]
+        cypher: "RETURN [datetime('1969-12-31T23:59:59.5Z').epochSeconds, datetime('1969-12-31T23:59:59.5Z').epochMillis, datetime('1969-12-31T23:59:59.999Z').epochMillis, datetime('1960-06-01T12:00:00.25+01:00').epochSeconds]"
+        rows: [[-1, -500, -1, -302446800]]
       - note: "A fraction of one to nine digits, beside an offset or Z, each moved as the store reads the text, the seventh to ninth digits beside its timestamp."
         only: [neo4j, sql]
         cypher: "CREATE (:CyTemporal {id: 'ns2', a: datetime('2024-01-01T00:00:00.123456789+10:00'), b: datetime('2024-01-01T00:00:00.5Z'), c: localdatetime('2024-01-01T00:00:00.1234560'), e: datetime('2024-01-01T00:00:00.12345+10:00'), f: localtime('12:00:00.123456001'), g: time('12:00:00.000000001Z')})"
