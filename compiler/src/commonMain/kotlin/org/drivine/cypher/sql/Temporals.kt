@@ -1160,9 +1160,12 @@ class Temporals(
     private fun between(from: Side, to: Side, unit: String?, months: (String, String) -> String): String =
         shared(listOf(from.timestamp, to.timestamp, from.past, to.past)) { (a, b, pa, pb) ->
             fun micro(t: String, sign: String) = if (sql.exactTime) sql.addExactTime(t, "0", "0", "${sign}1000") else sql.addTime(t, "0", "${sign}0.000001")
+            // Whether the timestamp [x] is later than [y]: SQLite's is a text, which sorts a year before 0 backwards
+            // ('-0003-…' after '-0002-…'), so there it is the whole seconds from [x] to [y], floored, that are below 0.
+            fun later(x: String, y: String) = if (sql.exactTime) "${sql.exactBetween(x, y).first} < 0" else "$x > $y"
             val none = from.past == "0" && to.past == "0"
             val end = if (none) b
-                else "CASE WHEN $b > $a AND $pb < $pa THEN ${micro(b, "-")} WHEN $b < $a AND $pb > $pa THEN ${micro(b, "")} ELSE $b END"
+                else "CASE WHEN ${later(b, a)} AND $pb < $pa THEN ${micro(b, "-")} WHEN ${later(a, b)} AND $pb > $pa THEN ${micro(b, "")} ELSE $b END"
             shared(listOf(months(a, end))) { (m) ->
                 val past = if (none) "0" else "($pb - $pa)"
                 if (sql.exactTime) exactBetween(a, b, m, past, unit) else {

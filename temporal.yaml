@@ -1193,8 +1193,12 @@ cases:
         rows: [["12:00:00", "2024-01-01", "00:00:00.000000001"]]
       - note: "Stored: worked out through each path that reads a store's timestamp of it, the nanoseconds kept beside it (#246)."
         only: [neo4j, sql]
-        cypher: "MATCH (n:CyTemporal {id: 'ns'}) RETURN [toString(n.at + duration('PT1S')), toString(localdatetime('2024-01-01T00:00:00') + n.d), toString(n.at + n.d), toString(n.at - n.d), toString(duration.between(n.at, localdatetime('2024-01-02T00:00:00'))), toString(localtime({time: n.t})), toString(localtime({time: n.t, second: 5}))]"
-        rows: [["2024-01-01T00:00:01.000000001", "2024-01-01T00:00:00.000000001", "2024-01-01T00:00:00.000000002", "2024-01-01T00:00:00", "PT23H59M59.999999999S", "12:00:00.000000001", "12:00:05.000000001"]]
+        cypher: "MATCH (n:CyTemporal {id: 'ns'}) RETURN [toString(n.at + duration('PT1S')), toString(localdatetime('2024-01-01T00:00:00') + n.d), toString(duration.between(n.at, localdatetime('2024-01-02T00:00:00'))), toString(localtime({time: n.t})), toString(localtime({time: n.t, second: 5}))]"
+        rows: [["2024-01-01T00:00:01.000000001", "2024-01-01T00:00:00.000000001", "PT23H59M59.999999999S", "12:00:00.000000001", "12:00:05.000000001"]]
+      - note: "Both sides read from the store, worked out by the store's function of temporal arithmetic, or SQLite's host function (drivine4j#418)."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'ns'}) RETURN [toString(n.at + n.d), toString(n.at - n.d)]"
+        rows: [["2024-01-01T00:00:00.000000002", "2024-01-01T00:00:00"]]
       - note: "A field read off the store's timestamp, not off the text: read of the text cut to the microsecond, as the seventh to ninth digits change no day, hour or minute; the epoch's seconds and milliseconds take them back (#246)."
         only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {id: 'ns'}) RETURN [n.at.dayOfWeek, n.at.week, n.at.ordinalDay, n.at.quarter, n.t.hour]"

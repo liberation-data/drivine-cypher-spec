@@ -93,6 +93,9 @@ class NanosPastMicrosTest {
             Triple("duration.between({a}, {b})", "2024-02-01T00:00:00.000001" to "2024-01-01T00:00:00.000000999", "P-1MT-0.000000001S"),
             Triple("duration.between({a}, {b})", "2024-01-01T00:00:00.000001999" to "2024-02-01T00:00:00.000001", "P30DT23H59M59.999999001S"),
             Triple("duration.between({a}, {b})", "2024-01-01T00:00:00.000000001" to "2024-02-01T00:00:00.000000001", "P1M"),
+            // Across a year before 0, where SQLite's timestamp texts sort backwards.
+            Triple("duration.between({a}, {b})", "-0003-12-15T00:00:00.000000002" to "-0002-01-15T00:00:00.000000001", "P30DT23H59M59.999999999S"),
+            Triple("duration.between({a}, {b})", "-0002-01-15T00:00:00.000000001" to "-0003-12-15T00:00:00.000000002", "P-30DT-23H-59M-59.999999999S"),
             Triple("duration.inMonths({a}, {b})", "2024-01-01T00:00:00.000000002" to "2024-02-01T00:00:00.000000001", "PT0S"),
             Triple("duration.inDays({a}, {b})", "2024-01-01T00:00:00.000000002" to "2024-02-01T00:00:00.000000001", "P30D"),
             Triple("duration.inSeconds({a}, {b})", "12:00:00.999999999" to "12:00:01.000000001", "PT0.000000002S"),
