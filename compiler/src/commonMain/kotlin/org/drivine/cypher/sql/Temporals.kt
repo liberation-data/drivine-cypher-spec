@@ -564,17 +564,21 @@ class Temporals(
             return Field(shared(listOf(text)) { (t) -> durationField(parts(t), name)!! }, text = false)
         }
         if (kind.zoned && name in setOf("timezone", "offset", "offsetMinutes", "offsetSeconds")) return zoneField(text, name)
+        // A field read off the store's timestamp is read of the text cut to the microsecond, which keeps none past it
+        // (drivine-cypher-spec#246): its seventh to ninth digits change no day, hour or minute, and the epoch's seconds and
+        // milliseconds, which count toward zero before 1970, take them back as nanoseconds read off the text.
         val epoch = sql.epoch
-        if (sql.exactTime && (name == "epochSeconds" || name == "epochMillis")) return Field(exactEpoch(utc(text, kind), name), text = false)
-        when (name) {
-            "epochSeconds" -> return Field("${sql.trunc}(${sql.secondsBetween(epoch, utc(text, kind))})", text = false)
-            "epochMillis" -> return Field("${sql.trunc}(${sql.secondsBetween(epoch, utc(text, kind))} * 1000)", text = false)
-        }
+        if (name == "epochSeconds" || name == "epochMillis") return shared(listOf(text)) { (t) ->
+            val moment = sql.utc(toMicros(t), kind)
+            val past = textField(t, kind, "nanosecond")?.let { sql.mod(it, "1000") } ?: "0"
+            if (sql.exactTime) exactEpoch(moment, name, past)
+            else "${sql.trunc}((${sql.secondsBetween(epoch, moment)} + $past * 0.000000001)${if (name == "epochMillis") " * 1000" else ""})"
+        }.let { Field(it, text = false) }
         if (name !in INSTANT_FIELDS) return null
         textField(text, kind, name)?.let { return Field(it, text = false) }
         if (name == "year") sql.textYear(text, kind)?.let { return Field(it, text = false) }
         // A field read from the timestamp once is read where it is: bound, a stored date's year was a subquery for each row.
-        val local = local(text, kind)
+        val local = sql.local(toMicros(text), kind)
         return Field(if (name in READ_ONCE) clockField(local, name) else shared(listOf(local)) { (t) -> clockField(t, name) }, text = false)
     }
 
@@ -653,9 +657,9 @@ class Temporals(
      * numbers alone, counted toward zero as the other stores' `TRUNC` of their seconds counts them: a moment a fraction of
      * a second before the epoch has `epochSeconds` 0.
      */
-    private fun exactEpoch(moment: String, name: String): String = shared(listOf(moment)) { (m) ->
+    private fun exactEpoch(moment: String, name: String, past: String = "0"): String = shared(listOf(moment)) { (m) ->
         val (seconds, nanos) = sql.exactBetween(sql.epoch, m)
-        shared(listOf(seconds, nanos)) { (s, n) ->
+        shared(listOf(seconds, "($nanos + $past)")) { (s, n) ->
             if (name == "epochSeconds") "($s + ($s < 0 AND $n > 0))"
             else "($s * 1000 + $n / 1000000 + ($s < 0 AND $n % 1000000 > 0))"
         }
