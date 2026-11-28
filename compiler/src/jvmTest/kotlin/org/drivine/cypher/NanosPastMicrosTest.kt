@@ -115,6 +115,34 @@ class NanosPastMicrosTest {
         }
     }
 
+    /**
+     * drivine-cypher-spec#442: Neo4j floors the epoch's milliseconds, as java.time's `toEpochMilli` does, and its seconds are
+     * those milliseconds over 1000, counted toward zero: each moment to its `epochSeconds` and `epochMillis`, given and read off
+     * a list.
+     */
+    @Test
+    fun `the epoch's milliseconds are floored and its seconds those milliseconds counted toward zero, as Neo4j counts them`() {
+        val cases = listOf(
+            "1969-12-31T23:59:59.5Z" to ("0" to "-500"),
+            "1969-12-31T23:59:59.000000001Z" to ("-1" to "-1000"),
+            "1969-12-31T23:59:59.999000001Z" to ("0" to "-1"),
+            "1969-12-31T23:59:58.5Z" to ("-1" to "-1500"),
+            "1969-12-31T23:59:58.9995Z" to ("-1" to "-1001"),
+            "1970-01-01T00:00:00.000000001Z" to ("0" to "0"),
+            "1970-01-01T00:00:01.999999999Z" to ("1" to "1999"),
+        )
+        val differ = cases.flatMap { (moment, expected) ->
+            val given = mapOf("a" to value(moment))
+            listOf("epochSeconds" to expected.first, "epochMillis" to expected.second).flatMap { (field, want) ->
+                listOf(
+                    "given" to sqlite("RETURN \$a.$field AS r", given),
+                    "open" to sqlite("UNWIND [\$a] AS x WITH collect(x) AS l RETURN l[0].$field AS r", given),
+                ).filter { it.second != want }.map { (how, got) -> "$moment.$field, $how: $got, not $want" }
+            }
+        }
+        assertTrue(differ.isEmpty(), differ.joinToString("\n"))
+    }
+
     @Test
     fun `a value made over one with nanoseconds keeps them, but where a fraction field is given, and moved to a zone`() {
         val t = mapOf("t" to value("12:00:00.000000001"), "z" to value("12:00:00.000000001Z"), "at" to value("2024-01-01T00:00:00.123456789Z"), "l" to value("2024-01-01T00:00:00.000000001"))

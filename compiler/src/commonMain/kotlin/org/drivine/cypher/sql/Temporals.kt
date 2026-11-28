@@ -585,13 +585,17 @@ class Temporals(
         if (kind.zoned && name in setOf("timezone", "offset", "offsetMinutes", "offsetSeconds")) return zoneField(text, name)
         // A field read off the store's timestamp is read of the text cut to the microsecond, which keeps none past it
         // (drivine-cypher-spec#246): its seventh to ninth digits change no day, hour or minute, and the epoch's seconds and
-        // milliseconds, which count toward zero before 1970, take them back as nanoseconds read off the text.
+        // milliseconds take them back as nanoseconds read off the text. As Neo4j counts them, the milliseconds are floored, as
+        // java.time's `toEpochMilli` floors them, and the seconds are those milliseconds over 1000, counted toward zero: so
+        // 1969-12-31T23:59:59.5Z is -500 milliseconds and 0 seconds, and 23:59:59.000000001Z -1000 and -1 (#442).
         val epoch = sql.epoch
         if (name == "epochSeconds" || name == "epochMillis") return shared(listOf(text)) { (t) ->
             val moment = sql.utc(cut(t), kind)
             val past = pastOf(t)
             if (sql.exactTime) exactEpoch(moment, name, past)
-            else "${sql.trunc}((${sql.secondsBetween(epoch, moment)} + $past * 0.000000001)${if (name == "epochMillis") " * 1000" else ""})"
+            else sql.floor("(${sql.secondsBetween(epoch, moment)} + $past * 0.000000001) * 1000").let { millis ->
+                if (name == "epochMillis") millis else "${sql.trunc}($millis / 1000)"
+            }
         }.let { Field(it, text = false) }
         if (name !in INSTANT_FIELDS) return null
         textField(text, kind, name)?.let { return Field(it, text = false) }
@@ -672,15 +676,15 @@ class Temporals(
 
     /**
      * `epochSeconds` or `epochMillis` of [moment], a timestamp in UTC, on a store whose time is exact
-     * ([TemporalSql.exactTime]): of the whole seconds since the epoch, floored, and the nanoseconds past them, in whole
-     * numbers alone, counted toward zero as the other stores' `TRUNC` of their seconds counts them: a moment a fraction of
-     * a second before the epoch has `epochSeconds` 0.
+     * ([TemporalSql.exactTime]): of the whole seconds since the epoch, floored, and the nanoseconds past them, from 0 to a
+     * second, in whole numbers alone. The milliseconds are floored, and the seconds are the milliseconds over 1000 counted toward
+     * zero, as the other stores count them and Neo4j does ([field], #442).
      */
     private fun exactEpoch(moment: String, name: String, past: String = "0"): String = shared(listOf(moment)) { (m) ->
         val (seconds, nanos) = sql.exactBetween(sql.epoch, m)
         shared(listOf(seconds, "($nanos + $past)")) { (s, n) ->
-            if (name == "epochSeconds") "($s + ($s < 0 AND $n > 0))"
-            else "($s * 1000 + $n / 1000000 + ($s < 0 AND $n % 1000000 > 0))"
+            val millis = "($s * 1000 + $n / 1000000)"
+            if (name == "epochMillis") millis else "($millis / 1000)"
         }
     }
 
