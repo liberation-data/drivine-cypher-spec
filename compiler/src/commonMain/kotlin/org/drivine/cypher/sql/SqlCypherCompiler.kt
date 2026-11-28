@@ -5045,7 +5045,14 @@ abstract class SqlCypherCompiler(
             is Expression.Parameter ->
                 givenParameters?.get(expression.name) ?: Value.Json(parameters.json(expression.name), temporal = Temporal.ofValue(parameters.value(expression.name)))
             is Expression.Variable -> scope[expression.name] ?: throw CompilerException("${expression.name} is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used.")
-            is Expression.Property -> inParameter(expression)?.let { Value.Json(it, jsonNull = true) } ?: property(expression(expression.subject, scope), expression.key)
+            is Expression.Property -> {
+                // A parameter given a value of another kind than a map has no properties, as Neo4j refuses `${'$'}x.num` of 123
+                // when it plans the statement (drivine4j#420).
+                (expression.subject as? Expression.Parameter)?.let { givenKind(it, scope) }?.takeIf { it != Value.Known.MAP }?.let {
+                    throw CompilerException("${it.noun.replaceFirstChar(Char::uppercase)} has no properties, as in Neo4j.")
+                }
+                inParameter(expression)?.let { Value.Json(it, jsonNull = true) } ?: property(expression(expression.subject, scope), expression.key)
+            }
             is Expression.HasLabels -> when (val subject = expression(expression.subject, scope)) {
                 is Value.Node -> Value.Bool("(${if (subject.nid in grouped) groupedLabels(subject.labels, expression.labels) else hasLabels(subject.labels, expression.labels)})")
                 else -> throw CompilerException("A label is tested of a node.")
@@ -5635,11 +5642,11 @@ abstract class SqlCypherCompiler(
 
         /**
          * Refuses [expression], an operand of [operator], where its kind is known ([knownKind]) to be other than a truth value, as
-         * Neo4j refuses it. Of `NOT`, a parameter is of its value's kind too ([givenKind]), as Neo4j 2026.10.2 refuses `NOT ${'$'}s` of
-         * a text (liberation-data/drivine-cypher-spec#345).
+         * Neo4j refuses it. A parameter is of its value's kind too ([givenKind]), as Neo4j 2026.10.2 refuses `NOT ${'$'}s` of a text
+         * (liberation-data/drivine-cypher-spec#345) and `${'$'}x AND true` of 123 when it plans the statement (drivine4j#420).
          */
         private fun requireCondition(expression: Expression, scope: Map<String, Value>, operator: String) {
-            val kind = (if (operator == "NOT") givenKind(expression, scope) else knownKind(expression, scope)) ?: return
+            val kind = givenKind(expression, scope) ?: return
             if (kind != Value.Known.BOOLEAN) throw CompilerException("$operator takes a truth value, not ${kind.noun}, as in Neo4j.")
         }
 
@@ -6688,8 +6695,9 @@ abstract class SqlCypherCompiler(
             val conjunct = conjoined
             if (binary.operator == Operator.AND || binary.operator == Operator.OR || binary.operator == Operator.XOR) {
                 listOf(binary.left, binary.right).forEach { requireCondition(it, scope, binary.operator.name) }
-                val left = bool(expression(binary.left, scope))
-                val right = bool(expression(binary.right, scope))
+                val xor = binary.operator == Operator.XOR
+                val left = bool(expression(binary.left, scope), predicate = xor)
+                val right = bool(expression(binary.right, scope), predicate = xor)
                 return Value.Bool(
                     when (binary.operator) {
                         Operator.AND -> "($left AND $right)"
@@ -6699,7 +6707,8 @@ abstract class SqlCypherCompiler(
                     }
                 )
             }
-            if (binary.operator == Operator.IN) knownKind(binary.right, scope)?.takeIf { it != Value.Known.LIST }?.let { kind ->
+            // A parameter is of its value's kind too, as Neo4j refuses `1 IN ${'$'}l` of 123 when it plans the statement (drivine4j#420).
+            if (binary.operator == Operator.IN) givenKind(binary.right, scope)?.takeIf { it != Value.Known.LIST }?.let { kind ->
                 throw CompilerException("IN takes a list, not ${kind.noun}, as in Neo4j.")
             }
             if (binary.operator in NUMERIC_ONLY) numbersOfKind(binary, scope)
@@ -8325,13 +8334,21 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * A value as a condition: a boolean as itself, JSON's `true` and `false` as theirs, anything else as null. One the statement
-         * writes as a value of another kind ([Value.Json.known]) is refused, as Neo4j refuses it when it plans the statement.
+         * A value as a condition: a boolean as itself, JSON's `true` and `false` as theirs, and null as null. One the statement
+         * writes as a value of another kind ([Value.Json.known]) is refused, as Neo4j refuses it when it plans the statement. One
+         * whose kind it leaves open, a property, a parameter's member or an item, read as a [predicate] (a WHERE, a CASE's WHEN,
+         * NOT, XOR, a quantifier's condition) fails the statement by name as it runs where it turns out of another kind, as Neo4j
+         * fails it ("Don't know how to treat that as a predicate"), where it gave null (drivine4j#420): a number or a text. A list
+         * and a map are null as before, where Neo4j reads a list as true where it holds an item and false where it is empty, and a
+         * map as true (measured on 2026.10.1). Neo4j's AND and OR test no
+         * kind of a side they read (`n.v AND true` of 123 is 123), so a side of them is no predicate here, and is null.
          */
-        fun bool(value: Value): String = when (value) {
+        fun bool(value: Value, predicate: Boolean = true): String = when (value) {
             is Value.Bool -> value.sql
             is Value.Json -> value.known?.takeIf { it != Value.Known.BOOLEAN }?.let { throw CompilerException("${it.noun.replaceFirstChar(Char::uppercase)} is not a condition, as in Neo4j.") }
-                ?: boolOf(comparable(value))
+                ?: if (predicate && value.known == null && value.temporal == null) shared(comparable(value)) { (x) ->
+                    "CASE WHEN NOT ${isJsonNull(x)} AND ${typeOf(x)} IN ('number', 'string') THEN (${textFailure(NOT_A_CONDITION, typeOf(x))} IS NULL) ELSE ${boolOf(x)} END"
+                } else boolOf(comparable(value))
             else -> throw CompilerException("A node, a relationship or a path is not a condition.")
         }
 
@@ -8575,6 +8592,9 @@ abstract class SqlCypherCompiler(
          * (drivine-cypher-spec#345): see `truthRead`. The operator follows.
          */
         const val TRUTH_ARITHMETIC = "Arithmetic of a truth value and a number fails, as in Neo4j:"
+
+        /** A value of open kind read as a predicate (NOT, XOR, a WHERE, a CASE's WHEN, a quantifier's or a list's filter), of a JSON type the message ends with (drivine4j#420). */
+        const val NOT_A_CONDITION = "A condition takes a truth value or null, as in Neo4j, not a value of the JSON type"
 
         /**
          * What a temporal function fails with, as it runs, of a list, a number or a truth value read as the statement runs, as
