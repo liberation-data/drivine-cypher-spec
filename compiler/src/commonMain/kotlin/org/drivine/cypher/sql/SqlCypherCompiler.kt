@@ -7414,6 +7414,20 @@ abstract class SqlCypherCompiler(
          * read by a `WHERE` for its truth alone ([filter]), it is not in it where it is null, as before.
          */
         private fun membership(binary: Expression.Binary, left: Value, right: Value, scope: Map<String, Value>, filter: Boolean): String {
+            val within = membershipOf(binary, left, right, scope, filter)
+            // A list whose kind the statement leaves open fails it by name where it turns out no list, nor null, as Neo4j fails
+            // `1 IN 123` as it runs, where it gave false (drivine4j#420): a test beside the membership's, which a WHERE still
+            // answers as a semi-join.
+            if (right !is Value.Json || right.list || right.known != null || right.identity != null) return within
+            if ((binary.right as? Expression.Parameter)?.let { parameterTree(it.name)?.isArray } == true) return within
+            val test = shared(comparable(json(right))) { (l) ->
+                "CASE WHEN NOT ${isJsonNull(l)} AND NOT ${typeOf(l)} = 'array' THEN (${textFailure(IN_NOT_LIST, typeOf(l))} IS NULL) ELSE TRUE END"
+            }
+            return "($test AND $within)"
+        }
+
+        /** [membership], of a list of a kind the statement knows, or leaves open and is tested beside. */
+        private fun membershipOf(binary: Expression.Binary, left: Value, right: Value, scope: Map<String, Value>, filter: Boolean): String {
             // A node or a relationship is in a list of them where its id is.
             val id = when {
                 right !is Value.Entities -> null
@@ -8325,13 +8339,17 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * A value as a condition: a boolean as itself, JSON's `true` and `false` as theirs, anything else as null. One the statement
-         * writes as a value of another kind ([Value.Json.known]) is refused, as Neo4j refuses it when it plans the statement.
+         * A value as a condition: a boolean as itself, JSON's `true` and `false` as theirs, and null as null. One the statement
+         * writes as a value of another kind ([Value.Json.known]) is refused, as Neo4j refuses it when it plans the statement; one
+         * whose kind it leaves open, a property, a parameter's member or an item, fails the statement by name as it runs where it
+         * turns out of another kind, as Neo4j fails it, where it gave null (drivine4j#420).
          */
         fun bool(value: Value): String = when (value) {
             is Value.Bool -> value.sql
             is Value.Json -> value.known?.takeIf { it != Value.Known.BOOLEAN }?.let { throw CompilerException("${it.noun.replaceFirstChar(Char::uppercase)} is not a condition, as in Neo4j.") }
-                ?: boolOf(comparable(value))
+                ?: if (value.known == null && value.temporal == null) shared(comparable(value)) { (x) ->
+                    "CASE WHEN NOT ${isJsonNull(x)} AND NOT ${isTruth(x)} THEN (${textFailure(NOT_A_CONDITION, typeOf(x))} IS NULL) ELSE ${boolOf(x)} END"
+                } else boolOf(comparable(value))
             else -> throw CompilerException("A node, a relationship or a path is not a condition.")
         }
 
@@ -8575,6 +8593,12 @@ abstract class SqlCypherCompiler(
          * (drivine-cypher-spec#345): see `truthRead`. The operator follows.
          */
         const val TRUTH_ARITHMETIC = "Arithmetic of a truth value and a number fails, as in Neo4j:"
+
+        /** A value of open kind as a condition (AND, OR, XOR, NOT, WHERE), of a JSON type the message ends with (drivine4j#420). */
+        const val NOT_A_CONDITION = "A condition takes a truth value or null, as in Neo4j, not a value of the JSON type"
+
+        /** The list of `IN` of open kind, of a JSON type the message ends with (drivine4j#420). */
+        const val IN_NOT_LIST = "IN takes a list or null, as in Neo4j, not a value of the JSON type"
 
         /**
          * What a temporal function fails with, as it runs, of a list, a number or a truth value read as the statement runs, as
