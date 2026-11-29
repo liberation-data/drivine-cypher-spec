@@ -25,14 +25,28 @@ class TemporalFieldFastReadTest {
 
     /** What each ordinary `WHEN` of [sql] gives: from its `THEN` to where its own nesting ends, at the next `WHEN`, `ELSE` or `END`. */
     private fun branches(sql: String) = sql.split(ordinary).drop(1).map { rest ->
+        given(rest).also { assertTrue("'v')" in it || ".v')" in it, "a branch that reads no value: $it") }
+    }
+
+    /** [sql] up to where its own nesting of `CASE` ends: what a `WHEN` gives, of the SQL after its `THEN`. */
+    private fun given(sql: String): String {
         var cases = 0
-        var end = rest.length
-        for (word in Regex("\\b(CASE|WHEN|ELSE|END)\\b").findAll(rest)) {
-            if (word.value == "CASE") cases++
-            else if (cases == 0) { end = word.range.first; break }
-            else if (word.value == "END") cases--
+        for (word in Regex("\\b(CASE|WHEN|ELSE|END)\\b").findAll(sql)) when {
+            word.value == "CASE" -> cases++
+            cases == 0 -> return sql.substring(0, word.range.first)
+            word.value == "END" -> cases--
         }
-        rest.substring(0, end).also { assertTrue("'v')" in it || ".v')" in it, "a branch that reads no value: $it") }
+        return sql
+    }
+
+    /** Each kind of a fraction is cut where no ordinary `WHEN` takes it: a real nanosecond would be rounded by the store's cast. */
+    private fun cutsTheOthers(where: String, sql: String) {
+        val others = sql.substringAfterLast(ordinary)
+        for (kind in listOf("localdatetime", "datetime")) {
+            val test = "= '$kind' THEN "
+            assertTrue(test in others, "$where has no branch of a $kind: $sql")
+            assertTrue(cut in given(others.substringAfter(test)), "$where reads a $kind uncut: $sql")
+        }
     }
 
     private fun check(where: String, sql: String, kinds: Int) {
@@ -42,13 +56,12 @@ class TemporalFieldFastReadTest {
             assertFalse(cut in branch, "$where cuts an ordinary value: $branch")
             assertFalse("g_era(" in branch || "g_held(" in branch, "$where reads an ordinary value as one that may be BC: $branch")
         }
-        // The others are still cut: a real nanosecond would be rounded by the store's cast.
-        assertTrue(cut in sql.substringAfterLast(ordinary), "$where: $sql")
+        cutsTheOthers(where, sql)
     }
 
     @Test
     fun `a field of a stored value reads an ordinary one as it is, as a fragment and in a statement`() {
-        val fields = mapOf("dayOfWeek" to 3, "week" to 3, "quarter" to 3, "ordinalDay" to 3, "weekYear" to 3, "epochSeconds" to 3, "epochMillis" to 3)
+        val fields = mapOf("dayOfWeek" to 3, "week" to 3, "quarter" to 3, "ordinalDay" to 3, "weekYear" to 3, "dayOfQuarter" to 3, "weekDay" to 3, "dayOfQuarter" to 3, "weekDay" to 3, "epochSeconds" to 3, "epochMillis" to 3)
         for (compiler in compilers) for ((field, kinds) in fields) {
             val where = "${compiler::class.simpleName}, $field"
             check(where, compiler.value("n.at.$field", mapOf("n" to FragmentVariable.Node("n_"))).terms.single(), kinds)
@@ -69,7 +82,7 @@ class TemporalFieldFastReadTest {
                 assertFalse("g_held(" in branch, "$cypher reads an ordinary value as one that may be BC: $branch")
                 assertFalse("{1,3}" in branch, "$cypher reads the nanoseconds past an ordinary value's microsecond: $branch")
             }
-            assertTrue(cut in sql.substringAfterLast(ordinary), "$cypher: $sql")
+            cutsTheOthers(cypher, sql)
             assertFalse("regexp_match(CAST('" in sql, "$cypher parses the duration it was given as it runs: $sql")
         }
     }

@@ -102,8 +102,8 @@ class Temporals(
     /**
      * [cut], for a field: but [text] as it is where a test has told it is of a year from 1000 on ([ofKinds]), as that test
      * leaves out one past the microsecond. Cut, it would be another text than the one tested, so the test would be dropped and
-     * an ordinary date read as one that may be BC, up to seven times as slowly. A field reads it so on each store, and a moment
-     * moved by a duration where its SQL has room for the test's branch ([add]): the duration between two values has not.
+     * an ordinary date read as one that may be BC, up to seven times as slowly. A field reads it so on each store; [add] too, of a
+     * duration the statement writes, where its SQL has room for the test's branch. The duration between two values has not.
      */
     private fun cutForField(text: String): String = if (sql.readsAd(text)) text else cut(text)
 
