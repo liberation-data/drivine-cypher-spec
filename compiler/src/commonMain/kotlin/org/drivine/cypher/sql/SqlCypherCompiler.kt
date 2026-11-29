@@ -8338,16 +8338,25 @@ abstract class SqlCypherCompiler(
          * writes as a value of another kind ([Value.Json.known]) is refused, as Neo4j refuses it when it plans the statement. One
          * whose kind it leaves open, a property, a parameter's member or an item, read as a [predicate] (a WHERE, a CASE's WHEN,
          * NOT, XOR, a quantifier's condition) fails the statement by name as it runs where it turns out of another kind, as Neo4j
-         * fails it ("Don't know how to treat that as a predicate"), where it gave null (drivine4j#420): a number or a text. A list
-         * and a map are null as before, where Neo4j reads a list as true where it holds an item and false where it is empty, and a
-         * map as true (measured on 2026.10.1). Neo4j's AND and OR test no
+         * fails it ("Don't know how to treat that as a predicate"), where it gave null (drivine4j#420): a number, a text or a
+         * temporal value. A list is read as whether it holds an item, as Neo4j 2026.10.1 reads it, where it was null; a map, a node
+         * and a relationship are null still (drivine-cypher-spec#445). Neo4j's AND and OR test no
          * kind of a side they read (`n.v AND true` of 123 is 123), so a side of them is no predicate here, and is null.
          */
         fun bool(value: Value, predicate: Boolean = true): String = when (value) {
             is Value.Bool -> value.sql
             is Value.Json -> value.known?.takeIf { it != Value.Known.BOOLEAN }?.let { throw CompilerException("${it.noun.replaceFirstChar(Char::uppercase)} is not a condition, as in Neo4j.") }
                 ?: if (predicate && value.known == null && value.temporal == null) shared(comparable(value)) { (x) ->
-                    "CASE WHEN NOT ${isJsonNull(x)} AND ${typeOf(x)} IN ('number', 'string') THEN (${textFailure(NOT_A_CONDITION, typeOf(x))} IS NULL) ELSE ${boolOf(x)} END"
+                    // As Neo4j reads a value as a predicate as it runs: a list as whether it holds an item, and a temporal value (a
+                    // tag, here) as none (drivine-cypher-spec#445). A list known here to be one the statement makes, Neo4j refuses as
+                    // it plans: null, as before. One not known here (tail(), reduce(), a CASE of one) is read by what it holds. An
+                    // object with no tag is null too: a map, which is true on Neo4j, or a node or a relationship, which fails
+                    // there, and is held within a statement as the map of its properties, so the two can't be told apart.
+                    val made = value.list || value.itemsKnown != null
+                    val list = if (made) "" else "WHEN ${typeOf(x)} = 'array' THEN (${listSize(x)} > 0) "
+                    val untold = if (made) "${typeOf(x)} = 'array' OR ${typeOf(x)} = 'object'" else "${typeOf(x)} = 'object'"
+                    "CASE WHEN ${isJsonNull(x)} THEN NULL WHEN ${isTruth(x)} THEN ${boolOf(x)} $list" +
+                        "WHEN ($untold) AND ${tagKind(x)} IS NULL THEN NULL ELSE (${textFailure(NOT_A_CONDITION, typeOf(x))} IS NULL) END"
                 } else boolOf(comparable(value))
             else -> throw CompilerException("A node, a relationship or a path is not a condition.")
         }
