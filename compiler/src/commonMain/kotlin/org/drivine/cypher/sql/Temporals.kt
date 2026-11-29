@@ -99,6 +99,14 @@ class Temporals(
      */
     private fun cut(text: String): String = if (sql.cutsPastMicros) text else toMicros(text)
 
+    /**
+     * [cut], for a field: but [text] as it is where a test has told it is of a year from 1000 on ([ofKinds]), as that test
+     * leaves out one past the microsecond. Cut, it would be another text than the one tested, so the test would be dropped and
+     * an ordinary date read as one that may be BC, up to seven times as slowly. Only a field reads it so: in a duration added
+     * or worked out between two values, the test's branch makes the SQL too long.
+     */
+    private fun cutForField(text: String): String = if (sql.readsAd(text)) text else cut(text)
+
     /** The store's timestamp of the text [text] of [kind] on its wall clock, of a text [held] to the microsecond. */
     private fun local(text: String, kind: Temporal) = sql.local(held(text, listOf(kind)), kind)
 
@@ -590,10 +598,10 @@ class Temporals(
         // 1969-12-31T23:59:59.5Z is -500 milliseconds and 0 seconds, and 23:59:59.000000001Z -1000 and -1 (#442).
         val epoch = sql.epoch
         if (name == "epochSeconds" || name == "epochMillis") return shared(listOf(text)) { (t) ->
-            val moment = sql.utc(cut(t), kind)
-            val past = pastOf(t)
+            val moment = sql.utc(cutForField(t), kind)
+            val past = if (sql.readsAd(t)) "0" else pastOf(t)
             if (sql.exactTime) exactEpoch(moment, name, past)
-            else sql.floor("(${sql.secondsBetween(epoch, moment)} + $past * 0.000000001) * 1000").let { millis ->
+            else sql.secondsBetween(epoch, moment).let { if (past == "0") it else "($it + $past * 0.000000001)" }.let { sql.floor("$it * 1000") }.let { millis ->
                 if (name == "epochMillis") millis else "${sql.trunc}($millis / 1000)"
             }
         }.let { Field(it, text = false) }
@@ -601,7 +609,7 @@ class Temporals(
         textField(text, kind, name)?.let { return Field(it, text = false) }
         if (name == "year") sql.textYear(text, kind)?.let { return Field(it, text = false) }
         // A field read from the timestamp once is read where it is: bound, a stored date's year was a subquery for each row.
-        val local = sql.local(cut(text), kind)
+        val local = sql.local(cutForField(text), kind)
         return Field(if (name in READ_ONCE) clockField(local, name) else shared(listOf(local)) { (t) -> clockField(t, name) }, text = false)
     }
 
