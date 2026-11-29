@@ -64,7 +64,7 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     open val cutsPastMicros: Boolean = false
 
     /**
-     * Whether a moment moved by a duration has a branch of its own for an ordinary text ([knownAd]), as a field's read of one
+     * Whether a moment moved by a duration the statement writes has a branch of its own for an ordinary text ([knownAd]), as a field read
      * has: where the SQL of several moves has room for it, as Postgres's has and Oracle's hasn't (drivine-cypher-spec#449).
      */
     open val movesKnownAd: Boolean = false

@@ -103,12 +103,9 @@ class Temporals(
      * [cut], for a field: but [text] as it is where a test has told it is of a year from 1000 on ([ofKinds]), as that test
      * leaves out one past the microsecond. Cut, it would be another text than the one tested, so the test would be dropped and
      * an ordinary date read as one that may be BC, up to seven times as slowly. A field reads it so on each store, and a moment
-     * moved by a duration where its SQL has room for the test's branch ([cutForMove]): the duration between two values has not.
+     * moved by a duration where its SQL has room for the test's branch ([add]): the duration between two values has not.
      */
     private fun cutForField(text: String): String = if (sql.readsAd(text)) text else cut(text)
-
-    /** [cutForField], for a moment moved by a duration, on a store that reads one so there ([TemporalSql.movesKnownAd]). */
-    private fun cutForMove(text: String): String = if (sql.movesKnownAd) cutForField(text) else cut(text)
 
     /** The store's timestamp of the text [text] of [kind] on its wall clock, of a text [held] to the microsecond. */
     private fun local(text: String, kind: Temporal) = sql.local(held(text, listOf(kind)), kind)
@@ -729,27 +726,31 @@ class Temporals(
         // microsecond and the duration's seconds less theirs past it, and those of each are added beside the store's timestamp, a
         // microsecond carried into it where they come to one, and written after its six digits.
         // A text the compiler wrote holds six digits at most, and a duration written in the statement is read as it compiles.
-        val known = if (sql.movesKnownAd && sql.readsAd(text)) "0" else pastKnown(text)
         val knownDuration = durationPastOfLiteral(duration)
+        // An ordinary moment is read as it is where the duration is a literal, whose parts are no SQL to speak of: beside one
+        // that isn't, a branch of its own makes the SQL longer by a sixth, and what is taken of it longer (#448, #449).
+        val ordinary = sql.movesKnownAd && knownDuration != null && sql.readsAd(text)
+        fun read(t: String) = if (ordinary) t else cut(t)
+        val known = if (ordinary) "0" else pastKnown(text)
         if (known == "0" && knownDuration == "0") return written(shared(listOf(text, duration)) { (t, d) -> format(moved(sql.local(t, kind), d, sign), kind, offset(t, kind, kind)) })
         return shared(listOf(text, duration)) { (t, d) ->
             // Nothing past the duration's microsecond carries nothing: the value's nanoseconds are written after the moved timestamp.
             if (knownDuration == "0") return@shared shared(listOf(known ?: pastMicros(t))) { (pv) ->
-                formatPast(moved(sql.local(cutForMove(t), kind), d, sign), kind, offset(t, kind, kind), pv)
+                formatPast(moved(sql.local(read(t), kind), d, sign), kind, offset(t, kind, kind), pv)
             }
             shared(listOf(known ?: pastMicros(t), knownDuration ?: durationPast(d))) { (pv, pd) ->
                 // A store of exact time adds the value's nanoseconds with the duration's, carrying them itself, and cuts the moved
                 // timestamp to the microsecond: what it cut is their sum's nanoseconds past a microsecond, from 0 to 999.
                 if (sql.exactTime) return@shared shared(listOf("($pv ${if (sign < 0) "-" else "+"} $pd)")) { (total) ->
                     val less = if (sign < 0) "$pv" else "(-$pv)"
-                    formatPast(moved(sql.local(cutForMove(t), kind), d, sign, less = less), kind, offset(t, kind, kind), sql.mod("(${sql.mod(total, "1000")} + 1000)", "1000"))
+                    formatPast(moved(sql.local(read(t), kind), d, sign, less = less), kind, offset(t, kind, kind), sql.mod("(${sql.mod(total, "1000")} + 1000)", "1000"))
                 }
                 shared(listOf("($pv ${if (sign < 0) "-" else "+"} $pd)")) { (total) ->
                     shared(listOf("CASE WHEN $total >= 1000 THEN 1 WHEN $total < 0 THEN -1 ELSE 0 END")) { (carry) ->
                         // The microsecond carried goes with the duration's own: its time less the nanoseconds past its
                         // microsecond, and a microsecond more or less, of its sign.
                         val less = if (sign < 0) "($pd + 1000 * $carry)" else "($pd - 1000 * $carry)"
-                        formatPast(moved(sql.local(cutForMove(t), kind), d, sign, less = less), kind, offset(t, kind, kind), "($total - 1000 * $carry)")
+                        formatPast(moved(sql.local(read(t), kind), d, sign, less = less), kind, offset(t, kind, kind), "($total - 1000 * $carry)")
                     }
                 }
             }

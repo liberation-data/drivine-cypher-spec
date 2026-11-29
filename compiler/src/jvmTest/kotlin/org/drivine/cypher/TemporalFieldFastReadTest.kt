@@ -23,8 +23,17 @@ class TemporalFieldFastReadTest {
     private val cut = "[.][0-9]{6})[0-9]+"
     private val compilers = listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"))
 
-    /** What each ordinary `WHEN` of [sql] reads: from its test to the next `WHEN` of the kinds. */
-    private fun branches(sql: String) = sql.split(ordinary).drop(1).map { it.substringBefore(" WHEN ") }
+    /** What each ordinary `WHEN` of [sql] gives: from its `THEN` to where its own nesting ends, at the next `WHEN`, `ELSE` or `END`. */
+    private fun branches(sql: String) = sql.split(ordinary).drop(1).map { rest ->
+        var cases = 0
+        var end = rest.length
+        for (word in Regex("\\b(CASE|WHEN|ELSE|END)\\b").findAll(rest)) {
+            if (word.value == "CASE") cases++
+            else if (cases == 0) { end = word.range.first; break }
+            else if (word.value == "END") cases--
+        }
+        rest.substring(0, end).also { assertTrue("'v')" in it || ".v')" in it, "a branch that reads no value: $it") }
+    }
 
     private fun check(where: String, sql: String, kinds: Int) {
         val branches = branches(sql)
@@ -49,13 +58,27 @@ class TemporalFieldFastReadTest {
 
     @Test
     fun `a stored moment moved by a duration the statement writes reads an ordinary one as it is on Postgres, and parses no duration`() {
-        for (duration in listOf("P1DT2H", "P1M", "-PT0.5S")) for (sign in listOf("+", "-")) {
+        for (duration in listOf("P1DT2H", "P1M", "-PT0.5S", "PT0.000000001S")) for (sign in listOf("+", "-")) {
             val cypher = "MATCH (n:N) RETURN n.at $sign duration('$duration')"
             val sql = PostgresCypherCompiler("g").compile(cypher).sql
-            // Before 1000, or past the microsecond, it is cut as before: of a date, and a local and a zoned moment, three reads.
+            // Of a date, and a local and a zoned moment.
             assertEquals(3, branches(sql).size, "$cypher: $sql")
-            for (branch in branches(sql)) assertFalse(cut in branch || "g_held(" in branch, "$cypher cuts an ordinary value: $branch")
+            for (branch in branches(sql)) {
+                assertTrue("CAST(" in branch && "'v')" in branch, "$cypher reads no value: $branch")
+                assertFalse(cut in branch, "$cypher cuts an ordinary value: $branch")
+                assertFalse("g_held(" in branch, "$cypher reads an ordinary value as one that may be BC: $branch")
+                assertFalse("{1,3}" in branch, "$cypher reads the nanoseconds past an ordinary value's microsecond: $branch")
+            }
+            assertTrue(cut in sql.substringAfterLast(ordinary), "$cypher: $sql")
             assertFalse("regexp_match(CAST('" in sql, "$cypher parses the duration it was given as it runs: $sql")
+        }
+    }
+
+    @Test
+    fun `beside a duration the statement works out a stored moment has no branch of its own, which would make the SQL longer`() {
+        for (duration in listOf("duration({days: n.k})", "duration(\$d)")) {
+            val sql = PostgresCypherCompiler("g").compile("MATCH (n:N) RETURN n.at + $duration", mapOf("d" to "P1D")).sql
+            assertTrue(branches(sql).size <= 1, "$duration: ${branches(sql).size} branches")
         }
     }
 
