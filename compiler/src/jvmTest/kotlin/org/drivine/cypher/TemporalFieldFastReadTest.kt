@@ -61,7 +61,7 @@ class TemporalFieldFastReadTest {
 
     @Test
     fun `a field of a stored value reads an ordinary one as it is, as a fragment and in a statement`() {
-        val fields = mapOf("dayOfWeek" to 3, "week" to 3, "quarter" to 3, "ordinalDay" to 3, "weekYear" to 3, "dayOfQuarter" to 3, "weekDay" to 3, "dayOfQuarter" to 3, "weekDay" to 3, "epochSeconds" to 3, "epochMillis" to 3)
+        val fields = mapOf("dayOfWeek" to 3, "week" to 3, "quarter" to 3, "ordinalDay" to 3, "weekYear" to 3, "dayOfQuarter" to 3, "weekDay" to 3, "epochSeconds" to 3, "epochMillis" to 3)
         for (compiler in compilers) for ((field, kinds) in fields) {
             val where = "${compiler::class.simpleName}, $field"
             check(where, compiler.value("n.at.$field", mapOf("n" to FragmentVariable.Node("n_"))).terms.single(), kinds)
