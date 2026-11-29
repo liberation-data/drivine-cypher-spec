@@ -99,6 +99,14 @@ class Temporals(
      */
     private fun cut(text: String): String = if (sql.cutsPastMicros) text else toMicros(text)
 
+    /**
+     * [cut], for a field: but [text] as it is where a test has told it is of a year from 1000 on ([ofKinds]), as that test
+     * leaves out one past the microsecond. Cut, it would be another text than the one tested, so the test would be dropped and
+     * an ordinary date read as one that may be BC, up to seven times as slowly. A field reads it so on each store; [add] too, of a
+     * duration the statement writes, where its SQL has room for the test's branch. The duration between two values has not.
+     */
+    private fun cutForField(text: String): String = if (sql.readsAd(text)) text else cut(text)
+
     /** The store's timestamp of the text [text] of [kind] on its wall clock, of a text [held] to the microsecond. */
     private fun local(text: String, kind: Temporal) = sql.local(held(text, listOf(kind)), kind)
 
@@ -590,10 +598,10 @@ class Temporals(
         // 1969-12-31T23:59:59.5Z is -500 milliseconds and 0 seconds, and 23:59:59.000000001Z -1000 and -1 (#442).
         val epoch = sql.epoch
         if (name == "epochSeconds" || name == "epochMillis") return shared(listOf(text)) { (t) ->
-            val moment = sql.utc(cut(t), kind)
-            val past = pastOf(t)
+            val moment = sql.utc(cutForField(t), kind)
+            val past = if (sql.readsAd(t)) "0" else pastOf(t)
             if (sql.exactTime) exactEpoch(moment, name, past)
-            else sql.floor("(${sql.secondsBetween(epoch, moment)} + $past * 0.000000001) * 1000").let { millis ->
+            else sql.secondsBetween(epoch, moment).let { if (past == "0") it else "($it + $past * 0.000000001)" }.let { sql.floor("$it * 1000") }.let { millis ->
                 if (name == "epochMillis") millis else "${sql.trunc}($millis / 1000)"
             }
         }.let { Field(it, text = false) }
@@ -601,7 +609,7 @@ class Temporals(
         textField(text, kind, name)?.let { return Field(it, text = false) }
         if (name == "year") sql.textYear(text, kind)?.let { return Field(it, text = false) }
         // A field read from the timestamp once is read where it is: bound, a stored date's year was a subquery for each row.
-        val local = sql.local(cut(text), kind)
+        val local = sql.local(cutForField(text), kind)
         return Field(if (name in READ_ONCE) clockField(local, name) else shared(listOf(local)) { (t) -> clockField(t, name) }, text = false)
     }
 
@@ -718,27 +726,31 @@ class Temporals(
         // microsecond and the duration's seconds less theirs past it, and those of each are added beside the store's timestamp, a
         // microsecond carried into it where they come to one, and written after its six digits.
         // A text the compiler wrote holds six digits at most, and a duration written in the statement is read as it compiles.
-        val known = pastKnown(text)
         val knownDuration = durationPastOfLiteral(duration)
+        // An ordinary moment is read as it is where the duration is a literal, whose parts are no SQL to speak of: beside one
+        // that isn't, a branch of its own makes the SQL longer by a sixth, and what is taken of it longer (#448, #449).
+        val ordinary = sql.movesKnownAd && knownDuration != null && sql.readsAd(text)
+        fun read(t: String) = if (ordinary) t else cut(t)
+        val known = if (ordinary) "0" else pastKnown(text)
         if (known == "0" && knownDuration == "0") return written(shared(listOf(text, duration)) { (t, d) -> format(moved(sql.local(t, kind), d, sign), kind, offset(t, kind, kind)) })
         return shared(listOf(text, duration)) { (t, d) ->
             // Nothing past the duration's microsecond carries nothing: the value's nanoseconds are written after the moved timestamp.
             if (knownDuration == "0") return@shared shared(listOf(known ?: pastMicros(t))) { (pv) ->
-                formatPast(moved(sql.local(cut(t), kind), d, sign), kind, offset(t, kind, kind), pv)
+                formatPast(moved(sql.local(read(t), kind), d, sign), kind, offset(t, kind, kind), pv)
             }
             shared(listOf(known ?: pastMicros(t), knownDuration ?: durationPast(d))) { (pv, pd) ->
                 // A store of exact time adds the value's nanoseconds with the duration's, carrying them itself, and cuts the moved
                 // timestamp to the microsecond: what it cut is their sum's nanoseconds past a microsecond, from 0 to 999.
                 if (sql.exactTime) return@shared shared(listOf("($pv ${if (sign < 0) "-" else "+"} $pd)")) { (total) ->
                     val less = if (sign < 0) "$pv" else "(-$pv)"
-                    formatPast(moved(sql.local(cut(t), kind), d, sign, less = less), kind, offset(t, kind, kind), sql.mod("(${sql.mod(total, "1000")} + 1000)", "1000"))
+                    formatPast(moved(sql.local(read(t), kind), d, sign, less = less), kind, offset(t, kind, kind), sql.mod("(${sql.mod(total, "1000")} + 1000)", "1000"))
                 }
                 shared(listOf("($pv ${if (sign < 0) "-" else "+"} $pd)")) { (total) ->
                     shared(listOf("CASE WHEN $total >= 1000 THEN 1 WHEN $total < 0 THEN -1 ELSE 0 END")) { (carry) ->
                         // The microsecond carried goes with the duration's own: its time less the nanoseconds past its
                         // microsecond, and a microsecond more or less, of its sign.
                         val less = if (sign < 0) "($pd + 1000 * $carry)" else "($pd - 1000 * $carry)"
-                        formatPast(moved(sql.local(cut(t), kind), d, sign, less = less), kind, offset(t, kind, kind), "($total - 1000 * $carry)")
+                        formatPast(moved(sql.local(read(t), kind), d, sign, less = less), kind, offset(t, kind, kind), "($total - 1000 * $carry)")
                     }
                 }
             }
@@ -760,7 +772,7 @@ class Temporals(
     private fun pastIn(text: String): Int = PAST_DIGITS_REGEX.find(text)?.groupValues?.get(1)?.padEnd(3, '0')?.toInt() ?: 0
 
     /** The nanoseconds past the microsecond of the duration text [duration]'s seconds, of its sign, where it is a SQL literal: else null. */
-    private fun durationPastOfLiteral(duration: String): String? = LITERAL.matchEntire(duration)?.let { quoted ->
+    private fun durationPastOfLiteral(duration: String): String? = LITERAL.matchEntire(literalIn(duration))?.let { quoted ->
         val text = quoted.groupValues[1].replace("''", "'")
         val groups = Temporal.DURATION.regex.matchEntire(text)?.groupValues ?: return null
         val past = pastIn(groups[16])
@@ -918,8 +930,9 @@ class Temporals(
      * the store would work them out, so the SQL reads no regular expression of a text it was given.
      */
     private fun literalParts(text: String): Parts? {
-        if (text.length < 3 || !text.startsWith("'") || !text.endsWith("'") || text.drop(1).dropLast(1).contains('\'')) return null
-        val groups = Temporal.DURATION.regex.matchEntire(text.drop(1).dropLast(1))?.groupValues ?: return null
+        val quoted = literalIn(text)
+        if (quoted.length < 3 || !quoted.startsWith("'") || !quoted.endsWith("'") || quoted.drop(1).dropLast(1).contains('\'')) return null
+        val groups = Temporal.DURATION.regex.matchEntire(quoted.drop(1).dropLast(1))?.groupValues ?: return null
         fun part(group: Int) = groups[group].ifEmpty { "0" }.takeIf { Regex("-?[0-9]+([.][0-9]+)?").matches(it) }?.let(BigDecimal::parseString)
         val (y, mo, w, d, h, mi, sec) = listOf(3, 5, 7, 9, 12, 14, 16).map { part(it) ?: return null }
         val sign = if (groups[1] == "-") BigDecimal.ONE.negate() else BigDecimal.ONE
@@ -927,6 +940,14 @@ class Temporals(
         fun of(value: BigDecimal) = sql.number(literal((sign * value).toPlainString()))
         return Parts(of(y * BigDecimal.fromInt(12) + mo), of(w * BigDecimal.fromInt(7) + d), of(h * BigDecimal.fromInt(3600) + mi * BigDecimal.fromInt(60) + sec))
     }
+
+    /**
+     * The SQL literal in [text] where it is one written with its type, as Postgres writes a text whose type a function would
+     * not tell ([SqlCypherCompiler.textLiteralOf]): else [text]. Unseen, it would be parsed as the statement runs, by a regular
+     * expression for each part wherever the duration is read.
+     */
+    private fun literalIn(text: String): String =
+        if (text.startsWith(TYPED_LITERAL) && text.endsWith(" AS text)")) text.removePrefix("CAST(").removeSuffix(" AS text)") else text
 
     private operator fun <T> List<T>.component6() = this[5]
     private operator fun <T> List<T>.component7() = this[6]
@@ -1270,6 +1291,9 @@ class Temporals(
 
         /** [PAST_DIGITS], compiled once. */
         private val PAST_DIGITS_REGEX = Regex(PAST_DIGITS)
+
+        /** How a SQL text literal written with its type opens: see [literalIn]. */
+        private const val TYPED_LITERAL = "CAST('"
 
         /** A SQL text literal, its text in the group, each `'` written twice. */
         private val LITERAL = Regex("""'((?:[^']|'')*)'""")

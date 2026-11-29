@@ -63,6 +63,12 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
      */
     open val cutsPastMicros: Boolean = false
 
+    /**
+     * Whether a moment moved by a duration the statement writes has a branch of its own for an ordinary text ([knownAd]), as a field read
+     * has: where the SQL of several moves has room for it, as Postgres's has and Oracle's hasn't (drivine-cypher-spec#449).
+     */
+    open val movesKnownAd: Boolean = false
+
     /** Where [exactTime]: [timestamp] [days], [seconds] and [nanos] later, whole numbers each, the nanoseconds any number of them. */
     open fun addExactTime(timestamp: String, days: String, seconds: String, nanos: String): String =
         throw UnsupportedOperationException("This store adds a number of seconds: see addTime.")
@@ -185,7 +191,7 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     }
 
     /** Whether [text] is [knownAd] where the SQL being written reads it, which it then reads as a store reads ISO 8601. */
-    protected fun readsAd(text: String): Boolean = (text in ad).also { if (it) readAd = true }
+    fun readsAd(text: String): Boolean = (text in ad).also { if (it) readAd = true }
 
     /**
      * The SQL [block] writes, each of [derived] [knownAd] in it where [of] is: a value worked out of [of] whose year is after 0
