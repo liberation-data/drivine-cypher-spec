@@ -768,7 +768,7 @@ class Temporals(
     private fun pastIn(text: String): Int = PAST_DIGITS_REGEX.find(text)?.groupValues?.get(1)?.padEnd(3, '0')?.toInt() ?: 0
 
     /** The nanoseconds past the microsecond of the duration text [duration]'s seconds, of its sign, where it is a SQL literal: else null. */
-    private fun durationPastOfLiteral(duration: String): String? = LITERAL.matchEntire(duration)?.let { quoted ->
+    private fun durationPastOfLiteral(duration: String): String? = LITERAL.matchEntire(literalIn(duration))?.let { quoted ->
         val text = quoted.groupValues[1].replace("''", "'")
         val groups = Temporal.DURATION.regex.matchEntire(text)?.groupValues ?: return null
         val past = pastIn(groups[16])
@@ -926,8 +926,9 @@ class Temporals(
      * the store would work them out, so the SQL reads no regular expression of a text it was given.
      */
     private fun literalParts(text: String): Parts? {
-        if (text.length < 3 || !text.startsWith("'") || !text.endsWith("'") || text.drop(1).dropLast(1).contains('\'')) return null
-        val groups = Temporal.DURATION.regex.matchEntire(text.drop(1).dropLast(1))?.groupValues ?: return null
+        val quoted = literalIn(text)
+        if (quoted.length < 3 || !quoted.startsWith("'") || !quoted.endsWith("'") || quoted.drop(1).dropLast(1).contains('\'')) return null
+        val groups = Temporal.DURATION.regex.matchEntire(quoted.drop(1).dropLast(1))?.groupValues ?: return null
         fun part(group: Int) = groups[group].ifEmpty { "0" }.takeIf { Regex("-?[0-9]+([.][0-9]+)?").matches(it) }?.let(BigDecimal::parseString)
         val (y, mo, w, d, h, mi, sec) = listOf(3, 5, 7, 9, 12, 14, 16).map { part(it) ?: return null }
         val sign = if (groups[1] == "-") BigDecimal.ONE.negate() else BigDecimal.ONE
@@ -935,6 +936,14 @@ class Temporals(
         fun of(value: BigDecimal) = sql.number(literal((sign * value).toPlainString()))
         return Parts(of(y * BigDecimal.fromInt(12) + mo), of(w * BigDecimal.fromInt(7) + d), of(h * BigDecimal.fromInt(3600) + mi * BigDecimal.fromInt(60) + sec))
     }
+
+    /**
+     * The SQL literal in [text] where it is one written with its type, as Postgres writes a text whose type a function would
+     * not tell ([SqlCypherCompiler.textLiteralOf]): else [text]. Unseen, it would be parsed as the statement runs, by a regular
+     * expression for each part wherever the duration is read.
+     */
+    private fun literalIn(text: String): String =
+        if (text.startsWith(TYPED_LITERAL) && text.endsWith(" AS text)")) text.removePrefix("CAST(").removeSuffix(" AS text)") else text
 
     private operator fun <T> List<T>.component6() = this[5]
     private operator fun <T> List<T>.component7() = this[6]
@@ -1278,6 +1287,9 @@ class Temporals(
 
         /** [PAST_DIGITS], compiled once. */
         private val PAST_DIGITS_REGEX = Regex(PAST_DIGITS)
+
+        /** How a SQL text literal written with its type opens: see [literalIn]. */
+        private const val TYPED_LITERAL = "CAST('"
 
         /** A SQL text literal, its text in the group, each `'` written twice. */
         private val LITERAL = Regex("""'((?:[^']|'')*)'""")
