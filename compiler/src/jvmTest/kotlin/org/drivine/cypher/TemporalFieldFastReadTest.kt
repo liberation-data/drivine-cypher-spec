@@ -48,6 +48,18 @@ class TemporalFieldFastReadTest {
     }
 
     @Test
+    fun `a stored moment moved by a duration the statement writes reads an ordinary one as it is on Postgres, and parses no duration`() {
+        for (duration in listOf("P1DT2H", "P1M", "-PT0.5S")) for (sign in listOf("+", "-")) {
+            val cypher = "MATCH (n:N) RETURN n.at $sign duration('$duration')"
+            val sql = PostgresCypherCompiler("g").compile(cypher).sql
+            // Before 1000, or past the microsecond, it is cut as before: of a date, and a local and a zoned moment, three reads.
+            assertEquals(3, branches(sql).size, "$cypher: $sql")
+            for (branch in branches(sql)) assertFalse(cut in branch || "g_held(" in branch, "$cypher cuts an ordinary value: $branch")
+            assertFalse("regexp_match(CAST('" in sql, "$cypher parses the duration it was given as it runs: $sql")
+        }
+    }
+
+    @Test
     fun `an epoch read of an ordinary value reads no nanoseconds past the microsecond`() {
         for (compiler in compilers) for (field in listOf("epochSeconds", "epochMillis")) {
             val sql = compiler.value("n.at.$field", mapOf("n" to FragmentVariable.Node("n_"))).terms.single()
