@@ -237,6 +237,14 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     override fun elements(json: String, alias: String) = "jsonb_array_elements($json) WITH ORDINALITY $alias (item, item_no)"
 
+    /**
+     * Put after an empty list, a list is as it is, and any other value a list of one: `jsonb_array_elements` fails the statement
+     * for a value that is no list, and Postgres may read it for a row another condition leaves out. A value tested by its kind
+     * instead is read once for each time it is named, which made a wide row's read half as slow again. JSON's null is a list of
+     * null, which a reader of one that may be null tests beside.
+     */
+    override fun asList(json: String) = "'[]'::jsonb || ($json)"
+
     override fun itemAt(json: String, index: Int) = "($json -> $index)"
 
     override fun listSize(json: String) = "jsonb_array_length($json)"
