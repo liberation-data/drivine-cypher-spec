@@ -146,8 +146,6 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
             "json_insert($list, ${part.joinToString(", ") { "'$[#]', json($it)" }})"
         }
 
-    override fun listSize(json: String) = "json_array_length($json)"
-
     override fun tagKind(json: String) = "($json ->> '\$.\"\$t\"')"
 
     /** Its keys in the order SQLite's store writes an object's, by their text, so a tag worked out is the same text as one stored. */
