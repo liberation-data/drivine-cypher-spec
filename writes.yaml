@@ -2825,8 +2825,27 @@ cases:
         only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {i: 8, kind: 'd', v: date('2024-01-01')})"
       - only: [neo4j, sql]
-        cypher: "MATCH (n:CyWrite {i: 8}) RETURN ['x' IN n.v, date('2024-01-01') IN n.v, any(x IN n.v WHERE x = 'x'), none(x IN n.v WHERE x = 'x')]"
-        rows: [[false, true, false, true]]
+        cypher: "MATCH (n:CyWrite {i: 8}) RETURN ['x' IN n.v, any(x IN n.v WHERE x = 'x'), none(x IN n.v WHERE x = 'x')]"
+        rows: [[false, false, true]]
+      - note: "Not on SQLite, which reads the date's parts (#459)."
+        only: [neo4j, postgres, oracle]
+        cypher: "MATCH (n:CyWrite {i: 8}) RETURN date('2024-01-01') IN n.v"
+        rows: [true]
+      - note: "A null is in no null list."
+        only: [neo4j, sql]
+        cypher: "WITH null AS x, null AS s WHERE x IN s RETURN 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "UNWIND [null] AS x WITH x, x AS s WHERE x IN s RETURN 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH 1 AS k WHERE $p IN $q RETURN k"
+        parameters: {p: null, q: null}
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH 1 AS k WHERE $m.x IN $m.s RETURN k"
+        parameters: {m: {x: null, s: null}}
+        rows: []
       - only: [neo4j, sql]
         cypher: "RETURN 'x' IN $m.s"
         parameters: {m: {s: 'x'}}

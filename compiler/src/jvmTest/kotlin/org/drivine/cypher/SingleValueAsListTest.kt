@@ -57,6 +57,22 @@ class SingleValueAsListTest {
     }
 
     @Test
+    fun `a null is in no list that is JSON's null, though that is read as a list of null`() {
+        for ((cypher, given) in listOf(
+            "WITH null AS x, null AS s WHERE x IN s RETURN x" to emptyMap(),
+            "MATCH (n) WHERE null IN null RETURN n.i" to emptyMap(),
+            "MATCH (n) WHERE \$p IN \$q RETURN n.i" to mapOf("p" to null, "q" to null),
+            "MATCH (n) WHERE null IN \$m.s RETURN n.i" to mapOf("m" to mapOf("s" to null)),
+            "MATCH (n) WHERE \$m.x IN \$m.s RETURN n.i" to mapOf("m" to mapOf("x" to null, "s" to null)),
+        )) sql(cypher, given).let { assertTrue(asList in it && " AND NOT COALESCE(jsonb_typeof(" in it, "$cypher: $it") }
+        // A value that is there, or a property or an id, which is SQL's null where it is not, needs no test of it.
+        for (cypher in listOf("MATCH (n) WHERE 'x' IN \$m.s RETURN n.i", "MATCH (n) WHERE id(n) IN \$m.s RETURN n.i", "MATCH (n) WHERE n.k IN \$m.s RETURN n.i", "MATCH (n) WHERE null IN n.v RETURN n.i")) {
+            val sql = sql(cypher, mapOf("m" to mapOf("s" to null)))
+            assertTrue(asList in sql && "jsonb_typeof" !in sql, "$cypher: $sql")
+        }
+    }
+
+    @Test
     fun `a list the statement makes or is given is read as it is`() {
         for ((cypher, given) in listOf(
             "MATCH (n) WHERE n.v IN ['a', n.w] RETURN n.i" to emptyMap(),

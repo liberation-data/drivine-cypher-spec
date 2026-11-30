@@ -5878,10 +5878,14 @@ abstract class SqlCypherCompiler(
          * statement makes a list may be JSON's null, as an item of `[['a'], null]` is: it is read as it is only where the SQL
          * around it has tested it for null ([tested]), or it is a list of ids, whose null is SQL's.
          */
-        private fun itemsRead(list: Value, written: Expression, json: String, alias: String, tested: Boolean = true): String {
+        private fun itemsRead(list: Value, written: Expression, json: String, alias: String, tested: Boolean = true) =
+            elementsOf(list, listRead(list, written, json, tested), alias)
+
+        /** The JSON [json] whose items [itemsRead] reads: as it is, or [asList]. */
+        private fun listRead(list: Value, written: Expression, json: String, tested: Boolean): String {
             val known = list is Value.Entities || tested && (isList(list) || (list as? Value.Json)?.known == Value.Known.LIST) || written is Expression.ListLiteral ||
                 (written as? Expression.Function)?.name?.lowercase() in LIST_FUNCTIONS || (written as? Expression.Parameter)?.let { parameterTree(it.name)?.isArray } == true
-            return elementsOf(list, if (known) json else asList(json), alias)
+            return if (known) json else asList(json)
         }
 
         /**
@@ -7485,7 +7489,9 @@ abstract class SqlCypherCompiler(
                 val i = alias("i")
                 // But JSON's null is equal as JSON to an item that is, so a value that may be JSON's null (not a property read from
                 // the store, which is SQL's null where it is not there) is in a list that may hold a null only where it is not null.
-                val nullable = !within && id == null && !present(binary.left) && !stored(binary.left, scope) && holdsNull("x") != null
+                // A list that may be JSON's null, read as a list of it (see asList), may hold a null too, though a list it is holds none.
+                val ofNull = !present(binary.right) && idKey(binary.left, scope) == null && !stored(binary.right, scope) && listRead(right, binary.right, list, tested = false) != list
+                val nullable = (!within || ofNull) && id == null && !present(binary.left) && !stored(binary.left, scope) && holdsNull("x") != null
                 if (!nullable) return if (test == null) found(list, x, i, tested = false) else sharedCompared(list, x) { (l, v) -> found(l, v, i, tested = false) }
                 return sharedCompared(list, x) { (l, v) -> "(${found(l, v, i, tested = false)} AND NOT ${isJsonNull(v)})" }
             }
