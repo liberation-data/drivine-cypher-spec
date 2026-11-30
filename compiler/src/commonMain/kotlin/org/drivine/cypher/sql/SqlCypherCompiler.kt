@@ -5873,9 +5873,13 @@ abstract class SqlCypherCompiler(
         /** The items of the JSON list [json], the value [list], as rows named [alias]: by [temporalElements] where it holds temporal values at any depth. */
         private fun elementsOf(list: Value, json: String, alias: String) = elements(json, alias, temporal = holdsTemporals(list))
 
-        /** [elementsOf] the value [list], written as [written], read as a list ([asList]) where it isn't known to be one. */
-        private fun itemsRead(list: Value, written: Expression, json: String, alias: String): String {
-            val known = isList(list) || (list as? Value.Json)?.known == Value.Known.LIST || written is Expression.ListLiteral ||
+        /**
+         * [elementsOf] the value [list], written as [written], read as a list ([asList]) where it isn't known to be one. One the
+         * statement makes a list may be JSON's null, as an item of `[['a'], null]` is: it is read as it is only where the SQL
+         * around it has tested it for null ([tested]), or it is a list of ids, whose null is SQL's.
+         */
+        private fun itemsRead(list: Value, written: Expression, json: String, alias: String, tested: Boolean = true): String {
+            val known = list is Value.Entities || tested && (isList(list) || (list as? Value.Json)?.known == Value.Known.LIST) || written is Expression.ListLiteral ||
                 (written as? Expression.Function)?.name?.lowercase() in LIST_FUNCTIONS || (written as? Expression.Parameter)?.let { parameterTree(it.name)?.isArray } == true
             return elementsOf(list, if (known) json else asList(json), alias)
         }
@@ -7466,8 +7470,8 @@ abstract class SqlCypherCompiler(
                 else -> equals(item, value)
             }
             /** Whether an item of the list [l], read as [i], is equal to the value [v], and [v] meets the store's test where it has one. */
-            fun found(l: String, v: String, i: String): String {
-                val exists = "EXISTS (${predicateQuery("SELECT 1 FROM ${itemsRead(right, binary.right, l, i)} WHERE ${matches(item(i), v)}")})"
+            fun found(l: String, v: String, i: String, tested: Boolean = true): String {
+                val exists = "EXISTS (${predicateQuery("SELECT 1 FROM ${itemsRead(right, binary.right, l, i, tested)} WHERE ${matches(item(i), v)}")})"
                 return test?.let { "(${it(v)} AND $exists)" } ?: exists
             }
             val within = isFlat(right)
@@ -7482,8 +7486,8 @@ abstract class SqlCypherCompiler(
                 // But JSON's null is equal as JSON to an item that is, so a value that may be JSON's null (not a property read from
                 // the store, which is SQL's null where it is not there) is in a list that may hold a null only where it is not null.
                 val nullable = !within && id == null && !present(binary.left) && !stored(binary.left, scope) && holdsNull("x") != null
-                if (!nullable) return if (test == null) found(list, x, i) else sharedCompared(list, x) { (l, v) -> found(l, v, i) }
-                return sharedCompared(list, x) { (l, v) -> "(${found(l, v, i)} AND NOT ${isJsonNull(v)})" }
+                if (!nullable) return if (test == null) found(list, x, i, tested = false) else sharedCompared(list, x) { (l, v) -> found(l, v, i, tested = false) }
+                return sharedCompared(list, x) { (l, v) -> "(${found(l, v, i, tested = false)} AND NOT ${isJsonNull(v)})" }
             }
             // A value that may be null, in a list that is not and holds none: in where an item is equal, null where the value is
             // null, else not, written so the store still answers the first as it did, as a semi-join.
@@ -8620,10 +8624,10 @@ abstract class SqlCypherCompiler(
         /** How many lists deep `toString()` writes a list read as the statement runs: see `itemText`. */
         const val TEXT_DEPTH = 3
 
-        /** What `toInteger()` of a list fails with as the statement runs, before the kind of JSON the list is, as Neo4j fails it (drivine4j#420). */
         /** The functions that give a list, or null, whatever they are given. */
         private val LIST_FUNCTIONS = setOf("labels", "keys", "range", "split")
 
+        /** What `toInteger()` of a list fails with as the statement runs, before the kind of JSON the list is, as Neo4j fails it (drivine4j#420). */
         const val INTEGER_OF_LIST = "toInteger() takes a truth value, an integer, a float or a text, not a list, as in Neo4j. Its JSON is an"
 
         /** What a map, a node or a relationship read by a number fails with, before its kind: see listItem. */

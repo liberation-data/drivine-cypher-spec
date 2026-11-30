@@ -25,14 +25,35 @@ class SingleValueAsListTest {
             "MATCH (n) RETURN any(x IN n.v WHERE x = 1), all(x IN n.v WHERE x = 1), none(x IN n.v WHERE x = 1), single(x IN n.v WHERE x = 1)",
             "MATCH (n) RETURN [x IN n.v | x]",
             "UNWIND ['x', ['x']] AS s RETURN 'x' IN s",
+            "MATCH (n) WHERE NOT 'x' IN n.v RETURN n.i",
+            "MATCH (n) WHERE n.i = 1 OR 'x' IN n.v RETURN n.i",
+            "MATCH (n) RETURN null IN n.v, [1, null] IN n.v",
+            "MATCH (n) RETURN [x IN n.v WHERE x = 1], {a: n} IN n.v",
         )) {
             val sql = sql(cypher)
             // Each read of a list's items but an UNWIND's own, which makes a list of one itself.
             val reads = sql.split("jsonb_array_elements(").drop(1)
             assertTrue(reads.any { it.startsWith(asList) }, "$cypher: $sql")
             assertFalse(reads.any { it.startsWith("(n") }, "$cypher: $sql")
+            assertTrue(reads.all { it.startsWith(asList) || it.startsWith("CASE WHEN jsonb_typeof(") }, "$cypher: $sql")
         }
+        val entry = sql("RETURN 'x' IN \$m.s", mapOf("m" to mapOf("s" to "x")))
+        assertTrue("jsonb_array_elements($asList" in entry, entry)
         assertTrue("jsonb_typeof" !in sql("MATCH (n) WHERE 'x' IN n.v RETURN n.i"), "read once: ${sql("MATCH (n) WHERE 'x' IN n.v RETURN n.i")}")
+    }
+
+    @Test
+    fun `a list of lists' item, which may be JSON's null, is read as a list where no CASE tests it`() {
+        for (cypher in listOf(
+            "UNWIND [['a'], null] AS s WITH s WHERE 'a' IN s RETURN s",
+            "UNWIND [['a'], null] AS s WITH s WHERE NOT (s = [] OR 'a' IN s) OR 'a' IN s RETURN s",
+            "RETURN [s IN [['a'], null] WHERE 'a' IN s]",
+            "MATCH (n) WHERE 'a' IN [['a'], null][n.i] RETURN n.i",
+            "MATCH (n) UNWIND [CASE WHEN n.i < 2 THEN ['a'] END] AS s WITH s WHERE 'a' IN s RETURN s",
+        )) assertTrue("jsonb_array_elements($asList" in sql(cypher), "$cypher: ${sql(cypher)}")
+        // One the SQL tests for null before it reads it is read as it is.
+        val tested = sql("UNWIND [['a'], null] AS s RETURN 'a' IN s")
+        assertFalse(asList in tested, tested)
     }
 
     @Test
@@ -43,6 +64,8 @@ class SingleValueAsListTest {
             "MATCH (n) RETURN [x IN \$l | x], any(x IN \$l WHERE x = n.v)" to mapOf("l" to listOf("a", "b")),
             "MATCH (n) WITH collect(n.v) AS l RETURN 'x' IN l, [x IN l | x]" to emptyMap(),
             "MATCH (n) RETURN [x IN keys(n) | x]" to emptyMap(),
+            "MATCH (n) WHERE 'x' IN keys(n) RETURN n.i" to emptyMap(),
+            "MATCH (n) WITH collect(n) AS l MATCH (m) WHERE m IN l RETURN m.i" to emptyMap(),
         )) assertFalse(asList in sql(cypher, given), "$cypher: ${sql(cypher, given)}")
     }
 }

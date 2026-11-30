@@ -2816,6 +2816,18 @@ cases:
         cypher: "UNWIND [null, ['x'], 'x'] AS s RETURN [x IN s | x]"
         rows: [null, [x], [x]]
       - only: [neo4j, sql]
+        cypher: "UNWIND [['a'], null] AS s WITH s WHERE 'a' IN s RETURN s"
+        rows: [[a]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['a'], null] AS s WITH s WHERE NOT 'b' IN s RETURN s"
+        rows: [[a]]
+      - note: "A date is a list of one, too."
+        only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {i: 8, kind: 'd', v: date('2024-01-01')})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {i: 8}) RETURN ['x' IN n.v, date('2024-01-01') IN n.v, any(x IN n.v WHERE x = 'x'), none(x IN n.v WHERE x = 'x')]"
+        rows: [[false, true, false, true]]
+      - only: [neo4j, sql]
         cypher: "RETURN 'x' IN $m.s"
         parameters: {m: {s: 'x'}}
         rows: [true]
