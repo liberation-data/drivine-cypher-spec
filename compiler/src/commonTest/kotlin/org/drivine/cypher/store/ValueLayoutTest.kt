@@ -88,6 +88,34 @@ class ValueLayoutTest {
         )
     }
 
+    @Test
+    fun aHostsOwnMapsReadTypedKeepEachTemporalsKindAndTagAMapOfItsOwnDollarT() {
+        // Typed, as read typed gives the tree: a tag {"$t", "v"} without its key, at any depth, and a map whose own key is $t
+        // (held escaped, $$t) {"$t": "map", "v": …}, so it isn't taken for a tag; a text that looks like a date stays a text.
+        val held = mapOf(
+            "d" to ValueLayout.tagMap(Temporal.DATE, "2024-02-29"),
+            "l" to listOf(ValueLayout.tagMap(Temporal.LOCAL_DATE_TIME, "2024-02-29T12:00:00"), "2024-02-29"),
+            "m" to mapOf("\$\$t" to "date", "v" to "x"),
+            "u" to ValueLayout.tagMap(Temporal.DURATION, "P1Y2M3DT4H5M6.7S"),
+        )
+        assertEquals(
+            mapOf(
+                "d" to mapOf("\$t" to "date", "v" to "2024-02-29"),
+                "l" to listOf(mapOf("\$t" to "localdatetime", "v" to "2024-02-29T12:00:00"), "2024-02-29"),
+                "m" to mapOf("\$t" to "map", "v" to mapOf("\$t" to "date", "v" to "x")),
+                "u" to mapOf("\$t" to "duration", "v" to "P1Y2M3DT4H5M6.7S"),
+            ),
+            ValueLayout.readValue(held, typed = true),
+        )
+        // Typed, a host's map of a tag reads as the tree read typed reads the tag, for every kind.
+        for (kind in Temporal.entries) {
+            val text = mapOf(Temporal.DATE to "2024-01-01", Temporal.LOCAL_TIME to "10:00:00", Temporal.TIME to "10:00:00+02:00",
+                Temporal.LOCAL_DATE_TIME to "2024-01-01T10:00:00", Temporal.DATE_TIME to "2024-01-01T10:00:00+02:00", Temporal.DURATION to "PT1H")[kind] ?: continue
+            val tree = ValueLayout.read(ValueLayout.tag(kind, text), typed = true)
+            assertEquals(mapOf("\$t" to tree["\$t"]!!.textValue(), "v" to tree["v"]!!.textValue()), ValueLayout.readValue(ValueLayout.tagMap(kind, text), typed = true), "$kind")
+        }
+    }
+
     /**
      * What a library may read without asking [ValueLayout.read]: Drivine for TypeScript reads a column whose JSON text holds
      * neither `"$` nor `\u0024` as it is, and asks the module only of the others, as a call of it costs some twenty times a
