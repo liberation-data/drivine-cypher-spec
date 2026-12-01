@@ -534,7 +534,8 @@ of its own, so the three libraries read rows, key a temporal value and judge a g
   host writes it into a tag of its own (`{"$t", "v", "s"}`) where it builds a stored value itself. `host.yaml`'s keys pin it.
 - **`layout`** is asked on the graph's first connection, before anything is made in it: before the store's `ensuring` or `ddl` and the stamp's `prepare`, which make this layout's lock table, the evidence the verdict reads. A graph with no table of nodes yet is new, and asks nothing. It judges a graph by its stamps' layouts (as `readStamps` gives them), whether it holds a node other than
   Drivine's own (`foreignNodes`), and the objects `layoutObjects` listed. The engine is named as a stamp names it
-  (`POSTGRES`, not `postgres`), and a stamp's `layout` is a whole number, its text, or null. The answer is one of:
+  (`POSTGRES`, not `postgres`), and a stamp's `layout` is given as the store holds it: one that is no whole number from 1, or its text, or null, is
+  refused, naming it (#479). The answer is one of:
   - `{"verdict": "current"}`: use the graph;
   - `{"verdict": "stamp", "drops": [...], "assign": false, "parameters": {...}}`: run the drops, then `restampLayout` with
     the parameters, then read the stamps back, list the objects again, and ask again. Where `assign` is true, the graph has no stamp to give the layout:
