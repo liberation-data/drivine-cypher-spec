@@ -38,6 +38,13 @@ actual fun platformTemporal(value: Any): Temporal? = when (value) {
     else -> null
 }
 
+actual fun platformOwn(value: Any): Boolean = when (value) {
+    is Map<*, *>, is Iterable<*> -> value.javaClass.name.let { it.startsWith("java.util.") || it.startsWith("kotlin.") }
+    is Array<*> -> true
+    is UUID -> true
+    else -> value.javaClass.name.let { it.startsWith("java.time.") || it == "java.math.BigDecimal" || it == "java.math.BigInteger" || it == "java.util.Date" }
+}
+
 actual fun jvmDoubleText(value: Double): String = value.toString()
 actual fun jvmFloatText(value: Float): String = value.toString()
 

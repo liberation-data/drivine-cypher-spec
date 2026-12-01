@@ -193,6 +193,14 @@ expect fun platformTree(value: Any): JsonNode?
 expect fun platformTemporal(value: Any): org.drivine.cypher.sql.Temporal?
 
 /**
+ * Whether [value], which is no type of Kotlin's the compiler reads itself, is of a class of the platform's own whose JSON every
+ * host writes alike and holds no float but those of its items: a collection, a map or an array of the platform's, a decimal, a
+ * temporal value or a UUID. Any other is the application's, which only the host's encoder says what is: see
+ * [org.drivine.cypher.store.StoreValues.holdsNonFinite].
+ */
+expect fun platformOwn(value: Any): Boolean
+
+/**
  * [value] as the JVM's `Double.toString` writes it, as Jackson writes a double: the JVM's own, and elsewhere
  * [org.drivine.cypher.number.DoubleText].
  */

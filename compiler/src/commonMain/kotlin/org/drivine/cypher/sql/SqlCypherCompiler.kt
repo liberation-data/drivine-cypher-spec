@@ -369,7 +369,7 @@ abstract class SqlCypherCompiler(
         // an aggregate, a randomUUID() a statement makes first for each row, and every other form are refused by name.
         FragmentForms.check(item.expression, cypher, variables.keys)
         // As a statement that reads sets them, so the fragment is written as that statement's WHERE or ORDER BY would be.
-        val given = parameters.values.any { holdsNonFinite(it) }
+        val given = parameters.values.any { holdsNonFinite(it, encoder) }
         nonFinite = given || (nonFiniteWorkedOut(false) && (worksOutNonFinite(query, parameters) || (infinitiesStored && worksOutNaN(query, parameters))))
         nanWorkedOut = given || worksOutNonFinite(query, parameters) || worksOutNaN(query, parameters)
         idsAtMost(mostIds(query))
@@ -443,7 +443,7 @@ abstract class SqlCypherCompiler(
     private fun checked(query: Query, parameters: Map<String, Any?>): CompiledCypher {
         // An aggregate in a WHERE, or in the ORDER BY of a projection that neither aggregates nor is DISTINCT, too.
         Aggregates(::isAggregate, ::children).check(query)
-        val given = parameters.values.any { holdsNonFinite(it) }
+        val given = parameters.values.any { holdsNonFinite(it, encoder) }
         val writes = query.unions.isEmpty() && query.clauses.any(::writes)
         nonFinite = given || (nonFiniteWorkedOut(writes) && (worksOutNonFinite(query, parameters) || (infinitiesStored && worksOutNaN(query, parameters))))
         nanWorkedOut = given || worksOutNonFinite(query, parameters) || worksOutNaN(query, parameters)
@@ -3586,6 +3586,13 @@ abstract class SqlCypherCompiler(
             }
         }
 
+        /** Whether the parameter's value [given] may be NaN, as the host's encoder writes it: one that is a list or a map isn't, though it holds it. */
+        private fun bareNaNGiven(given: Any?): Boolean = when (given) {
+            null, is String, is Boolean, is Map<*, *>, is Iterable<*>, is Array<*> -> false
+            is Number -> given.toDouble().isNaN()
+            else -> holdsNonFinite(given, encoder, Double::isNaN)
+        }
+
         /**
          * Fails the statement where a property in [properties], the map a `MERGE` makes a [made] with, now in [VALUE], is null or
          * NaN, as Neo4j fails it: it is equal to nothing, so no `MERGE` would find what this one makes, and each would make
@@ -3596,7 +3603,7 @@ abstract class SqlCypherCompiler(
             // Tested in one step, which numbers the first that fails: each is then raised where its number is found. One the
             // statement writes, or a parameter bound to a value other than NaN, is tested for neither, so is no cost.
             val refusals = properties.entries.filterNot { (_, written) ->
-                present(written) && (written !is Expression.Parameter || (parameters.value(written.name) as? Number)?.toDouble()?.isNaN() != true)
+                present(written) && (written !is Expression.Parameter || !bareNaNGiven(parameters.value(written.name)))
             }.flatMap { (key, _) ->
                 val value = propertyOf(VALUE, key)
                 listOfNotNull(isJsonNull(value) to "null", writtenNaN(value)?.let { it to "NaN" }).map { (test, what) ->
@@ -8639,6 +8646,10 @@ abstract class SqlCypherCompiler(
          * default NaN or an infinity. See [StoreValues.holdsNonFinite].
          */
         fun holdsNonFinite(value: Any?, nonFinite: (Double) -> Boolean = { !it.isFinite() }): Boolean = StoreValues.holdsNonFinite(value, nonFinite)
+
+        /** [holdsNonFinite] of [value] as [encoder] writes it: see [StoreValues.holdsNonFinite]. */
+        fun holdsNonFinite(value: Any?, encoder: CypherEncoder?, nonFinite: (Double) -> Boolean = { !it.isFinite() }): Boolean =
+            StoreValues.holdsNonFinite(value, encoder, nonFinite)
 
         /**
          * The most arguments a function takes on Postgres, and on the SQLite Drivine ships: a list or a map written by one

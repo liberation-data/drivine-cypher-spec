@@ -586,7 +586,7 @@ class OracleCypherCompiler(
      * [jsonEquals] (#409).
      */
     override fun givenEquals(x: String, y: String, given: Any): String {
-        if (holdsNonFinite(given, Double::isNaN)) return jsonEquals(x, y)
+        if (holdsNonFinite(given, encoder, Double::isNaN)) return jsonEquals(x, y)
         // A whole number from 2^53 on, a float or an integer, by the exact key an index holds a number by: Oracle compares a NUMBER
         // with a binary double as a double, so 2^53 + 1 was equal to the float 2^53 (#161). Below it, every integer is a double's.
         val past = (given as? Double)?.let { it == kotlin.math.floor(it) && kotlin.math.abs(it) >= EXACT_DOUBLES } ?: (given is Long && (given >= EXACT_DOUBLES || given <= -EXACT_DOUBLES))
@@ -665,7 +665,7 @@ class OracleCypherCompiler(
      * item is then compared as [jsonEquals] compares them, which finds NaN equal to nothing (#409).
      */
     override fun givenItemsTest(items: List<Any?>): ((String) -> String)? =
-        if (asJson || !items.all { it == null || readShort(it) && !holdsNonFinite(it, Double::isNaN) }) null else { value -> "(${shortOrNoText(value)})" }
+        if (asJson || !items.all { it == null || readShort(it) && !holdsNonFinite(it, encoder, Double::isNaN) }) null else { value -> "(${shortOrNoText(value)})" }
 
     /** Not in a statement that writes, nor in the step of a `reduce()`, which compare as before (see [asJson]). */
     override val givenItemsDecided get() = !asJson
@@ -675,7 +675,7 @@ class OracleCypherCompiler(
      * equal as JSON hold NaN only where both do. Tested, a stored text past 32 KB was taken out as JSON (#475).
      */
     override fun givenItemEquals(item: String, value: String, items: List<Any?>) =
-        jsonEquals(item, value, oneNaNFree = items.none { holdsNonFinite(it, Double::isNaN) })
+        jsonEquals(item, value, oneNaNFree = items.none { holdsNonFinite(it, encoder, Double::isNaN) })
 
     /** [equal], a comparison of [json] with a value, but false where [json] is or holds NaN, which is equal to nothing (#409). */
     private fun notNaN(equal: String, json: String) = "($equal AND NOT ${holdsNaN(json)})"
