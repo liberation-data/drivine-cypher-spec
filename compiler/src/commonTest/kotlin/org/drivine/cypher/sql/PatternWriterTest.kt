@@ -89,13 +89,38 @@ class PatternWriterTest {
             assertEquals(if (expected == null) setOf("_cy_p") else setOf("_cyp_p"), compiled.parameters.keys)
         }
         val literal = OracleCypherCompiler("g").compile("MATCH (n:A) WHERE n.x =~ '[\\\\d]+' RETURN n.x", emptyMap())
-        assertTrue("'[[:digit:]]+'" in literal.sql && literal.parameters.isEmpty(), literal.sql)
+        assertTrue("[[:digit:]]+" in literal.sql && literal.parameters.isEmpty(), literal.sql)
         // Bound as it is too where the statement reads it elsewhere.
         assertEquals(setOf("_cy_p", "_cyp_p"), OracleCypherCompiler("g").compile("$statement, \$p AS p", mapOf("p" to "[\\d]")).parameters.keys)
         // A statement that writes binds every parameter as one object, which holds only the caller's: the pattern is written in it.
         val write = OracleCypherCompiler("g").compile("MATCH (n:A) WHERE n.x =~ \$p SET n.y = 1", mapOf("p" to "[\\d]"))
-        assertTrue("'[[:digit:]]'" in write.sql, write.sql)
+        assertTrue("[[:digit:]]" in write.sql, write.sql)
         assertFalse("_cyp_" in SqliteCypherCompiler("g").compile(statement, mapOf("p" to "[\\d]\\b")).sql)
+    }
+
+    @Test
+    fun aLineBreakWrittenIsNoneOfTheSqlsLinesWhichAreIndented() {
+        for (compiler in listOf(OracleCypherCompiler("g"), PostgresCypherCompiler("g"))) {
+            for ((statement, parameters) in listOf(
+                "MATCH (n:A) WHERE n.x =~ '\\\\R' WITH n.x AS x RETURN x LIMIT 3" to emptyMap(), "MATCH (n:A) WHERE n.x =~ '\\\\R' RETURN n.x UNION MATCH (n:B) RETURN n.x" to emptyMap(),
+                "MATCH (n:A) WHERE n.x =~ \$p SET n.y = 1" to mapOf("p" to "\\R"), "MATCH (n:A) WHERE n.x =~ \$p SET n.y = 1" to mapOf("p" to "[\\x0a-\\x0d]"),
+            )) {
+                val sql = compiler.compile(statement, parameters).sql
+                assertFalse('\r' in sql, sql)
+                assertTrue("\\n-\\r" in sql, sql)
+            }
+        }
+    }
+
+    @Test
+    fun aLongPatternOrADeepOneIsReadInItsLength() {
+        val long = "[^a]+".repeat(20_000)
+        assertNull(oracle(long))
+        assertEquals("(?:[^a]|\\n)+".repeat(20_000), postgres(long))
+        assertEquals("[a]", postgres("[".repeat(100) + "a" + "]".repeat(100)))
+        for (store in PatternWriter.Dialect.entries) {
+            assertTrue("more than 100 classes" in PatternWriter.written("[".repeat(50_000) + "a" + "]".repeat(50_000), store).refusal.orEmpty())
+        }
     }
 
     @Test

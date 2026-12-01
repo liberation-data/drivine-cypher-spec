@@ -966,7 +966,7 @@ written over compiles as it is (drivine-cypher-spec#504, #506).
 - **Refused as the statement is compiled**, by name, where the store has nothing that reads it so:
   - on both, an intersection of classes (`&&`), a negated class within a class, a negated class that holds a negated one and
     more (`[^\P{Alpha}b]`, and on Oracle `[^\Wa]`), `\p{…}` by another name, `\G`, `\X`, `\N`, `\b{…}`, U+0000 and half
-    of a surrogate pair, and under `(?x)` a range with a space in it, a space after a class's `&`, between `(` and `?` or in an escape;
+    of a surrogate pair, more than 100 classes within a class, and under `(?x)` a range with a space in it, a space after a class's `&`, between `(` and `?` or in an escape;
   - on Oracle, `\b` and `\B`, `^` under `(?m)` but as the first character and `$` but as the last, or either beside an
     alternative, a possessive quantifier, and a class written as alternatives (`[\s\S]`) or `\R` beside a backreference, besides its groups (#242), and a repeated `\R`.
 - **Refused as the statement runs**, in a pattern it works out (`$a + $b`, a property), which can't be written over:

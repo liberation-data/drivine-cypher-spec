@@ -6880,10 +6880,10 @@ abstract class SqlCypherCompiler(
             }
         }
 
-        /** The JSON of the pattern [written], which [given] was written over as: bound beside it where it is bound ([Parameters.derived]), else a literal. */
+        /** The JSON of the pattern [written], which [given] was written over as: bound beside it where it is bound ([Parameters.derived]), else a literal, as JSON: a line break is escaped there, and the SQL's lines are indented. */
         private fun writtenJson(given: Expression, written: String): String {
             val marker = (given as? Expression.Parameter)?.let { parameters.pattern(it.name, written) }
-            return scalar(marker?.let(::textOfMarker) ?: textLiteralOf(written))
+            return marker?.let { scalar(textOfMarker(it)) } ?: literalJson(written)
         }
 
         /**

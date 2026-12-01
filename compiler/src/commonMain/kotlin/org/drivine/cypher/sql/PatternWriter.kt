@@ -38,6 +38,10 @@ internal class PatternWriter private constructor(private val given: String, priv
     private var multiline = false
     private var backreferences = false
 
+    /** Where what is written ended when a quantifier was last written, or -1, and when the `{` of one was. */
+    private var quantified = -1
+    private var counted = -1
+
     /** Where what is written ended when a backreference was last written, or -1. */
     private var referenced = -1
 
@@ -88,9 +92,15 @@ internal class PatternWriter private constructor(private val given: String, priv
                 // Two pieces x set apart that would be read as one without it.
                 if (comments && c == '?' && out.length == opened && pattern[i - 1] != '(') refuse("a space between ( and ? under the flag x", "which is read its own way")
                 // Oracle reads it as a quantifier of a quantifier; Postgres refuses it.
-                if (c == '+' && store == Dialect.ORACLE && QUANTIFIED.containsMatchIn(out)) refuse("a possessive quantifier", "which gives nothing back")
+                if (c == '+' && store == Dialect.ORACLE && out.length == quantified) refuse("a possessive quantifier", "which gives nothing back")
                 if (c in '0'..'9' && out.length == referenced) over("[$c]") else out.append(c)
-                if (c == '(') opened = out.length
+                when (c) {
+                    '(' -> opened = out.length
+                    '*', '+', '?' -> if (out.length - 1 != opened) quantified = out.length
+                    '{' -> counted = out.length
+                    '}' -> if (counted >= 0 && COUNT.matches(out.substring(counted, out.length - 1))) quantified = out.length
+                }
+                if (c != '}' && c !in '0'..'9' && c != ',' && c != '{') counted = -1
                 i++
             }
         }
@@ -294,7 +304,8 @@ internal class PatternWriter private constructor(private val given: String, priv
     }
 
     /** Reads a class from [from], past its `[` or `[^`, to past its `]`, into [read]. */
-    private fun classBody(read: Read, from: Int) {
+    private fun classBody(read: Read, from: Int, depth: Int = 1) {
+        if (depth > MAX_DEPTH) refuse("more than $MAX_DEPTH classes within a class", "each joined to the next")
         i = from
         var first = true
         while (true) {
@@ -314,7 +325,7 @@ internal class PatternWriter private constructor(private val given: String, priv
                     } else {
                         if (pattern.startsWith("^", i + 1)) refuse("a negated class within a class", "which is joined to it")
                         read.rewritten = true
-                        classBody(read, i + 1)
+                        classBody(read, i + 1, depth + 1)
                     }
                 }
                 c == '\\' && pattern.getOrElse(i + 1) { ' ' } in "dws" -> { read.named += pattern.substring(i, i + 2); i += 2 }
@@ -411,7 +422,10 @@ internal class PatternWriter private constructor(private val given: String, priv
 
     companion object {
         private val FLAGS = Regex("""\(\?([a-z]+)\)""")
-        private val QUANTIFIED = Regex("""(^|[^\\])(\\\\)*([*+?]|\{[0-9]+(,[0-9]*)?\})$""")
+        private val COUNT = Regex("[0-9]+(,[0-9]*)?")
+
+        /** How deep classes within a class are read, a call for each: a pattern has few. */
+        private const val MAX_DEPTH = 100
         private val OPTIONAL = Regex("""\{0+,0*1\}""")
         private val NAMED = Regex("""\[:[a-z]+:\]""")
         private const val SPACES = " \t\n\u000B\u000C\r"
