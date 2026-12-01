@@ -29,6 +29,8 @@ class LayoutMigratorTest {
 
     /** A store's rows, its checkpoint table, and what it was asked, as the statements the migrator gives would leave it: stamped [stampLayout], or with no stamp where null. */
     private inner class Store(nodes: Map<Long, Pair<List<String>, String>>, edges: Map<Long, Pair<List<String>, String>>, var stampLayout: Int? = 1) {
+        /** A stamp's `layout` as something other than Drivine wrote it, read in place of [stampLayout]'s where given. */
+        var stampValue: Any? = null
         val rows = mapOf(Table.NODES to nodes.toMutableMap(), Table.EDGES to edges.toMutableMap())
         var checkpoint: MutableMap<String, String>? = null
         /** Objects beside the store's own, as a later Drivine's would be listed. */
@@ -80,7 +82,7 @@ class LayoutMigratorTest {
         }
 
         private fun query(action: MigrationAction.Query): List<Any?> = when (action.statement) {
-            stamps.readStamps -> listOfNotNull(stampLayout?.let { mapOf("id" to "s", "assignedAt" to "2026-11-17T00:00:00Z", "layout" to it.toLong()) })
+            stamps.readStamps -> listOfNotNull((stampValue ?: stampLayout?.toLong())?.let { mapOf("id" to "s", "assignedAt" to "2026-11-17T00:00:00Z", "layout" to it) })
             stamps.foreignNodes -> if (rows[Table.NODES]!!.size > own().size) listOf(1L) else emptyList()
             stamps.layoutObjects -> listOfNotNull(
                 if (oldIndex) mapOf("name" to "drivine_ix_personname_1a2b3c4d", "type" to "INDEX") else null,
@@ -503,6 +505,39 @@ class LayoutMigratorTest {
             assertNull(store.checkpoint, "resuming $resuming: the table it made again dropped")
             assertTrue(store.rewrites.values.all { it == 1 }, "each row rewritten once: ${store.rewrites}")
             assertEquals(Status.CURRENT, migrate(store, request)!!.status)
+        }
+    }
+
+    @Test
+    /**
+     * A stamp of no layout read under the lock, written meanwhile by something other than Drivine (liberation-data/drivine-cypher-spec#479):
+     * refused, writing nothing, never read as layout 2's and taken as another migration's finish, as 2^32 + 2 was, cut to 2,
+     * nor migrated past. Its empty checkpoint is kept, so once the stamp is corrected the migration resumes and finishes.
+     */
+    fun aMigrationThatReadsAStampOfNoLayoutUnderTheLockIsRefusedWithoutWriting() {
+        for (resuming in listOf(false, true)) for (layout in listOf<Any>((1L shl 32) + 2, "4294967298", "two", 2.7, 0L, -1L)) {
+            val store = store()
+            val request = MigrationRequest(declarations, batchSize = 2)
+            // Resuming: a migration that made its checkpoint table and stopped, which the next one judges part way through.
+            if (resuming) {
+                assertNull(drive(store, LayoutMigrator(ddl).start(request)) { run -> run.actions.contains(MigrationAction.Prepare) })
+                store.answer(paused!!.actions.first())
+            }
+            assertNull(drive(store, LayoutMigrator(ddl).start(request)) { run -> run.actions.any { it is MigrationAction.Lock } })
+            val waiting = paused!!
+            store.stampValue = layout
+            val outcomes = waiting.actions.map { store.answer(it) }
+            val report = drive(store, LayoutMigrator(ddl).resume(MigrationState.fromJson(waiting.state.toJson()), outcomes))!!
+            val case = "resuming $resuming, layout $layout"
+            assertEquals(Status.REFUSED, report.status, "$case: ${report.message}")
+            assertTrue(report.message!!.contains("which is no layout Drivine writes"), "$case: ${report.message}")
+            assertTrue(store.rewrites.values.all { it == 0 }, "$case: nothing rewritten: ${store.rewrites}")
+            assertTrue(store.checkpoint != null && store.stampLayout == 1, "$case: the empty checkpoint kept, the graph not stamped")
+            // Corrected to the layout the graph was written in, the migration resumes from its scan and finishes.
+            store.stampValue = null
+            store.locked = false
+            assertEquals(Status.MIGRATED, migrate(store, request)!!.status, case)
+            assertTrue(store.rewrites.values.all { it == 1 }, "$case: each row rewritten once: ${store.rewrites}")
         }
     }
 
