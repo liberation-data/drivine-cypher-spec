@@ -115,6 +115,9 @@ Flags and environment variables override the profile, key by key. So `DRIVINE_PA
 | `--wrap {true,false}` | For `table`, whether a value wider than its column wraps. The default is `true`. |
 | `--continue` | Keeps going past a failed statement or command: see [Failures and exit codes](#failures-and-exit-codes). |
 | `--explain`, `--explain=sql`, `--explain=plan` | Prints what each statement would run, and runs none: see [Explaining](#explaining). |
+| `--export` | Writes the graph as Cypher, as `apoc.export.cypher` does, and runs no statement: see [Exporting](#exporting). |
+| `--export-where PREDICATE` | With `--export`, the nodes to write: those `n` for which the Cypher predicate is true. |
+| `-o FILE`, `--output FILE` | With `--export`, the file to write it to, in place of stdout. |
 | `--non-interactive` | No REPL, even on a terminal: see [The REPL](#the-repl). |
 | `--history FILE` | The REPL's history file, or `in-memory` or `disable`. The default is `~/.drivine/history`. |
 | `--idle-timeout T` | Leaves the REPL after T without input, given as `<hours>h<minutes>m<seconds>s`, as in `1h30m`. |
@@ -243,6 +246,32 @@ A plan's text is the store's, and changes with its version and its data, so case
 **A statement that starts with `EXPLAIN`**, in any case and as a word of its own, after any spaces and comments, is explained as `--explain=plan` explains it, without the word, whatever the flags, and isn't run: the statements around it run as they would. On a graph engine, the CLI asks the store for the plan, as it does for `--explain`, and doesn't print the store's empty result.
 
 **`PROFILE`**, which runs a statement and gives its plan with what each step did, comes later. Until then a statement that starts with `PROFILE` runs as the store runs it, and prints what the store gives.
+
+## Exporting
+
+`--export` writes the graph, or part of it, as Cypher in the shape `apoc.export.cypher` writes with `format: 'cypher-shell'`, so `drivine -f` replays it onto any store, and cypher-shell onto Neo4j. It runs no statement: given with a statement, `-c`, `-f` or `--explain`, it is a bad invocation. The export goes to stdout, or with `-o FILE` (`--output FILE`) to the file, made or replaced; `-o` and `--export-where` without `--export` are bad invocations.
+
+**What it holds.** Every node, or with `--export-where PREDICATE` each node `n` for which the Cypher predicate `PREDICATE` is true, as `n:Person AND n.managedBy = 'embabel'`; then each relationship both of whose ends it holds. Drivine's own nodes, the schema marker (`_DrivineSchema`) and the store's stamp (`DrivineStore`), are never held. A node's stamp (`__drivine.stamp`) is held as its properties hold it, so a replay writes it back and the graph comes back as it was.
+
+**Its shape.** Each part is in `:begin` and `:commit`, as APOC writes it:
+
+1. The schema: each range index and uniqueness constraint the store has on a label a held node carries, on one property, as `CREATE RANGE INDEX FOR (n:Movie) ON (n.title);` and `CREATE CONSTRAINT person_name FOR (node:Person) REQUIRE (node.name) IS UNIQUE;`, ordered by their text; then `CREATE CONSTRAINT UNIQUE_IMPORT_NAME FOR (node:\`UNIQUE IMPORT LABEL\`) REQUIRE (node.\`UNIQUE IMPORT ID\`) IS UNIQUE;`. After the part, `CALL db.awaitIndexes(300);`. A store that lists no such item, as FalkorDB lists none in Cypher, gives the import constraint alone. Full-text and vector indexes and other constraints aren't written.
+2. The nodes: in batches of up to 1000 rows a part, each an `UNWIND [{_id: 0, properties: {…}}, …] AS row CREATE (n:\`UNIQUE IMPORT LABEL\`{\`UNIQUE IMPORT ID\`: row._id}) SET n += row.properties SET n:L1:L2;` of up to 100 rows, the nodes of one set of labels together.
+3. The relationships: likewise, `UNWIND [{start: {_id: 0}, end: {_id: 1}, properties: {…}}, …] AS row MATCH (start:\`UNIQUE IMPORT LABEL\`{\`UNIQUE IMPORT ID\`: row.start._id}) MATCH (end:\`UNIQUE IMPORT LABEL\`{\`UNIQUE IMPORT ID\`: row.end._id}) CREATE (start)-[r:TYPE]->(end) SET r += row.properties;`, the relationships of one type together.
+4. The cleanup: `MATCH (n:\`UNIQUE IMPORT LABEL\`) WITH n LIMIT 1000 REMOVE n:\`UNIQUE IMPORT LABEL\` REMOVE n.\`UNIQUE IMPORT ID\`;` as many times as 1000 nodes make the held ones, then `DROP CONSTRAINT UNIQUE_IMPORT_NAME;`.
+
+Every node is matched by `UNIQUE IMPORT ID`, never by a constraint's key, as APOC matches a node with none.
+
+**The same on every store.** The export of a graph is the same text, byte for byte, from every store that holds it:
+
+- The nodes are ordered by their labels, sorted, then by their properties as written below, and their `_id`s are 0, 1, 2… in that order; two nodes of the same labels and properties, which no case holds, are ordered by the store's own ids. A set of labels' batches come in the order of its first node.
+- The relationships are ordered by their start's `_id`, their type, their end's `_id` and their properties; a type's batches come in the order of its first relationship.
+- A map's keys, a node's and a relationship's properties among them, are written sorted, by their UTF-16 code units, each as a name, as APOC writes them (`{name: "Ada", born: 1964}`), in backticks where it isn't a plain name (`` `__drivine.stamp` ``, a backtick in it doubled). A node with no labels has no `SET n:…`.
+- A value is written as a Cypher literal: a text in `"…"` with `\\`, `\"`, and `\n`, `\r` and `\t` escaped, a whole number as it is, a float as `plain` prints it (`2.0`, `1.0E10`), `NaN` and the infinities as `0.0/0.0`, `1.0/0.0` and `-1.0/0.0`, a truth value as `true` or `false`, a list as `[…]`, and a temporal value as its function of its text as `plain` prints it, as `date('2024-02-29')`, `datetime('2024-02-29T12:34:56.789+05:30')` and `duration('P1Y2M')`.
+
+What a store holds differently stays different: Neo4j keeps `-0.0` where the SQL stores hold `0.0`, and a datetime of a named zone (`[Europe/Berlin]`), which a SQL store refuses to replay; Memgraph and FalkorDB hold fewer temporal kinds and less of a second (see `results.yaml`). An export of such a value replays onto the stores that hold it.
+
+**Failures.** A predicate that fails, or a store that fails a read, fails the export as a statement fails, with exit code 1, and writes nothing to `-o`'s file; a store that can't be reached exits with 3.
 
 ## Failures and exit codes
 
