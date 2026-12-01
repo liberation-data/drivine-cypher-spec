@@ -61,7 +61,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     /** NaN, which SQLite's JSON holds as no number: an infinity it holds, as the number it writes for one. */
     override fun refuseNonFiniteWrite(parameters: Map<String, Any?>) {
-        StoreValues.nonFiniteRefusal(Store.SQLITE, parameters.values)?.let { throw CompilerException(it) }
+        parameters.values.firstNotNullOfOrNull { StoreValues.nonFiniteRefusal(Store.SQLITE, it, encoder) }?.let { throw CompilerException(it) }
     }
 
     /** Whether the JSON [json] is NaN, as a statement given one writes it: see the class. */

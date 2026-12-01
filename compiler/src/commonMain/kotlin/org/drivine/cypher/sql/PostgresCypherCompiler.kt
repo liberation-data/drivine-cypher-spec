@@ -95,7 +95,7 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         if (!nonFinite) super.jsonEquals(x, y) else shared(x, y) { (a, b) -> "($a = $b AND NOT ${holdsNaN(a)})" }
 
     /** As [jsonEquals] where the value given is or holds NaN or an infinity: no other is equal to NaN as JSON. */
-    override fun givenEquals(x: String, y: String, given: Any) = if (!nonFinite || !holdsNonFinite(given)) super.givenEquals(x, y, given) else jsonEquals(x, y)
+    override fun givenEquals(x: String, y: String, given: Any) = if (!nonFinite || !holdsNonFinite(given, encoder)) super.givenEquals(x, y, given) else jsonEquals(x, y)
 
     override fun integral(json: String) = shared(json) { (x) -> "(jsonb_typeof($x) = 'number' AND ($x #>> '{}') ~ '^-?[0-9]+$')" }
 
@@ -640,7 +640,7 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     override fun nonFiniteWorkedOut(writes: Boolean) = !writes
 
     override fun refuseNonFiniteWrite(parameters: Map<String, Any?>) {
-        StoreValues.nonFiniteRefusal(Store.POSTGRES, parameters.values)?.let { throw CompilerException(it) }
+        parameters.values.firstNotNullOfOrNull { StoreValues.nonFiniteRefusal(Store.POSTGRES, it, encoder) }?.let { throw CompilerException(it) }
     }
 
     override fun page(skip: String?, limit: String?) = listOfNotNull(skip?.let { "OFFSET $it" }, limit?.let { "LIMIT $it" })
