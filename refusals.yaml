@@ -237,6 +237,10 @@ cases:
         error: "'P1M106751991167300D' is past the range of a duration, whose length runs from -9223372036854775808 to 9223372036854775807 seconds, a month as 2629746 of them and a day as 86400."
       - cypher: "RETURN duration('PT2562047788015216H')"
         error: "'PT2562047788015216H' is past the range of a duration, whose length runs from -9223372036854775808 to 9223372036854775807 seconds, a month as 2629746 of them and a day as 86400."
+      - cypher: "RETURN duration('P106751991167300DT55808S')"
+        error: "'P106751991167300DT55808S' is past the range of a duration, whose length runs from -9223372036854775808 to 9223372036854775807 seconds, a month as 2629746 of them and a day as 86400."
+      - cypher: "RETURN duration('P-106751991167300DT-55809S')"
+        error: "'P-106751991167300DT-55809S' is past the range of a duration, whose length runs from -9223372036854775808 to 9223372036854775807 seconds, a month as 2629746 of them and a day as 86400."
 
   - name: "The current moment in a time zone not compiled yet"
     description: "date.statement() and the rest, given a zone the compiler can't read where the statement compiles, are refused rather than given as null (drivine4j#425)."

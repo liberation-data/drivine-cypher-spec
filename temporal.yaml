@@ -42,6 +42,9 @@ cases:
     steps:
       - cypher: "RETURN [toString(duration('PT1.123456789S')), toString(duration('P0.0000000001D')), toString(duration('P106751991167300D')), toString(duration('PT9223372036854775807S')), toString(duration('PT-9223372036854775808S'))]"
         rows: [["PT1.123456789S", "PT0.00000864S", "P106751991167300D", "PT2562047788015215H30M7S", "PT-2562047788015215H-30M-8S"]]
+      - note: "The seconds count toward its length too: a day short of the end, and the seconds that reach it exactly, either way."
+        cypher: "RETURN [toString(duration('P106751991167300DT55807S')), toString(duration('P-106751991167300DT-55808S'))]"
+        rows: [["P106751991167300DT15H30M7S", "P-106751991167300DT-15H-30M-8S"]]
       - note: "A text the statement works out, past the nanosecond, fails as it runs, as Neo4j fails to parse it (#491); a literal is refused, in refusals.yaml."
         cypher: "WITH ['PT0.0000000001S'] AS l UNWIND l AS s RETURN duration(s)"
         error: true
