@@ -45,6 +45,9 @@ cases:
       - note: "The seconds count toward its length too: a day short of the end, and the seconds that reach it exactly, either way."
         cypher: "RETURN [toString(duration('P106751991167300DT55807S')), toString(duration('P-106751991167300DT-55808S'))]"
         rows: [["P106751991167300DT15H30M7S", "P-106751991167300DT-15H-30M-8S"]]
+      - note: "The whole seconds count and the nanoseconds don't, and a month counts beside negative seconds, as Neo4j works the length out."
+        cypher: "RETURN [toString(duration('PT9223372036854775807.999999999S')), toString(duration('P1MT-2629746S'))]"
+        rows: [["PT2562047788015215H30M7.999999999S", "P1MT-730H-29M-6S"]]
       - note: "A text the statement works out, past the nanosecond, fails as it runs, as Neo4j fails to parse it (#491); a literal is refused, in refusals.yaml."
         cypher: "WITH ['PT0.0000000001S'] AS l UNWIND l AS s RETURN duration(s)"
         error: true

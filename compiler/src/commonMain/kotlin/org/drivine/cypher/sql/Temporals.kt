@@ -1471,12 +1471,23 @@ class Temporals(
 
         /**
          * Whether the canonical duration text [canonical] is longer than a duration can be: Neo4j refuses one whose length in
-         * seconds, a month as [MONTH_SECONDS] of them and a day as 86400, passes a 64-bit integer either way (#491).
+         * whole seconds, a month as [MONTH_SECONDS] of them and a day as 86400, passes a 64-bit integer either way, each product
+         * and each sum on the way checked, so days alone past it are refused though negative seconds would bring it back (#491,
+         * as cypher-shell 2026.10.1 was recorded giving it).
          */
         fun pastLongLength(canonical: String): Boolean {
             val (months, days, seconds) = durationParts(canonical)
-            val length = months * BigDecimal.fromLong(MONTH_SECONDS) + days * BigDecimal.fromInt(86400) + seconds
-            return length > BigDecimal.fromLong(Long.MAX_VALUE) || length < BigDecimal.fromLong(Long.MIN_VALUE)
+            val min = BigDecimal.fromLong(Long.MIN_VALUE)
+            val max = BigDecimal.fromLong(Long.MAX_VALUE)
+            fun past(value: BigDecimal) = value < min || value > max
+            // As Neo4j works it out, each step checked: months and days times their seconds, then the whole seconds, the
+            // nanoseconds left out (a duration's seconds are floored, its nanoseconds from 0 up).
+            val wholeSeconds = seconds.roundToDigitPositionAfterDecimalPoint(0, com.ionspin.kotlin.bignum.decimal.RoundingMode.FLOOR)
+            val ofMonths = months * BigDecimal.fromLong(MONTH_SECONDS)
+            val ofDays = days * BigDecimal.fromInt(86400)
+            if (past(months) || past(days) || past(wholeSeconds) || past(ofMonths) || past(ofDays)) return true
+            val dayAndSeconds = ofDays + wholeSeconds
+            return past(dayAndSeconds) || past(ofMonths + dayAndSeconds)
         }
 
         /** A month's average length in seconds, as Neo4j reckons a duration's: 365.2425 days a year, over twelve. */
