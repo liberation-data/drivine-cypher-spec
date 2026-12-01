@@ -795,7 +795,8 @@ abstract class SqlCypherCompiler(
      * text, gives [empty] there instead, where each text is one and each count is not null: where [whereFirstEmpty], only where
      * the first text is empty. [counts] reads them as [countOf] does beside the first text's length, which is not null there,
      * so a count out of range still fails. Where [guarded], a store whose [body] may give a text where one of the texts is
-     * null, as Oracle's `REPLACE` does, gives null there. See Oracle's (#416).
+     * null, as Oracle's `REPLACE` does, gives null there. Where a [whereSecondEmpty] is given, a store whose [body] can't tell
+     * an empty second text from a null one gives that over the texts there instead, as JSON. See Oracle's (#416).
      */
     protected open fun madeText(
         vararg jsons: String,
@@ -803,6 +804,7 @@ abstract class SqlCypherCompiler(
         empty: Any = "",
         whereFirstEmpty: Boolean = false,
         guarded: Boolean = false,
+        whereSecondEmpty: ((List<String>) -> String)? = null,
         body: (List<String>) -> String,
     ): String = texts(*jsons, body = body)
 
@@ -1492,6 +1494,30 @@ abstract class SqlCypherCompiler(
      */
     protected open fun replaceText(text: String, search: String, replacement: String, searchBytes: Int? = null, replacementBytes: Int? = null) =
         "REPLACE($text, $search, $replacement)"
+
+    /** The SQL text [text] cut at each character, as JSON: what [split] gives of an empty separator. */
+    protected open fun characters(text: String): String = split(text, "''")
+
+    /**
+     * What `replace` gives where what to replace is the empty text, as JSON: the SQL text [text] with the SQL text
+     * [replacement] before each of its characters and at its end, as Cypher's does. A store's own `REPLACE` gives the text
+     * as it is. Null where either is.
+     */
+    protected abstract fun spaced(text: String, replacement: String): String
+
+    /**
+     * What `replace` gives of the SQL texts [text], [search] and [replacement], as JSON. A store's own `REPLACE` of the empty
+     * text gives the text as it is, where Cypher's puts the replacement between its characters ([spaced]): which it is is
+     * tested as the statement runs only where the statement doesn't give what to replace. See Oracle's, whose empty text is null.
+     */
+    protected open fun replaced(text: String, search: String, replacement: String, searchBytes: Int?, replacementBytes: Int?): String {
+        fun replaced(t: String, s: String, r: String) = scalar(replaceText(t, s, r, searchBytes, replacementBytes))
+        return when (searchBytes) {
+            null -> shared(text, search, replacement) { (t, s, r) -> "CASE WHEN $s = '' THEN ${spaced(t, r)} ELSE ${replaced(t, s, r)} END" }
+            0 -> spaced(text, replacement)
+            else -> replaced(text, search, replacement)
+        }
+    }
 
     /** The SQL text [text], its characters backwards. */
     protected abstract fun reverseText(text: String): String
@@ -7770,7 +7796,8 @@ abstract class SqlCypherCompiler(
                 "split" -> {
                     if (arguments.size != 2) throw CompilerException("split() takes a text and a separator.")
                     // An empty text is one empty text, as in Cypher; split by an empty separator, it isn't (#416).
-                    Value.Json(madeText(*arguments.map { comparable(json(it)) }.toTypedArray(), empty = listOf(""), whereFirstEmpty = true) { (text, separator) -> split(text, separator) }, list = true, texts = true)
+                    Value.Json(madeText(*arguments.map { comparable(json(it)) }.toTypedArray(), empty = listOf(""), whereFirstEmpty = true,
+                        whereSecondEmpty = { texts: List<String> -> characters(texts[0]) }.takeUnless { (given(function.arguments[1]) as? String).orEmpty().isNotEmpty() }) { (text, separator) -> split(text, separator) }, list = true, texts = true)
                 }
                 "reverse" -> Value.Json(shared(comparable(json(one()))) { (x) ->
                     val e = alias("e")
@@ -7852,8 +7879,11 @@ abstract class SqlCypherCompiler(
                     if (arguments.size != 3) throw CompilerException("replace() takes a text, what to replace, and what with.")
                     // How long what to replace, and what with, are, in bytes, where the statement gives them.
                     val (searchBytes, replacementBytes) = function.arguments.drop(1).map { (given(it) as? String)?.let(org.drivine.cypher.text.JavaText::utf8)?.size }
-                    Value.Json(madeText(*arguments.map { comparable(json(it)) }.toTypedArray(), guarded = true) { (text, search, replacement) ->
-                        scalar(replaceText(text, search, replacement, searchBytes, replacementBytes))
+                    // The empty text given is not read where [spaced] is all that is written.
+                    if (searchBytes == 0) function.arguments[1].let { (it as? Expression.Property)?.subject ?: it }.let { if (it is Expression.Parameter) parameters.mayLeaveUnread(it.name) }
+                    Value.Json(madeText(*arguments.map { comparable(json(it)) }.toTypedArray(), guarded = true,
+                        whereSecondEmpty = { texts: List<String> -> spaced(texts[0], texts[2]) }.takeUnless { (searchBytes ?: 0) > 0 }) { (text, search, replacement) ->
+                        replaced(text, search, replacement, searchBytes, replacementBytes)
                     }, text = true)
                 }
                 "date", "localtime", "time", "localdatetime", "datetime", "duration" -> temporal(Temporal.ofFunction(name)!!, function, arguments, scope)

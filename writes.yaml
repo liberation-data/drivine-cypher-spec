@@ -1103,6 +1103,34 @@ cases:
         except: [memgraph, falkordb, neptune]
         rows: ["b", "c"]
 
+  - name: "Stored texts split by the empty text, and the empty text replaced in them"
+    description: "split() by the empty text, and replace() of it, over stored texts, short, empty, missing and past 32 KB, return what Neo4j gives and write it (drivine4j#416)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {id: 1, t: 'ab', e: ''}), (:CyWrite {id: 2, t: '', e: ''}), (:CyWrite {id: 3, e: ''}), (:CyWrite {id: 4, t: $long, e: ''}), (:CyWrite {id: 5, t: $long, e: ''})"
+        parameters: {long: {$repeat: "x", times: 40000}}
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN size(split(n.t, '')), size(split(n.t, n.e)), size(replace(n.t, '', 'yz')), size(replace(n.t, n.e, 'yz')), replace(n.t, n.e, n.e) = n.t ORDER BY n.id"
+        rows: [[2, 2, 8, 8, true], [1, 1, 2, 2, true], [null, null, null, null, null], [40000, 40000, 120002, 120002, true], [40000, 40000, 120002, 120002, true]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE replace(n.t, n.e, '-') = '-a-b-' AND 'b' IN split(n.t, n.e) RETURN n.id"
+        rows: [1]
+      - note: "Grouped by."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.id < 4 RETURN replace(n.t, n.e, '-') AS a, split(n.t, n.e) AS b, count(*) AS c ORDER BY a"
+        rows: [["-", [""], 1], ["-a-b-", ["a", "b"], 1], [null, null, 1]]
+      - note: "Beside a long value."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN split(n.t, toLower(trim(coalesce($p.q, n.e))))[0], size(replace(n.t, toLower(trim(coalesce($p.q, n.e))), '-')) ORDER BY n.id"
+        parameters: {p: {q: null}}
+        rows: [["a", 5], ["", 1], [null, null], ["x", 80001], ["x", 80001]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.s = split(n.t, n.e), n.r = replace(n.t, n.e, '-')"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN size(n.s), n.s[0], size(n.r), n.r STARTS WITH '-' ORDER BY n.id"
+        rows: [[2, "a", 5, true], [1, "", 1, true], [null, null, null, null], [40000, "x", 80001, true], [40000, "x", 80001, true]]
+
   - name: "A parameter past 32 KB"
     description: "A write binds a parameter whose JSON is past 32 KB, and writes it as it went. Oracle compares no JSON that long, so the value is only read back."
     steps:

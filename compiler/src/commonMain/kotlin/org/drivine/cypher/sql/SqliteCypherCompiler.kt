@@ -706,6 +706,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     override fun split(text: String, separator: String) = "${SqliteFunctions.SPLIT}($text, $separator)"
 
+    /** A null text is cut into no characters, and an empty one into itself, so the empty text is asked for first. */
+    override fun spaced(text: String, replacement: String) = shared(text, replacement) { (t, r) ->
+        scalar("CASE WHEN $t = '' THEN $r ELSE (SELECT $r || group_concat(cut.value || $r, '') FROM json_each(${characters(t)}) AS cut) END")
+    }
+
     override fun reverseText(text: String) = "${SqliteFunctions.REVERSE}($text)"
 
     /**
