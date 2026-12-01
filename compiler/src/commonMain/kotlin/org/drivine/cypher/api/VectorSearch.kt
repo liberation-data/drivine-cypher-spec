@@ -573,6 +573,9 @@ object VectorSearch {
      * A root keeps the hits placed elsewhere (for each pair once, after it) that score the threshold, its best `topK`, a tie of
      * two scores by place (#412). On Neo4j the score is measured afresh, as the narrowing trims what the index found.
      *
+     * By cosine a root whose embedding has no length is none, so it asks the index nothing, which Neo4j's refuses, and, with no
+     * place, is no root's neighbour, which Memgraph's and FalkorDB's indexes give it as (#409).
+     *
      * No map keyed by the ids' text is bound: it finds no id that isn't text, no FalkorDB client takes one (#416), and Memgraph
      * copies what a row carries through the index's `CALL`, so the map of 1000 ids took 5.3 s there where this takes 0.2 s. So
      * a row carries only its root and the root's place and id.
@@ -594,7 +597,7 @@ object VectorSearch {
             |UNWIND range(0, size($IDS) - 1) AS $POS
             |WITH $POS, $IDS[$POS] AS $SEED_ID
             |MATCH ($SEED:${request.labels.joinToString(":") { CypherNames.identifier(it) }})
-            |WHERE ${listOfNotNull("$SEED.$id = $SEED_ID", "$embedding IS NOT NULL", storedLength(store, request, embedding)).joinToString(" AND ")}
+            |WHERE ${listOfNotNull("$SEED.$id = $SEED_ID", "$embedding IS NOT NULL", hasLength(store, request, embedding) ?: storedLength(store, request, embedding)).joinToString(" AND ")}
             |${head.text}
             |WITH $carried, collect({node: $NODE, score: $SCORE}) AS _hits
             |UNWIND [{node: $SEED, place: $POS}] + _hits AS _hit

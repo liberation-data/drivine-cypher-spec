@@ -282,8 +282,9 @@ order (numbers by value, text by code point, temporals by time), and every store
     does; by cosine it tells one of no length by its text, `toJSON(e) =~ '.*[1-9].*'` (#409). A text of 1,536 floats takes
     about 0.1 ms, so the ids of the roots that have a length are kept first, each root's text made once.
 - **Through the index with `searchK`.** With `searchK`, each root asks the index for its `searchK` nearest, where one is
-  made, and keeps those among the roots (for `After`, those after it). On FalkorDB, by cosine, a root's text is tested as it is matched,
-  so one whose embedding has no length is no root (#409). A neighbour the index doesn't give a root is
+  made, and keeps those among the roots (for `After`, those after it). By cosine a root's
+  embedding is tested for a length as it is matched, so one of no length is no root: Neo4j's index refuses to be asked by
+  one, and Memgraph's and FalkorDB's give one as a neighbour (#409). A neighbour the index doesn't give a root is
   missed, and the plan warns so: for `All` that a root's neighbours can be incomplete, for `After` that pairs can be
   missed. SQLite makes no index, and measures every pair either way.
 
