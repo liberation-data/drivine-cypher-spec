@@ -3,6 +3,7 @@ package org.drivine.cypher.api
 import org.drivine.DrivineInternalApi
 import org.drivine.cypher.json.ArrayNode
 import org.drivine.cypher.json.JsonNode
+import org.drivine.cypher.json.LongNode
 import org.drivine.cypher.json.ObjectNode
 import org.drivine.cypher.store.bulk.BulkImportStatements
 import org.drivine.cypher.store.ddl.SqlStoreDdl
@@ -20,7 +21,7 @@ import org.drivine.cypher.store.plan.PlanJson
  *   "maintenanceMegabytes": 1024}}
  * ```
  *
- * `nodes` and `relationships` may be left out, or empty, and `maintenanceMegabytes` is 1024 where it is. A key the request
+ * `nodes` and `relationships` may be left out, or empty, and `maintenanceMegabytes` is 1024 where it is left out. A key the request
  * doesn't know is refused. Answered with the statements for that graph, by the names `bulk.yaml` pins:
  * - `lock`, `lockTables`, `createStages`, `defer`, `copyNodes`, `clearNodes`, `copyEdges`, `clearEdges`, `rebuild` (with
  *   `maintenanceMegabytes`) and `analyze`, once each;
@@ -55,7 +56,8 @@ internal object BulkJson {
             end(it["from"], "A relationship's from") to end(it["to"], "A relationship's to")
         }
         val megabytes = given["maintenanceMegabytes"]?.takeUnless { it.isNull }?.let {
-            require(it.isIntegralNumber && it.longValue() in 1..Int.MAX_VALUE) { "A $KIND request gives maintenanceMegabytes as a whole number, 1 or more." }
+            // A LongNode: a number past a long's range is read by longValue as its low 64 bits, which may be in range.
+            require(it is LongNode && it.longValue() in 1..Int.MAX_VALUE) { "A $KIND request gives maintenanceMegabytes as a whole number, 1 or more." }
             it.longValue().toInt()
         } ?: 1024
         val answer = linkedMapOf<String, Any?>(

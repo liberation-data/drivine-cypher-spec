@@ -83,6 +83,44 @@ class BulkJsonTest {
     }
 
     @Test
+    fun eachMalformedRequestIsAnsweredWithItsError() {
+        val pg = "\"store\": \"postgres\", \"graph\": \"g\""
+        val megabytes = "A bulkStatements request gives maintenanceMegabytes as a whole number, 1 or more."
+        for ((request, expected) in listOf(
+            """{"bulkStatements": 3}""" to "A bulkStatements request gives {\"store\": …, \"graph\": …, …}.",
+            """{"bulkStatements": {"store": "postgres"}}""" to "A bulkStatements request on postgres names its graph.",
+            """{"bulkStatements": {"store": "postgres", "graph": "1g"}}""" to null,
+            """{"bulkStatements": {$pg, "nodes": {}}}""" to "A bulkStatements request gives nodes as a list.",
+            """{"bulkStatements": {$pg, "relationships": "r"}}""" to "A bulkStatements request gives relationships as a list.",
+            """{"bulkStatements": {$pg, "nodes": [3]}}""" to "Each of nodes gives {\"label\": …, \"key\": …}.",
+            """{"bulkStatements": {$pg, "nodes": [{"label": "A", "key": "k", "type": "T"}]}}""" to "Each of nodes gives no type: it gives label and key.",
+            """{"bulkStatements": {$pg, "nodes": [{"label": 1, "key": "k"}]}}""" to "Each of nodes gives its label as text.",
+            """{"bulkStatements": {$pg, "relationships": [[]]}}""" to "Each of relationships gives {\"from\": {\"label\", \"key\"}, \"to\": {\"label\", \"key\"}}.",
+            """{"bulkStatements": {$pg, "relationships": [{"from": {"label": "A", "key": "k"}, "to": {"label": "B", "key": "k"}, "type": "T"}]}}""" to "Each of relationships gives no type: it gives from and to.",
+            """{"bulkStatements": {$pg, "relationships": [{"from": {"label": "A", "key": "k"}}]}}""" to "A relationship's to gives {\"label\": …, \"key\": …}.",
+            """{"bulkStatements": {$pg, "relationships": [{"from": {"label": "A"}, "to": {"label": "B", "key": "k"}}]}}""" to "A relationship's from gives its key as text.",
+            """{"bulkStatements": {$pg, "maintenanceMegabytes": "1024"}}""" to megabytes,
+            """{"bulkStatements": {$pg, "maintenanceMegabytes": 1024.5}}""" to megabytes,
+            """{"bulkStatements": {$pg, "maintenanceMegabytes": 2147483648}}""" to megabytes,
+            // Past a long's range: read as its low 64 bits, 1024, it would be taken.
+            """{"bulkStatements": {$pg, "maintenanceMegabytes": 18446744073709552640}}""" to megabytes,
+        )) {
+            val error = answer(request)["error"]?.textValue()
+            // A graph name the store refuses is answered with the store's own refusal.
+            if (expected == null) assertTrue(error != null && "1g" in error, "on $target: $request gave $error") else assertEquals(expected, error, "on $target: $request")
+        }
+    }
+
+    @Test
+    fun aKeyNeedingEscapingIsAnsweredAsTheStatementsGiveIt() {
+        // maintenanceMegabytes null is left out: 1024 MB.
+        val given = answer("""{"bulkStatements": {"store": "postgres", "graph": "g", "nodes": [{"label": "O'Brien", "key": "it's"}], "maintenanceMegabytes": null}}""")
+        val statements = BulkImportStatements.of(PostgresDdl("g")) as BulkImportStatements.Postgres
+        assertEquals(statements.makeNodes("O'Brien", "it's"), given["nodes"]!![0]!!["makeNodes"]!!.textValue(), "on $target: $given")
+        assertEquals("SET LOCAL maintenance_work_mem = '1024MB'", given["rebuild"]!![0]!!.textValue(), "on $target")
+    }
+
+    @Test
     fun aBulkRequestIsOneKindOfRequest() {
         val given = answer("""{"bulkStatements": {"store": "postgres", "graph": "g"}, "storeStatements": {"store": "postgres", "graph": "g"}}""")
         assertTrue(given["error"]?.textValue()?.contains("bulkStatements") == true, "on $target: $given")

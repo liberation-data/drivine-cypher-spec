@@ -490,7 +490,7 @@ A library with no Kotlin types asks the module's JSON entry for the statements (
 It is answered with the statements `bulk.yaml` pins, by their names. The statements every import runs come once.
 `takenKeys` and `makeNodes` come in `nodes`, one entry for each of the request's. `ambiguousKeys`, `findEnds`,
 `missingEnds`, `makeEdges` and `relink` come in `relationships`, likewise. The library runs them in `bulk.yaml`'s order and
-does the `COPY` itself. `nodes` and `relationships` may be left out, and `maintenanceMegabytes` is 1024 where it is. A
+does the `COPY` itself. `nodes` and `relationships` may be left out, and `maintenanceMegabytes` is 1024 where it is left out. A
 store other than Postgres, or a key the request doesn't know, is answered with an error. `bulk.yaml`'s `json` pins the
 request and what is refused.
 
