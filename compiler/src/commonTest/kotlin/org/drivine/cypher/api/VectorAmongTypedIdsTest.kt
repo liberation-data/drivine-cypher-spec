@@ -94,4 +94,13 @@ class VectorAmongTypedIdsTest {
             assertTrue("gives its ids as" in json(store.id, "[1]", ""), store.id)
         }
     }
+
+    @Test
+    fun onOracleEachIdIsReadAsExtendedJsonWhereItIsFoundAndWhereItIsPlaced() {
+        // A float id's JSON there is {"${'$'}numberDouble": …}, an object to plain JSON(), so no root was found by one (#474).
+        for (neighbours in listOf(AmongNeighbours.All, AmongNeighbours.After)) for ((searchK, dimensions) in listOf(null to null, 20 to 3)) {
+            val sql = (VectorSearch.plan(SearchStore.ORACLE, GraphOptions("g"), request(neighbours, searchK, dimensions, "id")) as VectorPlan).sql!!
+            assertTrue("JSON(i.v EXTENDED)" in sql && "JSON(v.json EXTENDED)" in sql && "JSON(i.v)" !in sql && "JSON(v.json)" !in sql, sql)
+        }
+    }
 }
