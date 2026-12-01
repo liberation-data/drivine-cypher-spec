@@ -109,6 +109,16 @@ class SchemaListingsJsonTest {
     }
 
     @Test
+    fun aRowsWholeNumberPastALongIsNotReadAsItsLow64Bits() {
+        // 2^64 + 384: a vector index's dimensions not read as 384 (#462).
+        val rows = json(ListingRows.rows("neo4j", indexes, false)).replace(Regex("(\"vector.dimensions\":\\s*)384"), "$118446744073709552000")
+        assertTrue("18446744073709552000" in rows, rows)
+        val got = ask("neo4j", "\"items\": {\"of\": \"indexes\", \"rows\": $rows}")
+        val vector = got["items"]!!.single { it["kind"]?.textValue() == "VECTOR_INDEX" }
+        assertTrue(vector["dimensions"]?.longValue() != 384L, "on $target: $got")
+    }
+
+    @Test
     fun aSpecFindsTheItemOfItsIdentityAsTheStoreSchemaMatchesIt() {
         for ((id, ddl) in ddls) {
             val schema = StoreSchema.of(ddl)

@@ -1,5 +1,6 @@
 package org.drivine.cypher.sql
 
+import org.drivine.cypher.json.BigIntegerNode
 import org.drivine.cypher.json.JsonNode
 import org.drivine.cypher.json.JsonNodeFactory
 import org.drivine.cypher.json.NullNode
@@ -7496,6 +7497,8 @@ abstract class SqlCypherCompiler(
         private fun scalarOf(node: JsonNode): Any? = when {
             node.isTextual -> node.textValue()
             node.isBoolean -> node.booleanValue()
+            // A whole number past a long's range is written whole, not as its low 64 bits (#462).
+            node is BigIntegerNode -> node.value
             node.isIntegralNumber -> node.longValue()
             node.isNumber -> node.doubleValue()
             else -> null

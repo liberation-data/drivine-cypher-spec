@@ -151,6 +151,8 @@ class SchemaPlanJsonTest {
     @Test
     fun aRequestThePlannerCantAnswerIsAnError() {
         val request = json(PlanJson.requestTree(PlanRequest("neo4j", Operation.Enforce(Owners.All))))
+        val vector = json(PlanJson.requestTree(PlanRequest("neo4j", Operation.Enforce(Owners.All),
+            listOf(DeclaredCatalog(null, items = listOf(org.drivine.schema.VectorIndexSpec("Chunk", "embedding", 384)))))))
         for ((rest, message) in listOf(
             "\"start\": $request" to "A start or a resume gives now",
             "\"resume\": {}, \"outcomes\": [], \"now\": 1" to "A planner state has no request",
@@ -167,6 +169,10 @@ class SchemaPlanJsonTest {
             "\"start\": $request, \"now\": 1.5" to "A start or a resume gives now",
             // 2^64 + 7: past a long's range, not read as its low 64 bits, 7 (#462).
             "\"start\": $request, \"now\": 18446744073709551623" to "A start or a resume gives now",
+            // 2^64 + 384 and 2^32 + 384: not read as their low bits, 384 (#462).
+            "\"validate\": ${vector.replace(Regex("\"dimensions\":\\s*384"), "\"dimensions\": 18446744073709552000")}" to "A schema plan gives dimensions as a whole number",
+            "\"validate\": ${vector.replace(Regex("\"dimensions\":\\s*384"), "\"dimensions\": 4294967680")}" to "A schema plan gives dimensions as a whole number",
+            "\"validate\": ${request.replace(Regex("\"buildTimeoutMillis\":\\s*\\d+"), "\"buildTimeoutMillis\": 18446744073709551623")}" to "A schema plan gives buildTimeoutMillis as a whole number",
         )) {
             val error = ask(rest)["error"]?.textValue()
             assertTrue(error != null && error.startsWith(message), "on $target, $rest: $error")
