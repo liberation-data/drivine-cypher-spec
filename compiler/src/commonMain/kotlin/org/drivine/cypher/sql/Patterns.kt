@@ -53,6 +53,12 @@ internal object Patterns {
     /** Whether [pattern] writes a group that captures nothing, `(?:…)`, outside a character class: Oracle's `=~` reads each as `(`. */
     fun holdsNoncapturing(pattern: String): Boolean = NONCAPTURING in scan(pattern).constructs
 
+    /** Whether [pattern] may write an anchor `^` under the flag `m` it opens with, which Postgres's `=~` writes as Java reads it (#227). */
+    fun mayAnchorLines(pattern: String): Boolean = LEADING_M.matchesAt(pattern, 0) && '^' in pattern
+
+    /** A leading flag group with the flag `m`, as Postgres's `=~` reads one. */
+    private val LEADING_M = Regex("""\(\?[a-z]*m[a-z]*\)""")
+
     /** A group that captures nothing, as [scan] gives it. */
     private const val NONCAPTURING = "(?:"
 

@@ -720,11 +720,23 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
      * Postgres's `s` and `m` each undo the other, so the two together end in `w`, which keeps both. Java's `\z`, the
      * text's end, is Postgres's `\Z`, which it has no `\z` for: an unescaped one is written so (#416). The pattern is held
      * between the anchors by a group that captures nothing, `(?:…)`, so its own groups keep their numbers, as a backreference
-     * reads them (#236).
+     * reads them (#236). Under `(?m)` each `^` of its own is written so that it matches no end of the text ([lineStarts]).
      */
     override fun matches(text: String, pattern: String) =
-        "($text ~ regexp_replace(regexp_replace(${javaEnds(pattern)}, '^(\\(\\?([a-z]+)\\))?(.*)\$', '(?p\\2)\\\\A(?:\\3)\\\\Z'), " +
+        "($text ~ regexp_replace(regexp_replace(${javaEnds(lineStarts(pattern))}, '^(\\(\\?([a-z]+)\\))?(.*)\$', '(?p\\2)\\\\A(?:\\3)\\\\Z'), " +
             "'^\\(\\?([a-z]*(s[a-z]*m|m[a-z]*s)[a-z]*)\\)', '(?\\1w)'))"
+
+    /**
+     * [pattern] with, where the flags it opens with have `m`, each `^` that anchors written `^(?!\Z)`: Java's `^` under
+     * `(?m)` matches at no end of the text, so nowhere in the empty one, and Postgres's does (#227). A `^` that is escaped,
+     * or in a character class, anchors nothing. A lookahead holds no group and no text, so nothing else of the match changes.
+     * A pattern the statement gives that has no such `^` is left as it is.
+     */
+    private fun lineStarts(pattern: String) =
+        if (patternGiven?.let(Patterns::mayAnchorLines) == false) pattern else shared(pattern) { (p) ->
+            "CASE WHEN $p ~ '^\\(\\?[a-z]*m[a-z]*\\)' THEN (SELECT string_agg(CASE WHEN m[1] = '^' THEN '^(?!\\Z)' ELSE m[1] END, '' ORDER BY o) " +
+                "FROM regexp_matches($p, CASE WHEN $p ~ '^\\(\\?[a-z]*x[a-z]*\\)' THEN ${literal("($TOKEN_X)")} ELSE ${literal("($TOKEN)")} END, 'g') WITH ORDINALITY x (m, o)) ELSE $p END"
+        }
 
     /** [pattern] with each `\z` that no backslash escapes written `\Z`, Postgres's end of the text. */
     private fun javaEnds(pattern: String) = "regexp_replace($pattern, '(^|[^\\\\])((\\\\\\\\)*)\\\\z', '\\1\\2\\\\Z', 'g')"
@@ -983,6 +995,16 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         private val JAVA_NAN = NAN_NAME.replace("""\s""", JAVA_SPACE)
         private val JAVA_INFINITY = INFINITY_NAME.replace("""\s""", JAVA_SPACE)
         private val JAVA_NEGATIVE_INFINITY = NEGATIVE_INFINITY_NAME.replace("""\s""", JAVA_SPACE)
+
+        /**
+         * A piece of a regular expression as Postgres reads it, one of which is every `^` that anchors, and none any other `^`:
+         * an escape, `\cX`'s character with it, a character class, with what it names, `[:alpha:]`, `[.-.]` and `[=a=]`, and
+         * its own escapes, or one character.
+         */
+        private const val TOKEN = """\\c.|\\.|\[\^?\]?(?:\[:[a-z]+:\]|\[\.\]?[^\]]*\.\]|\[=\]?[^\]]*=\]|\\c.|\\[^c]|[^\]\\])*\]|."""
+
+        /** [TOKEN] under the flag `x`, where a `#` starts a comment, which a `[` in it opens no class in. */
+        private const val TOKEN_X = "#[^\\n]*|$TOKEN"
 
         /** An exponent of [EXPONENT_BOUND] or more, its sign kept as its first group, 0s before it allowed. */
         private const val LARGE_EXPONENT = """([eE][+-]?)0*[1-9][0-9]{4,}"""
