@@ -745,6 +745,11 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         "CASE WHEN $s IS NOT NULL THEN CASE WHEN $t = '' THEN jsonb_build_array($t) ELSE to_jsonb(string_to_array($t, NULLIF($s, ''))) END END"
     }
 
+    /** A null separator cuts the text at each character, as in [split]. */
+    override fun spaced(text: String, replacement: String) = shared(text, replacement) { (t, r) ->
+        scalar("CASE WHEN $t = '' THEN $r ELSE $r || array_to_string(string_to_array($t, CAST(NULL AS text)), $r) || $r END")
+    }
+
     override fun reverseText(text: String) = "reverse($text)"
 
     override fun uuid() = "CAST(gen_random_uuid() AS text)"
