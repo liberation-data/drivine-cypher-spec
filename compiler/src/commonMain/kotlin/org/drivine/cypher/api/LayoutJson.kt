@@ -34,7 +34,8 @@ import org.drivine.cypher.store.migrate.LayoutMigration
  * - `{"layout": {"engine": "POSTGRES", "graph": "g", "stamps": [{"layout": 2}], "foreignNodes": false, "objects": [{"name": …, "type": …}]}}`:
  *   [StoreLayout.verdict] on the graph, its stamps as `StoreStampStatements.readStamps` gave them, whether it holds a node
  *   other than Drivine's own, and the objects `StoreStampStatements.layoutObjects` listed (`objects` may be left out).
- *   The engine is named as a stamp names it (`POSTGRES`, not `postgres`), and a stamp's `layout` is a whole number, its text, or null.
+ *   The engine is named as a stamp names it (`POSTGRES`, not `postgres`), and a stamp's `layout` is given as the store holds it: one that is no
+ *   whole number from 1, or its text, or null, is refused naming it (liberation-data/drivine-cypher-spec#479).
  *   Answered `{"verdict": "current"}`, `{"verdict": "stamp", "drops": [<statement>, …], "assign": false, "parameters": {…}}`:
  *   run the drops, then the restamp with the parameters, or where `assign`, the stamp's `assignIfAbsent` with its own
  *   parameters, as the graph has no stamp to give the layout, then read the stamps, list the objects again, and ask again; or
