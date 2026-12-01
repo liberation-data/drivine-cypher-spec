@@ -65,6 +65,16 @@ class LayoutJsonTest {
     }
 
     @Test
+    /** A stamp whose layout is a map or a list is refused naming it as its JSON, as a host that calls the verdict itself is shown it (#479). */
+    fun aStampWhoseLayoutIsAMapOrAListIsRefusedNamingItsJson() {
+        for ((layout, shown) in listOf("{\"n\": 2}" to "{\"n\":2}", "[2]" to "[2]")) {
+            val got = answer("{\"layout\": {\"engine\": \"POSTGRES\", \"graph\": \"g\", \"stamps\": [{\"layout\": $layout}], \"foreignNodes\": false}}")
+            assertEquals("refuse", got["verdict"]?.textValue(), "$layout: $got")
+            assertTrue(got["message"]!!.textValue()!!.contains("whose layout is $shown, which is no layout Drivine writes"), "$layout: $got")
+        }
+    }
+
+    @Test
     fun eachSortKeyIsTheOneHostYamlPins() {
         var checked = 0
         for (case in host["cases"]!!) for (step in case["steps"]!!) {

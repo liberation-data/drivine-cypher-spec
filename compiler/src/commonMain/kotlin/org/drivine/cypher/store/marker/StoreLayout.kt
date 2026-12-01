@@ -1,6 +1,8 @@
 package org.drivine.cypher.store.marker
 
 import org.drivine.DrivineInternalApi
+import org.drivine.cypher.json.CypherJson
+import org.drivine.cypher.json.JsonNode
 import org.drivine.cypher.json.jvmDoubleText
 import org.drivine.cypher.store.OracleSql
 import org.drivine.cypher.store.PostgresSql
@@ -180,9 +182,13 @@ object StoreLayout {
         else -> null
     }
 
-    /** A stamp's unreadable `layout` as a message names it, alike on every target: a text quoted, a whole number written whole, any other double as the JVM writes it. */
+    /**
+     * A stamp's unreadable `layout` as a message names it, alike on every target: a text quoted, a whole number written whole,
+     * any other double as the JVM writes it, and a map or a list as its JSON, as a host's reader and [org.drivine.cypher.api.LayoutJson] give it.
+     */
     internal fun shownLayout(value: Any?): String = when (value) {
         is String -> "'$value'"
+        is Map<*, *>, is Iterable<*>, is JsonNode -> CypherJson.writeValueAsString(value)
         is Int, is Long, is Short, is Byte -> value.toString()
         is Number -> value.toDouble().let {
             if (it == kotlin.math.floor(it) && kotlin.math.abs(it) < 1e18) it.toLong().toString()

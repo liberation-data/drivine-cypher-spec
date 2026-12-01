@@ -211,7 +211,8 @@ internal object LayoutJson {
             value is LongNode -> value.value
             value.isNumber -> value.doubleValue()
             value.isBoolean -> value.booleanValue()
-            else -> CypherJson.writeValueAsString(value)
+            // A map or a list as itself, not its text: a layout of one is refused naming its JSON, never quoted as a text (#479).
+            else -> value
         }
     }
 }
