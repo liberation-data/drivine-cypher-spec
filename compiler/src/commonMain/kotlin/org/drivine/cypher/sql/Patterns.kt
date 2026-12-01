@@ -15,6 +15,21 @@ internal object Patterns {
      */
     const val BACKREFERENCE = """(^|[^\\])(\\\\)*\\[1-9]"""
 
+    /** A class that holds a negated one, or an intersection, as each store's regular expressions find one. */
+    private const val CLASS_IN_CLASS = """(^|[^\\])(\\\\)*\[\^?\]?[^]\[]*(\[\^|&&)"""
+
+    /**
+     * What finds a pattern worked out as the statement runs that Postgres would read as something else than Java does, with no
+     * error: the compiler can't write it over, as it does one the statement gives ([PatternWriter]), so it is refused then (#506).
+     */
+    const val POSTGRES_MISREAD = """(^|[^\\])(\\\\)*\\([bBvHV]|x[0-9a-fA-F]{3}|0[0-7]{3}|Z.)|$CLASS_IN_CLASS"""
+
+    /** [POSTGRES_MISREAD] of Oracle: which has no escape in a class, and few of Java's outside one. */
+    const val ORACLE_MISREAD = """(^|[^\\])(\\\\)*\\[bBnrtfaeuxcpPhHvVRQGXN0]|(^|[^\\])(\\\\)*\[\^?\]?[^]\\]*(\\\\[^]\\]*)*\\[^\\]|$CLASS_IN_CLASS"""
+
+    /** A pattern with `^` under the flag `m` but as its first character, or `$` but as its last, which Oracle matches at a line break only where nothing reads past it. */
+    const val ORACLE_LINES = """^\(\?[a-z]*m[a-z]*\).*[^[\\](\^|\$.)"""
+
     /** What a backreference the stores answer is, said where one is refused. */
     private const val ANSWERED = "the SQL stores answer a backreference as Java does only where it is \\1 to \\8, with no digit after it, " +
         "outside a character class, to a simple group that closed before it: one that holds no quantifier, alternative or group, " +
@@ -55,6 +70,9 @@ internal object Patterns {
 
     /** Whether [pattern] may write an anchor `^` under the flag `m` it opens with, which Postgres's `=~` writes as Java reads it (#227). */
     fun mayAnchorLines(pattern: String): Boolean = LEADING_M.matchesAt(pattern, 0) && '^' in pattern
+
+    /** Whether [pattern] starts with `^` under the flag `m`, which matches nowhere in the empty text: Oracle's `=~` tells it apart (#506). */
+    fun startsAtLine(pattern: String): Boolean = LEADING_M.matchAt(pattern, 0)?.let { pattern.startsWith("^", it.value.length) } == true
 
     /** A leading flag group with the flag `m`, as Postgres's `=~` reads one. */
     private val LEADING_M = Regex("""\(\?[a-z]*m[a-z]*\)""")

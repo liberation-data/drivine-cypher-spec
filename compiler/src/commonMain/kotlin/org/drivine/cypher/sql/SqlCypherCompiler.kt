@@ -769,6 +769,19 @@ abstract class SqlCypherCompiler(
         storeRefusal(pattern)?.let { throw CompilerException(it) }
     }
 
+    /** The text bound at [marker], as a text of the store's. */
+    protected open fun textOfMarker(marker: String): String = marker
+
+    /** How this store's regular expressions are written, where they aren't Java's: null where they are, as SQLite's are. */
+    internal open val patternDialect: PatternWriter.Dialect? get() = null
+
+    /** [pattern] as this store reads it, null where it reads it as Java does: refused where it has nothing to write for it ([PatternWriter]). */
+    private fun writtenPattern(pattern: String): String? {
+        val written = PatternWriter.written(pattern, patternDialect ?: return null)
+        written.refusal?.let { throw CompilerException(it) }
+        return written.pattern
+    }
+
     /** Why this store can't answer a pattern of `=~` the statement gives as Java does, past [Patterns.refusal], or null: see Oracle's. */
     protected open fun storeRefusal(pattern: String): String? = null
 
@@ -777,6 +790,13 @@ abstract class SqlCypherCompiler(
      * SQL of its text [text]; null where the store answers every such pattern: see Oracle's.
      */
     protected open fun refusedComputed(text: String): String? = null
+
+    /**
+     * Whether a pattern worked out as the statement runs, its text [text], writes what this store reads as something else than
+     * Java does, with no error, which [PatternWriter] writes over in one the statement gives: refused then (#506). Null where
+     * the store reads each as Java does.
+     */
+    protected open fun misreadComputed(text: String): String? = null
 
     /**
      * Whether the pattern [text], worked out as the statement runs, writes a backreference ([Patterns.BACKREFERENCE]): it is
@@ -6844,9 +6864,13 @@ abstract class SqlCypherCompiler(
                     patternGiven = given
                     // A pattern worked out as the statement runs is refused then where it writes a backreference (#236), or one the store
                     // refuses past it ([refusedComputed]: on Oracle, a group of its own syntax, #242).
-                    val pattern = if (binary.right is Expression.Literal || binary.right is Expression.Parameter) b else shared(b) { (x) ->
+                    // A pattern given is written as the store reads it, where it doesn't as Java does (#504, #506).
+                    val written = given?.let(::writtenPattern)
+                    if (written != null) patternGiven = written
+                    val pattern = if (written != null) writtenJson(binary.right, written) else if (binary.right is Expression.Literal || binary.right is Expression.Parameter) b else shared(b) { (x) ->
                         val construct = refusedComputed(text(x))?.let { "WHEN $it THEN ${scalar(textFailure(COMPUTED_CONSTRUCT, text(x)))} " } ?: ""
-                        "CASE WHEN ${holdsBackreference(text(x))} THEN ${scalar(textFailure(COMPUTED_BACKREFERENCE, text(x)))} $construct" + "ELSE $x END"
+                        val misread = misreadComputed(text(x))?.let { "WHEN $it THEN ${scalar(textFailure(COMPUTED_MISREAD, text(x)))} " } ?: ""
+                        "CASE WHEN ${holdsBackreference(text(x))} THEN ${scalar(textFailure(COMPUTED_BACKREFERENCE, text(x)))} $construct$misread" + "ELSE $x END"
                     }
                     Value.Bool(matchedText(a, pattern))
                 }
@@ -6854,6 +6878,12 @@ abstract class SqlCypherCompiler(
                 Operator.CONTAINS -> Value.Bool(searchedTexts(a, b) { (x, y) -> containsText(x, y) })
                 else -> error("logical operators are handled above")
             }
+        }
+
+        /** The JSON of the pattern [written], which [given] was written over as: bound beside it where it is bound ([Parameters.derived]), else a literal. */
+        private fun writtenJson(given: Expression, written: String): String {
+            val marker = (given as? Expression.Parameter)?.let { parameters.pattern(it.name, written) }
+            return scalar(marker?.let(::textOfMarker) ?: textLiteralOf(written))
         }
 
         /**
@@ -8660,6 +8690,9 @@ abstract class SqlCypherCompiler(
 
         /** Why a pattern of `=~` worked out as the statement runs is refused on Oracle where it writes a group of its own syntax: see `refusedComputed`. */
         const val COMPUTED_CONSTRUCT = "A regular expression worked out as the statement runs writes a group of its own syntax, (?…), which Oracle answers as Java does only in a pattern the statement gives, written or bound (drivine-cypher-spec#242):"
+
+        /** Why a pattern of `=~` worked out as the statement runs is refused where the store reads it as Java doesn't: see `misreadComputed`. */
+        const val COMPUTED_MISREAD = "A regular expression worked out as the statement runs writes an escape, a class or a line anchor that this store reads as something else than Java does, and answers as Java does only in a pattern the statement gives, written or bound (drivine-cypher-spec#506):"
 
         /** Why a pattern of `=~` worked out as the statement runs is refused where it writes a backreference: see [Patterns.refusal]. */
         const val COMPUTED_BACKREFERENCE = "A regular expression worked out as the statement runs writes a backreference, which the SQL stores answer as Java does only in a pattern the statement gives, written or bound:"

@@ -1,0 +1,416 @@
+package org.drivine.cypher.sql
+
+/**
+ * A regular expression of `=~` that the statement gives, read as Java reads it, as Neo4j does, and written as the regular
+ * expressions of Postgres or Oracle read the same: their escapes and classes are their own, and each takes many of Java's for
+ * something else with no error (#504, #506). What a store has nothing for is refused by name. A pattern that needs nothing
+ * written over is left as it is, and so is one that isn't read here, as one Java refuses: the store answers for it.
+ *
+ * What is written is still given to the store's `=~` (`SqlCypherCompiler.matches`), which holds it to the whole text, with its
+ * flags, the line starts of `(?m)`, `\z`, `(?:` and the backreferences as the store reads them.
+ *
+ * Left as the stores read them, alike on every SQL store: `\w`, `\b` and `\d` over Unicode's letters, POSIX's `[[:alpha:]]`,
+ * and `\n` as the one line terminator `.`, `^` and `$` know (#505).
+ */
+internal class PatternWriter private constructor(private val pattern: String, private val store: Dialect) {
+
+    /** How a store's regular expressions are written. */
+    enum class Dialect { POSTGRES, ORACLE }
+
+    /** What the pattern is refused for: the refusal's text. */
+    private class Refused(message: String) : Exception(message)
+
+    /** What isn't read here: the pattern is left as it is. */
+    private class Unread : Exception()
+
+    /** The pattern written over, null where it needs none; or why it is refused. */
+    class Written(val pattern: String?, val refusal: String?)
+
+    private val out = StringBuilder()
+    private var i = 0
+    private var dotAll = false
+    private var comments = false
+    private var multiline = false
+    private var backreferences = false
+
+    /** Whether a group that captures nothing was written that the pattern doesn't have. */
+    private var grouped = false
+
+    private fun write(): String {
+        val flags = FLAGS.matchAt(pattern, 0)?.groupValues?.get(1)
+        if (flags != null) {
+            i = flags.length + 3
+            dotAll = 's' in flags
+            comments = 'x' in flags
+            multiline = 'm' in flags
+        }
+        val unchanged = i
+        while (i < pattern.length) one()
+        // Under x nothing is written over but where something else is, as the stores skip what Java skips: with it, the flag is gone.
+        val kept = if (flags == null) "" else (if (comments) flags.filter { it != 'x' } else flags).let { if (it.isEmpty()) "" else "(?$it)" }
+        if (grouped && backreferences && store == Dialect.ORACLE) refuse("a class or an escape beside a backreference", "which Oracle's groups, numbered anew, don't answer")
+        // An empty pattern is null to Oracle.
+        if (needed && out.isEmpty()) out.append("()")
+        if (!comments) return pattern.substring(0, unchanged) + out
+        return if (needed) kept + out else pattern
+    }
+
+    /** Whether something was written over, apart from what the flag `x` skips. */
+    private var needed = false
+
+    private fun over(text: String) {
+        needed = true
+        out.append(text)
+    }
+
+    private fun one() {
+        val c = pattern[i]
+        when {
+            comments && c in SPACES -> i++
+            comments && c == '#' -> comment()
+            c == '\\' -> escape()
+            c == '[' -> charClass()
+            // Java's matches before a line break that ends the text too, as Oracle's does: at a pattern's end, nothing is left to read it.
+            (c == '^' || c == '$') && multiline && store == Dialect.ORACLE -> lineAnchor(c)
+            c == '$' && store == Dialect.POSTGRES && !multiline && i < pattern.length - 1 -> { over(BEFORE_END); i++ }
+            else -> {
+                // Two pieces x set apart that would be read as one without it, `( ?:`, are left to the store.
+                if (comments && c == '?' && out.endsWith("(") && pattern[i - 1] != '(') throw Unread()
+                out.append(c)
+                i++
+            }
+        }
+    }
+
+    /**
+     * `^` or `$` under the flag `m`, which Oracle matches at a line break only where nothing reads past it: answered where the
+     * pattern starts or ends with it, in no group and beside no alternative. There `$` is always so, and `^` is, but over the
+     * empty text, which Oracle's `=~` tells apart ([Patterns.startsAtLine]).
+     */
+    private fun lineAnchor(c: Char) {
+        val body = FLAGS.matchAt(pattern, 0)!!.value.length
+        if ('|' in pattern || i != (if (c == '^') body else pattern.length - 1)) refuse("$c under the flag m but as its first or last character", "which Oracle matches its own way")
+        if (c == '^') out.append(c) else over("")
+        i++
+    }
+
+    private fun comment() {
+        needed = true
+        while (i < pattern.length && pattern[i] !in LINE_ENDS) i++
+    }
+
+    private fun refuse(what: String, why: String): Nothing =
+        throw Refused("The regular expression '$pattern' writes $what, $why: " + (if (store == Dialect.ORACLE) "Oracle" else "Postgres") + " has nothing that reads it as Java does (drivine-cypher-spec#506).")
+
+    /** An escape outside a class. */
+    private fun escape() {
+        val start = i
+        when (val next = pattern.getOrNull(i + 1) ?: throw Unread()) {
+            'Q' -> {
+                val end = pattern.indexOf("\\E", i + 2).let { if (it < 0) pattern.length else it }
+                over(pattern.substring(i + 2, end).map { literal(it.toString()) }.joinToString(""))
+                i = minOf(pattern.length, end + 2)
+            }
+            'b', 'B' -> {
+                if (pattern.startsWith("{", i + 2)) refuse("\\$next{…}", "a boundary of its own kind")
+                if (store == Dialect.ORACLE) refuse("\\$next", "a word boundary")
+                over(if (next == 'b') "\\y" else "\\Y")
+                i += 2
+            }
+            'G', 'X', 'N' -> refuse("\\$next", "an escape of Java's own")
+            'Z' -> if (store == Dialect.POSTGRES) { over(BEFORE_END); i += 2 } else raw(2)
+            'R' -> {
+                grouped = true
+                over("(?:" + literal("\r") + literal("\n") + "|" + bracket(false, VERTICAL, emptyList()) + ")")
+                i += 2
+            }
+            'h', 'v', 'H', 'V', 'p', 'P' -> {
+                val (ranges, negated) = property()
+                over(outside(negated, ranges))
+            }
+            'n', 't', 'r', 'f' -> if (store == Dialect.POSTGRES) raw(2) else { over(literal(char())) }
+            'x', 'u', '0', 'c', 'a', 'e' -> over(literal(char()))
+            else -> {
+                if (next in '1'..'9') backreferences = true
+                raw(2)
+            }
+        }
+        check(i > start)
+    }
+
+    private fun raw(length: Int) {
+        out.append(pattern, i, i + length)
+        i += length
+    }
+
+    /** [text], one character, as itself outside a class. */
+    private fun literal(text: String) = if (text.length == 1 && text[0] in META) "\\$text" else text
+
+    /** The character the escape at [i] writes, past it. */
+    private fun char(): String = text(codePoint())
+
+    private fun text(code: Int) = if (code > 0xFFFF) charArrayOf((0xD7C0 + (code shr 10)).toChar(), (0xDC00 + (code and 0x3FF)).toChar()).concatToString() else code.toChar().toString()
+
+    private fun codePoint(): Int {
+        val kind = pattern[i + 1]
+        i += 2
+        val code = when (kind) {
+            'n' -> 0x0A
+            't' -> 0x09
+            'r' -> 0x0D
+            'f' -> 0x0C
+            'a' -> 0x07
+            'e' -> 0x1B
+            'c' -> (pattern.getOrNull(i++) ?: throw Unread()).code xor 64
+            'x' -> if (pattern.startsWith("{", i)) {
+                val end = pattern.indexOf('}', i).also { if (it < 0) throw Unread() }
+                hex(pattern.substring(i + 1, end)).also { i = end + 1 }
+            } else digits(2)
+            'u' -> {
+                val first = digits(4)
+                // A pair of surrogates is one character.
+                val low = if (first in 0xD800..0xDBFF && pattern.startsWith("\\u", i)) pattern.substring(i + 2, minOf(i + 6, pattern.length)).toIntOrNull(16) else null
+                if (low != null && low in 0xDC00..0xDFFF) {
+                    i += 6
+                    0x10000 + ((first - 0xD800) shl 10) + (low - 0xDC00)
+                } else first
+            }
+            else -> {
+                // Octal, \0 then one to three digits, the first of three at most 3.
+                var n = 0
+                var read = 0
+                while (read < 3 && pattern.getOrNull(i) in '0'..'7' && n * 8 + (pattern[i] - '0') <= 255) {
+                    n = n * 8 + (pattern[i++] - '0')
+                    read++
+                }
+                if (read == 0) throw Unread()
+                n
+            }
+        }
+        if (code !in 0..0x10FFFF) throw Unread()
+        if (code == 0) refuse("the character U+0000", "which no text there holds")
+        if (code in 0xD800..0xDFFF) refuse("half of a surrogate pair", "which is no character")
+        return code
+    }
+
+    private fun digits(count: Int): Int = hex(pattern.substring(i, minOf(i + count, pattern.length)).also { if (it.length < count) throw Unread() }).also { i += count }
+
+    private fun hex(digits: String): Int = digits.takeIf { d -> d.isNotEmpty() && d.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' } }?.toIntOrNull(16) ?: throw Unread()
+
+    /** The characters `\h`, `\v`, `\p{…}` or its negation at [i] names, past it, and whether it is negated. */
+    private fun property(): Pair<List<IntRange>, Boolean> {
+        val kind = pattern[i + 1]
+        i += 2
+        if (kind in "hH") return HORIZONTAL to (kind == 'H')
+        if (kind in "vV") return VERTICAL to (kind == 'V')
+        val name = if (pattern.startsWith("{", i)) {
+            val end = pattern.indexOf('}', i).also { if (it < 0) throw Unread() }
+            pattern.substring(i + 1, end).also { i = end + 1 }
+        } else (pattern.getOrNull(i++) ?: throw Unread()).toString()
+        return (POSIX[name] ?: refuse("\\$kind{$name}", "a class of characters by a name other than POSIX's")) to (kind == 'P')
+    }
+
+    /** A class of [ranges] outside any other: one negated is written to match a line break on Postgres as Java's does. */
+    private fun outside(negated: Boolean, ranges: List<IntRange>): String {
+        val text = bracket(negated, ranges, emptyList())
+        if (store == Dialect.ORACLE || !negated || dotAll || ranges.any { '\n'.code in it }) return text
+        grouped = true
+        return "(?:$text|\\n)"
+    }
+
+    /** A class, read as Java reads it: what it holds, joined, as a class within a class is, and whether all of it is negated. */
+    private inner class Read {
+        val ranges = mutableListOf<IntRange>()
+
+        /** The classes it names that the stores write as they are: `\d`, `\w`, `\s`, `[:alpha:]`. */
+        val named = mutableListOf<String>()
+
+        /** What it holds that is all characters but some: `\D`, `\W`, `\S`, and `\P`, `\H` and `\V`, as they are written outside a class. */
+        val negatives = mutableListOf<String>()
+        var rewritten = false
+    }
+
+    private fun charClass() {
+        val start = i
+        val negated = pattern.startsWith("^", i + 1)
+        val read = Read()
+        classBody(read, if (negated) i + 2 else i + 1)
+        val raw = pattern.substring(start, i)
+        val inOracle = store == Dialect.ORACLE
+        val held = read.ranges.any { '\n'.code in it } || read.named.any { it == "\\s" || it == "[:space:]" || it == "[:cntrl:]" } || "\\D" in read.negatives || "\\W" in read.negatives
+        when {
+            !read.rewritten && !comments && !(inOracle && '\\' in raw) && (inOracle || !negated || dotAll || held) -> out.append(raw)
+            // Postgres's negated class matches no line break, but under s.
+            !read.rewritten && !comments && !inOracle -> { grouped = true; over("(?:$raw|\\n)") }
+            read.negatives.isEmpty() || (!inOracle && !read.rewritten) || !negated && store == Dialect.POSTGRES && read.negatives.all { it.length == 2 } -> {
+                val text = bracket(negated, read.ranges, read.named + if (inOracle) emptyList() else read.negatives)
+                val rewrite = !inOracle && negated && !dotAll && !held
+                val written = if (rewrite) "(?:$text|\\n)" else text
+                if (rewrite) grouped = true
+                if (comments && !read.rewritten && !rewrite && !(inOracle && '\\' in raw)) out.append(written) else over(written)
+            }
+            !negated -> {
+                val parts = read.negatives + if (read.ranges.isEmpty() && read.named.isEmpty()) emptyList() else listOf(bracket(false, read.ranges, read.named))
+                if (parts.size > 1) grouped = true
+                over(if (parts.size == 1) parts.single() else "(?:" + parts.joinToString("|") + ")")
+            }
+            // The word characters but `_`, the one set of them written so often.
+            read.negatives == listOf("\\W") && read.named.isEmpty() && read.ranges.isNotEmpty() && read.ranges.all { it == '_'.code..'_'.code } -> over("[[:alnum:]]")
+            read.negatives.size == 1 && read.ranges.isEmpty() && read.named.isEmpty() && read.negatives.single() in OPPOSITE -> over(OPPOSITE.getValue(read.negatives.single()))
+            else -> refuse("the class $raw", "a negated class that holds a negated one")
+        }
+    }
+
+    /** Reads a class from [from], past its `[` or `[^`, to past its `]`, into [read]. */
+    private fun classBody(read: Read, from: Int) {
+        i = from
+        var first = true
+        while (true) {
+            val c = pattern.getOrNull(i) ?: throw Unread()
+            when {
+                comments && c in SPACES -> { needed = true; i++; continue }
+                comments && c == '#' -> { comment(); continue }
+                c == ']' && !first -> { i++; return }
+                c == '&' && pattern.startsWith("&&", i) -> refuse("&& in a class", "an intersection of classes")
+                c == '[' -> {
+                    val posix = NAMED.matchAt(pattern, i)
+                    if (posix != null) {
+                        read.named += posix.value
+                        i += posix.value.length
+                    } else {
+                        if (pattern.startsWith("^", i + 1)) refuse("a negated class within a class", "which is joined to it")
+                        read.rewritten = true
+                        classBody(read, i + 1)
+                    }
+                }
+                c == '\\' && pattern.getOrNull(i + 1) == 'Q' -> {
+                    read.rewritten = true
+                    val end = pattern.indexOf("\\E", i + 2).also { if (it < 0) throw Unread() }
+                    codePoints(pattern.substring(i + 2, end)).forEach { read.ranges += it..it }
+                    i = end + 2
+                }
+                c == '\\' && pattern.getOrElse(i + 1) { ' ' } in "dws" -> { read.named += pattern.substring(i, i + 2); i += 2 }
+                c == '\\' && pattern.getOrElse(i + 1) { ' ' } in "DWS" -> { read.negatives += pattern.substring(i, i + 2); i += 2 }
+                // `\v` before a hyphen is the one character U+000B, to Java.
+                c == '\\' && pattern.getOrElse(i + 1) { ' ' } in "hvHVpP" && !pattern.startsWith("\\v-", i) -> {
+                    read.rewritten = true
+                    val (ranges, negated) = property()
+                    if (negated) read.negatives += outside(true, ranges) else read.ranges += ranges
+                }
+                else -> {
+                    // A hyphen that isn't first or last, which each store reads its own way.
+                    if (c == '-' && i > from && pattern.getOrNull(i + 1) != ']') read.rewritten = true
+                    val low = member(read)
+                    if (comments) while (pattern.getOrElse(i) { 'a' } in SPACES || pattern.getOrElse(i) { 'a' } == '#') {
+                        if (pattern[i] == '#') comment() else { needed = true; i++ }
+                    }
+                    val after = pattern.getOrNull(i + 1)
+                    if (pattern.getOrNull(i) == '-' && after != null && after != ']' && after != '[') {
+                        i++
+                        if (comments && (after in SPACES || after == '#')) refuse("a range with a space in it under the flag x", "which is read its own way")
+                        if (after == '\\' && pattern.getOrElse(i + 1) { ' ' } in "dwsDWShvHVpPQ") throw Unread()
+                        val high = member(read)
+                        if (high < low) throw Unread()
+                        read.ranges += low..high
+                    } else read.ranges += low..low
+                }
+            }
+            first = false
+        }
+    }
+
+    /** One character of a class at [i], past it: itself, or the one its escape writes. */
+    private fun member(read: Read): Int {
+        val c = pattern[i]
+        if (c != '\\') {
+            val code = codePoints(pattern.substring(i, minOf(i + 2, pattern.length))).first()
+            i += if (code > 0xFFFF) 2 else 1
+            return code
+        }
+        val next = pattern.getOrNull(i + 1) ?: throw Unread()
+        if (next in "ntrf") return codePoint()
+        if (next == 'v') {
+            read.rewritten = true
+            i += 2
+            return 0x0B
+        }
+        if (next in "xu0cae") {
+            read.rewritten = true
+            return codePoint()
+        }
+        if (next.isLetterOrDigit() && next.code < 128) throw Unread()
+        val code = codePoints(pattern.substring(i + 1, minOf(i + 3, pattern.length))).first()
+        i += if (code > 0xFFFF) 3 else 2
+        return code
+    }
+
+    private fun codePoints(text: String): List<Int> {
+        val codes = mutableListOf<Int>()
+        var at = 0
+        while (at < text.length) {
+            val c = text[at++]
+            if (c.isHighSurrogate() && at < text.length && text[at].isLowSurrogate()) codes += 0x10000 + ((c.code - 0xD800) shl 10) + (text[at++].code - 0xDC00) else codes += c.code
+        }
+        return codes
+    }
+
+    /** A class of [ranges] and [named], as the store reads one. */
+    private fun bracket(negated: Boolean, ranges: List<IntRange>, named: List<String>): String {
+        val open = if (negated) "[^" else "["
+        if (store == Dialect.POSTGRES) {
+            fun one(code: Int) = text(code).let { if (it in POSTGRES_CLASS) "\\$it" else it }
+            return open + ranges.joinToString("") { if (it.first == it.last) one(it.first) else one(it.first) + "-" + one(it.last) } + named.joinToString("") + "]"
+        }
+        // Oracle has no escape in a class: what it reads there by its place is put where it reads it as itself, never a range's end.
+        val alone = mutableSetOf<Int>()
+        val spans = mutableListOf<IntRange>()
+        for (range in ranges) {
+            var (low, high) = range.first to range.last
+            while (low <= high && low in ORACLE_PLACED) alone += low++
+            while (high > low && high in ORACLE_PLACED) alone += high--
+            if (low == high) alone += low else if (low < high) spans += low..high
+        }
+        fun at(c: Char) = if (c.code in alone) c.toString() else ""
+        val names = named.map { ORACLE_NAMED[it] ?: it }
+        val rest = alone.filter { it !in ORACLE_PLACED }.sorted().joinToString("") { text(it) }
+        val body = spans.joinToString("") { text(it.first) + "-" + text(it.last) } + rest + names.joinToString("")
+        if (alone == setOf('^'.code) && spans.isEmpty() && names.isEmpty()) return if (negated) "[^^]" else "\\^"
+        // `]` first, `^` not first, `-` last, and neither `[` nor a backslash before what would join it.
+        val (caret, hyphen) = at('^') to at('-')
+        val placed = at(']') + body + at('\\') + at('[')
+        return if (placed.isEmpty() && caret.isNotEmpty() && !negated) "$open$hyphen$caret]" else "$open$placed$caret$hyphen]"
+    }
+
+    companion object {
+        private val FLAGS = Regex("""\(\?([a-z]+)\)""")
+        private val NAMED = Regex("""\[:[a-z]+:\]""")
+        private const val SPACES = " \t\n\u000B\u000C\r"
+        private const val LINE_ENDS = "\n\r\u0085  "
+        private const val BEFORE_END = "(?=\\n?\\Z)"
+        private const val META = "\\.[]{}()*+?^$|"
+        private const val POSTGRES_CLASS = "\\[]^-"
+        private val ORACLE_PLACED = "\\[]^-".map { it.code }.toSet()
+        private val ORACLE_NAMED = mapOf("\\d" to "[:digit:]", "\\w" to "[:alnum:]_", "\\s" to "[:space:]")
+        private val OPPOSITE = mapOf("\\D" to "\\d", "\\W" to "\\w", "\\S" to "\\s")
+
+        private fun ranges(text: String): List<IntRange> = text.chunked(2).map { it[0].code..it[1].code }
+        private val VERTICAL = ranges("\n\r\u0085\u0085  ")
+        private val HORIZONTAL = ranges("  \t\t    ᠎᠎      　　")
+
+        /** POSIX's classes as Java's `\p{…}` reads them, of ASCII. */
+        private val POSIX = mapOf(
+            "Lower" to ranges("az"), "Upper" to ranges("AZ"), "ASCII" to listOf(1..0x7F), "Alpha" to ranges("azAZ"), "Digit" to ranges("09"),
+            "Alnum" to ranges("azAZ09"), "Punct" to ranges("!/:@[`{~"), "Graph" to ranges("!~"), "Print" to ranges(" ~"),
+            "Blank" to ranges("  \t\t"), "Cntrl" to listOf(1..0x1F, 0x7F..0x7F), "XDigit" to ranges("09afAF"), "Space" to ranges("  \t\r"),
+        )
+
+        fun written(pattern: String, store: Dialect): Written =
+            try {
+                PatternWriter(pattern, store).write().let { Written(it.takeIf { written -> written != pattern }, null) }
+            } catch (refused: Refused) {
+                Written(null, refused.message)
+            } catch (unread: Unread) {
+                Written(null, null)
+            }
+    }
+}
