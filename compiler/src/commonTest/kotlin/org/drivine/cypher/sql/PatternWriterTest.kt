@@ -27,7 +27,7 @@ class PatternWriterTest {
             assertNull(oracle(pattern), pattern)
         }
         for (pattern in listOf("[\\w.-]+", "[\\d]", "\\n\\t", "[\\]^]", "(?s)[^a]", "[^\\n]", "[^\\s]", "[^a\n]", "(?m)a\\n^b", "\\p")) assertNull(postgres(pattern), pattern)
-        for (pattern in listOf("[^a]", "a$\\\\", "a\\Z", "(?m)^a", "a\\?+", "a}+", "a??b", "[*+]+", "\\\\+", "\\{2}")) assertNull(oracle(pattern), pattern)
+        for (pattern in listOf("[^a]", "a$\\\\", "a\\Z", "(?m)^a", "a\\?+", "(\\(?)+", "(?:a)+", "a}+", "a??b", "[*+]+", "\\\\+", "\\{2}")) assertNull(oracle(pattern), pattern)
     }
 
     @Test
@@ -74,7 +74,7 @@ class PatternWriterTest {
         ).forEach { (pattern, named) ->
             for (store in PatternWriter.Dialect.entries) refused(pattern, store).let { assertTrue("'$pattern'" in it && named in it && "#506" in it, it) }
         }
-        mapOf("\\ba" to "\\b", "a\\B" to "\\B", "(?m)a\\n^b" to "^ under the flag m", "(?m)a$\\n" to "$ under the flag m", "(?m)^a|b" to "^ under the flag m", "a?+" to "possessive", "a*+b" to "possessive", "[a]++" to "possessive", "(a){2,}+" to "possessive", "(?x)a* +" to "possessive", "(a)[\\s\\S]\\1" to "beside a backreference", "[^\\Wa]" to "a negated class that holds", "\\R{2}" to "\\R repeated", "(?x)\\R +" to "\\R repeated")
+        mapOf("\\ba" to "\\b", "a\\B" to "\\B", "(?m)a\\n^b" to "^ under the flag m", "(?m)a$\\n" to "$ under the flag m", "(?m)^a|b" to "^ under the flag m", "a?+" to "possessive", "\\(?+\\(" to "possessive", "a*+b" to "possessive", "[a]++" to "possessive", "(a){2,}+" to "possessive", "(?x)a* +" to "possessive", "(a)[\\s\\S]\\1" to "beside a backreference", "[^\\Wa]" to "a negated class that holds", "\\R{2}" to "\\R repeated", "(?x)\\R +" to "\\R repeated")
             .forEach { (pattern, named) -> refused(pattern, PatternWriter.Dialect.ORACLE).let { assertTrue(named in it && "Oracle" in it, it) } }
     }
 

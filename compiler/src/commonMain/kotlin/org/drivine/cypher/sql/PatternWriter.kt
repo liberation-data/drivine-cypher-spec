@@ -411,7 +411,7 @@ internal class PatternWriter private constructor(private val given: String, priv
 
     companion object {
         private val FLAGS = Regex("""\(\?([a-z]+)\)""")
-        private val QUANTIFIED = Regex("""(^|[^\\(])(\\\\)*([*+?]|\{[0-9]+(,[0-9]*)?\})$""")
+        private val QUANTIFIED = Regex("""(^|[^\\])(\\\\)*([*+?]|\{[0-9]+(,[0-9]*)?\})$""")
         private val OPTIONAL = Regex("""\{0+,0*1\}""")
         private val NAMED = Regex("""\[:[a-z]+:\]""")
         private const val SPACES = " \t\n\u000B\u000C\r"
