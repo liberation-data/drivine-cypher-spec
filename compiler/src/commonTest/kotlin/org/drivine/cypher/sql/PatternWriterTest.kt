@@ -47,6 +47,10 @@ class PatternWriterTest {
             "\\p{Alpha}" to "[a-zA-Z]", "\\R" to "(?:\r\n|[\n-\r\u0085 - ])", "\\Qa.\\E" to "a\\.", "\\Qa." to "a\\.", "\\Q\\E" to "()",
             "[a[bc]]" to "[abc]", "[\\Q]^\\E]" to "[\\]\\^]", "[\\x61-c]" to "[a-c]", "[\\P{Alpha}.]" to "(?:(?:[^a-zA-Z]|\\n)|[.])", "[0-9-z]" to "[0-9\\-z]", "[\\v-]" to "[\u000b\\-]",
             "(?x) a \\. b # c" to "a\\.b", "(?ix)[ a ]" to "(?i)[a]",
+            // What is quoted is read as Java reads it: in a range, in a comment, and beside a backreference.
+            "[\\Qa\\E-c]" to "[a-c]", "[a-\\Qc\\E]" to "[a-c]", "[\\Qa-c\\E]" to "[a\\-c]", "(?x)a#\\Q\n\\Eb" to "ab", "(?x)a#\\Q\n" to "a", "(?x)\\Q #\\E" to " #", "\\Qab\\E+" to "ab+", "(a)\\1\\Q2\\E" to "(a)\\12",
+            "\\R+" to "(?:\r\n|(?!\r\n)[\n-\r\u0085\u2028-\u2029])+", "(\\R){2}" to "((?:\r\n|(?!\r\n)[\n-\r\u0085\u2028-\u2029])){2}", "(\\R)\\n" to "((?:\r\n|[\n-\r\u0085\u2028-\u2029]))\\n",
+            "[\\t-\\v]" to "[\t-\u000b]", "(?x)\\x28 ?" to "\\(?",
         ).forEach { (pattern, expected) -> assertEquals(expected, postgres(pattern), pattern) }
     }
 
@@ -66,10 +70,11 @@ class PatternWriterTest {
         mapOf(
             "[a&&b]" to "&& in a class", "[a[^b]]" to "a negated class within a class", "[^\\P{Alpha}b]" to "a negated class that holds a negated one", "\\p{L}" to "\\p{L}", "\\pL" to "\\p{L}",
             "\\X" to "\\X", "\\G" to "\\G", "\\N{DIGIT ONE}" to "\\N", "\\x00" to "U+0000", "\\uD83D" to "half of a surrogate pair", "\\b{g}" to "\\b{",
+            "(?x)[& -~]" to "& before a space", "(?x)( ?:a)" to "a space between ( and ?", "(?x)\\x6 1" to "under the flag x",
         ).forEach { (pattern, named) ->
             for (store in PatternWriter.Dialect.entries) refused(pattern, store).let { assertTrue("'$pattern'" in it && named in it && "#506" in it, it) }
         }
-        mapOf("\\ba" to "\\b", "a\\B" to "\\B", "(?m)a\\n^b" to "^ under the flag m", "(?m)a$\\n" to "$ under the flag m", "(?m)^a|b" to "^ under the flag m", "(a)[\\s\\S]\\1" to "beside a backreference", "[^\\Wa]" to "a negated class that holds")
+        mapOf("\\ba" to "\\b", "a\\B" to "\\B", "(?m)a\\n^b" to "^ under the flag m", "(?m)a$\\n" to "$ under the flag m", "(?m)^a|b" to "^ under the flag m", "(a)[\\s\\S]\\1" to "beside a backreference", "[^\\Wa]" to "a negated class that holds", "\\R{2}" to "\\R repeated", "(?x)\\R +" to "\\R repeated")
             .forEach { (pattern, named) -> refused(pattern, PatternWriter.Dialect.ORACLE).let { assertTrue(named in it && "Oracle" in it, it) } }
     }
 
@@ -103,12 +108,12 @@ class PatternWriterTest {
 
     @Test
     fun whatARunTimeRefusalFinds() {
-        fun misread(pattern: String, of: String) = Regex(of.replace("[^[\\\\]", "[^\\[\\\\]").replace("m[a-z]*\\).*", "m[a-z]*\\)(.|\n)*")).containsMatchIn(pattern.replace("\n", " "))
-        for (pattern in listOf("\\ba", "a\\B", "\\\\\\b", "\\v", "\\H", "\\x61b", "\\0141", "a\\Zb", "[a[^b]]", "[a[b]]", "[^[b]]", "[a&&b]")) assertTrue(misread(pattern, Patterns.POSTGRES_MISREAD), pattern)
-        for (pattern in listOf("\\\\b", "\\x61", "\\x61z", "a\\Z", "[\\w.]", "[^a]", "\\n", "\\d", "[a][^b]", "a&&b", "[[:alpha:]]", "\\[^a", "")) assertFalse(misread(pattern, Patterns.POSTGRES_MISREAD), pattern)
-        for (pattern in listOf("\\b", "\\n", "[\\w]", "[^\\s]+", "a[b\\]]", "[\\\\\\d]", "\\p{Alpha}", "\\Qa\\E", "[a&&b]", "[a[^b]]")) assertTrue(misread(pattern, Patterns.ORACLE_MISREAD), pattern)
+        fun misread(pattern: String, of: String) = Regex(of.replace("[^[\\\\]", "[^\\[\\\\]").replace("m[a-z]*\\)(.*", "m[a-z]*\\)((.|\n)*")).containsMatchIn(pattern.replace("\n", " "))
+        for (pattern in listOf("\\ba", "a\\B", "\\\\\\b", "\\v", "\\H", "\\x61b", "\\0141", "a\\Zb", "[a[^b]]", "[a[b]]", "[^[b]]", "[a&&b]", "[a\\][b]]", "[[:alpha:][b]]", "\\ca", "\\uD83D\\uDE00")) assertTrue(misread(pattern, Patterns.POSTGRES_MISREAD), pattern)
+        for (pattern in listOf("\\\\b", "\\x61", "\\x61z", "a\\Z", "[\\w.]", "[^a]", "\\n", "\\d", "[a][^b]", "a&&b", "[[:alpha:]]", "\\[^a", "[\\[a]", "[\\]\\[.]", "\\cA", "")) assertFalse(misread(pattern, Patterns.POSTGRES_MISREAD), pattern)
+        for (pattern in listOf("\\b", "\\n", "[\\w]", "[^\\s]+", "a[b\\]]", "[\\\\\\d]", "\\p{Alpha}", "\\Qa\\E", "[a&&b]", "[a[^b]]", "[[:alpha:]\\.]")) assertTrue(misread(pattern, Patterns.ORACLE_MISREAD), pattern)
         for (pattern in listOf("\\d+", "\\w\\s", "\\.", "\\\\", "\\[a\\]", "[a]\\.", "[a-z]+\\d", "[\\\\]", "[a\\\\b]", "[[:alpha:]]\\d", "\\(a\\)", "(a)\\\\n", "")) assertFalse(misread(pattern, Patterns.ORACLE_MISREAD), pattern)
-        for (pattern in listOf("(?m)a\n^b", "(?im)a$\nb", "(?m)(^a)")) assertTrue(misread(pattern, Patterns.ORACLE_LINES), pattern)
+        for (pattern in listOf("(?m)a\n^b", "(?im)a$\nb", "(?m)(^a)", "(?m)$\na")) assertTrue(misread(pattern, Patterns.ORACLE_LINES), pattern)
         for (pattern in listOf("(?m)^a", "(?m)a$", "(?i)a^", "(?m)[^a]", "(?m)a\\^", "a^b")) assertFalse(misread(pattern, Patterns.ORACLE_LINES), pattern)
     }
 }

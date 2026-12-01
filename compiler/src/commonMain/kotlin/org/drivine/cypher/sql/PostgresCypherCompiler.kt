@@ -731,14 +731,14 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
      * `(?m)` matches at no end of the text, so nowhere in the empty one, and Postgres's does (#227). A `^` that is escaped,
      * or in a character class, anchors nothing. A lookahead holds no group and no text, so nothing else of the match changes.
      * A pattern the statement gives that has no such `^` is left as it is. In one worked out as the statement runs, a negated
-     * class that names no line break is written to match one too, as [PatternWriter] writes a given one's (#504).
+     * class that names no line break, as it is asked of it alone, is written to match one too, as [PatternWriter] writes a given one's (#504).
      */
     private fun lineStarts(pattern: String) =
         if (patternGiven?.let(Patterns::mayAnchorLines) == false) pattern else shared(pattern) { (p) ->
             val lines = "$p ~ '^\\(\\?[a-z]*m[a-z]*\\)'"
             val classes = "$p ~ '\\[\\^' AND $p !~ '^\\(\\?[a-z]*s[a-z]*\\)'"
             val (test, piece) = if (patternGiven != null) lines to "CASE WHEN m[1] = '^' THEN '^(?!\\Z)' ELSE m[1] END" else
-                "($lines OR $classes)" to "CASE WHEN m[1] = '^' AND $lines THEN '^(?!\\Z)' WHEN m[1] LIKE '[^%' AND $classes AND m[1] !~ ${literal(BREAKS)} THEN '(?:' || m[1] || '|\\n)' ELSE m[1] END"
+                "($lines OR $classes)" to "CASE WHEN m[1] = '^' AND $lines THEN '^(?!\\Z)' WHEN m[1] LIKE '[^%' AND $classes AND chr(10) ~ m[1] THEN '(?:' || m[1] || '|\\n)' ELSE m[1] END"
             "CASE WHEN $test THEN (SELECT string_agg($piece, '' ORDER BY o) " +
                 "FROM regexp_matches($p, CASE WHEN $p ~ '^\\(\\?[a-z]*x[a-z]*\\)' THEN ${literal("($TOKEN_X)")} ELSE ${literal("($TOKEN)")} END, 'g') WITH ORDINALITY x (m, o)) ELSE $p END"
         }
@@ -748,7 +748,7 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     /**
      * `\b`, `\B`, `\v`, `\H` and `\V`, which Postgres reads as something else; `\x61b`, where it reads every digit, and `\0141`,
-     * where it reads three; `\Z` but at the end; and a class that holds another, but POSIX's, or an intersection: [PatternWriter].
+     * where it reads three; `\c` before what isn't `@` or a capital; half of a surrogate pair; `\Z` but at the end; and a class that holds another, but POSIX's, or an intersection: [PatternWriter].
      */
     override fun misreadComputed(text: String) = "$text ~ ${literal(Patterns.POSTGRES_MISREAD)}"
 
@@ -1017,9 +1017,6 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
          * its own escapes, or one character.
          */
         private const val TOKEN = """\\c.|\\.|\[\^?\]?(?:\[:[a-z]+:\]|\[\.\]?[^\]]*\.\]|\[=\]?[^\]]*=\]|\\c.|\\[^c]|[^\]\\])*\]|."""
-
-        /** A class that names a line break: itself, `\n`, `\s` and what isn't a digit or a word's, or POSIX's of them. */
-        private const val BREAKS = """\n|\\[nsDW]|\[:(space|cntrl):\]"""
 
         /** [TOKEN] under the flag `x`, where a `#` starts a comment, which a `[` in it opens no class in. */
         private const val TOKEN_X = "#[^\\n]*|$TOKEN"

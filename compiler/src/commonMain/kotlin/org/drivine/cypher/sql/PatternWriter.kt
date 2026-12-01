@@ -14,7 +14,10 @@ package org.drivine.cypher.sql
  * Left as the stores read them, alike on every SQL store: `\w`, `\b` and `\d` over Unicode's letters, POSIX's `[[:alpha:]]`,
  * and `\n` as the one line terminator `.`, `^` and `$` know (#505).
  */
-internal class PatternWriter private constructor(private val pattern: String, private val store: Dialect) {
+internal class PatternWriter private constructor(private val given: String, private val store: Dialect) {
+
+    /** The pattern given with what it quotes, `\Q…\E`, escaped: Java writes it so before it reads it, in a class and a comment too. */
+    private val pattern = unquoted(given)
 
     /** How a store's regular expressions are written. */
     enum class Dialect { POSTGRES, ORACLE }
@@ -35,6 +38,9 @@ internal class PatternWriter private constructor(private val pattern: String, pr
     private var multiline = false
     private var backreferences = false
 
+    /** Where the last `(` that opens a group ends in [out]. */
+    private var opened = -1
+
     /** Whether a group that captures nothing was written that the pattern doesn't have. */
     private var grouped = false
 
@@ -54,11 +60,11 @@ internal class PatternWriter private constructor(private val pattern: String, pr
         // An empty pattern is null to Oracle.
         if (needed && out.isEmpty()) out.append("()")
         if (!comments) return pattern.substring(0, unchanged) + out
-        return if (needed) kept + out else pattern
+        return if (needed) kept + out else given
     }
 
     /** Whether something was written over, apart from what the flag `x` skips. */
-    private var needed = false
+    private var needed = pattern != given
 
     private fun over(text: String) {
         needed = true
@@ -76,9 +82,10 @@ internal class PatternWriter private constructor(private val pattern: String, pr
             (c == '^' || c == '$') && multiline && store == Dialect.ORACLE -> lineAnchor(c)
             c == '$' && store == Dialect.POSTGRES && !multiline && i < pattern.length - 1 -> { over(BEFORE_END); i++ }
             else -> {
-                // Two pieces x set apart that would be read as one without it, `( ?:`, are left to the store.
-                if (comments && c == '?' && out.endsWith("(") && pattern[i - 1] != '(') throw Unread()
+                // Two pieces x set apart that would be read as one without it.
+                if (comments && c == '?' && out.length == opened && pattern[i - 1] != '(') refuse("a space between ( and ? under the flag x", "which is read its own way")
                 out.append(c)
+                if (c == '(') opened = out.length
                 i++
             }
         }
@@ -102,17 +109,12 @@ internal class PatternWriter private constructor(private val pattern: String, pr
     }
 
     private fun refuse(what: String, why: String): Nothing =
-        throw Refused("The regular expression '$pattern' writes $what, $why: " + (if (store == Dialect.ORACLE) "Oracle" else "Postgres") + " has nothing that reads it as Java does (drivine-cypher-spec#506).")
+        throw Refused("The regular expression '$given' writes $what, $why: " + (if (store == Dialect.ORACLE) "Oracle" else "Postgres") + " has nothing that reads it as Java does (drivine-cypher-spec#506).")
 
     /** An escape outside a class. */
     private fun escape() {
         val start = i
         when (val next = pattern.getOrNull(i + 1) ?: throw Unread()) {
-            'Q' -> {
-                val end = pattern.indexOf("\\E", i + 2).let { if (it < 0) pattern.length else it }
-                over(pattern.substring(i + 2, end).map { literal(it.toString()) }.joinToString(""))
-                i = minOf(pattern.length, end + 2)
-            }
             'b', 'B' -> {
                 if (pattern.startsWith("{", i + 2)) refuse("\\$next{…}", "a boundary of its own kind")
                 if (store == Dialect.ORACLE) refuse("\\$next", "a word boundary")
@@ -123,8 +125,11 @@ internal class PatternWriter private constructor(private val pattern: String, pr
             'Z' -> if (store == Dialect.POSTGRES) { over(BEFORE_END); i += 2 } else raw(2)
             'R' -> {
                 grouped = true
-                over("(?:" + literal("\r") + literal("\n") + "|" + bracket(false, VERTICAL, emptyList()) + ")")
                 i += 2
+                // One that repeats never parts "\r\n", as Java's doesn't: one that doesn't may.
+                val repeats = repeats(start)
+                if (repeats && store == Dialect.ORACLE) refuse("\\R repeated", "which takes \\r\\n for one line break alone")
+                over("(?:\r\n|" + (if (repeats) "(?!\r\n)" else "") + bracket(false, VERTICAL, emptyList()) + ")")
             }
             'h', 'v', 'H', 'V', 'p', 'P' -> {
                 val (ranges, negated) = property()
@@ -134,10 +139,19 @@ internal class PatternWriter private constructor(private val pattern: String, pr
             'x', 'u', '0', 'c', 'a', 'e' -> over(literal(char()))
             else -> {
                 if (next in '1'..'9') backreferences = true
-                raw(2)
+                // What was quoted is written as itself.
+                if (pattern != given && next.code < 128 && !next.isLetterOrDigit()) { over(literal(next.toString())); i += 2 } else raw(2)
             }
         }
         check(i > start)
+    }
+
+    /** Whether a quantifier follows, or closes the group that what starts at [start] is all of. */
+    private fun repeats(start: Int): Boolean {
+        val before = pattern.substring(0, start)
+        if (pattern.startsWith(")", i) && (before.endsWith("(") || before.endsWith("(?:"))) return pattern.getOrElse(i + 1) { ' ' } in "*+?{"
+        while (comments && i < pattern.length && (pattern[i] in SPACES || pattern[i] == '#')) if (pattern[i] == '#') comment() else i++
+        return pattern.getOrElse(i) { ' ' } in "*+?{"
     }
 
     private fun raw(length: Int) {
@@ -274,6 +288,8 @@ internal class PatternWriter private constructor(private val pattern: String, pr
                 comments && c == '#' -> { comment(); continue }
                 c == ']' && !first -> { i++; return }
                 c == '&' && pattern.startsWith("&&", i) -> refuse("&& in a class", "an intersection of classes")
+                // Java drops it.
+                comments && c == '&' && (pattern.getOrElse(i + 1) { 'a' } in SPACES || pattern.startsWith("#", i + 1)) -> refuse("& before a space in a class under the flag x", "which is read its own way")
                 c == '[' -> {
                     val posix = NAMED.matchAt(pattern, i)
                     if (posix != null) {
@@ -284,12 +300,6 @@ internal class PatternWriter private constructor(private val pattern: String, pr
                         read.rewritten = true
                         classBody(read, i + 1)
                     }
-                }
-                c == '\\' && pattern.getOrNull(i + 1) == 'Q' -> {
-                    read.rewritten = true
-                    val end = pattern.indexOf("\\E", i + 2).also { if (it < 0) throw Unread() }
-                    codePoints(pattern.substring(i + 2, end)).forEach { read.ranges += it..it }
-                    i = end + 2
                 }
                 c == '\\' && pattern.getOrElse(i + 1) { ' ' } in "dws" -> { read.named += pattern.substring(i, i + 2); i += 2 }
                 c == '\\' && pattern.getOrElse(i + 1) { ' ' } in "DWS" -> { read.negatives += pattern.substring(i, i + 2); i += 2 }
@@ -310,7 +320,7 @@ internal class PatternWriter private constructor(private val pattern: String, pr
                     if (pattern.getOrNull(i) == '-' && after != null && after != ']' && after != '[') {
                         i++
                         if (comments && (after in SPACES || after == '#')) refuse("a range with a space in it under the flag x", "which is read its own way")
-                        if (after == '\\' && pattern.getOrElse(i + 1) { ' ' } in "dwsDWShvHVpPQ") throw Unread()
+                        if (after == '\\' && pattern.getOrElse(i + 1) { ' ' } in "dwsDWShHVpP") throw Unread()
                         val high = member(read)
                         if (high < low) throw Unread()
                         read.ranges += low..high
@@ -406,9 +416,44 @@ internal class PatternWriter private constructor(private val pattern: String, pr
             "Blank" to ranges("  \t\t"), "Cntrl" to listOf(1..0x1F, 0x7F..0x7F), "XDigit" to ranges("09afAF"), "Space" to ranges("  \t\r"),
         )
 
+        /**
+         * [pattern] with each text it quotes, `\Q…\E`, written with its characters escaped, as Java's `Pattern` first writes it:
+         * a digit that starts one as `\x3d`, which a backreference before it doesn't read on.
+         */
+        private fun unquoted(pattern: String): String {
+            val text = StringBuilder()
+            var at = 0
+            while (at < pattern.length) {
+                if (pattern[at] != '\\' || pattern.getOrNull(at + 1) != 'Q') {
+                    val end = minOf(pattern.length, at + if (pattern[at] == '\\') 2 else 1)
+                    text.append(pattern, at, end)
+                    at = end
+                    continue
+                }
+                val end = pattern.indexOf("\\E", at + 2).let { if (it < 0) pattern.length else it }
+                for (k in at + 2 until end) {
+                    val c = pattern[k]
+                    when {
+                        c in '0'..'9' -> text.append(if (k == at + 2) "\\x3$c" else "$c")
+                        c.code < 128 && !c.isLetter() -> text.append('\\').append(c)
+                        else -> text.append(c)
+                    }
+                }
+                at = minOf(pattern.length, end + 2)
+            }
+            return text.toString()
+        }
+
         fun written(pattern: String, store: Dialect): Written =
             try {
-                PatternWriter(pattern, store).write().let { Written(it.takeIf { written -> written != pattern }, null) }
+                val writer = PatternWriter(pattern, store)
+                try {
+                    writer.write().let { Written(it.takeIf { written -> written != pattern }, null) }
+                } catch (unread: Unread) {
+                    // Java skips a space in an escape too (`\x6 1`), where the stores don't.
+                    if (writer.comments) writer.refuse("an escape or a class under the flag x that isn't read here", "as it may hold a space")
+                    throw unread
+                }
             } catch (refused: Refused) {
                 Written(null, refused.message)
             } catch (unread: Unread) {

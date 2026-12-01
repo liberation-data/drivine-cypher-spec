@@ -119,6 +119,7 @@ class Parameters(
         mayLeaveUnread(name)
         if (inObject) return null
         val key = "_cyp_$name"
+        unread += key
         bound[key] = text
         return "\$$key"
     }

@@ -1312,6 +1312,26 @@ cases:
         cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v3, $v4 =~ $v3, $v0 =~ $v5]"
         parameters: {v0: "ab", v1: "\\bab\\b", v2: "see ab now", v3: ".*\\bab\\b.*", v4: "see abs now", v5: "a\\Bb"}
         rows: [[true, true, false, true]]
+      - note: "A quoted text is read as Java reads it, in a range and in a comment; and a group beside a class that ends in a backslash."
+        only: [neo4j, postgres, oracle]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v1, $v0 =~ $v3, $v4 =~ $v5, $v6 =~ $v5, $v7 =~ $v8, $v9 =~ $v8]"
+        parameters: {v0: "b", v1: "[\\Qa\\E-c]", v2: "-", v3: "[a-\\Qc\\E]", v4: "ab", v5: "(?x)a#\\Q\n\\Eb", v6: "a", v7: "\\a", v8: "[\\\\](?:a)", v9: "a"}
+        rows: [[true, false, true, true, false, true, false]]
+      - note: "\\R repeated never parts a carriage return from its line feed."
+        only: [neo4j, postgres]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v1, $v0 =~ $v3, $v0 =~ $v4, $v0 =~ $v5]"
+        parameters: {v0: "\r\n", v1: "\\R{2}", v2: "\r\n\n", v3: "\\R+", v4: "\\R+\\n", v5: "\\R\\n"}
+        rows: [[false, true, true, false, true]]
+      - note: "Refused: \\R repeated, on Oracle."
+        only: [oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "\\R{2}"}
+        error: true
+      - note: "Worked out: a negated class that holds a line break by a range or an escape, and one that holds a backslash and an n."
+        only: [neo4j, postgres]
+        cypher: "WITH $a + $b AS p, $a + $c AS q RETURN [$n =~ p, 'a' =~ p, $n =~ q, $t =~ ($a + $d)]"
+        parameters: {a: "[^", b: "\\x00-\\x1f]", c: "\\\\n]", d: "\\[a]", n: "\n", t: "b"}
+        rows: [[false, true, true, true]]
       - note: "Written in the statement, over rows, and over the empty text."
         only: [neo4j, sql]
         cypher: "UNWIND ['', 'a1', 'a b', '1'] AS t RETURN t, t =~ '[\\\\w]*', t =~ '[^\\\\s]*', t =~ '\\\\p{Alpha}?', t =~ '\\\\Q\\\\E' ORDER BY t"

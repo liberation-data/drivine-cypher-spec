@@ -16,19 +16,19 @@ internal object Patterns {
     const val BACKREFERENCE = """(^|[^\\])(\\\\)*\\[1-9]"""
 
     /** A class that holds another, but POSIX's, or an intersection, as each store's regular expressions find one. */
-    private const val CLASS_IN_CLASS = """(^|[^\\])(\\\\)*\[\^?\]?[^]\[]*(\[[^:]|&&)"""
+    private const val CLASS_IN_CLASS = """(^|[^\\])(\\\\)*\[\^?\]?(\\.|\[:[a-z]+:\]|[^]\[\\])*(\[[^:]|&&)"""
 
     /**
      * What finds a pattern worked out as the statement runs that Postgres would read as something else than Java does, with no
      * error: the compiler can't write it over, as it does one the statement gives ([PatternWriter]), so it is refused then (#506).
      */
-    const val POSTGRES_MISREAD = """(^|[^\\])(\\\\)*\\([bBvHV]|x[0-9a-fA-F]{3}|0[0-7]{3}|Z.)|$CLASS_IN_CLASS"""
+    const val POSTGRES_MISREAD = """(^|[^\\])(\\\\)*\\([bBvHV]|x[0-9a-fA-F]{3}|0[0-7]{3}|c[^@A-Z]|u[dD][89a-fA-F]|Z.)|$CLASS_IN_CLASS"""
 
     /** [POSTGRES_MISREAD] of Oracle: which has no escape in a class, and few of Java's outside one. */
-    const val ORACLE_MISREAD = """(^|[^\\])(\\\\)*\\[bBnrtfaeuxcpPhHvVRQGXN0]|(^|[^\\])(\\\\)*\[\^?\]?[^]\\]*(\\\\[^]\\]*)*\\[^\\]|$CLASS_IN_CLASS"""
+    const val ORACLE_MISREAD = """(^|[^\\])(\\\\)*\\[bBnrtfaeuxcpPhHvVRQGXN0]|(^|[^\\])(\\\\)*\[\^?\]?(\\\\|\[:[a-z]+:\]|[^]\[\\])*\\[^\\]|$CLASS_IN_CLASS"""
 
     /** A pattern with `^` under the flag `m` but as its first character, or `$` but as its last, which Oracle matches at a line break only where nothing reads past it. */
-    const val ORACLE_LINES = """^\(\?[a-z]*m[a-z]*\).*[^[\\](\^|\$.)"""
+    const val ORACLE_LINES = """^\(\?[a-z]*m[a-z]*\)(.*[^[\\](\^|\$.)|\$.)"""
 
     /** What a backreference the stores answer is, said where one is refused. */
     private const val ANSWERED = "the SQL stores answer a backreference as Java does only where it is \\1 to \\8, with no digit after it, " +
@@ -65,8 +65,13 @@ internal object Patterns {
         return "The regular expression '$pattern' writes $what, which Oracle doesn't read as Java does: Oracle answers (?:…) and a leading flag group, (?i), alone (drivine-cypher-spec#242)."
     }
 
-    /** Whether [pattern] writes a group that captures nothing, `(?:…)`, outside a character class: Oracle's `=~` reads each as `(`. */
-    fun holdsNoncapturing(pattern: String): Boolean = NONCAPTURING in scan(pattern).constructs
+    /**
+     * Whether [pattern], as Oracle is given it ([PatternWriter]), writes a group that captures nothing, `(?:…)`: Oracle's `=~`
+     * reads each as `(`. Found as its SQL finds one, as Oracle's classes have no escape for [scan] to read (`[\](?:a)`).
+     */
+    fun holdsNoncapturing(pattern: String): Boolean = UNESCAPED_NONCAPTURING.containsMatchIn(pattern)
+
+    private val UNESCAPED_NONCAPTURING = Regex("""(^|[^\\])(\\\\)*\(\?:""")
 
     /** Whether [pattern] may write an anchor `^` under the flag `m` it opens with, which Postgres's `=~` writes as Java reads it (#227). */
     fun mayAnchorLines(pattern: String): Boolean = LEADING_M.matchesAt(pattern, 0) && '^' in pattern
