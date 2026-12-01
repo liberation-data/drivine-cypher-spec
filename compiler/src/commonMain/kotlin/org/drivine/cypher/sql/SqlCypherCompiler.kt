@@ -5482,19 +5482,24 @@ abstract class SqlCypherCompiler(
             val subject = when (read) {
                 is Value.Node, is Value.Relationship -> Value.Known.MAP
                 is Value.Entities -> Value.Known.LIST
-                else -> givenKind(index.subject, scope) ?: carriedKind(index.subject, scope) ?: return null
+                else -> plannedKind(index.subject, scope) ?: return null
             }
             val by = when (subject) {
                 Value.Known.LIST -> Value.Known.INTEGER
                 Value.Known.MAP -> Value.Known.TEXT
                 else -> throw CompilerException("${subject.noun.replaceFirstChar(Char::uppercase)} is not a list or a map, and is indexed as one, as in Neo4j.")
             }
-            // Neo4j doesn't refuse a float given as a parameter when it plans the statement, and fails it only as a row is read.
-            val kind = givenKind(index.index, scope)?.takeUnless { it == Value.Known.FLOAT && index.index is Expression.Parameter }
-                ?: carriedKind(index.index, scope) ?: return subject
+            val kind = plannedKind(index.index, scope) ?: return subject
             if (kind != by) throw CompilerException("${subject.noun.replaceFirstChar(Char::uppercase)} is indexed by ${by.noun}, not ${kind.noun}, as in Neo4j.")
             return subject
         }
+
+        /**
+         * The kind of [expression], a subject or an index, as Neo4j knows it when it plans the statement: the one the statement makes it,
+         * or a parameter's, given or carried. A float given as a parameter it doesn't refuse then, and fails only as a row is read.
+         */
+        private fun plannedKind(expression: Expression, scope: Map<String, Value>): Value.Known? =
+            givenKind(expression, scope)?.takeUnless { it == Value.Known.FLOAT && expression is Expression.Parameter } ?: carriedKind(expression, scope)
 
         /**
          * The item of the JSON [list] at the number [index], null where [list] is no list: Oracle's lax `$[0]` of an object is the

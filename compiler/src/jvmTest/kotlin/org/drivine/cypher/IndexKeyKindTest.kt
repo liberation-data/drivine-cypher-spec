@@ -70,7 +70,7 @@ class IndexKeyKindTest {
         each(twice, mapOf("s" to mapOf("a" to 1))) {}
         for (k in listOf(1.5, null)) listOf(listOf(1), mapOf("a" to 1), null).forEach { s -> each(carried, mapOf("s" to s, "k" to k)) {} }
         // Nor one given directly, nor one it carries that is indexed.
-        for (cypher in listOf("RETURN \$l[\$f]", "MATCH (n) RETURN n[\$f]", "MATCH (n) WITH collect(n) AS l MATCH (m:NoSuch) RETURN l[\$f]", "WITH \$f AS f MATCH (n) RETURN f[0], f[n.k]")) {
+        for (cypher in listOf("RETURN \$l[\$f]", "MATCH (n) RETURN n[\$f]", "MATCH (n) WITH collect(n) AS l MATCH (m:NoSuch) RETURN l[\$f]", "WITH \$f AS f MATCH (n) RETURN f[0], f[n.k]", "MATCH (n:NoSuch) RETURN \$f[0], \$f[n.k], \$f['a'], \$f[\$f]")) {
             each(cypher, mapOf("l" to listOf(1), "f" to 1.5)) {}
         }
         each(carried, mapOf("s" to listOf(1), "k" to 0)) {}
