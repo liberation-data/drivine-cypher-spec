@@ -278,10 +278,12 @@ order (numbers by value, text by code point, temporals by time), and every store
     and `vector.similarity.euclidean`; Memgraph's `vector_search.cosine_similarity`, and by Euclidean a sum in Cypher, as
     Memgraph has no function for it; FalkorDB's `vec.cosineDistance` and `vec.euclideanDistance`.
   - As on the SQL stores, a pair of two sizes has no score, and by cosine an embedding of no length is no seed and no
-    neighbour. FalkorDB can't tell either of a stored vector, so it refuses a pair of two sizes, as its index does, and by
-    cosine measures one of no length (#409).
+    neighbour. FalkorDB has no size, norm or items of a stored vector, so it refuses a pair of two sizes, as its index
+    does; by cosine it tells one of no length by its text, `toJSON(e) =~ '.*[1-9].*'` (#409). A text of 1,536 floats takes
+    about 0.1 ms, so the ids of the roots that have a length are kept first, each root's text made once.
 - **Through the index with `searchK`.** With `searchK`, each root asks the index for its `searchK` nearest, where one is
-  made, and keeps those among the roots (for `After`, those after it). A neighbour the index doesn't give a root is
+  made, and keeps those among the roots (for `After`, those after it). On FalkorDB, by cosine, a root's text is tested as it is matched,
+  so one whose embedding has no length is no root (#409). A neighbour the index doesn't give a root is
   missed, and the plan warns so: for `All` that a root's neighbours can be incomplete, for `After` that pairs can be
   missed. SQLite makes no index, and measures every pair either way.
 

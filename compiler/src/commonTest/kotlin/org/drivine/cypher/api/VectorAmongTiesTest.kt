@@ -80,4 +80,14 @@ class VectorAmongTiesTest {
             assertEquals(plan(store, request(neighbours, searchK = 20)), repeated, store.id)
         }
     }
+
+    @Test
+    fun throughTheIndexFalkorDbTestsARootsLengthOnceByCosineAlone() {
+        for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) for (similarity in org.drivine.schema.SimilarityFunction.entries) {
+            val cypher = plan(store, request(AmongNeighbours.All, searchK = 20).copy(similarity = similarity)).cypher!!
+            val tested = store == SearchStore.FALKORDB && similarity == org.drivine.schema.SimilarityFunction.COSINE
+            val root = "WHERE seed.id = _seedId AND seed.embedding IS NOT NULL" + (if (tested) " AND toJSON(seed.embedding) =~ '.*[1-9].*'" else "") + "\nCALL "
+            assertTrue(root in cypher && cypher.split("toJSON(").size == (if (tested) 2 else 1), "${store.id} $similarity:\n$cypher")
+        }
+    }
 }
