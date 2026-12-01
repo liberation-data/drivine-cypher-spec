@@ -2250,7 +2250,7 @@ class OracleCypherCompiler(
 
     /** An escape of Java's that Oracle reads as its letter, one in a class, where Oracle has none, a class within a class, and `^` or `$` under `m`: [PatternWriter]. */
     override fun misreadComputed(text: String) =
-        "REGEXP_LIKE($text, ${literal(Patterns.ORACLE_MISREAD)}) OR REGEXP_LIKE($text, ${literal(Patterns.ORACLE_LINES)})"
+        "REGEXP_LIKE($text, ${literal(Patterns.ORACLE_MISREAD)}) OR REGEXP_LIKE($text, ${literal(Patterns.ORACLE_LINES)}, 'n')"
 
     override val patternDialect = PatternWriter.Dialect.ORACLE
 

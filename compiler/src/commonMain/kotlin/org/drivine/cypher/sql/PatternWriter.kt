@@ -9,6 +9,8 @@ package org.drivine.cypher.sql
  * What is written is still given to the store's `=~` (`SqlCypherCompiler.matches`), which holds it to the whole text, with its
  * flags, the line starts of `(?m)`, `\z`, `(?:` and the backreferences as the store reads them.
  *
+ * What is written, refused and left is listed in the module's README, "`=~`'s patterns".
+ *
  * Left as the stores read them, alike on every SQL store: `\w`, `\b` and `\d` over Unicode's letters, POSIX's `[[:alpha:]]`,
  * and `\n` as the one line terminator `.`, `^` and `$` know (#505).
  */

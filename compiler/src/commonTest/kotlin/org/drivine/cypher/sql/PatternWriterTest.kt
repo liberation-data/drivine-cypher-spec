@@ -103,8 +103,8 @@ class PatternWriterTest {
 
     @Test
     fun whatARunTimeRefusalFinds() {
-        fun misread(pattern: String, of: String) = Regex(of.replace("[^[\\\\]", "[^\\[\\\\]")).containsMatchIn(pattern)
-        for (pattern in listOf("\\ba", "a\\B", "\\\\\\b", "\\v", "\\H", "\\x61b", "\\0141", "a\\Zb", "[a[^b]]", "[a&&b]")) assertTrue(misread(pattern, Patterns.POSTGRES_MISREAD), pattern)
+        fun misread(pattern: String, of: String) = Regex(of.replace("[^[\\\\]", "[^\\[\\\\]").replace("m[a-z]*\\).*", "m[a-z]*\\)(.|\n)*")).containsMatchIn(pattern.replace("\n", " "))
+        for (pattern in listOf("\\ba", "a\\B", "\\\\\\b", "\\v", "\\H", "\\x61b", "\\0141", "a\\Zb", "[a[^b]]", "[a[b]]", "[^[b]]", "[a&&b]")) assertTrue(misread(pattern, Patterns.POSTGRES_MISREAD), pattern)
         for (pattern in listOf("\\\\b", "\\x61", "\\x61z", "a\\Z", "[\\w.]", "[^a]", "\\n", "\\d", "[a][^b]", "a&&b", "[[:alpha:]]", "\\[^a", "")) assertFalse(misread(pattern, Patterns.POSTGRES_MISREAD), pattern)
         for (pattern in listOf("\\b", "\\n", "[\\w]", "[^\\s]+", "a[b\\]]", "[\\\\\\d]", "\\p{Alpha}", "\\Qa\\E", "[a&&b]", "[a[^b]]")) assertTrue(misread(pattern, Patterns.ORACLE_MISREAD), pattern)
         for (pattern in listOf("\\d+", "\\w\\s", "\\.", "\\\\", "\\[a\\]", "[a]\\.", "[a-z]+\\d", "[\\\\]", "[a\\\\b]", "[[:alpha:]]\\d", "\\(a\\)", "(a)\\\\n", "")) assertFalse(misread(pattern, Patterns.ORACLE_MISREAD), pattern)

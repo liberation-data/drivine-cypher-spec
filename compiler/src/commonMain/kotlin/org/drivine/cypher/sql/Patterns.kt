@@ -15,8 +15,8 @@ internal object Patterns {
      */
     const val BACKREFERENCE = """(^|[^\\])(\\\\)*\\[1-9]"""
 
-    /** A class that holds a negated one, or an intersection, as each store's regular expressions find one. */
-    private const val CLASS_IN_CLASS = """(^|[^\\])(\\\\)*\[\^?\]?[^]\[]*(\[\^|&&)"""
+    /** A class that holds another, but POSIX's, or an intersection, as each store's regular expressions find one. */
+    private const val CLASS_IN_CLASS = """(^|[^\\])(\\\\)*\[\^?\]?[^]\[]*(\[[^:]|&&)"""
 
     /**
      * What finds a pattern worked out as the statement runs that Postgres would read as something else than Java does, with no

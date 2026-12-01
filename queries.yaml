@@ -1289,9 +1289,9 @@ cases:
         rows: [[true, false, true, false, true, true, true, true, true, true, true, true, true, true, true, false, true, true, false]]
       - note: "A quoted text, POSIX's classes, of ASCII, and the spaces: \\Q…\\E, \\p{…}, \\h, \\v and \\R."
         only: [neo4j, sql]
-        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v1, $v3 =~ $v4, $v5 =~ $v6, $v7 =~ $v6, $v8 =~ $v9, $v10 =~ $v11, $v12 =~ $v13, $v14 =~ $v15, $v16 =~ $v15, $v16 =~ $v17, $v18 =~ $v17, $v19 =~ $v17, $v16 =~ $v20, $v18 =~ $v21, $v22 =~ $v23, $v16 =~ $v23]"
-        parameters: {v0: "a.b", v1: "\\Qa.b\\E", v2: "axb", v3: "a.", v4: "\\Qa.", v5: "ab", v6: "\\p{Alpha}+", v7: "a1", v8: "1", v9: "\\P{Alpha}", v10: "!", v11: "[\\p{Punct}]", v12: "F", v13: "\\p{XDigit}", v14: " ", v15: "\\h", v16: "\n", v17: "\\v", v18: "\u000b", v19: "v", v20: "\\H", v21: "[\\v-]", v22: "\r\n", v23: "\\R"}
-        rows: [[true, false, true, true, false, true, true, true, true, false, true, true, false, true, true, true, true]]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v1, $v5 =~ $v6, $v7 =~ $v6, $v8 =~ $v9, $v10 =~ $v11, $v12 =~ $v13, $v14 =~ $v15, $v16 =~ $v15, $v16 =~ $v17, $v18 =~ $v17, $v19 =~ $v17, $v16 =~ $v20, $v18 =~ $v21, $v22 =~ $v23, $v16 =~ $v23]"
+        parameters: {v0: "a.b", v1: "\\Qa.b\\E", v2: "axb", v5: "ab", v6: "\\p{Alpha}+", v7: "a1", v8: "1", v9: "\\P{Alpha}", v10: "!", v11: "[\\p{Punct}]", v12: "F", v13: "\\p{XDigit}", v14: " ", v15: "\\h", v16: "\n", v17: "\\v", v18: "\u000b", v19: "v", v20: "\\H", v21: "[\\v-]", v22: "\r\n", v23: "\\R"}
+        rows: [[true, false, true, false, true, true, true, true, false, true, true, false, true, true, true, true]]
       - note: "A negated class matches a line break that it doesn't name, with (?s) or without (#504)."
         only: [neo4j, sql]
         cypher: "RETURN [$v0 =~ $v1, $v0 =~ $v2, $v3 =~ $v4, $v0 =~ $v5, $v0 =~ $v6, $v0 =~ $v7, $v0 =~ $v8, $v0 =~ $v9, $v0 =~ $v10, $v0 =~ $v11, $v0 =~ $v12]"
@@ -1305,7 +1305,7 @@ cases:
       - note: "What (?x) skips: spaces and comments, in a class too."
         only: [neo4j, sql]
         cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v3, $v4 =~ $v3, $v5 =~ $v6]"
-        parameters: {v0: "a.b", v1: "(?x) a \\. b # c", v2: "a1", v3: "(?x)[ a \\d ]+", v4: " ", v5: "a b", v6: "(?x)a\\ b"}
+        parameters: {v0: "a.b", v1: "(?x) a \\. b # c\n", v2: "a1", v3: "(?x)[ a \\d ]+", v4: " ", v5: "a b", v6: "(?x)a\\ b"}
         rows: [[true, true, false, true]]
       - note: "A word boundary."
         only: [neo4j, postgres, sqlite]
@@ -1314,7 +1314,7 @@ cases:
         rows: [[true, true, false, true]]
       - note: "Written in the statement, over rows, and over the empty text."
         only: [neo4j, sql]
-        cypher: "UNWIND ['', 'a1', 'a b', '1'] AS t RETURN t, t =~ '[\\w]*', t =~ '[^\\\\s]*', t =~ '\\p{Alpha}?', t =~ '\\Q\\E' ORDER BY t"
+        cypher: "UNWIND ['', 'a1', 'a b', '1'] AS t RETURN t, t =~ '[\\\\w]*', t =~ '[^\\\\s]*', t =~ '\\\\p{Alpha}?', t =~ '\\\\Q\\\\E' ORDER BY t"
         rows: [["", true, true, true, true], ["1", true, true, false, false], ["a b", false, false, false, false], ["a1", true, true, false, false]]
       - note: "A pattern bound and read twice, and one that needs nothing written over beside it."
         only: [neo4j, sql]

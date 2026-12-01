@@ -748,7 +748,7 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     /**
      * `\b`, `\B`, `\v`, `\H` and `\V`, which Postgres reads as something else; `\x61b`, where it reads every digit, and `\0141`,
-     * where it reads three; `\Z` but at the end; and a class that holds a negated one or an intersection: [PatternWriter].
+     * where it reads three; `\Z` but at the end; and a class that holds another, but POSIX's, or an intersection: [PatternWriter].
      */
     override fun misreadComputed(text: String) = "$text ~ ${literal(Patterns.POSTGRES_MISREAD)}"
 
