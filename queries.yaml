@@ -1345,7 +1345,7 @@ cases:
         only: [neo4j, sql]
         cypher: "UNWIND $texts AS t WITH t WHERE t =~ 'a\\\\nb' OR t =~ '\\\\R' OR t =~ $p WITH t ORDER BY t RETURN t LIMIT 9 UNION UNWIND $texts AS t WITH t WHERE t =~ '[\\\\x0b-\\\\x0d]x' RETURN t"
         parameters: {texts: ["a\nb", "a b", "\r\n", "\n", " ", "\rx", "c\r\nd", "a   b"], p: "c\\r\\nd"}
-        rows: [["\n"], ["\r\n"], ["a\nb"], ["c\r\nd"], ["\rx"]]
+        rows: ["\n", "\r\n", "a\nb", "c\r\nd", "\rx"]
         unordered: true
       - note: "A pattern bound and read twice, and one that needs nothing written over beside it."
         only: [neo4j, sql]
