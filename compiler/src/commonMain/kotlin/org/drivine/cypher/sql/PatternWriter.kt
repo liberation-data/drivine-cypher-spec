@@ -87,7 +87,9 @@ internal class PatternWriter private constructor(private val given: String, priv
             else -> {
                 // Two pieces x set apart that would be read as one without it.
                 if (comments && c == '?' && out.length == opened && pattern[i - 1] != '(') refuse("a space between ( and ? under the flag x", "which is read its own way")
-                out.append(c)
+                // Oracle reads it as a quantifier of a quantifier; Postgres refuses it.
+                if (c == '+' && store == Dialect.ORACLE && QUANTIFIED.containsMatchIn(out)) refuse("a possessive quantifier", "which gives nothing back")
+                if (c in '0'..'9' && out.length == referenced) over("[$c]") else out.append(c)
                 if (c == '(') opened = out.length
                 i++
             }
@@ -409,6 +411,7 @@ internal class PatternWriter private constructor(private val given: String, priv
 
     companion object {
         private val FLAGS = Regex("""\(\?([a-z]+)\)""")
+        private val QUANTIFIED = Regex("""(^|[^\\(])(\\\\)*([*+?]|\{[0-9]+(,[0-9]*)?\})$""")
         private val OPTIONAL = Regex("""\{0+,0*1\}""")
         private val NAMED = Regex("""\[:[a-z]+:\]""")
         private const val SPACES = " \t\n\u000B\u000C\r"

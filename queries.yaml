@@ -1386,6 +1386,11 @@ cases:
         cypher: "RETURN 'a' =~ $p"
         parameters: {p: "(?m)a\\n^b"}
         error: true
+      - note: "Refused: a possessive quantifier, on Oracle, and by Postgres itself."
+        only: [postgres, oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "a?+"}
+        error: true
       - note: "Refused: $ under (?m) before the last, on Oracle."
         only: [oracle]
         cypher: "RETURN 'a' =~ $p"

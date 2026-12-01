@@ -27,7 +27,7 @@ class PatternWriterTest {
             assertNull(oracle(pattern), pattern)
         }
         for (pattern in listOf("[\\w.-]+", "[\\d]", "\\n\\t", "[\\]^]", "(?s)[^a]", "[^\\n]", "[^\\s]", "[^a\n]", "(?m)a\\n^b", "\\p")) assertNull(postgres(pattern), pattern)
-        for (pattern in listOf("[^a]", "a$\\\\", "a\\Z", "(?m)^a")) assertNull(oracle(pattern), pattern)
+        for (pattern in listOf("[^a]", "a$\\\\", "a\\Z", "(?m)^a", "a\\?+", "a}+", "a??b", "[*+]+", "\\\\+", "\\{2}")) assertNull(oracle(pattern), pattern)
     }
 
     @Test
@@ -48,7 +48,7 @@ class PatternWriterTest {
             "[a[bc]]" to "[abc]", "[\\Q]^\\E]" to "[\\]\\^]", "[\\x61-c]" to "[a-c]", "[\\P{Alpha}.]" to "(?:(?:[^a-zA-Z]|\\n)|[.])", "[0-9-z]" to "[0-9\\-z]", "[\\v-]" to "[\u000b\\-]",
             "(?x) a \\. b # c" to "a\\.b", "(?ix)[ a ]" to "(?i)[a]",
             // What is quoted is read as Java reads it: in a range, in a comment, and beside a backreference.
-            "[\\Qa\\E-c]" to "[a-c]", "[a-\\Qc\\E]" to "[a-c]", "[\\Qa-c\\E]" to "[a\\-c]", "(?x)a#\\Q\n\\Eb" to "ab", "(?x)a#\\Q\n" to "a", "(?x)\\Q #\\E" to " #", "\\Qab\\E+" to "ab+", "(a)\\1\\Q2\\E" to "(a)\\1[2]", "(a)\\1\\x32" to "(a)\\1[2]", "(a)\\1\\062" to "(a)\\1[2]", "(a)\\1\\x62" to "(a)\\1b", "(a)\\1b\\x32" to "(a)\\1b2", "(\\R)?\\n" to "((?:\r\n|[\n-\r\u0085\u2028-\u2029]))?\\n", "(\\R){0,1}\\n" to "((?:\r\n|[\n-\r\u0085\u2028-\u2029])){0,1}\\n",
+            "[\\Qa\\E-c]" to "[a-c]", "[a-\\Qc\\E]" to "[a-c]", "[\\Qa-c\\E]" to "[a\\-c]", "(?x)a#\\Q\n\\Eb" to "ab", "(?x)a#\\Q\n" to "a", "(?x)\\Q #\\E" to " #", "\\Qab\\E+" to "ab+", "(a)\\1\\Q2\\E" to "(a)\\1[2]", "(a)\\1\\Q\\E2" to "(a)\\1[2]", "(a)\\1\\x32" to "(a)\\1[2]", "(a)\\1\\062" to "(a)\\1[2]", "(a)\\1\\x62" to "(a)\\1b", "(a)\\1b\\x32" to "(a)\\1b2", "(\\R)?\\n" to "((?:\r\n|[\n-\r\u0085\u2028-\u2029]))?\\n", "(\\R){0,1}\\n" to "((?:\r\n|[\n-\r\u0085\u2028-\u2029])){0,1}\\n",
             "\\R+" to "(?:\r\n|(?!\r\n)[\n-\r\u0085\u2028-\u2029])+", "(\\R){2}" to "((?:\r\n|(?!\r\n)[\n-\r\u0085\u2028-\u2029])){2}", "(\\R)\\n" to "((?:\r\n|[\n-\r\u0085\u2028-\u2029]))\\n",
             "[\\t-\\v]" to "[\t-\u000b]", "(?x)\\x28 ?" to "\\(?",
         ).forEach { (pattern, expected) -> assertEquals(expected, postgres(pattern), pattern) }
@@ -74,7 +74,7 @@ class PatternWriterTest {
         ).forEach { (pattern, named) ->
             for (store in PatternWriter.Dialect.entries) refused(pattern, store).let { assertTrue("'$pattern'" in it && named in it && "#506" in it, it) }
         }
-        mapOf("\\ba" to "\\b", "a\\B" to "\\B", "(?m)a\\n^b" to "^ under the flag m", "(?m)a$\\n" to "$ under the flag m", "(?m)^a|b" to "^ under the flag m", "(a)[\\s\\S]\\1" to "beside a backreference", "[^\\Wa]" to "a negated class that holds", "\\R{2}" to "\\R repeated", "(?x)\\R +" to "\\R repeated")
+        mapOf("\\ba" to "\\b", "a\\B" to "\\B", "(?m)a\\n^b" to "^ under the flag m", "(?m)a$\\n" to "$ under the flag m", "(?m)^a|b" to "^ under the flag m", "a?+" to "possessive", "a*+b" to "possessive", "[a]++" to "possessive", "(a){2,}+" to "possessive", "(?x)a* +" to "possessive", "(a)[\\s\\S]\\1" to "beside a backreference", "[^\\Wa]" to "a negated class that holds", "\\R{2}" to "\\R repeated", "(?x)\\R +" to "\\R repeated")
             .forEach { (pattern, named) -> refused(pattern, PatternWriter.Dialect.ORACLE).let { assertTrue(named in it && "Oracle" in it, it) } }
     }
 
