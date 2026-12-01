@@ -103,4 +103,27 @@ class VectorAmongTypedIdsTest {
             assertTrue("JSON(i.v EXTENDED)" in sql && "JSON(v.json EXTENDED)" in sql && "JSON(i.v)" !in sql && "JSON(v.json)" !in sql, sql)
         }
     }
+
+    @Test
+    fun eachGivenIdHasThePlaceOfItsIdAmongTheBoundOnesAndARowSaysItsRootsAndNeighboursPlaces() {
+        for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) for (searchK in listOf(null, 20)) for (similarity in SimilarityFunction.entries) {
+            val request = request(AmongNeighbours.All, searchK, null, "id").let { it.copy(similarity = similarity, among = it.among!!.copy(ids = listOf(1L, "1", 1.0, 2, 2L, 0.5))) }
+            val planned = VectorSearch.plan(store, GraphOptions(""), request) as VectorPlan
+            assertEquals(listOf<Any>(1L, "1", 2, 0.5), planned.parameters["_cy_vec1"], "${store.id} $searchK")
+            assertEquals(listOf(0, 1, 0, 2, 2, 3), planned.places, "${store.id} $searchK")
+            // A root is no neighbour of its own, told as a node: an engine can take two of the ids for one.
+            assertTrue((if (searchK == null) " AND n <> seed AND " else "collect(CASE WHEN n <> seed THEN {node: n, ") in planned.cypher!!, planned.cypher)
+            assertTrue("RETURN {seed: _seedId, pos: _pos, near: " in planned.cypher!! && Regex("\\{id: n\\.id, pos: (_next|_place), score: _score}").containsMatchIn(planned.cypher!!), planned.cypher)
+        }
+    }
+
+    @Test
+    fun overJsonAGraphEnginesSearchAmongIdsGivesThePlacesAndNoOtherSearchDoes() {
+        for (store in listOf("neo4j", "memgraph", "falkordb")) for (searchK in listOf("", ", \"searchK\": 20")) {
+            assertTrue(json(store, "[1, \"1\", {\"${'$'}float\": \"1.0\"}]", searchK).endsWith(",\"places\":[0,1,0]}"), "$store$searchK")
+            assertTrue(json(store, "[]", searchK).endsWith(",\"places\":[]}"), "$store$searchK")
+        }
+        for (store in listOf("postgres", "oracle", "sqlite")) assertTrue("\"places\"" !in json(store, "[\"1\"]", ""), store)
+        assertTrue("\"places\"" !in CompileJson.compile("{\"store\": \"neo4j\", \"vector\": {\"labels\": [\"Doc\"], \"property\": \"e\", \"similarity\": \"COSINE\", \"topK\": 5}}"))
+    }
 }
