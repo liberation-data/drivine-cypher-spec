@@ -65,7 +65,14 @@ class IndexKeyKindTest {
         // An item unwound from a parameter Neo4j types as it runs.
         each("UNWIND \$s AS x WITH x AS y RETURN y[0]", mapOf("s" to listOf(mapOf("a" to 1)))) {}
         each("UNWIND \$s AS x RETURN x[\$k]", mapOf("s" to listOf(listOf(1)), "k" to "a")) {}
+        // A name taken again after a query is compiled to be measured is another variable's.
+        val twice = "MATCH (n) RETURN COUNT { MATCH (q) WITH q.z AS x WHERE x[0] = 1 RETURN x } AS b, max(n.y) + COUNT { MATCH (q), (r), (s) WITH \$s AS x RETURN x } AS a"
+        each(twice, mapOf("s" to mapOf("a" to 1))) {}
         for (k in listOf(1.5, null)) listOf(listOf(1), mapOf("a" to 1), null).forEach { s -> each(carried, mapOf("s" to s, "k" to k)) {} }
+        // Nor one given directly, nor one it carries that is indexed.
+        for (cypher in listOf("RETURN \$l[\$f]", "MATCH (n) RETURN n[\$f]", "MATCH (n) WITH collect(n) AS l MATCH (m:NoSuch) RETURN l[\$f]", "WITH \$f AS f MATCH (n) RETURN f[0], f[n.k]")) {
+            each(cypher, mapOf("l" to listOf(1), "f" to 1.5)) {}
+        }
         each(carried, mapOf("s" to listOf(1), "k" to 0)) {}
         each(carried, mapOf("s" to mapOf("a" to 1), "k" to "a")) {}
     }
@@ -77,7 +84,6 @@ class IndexKeyKindTest {
             refused("MATCH (n:Person) WITH collect(n) AS l UNWIND [$key] AS k RETURN l[k]")
             refused("MATCH ()-[r]->() WITH collect(r) AS l UNWIND [$key] AS k RETURN l[k]")
         }
-        refused("MATCH (n:Person) WITH collect(n) AS l RETURN l[\$k]", mapOf("k" to 1.5))
         refused("MATCH (n:Person) WITH collect(n) AS l RETURN l[\$k]", mapOf("k" to "a"))
         listOf("MATCH (n:Person) WITH collect(n) AS l RETURN l[0]" to null, "MATCH (n:Person) WITH collect(n) AS l, 1 AS k RETURN l[k]" to null,
             "MATCH (n:Person) WITH collect(n) AS l RETURN l[\$k]" to 1, "MATCH (n:Person) WITH collect(n) AS l RETURN l[\$k]" to null,
@@ -113,6 +119,13 @@ class IndexKeyKindTest {
             assertFalse("#> ARRAY[" in sql, "$cypher: $sql")
             assertTrue("{1,9}" in sql, "$cypher: $sql")
         }
+        // An integer past an int, whatever reads it: a list of nodes, a list's identity, or a variable or a sum known to be an integer.
+        for (cypher in listOf(
+            "MATCH (n) WITH collect(n) AS l RETURN l[\$big]", "MATCH (n) WITH n, [n, 1] AS l RETURN l[\$big] = n", "MATCH (n) WITH n, [n, 1] AS l RETURN l[\$f] = n",
+            "MATCH (n) WITH n, 9999999999 AS k RETURN n.x[k]", "MATCH (n) RETURN n.x[9999999999 + 1]",
+        )) postgres.compile(cypher, mapOf("big" to 9999999999, "f" to 1.5)).sql.let { assertFalse("-> CAST(" in it, "$cypher: $it") }
+        // A text of digits isn't read as the number of them.
+        postgres.compile("MATCH (n) WITH collect(n) AS l MATCH (m) RETURN l[m.k]").sql.let { assertTrue("jsonb_typeof" in it.substringBefore("#> ARRAY[").takeLast(120), it) }
         // An integer given is tested by nothing.
         assertFalse("{1,9}" in postgres.compile("MATCH (n) RETURN n.x[1], n.x[\$k]", mapOf("k" to 1)).sql)
     }
@@ -128,6 +141,7 @@ class IndexKeyKindTest {
             "UNWIND [5, 'x', true, [7]] AS m RETURN m[0]" to "[null, null, null, 7]",
             "UNWIND [0, 1.0] AS k WITH k, [{`0`: 'z'}] AS l RETURN l[0][k]" to "[null, null]",
             "UNWIND [9999999999, -9999999999, 0] AS k RETURN [10, 20][k]" to "[null, null, 10]",
+            "UNWIND [4294967296, -4294967295, 0] AS k RETURN [10, 20][k]" to "[null, null, 10]",
             "UNWIND [{k: 'l', i: 0}, {k: 't', i: 'z'}] AS m WITH m WHERE m.k IN ['l'] AND [1, 2][m.i] = 1 RETURN m.i" to "[0]",
         )) assertEquals(expected, sqlite(cypher), cypher)
     }

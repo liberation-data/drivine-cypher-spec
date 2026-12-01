@@ -3025,7 +3025,7 @@ abstract class SqlCypherCompiler(
          */
         private fun entityAt(entities: Value.Entities, at: String, tested: Boolean): Value {
             val item = if (!tested) element(entities.ids, at) else shared(at) { (a) ->
-                elementAt(entities.ids, a, null, list = true)
+                "CASE WHEN ${typeOf(a)} = 'number' THEN ${elementAt(entities.ids, a, null, list = true)} END"
             }
             val id = idOf(item, null)
             val row = alias(if (entities.relationships) "e" else "n")
@@ -4656,12 +4656,14 @@ abstract class SqlCypherCompiler(
 
         /**
          * Whether [shared] binds a value in what [work] compiles, the names it takes, the functions it declares and the nodes it notes
-         * as [anchored] given back: a name taken again later may be another node's, found by nothing but its key.
+         * as [anchored] given back: a name taken again later may be another node's, found by nothing but its key, or another
+         * variable's, of no kind a parameter gives it ([carriedKinds]).
          */
         private fun binds(work: () -> Unit): Boolean {
             val (wasCounter, wasShares, wasBindings) = Triple(counter, shares, sharedBindings)
             val wasFunctions = functions.size
             val wasAnchored = anchored.toSet()
+            val wasCarried = carriedKinds.keys.toSet()
             try {
                 work()
                 return sharedBindings > wasBindings
@@ -4671,6 +4673,7 @@ abstract class SqlCypherCompiler(
                 sharedBindings = wasBindings
                 functions.subList(wasFunctions, functions.size).clear()
                 anchored.retainAll(wasAnchored)
+                carriedKinds.keys.retainAll(wasCarried)
             }
         }
 
@@ -5168,11 +5171,11 @@ abstract class SqlCypherCompiler(
                     // of one collect gathers in this query, its properties, for a store reads no aggregate from a subquery. A
                     // pattern comprehension gathers its properties too, but in a subquery of its own, so its item is read by id.
                     listed is Value.Entities && !contains(expression.subject, ::isAggregate) ->
-                        entityAt(listed as Value.Entities, at, givenKind(index, scope) != Value.Known.INTEGER)
+                        entityAt(listed as Value.Entities, at, !wholeIndex(known))
                     // An item of a list that holds a node or a relationship holds it by identity too: see [Value.Json.identity].
                     known is Number -> {
                         // Of a list or a value read untested, as the list it may be; else where it is a list: see [listItem].
-                        val whole = known !is Double && known !is Float && known.toLong() in Int.MIN_VALUE..Int.MAX_VALUE
+                        val whole = wholeIndex(known)
                         val item = when {
                             subjectKind != Value.Known.LIST && !untested -> listItem(subject(), at, whole)
                             whole -> element(subject(), at, itemsOf(listed))
@@ -5180,7 +5183,7 @@ abstract class SqlCypherCompiler(
                         }
                         Value.Json(
                             item, temporal = itemsOf(listed), items = itemItemsOf(listed), entries = itemEntriesOf(listed),
-                            identity = identityOf(listed, item, true) { element(it, at) },
+                            identity = identityOf(listed, item, true) { if (whole) element(it, at) else elementAt(it, at, null, list = false) },
                             list = holdsLists(listed), text = holdsTexts(listed), temporals = itemTemporalsOf(listed), jsonNull = !isFlat(listed),
                         )
                     }
@@ -5191,7 +5194,7 @@ abstract class SqlCypherCompiler(
                             val byNumber = when {
                                 !tested || subjectKind == Value.Known.LIST || untested -> elementAt(map, key, itemsOf(listed), list = tested && subjectKind == Value.Known.LIST)
                                 subjectKind == Value.Known.MAP -> null
-                                else -> listItem(map, key, whole = givenKind(index, scope) == Value.Known.INTEGER)
+                                else -> listItem(map, key, whole = false)
                             }
                             val byText = when {
                                 !tested || subjectKind == Value.Known.MAP || untested -> keyed(map, key)
@@ -5403,6 +5406,9 @@ abstract class SqlCypherCompiler(
             else -> null
         }
 
+        /** Whether [known], an index's value, is an integer a list may have an item at: one past 32 bits, which no list has, fails Postgres's cast. */
+        private fun wholeIndex(known: Any?) = Value.Known.of(known) == Value.Known.INTEGER && (known as Number).toLong() in Int.MIN_VALUE..Int.MAX_VALUE
+
         /**
          * The divisor [b] of [binary], `/` or `%`, as a float where the statement may work NaN or an infinity out
          * ([foldsWrittenDivisor]) and both sides are numbers worked out from numbers written in it alone, the dividend a float and
@@ -5483,8 +5489,9 @@ abstract class SqlCypherCompiler(
                 Value.Known.MAP -> Value.Known.TEXT
                 else -> throw CompilerException("${subject.noun.replaceFirstChar(Char::uppercase)} is not a list or a map, and is indexed as one, as in Neo4j.")
             }
-            // Neo4j doesn't refuse a float a WITH carries when it plans the statement, and fails it only as a row is read.
-            val kind = givenKind(index.index, scope) ?: carriedKind(index.index, scope)?.takeIf { it != Value.Known.FLOAT } ?: return subject
+            // Neo4j doesn't refuse a float given as a parameter when it plans the statement, and fails it only as a row is read.
+            val kind = givenKind(index.index, scope)?.takeUnless { it == Value.Known.FLOAT && index.index is Expression.Parameter }
+                ?: carriedKind(index.index, scope) ?: return subject
             if (kind != by) throw CompilerException("${subject.noun.replaceFirstChar(Char::uppercase)} is indexed by ${by.noun}, not ${kind.noun}, as in Neo4j.")
             return subject
         }
@@ -7282,9 +7289,9 @@ abstract class SqlCypherCompiler(
         /** The kind of a parameter a `WITH` binds, as `WITH ${'$'}m AS m`, and passes on, by the variable's SQL: see [passedGiven], [carriedKind]. */
         private val carriedKinds = mutableMapOf<String, Value.Known>()
 
-        /** The kind of the parameter [expression] is a variable a `WITH` binds to; null where it is none. */
+        /** The kind of the parameter [expression] is a variable a `WITH` binds to; null where it is none, or a float, which Neo4j types no parameter as. */
         private fun carriedKind(expression: Expression, scope: Map<String, Value>): Value.Known? =
-            (expression as? Expression.Variable)?.let { (scope[it.name] as? Value.Json)?.let { value -> carriedKinds[value.sql] } }
+            (expression as? Expression.Variable)?.let { (scope[it.name] as? Value.Json)?.let { value -> carriedKinds[value.sql] } }?.takeIf { it != Value.Known.FLOAT }
 
         /** [expression] as the JSON it is, where the statement gives the whole of it ([unwoundGiven]); null where it doesn't. */
         private fun givenTree(expression: Expression): JsonNode? = when (expression) {

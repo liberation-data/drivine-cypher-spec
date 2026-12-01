@@ -2583,6 +2583,23 @@ cases:
       - only: [sql]
         cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.i WITH collect(n) AS l UNWIND ['a', 1.5, true, 1] AS k WITH l, k WHERE l[k].i IS NOT NULL RETURN l[k].i"
         rows: [2]
+      - note: "A text of digits is no integer."
+        only: [sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.i WITH collect(n) AS l UNWIND ['0', 1] AS k WITH l[k] AS m WHERE m IS NOT NULL RETURN m.i"
+        rows: [2]
+      - note: "A number past 32 bits, given, written or worked out."
+        cypher: "MATCH (n:CyWrite) WITH collect(n) AS l RETURN l[$big] IS NULL"
+        parameters: {big: 9999999999}
+        rows: [true]
+      - cypher: "MATCH (n:CyWrite) WITH collect(n) AS l, 9999999999 AS k RETURN l[k] IS NULL"
+        rows: [true]
+      - cypher: "WITH 9999999999 AS k, [1, 2] AS l RETURN [l[k], l[9999999999 + 1]]"
+        rows: [[null, null]]
+      - note: "A float given: it fails as the statement runs on Neo4j, and is null on a SQL store."
+        only: [sql]
+        cypher: "MATCH (n:CyWrite) WITH collect(n) AS l RETURN l[$f] IS NULL"
+        parameters: {f: 1.5}
+        rows: [true]
       - note: "An integer or a null worked out for each row is read as any index is."
         cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.i WITH collect(n) AS l UNWIND [1, null] AS k RETURN l[k].i AS i ORDER BY i"
         rows: [2, null]
