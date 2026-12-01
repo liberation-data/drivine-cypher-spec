@@ -34,7 +34,7 @@ class PostgresFailureOfRowTest {
             assertFalse(constant.containsMatchIn(sql), "$cypher\n$sql")
         }
         // An index whose kind only the row tells has no failure to write (drivine-cypher-spec#458).
-        val index = sql("MATCH (n:A) MERGE (n)-[r:R {w: n.l[0]}]->(n) RETURN r.w")
+        val index = sql("MATCH (n:A) OPTIONAL MATCH (n)-[r:R {w: n.l[0]}]->(n) RETURN r.w")
         assertFalse("as in Neo4j" in index || constant.containsMatchIn(index), index)
     }
 }
