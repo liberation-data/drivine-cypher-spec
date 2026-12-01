@@ -118,9 +118,14 @@ cases:
   - name: "Temporal values"
     description: "A temporal value comes back as its kind with its canonical text, as a graph engine's driver gives a temporal value, not as a text: a SQL store gives it so from its tag (drivine-cypher-spec#483). A text that looks like one stays a text."
     steps:
-      - cypher: "RETURN date('2024-02-29') AS d, localtime('01:02:03') AS lt, localdatetime('2024-02-29T12:34:56.123456789') AS ldt, '2024-02-29' AS s"
+      - cypher: "RETURN date('2024-02-29') AS d, localtime('01:02:03') AS lt, localdatetime('2024-02-29T12:34:56') AS ldt, '2024-02-29' AS s"
         columns: ["d", "lt", "ldt", "s"]
-        rows: [[{$t: "date", v: "2024-02-29"}, {$t: "localtime", v: "01:02:03"}, {$t: "localdatetime", v: "2024-02-29T12:34:56.123456789"}, "2024-02-29"]]
+        rows: [[{$t: "date", v: "2024-02-29"}, {$t: "localtime", v: "01:02:03"}, {$t: "localdatetime", v: "2024-02-29T12:34:56"}, "2024-02-29"]]
+      - except: [memgraph, falkordb]
+        note: "Memgraph takes a fraction of a second of three or six digits, and FalkorDB keeps whole seconds."
+        cypher: "RETURN localdatetime('2024-02-29T12:34:56.123456789') AS ldt"
+        columns: ["ldt"]
+        rows: [{$t: "localdatetime", v: "2024-02-29T12:34:56.123456789"}]
       - except: [falkordb]
         cypher: "RETURN datetime('2024-02-29T12:34:56.789+05:30') AS dt, duration('P1Y2M3DT4H5M6.7S') AS du"
         columns: ["dt", "du"]
