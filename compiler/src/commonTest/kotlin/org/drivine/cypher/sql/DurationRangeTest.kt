@@ -46,6 +46,14 @@ class DurationRangeTest {
         }
     }
 
+    // Neo4j's DurationValue adds the days' seconds to the months' first, checked, then the seconds: so negative seconds don't
+    // bring back months and days past a Long together, and negative months do bring back days and seconds past one.
+    @Test
+    fun theDaysAndMonthsAreSummedBeforeTheSeconds() {
+        assertTrue(past("P3507324295523M5DT-432000S"))
+        assertFalse(past("P-1M106751991167300DT55808S"))
+    }
+
     @Test
     fun aMonthCountsAsItsAverageSecondsAndAFractionOfOneAsItsDaysAndSeconds() {
         // 3507324295523 months is 348649 seconds short of a Long's end; a tenth of a month is 262974.6 seconds, a half 1314873.
