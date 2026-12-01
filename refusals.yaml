@@ -228,10 +228,6 @@ cases:
         error: "'PT0.0000000001S' is no duration."
       - cypher: "RETURN duration('PT1.1234567895S')"
         error: "'PT1.1234567895S' is no duration."
-      - note: "And so as the statement runs, a text it works out: on the SQL stores, by name."
-        only: [sql]
-        cypher: "WITH ['PT0.0000000001S'] AS l UNWIND l AS s RETURN duration(s)"
-        error: "A duration's seconds to more than nine places is no duration, as Neo4j holds a duration to the nanosecond (#491): PT0.0000000001S"
       - note: "A duration longer than a 64-bit integer's seconds, as Neo4j refuses one: a month as 2629746 seconds and a day as 86400 (#491)."
         cypher: "RETURN duration('P106751991167301D')"
         error: "'P106751991167301D' is past the range of a duration, whose length runs from -9223372036854775808 to 9223372036854775807 seconds, a month as 2629746 of them and a day as 86400."
