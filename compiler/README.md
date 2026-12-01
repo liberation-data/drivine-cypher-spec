@@ -292,7 +292,7 @@ order (numbers by value, text by code point, temporals by time), and every store
 Of two neighbours that score exactly alike, the one placed first among the ids comes first (#412): on a SQL store by each
 root's place, then its `nid`; on a graph engine by `_next` where every pair is measured; and through the index by
 each hit's place: the hits, and each root itself with its place, are grouped by node, so a hit that is a root has its
-place whatever kind its id is, and one that is none has none, and is left out (#422), one of the index's label alone too. No map keyed by the ids is bound, which
+place whatever kind its id is (each of them, where the engine takes two given ids for its one), and one that is none has none, and is left out (#422), one of the index's label alone too. No map keyed by the ids is bound, which
 a FalkorDB client wouldn't take (#416), and a row carries its root alone through the index's `CALL`, as Memgraph copies
 what a row carries there: 1000 ids with `searchK` 20 took 5.3 s with the map of their places, and take 0.2 s. Neo4j and FalkorDB score in float32, so
 two pairs that tie in exact arithmetic need not tie on every store: only an exact tie is decided so.
@@ -344,7 +344,8 @@ Over JSON it is the same entry, `CompileJson.compile`: a request with `vector` i
 ```
 
 The answer is `{"sql": …, "parameters": {…}, "vector": …, "labelCheck": …, "indexK": …, "warnings": […]}`, with `cypher`
-in place of `sql` on a graph engine, and `"timeoutMillis": …` after the warnings where the plan gives one; or
+in place of `sql` on a graph engine, `"timeoutMillis": …` after the warnings where the plan gives one, and on a graph
+engine's search among ids `"places": […]` last; or
 `{"refusal": …}`, or `{"error": …}` where the request is no request. An `among`'s `neighbours` is `"all"` or `"after"`.
 
 **Compiled Cypher.** The compiler compiles Neo4j's `CALL db.index.vector.queryNodes(index, k, vector) YIELD node, score`
@@ -382,7 +383,7 @@ through the index over its id (`IdSql.hasIdIn`, on Oracle hinted `NO_COALESCE_SQ
 own expressions, the ids read as each id's JSON, and read each id back as `IdSql.keyText` reads it (drivine4j#868), on Oracle
 each id's JSON read as extended JSON (#474). The graph engines' 27 of a search among ids by cosine were then edited by a
 script to leave out a root whose embedding has no length (#409). The graph engines' 48 then gained each root's and each neighbour's place, `pos`, and
-leave a root out of its own hits. No other edit was made. `VectorSearchGoldenTest` checks
+leave a root out of its own hits, and through the index give a node of two given ids both places. No other edit was made. `VectorSearchGoldenTest` checks
 `plan`, and the JSON request, against each on every target, putting back on Oracle the document drivine4j selects beside
 each candidate's row before it compares.
 

@@ -145,7 +145,7 @@ sealed interface VectorResult
  *   neighbours as `{id, pos, score}`: each `pos` is a root's place among the ids the statement binds, counted from 0, by which the
  *   library tells which id it gave ([places]). An engine can give an id back as another value than was bound (FalkorDB a float
  *   in 15 digits, Memgraph a time in microseconds), so the ids are never compared. Two ids the engine takes for one (two times within a microsecond, on Memgraph) are two roots
- *   of one node, each with its row, and neither the other's neighbour.
+ *   of one node, each with its row, a neighbour of another root at each place, and neither the other's neighbour.
  * @param parameters the values the statement binds, each named `_cy_vec<n>`: all but the query vector.
  * @param vector the parameter the library binds the query vector as, a list of floats as it binds a list; null among ids,
  *   where each root's own embedding is the vector.
@@ -603,6 +603,8 @@ object VectorSearch {
         // takes two times within a microsecond.
         // A hit of the index's label alone is no root, so it has no place. It isn't filtered out by label before its root's
         // row is made: a root whose every hit is one would have no row, and no place as another's hit.
+        // A node the engine takes two of the ids for has both places, so it is another root's neighbour at each, as where every
+        // pair is measured; a node that is no root has none, and unwinds to no row.
         val cypher = """
             |WITH $ids AS $IDS
             |UNWIND range(0, size($IDS) - 1) AS $POS
@@ -612,8 +614,8 @@ object VectorSearch {
             |${head.text}
             |WITH $carried, collect(CASE WHEN $NODE <> $SEED THEN {node: $NODE, score: $SCORE} END) AS _hits
             |UNWIND [{node: $SEED, place: $POS}] + _hits AS _hit
-            |WITH _hit.node AS $NODE, max(_hit.place) AS $PLACE, collect({pos: $POS, seed: $SEED_ID, score: _hit.score}) AS _found
-            |WHERE $PLACE IS NOT NULL
+            |WITH _hit.node AS $NODE, collect(DISTINCT _hit.place) AS _places, collect({pos: $POS, seed: $SEED_ID, score: _hit.score}) AS _found
+            |UNWIND _places AS $PLACE
             |UNWIND _found AS _hit
             |WITH $NODE, $PLACE, _hit.pos AS $POS, _hit.seed AS $SEED_ID, _hit.score AS $SCORE
             |ORDER BY $SCORE DESC, $PLACE

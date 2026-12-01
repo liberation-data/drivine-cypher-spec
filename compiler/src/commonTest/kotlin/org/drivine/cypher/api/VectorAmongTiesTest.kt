@@ -56,8 +56,8 @@ class VectorAmongTiesTest {
             val given = request(neighbours, searchK = 20)
             val indexed = plan(store, given.copy(among = given.among!!.copy(ids = listOf(2L, 1.5, true), idProperty = "the id")))
             val cypher = indexed.cypher!!
-            assertTrue("UNWIND [{node: seed, place: _pos}] + _hits AS _hit\nWITH _hit.node AS n, max(_hit.place) AS _place, " in cypher, "${store.id}:\n$cypher")
-            assertTrue("\nWHERE _place IS NOT NULL\n" in cypher, "a hit that is no root has no place, ${store.id}:\n$cypher")
+            assertTrue("UNWIND [{node: seed, place: _pos}] + _hits AS _hit\nWITH _hit.node AS n, collect(DISTINCT _hit.place) AS _places, " in cypher, "${store.id}:\n$cypher")
+            assertTrue("\nUNWIND _places AS _place\nUNWIND _found AS _hit\n" in cypher, "a hit that is no root has no place, and a node of two ids both, ${store.id}:\n$cypher")
             val kept = if (neighbours == AmongNeighbours.After) "_place > _pos" else "_place <> _pos"
             assertTrue("collect(CASE WHEN _score IS NOT NULL AND $kept THEN {id: n.`the id`, pos: _place, score: _score} END) AS _near" in cypher, "${store.id} $neighbours:\n$cypher")
             // No hit is filtered by label before its root's row is made: a root whose every hit is of the index's label alone
