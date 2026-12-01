@@ -55,9 +55,9 @@ class VectorAmongAllTest {
             |  WITH n, _next, _score
             |  ORDER BY _score DESC, _next
             |  LIMIT ${'$'}_cy_vec3
-            |  RETURN collect({id: n.id, score: _score}) AS near
+            |  RETURN collect({id: n.id, pos: _next, score: _score}) AS near
             |}
-            |RETURN {seed: _seedId, near: near} AS row
+            |RETURN {seed: _seedId, pos: _pos, near: near} AS row
         """.trimMargin()
         val planned = plan(SearchStore.NEO4J, request())
         assertEquals(neo4j, planned.cypher)
@@ -67,7 +67,7 @@ class VectorAmongAllTest {
             // The statement for each pair once, its neighbours every other place in place of the places after the root's.
             val after = plan(store, request().let { it.copy(among = it.among!!.copy(neighbours = AmongNeighbours.After)) })
             val others = "[_at IN range(0, size(_ids) - 1) WHERE _at <> _pos]"
-            assertEquals(after.cypher!!.replace("range(_pos + 1, size(_ids) - 1)", others), every.cypher, store.id)
+            assertEquals(after.cypher!!.replace("range(_pos + 1, size(_ids) - 1)", others).replace("[_at IN _kept WHERE _at > _pos]", "[_at IN _kept WHERE _at <> _pos]"), every.cypher, store.id)
             assertTrue("CALL db.index" !in every.cypher!! && "vector_search.search" !in every.cypher!! && "db.idx" !in every.cypher!!, "${store.id}: no index is asked")
             assertEquals(0, every.indexK, store.id)
             assertEquals(emptyList(), every.warnings, store.id)
