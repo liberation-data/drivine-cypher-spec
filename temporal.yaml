@@ -37,6 +37,12 @@ cases:
       - cypher: "WITH duration({days: 1, hours: 12}) AS d RETURN {days: d.days, hours: d.hours}"
         rows: [{days: 1, hours: 12}]
 
+  - name: "A duration at the ends of its range, and to the nanosecond"
+    description: "A duration holds its seconds to the nanosecond, and a fraction of a larger unit is worked out to the seconds it is; its length in seconds, a month as 2629746 of them and a day as 86400, runs to a 64-bit integer's ends, as Neo4j holds one (#491). Past either, a duration is refused: see refusals.yaml."
+    steps:
+      - cypher: "RETURN [toString(duration('PT1.123456789S')), toString(duration('P0.0000000001D')), toString(duration('P106751991167300D')), toString(duration('PT9223372036854775807S')), toString(duration('PT-9223372036854775808S'))]"
+        rows: [["PT1.123456789S", "PT0.00000864S", "P106751991167300D", "PT2562047788015215H30M7S", "PT-2562047788015215H-30M-8S"]]
+
   - name: "Adding durations"
     description: "A duration added to a moment lands on the month's last day if the day doesn't exist; durations add to each other."
     steps:
