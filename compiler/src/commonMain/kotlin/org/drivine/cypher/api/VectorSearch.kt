@@ -194,7 +194,7 @@ object VectorSearch {
         require(request.labels.isNotEmpty()) { "A vector search names the root's labels." }
         require(request.property.isNotEmpty()) { "A vector search names the property its embedding is stored under." }
         // Each id once, as drivine4j's loadNearestAmong makes the set: a repeat would give a graph engine's root a row twice.
-        val among = request.among?.let { it.copy(ids = it.ids.distinct()) }
+        val among = request.among?.let { it.copy(ids = it.ids.distinctBy(::compared)) }
         require(among == null || request.partitionLabel == null) { "A vector search among ids takes no partitionLabel." }
         require(among == null || store.graphEngine || among.ids.all { it is String }) { "A search among ids on ${store.id} gives each id as its JSON, a text." }
         require(request.partitionLabel == null || request.index.name.isNullOrBlank()) {
@@ -585,16 +585,17 @@ object VectorSearch {
         val carried = "$POS, $SEED_ID, $SEED"
         val head = head(store, request, label, named = null, k = scope.bound(amongK(request)), vector = embedding, scope = scope, rescored = true, alias = NODE, scoreAlias = SCORE, carried = carried)
         val kept = listOfNotNull("$PLACE ${if (among.neighbours == AmongNeighbours.After) ">" else "<>"} $POS", among.threshold?.let { "$SCORE >= ${scope.bound(it)}" })
-        val labelled = labelCheck(NODE, request.labels, label)?.let { "\nWHERE $it" } ?: ""
         val topK = scope.bound(request.topK)
         // The root's own row has no score, and its place is its own, so no root is its own neighbour, and one that keeps no hit has its row.
+        // A hit of the index's label alone is no root, so it has no place. It isn't filtered out by label before its root's
+        // row is made: a root whose every hit is one would have no row, and no place as another's hit.
         val cypher = """
             |WITH $ids AS $IDS
             |UNWIND range(0, size($IDS) - 1) AS $POS
             |WITH $POS, $IDS[$POS] AS $SEED_ID
             |MATCH ($SEED:${request.labels.joinToString(":") { CypherNames.identifier(it) }})
             |WHERE $SEED.$id = $SEED_ID AND $embedding IS NOT NULL
-            |${head.text}$labelled
+            |${head.text}
             |WITH $carried, collect({node: $NODE, score: $SCORE}) AS _hits
             |UNWIND [{node: $SEED, place: $POS}] + _hits AS _hit
             |WITH _hit.node AS $NODE, max(_hit.place) AS $PLACE, collect({pos: $POS, seed: $SEED_ID, score: _hit.score}) AS _found
@@ -748,6 +749,13 @@ object VectorSearch {
         return Head(text, reserved?.let { "$it" })
     }
 
+    /** [id] as a graph engine's `=` compares it: a whole number is one value as an integer of any width or a float, as `1 = 1.0` there. */
+    private fun compared(id: Any): Any = when (id) {
+        is Byte, is Short, is Int -> (id as Number).toLong()
+        is Float, is Double -> (id as Number).toDouble().let { if (it >= -TWO_TO_63 && it < TWO_TO_63 && it.toLong().toDouble() == it) it.toLong() else it }
+        else -> id
+    }
+
     /** The index's name: the one the library found, or `<label>_<property>_vector`, as the schema names it. A blank one is none. */
     private fun indexName(request: VectorRequest, label: String): String =
         request.index.name?.takeUnless { it.isBlank() } ?: "${label}_${request.property}_vector"
@@ -764,6 +772,8 @@ object VectorSearch {
      * and a literal one was dropped, every candidate kept (liberation-data/drivine-cypher-spec#160).
      */
     private const val ROW = "c.nid, c.labels, c.props, c.stamp"
+
+    private const val TWO_TO_63 = 9.223372036854775808E18
 
     private const val MEMBERS = "members"
     private const val RANKED = "ranked"

@@ -60,6 +60,10 @@ class VectorAmongTiesTest {
             assertTrue("\nWHERE _place IS NOT NULL\n" in cypher, "a hit that is no root has no place, ${store.id}:\n$cypher")
             val kept = if (neighbours == AmongNeighbours.After) "_place > _pos" else "_place <> _pos"
             assertTrue("collect(CASE WHEN $kept THEN {id: n.`the id`, score: _score} END) AS _near" in cypher, "${store.id} $neighbours:\n$cypher")
+            // No hit is filtered by label before its root's row is made: a root whose every hit is of the index's label alone
+            // would have no row, and no place as another's hit.
+            val labelled = plan(store, given.copy(labels = listOf("Doc", "Chunk"))).cypher!!
+            assertTrue("AS _score\nWITH _pos, _seedId, seed, collect({node: n, score: _score}) AS _hits\n" in labelled, "${store.id}:\n$labelled")
             // No map keyed by the ids' text is bound, which no id but a text is found in, and no FalkorDB client takes (#416).
             assertTrue("toString(" !in cypher && indexed.parameters.values.none { it is Map<*, *> }, "${store.id}: ${indexed.parameters}\n$cypher")
             assertEquals(listOf<Any>(2L, 1.5, true), indexed.parameters["_cy_vec1"], store.id)

@@ -75,6 +75,17 @@ class VectorAmongTypedIdsTest {
     }
 
     @Test
+    fun onAGraphEngineANumberIsOneIdWhateverItsType() {
+        // 1 = 1.0 on a graph engine, so both kept would place a root twice, and make it its own neighbour.
+        val given = listOf<Any>(1L, 1.0, 1, 1.5f, 1.5, "1", -0.0, 0L, Long.MAX_VALUE, 9.223372036854775808E18, true)
+        val once = listOf<Any>(1L, 1.5f, "1", -0.0, Long.MAX_VALUE, 9.223372036854775808E18, true)
+        for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) for (searchK in listOf(null, 20)) {
+            val request = request(AmongNeighbours.All, searchK, null, "id").let { it.copy(among = it.among!!.copy(ids = given)) }
+            assertEquals<Any?>(once, (VectorSearch.plan(store, GraphOptions("g"), request) as VectorPlan).parameters["_cy_vec1"], store.id)
+        }
+    }
+
+    @Test
     fun aSqlStoreTakesEachIdAsItsJsonAlone() {
         for (store in listOf(SearchStore.POSTGRES, SearchStore.ORACLE, SearchStore.SQLITE)) {
             val request = request(AmongNeighbours.All, null, null, "id").let { it.copy(among = it.among!!.copy(ids = listOf("1", 1L))) }

@@ -255,7 +255,7 @@ the roots are found as that lookup finds them, through the index over the id (`I
 by the index's own expressions, and each id is read back as `IdSql.keyText` reads it, a temporal id as its tag's text
 (drivine4j#868). On a graph engine each id is the value the node holds, bound as a lookup by id binds it (over JSON
 a text, a number, `true` or `false`, or a tagged float or temporal value), so an id of any kind is found, and a number's is
-not found by its text (#422).
+not found by its text (#422). There `1` and `1.0` are one id, as `=` has them, kept at its first place.
 
 `neighbours` is `AmongNeighbours.All`, every other root (as when it's left out), or `AmongNeighbours.After`, only the roots
 after each root in the ids, so each pair comes back once, under the root given first (#406). The direction is kept before
@@ -288,7 +288,7 @@ order (numbers by value, text by code point, temporals by time), and every store
 Of two neighbours that score exactly alike, the one placed first among the ids comes first (#412): on a SQL store by each
 root's place, then its `nid`; on a graph engine by `_next` where every pair is measured; and through the index by
 each hit's place: the hits, and each root itself with its place, are grouped by node, so a hit that is a root has its
-place whatever kind its id is, and one that is none has none, and is left out (#422). No map keyed by the ids is bound, which
+place whatever kind its id is, and one that is none has none, and is left out (#422), one of the index's label alone too. No map keyed by the ids is bound, which
 a FalkorDB client wouldn't take (#416), and a row carries its root alone through the index's `CALL`, as Memgraph copies
 what a row carries there: 1000 ids with `searchK` 20 took 5.3 s with the map of their places, and take 0.2 s. Neo4j and FalkorDB score in float32, so
 two pairs that tie in exact arithmetic need not tie on every store: only an exact tie is decided so.
@@ -369,7 +369,7 @@ Neo4j's cosine index does, and the 40 of a search among ids by cosine to leave o
 at that commit does not. The 70 SQL entries of a search among ids were edited by a script to read each root's place
 among the ids and break a tie of two scores by place, then `nid`, and Neo4j's and Memgraph's 32 to bind each id's place as a
 map (#412). The graph engines' 48 were then edited by a script to find each hit's place by its node, the later parameters
-numbered back, and to bind no map (#422, #416). The 70 SQL entries of a search among ids were then edited by a script to find each root
+numbered back, to filter no hit by label, as one that is no root has no place, and to bind no map (#422, #416). The 70 SQL entries of a search among ids were then edited by a script to find each root
 through the index over its id (`IdSql.hasIdIn`, on Oracle hinted `NO_COALESCE_SQ`), join it to its place by the index's
 own expressions, the ids read as each id's JSON, and read each id back as `IdSql.keyText` reads it (drivine4j#868). No
 other edit was made. `VectorSearchGoldenTest` checks
