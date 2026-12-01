@@ -640,7 +640,7 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     override fun nonFiniteWorkedOut(writes: Boolean) = !writes
 
     override fun refuseNonFiniteWrite(parameters: Map<String, Any?>) {
-        StoreValues.nonFiniteRefusal(Store.POSTGRES, parameters.values.toList(), encoder)?.let { throw CompilerException(it) }
+        parameters.values.firstNotNullOfOrNull { StoreValues.nonFiniteRefusal(Store.POSTGRES, it, encoder) }?.let { throw CompilerException(it) }
     }
 
     override fun page(skip: String?, limit: String?) = listOfNotNull(skip?.let { "OFFSET $it" }, limit?.let { "LIMIT $it" })

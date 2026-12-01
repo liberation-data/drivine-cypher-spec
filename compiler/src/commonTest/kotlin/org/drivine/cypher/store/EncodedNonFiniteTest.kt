@@ -7,6 +7,7 @@ import org.drivine.cypher.json.CypherEncoder
 import org.drivine.cypher.json.DoubleNode
 import org.drivine.cypher.json.ObjectNode
 import org.drivine.cypher.json.JsonNode
+import org.drivine.cypher.json.TextNode
 import org.drivine.cypher.sql.CompiledCypher
 import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
@@ -28,6 +29,15 @@ class EncodedNonFiniteTest {
     private class Reading(val value: Double)
     private class Measured(val value: Double)
     private class Unwritable
+    private class Label(val text: String)
+    private class Listed(val value: Double) : AbstractList<Any?>() {
+        override val size get() = 0
+        override fun get(index: Int): Any? = throw IndexOutOfBoundsException()
+    }
+
+    /** What the encoder writes as text but makes no tree of, as Jackson does of raw JSON. */
+    private class Raw
+    private class NoTree : Error()
 
     private class Encoder : CypherEncoder {
         var asked = 0
@@ -36,9 +46,18 @@ class EncodedNonFiniteTest {
             return when (value) {
                 is Reading -> DoubleNode(value.value)
                 is Measured -> ObjectNode().apply { set<JsonNode>("v", DoubleNode(value.value)) }
+                is Listed -> DoubleNode(value.value)
+                is Label -> TextNode(value.text)
+                is Raw -> throw NoTree()
                 is Unwritable -> throw IllegalArgumentException("no JSON for this")
-                else -> null
+                else -> if (value is Map<*, *> && value.values.any { it is Raw }) throw NoTree() else null
             }
+        }
+
+        override fun text(value: Any?): String? = when {
+            value is Raw -> "{}"
+            value is Map<*, *> && value.values.any { it is Raw } -> "{\"r\":{}}"
+            else -> null
         }
     }
 
@@ -92,7 +111,8 @@ class EncodedNonFiniteTest {
     @Test
     fun aMergeOnNaNFailsAsItRunsOnOracleWhichHoldsIt() {
         fun sql(given: Any) = compile("oracle", "MERGE (n:N {x: \$x})", mapOf("x" to given)).sql
-        assertEquals(sql(Double.NaN).contains("NaN"), sql(Reading(Double.NaN)).contains("NaN"))
+        for (given in listOf(Double.NaN, Reading(Double.NaN), Listed(Double.NaN))) assertTrue("because of NaN property value" in sql(given), "$given")
+        for (given in listOf(1.5, Reading(1.5), Listed(1.5), listOf(Double.NaN), mapOf("a" to Double.NaN), arrayOf<Any?>(Double.NaN))) assertFalse("because of NaN property value" in sql(given), "$given")
     }
 
     @Test
@@ -100,6 +120,27 @@ class EncodedNonFiniteTest {
         for (store in stores) {
             compile(store, "RETURN 1", mapOf("x" to Unwritable()))
             assertEquals("no JSON for this", assertFailsWith<IllegalArgumentException>(store) { compile(store, "RETURN \$x", mapOf("x" to Unwritable())) }.message)
+        }
+    }
+
+    @Test
+    fun aValueTheEncoderWritesOnlyAsTextIsBoundOnSqliteAndHidesNoOther() {
+        for (store in stores) compile(store, "RETURN 1", mapOf("r" to Raw()))
+        assertEquals(mapOf<String, Any?>("_cy_params" to "{\"r\":{}}"), compile("sqlite", "CREATE (n:N)", mapOf("r" to Raw())).parameters)
+        for (store in listOf("postgres", "sqlite")) {
+            val refused = assertFailsWith<CompilerException>(store) { compile(store, "CREATE (n:N {x: \$x})", mapOf("x" to Double.NaN)) }
+            assertEquals(refused.message, assertFailsWith<CompilerException>(store) { compile(store, "CREATE (n:N {x: \$x})", mapOf("x" to Reading(Double.NaN), "r" to Raw())) }.message)
+        }
+    }
+
+    @Test
+    fun oneWorkedOutOfAValueOnlyTheEncoderKnowsIsSeen() {
+        // A number to the encoder, so an infinity stored stays one beside it, and the difference may be NaN.
+        for (given in listOf<Any>(1.5, Reading(1.5))) assertTrue(compile("sqlite", "MATCH (n:N) RETURN (n.a + \$x) - n.b", mapOf("x" to given)).nonFinite, "$given")
+        assertFalse(compile("sqlite", "MATCH (n:N) RETURN (n.a + \$x) - n.b", mapOf("x" to "t")).nonFinite)
+        for (store in listOf("postgres", "sqlite")) {
+            for (given in listOf<Any>("NaN", Label("NaN"))) assertTrue(compile(store, "RETURN toFloat(\$x)", mapOf("x" to given)).nonFinite, "$store $given")
+            for (given in listOf<Any?>("1.5", 1.5, null)) assertFalse(compile(store, "RETURN toFloat(\$x)", mapOf("x" to given)).nonFinite, "$store $given")
         }
     }
 

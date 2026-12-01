@@ -3586,10 +3586,11 @@ abstract class SqlCypherCompiler(
             }
         }
 
-        /** Whether the parameter's value [given] may be NaN, as the host's encoder writes it: one that is a list or a map isn't, though it holds it. */
+        /** Whether the parameter's value [given] may be NaN, as the host's encoder writes it: a list or a map of the platform's own isn't, though it holds it. */
         private fun bareNaNGiven(given: Any?): Boolean = when (given) {
-            null, is String, is Boolean, is Map<*, *>, is Iterable<*>, is Array<*> -> false
-            is Number -> given.toDouble().isNaN()
+            null, is String, is Boolean, is Array<*> -> false
+            // Not a list or a map of the platform's, but one of the application's own class the encoder may write as a float.
+            is Map<*, *>, is Iterable<*> -> !org.drivine.cypher.json.platformOwn(given) && holdsNonFinite(given, encoder, Double::isNaN)
             else -> holdsNonFinite(given, encoder, Double::isNaN)
         }
 
@@ -9283,7 +9284,8 @@ abstract class SqlCypherCompiler(
         fun worksOutNonFinite(query: Query, parameters: Map<String, Any?>): Boolean {
             fun given(expression: Expression) = givenValue(expression, parameters)
             fun nonZero(expression: Expression) = (given(expression) as? Number)?.toDouble()?.let { it != 0.0 } == true
-            fun number(expression: Expression) = known(expression) && (given(expression) as? String)?.let(::nonFiniteText) != true
+            // A value of the application's own class may be a text that names one, as the host's encoder writes it (#334).
+            fun number(expression: Expression) = known(expression) && given(expression).let { if (it is String) !nonFiniteText(it) else it is Number || StoreValues.own(it) }
             var found = false
             Texts(mutableSetOf()) { expression ->
                 found = found || when {
@@ -9314,9 +9316,10 @@ abstract class SqlCypherCompiler(
             val noNumbers = HashMap<Expression, Boolean>()
             val infinities = HashMap<Expression, Boolean>()
             // A value that is no number, so that `+` of it is none either: a text, a list, a map, or a temporal value.
+            // One of the application's own class may be a number, as the host's encoder writes it (#334).
             fun noNumber(expression: Expression): Boolean = noNumbers.getOrPut(expression) {
                 when (expression) {
-                    is Expression.Literal, is Expression.Parameter -> given(expression).let { it != null && it !is Number }
+                    is Expression.Literal, is Expression.Parameter -> given(expression).let { it != null && it !is Number && StoreValues.own(it) }
                     is Expression.ListLiteral, is Expression.MapLiteral, is Expression.MapProjection, is Expression.ListComprehension,
                     is Expression.PatternComprehension -> true
                     is Expression.Function -> expression.name.lowercase() in NO_NUMBER_FUNCTIONS

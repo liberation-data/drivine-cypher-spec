@@ -103,14 +103,16 @@ object StoreValues {
         if (encoder == null || own(value)) return holdsNonFinite(value, nonFinite)
         val tree = try {
             CypherJson.valueToTree(value, encoder)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // A StackOverflowError too, which common Kotlin doesn't name: drivine4j's encoder makes no tree of raw JSON (Jackson's
+            // `@JsonRawValue`) but fails so, though it writes its text, which is what SQLite binds.
             return holdsNonFinite(value, nonFinite)
         }
         return holdsNonFinite(tree, nonFinite)
     }
 
     /** Whether [value] is, and holds at any depth, only what the compiler and every host write alike: see [holdsNonFinite]. */
-    private fun own(value: Any?): Boolean = when (value) {
+    internal fun own(value: Any?): Boolean = when (value) {
         null, is String, is Boolean, is Int, is Long, is Double, is Float, is Short, is Byte, is Char, is JsonNode, is TemporalValue,
         is BigInteger, is BigDecimal, is ByteArray, is IntArray, is LongArray, is DoubleArray, is FloatArray, is BooleanArray -> true
         is Map<*, *> -> platformOwn(value) && value.values.all(::own)

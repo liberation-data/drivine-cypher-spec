@@ -228,7 +228,8 @@ fun sha256(bytes: ByteArray): ByteArray = Sha256.digest(bytes)
  * A host's own writing of the values it gives the compiler as JSON, asked before the compiler's own of each value that is
  * not already a tree: null leaves the value to the compiler. drivine4j gives its Jackson mapper's, so that a value is
  * written as drivine4j has always written it, an object of the application's among them. A compiler is given one when it
- * is made, and it is asked only while that compiler compiles: no host shares one with another.
+ * is made, and it is asked only while that compiler compiles: no host shares one with another. It may be asked of one value
+ * more than once, and of a parameter the statement never reads, so a host gives an iterator's items as a list.
  */
 @DrivineInternalApi
 fun interface CypherEncoder {
