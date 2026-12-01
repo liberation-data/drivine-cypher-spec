@@ -371,8 +371,8 @@ among the ids and break a tie of two scores by place, then `nid`, and Neo4j's an
 map (#412). The graph engines' 48 were then edited by a script to find each hit's place by its node, the later parameters
 numbered back, to filter no hit by label, as one that is no root has no place, and to bind no map (#422, #416). The 70 SQL entries of a search among ids were then edited by a script to find each root
 through the index over its id (`IdSql.hasIdIn`, on Oracle hinted `NO_COALESCE_SQ`), join it to its place by the index's
-own expressions, the ids read as each id's JSON, and read each id back as `IdSql.keyText` reads it (drivine4j#868). No
-other edit was made. `VectorSearchGoldenTest` checks
+own expressions, the ids read as each id's JSON, and read each id back as `IdSql.keyText` reads it (drivine4j#868), on Oracle
+each id's JSON read as extended JSON (#474). No other edit was made. `VectorSearchGoldenTest` checks
 `plan`, and the JSON request, against each on every target, putting back on Oracle the document drivine4j selects beside
 each candidate's row before it compares.
 
@@ -639,8 +639,8 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
   made over the property (`store/IndexKey`), so the index answers it, and a temporal id's tag is equal only to the same
   value's (`IdSql`):
   - `hasId` (`alias`, `key`, `json`, the SQL of the id's JSON as the host binds it);
-  - `hasIdIn` (`alias`, `key`, `parameter`, the SQL of a JSON array of each id's JSON text, `["\"a\"", "1"]`, and on
-    SQLite `nodes`, the node table, and `labels`);
+  - `hasIdIn` (`alias`, `key`, `parameter`, the SQL of a JSON array of each id's JSON text, `["\"a\"", "1"]`, which Oracle
+    reads as extended JSON, as a float is written, and on SQLite `nodes`, the node table, and `labels`);
   - `keyText`, a temporal id's tag read as its text; `planKey`, the key a write plan keys a node by, a text id marked `t:` so it
     keys apart from a temporal value or a number that reads alike (drivine-cypher-spec#391); `property`; and `hasProperty`,
     each with `alias` and `key`;
