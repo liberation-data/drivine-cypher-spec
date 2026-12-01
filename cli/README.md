@@ -149,7 +149,8 @@ A line may end in `\r\n` as well as `\n`: the `\r` is not part of a command. One
 | `:param {NAME: EXPRESSION, …}` | Sets the parameters named. |
 | `:params` | Prints the parameters to stdout as a map over several lines: `{`, then each `name: value` on a line of its own, indented two spaces, with `,` after each but the last, then `}`. A text is in `'…'`, not `"…"` as `plain` prints it. A map's parameters print in the order the store gives its keys, as **Order** in [Output](#output) says. |
 | `:params clear` | Clears them. |
-| `:use DATABASE` | Moves to another database, as `--database` names one in [the table](#the-database-and-the-graph), but over a database or a service the address names. Where `--database` is refused, it fails as a command does. |
+| `:use DATABASE` | Moves to another database, as `--database` names one in [the table](#the-database-and-the-graph), but over a database or a service the address names: see [Moving to another database](#moving-to-another-database). Where `--database` is refused, it fails as a command does. |
+| `:use` | Moves to the store's default database, as connecting with none named, in the address or with `-d`, would. |
 | `:source FILE` | Runs a file's statements in place. A relative path is read from the working directory. A file that can't be read fails as a statement does, with exit code 1. |
 | `:exit`, `:quit` | Stops reading. |
 | `:help` | Lists the commands. |
@@ -159,6 +160,16 @@ Any other command fails as a statement fails, and prints `Could not find command
 If the input ends inside a transaction, the transaction is rolled back, as cypher-shell does. The run doesn't fail for it.
 
 FalkorDB has no multi-statement transactions, so no transaction is ever open there. There `:begin` prints one line to stderr, `FalkorDB has no multi-statement transactions; each statement runs and commits on its own`, and the run goes on, each statement committing as it runs. A `:begin` after another, as in an `apoc.export.cypher` file's batches, warns again and doesn't fail. `:commit` does nothing. `:rollback` fails as a command does, with a message on stderr and exit code 1, since nothing can be rolled back. An input that ends after `:begin` with no `:commit` rolls nothing back there, and doesn't fail.
+
+### Moving to another database
+
+`:use NAME` moves the run to the database `NAME`, or on Oracle to the service `NAME`, on the same store, with the same user, password and graph, as cypher-shell's `:use` does. The name may be in backticks, where a doubled backtick stands for one, as Cypher reads a name (`` `a``b` `` is `` a`b ``), and one trailing `;` is ignored. The parameters set so far stay set. It prints nothing.
+
+The CLI runs a statement that reads nothing on the database before it moves, so a database that isn't there, or that the user can't reach, fails `:use` as a statement fails, with the store's message and exit code 1, and the run stays on the database it was on. A database that is there but refuses that statement, as Neo4j's `system` database refuses a plain `RETURN 1`, still moves. On a SQL store, that statement makes Drivine's tables in a database that has none, as the first statement on any database does.
+
+`:use` with no name moves to the store's default database, as connecting with none named, in the address or with `-d`, would: Neo4j's home database, Memgraph's, or the user's database on Postgres. Oracle has no default service, so there it fails as a command does.
+
+Inside a transaction, `:use` fails as a command does, with `There is an open transaction. You need to close it before you can switch database.` on stderr, as cypher-shell says it, and the transaction stays open. On FalkorDB and SQLite, which name no database, it fails as a command does.
 
 ## Parameters
 
@@ -248,7 +259,7 @@ A plan's text is the store's, and changes with its version and its data, so case
 
 **Stopping.** By default, the CLI stops at the first statement or command that fails. With `--continue`, it runs everything and reports each failure as it comes.
 
-**A failure inside a transaction**, with `--continue`: a statement that fails between `:begin` and `:commit`, or a `:param` whose expression fails there, rolls the transaction back and closes it, since a store's transaction may be unusable after a failed statement, as Postgres's is. The statements after it run on their own, each in its own transaction, so the `:commit` that would have ended it fails, as no transaction is open. A command that fails there without reaching the store, as `:nope`, a second `:begin` or a `:source` of a file that can't be read does, leaves the transaction open: an unknown command and such a `:source`, which [Files](#files) says fail as a statement does, fail so in what they print and in their exit code, not in this. Without `--continue`, the first failure stops the run, and the transaction is rolled back, as at an input's end. FalkorDB opens no transaction, so none of this applies there.
+**A failure inside a transaction**, with `--continue`: a statement that fails between `:begin` and `:commit`, or a `:param` whose expression fails there, rolls the transaction back and closes it, since a store's transaction may be unusable after a failed statement, as Postgres's is. The statements after it run on their own, each in its own transaction, so the `:commit` that would have ended it fails, as no transaction is open. A command that fails there without reaching the store, as `:nope`, a second `:begin`, a `:use` or a `:source` of a file that can't be read does, leaves the transaction open: an unknown command and such a `:source`, which [Files](#files) says fail as a statement does, fail so in what they print and in their exit code, not in this. Without `--continue`, the first failure stops the run, and the transaction is rolled back, as at an input's end. FalkorDB opens no transaction, so none of this applies there.
 
 | Exit code | When |
 |---|---|
@@ -287,7 +298,7 @@ The CLI reads cypher-shell's files and prints values as cypher-shell does, but i
 - **Exit codes.** cypher-shell exits with 1 for every failure. `drivine` exits with 2 for a bad invocation and 3 for a store it can't connect to.
 - **A node's labels.** cypher-shell prints them in the order Neo4j gives them. `drivine` prints them sorted, so `(:Q:P)` there may be `(:P:Q)` here. No case marked `cypherShell: true` holds a node of two labels.
 - **`EXPLAIN`.** cypher-shell prints an `EXPLAIN`'s plan in its own form, which isn't recorded here. `drivine` prints it as [Explaining](#explaining) says, on every store, so no case marked `cypherShell: true` holds one.
-- **`-d` and `--graph`.** cypher-shell's `-d` names a Neo4j database. `drivine`'s names the database or the service, and is refused on FalkorDB and SQLite. A graph is named with `--graph`, which cypher-shell doesn't have.
+- **`-d`, `:use` and `--graph`.** cypher-shell's `-d` and `:use` name a Neo4j database. `drivine`'s name the database or the service, and are refused on FalkorDB and SQLite. A graph is named with `--graph`, which cypher-shell doesn't have.
 
 The cases marked `mode: cypher-shell` are the mode's tests. Each also marked `cypherShell: true` keeps its expected output, its exit code among it, as cypher-shell gives it. The runner gives them the store's user and password in `DRIVINE_USER` and `DRIVINE_PASSWORD`, as it gives every case, so the mode reads those before `NEO4J_USERNAME` and `NEO4J_PASSWORD`. `record-cypher-shell.py` checks every case marked `cypherShell: true` against cypher-shell, in either mode.
 
