@@ -1326,11 +1326,26 @@ cases:
         cypher: "RETURN [$a =~ $z, $ab =~ $z, $ab =~ $zb]"
         parameters: {a: "a", ab: "ab", z: "a\\z", zb: "a.\\z"}
         rows: [[true, false, true]]
-      - note: "Java's ^ under (?m) never matches at the input's end, which in the empty text is its start. Postgres's does, so it gives true (liberation-data/drivine-cypher-spec#227)."
-        only: [neo4j, oracle, sqlite]
-        cypher: "RETURN $e =~ $m"
-        parameters: {e: "", m: "(?m)^$"}
-        rows: [false]
+      - note: "Java's ^ under (?m) never matches at the input's end, which in the empty text is its start; without it, it does (liberation-data/drivine-cypher-spec#227)."
+        only: [neo4j, sql]
+        cypher: "RETURN [$e =~ $m, $e =~ $w, '' =~ '(?m)^$']"
+        parameters: {e: "", m: "(?m)^$", w: "^$"}
+        rows: [[false, true, false]]
+      - note: "Nor at the end of a text that ends in a line break, nor under (?ms), in a group or an alternative; a ^ before the end matches as it did. Oracle's ^ and $ match at a line break only where nothing reads past it, and over the empty text its ^ alone matches under (?m)."
+        only: [neo4j, postgres, sqlite]
+        cypher: "RETURN [$t =~ $p1, $t =~ $p2, $t =~ $p3, $t =~ $p4, $e =~ $p5, $e =~ $p6, $u =~ $p7, $u =~ $p8, $t =~ $p9, $t =~ $p10]"
+        parameters: {e: "", t: "a\n", u: "a\nb", p1: "(?m)a\n^", p2: "(?ms).*^", p3: "(?m)a\n(^|b)", p4: "(?im)A\n(?:^)", p5: "(?m)^", p6: "(?m)a|^", p7: "(?m)a\n^b", p8: "(?m)^a$\n^b$", p9: "(?m)^a\n", p10: "a\n"}
+        rows: [[false, false, false, false, false, false, true, true, true, true]]
+      - note: "A ^ that is escaped, or in a character class, is no anchor."
+        only: [neo4j, postgres, sqlite]
+        cypher: "UNWIND $patterns AS p RETURN '^' =~ p, 'a^' =~ p"
+        parameters: {patterns: ["(?m)\\^", "(?m)a\\^", "(?m)[a^]", "(?m)a[\\]^]", "(?m)[^b]", "(?m)^\\^", "(?m)\\\\^"]}
+        rows: [[true, false], [false, true], [true, false], [false, true], [true, false], [true, false], [false, false]]
+      - note: "A pattern worked out as the statement runs."
+        only: [neo4j, sql]
+        cypher: "UNWIND ['(?m)', ''] AS f RETURN f, $e =~ (f + '^$')"
+        parameters: {e: ""}
+        rows: [["(?m)", false], ["", true]]
       - note: "(?x) skips the whitespace written in a pattern, and only that."
         only: [neo4j, sql]
         cypher: "RETURN [$e =~ $x, $e =~ $xs, 'ab' =~ $xs]"
