@@ -636,7 +636,7 @@ object VectorSearch {
      * differ in size has no score, and an embedding of no length none by cosine, as on the SQL stores. FalkorDB refuses a pair
      * of two sizes, as its index does, and tells an embedding of no length only from its text ([storedLength]), so there the
      * places of the roots that have one are kept first, in order, each root's text made once and not at each pair (#409).
-     * They are kept by id: of two nodes of one id, one with a length, both are measured there.
+     * A place is its id's: of two nodes of one id, one with a length, both are measured there.
      */
     private fun graphAmongEveryPair(store: SearchStore, request: VectorRequest, among: VectorAmong, scope: SearchParameters): VectorPlan {
         val labels = request.labels.joinToString(":") { CypherNames.identifier(it) }
