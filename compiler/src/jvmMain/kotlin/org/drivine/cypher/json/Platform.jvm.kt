@@ -41,8 +41,9 @@ actual fun platformTemporal(value: Any): Temporal? = when (value) {
 actual fun platformOwn(value: Any): Boolean = when (value) {
     is Map<*, *>, is Iterable<*> -> value.javaClass.name.let { it.startsWith("java.util.") || it.startsWith("kotlin.") }
     is Array<*> -> true
-    is UUID -> true
-    else -> value.javaClass.name.let { it.startsWith("java.time.") || it == "java.math.BigDecimal" || it == "java.math.BigInteger" || it == "java.util.Date" }
+    // A Date of a subclass too, as java.sql.Timestamp: a temporal value is its tag, whatever the encoder writes.
+    is UUID, is Date -> true
+    else -> value.javaClass.name.let { it.startsWith("java.time.") || it == "java.math.BigDecimal" || it == "java.math.BigInteger" }
 }
 
 actual fun jvmDoubleText(value: Double): String = value.toString()

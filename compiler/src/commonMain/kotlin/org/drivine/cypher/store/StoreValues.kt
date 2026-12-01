@@ -114,7 +114,7 @@ object StoreValues {
     /** Whether [value] is, and holds at any depth, only what the compiler and every host write alike: see [holdsNonFinite]. */
     internal fun own(value: Any?): Boolean = when (value) {
         null, is String, is Boolean, is Int, is Long, is Double, is Float, is Short, is Byte, is Char, is JsonNode, is TemporalValue,
-        is BigInteger, is BigDecimal, is ByteArray, is IntArray, is LongArray, is DoubleArray, is FloatArray, is BooleanArray -> true
+        is BigInteger, is BigDecimal, is ByteArray, is ShortArray, is IntArray, is LongArray, is DoubleArray, is FloatArray, is BooleanArray -> true
         is Map<*, *> -> platformOwn(value) && value.values.all(::own)
         is Iterable<*> -> platformOwn(value) && value.all(::own)
         is Array<*> -> value.all(::own)

@@ -3586,9 +3586,10 @@ abstract class SqlCypherCompiler(
             }
         }
 
-        /** Whether the parameter's value [given] may be NaN, as the host's encoder writes it: a list or a map of the platform's own isn't, though it holds it. */
+        /** Whether the parameter's value [given] may be NaN, as the host's encoder writes it: a list, a map or an array of the platform's own, or a tree's, isn't, though it holds it. */
         private fun bareNaNGiven(given: Any?): Boolean = when (given) {
-            null, is String, is Boolean, is Array<*> -> false
+            null, is String, is Boolean, is Array<*>, is DoubleArray, is FloatArray -> false
+            is JsonNode -> !given.isContainerNode && holdsNonFinite(given, Double::isNaN)
             // Not a list or a map of the platform's, but one of the application's own class the encoder may write as a float.
             is Map<*, *>, is Iterable<*> -> !org.drivine.cypher.json.platformOwn(given) && holdsNonFinite(given, encoder, Double::isNaN)
             else -> holdsNonFinite(given, encoder, Double::isNaN)

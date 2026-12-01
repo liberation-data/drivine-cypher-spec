@@ -4,6 +4,7 @@ import org.drivine.DrivineInternalApi
 import org.drivine.cypher.api.Store
 import org.drivine.cypher.CompilerException
 import org.drivine.cypher.json.CypherEncoder
+import org.drivine.cypher.json.ArrayNode
 import org.drivine.cypher.json.DoubleNode
 import org.drivine.cypher.json.ObjectNode
 import org.drivine.cypher.json.JsonNode
@@ -112,7 +113,7 @@ class EncodedNonFiniteTest {
     fun aMergeOnNaNFailsAsItRunsOnOracleWhichHoldsIt() {
         fun sql(given: Any) = compile("oracle", "MERGE (n:N {x: \$x})", mapOf("x" to given)).sql
         for (given in listOf(Double.NaN, Reading(Double.NaN), Listed(Double.NaN))) assertTrue("because of NaN property value" in sql(given), "$given")
-        for (given in listOf(1.5, Reading(1.5), Listed(1.5), listOf(Double.NaN), mapOf("a" to Double.NaN), arrayOf<Any?>(Double.NaN))) assertFalse("because of NaN property value" in sql(given), "$given")
+        for (given in listOf(1.5, Reading(1.5), Listed(1.5), listOf(Double.NaN), mapOf("a" to Double.NaN), arrayOf<Any?>(Double.NaN), doubleArrayOf(Double.NaN), floatArrayOf(Float.NaN), ArrayNode().apply { add(DoubleNode(Double.NaN)) })) assertFalse("because of NaN property value" in sql(given), "$given")
     }
 
     @Test
@@ -147,7 +148,7 @@ class EncodedNonFiniteTest {
     @Test
     fun onlyAValueOfTheApplicationsOwnIsAskedOfTheEncoder() {
         val encoder = Encoder()
-        val plain = listOf(null, "a", true, 1, 2L, 1.5, 1.5f, listOf(1, mapOf("k" to listOf("b"))), setOf(1), doubleArrayOf(1.0), arrayOf<Any?>(1))
+        val plain = listOf(null, "a", true, 1, 2L, 1.5, 1.5f, listOf(1, mapOf("k" to listOf("b"))), setOf(1), doubleArrayOf(1.0), shortArrayOf(1), arrayOf<Any?>(1))
         for (value in plain) assertFalse(StoreValues.holdsNonFinite(value, encoder), "$value")
         for (value in listOf<Any>(Double.NaN, listOf(1, Double.NaN), mapOf("k" to Float.POSITIVE_INFINITY), doubleArrayOf(Double.NaN))) assertTrue(StoreValues.holdsNonFinite(value, encoder), "$value")
         assertEquals(0, encoder.asked)

@@ -3,6 +3,7 @@ package org.drivine.cypher
 import org.drivine.DrivineInternalApi
 import org.drivine.cypher.json.CypherEncoder
 import org.drivine.cypher.json.DoubleNode
+import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.drivine.cypher.store.StoreValues
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.DoubleAdder
@@ -49,6 +50,9 @@ class EncodedNonFiniteJvmTest {
     fun aDateOfASubclassIsATemporalValueWhateverTheEncoderWrites() {
         val encoder = Asked()
         assertEquals(false, StoreValues.holdsNonFinite(java.sql.Timestamp(0), encoder))
+        assertEquals(false, StoreValues.holdsNonFinite(listOf(java.sql.Timestamp(0)), encoder))
         assertEquals(0, encoder.asked)
+        // Nor a number, so a statement that adds one compiles as it did.
+        assertEquals(false, SqliteCypherCompiler("g", null).compile("MATCH (n:N) RETURN (n.a + \$x) - n.b", mapOf("x" to java.sql.Timestamp(0))).nonFinite)
     }
 }
