@@ -49,4 +49,49 @@ class VectorAmongTypedIdsTest {
             assertEquals(Refusal("An id is a property of the node, not its stamp (${org.drivine.cypher.store.Stamps.PROPERTY})."), result, store.id)
         }
     }
+
+    private fun json(store: String, ids: String, searchK: String) = CompileJson.compile(
+        "{\"store\": \"$store\", \"graph\": {\"name\": \"g\"}, \"vector\": {\"labels\": [\"Doc\"], \"property\": \"embedding\", \"similarity\": \"COSINE\", " +
+            "\"topK\": 5$searchK, \"among\": {\"ids\": $ids, \"idProperty\": \"id\"}}}",
+    )
+
+    @Test
+    fun onAGraphEngineOverJsonEachIdIsBoundAsTheValueItIs() {
+        val ids = "[1,\"1\",true,{\"${'$'}float\":\"1.5\"},{\"${'$'}temporal\":\"DATE\",\"text\":\"2024-02-29\"}]"
+        for (store in listOf("neo4j", "memgraph", "falkordb")) for (searchK in listOf("", ", \"searchK\": 20")) {
+            // A repeat once, as the value it is: the text "1" is no repeat of the number.
+            val repeated = ids.dropLast(1) + ",1,\"1\",{\"${'$'}temporal\":\"DATE\",\"text\":\"2024-02-29\"}]"
+            for (given in listOf(ids, repeated)) assertTrue("\"parameters\":{\"_cy_vec1\":$ids," in json(store, given, searchK), "$store$searchK: ${json(store, given, searchK)}")
+        }
+    }
+
+    @Test
+    fun onAGraphEngineOverJsonAnIdThatNoNodeHoldsIsRefused() {
+        for (store in listOf("neo4j", "memgraph", "falkordb")) for (id in listOf("null", "[1]", "{\"a\": 1}", "{\"${'$'}bytes\": \"AQ==\"}")) {
+            val answer = json(store, "[\"a\", $id]", "")
+            assertTrue(answer.startsWith("{\"error\":\"A request's among gives each of its ids as a text, a number, true or false, or a temporal value.\""), "$store $id: $answer")
+        }
+        assertTrue("gives its ids as a list" in json("neo4j", "\"a\"", ""))
+    }
+
+    @Test
+    fun onAGraphEngineANumberIsOneIdWhateverItsType() {
+        // 1 = 1.0 on a graph engine, so both kept would place a root twice, and make it its own neighbour.
+        val given = listOf<Any>(1L, 1.0, 1, 1.5f, 1.5, "1", -0.0, 0L, Long.MAX_VALUE, 9.223372036854775808E18, true)
+        val once = listOf<Any>(1L, 1.5f, "1", -0.0, Long.MAX_VALUE, 9.223372036854775808E18, true)
+        for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) for (searchK in listOf(null, 20)) {
+            val request = request(AmongNeighbours.All, searchK, null, "id").let { it.copy(among = it.among!!.copy(ids = given)) }
+            assertEquals<Any?>(once, (VectorSearch.plan(store, GraphOptions("g"), request) as VectorPlan).parameters["_cy_vec1"], store.id)
+        }
+    }
+
+    @Test
+    fun aSqlStoreTakesEachIdAsItsJsonAlone() {
+        for (store in listOf(SearchStore.POSTGRES, SearchStore.ORACLE, SearchStore.SQLITE)) {
+            val request = request(AmongNeighbours.All, null, null, "id").let { it.copy(among = it.among!!.copy(ids = listOf("1", 1L))) }
+            val failure = kotlin.test.assertFailsWith<IllegalArgumentException> { VectorSearch.plan(store, GraphOptions("g"), request) }
+            assertEquals("A search among ids on ${store.id} gives each id as its JSON, a text.", failure.message)
+            assertTrue("gives its ids as" in json(store.id, "[1]", ""), store.id)
+        }
+    }
 }

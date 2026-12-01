@@ -41,9 +41,10 @@ data class VectorIndex(val dimensions: Int? = null, val name: String? = null)
  *   JSON as the node holds it (`StoreValues.text`), as a lookup by id is given it, and a root is found as that lookup finds it,
  *   through the index over the id ([org.drivine.cypher.store.IdSql.hasIdIn]), and its id read back as
  *   [org.drivine.cypher.store.IdSql.keyText] reads it, a temporal id as its tag's text (drivine4j#868). On a graph engine each is the
- *   id's text, so only a text id is found there (liberation-data/drivine-cypher-spec#422). The library gives them in its id type's own order, as their places decide which neighbours a root keeps for each pair
- *   once ([AmongNeighbours.After]), and, of two neighbours that score exactly alike, which comes first, on every store but
- *   FalkorDB through the index, where the index's own order decides (liberation-data/drivine-cypher-spec#412, #416). Neo4j and FalkorDB score in float32, so two pairs that score alike in exact
+ *   id as the node holds it, a value the library binds as it binds a lookup's by id, so an id of any kind is found, and a text is
+ *   no number's (liberation-data/drivine-cypher-spec#422). The library gives them in its id type's own order, as their places decide which neighbours a root keeps for each pair
+ *   once ([AmongNeighbours.After]), and, of two neighbours that score exactly alike, which comes first, on every store
+ *   (liberation-data/drivine-cypher-spec#412). Neo4j and FalkorDB score in float32, so two pairs that score alike in exact
  *   arithmetic can differ in their last bit on one store and not another: only an exact tie is decided so.
  * @param idProperty the property the root's id is stored under.
  * @param threshold the least score a neighbour is kept with, or null to keep any.
@@ -52,7 +53,7 @@ data class VectorIndex(val dimensions: Int? = null, val name: String? = null)
  */
 @DrivineInternalApi
 data class VectorAmong(
-    val ids: List<String>,
+    val ids: List<Any>,
     val idProperty: String,
     val threshold: Double? = null,
     val neighbours: AmongNeighbours = AmongNeighbours.All,
@@ -142,8 +143,6 @@ sealed interface VectorResult
  *   score as [VectorRequest.scoreAlias], to which the library adds [labelCheck], its threshold, filters, projection and
  *   `LIMIT`. A search among ids is the whole statement, one row a root, `row`, `{seed, near}`.
  * @param parameters the values the statement binds, each named `_cy_vec<n>`: all but the query vector.
- *   Through the index on Neo4j and Memgraph, a search among ids binds a map too, each id's text to its place among the ids,
- *   counted from 0 (#412): its keys are the ids, any text, so the library binds it as a map of those keys as given.
  * @param vector the parameter the library binds the query vector as, a list of floats as it binds a list; null among ids,
  *   where each root's own embedding is the vector.
  * @param labelCheck on a graph engine, whether a hit has every one of the root's labels, as a predicate on the node: the index
@@ -195,8 +194,9 @@ object VectorSearch {
         require(request.labels.isNotEmpty()) { "A vector search names the root's labels." }
         require(request.property.isNotEmpty()) { "A vector search names the property its embedding is stored under." }
         // Each id once, as drivine4j's loadNearestAmong makes the set: a repeat would give a graph engine's root a row twice.
-        val among = request.among?.let { it.copy(ids = it.ids.distinct()) }
+        val among = request.among?.let { it.copy(ids = it.ids.distinctBy(::compared)) }
         require(among == null || request.partitionLabel == null) { "A vector search among ids takes no partitionLabel." }
+        require(among == null || store.graphEngine || among.ids.all { it is String }) { "A search among ids on ${store.id} gives each id as its JSON, a text." }
         require(request.partitionLabel == null || request.index.name.isNullOrBlank()) {
             "A vector search of partition '${request.partitionLabel}' names no index: each partition's index is named for its label."
         }
@@ -566,81 +566,45 @@ object VectorSearch {
     }
 
     /**
-     * A search among ids with `searchK` on Neo4j and Memgraph (FalkorDB's is [falkorDbAmong]): each id unwound to its root,
-     * with its place among the ids, and the index asked for each root's `searchK` nearest by the root's own embedding, so the engine answers every root in one
-     * statement. What the index yields is narrowed by each hit's place to the roots, less the root itself (for each pair
-     * once, to the roots after it), and what scores under the threshold, and the best `topK` of what is left are kept, a tie
-     * of two scores by place. On Neo4j the score is measured afresh, as the narrowing trims what the index found.
+     * A search among ids with `searchK` on a graph engine: each id unwound to its root, with its place among the ids, and the
+     * index asked for each root's `searchK` nearest by the root's own embedding, so the engine answers every root in one
+     * statement. What the index yields, and each root itself, with its place, are grouped by node, so each hit that is a root has
+     * its place, whatever kind its id is, and one that is none has no place and is left out (liberation-data/drivine-cypher-spec#422).
+     * A root keeps the hits placed elsewhere (for each pair once, after it) that score the threshold, its best `topK`, a tie of
+     * two scores by place (#412). On Neo4j the score is measured afresh, as the narrowing trims what the index found.
+     *
+     * No map keyed by the ids' text is bound: it finds no id that isn't text, no FalkorDB client takes one (#416), and Memgraph
+     * copies what a row carries through the index's `CALL`, so the map of 1000 ids took 5.3 s there where this takes 0.2 s. So
+     * a row carries only its root and the root's place and id.
      */
     private fun graphAmong(store: SearchStore, request: VectorRequest, among: VectorAmong, scope: SearchParameters): VectorPlan {
-        if (store == SearchStore.FALKORDB) return falkorDbAmong(store, request, among, scope)
         val label = request.labels.first()
         val id = CypherNames.identifier(among.idProperty)
-        val embedding = "seed.${CypherNames.identifier(request.property)}"
+        val embedding = "$SEED.${CypherNames.identifier(request.property)}"
         val ids = scope.bound(among.ids)
-        // Each id's place among the ids, bound as a map of its text, so each hit's place is read at once: what is no root has
-        // none, and a tie of two scores goes by place (#412). It is read through a variable, bound once: Memgraph copies a
-        // parameter each time a row reads it, and a map of 2000 ids read so 80 000 times took 36 s, through a variable 31 ms.
-        // A hit whose id is no text, as of a node of the label stored under another id type, is no root, and has no place:
-        // a map read by a key that is no text is an error on every graph engine. FalkorDB takes no such map: see falkorDbAmong.
-        val places = scope.bound(among.ids.withIndex().associate { (place, text) -> text to place })
-        val after = among.neighbours == AmongNeighbours.After
-        val carried = "$PLACES, $POS, $SEED_ID"
+        val carried = "$POS, $SEED_ID, $SEED"
         val head = head(store, request, label, named = null, k = scope.bound(amongK(request)), vector = embedding, scope = scope, rescored = true, alias = NODE, scoreAlias = SCORE, carried = carried)
-        // For each pair once, each root keeps what the index finds of the ids after it; for every neighbour, of every other id.
-        val others = if (after) listOf("m.place > $POS") else listOf("m.place IS NOT NULL", "m.place <> $POS")
-        val kept = others + listOfNotNull(among.threshold?.let { "m.score >= ${scope.bound(it)}" })
-        val labelled = labelCheck(NODE, request.labels, label)?.let { "\nWHERE $it" } ?: ""
+        val kept = listOfNotNull("$PLACE ${if (among.neighbours == AmongNeighbours.After) ">" else "<>"} $POS", among.threshold?.let { "$SCORE >= ${scope.bound(it)}" })
         val topK = scope.bound(request.topK)
+        // The root's own row has no score, and its place is its own, so no root is its own neighbour, and one that keeps no hit has its row.
+        // A hit of the index's label alone is no root, so it has no place. It isn't filtered out by label before its root's
+        // row is made: a root whose every hit is one would have no row, and no place as another's hit.
         val cypher = """
-            |WITH $places AS $PLACES
-            |UNWIND range(0, size($ids) - 1) AS $POS
-            |WITH $PLACES, $POS, $ids[$POS] AS $SEED_ID
+            |WITH $ids AS $IDS
+            |UNWIND range(0, size($IDS) - 1) AS $POS
+            |WITH $POS, $IDS[$POS] AS $SEED_ID
             |MATCH ($SEED:${request.labels.joinToString(":") { CypherNames.identifier(it) }})
             |WHERE $SEED.$id = $SEED_ID AND $embedding IS NOT NULL
-            |${head.text}$labelled
-            |WITH $carried, $NODE, $SCORE, CASE WHEN toString($NODE.$id) = $NODE.$id THEN $PLACES[$NODE.$id] END AS _place
-            |ORDER BY $SCORE DESC, _place
-            |WITH $SEED_ID, $POS, collect({id: $NODE.$id, score: $SCORE, place: _place}) AS _found
-            |RETURN {seed: $SEED_ID, near: [m IN _found WHERE ${kept.joinToString(" AND ")} | {id: m.id, score: m.score}][0..$topK]} AS row
-        """.trimMargin()
-        return VectorPlan(
-            sql = null, cypher = cypher, parameters = scope.bindings(), vector = null, labelCheck = null, indexK = amongK(request),
-            warnings = amongWarnings(store, request, among),
-        )
-    }
-
-    /**
-     * A search among ids with `searchK` on FalkorDB: [graphAmong] less the places. A FalkorDB client writes each parameter
-     * into the statement as text, and each library refuses some map keys (TypeScript's any that is no plain name), so a map
-     * keyed by the ids can't be bound (liberation-data/drivine-cypher-spec#416). What the index yields is narrowed by id to
-     * the roots, less the root itself (for each pair once, to the ids after it), and ordered by score alone: a tie of two
-     * scores goes by the index's own order, which this path, approximate and warned of, leaves as it is.
-     */
-    private fun falkorDbAmong(store: SearchStore, request: VectorRequest, among: VectorAmong, scope: SearchParameters): VectorPlan {
-        val label = request.labels.first()
-        val id = CypherNames.identifier(among.idProperty)
-        val embedding = "seed.${CypherNames.identifier(request.property)}"
-        val ids = scope.bound(among.ids)
-        // For each pair once, each root is unwound with its place among the ids, and keeps what the index finds of the ids
-        // after it: the later ids alone, so the root itself among them, and no two ids are compared.
-        val after = among.neighbours == AmongNeighbours.After
-        val carried = if (after) "$POS, $SEED_ID" else SEED_ID
-        val head = head(store, request, label, named = null, k = scope.bound(amongK(request)), vector = embedding, scope = scope, rescored = true, alias = NODE, scoreAlias = SCORE, carried = carried)
-        val others = if (after) listOf("m.id IN $ids[($POS + 1)..]") else listOf("m.id IN $ids", "m.id <> $SEED_ID")
-        val kept = others + listOfNotNull(among.threshold?.let { "m.score >= ${scope.bound(it)}" })
-        val labelled = labelCheck(NODE, request.labels, label)?.let { "\nWHERE $it" } ?: ""
-        val topK = scope.bound(request.topK)
-        val unwound = if (after) "UNWIND range(0, size($ids) - 1) AS $POS\nWITH $POS, $ids[$POS] AS $SEED_ID" else "UNWIND $ids AS $SEED_ID"
-        val cypher = """
-            |$unwound
-            |MATCH ($SEED:${request.labels.joinToString(":") { CypherNames.identifier(it) }})
-            |WHERE $SEED.$id = $SEED_ID AND $embedding IS NOT NULL
-            |${head.text}$labelled
-            |WITH $carried, $NODE, $SCORE
-            |ORDER BY $SCORE DESC
-            |WITH $carried, collect({id: $NODE.$id, score: $SCORE}) AS _found
-            |RETURN {seed: $SEED_ID, near: [m IN _found WHERE ${kept.joinToString(" AND ")}][0..$topK]} AS row
+            |${head.text}
+            |WITH $carried, collect({node: $NODE, score: $SCORE}) AS _hits
+            |UNWIND [{node: $SEED, place: $POS}] + _hits AS _hit
+            |WITH _hit.node AS $NODE, max(_hit.place) AS $PLACE, collect({pos: $POS, seed: $SEED_ID, score: _hit.score}) AS _found
+            |WHERE $PLACE IS NOT NULL
+            |UNWIND _found AS _hit
+            |WITH $NODE, $PLACE, _hit.pos AS $POS, _hit.seed AS $SEED_ID, _hit.score AS $SCORE
+            |ORDER BY $SCORE DESC, $PLACE
+            |WITH $POS, $SEED_ID, collect(CASE WHEN ${kept.joinToString(" AND ")} THEN {id: $NODE.$id, score: $SCORE} END) AS _near
+            |RETURN {seed: $SEED_ID, near: _near[0..$topK]} AS row
         """.trimMargin()
         return VectorPlan(
             sql = null, cypher = cypher, parameters = scope.bindings(), vector = null, labelCheck = null, indexK = amongK(request),
@@ -785,6 +749,13 @@ object VectorSearch {
         return Head(text, reserved?.let { "$it" })
     }
 
+    /** [id] as a graph engine's `=` compares it: a whole number is one value as an integer of any width or a float, as `1 = 1.0` there. */
+    private fun compared(id: Any): Any = when (id) {
+        is Byte, is Short, is Int -> (id as Number).toLong()
+        is Float, is Double -> (id as Number).toDouble().let { if (it >= -TWO_TO_63 && it < TWO_TO_63 && it.toLong().toDouble() == it) it.toLong() else it }
+        else -> id
+    }
+
     /** The index's name: the one the library found, or `<label>_<property>_vector`, as the schema names it. A blank one is none. */
     private fun indexName(request: VectorRequest, label: String): String =
         request.index.name?.takeUnless { it.isBlank() } ?: "${label}_${request.property}_vector"
@@ -802,13 +773,15 @@ object VectorSearch {
      */
     private const val ROW = "c.nid, c.labels, c.props, c.stamp"
 
+    private const val TWO_TO_63 = 9.223372036854775808E18
+
     private const val MEMBERS = "members"
     private const val RANKED = "ranked"
     private const val SEED = "seed"
     private const val SEED_ID = "_seedId"
     private const val POS = "_pos"
     private const val IDS = "_ids"
-    private const val PLACES = "_places"
+    private const val PLACE = "_place"
     private const val NEXT = "_next"
     private const val NEXT_ID = "_nextId"
     private const val NODE = "n"
