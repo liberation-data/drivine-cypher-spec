@@ -80,4 +80,16 @@ class VectorAmongTiesTest {
             assertEquals(plan(store, request(neighbours, searchK = 20)), repeated, store.id)
         }
     }
+
+    @Test
+    fun throughTheIndexARootsLengthIsTestedOnceByCosineAlone() {
+        for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) for (similarity in org.drivine.schema.SimilarityFunction.entries) {
+            val cypher = plan(store, request(AmongNeighbours.All, searchK = 20).copy(similarity = similarity)).cypher!!
+            // Neo4j's index refuses to be asked by an embedding of no length, and the others' give one as a neighbour (#409).
+            val test = if (store == SearchStore.FALKORDB) "toJSON(seed.embedding) =~ '.*[1-9].*'" else "any(_x IN seed.embedding WHERE _x <> 0)"
+            val cosine = similarity == org.drivine.schema.SimilarityFunction.COSINE
+            val root = "WHERE seed.id = _seedId AND seed.embedding IS NOT NULL" + (if (cosine) " AND $test" else "") + "\nCALL "
+            assertTrue(root in cypher && cypher.split(test).size == (if (cosine) 2 else 1), "${store.id} $similarity:\n$cypher")
+        }
+    }
 }

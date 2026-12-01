@@ -278,10 +278,14 @@ order (numbers by value, text by code point, temporals by time), and every store
     and `vector.similarity.euclidean`; Memgraph's `vector_search.cosine_similarity`, and by Euclidean a sum in Cypher, as
     Memgraph has no function for it; FalkorDB's `vec.cosineDistance` and `vec.euclideanDistance`.
   - As on the SQL stores, a pair of two sizes has no score, and by cosine an embedding of no length is no seed and no
-    neighbour. FalkorDB can't tell either of a stored vector, so it refuses a pair of two sizes, as its index does, and by
-    cosine measures one of no length (#409).
+    neighbour. FalkorDB has no size, norm or items of a stored vector, so it refuses a pair of two sizes, as its index
+    does; by cosine it tells one of no length by its text, `toJSON(e) =~ '.*[1-9].*'` (#409). A text of 1,536 floats takes
+    about 0.1 ms, so the ids of the roots that have a length are kept first, each root's text made once. Of two
+    nodes of one id, one with a length, FalkorDB so measures both.
 - **Through the index with `searchK`.** With `searchK`, each root asks the index for its `searchK` nearest, where one is
-  made, and keeps those among the roots (for `After`, those after it). A neighbour the index doesn't give a root is
+  made, and keeps those among the roots (for `After`, those after it). By cosine a root's
+  embedding is tested for a length as it is matched, so one of no length is no root: Neo4j's index refuses to be asked by
+  one, and Memgraph's and FalkorDB's give one as a neighbour (#409). A neighbour the index doesn't give a root is
   missed, and the plan warns so: for `All` that a root's neighbours can be incomplete, for `After` that pairs can be
   missed. SQLite makes no index, and measures every pair either way.
 
@@ -318,7 +322,7 @@ under, `$$e` for a name `$e` that begins with `$` (`ValueLayout.escape`), as the
   is bound, so one statement serves every partition.
 - A search among ids is the whole statement on every store, one row a root, `{seed, near}` (the column `result` on a SQL
   store, `row` on a graph engine), `near` its `topK` neighbours as `{id, score}`, best first, none under the threshold.
-  By cosine, on a SQL store, a root whose embedding has no length is left out, as a seed and as a neighbour (#160).
+  By cosine a root whose embedding has no length is left out, as a seed and as a neighbour, on every store (#160, #409).
 - `parameters` are named `_cy_vec1`, `_cy_vec2`, …, with the compiler's reserved prefix. The query vector is not among
   them: `vector` names the parameter the library binds it as, as it binds a list, so a long vector doesn't pass through
   the module. `indexK` is how many the index is asked for: `searchK`, or where it is left out `topK` on a nearest search;
@@ -372,7 +376,8 @@ map (#412). The graph engines' 48 were then edited by a script to find each hit'
 numbered back, to filter no hit by label, as one that is no root has no place, and to bind no map (#422, #416). The 70 SQL entries of a search among ids were then edited by a script to find each root
 through the index over its id (`IdSql.hasIdIn`, on Oracle hinted `NO_COALESCE_SQ`), join it to its place by the index's
 own expressions, the ids read as each id's JSON, and read each id back as `IdSql.keyText` reads it (drivine4j#868), on Oracle
-each id's JSON read as extended JSON (#474). No other edit was made. `VectorSearchGoldenTest` checks
+each id's JSON read as extended JSON (#474). The graph engines' 27 of a search among ids by cosine were then edited by a
+script to leave out a root whose embedding has no length (#409). No other edit was made. `VectorSearchGoldenTest` checks
 `plan`, and the JSON request, against each on every target, putting back on Oracle the document drivine4j selects beside
 each candidate's row before it compares.
 

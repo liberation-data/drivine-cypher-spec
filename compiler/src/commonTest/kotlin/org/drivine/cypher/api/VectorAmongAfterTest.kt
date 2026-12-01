@@ -167,7 +167,14 @@ class VectorAmongAfterTest {
             |RETURN {seed: _seedId, near: near} AS row
         """.trimMargin(),
         SearchStore.FALKORDB to """
-            |WITH ${'$'}_cy_vec1 AS _ids
+            |WITH ${'$'}_cy_vec1 AS _given
+            |UNWIND range(0, size(_given) - 1) AS _pos
+            |WITH _pos, _given[_pos] AS _seedId
+            |MATCH (n:Doc)
+            |WHERE n.id = _seedId AND n.embedding IS NOT NULL AND toJSON(n.embedding) =~ '.*[1-9].*'
+            |WITH DISTINCT _pos, _seedId
+            |ORDER BY _pos
+            |WITH collect(_seedId) AS _ids
             |UNWIND range(0, size(_ids) - 1) AS _pos
             |WITH _ids, _pos, _ids[_pos] AS _seedId
             |MATCH (seed:Doc)
@@ -225,6 +232,10 @@ class VectorAmongAfterTest {
             // An embedding of no length has no cosine, and Neo4j's and Memgraph's functions refuse one; Euclidean measures it.
             val length = "any(_x IN n.embedding WHERE _x <> 0)"
             assertEquals(similarity == SimilarityFunction.COSINE && store != SearchStore.FALKORDB, length in cypher, "${store.id} ${similarity.name}")
+            // FalkorDB tells one by the stored vector's text, once for each root and at no pair (#409).
+            val text = "toJSON(n.embedding) =~ '.*[1-9].*'"
+            assertEquals(if (similarity == SimilarityFunction.COSINE && store == SearchStore.FALKORDB) 1 else 0, cypher.split("toJSON(").size - 1, "${store.id} ${similarity.name}:\n$cypher")
+            if (text in cypher) assertTrue(cypher.indexOf(text) < cypher.indexOf("WITH DISTINCT _pos, _seedId\nORDER BY _pos\nWITH collect(_seedId) AS _ids\n"), cypher)
             // Each engine's function refuses two sizes; FalkorDB can't tell a stored vector's size.
             assertEquals(store != SearchStore.FALKORDB, "size(n.embedding) = size(seed.embedding)" in cypher, store.id)
         }
@@ -236,7 +247,8 @@ class VectorAmongAfterTest {
         // through a variable bound once 2.3 s (liberation-data/drivine-cypher-spec#415).
         for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) for (neighbours in listOf(AmongNeighbours.After, AmongNeighbours.All)) {
             val cypher = plan(store, request(neighbours = neighbours)).cypher!!
-            assertTrue(cypher.startsWith("WITH \$_cy_vec1 AS _ids\n") && cypher.split("\$_cy_vec1").size == 2, "${store.id} $neighbours:\n$cypher")
+            val given = if (store == SearchStore.FALKORDB) "_given" else "_ids"
+            assertTrue(cypher.startsWith("WITH \$_cy_vec1 AS $given\n") && cypher.split("\$_cy_vec1").size == 2, "${store.id} $neighbours:\n$cypher")
             val imports = if (store == SearchStore.NEO4J) "CALL (seed, _pos, _ids) {" else "CALL {\n  WITH seed, _pos, _ids\n"
             assertTrue(imports in cypher && "  WITH seed, _next, _ids[_next] AS _nextId\n" in cypher, "${store.id} $neighbours:\n$cypher")
         }
@@ -247,6 +259,9 @@ class VectorAmongAfterTest {
         for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) {
             val cypher = plan(store, request(labels = listOf("Doc", "Chunk"))).cypher!!
             assertTrue("MATCH (seed:Doc:Chunk)\n" in cypher && "  MATCH (n:Doc:Chunk)\n" in cypher, "${store.id}:\n$cypher")
+            // A name's own line break and spaces are kept in each MATCH, FalkorDB's that keeps the ids first among them.
+            val broken = plan(store, request(labels = listOf("Do\n                   c"))).cypher!!
+            assertEquals(if (store == SearchStore.FALKORDB) 3 else 2, broken.split(":`Do\n                   c`)").size - 1, "${store.id}:\n$broken")
         }
     }
 

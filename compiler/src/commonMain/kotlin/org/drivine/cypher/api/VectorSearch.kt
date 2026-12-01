@@ -34,8 +34,8 @@ import org.drivine.schema.SimilarityFunction
 data class VectorIndex(val dimensions: Int? = null, val name: String? = null)
 
 /**
- * A search among ids: for each root among [ids] that holds the embedding, its nearest among the others. By cosine, on a SQL
- * store, a root whose embedding has no length, all zeros, is left out, as a seed and as a neighbour.
+ * A search among ids: for each root among [ids] that holds the embedding, its nearest among the others. By cosine a
+ * root whose embedding has no length, all zeros, is left out, as a seed and as a neighbour, on every store (#409).
  *
  * @param ids the roots' ids; a repeat is dropped, as drivine4j's `loadNearestAmong` drops it. On a SQL store each is the id's
  *   JSON as the node holds it (`StoreValues.text`), as a lookup by id is given it, and a root is found as that lookup finds it,
@@ -573,6 +573,9 @@ object VectorSearch {
      * A root keeps the hits placed elsewhere (for each pair once, after it) that score the threshold, its best `topK`, a tie of
      * two scores by place (#412). On Neo4j the score is measured afresh, as the narrowing trims what the index found.
      *
+     * By cosine a root whose embedding has no length is none, so it asks the index nothing, which Neo4j's refuses, and, with no
+     * place, is no root's neighbour, which Memgraph's and FalkorDB's indexes give it as (#409).
+     *
      * No map keyed by the ids' text is bound: it finds no id that isn't text, no FalkorDB client takes one (#416), and Memgraph
      * copies what a row carries through the index's `CALL`, so the map of 1000 ids took 5.3 s there where this takes 0.2 s. So
      * a row carries only its root and the root's place and id.
@@ -594,7 +597,7 @@ object VectorSearch {
             |UNWIND range(0, size($IDS) - 1) AS $POS
             |WITH $POS, $IDS[$POS] AS $SEED_ID
             |MATCH ($SEED:${request.labels.joinToString(":") { CypherNames.identifier(it) }})
-            |WHERE $SEED.$id = $SEED_ID AND $embedding IS NOT NULL
+            |WHERE ${listOfNotNull("$SEED.$id = $SEED_ID", "$embedding IS NOT NULL", hasLength(store, request, embedding) ?: storedLength(store, request, embedding)).joinToString(" AND ")}
             |${head.text}
             |WITH $carried, collect({node: $NODE, score: $SCORE}) AS _hits
             |UNWIND [{node: $SEED, place: $POS}] + _hits AS _hit
@@ -617,8 +620,10 @@ object VectorSearch {
      * two embeddings, through no index, so the answer is exact. Each root, unwound with its place among the ids, measures in a
      * subquery of its own the roots at every other place ([AmongNeighbours.All]), or only those whose places come after its own
      * ([AmongNeighbours.After]), and keeps its best `topK`: no two ids are compared, and a statement holds a root's `topK` at a time, never every pair. A pair whose embeddings
-     * differ in size has no score, and an embedding of no length none by cosine, as on the SQL stores; FalkorDB can't tell
-     * either of a stored vector, so it refuses a pair of two sizes, as its index does, and measures one of no length.
+     * differ in size has no score, and an embedding of no length none by cosine, as on the SQL stores. FalkorDB refuses a pair
+     * of two sizes, as its index does, and tells an embedding of no length only from its text ([storedLength]), so there the
+     * ids of the roots that have one are kept first, in their order, each root's text made once and not at each pair (#409).
+     * They are kept by id: of two nodes of one id, one with a length, both are measured there.
      */
     private fun graphAmongEveryPair(store: SearchStore, request: VectorRequest, among: VectorAmong, scope: SearchParameters): VectorPlan {
         val labels = request.labels.joinToString(":") { CypherNames.identifier(it) }
@@ -639,8 +644,20 @@ object VectorSearch {
             AmongNeighbours.After -> "range($POS + 1, size($IDS) - 1)"
             AmongNeighbours.All -> "[_at IN range(0, size($IDS) - 1) WHERE _at <> $POS]"
         }
+        val kept = storedLength(store, request, node)?.let {
+            """
+            |WITH $ids AS _given
+            |UNWIND range(0, size(_given) - 1) AS $POS
+            |WITH $POS, _given[$POS] AS $SEED_ID
+            |MATCH ($NODE:$labels)
+            |WHERE $NODE.$id = $SEED_ID AND $node IS NOT NULL AND $it
+            |WITH DISTINCT $POS, $SEED_ID
+            |ORDER BY $POS
+            |WITH collect($SEED_ID) AS $IDS
+            """.trim()
+        } ?: "|WITH $ids AS $IDS"
         val cypher = """
-            |WITH $ids AS $IDS
+            $kept
             |UNWIND range(0, size($IDS) - 1) AS $POS
             |WITH $IDS, $POS, $IDS[$POS] AS $SEED_ID
             |MATCH ($SEED:$labels)
@@ -689,6 +706,14 @@ object VectorSearch {
      */
     private fun hasLength(store: SearchStore, request: VectorRequest, embedding: String): String? =
         if (request.similarity != SimilarityFunction.COSINE || store == SearchStore.FALKORDB) null else "any(_x IN $embedding WHERE _x <> 0)"
+
+    /**
+     * That the stored embedding [embedding] has a length, on a cosine search on FalkorDB, which has no size, norm or items of a
+     * stored vector: its text, `[0,-0,0.25]`, has a digit that isn't 0 (#409). Null on the engines [hasLength] answers for, and
+     * on a Euclidean search. The text of an embedding is long, so a statement asks it once for each root.
+     */
+    private fun storedLength(store: SearchStore, request: VectorRequest, embedding: String): String? =
+        if (request.similarity != SimilarityFunction.COSINE || store != SearchStore.FALKORDB) null else "toJSON($embedding) =~ '.*[1-9].*'"
 
     /** That [a] and [b] are of one size, which each engine's function of two embeddings refuses otherwise; null on FalkorDB, which can't tell. */
     private fun sameSize(store: SearchStore, a: String, b: String): String? =
