@@ -45,6 +45,21 @@ class EmptySearchTest {
     }
 
     @Test
+    fun `replace of the empty text binds no parameter its statement doesn't hold`() {
+        val parameters = mapOf("e" to "", "p" to mapOf("e" to ""))
+        for ((compiler, _) in stores) for (search in listOf("\$e", "\$p.e")) {
+            val bound = compiler.compile("MATCH (n:N) RETURN replace(n.t, $search, 'b')", parameters)
+            val united = compiler.compile("RETURN replace('ab', $search, 'b') AS r UNION RETURN 'c' AS r", parameters)
+            // Read elsewhere in the statement too, it is bound.
+            val read = compiler.compile("MATCH (n:N) WHERE n.s = $search RETURN replace(n.t, $search, 'b')", parameters)
+            for (compiled in listOf(bound, united, read)) {
+                val held = Regex("\\$(_cy\\w*)").findAll(compiled.sql).map { it.groupValues[1] }.toSet()
+                assertEquals(held, compiled.parameters.keys, compiled.sql)
+            }
+        }
+    }
+
+    @Test
     fun `on Oracle, split has the empty text's form only where the statement doesn't give a separator, and last`() {
         val oracle = OracleCypherCompiler("g")
         fun sql(cypher: String) = oracle.compile(cypher, mapOf("s" to ",", "e" to "")).sql
