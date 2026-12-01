@@ -114,6 +114,30 @@ class ValueLayoutTest {
             val tree = ValueLayout.read(ValueLayout.tag(kind, text), typed = true)
             assertEquals(mapOf("\$t" to tree["\$t"]!!.textValue(), "v" to tree["v"]!!.textValue()), ValueLayout.readValue(ValueLayout.tagMap(kind, text), typed = true), "$kind")
         }
+        // A map with $t and v whose $t is no temporal kind, a list of maps and an escaped $$t deeper down: typed or not,
+        // readValue gives what read gives of the same JSON.
+        val deep = mapOf(
+            "n" to mapOf("\$t" to "node", "v" to "x"),
+            "ms" to listOf(mapOf("a" to ValueLayout.tagMap(Temporal.DATE, "2024-01-01")), mapOf("b" to listOf(mapOf("\$\$t" to "time", "v" to "y")))),
+        )
+        assertEquals(
+            mapOf(
+                "n" to mapOf("\$t" to "map", "v" to mapOf("\$t" to "node", "v" to "x")),
+                "ms" to listOf(
+                    mapOf("a" to mapOf("\$t" to "date", "v" to "2024-01-01")),
+                    mapOf("b" to listOf(mapOf("\$t" to "map", "v" to mapOf("\$t" to "time", "v" to "y")))),
+                ),
+            ),
+            ValueLayout.readValue(deep, typed = true),
+        )
+        for (typed in listOf(false, true)) {
+            val tree = CypherJson.readTree(
+                """{"n":{"${'$'}t":"node","v":"x"},"ms":[{"a":{"${'$'}t":"date","v":"2024-01-01","s":"10000020240101"}},""" +
+                    """{"b":[{"${'$'}${'$'}t":"time","v":"y"}]}]}""",
+            )
+            assertEquals(deep, plain(tree))
+            assertEquals(plain(ValueLayout.read(tree, typed)), ValueLayout.readValue(deep, typed), "typed = $typed")
+        }
     }
 
     /**

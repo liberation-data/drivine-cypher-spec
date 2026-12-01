@@ -54,9 +54,10 @@ a relationship or a list of them hold each one tagged:
 - a relationship as `{"$t": "relationship", "type": "...", "properties": {...}}`.
 
 A host reads tags only in those columns. Every other column holds what compiling untyped gives, so a map there with a
-`$t` key of its own is a map, and a node one query of a `UNION` gives in a `value` column is its properties. A temporal value is its ISO text until liberation-data/drivine-cypher-spec#161. After that it's
-`{"$t": "datetime", "v": "..."}` and the like: the tag scheme is agreed with #161's, and output stays a contract apart
-from how the store keeps a value. A path is still refused (#163). A node held in a map or a list the statement builds
+`$t` key of its own is a map, and a node one query of a `UNION` gives in a `value` column is its properties. A temporal
+value is its tag (#161), which a typed read (`read` with `"typed": true`, or `ValueLayout.readValue(value, typed = true)`
+of a host's own maps and lists) gives as `{"$t": "datetime", "v": "..."}` and the like, its kind and canonical text, so
+a host tells it from a text (liberation-data/drivine-cypher-spec#483). A path is still refused (#163). A node held in a map or a list the statement builds
 comes back as its properties (#164). Each library decodes the rows itself. Untyped, a statement compiles byte for byte
 as it did before, and the corpus checks that.
 
