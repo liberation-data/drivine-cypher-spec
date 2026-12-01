@@ -1077,6 +1077,9 @@ abstract class SqlCypherCompiler(
      */
     protected open fun asList(json: String): String = json
 
+    /** Whether [elements] reads JSON's null, a list the statement doesn't know to be there, as a list of null, as Oracle's does: see [asList]. */
+    protected open val nullReadAsItem: Boolean = false
+
     /** [elements] of the JSON list [json] that the statement makes hold temporal values at any depth, as Oracle reads them apart: see its own. */
     protected open fun temporalElements(json: String, alias: String) = elements(json, alias)
 
@@ -5939,11 +5942,19 @@ abstract class SqlCypherCompiler(
             elementsOf(list, listRead(list, written, json, tested), alias)
 
         /** The JSON [json] whose items [itemsRead] reads: as it is, or [asList]. */
-        private fun listRead(list: Value, written: Expression, json: String, tested: Boolean): String {
-            val known = list is Value.Entities || tested && (isList(list) || (list as? Value.Json)?.known == Value.Known.LIST) || written is Expression.ListLiteral ||
+        private fun listRead(list: Value, written: Expression, json: String, tested: Boolean): String = if (knownList(list, written, tested)) json else asList(json)
+
+        /**
+         * Whether the statement makes [list] a list that is SQL's null where it is null, as `collect()`'s is, not JSON's: one read from
+         * the rows a write carries, or from a list unwound, may be JSON's. So may a list comprehension's variable, or a `CASE` over a
+         * value a write carries, but neither is known to hold no null ([Value.Json.flat]), as it is to be here.
+         */
+        private fun madeList(list: Value): Boolean = list is Value.Json && list.list && list.flat && !list.jsonNull && !list.fromList && list.rowKeys == null
+
+        /** Whether [list], written as [written], is known to be a list where it is read: see [itemsRead]. */
+        private fun knownList(list: Value, written: Expression, tested: Boolean): Boolean =
+            list is Value.Entities || tested && (isList(list) || (list as? Value.Json)?.known == Value.Known.LIST) || written is Expression.ListLiteral ||
                 (written as? Expression.Function)?.name?.lowercase() in LIST_FUNCTIONS || (written as? Expression.Parameter)?.let { parameterTree(it.name)?.isArray } == true
-            return if (known) json else asList(json)
-        }
 
         /**
          * Whether the statement makes the list or map [list] hold, at any depth, temporal values, as its items or deeper: see
@@ -7553,8 +7564,9 @@ abstract class SqlCypherCompiler(
                 val i = alias("i")
                 // But JSON's null is equal as JSON to an item that is, so a value that may be JSON's null (not a property read from
                 // the store, which is SQL's null where it is not there) is in a list that may hold a null only where it is not null.
-                // A list that may be JSON's null, read as a list of it (see asList), may hold a null too, though a list it is holds none.
-                val ofNull = !present(binary.right) && idKey(binary.left, scope) == null && !stored(binary.right, scope) && listRead(right, binary.right, list, tested = false) != list
+                // A list that may be JSON's null, read as a list of it (see asList, nullReadAsItem), may hold a null too, though a list it is holds none.
+                val ofNull = !present(binary.right) && idKey(binary.left, scope) == null && !stored(binary.right, scope) &&
+                    !knownList(right, binary.right, tested = false) && (nullReadAsItem && !madeList(right) || asList(list) != list)
                 val nullable = (!within || ofNull) && id == null && !present(binary.left) && !stored(binary.left, scope) && holdsNull("x") != null
                 if (!nullable) return if (test == null) found(list, x, i, tested = false) else sharedCompared(list, x) { (l, v) -> found(l, v, i, tested = false) }
                 return sharedCompared(list, x) { (l, v) -> "(${found(l, v, i, tested = false)} AND NOT ${isJsonNull(v)})" }

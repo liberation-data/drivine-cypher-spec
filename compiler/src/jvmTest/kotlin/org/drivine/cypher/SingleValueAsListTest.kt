@@ -1,5 +1,6 @@
 package org.drivine.cypher
 
+import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.junit.jupiter.api.Test
 import kotlin.test.assertFalse
@@ -70,6 +71,26 @@ class SingleValueAsListTest {
             val sql = sql(cypher, mapOf("m" to mapOf("s" to null)))
             assertTrue(asList in sql && "jsonb_typeof" !in sql, "$cypher: $sql")
         }
+    }
+
+    @Test
+    fun `Oracle, which reads JSON's null as a list of null, tests a value that may be null beside one`() {
+        fun oracle(cypher: String, given: Map<String, Any?> = emptyMap()) = OracleCypherCompiler("g").compile(cypher, given).sql
+        fun tested(sql: String) = " AND NOT NVL(" in sql
+        val nulls = mapOf("p" to null, "q" to null, "m" to mapOf("x" to null, "s" to null))
+        for (cypher in listOf(
+            "WITH null AS x, null AS s WHERE x IN s RETURN x", "MATCH (n) WHERE null IN null RETURN n.i", "MATCH (n) WHERE \$p IN \$q RETURN n.i",
+            "MATCH (n) WHERE null IN \$m.s RETURN n.i", "MATCH (n) WHERE \$m.x IN \$m.s RETURN n.i",
+            "WITH null AS x, null AS s WHERE x IN s OR false RETURN 1", "WITH null AS x, null AS s RETURN [y IN [1] WHERE x IN s | y]", "WITH null AS d, null AS s WHERE date(d) IN s RETURN 1",
+            "WITH \$q AS s WITH null AS x, s WHERE x IN s RETURN 1", "MATCH (n) WITH n, CASE WHEN n.k = 1 THEN ['a'] END AS s CREATE (:T) WITH n, s WHERE toLower(n.z) IN s RETURN 1",
+        )) oracle(cypher, nulls).let { assertTrue(tested(it), "$cypher: $it") }
+        // A value that is there, or is SQL's null where it is not, needs no test of it, nor one beside a list the statement makes or is given.
+        val lists = mapOf("m" to mapOf("s" to null), "l" to listOf("a"), "x" to null)
+        for (cypher in listOf(
+            "MATCH (n) WHERE 'x' IN \$m.s RETURN n.i", "MATCH (n) WHERE id(n) IN \$m.s RETURN n.i", "MATCH (n) WHERE n.k IN \$m.s RETURN n.i",
+            "MATCH (n) WHERE null IN n.v RETURN n.i", "MATCH (n) WHERE n.k IN \$l RETURN n.i", "MATCH (n) WHERE n.k IN ['a', 'b'] RETURN n.i", "MATCH (n) WHERE \$x IN \$l RETURN n.i",
+            "MATCH (n) WITH collect(n.k) AS ks MATCH (m) WHERE toLower(m.k) IN ks RETURN m.i",
+        )) oracle(cypher, lists).let { assertFalse(tested(it), "$cypher: $it") }
     }
 
     @Test

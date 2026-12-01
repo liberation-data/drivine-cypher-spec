@@ -1240,6 +1240,9 @@ class OracleCypherCompiler(
     /** A number, as the key's `NUMBER`; anything else, or a number past one, null. */
     override fun keyValue(json: String) = "JSON_VALUE($json, '\$' RETURNING NUMBER NULL ON ERROR)"
 
+    /** `JSON_TABLE`'s `$[*]` reads JSON's null, in lax mode, as one item of it (drivine-cypher-spec#460). */
+    override val nullReadAsItem get() = true
+
     /**
      * A list that holds a subquery is read from a lateral view first, [listView]: a subquery in `JSON_TABLE`'s argument
      * reads no table beside it in the `FROM`.

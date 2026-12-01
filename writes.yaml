@@ -2974,21 +2974,62 @@ cases:
         only: [neo4j, postgres, oracle]
         cypher: "MATCH (n:CyWrite {i: 8}) RETURN date('2024-01-01') IN n.v"
         rows: [true]
-      - note: "A null is in no null list. Not on Oracle, which reads it as a list of null (#460)."
-        only: [neo4j, postgres, sqlite]
+      - note: "A null is in no null list. Oracle and Postgres read it as a list of null (#460)."
+        only: [neo4j, sql]
         cypher: "WITH null AS x, null AS s WHERE x IN s RETURN 1"
         rows: []
-      - only: [neo4j, postgres, sqlite]
+      - only: [neo4j, sql]
         cypher: "UNWIND [null] AS x WITH x, x AS s WHERE x IN s RETURN 1"
         rows: []
-      - only: [neo4j, postgres, sqlite]
+      - only: [neo4j, sql]
         cypher: "WITH 1 AS k WHERE $p IN $q RETURN k"
         parameters: {p: null, q: null}
         rows: []
-      - only: [neo4j, postgres, sqlite]
+      - only: [neo4j, sql]
         cypher: "WITH 1 AS k WHERE $m.x IN $m.s RETURN k"
         parameters: {m: {x: null, s: null}}
         rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH null AS x, null AS s WHERE x IN s OR false RETURN 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH null AS x, null AS s WHERE NOT x IN s RETURN 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH null AS x, null AS s RETURN [y IN [1] WHERE x IN s | y]"
+        rows: [[]]
+      - only: [neo4j, sql]
+        cypher: "WITH null AS d, null AS s WHERE date(d) IN s RETURN 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "OPTIONAL MATCH (n:CyNone) WITH n, null AS s WHERE id(n) IN s RETURN 1"
+        rows: []
+      - note: "Nor in a list that is null, made, carried past a write, read in a list, or given."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {i: 1}) WITH CASE WHEN n.i = 2 THEN ['a'] END AS s, null AS x WHERE x IN s RETURN 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {i: 1}) WITH min(CASE WHEN n.i = 2 THEN ['a'] END) AS s, null AS x WHERE x IN s RETURN 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {i: 1}) WITH tail(CASE WHEN n.i = 2 THEN ['a'] END) AS s, null AS x WHERE x IN s RETURN 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {i: 1}) WITH n, CASE WHEN n.i = 2 THEN ['a'] END AS s CREATE (:CyWriteT) WITH s, null AS x WHERE x IN s RETURN 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {i: 1}) WITH n, CASE WHEN n.i = 2 THEN ['a'] END AS s CREATE (:CyWriteT) WITH CASE WHEN true THEN s END AS t, null AS x WHERE x IN t RETURN 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH null AS x RETURN [s IN [['a'], null] WHERE x IN s | 1]"
+        rows: [[]]
+      - only: [neo4j, sql]
+        cypher: "WITH $q AS s, null AS x WHERE x IN s RETURN 1"
+        parameters: {q: null}
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH collect(n.kind) AS ks, null AS x MATCH (m:CyWrite {i: 1}) WHERE x IN ks OR toLower(m.kind) IN ks RETURN m.i"
+        rows: [1]
       - only: [neo4j, sql]
         cypher: "RETURN 'x' IN $m.s"
         parameters: {m: {s: 'x'}}
