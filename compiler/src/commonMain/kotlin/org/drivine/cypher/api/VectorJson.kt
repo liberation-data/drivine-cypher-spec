@@ -104,8 +104,9 @@ internal object VectorJson {
 
     /** The whole number at [key], null where it is left out or null; refused where it is none, or below 0. */
     private fun count(node: ObjectNode, key: String): Int? = node[key]?.takeUnless { it.isNull }?.let {
-        require(it.isIntegralNumber && it.longValue() in 0..Int.MAX_VALUE.toLong()) { "A request gives $key as a whole number." }
-        it.longValue().toInt()
+        val whole = CompileJson.wholeNumber(it)
+        require(whole != null && whole in 0..Int.MAX_VALUE.toLong()) { "A request gives $key as a whole number." }
+        whole.toInt()
     }
 
     private const val STORES = "postgres, oracle, sqlite, neo4j, memgraph or falkordb"

@@ -162,7 +162,7 @@ internal object StoreJson {
         val scope = given["scope"]?.takeIf { it.isTextual }?.textValue() ?: throw IllegalArgumentException("markerParameters gives scope as text.")
         val version = given["version"]?.takeUnless { it.isNull }?.let { it.textValue() ?: throw IllegalArgumentException("markerParameters gives version as text or null.") }
         val items = given["items"]?.takeIf { it.isTextual }?.textValue() ?: throw IllegalArgumentException("markerParameters gives items as text.")
-        val appliedAt = given["appliedAt"]?.takeIf { it.isIntegralNumber }?.longValue()
+        val appliedAt = CompileJson.wholeNumber(given["appliedAt"])
             ?: throw IllegalArgumentException("markerParameters gives appliedAt as a whole number of milliseconds.")
         return MarkerStatements.of(ddl).mergeParameters(scope, version, items, appliedAt)
     }

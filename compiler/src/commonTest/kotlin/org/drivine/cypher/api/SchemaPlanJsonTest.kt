@@ -165,6 +165,8 @@ class SchemaPlanJsonTest {
             "\"runtimeOn\": 1" to "runtimeOn gives {",
             "\"runtimeOn\": {\"database\": \"neo4j\"}" to "runtimeOn gives runtime as a list",
             "\"start\": $request, \"now\": 1.5" to "A start or a resume gives now",
+            // 2^64 + 7: past a long's range, not read as its low 64 bits, 7 (#462).
+            "\"start\": $request, \"now\": 18446744073709551623" to "A start or a resume gives now",
         )) {
             val error = ask(rest)["error"]?.textValue()
             assertTrue(error != null && error.startsWith(message), "on $target, $rest: $error")

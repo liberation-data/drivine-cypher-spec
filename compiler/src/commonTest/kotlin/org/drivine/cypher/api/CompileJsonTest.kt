@@ -204,6 +204,8 @@ class CompileJsonTest {
             "[${chunk.replace("\"property\": \"embedding\", ", "")}]" to "A vector index names its property.",
             "[${chunk.replace("\"dimensions\": 3", "\"dimensions\": 3.0")}]" to "A vector index gives its dimensions as a whole number.",
             "[${chunk.replace("\"dimensions\": 3", "\"dimensions\": 0")}]" to "A vector index gives its dimensions as a whole number.",
+            // 2^64 + 3: past a long's range, not read as its low 64 bits, 3 (#462).
+            "[${chunk.replace("\"dimensions\": 3", "\"dimensions\": 18446744073709551619")}]" to "A vector index gives its dimensions as a whole number.",
             "[${chunk.replace("\"COSINE\"", "\"cosine\"")}]" to "A vector index gives its similarity as COSINE or EUCLIDEAN.",
             "[${chunk.replace("\"chunk_cos\"", "1")}]" to "A vector index's name is a string, or left out.",
         )
