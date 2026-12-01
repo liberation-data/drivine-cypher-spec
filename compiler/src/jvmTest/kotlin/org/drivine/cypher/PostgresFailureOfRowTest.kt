@@ -27,12 +27,14 @@ class PostgresFailureOfRowTest {
             "MATCH (n:A) MERGE (n)-[r:R {d: date(n.s)}]->(n) RETURN r.d",
             "MATCH (n:A) RETURN toString([n.l])",
             "MATCH (n:A) RETURN sum(n.x)",
-            "MATCH (n:A) MERGE (n)-[r:R {w: n.l[0]}]->(n) RETURN r.w",
             "MATCH (n:A) OPTIONAL MATCH (n)-[r:R {w: round(n.x, -1)}]->(n) RETURN r.w",
         )) {
             val sql = sql(cypher)
             assertTrue(sql.contains("left(CAST("), "$cypher\n$sql")
             assertFalse(constant.containsMatchIn(sql), "$cypher\n$sql")
         }
+        // An index whose kind only the row tells has no failure to write (drivine-cypher-spec#458).
+        val index = sql("MATCH (n:A) OPTIONAL MATCH (n)-[r:R {w: n.l[0]}]->(n) RETURN r.w")
+        assertFalse("as in Neo4j" in index || constant.containsMatchIn(index), index)
     }
 }
