@@ -336,7 +336,7 @@ class CompilerRefusalTest {
                 // A CASE of values of two kinds, a coalesce(), a list joined, an item of a list or a map written, or a parameter, is of no kind known.
                 "WITH CASE WHEN true THEN {a: 1} ELSE 1 END AS x, coalesce(null, {a: 1}) AS y, [1] + [{a: 1}] AS z RETURN x.a, y.a, z[1]" to emptyMap(),
                 "RETURN [{a: 1}][0].a, [true][0] AND true, {a: true}.a AND true, {a: [1]}['a'][0]" to emptyMap(),
-                "WITH \$p AS x RETURN x.a, x AND true, x[0], 1 IN x, properties(x)" to mapOf("p" to mapOf("a" to 1)),
+                "WITH \$p AS x RETURN x.a, x AND true, x['a'], 1 IN x, properties(x)" to mapOf("p" to mapOf("a" to 1)),
                 "WITH [1] AS l, {a: 1} AS m RETURN l[\$i], m[\$k]" to mapOf("i" to 0, "k" to "a"),
                 "WITH {a: 1} AS m CREATE (n) RETURN m.a" to emptyMap(),
                 // A name a WITH or an UNWIND binds again after a write is of the kind that one makes it.

@@ -99,6 +99,9 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     override fun integral(json: String) = shared(json) { (x) -> "(jsonb_typeof($x) = 'number' AND ($x #>> '{}') ~ '^-?[0-9]+$')" }
 
+    /** Of nine digits or fewer: a number past an `int` fails [element]'s cast, and a list holds fewer items than a billion. */
+    override fun indexable(json: String) = shared(json) { (x) -> "(jsonb_typeof($x) = 'number' AND ($x #>> '{}') ~ '^-?[0-9]{1,9}$')" }
+
     override fun text(json: String) = shared(json) { (x) -> "CASE WHEN jsonb_typeof($x) = 'string' THEN $x #>> '{}' END" }
 
     /** Of the type `text`, which a function of any type, `to_jsonb` among them, takes as it takes a text read. */
