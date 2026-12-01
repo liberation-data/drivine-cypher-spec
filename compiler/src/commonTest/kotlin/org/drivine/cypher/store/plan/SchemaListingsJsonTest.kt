@@ -110,12 +110,14 @@ class SchemaListingsJsonTest {
 
     @Test
     fun aRowsWholeNumberPastALongIsNotReadAsItsLow64Bits() {
-        // 2^64 + 384: a vector index's dimensions not read as 384 (#462).
-        val rows = json(ListingRows.rows("neo4j", indexes, false)).replace(Regex("(\"vector.dimensions\":\\s*)384"), "$118446744073709552000")
-        assertTrue("18446744073709552000" in rows, rows)
-        val got = ask("neo4j", "\"items\": {\"of\": \"indexes\", \"rows\": $rows}")
-        val vector = got["items"]!!.single { it["kind"]?.textValue() == "VECTOR_INDEX" }
-        assertTrue(vector["dimensions"]?.longValue() != 384L, "on $target: $got")
+        // 2^64 + 384 and 2^32 + 384: a vector index's dimensions not read as 384, nor as any other number (#462).
+        for (dimensions in listOf("18446744073709552000", "4294967680")) {
+            val rows = json(ListingRows.rows("neo4j", indexes, false)).replace(Regex("(\"vector.dimensions\":\\s*)384"), "$1$dimensions")
+            assertTrue(dimensions in rows, rows)
+            val got = ask("neo4j", "\"items\": {\"of\": \"indexes\", \"rows\": $rows}")
+            val vector = got["items"]!!.single { it["kind"]?.textValue() == "VECTOR_INDEX" }
+            assertTrue(vector["dimensions"]?.isNull != false, "on $target, $dimensions: $got")
+        }
     }
 
     @Test
