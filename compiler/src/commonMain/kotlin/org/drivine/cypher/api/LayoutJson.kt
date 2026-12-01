@@ -5,6 +5,7 @@ import org.drivine.DrivineInternalApi
 import org.drivine.cypher.json.ArrayNode
 import org.drivine.cypher.json.CypherJson
 import org.drivine.cypher.json.JsonNode
+import org.drivine.cypher.json.LongNode
 import org.drivine.cypher.json.ObjectNode
 import org.drivine.cypher.sql.Temporals
 import org.drivine.cypher.store.SqliteCypherValues
@@ -210,7 +211,8 @@ internal object LayoutJson {
         key to when {
             value.isNull -> null
             value.isTextual -> value.textValue()
-            value.isIntegralNumber -> value.longValue()
+            // A whole number past a long's range is read as the float nearest it, as Cypher reads one, not cut to 64 bits.
+            value is LongNode -> value.value
             value.isNumber -> value.doubleValue()
             value.isBoolean -> value.booleanValue()
             else -> CypherJson.writeValueAsString(value)

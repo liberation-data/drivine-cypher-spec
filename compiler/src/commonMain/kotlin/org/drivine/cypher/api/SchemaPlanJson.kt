@@ -98,7 +98,7 @@ internal object SchemaPlanJson {
     }
 
     private fun now(given: ObjectNode): Long =
-        given["now"]?.takeIf { it.isIntegralNumber }?.longValue() ?: throw IllegalArgumentException("A start or a resume gives now, the host's clock in milliseconds.")
+        CompileJson.wholeNumber(given["now"]) ?: throw IllegalArgumentException("A start or a resume gives now, the host's clock in milliseconds.")
 
     private fun step(step: PlanStep): Map<String, Any?> = when (step) {
         is PlanStep.Run -> linkedMapOf("run" to step.actions.map(PlanJson::action), "state" to CypherJson.readTree(step.state.toJson()))
