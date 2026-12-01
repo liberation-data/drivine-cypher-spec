@@ -8704,6 +8704,32 @@ cases:
         cypher: "RETURN [1.0 / toFloat('-0'), 1.0 / toFloat('-0.0'), 1.0 / toFloat('-0x0p0')]"
         rows: [[{$float: "-Infinity"}, {$float: "-Infinity"}, {$float: "-Infinity"}]]
 
+  - name: "toInteger() of a truth value"
+    description: "toInteger(true) is 1 and toInteger(false) 0, where the SQL stores gave null."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "RETURN [toInteger(true), toInteger(false), toInteger(1 = 1), toInteger(NOT true), toInteger(null)]"
+        rows: [[1, 0, 1, 0, null]]
+      - only: [neo4j, sql]
+        cypher: "WITH true AS t RETURN toInteger(t) + 1"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "RETURN [toInteger($t), toInteger($f), toInteger($m.t)]"
+        parameters: {t: true, f: false, m: {t: true}}
+        rows: [[1, 0, 1]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [true, false, 'true', 'x', 2.7, '3', null] AS x RETURN toInteger(x)"
+        rows: [1, 0, null, null, 2, 3, null]
+      - only: [neo4j, sql]
+        cypher: "RETURN [x IN [true, false] | toInteger(x)]"
+        rows: [[1, 0]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toInteger(p.born > 1900) + toInteger(p.nope IS NULL)"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "RETURN [toInteger(true) / 2.0, sum(toInteger(true))]"
+        rows: [[0.5, 1]]
+
   - name: "toInteger() of a list"
     description: "toInteger() of a list the statement makes fails each row it reads, as Neo4j plans it and fails it, where the SQL stores gave null (liberation-data/drivine4j#420); over no rows nothing fails, and of a list that is null it is null. Neo4j 2026.10.1: Invalid input for function 'toInteger()': Expected a String, Float, Integer or Boolean, got: List{…}."
     steps:

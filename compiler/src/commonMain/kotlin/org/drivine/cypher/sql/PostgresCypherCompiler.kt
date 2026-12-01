@@ -572,7 +572,8 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         "trim" -> "to_jsonb(btrim(${text(json)}))"
         "tostring" -> "to_jsonb(${asText(json)})"
         // NaN and the infinities, where the statement is given one, as Java casts them to a long, as Neo4j does: 0, and the long's ends.
-        "tointeger" -> if (!nonFinite) "to_jsonb(trunc(${numeric(json)}))" else shared(numeric(json)) { (n) ->
+        // A truth value is 1 or 0.
+        "tointeger" -> if (!nonFinite) "to_jsonb(trunc(${numeric(json, truths = true)}))" else shared(numeric(json, truths = true)) { (n) ->
             "to_jsonb(CASE $n WHEN 'NaN' THEN 0 WHEN 'Infinity' THEN ${Long.MAX_VALUE} WHEN '-Infinity' THEN ${Long.MIN_VALUE} ELSE trunc($n) END)"
         }
         // A text that names NaN or an infinity, as Java reads it, is that float, where the statement may work one out (#545),
@@ -599,12 +600,13 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
      *
      * Where [cypher], either is read as [textAsFloat] reads it. `toInteger`'s is not: Neo4j fails a text past a long's range,
      * and `numeric`'s failure is the nearer (drivine4j#694). Any other text is null, though Neo4j reads some of them
-     * (drivine4j#696).
+     * (drivine4j#696). Where [truths], true is 1 and false 0, as `toInteger` reads them.
      */
-    private fun numeric(json: String, cypher: Boolean = false) = shared(json) { (x) ->
+    private fun numeric(json: String, cypher: Boolean = false, truths: Boolean = false) = shared(json) { (x) ->
         "CASE WHEN jsonb_typeof($x) = 'number' THEN ${number(x)} WHEN ($x #>> '{}') ~ ${literal(NUMERIC_TEXT)} " +
             "THEN ${if (cypher) textAsFloat("$x #>> '{}'") else "CAST($x #>> '{}' AS numeric)"} " +
             (if (cypher) "WHEN ($x #>> '{}') ~ ${literal(CYPHER_NUMBER_TEXT)} THEN ${textAsFloat("btrim($x #>> '{}', $CYPHER_SPACE_CHARS)")} " else "") +
+            (if (truths) "WHEN jsonb_typeof($x) = 'boolean' THEN CASE WHEN $x = 'true'::jsonb THEN 1 ELSE 0 END " else "") +
             "END"
     }
 
