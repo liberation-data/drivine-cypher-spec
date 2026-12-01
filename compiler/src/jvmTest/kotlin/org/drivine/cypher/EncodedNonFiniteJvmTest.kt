@@ -3,6 +3,7 @@ package org.drivine.cypher
 import org.drivine.DrivineInternalApi
 import org.drivine.cypher.json.CypherEncoder
 import org.drivine.cypher.json.DoubleNode
+import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.drivine.cypher.store.StoreValues
 import java.util.concurrent.atomic.AtomicReference
@@ -54,5 +55,20 @@ class EncodedNonFiniteJvmTest {
         assertEquals(0, encoder.asked)
         // Nor a number, so a statement that adds one compiles as it did.
         assertEquals(false, SqliteCypherCompiler("g", null).compile("MATCH (n:N) RETURN (n.a + \$x) - n.b", mapOf("x" to java.sql.Timestamp(0))).nonFinite)
+    }
+
+    /** A list of the application's own class that the encoder writes as a float: only the JVM's `platformOwn` tells its class. */
+    private class Listed(val value: Double) : AbstractList<Any?>() {
+        override val size = 1
+        override fun get(index: Int) = value.toString()
+    }
+
+    @Test
+    fun aMergeOnAListOfTheApplicationsThatIsWrittenAsNaNFailsAsItRunsOnOracle() {
+        val encoder = CypherEncoder { (it as? Listed)?.let { l -> DoubleNode(l.value) } }
+        for ((value, fails) in listOf(Listed(Double.NaN) to true, Listed(1.5) to false, listOf(Double.NaN) to false)) {
+            val compiler = OracleCypherCompiler("g", nullsEqualStored = true, eraStored = true, indexedProperties = emptySet(), encoder = encoder, rowsAsText = false, reencodeJson = false, readsAsText = false, temporalArithmeticStored = true)
+            assertEquals(fails, "because of NaN property value" in compiler.compile("MERGE (n:N {x: \$x})", mapOf("x" to value)).sql, "$value")
+        }
     }
 }

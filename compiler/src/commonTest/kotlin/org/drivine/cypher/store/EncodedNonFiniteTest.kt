@@ -31,10 +31,6 @@ class EncodedNonFiniteTest {
     private class Measured(val value: Double)
     private class Unwritable
     private class Label(val text: String)
-    private class Listed(val value: Double) : AbstractList<Any?>() {
-        override val size get() = 0
-        override fun get(index: Int): Any? = throw IndexOutOfBoundsException()
-    }
 
     /** What the encoder writes as text but makes no tree of, as Jackson does of raw JSON. */
     private class Raw
@@ -47,7 +43,6 @@ class EncodedNonFiniteTest {
             return when (value) {
                 is Reading -> DoubleNode(value.value)
                 is Measured -> ObjectNode().apply { set<JsonNode>("v", DoubleNode(value.value)) }
-                is Listed -> DoubleNode(value.value)
                 is Label -> TextNode(value.text)
                 is Raw -> throw NoTree()
                 is Unwritable -> throw IllegalArgumentException("no JSON for this")
@@ -112,8 +107,8 @@ class EncodedNonFiniteTest {
     @Test
     fun aMergeOnNaNFailsAsItRunsOnOracleWhichHoldsIt() {
         fun sql(given: Any) = compile("oracle", "MERGE (n:N {x: \$x})", mapOf("x" to given)).sql
-        for (given in listOf(Double.NaN, Reading(Double.NaN), Listed(Double.NaN))) assertTrue("because of NaN property value" in sql(given), "$given")
-        for (given in listOf(1.5, Reading(1.5), Listed(1.5), listOf(Double.NaN), mapOf("a" to Double.NaN), arrayOf<Any?>(Double.NaN), doubleArrayOf(Double.NaN), floatArrayOf(Float.NaN), ArrayNode().apply { add(DoubleNode(Double.NaN)) })) assertFalse("because of NaN property value" in sql(given), "$given")
+        for (given in listOf(Double.NaN, Reading(Double.NaN))) assertTrue("because of NaN property value" in sql(given), "$given")
+        for (given in listOf(1.5, Reading(1.5), listOf(Double.NaN), mapOf("a" to Double.NaN), arrayOf<Any?>(Double.NaN), doubleArrayOf(Double.NaN), floatArrayOf(Float.NaN), ArrayNode().apply { add(DoubleNode(Double.NaN)) })) assertFalse("because of NaN property value" in sql(given), "$given")
     }
 
     @Test
