@@ -751,7 +751,7 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     private fun lineStarts(pattern: String) =
         if (patternGiven?.let(Patterns::mayAnchorLines) == false) pattern else shared(pattern) { (p) ->
             "CASE WHEN $p ~ '^\\(\\?[a-z]*m[a-z]*\\)' THEN (SELECT string_agg(CASE WHEN m[1] = '^' THEN '^(?!\\Z)' ELSE m[1] END, '' ORDER BY o) " +
-                "FROM regexp_matches($p, ${literal(TOKEN)}, 'g') WITH ORDINALITY x (m, o)) ELSE $p END"
+                "FROM regexp_matches($p, CASE WHEN $p ~ '^\\(\\?[a-z]*x[a-z]*\\)' THEN ${literal("($TOKEN_X)")} ELSE ${literal("($TOKEN)")} END, 'g') WITH ORDINALITY x (m, o)) ELSE $p END"
         }
 
     /** [pattern] with each `\z` that no backslash escapes written `\Z`, Postgres's end of the text. */
@@ -1014,9 +1014,13 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
         /**
          * A piece of a regular expression as Postgres reads it, one of which is every `^` that anchors, and none any other `^`:
-         * an escape, `\cX`'s character with it, a character class, with the classes it names, `[:alpha:]`, or one character.
+         * an escape, `\cX`'s character with it, a character class, with what it names, `[:alpha:]`, `[.-.]` and `[=a=]`, and
+         * its own escapes, or one character.
          */
-        private const val TOKEN = """(\\c.|\\.|\[\^?\]?(?:\[:[a-z]+:\]|\\.|[^\]\\])*\]|.)"""
+        private const val TOKEN = """\\c.|\\.|\[\^?\]?(?:\[:[a-z]+:\]|\[\.\]?[^\]]*\.\]|\[=\]?[^\]]*=\]|\\c.|\\[^c]|[^\]\\])*\]|."""
+
+        /** [TOKEN] under the flag `x`, where a `#` starts a comment, which a `[` in it opens no class in. */
+        private const val TOKEN_X = "#[^\\n]*|$TOKEN"
 
         /** An exponent of [EXPONENT_BOUND] or more, its sign kept as its first group, 0s before it allowed. */
         private const val LARGE_EXPONENT = """([eE][+-]?)0*[1-9][0-9]{4,}"""

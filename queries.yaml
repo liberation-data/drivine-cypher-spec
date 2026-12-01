@@ -1341,6 +1341,11 @@ cases:
         cypher: "UNWIND $patterns AS p RETURN '^' =~ p, 'a^' =~ p"
         parameters: {patterns: ["(?m)\\^", "(?m)a\\^", "(?m)[a^]", "(?m)a[\\]^]", "(?m)[^b]", "(?m)^\\^", "(?m)\\\\^"]}
         rows: [[true, false], [false, true], [true, false], [false, true], [true, false], [true, false], [false, false]]
+      - note: "Nor in a class that names another, that escapes a control character, or after a (?x) comment that writes a [, where # comments only under (?x). Java reads [[=a=]^] and [[.-.]^a] as a class within a class, with the same answers here."
+        only: [neo4j, postgres, sqlite]
+        cypher: "RETURN ['^' =~ $p1, '^' =~ $p2, '^' =~ $p3, 'a' =~ $p4, 'a' =~ $p5, '#' =~ $p6, $h =~ $p7]"
+        parameters: {p1: "(?m)[[=a=]^]", p2: "(?m)[[.a.]^]", p3: "(?m)[\\c]^]", p4: "(?m)[[.-.]^a]", p5: "(?mx)#[\n[]^a]", p6: "(?m)#", h: "#\n", p7: "(?m)#\n^"}
+        rows: [[true, true, true, true, true, true, false]]
       - note: "A pattern worked out as the statement runs."
         only: [neo4j, sql]
         cypher: "UNWIND ['(?m)', ''] AS f RETURN f, $e =~ (f + '^$')"
