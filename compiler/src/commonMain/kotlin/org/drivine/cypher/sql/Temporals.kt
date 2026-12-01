@@ -1273,13 +1273,13 @@ class Temporals(
             "millisecondsOfSecond", "microsecondsOfSecond", "nanosecondsOfSecond",
         )
 
-        /** Why a temporal value whose fraction of a second goes past the microsecond fails: see `held`. */
         /** What a duration whose seconds run past the nanosecond fails with, then its text (#491). */
         const val PAST_NANOS = "A duration's seconds to more than nine places is no duration, as Neo4j holds a duration to the nanosecond (#491):"
 
         /** A duration text whose seconds run to more than nine places, as [pastNanoseconds] tells one. */
         const val PAST_NANOS_PATTERN = "[.][0-9]{10,}S$"
 
+        /** Why a temporal value whose fraction of a second goes past the microsecond fails: see `held`. */
         const val SUB_MICRO = "A fraction of a second past the microsecond isn't kept by the store's time, so isn't worked out yet (drivine4j#421, drivine-cypher-spec#246):"
 
         /**
@@ -1461,7 +1461,6 @@ class Temporals(
             return "$year-${date.month.number.toString().padStart(2, '0')}-${date.day.toString().padStart(2, '0')}"
         }
 
-        /** The canonical text of the duration text [text], as [text] of its parts writes it. */
         /**
          * Whether the duration text [text] writes its seconds to more than nine places, as `PT0.0000000001S`: Neo4j holds a
          * duration to the nanosecond and fails to parse such a text, where a fraction of a larger unit (`P0.0000000001D`) is
@@ -1483,6 +1482,7 @@ class Temporals(
         /** A month's average length in seconds, as Neo4j reckons a duration's: 365.2425 days a year, over twelve. */
         const val MONTH_SECONDS = 2629746L
 
+        /** The canonical text of the duration text [text], as [text] of its parts writes it. */
         private fun canonicalDuration(text: String): String = durationParts(text).let { (m0, d0, s0) -> durationText(m0, d0, s0) }
 
         /**
