@@ -99,9 +99,6 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     override fun integral(json: String) = shared(json) { (x) -> "(jsonb_typeof($x) = 'number' AND ($x #>> '{}') ~ '^-?[0-9]+$')" }
 
-    /** Of nine digits or fewer: a number past an `int` fails [element]'s cast, and a list holds fewer items than a billion. */
-    override fun indexable(json: String) = shared(json) { (x) -> "(jsonb_typeof($x) = 'number' AND ($x #>> '{}') ~ '^-?[0-9]{1,9}$')" }
-
     override fun text(json: String) = shared(json) { (x) -> "CASE WHEN jsonb_typeof($x) = 'string' THEN $x #>> '{}' END" }
 
     /** Of the type `text`, which a function of any type, `to_jsonb` among them, takes as it takes a text read. */
@@ -183,6 +180,14 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     override fun propertyOf(json: String, key: String) = "($json -> ${literal(key)})"
 
     override fun element(json: String, index: String) = "($json -> CAST($index #>> '{}' AS int))"
+
+    /**
+     * A list's by a path, which is null where its step is no integer, or is past an `int`, with no test: a regular expression's
+     * test made an index read up to 70% slower. A map's path would read the key of those digits, so a value that may be one is
+     * read by [element], of a number of nine digits or fewer, which is read once for it.
+     */
+    override fun elementAt(json: String, index: String, items: Temporal?, list: Boolean) =
+        if (list) "($json #> ARRAY[$index #>> '{}'])" else "($json -> CASE WHEN ($index #>> '{}') ~ '^-?[0-9]{1,9}$' THEN CAST($index #>> '{}' AS int) END)"
 
     override fun keyed(json: String, key: String) = "$json -> ${escapedKey("($key #>> '{}')")}"
 

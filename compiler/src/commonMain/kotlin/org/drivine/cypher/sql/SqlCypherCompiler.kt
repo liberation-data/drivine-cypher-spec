@@ -731,8 +731,13 @@ abstract class SqlCypherCompiler(
     /** Whether the JSON [json] is a whole number. */
     protected abstract fun integral(json: String): String
 
-    /** Whether the JSON [json] is a whole number that [element] reads an item by; one past what it takes is past every list's end. */
-    protected open fun indexable(json: String): String = integral(json)
+    /**
+     * The item of the JSON value [json] at the number [index], as [element] reads it, where the statement doesn't know [index] to be
+     * an integer, and null where it is none: what [element] makes of a fraction, or of a number past the store's integers, is a
+     * failure or another item (drivine-cypher-spec#458). [list] where [json] is known to be a list or null.
+     */
+    protected open fun elementAt(json: String, index: String, items: Temporal?, list: Boolean): String =
+        "CASE WHEN ${integral(index)} THEN ${element(json, index, items)} END"
 
     /** The JSON [json] as text, where it is a string. */
     protected abstract fun text(json: String): String
@@ -3020,7 +3025,7 @@ abstract class SqlCypherCompiler(
          */
         private fun entityAt(entities: Value.Entities, at: String, tested: Boolean): Value {
             val item = if (!tested) element(entities.ids, at) else shared(at) { (a) ->
-                "CASE WHEN ${indexable(a)} THEN ${element(entities.ids, a)} END"
+                elementAt(entities.ids, a, null, list = true)
             }
             val id = idOf(item, null)
             val row = alias(if (entities.relationships) "e" else "n")
@@ -5165,10 +5170,14 @@ abstract class SqlCypherCompiler(
                     listed is Value.Entities && !contains(expression.subject, ::isAggregate) ->
                         entityAt(listed as Value.Entities, at, givenKind(index, scope) != Value.Known.INTEGER)
                     // An item of a list that holds a node or a relationship holds it by identity too: see [Value.Json.identity].
-                    // A number given that is no integer, or past the store's, is tested, as one read from the row is.
-                    known is Number -> (if (subjectKind == Value.Known.LIST || untested) element(subject(), at, itemsOf(listed)) else listItem(subject(), at)).let { item ->
-                        if ((known is Int || known is Long) && known.toLong() in Int.MIN_VALUE..Int.MAX_VALUE) item else "CASE WHEN ${indexable(at)} THEN $item END"
-                    }.let { item ->
+                    known is Number -> {
+                        // Of a list or a value read untested, as the list it may be; else where it is a list: see [listItem].
+                        val whole = known !is Double && known !is Float && known.toLong() in Int.MIN_VALUE..Int.MAX_VALUE
+                        val item = when {
+                            subjectKind != Value.Known.LIST && !untested -> listItem(subject(), at, whole)
+                            whole -> element(subject(), at, itemsOf(listed))
+                            else -> elementAt(subject(), at, itemsOf(listed), list = subjectKind == Value.Known.LIST)
+                        }
                         Value.Json(
                             item, temporal = itemsOf(listed), items = itemItemsOf(listed), entries = itemEntriesOf(listed),
                             identity = identityOf(listed, item, true) { element(it, at) },
@@ -5180,17 +5189,16 @@ abstract class SqlCypherCompiler(
                         fun item(list: String, tested: Boolean) = shared(list, at) { (map, key) ->
                             // A key of another kind than the subject's is null: see [listItem].
                             val byNumber = when {
-                                !tested || subjectKind == Value.Known.LIST || untested -> element(map, key, itemsOf(listed))
+                                !tested || subjectKind == Value.Known.LIST || untested -> elementAt(map, key, itemsOf(listed), list = tested && subjectKind == Value.Known.LIST)
                                 subjectKind == Value.Known.MAP -> null
-                                else -> listItem(map, key)
+                                else -> listItem(map, key, whole = givenKind(index, scope) == Value.Known.INTEGER)
                             }
                             val byText = when {
                                 !tested || subjectKind == Value.Known.MAP || untested -> keyed(map, key)
                                 subjectKind == Value.Known.LIST -> null
                                 else -> mapEntry(map, key)
                             }
-                            listOfNotNull(byNumber?.let { "WHEN ${indexable(key)} THEN $it" }, byText?.let { "WHEN ${typeOf(key)} = 'string' THEN $it" })
-                                .joinToString(" ", "CASE ", " END")
+                            listOfNotNull(byNumber?.let { "WHEN 'number' THEN $it" }, byText?.let { "WHEN 'string' THEN $it" }).joinToString(" ", "CASE ${typeOf(key)} ", " END")
                         }
                         // Of a node or a relationship the statement deleted, a failure, as a read of a property by name is (drivine4j#420).
                         readOfDeleted(listed, item(subject(), tested = true)).let { taken ->
@@ -5488,7 +5496,9 @@ abstract class SqlCypherCompiler(
          * here failed statements Neo4j runs (drivine-cypher-spec#458). It is refused as the statement compiles where both kinds
          * are known ([indexOfKind]).
          */
-        private fun listItem(list: String, index: String): String = shared(list) { (l) -> "CASE WHEN ${typeOf(l)} = 'array' THEN ${element(l, index)} END" }
+        private fun listItem(list: String, index: String, whole: Boolean): String = shared(list) { (l) ->
+            "CASE WHEN ${typeOf(l)} = 'array' THEN ${if (whole) element(l, index) else elementAt(l, index, null, list = true)} END"
+        }
 
         /** The entry of the JSON [map] at the text [key], null where [map] is a list, as [listItem] is of a map. */
         private fun mapEntry(map: String, key: String): String = shared(map) { (m) -> "CASE WHEN ${typeOf(m)} <> 'array' THEN ${keyed(m, key)} END" }

@@ -100,14 +100,21 @@ class IndexKeyKindTest {
     }
 
     @Test
-    fun `Postgres casts a number read from the row to an int only where it is one`() {
-        for (cypher in listOf("MATCH (n) RETURN n.x[n.k]", "MATCH (n) WITH collect(n) AS l UNWIND [0, 'a'] AS k RETURN l[k]", "MATCH (n) RETURN n.x[\$big]", "MATCH (n) RETURN n.x[0][n.k]")) {
-            val sql = PostgresCypherCompiler("g").compile(cypher, mapOf("big" to 9999999999)).sql
-            val cast = sql.indexOf("AS int)")
-            assertTrue(sql.indexOf("{1,9}") in 0 until cast, "$cypher: $sql")
+    fun `Postgres reads a list at a number only the row tells by a path, and a value that may be a map by a tested cast`() {
+        val postgres = PostgresCypherCompiler("g")
+        for (cypher in listOf("MATCH (n) RETURN n.x[n.k]", "MATCH (n) WITH collect(n) AS l UNWIND [0, 'a'] AS k RETURN l[k]", "MATCH (n) RETURN n.x[\$big]", "UNWIND [0, 'a'] AS k RETURN [1, 2][k]")) {
+            val sql = postgres.compile(cypher, mapOf("big" to 9999999999)).sql
+            assertTrue("#> ARRAY[" in sql, "$cypher: $sql")
+            assertFalse("AS int)" in sql || "{1,9}" in sql, "$cypher: $sql")
+        }
+        // An item taken out of another value is read untested: a map of the key '0' isn't read by it.
+        for (cypher in listOf("MATCH (n) RETURN n.x[0][n.k]", "MATCH (n) RETURN n.x[0][\$big]")) {
+            val sql = postgres.compile(cypher, mapOf("big" to 9999999999)).sql
+            assertFalse("#> ARRAY[" in sql, "$cypher: $sql")
+            assertTrue("{1,9}" in sql, "$cypher: $sql")
         }
         // An integer given is tested by nothing.
-        assertFalse("{1,9}" in PostgresCypherCompiler("g").compile("MATCH (n) RETURN n.x[1], n.x[\$k]", mapOf("k" to 1)).sql)
+        assertFalse("{1,9}" in postgres.compile("MATCH (n) RETURN n.x[1], n.x[\$k]", mapOf("k" to 1)).sql)
     }
 
     @Test
@@ -119,6 +126,7 @@ class IndexKeyKindTest {
             "UNWIND [{a: 1}, [5]] AS m RETURN m[0]" to "[null, 5]",
             "UNWIND [{a: 1}, [5]] AS m UNWIND [0, 'a'] AS k RETURN m[k]" to "[null, 1, 5, null]",
             "UNWIND [5, 'x', true, [7]] AS m RETURN m[0]" to "[null, null, null, 7]",
+            "UNWIND [0, 1.0] AS k WITH k, [{`0`: 'z'}] AS l RETURN l[0][k]" to "[null, null]",
             "UNWIND [9999999999, -9999999999, 0] AS k RETURN [10, 20][k]" to "[null, null, 10]",
             "UNWIND [{k: 'l', i: 0}, {k: 't', i: 'z'}] AS m WITH m WHERE m.k IN ['l'] AND [1, 2][m.i] = 1 RETURN m.i" to "[0]",
         )) assertEquals(expected, sqlite(cypher), cypher)
