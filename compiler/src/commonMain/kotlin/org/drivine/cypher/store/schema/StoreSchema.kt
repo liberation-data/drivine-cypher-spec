@@ -336,9 +336,11 @@ internal fun <T> pinnedMatches(pinned: T?, observed: T?): Boolean = pinned == nu
 
 /**
  * The whole number a listing gives as [value], null where it gives none an Int holds: `toInt` would read 2^32 + 384 as 384
- * (liberation-data/drivine-cypher-spec#462). A float is read as before, cut to its whole part.
+ * (liberation-data/drivine-cypher-spec#462). Read as a double, which a JVM host's `BigInteger` gives as the nearest, where
+ * `toLong` would give its low 64 bits. A float is read as before, cut to its whole part.
  */
-internal fun listedInt(value: Any?): Int? = (value as? Number)?.toLong()?.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
+internal fun listedInt(value: Any?): Int? =
+    (value as? Number)?.toDouble()?.takeIf { it >= Int.MIN_VALUE && it <= Int.MAX_VALUE }?.toInt()
 
 /** The name of an options class, as drivine4j names it by its Kotlin class: spelled out, so every target gives it alike. */
 private fun optionsName(options: org.drivine.schema.EngineVectorOptions): String = when (options) {
