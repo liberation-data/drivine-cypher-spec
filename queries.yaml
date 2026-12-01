@@ -1317,6 +1317,11 @@ cases:
         cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v1, $v0 =~ $v3, $v4 =~ $v5, $v6 =~ $v5, $v7 =~ $v8, $v9 =~ $v8]"
         parameters: {v0: "b", v1: "[\\Qa\\E-c]", v2: "-", v3: "[a-\\Qc\\E]", v4: "ab", v5: "(?x)a#\\Q\n\\Eb", v6: "a", v7: "\\a", v8: "[\\\\](?:a)", v9: "a"}
         rows: [[true, false, true, true, false, true, false]]
+      - note: "A digit an escape writes after a backreference is no digit of its number, and an optional group gives back what it took."
+        only: [neo4j, postgres, oracle]
+        cypher: "RETURN ['aa2' =~ $p, $n =~ $p, 'aa2' =~ $q, $r =~ $o]"
+        parameters: {p: "(a)\\1\\x32", q: "(a)\\1\\Q2\\E", n: "a\n", r: "\r\n", o: "(?:\\R)?\\n"}
+        rows: [[true, false, true, true]]
       - note: "\\R repeated never parts a carriage return from its line feed."
         only: [neo4j, postgres]
         cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v1, $v0 =~ $v3, $v0 =~ $v4, $v0 =~ $v5]"

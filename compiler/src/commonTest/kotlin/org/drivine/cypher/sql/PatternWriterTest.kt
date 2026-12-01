@@ -48,7 +48,7 @@ class PatternWriterTest {
             "[a[bc]]" to "[abc]", "[\\Q]^\\E]" to "[\\]\\^]", "[\\x61-c]" to "[a-c]", "[\\P{Alpha}.]" to "(?:(?:[^a-zA-Z]|\\n)|[.])", "[0-9-z]" to "[0-9\\-z]", "[\\v-]" to "[\u000b\\-]",
             "(?x) a \\. b # c" to "a\\.b", "(?ix)[ a ]" to "(?i)[a]",
             // What is quoted is read as Java reads it: in a range, in a comment, and beside a backreference.
-            "[\\Qa\\E-c]" to "[a-c]", "[a-\\Qc\\E]" to "[a-c]", "[\\Qa-c\\E]" to "[a\\-c]", "(?x)a#\\Q\n\\Eb" to "ab", "(?x)a#\\Q\n" to "a", "(?x)\\Q #\\E" to " #", "\\Qab\\E+" to "ab+", "(a)\\1\\Q2\\E" to "(a)\\12",
+            "[\\Qa\\E-c]" to "[a-c]", "[a-\\Qc\\E]" to "[a-c]", "[\\Qa-c\\E]" to "[a\\-c]", "(?x)a#\\Q\n\\Eb" to "ab", "(?x)a#\\Q\n" to "a", "(?x)\\Q #\\E" to " #", "\\Qab\\E+" to "ab+", "(a)\\1\\Q2\\E" to "(a)\\1[2]", "(a)\\1\\x32" to "(a)\\1[2]", "(a)\\1\\062" to "(a)\\1[2]", "(a)\\1\\x62" to "(a)\\1b", "(a)\\1b\\x32" to "(a)\\1b2", "(\\R)?\\n" to "((?:\r\n|[\n-\r\u0085\u2028-\u2029]))?\\n", "(\\R){0,1}\\n" to "((?:\r\n|[\n-\r\u0085\u2028-\u2029])){0,1}\\n",
             "\\R+" to "(?:\r\n|(?!\r\n)[\n-\r\u0085\u2028-\u2029])+", "(\\R){2}" to "((?:\r\n|(?!\r\n)[\n-\r\u0085\u2028-\u2029])){2}", "(\\R)\\n" to "((?:\r\n|[\n-\r\u0085\u2028-\u2029]))\\n",
             "[\\t-\\v]" to "[\t-\u000b]", "(?x)\\x28 ?" to "\\(?",
         ).forEach { (pattern, expected) -> assertEquals(expected, postgres(pattern), pattern) }

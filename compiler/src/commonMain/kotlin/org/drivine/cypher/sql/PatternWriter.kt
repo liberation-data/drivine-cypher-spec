@@ -38,6 +38,9 @@ internal class PatternWriter private constructor(private val given: String, priv
     private var multiline = false
     private var backreferences = false
 
+    /** Where what is written ended when a backreference was last written, or -1. */
+    private var referenced = -1
+
     /** Where the last `(` that opens a group ends in [out]. */
     private var opened = -1
 
@@ -136,20 +139,31 @@ internal class PatternWriter private constructor(private val given: String, priv
                 over(outside(negated, ranges))
             }
             'n', 't', 'r', 'f' -> if (store == Dialect.POSTGRES) raw(2) else { over(literal(char())) }
-            'x', 'u', '0', 'c', 'a', 'e' -> over(literal(char()))
+            'x', 'u', '0', 'c', 'a', 'e' -> {
+                val text = char()
+                // A digit straight after a backreference would be read as its number's next: in a class it isn't.
+                over(if (out.length == referenced && text.single0to9()) "[$text]" else literal(text))
+            }
             else -> {
-                if (next in '1'..'9') backreferences = true
+                val reference = next in '1'..'9'
+                if (reference) backreferences = true
                 // What was quoted is written as itself.
                 if (pattern != given && next.code < 128 && !next.isLetterOrDigit()) { over(literal(next.toString())); i += 2 } else raw(2)
+                if (reference) referenced = out.length
             }
         }
         check(i > start)
     }
 
-    /** Whether a quantifier follows, or closes the group that what starts at [start] is all of. */
+    private fun String.single0to9() = length == 1 && this[0] in '0'..'9'
+
+    /**
+     * Whether a quantifier follows, or closes the group that what starts at [start] is all of: but `?` or `{0,1}` of a group,
+     * which Java may take back, as it takes nothing else repeated here.
+     */
     private fun repeats(start: Int): Boolean {
         val before = pattern.substring(0, start)
-        if (pattern.startsWith(")", i) && (before.endsWith("(") || before.endsWith("(?:"))) return pattern.getOrElse(i + 1) { ' ' } in "*+?{"
+        if (pattern.startsWith(")", i) && (before.endsWith("(") || before.endsWith("(?:"))) return pattern.getOrElse(i + 1) { ' ' } in "*+{" && !OPTIONAL.matchesAt(pattern, i + 1)
         while (comments && i < pattern.length && (pattern[i] in SPACES || pattern[i] == '#')) if (pattern[i] == '#') comment() else i++
         return pattern.getOrElse(i) { ' ' } in "*+?{"
     }
@@ -395,6 +409,7 @@ internal class PatternWriter private constructor(private val given: String, priv
 
     companion object {
         private val FLAGS = Regex("""\(\?([a-z]+)\)""")
+        private val OPTIONAL = Regex("""\{0+,0*1\}""")
         private val NAMED = Regex("""\[:[a-z]+:\]""")
         private const val SPACES = " \t\n\u000B\u000C\r"
         private const val LINE_ENDS = "\n\r\u0085  "
