@@ -482,6 +482,8 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         )
     }
 
+    override fun forgottenUnbuilt(item: CatalogItem): String = statement("DELETE FROM $catalog WHERE ${recordOf(item)} AND to_regclass(object_name) IS NULL")
+
     /** The name the index of [spec], an index or a uniqueness constraint, is made under. */
     private fun madeObjectName(spec: SchemaItemSpec): String = when (spec) {
         is IndexSpec -> madeName(spec)

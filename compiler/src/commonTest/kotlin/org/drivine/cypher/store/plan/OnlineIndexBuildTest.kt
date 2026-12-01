@@ -1657,4 +1657,147 @@ class OnlineIndexBuildTest {
         assertTrue(report.rethrown != null, "$report")
         assertEquals(0, ranAgain(report, "recreate", "UNIQUENESS_CONSTRAINT", "Person[email]"), report.log.toString())
     }
+
+    // ----- An index left invalid, recorded over its properties in another order than declared (#394) -----
+
+    private val firstLast = listOf("first", "last")
+    private val lastFirst = listOf("last", "first")
+
+    /** A store that holds [spec]'s item over each of [status]'s orders, by its index's status, its records listed as Postgres lists them. */
+    private inner class Reordered(val spec: (List<String>) -> SchemaItemSpec, val status: MutableMap<List<String>, String?>, val form: Long = 2L, val aliases: Map<List<String>, List<String>> = emptyMap()) {
+        private val constraint = spec(firstLast) is UniquenessConstraintSpec
+        private val query = if (constraint) postgresDdl.listConstraintsQuery() else postgresDdl.listIndexesQuery(spec(firstLast).kind)
+        val aliased = aliases.toMutableMap()
+        val records = status.keys.toMutableSet()
+
+        fun index(properties: List<String>) =
+            postgresDdl.objectName(if (constraint) PostgresDdl.UNIQUE else if (spec(firstLast) is RangeIndexSpec) PostgresDdl.RANGE else PostgresDdl.FULLTEXT, listOf("Person") + properties)
+
+        fun listed(statement: String): List<Any?> = if (statement != query) emptyList() else status.keys.filter { it in records }.sortedBy { it.toString() }.map { properties ->
+            val item = SchemaItemInfo(spec(properties).kind, "Person", properties, spec(properties).effectiveName, status = status[properties])
+            @Suppress("UNCHECKED_CAST")
+            (ListingRows.rows("postgres", listOf(item), constraints = constraint).single() as Map<String, Any?>) +
+                ("details" to mapOf("form" to form) + (aliased[properties]?.let { mapOf("aliases" to it) } ?: emptyMap()))
+        }
+
+        val ran = mutableListOf<String>()
+
+        fun execute(text: String): StoreError? {
+            for (properties in listOf(firstLast, lastFirst)) {
+                val index = index(properties)
+                val recorded = "'[\"${properties.joinToString("\",\"")}\"]'"
+                when {
+                    text.startsWith("CREATE ") && " $index ON " in text -> if (properties !in status) status[properties] = null
+                    text.trimStart().startsWith("INSERT INTO drivine_schema") && recorded in text -> records += properties
+                    text.startsWith("DO \$incomplete\$") && text.contains("DROP INDEX $index;") && status[properties] == PostgresDdl.INVALID -> status.remove(properties)
+                    text.startsWith("DELETE FROM drivine_schema") && "'CLAIM:" !in text && recorded in text -> { ran += "FORGET $properties"; if (properties !in status) { records -= properties; aliased -= properties } }
+                    text.startsWith("UPDATE drivine_schema SET details") && recorded in text ->
+                        Regex("""'(\[[^']*])'::jsonb""").find(text)!!.groupValues[1].let { aliased[properties] = Regex("\"([^\"]+)\"").findAll(it).map { m -> m.groupValues[1] }.toList() }
+                }
+            }
+            return null
+        }
+
+        fun ensure(properties: List<String>, execute: (String) -> StoreError? = { null }, sampled: List<Any?> = emptyList()) =
+            drive(postgres, spec(properties), listed = ::listed, execute = { execute(it) ?: this.execute(it) }, sampled = sampled)
+    }
+
+    private val reorderable = listOf<(List<String>) -> SchemaItemSpec>(
+        { UniquenessConstraintSpec("Person", it) }, { RangeIndexSpec("Person", it) }, { FullTextIndexSpec("Person", it) },
+    )
+
+    @Test
+    fun oneLeftInvalidOverItsPropertiesInAnotherOrderIsDroppedByItsOwnNameAndForgotten() {
+        for (spec in reorderable) for ((made, declared) in listOf(firstLast to lastFirst, lastFirst to firstLast)) {
+            val store = Reordered(spec, mutableMapOf(made to PostgresDdl.INVALID), aliases = mapOf(made to listOf("my_name")))
+            val what = "${spec(declared)}"
+            val (ran, report) = store.ensure(declared)
+
+            assertIs<EnsureResult.Created>(report.item!!.result, what)
+            assertEquals(mapOf<List<String>, String?>(declared to null), store.status.toMap(), what)
+            assertEquals(setOf(declared), store.records.toSet(), what)
+            assertEquals(mapOf(declared to listOf("my_name")), store.aliased.toMap(), what)
+            val dropped = indexBuilds(ran).indexOf("DROP INDEX IF INVALID ${store.index(made)}")
+            assertTrue(dropped in 0 until indexBuilds(ran).indexOfFirst { it.startsWith("CREATE") && " ${store.index(declared)} ON " in it }, ran.joinToString("\n"))
+            assertTrue(
+                report.log.any { "Dropped Postgres ${spec(declared).kind} on Person$made, recorded over its properties in another order than declared: an online build of it" in it.message && "kept as Person$declared" in it.message },
+                report.log.toString(),
+            )
+            // Ensured again, in either order, it is there, and nothing is run.
+            for (again in listOf(declared, made)) {
+                val (none, found) = store.ensure(again)
+                assertIs<EnsureResult.AlreadyMatching>(found.item!!.result, what)
+                assertEquals(emptyList(), none, what)
+            }
+        }
+    }
+
+    @Test
+    fun oneMadeBesideTheOneLeftInvalidIsFoundAndTheOtherDropped() {
+        // What an ensure left before: both recorded, the invalid one listed first or second.
+        for (spec in reorderable) for ((made, declared) in listOf(firstLast to lastFirst, lastFirst to firstLast)) {
+            val store = Reordered(spec, mutableMapOf(made to PostgresDdl.INVALID, declared to null), aliases = mapOf(made to listOf("old", "both"), declared to listOf("both", "own")))
+            val (ran, report) = store.ensure(declared)
+            assertIs<EnsureResult.AlreadyMatching>(report.item!!.result, "${spec(declared)}")
+            assertEquals(listOf("DROP INDEX IF INVALID ${store.index(made)}"), indexBuilds(ran), "${spec(declared)}")
+            assertEquals(mapOf<List<String>, String?>(declared to null), store.status.toMap())
+            assertEquals(setOf(declared), store.records.toSet())
+            assertEquals(mapOf(declared to listOf("both", "own", "old")), store.aliased.toMap())
+        }
+    }
+
+    @Test
+    fun oneValidInAnotherOrderOrBeingBuiltOrOfAnotherFormIsNotDropped() {
+        for (spec in reorderable) for ((made, declared) in listOf(firstLast to lastFirst, lastFirst to firstLast)) {
+            for ((status, form) in listOf(null to 2L, PostgresDdl.INVALID to 1L, PostgresDdl.INVALID to 3L)) {
+                val store = Reordered(spec, mutableMapOf(made to status), form)
+                val (ran, _) = store.ensure(declared)
+                assertEquals(emptyList(), indexBuilds(ran), "${spec(declared)} $status form $form")
+                assertEquals(setOf(made), store.records.toSet())
+            }
+        }
+    }
+
+    @Test
+    fun oneAnotherSessionBuiltAgainMeanwhileIsKeptWithItsRecord() {
+        for (spec in reorderable) for ((made, declared) in listOf(firstLast to lastFirst, lastFirst to firstLast)) {
+            val store = Reordered(spec, mutableMapOf(made to PostgresDdl.INVALID), aliases = mapOf(made to listOf("my_name")))
+            // Made valid by another session as the drop runs, which then finds nothing invalid.
+            val (ran, report) = store.ensure(declared, execute = { if (it.startsWith("DO \$incomplete\$")) store.status[made] = null; null })
+            assertIs<EnsureResult.AlreadyMatching>(report.item!!.result, "${spec(declared)}")
+            assertEquals(mapOf<List<String>, String?>(made to null), store.status.toMap())
+            assertEquals(setOf(made), store.records.toSet())
+            assertEquals(mapOf(made to listOf("my_name")), store.aliased.toMap())
+            assertTrue(indexBuilds(ran).none { it.startsWith("CREATE") }, ran.joinToString("\n"))
+        }
+    }
+
+    @Test
+    fun oneTheDataRefusesIsAViolationAndItsRecordIsKeptUnlisted() {
+        val store = Reordered(reorderable.first(), mutableMapOf(firstLast to PostgresDdl.INVALID), aliases = mapOf(firstLast to listOf("my_name")))
+        val violation = StoreError(Cause("23505", 0, null, null, "could not create unique index"))
+        val (_, report) = store.ensure(
+            lastFirst, execute = { if (it.startsWith("CREATE UNIQUE INDEX")) violation else null },
+            sampled = listOf(mapOf("properties" to mapOf("first" to "a", "last" to "b"), "count" to 2, "nodes" to emptyList<Any>())),
+        )
+        assertIs<EnsureResult.Violation>(report.item!!.result)
+        assertEquals(emptyMap(), store.status.toMap())
+        assertEquals(setOf(firstLast), store.records.toSet())
+        assertEquals(mapOf(firstLast to listOf("my_name")), store.aliased.toMap())
+        assertTrue(store.ran.isEmpty(), store.ran.toString())
+    }
+
+    @Test
+    fun anEnsureCancelledAsADeadlockAfterTheDropStillForgetsTheRecord() {
+        for (spec in reorderable.take(2)) {
+            val store = Reordered(spec, mutableMapOf(firstLast to PostgresDdl.INVALID), aliases = mapOf(firstLast to listOf("my_name")))
+            var cancelled = false
+            val deadlock = StoreError(Cause("40P01", 0, null, null, "deadlock detected"))
+            val (_, report) = store.ensure(lastFirst, execute = { if (it.startsWith("CREATE ") && !cancelled) deadlock.also { cancelled = true } else null })
+            assertIs<EnsureResult.Created>(report.item!!.result)
+            assertTrue(cancelled)
+            assertEquals(setOf(lastFirst), store.records.toSet())
+            assertEquals(mapOf(lastFirst to listOf("my_name")), store.aliased.toMap())
+        }
+    }
 }

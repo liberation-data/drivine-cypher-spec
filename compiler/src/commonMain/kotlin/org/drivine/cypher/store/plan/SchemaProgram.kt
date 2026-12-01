@@ -19,6 +19,7 @@ import org.drivine.cypher.store.schema.StoreSchema
 import org.drivine.cypher.store.schema.catalogItem
 import org.drivine.schema.ConstraintSpec
 import org.drivine.schema.EnsureResult
+import org.drivine.schema.FullTextIndexSpec
 import org.drivine.schema.IndexSpec
 import org.drivine.schema.RangeIndexSpec
 import org.drivine.schema.SchemaItemInfo
@@ -66,6 +67,12 @@ internal class SchemaProgram(
 
     /** The listings read since the plan's own DDL last ran, by statement: their rows, or null where the first round's read failed, until it is used. */
     private val listings = mutableMapOf<String, List<Any?>?>()
+
+    /**
+     * What this plan dropped of each item, by the item as made: each record of it over its properties in another order whose
+     * index was left invalid, and its aliases ([droppedReordered]). Forgotten once the item is made ([forgetReordered]).
+     */
+    private val reordered = mutableMapOf<SchemaItemSpec, List<Pair<SchemaItemInfo, List<String>>>>()
 
     /** The markers' properties read, by scope and property: the outcome of each read. */
     private val markerReads = mutableMapOf<Pair<String, String>, PlanOutcome>()
@@ -566,7 +573,10 @@ internal class SchemaProgram(
         // recorded or not: they may have gone out of step while it was gone.
         // One a uniqueness constraint serves is never listed, and is not made anew (#325).
         fillIn(spec) { findIndex(spec) == null && servingConstraint(spec.made()) == null }
-        return inTurn(spec) { afterBuildDeadlocks(spec) { ensureMadeIndex(spec.made(), build) } }
+        return inTurn(spec) {
+            val result = afterBuildDeadlocks(spec) { ensureMadeIndex(spec.made(), build) }
+            result.also { forgetReordered(spec.made(), it) }
+        }
     }
 
     private fun ensureMadeIndex(spec: IndexSpec, build: Build): EnsureResult {
@@ -581,6 +591,7 @@ internal class SchemaProgram(
         val form = formOf(spec)
         // Another item under a name Drivine gives this one's objects: never taken as made, and never made over.
         if (form is ItemForm.Mismatch) return mismatched(spec, existing, form)
+        if (form is ItemForm.Current && droppedReordered(spec)) return ensureMadeIndex(spec, build)
         if (existing == null) {
             servedByConstraint(spec)?.let { return EnsureResult.AlreadyMatching(it) }
             // A related item (of the kind and label, not the spec's) lets a store with an index a label (FalkorDB) make
@@ -944,7 +955,10 @@ internal class SchemaProgram(
         // A constraint that ignores case is over copies every node of its label has, so a node saved before there were
         // copies is held to it too. One made anew fills them in again, recorded or not.
         fillIn(spec) { findConstraint(spec) == null }
-        return inTurn(spec) { afterBuildDeadlocks(spec) { ensureMadeConstraint(spec.made(), violationSampleSize, replaceBlockingIndex) } }
+        return inTurn(spec) {
+            val result = afterBuildDeadlocks(spec) { ensureMadeConstraint(spec.made(), violationSampleSize, replaceBlockingIndex) }
+            result.also { forgetReordered(spec.made(), it) }
+        }
     }
 
     /** `ConstraintManager.ensure` of [spec] as made; where not [again], one already made again for a create that passed over an invalid index. */
@@ -960,6 +974,7 @@ internal class SchemaProgram(
         // wait would run out: of this version's form it is dropped and built, and of another it is drift, and nothing is run on it.
         val found = awaitBuildUnderWay(spec)
         val form = formOf(spec)
+        if (form is ItemForm.Current && droppedReordered(spec)) return ensureMadeConstraint(spec, violationSampleSize, replaceBlockingIndex, again)
         val invalid = form !is ItemForm.Mismatch && form !is ItemForm.Stale && form !is ItemForm.Newer &&
             if (found != null) store.isIncomplete(found) else isLeftIncomplete(spec)
         if (invalid) {
@@ -1198,6 +1213,66 @@ internal class SchemaProgram(
                 run = again
             }
         }
+    }
+
+    /**
+     * Drops the index of each record of [spec]'s item over its properties in another order than [spec]'s, where an online build
+     * left it invalid (Postgres, #394), and says whether there was one: the item is then ensured again. The name of [spec]'s
+     * own order isn't that index's, so dropped by it, it stood; and, listed first, its record was read in place of the one made,
+     * so a constraint just made was taken as not made, and an index was made whole at each ensure. Only one of this
+     * version's form, under the name its record's order gives, as [org.drivine.cypher.store.ddl.StoreDdl.droppedIncomplete] drops one.
+     * Once for an item in a plan. Its record, which lists no index then, is forgotten once the item is made ([forgetReordered]).
+     */
+    private fun droppedReordered(spec: SchemaItemSpec): Boolean {
+        if (!store.ddl.buildsLeaveInvalidIndexes || spec.properties.size < 2 || spec in reordered) return false
+        val rows = listings[listingOf(spec)] ?: return false
+        val (records, objects) = rows.partition { (it as? Map<*, *>)?.containsKey(SqlStoreSchema.OBJECT) != true }
+        val left = records.mapNotNull { row ->
+            val info = (if (spec is ConstraintSpec) store.parseConstraintRows(listOf(row)) else store.parseIndexRows(listOf(row))).singleOrNull()
+            info?.takeIf {
+                store.matchesIdentity(it, spec) && it.properties != spec.properties && store.isIncomplete(it) &&
+                    store.formOf(over(spec, it.properties), objects + listOf(row)) is ItemForm.Current
+            }?.let { it to store.aliasesOf(row) }
+        }.ifEmpty { return false }
+        awaitTurn(spec)
+        ddlOnAQuietTable(left.flatMap { (info, _) -> store.ddl.droppedIncomplete(over(spec, info.properties)) })
+        reordered[spec] = left
+        for ((info, _) in left) {
+            log(
+                LogLevel.INFO, if (spec is ConstraintSpec) CONSTRAINT_MANAGER else INDEX_MANAGER,
+                "Dropped $engine ${spec.kind} on ${spec.label}${info.properties}, recorded over its properties in another order than declared: " +
+                    "an online build of it had been cut short or had failed, which left it invalid. It is kept as ${spec.label}${spec.properties}",
+            )
+        }
+        return true
+    }
+
+    /** [spec] over [properties], its own in another order. */
+    private fun over(spec: SchemaItemSpec, properties: List<String>): SchemaItemSpec = when (spec) {
+        is RangeIndexSpec -> spec.copy(properties = properties)
+        is FullTextIndexSpec -> spec.copy(properties = properties)
+        is UniquenessConstraintSpec -> spec.copy(properties = properties)
+        else -> spec
+    }
+
+    /**
+     * Forgets each record of [spec]'s item whose index [droppedReordered] dropped, once [result] says the item is there, and
+     * gives the item's own record its aliases. One another session has built again since is kept, as it is in use.
+     * Where the item isn't made, as its data refuses it, the record stays, listed no more: the ensure that makes it later gives
+     * its record no alias of that one's.
+     */
+    private fun forgetReordered(spec: SchemaItemSpec, result: EnsureResult) {
+        val left = reordered[spec] ?: return
+        if (result !is EnsureResult.Created && result !is EnsureResult.AlreadyMatching) return
+        val ddl = store.ddl as? SqlStoreDdl ?: return
+        for ((info, _) in left) ddl.forgottenUnbuilt(info.catalogItem)?.let(::updateRecord)
+        val carried = left.flatMap { it.second }.ifEmpty { return }
+        val row = listingRows(listingOf(spec)).orEmpty().firstOrNull { row ->
+            (if (spec is ConstraintSpec) store.parseConstraintRows(listOf(row)) else store.parseIndexRows(listOf(row))).any { it.properties == spec.properties && store.matchesIdentity(it, spec) }
+        } ?: return
+        val own = store.aliasesOf(row)
+        val aliases = (own + carried).distinct()
+        if (aliases != own) updateRecord(ddl.aliased(CatalogItem(spec.kind, spec.label, spec.properties, spec.effectiveName), aliases))
     }
 
     /**
