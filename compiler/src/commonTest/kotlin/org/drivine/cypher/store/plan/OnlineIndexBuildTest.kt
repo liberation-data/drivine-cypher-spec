@@ -1668,7 +1668,7 @@ class OnlineIndexBuildTest {
     private val orders = listOf(listOf("a", "b", "c"), listOf("a", "c", "b"), listOf("c", "b", "a"))
 
     /** A store that holds [spec]'s item over each of [status]'s orders, by its index's status, its records listed as Postgres lists them. */
-    private inner class Reordered(val spec: (List<String>) -> SchemaItemSpec, val status: MutableMap<List<String>, String?>, val form: Long = 2L, val aliases: Map<List<String>, List<String>> = emptyMap()) {
+    private inner class Reordered(val spec: (List<String>) -> SchemaItemSpec, val status: MutableMap<List<String>, String?>, val form: Long = 2L, val forms: Map<List<String>, Long> = emptyMap(), val analyzers: Map<List<String>, String> = emptyMap(), val aliases: Map<List<String>, List<String>> = emptyMap()) {
         private val constraint = spec(firstLast) is UniquenessConstraintSpec
         private val query = if (constraint) postgresDdl.listConstraintsQuery() else postgresDdl.listIndexesQuery(spec(firstLast).kind)
         val aliased = aliases.toMutableMap()
@@ -1681,7 +1681,7 @@ class OnlineIndexBuildTest {
             val item = SchemaItemInfo(spec(properties).kind, "Person", properties, spec(properties).effectiveName, status = status[properties])
             @Suppress("UNCHECKED_CAST")
             (ListingRows.rows("postgres", listOf(item), constraints = constraint).single() as Map<String, Any?>) +
-                ("details" to mapOf("form" to form) + (aliased[properties]?.let { mapOf("aliases" to it) } ?: emptyMap()))
+                ("details" to mapOf("form" to (forms[properties] ?: form)) + (analyzers[properties]?.let { mapOf("analyzer" to it) } ?: emptyMap()) + (aliased[properties]?.let { mapOf("aliases" to it) } ?: emptyMap()))
         }
 
         val ran = mutableListOf<String>()
@@ -1759,6 +1759,30 @@ class OnlineIndexBuildTest {
                 assertEquals(emptyList(), indexBuilds(ran), "${spec(declared)} $status form $form")
                 assertEquals(setOf(made), store.records.toSet())
             }
+        }
+    }
+
+    @Test
+    fun oneBesideTheDeclaredOrdersIsNotDroppedWhileItIsBuiltOrIsOfAnotherForm() {
+        for (spec in reorderable) for ((made, declared) in listOf(firstLast to lastFirst, lastFirst to firstLast)) {
+            for ((status, form) in listOf(PostgresDdl.BUILDING to 2L, PostgresDdl.INVALID to 1L, PostgresDdl.INVALID to 3L)) {
+                val store = Reordered(spec, mutableMapOf(made to status, declared to null), forms = mapOf(made to form))
+                val (ran, _) = store.ensure(declared)
+                assertTrue(indexBuilds(ran).none { store.index(made) in it }, "${spec(declared)} $status form $form: $ran")
+                assertTrue(made in store.records)
+                assertTrue(store.ran.isEmpty(), store.ran.toString())
+            }
+        }
+    }
+
+    @Test
+    fun oneBesideTheDeclaredOrdersThatHasDriftedIsForgottenAndItsAliasesKept() {
+        for ((made, declared) in listOf(firstLast to lastFirst, lastFirst to firstLast)) {
+            val store = Reordered({ FullTextIndexSpec("Person", it) }, mutableMapOf(made to PostgresDdl.INVALID, declared to null), analyzers = mapOf(declared to "german"), aliases = mapOf(made to listOf("my_name")))
+            val (_, report) = drive(postgres, FullTextIndexSpec("Person", declared, analyzer = "english"), listed = store::listed, execute = { store.execute(it) })
+            assertIs<EnsureResult.Drift>(report.item!!.result)
+            assertEquals(setOf(declared), store.records.toSet())
+            assertEquals(mapOf(declared to listOf("my_name")), store.aliased.toMap())
         }
     }
 

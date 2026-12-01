@@ -1259,7 +1259,7 @@ internal class SchemaProgram(
     }
 
     /**
-     * Forgets each record of [spec]'s item whose index [droppedReordered] dropped, once [result] says the item is there, and
+     * Forgets each record of [spec]'s item whose index [droppedReordered] dropped, once [result] says the item is there, drifted or not, and
      * gives the item's record its aliases: the one of [spec]'s order, or, where the item was found over another order still,
      * that one. One another session has built again since is kept, as it is in use. Where no record of the item is listed
      * (another session's build of it outlasted the wait, or only the index a recreate cut off built first holds it), or the
@@ -1268,7 +1268,7 @@ internal class SchemaProgram(
      */
     private fun forgetReordered(spec: SchemaItemSpec, result: EnsureResult) {
         val left = reordered[spec] ?: return
-        if (result !is EnsureResult.Created && result !is EnsureResult.AlreadyMatching) return
+        if (result !is EnsureResult.Created && result !is EnsureResult.AlreadyMatching && result !is EnsureResult.Drift) return
         val ddl = store.ddl as? SqlStoreDdl ?: return
         val listed = listingRows(listingOf(spec)).orEmpty().flatMap { row ->
             (if (spec is ConstraintSpec) store.parseConstraintRows(listOf(row)) else store.parseIndexRows(listOf(row)))
