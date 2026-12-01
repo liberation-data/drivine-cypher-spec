@@ -112,9 +112,24 @@ class VectorAmongTypedIdsTest {
             assertEquals(listOf<Any>(1L, "1", 2, 0.5), planned.parameters["_cy_vec1"], "${store.id} $searchK")
             assertEquals(listOf(0, 1, 0, 2, 2, 3), planned.places, "${store.id} $searchK")
             // A root is no neighbour of its own, told as a node: an engine can take two of the ids for one.
-            assertTrue((if (searchK == null) " AND n <> seed AND " else "collect(CASE WHEN n <> seed THEN {node: n, ") in planned.cypher!!, planned.cypher)
+            val apart = if (searchK == null) " AND n <> seed AND " else "collect(CASE WHEN n <> seed THEN {node: n, "
+            assertTrue(apart in planned.cypher!!, planned.cypher)
             assertTrue("RETURN {seed: _seedId, pos: _pos, near: " in planned.cypher!! && Regex("\\{id: n\\.id, pos: (_next|_place), score: _score}").containsMatchIn(planned.cypher!!), planned.cypher)
         }
+    }
+
+    @Test
+    fun onNeo4jARootIsToldFromItsNeighboursAsANodeOnlyWhereAnIdCanBeTakenForAnother() {
+        // Neo4j takes the two of each of these for one id, so a node would be its own neighbour; at each pair the test took 27% longer.
+        val temporal = { kind: String, text: String -> "{\"${'$'}temporal\":\"$kind\",\"text\":\"$text\"}" }
+        val alike = listOf(
+            "[9223372036854775807,{\"${'$'}float\":\"9.223372036854775808E18\"}]",
+            "[${temporal("DURATION", "PT60S")},${temporal("DURATION", "PT1M")}]",
+            "[${temporal("DATE_TIME", "2024-01-01T00:00Z")},${temporal("DATE_TIME", "2024-01-01T00:00:00+00:00")}]",
+        )
+        for (ids in alike) for (store in listOf("neo4j", "memgraph", "falkordb")) assertTrue(" AND n <> seed AND " in json(store, ids, ""), json(store, ids, ""))
+        val apart = json("neo4j", "[\"a\",1,\"1\",true]", "")
+        assertTrue("\"cypher\"" in apart && "n <> seed" !in apart, apart)
     }
 
     @Test

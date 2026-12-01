@@ -135,7 +135,7 @@ class VectorAmongAfterTest {
             |  UNWIND range(_pos + 1, size(_ids) - 1) AS _next
             |  WITH seed, _next, _ids[_next] AS _nextId
             |  MATCH (n:Doc)
-            |  WHERE n.id = _nextId AND n <> seed AND n.embedding IS NOT NULL AND any(_x IN n.embedding WHERE _x <> 0) AND size(n.embedding) = size(seed.embedding)
+            |  WHERE n.id = _nextId AND n.embedding IS NOT NULL AND any(_x IN n.embedding WHERE _x <> 0) AND size(n.embedding) = size(seed.embedding)
             |  WITH n, _next, vector.similarity.cosine(seed.embedding, n.embedding) AS _score
             |  WHERE _score >= ${'$'}_cy_vec2
             |  WITH n, _next, _score

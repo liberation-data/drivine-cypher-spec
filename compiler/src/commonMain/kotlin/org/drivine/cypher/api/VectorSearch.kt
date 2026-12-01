@@ -646,7 +646,11 @@ object VectorSearch {
         val node = "$NODE.$property"
         val ids = scope.bound(among.ids)
         val seedHas = listOfNotNull("$SEED.$id = $SEED_ID", "$seed IS NOT NULL", hasLength(store, request, seed))
-        val nodeHas = listOfNotNull("$NODE.$id = $NEXT_ID", "$NODE <> $SEED", "$node IS NOT NULL", hasLength(store, request, node), sameSize(store, seed, node))
+        // The root's own node is no neighbour of it, so of two ids the engine takes for one node, neither is the other's
+        // (see [VectorPlan.cypher]). Not asked on Neo4j where each id is one only to itself ([distinctOnNeo4j]): at each of 1000
+        // ids' pairs it took 27% longer.
+        val another = if (store == SearchStore.NEO4J && among.ids.all(::distinctOnNeo4j)) null else "$NODE <> $SEED"
+        val nodeHas = listOfNotNull("$NODE.$id = $NEXT_ID", another, "$node IS NOT NULL", hasLength(store, request, node), sameSize(store, seed, node))
         val threshold = among.threshold?.let { "\n  WHERE $SCORE >= ${scope.bound(it)}\n  WITH $NODE, $NEXT, $SCORE" } ?: ""
         val topK = scope.bound(request.topK)
         // The places searched: those of the roots kept, or every one of the ids'.
@@ -796,6 +800,12 @@ object VectorSearch {
         is Float, is Double -> (id as Number).toDouble().let { if (it >= -TWO_TO_63 && it < TWO_TO_63 && it.toLong().toDouble() == it) it.toLong() else it }
         else -> id
     }
+
+    /**
+     * Whether Neo4j takes [id] for no other id of its kind that [compared] tells from it: a text, a truth value or an integer.
+     * It takes the float 2^63 for the integer 2^63 - 1, the duration `PT60S` for `PT1M`, and a temporal value for another text of it.
+     */
+    private fun distinctOnNeo4j(id: Any): Boolean = id is String || id is Boolean || id is Byte || id is Short || id is Int || id is Long
 
     /** The index's name: the one the library found, or `<label>_<property>_vector`, as the schema names it. A blank one is none. */
     private fun indexName(request: VectorRequest, label: String): String =
