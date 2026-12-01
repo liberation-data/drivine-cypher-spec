@@ -1115,6 +1115,10 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) WHERE replace(n.t, n.e, '-') = '-a-b-' AND 'b' IN split(n.t, n.e) RETURN n.id"
         rows: [1]
+      - note: "Grouped by."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.id < 4 RETURN replace(n.t, n.e, '-') AS a, split(n.t, n.e) AS b, count(*) AS c ORDER BY a"
+        rows: [["-", [""], 1], ["-a-b-", ["a", "b"], 1], [null, null, 1]]
       - note: "Beside a long value."
         only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN split(n.t, toLower(trim(coalesce($p.q, n.e))))[0], size(replace(n.t, toLower(trim(coalesce($p.q, n.e))), '-')) ORDER BY n.id"

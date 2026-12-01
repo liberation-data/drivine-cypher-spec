@@ -3,7 +3,10 @@ package org.drivine.cypher
 import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
+import org.drivine.cypher.store.SqliteFunctions
 import org.junit.jupiter.api.Test
+import org.sqlite.Function
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -51,6 +54,49 @@ class EmptySearchTest {
             assertTrue(sql.indexOf("REGEXP_REPLACE(") > sql.lastIndexOf("JSON('[\"\"]')"), sql)
             // The text's JSON, read by its own path, and not its CLOB, which gives a character past U+FFFF as two U+FFFD.
             assertTrue(sql.contains("JSON_QUERY(n1.props, '\$.t' RETURNING CLOB ASCII)"), sql)
+        }
+    }
+
+    @Test
+    fun `on Oracle, beside a long value, a stored text as JSON writes it is bound beside its length, read by its own path`() {
+        val oracle = OracleCypherCompiler("g")
+        for (call in listOf("split(n.t, SEARCH)", "replace(n.t, SEARCH, '-')")) {
+            val sql = oracle.compile("MATCH (n:N) RETURN " + call.replace("SEARCH", "toLower(trim(coalesce(\$p.q, n.s)))"), mapOf("p" to mapOf("q" to null))).sql
+            val column = Regex("JSON_QUERY\\(n1.props, '\\\$.t' RETURNING CLOB ASCII\\) AS (v\\d+)").find(sql)?.groupValues?.get(1)
+            assertTrue(column != null, sql)
+            assertTrue(Regex("REGEXP_REPLACE\\(SUBSTR\\(sh\\d+\\.$column, 2, ").containsMatchIn(sql), sql)
+        }
+    }
+
+    @Test
+    fun `on SQLite, replace puts the replacement before each code point and at the end, and a null makes null`() {
+        // A null argument as a value the statement gives and as one it doesn't, the text's and the replacement's both.
+        val rows = listOf(
+            "RETURN replace('a\uD83D\uDE00', '', '-')" to "\"-a-\uD83D\uDE00-\"",
+            "RETURN replace('', '', 'x')" to "\"x\"",
+            "RETURN replace('12', '', '3')" to "\"31323\"",
+            "RETURN replace('abc', '', null)" to null,
+            "RETURN replace(null, '', 'x')" to null,
+            "UNWIND [''] AS s RETURN replace('ab', s, 'x')" to "\"xaxbx\"",
+            "UNWIND ['a'] AS s RETURN replace('ab', s, 'x')" to "\"xb\"",
+            "UNWIND [null] AS s RETURN replace('ab', s, 'x')" to null,
+            "UNWIND [''] AS s RETURN replace('ab', s, null)" to null,
+            "UNWIND ['cd', 'ab'] AS t RETURN replace(min(t), '', max(t))" to "\"cdacdbcd\"",
+            "UNWIND ['ab', 'ab'] AS t WITH replace(t, '', '-') AS a, count(*) AS n RETURN a + n" to "\"-a-b-2\"",
+        )
+        SqliteHost.connection().use { c ->
+            // Each library's own drivine_split, which the module doesn't implement: as an empty separator asks it.
+            Function.create(c, SqliteFunctions.SPLIT, object : Function() {
+                override fun xFunc() {
+                    val text = value_text(0) ?: return result()
+                    val parts = if (text.isEmpty()) listOf("") else text.codePoints().toArray().map { String(Character.toChars(it)) }
+                    result(parts.joinToString(",", "[", "]") { "\"$it\"" })
+                }
+            }, 2, Function.FLAG_DETERMINISTIC)
+            for ((cypher, expected) in rows) {
+                val row = c.createStatement().use { s -> s.executeQuery(SqliteCypherCompiler("g").compile(cypher).sql).use { it.next(); it.getString(1) } }
+                assertEquals(expected, row, cypher)
+            }
         }
     }
 }
