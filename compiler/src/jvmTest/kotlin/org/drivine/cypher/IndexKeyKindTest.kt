@@ -62,6 +62,11 @@ class IndexKeyKindTest {
         refused("WITH \$s AS s MATCH (n:NoSuch) WITH s, count(n) AS c RETURN s[\$k]", mapOf("s" to mapOf("a" to 1), "k" to 0))
         refused("WITH \$k AS k MATCH (n:NoSuch) RETURN n[k]", mapOf("k" to 0))
         refused("WITH \$k AS k MATCH (n:NoSuch) WITH collect(n) AS l, k RETURN l[k]", mapOf("k" to "a"))
+        // One carried that is no list or map isn't indexed, whatever the key.
+        for (s in listOf(1, "a", true)) for (key in listOf("'a'", "0")) compilers.forEach { compiler ->
+            val message = assertThrows<CompilerException> { compiler.compile("WITH \$s AS s RETURN s[$key]", mapOf("s" to s)) }.message!!
+            assertTrue(message.endsWith(" is not a list or a map, and is indexed as one, as in Neo4j."), message)
+        }
         // An item unwound from a parameter Neo4j types as it runs.
         each("UNWIND \$s AS x WITH x AS y RETURN y[0]", mapOf("s" to listOf(mapOf("a" to 1)))) {}
         each("UNWIND \$s AS x RETURN x[\$k]", mapOf("s" to listOf(listOf(1)), "k" to "a")) {}

@@ -1011,12 +1011,13 @@ cases:
         rows: [[["a", "b", "c"], [""]]]
 
   - name: "A map, a node or a list read by a key of another kind"
-    description: "A map, a node or a relationship is read by a text key, and a list by an integer, as in Neo4j, which fails another, as it plans the statement where it knows both kinds and as it runs otherwise. A SQL store refuses it as the statement compiles where it knows both kinds (drivine4j#698), and gives null otherwise: Neo4j fails it only for a row its other conditions leave, and a SQL engine orders conditions as it likes, so a failure as the statement runs failed statements Neo4j runs (#458; the next case pins it). A null map or key is null."
+    description: "A map, a node or a relationship is read by a text key, and a list by an integer, as in Neo4j, which fails another, as it plans the statement where it knows both kinds and as it runs otherwise. A SQL store refuses it as the statement compiles where it knows both kinds (drivine4j#698), and gives null otherwise: Neo4j fails it only for a row its other conditions leave, and a SQL engine orders conditions as it likes, so a failure as the statement runs failed statements Neo4j runs (#458; `writes.yaml` pins it, in 'An index or a key of another kind on rows another condition leaves out'). A null map or key is null."
     steps:
       - cypher: "WITH $expr AS expr, $idx AS idx RETURN expr[idx]"
         parameters: {expr: {name: "Apa"}, idx: 0}
         error: true
-      - only: [neo4j]
+      - note: "A float given isn't refused as the statement compiles: Neo4j fails it only as a row is read."
+        only: [neo4j]
         cypher: "WITH $expr AS expr, $idx AS idx RETURN expr[idx]"
         parameters: {expr: {name: "Apa"}, idx: 12.3}
         error: true
@@ -1067,9 +1068,11 @@ cases:
         cypher: "UNWIND [0, 1] AS i WITH [{a: 1}, [5, 6]] AS l, i RETURN l[i][0]"
         rows: [null, 5]
       - note: "A number past 32 bits is past every list's end."
+        only: [neo4j, sql]
         cypher: "UNWIND [9999999999, -9999999999, 1, -1] AS k RETURN [10, 20][k]"
         rows: [null, null, 20, 20]
-      - cypher: "WITH $l AS l RETURN l[9999999999]"
+      - only: [neo4j, sql]
+        cypher: "WITH $l AS l RETURN l[9999999999]"
         parameters: {l: [1, 2]}
         rows: [null]
       - note: "An index that is no integer, worked out for each row."

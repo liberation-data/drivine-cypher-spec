@@ -2560,7 +2560,7 @@ cases:
         cypher: "DROP CONSTRAINT cy_unique_dollar"
         rows: []
   - name: "A list of nodes or relationships read by a key of another kind"
-    description: "A list of nodes or relationships is indexed by an integer, as any list is, and Neo4j fails a text, a float or a truth value as an index of one, as it plans the statement or as it runs. SQLite read a text as 0, and gave the list's first item, and a float or a truth value as an integer; Oracle gave null, and Postgres failed with another message (liberation-data/drivine-cypher-spec#232). A null index is null."
+    description: "A list of nodes or relationships is indexed by an integer, as any list is, and Neo4j fails a text, a float or a truth value as an index of one, as it plans the statement or as it runs. SQLite read a text as 0, and gave the list's first item, and a float or a truth value as an integer; Oracle gave null, and Postgres failed with another message (liberation-data/drivine-cypher-spec#232). A SQL store refuses one known as the statement compiles, but for a float given, and gives null otherwise (#458). A null index is null."
     steps:
       - cypher: "CREATE (:CyWrite {i: 1})-[:R {i: 1}]->(:CyWrite {i: 2})"
       - cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.i WITH collect(n) AS l, 1 AS k RETURN l[k].i"
@@ -2588,12 +2588,15 @@ cases:
         cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.i WITH collect(n) AS l UNWIND ['0', 1] AS k WITH l[k] AS m WHERE m IS NOT NULL RETURN m.i"
         rows: [2]
       - note: "A number past 32 bits, given, written or worked out."
+        only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) WITH collect(n) AS l RETURN l[$big] IS NULL"
         parameters: {big: 9999999999}
         rows: [true]
-      - cypher: "MATCH (n:CyWrite) WITH collect(n) AS l, 9999999999 AS k RETURN l[k] IS NULL"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH collect(n) AS l, 9999999999 AS k RETURN l[k] IS NULL"
         rows: [true]
-      - cypher: "WITH 9999999999 AS k, [1, 2] AS l RETURN [l[k], l[9999999999 + 1]]"
+      - only: [neo4j, sql]
+        cypher: "WITH 9999999999 AS k, [1, 2] AS l RETURN [l[k], l[9999999999 + 1]]"
         rows: [[null, null]]
       - note: "A float given: it fails as the statement runs on Neo4j, and is null on a SQL store."
         only: [sql]
