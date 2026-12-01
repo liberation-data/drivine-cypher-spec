@@ -174,13 +174,9 @@ internal object LayoutJson {
         val graph = given["graph"]?.textValue() ?: throw IllegalArgumentException("A layout request gives the graph as a text.")
         val stamps = (given["stamps"] as? ArrayNode ?: throw IllegalArgumentException("A layout request gives the stamps as a list."))
             .map { row ->
-                val stamp = row as? ObjectNode ?: throw IllegalArgumentException("A layout request's stamp is a map.")
-                // StoreLayout reads a layout as an Int: a fraction, or a number past an Int's range, would be cut to another layout.
-                val layout = stamp["layout"]
-                require(layout == null || !layout.isNumber || layout.doubleValue().let { it % 1.0 == 0.0 && it >= Int.MIN_VALUE && it <= Int.MAX_VALUE }) {
-                    "A layout request's stamp gives its layout as a whole number: ${CypherJson.writeValueAsString(layout)}."
-                }
-                plain(stamp)
+                // Its layout as the store holds it: one that is no layout, a fraction or past an Int's range among them, is the
+                // verdict's to refuse by name (liberation-data/drivine-cypher-spec#479), as on a JVM host, not the request's.
+                plain(row as? ObjectNode ?: throw IllegalArgumentException("A layout request's stamp is a map."))
             }
         val foreign = given["foreignNodes"]?.takeIf { it.isBoolean }?.booleanValue()
             ?: throw IllegalArgumentException("A layout request gives foreignNodes as true or false.")

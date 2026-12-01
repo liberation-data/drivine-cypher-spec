@@ -1,6 +1,7 @@
 package org.drivine.cypher.store.marker
 
 import org.drivine.DrivineInternalApi
+import org.drivine.cypher.json.jvmDoubleText
 import org.drivine.cypher.store.OracleSql
 import org.drivine.cypher.store.PostgresSql
 import org.drivine.cypher.store.SqliteSql
@@ -179,11 +180,15 @@ object StoreLayout {
         else -> null
     }
 
-    /** A stamp's unreadable `layout` as a message names it: a text quoted, a whole number written whole on every target. */
+    /** A stamp's unreadable `layout` as a message names it, alike on every target: a text quoted, a whole number written whole, any other double as the JVM writes it. */
     internal fun shownLayout(value: Any?): String = when (value) {
         is String -> "'$value'"
         is Int, is Long, is Short, is Byte -> value.toString()
-        is Number -> value.toDouble().let { if (it == kotlin.math.floor(it) && kotlin.math.abs(it) < 1e18) it.toLong().toString() else value.toString() }
+        is Number -> value.toDouble().let {
+            if (it == kotlin.math.floor(it) && kotlin.math.abs(it) < 1e18) it.toLong().toString()
+            // A double past that, or with a fraction, as the JVM writes it: Kotlin/Wasm and Kotlin/Native write some otherwise.
+            else if (value is Double) jvmDoubleText(value) else value.toString()
+        }
         else -> value.toString()
     }
 

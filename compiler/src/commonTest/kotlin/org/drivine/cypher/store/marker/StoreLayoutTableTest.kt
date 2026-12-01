@@ -201,7 +201,9 @@ class StoreLayoutTableTest {
      */
     fun aStampOfNoLayoutIsRefusedNamingItAsStoredAndALayoutIsReadExactly() {
         for ((layout, shown) in listOf((1L shl 32) + 2 to "4294967298", 4294967298.0 to "4294967298", "4294967298" to "'4294967298'",
-            "two" to "'two'", 2.7 to "2.7", 0 to "0", -1L to "-1", "" to "''")) {
+            "two" to "'two'", 2.7 to "2.7", 0 to "0", -1L to "-1", "" to "''",
+            // Doubles past a whole long's text, or with a fraction, written as the JVM writes them: Kotlin/Wasm writes 1e23 otherwise.
+            1e23 to "1.0E23", 1.5e-7 to "1.5E-7", Double.NaN to "NaN", Double.NEGATIVE_INFINITY to "-Infinity", true to "true")) {
             val verdict = StoreLayout.verdict("POSTGRES", "g", listOf(mapOf("layout" to layout)), foreignNodes = false)
             assertTrue(verdict is StoreLayout.Verdict.Refuse, "$layout: $verdict")
             assertTrue(verdict.message.contains("has a store stamp whose layout is $shown, which is no layout Drivine writes"), verdict.message)

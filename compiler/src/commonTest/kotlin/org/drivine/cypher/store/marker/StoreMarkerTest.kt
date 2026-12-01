@@ -241,7 +241,10 @@ class StoreMarkerTest {
             val name = case["name"]!!.textValue()!!
             val id = case["store"]!!.textValue()!!
             val ddl = stores.getValue(id)
-            val stamps = case["stamps"]!!.map { stamp -> mapOf("layout" to stamp["layout"]?.takeUnless { it.isNull }?.longValue()) }
+            // Each layout as the store holds it, a number, a fraction or a text, as a host's reader gives it: one that is no layout is the verdict's to refuse (#479).
+            val stamps = case["stamps"]!!.map { stamp ->
+                mapOf("layout" to stamp["layout"]?.takeUnless { it.isNull }?.let { if (it.isTextual) it.textValue() else if (it.isIntegralNumber) it.longValue() else it.doubleValue() })
+            }
             val objects = case["objects"]?.map { mapOf("name" to it["name"]!!.textValue(), "type" to it["type"]?.textValue()) }.orEmpty()
             val verdict = StoreLayout.verdict(StoreStamp.engine(ddl), graph, stamps, case["foreignNodes"]!!.booleanValue(), objects, ddl)
             val expected = case["verdict"]!!
