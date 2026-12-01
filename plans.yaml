@@ -9640,9 +9640,6 @@ cases:
               - now: 1000000
                 actions:
                   - {execute: {statement: "DELETE FROM drivine_schema WHERE kind = 'UNIQUENESS_CONSTRAINT' AND label = 'Person' AND properties = '[\"first\",\"last\"]' AND to_regclass(object_name) IS NULL", purpose: "ALIASES"}}
-                  - {query: {listing: "constraints"}, rows: [{"kind": "UNIQUENESS_CONSTRAINT", "name": "Person_last_first_unique", "label": "Person", "details": {"form": 2}, "properties": ["last", "first"]}, {"type": "i", "table": "drivine_node", "where": "labels @> '[\"Person\"]'::jsonb", "method": "btree", "object": "drivine_uq2_personlastfirst_4c504a31", "unique": true, "columns": ["(props -> 'last'::text)", "(props -> 'first'::text)"], "opclasses": ["jsonb_ops", "jsonb_ops"]}]}
-              - now: 1000000
-                actions:
                   - {execute: {statement: "UPDATE drivine_schema SET details = jsonb_set(details, '{aliases}', '[\"person_full_name\"]'::jsonb) WHERE kind = 'UNIQUENESS_CONSTRAINT' AND label = 'Person' AND properties = '[\"last\",\"first\"]'", purpose: "ALIASES"}}
                   - {query: {release: "Uniqueness constraint over two properties, declared in the other order", at: "t1"}, rows: []}
               - now: 1000000

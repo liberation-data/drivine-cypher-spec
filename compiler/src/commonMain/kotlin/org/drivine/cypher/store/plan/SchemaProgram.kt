@@ -1221,23 +1221,26 @@ internal class SchemaProgram(
      * own order isn't that index's, so dropped by it, it stood; and, listed first, its record was read in place of the one made,
      * so a constraint just made was taken as not made, and an index was made whole at each ensure. Only one of this
      * version's form, under the name its record's order gives, as [org.drivine.cypher.store.ddl.StoreDdl.droppedIncomplete] drops one.
-     * Once for an item in a plan. Its record, which lists no index then, is forgotten once the item is made ([forgetReordered]).
+     * Once for a record in an ensure. Its record, which lists no index then, is forgotten once the item is made ([forgetReordered]).
      */
     private fun droppedReordered(spec: SchemaItemSpec): Boolean {
-        if (!store.ddl.buildsLeaveInvalidIndexes || spec.properties.size < 2 || spec in reordered) return false
+        if (!store.ddl.buildsLeaveInvalidIndexes || spec.properties.size < 2) return false
         val rows = listings[listingOf(spec)] ?: return false
+        val before = reordered[spec].orEmpty().map { (info, _) -> info.properties }
         val (records, objects) = rows.partition { (it as? Map<*, *>)?.containsKey(SqlStoreSchema.OBJECT) != true }
         val left = records.mapNotNull { row ->
             val info = (if (spec is ConstraintSpec) store.parseConstraintRows(listOf(row)) else store.parseIndexRows(listOf(row))).singleOrNull()
             info?.takeIf {
-                store.matchesIdentity(it, spec) && it.properties != spec.properties && store.isIncomplete(it) &&
+                store.matchesIdentity(it, spec) && it.properties != spec.properties && it.properties !in before && store.isIncomplete(it) &&
                     store.formOf(over(spec, it.properties), objects + listOf(row)) is ItemForm.Current
             }?.let { it to store.aliasesOf(row) }
         }.ifEmpty { return false }
         awaitTurn(spec)
-        ddlOnAQuietTable(left.flatMap { (info, _) -> store.ddl.droppedIncomplete(over(spec, info.properties)) })
-        reordered[spec] = left
-        for ((info, _) in left) {
+        for (record in left) {
+            val (info, _) = record
+            ddlOnAQuietTable(store.ddl.droppedIncomplete(over(spec, info.properties)))
+            // Kept as each is dropped: an ensure run again, as a deadlock at a later drop, lists this one no more.
+            reordered[spec] = reordered[spec].orEmpty() + record
             log(
                 LogLevel.INFO, if (spec is ConstraintSpec) CONSTRAINT_MANAGER else INDEX_MANAGER,
                 "Dropped $engine ${spec.kind} on ${spec.label}${info.properties}, recorded over its properties in another order than declared: " +
@@ -1257,22 +1260,25 @@ internal class SchemaProgram(
 
     /**
      * Forgets each record of [spec]'s item whose index [droppedReordered] dropped, once [result] says the item is there, and
-     * gives the item's own record its aliases. One another session has built again since is kept, as it is in use.
-     * Where the item isn't made, as its data refuses it, the record stays, listed no more: the ensure that makes it later gives
+     * gives the item's record its aliases: the one of [spec]'s order, or, where the item was found over another order still,
+     * that one. One another session has built again since is kept, as it is in use. Where no record of the item is listed
+     * (another session's build of it outlasted the wait, or only the index a recreate cut off built first holds it), or the
+     * item isn't made, as its data refuses it, the record stays, listed no more: the ensure that makes it later gives
      * its record no alias of that one's.
      */
     private fun forgetReordered(spec: SchemaItemSpec, result: EnsureResult) {
         val left = reordered[spec] ?: return
         if (result !is EnsureResult.Created && result !is EnsureResult.AlreadyMatching) return
         val ddl = store.ddl as? SqlStoreDdl ?: return
+        val listed = listingRows(listingOf(spec)).orEmpty().flatMap { row ->
+            (if (spec is ConstraintSpec) store.parseConstraintRows(listOf(row)) else store.parseIndexRows(listOf(row)))
+                .filter { store.matchesIdentity(it, spec) && !store.isIncomplete(it) }.map { it to store.aliasesOf(row) }
+        }
+        val (item, own) = listed.firstOrNull { (info, _) -> info.properties == spec.properties } ?: listed.firstOrNull() ?: return
+        reordered.remove(spec)
         for ((info, _) in left) ddl.forgottenUnbuilt(info.catalogItem)?.let(::updateRecord)
-        val carried = left.flatMap { it.second }.ifEmpty { return }
-        val row = listingRows(listingOf(spec)).orEmpty().firstOrNull { row ->
-            (if (spec is ConstraintSpec) store.parseConstraintRows(listOf(row)) else store.parseIndexRows(listOf(row))).any { it.properties == spec.properties && store.matchesIdentity(it, spec) }
-        } ?: return
-        val own = store.aliasesOf(row)
-        val aliases = (own + carried).distinct()
-        if (aliases != own) updateRecord(ddl.aliased(CatalogItem(spec.kind, spec.label, spec.properties, spec.effectiveName), aliases))
+        val aliases = (own + left.flatMap { it.second }).distinct()
+        if (aliases != own) updateRecord(ddl.aliased(item.catalogItem, aliases))
     }
 
     /**
