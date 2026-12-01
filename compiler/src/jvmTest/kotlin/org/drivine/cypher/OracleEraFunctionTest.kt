@@ -66,8 +66,7 @@ class OracleEraFunctionTest {
             assertTrue("JSON_QUERY(" in sql && "'\$[\$i]' PASSING" in sql, sql)
         }
         // So is one of a slice of it, by a number: the slice's key read by a text is read as before.
-        val sliced = stored("UNWIND [0, 1] AS k $moments RETURN l[0..2][k]").first
-        assertTrue(Regex("WHEN 'number' THEN CASE WHEN .{1,400}? THEN JSON_QUERY\\(").containsMatchIn(sliced), sliced)
+        assertTrue("WHEN 'number' THEN JSON_QUERY(" in stored("UNWIND [0, 1] AS k $moments RETURN l[0..2][k]").first)
         // A list whose items may be texts is read as before: of texts, of moments beside a text, stored, given or split.
         for (item in listOf("l[0]", "l[k]")) assertTrue(text in stored("UNWIND [0, 1] AS k MATCH (n:N) WITH k, collect(n.name) AS l RETURN $item").first, item)
         val texts = listOf(

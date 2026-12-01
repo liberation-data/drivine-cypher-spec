@@ -732,14 +732,6 @@ abstract class SqlCypherCompiler(
     /** Whether the JSON [json] is a whole number. */
     protected abstract fun integral(json: String): String
 
-    /**
-     * The item of the JSON value [json] at the number [index], as [element] reads it, where the statement doesn't know [index] to be
-     * an integer, and null where it is none: what [element] makes of a fraction, or of a number past the store's integers, is a
-     * failure or another item (drivine-cypher-spec#458). [list] where [json] is known to be a list or null.
-     */
-    protected open fun elementAt(json: String, index: String, items: Temporal?, list: Boolean): String =
-        "CASE WHEN ${integral(index)} THEN ${element(json, index, items)} END"
-
     /** The JSON [json] as text, where it is a string. */
     protected abstract fun text(json: String): String
 
@@ -1070,13 +1062,6 @@ abstract class SqlCypherCompiler(
 
     /** The items of the JSON list [json] as rows named [alias], whose item is [item] and whose place in the list, counted from 1, [itemNo]. */
     protected abstract fun elements(json: String, alias: String): String
-
-    /**
-     * The JSON value [json], which may be no list, as a list [elements] reads: a list as it is, null as no list, and any other
-     * value a list of one, as Neo4j reads one in an `IN`, a quantifier or a list comprehension (drivine-cypher-spec#457). As
-     * it is, where the store's [elements] read it so.
-     */
-    protected open fun asList(json: String): String = json
 
     /** [elements] of the JSON list [json] that the statement makes hold temporal values at any depth, as Oracle reads them apart: see its own. */
     protected open fun temporalElements(json: String, alias: String) = elements(json, alias)
@@ -2231,8 +2216,6 @@ abstract class SqlCypherCompiler(
             val passed = projection.items.map { it.expression to it.name } +
                 if (projection.star) select.scope.keys.filter { key -> projection.items.none { it.name == key } }.map { Expression.Variable(it) to it } else emptyList()
             for ((expression, name) in passed) {
-                (if (expression is Expression.Variable) carriedKind(expression, select.scope) else (expression as? Expression.Parameter)?.let { givenKind(it, select.scope) })
-                    ?.let { kind -> (next.scope[name] as? Value.Json)?.let { carriedKinds[it.sql] = kind } }
                 val tree = when (expression) {
                     is Expression.Variable -> (select.scope[expression.name] as? Value.Json)?.let { unwoundGiven[it.sql] }
                     is Expression.Parameter -> parameterTree(expression.name)?.let { JsonNodeFactory.instance.arrayNode().add(it) }
@@ -3020,13 +3003,13 @@ abstract class SqlCypherCompiler(
         /**
          * The node or the relationship at [at] in [entities]: its id read from the list, and its columns from its row,
          * so it is compared by its id as a node bound by a pattern is. Null where the list has no such item, or [at] is null.
-         * Where [at] may be no integer ([tested]), it is null for one that isn't: SQLite read a text as 0 and a float or a truth
-         * value as an integer, and gave that item (liberation-data/drivine-cypher-spec#232). Neo4j fails it, but only for a row its
-         * other conditions leave, so a store, which orders conditions as it likes, doesn't (#458).
+         * Where [at] may be no integer ([tested]), it fails the statement as Neo4j fails a list indexed by a text, a float or a
+         * truth value: SQLite read a text as 0 and a float or a truth value as an integer, and gave that item
+         * (liberation-data/drivine-cypher-spec#232).
          */
         private fun entityAt(entities: Value.Entities, at: String, tested: Boolean): Value {
             val item = if (!tested) element(entities.ids, at) else shared(at) { (a) ->
-                "CASE WHEN ${typeOf(a)} = 'number' THEN ${elementAt(entities.ids, a, null, list = true)} END"
+                "CASE WHEN ${integral(a)} OR ${isJsonNull(a)} THEN ${element(entities.ids, a)} ELSE ${scalar(textFailure(TEXT_INDEX_OF_LIST, typeOf(a)))} END"
             }
             val id = idOf(item, null)
             val row = alias(if (entities.relationships) "e" else "n")
@@ -3067,7 +3050,7 @@ abstract class SqlCypherCompiler(
             // Of null, null, as in Cypher, and not an empty list.
             return Value.Json(
                 shared(list) { (items) ->
-                    "CASE WHEN NOT ${isJsonNull(items)} THEN (SELECT ${aggregateList(projection, itemNo(name))} FROM ${itemsRead(listed, comprehension.list, items, name)}$filter) END"
+                    "CASE WHEN NOT ${isJsonNull(items)} THEN (SELECT ${aggregateList(projection, itemNo(name))} FROM ${elementsOf(listed, items, name)}$filter) END"
                 },
                 ordered = true,
                 items = if (projected != null) (projected as? Value.Json)?.temporal else itemsOf(listed),
@@ -4666,14 +4649,12 @@ abstract class SqlCypherCompiler(
 
         /**
          * Whether [shared] binds a value in what [work] compiles, the names it takes, the functions it declares and the nodes it notes
-         * as [anchored] given back: a name taken again later may be another node's, found by nothing but its key, or another
-         * variable's, of no kind a parameter gives it ([carriedKinds]).
+         * as [anchored] given back: a name taken again later may be another node's, found by nothing but its key.
          */
         private fun binds(work: () -> Unit): Boolean {
             val (wasCounter, wasShares, wasBindings) = Triple(counter, shares, sharedBindings)
             val wasFunctions = functions.size
             val wasAnchored = anchored.toSet()
-            val wasCarried = carriedKinds.keys.toSet()
             try {
                 work()
                 return sharedBindings > wasBindings
@@ -4683,7 +4664,6 @@ abstract class SqlCypherCompiler(
                 sharedBindings = wasBindings
                 functions.subList(wasFunctions, functions.size).clear()
                 anchored.retainAll(wasAnchored)
-                carriedKinds.keys.retainAll(wasCarried)
             }
         }
 
@@ -5181,37 +5161,33 @@ abstract class SqlCypherCompiler(
                     // of one collect gathers in this query, its properties, for a store reads no aggregate from a subquery. A
                     // pattern comprehension gathers its properties too, but in a subquery of its own, so its item is read by id.
                     listed is Value.Entities && !contains(expression.subject, ::isAggregate) ->
-                        entityAt(listed as Value.Entities, at, !wholeIndex(known))
+                        entityAt(listed as Value.Entities, at, givenKind(index, scope) != Value.Known.INTEGER)
                     // An item of a list that holds a node or a relationship holds it by identity too: see [Value.Json.identity].
-                    known is Number -> {
-                        // Of a list or a value read untested, as the list it may be; else where it is a list: see [listItem].
-                        val whole = wholeIndex(known)
-                        val item = when {
-                            subjectKind != Value.Known.LIST && !untested -> listItem(subject(), at, whole)
-                            whole -> element(subject(), at, itemsOf(listed))
-                            else -> elementAt(subject(), at, itemsOf(listed), list = subjectKind == Value.Known.LIST)
-                        }
+                    known is Number -> (if (subjectKind == Value.Known.LIST || untested) element(subject(), at, itemsOf(listed)) else listItem(subject(), at)).let { item ->
                         Value.Json(
                             item, temporal = itemsOf(listed), items = itemItemsOf(listed), entries = itemEntriesOf(listed),
-                            identity = identityOf(listed, item, true) { if (whole) element(it, at) else elementAt(it, at, null, list = false) },
+                            identity = identityOf(listed, item, true) { element(it, at) },
                             list = holdsLists(listed), text = holdsTexts(listed), temporals = itemTemporalsOf(listed), jsonNull = !isFlat(listed),
                         )
                     }
                     else -> {
                         // The identity a list of nodes keeps beside it is read as the item is, with no kind tested: it is a list.
                         fun item(list: String, tested: Boolean) = shared(list, at) { (map, key) ->
-                            // A key of another kind than the subject's is null: see [listItem].
+                            // Of a subject whose kind is known, the key of the other kind fails with no test of its kind, but
+                            // only where it is there: a node an OPTIONAL MATCH didn't find, or a list split from null, read by
+                            // any key is null, as in Neo4j.
+                            fun unlessNull(message: String) = "CASE WHEN NOT ${isJsonNull(map)} THEN ${scalar(failureOf(message, typeOf(key), map))} END"
                             val byNumber = when {
-                                !tested || subjectKind == Value.Known.LIST || untested -> elementAt(map, key, itemsOf(listed), list = tested && subjectKind == Value.Known.LIST)
-                                subjectKind == Value.Known.MAP -> null
-                                else -> listItem(map, key, whole = false)
+                                !tested || subjectKind == Value.Known.LIST || untested -> element(map, key, itemsOf(listed))
+                                subjectKind == Value.Known.MAP -> unlessNull(NUMBER_KEY_OF_MAP)
+                                else -> listItem(map, key)
                             }
                             val byText = when {
                                 !tested || subjectKind == Value.Known.MAP || untested -> keyed(map, key)
-                                subjectKind == Value.Known.LIST -> null
+                                subjectKind == Value.Known.LIST -> unlessNull(TEXT_INDEX_OF_LIST)
                                 else -> mapEntry(map, key)
                             }
-                            listOfNotNull(byNumber?.let { "WHEN 'number' THEN $it" }, byText?.let { "WHEN 'string' THEN $it" }).joinToString(" ", "CASE ${typeOf(key)} ", " END")
+                            "CASE ${typeOf(key)} WHEN 'number' THEN $byNumber WHEN 'string' THEN $byText END"
                         }
                         // Of a node or a relationship the statement deleted, a failure, as a read of a property by name is (drivine4j#420).
                         readOfDeleted(listed, item(subject(), tested = true)).let { taken ->
@@ -5356,7 +5332,7 @@ abstract class SqlCypherCompiler(
                     if (listed is Value.Entities) shared(listed.ids) { (ids) -> entityItems(ids, listed.relationships, name).let { (from, item) -> quantified(from, item, "$ids IS NULL") } }
                     else shared(comparable(json(listed))) { (items) ->
                         val item = Value.Json(item(name), temporal = itemsOf(listed), temporals = itemTemporalsOf(listed), known = itemsKind(expression.list, scope))
-                        quantified("FROM ${itemsRead(listed, expression.list, items, name)}", item, isJsonNull(items))
+                        quantified("FROM ${elementsOf(listed, items, name)}", item, isJsonNull(items))
                     }
                 )
             }
@@ -5415,9 +5391,6 @@ abstract class SqlCypherCompiler(
             is Expression.Unary -> (index.operand as? Expression.Literal)?.value?.takeIf { index.operator == Expression.Unary.Operator.NEGATE && it is Number }
             else -> null
         }
-
-        /** Whether [known], an index's value, is an integer a list may have an item at: one past 32 bits, which no list has, fails Postgres's cast. */
-        private fun wholeIndex(known: Any?) = Value.Known.of(known) == Value.Known.INTEGER && (known as Number).toLong() in Int.MIN_VALUE..Int.MAX_VALUE
 
         /**
          * The divisor [b] of [binary], `/` or `%`, as a float where the statement may work NaN or an infinity out
@@ -5483,47 +5456,36 @@ abstract class SqlCypherCompiler(
          * Neo4j refuses it; where the subject's kind is left open, it is compiled as before. An index given as a parameter is of
          * its value's kind ([givenKind]): the statement is compiled for each call, and its SQL is already made by that value, a
          * text read as a property and a number as an item, so one of the other kind would be read as neither. A subject given as
-         * a parameter is of its value's kind too, and a node or a relationship is read as a map (drivine4j#698). So is one a `WITH` carries. The subject's
+         * a parameter is of its value's kind too, and a node or a relationship is read as a map (drivine4j#698). The subject's
          * kind, where it is known, for the read to test no kind as it runs; null where it is left open.
          */
         private fun indexOfKind(index: Expression.Index, scope: Map<String, Value>): Value.Known? {
-            // A node or a relationship is read by a text, as a map is, and a list of them by an integer.
+            // A node or a relationship is read by a text, as a map is.
             val read = (index.subject as? Expression.Variable)?.let { scope[it.name] }
-            val subject = when (read) {
-                is Value.Node, is Value.Relationship -> Value.Known.MAP
-                is Value.Entities -> Value.Known.LIST
-                else -> plannedKind(index.subject, scope) ?: return null
-            }
+            val subject = (if (read is Value.Node || read is Value.Relationship) Value.Known.MAP else givenKind(index.subject, scope)) ?: return null
             val by = when (subject) {
                 Value.Known.LIST -> Value.Known.INTEGER
                 Value.Known.MAP -> Value.Known.TEXT
                 else -> throw CompilerException("${subject.noun.replaceFirstChar(Char::uppercase)} is not a list or a map, and is indexed as one, as in Neo4j.")
             }
-            val kind = plannedKind(index.index, scope) ?: return subject
+            val kind = givenKind(index.index, scope) ?: return subject
             if (kind != by) throw CompilerException("${subject.noun.replaceFirstChar(Char::uppercase)} is indexed by ${by.noun}, not ${kind.noun}, as in Neo4j.")
             return subject
         }
 
         /**
-         * The kind of [expression], a subject or an index, as Neo4j knows it when it plans the statement: the one the statement makes it,
-         * or a parameter's, given or carried. A float given as a parameter it doesn't refuse then, and fails only as a row is read.
+         * The item of the JSON [list] at the number [index], failing the statement where [list] is a map, a node or a
+         * relationship, as Neo4j fails a number key of one (drivine4j#698): a number read a map as a list, and Oracle's lax
+         * `$[0]` of an object is the object.
          */
-        private fun plannedKind(expression: Expression, scope: Map<String, Value>): Value.Known? =
-            givenKind(expression, scope)?.takeUnless { it == Value.Known.FLOAT && expression is Expression.Parameter } ?: carriedKind(expression, scope)
-
-        /**
-         * The item of the JSON [list] at the number [index], null where [list] is no list: Oracle's lax `$[0]` of an object is the
-         * object, and Postgres's of a number the number. Neo4j fails a number key of a map, a node or a relationship
-         * (drivine4j#698), but only for a row its other conditions leave, and a store orders conditions as it likes: a failure
-         * here failed statements Neo4j runs (drivine-cypher-spec#458). It is refused as the statement compiles where both kinds
-         * are known ([indexOfKind]).
-         */
-        private fun listItem(list: String, index: String, whole: Boolean): String = shared(list) { (l) ->
-            "CASE WHEN ${typeOf(l)} = 'array' THEN ${if (whole) element(l, index) else elementAt(l, index, null, list = true)} END"
+        private fun listItem(list: String, index: String): String = shared(list) { (l) ->
+            "CASE WHEN ${typeOf(l)} = 'object' THEN ${scalar(failureOf(NUMBER_KEY_OF_MAP, typeOf(index), l))} ELSE ${element(l, index)} END"
         }
 
-        /** The entry of the JSON [map] at the text [key], null where [map] is a list, as [listItem] is of a map. */
-        private fun mapEntry(map: String, key: String): String = shared(map) { (m) -> "CASE WHEN ${typeOf(m)} <> 'array' THEN ${keyed(m, key)} END" }
+        /** The entry of the JSON [map] at the text [key], failing the statement where [map] is a list, as Neo4j fails a text index of one (drivine4j#698). */
+        private fun mapEntry(map: String, key: String): String = shared(map) { (m) ->
+            "CASE WHEN ${typeOf(m)} = 'array' THEN ${scalar(failureOf(TEXT_INDEX_OF_LIST, typeOf(key), m))} ELSE ${keyed(m, key)} END"
+        }
 
         /**
          * The kind of [expression] where the statement makes it ([knownKind]) or a parameter gives it: a parameter's is its
@@ -5939,21 +5901,6 @@ abstract class SqlCypherCompiler(
 
         /** The items of the JSON list [json], the value [list], as rows named [alias]: by [temporalElements] where it holds temporal values at any depth. */
         private fun elementsOf(list: Value, json: String, alias: String) = elements(json, alias, temporal = holdsTemporals(list))
-
-        /**
-         * [elementsOf] the value [list], written as [written], read as a list ([asList]) where it isn't known to be one. One the
-         * statement makes a list may be JSON's null, as an item of `[['a'], null]` is: it is read as it is only where the SQL
-         * around it has tested it for null ([tested]), or it is a list of ids, whose null is SQL's.
-         */
-        private fun itemsRead(list: Value, written: Expression, json: String, alias: String, tested: Boolean = true) =
-            elementsOf(list, listRead(list, written, json, tested), alias)
-
-        /** The JSON [json] whose items [itemsRead] reads: as it is, or [asList]. */
-        private fun listRead(list: Value, written: Expression, json: String, tested: Boolean): String {
-            val known = list is Value.Entities || tested && (isList(list) || (list as? Value.Json)?.known == Value.Known.LIST) || written is Expression.ListLiteral ||
-                (written as? Expression.Function)?.name?.lowercase() in LIST_FUNCTIONS || (written as? Expression.Parameter)?.let { parameterTree(it.name)?.isArray } == true
-            return if (known) json else asList(json)
-        }
 
         /**
          * Whether the statement makes the list or map [list] hold, at any depth, temporal values, as its items or deeper: see
@@ -7301,13 +7248,6 @@ abstract class SqlCypherCompiler(
          */
         private val unwoundGiven = mutableMapOf<String, JsonNode>()
 
-        /** The kind of a parameter a `WITH` binds, as `WITH ${'$'}m AS m`, and passes on, by the variable's SQL: see [passedGiven], [carriedKind]. */
-        private val carriedKinds = mutableMapOf<String, Value.Known>()
-
-        /** The kind of the parameter [expression] is a variable a `WITH` binds to; null where it is none, or a float, which Neo4j types no parameter as. */
-        private fun carriedKind(expression: Expression, scope: Map<String, Value>): Value.Known? =
-            (expression as? Expression.Variable)?.let { (scope[it.name] as? Value.Json)?.let { value -> carriedKinds[value.sql] } }?.takeIf { it != Value.Known.FLOAT }
-
         /** [expression] as the JSON it is, where the statement gives the whole of it ([unwoundGiven]); null where it doesn't. */
         private fun givenTree(expression: Expression): JsonNode? = when (expression) {
             is Expression.Parameter -> parameterTree(expression.name) ?: NullNode.instance
@@ -7550,8 +7490,8 @@ abstract class SqlCypherCompiler(
                 else -> equals(item, value)
             }
             /** Whether an item of the list [l], read as [i], is equal to the value [v], and [v] meets the store's test where it has one. */
-            fun found(l: String, v: String, i: String, tested: Boolean = true): String {
-                val exists = "EXISTS (${predicateQuery("SELECT 1 FROM ${itemsRead(right, binary.right, l, i, tested)} WHERE ${matches(item(i), v)}")})"
+            fun found(l: String, v: String, i: String): String {
+                val exists = "EXISTS (${predicateQuery("SELECT 1 FROM ${elementsOf(right, l, i)} WHERE ${matches(item(i), v)}")})"
                 return test?.let { "(${it(v)} AND $exists)" } ?: exists
             }
             val within = isFlat(right)
@@ -7565,11 +7505,9 @@ abstract class SqlCypherCompiler(
                 val i = alias("i")
                 // But JSON's null is equal as JSON to an item that is, so a value that may be JSON's null (not a property read from
                 // the store, which is SQL's null where it is not there) is in a list that may hold a null only where it is not null.
-                // A list that may be JSON's null, read as a list of it (see asList), may hold a null too, though a list it is holds none.
-                val ofNull = !present(binary.right) && idKey(binary.left, scope) == null && !stored(binary.right, scope) && listRead(right, binary.right, list, tested = false) != list
-                val nullable = (!within || ofNull) && id == null && !present(binary.left) && !stored(binary.left, scope) && holdsNull("x") != null
-                if (!nullable) return if (test == null) found(list, x, i, tested = false) else sharedCompared(list, x) { (l, v) -> found(l, v, i, tested = false) }
-                return sharedCompared(list, x) { (l, v) -> "(${found(l, v, i, tested = false)} AND NOT ${isJsonNull(v)})" }
+                val nullable = !within && id == null && !present(binary.left) && !stored(binary.left, scope) && holdsNull("x") != null
+                if (!nullable) return if (test == null) found(list, x, i) else sharedCompared(list, x) { (l, v) -> found(l, v, i) }
+                return sharedCompared(list, x) { (l, v) -> "(${found(l, v, i)} AND NOT ${isJsonNull(v)})" }
             }
             // A value that may be null, in a list that is not and holds none: in where an item is equal, null where the value is
             // null, else not, written so the store still answers the first as it did, as a semi-join.
@@ -7583,7 +7521,7 @@ abstract class SqlCypherCompiler(
                 if (!present(binary.right)) cases += "WHEN ${isJsonNull(l)} THEN NULL"
                 // Null is compared with each item, and is in no empty list.
                 if (!present(binary.left)) cases += "WHEN ${isJsonNull(v)} THEN " +
-                    if (filled) "NULL" else "CASE WHEN EXISTS (${predicateQuery("SELECT 1 FROM ${itemsRead(right, binary.right, l, j)}")}) THEN NULL ELSE FALSE END"
+                    if (filled) "NULL" else "CASE WHEN EXISTS (${predicateQuery("SELECT 1 FROM ${elementsOf(right, l, j)}")}) THEN NULL ELSE FALSE END"
                 // Beside items the statement gives, the answer where none is equal is known here (see givenItemsDecided): a
                 // stored text past 32 KB, taken out as JSON to read its nulls, closed Oracle's session (#475).
                 if (items != null && givenItemsDecided) {
@@ -7596,7 +7534,7 @@ abstract class SqlCypherCompiler(
                 if (!(within && whole)) {
                     val k = alias("i")
                     val undecided = if (id != null) isJsonNull(item(k)) else "(${nullableEquals(item(k), v, equals)}) IS NULL"
-                    cases += "WHEN EXISTS (${predicateQuery("SELECT 1 FROM ${itemsRead(right, binary.right, l, k)} WHERE $undecided")}) THEN NULL"
+                    cases += "WHEN EXISTS (${predicateQuery("SELECT 1 FROM ${elementsOf(right, l, k)} WHERE $undecided")}) THEN NULL"
                 }
                 "CASE ${cases.joinToString(" ")} ELSE FALSE END"
             }
@@ -8714,11 +8652,11 @@ abstract class SqlCypherCompiler(
         /** How many lists deep `toString()` writes a list read as the statement runs: see `itemText`. */
         const val TEXT_DEPTH = 3
 
-        /** The functions that give a list, or null, whatever they are given. */
-        private val LIST_FUNCTIONS = setOf("labels", "keys", "range", "split")
-
         /** What `toInteger()` of a list fails with as the statement runs, before the kind of JSON the list is, as Neo4j fails it (drivine4j#420). */
         const val INTEGER_OF_LIST = "toInteger() takes a truth value, an integer, a float or a text, not a list, as in Neo4j. Its JSON is an"
+
+        /** What a map, a node or a relationship read by a number fails with, before its kind: see listItem. */
+        const val NUMBER_KEY_OF_MAP = "A map, a node or a relationship is read by a text key, as in Neo4j, not a"
 
         /** Why a pattern of `=~` worked out as the statement runs is refused on Oracle where it writes a group of its own syntax: see `refusedComputed`. */
         const val COMPUTED_CONSTRUCT = "A regular expression worked out as the statement runs writes a group of its own syntax, (?…), which Oracle answers as Java does only in a pattern the statement gives, written or bound (drivine-cypher-spec#242):"
@@ -8728,6 +8666,9 @@ abstract class SqlCypherCompiler(
 
         /** Why `+`, `-`, `*` or `/` of a temporal value whose kind the statement doesn't know fails as it runs: see `temporalRefused`. */
         const val TEMPORAL_ARITHMETIC = "Arithmetic on a temporal value read from the store, of a kind the statement doesn't know, isn't compiled to SQL yet (drivine4j#418):"
+
+        /** What a list read by a text fails with, before its kind: see mapEntry. */
+        const val TEXT_INDEX_OF_LIST = "A list is indexed by an integer, as in Neo4j, not a"
 
         /** What `round()` fails with, as Neo4j fails it, a precision below 0 or past [MAX_COUNT]. */
         const val PRECISION_OUT_OF_RANGE = "round() takes a precision from 0 to 2147483647, as in Neo4j."

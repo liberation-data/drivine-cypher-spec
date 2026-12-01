@@ -181,14 +181,6 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     override fun element(json: String, index: String) = "($json -> CAST($index #>> '{}' AS int))"
 
-    /**
-     * A list's by a path, which is null where its step is no integer, or is past an `int`, with no test: a regular expression's
-     * test made an index read up to 70% slower. A map's path would read the key of those digits, so a value that may be one is
-     * read by [element], of a number of nine digits or fewer, which is read once for it.
-     */
-    override fun elementAt(json: String, index: String, items: Temporal?, list: Boolean) =
-        if (list) "($json #> ARRAY[$index #>> '{}'])" else "($json -> CASE WHEN ($index #>> '{}') ~ '^-?[0-9]{1,9}$' THEN CAST($index #>> '{}' AS int) END)"
-
     override fun keyed(json: String, key: String) = "$json -> ${escapedKey("($key #>> '{}')")}"
 
     /** The test a partial index over the label's nodes is made with: see [PostgresSql.holdsLabel]. */
@@ -244,14 +236,6 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     }
 
     override fun elements(json: String, alias: String) = "jsonb_array_elements($json) WITH ORDINALITY $alias (item, item_no)"
-
-    /**
-     * Put after an empty list, a list is as it is, and any other value a list of one: `jsonb_array_elements` fails the statement
-     * for a value that is no list, and Postgres may read it for a row another condition leaves out. A value tested by its kind
-     * instead is read once for each time it is named, which made a wide row's read half as slow again. JSON's null is a list of
-     * null, which a reader of one that may be null tests beside.
-     */
-    override fun asList(json: String) = "'[]'::jsonb || ($json)"
 
     override fun itemAt(json: String, index: Int) = "($json -> $index)"
 
