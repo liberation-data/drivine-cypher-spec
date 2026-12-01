@@ -478,6 +478,22 @@ table outgrows the cache, each check is a read and a write of the disk. At scale
 that took the load from 1,870 s to 219 s. Made again at the end, the foreign keys check every relationship, so one with
 no node at an end fails the import there. The staging tables are temporary, and dropped at the commit.
 
+A library with no Kotlin types asks the module's JSON entry for the statements (drivine-cypher-spec#435):
+
+```json
+{"bulkStatements": {"store": "postgres", "graph": "g",
+  "nodes": [{"label": "Person", "key": "id"}],
+  "relationships": [{"from": {"label": "Person", "key": "id"}, "to": {"label": "Repo", "key": "$slug"}}],
+  "maintenanceMegabytes": 1024}}
+```
+
+It is answered with the statements `bulk.yaml` pins, by their names. The statements every import runs come once.
+`takenKeys` and `makeNodes` come in `nodes`, one entry for each of the request's. `ambiguousKeys`, `findEnds`,
+`missingEnds`, `makeEdges` and `relink` come in `relationships`, likewise. The library runs them in `bulk.yaml`'s order and
+does the `COPY` itself. `nodes` and `relationships` may be left out, and `maintenanceMegabytes` is 1024 where it is. A
+store other than Postgres, or a key the request doesn't know, is answered with an error. `bulk.yaml`'s `json` pins the
+request and what is refused.
+
 ## The schema plan
 
 A schema manager decides, from what a store says, what to make, drop, recreate and record, and what to report: drivine4j's `SchemaManager`, `IndexManager` and `ConstraintManager`. The compiler's module (`org.drivine.cypher.store.plan`) decides it once for every library, as a planner with no store: `SchemaPlanner(store, markers)`, whose `start(request, now)` and `resume(state, outcomes, now)` each give a round of actions for the library to run, or the plan done and its report. `plans.yaml` pins its decisions: drivine4j's, the reference, captured from its managers over a scripted store, with no store, for the design's cases 1 to 29 (drivine-cypher-spec#135), and the module's own for case 30, the form check, and case 31, the safe recreate of a uniqueness constraint (whose Oracle, Postgres and SQLite listings and errors are captured from each store), and for the public `IndexManager` and `ConstraintManager` calls (`item`). The module's tests check the planner gives them, round by round, on every target.
