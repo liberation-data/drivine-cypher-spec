@@ -259,6 +259,9 @@ class VectorAmongAfterTest {
         for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) {
             val cypher = plan(store, request(labels = listOf("Doc", "Chunk"))).cypher!!
             assertTrue("MATCH (seed:Doc:Chunk)\n" in cypher && "  MATCH (n:Doc:Chunk)\n" in cypher, "${store.id}:\n$cypher")
+            // A name's own line break and spaces are kept in each MATCH, FalkorDB's that keeps the ids first among them.
+            val broken = plan(store, request(labels = listOf("Do\n                   c"))).cypher!!
+            assertEquals(if (store == SearchStore.FALKORDB) 3 else 2, broken.split(":`Do\n                   c`)").size - 1, "${store.id}:\n$broken")
         }
     }
 

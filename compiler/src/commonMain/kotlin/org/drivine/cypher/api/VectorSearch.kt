@@ -34,8 +34,8 @@ import org.drivine.schema.SimilarityFunction
 data class VectorIndex(val dimensions: Int? = null, val name: String? = null)
 
 /**
- * A search among ids: for each root among [ids] that holds the embedding, its nearest among the others. By cosine, on a SQL
- * store, a root whose embedding has no length, all zeros, is left out, as a seed and as a neighbour.
+ * A search among ids: for each root among [ids] that holds the embedding, its nearest among the others. By cosine a
+ * root whose embedding has no length, all zeros, is left out, as a seed and as a neighbour, on every store (#409).
  *
  * @param ids the roots' ids; a repeat is dropped, as drivine4j's `loadNearestAmong` drops it. On a SQL store each is the id's
  *   JSON as the node holds it (`StoreValues.text`), as a lookup by id is given it, and a root is found as that lookup finds it,
@@ -623,6 +623,7 @@ object VectorSearch {
      * differ in size has no score, and an embedding of no length none by cosine, as on the SQL stores. FalkorDB refuses a pair
      * of two sizes, as its index does, and tells an embedding of no length only from its text ([storedLength]), so there the
      * ids of the roots that have one are kept first, in their order, each root's text made once and not at each pair (#409).
+     * They are kept by id: of two nodes of one id, one with a length, both are measured there.
      */
     private fun graphAmongEveryPair(store: SearchStore, request: VectorRequest, among: VectorAmong, scope: SearchParameters): VectorPlan {
         val labels = request.labels.joinToString(":") { CypherNames.identifier(it) }
@@ -653,7 +654,7 @@ object VectorSearch {
             |WITH DISTINCT $POS, $SEED_ID
             |ORDER BY $POS
             |WITH collect($SEED_ID) AS $IDS
-            """.trimIndent().trim()
+            """.trim()
         } ?: "|WITH $ids AS $IDS"
         val cypher = """
             $kept
