@@ -202,7 +202,7 @@ internal object LayoutJson {
         }
     }
 
-    /** [node], a map of plain values (texts, numbers, truth values, null), as a Kotlin map. */
+    /** [node], a map of plain values (texts, numbers, truth values, null; a map or a list kept as its node), as a Kotlin map. */
     private fun plain(node: ObjectNode): Map<String, Any?> = node.properties().associate { (key, value) ->
         key to when {
             value.isNull -> null

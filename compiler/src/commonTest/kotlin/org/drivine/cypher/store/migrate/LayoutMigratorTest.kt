@@ -404,6 +404,18 @@ class LayoutMigratorTest {
     }
 
     @Test
+    /** A graph whose stamp is of no layout, as judged, is refused, never migrated as layout 1's on the guess (liberation-data/drivine-cypher-spec#479). */
+    fun aGraphWhoseStampIsOfNoLayoutIsRefusedNotMigrated() {
+        for (layout in listOf<Any>("two", 2.7, 0L, (1L shl 32) + 1)) {
+            val store = store().apply { stampValue = layout }
+            val report = migrate(store, MigrationRequest(declarations, batchSize = 2))!!
+            assertEquals(Status.REFUSED, report.status, "$layout: ${report.message}")
+            assertTrue(report.message!!.contains("which is no layout Drivine writes"), "$layout: ${report.message}")
+            assertTrue(store.rewrites.isEmpty() && store.checkpoint == null, "$layout: nothing written, no checkpoint made")
+        }
+    }
+
+    @Test
     fun aGraphOfThisLayoutOrOfNoValuesHasNothingToMigrate() {
         val current = Store(store().rows[Table.NODES]!!, emptyMap(), stampLayout = 2)
         assertEquals(Status.CURRENT, migrate(current, MigrationRequest(declarations))!!.status)
