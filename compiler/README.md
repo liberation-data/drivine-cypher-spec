@@ -253,7 +253,9 @@ every pair. `among` is
 `loadNearestAmong` searches them. On a SQL store each id is its JSON as the node holds it, as a lookup by id is given it:
 the roots are found as that lookup finds them, through the index over the id (`IdSql.hasIdIn`), each joined to its place
 by the index's own expressions, and each id is read back as `IdSql.keyText` reads it, a temporal id as its tag's text
-(drivine4j#868). On a graph engine each id is its text, so only a text id is found there (#422).
+(drivine4j#868). On a graph engine each id is the value the node holds, bound as a lookup by id binds it (over JSON
+a text, a number, `true` or `false`, or a tagged float or temporal value), so an id of any kind is found, and a number's is
+not found by its text (#422).
 
 `neighbours` is `AmongNeighbours.All`, every other root (as when it's left out), or `AmongNeighbours.After`, only the roots
 after each root in the ids, so each pair comes back once, under the root given first (#406). The direction is kept before
@@ -284,13 +286,11 @@ order (numbers by value, text by code point, temporals by time), and every store
   missed. SQLite makes no index, and measures every pair either way.
 
 Of two neighbours that score exactly alike, the one placed first among the ids comes first (#412): on a SQL store by each
-root's place, then its `nid`; on a graph engine by `_next` where every pair is measured; and through the index on Neo4j
-and Memgraph by each hit's place, read from a map of each id's place bound as a parameter: a hit whose id is no text,
-which a map can't be read by on any engine, has no place, and is no root. The map is read through a variable bound once,
-as Memgraph copies a parameter at each row that reads it. FalkorDB through the index binds no such map: a FalkorDB client
-writes a map parameter's keys into the statement, and each library refuses some (TypeScript's any that is no plain name),
-so it keeps the roots by id and orders by score alone, a tie as its index gives it (#416). That path is approximate,
-and warned of, anyway. Neo4j and FalkorDB score in float32, so
+root's place, then its `nid`; on a graph engine by `_next` where every pair is measured; and through the index by
+each hit's place: the hits, and each root itself with its place, are grouped by node, so a hit that is a root has its
+place whatever kind its id is, and one that is none has none, and is left out (#422). No map keyed by the ids is bound, which
+a FalkorDB client wouldn't take (#416), and a row carries its root alone through the index's `CALL`, as Memgraph copies
+what a row carries there: 1000 ids with `searchK` 20 took 5.3 s with the map of their places, and take 0.2 s. Neo4j and FalkorDB score in float32, so
 two pairs that tie in exact arithmetic need not tie on every store: only an exact tie is decided so.
 
 On a SQL store the embedding, and an among search's `idProperty`, are read at the key store layout 2 holds the property
@@ -321,10 +321,7 @@ under, `$$e` for a name `$e` that begins with `$` (`ValueLayout.escape`), as the
   By cosine, on a SQL store, a root whose embedding has no length is left out, as a seed and as a neighbour (#160).
 - `parameters` are named `_cy_vec1`, `_cy_vec2`, …, with the compiler's reserved prefix. The query vector is not among
   them: `vector` names the parameter the library binds it as, as it binds a list, so a long vector doesn't pass through
-  the module. Through the index on Neo4j and Memgraph, a search among ids also binds a map of each id's text to its place
-  among the ids, counted from 0, which orders a tie and keeps each hit by its place (#412): its keys are the ids, any text,
-  so the library binds it as a map of those keys as given, and over JSON one whose key starts with `$` comes back as
-  `{"$map": {…}}`, as any map does. `indexK` is how many the index is asked for: `searchK`, or where it is left out `topK` on a nearest search;
+  the module. `indexK` is how many the index is asked for: `searchK`, or where it is left out `topK` on a nearest search;
   0 on a search among ids that measures every pair, which asks no index.
 - `timeoutMillis`, on FalkorDB, is the timeout the library runs the statement under, as `GRAPH.QUERY`'s `TIMEOUT`.
   `VectorSearch.FALKORDB_AMONG_TIMEOUT_MILLIS`, 300 000, is given to a search among ids that measures every pair. It is a
@@ -371,7 +368,8 @@ SQL entries of a nearest search by cosine were edited by a script to leave out a
 Neo4j's cosine index does, and the 40 of a search among ids by cosine to leave out a root with one (#160), which drivine4j
 at that commit does not. The 70 SQL entries of a search among ids were edited by a script to read each root's place
 among the ids and break a tie of two scores by place, then `nid`, and Neo4j's and Memgraph's 32 to bind each id's place as a
-map, `_cy_vec2`, the later parameters numbered on, and keep and order each hit by its place, where its id is text (#412). The 70 SQL entries of a search among ids were then edited by a script to find each root
+map (#412). The graph engines' 48 were then edited by a script to find each hit's place by its node, the later parameters
+numbered back, and to bind no map (#422, #416). The 70 SQL entries of a search among ids were then edited by a script to find each root
 through the index over its id (`IdSql.hasIdIn`, on Oracle hinted `NO_COALESCE_SQ`), join it to its place by the index's
 own expressions, the ids read as each id's JSON, and read each id back as `IdSql.keyText` reads it (drivine4j#868). No
 other edit was made. `VectorSearchGoldenTest` checks

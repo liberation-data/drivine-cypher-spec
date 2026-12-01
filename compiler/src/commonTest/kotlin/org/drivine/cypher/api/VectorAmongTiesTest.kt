@@ -6,8 +6,7 @@ import kotlin.test.assertTrue
 
 /**
  * Of two neighbours that score alike in a search among ids, the one placed first among the ids comes first, on every store
- * and every way the search goes but FalkorDB through the index, where the index's own order decides
- * (liberation-data/drivine-cypher-spec#412, #416): the library gives the ids in its id type's own order, so the tie goes by
+ * and every way the search goes (liberation-data/drivine-cypher-spec#412, #416): the library gives the ids in its id type's own order, so the tie goes by
  * that order, not by which node a store wrote first. `among.yaml`'s case "A tie" pins it.
  */
 @OptIn(org.drivine.DrivineInternalApi::class)
@@ -43,40 +42,30 @@ class VectorAmongTiesTest {
         for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) for (neighbours in listOf(AmongNeighbours.All, AmongNeighbours.After)) {
             val exact = plan(store, request(neighbours)).cypher!!
             assertTrue("  ORDER BY _score DESC, _next\n" in exact, "${store.id} $neighbours:\n$exact")
-            if (store == SearchStore.FALKORDB) continue
             val indexed = plan(store, request(neighbours, searchK = 20))
             val cypher = indexed.cypher!!
             assertTrue("\nORDER BY _score DESC, _place\n" in cypher, "${store.id} $neighbours:\n$cypher")
-            // The places are read through a variable bound once: Memgraph copies a parameter at each row that reads it.
-            assertTrue(cypher.startsWith("WITH \$_cy_vec2 AS _places\n") && cypher.split("\$_cy_vec2").size == 2, cypher)
-            assertEquals(mapOf("a" to 0, "b" to 1, "c" to 2), indexed.parameters["_cy_vec2"], store.id)
+            // The ids are read through a variable bound once: Memgraph copies a parameter at each row that reads it.
+            assertTrue(cypher.startsWith("WITH \$_cy_vec1 AS _ids\n") && cypher.split("\$_cy_vec1").size == 2, cypher)
         }
     }
 
     @Test
-    fun throughTheIndexAHitWhoseIdIsNoTextHasNoPlaceAndIsNoRoot() {
-        for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH)) for (neighbours in listOf(AmongNeighbours.All, AmongNeighbours.After)) {
+    fun throughTheIndexAHitsPlaceIsItsRootsFoundByNodeSoAnIdOfAnyKindHasOne() {
+        for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) for (neighbours in listOf(AmongNeighbours.All, AmongNeighbours.After)) {
             val given = request(neighbours, searchK = 20)
-            val cypher = plan(store, given.copy(among = given.among!!.copy(idProperty = "the id"))).cypher!!
-            // A map read by a key that is no text is an error on every engine, so a hit whose id is a number has no place.
-            assertTrue(", CASE WHEN toString(n.`the id`) = n.`the id` THEN _places[n.`the id`] END AS _place\n" in cypher, "${store.id}:\n$cypher")
-            assertTrue("collect({id: n.`the id`, score: _score, place: _place}) AS _found" in cypher, cypher)
-            val kept = if (neighbours == AmongNeighbours.After) "m.place > _pos" else "m.place IS NOT NULL AND m.place <> _pos"
-            assertTrue("[m IN _found WHERE $kept | {id: m.id, score: m.score}][0..\$_cy_vec4]" in cypher, "${store.id} $neighbours:\n$cypher")
-        }
-    }
-
-    @Test
-    fun throughTheIndexFalkorDbBindsNoPlacesAndLeavesATieToTheIndex() {
-        // A FalkorDB client writes a map parameter's keys into the statement, and each library refuses some, so a map keyed by
-        // the ids can't be bound there (liberation-data/drivine-cypher-spec#416): the plan is as it was, ordered by score alone.
-        for (neighbours in listOf(AmongNeighbours.All, AmongNeighbours.After)) {
-            val indexed = plan(SearchStore.FALKORDB, request(neighbours, searchK = 20))
+            val indexed = plan(store, given.copy(among = given.among!!.copy(ids = listOf(2L, 1.5, true), idProperty = "the id")))
             val cypher = indexed.cypher!!
-            assertTrue("_places" !in cypher && "\nORDER BY _score DESC\n" in cypher, "$neighbours:\n$cypher")
-            assertTrue(indexed.parameters.values.none { it is Map<*, *> }, "${indexed.parameters}")
-            val kept = if (neighbours == AmongNeighbours.After) "m.id IN \$_cy_vec1[(_pos + 1)..]" else "m.id IN \$_cy_vec1 AND m.id <> _seedId"
-            assertTrue("[m IN _found WHERE $kept][0..\$_cy_vec3]" in cypher, "$neighbours:\n$cypher")
+            assertTrue("UNWIND [{node: seed, place: _pos}] + _hits AS _hit\nWITH _hit.node AS n, max(_hit.place) AS _place, " in cypher, "${store.id}:\n$cypher")
+            assertTrue("\nWHERE _place IS NOT NULL\n" in cypher, "a hit that is no root has no place, ${store.id}:\n$cypher")
+            val kept = if (neighbours == AmongNeighbours.After) "_place > _pos" else "_place <> _pos"
+            assertTrue("collect(CASE WHEN $kept THEN {id: n.`the id`, score: _score} END) AS _near" in cypher, "${store.id} $neighbours:\n$cypher")
+            // No map keyed by the ids' text is bound, which no id but a text is found in, and no FalkorDB client takes (#416).
+            assertTrue("toString(" !in cypher && indexed.parameters.values.none { it is Map<*, *> }, "${store.id}: ${indexed.parameters}\n$cypher")
+            assertEquals(listOf<Any>(2L, 1.5, true), indexed.parameters["_cy_vec1"], store.id)
+            // Memgraph copies what a row carries through the index's CALL, so a row carries its root alone, and no list.
+            val call = cypher.substring(cypher.indexOf("\nCALL "), cypher.indexOf("collect({node"))
+            assertTrue("\nWITH _pos, _seedId, seed, node AS n, " in call && "_ids" !in call, "${store.id}:\n$cypher")
         }
     }
 
@@ -85,17 +74,6 @@ class VectorAmongTiesTest {
         for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) for (neighbours in listOf(AmongNeighbours.All, AmongNeighbours.After)) {
             val repeated = plan(store, request(neighbours, searchK = 20, ids = listOf("a", "b", "a", "c", "b")))
             assertEquals(plan(store, request(neighbours, searchK = 20)), repeated, store.id)
-        }
-    }
-
-    @Test
-    fun overJsonThePlacesComeBackAsAMapTaggedWhereAnIdStartsWithADollar() {
-        for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH)) {
-            val raw = CompileJson.compile(
-                "{\"store\": \"${store.id}\", \"vector\": {\"labels\": [\"Doc\"], \"property\": \"embedding\", \"similarity\": \"COSINE\", " +
-                    "\"topK\": 5, \"searchK\": 20, \"among\": {\"ids\": [\"a\", \"${'$'}b\"], \"idProperty\": \"id\"}}}",
-            )
-            assertTrue("\"_cy_vec2\":{\"${'$'}map\":{\"a\":0,\"${'$'}b\":1}}" in raw, "${store.id}:\n$raw")
         }
     }
 }

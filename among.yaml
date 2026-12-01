@@ -24,8 +24,7 @@
 #
 # Scores, as vector.yaml's: on a cosine index (1 + cos) / 2, on a euclidean one 1 / (1 + d²). Each is compared within
 # 1e-6, as Neo4j's and FalkorDB's are float32s. Of two neighbours that score alike, the one placed first among the ids
-# comes first: its id first in its type's order (liberation-data/drivine-cypher-spec#412), but on FalkorDB through the
-# index, where the index's own order decides, as its clients can't take the map of places that orders it (#416). That
+# comes first: its id first in its type's order (liberation-data/drivine-cypher-spec#412), on every store. That
 # decides only scores that are exactly equal, and Neo4j and FalkorDB score in float32, so two pairs equal in exact
 # arithmetic can differ in their last bit on one store and not on another: a step rests on a tie only where it is exact
 # in floats too, as of two embeddings that mirror each other about a third. On a cosine index an embedding of no length,
@@ -161,32 +160,17 @@ cases:
           - {seed: "k", near: [{id: "m", score: 0.9}]}
           - {seed: "m", near: [{id: "k", score: 0.9}]}
           - {seed: "n", near: [{id: "k", score: 0.9}]}
-        today:
-          - stores: ["falkordb"]
-            rows:
-              - {seed: "k", near: [{id: "n", score: 0.9}]}
-              - {seed: "m", near: [{id: "k", score: 0.9}]}
-              - {seed: "n", near: [{id: "k", score: 0.9}]}
-            issue: "liberation-data/drivine-cypher-spec#416"
       - among: {label: "Tie", property: "embedding", ids: ["n", "m", "k"], topK: 1, searchK: 10, neighbours: "after"}
         warned: ["neo4j", "memgraph", "falkordb", "postgres", "oracle"]
         rows:
           - {seed: "k", near: [{id: "m", score: 0.9}]}
           - {seed: "m", near: [{id: "n", score: 0.64}]}
           - {seed: "n", near: []}
-        today:
-          - stores: ["falkordb"]
-            rows:
-              - {seed: "k", near: [{id: "n", score: 0.9}]}
-              - {seed: "m", near: [{id: "n", score: 0.64}]}
-              - {seed: "n", near: []}
-            issue: "liberation-data/drivine-cypher-spec#416"
 
   - name: "Ids that are no plain names"
     description: >-
       An id is any text: with a hyphen, a space, a quote, a backtick, only digits, or a leading $, each a root as any other,
-      every way the search goes. Through the index on Neo4j and Memgraph each id is a key of the map of places the search
-      binds, and on FalkorDB, which binds none, each is still in the list of ids (liberation-data/drivine-cypher-spec#416).
+      every way the search goes.
       In code point order the ids are $x, 7, a`b, doc 2, doc-1 and it's: a space comes before a hyphen.
     steps:
       - among: {label: "Named", property: "embedding", ids: ["doc-1", "doc 2", "it's", "7", "a`b", "$x"], topK: 2, neighbours: "all"}
@@ -228,29 +212,31 @@ cases:
     description: >-
       Where the @NodeId is an integer, each id is found as a lookup by id finds it: 2 is the node whose id is the integer 2,
       not the one whose id is the text '2', and the ids are placed as integers, 2 before 10, not as text. The text '2' is no
-      root, and no neighbour, of a search by integer ids. A graph engine is given the ids as text today, so it finds the text
-      '2' in their place (liberation-data/drivine-cypher-spec#422).
+      root, and no neighbour, of a search by integer ids. So it is on a graph engine too, and through the index
+      (liberation-data/drivine-cypher-spec#422).
     steps:
       - among: {label: "Counted", property: "embedding", ids: ["10", "2", "1"], idType: "integer", topK: 2, neighbours: "all"}
         rows:
           - {seed: "1", near: [{id: "2", score: 0.9}, {id: "10", score: 0.5}]}
           - {seed: "2", near: [{id: "1", score: 0.9}, {id: "10", score: 0.8}]}
           - {seed: "10", near: [{id: "2", score: 0.8}, {id: "1", score: 0.5}]}
-        today:
-          - stores: ["graph"]
-            rows:
-              - {seed: "2", near: []}
-            issue: "liberation-data/drivine-cypher-spec#422"
       - among: {label: "Counted", property: "embedding", ids: ["10", "2", "1"], idType: "integer", topK: 2, neighbours: "after"}
         rows:
           - {seed: "1", near: [{id: "2", score: 0.9}, {id: "10", score: 0.5}]}
           - {seed: "2", near: [{id: "10", score: 0.8}]}
           - {seed: "10", near: []}
-        today:
-          - stores: ["graph"]
-            rows:
-              - {seed: "2", near: []}
-            issue: "liberation-data/drivine-cypher-spec#422"
+      - among: {label: "Counted", property: "embedding", ids: ["10", "2", "1"], idType: "integer", topK: 2, searchK: 10, neighbours: "all"}
+        warned: ["neo4j", "memgraph", "falkordb", "postgres", "oracle"]
+        rows:
+          - {seed: "1", near: [{id: "2", score: 0.9}, {id: "10", score: 0.5}]}
+          - {seed: "2", near: [{id: "1", score: 0.9}, {id: "10", score: 0.8}]}
+          - {seed: "10", near: [{id: "2", score: 0.8}, {id: "1", score: 0.5}]}
+      - among: {label: "Counted", property: "embedding", ids: ["10", "2", "1"], idType: "integer", topK: 2, searchK: 10, neighbours: "after"}
+        warned: ["neo4j", "memgraph", "falkordb", "postgres", "oracle"]
+        rows:
+          - {seed: "1", near: [{id: "2", score: 0.9}, {id: "10", score: 0.5}]}
+          - {seed: "2", near: [{id: "10", score: 0.8}]}
+          - {seed: "10", near: []}
 
   - name: "The ids' order is their own"
     description: >-
