@@ -440,10 +440,10 @@ class OracleCypherCompiler(
      * the end of an empty one; an unescaped `\z` is read as `\Z` here, for the same. A pattern of Java's that reads a line
      * break of its own reads this one, and finds no second (`\n`, `\s`, `[^a]`, `(?s).`): it matches no empty text, as in
      * Java. The line break the pattern must leave is written as a class, `[[:cntrl:]]`, which `(?x)` doesn't skip, as it
-     * skips a line break written as it is. Each `(?:` is written `(`, as [matches] writes it (#242). queries.yaml's "A regular
+     * skips a line break written as it is. A pattern given that starts with `^` under `(?m)` matches no empty text. Each `(?:` is written `(`, as [matches] writes it (#242). queries.yaml's "A regular
      * expression over the empty text" checks it against Neo4j.
      */
-    private fun matchesEmpty(pattern: String) = shared(pattern) { (p) ->
+    private fun matchesEmpty(pattern: String) = if (patternGiven?.let(Patterns::startsAtLine) == true) "FALSE" else shared(pattern) { (p) ->
         val flags = "REGEXP_SUBSTR($p, '^\\(\\?([a-z]+)\\)', 1, 1, NULL, 1)"
         val written = """REGEXP_REPLACE(REGEXP_REPLACE($p, '^\(\?[a-z]+\)', ''), '(^|[^\\])((\\\\)*)\\z', '\1\2\\Z')"""
         "REGEXP_LIKE(CHR(10), '\\A(' || ${backreferencesShifted(noncapturingAsGroups(written))} || ')[[:cntrl:]]\\z', NVL(REPLACE($flags, 's', 'n'), 'c'))"
@@ -2247,6 +2247,12 @@ class OracleCypherCompiler(
         if (patternGiven?.let(Patterns::holdsBackreference) != true) pattern else (8 downTo 1).fold(pattern) { x, n ->
             (1..2).fold(x) { y, _ -> """REGEXP_REPLACE($y, '(^|[^\\])((\\\\)*)\\$n', '\1\2\\${n + 1}')""" }
         }
+
+    /** An escape of Java's that Oracle reads as its letter, one in a class, where Oracle has none, a class within a class, and `^` or `$` under `m`: [PatternWriter]. */
+    override fun misreadComputed(text: String) =
+        "REGEXP_LIKE($text, ${literal(Patterns.ORACLE_MISREAD)}) OR REGEXP_LIKE($text, ${literal(Patterns.ORACLE_LINES)}, 'n')"
+
+    override val patternDialect = PatternWriter.Dialect.ORACLE
 
     override fun holdsBackreference(text: String) = "REGEXP_LIKE($text, ${literal(Patterns.BACKREFERENCE)})"
 

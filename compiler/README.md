@@ -953,6 +953,32 @@ through SQL, the throwing ones too, and then the C API by ctypes from the same p
 file as JSON, in `build/host`), and names those it doesn't register yet. CI runs it on Linux x64 and macOS, and the
 release runs it on each platform's installed wheel, Windows and Linux arm64 too, without `host.yaml`.
 
+### `=~`'s patterns
+
+A pattern of `=~` is Java's, as Neo4j reads it. SQLite's `REGEXP` is Java's too; Postgres and Oracle read many of Java's
+escapes and classes as something else, with no error. `PatternWriter` reads a pattern the statement gives, written or bound,
+and writes it as the store reads the same: a bound one is bound beside the parameter, at `_cyp_<name>`. One that needs nothing
+written over compiles as it is (drivine-cypher-spec#504, #506).
+
+- **Written over:** `\n`, `\t`, `\r`, `\f`, `\a`, `\e`, `\xhh`, `\x{h}`, `\uhhhh`, octal and `\cX`; `\Q…\E`; `\h`, `\v` and
+  `\R`; `\p{…}` by POSIX's names, of ASCII; an escape, a class and a quoted text in a class; a negated class over a line
+  break, `\b`, `\B`, `\Z` and `$` before the last line break on Postgres; and what `(?x)` skips.
+- **Refused as the statement is compiled**, by name, where the store has nothing that reads it so:
+  - on both, an intersection of classes (`&&`), a negated class within a class, a negated class that holds a negated one and
+    more (`[^\P{Alpha}b]`, and on Oracle `[^\Wa]`), `\p{…}` by another name, `\G`, `\X`, `\N`, `\b{…}`, U+0000 and half
+    of a surrogate pair, more than 100 classes within a class, and under `(?x)` a range with a space in it, a space after a class's `&`, between `(` and `?` or in an escape;
+  - on Oracle, `\b` and `\B`, `^` under `(?m)` but as the first character and `$` but as the last, or either beside an
+    alternative, a possessive quantifier, and a class written as alternatives (`[\s\S]`) or `\R` beside a backreference, besides its groups (#242), and a repeated `\R`.
+- **Refused as the statement runs**, in a pattern it works out (`$a + $b`, a property), which can't be written over:
+  - on Postgres, `\b`, `\B`, `\v`, `\H`, `\V`, `\xhh` before a third hexadecimal digit, `\0` before three octal ones, `\c` before
+    what isn't `@` or a capital, half of a surrogate pair, `\Z` but at the end, and a class that holds another, but POSIX's, or an intersection;
+  - on Oracle, `\b`, `\B`, `\n`, `\t`, `\r`, `\f`, `\a`, `\e`, `\x`, `\u`, `\0`, `\c`, `\p`, `\P`, `\h`, `\H`, `\v`, `\V`, `\R`,
+    `\Q`, `\G`, `\X` and `\N`; an escape in a class but `\\`; a class that holds another or an intersection; and `^` under
+    `(?m)` but as the first character, or `$` but as the last.
+- **Left as the stores read them:** `\w`, `\b` and `\d` over Unicode's letters and digits, POSIX's `[[:alpha:]]`, `.`, `^` and `$`
+  with `\n` the one line terminator (#505), and, in a pattern worked out, what `(?x)` skips, `$` before the last line break,
+  and on Oracle `(?m)^` over the empty text and a possessive quantifier.
+
 ### Regular expressions
 
 The regular expression functions read a pattern as drivine4j's do: Java's, compiled with `UNICODE_CHARACTER_CLASS`, with a

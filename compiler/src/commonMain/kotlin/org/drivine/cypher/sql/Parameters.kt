@@ -111,6 +111,19 @@ class Parameters(
         return "\$$key"
     }
 
+    /**
+     * The pattern [text], which the value of the parameter [name] is written over as for the store's regular expressions
+     * (`PatternWriter`), bound beside it at `_cyp_<name>` as [derived] binds a key: null [inObject].
+     */
+    fun pattern(name: String, text: String): String? {
+        mayLeaveUnread(name)
+        if (inObject) return null
+        val key = "_cyp_$name"
+        unread += key
+        bound[key] = text
+        return "\$$key"
+    }
+
     private fun given(name: String): Any? {
         if (!given.containsKey(name)) throw CompilerException("The statement has a parameter \$$name, and no value is bound to it.")
         return given[name]
