@@ -6773,7 +6773,7 @@ abstract class SqlCypherCompiler(
             val keyIn = idKey(binary.left, scope)?.takeIf { conjunct && binary.operator == Operator.IN && written }
             if (binary.operator == Operator.EQUALS || binary.operator == Operator.NOT_EQUALS || binary.operator == Operator.IN) {
                 itemwise(binary, scope)?.let { within ->
-                    val keyed = keyIn?.let { keyedIn(it, expression(binary.right, scope), within) } ?: within
+                    val keyed = keyIn?.let { keyedIn(it, expression(binary.right, scope), within, binary.right) } ?: within
                     return Value.Bool(if (binary.operator == Operator.NOT_EQUALS) "(NOT $within)" else keyed)
                 }
             }
@@ -6855,7 +6855,7 @@ abstract class SqlCypherCompiler(
                 Operator.POWER -> Value.Json(scalar(float("power(${number(a)}, ${number(b)})")))
                 Operator.IN -> {
                     val (value, list) = kindedIn(left, right, binary)
-                    Value.Bool(membership(binary, value, list, scope, filter).let { within -> keyIn?.let { keyedIn(it, right, within) } ?: within })
+                    Value.Bool(membership(binary, value, list, scope, filter).let { within -> keyIn?.let { keyedIn(it, right, within, binary.right) } ?: within })
                 }
                 Operator.STARTS_WITH -> Value.Bool(searchedTexts(a, b) { texts -> shared(*texts.toTypedArray()) { (x, y) -> startsWith(x, y) } })
                 // A pattern is short: only the text is read as a long one where it is.
@@ -7049,13 +7049,21 @@ abstract class SqlCypherCompiler(
          * wherever [within] is. An item that is no number has a null key, so where none is the id the test is null, not false, as
          * [within] is where the list holds a null: the two together keep the rows [within] keeps. A list of nodes, of temporal values or
          * of values that hold a node is compared otherwise, and has no such test.
+         *
+         * Where the statement gives the list [written], and each item is a whole number in a long's range or null, the key test
+         * alone keeps the rows [within] keeps: such an item is equal to an id only where its key is that number, and a null keeps
+         * no row either way. [within] is then left out, as beside the key test it read the list again for each row the key kept,
+         * which made `id(n) IN ${'$'}ids` quadratic in the list (#477). A float, a text or another kind keeps it: a float past 2^53 is
+         * compared otherwise, and Oracle's key reads a text that holds a number as that number.
          */
-        private fun keyedIn(key: String, list: Value, within: String): String {
+        private fun keyedIn(key: String, list: Value, within: String, written: Expression): String {
             if (list !is Value.Json || !plainJson(list)) return within
             comparedKeys.anchors += key
             val i = alias("k")
             val select = fewRows(i)?.let { "SELECT /*+ $it */ " } ?: "SELECT "
-            return "($key IN (${predicateQuery("$select${keyValue(item(i))} FROM ${elementsOf(list, comparable(list), i)}")}) AND $within)"
+            val keyed = "$key IN (${predicateQuery("$select${keyValue(item(i))} FROM ${elementsOf(list, comparable(list), i)}")})"
+            val decided = givenItems(written)?.all { it == null || it is Long || it is Int } == true
+            return if (decided) "($keyed)" else "($keyed AND $within)"
         }
 
         /**
