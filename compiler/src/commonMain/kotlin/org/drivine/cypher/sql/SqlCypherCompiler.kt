@@ -428,7 +428,7 @@ abstract class SqlCypherCompiler(
 
     private fun compiled(query: Query, parameters: Map<String, Any?>): CompiledCypher {
         // A variable used as two kinds, or made where it is bound already, is refused for that, before what is not compiled yet.
-        val inaccessible = VariableKinds { contains(it, ::isAggregate) }.check(query) ?: return checked(query, parameters)
+        val inaccessible = VariableKinds({ contains(it, ::isAggregate) }) { parameters[it] is String }.check(query) ?: return checked(query, parameters)
         // One a CALL's brackets name that the projection that groups it can't read is refused after a variable not defined
         // anywhere, as Neo4j refuses them (its 42N62 before its 42N44), and before anything else (drivine4j#681).
         try {
@@ -5478,8 +5478,17 @@ abstract class SqlCypherCompiler(
          * text read as a property and a number as an item, so one of the other kind would be read as neither. A subject given as
          * a parameter is of its value's kind too, and a node or a relationship is read as a map (drivine4j#698). The subject's
          * kind, where it is known, for the read to test no kind as it runs; null where it is left open.
+         *
+         * A text key of a property of a node or a relationship is refused, as Neo4j refuses it when it plans the statement,
+         * whatever the store holds: a property is a list or a single value, never a map. Where the subject may be a map, only the
+         * row tells, and it is compiled as before; one the statement makes temporal is refused by [VariableKinds]
+         * (liberation-data/drivine-cypher-spec#484).
          */
         private fun indexOfKind(index: Expression.Index, scope: Map<String, Value>): Value.Known? {
+            if (givenKind(index.index, scope) == Value.Known.TEXT) {
+                val owner = ((index.subject as? Expression.Property)?.subject as? Expression.Variable)?.let { scope[it.name] }
+                if (owner is Value.Node || owner is Value.Relationship) throw CompilerException(TEXT_KEY_OF_PROPERTY)
+            }
             // A node or a relationship is read by a text, as a map is.
             val read = (index.subject as? Expression.Variable)?.let { scope[it.name] }
             val subject = (if (read is Value.Node || read is Value.Relationship) Value.Known.MAP else givenKind(index.subject, scope)) ?: return null
@@ -8710,6 +8719,10 @@ abstract class SqlCypherCompiler(
 
         /** What a list read by a text fails with, before its kind: see mapEntry. */
         const val TEXT_INDEX_OF_LIST = "A list is indexed by an integer, as in Neo4j, not a"
+
+        /** Why a node's or a relationship's property read by a text key is refused, as Neo4j refuses it when it plans the statement: see indexOfKind. */
+        const val TEXT_KEY_OF_PROPERTY =
+            "A property is a list or a single value, never a map, and is indexed by an integer, not a text, as in Neo4j: read a node's or a relationship's property by its name, as n[k]."
 
         /** What `round()` fails with, as Neo4j fails it, a precision below 0 or past [MAX_COUNT]. */
         const val PRECISION_OUT_OF_RANGE = "round() takes a precision from 0 to 2147483647, as in Neo4j."
