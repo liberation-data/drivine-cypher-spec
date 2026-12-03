@@ -307,7 +307,7 @@ class CompilerRefusalTest {
             "UNWIND [$date] AS x WITH x WHERE x RETURN 1", "WITH [$date] AS l RETURN l[0] AND true", "WITH {a: $date} AS m RETURN m.a AND true",
             "WITH $date AS x RETURN coalesce(x) AND true", "WITH $date AS x RETURN all(y IN [x] WHERE y)", "WITH $date AS x WITH x AS y WHERE NOT y RETURN 1",
             "MATCH (n) SET n.z = coalesce(date(n.s)) AND true", "MATCH (n) FOREACH (i IN CASE WHEN $date THEN [1] ELSE [] END | SET n.z = 1)",
-            "MATCH (n) WHERE date(n.s) RETURN n", "MATCH (n) RETURN date(n.s) OR false", "WITH $date AS x RETURN x XOR true",
+            "MATCH (n) WHERE date(n.s) RETURN n", "RETURN CASE WHEN true THEN $date END AND true", "MATCH (n) RETURN date(n.s) OR false", "WITH $date AS x RETURN x XOR true",
             "RETURN datetime('2024-01-01T00:00Z') AND true", "RETURN localdatetime('2024-01-01T00:00') AND true", "RETURN time('12:00Z') AND true",
             "RETURN localtime('12:00') AND true", "RETURN duration('P1D') AND true",
         ).map { (it to emptyMap<String, Any?>()) to "A temporal value is not a condition, as in Neo4j." }
@@ -335,6 +335,15 @@ class CompilerRefusalTest {
                 "WITH [$date, null] AS l RETURN l[0] AND true, coalesce(null, $date) AND true, coalesce($date, null) OR false" to emptyMap(),
                 "MATCH (n) RETURN CASE WHEN n.b THEN $date ELSE null END AND true, head([$date, true]) AND true" to emptyMap(),
                 "MATCH (n) WHERE coalesce(n.d, $date) AND [n.b, $date][0] RETURN n" to emptyMap(),
+                // So is what is made of such a value, and what is taken from that, however it is carried.
+                "RETURN reverse([$date, null])[0] AND true, tail([$date, null])[0] AND true, [$date, null][0..1][0] AND true, head([$date, null]) AND true, last([$date, null]) AND true" to emptyMap(),
+                "RETURN [x IN [$date, null] | x][0] AND true, [x IN [$date, null] WHERE true][0] AND true, [[$date, null]][0][0] AND true, ([$date] + [$date, null])[0] AND true" to emptyMap(),
+                "RETURN CASE WHEN true THEN [$date, null] END[0] AND true, coalesce([$date, null])[0] AND true, [coalesce($date, null)][0] AND true, {a: coalesce($date, null)}.a AND true" to emptyMap(),
+                "UNWIND [[$date, null]] AS l WITH collect(l[0]) AS c, max(coalesce($date, null)) AS m RETURN c[0] AND m" to emptyMap(),
+                "CALL { RETURN $date AS x UNION RETURN [$date, null][0] AS x } WITH x WHERE x RETURN 1" to emptyMap(),
+                "MATCH (n) FOREACH (x IN [$date, null] | SET n.z = x AND true)" to emptyMap(),
+                "WITH coalesce($date, null) AS x CREATE (m) WITH x, m WHERE x RETURN m" to emptyMap(),
+                "WITH coalesce($date, null) AS x RETURN reduce(a = true, y IN [1] | a AND x)" to emptyMap(),
                 // A column of a union is of the parameter's kind only where each query gives it one, whichever is written first.
                 "CALL { RETURN \$x AS x UNION RETURN true AS x } WITH x WHERE x RETURN x" to mapOf("x" to 1),
             ).plus(listOf(1.5, listOf(1), emptyList<Any>(), true, null).map { "WITH 1 AS k WHERE \$x RETURN CASE WHEN \$x THEN k END, [y IN [1] WHERE \$x]" to mapOf("x" to it) })
