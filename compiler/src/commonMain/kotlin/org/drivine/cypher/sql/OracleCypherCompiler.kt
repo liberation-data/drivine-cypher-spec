@@ -1991,6 +1991,18 @@ class OracleCypherCompiler(
     override fun boundSelect(columns: String) = "SELECT /*+ NO_MERGE */ $columns"
 
     /**
+     * A value worked out by temporal arithmetic inline is costly ([costly]): merged into the query that reads it, it was written
+     * out again at each read, and Oracle took minutes to plan a `min()` of a moved moment over three rows (drivine-cypher-spec#514;
+     * `oracle/moved-min/`).
+     */
+    override val marksInlineTemporalArithmetic get() = true
+
+    /** Kept apart as [called] keeps a query apart, by `NO_MERGE`. */
+    override fun fenced(query: String) = called(query)
+
+    override val calledKeepsApart get() = true
+
+    /**
      * Oracle merges a `CALL { … }` query into the row's query that joins it, and a value bound in that row from what
      * the query returns is then read as null (`CALL { WITH n RETURN n.day AS d } RETURN d + duration('P1D')`).
      *
