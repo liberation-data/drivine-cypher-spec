@@ -116,8 +116,8 @@ Flags and environment variables override the profile, key by key. So `DRIVINE_PA
 | `--continue` | Keeps going past a failed statement or command: see [Failures and exit codes](#failures-and-exit-codes). |
 | `--explain`, `--explain=sql`, `--explain=plan` | Prints what each statement would run, and runs none: see [Explaining](#explaining). |
 | `--non-interactive` | No REPL, even on a terminal: see [The REPL](#the-repl). |
-| `--history FILE` | The REPL's history file, or `in-memory` or `disable`. The default is `~/.drivine/history`. |
-| `--idle-timeout T` | Leaves the REPL after T without input, given as `<hours>h<minutes>m<seconds>s`, as in `1h30m`. |
+| `--history FILE` | The REPL's history file, or `in-memory` or `disable`. The default is `~/.drivine/history`. Outside the REPL it is taken and does nothing. An empty value is a bad value. |
+| `--idle-timeout T` | Leaves the REPL after T without input (later: see [The REPL](#the-repl)), given as `<hours>h<minutes>m<seconds>s`, as in `1h30m`. |
 | `--transaction-timeout T` | Times out a transaction after T, given as `--idle-timeout` gives it, where the store can time out a transaction. |
 | `--log`, `--log=FILE` | Logs to stderr, or with `=FILE` to the file. The argument after `--log` is never its file. |
 | `-v`, `--version` | Prints `drivine <version>` and exits with 0. |
@@ -274,6 +274,8 @@ A plan's text is the store's, and changes with its version and its data, so case
 | 2 | The invocation is wrong: an unknown or refused flag, a bad value, two inputs, no address, a `-f` file that can't be read, a bad profile. Nothing ran. The invocation is checked before the CLI connects, so it exits with 2, not 3, where the store can't be reached too. |
 | 3 | The store can't be reached, or it refused the user and password. Nothing ran. |
 
+Once connected, the REPL exits as [The REPL](#the-repl) says, not by this table, except that a `-P` whose expression fails exits with 1, as [Parameters](#parameters) says, before the REPL prints its starting lines.
+
 The flags are read first, in the order given, and the first that ends the run ends it with nothing else checked: an unknown or refused flag, or a flag's missing or bad value, exits with 2, and `-h`, `--help`, `-v`, `--version` or `--driver-version` exits with 0. Only then are the rest checked, such as two inputs, the address and the profile, so `drivine --nope` names `--nope`, not the missing address.
 
 A script that tests for non-zero works with these codes as with cypher-shell's, which exits with 1 for every failure.
@@ -282,14 +284,19 @@ A script that tests for non-zero works with these codes as with cypher-shell's, 
 
 The REPL starts when stdin is a terminal, no input was given, and `--non-interactive` wasn't set.
 
-- **The prompt** is `drivine@NAME> `, where NAME is the profile, or else the store's type. Inside a transaction it is `drivine@NAME# `. A statement that runs over several lines shows `  > ` on each line after the first.
-- **A statement** runs once a `;` ends it, outside a string or a comment. Commands run at once.
-- **History** goes to `--history`'s file. `in-memory` keeps it for the session alone, and `disable` keeps none.
-- **Leaving:** `:exit`, `:quit` or Ctrl-D leaves. Ctrl-C drops the statement being typed.
+- **On starting**, it connects, so a store that can't be reached ends the run with exit code 3, printing its failure to stderr, with nothing else shown but a password's prompt, and then it prints three lines to stderr, as cypher-shell prints them to its terminal: `Connected to STORE at ADDRESS as user USER.`, with the store's name as [the address's table](#the-address) gives it, as `Postgres`, the address with any password and user left out, as `postgresql://host:5432/db` for `postgresql://user:secret@host:5432/db`, and ` as user USER` left out where there is no user, then `Type :help for a list of available commands or :exit to leave.`, then `Note that Cypher statements must end with a semicolon.`
+- **The prompt** is `drivine@NAME> `, shown on the terminal, not on stdout, so that a piped stdout holds results alone, where NAME is the profile, or else the store's type. Inside a transaction it is `drivine@NAME# `. FalkorDB, which never has a transaction open, never shows `#`. A statement that runs over several lines shows `  > ` on each line after the first.
+- **A statement** runs once a `;` ends it, outside a string, a name in backticks or a comment, as [Files](#files) splits them, and its result prints as it would from a file. Commands run at once. A failure prints its message and the REPL goes on, as a run does with `--continue`: a statement that fails inside a transaction rolls it back and closes it.
+- **History** goes to `--history`'s file, `~/.drivine/history` by default, a relative path being the working directory's, made with its folder where they aren't there, and made readable by its owner alone (mode 0600), a file already there too, as a statement may hold what others shouldn't read. On Windows, where a file has no such modes, this is skipped, as for a profile. Where the file isn't a regular file of UTF-8 lines in the `MILLIS:TEXT` form below, such as a folder or a file of Cypher, or can't be made, made 0600, read or written, the history is kept for the session alone, with one line on stderr saying so. Each statement and each command is an entry, so a line of two statements makes two, though two in a row that are the same may be kept as one, as cypher-shell keeps them. Each entry is a line of its own, `MILLIS:TEXT`, the time it was entered in milliseconds since 1970, then the statement with its `;`, or the command, as typed, whether it runs or fails, with a backslash inside it written `\\`, a line break `\n` and a carriage return `\r`, as cypher-shell writes its history. Up and down step through it. `in-memory` keeps it for the session alone, and `disable` keeps none.
+- **Leaving:** `:exit`, `:quit` or Ctrl-D leaves, printing an empty line and `Bye!` to stderr, and rolls back a transaction left open, as at an input's end. Ctrl-D with a statement half typed drops it and leaves. The exit code is 0, whatever failed in the session, as cypher-shell's is, except where a statement or command finds the store can't be reached: that prints its failure and ends the REPL with 3, with no try to connect again.
+- **Ctrl-C** drops the statement being typed, prints `Interrupted (Note that Cypher statements must end with a semicolon. Type :exit to leave.)` to stderr, and shows the prompt again. While a statement runs, Ctrl-C ends the CLI, after the run's own cleanup, such as deleting `sqlite::memory:`'s file, with exit code 130 (128 and SIGINT's 2); cancelling a running statement and staying comes later.
+- **`--idle-timeout`** comes later: until then it is refused, with the REPL or without it, as a bad invocation.
 
-With no `--format`, the REPL's output is `auto`'s, which tests stdout, not stdin: `table` when stdout is a terminal, `plain` when it is piped.
+With no `--format`, the REPL's output is `auto`'s, which tests stdout, not stdin: `table` when stdout is a terminal, `plain` when it is piped or a file.
 
 On Windows, where a pipe can look like a terminal, `--non-interactive` makes the CLI read stdin, as in cypher-shell.
+
+A case can't drive the REPL, since a runner gives no terminal ([Cases](#cases)), so each implementation tests its REPL itself, on a terminal of its own making.
 
 ## cypher-shell compatibility (later)
 
@@ -304,6 +311,7 @@ The CLI reads cypher-shell's files and prints values as cypher-shell does, but i
 - **Exit codes.** cypher-shell exits with 1 for every failure. `drivine` exits with 2 for a bad invocation and 3 for a store it can't connect to.
 - **A node's labels.** cypher-shell prints them in the order Neo4j gives them. `drivine` prints them sorted, so `(:Q:P)` there may be `(:P:Q)` here. No case marked `cypherShell: true` holds a node of two labels.
 - **`EXPLAIN`.** cypher-shell prints an `EXPLAIN`'s plan in its own form, which isn't recorded here. `drivine` prints it as [Explaining](#explaining) says, on every store, so no case marked `cypherShell: true` holds one.
+- **The REPL.** `drivine` prints its starting lines, `Bye!` and Ctrl-C's line to stderr, where cypher-shell prints them to its terminal. Its starting line leaves out cypher-shell's `using Bolt protocol version …`, and its lines say "statements" and "leave" where cypher-shell's say "queries" and "exit the shell". Its history is in `~/.drivine/history`, not `~/.neo4j/.cypher_shell_history`.
 - **`-d`, `:use` and `--graph`.** cypher-shell's `-d` and `:use` name a Neo4j database. `drivine`'s name the database or the service, and are refused on FalkorDB and SQLite. A graph is named with `--graph`, which cypher-shell doesn't have.
 
 The cases marked `mode: cypher-shell` are the mode's tests. Each also marked `cypherShell: true` keeps its expected output, its exit code among it, as cypher-shell gives it. The runner gives them the store's user and password in `DRIVINE_USER` and `DRIVINE_PASSWORD`, as it gives every case, so the mode reads those before `NEO4J_USERNAME` and `NEO4J_PASSWORD`. `record-cypher-shell.py` checks every case marked `cypherShell: true` against cypher-shell, in either mode.
