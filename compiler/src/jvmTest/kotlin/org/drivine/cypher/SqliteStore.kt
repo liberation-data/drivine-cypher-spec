@@ -13,13 +13,17 @@ import java.sql.SQLException
  * `drivine_cypher`, which carries out the procedure a statement that writes compiles to, as drivine4j's
  * `SqliteCypherFunction` does: for tests that run a statement that writes, and read back what it left.
  */
-internal class SqliteStore : AutoCloseable {
+internal class SqliteStore(vectorIndexes: List<org.drivine.schema.VectorIndexSpec> = emptyList()) : AutoCloseable {
     private val connection: Connection = SqliteHost.connection().also { c ->
         c.createStatement().use { s -> SqliteDdl(GRAPH).ddl.forEach { s.execute(it.trimIndent()) } }
         Function.create(c, "drivine_cypher", Procedure(c))
+        // drivine_similarity, which each library registers itself, for a vector search to compile against: no test reads a score yet.
+        if (vectorIndexes.isNotEmpty()) Function.create(c, org.drivine.cypher.store.SqliteFunctions.SIMILARITY, object : Function() {
+            override fun xFunc() = error("drivine_similarity isn't registered in the test store")
+        }, 3, 0)
     }
 
-    private val compiler = SqliteCypherCompiler(GRAPH)
+    private val compiler = SqliteCypherCompiler(GRAPH).also { it.vectorIndexes = vectorIndexes }
 
     /** What [cypher] gives, given [parameters]: its rows' first values as JSON text, or `fails` and the message. */
     fun run(cypher: String, parameters: Map<String, Any?> = emptyMap()): String = runCatching { rows(cypher, parameters).toString() }.getOrElse { e -> "fails: ${e.message}" }

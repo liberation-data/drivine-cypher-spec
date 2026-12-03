@@ -65,6 +65,16 @@ class WriteOfKindTest {
             "MATCH p = shortestPath((n:T)-[:R*]->(m)) WHERE n.k[0] IS NULL SET n.z = 1" to emptyMap(),
             "MATCH (n:T) CALL { WITH n MATCH (n)-[:R]->(m) WHERE n.s RETURN m } DETACH DELETE n" to emptyMap(),
             "MATCH (n:T) WHERE n.s CALL { WITH n MATCH (n)-[:NONE]->(m) RETURN m } DETACH DELETE n" to emptyMap(),
+            // A pattern's properties, of the rows it finds, in an OPTIONAL MATCH, a CALL, an EXISTS { … } and a pattern comprehension.
+            "MATCH (n:T) OPTIONAL MATCH (n)-[:R]->(m:E {v: n.l[n.f]}) SET n.z = 1" to emptyMap(),
+            "MATCH (n:T) OPTIONAL MATCH (n)-[r:R {w: n.l[n.f]}]->(m) SET n.z = 1" to emptyMap(),
+            "MATCH (n:T) CALL { WITH n MATCH (n)-[:R]->(m:E {v: n.l[n.f]}) RETURN m } SET n.z = 1" to emptyMap(),
+            "MATCH (n:T) WHERE EXISTS { (n)-[:R]->(:E {v: n.l[n.f]}) } SET n.z = 1" to emptyMap(),
+            "MATCH (n:T) SET n.z = [(n)-[:R]->(m:E {v: n.l[n.f]}) | m.v]" to emptyMap(),
+            // A walk's properties and a quantified path pattern's conditions fail as they run, as they are reached.
+            "MATCH (n:T) OPTIONAL MATCH (n)-[:R*1..2 {w: n.l[n.f]}]->(m) SET n.z = 1" to emptyMap(),
+            "MATCH (n:T) OPTIONAL MATCH (n)((a)-[r:R]->(b) WHERE r.w[0] = 1){1,2}(m) SET n.z = 1" to emptyMap(),
+            "MATCH (n:T) WHERE EXISTS { (n)((a)-[r:R]->(b) WHERE a.l[a.f] = 1){1,2}(m) } SET n.z = 1" to emptyMap(),
             // Where Neo4j's answer depends on its plan: fails wherever the condition is read.
             "MATCH (n:T) SET n.z = (n.b OR n.s)" to emptyMap(),
             "MATCH (n:T) WHERE n.s OR n.b DETACH DELETE n" to emptyMap(),
@@ -117,6 +127,12 @@ class WriteOfKindTest {
             "MATCH (n:T) SET n.z = [(n)-[:R]->(m:E {v: 2}) | m.v[0]]" to "[]",
             "MATCH (n:T) OPTIONAL MATCH p = shortestPath((n)-[:R*]->(m)) WHERE m.v = 2 AND n.s SET n.z = 1" to "1",
             "MATCH (n:T) CALL { WITH n MATCH (n)-[:R]->(m) WHERE m.v = 2 AND n.s RETURN m } DETACH DELETE n" to "\"kept\"",
+            // A pattern whose properties read a kind only the row tells, which finds nothing for the row.
+            "MATCH (n:T) OPTIONAL MATCH (n)-[:NONE]->(m:E {v: n.l[n.f]}) SET n.z = 1" to "1",
+            "MATCH (n:T) CALL { WITH n MATCH (n)-[:NONE]->(m:E {v: n.l[n.f]}) RETURN m } SET n.z = 1" to "\"kept\"",
+            "MATCH (n:T) WHERE EXISTS { (n)-[:NONE]->(:E {v: n.l[n.f]}) } SET n.z = 1" to "\"kept\"",
+            "MATCH (n:T) WHERE (n)-[:NONE]->(:E {v: n.l[n.f]}) SET n.z = 1" to "\"kept\"",
+            "MATCH (n:T) SET n.z = size([(n)-[:NONE]->(m:E {v: n.l[n.f]}) | m.v])" to "0",
             // A value only the row tells the kind of is read as a list of it, as Neo4j reads it: a stored date, a map (#459).
             "MATCH (n:T) WHERE any(x IN n.d WHERE x = 'date') DETACH DELETE n" to "\"kept\"",
             "MATCH (n:T) SET n.z = size([x IN n.d | x])" to "1",
@@ -175,6 +191,19 @@ class WriteOfKindTest {
         assertTrue("which only the row tells" !in given, given)
         val notMap = compiler.compile("MATCH (n:T) SET n.q = \$m.b.c", mapOf("m" to mapOf("b" to 1))).sql
         assertTrue("which only the row tells" in notMap, notMap)
+    }
+
+    @Test
+    fun `a condition of another kind before a vector search that finds nothing fails a write`() {
+        val index = org.drivine.schema.VectorIndexSpec("Chunk", "embedding", 3, org.drivine.schema.SimilarityFunction.COSINE, name = "chunk_cos")
+        SqliteStore(listOf(index)).use { store ->
+            store.run(seed)
+            val search = "CALL db.index.vector.queryNodes('chunk_cos', 1, [1.0, 0.0, 0.0]) YIELD node"
+            assertEquals("[]", store.run("MATCH (n:T) WHERE n.b $search SET n.z = 1"))
+            val gave = store.run("MATCH (n:T) WHERE n.s $search SET n.z = 1")
+            assertTrue(gave.contains("which only the row tells"), gave)
+            assertEquals(kept, store.run(left).replace(" ", ""))
+        }
     }
 
     @Test

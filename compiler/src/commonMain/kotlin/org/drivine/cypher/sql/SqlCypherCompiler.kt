@@ -2406,6 +2406,9 @@ abstract class SqlCypherCompiler(
             val candidates = VectorSearch.candidates(searchStore, graphName, request, vector, k)
             val name = alias("v")
             val columns = listOf("nid" to false, "labels" to true, "props" to true, "stamp" to false, "score" to false)
+            // In a statement that writes, the rows read so far are guarded before it is joined, as rows it finds nothing for are ones
+            // Neo4j fails for too (#493).
+            guard(select)
             // The first rows of the select are the search's own; after others, a lateral join reads each row's, and a store reads
             // what such a join gives its own way ([lateralColumn]).
             val joined = select.sources.isNotEmpty()
@@ -2785,7 +2788,7 @@ abstract class SqlCypherCompiler(
                     indexedEmitted = false
                     // Not after a WITH that groups: Oracle's index expression tests the labels as the index over them does,
                     // which crashed the session there (#601, see groupedLabels).
-                    val matched = propertiesMatch(value.props, properties, select.scope, if (select.afterGrouping) emptyList() else node.labels)
+                    val matched = patternCondition(select) { propertiesMatch(value.props, properties, select.scope, if (select.afterGrouping) emptyList() else node.labels) }
                     select.where += matched
                     if (indexedEmitted && node.labels.isNotEmpty() && select.labelled(value.nid) != null) {
                         select.relabel(value.nid, ::keyedLabels)
@@ -2840,7 +2843,7 @@ abstract class SqlCypherCompiler(
                         else "((${value.src} = $from AND ${value.dst} = $to) OR (${value.dst} = $from AND ${value.src} = $to))"
                 }
                 types(value.type, relationship.types)?.let { select.where += it }
-                relationship.properties?.let { select.where += propertiesMatch(value.props, it, select.scope) }
+                relationship.properties?.let { select.where += patternCondition(select) { propertiesMatch(value.props, it, select.scope) } }
                 keyedEnd(
                     select, from, to, both = relationship.direction == RelationshipPattern.Direction.EITHER && undirectedBothWays,
                     given = (pattern.nodes[i].properties != null) to (pattern.nodes[i + 1].properties != null),
@@ -2934,7 +2937,8 @@ abstract class SqlCypherCompiler(
             val edge = alias("e")
             val conditions = listOfNotNull(
                 types("$edge.type", relationship.types, step = true),
-                relationship.properties?.let { propertiesMatch("$edge.props", it, select.scope) },
+                // Read in the walk's own query, so a test of a kind in it fails as it runs, as it is reached (#493).
+                relationship.properties?.let { ungathered { propertiesMatch("$edge.props", it, select.scope) } },
             )
             val walked = walked(
                 Walk(from, to, alias("p"), alias("w"), listOf(Walk.Hop(edge, relationship.direction)), listOf(null, null), range.min ?: 1, range.max, conditions, backwards, seed)
@@ -2976,15 +2980,18 @@ abstract class SqlCypherCompiler(
             val within = select.scope + scope
             val outer = stepping
             stepping = true
+            // Read in the walk's own query, so a test of a kind in them fails as it runs, as it is reached (#493).
             val conditions = try {
-                inner.nodes.zip(rows).flatMap { (node, row) ->
-                    listOfNotNull(
-                        node.labels.takeIf { it.isNotEmpty() }?.let { hasLabels("$row.labels", it) },
-                        node.properties?.let { propertiesMatch("$row.props", it, within, node.labels) },
-                    )
-                } + inner.relationships.zip(links).flatMap { (relationship, edge) ->
-                    listOfNotNull(types("$edge.type", relationship.types, step = true), relationship.properties?.let { propertiesMatch("$edge.props", it, within) })
-                } + listOfNotNull(group.where?.let { condition(it, within) })
+                ungathered {
+                    inner.nodes.zip(rows).flatMap { (node, row) ->
+                        listOfNotNull(
+                            node.labels.takeIf { it.isNotEmpty() }?.let { hasLabels("$row.labels", it) },
+                            node.properties?.let { propertiesMatch("$row.props", it, within, node.labels) },
+                        )
+                    } + inner.relationships.zip(links).flatMap { (relationship, edge) ->
+                        listOfNotNull(types("$edge.type", relationship.types, step = true), relationship.properties?.let { propertiesMatch("$edge.props", it, within) })
+                    } + listOfNotNull(group.where?.let { condition(it, within) })
+                }
             } finally {
                 stepping = outer
             }
@@ -5283,6 +5290,21 @@ abstract class SqlCypherCompiler(
             val (value, tests) = gathered(body)
             if (tests.isNotEmpty()) kindErrors!! += "EXISTS (${predicateQuery("SELECT 1 $from WHERE ${anyOf(tests)}")})"
             return value
+        }
+
+        /**
+         * [condition], a pattern's properties among [select]'s conditions, as [select] is to be given it: where tests of kinds are
+         * gathered, they are of [select]'s own rows, which its [guard] keeps where one holds, so a pattern that finds nothing fails
+         * nothing, as in Neo4j, and none is read outside the query that names the pattern's nodes (#493).
+         */
+        private fun patternCondition(select: Select, condition: () -> String): String {
+            if (kindErrors == null) return condition()
+            val (sql, tests) = gathered(condition)
+            if (tests.isNotEmpty()) {
+                select.keptBy[select.where.size] = "($sql OR ${anyOf(tests)})"
+                guarded(select, tests)
+            }
+            return sql
         }
 
         /** [where]'s conditions joined by `AND`, at its top: [where] itself where it joins none. */
