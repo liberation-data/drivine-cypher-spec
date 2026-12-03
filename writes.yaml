@@ -4523,6 +4523,27 @@ cases:
         cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.k, toString(n.t), n.l, properties(r), properties(m)]"
         rows: [[1, "2024-02-29", [1, 2], {w: 1}, {v: 1}]]
 
+      - note: "Where no row reaches the SET, as Neo4j refuses each when it plans the statement."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWriteNone) SET n += n.k"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH ()-[r:CY_NONE]->() SET r = r.w"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWriteNone) SET n = CASE WHEN n.k = 1 THEN 'a' ELSE 'b' END"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWriteNone) SET n = toUpper('a')"
+        error: true
+      - note: "But a value one of whose values is null written is any value, as Neo4j types it: of no row, nothing fails."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWriteNone) SET n = coalesce(null, 'text')"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWriteNone) SET n = CASE WHEN n.k = 1 THEN 'a' ELSE null END"
+        rows: []
+
   - name: "SET n = x and SET n += x of a value only the row tells is no map write nothing"
     description: "A value that only the row tells is no map, as a row given, an item unwound or a missing property, fails the statement as that row is written, as Neo4j fails it, and the node, its relationship and the node at its other end read back as they were (#485)."
     steps:

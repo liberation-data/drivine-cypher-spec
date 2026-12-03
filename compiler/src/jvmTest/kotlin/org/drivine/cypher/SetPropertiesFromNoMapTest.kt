@@ -5,6 +5,7 @@ import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -31,8 +32,6 @@ class SetPropertiesFromNoMapTest {
         listOf(
             "MATCH (n) SET n = 'text'" to emptyMap(),
             "MATCH (n) SET n += 'text'" to emptyMap(),
-            "MATCH (n) SET n += n.k" to emptyMap(),
-            "MATCH (n) SET n = n.t" to emptyMap(),
             "MATCH ()-[r]->() SET r = 'text'" to emptyMap(),
             "MATCH (n) SET n += date('2024-02-29')" to emptyMap(),
             "MATCH (n) WITH n, date('2024-02-29') AS t SET n += t" to emptyMap(),
@@ -42,8 +41,12 @@ class SetPropertiesFromNoMapTest {
             "MATCH (n) SET n = size(n.l)" to emptyMap(),
             "MATCH (n) SET n = n.k + 1" to emptyMap(),
             "MATCH (n) SET n = n.k = 1" to emptyMap(),
-            "MATCH (n) SET n = coalesce(null, 'text')" to emptyMap(),
+            "MATCH (n) SET n = coalesce('a', 'text')" to emptyMap(),
             "MATCH (n) SET n = CASE WHEN n.k = 1 THEN 'a' ELSE 'b' END" to emptyMap(),
+            // A property of a node or a relationship, which Neo4j refuses when it plans, of no row too (measured).
+            "MATCH (n) SET n += n.k" to emptyMap(),
+            "MATCH (n) SET n = n.t" to emptyMap(),
+            "MATCH ()-[r]->() SET r = r.w" to emptyMap(),
             "MATCH (n) WITH n WHERE n.k = 5 SET n = 'text'" to emptyMap(),
             "MATCH (n) WITH n, 1 AS x SET n += x" to emptyMap(),
             "MATCH (n) MERGE (m:T {k: 1}) ON MATCH SET m = 'text'" to emptyMap(),
@@ -81,10 +84,36 @@ class SetPropertiesFromNoMapTest {
             "MATCH (n) UNWIND \$rows AS row SET n = row.p" to mapOf("rows" to listOf(mapOf("p" to 1))),
             "MATCH (n) UNWIND [{a: 1}, 'text'] AS x SET n = x" to emptyMap(),
             "MATCH (n) SET n = coalesce(n.m, {a: 1})" to emptyMap(),
+            // One of whose values is null written: Neo4j types it as any value when it plans, and runs it of no row (measured).
+            "MATCH (n) SET n = coalesce(null, 'text')" to emptyMap(),
+            "MATCH (n) SET n = CASE WHEN n.k = 1 THEN 'a' ELSE null END" to emptyMap(),
+            "MATCH (n) SET n = CASE WHEN n.k = 1 THEN 'a' END" to emptyMap(),
             "MATCH (n) SET n = head([{a: 1}])" to emptyMap(),
             "MATCH (n) WITH n, \$p AS x SET n = x" to mapOf("p" to "text"),
             // A name bound again as a map.
             "MATCH (n) WITH n, 'text' AS x WITH n, {a: 1} AS x SET n = x" to emptyMap(),
         ).forEach { (cypher, parameters) -> compiled(cypher, parameters) }
+    }
+
+    /** Whether [cypher], compiled on each store, fails a row whose value is no map as it is written: the statement holds the failure's message. */
+    private fun tested(cypher: String, parameters: Map<String, Any?> = emptyMap()) = compilers.map { compiler ->
+        compiler.compile(cypher, parameters).let { "${it.sql} ${it.parameters}" }.contains("set from a map, a node or a relationship, not null or a value of another kind")
+    }.distinct().single()
+
+    @Test
+    fun `a value only the row tells is tested as it is written, and a map known when compiling is not`() {
+        listOf(
+            "MATCH (n) SET n = null",
+            "MATCH (n) SET n = coalesce(null, 'text')",
+            "MATCH (n), (m) SET n = m",
+            "MATCH (n) UNWIND [{a: 1}, 'text'] AS x SET n = x",
+            "MATCH (n) SET n = coalesce(n.m, {a: 1})",
+        ).forEach { assertTrue(tested(it), it) }
+        assertTrue(tested("MATCH (n) SET n += \$p", mapOf("p" to null)))
+        assertTrue(tested("MATCH (n) UNWIND \$rows AS row SET n = row.p", mapOf("rows" to listOf(mapOf("p" to mapOf("a" to 1)), mapOf("p" to 1)))))
+        listOf("MATCH (n) SET n = {a: 1}", "MATCH (n) SET n += {a: 1}", "CREATE (n:T {a: 1})").forEach { assertFalse(tested(it), it) }
+        assertFalse(tested("MATCH (n) SET n = \$p", mapOf("p" to mapOf("a" to 1))))
+        assertFalse(tested("CREATE (n:T \$p)", mapOf("p" to mapOf("a" to 1))))
+        assertFalse(tested("MATCH (n) UNWIND \$rows AS row SET n = row.p", mapOf("rows" to listOf(mapOf("p" to mapOf("a" to 1)), mapOf("p" to mapOf("b" to 2))))))
     }
 }

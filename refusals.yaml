@@ -4959,7 +4959,7 @@ cases:
         error: "All the properties of a node or a relationship are set from a map, a node or a relationship, not toUpper()'s value, as in Neo4j."
       - cypher: "MATCH (n) SET n = n.k + 1"
         error: "All the properties of a node or a relationship are set from a map, a node or a relationship, not an operator's value, as in Neo4j."
-      - cypher: "MATCH (n) SET n = coalesce(null, 'text')"
+      - cypher: "MATCH (n) SET n = coalesce('a', 'text')"
         error: "All the properties of a node or a relationship are set from a map, a node or a relationship, not a text, as in Neo4j."
       - cypher: "MATCH (n) SET n = $p"
         parameters: {p: "text"}

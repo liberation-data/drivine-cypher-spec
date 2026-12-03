@@ -886,8 +886,9 @@ internal class VariableKinds(
      * What [expression] is where the statement makes it no map, node or relationship, as Neo4j types it when it plans the
      * statement, in words: a value written, a parameter given ([noMapGiven]), a property of a node or a relationship, which holds
      * no map, a variable bound to a value of another kind, an operator's value, a temporal or other function's of a fixed kind,
-     * a list made, and a `CASE` or a `coalesce()` each of whose values is one. Null where it may be a map, or is null alone,
-     * which is left to the write (#485): null written, an item unwound, a key of a row, `head()`'s.
+     * a list made, and a `CASE` or a `coalesce()` each of whose values is one ([coalesced]). Null where it may be a map, or null,
+     * which is left to the write (#485): null written, an item unwound, a key of a row, `head()`'s. Neo4j refuses a property of
+     * a node or a relationship, which holds no map, when it plans, of no row too: `MATCH (n:None) SET n += n.k` (measured).
      */
     private fun noMap(expression: Expression, scope: Scope): String? = when (expression) {
         is Expression.Literal -> if (expression.value == null) null else kindOf(expression, scope).takeUnless { it == Kind.ANY }?.noun ?: "a value of another kind"
@@ -909,13 +910,17 @@ internal class VariableKinds(
                 else -> null
             }
         }
-        is Expression.Case -> coalesced(expression.alternatives.map { it.second } + listOfNotNull(expression.otherwise), scope)
+        is Expression.Case -> expression.otherwise?.let { coalesced(expression.alternatives.map { it.second } + it, scope) }
         else -> null
     }
 
-    /** What [values] are, the values of a `coalesce()` or a `CASE`, where each is null written or no map, and one is ([noMap]). */
+    /**
+     * What [values] are, the values of a `coalesce()` or a `CASE`, where each is no map ([noMap]). Null where one is null
+     * written, or a `CASE` has no `ELSE`: Neo4j types the whole as any value then, and runs `MATCH (n:None) SET n =
+     * coalesce(null, 'text')` of no row, so it is left to the write.
+     */
     private fun coalesced(values: List<Expression>, scope: Scope): String? {
-        val kinds = values.filterNot { it is Expression.Literal && it.value == null }.map { noMap(it, scope) ?: return null }
+        val kinds = values.map { noMap(it, scope) ?: return null }
         return kinds.distinct().singleOrNull() ?: kinds.firstOrNull()?.let { "a value of another kind" }
     }
 
