@@ -2765,7 +2765,8 @@ abstract class SqlCypherCompiler(
             // A value is of a temporal kind where each query makes it of that one. It is at keys of a write's row ([Value.Json.rowKeys])
             // only where each query takes it from those: a property of it is read from the row there, which would read the first
             // query's value for every query's rows (#336). It is read from an unwound item ([Value.Json.fromList]) only where each
-            // query reads it from one. Its kind is known only where each query writes it as a value of that one. It may be JSON's null
+            // query reads it from one. Its kind is known only where each query writes it as a value of that one, and a parameter's kind
+            // ([Value.Json.given]) only where each query gives it a value of that one (#451). It may be JSON's null
             // ([Value.Json.jsonNull]) where any query's may be, so that what reads it after compares that null and SQL's as one (#512).
             // It is a list ([Value.Json.list]) only where each query makes it one, so that an order sorts the others' numbers and
             // maps by their kinds, not as lists; and it holds no null ([Value.Json.flat]) only where each query's holds none. It keeps
@@ -2781,7 +2782,7 @@ abstract class SqlCypherCompiler(
                     itemItems = all.map { it?.itemItems }.distinct().singleOrNull(), temporals = all.any { it?.temporals == true },
                     entries = all.map { it?.entries }.distinct().singleOrNull(), itemEntries = all.map { it?.itemEntries }.distinct().singleOrNull(),
                     text = all.all { it?.text == true }, texts = all.all { it?.texts == true },
-                    known = all.map { it?.known }.distinct().singleOrNull(), itemsKnown = unionItems(all.map { it?.itemsKnown }), jsonNull = all.any { it?.jsonNull == true },
+                    known = all.map { it?.known }.distinct().singleOrNull(), given = all.map { it?.given }.distinct().singleOrNull(), itemsKnown = unionItems(all.map { it?.itemsKnown }), jsonNull = all.any { it?.jsonNull == true },
                     list = all.all { it?.list == true }, itemLists = all.all { it?.itemLists == true }, flat = all.all { it?.flat == true },
                     // Its identity is the column beside it where any query gives one, the first query's own or its value's.
                     identity = if (variable in byProperties) null else value.identity ?: first[variable]?.let { (column, _) -> "$PENDING.${column}_identity" },
@@ -5850,7 +5851,9 @@ abstract class SqlCypherCompiler(
                             val inner = read.associateWith { (scope.getValue(it) as? Value.Json).let { v -> Value.Json(propertyOf(map, it), temporal = v?.temporal, items = v?.items, known = v?.known) } } +
                                 mapOf(expression.accumulator to Value.Json(accumulator), expression.variable to Value.Json(item, temporal = itemsOf(listed), temporals = itemTemporalsOf(listed), known = known))
                             val was = givenParameters
-                            givenParameters = given.associateWith { Value.Json(propertyOf(map, "$$it"), temporal = Temporal.ofValue(parameters.value(it))) }
+                            givenParameters = given.associateWith {
+                                Value.Json(propertyOf(map, "$$it"), temporal = Temporal.ofValue(parameters.value(it)), given = givenKind(Expression.Parameter(it), emptyMap()))
+                            }
                             try {
                                 ungathered { comparable(json(expression(expression.expression, inner))) }
                             } finally {

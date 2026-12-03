@@ -306,6 +306,7 @@ class CompilerRefusalTest {
             "WITH $date AS x RETURN CASE WHEN x THEN 1 ELSE 2 END", "RETURN [y IN [1] WHERE $date]", "WITH $date AS x RETURN any(y IN [1] WHERE x)",
             "UNWIND [$date] AS x WITH x WHERE x RETURN 1", "WITH [$date] AS l RETURN l[0] AND true", "WITH {a: $date} AS m RETURN m.a AND true",
             "WITH $date AS x RETURN coalesce(x) AND true", "WITH $date AS x RETURN all(y IN [x] WHERE y)", "WITH $date AS x WITH x AS y WHERE NOT y RETURN 1",
+            "MATCH (n) SET n.z = coalesce(date(n.s)) AND true", "MATCH (n) FOREACH (i IN CASE WHEN $date THEN [1] ELSE [] END | SET n.z = 1)",
             "MATCH (n) WHERE date(n.s) RETURN n", "MATCH (n) RETURN date(n.s) OR false", "WITH $date AS x RETURN x XOR true",
             "RETURN datetime('2024-01-01T00:00Z') AND true", "RETURN localdatetime('2024-01-01T00:00') AND true", "RETURN time('12:00Z') AND true",
             "RETURN localtime('12:00') AND true", "RETURN duration('P1D') AND true",
@@ -314,6 +315,9 @@ class CompilerRefusalTest {
             listOf(
                 "WITH 1 AS k WHERE \$x RETURN k", "WITH \$x AS x WHERE x RETURN 1", "WITH \$x AS x RETURN x OR false",
                 "RETURN CASE WHEN \$x THEN 1 ELSE 2 END", "RETURN [y IN [1] WHERE \$x]", "MATCH (n) WHERE \$x SET n.z = 1",
+                "MERGE (m:E {id: CASE WHEN \$x THEN 1 END})", "MATCH (n) FOREACH (i IN CASE WHEN \$x THEN [1] ELSE [] END | SET n.z = 1)",
+                // A parameter the step of reduce() reads from the row given it, on Oracle, is of its kind there too.
+                "RETURN reduce(a = 0, y IN [1] | a + CASE WHEN \$x THEN 1 ELSE 0 END)",
             ).map { (it to mapOf("x" to value)) to "$noun is not a condition, as in Neo4j." }
         }
         listOf({ PostgresCypherCompiler("g") }, { OracleCypherCompiler("g") }, { SqliteCypherCompiler("g") }).forEach { compiler ->
@@ -326,6 +330,8 @@ class CompilerRefusalTest {
             listOf<Pair<String, Map<String, Any?>>>(
                 "WITH $date AS x RETURN x IS NULL, CASE x WHEN true THEN 1 END, x = $date" to emptyMap(),
                 "MATCH (n) WHERE n.d RETURN n" to emptyMap(),
+                // A column of a union is of the parameter's kind only where each query gives it one, whichever is written first.
+                "CALL { RETURN \$x AS x UNION RETURN true AS x } WITH x WHERE x RETURN x" to mapOf("x" to 1),
             ).plus(listOf(1.5, listOf(1), emptyList<Any>(), true, null).map { "WITH 1 AS k WHERE \$x RETURN CASE WHEN \$x THEN k END, [y IN [1] WHERE \$x]" to mapOf("x" to it) })
                 .forEach { (cypher, parameters) -> compiler().compile(cypher, parameters) }
         }
