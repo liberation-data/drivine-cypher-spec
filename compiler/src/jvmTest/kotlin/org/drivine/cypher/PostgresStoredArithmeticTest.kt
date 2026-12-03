@@ -43,6 +43,43 @@ class PostgresStoredArithmeticTest {
     }
 
     @Test
+    fun `a side of a kind the statement knows beside one read from the store is the function's call too, and a sum falls back to adding the two`() {
+        listOf(
+            "MATCH (n:T) RETURN duration('P1D') - n.d" to false,
+            "MATCH (n:T) RETURN date('2024-01-01') + n.d" to true,
+            "MATCH (n:T) RETURN date('2024-01-01') - n.d" to false,
+            "MATCH (n:T) RETURN n.d + date('2024-01-01')" to true,
+            "MATCH (n:T) RETURN duration('P1D') + date('2024-01-01')" to false,
+            "MATCH (n:T) RETURN duration('P1D') + duration('PT1H')" to false,
+            "MATCH (n:T) RETURN [1] + date('2024-01-01')" to true,
+        ).forEach { (cypher, added) ->
+            val sql = sql(cypher)
+            assertEquals(1, calls(sql), cypher)
+            assertEquals(added, "COALESCE(CASE WHEN" in sql, cypher)
+        }
+    }
+
+    @Test
+    fun `a sort by an item that calls the function, written out as the item, sorts by the item, calling it once`() {
+        listOf(
+            "MATCH (n:T) RETURN n.born + n.d AS s ORDER BY n.born + n.d LIMIT 3",
+            "MATCH (n:T) RETURN n.born + n.d ORDER BY n.born + n.d LIMIT 3",
+            "MATCH (n:T) RETURN n.k AS k, n.born + n.d AS s ORDER BY n.born + n.d DESC, k LIMIT 3",
+        ).forEach { cypher ->
+            val sql = sql(cypher)
+            assertEquals(1, calls(sql), cypher)
+            assertTrue(keptApart in sql, cypher)
+        }
+    }
+
+    @Test
+    fun `a statement's costly columns are not read as costly by the next statement compiled`() {
+        val compiler = PostgresCypherCompiler("g")
+        compiler.compile("MATCH (n:T) WITH n, n.born + n.d AS x RETURN toString(x)")
+        assertFalse(keptApart in compiler.compile("MATCH (n:T) WITH n, n.k AS x RETURN min(x)").sql)
+    }
+
+    @Test
     fun `the store's function's own bodies are the inline SQL, and call no function`() {
         val function = TemporalArithmeticFunction.postgres("g")
         assertEquals(0, calls(function.substringAfter(" AS ")))

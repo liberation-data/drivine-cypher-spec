@@ -1830,7 +1830,6 @@ abstract class SqlCypherCompiler(
     /** The store's SQL for temporal values, which [temporals] works openCypher's out of. */
     protected abstract val temporalSql: TemporalSql
 
-    /** openCypher's temporal values: see [Temporals]. */
     /**
      * The duration tag `duration.between` gives of the JSON tags [x] and [y], each read as the kind its tag names, with [unit]
      * `months`, `days` or `seconds` that of `duration.inMonths`, `inDays` or `inSeconds`: the body the store's function of
@@ -1840,6 +1839,7 @@ abstract class SqlCypherCompiler(
     internal fun betweenOfTags(x: String, y: String, unit: String?): String =
         tagged(Temporal.DURATION, shared(y) { (b) -> shared(x) { (a) -> temporals.betweenTags(tagKind(a), tagText(a), tagKind(b), tagText(b), unit) } }).sql
 
+    /** openCypher's temporal values: see [Temporals]. */
     private val temporals by lazy {
         // A failure where a temporal value's text is written is a text, as the text it stands in for is.
         Temporals(temporalSql, sharedList, { message, text -> "CAST(${textFailure(message, text)} AS ${temporalSql.textType})" }) { sharing }
@@ -4588,6 +4588,9 @@ abstract class SqlCypherCompiler(
          * in is worked out first in the same `WITH *`, once however many terms hold it or are it, and the term reads its column
          * (drivine4j#809): left whole, `ORDER BY COUNT { … } * datetime(b.at).minute` compiled to hundreds of kilobytes. An item made
          * anew, randomUUID(), that such a term reads is made first, in a `WITH *` before the term's, and read from there by both.
+         * Where a term is [costly], beside no walk too: an item it reads, by its name or as written, is made first so, as one made
+         * anew is, and a costly variable that is the term alone is sorted by over the rows kept apart, so the store's function is
+         * called once for each row (drivine-cypher-spec#448).
          */
         private fun sortsFirst(select: Select, projection: Projection, items: List<Projection.Item>): Pair<Select, Projection>? {
             if (!sharing || projection.distinct || items.any { contains(it.expression, ::isAggregate) }) return null
@@ -4605,6 +4608,8 @@ abstract class SqlCypherCompiler(
             val renamed = named.filter { (name, item) -> item != Expression.Variable(name) }.keys
             // Whether a term is a costly variable alone, sorted by over the rows kept apart: see below.
             var keptApart = false
+            // Each term that is a costly item as written, and that item's name, which it is sorted by once the item is worked out first.
+            val asItems = linkedMapOf<Expression, String>()
             fun partsFirst(term: Expression) {
                 val found = mutableListOf<Expression>()
                 fun visit(e: Expression) {
@@ -4639,7 +4644,10 @@ abstract class SqlCypherCompiler(
                         if (name != null && costly(named.getValue(name), select)) made.getOrPut(name) { "#sort${++counter}" }
                         false
                     }
-                    items.firstOrNull { it.expression == read && costly(read, select) }?.let { made.getOrPut(it.name) { "#sort${++counter}" } }
+                    items.firstOrNull { it.expression == read && costly(read, select) }?.let {
+                        made.getOrPut(it.name) { "#sort${++counter}" }
+                        asItems[term] = it.name
+                    }
                     if (read is Expression.Variable && items.none { it.expression == read } && costly(read, select)) {
                         keptApart = true
                         return@forEach
@@ -4665,7 +4673,13 @@ abstract class SqlCypherCompiler(
             // Worked out in the term, it would be made again, and the rows sorted by a value none of them is given.
             if (made.isNotEmpty()) {
                 val with = Projection(false, true, made.map { (name, column) -> Projection.Item(named.getValue(name), column) }, emptyList(), null, null)
-                val kept = projection.copy(star = false, items = items.map { item -> made[item.name]?.let { item.copy(expression = Expression.Variable(it)) } ?: item })
+                // A term that is such an item as written is sorted by that item, by its name, as `project` sorts it: the item now reads
+                // its column, which the term, written out again, would work out again.
+                val kept = projection.copy(
+                    star = false,
+                    items = items.map { item -> made[item.name]?.let { item.copy(expression = Expression.Variable(it)) } ?: item },
+                    orderBy = projection.orderBy.map { sort -> asItems[sort.expression]?.let { sort.copy(expression = Expression.Variable(it)) } ?: sort },
+                )
                 return with(select, Clause.With(with, null), select.scope.filterKeys { it !in select.bound }, apart = true) to kept
             }
             // Named as no variable is, unless quoted so.
@@ -6146,12 +6160,12 @@ abstract class SqlCypherCompiler(
                     // sum is in flight: whole, its key is worked out once, where it leaves the expression.
                     // Whole, the sum is the same SQL with its tag's key worked out where it is made, not of a value worked out
                     // before it and bound in a subquery of its own, which Oracle took minutes to plan.
+                    fun orAdded(value: String, x: String, y: String, byDuration: Boolean): String {
+                        val (p, q) = if (byDuration) x to y else whole(x, left) to whole(y, right)
+                        return if (sign > 0) "COALESCE($value, ${addTagged(p, left, q, right, false, false) { m, n -> add(m, n) }})" else value
+                    }
                     fun read(kind: Temporal?, byDuration: Boolean = false, temporal: (String, String, Boolean) -> String): Value.Json {
-                        fun sum(whole: Boolean) = sharedSum(flightA, flightB) { (x, y) ->
-                            val value = temporal(x, y, whole)
-                            val (p, q) = if (byDuration) x to y else whole(x, left) to whole(y, right)
-                            if (sign > 0) "COALESCE($value, ${addTagged(p, left, q, right, false, false) { m, n -> add(m, n) }})" else value
-                        }
+                        fun sum(whole: Boolean) = sharedSum(flightA, flightB) { (x, y) -> orAdded(temporal(x, y, whole), x, y, byDuration) }
                         return Value.Json(sum(whole = true), temporal = kind, inflight = sum(whole = false))
                     }
                     fun v(json: String, side: Int) = known[side]?.let(::tagTextOf) ?: tagText(json)
@@ -6169,11 +6183,7 @@ abstract class SqlCypherCompiler(
                         fun stored(kind: Temporal?, byDuration: Boolean = false, test: ((String, String) -> String)? = null) = Value.Json(
                             sharedSum(flightA, flightB) { (x, y) ->
                                 val call = storedArithmetic(word, x, y)!!
-                                if (test == null) call else {
-                                    val value = "CASE WHEN ${test(x, y)} THEN $call END"
-                                    val (p, q) = if (byDuration) x to y else whole(x, left) to whole(y, right)
-                                    if (sign > 0) "COALESCE($value, ${addTagged(p, left, q, right, false, false) { m, n -> add(m, n) }})" else value
-                                }
+                                if (test == null) call else orAdded("CASE WHEN ${test(x, y)} THEN $call END", x, y, byDuration)
                             },
                             temporal = kind,
                         )
