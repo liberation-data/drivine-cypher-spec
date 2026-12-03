@@ -85,6 +85,7 @@ In its rows:
 - `{$t: "node", labels: […], properties: {…}}` is a node, with its labels in any order;
 - `{$t: "relationship", type: "…", properties: {…}}` is a relationship;
 - `{$t: "path", nodes: […], relationships: […]}` is a path, its nodes and relationships in the order it walks them;
+- `{$t: "date", v: "2024-02-29"}` is a temporal value, of the kind `$t` names, `date`, `localtime`, `time`, `localdatetime`, `datetime` or `duration`, with its canonical text `v`, as layout 2 holds it: a graph engine's driver gives a temporal value, and a SQL store's typed read gives one from its tag, read with the module's `ValueLayout.readValue(value, typed = true)` (or `read` typed), not its text (#483). A text, as `"2024-02-29"` is, stays a text;
 - `{$map: {…}}` is the map it holds, for a map with a `$t` key of its own.
 
 On a SQL store, the compiler gives the columns, and compiled typed (`typed`) it tags each node and relationship as above in the columns that hold them: see the compiler's README. It is opt-in, and untyped every statement compiles as before.
