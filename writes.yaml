@@ -5319,3 +5319,47 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN properties(n)"
         rows: [{c: 4}]
+
+  - name: "A temporal value or a parameter of another kind as a condition writes nothing"
+    description: "Neo4j refuses a temporal value the statement makes, and a parameter given an integer, a text or a map, read as a condition, when it plans the statement, so a SET of it writes nothing. The SQL stores wrote null over the property (#451). Each statement is refused, and the node, its relationship and the other node are read back unchanged."
+    steps:
+      - cypher: "CREATE (:CyWrite {z: 'kept', s: '2024-01-01'})-[:CY_HAS {w: 1}]->(:CyWriteT {v: 1})"
+        only: [neo4j, sql]
+      - cypher: "MATCH (n:CyWrite) SET n.z = (date('2024-01-01') AND true)"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.z, r.w, m.v]"
+        only: [neo4j, sql]
+        rows: [["kept", 1, 1]]
+      - cypher: "MATCH (n:CyWrite) SET n.z = NOT date(n.s)"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.z, r.w, m.v]"
+        only: [neo4j, sql]
+        rows: [["kept", 1, 1]]
+      - cypher: "MATCH (n:CyWrite) SET n.z = CASE WHEN $x THEN 'yes' ELSE 'no' END"
+        only: [neo4j, sql]
+        parameters: {x: "a"}
+        error: true
+      - cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.z, r.w, m.v]"
+        only: [neo4j, sql]
+        rows: [["kept", 1, 1]]
+      - cypher: "MATCH (n:CyWrite) WHERE $x DETACH DELETE n"
+        only: [neo4j, sql]
+        parameters: {x: 123}
+        error: true
+      - cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.z, r.w, m.v]"
+        only: [neo4j, sql]
+        rows: [["kept", 1, 1]]
+      - cypher: "MATCH (n:CyWrite) WITH n, date('2024-01-01') AS d WHERE NOT d DETACH DELETE n"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.z, r.w, m.v]"
+        only: [neo4j, sql]
+        rows: [["kept", 1, 1]]
+      - cypher: "MATCH (n:CyWrite) SET n.z = CASE WHEN $x THEN 'yes' ELSE 'no' END"
+        only: [neo4j, sql]
+        parameters: {x: false}
+      - cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.z, r.w, m.v]"
+        only: [neo4j, sql]
+        rows: [["no", 1, 1]]

@@ -297,6 +297,41 @@ class CompilerRefusalTest {
     }
 
     @Test
+    fun `a temporal value, or a parameter given an integer, a text or a map, read as a condition is refused, as Neo4j refuses it`() {
+        // liberation-data/drivine-cypher-spec#451: each gave null, or kept no row. Neo4j 2026.10.2 refuses each when it plans the
+        // statement, over no rows too: Type mismatch: expected to be BOOLEAN but was 'DATE', and Invalid input 'MAP' for parameter.
+        val date = "date('2024-01-01')"
+        val temporal = listOf(
+            "RETURN $date AND true", "WITH $date AS x RETURN NOT x", "WITH $date AS x WHERE x RETURN 1",
+            "WITH $date AS x RETURN CASE WHEN x THEN 1 ELSE 2 END", "RETURN [y IN [1] WHERE $date]", "WITH $date AS x RETURN any(y IN [1] WHERE x)",
+            "UNWIND [$date] AS x WITH x WHERE x RETURN 1", "WITH [$date] AS l RETURN l[0] AND true", "WITH {a: $date} AS m RETURN m.a AND true",
+            "WITH $date AS x RETURN coalesce(x) AND true", "WITH $date AS x RETURN all(y IN [x] WHERE y)", "WITH $date AS x WITH x AS y WHERE NOT y RETURN 1",
+            "MATCH (n) WHERE date(n.s) RETURN n", "MATCH (n) RETURN date(n.s) OR false", "WITH $date AS x RETURN x XOR true",
+            "RETURN datetime('2024-01-01T00:00Z') AND true", "RETURN localdatetime('2024-01-01T00:00') AND true", "RETURN time('12:00Z') AND true",
+            "RETURN localtime('12:00') AND true", "RETURN duration('P1D') AND true",
+        ).map { (it to emptyMap<String, Any?>()) to "A temporal value is not a condition, as in Neo4j." }
+        val given = listOf(123 to "An integer", "a" to "A text", mapOf("a" to 1) to "A map").flatMap { (value, noun) ->
+            listOf(
+                "WITH 1 AS k WHERE \$x RETURN k", "WITH \$x AS x WHERE x RETURN 1", "WITH \$x AS x RETURN x OR false",
+                "RETURN CASE WHEN \$x THEN 1 ELSE 2 END", "RETURN [y IN [1] WHERE \$x]", "MATCH (n) WHERE \$x SET n.z = 1",
+            ).map { (it to mapOf("x" to value)) to "$noun is not a condition, as in Neo4j." }
+        }
+        listOf({ PostgresCypherCompiler("g") }, { OracleCypherCompiler("g") }, { SqliteCypherCompiler("g") }).forEach { compiler ->
+            for ((statement, message) in temporal + given) {
+                val (cypher, parameters) = statement
+                assertEquals(message, assertThrows<CompilerException>(cypher) { compiler().compile(cypher, parameters) }.message, "$cypher $parameters")
+            }
+            // Neo4j plans these, and so does the compiler: a temporal value compared or tested for null, and a parameter given a float,
+            // which Neo4j fails only as a row reads it, a list, which it reads by whether it holds an item, a truth value or null.
+            listOf<Pair<String, Map<String, Any?>>>(
+                "WITH $date AS x RETURN x IS NULL, CASE x WHEN true THEN 1 END, x = $date" to emptyMap(),
+                "MATCH (n) WHERE n.d RETURN n" to emptyMap(),
+            ).plus(listOf(1.5, listOf(1), emptyList<Any>(), true, null).map { "WITH 1 AS k WHERE \$x RETURN CASE WHEN \$x THEN k END, [y IN [1] WHERE \$x]" to mapOf("x" to it) })
+                .forEach { (cypher, parameters) -> compiler().compile(cypher, parameters) }
+        }
+    }
+
+    @Test
     fun `a value the statement writes as one of a kind an operator or a function does not take is refused, as Neo4j refuses it`() {
         // #420: each gave null, false or a value. The spec's refusals hold the statements refused, but for this one.
         // A compiler is made for each statement, as a connection makes one: one that has compiled a write compiles the next as one.
@@ -336,7 +371,7 @@ class CompilerRefusalTest {
                 // A CASE of values of two kinds, a coalesce(), a list joined, an item of a list or a map written, or a parameter, is of no kind known.
                 "WITH CASE WHEN true THEN {a: 1} ELSE 1 END AS x, coalesce(null, {a: 1}) AS y, [1] + [{a: 1}] AS z RETURN x.a, y.a, z[1]" to emptyMap(),
                 "RETURN [{a: 1}][0].a, [true][0] AND true, {a: true}.a AND true, {a: [1]}['a'][0]" to emptyMap(),
-                "WITH \$p AS x RETURN x.a, x AND true, x[0], 1 IN x, properties(x)" to mapOf("p" to mapOf("a" to 1)),
+                "WITH \$p AS x RETURN x.a, x[0], 1 IN x, properties(x)" to mapOf("p" to mapOf("a" to 1)),
                 "WITH [1] AS l, {a: 1} AS m RETURN l[\$i], m[\$k]" to mapOf("i" to 0, "k" to "a"),
                 "WITH {a: 1} AS m CREATE (n) RETURN m.a" to emptyMap(),
                 // A name a WITH or an UNWIND binds again after a write is of the kind that one makes it.

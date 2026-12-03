@@ -5660,7 +5660,9 @@ abstract class SqlCypherCompiler(
             // A null written is JSON's null, as a map's is: see [Value.Json.jsonNull].
             is Expression.Literal -> Value.Json(literalJson(expression.value), text = expression.value is String, jsonNull = expression.value == null)
             is Expression.Parameter ->
-                givenParameters?.get(expression.name) ?: Value.Json(parameters.json(expression.name), temporal = Temporal.ofValue(parameters.value(expression.name)))
+                givenParameters?.get(expression.name) ?: Value.Json(
+                    parameters.json(expression.name), temporal = Temporal.ofValue(parameters.value(expression.name)), given = givenKind(expression, emptyMap()),
+                )
             is Expression.Variable -> scope[expression.name] ?: throw CompilerException("${expression.name} is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used.")
             is Expression.Property -> {
                 // A parameter given a value of another kind than a map has no properties, as Neo4j refuses `${'$'}x.num` of 123
@@ -9113,6 +9115,8 @@ abstract class SqlCypherCompiler(
         fun bool(value: Value): String = when (value) {
             is Value.Bool -> value.sql
             is Value.Json -> value.known?.takeIf { it != Value.Known.BOOLEAN }?.let { throw CompilerException("${it.noun.replaceFirstChar(Char::uppercase)} is not a condition, as in Neo4j.") }
+                ?: value.temporal?.let { throw CompilerException(TEMPORAL_NOT_A_CONDITION) }
+                ?: value.given?.takeIf { it in UNCONDITIONAL_GIVEN }?.let { throw CompilerException("${it.noun.replaceFirstChar(Char::uppercase)} is not a condition, as in Neo4j.") }
                 ?: if (!checking || value.known == Value.Known.BOOLEAN) boolOf(comparable(value)) else comparable(value).let { x ->
                     // In a statement that writes, a number, a text or a temporal value fails it, as in Neo4j (#493); a list is true where it
                     // holds an item and false where it is empty, and a map true, as Neo4j reads them (#445).
@@ -9425,6 +9429,18 @@ abstract class SqlCypherCompiler(
 
         /** What a value read as a list that is none fails with as it runs in a statement that writes, before its kind (#493): see overItems. */
         const val LIST_OF_KIND = "A list is read for its items, as in Neo4j, not a"
+
+        /**
+         * What a value the statement makes temporal, read as a condition, is refused with: Neo4j types it so when it plans the
+         * statement, and refuses it there (liberation-data/drivine-cypher-spec#451).
+         */
+        const val TEMPORAL_NOT_A_CONDITION = "A temporal value is not a condition, as in Neo4j."
+
+        /**
+         * The kinds of a parameter's value Neo4j refuses as a condition when it plans the statement (liberation-data/drivine-cypher-spec#451):
+         * not a float, which it fails only as a row reads it, nor a list, which it reads by whether it holds an item.
+         */
+        private val UNCONDITIONAL_GIVEN = setOf(Value.Known.INTEGER, Value.Known.TEXT, Value.Known.MAP)
 
         /** What a condition that is no truth value fails with as it runs in a statement that writes, before its kind (#493): see bool. */
         const val NOT_A_CONDITION = "A condition is a truth value or null, as in Neo4j, not a"

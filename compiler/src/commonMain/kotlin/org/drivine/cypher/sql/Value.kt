@@ -109,6 +109,12 @@ sealed interface Value {
          * one compared, sorted or stored is made whole there (see [inflight]). Nothing else reads it, and it is not carried on.
          */
         val inflightItems: String? = null,
+        /**
+         * Where a parameter gives it, or a variable a `WITH` binds to one, the kind of the value it is given: Neo4j types a
+         * parameter by its value when it plans the statement, and refuses an integer, a text or a map read as a condition there
+         * (liberation-data/drivine-cypher-spec#451). Unlike [known], nothing else is compiled by it.
+         */
+        val given: Known? = null,
     ) : Value
 
     /** A kind of value the statement writes: see [Json.known]. [noun] names a value of it, as a message does. */
