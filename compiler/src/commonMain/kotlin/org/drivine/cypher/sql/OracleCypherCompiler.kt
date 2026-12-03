@@ -671,6 +671,21 @@ class OracleCypherCompiler(
     override val givenItemsDecided get() = !asJson
 
     /**
+     * An item and the value compared as JSON's text, each as `JSON_SERIALIZE` writes it, which is the same for two values equal
+     * as JSON: as [givenItemsTest] has it, each item is null, a number, a truth value or a short text, and the value one of
+     * those or a text too long to be any. Compared as JSON, Oracle 23.26.4 unnested the `EXISTS` of an `IN` over a value a
+     * `WITH` binds into a join it sorts or groups by that JSON, and failed for a stored text past 32 KB (ORA-40180,
+     * liberation-data/drivine-cypher-spec#512). As text, no JSON is sorted, and a value whose text is past 4,000 bytes is null
+     * and equal to no item, as none is that long. Not where an item's text could be: its characters each escaped, as
+     * `\u0000`, with its quotes, past [SHORT_TEXT] bytes. Over 20,000 rows, `IN` of 3 and of 1,000 texts took as long as
+     * compared as JSON on 23.26.3, and on 23.26.4 too, and the two agreed on numbers (`1` and `1.0`, `-0.0` and `0`, `1e20`,
+     * `0.1`), truth values, texts that escape and null, in `IN`, `NOT IN` and over a `WITH`.
+     */
+    override fun givenItemMatches(item: String, value: String, items: List<Any?>) =
+        if (items.any { it is String && it.length * 6 + 2 > SHORT_TEXT }) super.givenItemMatches(item, value, items)
+        else "JSON_SERIALIZE($item RETURNING VARCHAR2($SHORT_TEXT)) = JSON_SERIALIZE($value RETURNING VARCHAR2($SHORT_TEXT) NULL ON ERROR)"
+
+    /**
      * As [jsonEquals], but where none of [items] is NaN, neither side is tested for it: the item holds none, and two values
      * equal as JSON hold NaN only where both do. Tested, a stored text past 32 KB was taken out as JSON (#475).
      */

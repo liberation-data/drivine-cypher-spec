@@ -1282,6 +1282,12 @@ abstract class SqlCypherCompiler(
     protected open fun givenItemEquals(item: String, value: String, items: List<Any?>) = jsonEquals(item, value)
 
     /**
+     * Whether [item], an item of a list of [items] the store's [givenItemsTest] holds for, is equal to the JSON value [value], which
+     * meets that test: a plain `=` as JSON, as before, unless the store compares them another way.
+     */
+    protected open fun givenItemMatches(item: String, value: String, items: List<Any?>) = "$item = $value"
+
+    /**
      * Whether an `IN` of such items, where none is equal to the value, is null where they hold a null and else false, as the
      * statement is compiled, and the value is not read for its nulls: such items are equal to no value that holds one, and a
      * comparison with one of them is null only where the item is null. Else the value is read for its nulls, and compared with
@@ -7678,7 +7684,8 @@ abstract class SqlCypherCompiler(
             // and not in each item's comparison, which is then a plain equality.
             val test = items?.let(::givenItemsTest)
             fun matches(item: String, value: String) = when {
-                id != null || test != null -> "$item = $value"
+                id != null -> "$item = $value"
+                test != null -> givenItemMatches(item, value, items!!)
                 items != null -> givenItemEquals(item, value, items)
                 else -> equals(item, value)
             }
