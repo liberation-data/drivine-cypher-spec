@@ -3191,6 +3191,110 @@ cases:
         cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
         rows: [[1, null]]
 
+  - name: "A list of nodes or a map indexed by another kind deletes nothing"
+    description: "A statement that fails leaves the node, the relationship and the other node as they were, which each is read back for. Compiler 0.54.3 gave null for a list of nodes indexed by a text and for a map written in the statement indexed by an integer, and a WHERE that asked of it deleted (#487). Neo4j fails each. The case An index of another kind deletes nothing reaches neither: it indexes a node, a stored list and a list written in the statement."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 0.5, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
+      - note: "A list of nodes indexed by a text."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH collect(n) AS ns MATCH (m:CyWrite) WHERE ns[m.s] IS NULL DETACH DELETE m"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - note: "A map written in the statement, indexed by an integer."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE {a: 1}[n.k] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+
+  - name: "A float index or a relationship read as a list deletes and overwrites nothing on Postgres"
+    description: "As the case above. Compiler 0.54.3 gave null for a list indexed by a float, stored, written in the statement or given, and read a relationship as a list of one on Postgres, and a WHERE that asked of it deleted or overwrote (#487). Neo4j fails each, and so does Postgres. Oracle runs them and SQLite runs the float indexes, on 0.54.2 too: #493's, not pinned here."
+    steps:
+      - only: [neo4j, postgres]
+        cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 0.5, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
+      - note: "A list indexed by a stored float."
+        only: [neo4j, postgres]
+        cypher: "MATCH (n:CyWrite) WHERE n.l[n.f] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, postgres]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, postgres]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, postgres]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - note: "A list indexed by a float written in the statement."
+        only: [neo4j, postgres]
+        cypher: "MATCH (n:CyWrite) WHERE n.l[1.5] IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, postgres]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, postgres]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, postgres]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - note: "A list indexed by a stored float, by a SET."
+        only: [neo4j, postgres]
+        cypher: "MATCH (n:CyWrite) WHERE n.l[n.f] IS NULL SET n.z = 'changed'"
+        error: true
+      - only: [neo4j, postgres]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, postgres]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, postgres]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - note: "A list indexed by a float parameter, by a SET."
+        only: [neo4j, postgres]
+        cypher: "MATCH (n:CyWrite) WHERE n.l[$f] IS NULL SET n.z = 'changed'"
+        parameters: {f: 0.5}
+        error: true
+      - only: [neo4j, postgres]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, postgres]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, postgres]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - note: "A relationship read as a list, by IN."
+        only: [neo4j, postgres]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) WHERE NOT ('x' IN r) DELETE r"
+        error: true
+      - only: [neo4j, postgres]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, postgres]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, postgres]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+
   - name: "An index of its subject's kind writes and deletes"
     description: "The control of the cases before it."
     steps:
@@ -4418,106 +4522,3 @@ cases:
       - only: [neo4j, sql]
         cypher: "WITH duration('P2DT3S') AS d WITH d AS e RETURN e['days']"
         error: true
-
-  - name: "A list of nodes or a map indexed by another kind deletes nothing"
-    description: "A statement that fails leaves the node, the relationship and the other node as they were, which each is read back for. Compiler 0.54.3 gave null for a list of nodes indexed by a text and for a map written in the statement indexed by an integer, and a WHERE that asked of it deleted (#487). Neo4j fails each. The case An index of another kind deletes nothing reaches neither: it indexes a node, a stored list and a list written in the statement."
-    steps:
-      - only: [neo4j, sql]
-        cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 0.5, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
-      - note: "A list of nodes indexed by a text."
-        only: [neo4j, sql]
-        cypher: "MATCH (n:CyWrite) WITH collect(n) AS ns MATCH (m:CyWrite) WHERE ns[m.s] IS NULL DETACH DELETE m"
-        error: true
-      - only: [neo4j, sql]
-        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
-        rows: [[1, "a", ["x", "y"], "kept"]]
-      - only: [neo4j, sql]
-        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
-        rows: [[1, "kept"]]
-      - only: [neo4j, sql]
-        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
-        rows: [[1, null]]
-      - note: "A map written in the statement, indexed by an integer."
-        only: [neo4j, sql]
-        cypher: "MATCH (n:CyWrite) WHERE {a: 1}[n.k] IS NULL DETACH DELETE n"
-        error: true
-      - only: [neo4j, sql]
-        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
-        rows: [[1, "a", ["x", "y"], "kept"]]
-      - only: [neo4j, sql]
-        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
-        rows: [[1, "kept"]]
-      - only: [neo4j, sql]
-        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
-        rows: [[1, null]]
-  - name: "A float index or a relationship read as a list deletes and overwrites nothing on Postgres"
-    description: "As the case above. Compiler 0.54.3 gave null for a list indexed by a float, stored, written in the statement or given, and read a relationship as a list of one on Postgres, and a WHERE that asked of it deleted or overwrote (#487). Neo4j fails each, and so does Postgres. Oracle runs them and SQLite runs the float indexes, on 0.54.2 too: #493's, not pinned here."
-    steps:
-      - only: [neo4j, postgres]
-        cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 0.5, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
-      - note: "A list indexed by a stored float."
-        only: [neo4j, postgres]
-        cypher: "MATCH (n:CyWrite) WHERE n.l[n.f] IS NULL DETACH DELETE n"
-        error: true
-      - only: [neo4j, postgres]
-        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
-        rows: [[1, "a", ["x", "y"], "kept"]]
-      - only: [neo4j, postgres]
-        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
-        rows: [[1, "kept"]]
-      - only: [neo4j, postgres]
-        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
-        rows: [[1, null]]
-      - note: "A list indexed by a float written in the statement."
-        only: [neo4j, postgres]
-        cypher: "MATCH (n:CyWrite) WHERE n.l[1.5] IS NULL DETACH DELETE n"
-        error: true
-      - only: [neo4j, postgres]
-        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
-        rows: [[1, "a", ["x", "y"], "kept"]]
-      - only: [neo4j, postgres]
-        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
-        rows: [[1, "kept"]]
-      - only: [neo4j, postgres]
-        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
-        rows: [[1, null]]
-      - note: "A list indexed by a stored float, by a SET."
-        only: [neo4j, postgres]
-        cypher: "MATCH (n:CyWrite) WHERE n.l[n.f] IS NULL SET n.z = 'changed'"
-        error: true
-      - only: [neo4j, postgres]
-        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
-        rows: [[1, "a", ["x", "y"], "kept"]]
-      - only: [neo4j, postgres]
-        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
-        rows: [[1, "kept"]]
-      - only: [neo4j, postgres]
-        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
-        rows: [[1, null]]
-      - note: "A list indexed by a float parameter, by a SET."
-        only: [neo4j, postgres]
-        cypher: "MATCH (n:CyWrite) WHERE n.l[$f] IS NULL SET n.z = 'changed'"
-        parameters: {f: 0.5}
-        error: true
-      - only: [neo4j, postgres]
-        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
-        rows: [[1, "a", ["x", "y"], "kept"]]
-      - only: [neo4j, postgres]
-        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
-        rows: [[1, "kept"]]
-      - only: [neo4j, postgres]
-        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
-        rows: [[1, null]]
-      - note: "A relationship read as a list, by IN."
-        only: [neo4j, postgres]
-        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) WHERE NOT ('x' IN r) DELETE r"
-        error: true
-      - only: [neo4j, postgres]
-        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
-        rows: [[1, "a", ["x", "y"], "kept"]]
-      - only: [neo4j, postgres]
-        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
-        rows: [[1, "kept"]]
-      - only: [neo4j, postgres]
-        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
-        rows: [[1, null]]
