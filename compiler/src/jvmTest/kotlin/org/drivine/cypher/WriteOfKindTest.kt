@@ -57,6 +57,14 @@ class WriteOfKindTest {
             "UNWIND [1, {a: 1}] AS x WITH x LIMIT 1 MATCH (n:T) SET n.z = x.a" to emptyMap(),
             "UNWIND \$rows AS r MATCH (n:T) SET n.z = r.a" to mapOf("rows" to listOf(1)),
             "UNWIND \$rows AS r MATCH (n:T) SET n.z = r.m.a" to mapOf("rows" to listOf(mapOf("m" to 1))),
+            // A pattern comprehension's WHERE and projection, a shortest path's WHERE and a CALL's query, of their own rows.
+            "MATCH (n:T) SET n.z = size([(n)-[:R]->(m) WHERE n.s | m])" to emptyMap(),
+            "MATCH (n:T) SET n.z = [(n)-[:R]->(m) | m.v[0]]" to emptyMap(),
+            "MATCH (n:T) SET n.y = 1 RETURN [(n)-[:R]->(m) | m.v[0]]" to emptyMap(),
+            "MATCH (n:T) OPTIONAL MATCH p = shortestPath((n)-[:R*]->(m)) WHERE n.k[0] IS NULL SET n.z = 1" to emptyMap(),
+            "MATCH p = shortestPath((n:T)-[:R*]->(m)) WHERE n.k[0] IS NULL SET n.z = 1" to emptyMap(),
+            "MATCH (n:T) CALL { WITH n MATCH (n)-[:R]->(m) WHERE n.s RETURN m } DETACH DELETE n" to emptyMap(),
+            "MATCH (n:T) WHERE n.s CALL { WITH n MATCH (n)-[:NONE]->(m) RETURN m } DETACH DELETE n" to emptyMap(),
             // Where Neo4j's answer depends on its plan: fails wherever the condition is read.
             "MATCH (n:T) SET n.z = (n.b OR n.s)" to emptyMap(),
             "MATCH (n:T) WHERE n.s OR n.b DETACH DELETE n" to emptyMap(),
@@ -104,6 +112,11 @@ class WriteOfKindTest {
             "WITH coalesce(null, duration('P2DT3S')) AS d MATCH (n:T) SET n.z = d['days']" to "2",
             "UNWIND [{v: 7}, 1] AS x WITH x LIMIT 1 MATCH (n:T) SET n.z = x['v']" to "7",
             "MATCH (n:T) WITH n, null AS a, null AS b WHERE a IN b DETACH DELETE n" to "\"kept\"",
+            // A row of a pattern comprehension, a shortest path or a CALL's query that a condition joined by AND is false for.
+            "MATCH (n:T) SET n.z = size([(n)-[:R]->(m) WHERE m.v = 2 AND n.s | m])" to "0",
+            "MATCH (n:T) SET n.z = [(n)-[:R]->(m:E {v: 2}) | m.v[0]]" to "[]",
+            "MATCH (n:T) OPTIONAL MATCH p = shortestPath((n)-[:R*]->(m)) WHERE m.v = 2 AND n.s SET n.z = 1" to "1",
+            "MATCH (n:T) CALL { WITH n MATCH (n)-[:R]->(m) WHERE m.v = 2 AND n.s RETURN m } DETACH DELETE n" to "\"kept\"",
             // A value only the row tells the kind of is read as a list of it, as Neo4j reads it: a stored date, a map (#459).
             "MATCH (n:T) WHERE any(x IN n.d WHERE x = 'date') DETACH DELETE n" to "\"kept\"",
             "MATCH (n:T) SET n.z = size([x IN n.d | x])" to "1",
@@ -151,6 +164,9 @@ class WriteOfKindTest {
         val rows = mapOf("rows" to listOf(mapOf("n" to 1, "d" to mapOf("v" to "a")), mapOf("n" to 2, "d" to mapOf("v" to "b"))))
         val sql = compiler.compile("UNWIND \$rows AS r CREATE (:T {m: r.n, v: r.d.v})", rows).sql
         assertTrue("which only the row tells" !in sql, sql)
+        // So is one read after a write has carried the row on.
+        val merged = compiler.compile("UNWIND \$rows AS r MERGE (n:T {id: r.n}) SET n.v = r.d.v", rows).sql
+        assertTrue("which only the row tells" !in merged, merged)
         // A row of another kind among them is tested.
         val mixed = compiler.compile("UNWIND \$rows AS r CREATE (:T {m: r.n})", mapOf("rows" to listOf(mapOf("n" to 1), 2))).sql
         assertTrue("which only the row tells" in mixed, mixed)

@@ -2364,6 +2364,8 @@ abstract class SqlCypherCompiler(
                 if (call.query.unions.isEmpty()) calledPart(select, call, call.query.clauses, null, distinct = false) else calledUnion(select, call)
             }
             guarded(select, kindTests)
+            // Before it is joined, as rows it finds nothing for are ones Neo4j fails for too (#493).
+            guard(select)
             rowOrder = order
             redeclared(projected.scope.keys, select.bound.keys)
             val name = alias("c")
@@ -2872,6 +2874,7 @@ abstract class SqlCypherCompiler(
             val ends = listOf(pattern.nodes.first().variable ?: SHORTEST_FROM, pattern.nodes.last().variable ?: SHORTEST_TO)
             pattern(inner, pattern.copy(nodes = listOf(pattern.nodes.first().copy(variable = ends[0]), pattern.nodes.last().copy(variable = ends[1])), shortest = null), hops)
             where?.let { filter(inner, it) }
+            guard(inner)
             val found = inner.bound.filterKeys { it !in select.scope && it !in setOf(SHORTEST_FROM, SHORTEST_TO) }.entries.map { (variable, value) -> Triple(variable, value, alias("v")) }
             val length = number(idCount(hops.single().eids))
             val (from, to) = ends.map { (inner.scope.getValue(it) as Value.Node).nid }
@@ -5619,7 +5622,11 @@ abstract class SqlCypherCompiler(
                 val inner = Select(scope)
                 patterns(inner, listOf(expression.pattern))
                 expression.where?.let { filter(inner, it) }
-                val projected = expression(expression.projection, inner.scope)
+                // In a statement that writes, the tests of kinds its projection reads are of the rows its WHERE keeps, and guarded
+                // with its WHERE's, as an EXISTS { … }'s are: each reads the pattern's own rows (#493).
+                val (projected, projectionTests) = guardedBy(inner) { expression(expression.projection, inner.scope) }
+                guarded(inner, projectionTests)
+                guard(inner)
                 // A body that reads no variable of the pattern's own, `[(p)-->() | p.name]`, is worked out for each of the pattern's
                 // rows in a derived table, and gathered from there: an aggregate that reads only the row's columns is an aggregate of
                 // the row's query, which Postgres refuses and SQLite works out over every row, all of them in one (#467). One that
