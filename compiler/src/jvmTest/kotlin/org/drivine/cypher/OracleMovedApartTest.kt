@@ -67,8 +67,14 @@ class OracleMovedApartTest {
 
     @Test
     fun `a moved value is kept apart once, not twice where Oracle keeps a query apart already`() {
-        val sql = oracle.compile("$moved RETURN toString(min(x))").sql
-        assertEquals(1, keptApart(sql), sql.lines().filter { it.trim().startsWith("SELECT /*+ NO_MERGE") }.toString())
+        listOf(
+            "$moved RETURN toString(min(x))",
+            // A WITH that passes a path on is kept apart already (#537), and so is not kept apart again for its WHERE.
+            "MATCH p = (n:CyTemporal) WITH p, n.born + duration('P1D') AS x WHERE x > localdatetime('2024-02-10T00:00') RETURN count(*)",
+        ).forEach { cypher ->
+            val sql = oracle.compile(cypher).sql
+            assertEquals(1, keptApart(sql), "$cypher: " + sql.lines().filter { it.trim().startsWith("SELECT /*+ NO_MERGE") })
+        }
     }
 
     @Test

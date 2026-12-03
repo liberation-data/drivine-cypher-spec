@@ -6207,7 +6207,6 @@ abstract class SqlCypherCompiler(
                         if (kind == duration) durationSum(t, d, sign) else temporals.add(t, kind, d, sign)
                     }.let { text -> if (whole) taggedOf(tagKind(x), text) else inflightOf(tagKind(x), text) }
                     fun Value.Json.of(whole: Boolean) = if (whole) sql else inflight!!
-                    // Known as costly where the store marks such a value: see [marksInlineTemporalArithmetic].
                     // Worked out by the store's function where [routesTemporalArithmetic], of each side in flight, as the inline SQL
                     // below works it out: the function's body is that SQL. A side read from the store is the function's to read only
                     // where it is the kind [test] asks of it; elsewhere the sum is of no temporal value, as below.
@@ -6233,6 +6232,7 @@ abstract class SqlCypherCompiler(
                             else -> null
                         }
                     }
+                    // Known as costly where the store marks such a value: see [marksInlineTemporalArithmetic].
                     markedCostly(when {
                         l == duration && r == duration -> tagged(duration, durationSum(a, b, sign))
                         l != null && l.instant && r == duration -> tagged(l, temporals.add(a, l, b, sign))
