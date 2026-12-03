@@ -38,6 +38,9 @@ class SetPropertiesFromNoMapTest {
             "CREATE (n:T) SET n = date('2024-02-29')" to emptyMap(),
             "MATCH (n) SET n = [1]" to emptyMap(),
             "MATCH (n) SET n = toUpper('a')" to emptyMap(),
+            "MATCH (n) SET n = NOT n.b" to emptyMap(),
+            "MATCH (n) SET n = [x IN [1] | x]" to emptyMap(),
+            "MATCH (n) SET n = {k: 'a'}.k" to emptyMap(),
             "MATCH (n) SET n = size(n.l)" to emptyMap(),
             "MATCH (n) SET n = n.k + 1" to emptyMap(),
             "MATCH (n) SET n = n.k = 1" to emptyMap(),
@@ -64,6 +67,13 @@ class SetPropertiesFromNoMapTest {
             "CREATE (n:T \$p)" to mapOf("p" to listOf(1)),
             "MATCH (n)-[r]->() SET r += \$p" to mapOf("p" to 1),
         ).forEach { (cypher, parameters) -> refused(cypher, parameters) }
+        // A value read of a map written is named as its entry is; values of two kinds as of another kind.
+        listOf("MATCH (n) SET n = {k: 'a'}.k" to "a text", "MATCH (n) SET n = coalesce('a', 1)" to "a value of another kind").forEach { (cypher, what) ->
+            compilers.forEach { compiler ->
+                val message = assertThrows<CompilerException> { compiler.compile(cypher) }.message!!
+                assertTrue(message.endsWith("not $what, as in Neo4j."), "${compiler::class.simpleName}, $cypher: $message")
+            }
+        }
         // A temporal value given is a tagged map, and named as what it is.
         compilers.forEach { compiler ->
             val message = assertThrows<CompilerException> { compiler.compile("MATCH (n) SET n = \$p", mapOf("p" to java.time.LocalDate.of(2024, 2, 29))) }.message!!
@@ -94,6 +104,9 @@ class SetPropertiesFromNoMapTest {
             "MATCH (n) SET n = CASE WHEN n.k = 1 THEN 'a' ELSE null END" to emptyMap(),
             "MATCH (n) SET n = CASE WHEN n.k = 1 THEN 'a' END" to emptyMap(),
             "MATCH (n) SET n = head([{a: 1}])" to emptyMap(),
+            // An entry of a map written that is a map, or that the map has not.
+            "MATCH (n) SET n = {k: {a: 1}}.k" to emptyMap(),
+            "MATCH (n) SET n = {k: 'a'}.j" to emptyMap(),
             "MATCH (n) WITH n, \$p AS x SET n = x" to mapOf("p" to "text"),
             // A name bound again as a map.
             "MATCH (n) WITH n, 'text' AS x WITH n, {a: 1} AS x SET n = x" to emptyMap(),

@@ -4536,6 +4536,12 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWriteNone) SET n = toUpper('a')"
         error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWriteNone) WITH n, 1 AS x SET n += x"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWriteNone) UNWIND ['a'] AS x SET n = x"
+        error: true
       - note: "But a value one of whose values is null written is any value, as Neo4j types it: of no row, nothing fails."
         only: [neo4j, sql]
         cypher: "MATCH (n:CyWriteNone) SET n = coalesce(null, 'text')"
