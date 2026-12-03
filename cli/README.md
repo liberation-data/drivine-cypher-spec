@@ -25,7 +25,7 @@ drivine [flags] [cypher]
 | stdin, when it isn't a terminal or `--non-interactive` is given | Its statements, then exit. |
 | none of these, stdin a terminal | The [REPL](#the-repl). |
 
-Each statement runs in its own transaction, unless one that `:begin` opened is open: `:commit` or `:rollback` closes it, and so may a failure (see [Failures and exit codes](#failures-and-exit-codes)).
+Each statement runs in its own transaction, unless one that `:begin` opened is open, but for a schema command a store runs on its own (see [Files](#files)): `:commit` or `:rollback` closes it, and so may a failure (see [Failures and exit codes](#failures-and-exit-codes)).
 
 Only one of `cypher`, `-c` and `-f` may be given, and only one positional argument. Given two, the CLI refuses them as a bad invocation (see [Failures and exit codes](#failures-and-exit-codes)). Given one, stdin isn't read.
 
@@ -160,6 +160,10 @@ If the input ends inside a transaction, the transaction is rolled back, as cyphe
 
 FalkorDB has no multi-statement transactions, so no transaction is ever open there. There `:begin` prints one line to stderr, `FalkorDB has no multi-statement transactions; each statement runs and commits on its own`, and the run goes on, each statement committing as it runs. A `:begin` after another, as in an `apoc.export.cypher` file's batches, warns again and doesn't fail. `:commit` does nothing. `:rollback` fails as a command does, with a message on stderr and exit code 1, since nothing can be rolled back. An input that ends after `:begin` with no `:commit` rolls nothing back there, and doesn't fail.
 
+A schema command, as `CREATE INDEX`, `CREATE CONSTRAINT`, `DROP CONSTRAINT` or `CALL db.awaitIndexes(…)`, may come inside a transaction, as the first batch of an `apoc.export.cypher` file does. Neo4j runs it in the transaction. Postgres, Oracle and SQLite can't, since Drivine applies a schema command on connections of its own. There, a schema command between `:begin` and `:commit` that comes before any statement of that transaction that isn't a schema command, a `:param` and an `EXPLAIN` statement being ones, runs and commits on its own as it comes, and `:rollback` doesn't undo it. The first such command in a run prints one line to stderr, `Postgres can't run a schema command in a transaction; it runs and commits on its own`, with the store's name. A schema command after another statement of the same transaction fails as a statement does, as Neo4j fails a schema command after a write: stderr gets `Postgres can't run a schema command after another statement of a transaction`, with the store's name. A schema command that runs on its own leaves the transaction open, unless it fails, as [Failures and exit codes](#failures-and-exit-codes) says of a statement, and the statements after it run in it.
+
+Memgraph and FalkorDB take few of Neo4j's schema commands, and the CLI doesn't translate them. A schema command in Neo4j's form, as an `apoc.export.cypher` file writes them, is sent to them as it is: on Memgraph, which can't run one in a transaction either, by the rule above. So on Memgraph one after another statement of a transaction fails, and isn't skipped. Where the store refuses it, but for the user's permission, which fails as a statement does, it is skipped, and the run goes on as though it had run: stderr gets `Memgraph refused a schema command, which is skipped: ` with the store's name and its message, and the exit code isn't changed by it. So an export's data replays there without the schema commands the store refuses. Memgraph takes an export's `CREATE CONSTRAINT`, but not its `DROP CONSTRAINT` by name, so APOC's `UNIQUE IMPORT` constraint is still there after a replay. Memgraph's own forms, as `CREATE INDEX ON :L(p)`, are Neo4j's older ones, which the CLI reads as schema commands too, so on Memgraph they run on its own by the rule above. A statement the CLI doesn't read as a schema command runs as any statement does.
+
 ## Parameters
 
 `-P` and `:param` take cypher-shell's two forms:
@@ -240,7 +244,7 @@ Any other value is a bad value, and a bad invocation.
 
 A plan's text is the store's, and changes with its version and its data, so cases check only its shape. A statement has one plan, of all the SQL it compiles to. Where the store can't plan that, as Oracle can't plan a PL/SQL block and no store plans more than one statement at once, the plan is one line, `-- plan: none (` and why `)`, and the run goes on.
 
-**A statement that starts with `EXPLAIN`**, in any case and as a word of its own, after any spaces and comments, is explained as `--explain=plan` explains it, without the word, whatever the flags, and isn't run: the statements around it run as they would. On a graph engine, the CLI asks the store for the plan, as it does for `--explain`, and doesn't print the store's empty result.
+**A statement that starts with `EXPLAIN`**, in any case and as a word of its own, after any spaces and comments, is explained as `--explain=plan` explains it, without the word, whatever the flags, and isn't run: the statements around it run as they would, but that between `:begin` and `:commit` it is a statement of the transaction, as [Files](#files) says of a schema command after one. On a graph engine, the CLI asks the store for the plan, as it does for `--explain`, and doesn't print the store's empty result.
 
 **`PROFILE`**, which runs a statement and gives its plan with what each step did, comes later. Until then a statement that starts with `PROFILE` runs as the store runs it, and prints what the store gives.
 
