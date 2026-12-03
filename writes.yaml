@@ -4594,7 +4594,7 @@ cases:
         cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [n.k, toString(n.t), n.l, properties(r), properties(m)]"
         rows: [[1, "2024-02-29", [1, 2], {w: 1}, {v: 1}]]
 
-  - name: "SET n = x and SET n += x of a map, a node or a relationship, beside a row that is no map left out"
+  - name: "SET n = x and SET n += x of a map or properties(), beside a row that is no map left out"
     description: "A map written, given or a row's, and properties() of a node or a relationship, are set as before (#485). A row that a WHERE leaves out, which is no map, fails nothing, as in Neo4j."
     steps:
       - only: [neo4j, sql]
