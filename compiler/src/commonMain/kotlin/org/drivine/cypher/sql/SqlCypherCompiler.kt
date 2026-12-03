@@ -140,7 +140,9 @@ abstract class SqlCypherCompiler(
      * be a tag of a temporal value read from the store, to the tag it gives (drivine4j#418): on SQLite, the host function each
      * library registers. Null where the store has none, as an Oracle store made by an earlier version, or by a user who may
      * not make a function: such arithmetic then fails by name as the statement runs. On Postgres and Oracle its body is the
-     * compiler's own temporal arithmetic, written for each pair of kinds ([TemporalArithmeticFunction]).
+     * compiler's own temporal arithmetic, written for each pair of kinds ([TemporalArithmeticFunction]). On Postgres it is
+     * called too for a `+` or `-` of sides whose kinds the statement knows ([routesTemporalArithmetic]), and for
+     * `duration.between` and its units, [operator] then [TemporalArithmeticFunction.BETWEEN], `months`, `days` or `seconds`.
      */
     protected open fun storedArithmetic(operator: String, x: String, y: String): String? = null
 
@@ -6179,7 +6181,7 @@ abstract class SqlCypherCompiler(
                     // below works it out: the function's body is that SQL. A side read from the store is the function's to read only
                     // where it is the kind [test] asks of it; elsewhere the sum is of no temporal value, as below.
                     if (routesTemporalArithmetic && !inlineTemporalArithmetic) {
-                        val word = if (sign > 0) "+" else "-"
+                        val word = OPERATOR_WORDS.getValue(operator)
                         fun stored(kind: Temporal?, byDuration: Boolean = false, test: ((String, String) -> String)? = null) = Value.Json(
                             sharedSum(flightA, flightB) { (x, y) ->
                                 val call = storedArithmetic(word, x, y)!!
