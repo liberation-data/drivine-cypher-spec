@@ -34,6 +34,8 @@ class WriteOfKindTest {
             "MATCH (n:T) WHERE NOT (n.k[0] = 9) DETACH DELETE n" to emptyMap(),
             "MATCH (n:T) SET n.z = (n.l[n.f] = 'q')" to emptyMap(),
             "UNWIND \$rows AS row MATCH (n:T) SET n.z = n.l[row.key]" to mapOf("rows" to listOf(mapOf("key" to 1.7))),
+            // A float is no integer, though it is whole, as Neo4j reads an index of a list.
+            "UNWIND \$rows AS row MATCH (n:T) SET n.z = n.l[row.key]" to mapOf("rows" to listOf(mapOf("key" to 1.0))),
             "MATCH (n:T) MERGE (m:E {id: coalesce(n.k[0], 'x')})" to emptyMap(),
             "MATCH (n:T) OPTIONAL MATCH (n)-[r:R]->(m) WHERE n.k[0] IS NULL DELETE r" to emptyMap(),
             "MATCH (n:T) WHERE EXISTS { (n)-[:R]->(m) WHERE n.k[0] IS NULL } DETACH DELETE n" to emptyMap(),
@@ -171,7 +173,16 @@ class WriteOfKindTest {
         assertTrue(written("MATCH (n:T) SET n.z = reduce(a = false, x IN [1] | a OR 'x' IN n)").first.contains("as in Neo4j, not a node"))
         assertTrue(written("MATCH (n:T) SET n.z = reduce(a = false, x IN [1] | a OR 'x' IN properties(n))").first.contains("as in Neo4j, not a map"))
         // A key of a value that is no map, by its kind, not the key's.
-        written("MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | a + n.k.a)").first.let { assertTrue(it.contains("as in Neo4j, not a key of a") && "not by a text" !in it, it) }
+        written("MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | a + n.k.a)").first.let { assertTrue(it.contains("as in Neo4j, not a key of a number") && "not by a text" !in it, it) }
+        // Each kind as Cypher names it: a list, a text, a temporal value; an index by the kinds of both what it reads and the index.
+        for ((cypher, named) in listOf(
+            "MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | a + n.l.x)" to "not a key of a list",
+            "MATCH (n:T) SET n.z = reduce(a = false, x IN [1] | a OR n.d)" to "not a temporal value",
+            "MATCH (n:T) SET n.z = reduce(a = false, x IN [1] | a OR n.s)" to "not a text",
+            "MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | a + n.k[0])" to "not a number by a number",
+            "MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | a + n.l[n.f])" to "not a list by a number with a fraction",
+            "WITH 1.0 AS f MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | a + n.l[f])" to "not a list by a number with a fraction",
+        )) written(cypher).first.let { assertTrue(it.contains("as in Neo4j, $named)"), "$cypher: $it") }
     }
 
     @Test

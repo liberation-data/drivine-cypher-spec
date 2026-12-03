@@ -5192,14 +5192,13 @@ abstract class SqlCypherCompiler(
 
         /**
          * The test, in a statement that writes, that [subject] read at [key] fails, as in Neo4j (#493): neither is null, and the
-         * key is neither a whole number of a list nor a text of a map. It never fails.
+         * key is neither a whole number of a list, a float none though it is whole, nor a text of a map. It never fails.
          */
         private fun indexTest(subject: String, key: String): String {
             val (s, k) = typeOf(subject) to typeOf(key)
-            val integral = "CASE WHEN $k = 'number' THEN ${number(key)} END = FLOOR(CASE WHEN $k = 'number' THEN ${number(key)} END)"
             // A temporal value the row tells is read by no key the row gives, as in Neo4j (#484).
             return truly(
-                "NOT ${isJsonNull(subject)} AND NOT ${isJsonNull(key)} AND NOT (($k = 'number' AND $s = 'array' AND $integral) OR " +
+                "NOT ${isJsonNull(subject)} AND NOT ${isJsonNull(key)} AND NOT (($s = 'array' AND ${integral(key)}) OR " +
                     "($k = 'string' AND $s = 'object' AND ${tagKind(subject)} IS NULL))",
             )
         }
@@ -5215,7 +5214,7 @@ abstract class SqlCypherCompiler(
             val temporalKey = if (kinds.isEmpty()) "$tag IS NOT NULL" else "$tag IS NOT NULL AND NOT $tag IN (${kinds.joinToString { "'$it'" }})"
             val test = truly("NOT ${isJsonNull(map)} AND (NOT ${typeOf(map)} = 'object' OR $temporalKey)")
             return read.copy(sql = kindTested(test, read.sql) {
-                "CASE WHEN $test THEN ${failed(failureOf(KEY_OF_KIND, "CASE WHEN $tag IS NOT NULL THEN 'temporal value' ELSE ${typeOf(map)} END", map))} ELSE ${read.sql} END"
+                "CASE WHEN $test THEN ${failed(failureOf(KEY_OF_KIND, kindNoun(map), map))} ELSE ${read.sql} END"
             })
         }
 
@@ -5244,9 +5243,20 @@ abstract class SqlCypherCompiler(
          */
         private val rowGiven = mutableMapOf<String, JsonNode>()
 
-        /** [read], [subject] read at [key], failing as it runs where [indexTest] holds. */
-        private fun indexFailing(subject: String, key: String, read: String) =
-            "CASE WHEN ${indexTest(subject, key)} THEN ${failed(failureOf(INDEX_OF_KIND, typeOf(key), subject))} ELSE $read END"
+        /** [read], [subject] read at [key], failing as it runs where [indexTest] holds, by the kinds of both. */
+        private fun indexFailing(subject: String, key: String, read: String): String {
+            val fraction = truly("${typeOf(key)} = 'number' AND NOT ${integral(key)}")
+            val named = "${kindNoun(subject)} || ' by a ' || CASE WHEN $fraction THEN 'number with a fraction' ELSE ${kindNoun(key)} END"
+            return "CASE WHEN ${indexTest(subject, key)} THEN ${failed(failureOf(INDEX_OF_KIND, named, subject))} ELSE $read END"
+        }
+
+        /**
+         * The kind of the JSON [json], a SQL text, as a message names it: a list, a map, a temporal value, a text, a number or a
+         * truth value, where [typeOf] names a store's JSON (`array`, `object`, `string`, `boolean`).
+         */
+        private fun kindNoun(json: String): String =
+            "CASE ${typeOf(json)} WHEN 'array' THEN 'list' WHEN 'object' THEN CASE WHEN ${tagKind(json)} IS NULL THEN 'map' ELSE 'temporal value' END " +
+                "WHEN 'string' THEN 'text' WHEN 'boolean' THEN 'truth value' ELSE ${typeOf(json)} END"
 
         /**
          * [sql], read over the items of [listed], written [list], in a statement that writes beside the test that the statement makes
@@ -5363,8 +5373,8 @@ abstract class SqlCypherCompiler(
 
         /**
          * The statement failed before the rows [select] reads are used, where one is of a kind only the row tells that Neo4j fails
-         * the statement for: a step of the procedure where [select] reads nothing around it, and else a test of the expression it is
-         * read in ([kindErrors]).
+         * the statement for: a test of the expression it is read in where tests are gathered ([kindErrors]), and else a step of the
+         * procedure, where [select] reads nothing around it.
          */
         private fun guard(select: Select) {
             val query = guardQuery(select) ?: return
@@ -5708,30 +5718,10 @@ abstract class SqlCypherCompiler(
                             "SELECT 1 FROM (SELECT CASE WHEN $e THEN 1 ELSE 0 END AS e, SUM(CASE WHEN NOT ($e) AND $decides THEN 1 ELSE 0 END) " +
                                 "OVER (ORDER BY $itemNo ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS b $from) $q WHERE $q.e = 1 AND COALESCE($q.b, 0) = 0",
                         ).let { "EXISTS ($it)" }
-                        val counts = alias("q")
-                        val (tt, ff, uu) = listOf("$counts.v", "NOT $counts.v", "$counts.v IS NULL").map { "count(CASE WHEN $it THEN 1 END)" }
-                        val counted = when (kind) {
-                            Expression.Quantifier.Kind.ANY -> "WHEN $tt > 0 THEN 1 WHEN $uu > 0 THEN NULL ELSE 0"
-                            Expression.Quantifier.Kind.ALL -> "WHEN $ff > 0 THEN 0 WHEN $uu > 0 THEN NULL ELSE 1"
-                            Expression.Quantifier.Kind.NONE -> "WHEN $tt > 0 THEN 0 WHEN $uu > 0 THEN NULL ELSE 1"
-                            Expression.Quantifier.Kind.SINGLE -> "WHEN $tt > 1 THEN 0 WHEN $uu > 0 THEN NULL WHEN $tt = 1 THEN 1 ELSE 0"
-                        }
-                        val value = "(${predicateQuery("SELECT CASE $counted END FROM (SELECT $condition AS v $from) $counts")}) = 1"
-                        return if (present(expression.list)) value else "CASE WHEN NOT ($listNull) THEN $value END"
                     }
-                    val value = if (filter && kind != Expression.Quantifier.Kind.SINGLE) {
-                        // any() is true where an item's condition is true, and all() where each one's is: each is kept where its condition
-                        // is true, as a WHERE keeps a row, so an IN in it is false where it is null. none() is true where each one's is false.
-                        val condition = expression.where?.let { if (kind == Expression.Quantifier.Kind.NONE) bool(expression(it, inner)) else condition(it, inner) } ?: "TRUE"
-                        when (kind) {
-                            Expression.Quantifier.Kind.ANY -> exists(condition)
-                            Expression.Quantifier.Kind.ALL -> "NOT ${exists("CASE WHEN $condition THEN 0 ELSE 1 END = 1")}"
-                            else -> "NOT ${exists("CASE WHEN NOT ($condition) THEN 0 ELSE 1 END = 1")}"
-                        }
-                    } else {
-                        // Cypher's quantifiers are three-valued: an item whose condition is null decides nothing, and leaves null one no
-                        // item decides. Each item's is read once, in one pass, and counted: 1 is true, 0 false, and null null.
-                        val condition = expression.where?.let { bool(expression(it, inner)) } ?: "TRUE"
+                    // Cypher's quantifiers are three-valued: an item whose condition is null decides nothing, and leaves null one no
+                    // item decides. Each item's is read once, in one pass, and counted: 1 is true, 0 false, and null null.
+                    fun counted(condition: String): String {
                         val counts = alias("q")
                         val (t, f, u) = listOf("$counts.v", "NOT $counts.v", "$counts.v IS NULL").map { "count(CASE WHEN $it THEN 1 END)" }
                         val counted = when (kind) {
@@ -5741,8 +5731,19 @@ abstract class SqlCypherCompiler(
                             // Two items whose condition is true make single() false, whatever the others' are.
                             Expression.Quantifier.Kind.SINGLE -> "WHEN $t > 1 THEN 0 WHEN $u > 0 THEN NULL WHEN $t = 1 THEN 1 ELSE 0"
                         }
-                        "(${predicateQuery("SELECT CASE $counted END FROM (SELECT $condition AS v $from) $counts")}) = 1"
+                        return "(${predicateQuery("SELECT CASE $counted END FROM (SELECT $condition AS v $from) $counts")}) = 1"
                     }
+                    val value = if (itemTests != null && itemTests.second.isNotEmpty()) counted(itemTests.first)
+                    else if (filter && kind != Expression.Quantifier.Kind.SINGLE) {
+                        // any() is true where an item's condition is true, and all() where each one's is: each is kept where its condition
+                        // is true, as a WHERE keeps a row, so an IN in it is false where it is null. none() is true where each one's is false.
+                        val condition = expression.where?.let { if (kind == Expression.Quantifier.Kind.NONE) bool(expression(it, inner)) else condition(it, inner) } ?: "TRUE"
+                        when (kind) {
+                            Expression.Quantifier.Kind.ANY -> exists(condition)
+                            Expression.Quantifier.Kind.ALL -> "NOT ${exists("CASE WHEN $condition THEN 0 ELSE 1 END = 1")}"
+                            else -> "NOT ${exists("CASE WHEN NOT ($condition) THEN 0 ELSE 1 END = 1")}"
+                        }
+                    } else counted(expression.where?.let { bool(expression(it, inner)) } ?: "TRUE")
                     // Of a null list, null, as in Cypher, and its items are not read, where it may be one.
                     return if (present(expression.list)) value else "CASE WHEN NOT ($listNull) THEN $value END"
                 }
@@ -8108,9 +8109,12 @@ abstract class SqlCypherCompiler(
                 }
             }
             val conditions = conditionsReached.map { it.first }
-            fun before(i: Int) = conditions.take(i).map(::untrue).ifEmpty { listOf("1 = 1") }.joinToString(" AND ")
-            conditionsReached.forEachIndexed { i, (_, reached) -> reached(before(i)) }
-            resultsReached.forEachIndexed { i, (_, reached) -> reached(if (i < conditions.size) "${before(i)} AND ${truly(conditions[i])}" else before(conditions.size)) }
+            // Where tests are gathered alone: a statement that only reads works out none of it.
+            if (kindErrors != null) {
+                fun before(i: Int) = conditions.take(i).map(::untrue).ifEmpty { listOf("1 = 1") }.joinToString(" AND ")
+                conditionsReached.forEachIndexed { i, (_, reached) -> reached(before(i)) }
+                resultsReached.forEachIndexed { i, (_, reached) -> reached(if (i < conditions.size) "${before(i)} AND ${truly(conditions[i])}" else before(conditions.size)) }
+            }
             fun written(value: (Value) -> String): String {
                 val alternatives = conditions.zip(results).joinToString(" ") { (condition, result) -> "WHEN $condition THEN ${value(result.second)}" }
                 val otherwise = case.otherwise?.let { " ELSE ${value(results.last().second)}" }.orEmpty()
@@ -8181,7 +8185,7 @@ abstract class SqlCypherCompiler(
                 "coalesce" -> Value.Json(
                     function.arguments.zip(arguments).map { (argument, value) -> coalesced(argument, value, scope) }
                         .also { if (it.isEmpty()) throw CompilerException("coalesce() takes at least one argument.") }
-                        .also { read -> reachedArguments.forEachIndexed { i, reached -> reached(read.take(i).joinToString(" AND ") { "$it IS NULL" }.ifEmpty { "1 = 1" }) } }
+                        .also { read -> if (kindErrors != null) reachedArguments.forEachIndexed { i, reached -> reached(read.take(i).joinToString(" AND ") { "$it IS NULL" }.ifEmpty { "1 = 1" }) } }
                         .let { read -> read.singleOrNull() ?: "COALESCE(${read.joinToString(", ")})" },
                     temporal = kindOf(function.arguments.zip(arguments)),
                     // A list of one kind where each is, or is null or an empty list written, as `coalesce(l, [])`: so Oracle reads its items
@@ -8866,7 +8870,7 @@ abstract class SqlCypherCompiler(
                     val (kind, map) = typeOf(x) to "${typeOf(x)} = 'object' AND ${tagKind(x)} IS NULL"
                     val read = "CASE WHEN $kind = 'array' THEN CASE WHEN ${listSize(x)} > 0 THEN TRUE ELSE FALSE END WHEN $map THEN TRUE ELSE ${boolOf(x)} END"
                     val test = truly("NOT ${isJsonNull(x)} AND NOT ${isTruth(x)} AND NOT $kind = 'array' AND NOT ($map)")
-                    kindTested(test, read) { "CASE WHEN $test THEN ${failureOf(NOT_A_CONDITION, typeOf(x), x)} = 1 ELSE $read END" }
+                    kindTested(test, read) { "CASE WHEN $test THEN ${failureOf(NOT_A_CONDITION, kindNoun(x), x)} = 1 ELSE $read END" }
                 }
             else -> throw CompilerException("A node, a relationship or a path is not a condition.")
         }
@@ -9164,8 +9168,8 @@ abstract class SqlCypherCompiler(
         /** Why `+`, `-`, `*` or `/` of a temporal value whose kind the statement doesn't know fails as it runs: see `temporalRefused`. */
         const val TEMPORAL_ARITHMETIC = "Arithmetic on a temporal value read from the store, of a kind the statement doesn't know, isn't compiled to SQL yet (drivine4j#418):"
 
-        /** What an index or a key of another kind than its subject takes fails with as it runs in a statement that writes, before the key's kind (#493): see indexFailing. */
-        const val INDEX_OF_KIND = "A list is read by a whole number and a map, a node or a relationship by a text, as in Neo4j, not by a"
+        /** What an index or a key of another kind than its subject takes fails with as it runs in a statement that writes, before the subject's kind and the key's (#493): see indexFailing. */
+        const val INDEX_OF_KIND = "A list is read by a whole number and a map, a node or a relationship by a text, as in Neo4j, not a"
 
         /** What a text key of a value that is no map, or of a temporal value but for a field of its kind, fails with as it runs in a statement that writes, before the value's kind (#493, #484): see keyTested. */
         const val KEY_OF_KIND = "A text key reads a map, a node, a relationship or a field of a temporal value of its kind, as in Neo4j, not a key of a"
