@@ -79,7 +79,8 @@ class Parameters(
 
     /**
      * Marks the parameter [name]'s own marker, `_cy_<name>`, as one the SQL may not read: a comparison by the value's key
-     * ([derived]) reads the key in its place (liberation-data/drivine-cypher-spec#287). [valuesOf] binds it only where the SQL
+     * ([derived]) reads the key in its place (liberation-data/drivine-cypher-spec#287), and `replace` of the empty
+     * text given, which its SQL needn't read (drivine4j#416). [valuesOf] binds it only where the SQL
      * holds it, so no statement binds a name its SQL doesn't hold.
      */
     fun mayLeaveUnread(name: String) {
@@ -106,6 +107,19 @@ class Parameters(
         given(name)
         if (inObject) return null
         val key = "_cyk_$name"
+        bound[key] = text
+        return "\$$key"
+    }
+
+    /**
+     * The pattern [text], which the value of the parameter [name] is written over as for the store's regular expressions
+     * (`PatternWriter`), bound beside it at `_cyp_<name>` as [derived] binds a key: null [inObject].
+     */
+    fun pattern(name: String, text: String): String? {
+        mayLeaveUnread(name)
+        if (inObject) return null
+        val key = "_cyp_$name"
+        unread += key
         bound[key] = text
         return "\$$key"
     }

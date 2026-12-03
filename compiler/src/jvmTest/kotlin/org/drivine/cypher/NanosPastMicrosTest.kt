@@ -172,7 +172,8 @@ class NanosPastMicrosTest {
             "RETURN localtime({time: localtime({hour: 12}), second: 5}) + duration('PT1S') AS r",
             "RETURN datetime({datetime: datetime({year: 2024, month: 1, day: 1, timezone: 'Z'}), timezone: '+05:00'}) + duration('PT1S') AS r",
         )) {
-            for (compiler in listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g"))) {
+            // Postgres's inline, as the store's function of temporal arithmetic holds it, which a statement calls (drivine-cypher-spec#448).
+            for (compiler in listOf(PostgresCypherCompiler("g").apply { inlineTemporalArithmetic = true }, OracleCypherCompiler("g"), SqliteCypherCompiler("g"))) {
                 val sql = compiler.compile(cypher).sql
                 assertFalse("[0-9]{6}([0-9]{1,3})" in sql, "${compiler::class.simpleName}, $cypher: $sql")
             }
@@ -186,7 +187,8 @@ class NanosPastMicrosTest {
             "MATCH (n) RETURN n.at + n.d", "MATCH (n) RETURN n.at - n.d", "MATCH (n) RETURN localdatetime('2024-01-01T00:00:00.000000001') + duration('PT0.000000001S')",
             "MATCH (n) RETURN duration.between(n.a, n.b)", "MATCH (n) RETURN n.at.epochMillis", "MATCH (n) RETURN n.at.dayOfWeek",
         )
-        for (compiler in listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), OracleCypherCompiler("g", eraStored = false))) {
+        // Postgres's inline too, as the store's function of temporal arithmetic holds it, which a statement calls (drivine-cypher-spec#448).
+        for (compiler in listOf(PostgresCypherCompiler("g"), PostgresCypherCompiler("g").apply { inlineTemporalArithmetic = true }, OracleCypherCompiler("g"), OracleCypherCompiler("g", eraStored = false))) {
             for (cypher in statements) {
                 val sql = compiler.compile(cypher).sql
                 assertFalse(Temporals.SUB_MICRO.replace("'", "''") in sql || "past the microsecond" in sql, "${compiler::class.simpleName}, $cypher: $sql")

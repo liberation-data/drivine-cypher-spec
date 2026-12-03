@@ -12,8 +12,8 @@ import org.drivine.cypher.json.TemporalValue
  *
  * Its body on Postgres and Oracle is the compiler's own temporal arithmetic: for each pair of kinds, the statement it compiles
  * for `$x <op> $y` where x and y are given as values of those kinds, read over the function's arguments. A statement whose
- * sides the statement knows to be temporal is compiled to that same SQL inline, so the two give the same answers by
- * construction, and a fix to the one is a fix to the other. The SQL of two temporal values depends on their kinds alone, not
+ * sides the statement knows to be temporal is compiled to that same SQL inline (on Postgres, a `+` or `-` of them calls the
+ * function: see below), so the two give the same answers by construction, and a fix to the one is a fix to the other. The SQL of two temporal values depends on their kinds alone, not
  * the values given, so one body serves each pair. Of a duration and a number it depends on the number too, and the body is
  * the one compiled for a whole number: on Postgres, a NaN, an infinity or a zero divisor given compiles to SQL that handles a
  * value that is not finite, which the body doesn't; on Oracle a float only serializes its answer otherwise. A pair whose
@@ -22,6 +22,10 @@ import org.drivine.cypher.json.TemporalValue
  * A body changes wherever the inline arithmetic changes. A store made before keeps the function it was made with until it is
  * made again: on Postgres when `PostgresDdl.VERSION` changes, on Oracle when the function's version, a hash of its DDL,
  * changes (`OracleDdl.ensuring`).
+ *
+ * On Postgres the function also works out `duration.between`, `inMonths`, `inDays` and `inSeconds` ([BETWEEN]), and a statement
+ * calls it for every `+` and `-` of temporal values, whose kinds it knows too: inline, the planner costs their SQL high enough to
+ * compile it with JIT, which took minutes and gigabytes over a thousand rows (drivine-cypher-spec#448).
  *
  * SQLite keeps no function: the compiled SQL calls [HOST], the host function each library registers, which works out the same
  * steps in the module's own code (`HostTemporalArithmetic`), checked against the inline SQLite SQL.
@@ -58,10 +62,13 @@ object TemporalArithmeticFunction {
         Pair("*", Temporal.DURATION, null), Pair("/", Temporal.DURATION, null),
     )
 
-    /** The statement [compiler], made anew so its aliases start again, compiles for [pair]. */
+    /**
+     * The statement [compiler], made anew so its aliases start again, compiles for [pair]: its arithmetic inline, as the body of
+     * the function a statement calls for it ([SqlCypherCompiler.inlineTemporalArithmetic]).
+     */
     private fun compiled(compiler: () -> SqlCypherCompiler, pair: Pair): String {
         val y: Any = pair.y?.let { TemporalValue(it, SAMPLE.getValue(it)) } ?: 2L
-        return compiler().compile("RETURN \$x ${pair.operator} \$y AS r", mapOf("x" to TemporalValue(pair.x, SAMPLE.getValue(pair.x)), "y" to y)).sql
+        return compiler().apply { inlineTemporalArithmetic = true }.compile("RETURN \$x ${pair.operator} \$y AS r", mapOf("x" to TemporalValue(pair.x, SAMPLE.getValue(pair.x)), "y" to y)).sql
     }
 
     /**
@@ -102,6 +109,10 @@ object TemporalArithmeticFunction {
             appendLine("    IF cy_x IS NULL OR cy_y IS NULL OR jsonb_typeof(cy_x) = 'null' OR jsonb_typeof(cy_y) = 'null' THEN")
             appendLine("        RETURN NULL;")
             appendLine("    END IF;")
+            BETWEEN_UNITS.forEach { (operator, unit) ->
+                val read = PostgresCypherCompiler(graph).apply { inlineTemporalArithmetic = true }.betweenOfTags("cy_x", "cy_y", unit)
+                appendLine("    IF cy_op = '$operator' THEN\n        RETURN ($read);\n    END IF;")
+            }
             tests.forEach { (test, read) -> appendLine("    IF $test THEN\n        $read\n    END IF;") }
             appendLine("    RAISE EXCEPTION '$UNDEFINED %, % and %', cy_op, COALESCE(kx, jsonb_typeof(cy_x)), COALESCE(ky, jsonb_typeof(cy_y));")
             append("END;")
@@ -139,6 +150,17 @@ object TemporalArithmeticFunction {
             append("END;")
         }
     }
+
+    /**
+     * The operator of `duration.between` on Postgres, beside `months`, `days` and `seconds`, those of `duration.inMonths`,
+     * `inDays` and `inSeconds`: the Postgres function works these out too, so a statement compiles none of them inline, which
+     * its planner costs high enough to compile with JIT (drivine-cypher-spec#448). Each body is [SqlCypherCompiler.betweenOfTags],
+     * which reads either side as the kind its tag names.
+     */
+    const val BETWEEN = "between"
+
+    /** Each operator of a duration between two values, and its unit: see [BETWEEN]. */
+    private val BETWEEN_UNITS = listOf(BETWEEN to null, "months" to "months", "days" to "days", "seconds" to "seconds")
 
     /** What the function fails with for a pair of kinds Cypher doesn't add, take away, multiply or divide, as Neo4j fails it. */
     const val UNDEFINED = "Cypher has no temporal arithmetic of the operator, kinds or values:"

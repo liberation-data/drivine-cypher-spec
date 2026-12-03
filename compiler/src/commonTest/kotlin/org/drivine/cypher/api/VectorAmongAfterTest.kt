@@ -66,11 +66,11 @@ class VectorAmongAfterTest {
             |    SELECT c.nid, COALESCE(JSON_VALUE(c.props, '${'$'}.id.v'), JSON_VALUE(c.props, '${'$'}.id')) AS id, TO_VECTOR(JSON_QUERY(c.props, '${'$'}.embedding' RETURNING CLOB)) AS embedding, g.pos
             |    FROM g_node c
             |    JOIN (
-            |        SELECT CASE WHEN CASE JSON_VALUE(JSON(v.json), '${'$'}.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN COALESCE(JSON_VALUE(JSON(v.json), '${'$'}.s'), JSON_VALUE(JSON(v.json), '${'$'}.v')) WHEN 'number' THEN TO_CHAR(JSON_VALUE(JSON(v.json), '${'$'}' RETURNING NUMBER), 'TM9') WHEN 'double' THEN CASE WHEN JSON_VALUE(JSON(v.json), '${'$'}' RETURNING BINARY_DOUBLE) = FLOOR(JSON_VALUE(JSON(v.json), '${'$'}' RETURNING BINARY_DOUBLE)) AND JSON_VALUE(JSON(v.json), '${'$'}' RETURNING BINARY_DOUBLE) >= -9223372036854775808 AND JSON_VALUE(JSON(v.json), '${'$'}' RETURNING BINARY_DOUBLE) < 9223372036854775808 THEN TO_CHAR(CAST(FLOOR(JSON_VALUE(JSON(v.json), '${'$'}' RETURNING BINARY_DOUBLE) / 4294967296) AS NUMBER) * 4294967296 + CAST(JSON_VALUE(JSON(v.json), '${'$'}' RETURNING BINARY_DOUBLE) - FLOOR(JSON_VALUE(JSON(v.json), '${'$'}' RETURNING BINARY_DOUBLE) / 4294967296) * 4294967296 AS NUMBER), 'TM9') ELSE 'd' || TO_CHAR(JSON_VALUE(JSON(v.json), '${'$'}' RETURNING BINARY_DOUBLE)) END ELSE JSON_VALUE(JSON(v.json), '${'$'}') END IS NOT NULL THEN CASE JSON_VALUE(JSON(v.json), '${'$'}.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN JSON_VALUE(JSON(v.json), '${'$'}."${'$'}t"' RETURNING VARCHAR2(16)) WHEN 'double' THEN 'number' ELSE JSON_VALUE(JSON(v.json), '${'$'}.type()' RETURNING VARCHAR2(16)) END END AS id_class, CASE JSON_VALUE(JSON(v.json), '${'$'}.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN COALESCE(JSON_VALUE(JSON(v.json), '${'$'}.s'), JSON_VALUE(JSON(v.json), '${'$'}.v')) WHEN 'number' THEN TO_CHAR(JSON_VALUE(JSON(v.json), '${'$'}' RETURNING NUMBER), 'TM9') WHEN 'double' THEN CASE WHEN JSON_VALUE(JSON(v.json), '${'$'}' RETURNING BINARY_DOUBLE) = FLOOR(JSON_VALUE(JSON(v.json), '${'$'}' RETURNING BINARY_DOUBLE)) AND JSON_VALUE(JSON(v.json), '${'$'}' RETURNING BINARY_DOUBLE) >= -9223372036854775808 AND JSON_VALUE(JSON(v.json), '${'$'}' RETURNING BINARY_DOUBLE) < 9223372036854775808 THEN TO_CHAR(CAST(FLOOR(JSON_VALUE(JSON(v.json), '${'$'}' RETURNING BINARY_DOUBLE) / 4294967296) AS NUMBER) * 4294967296 + CAST(JSON_VALUE(JSON(v.json), '${'$'}' RETURNING BINARY_DOUBLE) - FLOOR(JSON_VALUE(JSON(v.json), '${'$'}' RETURNING BINARY_DOUBLE) / 4294967296) * 4294967296 AS NUMBER), 'TM9') ELSE 'd' || TO_CHAR(JSON_VALUE(JSON(v.json), '${'$'}' RETURNING BINARY_DOUBLE)) END ELSE JSON_VALUE(JSON(v.json), '${'$'}') END AS id_key, v.pos FROM JSON_TABLE(${'$'}_cy_vec1, '${'$'}[*]' COLUMNS (pos FOR ORDINALITY, json VARCHAR2(4000) PATH '${'$'}')) v
+            |        SELECT CASE WHEN CASE JSON_VALUE(JSON(v.json EXTENDED), '${'$'}.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN COALESCE(JSON_VALUE(JSON(v.json EXTENDED), '${'$'}.s'), JSON_VALUE(JSON(v.json EXTENDED), '${'$'}.v')) WHEN 'number' THEN TO_CHAR(JSON_VALUE(JSON(v.json EXTENDED), '${'$'}' RETURNING NUMBER), 'TM9') WHEN 'double' THEN CASE WHEN JSON_VALUE(JSON(v.json EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) = FLOOR(JSON_VALUE(JSON(v.json EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE)) AND JSON_VALUE(JSON(v.json EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) >= -9223372036854775808 AND JSON_VALUE(JSON(v.json EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) < 9223372036854775808 THEN TO_CHAR(CAST(FLOOR(JSON_VALUE(JSON(v.json EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) / 4294967296) AS NUMBER) * 4294967296 + CAST(JSON_VALUE(JSON(v.json EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) - FLOOR(JSON_VALUE(JSON(v.json EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) / 4294967296) * 4294967296 AS NUMBER), 'TM9') ELSE 'd' || TO_CHAR(JSON_VALUE(JSON(v.json EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE)) END ELSE JSON_VALUE(JSON(v.json EXTENDED), '${'$'}') END IS NOT NULL THEN CASE JSON_VALUE(JSON(v.json EXTENDED), '${'$'}.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN JSON_VALUE(JSON(v.json EXTENDED), '${'$'}."${'$'}t"' RETURNING VARCHAR2(16)) WHEN 'double' THEN 'number' ELSE JSON_VALUE(JSON(v.json EXTENDED), '${'$'}.type()' RETURNING VARCHAR2(16)) END END AS id_class, CASE JSON_VALUE(JSON(v.json EXTENDED), '${'$'}.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN COALESCE(JSON_VALUE(JSON(v.json EXTENDED), '${'$'}.s'), JSON_VALUE(JSON(v.json EXTENDED), '${'$'}.v')) WHEN 'number' THEN TO_CHAR(JSON_VALUE(JSON(v.json EXTENDED), '${'$'}' RETURNING NUMBER), 'TM9') WHEN 'double' THEN CASE WHEN JSON_VALUE(JSON(v.json EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) = FLOOR(JSON_VALUE(JSON(v.json EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE)) AND JSON_VALUE(JSON(v.json EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) >= -9223372036854775808 AND JSON_VALUE(JSON(v.json EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) < 9223372036854775808 THEN TO_CHAR(CAST(FLOOR(JSON_VALUE(JSON(v.json EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) / 4294967296) AS NUMBER) * 4294967296 + CAST(JSON_VALUE(JSON(v.json EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) - FLOOR(JSON_VALUE(JSON(v.json EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) / 4294967296) * 4294967296 AS NUMBER), 'TM9') ELSE 'd' || TO_CHAR(JSON_VALUE(JSON(v.json EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE)) END ELSE JSON_VALUE(JSON(v.json EXTENDED), '${'$'}') END AS id_key, v.pos FROM JSON_TABLE(${'$'}_cy_vec1, '${'$'}[*]' COLUMNS (pos FOR ORDINALITY, json VARCHAR2(4000) PATH '${'$'}')) v
             |    ) g ON CASE WHEN CASE JSON_VALUE(c.props, '${'$'}.id.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN COALESCE(JSON_VALUE(c.props, '${'$'}.id.s'), JSON_VALUE(c.props, '${'$'}.id.v')) WHEN 'number' THEN TO_CHAR(JSON_VALUE(c.props, '${'$'}.id' RETURNING NUMBER), 'TM9') WHEN 'double' THEN CASE WHEN JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) = FLOOR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE)) AND JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) >= -9223372036854775808 AND JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) < 9223372036854775808 THEN TO_CHAR(CAST(FLOOR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) / 4294967296) AS NUMBER) * 4294967296 + CAST(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) - FLOOR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) / 4294967296) * 4294967296 AS NUMBER), 'TM9') ELSE 'd' || TO_CHAR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE)) END ELSE JSON_VALUE(c.props, '${'$'}.id') END IS NOT NULL THEN CASE JSON_VALUE(c.props, '${'$'}.id.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN JSON_VALUE(c.props, '${'$'}.id."${'$'}t"' RETURNING VARCHAR2(16)) WHEN 'double' THEN 'number' ELSE JSON_VALUE(c.props, '${'$'}.id.type()' RETURNING VARCHAR2(16)) END END = g.id_class AND CASE JSON_VALUE(c.props, '${'$'}.id.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN COALESCE(JSON_VALUE(c.props, '${'$'}.id.s'), JSON_VALUE(c.props, '${'$'}.id.v')) WHEN 'number' THEN TO_CHAR(JSON_VALUE(c.props, '${'$'}.id' RETURNING NUMBER), 'TM9') WHEN 'double' THEN CASE WHEN JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) = FLOOR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE)) AND JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) >= -9223372036854775808 AND JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) < 9223372036854775808 THEN TO_CHAR(CAST(FLOOR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) / 4294967296) AS NUMBER) * 4294967296 + CAST(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) - FLOOR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) / 4294967296) * 4294967296 AS NUMBER), 'TM9') ELSE 'd' || TO_CHAR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE)) END ELSE JSON_VALUE(c.props, '${'$'}.id') END = g.id_key
             |    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',"', ',"Doc","') > 0
             |      AND JSON_EXISTS(c.props, '${'$'}.embedding')
-            |      AND (CASE WHEN CASE JSON_VALUE(c.props, '${'$'}.id.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN COALESCE(JSON_VALUE(c.props, '${'$'}.id.s'), JSON_VALUE(c.props, '${'$'}.id.v')) WHEN 'number' THEN TO_CHAR(JSON_VALUE(c.props, '${'$'}.id' RETURNING NUMBER), 'TM9') WHEN 'double' THEN CASE WHEN JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) = FLOOR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE)) AND JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) >= -9223372036854775808 AND JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) < 9223372036854775808 THEN TO_CHAR(CAST(FLOOR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) / 4294967296) AS NUMBER) * 4294967296 + CAST(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) - FLOOR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) / 4294967296) * 4294967296 AS NUMBER), 'TM9') ELSE 'd' || TO_CHAR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE)) END ELSE JSON_VALUE(c.props, '${'$'}.id') END IS NOT NULL THEN CASE JSON_VALUE(c.props, '${'$'}.id.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN JSON_VALUE(c.props, '${'$'}.id."${'$'}t"' RETURNING VARCHAR2(16)) WHEN 'double' THEN 'number' ELSE JSON_VALUE(c.props, '${'$'}.id.type()' RETURNING VARCHAR2(16)) END END, CASE JSON_VALUE(c.props, '${'$'}.id.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN COALESCE(JSON_VALUE(c.props, '${'$'}.id.s'), JSON_VALUE(c.props, '${'$'}.id.v')) WHEN 'number' THEN TO_CHAR(JSON_VALUE(c.props, '${'$'}.id' RETURNING NUMBER), 'TM9') WHEN 'double' THEN CASE WHEN JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) = FLOOR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE)) AND JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) >= -9223372036854775808 AND JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) < 9223372036854775808 THEN TO_CHAR(CAST(FLOOR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) / 4294967296) AS NUMBER) * 4294967296 + CAST(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) - FLOOR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) / 4294967296) * 4294967296 AS NUMBER), 'TM9') ELSE 'd' || TO_CHAR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE)) END ELSE JSON_VALUE(c.props, '${'$'}.id') END) IN (SELECT /*+ NO_COALESCE_SQ */ CASE WHEN CASE JSON_VALUE(JSON(i.v), '${'$'}.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN COALESCE(JSON_VALUE(JSON(i.v), '${'$'}.s'), JSON_VALUE(JSON(i.v), '${'$'}.v')) WHEN 'number' THEN TO_CHAR(JSON_VALUE(JSON(i.v), '${'$'}' RETURNING NUMBER), 'TM9') WHEN 'double' THEN CASE WHEN JSON_VALUE(JSON(i.v), '${'$'}' RETURNING BINARY_DOUBLE) = FLOOR(JSON_VALUE(JSON(i.v), '${'$'}' RETURNING BINARY_DOUBLE)) AND JSON_VALUE(JSON(i.v), '${'$'}' RETURNING BINARY_DOUBLE) >= -9223372036854775808 AND JSON_VALUE(JSON(i.v), '${'$'}' RETURNING BINARY_DOUBLE) < 9223372036854775808 THEN TO_CHAR(CAST(FLOOR(JSON_VALUE(JSON(i.v), '${'$'}' RETURNING BINARY_DOUBLE) / 4294967296) AS NUMBER) * 4294967296 + CAST(JSON_VALUE(JSON(i.v), '${'$'}' RETURNING BINARY_DOUBLE) - FLOOR(JSON_VALUE(JSON(i.v), '${'$'}' RETURNING BINARY_DOUBLE) / 4294967296) * 4294967296 AS NUMBER), 'TM9') ELSE 'd' || TO_CHAR(JSON_VALUE(JSON(i.v), '${'$'}' RETURNING BINARY_DOUBLE)) END ELSE JSON_VALUE(JSON(i.v), '${'$'}') END IS NOT NULL THEN CASE JSON_VALUE(JSON(i.v), '${'$'}.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN JSON_VALUE(JSON(i.v), '${'$'}."${'$'}t"' RETURNING VARCHAR2(16)) WHEN 'double' THEN 'number' ELSE JSON_VALUE(JSON(i.v), '${'$'}.type()' RETURNING VARCHAR2(16)) END END, CASE JSON_VALUE(JSON(i.v), '${'$'}.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN COALESCE(JSON_VALUE(JSON(i.v), '${'$'}.s'), JSON_VALUE(JSON(i.v), '${'$'}.v')) WHEN 'number' THEN TO_CHAR(JSON_VALUE(JSON(i.v), '${'$'}' RETURNING NUMBER), 'TM9') WHEN 'double' THEN CASE WHEN JSON_VALUE(JSON(i.v), '${'$'}' RETURNING BINARY_DOUBLE) = FLOOR(JSON_VALUE(JSON(i.v), '${'$'}' RETURNING BINARY_DOUBLE)) AND JSON_VALUE(JSON(i.v), '${'$'}' RETURNING BINARY_DOUBLE) >= -9223372036854775808 AND JSON_VALUE(JSON(i.v), '${'$'}' RETURNING BINARY_DOUBLE) < 9223372036854775808 THEN TO_CHAR(CAST(FLOOR(JSON_VALUE(JSON(i.v), '${'$'}' RETURNING BINARY_DOUBLE) / 4294967296) AS NUMBER) * 4294967296 + CAST(JSON_VALUE(JSON(i.v), '${'$'}' RETURNING BINARY_DOUBLE) - FLOOR(JSON_VALUE(JSON(i.v), '${'$'}' RETURNING BINARY_DOUBLE) / 4294967296) * 4294967296 AS NUMBER), 'TM9') ELSE 'd' || TO_CHAR(JSON_VALUE(JSON(i.v), '${'$'}' RETURNING BINARY_DOUBLE)) END ELSE JSON_VALUE(JSON(i.v), '${'$'}') END FROM (SELECT v FROM JSON_TABLE(${'$'}_cy_vec1, '${'$'}[*]' COLUMNS (v VARCHAR2(4000) PATH '${'$'}'))) i)
+            |      AND (CASE WHEN CASE JSON_VALUE(c.props, '${'$'}.id.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN COALESCE(JSON_VALUE(c.props, '${'$'}.id.s'), JSON_VALUE(c.props, '${'$'}.id.v')) WHEN 'number' THEN TO_CHAR(JSON_VALUE(c.props, '${'$'}.id' RETURNING NUMBER), 'TM9') WHEN 'double' THEN CASE WHEN JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) = FLOOR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE)) AND JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) >= -9223372036854775808 AND JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) < 9223372036854775808 THEN TO_CHAR(CAST(FLOOR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) / 4294967296) AS NUMBER) * 4294967296 + CAST(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) - FLOOR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) / 4294967296) * 4294967296 AS NUMBER), 'TM9') ELSE 'd' || TO_CHAR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE)) END ELSE JSON_VALUE(c.props, '${'$'}.id') END IS NOT NULL THEN CASE JSON_VALUE(c.props, '${'$'}.id.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN JSON_VALUE(c.props, '${'$'}.id."${'$'}t"' RETURNING VARCHAR2(16)) WHEN 'double' THEN 'number' ELSE JSON_VALUE(c.props, '${'$'}.id.type()' RETURNING VARCHAR2(16)) END END, CASE JSON_VALUE(c.props, '${'$'}.id.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN COALESCE(JSON_VALUE(c.props, '${'$'}.id.s'), JSON_VALUE(c.props, '${'$'}.id.v')) WHEN 'number' THEN TO_CHAR(JSON_VALUE(c.props, '${'$'}.id' RETURNING NUMBER), 'TM9') WHEN 'double' THEN CASE WHEN JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) = FLOOR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE)) AND JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) >= -9223372036854775808 AND JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) < 9223372036854775808 THEN TO_CHAR(CAST(FLOOR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) / 4294967296) AS NUMBER) * 4294967296 + CAST(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) - FLOOR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE) / 4294967296) * 4294967296 AS NUMBER), 'TM9') ELSE 'd' || TO_CHAR(JSON_VALUE(c.props, '${'$'}.id' RETURNING BINARY_DOUBLE)) END ELSE JSON_VALUE(c.props, '${'$'}.id') END) IN (SELECT /*+ NO_COALESCE_SQ */ CASE WHEN CASE JSON_VALUE(JSON(i.v EXTENDED), '${'$'}.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN COALESCE(JSON_VALUE(JSON(i.v EXTENDED), '${'$'}.s'), JSON_VALUE(JSON(i.v EXTENDED), '${'$'}.v')) WHEN 'number' THEN TO_CHAR(JSON_VALUE(JSON(i.v EXTENDED), '${'$'}' RETURNING NUMBER), 'TM9') WHEN 'double' THEN CASE WHEN JSON_VALUE(JSON(i.v EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) = FLOOR(JSON_VALUE(JSON(i.v EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE)) AND JSON_VALUE(JSON(i.v EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) >= -9223372036854775808 AND JSON_VALUE(JSON(i.v EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) < 9223372036854775808 THEN TO_CHAR(CAST(FLOOR(JSON_VALUE(JSON(i.v EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) / 4294967296) AS NUMBER) * 4294967296 + CAST(JSON_VALUE(JSON(i.v EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) - FLOOR(JSON_VALUE(JSON(i.v EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) / 4294967296) * 4294967296 AS NUMBER), 'TM9') ELSE 'd' || TO_CHAR(JSON_VALUE(JSON(i.v EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE)) END ELSE JSON_VALUE(JSON(i.v EXTENDED), '${'$'}') END IS NOT NULL THEN CASE JSON_VALUE(JSON(i.v EXTENDED), '${'$'}.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN JSON_VALUE(JSON(i.v EXTENDED), '${'$'}."${'$'}t"' RETURNING VARCHAR2(16)) WHEN 'double' THEN 'number' ELSE JSON_VALUE(JSON(i.v EXTENDED), '${'$'}.type()' RETURNING VARCHAR2(16)) END END, CASE JSON_VALUE(JSON(i.v EXTENDED), '${'$'}.type()' RETURNING VARCHAR2(16)) WHEN 'object' THEN COALESCE(JSON_VALUE(JSON(i.v EXTENDED), '${'$'}.s'), JSON_VALUE(JSON(i.v EXTENDED), '${'$'}.v')) WHEN 'number' THEN TO_CHAR(JSON_VALUE(JSON(i.v EXTENDED), '${'$'}' RETURNING NUMBER), 'TM9') WHEN 'double' THEN CASE WHEN JSON_VALUE(JSON(i.v EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) = FLOOR(JSON_VALUE(JSON(i.v EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE)) AND JSON_VALUE(JSON(i.v EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) >= -9223372036854775808 AND JSON_VALUE(JSON(i.v EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) < 9223372036854775808 THEN TO_CHAR(CAST(FLOOR(JSON_VALUE(JSON(i.v EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) / 4294967296) AS NUMBER) * 4294967296 + CAST(JSON_VALUE(JSON(i.v EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) - FLOOR(JSON_VALUE(JSON(i.v EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE) / 4294967296) * 4294967296 AS NUMBER), 'TM9') ELSE 'd' || TO_CHAR(JSON_VALUE(JSON(i.v EXTENDED), '${'$'}' RETURNING BINARY_DOUBLE)) END ELSE JSON_VALUE(JSON(i.v EXTENDED), '${'$'}') END FROM (SELECT v FROM JSON_TABLE(${'$'}_cy_vec1, '${'$'}[*]' COLUMNS (v VARCHAR2(4000) PATH '${'$'}'))) i)
             |      AND VECTOR_NORM(TO_VECTOR(JSON_QUERY(c.props, '${'$'}.embedding' RETURNING CLOB))) > 0),
             |ranked AS (
             |    SELECT p.seed, p.nid, p.id, p.pos, p.score, ROW_NUMBER() OVER (PARTITION BY p.seed ORDER BY p.score DESC, p.pos, p.nid) AS place
@@ -141,9 +141,9 @@ class VectorAmongAfterTest {
             |  WITH n, _next, _score
             |  ORDER BY _score DESC, _next
             |  LIMIT ${'$'}_cy_vec3
-            |  RETURN collect({id: n.id, score: _score}) AS near
+            |  RETURN collect({id: n.id, pos: _next, score: _score}) AS near
             |}
-            |RETURN {seed: _seedId, near: near} AS row
+            |RETURN {seed: _seedId, pos: _pos, near: near} AS row
         """.trimMargin(),
         SearchStore.MEMGRAPH to """
             |WITH ${'$'}_cy_vec1 AS _ids
@@ -156,36 +156,44 @@ class VectorAmongAfterTest {
             |  UNWIND range(_pos + 1, size(_ids) - 1) AS _next
             |  WITH seed, _next, _ids[_next] AS _nextId
             |  MATCH (n:Doc)
-            |  WHERE n.id = _nextId AND n.embedding IS NOT NULL AND any(_x IN n.embedding WHERE _x <> 0) AND size(n.embedding) = size(seed.embedding)
+            |  WHERE n.id = _nextId AND n <> seed AND n.embedding IS NOT NULL AND any(_x IN n.embedding WHERE _x <> 0) AND size(n.embedding) = size(seed.embedding)
             |  WITH n, _next, (1.0 + vector_search.cosine_similarity(seed.embedding, n.embedding)) / 2.0 AS _score
             |  WHERE _score >= ${'$'}_cy_vec2
             |  WITH n, _next, _score
             |  ORDER BY _score DESC, _next
             |  LIMIT ${'$'}_cy_vec3
-            |  RETURN collect({id: n.id, score: _score}) AS near
+            |  RETURN collect({id: n.id, pos: _next, score: _score}) AS near
             |}
-            |RETURN {seed: _seedId, near: near} AS row
+            |RETURN {seed: _seedId, pos: _pos, near: near} AS row
         """.trimMargin(),
         SearchStore.FALKORDB to """
             |WITH ${'$'}_cy_vec1 AS _ids
             |UNWIND range(0, size(_ids) - 1) AS _pos
-            |WITH _ids, _pos, _ids[_pos] AS _seedId
+            |WITH _pos, _ids[_pos] AS _seedId
+            |MATCH (n:Doc)
+            |WHERE n.id = _seedId AND n.embedding IS NOT NULL AND toJSON(n.embedding) =~ '.*[1-9].*'
+            |WITH DISTINCT _pos
+            |ORDER BY _pos
+            |WITH collect(_pos) AS _kept
+            |WITH _kept, ${'$'}_cy_vec1 AS _ids
+            |UNWIND _kept AS _pos
+            |WITH _kept, _ids, _pos, _ids[_pos] AS _seedId
             |MATCH (seed:Doc)
             |WHERE seed.id = _seedId AND seed.embedding IS NOT NULL
             |CALL {
-            |  WITH seed, _pos, _ids
-            |  UNWIND range(_pos + 1, size(_ids) - 1) AS _next
+            |  WITH seed, _pos, _kept, _ids
+            |  UNWIND [_at IN _kept WHERE _at > _pos] AS _next
             |  WITH seed, _next, _ids[_next] AS _nextId
             |  MATCH (n:Doc)
-            |  WHERE n.id = _nextId AND n.embedding IS NOT NULL
+            |  WHERE n.id = _nextId AND n <> seed AND n.embedding IS NOT NULL
             |  WITH n, _next, 1.0 - vec.cosineDistance(seed.embedding, n.embedding) / 2.0 AS _score
             |  WHERE _score >= ${'$'}_cy_vec2
             |  WITH n, _next, _score
             |  ORDER BY _score DESC, _next
             |  LIMIT ${'$'}_cy_vec3
-            |  RETURN collect({id: n.id, score: _score}) AS near
+            |  RETURN collect({id: n.id, pos: _next, score: _score}) AS near
             |}
-            |RETURN {seed: _seedId, near: near} AS row
+            |RETURN {seed: _seedId, pos: _pos, near: near} AS row
         """.trimMargin(),
     )
 
@@ -225,6 +233,10 @@ class VectorAmongAfterTest {
             // An embedding of no length has no cosine, and Neo4j's and Memgraph's functions refuse one; Euclidean measures it.
             val length = "any(_x IN n.embedding WHERE _x <> 0)"
             assertEquals(similarity == SimilarityFunction.COSINE && store != SearchStore.FALKORDB, length in cypher, "${store.id} ${similarity.name}")
+            // FalkorDB tells one by the stored vector's text, once for each root and at no pair (#409).
+            val text = "toJSON(n.embedding) =~ '.*[1-9].*'"
+            assertEquals(if (similarity == SimilarityFunction.COSINE && store == SearchStore.FALKORDB) 1 else 0, cypher.split("toJSON(").size - 1, "${store.id} ${similarity.name}:\n$cypher")
+            if (text in cypher) assertTrue(cypher.indexOf(text) < cypher.indexOf("WITH DISTINCT _pos\nORDER BY _pos\nWITH collect(_pos) AS _kept\n"), cypher)
             // Each engine's function refuses two sizes; FalkorDB can't tell a stored vector's size.
             assertEquals(store != SearchStore.FALKORDB, "size(n.embedding) = size(seed.embedding)" in cypher, store.id)
         }
@@ -236,8 +248,15 @@ class VectorAmongAfterTest {
         // through a variable bound once 2.3 s (liberation-data/drivine-cypher-spec#415).
         for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) for (neighbours in listOf(AmongNeighbours.After, AmongNeighbours.All)) {
             val cypher = plan(store, request(neighbours = neighbours)).cypher!!
-            assertTrue(cypher.startsWith("WITH \$_cy_vec1 AS _ids\n") && cypher.split("\$_cy_vec1").size == 2, "${store.id} $neighbours:\n$cypher")
-            val imports = if (store == SearchStore.NEO4J) "CALL (seed, _pos, _ids) {" else "CALL {\n  WITH seed, _pos, _ids\n"
+            // Twice on FalkorDB, as the roots kept come first, each time as one row: never at a root or a pair.
+            val reads = cypher.split("\$_cy_vec1").size - 1
+            val read = cypher.split("\$_cy_vec1 AS _ids\n").size - 1
+            assertTrue(cypher.startsWith("WITH \$_cy_vec1 AS _ids\n") && reads == read && reads == (if (store == SearchStore.FALKORDB) 2 else 1), "${store.id} $neighbours:\n$cypher")
+            val imports = when (store) {
+                SearchStore.NEO4J -> "CALL (seed, _pos, _ids) {"
+                SearchStore.MEMGRAPH -> "CALL {\n  WITH seed, _pos, _ids\n"
+                else -> "CALL {\n  WITH seed, _pos, _kept, _ids\n"
+            }
             assertTrue(imports in cypher && "  WITH seed, _next, _ids[_next] AS _nextId\n" in cypher, "${store.id} $neighbours:\n$cypher")
         }
     }
@@ -247,6 +266,9 @@ class VectorAmongAfterTest {
         for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) {
             val cypher = plan(store, request(labels = listOf("Doc", "Chunk"))).cypher!!
             assertTrue("MATCH (seed:Doc:Chunk)\n" in cypher && "  MATCH (n:Doc:Chunk)\n" in cypher, "${store.id}:\n$cypher")
+            // A name's own line break and spaces are kept in each MATCH, FalkorDB's that keeps the ids first among them.
+            val broken = plan(store, request(labels = listOf("Do\n                   c"))).cypher!!
+            assertEquals(if (store == SearchStore.FALKORDB) 3 else 2, broken.split(":`Do\n                   c`)").size - 1, "${store.id}:\n$broken")
         }
     }
 
@@ -255,7 +277,7 @@ class VectorAmongAfterTest {
         // The later roots alone are measured, so a root whose nearest all come before it still keeps its topK after it.
         for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) {
             val cypher = plan(store, request()).cypher!!
-            assertTrue(cypher.indexOf("UNWIND range(_pos + 1, size(_ids) - 1) AS _next") in 0 until cypher.indexOf("LIMIT \$_cy_vec3"), cypher)
+            assertTrue(cypher.indexOf(if (store == SearchStore.FALKORDB) "UNWIND [_at IN _kept WHERE _at > _pos] AS _next" else "UNWIND range(_pos + 1, size(_ids) - 1) AS _next") in 0 until cypher.indexOf("LIMIT \$_cy_vec3"), cypher)
         }
         // On Postgres each root's own LIMIT cuts it; on Oracle and SQLite each pair is numbered within its root, and cut by place.
         for (store in listOf(SearchStore.POSTGRES, SearchStore.ORACLE, SearchStore.SQLITE)) {
@@ -271,7 +293,8 @@ class VectorAmongAfterTest {
         for (store in SearchStore.entries) for (searchK in listOf(null, 20)) {
             val repeated = request(searchK = searchK).let { it.copy(among = it.among!!.copy(ids = listOf("a", "b", "a", "c", "b"))) }
             val planned = plan(store, repeated)
-            assertEquals(plan(store, request(searchK = searchK)), planned, "${store.id} $searchK")
+            assertEquals(plan(store, request(searchK = searchK)).copy(places = planned.places), planned, "${store.id} $searchK")
+            assertEquals(if (store.graphEngine) listOf(0, 1, 0, 2, 1) else null, planned.places, "${store.id} $searchK")
             assertEquals(listOf("a", "b", "c"), planned.parameters["_cy_vec1"], "${store.id} $searchK")
         }
     }
@@ -290,15 +313,8 @@ class VectorAmongAfterTest {
         for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) {
             val planned = plan(store, request(searchK = 20))
             val cypher = planned.cypher!!
-            if (store == SearchStore.FALKORDB) {
-                // FalkorDB binds no places (liberation-data/drivine-cypher-spec#416): it keeps the ids after the root by id.
-                assertTrue(cypher.startsWith("UNWIND range(0, size(\$_cy_vec1) - 1) AS _pos\nWITH _pos, \$_cy_vec1[_pos] AS _seedId\n"), cypher)
-                assertTrue("[m IN _found WHERE m.id IN \$_cy_vec1[(_pos + 1)..] AND m.score >= \$_cy_vec3][0..\$_cy_vec4]" in cypher, cypher)
-            } else {
-                assertTrue(cypher.startsWith("WITH \$_cy_vec2 AS _places\nUNWIND range(0, size(\$_cy_vec1) - 1) AS _pos\nWITH _places, _pos, \$_cy_vec1[_pos] AS _seedId\n"), cypher)
-                assertTrue("[m IN _found WHERE m.place > _pos AND m.score >= \$_cy_vec4 | {id: m.id, score: m.score}][0..\$_cy_vec5]" in cypher, cypher)
-                assertEquals(mapOf("a" to 0, "b" to 1, "c" to 2), planned.parameters["_cy_vec2"], store.id)
-            }
+            assertTrue(cypher.startsWith("WITH \$_cy_vec1 AS _ids\nUNWIND range(0, size(_ids) - 1) AS _pos\nWITH _pos, _ids[_pos] AS _seedId\n"), cypher)
+            assertTrue("collect(CASE WHEN _score IS NOT NULL AND _place > _pos AND _score >= \$_cy_vec3 THEN {id: n.id, pos: _place, score: _score} END) AS _near\nRETURN {seed: _seedId, pos: _pos, near: _near[0..\$_cy_vec4]} AS row" in cypher, cypher)
             assertEquals(20, planned.indexK, store.id)
             assertEquals(1, planned.warnings.size, store.id)
             assertTrue("pairs can be missed" in planned.warnings.single() && "nearest 20" in planned.warnings.single(), planned.warnings.single())

@@ -58,7 +58,7 @@ abstract class SqlStoreSchema internal constructor() : StoreSchema {
             label = map["label"] as String,
             properties = (map["properties"] as List<*>).map { it.toString() },
             name = map["name"] as? String,
-            dimensions = (details?.get("dimensions") as? Number)?.toInt(),
+            dimensions = listedInt(details?.get("dimensions")),
             similarity = (details?.get("similarity") as? String)?.let(SimilarityFunction::valueOf),
             analyzer = details?.get("analyzer") as? String,
             status = (map["status"] as? String)?.takeIf { it in statuses },

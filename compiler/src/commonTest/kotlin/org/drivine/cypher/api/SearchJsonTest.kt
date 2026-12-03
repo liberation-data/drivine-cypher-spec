@@ -42,6 +42,9 @@ class SearchJsonTest {
                 "A full-text search on neo4j gives its topK.",
             search("neo4j", "{\"labels\": [\"A\"], \"properties\": [\"t\"], \"query\": \"x\", \"topK\": -1}", graph = null) to
                 "A request's search gives its topK as a whole number.",
+            // 2^64 + 10: past a long's range, not read as its low 64 bits, 10 (#462).
+            search("neo4j", "{\"labels\": [\"A\"], \"properties\": [\"t\"], \"query\": \"x\", \"topK\": 18446744073709551626}", graph = null) to
+                "A request's search gives its topK as a whole number.",
             search("neo4j", "{\"labels\": [\"A\"], \"properties\": [\"t\"], \"query\": \"x\", \"topK\": 1.5}", graph = null) to
                 "A request's search gives its topK as a whole number.",
             CompileJson.compile("{\"store\": \"postgres\", \"graph\": {\"name\": \"g\"}, \"searchIndex\": {\"properties\": [\"t\"]}}") to

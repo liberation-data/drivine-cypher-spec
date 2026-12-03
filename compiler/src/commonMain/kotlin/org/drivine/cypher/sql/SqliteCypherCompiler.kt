@@ -61,7 +61,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     /** NaN, which SQLite's JSON holds as no number: an infinity it holds, as the number it writes for one. */
     override fun refuseNonFiniteWrite(parameters: Map<String, Any?>) {
-        StoreValues.nonFiniteRefusal(Store.SQLITE, parameters.values)?.let { throw CompilerException(it) }
+        parameters.values.firstNotNullOfOrNull { StoreValues.nonFiniteRefusal(Store.SQLITE, it, encoder) }?.let { throw CompilerException(it) }
     }
 
     /** Whether the JSON [json] is NaN, as a statement given one writes it: see the class. */
@@ -443,7 +443,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         // NaN, where the statement is given it, as Java casts it to a long, as Neo4j does: 0. An infinity is cast so already.
         "tointeger" -> shared(json) { (x) ->
             (if (nonFinite) "CASE WHEN ${isNaN(x)} THEN '0' ELSE " else "") +
-            "CASE json_type($x) WHEN 'integer' THEN $x WHEN 'real' THEN json_quote(CAST($x ->> '$' AS INTEGER)) " +
+            "CASE json_type($x) WHEN 'integer' THEN $x WHEN 'real' THEN json_quote(CAST($x ->> '$' AS INTEGER)) WHEN 'true' THEN '1' WHEN 'false' THEN '0' " +
                 "WHEN 'text' THEN CASE WHEN ($x ->> '$') REGEXP ${literal(WHOLE_TEXT)} THEN json_quote(CAST(($x ->> '$') AS INTEGER)) " +
                 "WHEN ($x ->> '$') REGEXP ${literal(DECIMAL_TEXT)} THEN json_quote(CAST(CAST(trim($x ->> '$') AS REAL) AS INTEGER)) " +
                 "WHEN ($x ->> '$') REGEXP ${literal(CYPHER_NUMBER_TEXT)} THEN json_quote(${cypherInteger("($x ->> '$')")}) END END" +
@@ -705,6 +705,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun holdsBackreference(text: String) = "($text REGEXP ${literal(Patterns.BACKREFERENCE)})"
 
     override fun split(text: String, separator: String) = "${SqliteFunctions.SPLIT}($text, $separator)"
+
+    /** A null text is cut into no characters, and an empty one into itself, so the empty text is asked for first. */
+    override fun spaced(text: String, replacement: String) = shared(text, replacement) { (t, r) ->
+        scalar("CASE WHEN $t = '' THEN $r ELSE (SELECT $r || group_concat(cut.value || $r, '') FROM json_each(${characters(t)}) AS cut) END")
+    }
 
     override fun reverseText(text: String) = "${SqliteFunctions.REVERSE}($text)"
 

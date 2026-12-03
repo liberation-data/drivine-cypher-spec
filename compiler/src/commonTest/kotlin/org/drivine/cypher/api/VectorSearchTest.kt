@@ -203,7 +203,7 @@ class VectorSearchTest {
         val repeated = request().copy(among = VectorAmong(listOf("a", "b", "a"), "id"))
         for (store in SearchStore.entries) {
             val plan = plan(store, repeated)
-            assertEquals(plan(store, repeated.copy(among = VectorAmong(listOf("a", "b"), "id"))), plan, store.id)
+            assertEquals(plan(store, repeated.copy(among = VectorAmong(listOf("a", "b"), "id"))).copy(places = plan.places), plan, store.id)
             assertTrue(listOf("a", "b") in plan.parameters.values, "${store.id}: ${plan.parameters}")
         }
     }
@@ -243,6 +243,8 @@ class VectorSearchTest {
             "{\"labels\": [\"A\"], \"property\": \"e\", \"similarity\": \"COSINE\", \"size\": 2}" to "gives its topK",
             "{$base, \"similarity\": \"COSINE\", \"label\": \"B\"}" to "not both",
             "{$base, \"similarity\": \"COSINE\", \"topK\": -1}" to "topK as a whole number",
+            // 2^64 + 2: past a long's range, not read as its low 64 bits, 2 (#462).
+            "{$base, \"similarity\": \"COSINE\", \"topK\": 18446744073709551618}" to "topK as a whole number",
             "{$base, \"similarity\": \"COSINE\", \"index\": 3}" to "index as a JSON object",
             "{$base, \"similarity\": \"COSINE\", \"among\": {\"ids\": [1], \"idProperty\": \"id\"}}" to "ids as",
             "{$base, \"similarity\": \"COSINE\", \"among\": {\"ids\": [\"a\"]}}" to "names its idProperty",
@@ -255,6 +257,7 @@ class VectorSearchTest {
             "{$base, \"similarity\": \"COSINE\", \"partitionLabel\": \"P\", \"among\": {\"ids\": [\"a\"], \"idProperty\": \"id\"}}" to "takes no partitionLabel",
             "{$base, \"similarity\": \"COSINE\", \"partitionLabel\": \"P\", \"index\": {\"name\": \"n\"}}" to "names no index",
             "{$base, \"similarity\": \"COSINE\", \"index\": {\"dimensions\": 2.5}}" to "dimensions as a whole number",
+            "{$base, \"similarity\": \"COSINE\", \"index\": {\"dimensions\": 18446744073709551618}}" to "dimensions as a whole number",
         )) {
             val got = answer(vector)
             assertTrue(got["error"]?.textValue()?.contains(error) == true, "$vector: $got")

@@ -74,7 +74,7 @@ internal object MigrateJson {
         require(unknown.isEmpty()) { "A start gives no ${unknown.joinToString()}: it gives ${START_KEYS.joinToString()}." }
         require(node["declarations"].let { it == null || it.isNull || it is ArrayNode }) { "A start gives its declarations as a list." }
         fun flag(key: String) = node[key]?.takeUnless { it.isNull }?.let { require(it.isBoolean) { "A start gives $key as true or false." }; it.booleanValue() } ?: false
-        val batch = node["batchSize"]?.takeUnless { it.isNull }?.let { require(it.isIntegralNumber) { "A start gives batchSize as a whole number." }; it.longValue() } ?: 1000L
+        val batch = node["batchSize"]?.takeUnless { it.isNull }?.let { CompileJson.wholeNumber(it) ?: throw IllegalArgumentException("A start gives batchSize as a whole number.") } ?: 1000L
         require(batch in 1..Int.MAX_VALUE) { "A migration reads its rows in batches of 1 or more, not $batch." }
         return MigrationRequest(declarationsOf(node["declarations"]), batch.toInt(), flag("dryRun"), flag("keepInvalid"))
     }

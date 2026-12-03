@@ -329,52 +329,69 @@ class OracleCypherCompiler(
      * and as a CLOB, as Oracle's empty text is, so [body] gives null where one is: [lengths] answers for it (#416). It is
      * read only there, as `COALESCE` reads a value only where those before it are null.
      */
-    private fun texts(vararg jsons: String, lengths: ((List<String>) -> String)?, guarded: Boolean = false, body: (List<String>) -> String): String {
+    private fun texts(vararg jsons: String, lengths: ((List<String>) -> String)?, guarded: Boolean = false, whereSecondEmpty: ((List<String>) -> String)? = null, body: (List<String>) -> String): String {
         val properties = jsons.map(::besideLong)
-        if (!binds(*jsons) || properties.none { it }) return shared(*jsons) { xs -> textsOf(xs.map { textsOf(it, lengths != null) }, lengths, guarded, body) }
+        if (!binds(*jsons) || properties.none { it }) return shared(*jsons) { xs -> textsOf(xs.map { textsOf(it, lengths != null) }, lengths, guarded, whereSecondEmpty, body) }
         // Within a body given CLOBs, a property's CLOB alone: its VARCHAR2 is not read. Its length, where it is asked for.
         val columns = jsons.withIndex().flatMap { (i, json) ->
-            fun length() = listOfNotNull(lengths?.let { textLengthOf(json) })
+            fun rest() = listOfNotNull(lengths?.let { textLengthOf(json) }, whereSecondEmpty?.let { writtenOf(json) })
             when {
                 !properties[i] -> listOf(json)
-                long -> listOf(textOf(json, clob = true)) + length()
-                else -> listOf(textOf(json, clob = false), textOf(json, clob = true)) + length()
+                long -> listOf(textOf(json, clob = true)) + rest()
+                else -> listOf(textOf(json, clob = false), textOf(json, clob = true)) + rest()
             }
         }
         return sharedBound(*columns.toTypedArray()) { names ->
             val next = names.iterator()
             val texts = jsons.indices.map { i ->
                 fun length() = if (lengths != null) next.next() else "NULL"
+                fun written() = if (whereSecondEmpty != null) next.next() else "NULL"
                 when {
                     !properties[i] -> textsOf(next.next(), lengths != null)
-                    long -> next.next().let { whole -> Texts(whole, whole, length()) }
-                    else -> Texts(next.next(), next.next(), length())
+                    long -> next.next().let { whole -> Texts(whole, whole, length(), written()) }
+                    else -> Texts(next.next(), next.next(), length(), written())
                 }
             }
-            textsOf(texts, lengths, guarded, body)
+            textsOf(texts, lengths, guarded, whereSecondEmpty, body)
         }
     }
 
-    /** A text as a `VARCHAR2`, null past 4,000 bytes, and as a CLOB; and its [length]: see [texts]. */
-    private data class Texts(val short: String, val whole: String, val length: String)
+    /** A text as a `VARCHAR2`, null past 4,000 bytes, and as a CLOB; its [length]; and [written], as JSON: see [texts] and [writtenOf]. */
+    private data class Texts(val short: String, val whole: String, val length: String, val written: String)
 
     /** The JSON [json]'s texts, and where [length], its length: see [textOf] and [textLengthOf]. */
-    private fun textsOf(json: String, length: Boolean) = Texts(textOf(json, clob = false), textOf(json, clob = true), if (length) textLengthOf(json) else "NULL")
+    private fun textsOf(json: String, length: Boolean) = Texts(textOf(json, clob = false), textOf(json, clob = true), if (length) textLengthOf(json) else "NULL", writtenOf(json))
 
     /**
      * [body] over [texts] as `VARCHAR2`s, and where it gives null, as CLOBs, and then [lengths] over their lengths: see [texts].
      * Where [guarded], it is null unless each text is one, its length not null: a null among them is null, not an empty text,
-     * as Oracle's `REPLACE('ab', 'a', NULL)` is `'b'`.
+     * as Oracle's `REPLACE('ab', 'a', NULL)` is `'b'`. Where the second text is empty and the others are texts, and a
+     * [whereSecondEmpty] is given, it is that over them as [writtenOf] writes them: asked for first where [guarded], as the lengths are read for
+     * every row there, and [body] may give a text; else last, where [body] gives null, so a text it answers costs no more.
      */
-    private fun textsOf(texts: List<Texts>, lengths: ((List<String>) -> String)?, guarded: Boolean, body: (List<String>) -> String): String {
+    private fun textsOf(texts: List<Texts>, lengths: ((List<String>) -> String)?, guarded: Boolean, whereSecondEmpty: ((List<String>) -> String)?, body: (List<String>) -> String): String {
         val empty = lengths?.invoke(texts.map { it.length })
-        fun guard(sql: String) = if (guarded) "CASE WHEN ${texts.joinToString(" AND ") { "${it.length} IS NOT NULL" }} THEN $sql END" else sql
+        val apart = whereSecondEmpty?.let { asClobs { it(texts.map(Texts::written)) } }
+        fun guard(sql: String) = when {
+            guarded -> {
+                val given = if (apart == null) sql else "CASE WHEN ${texts[1].length} = 0 THEN $apart ELSE $sql END"
+                "CASE WHEN ${texts.joinToString(" AND ") { "${it.length} IS NOT NULL" }} THEN $given END"
+            }
+            apart == null -> sql
+            else -> "COALESCE($sql, CASE WHEN ${texts[1].length} = 0 AND ${texts[0].length} IS NOT NULL THEN $apart END)"
+        }
         // Within a body given CLOBs, as CLOBs alone.
         if (long) return guard(body(texts.map { it.whole }).let { whole -> if (empty == null) whole else "COALESCE($whole, $empty)" })
         val read = body(texts.map { it.short })
-        long = true
-        val whole = try { body(texts.map { it.whole }) } finally { long = false }
+        val whole = asClobs { body(texts.map { it.whole }) }
         return guard("COALESCE(${listOfNotNull(read, whole, empty).joinToString(", ")})")
+    }
+
+    /** What [body] gives, the texts it is given being CLOBs: see [long]. */
+    private fun asClobs(body: () -> String): String {
+        val before = long
+        long = true
+        return try { body() } finally { long = before }
     }
 
     /** The JSON [json] as text, where it is a string: a CLOB where [clob], else as [text] reads it; a property by its own path (see [direct]). */
@@ -386,6 +403,14 @@ class OracleCypherCompiler(
      * is 0 is read.
      */
     private fun textLengthOf(json: String) = direct(textLength(json), json)
+
+    /**
+     * The JSON [json], where it is a string, as JSON writes it in ASCII, its quotes too; a property by its own path, as
+     * [direct] reads one. Not made of its CLOB: `JSON_SCALAR` gives a character past U+FFFF whose two units are the 4,000th
+     * and the 4,001st of one as two U+FFFD (see [reversedPieces]).
+     */
+    private fun writtenOf(json: String) = propertyRead(json)?.let { (props, path) -> "JSON_QUERY($props, $path RETURNING CLOB ASCII)" }
+        ?: "JSON_SERIALIZE($json RETURNING CLOB ASCII)"
 
     private fun textLength(json: String) = shared(json) { (x) -> "CASE WHEN ${kind(x)} = 'string' THEN JSON_VALUE($x, '\$.length()' RETURNING NUMBER) END" }
 
@@ -415,10 +440,10 @@ class OracleCypherCompiler(
      * the end of an empty one; an unescaped `\z` is read as `\Z` here, for the same. A pattern of Java's that reads a line
      * break of its own reads this one, and finds no second (`\n`, `\s`, `[^a]`, `(?s).`): it matches no empty text, as in
      * Java. The line break the pattern must leave is written as a class, `[[:cntrl:]]`, which `(?x)` doesn't skip, as it
-     * skips a line break written as it is. Each `(?:` is written `(`, as [matches] writes it (#242). queries.yaml's "A regular
+     * skips a line break written as it is. A pattern given that starts with `^` under `(?m)` matches no empty text. Each `(?:` is written `(`, as [matches] writes it (#242). queries.yaml's "A regular
      * expression over the empty text" checks it against Neo4j.
      */
-    private fun matchesEmpty(pattern: String) = shared(pattern) { (p) ->
+    private fun matchesEmpty(pattern: String) = if (patternGiven?.let(Patterns::startsAtLine) == true) "FALSE" else shared(pattern) { (p) ->
         val flags = "REGEXP_SUBSTR($p, '^\\(\\?([a-z]+)\\)', 1, 1, NULL, 1)"
         val written = """REGEXP_REPLACE(REGEXP_REPLACE($p, '^\(\?[a-z]+\)', ''), '(^|[^\\])((\\\\)*)\\z', '\1\2\\Z')"""
         "REGEXP_LIKE(CHR(10), '\\A(' || ${backreferencesShifted(noncapturingAsGroups(written))} || ')[[:cntrl:]]\\z', NVL(REPLACE($flags, 's', 'n'), 'c'))"
@@ -430,14 +455,15 @@ class OracleCypherCompiler(
      * [empty] instead (#416). A text whose function gives null for another reason, as `substring('ab', 1, null)`, is still null,
      * and a count out of range, as in `left('', -1)`, still fails. Where [guarded], a null text makes null, though Oracle's
      * `REPLACE` with a null replacement takes it as the empty text and removes what it replaces: the texts' lengths are then
-     * read first, on every row, where the other functions read them only where both reads give null.
+     * read first, on every row, where the other functions read them only where both reads give null. Where the second text,
+     * what to replace or the separator, is empty, [whereSecondEmpty] answers: see [textsOf].
      */
-    override fun madeText(vararg jsons: String, counts: (String) -> List<String>, empty: Any, whereFirstEmpty: Boolean, guarded: Boolean, body: (List<String>) -> String) =
+    override fun madeText(vararg jsons: String, counts: (String) -> List<String>, empty: Any, whereFirstEmpty: Boolean, guarded: Boolean, whereSecondEmpty: ((List<String>) -> String)?, body: (List<String>) -> String) =
         texts(*jsons, lengths = { lengths ->
             val given = (if (whereFirstEmpty) listOf("${lengths.first()} = 0") else emptyList()) +
                 lengths.map { "$it IS NOT NULL" } + counts(lengths.first()).map { "$it IS NOT NULL" }
             "CASE WHEN ${given.joinToString(" AND ")} THEN ${literalJson(empty)} END"
-        }, guarded = guarded, body = body)
+        }, guarded = guarded, whereSecondEmpty = whereSecondEmpty, body = body)
 
     /** Whether [json] is a property as [propertyOf] reads it, short beside a long value: see [texts] and [sharedSum]. */
     private fun besideLong(json: String) = json.length <= SHARED_ABOVE && propertyRead(json) != null
@@ -560,7 +586,7 @@ class OracleCypherCompiler(
      * [jsonEquals] (#409).
      */
     override fun givenEquals(x: String, y: String, given: Any): String {
-        if (holdsNonFinite(given, Double::isNaN)) return jsonEquals(x, y)
+        if (holdsNonFinite(given, encoder, Double::isNaN)) return jsonEquals(x, y)
         // A whole number from 2^53 on, a float or an integer, by the exact key an index holds a number by: Oracle compares a NUMBER
         // with a binary double as a double, so 2^53 + 1 was equal to the float 2^53 (#161). Below it, every integer is a double's.
         val past = (given as? Double)?.let { it == kotlin.math.floor(it) && kotlin.math.abs(it) >= EXACT_DOUBLES } ?: (given is Long && (given >= EXACT_DOUBLES || given <= -EXACT_DOUBLES))
@@ -639,7 +665,7 @@ class OracleCypherCompiler(
      * item is then compared as [jsonEquals] compares them, which finds NaN equal to nothing (#409).
      */
     override fun givenItemsTest(items: List<Any?>): ((String) -> String)? =
-        if (asJson || !items.all { it == null || readShort(it) && !holdsNonFinite(it, Double::isNaN) }) null else { value -> "(${shortOrNoText(value)})" }
+        if (asJson || !items.all { it == null || readShort(it) && !holdsNonFinite(it, encoder, Double::isNaN) }) null else { value -> "(${shortOrNoText(value)})" }
 
     /** Not in a statement that writes, nor in the step of a `reduce()`, which compare as before (see [asJson]). */
     override val givenItemsDecided get() = !asJson
@@ -649,7 +675,7 @@ class OracleCypherCompiler(
      * equal as JSON hold NaN only where both do. Tested, a stored text past 32 KB was taken out as JSON (#475).
      */
     override fun givenItemEquals(item: String, value: String, items: List<Any?>) =
-        jsonEquals(item, value, oneNaNFree = items.none { holdsNonFinite(it, Double::isNaN) })
+        jsonEquals(item, value, oneNaNFree = items.none { holdsNonFinite(it, encoder, Double::isNaN) })
 
     /** [equal], a comparison of [json] with a value, but false where [json] is or holds NaN, which is equal to nothing (#409). */
     private fun notNaN(equal: String, json: String) = "($equal AND NOT ${holdsNaN(json)})"
@@ -1734,7 +1760,8 @@ class OracleCypherCompiler(
         // NaN and the infinities, which no NUMBER holds, as Java casts them to a long, as Neo4j does: 0, and the long's ends.
         "tointeger" -> shared(json) { (x) ->
             val double = "JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE)"
-            "CASE WHEN ${kind(x)} <> 'double' THEN JSON_SCALAR(TRUNC(TO_NUMBER(JSON_VALUE($x, '\$') DEFAULT NULL ON CONVERSION ERROR))) " +
+            "CASE WHEN ${kind(x)} = 'boolean' THEN JSON_SCALAR(DECODE(JSON_VALUE($x, '\$'), 'true', 1, 0)) " +
+                "WHEN ${kind(x)} <> 'double' THEN JSON_SCALAR(TRUNC(TO_NUMBER(JSON_VALUE($x, '\$') DEFAULT NULL ON CONVERSION ERROR))) " +
                 "WHEN $double IS NAN THEN JSON_SCALAR(0) WHEN $double = BINARY_DOUBLE_INFINITY THEN JSON_SCALAR(${Long.MAX_VALUE}) " +
                 "WHEN $double = -BINARY_DOUBLE_INFINITY THEN JSON_SCALAR(${Long.MIN_VALUE}) " +
                 "ELSE JSON_SCALAR(TRUNC(TO_NUMBER(JSON_VALUE($x, '\$') DEFAULT NULL ON CONVERSION ERROR))) END"
@@ -1946,6 +1973,18 @@ class OracleCypherCompiler(
      * another and the row reads another property, the merged query reads the value as null: each is kept apart.
      */
     override fun boundSelect(columns: String) = "SELECT /*+ NO_MERGE */ $columns"
+
+    /**
+     * A value worked out by temporal arithmetic inline is costly ([costly]): merged into the query that reads it, it was written
+     * out again at each read, and Oracle took minutes to plan a `min()` of a moved moment over three rows (drivine-cypher-spec#514;
+     * `oracle/moved-min/`).
+     */
+    override val marksInlineTemporalArithmetic get() = true
+
+    /** Kept apart as [called] keeps a query apart, by `NO_MERGE`. */
+    override fun fenced(query: String) = called(query)
+
+    override val calledKeepsApart get() = true
 
     /**
      * Oracle merges a `CALL { … }` query into the row's query that joins it, and a value bound in that row from what
@@ -2221,6 +2260,12 @@ class OracleCypherCompiler(
             (1..2).fold(x) { y, _ -> """REGEXP_REPLACE($y, '(^|[^\\])((\\\\)*)\\$n', '\1\2\\${n + 1}')""" }
         }
 
+    /** An escape of Java's that Oracle reads as its letter, one in a class, where Oracle has none, a class within a class, and `^` or `$` under `m`: [PatternWriter]. */
+    override fun misreadComputed(text: String) =
+        "REGEXP_LIKE($text, ${literal(Patterns.ORACLE_MISREAD)}) OR REGEXP_LIKE($text, ${literal(Patterns.ORACLE_LINES)}, 'n')"
+
+    override val patternDialect = PatternWriter.Dialect.ORACLE
+
     override fun holdsBackreference(text: String) = "REGEXP_LIKE($text, ${literal(Patterns.BACKREFERENCE)})"
 
     /**
@@ -2251,6 +2296,30 @@ class OracleCypherCompiler(
         val (s, r) = (searchBytes?.toString() ?: "LENGTHB($search)") to (replacementBytes?.toString() ?: "LENGTHB($replacement)")
         return "CASE WHEN $r <= $s OR LENGTHB($text) * $r <= $SHORT_TEXT * $s THEN $replaced END"
     }
+
+    /** What to replace is null where it is empty, so [textsOf] has told it apart, by its length: see [madeText]. */
+    override fun replaced(text: String, search: String, replacement: String, searchBytes: Int?, replacementBytes: Int?) =
+        scalar(replaceText(text, search, replacement, searchBytes, replacementBytes))
+
+    /** Each character of the text, as [writtenOf] writes it, is made a string of its own: see [perCharacter]. The text is not empty: see [textsOf]. */
+    override fun characters(text: String) = "JSON('[' || SUBSTR(${perCharacter(text, ",\"\\1\"")}, 2) || ']')"
+
+    /**
+     * Made of the texts as [writtenOf] writes them, as [characters] is, and put together by `REPLACE`: each character with
+     * `","` after it, which is in no text JSON writes but there, as a quote is written `\"`, and each of those made the
+     * replacement. `REPLACE` takes no replacement past 32 KB (ORA-22828), here of the replacement as it is written.
+     */
+    override fun spaced(text: String, replacement: String) =
+        "JSON('\"' || ${unquoted(replacement)} || REPLACE(${perCharacter(text, "\\1\",\"")}, '\",\"', ${unquoted(replacement)}) || '\"')"
+
+    private fun unquoted(written: String) = "SUBSTR($written, 2, LENGTH($written) - 2)"
+
+    /**
+     * The characters of the text [written] as JSON, each made [made], in which `\1` is the character. A character past U+FFFF
+     * is two escapes, a high surrogate's and a low one's, which are one character here, as in Neo4j.
+     */
+    private fun perCharacter(written: String, made: String) =
+        "REGEXP_REPLACE(${unquoted(written)}, '(\\\\u[Dd][89ABab]..\\\\u....|\\\\u....|\\\\.|.)', '$made')"
 
     /** Oracle has no reverse of a text that it documents: its characters, read from the last, put together by `LISTAGG`. */
     override fun reverseText(text: String) = shared(text) { (t) ->

@@ -88,6 +88,17 @@ class CompileJsonTest {
         assertTrue(compiled("2.0") != compiled("2"), "the float 2.0 and the integer 2 compile alike")
     }
 
+    @Test
+    fun aGivenListsWholeNumberPastALongIsWrittenWholeNotAsItsLow64Bits() {
+        // A given list that holds a null is written into the statement item by item: 2^64 + 3 not as 3 (#462).
+        for (store in listOf("postgres", "oracle")) {
+            fun sql(q: String) = CompileJson.compile("{\"store\": \"$store\", \"graph\": {\"name\": \"g\"}, " +
+                "\"cypher\": \"MATCH (n:T) WHERE [n.x, n.y] = \$q RETURN n\", \"parameters\": {\"q\": [$q, null]}}").substringBefore("\"parameters\"")
+            assertTrue("18446744073709551619" in sql("18446744073709551619"), "on $store: ${sql("18446744073709551619")}")
+            assertTrue(sql("18446744073709551619") != sql("3"), "on $store, 2^64 + 3 compiles as 3")
+        }
+    }
+
     private fun request(parameters: String, graph: String = "{\"name\": \"g\"}", store: String = "sqlite") =
         CompileJson.compile("{\"store\": \"$store\", \"graph\": $graph, \"cypher\": \"RETURN \$x\", \"parameters\": {\"x\": $parameters}}")
 
@@ -204,6 +215,8 @@ class CompileJsonTest {
             "[${chunk.replace("\"property\": \"embedding\", ", "")}]" to "A vector index names its property.",
             "[${chunk.replace("\"dimensions\": 3", "\"dimensions\": 3.0")}]" to "A vector index gives its dimensions as a whole number.",
             "[${chunk.replace("\"dimensions\": 3", "\"dimensions\": 0")}]" to "A vector index gives its dimensions as a whole number.",
+            // 2^64 + 3: past a long's range, not read as its low 64 bits, 3 (#462).
+            "[${chunk.replace("\"dimensions\": 3", "\"dimensions\": 18446744073709551619")}]" to "A vector index gives its dimensions as a whole number.",
             "[${chunk.replace("\"COSINE\"", "\"cosine\"")}]" to "A vector index gives its similarity as COSINE or EUCLIDEAN.",
             "[${chunk.replace("\"chunk_cos\"", "1")}]" to "A vector index's name is a string, or left out.",
         )

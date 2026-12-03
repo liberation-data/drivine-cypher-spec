@@ -26,9 +26,17 @@ class StoreLayoutTableTest {
     /**
      * The stamps a graph may hold, in terms of the engine's own layout. [MIXED] is this layout's and a later one's;
      * [MIXED_EARLIER] this layout's and one with no `layout`, as a library from before layouts and this one leave racing
-     * to stamp a graph: two layouts on a SQL store, and one on a graph engine, where no `layout` is its own.
+     * to stamp a graph: two layouts on a SQL store, and one on a graph engine, where no `layout` is its own. [CURRENT_TEXT] is
+     * this layout as text. The rest are of no layout, refused (row 0, liberation-data/drivine-cypher-spec#479): a text not a
+     * number, a whole number past an Int's range as a number and as text, a fraction, 0, a negative, and one beside a stamp
+     * of this layout.
      */
-    private enum class Stamps { NONE, CURRENT, EARLIER, NO_LAYOUT, NOT_A_NUMBER, LATER, MIXED, MIXED_EARLIER }
+    private enum class Stamps {
+        NONE, CURRENT, CURRENT_TEXT, EARLIER, NO_LAYOUT, LATER, MIXED, MIXED_EARLIER,
+        NOT_A_NUMBER, PAST_INT, PAST_INT_TEXT, FRACTION, ZERO, NEGATIVE, MIXED_UNREADABLE;
+
+        val unreadable get() = ordinal >= NOT_A_NUMBER.ordinal
+    }
 
     /** The objects a store may list, each a name a layout generates, or another graph's, or entries of no name a library can read. */
     private enum class Object { OLD, LOCK, OWN, LATER, LATER_LOCK, MIGRATING, NEIGHBOUR, UNKNOWN }
@@ -47,11 +55,12 @@ class StoreLayoutTableTest {
         fun known(o: Object) = ddl && sql && o in objects
         val laterStamp get() = stamps == Stamps.LATER
         val stamped get() = stamps != Stamps.NONE
-        val earlierStamp get() = stamps == Stamps.EARLIER || ((stamps == Stamps.NO_LAYOUT || stamps == Stamps.NOT_A_NUMBER) && sql)
+        val earlierStamp get() = stamps == Stamps.EARLIER || (stamps == Stamps.NO_LAYOUT && sql)
     }
 
     /** The table, as the README and [StoreLayout]'s KDoc write it: the first row a graph meets is its verdict. */
     private val rows: List<Pair<String, (Graph) -> Expected?>> = listOf(
+        "0 a stamp of no layout" to { g -> if (g.stamps.unreadable) Expected.Refuse("which is no layout Drivine writes") else null },
         "1 stamps of two layouts" to { g -> if (g.stamps == Stamps.MIXED || (g.stamps == Stamps.MIXED_EARLIER && g.sql)) Expected.Refuse("two versions of Drivine stamped it") else null },
         "2 a later layout's stamp" to { g -> if (g.laterStamp) Expected.Refuse("by a later version of Drivine") else null },
         "3 a later layout's objects" to { g -> if (g.known(Object.LATER) || g.known(Object.LATER_LOCK)) Expected.Refuse("by a later version of Drivine") else null },
@@ -82,12 +91,20 @@ class StoreLayoutTableTest {
         return when (stamps) {
             Stamps.NONE -> emptyList()
             Stamps.CURRENT -> listOf(of(own))
-            Stamps.EARLIER -> listOf(of(own - 1))
+            Stamps.CURRENT_TEXT -> listOf(mapOf("layout" to own.toString()))
+            // A graph engine's layout is 1, the first: what is earlier there is a stamp with none, as a library before layouts left.
+            Stamps.EARLIER -> listOf(of(if (own > 1) own - 1 else null))
             Stamps.NO_LAYOUT -> listOf(of(null))
-            Stamps.NOT_A_NUMBER -> listOf(mapOf("layout" to "two"))
             Stamps.LATER -> listOf(of(own + 1))
             Stamps.MIXED -> listOf(of(own), of(own + 1))
             Stamps.MIXED_EARLIER -> listOf(of(null), of(own))
+            Stamps.NOT_A_NUMBER -> listOf(mapOf("layout" to "two"))
+            Stamps.PAST_INT -> listOf(mapOf("layout" to (1L shl 32) + own))
+            Stamps.PAST_INT_TEXT -> listOf(mapOf("layout" to ((1L shl 32) + own).toString()))
+            Stamps.FRACTION -> listOf(mapOf("layout" to own + 0.7))
+            Stamps.ZERO -> listOf(of(0))
+            Stamps.NEGATIVE -> listOf(of(-own))
+            Stamps.MIXED_UNREADABLE -> listOf(of(own), mapOf("layout" to "two"))
         }
     }
 
@@ -174,5 +191,30 @@ class StoreLayoutTableTest {
             if (other == engine) continue
             assertFailsWith<IllegalArgumentException>("$engine given ${ddl(other)}") { StoreLayout.verdict(engine, graph, emptyList(), false, emptyList(), ddl(other)) }
         }
+    }
+
+    @Test
+    /**
+     * A stamp of no layout is refused naming its layout as stored, alike on every target (liberation-data/drivine-cypher-spec#479):
+     * a whole number written whole, as JavaScript's doubles too, never as `4.294967298E9`; and the layouts a library writes
+     * read exactly, as a number of any width or its text.
+     */
+    fun aStampOfNoLayoutIsRefusedNamingItAsStoredAndALayoutIsReadExactly() {
+        for ((layout, shown) in listOf((1L shl 32) + 2 to "4294967298", 4294967298.0 to "4294967298", "4294967298" to "'4294967298'",
+            "two" to "'two'", 2.7 to "2.7", 0 to "0", -1L to "-1", "" to "''",
+            // Doubles past a whole long's text, or with a fraction, written as the JVM writes them: Kotlin/Wasm writes 1e23 otherwise.
+            1e23 to "1.0E23", 1.5e-7 to "1.5E-7", Double.NaN to "NaN", Double.NEGATIVE_INFINITY to "-Infinity", true to "true",
+            // A map or a list as its JSON, as a host that reads the stamp through LayoutJson is shown it too.
+            mapOf("n" to 2) to "{\"n\":2}", listOf(2) to "[2]")) {
+            val verdict = StoreLayout.verdict("POSTGRES", "g", listOf(mapOf("layout" to layout)), foreignNodes = false)
+            assertTrue(verdict is StoreLayout.Verdict.Refuse, "$layout: $verdict")
+            assertTrue(verdict.message.contains("has a store stamp whose layout is $shown, which is no layout Drivine writes"), verdict.message)
+        }
+        for (layout in listOf<Any?>(2, 2L, 2.0, 2.0f, "2", 2.toShort())) {
+            assertEquals(StoreLayout.Verdict.Current, StoreLayout.verdict("POSTGRES", "g", listOf(mapOf("layout" to layout)), foreignNodes = true), "$layout")
+        }
+        assertEquals(StoreLayout.Verdict.Current, StoreLayout.verdict("NEO4J", "g", listOf(mapOf("layout" to null)), foreignNodes = true))
+        assertEquals(Int.MAX_VALUE, StoreLayout.layoutOf(Int.MAX_VALUE.toLong()))
+        assertEquals(null, StoreLayout.layoutOf(Int.MAX_VALUE.toLong() + 1))
     }
 }

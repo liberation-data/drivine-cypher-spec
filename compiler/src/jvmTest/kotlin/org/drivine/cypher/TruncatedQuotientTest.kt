@@ -32,7 +32,8 @@ class TruncatedQuotientTest {
     @Test
     fun `Postgres cuts each such quotient with div and divides by none of the units in a truncation`() {
         statements.forEach { cypher ->
-            val sql = PostgresCypherCompiler("g").compile(cypher, parameters).sql
+            // Inline, as the store's function of temporal arithmetic holds a duration between two values, which a statement calls (drivine-cypher-spec#448).
+            val sql = PostgresCypherCompiler("g").apply { inlineTemporalArithmetic = true }.compile(cypher, parameters).sql
             assertTrue("div(" in sql, "$cypher:\n$sql")
             assertFalse(truncated.containsMatchIn(sql), "$cypher:\n${truncated.findAll(sql).map { sql.substring(maxOf(0, it.range.first - 80), it.range.last + 1) }.toList()}")
         }
