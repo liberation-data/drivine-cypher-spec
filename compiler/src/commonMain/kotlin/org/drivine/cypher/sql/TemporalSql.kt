@@ -133,6 +133,13 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     /** The store's type of a text a number or a timestamp is cast to, as a refusal of a year it doesn't hold names it. */
     open val textType = "VARCHAR(40)"
 
+    /**
+     * Where [exactTime], a condition that fails the statement by name where the duration text [text] is longer than a duration
+     * can be (`Temporals.pastLongLength`), and is false otherwise, worked out exactly: the store's whole numbers overflow to
+     * floats past a Long, so its SQL can't tell such a length exactly (#498). Null where the store's numbers hold it.
+     */
+    open fun durationHeld(text: String): String? = null
+
     /** The year of [timestamp], a number, as Cypher numbers it: see [numbersBcFromOne]. */
     open fun year(timestamp: String): String =
         if (!numbersBcFromOne) extract("YEAR", timestamp) else shared(listOf(extract("YEAR", timestamp))) { (y) -> "($y + CASE WHEN $y < 0 THEN 1 ELSE 0 END)" }

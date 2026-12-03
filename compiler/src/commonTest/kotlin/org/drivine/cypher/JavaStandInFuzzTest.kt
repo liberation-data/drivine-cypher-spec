@@ -117,7 +117,7 @@ class JavaStandInFuzzTest {
             val pastRange = kind == Temporal.DURATION && java.startsWith("=") && Temporals.pastLongLength(java.drop(1))
             when {
                 java.startsWith("!") && refused != java.drop(1) -> "compiled: ${refused ?: "no refusal"}"
-                pastRange && refused != "'$text' is past the range of a duration, whose length runs from -9223372036854775808 to 9223372036854775807 seconds, a month as ${Temporals.MONTH_SECONDS} of them and a day as 86400." ->
+                pastRange && refused != Temporals.pastRange("'$text'") ->
                     "compiled: ${refused ?: "no refusal"}, where its length is past a Long's"
                 !pastRange && java.startsWith("=") && refused != null -> "compiled: $refused"
                 else -> null

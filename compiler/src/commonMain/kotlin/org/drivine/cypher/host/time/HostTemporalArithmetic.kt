@@ -31,8 +31,9 @@ import org.drivine.cypher.store.ValueLayout
  *
  * x and y are JSON texts, or SQL numbers. Either null, SQL's or JSON's, or an empty text, gives null. A pair of kinds Cypher has
  * no arithmetic of fails by name ([TemporalArithmeticFunction.UNDEFINED]), as does a date or a moment with a date whose year is past
- * 9999 or before -9999 ([Temporals.LONG_YEAR]), which the inline SQL refuses as it writes the moment. The answer is the tag the arithmetic makes, as
- * JSON text.
+ * 9999 or before -9999 ([Temporals.LONG_YEAR]), which the inline SQL refuses as it writes the moment, and a duration whose length passes
+ * a Long, or one scaled whose nanoseconds of the second do ([Temporals.PAST_LONG]), as the inline SQL fails it (#498). The answer is the tag
+ * the arithmetic makes, as JSON text.
  */
 internal object HostTemporalArithmetic {
 
@@ -196,20 +197,35 @@ internal object HostTemporalArithmetic {
         val (m1, d1, s1) = Temporals.durationParts(x.v!!)
         val (m2, d2, s2) = Temporals.durationParts(y.v!!)
         val k = BigDecimal.fromInt(sign)
-        return Temporals.durationText(m1 + m2 * k, d1 + d2 * k, s1 + s2 * k, PLACES)
+        return held(Temporals.durationText(m1 + m2 * k, d1 + d2 * k, s1 + s2 * k, PLACES))
     }
+
+    /**
+     * The duration text [text], or the statement failing by name where its length passes a Long ([Temporals.pastLongLength]), or
+     * with [nanos] the nanoseconds of the second of a duration scaled, where they pass one: Neo4j fails such a duration as it is
+     * made, and scales each part of one on its own, so fails a part that overflows (#498).
+     */
+    private fun held(text: String, nanos: BigDecimal? = null): String {
+        val past = nanos != null && (nanos > BigDecimal.fromLong(Long.MAX_VALUE) || nanos < BigDecimal.fromLong(Long.MIN_VALUE))
+        if (past || Temporals.pastLongLength(text)) throw IllegalArgumentException("${Temporals.PAST_LONG} $text")
+        return text
+    }
+
+    /** The nanoseconds of the second of the seconds [seconds], 0 up to a second, as Neo4j holds a duration's. */
+    private fun nanosOf(seconds: BigDecimal): BigDecimal =
+        (seconds - seconds.roundToDigitPositionAfterDecimalPoint(0, RoundingMode.FLOOR)) * BigDecimal.fromInt(1000000000)
 
     /** The duration text of [duration] times [factor], as `Temporals.times` writes it: each part to nine places, as its `number` does. */
     private fun times(duration: Side, factor: BigDecimal): String {
         val (m, d, s) = Temporals.durationParts(duration.v!!)
-        return Temporals.durationText(m * factor, d * factor, s * factor, PLACES)
+        return held(Temporals.durationText(m * factor, d * factor, s * factor, PLACES), nanosOf(s) * factor)
     }
 
     /** The duration text of [duration] divided by [divisor], each part of it divided, as Cypher divides a duration; by zero it fails, in Neo4j's words, as the other stores fail. */
     private fun divided(duration: Side, divisor: BigDecimal): String {
         if (divisor.isZero()) throw IllegalArgumentException(SqliteCypherCompiler.BY_ZERO)
         val (m, d, s) = Temporals.durationParts(duration.v!!)
-        return Temporals.durationText(m.divide(divisor, QUOTIENT), d.divide(divisor, QUOTIENT), s.divide(divisor, QUOTIENT), PLACES)
+        return held(Temporals.durationText(m.divide(divisor, QUOTIENT), d.divide(divisor, QUOTIENT), s.divide(divisor, QUOTIENT), PLACES), nanosOf(s).divide(divisor, QUOTIENT))
     }
 
     /** The groups of [Temporal.DURATION] of its years, months, weeks, days, hours and minutes. */

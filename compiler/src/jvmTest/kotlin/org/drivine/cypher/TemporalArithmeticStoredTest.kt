@@ -32,8 +32,13 @@ class TemporalArithmeticStoredTest {
     /** An Oracle store without the function of temporal arithmetic, as one made by an earlier version is. */
     private val refusing = OracleCypherCompiler("g", true, true, emptySet(), null, false, false, false, false)
 
-    /** Whether [sql] tests a side for a tag: it calls the store's function there, or fails by name. */
-    private fun tested(sql: String) = "_temporal_arith('" in sql || "drivine_temporal_arithmetic('" in sql || refusal in sql
+    /**
+     * Whether [sql] tests a side for a tag: it calls the store's function there, or fails by name. Not SQLite's call that tests a
+     * duration text's length (`SqliteTemporalSql.durationHeld`, #498), which tests no side.
+     */
+    private fun tested(sql: String) = sql.replace(lengthHeld, "").let { "_temporal_arith('" in it || "drivine_temporal_arithmetic('" in it || refusal in it }
+
+    private val lengthHeld = Regex("drivine_temporal_arithmetic\\('\\+', json_object\\(")
 
     /**
      * The whole rule, by the form of a side (`tagFree`): each form, beside a number in `form - 1`, and whether it is tested for a

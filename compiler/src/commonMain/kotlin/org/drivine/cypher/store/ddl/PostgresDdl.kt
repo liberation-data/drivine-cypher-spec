@@ -656,9 +656,10 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
          * (drivine4j#421), and the `_list_key` function a sort calls (drivine-cypher-spec#284); 12 keys an unlink's targets with a
          * text id marked apart from a temporal value or a number that reads alike (drivine-cypher-spec#391); 14 works out
          * `duration.between` and its units in the function of temporal arithmetic too, which every `+` and `-` of temporal values
-         * calls (drivine-cypher-spec#448).
+         * calls (drivine-cypher-spec#448); 15 fails a duration the function works out whose length passes a 64-bit integer's
+         * seconds, as Neo4j fails it, and writes a duration's parts to 19 digits (drivine-cypher-spec#498).
          */
-        const val VERSION = "drivine:14"
+        const val VERSION = "drivine:15"
 
         /** The function the store of the graph [graph] keeps that works out a temporal value's sort key: see [temporalKey]. */
         fun temporalKeyName(graph: String) = "${graph}_temporal_key"

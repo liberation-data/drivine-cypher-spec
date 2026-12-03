@@ -996,7 +996,7 @@ class Temporals(
      * minutes and seconds, each signed, and `PT0S` for none. A fraction of a month or a day goes to the parts
      * below it, as Cypher's does: a month as 30.436875 days. Null where a part is null.
      */
-    private fun text(parts: Parts): String = shared(listOf(parts.months, parts.days, parts.seconds)) { (m0, d0, s0) ->
+    private fun text(parts: Parts, past: String? = null): String = shared(listOf(parts.months, parts.days, parts.seconds)) { (m0, d0, s0) ->
         val m = "${sql.trunc}($m0)"
         val d = "${sql.trunc}($d0 + ($m0 - ${sql.trunc}($m0)) * 30.436875)"
         // The seconds rounded to the nine places [number] writes before they are split, so a hair under a minute is no `59M60S`,
@@ -1008,9 +1008,31 @@ class Temporals(
             val minutes = "(${sql.truncatedQuotient(seconds, "60")} - $hours * 60)"
             val secs = "($seconds - ${sql.truncatedQuotient(seconds, "60")} * 60)"
             fun unit(value: String, letter: String) = "CASE WHEN $value <> 0 THEN ${number(value)} || '$letter' ELSE '' END"
-            "CASE WHEN $months = 0 AND $days = 0 AND $seconds = 0 THEN 'PT0S' WHEN $seconds IS NOT NULL THEN 'P' || ${unit(years, "Y")} || ${unit("($months - $years * 12)", "M")} || " +
+            // Past a Long's length fails by name, as Neo4j fails such a duration as it is made (#498), the parts named as worked out.
+            val refused = refuse?.let { refusing ->
+                val tested = listOfNotNull(pastLong(months, days, seconds), past).joinToString(" OR ")
+                "WHEN $tested THEN ${refusing(PAST_LONG, "'P' || $months || 'M' || $days || 'DT' || $seconds || 'S'")} "
+            }.orEmpty()
+            "CASE ${refused}WHEN $months = 0 AND $days = 0 AND $seconds = 0 THEN 'PT0S' WHEN $seconds IS NOT NULL THEN 'P' || ${unit(years, "Y")} || ${unit("($months - $years * 12)", "M")} || " +
                 "${unit(days, "D")} || CASE WHEN $seconds <> 0 THEN 'T' || ${unit(hours, "H")} || ${unit(minutes, "M")} || ${unit(secs, "S")} ELSE '' END END"
         }
+    }
+
+    /**
+     * Whether a duration of the whole [months], the whole [days] and the [seconds], with their fraction, is longer than a duration
+     * can be, as [pastLongLength] tells one, the steps Neo4j checks each tested: SQL that stays exact where the store's whole
+     * numbers overflow to floats past a Long, as SQLite's do, so a length a second past either end is told. Each part is first
+     * held to what a Long's length can take of it, then each sum, of parts within it, tested against what is left of the
+     * bound, so no sum past a Long decides.
+     */
+    private fun pastLong(months: String, days: String, seconds: String): String {
+        val (most, least) = Long.MAX_VALUE to Long.MIN_VALUE
+        val ofMonths = "$months * $MONTH_SECONDS"
+        val ofDays = "$days * 86400"
+        // Of a and b each within a Long, whether a + b passes one, worked out of what lies within it.
+        fun sumPast(a: String, b: String) = "($b > 0 AND $a > $most - $b OR $b < 0 AND $a < $least - $b)"
+        return "($months > ${most / MONTH_SECONDS} OR $months < ${least / MONTH_SECONDS} OR $days > ${most / 86400} OR $days < ${least / 86400} OR " +
+            "$seconds >= 9223372036854775808 OR $seconds < $least OR ${sumPast(ofMonths, ofDays)} OR ${sumPast("($ofMonths + $ofDays)", sql.floor(seconds))})"
     }
 
     /**
@@ -1086,8 +1108,16 @@ class Temporals(
     /** The duration text of the duration text [duration] times [factor], a SQL number. */
     fun times(duration: String, factor: String): String = shared(listOf(duration, factor)) { (d, f) ->
         val p = parts(d)
-        text(Parts("(${p.months} * $f)", "(${p.days} * $f)", "(${p.seconds} * $f)"))
+        shared(listOf(p.seconds)) { (s) -> text(Parts("(${p.months} * $f)", "(${p.days} * $f)", "($s * $f)"), scaledNanosPast(s) { "$it * $f" }) }
     }
+
+    /**
+     * Whether the nanoseconds of the duration whose seconds are [seconds], scaled by [scale], pass a Long: Neo4j scales each part
+     * of a duration on its own, its nanoseconds of the second, 0 up to a second, among them, and fails one whose part overflows,
+     * though the duration scaled is within its range (`duration('PT0.5S') * 20000000000`, #498).
+     */
+    private fun scaledNanosPast(seconds: String, scale: (String) -> String): String =
+        scale("(($seconds - ${sql.floor(seconds)}) * 1000000000)").let { "($it > ${Long.MAX_VALUE} OR $it < ${Long.MIN_VALUE})" }
 
     /**
      * The duration text of the duration text [duration] divided by [divisor], a SQL number: each part divided, as Cypher divides
@@ -1095,7 +1125,7 @@ class Temporals(
      */
     fun divided(duration: String, divisor: String): String = shared(listOf(duration, divisor)) { (d, k) ->
         val p = parts(d)
-        text(Parts(sql.quotient(p.months, k), sql.quotient(p.days, k), sql.quotient(p.seconds, k)))
+        shared(listOf(p.seconds)) { (s) -> text(Parts(sql.quotient(p.months, k), sql.quotient(p.days, k), sql.quotient(s, k)), scaledNanosPast(s) { sql.quotient(it, k) }) }
     }
 
     /**
@@ -1104,7 +1134,12 @@ class Temporals(
      */
     fun duration(text: String): String = shared(listOf(text)) { (t) ->
         val past = refuse?.let { refusing -> "WHEN ${sql.matches(t, literal(sql.regex(PAST_NANOS_PATTERN)))} THEN ${refusing(PAST_NANOS, t)} " }.orEmpty()
-        "CASE ${past}WHEN ${isKind(t, Temporal.DURATION)} THEN ${if (sql.exactTime) exactCanonical(t) else text(parts(t))} END"
+        // Where the store's whole numbers can't tell a length past a Long, the store's own exact test tells it ([TemporalSql.durationHeld],
+        // #498); [text] tells it elsewhere.
+        val exact = if (!sql.exactTime) null else exactCanonical(t).let { canonical ->
+            refuse?.let { sql.durationHeld(t) }?.let { held -> "CASE WHEN $held THEN NULL ELSE $canonical END" } ?: canonical
+        }
+        "CASE ${past}WHEN ${isKind(t, Temporal.DURATION)} THEN ${exact ?: text(parts(t))} END"
     }
 
     /**
@@ -1261,8 +1296,12 @@ class Temporals(
         }
     }
 
-    /** A number as Neo4j writes one in a duration: no zeros after the point, nor the point where there is no fraction. */
-    private fun number(value: String) = "RTRIM(${sql.toChar}($value, 'FM9999999999990.999999999'), '.')"
+    /**
+     * A number as Neo4j writes one in a duration: no zeros after the point, nor the point where there is no fraction. To 19
+     * digits before the point, as a duration's seconds within a Long's length may have: Postgres and Oracle write a number with
+     * more digits than the pattern has as `#`s (#498).
+     */
+    private fun number(value: String) = "RTRIM(${sql.toChar}($value, 'FM9999999999999999990.999999999'), '.')"
 
     private fun literal(text: String) = "'${text.replace("'", "''")}'"
 
@@ -1493,6 +1532,33 @@ class Temporals(
 
         /** A month's average length in seconds, as Neo4j reckons a duration's: 365.2425 days a year, over twelve. */
         const val MONTH_SECONDS = 2629746L
+
+        /** Why a duration the statement writes, [written] as the refusal quotes it, is refused where its length passes a Long ([pastLongLength]). */
+        fun pastRange(written: String) =
+            "$written is past the range of a duration, whose length runs from -9223372036854775808 to 9223372036854775807 seconds, a month as $MONTH_SECONDS of them and a day as 86400."
+
+        /**
+         * What a duration fails with as the statement runs where its length passes a Long ([pastLongLength]), then the duration:
+         * one made from a map, of a text worked out, or by arithmetic, as Neo4j fails each (#498).
+         */
+        const val PAST_LONG = "A duration whose length in seconds, a month as 2629746 of them and a day as 86400, passes a 64-bit integer is no duration, as Neo4j holds one (#498):"
+
+        /**
+         * The canonical duration text of the map of fields [fields], numbers each by Cypher's names (`years`, `months`, `weeks`,
+         * `days`, `hours`…), as [duration] of the fields works it out: so a map the statement writes is told past a Long's length
+         * where the statement compiles (#498).
+         */
+        fun durationOfFields(fields: Map<String, BigDecimal>): String {
+            fun f(name: String) = fields[name] ?: BigDecimal.ZERO
+            fun dec(n: Int) = BigDecimal.fromInt(n)
+            return durationText(
+                f("years") * dec(12) + f("quarters") * dec(3) + f("months"),
+                f("weeks") * dec(7) + f("days"),
+                f("hours") * dec(3600) + f("minutes") * dec(60) + f("seconds") + f("milliseconds").divide(dec(1000)) +
+                    f("microseconds").divide(dec(1000000)) + f("nanoseconds").divide(dec(1000000000)),
+                places = 9,
+            )
+        }
 
         /** The canonical text of the duration text [text], as [text] of its parts writes it. */
         private fun canonicalDuration(text: String): String = durationParts(text).let { (m0, d0, s0) -> durationText(m0, d0, s0) }

@@ -1,5 +1,11 @@
 package org.drivine.cypher.sql
 
+import com.ionspin.kotlin.bignum.decimal.BigDecimal
+import org.drivine.cypher.api.Compiled
+import org.drivine.cypher.api.CypherCompiler
+import org.drivine.cypher.api.GraphOptions
+import org.drivine.cypher.api.Refusal
+import org.drivine.cypher.api.Store
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -8,7 +14,8 @@ import kotlin.test.assertTrue
 
 /**
  * A duration's range, as Neo4j holds one (#491): its seconds written to nine places at most, and its length in seconds, a
- * month as 2629746 of them and a day as 86400, within a 64-bit integer either way.
+ * month as 2629746 of them and a day as 86400, within a 64-bit integer either way; a duration made from a map of numbers the
+ * statement writes refused past it as the statement compiles, and the SQL of one made as it runs failing past it (#498).
  */
 class DurationRangeTest {
 
@@ -62,5 +69,70 @@ class DurationRangeTest {
         assertFalse(past("P3507324295523.1M"))
         assertTrue(past("P3507324295523.5M"))
         assertTrue(past("P3507324295524M"))
+    }
+
+    private fun fields(vararg pairs: Pair<String, String>) = pairs.associate { (key, value) -> key to BigDecimal.parseString(value) }
+
+    // As the SQL of a map's fields works the duration out: years as twelve months, weeks as seven days, a fraction of a month
+    // as 30.436875 days and of a day as 86400 seconds, the parts below a second as their fraction of one (#498).
+    @Test
+    fun aMapsFieldsMakeTheDurationTheSqlMakes() {
+        assertEquals("P106751991167300D", Temporals.durationOfFields(fields("days" to "106751991167300")))
+        assertEquals("P292277024626Y11M", Temporals.durationOfFields(fields("months" to "3507324295523")))
+        assertEquals("P106751991167300DT12H", Temporals.durationOfFields(fields("days" to "106751991167300.5")))
+        assertEquals("P1Y3M15DT10H30M0.001001001S", Temporals.durationOfFields(fields("years" to "1", "quarters" to "1", "weeks" to "2", "days" to "1", "hours" to "10", "minutes" to "30", "milliseconds" to "1", "microseconds" to "1", "nanoseconds" to "1")))
+        assertEquals("P15DT5H14M33S", Temporals.durationOfFields(fields("months" to "0.5")))
+        assertEquals("PT0S", Temporals.durationOfFields(emptyMap()))
+    }
+
+    private fun refusal(store: Store, cypher: String) = when (val result = CypherCompiler.compile(store, GraphOptions("g"), cypher)) {
+        is Refusal -> result.message
+        is Compiled -> null
+    }
+
+    // Neo4j 2026.10.1 fails each of these as it makes the duration (22N28, an overflow), and takes each at the end (#498).
+    @Test
+    fun aMapOfNumbersTheStatementWritesIsRefusedPastALongsLength() {
+        val past = listOf(
+            "{days: 106751991167301}", "{days: -106751991167301}", "{months: 3507324295524}", "{years: 292277024627}", "{weeks: 15250284452472}",
+            "{days: 106751991167300, seconds: 55808}", "{days: 106751991167300, hours: 16}", "{months: 0.5, days: 106751991167300}",
+            "{days: 106751991167300.9}", "{hours: 2562047788015216}", "{days: -106751991167300, seconds: -55809}",
+        )
+        val within = listOf(
+            "{days: 106751991167300}", "{months: 3507324295523}", "{days: 106751991167300, seconds: 55807}", "{days: 106751991167300.5}",
+            "{seconds: 9223372036854775807}", "{seconds: -9223372036854775808}", "{days: -106751991167300, seconds: -55808}", "{days: 1, hours: 12}",
+        )
+        for (store in listOf(Store.POSTGRES, Store.ORACLE, Store.SQLITE)) {
+            for (map in past) assertEquals(Temporals.pastRange("duration($map)"), refusal(store, "RETURN duration($map) AS v"), "$store $map")
+            for (map in within) assertNull(refusal(store, "RETURN duration($map) AS v"), "$store $map")
+        }
+    }
+
+    // A field the statement works out as it runs is told as it runs, by the SQL: the compiler takes the statement.
+    @Test
+    fun aMapOfAFieldWorkedOutIsLeftToTheSql() {
+        for (store in listOf(Store.POSTGRES, Store.ORACLE, Store.SQLITE)) {
+            assertNull(refusal(store, "WITH 106751991167301 AS d RETURN duration({days: d}) AS v"), "$store")
+            assertNull(refusal(store, "RETURN duration({days: 106751991167301 + 0}) AS v"), "$store")
+        }
+    }
+
+    // The SQL each store's duration is made by tests its length, and fails it by name, where the statement can fail as it runs:
+    // inline, or within the function a statement calls, Postgres's of temporal arithmetic and SQLite's host function, which
+    // tests it in decimals.
+    @Test
+    fun theSqlOfADurationMadeAsTheStatementRunsTestsItsLength() {
+        val (map, text, times, divided, sum) = listOf(
+            "WITH 106751991167301 AS d RETURN duration({days: d}) AS v", "WITH 'P1D' AS s RETURN duration(s) AS v",
+            "RETURN duration('P1D') * 2 AS v", "RETURN duration('P1D') / 2 AS v", "RETURN duration('P1D') + duration('P2D') AS v",
+        )
+        fun sql(store: Store, cypher: String) = (CypherCompiler.compile(store, GraphOptions("g"), cypher) as Compiled).sql
+        for (cypher in listOf(map, text, times, divided, sum)) assertTrue(Temporals.PAST_LONG in sql(Store.ORACLE, cypher), cypher)
+        for (cypher in listOf(map, text, times, divided)) assertTrue(Temporals.PAST_LONG in sql(Store.POSTGRES, cypher), cypher)
+        assertTrue(TemporalArithmeticFunction.name("g") in sql(Store.POSTGRES, sum))
+        assertTrue(Temporals.PAST_LONG in TemporalArithmeticFunction.postgres("g"))
+        assertTrue(Temporals.PAST_LONG in TemporalArithmeticFunction.oracle("g"))
+        assertTrue(Temporals.PAST_LONG in sql(Store.SQLITE, map))
+        for (cypher in listOf(text, times, divided, sum)) assertTrue(TemporalArithmeticFunction.HOST in sql(Store.SQLITE, cypher), cypher)
     }
 }

@@ -2,6 +2,7 @@ package org.drivine.cypher.sql
 
 import org.drivine.cypher.store.SqliteFunctions
 import org.drivine.cypher.store.SqliteTimestamps
+import org.drivine.cypher.store.ValueLayout
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 
@@ -70,6 +71,18 @@ class SqliteTemporalSql(shared: (List<String>, (List<String>) -> String) -> Stri
     override fun addTime(timestamp: String, days: String, seconds: String) = addExactTime(timestamp, days, seconds, "0")
 
     override val exactTime = true
+
+    /**
+     * Of a text with a part of twelve digits or more, which alone may make a duration so long, the host function of temporal
+     * arithmetic's sum of it and `PT0S`, which it works out in decimals and fails, naming it, where its length passes a Long
+     * (`Temporals.PAST_LONG`), and is never null otherwise: SQLite's whole numbers overflow to floats there, and a part past a
+     * Long is cast to the Long nearest it (#498). A shorter text is no such length, and calls nothing.
+     */
+    override fun durationHeld(text: String): String {
+        val (kind, v, duration) = Triple(ValueLayout.KIND, ValueLayout.TEXT, Temporal.DURATION.function)
+        val summed = "${TemporalArithmeticFunction.HOST}('+', json_object('$kind', '$duration', '$v', $text), '{\"$kind\":\"$duration\",\"$v\":\"PT0S\"}')"
+        return "($text GLOB '*${"[0-9]".repeat(12)}*' AND $summed IS NULL)"
+    }
 
     /** The host function's `local` and `utc` write SQLite's timestamp to the microsecond, cutting the rest ([SqliteTimestamps.write]). */
     override val cutsPastMicros = true
