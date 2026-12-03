@@ -3224,7 +3224,7 @@ cases:
         rows: [[1, null]]
 
   - name: "A float index or a relationship read as a list deletes and overwrites nothing on Postgres"
-    description: "As the case above. Compiler 0.54.3 gave null for a list indexed by a float, stored, written in the statement or given, and read a relationship as a list of one on Postgres, and a WHERE that asked of it deleted or overwrote (#487). Neo4j fails each, and so does Postgres. Oracle runs them and SQLite runs the float indexes, on 0.54.2 too: #493's, not pinned here."
+    description: "A statement that fails leaves the node, the relationship and the other node as they were, which each is read back for. Compiler 0.54.3 gave null for a list indexed by a float, stored, written in the statement or given, and read a relationship as a list of one on Postgres, and a WHERE that asked of it deleted or overwrote (#487). Neo4j fails each, and so does Postgres. Oracle runs them and SQLite runs the float indexes, on 0.54.2 too: #493's, not pinned here."
     steps:
       - only: [neo4j, postgres]
         cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 0.5, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
