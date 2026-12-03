@@ -658,7 +658,7 @@ class OracleCypherCompiler(
 
     /**
      * Where each of [items] is null or read as a `VARCHAR2` (see [givenEquals]), whether a value is read as one too, or is no
-     * text: then each item is compared with it as JSON, a plain equality, as before #389, and where it is a text that isn't,
+     * text: then each item is compared with it as [givenItemMatches] compares them, and where it is a text that isn't,
      * it is longer than any of them, or empty, and in none. Tested once for the value, beside the `EXISTS` over the items, and
      * not in each item's comparison: over 20,000 rows `n.name IN ['n1', 'n2', 'n3']` took 8.8 ms so, against 14.4 ms with
      * the test in each item's comparison (#475). Not where an item is NaN, which a plain equality finds equal to itself: each
@@ -2799,10 +2799,10 @@ class OracleCypherCompiler(
         /** The most bytes [asText] writes a number in: Java's text of a double, `-2.2250738585072014E-308`, and some to spare. */
         const val NUMBER_TEXT = 32
 
-        /** NaN, as `JSON_SERIALIZE(… EXTENDED)` writes it: see [holdsNaN]. */
         /** NaN and the infinities as plain `JSON_SERIALIZE` writes a `BINARY_DOUBLE` of them, as texts: see [givenItemMatches]. */
         private val NON_FINITE_TEXTS = setOf("Nan", "Inf", "-Inf")
 
+        /** NaN, as `JSON_SERIALIZE(… EXTENDED)` writes it: see [holdsNaN]. */
         private const val EXTENDED_NAN = "{\"\$numberDouble\":\"Nan\"}"
 
         /** The function a query declares that compares two values that may hold a null, where the store keeps none: see [nullsEqual]. */
