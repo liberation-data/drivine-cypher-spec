@@ -115,6 +115,13 @@ sealed interface Value {
          * (liberation-data/drivine-cypher-spec#451). Unlike [known], nothing else is compiled by it.
          */
         val given: Known? = null,
+        /**
+         * Whether it is a `coalesce()` or a `CASE` that has a null written among its values beside the temporal ones that give it its
+         * [temporal] kind, or an item of a list written so: Neo4j types such a value as any value when it plans the statement, not as
+         * that kind, and plans it as a condition (liberation-data/drivine-cypher-spec#451). Of a list written with a null among its
+         * items, so each item taken from it has it.
+         */
+        val nullWritten: Boolean = false,
     ) : Value
 
     /** A kind of value the statement writes: see [Json.known]. [noun] names a value of it, as a message does. */

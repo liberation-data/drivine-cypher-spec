@@ -330,6 +330,11 @@ class CompilerRefusalTest {
             listOf<Pair<String, Map<String, Any?>>>(
                 "WITH $date AS x RETURN x IS NULL, CASE x WHEN true THEN 1 END, x = $date" to emptyMap(),
                 "MATCH (n) WHERE n.d RETURN n" to emptyMap(),
+                // A temporal value beside a null written, or a value of another kind, Neo4j types as any value, and plans as a condition.
+                "UNWIND [$date, null] AS x WITH x WHERE x RETURN 1" to emptyMap(),
+                "WITH [$date, null] AS l RETURN l[0] AND true, coalesce(null, $date) AND true, coalesce($date, null) OR false" to emptyMap(),
+                "MATCH (n) RETURN CASE WHEN n.b THEN $date ELSE null END AND true, head([$date, true]) AND true" to emptyMap(),
+                "MATCH (n) WHERE coalesce(n.d, $date) AND [n.b, $date][0] RETURN n" to emptyMap(),
                 // A column of a union is of the parameter's kind only where each query gives it one, whichever is written first.
                 "CALL { RETURN \$x AS x UNION RETURN true AS x } WITH x WHERE x RETURN x" to mapOf("x" to 1),
             ).plus(listOf(1.5, listOf(1), emptyList<Any>(), true, null).map { "WITH 1 AS k WHERE \$x RETURN CASE WHEN \$x THEN k END, [y IN [1] WHERE \$x]" to mapOf("x" to it) })
