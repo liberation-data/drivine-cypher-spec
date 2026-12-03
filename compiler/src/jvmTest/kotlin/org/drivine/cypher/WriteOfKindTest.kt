@@ -112,6 +112,25 @@ class WriteOfKindTest {
     }
 
     @Test
+    fun `a value read as a list where it fails as it runs is named by its kind`() {
+        // A reduce()'s step reads its accumulator, so a kind in it fails as it runs, by its own message.
+        assertTrue(written("MATCH (n:T) SET n.z = reduce(a = false, x IN [1] | a OR 'x' IN n)").first.contains("as in Neo4j, not a node"))
+        assertTrue(written("MATCH (n:T) SET n.z = reduce(a = false, x IN [1] | a OR 'x' IN properties(n))").first.contains("as in Neo4j, not a map"))
+    }
+
+    @Test
+    fun `a quantifier over nodes reads them in turn, so one before that decides it keeps a later one's kind from failing a write`() {
+        SqliteStore().use { store ->
+            store.run("CREATE (:A {o: 1, b: true}), (:A {o: 2, b: 'x'}), (:T {z: 'kept'})")
+            assertEquals("[]", store.run("MATCH (a:A) WITH a ORDER BY a.o WITH collect(a) AS ns MATCH (n:T) SET n.z = any(x IN ns WHERE x.b)"))
+            assertEquals("[true]", store.run("MATCH (n:T) RETURN n.z"))
+            val gave = store.run("MATCH (a:A) WITH a ORDER BY a.o DESC WITH collect(a) AS ns MATCH (n:T) SET n.z = any(x IN ns WHERE x.b)")
+            assertTrue(gave.startsWith("fails: "), gave)
+            assertEquals("[true]", store.run("MATCH (n:T) RETURN n.z"))
+        }
+    }
+
+    @Test
     fun `a read of another kind that only the row tells is still null`() {
         SqliteStore().use { store ->
             store.run(seed)

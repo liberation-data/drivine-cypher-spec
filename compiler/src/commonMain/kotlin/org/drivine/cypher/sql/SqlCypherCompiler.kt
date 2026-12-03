@@ -5210,7 +5210,12 @@ abstract class SqlCypherCompiler(
                 else -> return sql
             }
             return kindTested(test, sql) {
-                val failure = failureOf(LIST_OF_KIND, literal("map"), if (listed is Value.Json) comparable(listed) else "''")
+                val noun = when (listed) {
+                    is Value.Node -> "node"
+                    is Value.Relationship -> "relationship"
+                    else -> if ((listed as? Value.Json)?.temporal != null) "temporal value" else "map"
+                }
+                val failure = failureOf(LIST_OF_KIND, literal(noun), if (listed is Value.Json) comparable(listed) else "''")
                 "CASE WHEN $test THEN ${if (truth) "$failure = 1" else failed(failure)} ELSE $sql END"
             }
         }
@@ -5607,7 +5612,7 @@ abstract class SqlCypherCompiler(
                 val filter = filtered
                 val listed = expression(expression.list, scope)
                 val name = alias("q")
-                fun quantified(from: String, item: Value, listNull: String, itemNo: String?): String {
+                fun quantified(from: String, item: Value, listNull: String, itemNo: String): String {
                     val inner = scope + (expression.variable to item)
                     fun exists(condition: String) = "EXISTS (${predicateQuery("SELECT 1 $from WHERE $condition")})"
                     val kind = expression.kind
@@ -5623,7 +5628,7 @@ abstract class SqlCypherCompiler(
                             Expression.Quantifier.Kind.SINGLE -> null
                         }
                         val q = alias("q")
-                        kindErrors!! += if (decides == null || itemNo == null) exists(e) else predicateQuery(
+                        kindErrors!! += if (decides == null) exists(e) else predicateQuery(
                             "SELECT 1 FROM (SELECT CASE WHEN $e THEN 1 ELSE 0 END AS e, SUM(CASE WHEN NOT ($e) AND $decides THEN 1 ELSE 0 END) " +
                                 "OVER (ORDER BY $itemNo ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS b $from) $q WHERE $q.e = 1 AND COALESCE($q.b, 0) = 0",
                         ).let { "EXISTS ($it)" }
@@ -5669,7 +5674,7 @@ abstract class SqlCypherCompiler(
                     overItems(
                         listed,
                         // Over a list of nodes or relationships, each item is the node or the relationship, read from its table.
-                        if (listed is Value.Entities) bindsUngathered(listed.ids) { (ids) -> entityItems(ids, listed.relationships, name).let { (from, item) -> quantified(from, item, "$ids IS NULL", null) } }
+                        if (listed is Value.Entities) bindsUngathered(listed.ids) { (ids) -> entityItems(ids, listed.relationships, name).let { (from, item) -> quantified(from, item, "$ids IS NULL", itemNo(name)) } }
                         else bindsUngathered(rowItems(listed, comparable(json(listed)))) { (items) ->
                             val item = Value.Json(item(name), temporal = itemsOf(listed), temporals = itemTemporalsOf(listed), known = itemsKind(expression.list, scope))
                             quantified("FROM ${elementsOf(listed, items, name)}", item, isJsonNull(items), itemNo(name))
@@ -9083,12 +9088,20 @@ abstract class SqlCypherCompiler(
         /** Why `+`, `-`, `*` or `/` of a temporal value whose kind the statement doesn't know fails as it runs: see `temporalRefused`. */
         const val TEMPORAL_ARITHMETIC = "Arithmetic on a temporal value read from the store, of a kind the statement doesn't know, isn't compiled to SQL yet (drivine4j#418):"
 
-        /** What a list read by a text fails with, before its kind: see mapEntry. */
+        /** What an index or a key of another kind than its subject takes fails with as it runs in a statement that writes, before the key's kind (#493): see indexFailing. */
         const val INDEX_OF_KIND = "A list is read by a whole number and a map, a node or a relationship by a text, as in Neo4j, not by a"
+
+        /** What a value read as a list that is none fails with as it runs in a statement that writes, before its kind (#493): see overItems. */
         const val LIST_OF_KIND = "A list is read for its items, as in Neo4j, not a"
+
+        /** What a condition that is no truth value fails with as it runs in a statement that writes, before its kind (#493): see bool. */
         const val NOT_A_CONDITION = "A condition is a truth value or null, as in Neo4j, not a"
+
+        /** What a statement that writes fails with where its guard finds a row whose value is of a kind Neo4j fails it for (#493): see guard. */
         const val KIND_ONLY_THE_ROW_TELLS = "A value is of a kind Neo4j fails the statement for, which only the row tells, so the statement writes nothing: " +
             "a condition that is no truth value, an index or a key of another kind, or a value read as a list that is none (drivine-cypher-spec#493)."
+
+        /** What a list read by a text fails with, before its kind: see mapEntry. */
         const val TEXT_INDEX_OF_LIST = "A list is indexed by an integer, as in Neo4j, not a"
 
         /** Why a node's or a relationship's property read by a text key is refused, as Neo4j refuses it when it plans the statement: see indexOfKind. */
