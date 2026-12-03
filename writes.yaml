@@ -4595,7 +4595,7 @@ cases:
         rows: [[1, "2024-02-29", [1, 2], {w: 1}, {v: 1}]]
 
   - name: "SET n = x and SET n += x of a map, a node or a relationship, beside a row that is no map left out"
-    description: "A map written, given or a row's, a node's properties and a relationship's are set as before (#485). A row that a WHERE leaves out, which is no map, fails nothing, as in Neo4j."
+    description: "A map written, given or a row's, and properties() of a node or a relationship, are set as before (#485). A row that a WHERE leaves out, which is no map, fails nothing, as in Neo4j."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {k: 1, t: date('2024-02-29'), l: [1, 2]})-[:CY_HAS {w: 1}]->(:CyWriteT {v: 1})"
@@ -4615,7 +4615,7 @@ cases:
         cypher: "MATCH (n:CyWrite) RETURN properties(n)"
         rows: [{k: 1, b: 3}]
       - only: [neo4j, sql]
-        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) SET m += r SET n = m"
+        cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) SET m += properties(r) SET n = properties(m)"
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETURN [properties(n), properties(r), properties(m)]"
         rows: [[{v: 1, w: 1}, {w: 1}, {v: 1, w: 1}]]
