@@ -4888,3 +4888,36 @@ cases:
       - only: [neo4j, sql]
         cypher: "WITH duration('P2DT3S') AS d WITH d AS e RETURN e['days']"
         error: true
+
+  - name: "IN reads a stored value that is no list as a list of it alone"
+    description: "x IN a stored text, number or truth value reads it as a list of it alone, as Neo4j does, and a statement that writes by it writes as Neo4j writes. Postgres failed it (cannot extract elements from a scalar), so a property that holds a list on some nodes and one value on others failed the statement there (#457). Null stays null."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {i: 1, v: 123, s: 'x', b: true, z: 'kept'})-[:CY_HAS {w: 1}]->(:CyWriteT {v: 1})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN ['x' IN n.s, 1 IN n.s, 1 IN n.v, 123 IN n.v, true IN n.b, 'x' IN n.none]"
+        rows: [[true, false, false, true, true, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE 'x' IN n.s RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n.s AS s RETURN 'x' IN s"
+        rows: [true]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n.v AS s WHERE 123 IN s RETURN s"
+        rows: [123]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE NOT ('y' IN n.s) SET n.z = 'set'"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.y = CASE WHEN 1 IN n.v THEN 'one' ELSE 'none' END"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.s, n.z, n.y]"
+        rows: [["x", "set", "none"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE 'x' IN n.s DETACH DELETE n"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN count(n)"
+        rows: [0]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN m.v"
+        rows: [1]
