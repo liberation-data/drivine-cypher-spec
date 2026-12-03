@@ -52,6 +52,11 @@ class WriteOfKindTest {
             "WITH \$s AS s MATCH (n:T) SET n.z = s[0]" to mapOf("s" to "abc"),
             "UNWIND [duration('P2DT3S'), 1] AS d WITH d LIMIT 1 MATCH (n:T) SET n.z = d['v']" to emptyMap(),
             "UNWIND [duration('P2DT3S'), 1] AS d WITH d LIMIT 1 UNWIND ['days'] AS k MATCH (n:T) SET n.z = d[k]" to emptyMap(),
+            // A key written with a dot, as one in brackets (#484): of a value the row tells is no map, and a temporal value's layout.
+            "UNWIND [duration('P2DT3S'), 1] AS d WITH d LIMIT 1 MATCH (n:T) SET n.z = d.v" to emptyMap(),
+            "UNWIND [1, {a: 1}] AS x WITH x LIMIT 1 MATCH (n:T) SET n.z = x.a" to emptyMap(),
+            "UNWIND \$rows AS r MATCH (n:T) SET n.z = r.a" to mapOf("rows" to listOf(1)),
+            "UNWIND \$rows AS r MATCH (n:T) SET n.z = r.m.a" to mapOf("rows" to listOf(mapOf("m" to 1))),
             // Where Neo4j's answer depends on its plan: fails wherever the condition is read.
             "MATCH (n:T) SET n.z = (n.b OR n.s)" to emptyMap(),
             "MATCH (n:T) WHERE n.s OR n.b DETACH DELETE n" to emptyMap(),
@@ -128,6 +133,32 @@ class WriteOfKindTest {
             assertTrue(gave.startsWith("fails: "), gave)
             assertEquals("[true]", store.run("MATCH (n:T) RETURN n.z"))
         }
+    }
+
+    @Test
+    fun `a key written with a dot of a map or a temporal field the row tells is written`() {
+        for ((cypher, parameters, z) in listOf(
+            Triple("UNWIND [duration('P2DT3S'), 1] AS d WITH d LIMIT 1 MATCH (n:T) SET n.z = d.days", emptyMap<String, Any?>(), "2"),
+            Triple("UNWIND [{v: 7}, 1] AS x WITH x LIMIT 1 MATCH (n:T) SET n.z = x.v", emptyMap(), "7"),
+            Triple("UNWIND \$rows AS r MATCH (n:T) SET n.z = r.m.a", mapOf("rows" to listOf(mapOf("m" to mapOf("a" to 3)))), "3"),
+            Triple("UNWIND \$rows AS r MATCH (n:T) SET n.z = r.a", mapOf("rows" to listOf(null)), "null"),
+        )) assertEquals("[[1,\"a\",$z,1,1,null]]", written(cypher, parameters).second, cypher)
+    }
+
+    @Test
+    fun `a key of each row a bulk write is given, all maps, is read with no test of its kind`() {
+        val compiler = org.drivine.cypher.sql.SqliteCypherCompiler("g", null)
+        val rows = mapOf("rows" to listOf(mapOf("n" to 1, "d" to mapOf("v" to "a")), mapOf("n" to 2, "d" to mapOf("v" to "b"))))
+        val sql = compiler.compile("UNWIND \$rows AS r CREATE (:T {m: r.n, v: r.d.v})", rows).sql
+        assertTrue("which only the row tells" !in sql, sql)
+        // A row of another kind among them is tested.
+        val mixed = compiler.compile("UNWIND \$rows AS r CREATE (:T {m: r.n})", mapOf("rows" to listOf(mapOf("n" to 1), 2))).sql
+        assertTrue("which only the row tells" in mixed, mixed)
+        // A key of a map a parameter gives needs none either; of a value in it that is no map, it is tested.
+        val given = compiler.compile("MATCH (n:T) SET n.p = \$m.a, n.q = \$m.b.c", mapOf("m" to mapOf("a" to 1, "b" to mapOf("c" to 2)))).sql
+        assertTrue("which only the row tells" !in given, given)
+        val notMap = compiler.compile("MATCH (n:T) SET n.q = \$m.b.c", mapOf("m" to mapOf("b" to 1))).sql
+        assertTrue("which only the row tells" in notMap, notMap)
     }
 
     @Test

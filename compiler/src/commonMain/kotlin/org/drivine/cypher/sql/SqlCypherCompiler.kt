@@ -3390,7 +3390,11 @@ abstract class SqlCypherCompiler(
                     Kind.VALUE -> select.bind(
                         variable,
                         Value.Json(
-                            if (written) rowValue(listOf(key)) else propertyOf(row, key), temporal = values[variable]?.temporal, items = values[variable]?.items,
+                            (if (written) rowValue(listOf(key)) else propertyOf(row, key)).also { sql ->
+                                // Known so only while the row is this one: a variable carried again of another value is not.
+                                values[variable]?.sql?.let { unwoundGiven[it] ?: rowGiven[it] }?.let { rowGiven[sql] = it } ?: rowGiven.remove(sql)
+                            },
+                            temporal = values[variable]?.temporal, items = values[variable]?.items,
                             itemItems = values[variable]?.itemItems, temporals = values[variable]?.temporals == true,
                             entries = values[variable]?.entries, itemEntries = values[variable]?.itemEntries,
                             list = values[variable]?.list == true, itemLists = values[variable]?.itemLists == true,
@@ -5190,6 +5194,44 @@ abstract class SqlCypherCompiler(
             )
         }
 
+        /**
+         * [read], the entry [key] of [map], a value only the row tells the kind of, in a statement that writes: tested that [map] is a
+         * map, as Neo4j fails a key of any other value (#493). Of a temporal value the row tells, only a field of its kind is read,
+         * as Neo4j reads it: its stored layout's keys, and any other, fail (#484).
+         */
+        private fun keyTested(map: String, key: String, read: Value.Json): Value.Json {
+            val tag = tagKind(map)
+            val kinds = if (key in temporals.fieldNames) Temporal.entries.filter { temporals.field("NULL", it, key) != null }.map { it.function } else emptyList()
+            val temporalKey = if (kinds.isEmpty()) "$tag IS NOT NULL" else "$tag IS NOT NULL AND NOT $tag IN (${kinds.joinToString { "'$it'" }})"
+            val test = truly("NOT ${isJsonNull(map)} AND (NOT ${typeOf(map)} = 'object' OR $temporalKey)")
+            return read.copy(sql = kindTested(test, read.sql) { "CASE WHEN $test THEN ${failed(failureOf(INDEX_OF_KIND, literal("text"), map))} ELSE ${read.sql} END" })
+        }
+
+        /**
+         * Whether [expression] is, for each row the statement gives ([givenRows]), a map or null: an item of `UNWIND ${'$'}rows AS r`
+         * whose every row is a map, or a map at a key of each. A key of it then needs no test of its kind ([keyTested]), so a bulk
+         * write of rows given, as `UNWIND ${'$'}rows AS r CREATE (:T {m: r.n})`, is compiled as it was. A temporal value given is no map.
+         */
+        private fun givenMaps(expression: Expression, scope: Map<String, Value>): Boolean =
+            givenRows(expression, scope) { unwoundGiven[it] ?: rowGiven[it] }?.all { it == null || it.isNull || it.isObject && !it.has(TAG) } == true
+
+        /**
+         * Whether [expression] reads, out of a parameter the statement is given, a map, or null or nothing ([parameterValue]): a key
+         * of it then needs no test of its kind ([keyTested]), as the statement is compiled for each call.
+         */
+        private fun givenMap(expression: Expression): Boolean {
+            var root = expression
+            while (root is Expression.Property) root = root.subject
+            if (root !is Expression.Parameter) return false
+            return parameterValue(expression).let { it == null || it.isNull || it.isObject && !it.has(TAG) }
+        }
+
+        /**
+         * Each value a write reads from the row it is making, or a query from the rows a write left ([bindRow]), by its SQL, where it
+         * was an item of a list the statement gives when the row was carried ([unwoundGiven]): that list. Read by [givenMaps] alone.
+         */
+        private val rowGiven = mutableMapOf<String, JsonNode>()
+
         /** [read], [subject] read at [key], failing as it runs where [indexTest] holds. */
         private fun indexFailing(subject: String, key: String, read: String) =
             "CASE WHEN ${indexTest(subject, key)} THEN ${failed(failureOf(INDEX_OF_KIND, typeOf(key), subject))} ELSE $read END"
@@ -5379,7 +5421,18 @@ abstract class SqlCypherCompiler(
                 (expression.subject as? Expression.Parameter)?.let { givenKind(it, scope) }?.takeIf { it != Value.Known.MAP }?.let {
                     throw CompilerException("${it.noun.replaceFirstChar(Char::uppercase)} has no properties, as in Neo4j.")
                 }
-                inParameter(expression)?.let { Value.Json(it, jsonNull = true) } ?: property(expression(expression.subject, scope), expression.key)
+                inParameter(expression)?.let { Value.Json(it, jsonNull = true) } ?: expression(expression.subject, scope).let { subjectValue ->
+                    property(subjectValue, expression.key).let { read ->
+                        // In a statement that writes, a key of a value that turns out no map fails it, as `x['k']` does (#493): not of
+                        // one the statement makes a map, nor of a map each row the statement gives holds there ([givenMaps]).
+                        if (!checking || subjectValue !is Value.Json || read !is Value.Json || subjectValue.temporal != null ||
+                            subjectValue.known == Value.Known.MAP || subjectValue.entries != null ||
+                            expression.subject is Expression.MapLiteral || expression.subject is Expression.MapProjection ||
+                            givenMaps(expression.subject, scope) || givenMap(expression.subject)
+                        ) read
+                        else keyTested(comparable(json(subjectValue)), expression.key, read)
+                    }
+                }
             }
             is Expression.HasLabels -> when (val subject = expression(expression.subject, scope)) {
                 is Value.Node -> Value.Bool("(${if (subject.nid in grouped) groupedLabels(subject.labels, expression.labels) else hasLabels(subject.labels, expression.labels)})")
@@ -5452,15 +5505,7 @@ abstract class SqlCypherCompiler(
                             property(subjectValue, ValueLayout.escape(known)).let { read ->
                                 // In a statement that writes, a text key of a value that turns out no map fails it, as in Neo4j (#493).
                                 if (!checking || subjectValue !is Value.Json || subjectValue.temporal != null || read !is Value.Json) read
-                                else comparable(json(subjectValue)).let { map ->
-                                    // Of a temporal value the row tells, only a field of its kind, as Neo4j reads it: its stored layout's keys,
-                                    // and any other, fail (#484).
-                                    val tag = tagKind(map)
-                                    val kinds = if (known in temporals.fieldNames) Temporal.entries.filter { temporals.field("NULL", it, known) != null }.map { it.function } else emptyList()
-                                    val temporalKey = if (kinds.isEmpty()) "$tag IS NOT NULL" else "$tag IS NOT NULL AND NOT $tag IN (${kinds.joinToString { "'$it'" }})"
-                                    val test = truly("NOT ${isJsonNull(map)} AND (NOT ${typeOf(map)} = 'object' OR $temporalKey)")
-                                    read.copy(sql = kindTested(test, read.sql) { "CASE WHEN $test THEN ${failed(failureOf(INDEX_OF_KIND, literal("text"), map))} ELSE ${read.sql} END" })
-                                }
+                                else keyTested(comparable(json(subjectValue)), known, read)
                             }
                         }
                     // An item of a list of nodes or relationships is the node or the relationship, so it is compared by its id;
@@ -7653,7 +7698,7 @@ abstract class SqlCypherCompiler(
          * The value [expression] gives for each item of a list the statement gives ([unwoundGiven]), where it is such an item or a
          * key of one, or of a map at one: null where it is not, or where a key is read of a list; an item null where its key is missing.
          */
-        private fun givenRows(expression: Expression, scope: Map<String, Value>): List<JsonNode?>? {
+        private fun givenRows(expression: Expression, scope: Map<String, Value>, given: (String) -> JsonNode? = unwoundGiven::get): List<JsonNode?>? {
             // The keys, outermost first, down to the unwound item: `row.start._id` reads `_id` of `start`.
             val keys = ArrayDeque<String>()
             var subject = expression
@@ -7662,7 +7707,7 @@ abstract class SqlCypherCompiler(
                 subject = subject.subject
             }
             if (subject !is Expression.Variable) return null
-            val rows = (scope[subject.name] as? Value.Json)?.let { unwoundGiven[it.sql] } ?: return null
+            val rows = (scope[subject.name] as? Value.Json)?.let { given(it.sql) } ?: return null
             val items = if (rows.isArray) rows.toList() else listOf(rows)
             return items.map { item -> keys.fold<String, JsonNode?>(item) { node, key -> if (node?.isArray == true) return null else node?.get(key) } }
         }

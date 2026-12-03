@@ -3539,7 +3539,7 @@ cases:
         rows: [["l", "again", 1], ["t", "kept", null]]
 
   - name: "A key the row reads of a temporal value writes only its fields"
-    description: "Where only the row tells that a value is temporal, Neo4j reads a field of it by a key written in the statement, as `d.days` reads it, and fails any other key, its stored layout's v and s among them, and any key the row gives, as the statement runs (#484). A statement that fails leaves the node, the relationship and the other node as they were; compiler 0.54.4 and before wrote the layout's text, or null over the property (#493)."
+    description: "Where only the row tells that a value is temporal, Neo4j reads a field of it by a key written in the statement, as `d.days` reads it, and fails any other key, its stored layout's v and s among them, and any key the row gives, as the statement runs (#484), written `d['v']` or `d.v`; a key of a value the row tells is no map fails alike. A statement that fails leaves the node, the relationship and the other node as they were; compiler 0.54.4 and before wrote the layout's text, or null over the property (#493)."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 1.5, d: date('2024-01-01'), b: true, k0: false, i: 1, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
@@ -3567,6 +3567,30 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
         rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [duration('P2DT3S'), 1] AS d WITH d LIMIT 1 MATCH (n:CyWrite) SET n.z = d.v"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1, {a: 1}] AS x WITH x LIMIT 1 MATCH (n:CyWrite) SET n.z = x.a"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.s, n.l, n.z]"
+        rows: [[1, "a", ["x", "y"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r:CY_HAS]->(:CyWriteT) RETURN [r.w, r.z]"
+        rows: [[1, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWriteT) RETURN [m.v, m.z]"
+        rows: [[1, null]]
 
   - name: "A field of a temporal value the row tells, and an entry of a map, by a key written, are written"
     description: "Neo4j reads a field of a value only the row tells is temporal by a key written in the statement, and an entry of a map by any key, its v among them (#484, #493)."
@@ -3582,6 +3606,16 @@ cases:
       - only: [neo4j, sql]
         cypher: "UNWIND [{v: 7}, 1] AS x WITH x LIMIT 1 MATCH (n:CyWrite) SET n.z = x['v'] RETURN n.z"
         rows: [7]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [duration('P2DT3S'), 1] AS d WITH d LIMIT 1 MATCH (n:CyWrite) SET n.z = d.days RETURN n.z"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [{v: 7}, 1] AS x WITH x LIMIT 1 MATCH (n:CyWrite) SET n.z = x.v RETURN n.z"
+        rows: [7]
+      - only: [neo4j, sql]
+        cypher: "UNWIND $rows AS r CREATE (m:CyWriteT {m: r.n, v: r.d.v}) RETURN [m.m, m.v] AS mv ORDER BY mv"
+        parameters: {rows: [{n: 1, d: {v: 'a'}}, {n: 2, d: {v: 'b'}}]}
+        rows: [[1, "a"], [2, "b"]]
 
   - name: "A condition of another kind beside one that decides fails a write, whichever is written first"
     description: "Within an expression, Neo4j reads AND, OR and XOR in the order its plan gives, so a condition of another kind beside one that would decide fails the statement or not by its plan: `n.s OR n.b` deleted the node on one Neo4j and failed on another. A statement that writes fails wherever such a condition is read, so it writes nothing Neo4j might fail; (#493). Neo4j is left out."
