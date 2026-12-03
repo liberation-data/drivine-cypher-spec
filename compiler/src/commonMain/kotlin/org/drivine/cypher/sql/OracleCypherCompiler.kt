@@ -677,12 +677,13 @@ class OracleCypherCompiler(
      * `WITH` binds into a join it sorts or groups by that JSON, and failed for a stored text past 32 KB (ORA-40180,
      * liberation-data/drivine-cypher-spec#512). As text, no JSON is sorted, and a value whose text is past 4,000 bytes is null
      * and equal to no item, as none is that long. Not where an item's text could be: its characters each escaped, as
-     * `\u0000`, with its quotes, past [SHORT_TEXT] bytes. Over 20,000 rows, `IN` of 3 and of 1,000 texts took as long as
+     * `\u0000`, with its quotes, past [SHORT_TEXT] bytes; nor where an item is an infinity, or a text `JSON_SERIALIZE` writes
+     * NaN or one as (`"Nan"`, `"Inf"`, `"-Inf"`): a text and a float it wrote alike would be equal. Over 20,000 rows, `IN` of 3 and of 1,000 texts took as long as
      * compared as JSON on 23.26.3, and on 23.26.4 too, and the two agreed on numbers (`1` and `1.0`, `-0.0` and `0`, `1e20`,
      * `0.1`), truth values, texts that escape and null, in `IN`, `NOT IN` and over a `WITH`.
      */
     override fun givenItemMatches(item: String, value: String, items: List<Any?>) =
-        if (items.any { it is String && it.length * 6 + 2 > SHORT_TEXT }) super.givenItemMatches(item, value, items)
+        if (items.any { it is String && (it.length * 6 + 2 > SHORT_TEXT || it in NON_FINITE_TEXTS) || holdsNonFinite(it, encoder) }) super.givenItemMatches(item, value, items)
         else "JSON_SERIALIZE($item RETURNING VARCHAR2($SHORT_TEXT)) = JSON_SERIALIZE($value RETURNING VARCHAR2($SHORT_TEXT) NULL ON ERROR)"
 
     /**
@@ -2799,6 +2800,9 @@ class OracleCypherCompiler(
         const val NUMBER_TEXT = 32
 
         /** NaN, as `JSON_SERIALIZE(… EXTENDED)` writes it: see [holdsNaN]. */
+        /** NaN and the infinities as plain `JSON_SERIALIZE` writes a `BINARY_DOUBLE` of them, as texts: see [givenItemMatches]. */
+        private val NON_FINITE_TEXTS = setOf("Nan", "Inf", "-Inf")
+
         private const val EXTENDED_NAN = "{\"\$numberDouble\":\"Nan\"}"
 
         /** The function a query declares that compares two values that may hold a null, where the store keeps none: see [nullsEqual]. */

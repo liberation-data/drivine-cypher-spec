@@ -38,6 +38,25 @@ class OracleGivenItemsAsTextTest {
     }
 
     @Test
+    fun `the fallback starts at an item whose escaped text could be past 4,000 bytes`() {
+        val cypher = "MATCH (n) WITH n.t AS t WHERE t IN \$list RETURN count(*)"
+        assertTrue("JSON_SERIALIZE(i" in sql(cypher, mapOf("list" to listOf("a".repeat(666)))))
+        assertFalse("JSON_SERIALIZE(i" in sql(cypher, mapOf("list" to listOf("a".repeat(667)))))
+    }
+
+    @Test
+    fun `an infinity, or a text JSON_SERIALIZE writes NaN or one as, is compared as JSON, as before`() {
+        // Plain JSON_SERIALIZE writes a BINARY_DOUBLE NaN or infinity as the text "Nan", "Inf" or "-Inf": as text, a stored
+        // 'Inf' would be in [Infinity], and a stored NaN or infinity in ['Nan'] or ['Inf'].
+        for (item in listOf<Any>(Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, "Nan", "Inf", "-Inf")) {
+            val sql = sql("MATCH (n) WHERE n.t IN \$list RETURN count(*)", mapOf("list" to listOf(item, "b")))
+            assertFalse("JSON_SERIALIZE(i" in sql, "$item:\n$sql")
+            assertTrue(Regex("""i\d+\.item = """).containsMatchIn(sql), "$item:\n$sql")
+        }
+        assertTrue("JSON_SERIALIZE(i" in sql("MATCH (n) WHERE n.t IN \$list RETURN count(*)", mapOf("list" to listOf("Infinity", "NaN", 1.5))))
+    }
+
+    @Test
     fun `the other stores compare as before`() {
         val sql = PostgresCypherCompiler("g").compile("MATCH (n) WITH n.t AS t WHERE t IN \$list RETURN count(*)", mapOf("list" to listOf("abc"))).sql
         assertFalse("JSON_SERIALIZE" in sql, sql)
