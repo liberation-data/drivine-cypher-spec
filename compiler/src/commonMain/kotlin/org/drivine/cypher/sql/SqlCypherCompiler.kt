@@ -209,6 +209,47 @@ abstract class SqlCypherCompiler(
     private var probing = false
 
     /**
+     * The reads, as `w3.c1`, of the columns of a `WITH`'s items whose values are [costly]: a value that reads one is costly
+     * too. Made anew for each statement.
+     */
+    private val costlyColumns = mutableSetOf<String>()
+
+    /**
+     * Whether the value [sql] calls the store's function of temporal arithmetic ([storedArithmetic]), directly or through a
+     * column of a `WITH` that does ([costlyColumns]): [shared] binds it however short it is, and a `WITH` the compiler makes to
+     * work out an aggregate's argument or a sort term over it first is kept apart ([fenced]). So the store calls the function once
+     * for each row, not again in each place the value is read, as a sort key, a filter or a test of its kind reads it
+     * (drivine-cypher-spec#448, #511). Only where [routesTemporalArithmetic].
+     */
+    protected fun costly(sql: String): Boolean = routesTemporalArithmetic && (storedArithmeticCalled(sql) || readsCostlyColumn(sql))
+
+    /** Whether [sql] reads one of [costlyColumns]. */
+    private fun readsCostlyColumn(sql: String) = costlyColumns.any { Regex(Regex.escape(it) + "(?![A-Za-z0-9_])").containsMatchIn(sql) }
+
+    /** Whether [sql] calls the store's function of temporal arithmetic. Never here: see Postgres's. */
+    protected open fun storedArithmeticCalled(sql: String): Boolean = false
+
+    /**
+     * The query [query] kept apart from the query that reads it, where the store would merge the two and write each of its values
+     * out again wherever that query reads it: see [costly]. As it is here.
+     */
+    protected open fun fenced(query: String) = query
+
+    /**
+     * Whether temporal arithmetic is compiled inline even where [routesTemporalArithmetic]: in the bodies of the store's
+     * function itself ([TemporalArithmeticFunction]), which are that inline SQL.
+     */
+    internal var inlineTemporalArithmetic = false
+
+    /**
+     * Whether a `+` or `-` of temporal values whose kinds the statement knows is worked out by the store's function
+     * ([storedArithmetic]) rather than inline: on Postgres, whose planner costs the inline SQL high enough to compile it with JIT,
+     * which took minutes and gigabytes over a thousand rows (drivine-cypher-spec#448). The function's body is that same SQL, so
+     * the answers are the same.
+     */
+    protected open val routesTemporalArithmetic: Boolean get() = false
+
+    /**
      * The statement [cypher], with its parameters' values [parameters], as SQL. Neo4j schema DDL is no query: one a SQL
      * store cannot honour is refused as [SchemaDdl] refuses it, and the rest as a schema command, which a
      * PersistenceManager runs through the schema machinery (see [org.drivine.schema.ddl.SchemaCommands]).
@@ -308,6 +349,7 @@ abstract class SqlCypherCompiler(
     fun compile(query: Query, parameters: Map<String, Any?>): CompiledCypher {
         returned = null
         taggedReturned.clear()
+        costlyColumns.clear()
         return finished(compiled(query, parameters)).copy(columns = returned.orEmpty())
     }
 
@@ -487,8 +529,8 @@ abstract class SqlCypherCompiler(
         return bound(*values, body = body)
     }
 
-    /** Whether [shared] binds [values]: where one is long, and values are bound here at all. */
-    protected fun binds(vararg values: String) = sharing && values.any { it.length > SHARED_ABOVE }
+    /** Whether [shared] binds [values]: where one is long or [costly], and values are bound here at all. */
+    protected fun binds(vararg values: String) = sharing && values.any { it.length > SHARED_ABOVE || costly(it) }
 
     /** [body] over the sides [a] and [b] of a `+`, as [shared] binds them: see Oracle's. */
     protected open fun sharedSum(a: String, b: String, body: (List<String>) -> String): String = shared(a, b, body = body)
@@ -1789,6 +1831,15 @@ abstract class SqlCypherCompiler(
     protected abstract val temporalSql: TemporalSql
 
     /** openCypher's temporal values: see [Temporals]. */
+    /**
+     * The duration tag `duration.between` gives of the JSON tags [x] and [y], each read as the kind its tag names, with [unit]
+     * `months`, `days` or `seconds` that of `duration.inMonths`, `inDays` or `inSeconds`: the body the store's function of
+     * temporal arithmetic holds for them ([TemporalArithmeticFunction]), the SQL a statement writes inline where it knows
+     * neither side's kind.
+     */
+    internal fun betweenOfTags(x: String, y: String, unit: String?): String =
+        tagged(Temporal.DURATION, shared(y) { (b) -> shared(x) { (a) -> temporals.betweenTags(tagKind(a), tagText(a), tagKind(b), tagText(b), unit) } }).sql
+
     private val temporals by lazy {
         // A failure where a temporal value's text is written is a text, as the text it stands in for is.
         Temporals(temporalSql, sharedList, { message, text -> "CAST(${textFailure(message, text)} AS ${temporalSql.textType})" }) { sharing }
@@ -2216,10 +2267,22 @@ abstract class SqlCypherCompiler(
             // A path it passes on is kept apart too: Oracle merged the WITH's query into the one that reads it, and the
             // subqueries that read a path's nodes and relationships by the ids in its columns read the first row's on every row (#537).
             val passesPath = projected.scope.values.any { it is Value.Path }
-            next.source("(\n${indent(if (apart || passesPath) called(sql) else sql)}\n) $name")
+            // A costly value ([costly]) that a WITH the compiler makes to work it out first gives, or that each condition of the
+            // WHERE reads: worked out once for each row, kept apart, not again in each place the query after reads it. A WITH of
+            // the statement's own whose WHERE has a condition that reads none is not, so that condition is still met first, where
+            // the planner would meet it, nor one whose WHERE reads none, so a LIMIT after it still works out the value only for
+            // the rows it keeps.
+            fun conditions(e: Expression): List<Expression> =
+                if (e is Expression.Binary && e.operator == Operator.AND) conditions(e.left) + conditions(e.right) else listOf(e)
+            val fence = (apart && costly(projected.sql)) ||
+                with.where?.let { where -> conditions(where).all { condition -> variablesIn(condition).any { it in projected.costly } } } == true
+            val kept = if (fence) fenced(sql) else sql
+            next.source("(\n${indent(if (apart || passesPath) called(kept) else kept)}\n) $name")
             // Rows an `UNWIND` read last are still read before what comes after a `WITH` of them: SQLite merges its query in.
             next.afterRows = select.afterRows?.let { name }
             projected.scope.forEach { (variable, value) -> next.bind(variable, value.columnsOf(name)) }
+            // Kept apart, its columns hold the values worked out, which cost nothing more to read.
+            if (!fence) projected.costly.forEach { item -> (next.scope[item] as? Value.Json)?.let { costlyColumns += it.sql } }
             passedGiven(select, with.projection, next)
             projected.order.forEach { (column, descending) -> next.order += "$name.$column" to descending }
             return with.where?.let { filtered(next, it) } ?: next
@@ -4102,6 +4165,8 @@ abstract class SqlCypherCompiler(
             val order: List<Pair<String, Boolean>>,
             val columns: List<Pair<String, Boolean>>,
             val identity: Boolean = false,
+            /** The items whose values are [costly]: a read of one of their columns is costly too. */
+            val costly: Set<String> = emptySet(),
         )
 
         /**
@@ -4311,7 +4376,10 @@ abstract class SqlCypherCompiler(
             // What each item is bound to in the query that reads this one: its columns, which that query names.
             val scope = items.zip(columns).associate { (item, pair) -> item.name to pair.second.columnsOf(PENDING, pair.first) }
             val kinds = columns.flatMap { (column, value) -> value.columnKinds(column) } + order.map { (column, _) -> column to false }
-            return Projected(outer, scope, order, kinds, identity = identity != null)
+            // An item that aggregates is one value of its group, read as any other.
+            val costlyItems = items.zip(columns).filter { (item, pair) -> !contains(item.expression, ::isAggregate) && (pair.second as? Value.Json)?.sql?.let(::costly) == true }
+                .map { it.first.name }.toSet()
+            return Projected(outer, scope, order, kinds, identity = identity != null, costly = costlyItems)
         }
 
         /**
@@ -4479,7 +4547,7 @@ abstract class SqlCypherCompiler(
             val arguments = linkedSetOf<Expression>()
             terms.forEach { term ->
                 contains(term) { e ->
-                    if (isAggregate(e) && e is Expression.Function) e.arguments.filter { it !in arguments && binds(it, select) }.forEach { arguments += it }
+                    if (isAggregate(e) && e is Expression.Function) e.arguments.filter { it !in arguments && (binds(it, select) || costly(it, select)) }.forEach { arguments += it }
                     false
                 }
             }
@@ -4522,8 +4590,11 @@ abstract class SqlCypherCompiler(
          * anew, randomUUID(), that such a term reads is made first, in a `WITH *` before the term's, and read from there by both.
          */
         private fun sortsFirst(select: Select, projection: Projection, items: List<Projection.Item>): Pair<Select, Projection>? {
-            if (!sharing || !select.walks || projection.distinct || items.any { contains(it.expression, ::isAggregate) }) return null
+            if (!sharing || projection.distinct || items.any { contains(it.expression, ::isAggregate) }) return null
             val named = items.associate { it.name to it.expression }
+            // Beside no walk, only where a term is costly ([costly]): worked out in the query that sorts, the store's function was
+            // called again in each place the sort key reads the value (drivine-cypher-spec#448).
+            if (!select.walks && projection.orderBy.none { sort -> costly(scoped(sort.expression) { v, _ -> named[v.name]?.takeIf { v.name !in select.scope } }, select) }) return null
             val terms = linkedMapOf<Expression, Expression>()
             // Each item made anew that a term reads, by its name, and the column it is made first in.
             val made = linkedMapOf<String, String>()
@@ -4532,6 +4603,8 @@ abstract class SqlCypherCompiler(
             val overParts = linkedSetOf<Expression>()
             // An item that is the variable of its own name, `b AS b`, is read alike where the parts are worked out.
             val renamed = named.filter { (name, item) -> item != Expression.Variable(name) }.keys
+            // Whether a term is a costly variable alone, sorted by over the rows kept apart: see below.
+            var keptApart = false
             fun partsFirst(term: Expression) {
                 val found = mutableListOf<Expression>()
                 fun visit(e: Expression) {
@@ -4556,8 +4629,24 @@ abstract class SqlCypherCompiler(
                 }
                 if (variablesIn(marked).any { it in named }) return@forEach partsFirst(term)
                 val read = scoped(marked) { v, _ -> if (v.name.startsWith("#item ")) named[v.name.removePrefix("#item ")] else null }
+                // An item a term reads, by its name or as written, whose value is costly ([costly]) is worked out first, as one made
+                // anew is below, so neither the item nor the term calls the store's function again for the row; a costly variable
+                // that is the term alone is sorted by over the rows kept apart, not worked out into a column beside its own, which
+                // would call it twice (drivine-cypher-spec#448).
+                if (routesTemporalArithmetic) {
+                    contains(marked) { e ->
+                        val name = (e as? Expression.Variable)?.name?.takeIf { it.startsWith("#item ") }?.removePrefix("#item ")
+                        if (name != null && costly(named.getValue(name), select)) made.getOrPut(name) { "#sort${++counter}" }
+                        false
+                    }
+                    items.firstOrNull { it.expression == read && costly(read, select) }?.let { made.getOrPut(it.name) { "#sort${++counter}" } }
+                    if (read is Expression.Variable && items.none { it.expression == read } && costly(read, select)) {
+                        keptApart = true
+                        return@forEach
+                    }
+                }
                 // A term that is an item, as written or by its name, is sorted by as `project` sorts it: by the item, bound as it is.
-                if (items.none { it.expression == read } && binds(read, select)) {
+                if (items.none { it.expression == read } && (binds(read, select) || costly(read, select))) {
                     terms[term] = read
                     contains(marked) { e ->
                         val name = (e as? Expression.Variable)?.name?.takeIf { it.startsWith("#item ") }?.removePrefix("#item ")
@@ -4566,7 +4655,11 @@ abstract class SqlCypherCompiler(
                     }
                 }
             }
-            if (terms.isEmpty() && parts.isEmpty()) return null
+            if (terms.isEmpty() && parts.isEmpty() && made.isEmpty()) {
+                if (!keptApart) return null
+                val rows = Projection(false, true, emptyList(), emptyList(), null, null)
+                return with(select, Clause.With(rows, null), select.scope.filterKeys { it !in select.bound }, apart = true) to projection
+            }
             // An item made anew for each row, randomUUID(), that a term reads is made first, in a WITH of its own, as a WITH's
             // items read none of each other; the projection, compiled again, reads it and works the term out over its column.
             // Worked out in the term, it would be made again, and the rows sorted by a value none of them is given.
@@ -4641,6 +4734,17 @@ abstract class SqlCypherCompiler(
          * aggregates bind nothing compiles as it did.
          */
         private fun binds(expression: Expression, select: Select): Boolean = binds { expression(expression, select.scope) }
+
+        /**
+         * Whether [expression], compiled over the rows [select] reads, is [costly]: compiled only to see, as [binds] compiles it.
+         * Not where it reads what [select] doesn't bind, an item's name.
+         */
+        private fun costly(expression: Expression, select: Select): Boolean {
+            if (!routesTemporalArithmetic) return false
+            var sql = ""
+            binds { sql = runCatching { json(expression(expression, select.scope)).sql }.getOrDefault("") }
+            return costly(sql)
+        }
 
         /**
          * Whether [shared] would bind a value in [term], over an aggregate's result, where [term] is no aggregate itself:
@@ -6057,6 +6161,35 @@ abstract class SqlCypherCompiler(
                         if (kind == duration) durationSum(t, d, sign) else temporals.add(t, kind, d, sign)
                     }.let { text -> if (whole) taggedOf(tagKind(x), text) else inflightOf(tagKind(x), text) }
                     fun Value.Json.of(whole: Boolean) = if (whole) sql else inflight!!
+                    // Worked out by the store's function where [routesTemporalArithmetic], of each side in flight, as the inline SQL
+                    // below works it out: the function's body is that SQL. A side read from the store is the function's to read only
+                    // where it is the kind [test] asks of it; elsewhere the sum is of no temporal value, as below.
+                    if (routesTemporalArithmetic && !inlineTemporalArithmetic) {
+                        val word = if (sign > 0) "+" else "-"
+                        fun stored(kind: Temporal?, byDuration: Boolean = false, test: ((String, String) -> String)? = null) = Value.Json(
+                            sharedSum(flightA, flightB) { (x, y) ->
+                                val call = storedArithmetic(word, x, y)!!
+                                if (test == null) call else {
+                                    val value = "CASE WHEN ${test(x, y)} THEN $call END"
+                                    val (p, q) = if (byDuration) x to y else whole(x, left) to whole(y, right)
+                                    if (sign > 0) "COALESCE($value, ${addTagged(p, left, q, right, false, false) { m, n -> add(m, n) }})" else value
+                                }
+                            },
+                            temporal = kind,
+                        )
+                        fun isTag(json: String) = "${tagKind(json)} IS NOT NULL"
+                        return when {
+                            l == duration && r == duration -> stored(duration)
+                            l != null && l.instant && r == duration -> stored(l)
+                            l == duration && r != null && r.instant && sign > 0 -> stored(r)
+                            l == null && r == duration -> stored(null, byDuration = true) { x, _ -> isTag(x) }
+                            l == duration && r == null && sign > 0 -> stored(null, byDuration = true) { _, y -> isTag(y) }
+                            l == duration && r == null -> stored(duration) { _, y -> isDuration(y) }
+                            l != null && l.instant && r == null -> stored(l.takeIf { sign < 0 }) { _, y -> isDuration(y) }
+                            l == null && r != null && r.instant && sign > 0 -> stored(null) { x, _ -> isDuration(x) }
+                            else -> null
+                        }
+                    }
                     when {
                         l == duration && r == duration -> tagged(duration, durationSum(a, b, sign))
                         l != null && l.instant && r == duration -> tagged(l, temporals.add(a, l, b, sign))
@@ -7944,6 +8077,14 @@ abstract class SqlCypherCompiler(
                     val (from, to) = arguments.map { (it as? Value.Json) ?: throw CompilerException("${function.name}() takes two temporal values.") }
                     // A value whose kind the statement does not make is read as the kind its tag names: where neither's is known, each
                     // as its own tag's beside the other's (drivine-cypher-spec#440).
+                    // Worked out by the store's function where [routesTemporalArithmetic], as a `+` or `-` is: inline, the planner
+                    // costs it high enough to compile it with JIT, which took over a minute over a thousand rows (drivine-cypher-spec#448).
+                    // Its body is the SQL below of two tags of kinds left open ([betweenOfTags]), which reads either side as the
+                    // kind its tag names, as a side whose kind the statement knows is.
+                    if (routesTemporalArithmetic && !inlineTemporalArithmetic) {
+                        val operator = unit ?: TemporalArithmeticFunction.BETWEEN
+                        return Value.Json(shared(comparable(inFlight(from)), comparable(inFlight(to))) { (x, y) -> storedArithmetic(operator, x, y)!! }, temporal = Temporal.DURATION)
+                    }
                     val (fromKind, toKind) = listOf(from, to).map { side -> side.temporal?.takeIf { it.instant } }
                     fun v(side: Value.Json, kind: Temporal?) = if (kind != null) tagTextOf(side) else tagText(comparable(inFlight(side)))
                     val (a, b) = v(from, fromKind) to v(to, toKind)

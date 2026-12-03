@@ -2113,3 +2113,28 @@ cases:
         only: [sql]
         cypher: "WITH CASE WHEN false THEN 1 END AS n RETURN date(n)"
         rows: [null]
+
+  - name: "Stored moments moved by a duration, taken least, greatest, in order and summed up"
+    description: "A stored moment moved by a duration, or a duration between it and another, given or bound, in min, max, ORDER BY, collect and a write. On Postgres such a statement runs with JIT compilation off, in a function of its own, as its planner's cost turned it on at a cost of minutes and gigabytes over a thousand nodes, and could end the backend (#448): the answers are as they were."
+    steps:
+      - cypher: "CREATE (:CyTemporal {id: 'a', born: localdatetime('2024-03-05T10:11:12.123456')}), (:CyTemporal {id: 'b', born: localdatetime('2024-01-31T23:00:00')}), (:CyTemporal {id: 'c', born: localdatetime('2024-02-29T12:00:00')})"
+        only: [neo4j, sql]
+      - note: "Oracle doesn't finish a min() or max() of such a value (#514)."
+        cypher: "MATCH (n:CyTemporal) WITH n.born + duration('P1DT2H') AS x RETURN toString(min(x)) + ' ' + toString(max(x))"
+        only: [neo4j, postgres, sqlite]
+        rows: ["2024-02-02T01:00:00 2024-03-06T12:11:12.123456"]
+      - cypher: "MATCH (n:CyTemporal) WITH n, n.born - duration('P1M') AS x RETURN n.id ORDER BY x DESC"
+        only: [neo4j, sql]
+        rows: ["a", "c", "b"]
+      - cypher: "MATCH (n:CyTemporal) WHERE n.id <> $skip WITH n.born + duration($d) AS x ORDER BY x RETURN collect(toString(x))"
+        parameters: {skip: "b", d: "PT30M"}
+        only: [neo4j, sql]
+        rows: [["2024-02-29T12:30:00", "2024-03-05T10:41:12.123456"]]
+      - cypher: "MATCH (n:CyTemporal) RETURN duration.inDays(localdatetime('2024-01-01T00:00'), n.born).days AS d ORDER BY d"
+        only: [neo4j, sql]
+        rows: [30, 59, 64]
+      - cypher: "MATCH (n:CyTemporal) SET n.later = n.born + duration('P1D')"
+        only: [neo4j, sql]
+      - cypher: "MATCH (n:CyTemporal) RETURN toString(n.later) ORDER BY n.later"
+        only: [neo4j, sql]
+        rows: ["2024-02-01T23:00:00", "2024-03-01T12:00:00", "2024-03-06T10:11:12.123456"]

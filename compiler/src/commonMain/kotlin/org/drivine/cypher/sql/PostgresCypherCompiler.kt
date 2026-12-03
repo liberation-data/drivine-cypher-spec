@@ -714,6 +714,18 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     override fun storedArithmetic(operator: String, x: String, y: String) = "$storedArithmetic('$operator', $x, $y)"
 
     /**
+     * A `+` or `-` of temporal values is the store's function's call: inline, the planner costs its SQL high enough to compile it
+     * with JIT, which took minutes and gigabytes over a thousand rows (drivine-cypher-spec#448). The call costs little to plan and
+     * about as much to run, and makes nothing as the statement runs, so it is read in a transaction that only reads, and on a standby.
+     */
+    override val routesTemporalArithmetic get() = true
+
+    override fun storedArithmeticCalled(sql: String) = "$storedArithmetic(" in sql
+
+    /** Kept apart by `OFFSET 0`, which Postgres merges no subquery past, as [boundSelect] keeps its own. */
+    override fun fenced(query: String) = "SELECT * FROM (\n${indent(query)}\n) kept OFFSET 0"
+
+    /**
      * Flags the pattern opens with, `(?i)`, are put before the anchors, where Postgres reads them, after `p`: a dot
      * matches no line break, as Java's does, unless the pattern says `(?s)`. The anchors are `\A` and `\Z`, the text's
      * start and end, which `(?m)` leaves as they are: it lets the pattern's own `^` and `$` match at a line break.
