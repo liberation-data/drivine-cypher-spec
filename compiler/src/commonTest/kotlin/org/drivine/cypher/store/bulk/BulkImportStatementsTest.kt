@@ -163,6 +163,20 @@ class BulkImportStatementsTest {
     }
 
     @Test
+    fun anEmptyLabelIsRefusedByEachStatementThatTakesALabel() {
+        val empty = "A label is empty: an empty label is no label a statement can read."
+        for (statement in listOf<() -> Any>(
+            { postgres.takenKeys("", "id") },
+            { postgres.makeNodes("", "id") },
+            { BulkImportStatements.End("", "id") },
+        )) {
+            assertEquals(empty, assertFailsWith<IllegalArgumentException> { statement() }.message)
+        }
+        // A label of a space is still a label, which Cypher names in backquotes.
+        postgres.takenKeys(" ", "id")
+    }
+
+    @Test
     fun onlyPostgresHasABulkImportYet() {
         assertFailsWith<IllegalArgumentException> { BulkImportStatements.of(OracleDdl("drivine")) }
         assertFailsWith<IllegalArgumentException> { BulkImportStatements.of(SqliteDdl("drivine")) }

@@ -31,8 +31,16 @@ import org.drivine.cypher.store.ddl.SqlStoreDdl
 @DrivineInternalApi
 sealed class BulkImportStatements(val ddl: SqlStoreDdl) {
 
-    /** A node's label and the property its relationships find it by, as the import names an end. */
-    data class End(val label: String, val key: String)
+    /**
+     * A node's label and the property its relationships find it by, as the import names an end. An empty label is refused:
+     * no save writes a node of one, and no statement reads one, so the nodes an import made of it would be read by nothing
+     * (liberation-data/drivine-cypher-spec#475). Every statement that takes a label takes it as an end, so each refuses it.
+     */
+    data class End(val label: String, val key: String) {
+        init {
+            require(label.isNotEmpty()) { "A label is empty: an empty label is no label a statement can read." }
+        }
+    }
 
     companion object {
         /** The statements of the store [ddl] makes. */
