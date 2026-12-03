@@ -83,6 +83,8 @@ class PostgresStoredArithmeticTest {
     fun `the store's function's own bodies are the inline SQL, and call no function`() {
         val function = TemporalArithmeticFunction.postgres("g")
         assertEquals(0, calls(function.substringAfter(" AS ")))
+        // Read over the function's arguments, not a statement's parameters, which the body has none of.
+        assertFalse("\$_cy" in function)
         assertTrue("make_interval" in function)
         listOf("between", "months", "days", "seconds").forEach { assertTrue("IF cy_op = ''$it'' THEN" in function, it) }
     }
@@ -105,6 +107,19 @@ class PostgresStoredArithmeticTest {
             val sql = sql(cypher)
             assertEquals(1, calls(sql), cypher)
             assertTrue(keptApart in sql, cypher)
+        }
+    }
+
+    @Test
+    fun `a value passed on by a WITH is costly where a later WHERE reads it, and once kept apart, read as any other`() {
+        listOf(
+            "MATCH (n:T) WITH n.born + n.d AS x WITH x WHERE x > localdatetime('2024-03-12') RETURN toString(x)",
+            "MATCH (n:T) WITH n.born + n.d AS x WHERE x > localdatetime('2024-01-01') OR x IS NULL RETURN count(*)",
+            "MATCH (n:T) WITH n.born + n.d AS x WHERE x > localdatetime('2024-03-12') RETURN toString(x) ORDER BY x",
+        ).forEach { cypher ->
+            val sql = sql(cypher)
+            assertEquals(1, calls(sql), cypher)
+            assertEquals(1, Regex(keptApart).findAll(sql).count(), cypher)
         }
     }
 
