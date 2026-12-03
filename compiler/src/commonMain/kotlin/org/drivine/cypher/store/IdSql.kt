@@ -41,7 +41,8 @@ object IdSql {
      * text, as [hasId] compares one, so the index answers each. On SQLite, which reads no index for a pair of expressions `IN`
      * a list, each id finds its node of the table [nodes] of [labels] through the index before the node is joined. On Oracle,
      * [uncoalesced] hints the ids' subquery against being merged with another of the same condition ([OracleSql.uncoalesced]),
-     * as each subquery a condition of the module's own statements reads is (liberation-data/drivine-cypher-spec#252).
+     * as each subquery a condition of the module's own statements reads is (liberation-data/drivine-cypher-spec#252). Each id's
+     * JSON is read there as extended JSON, as a node's was written, so a float is the binary double the node holds (#474).
      */
     fun hasIdIn(
         store: Store, alias: String, key: String, parameter: String, nodes: String? = null, labels: Collection<String> = emptyList(),
@@ -53,7 +54,7 @@ object IdSql {
             Store.POSTGRES ->
                 "${column.single()} = ANY(ARRAY(SELECT CAST(v.value #>> '{}' AS jsonb) FROM jsonb_array_elements(CAST($parameter AS jsonb)) v))"
             Store.ORACLE -> {
-                val ids = "SELECT ${OracleSql.valueClass("JSON(i.v)")}, ${OracleSql.valueKey("JSON(i.v)")} FROM " +
+                val ids = "SELECT ${OracleSql.valueClass("JSON(i.v EXTENDED)")}, ${OracleSql.valueKey("JSON(i.v EXTENDED)")} FROM " +
                     "(SELECT v FROM JSON_TABLE($parameter, '$[*]' COLUMNS (v VARCHAR2(4000) PATH '$'))) i"
                 "(${column[0]}, ${column[1]}) IN (${if (uncoalesced) OracleSql.uncoalesced(ids) else ids})"
             }

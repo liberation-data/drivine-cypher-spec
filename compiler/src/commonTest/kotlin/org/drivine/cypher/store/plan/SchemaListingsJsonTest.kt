@@ -109,6 +109,18 @@ class SchemaListingsJsonTest {
     }
 
     @Test
+    fun aRowsWholeNumberPastALongIsNotReadAsItsLow64Bits() {
+        // 2^64 + 384 and 2^32 + 384: a vector index's dimensions not read as 384, nor as any other number (#462), on each store.
+        for (id in ddls.keys) for (dimensions in listOf("18446744073709552000", "4294967680")) {
+            val rows = json(ListingRows.rows(id, indexes, false)).replace(Regex("(\"(?:vector\\.)?dimensions?\":\\s*)384"), "$1$dimensions")
+            assertTrue(dimensions in rows, "on $id: $rows")
+            val got = ask(id, "\"items\": {\"of\": \"indexes\", \"rows\": $rows}")
+            val vector = got["items"]!!.single { it["kind"]?.textValue() == "VECTOR_INDEX" }
+            assertTrue(vector["dimensions"]?.isNull != false, "on $target, $id, $dimensions: $got")
+        }
+    }
+
+    @Test
     fun aSpecFindsTheItemOfItsIdentityAsTheStoreSchemaMatchesIt() {
         for ((id, ddl) in ddls) {
             val schema = StoreSchema.of(ddl)

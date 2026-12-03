@@ -5,6 +5,7 @@ import org.drivine.DrivineInternalApi
 import org.drivine.cypher.json.ArrayNode
 import org.drivine.cypher.json.CypherJson
 import org.drivine.cypher.json.JsonNode
+import org.drivine.cypher.json.LongNode
 import org.drivine.cypher.json.ObjectNode
 import org.drivine.cypher.sql.Temporals
 import org.drivine.cypher.store.SqliteCypherValues
@@ -33,7 +34,8 @@ import org.drivine.cypher.store.migrate.LayoutMigration
  * - `{"layout": {"engine": "POSTGRES", "graph": "g", "stamps": [{"layout": 2}], "foreignNodes": false, "objects": [{"name": …, "type": …}]}}`:
  *   [StoreLayout.verdict] on the graph, its stamps as `StoreStampStatements.readStamps` gave them, whether it holds a node
  *   other than Drivine's own, and the objects `StoreStampStatements.layoutObjects` listed (`objects` may be left out).
- *   The engine is named as a stamp names it (`POSTGRES`, not `postgres`), and a stamp's `layout` is a whole number, its text, or null.
+ *   The engine is named as a stamp names it (`POSTGRES`, not `postgres`), and a stamp's `layout` is given as the store holds it: one that is no
+ *   whole number from 1, or its text, or null, is refused naming it (liberation-data/drivine-cypher-spec#479).
  *   Answered `{"verdict": "current"}`, `{"verdict": "stamp", "drops": [<statement>, …], "assign": false, "parameters": {…}}`:
  *   run the drops, then the restamp with the parameters, or where `assign`, the stamp's `assignIfAbsent` with its own
  *   parameters, as the graph has no stamp to give the layout, then read the stamps, list the objects again, and ask again; or
@@ -173,13 +175,9 @@ internal object LayoutJson {
         val graph = given["graph"]?.textValue() ?: throw IllegalArgumentException("A layout request gives the graph as a text.")
         val stamps = (given["stamps"] as? ArrayNode ?: throw IllegalArgumentException("A layout request gives the stamps as a list."))
             .map { row ->
-                val stamp = row as? ObjectNode ?: throw IllegalArgumentException("A layout request's stamp is a map.")
-                // StoreLayout reads a layout as an Int: a fraction, or a number past an Int's range, would be cut to another layout.
-                val layout = stamp["layout"]
-                require(layout == null || !layout.isNumber || layout.doubleValue().let { it % 1.0 == 0.0 && it >= Int.MIN_VALUE && it <= Int.MAX_VALUE }) {
-                    "A layout request's stamp gives its layout as a whole number: ${CypherJson.writeValueAsString(layout)}."
-                }
-                plain(stamp)
+                // Its layout as the store holds it: one that is no layout, a fraction or past an Int's range among them, is the
+                // verdict's to refuse by name (liberation-data/drivine-cypher-spec#479), as on a JVM host, not the request's.
+                plain(row as? ObjectNode ?: throw IllegalArgumentException("A layout request's stamp is a map."))
             }
         val foreign = given["foreignNodes"]?.takeIf { it.isBoolean }?.booleanValue()
             ?: throw IllegalArgumentException("A layout request gives foreignNodes as true or false.")
@@ -205,15 +203,17 @@ internal object LayoutJson {
         }
     }
 
-    /** [node], a map of plain values (texts, numbers, truth values, null), as a Kotlin map. */
+    /** [node], a map of plain values (texts, numbers, truth values, null; a map or a list kept as its node), as a Kotlin map. */
     private fun plain(node: ObjectNode): Map<String, Any?> = node.properties().associate { (key, value) ->
         key to when {
             value.isNull -> null
             value.isTextual -> value.textValue()
-            value.isIntegralNumber -> value.longValue()
+            // A whole number past a long's range is read as the float nearest it, as Cypher reads one, not cut to 64 bits.
+            value is LongNode -> value.value
             value.isNumber -> value.doubleValue()
             value.isBoolean -> value.booleanValue()
-            else -> CypherJson.writeValueAsString(value)
+            // A map or a list as itself, not its text: a layout of one is refused naming its JSON, never quoted as a text (#479).
+            else -> value
         }
     }
 }

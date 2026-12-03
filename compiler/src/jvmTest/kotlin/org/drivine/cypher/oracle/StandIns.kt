@@ -164,7 +164,11 @@ object StandIns {
      * layout's fraction (#161): nanoseconds kept, in the fewest of three, six or nine digits, as `Instant.toString` writes them.
      */
     private fun canonical(text: String, kind: Temporal): String? {
-        if (kind == Temporal.DURATION) return if (Regex(Temporal.DURATION.pattern).matches(text)) canonicalDuration(text) else null
+        // A duration's seconds to more than nine places is none, as Neo4j fails to parse one: it holds the nanosecond (#491).
+        if (kind == Temporal.DURATION) {
+            val groups = Regex(Temporal.DURATION.pattern).matchEntire(text)?.groupValues ?: return null
+            return if (groups[16].substringAfter('.', "").length > 9) null else canonicalDuration(text)
+        }
         val from = Temporal.instants.firstOrNull { Regex(it.pattern).matches(text) } ?: return null
         val written = if (from.zoned) Regex(Temporal.OFFSET).find(text)!!.value else null
         val local = if (written != null) text.removeSuffix(written) else text

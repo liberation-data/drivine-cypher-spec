@@ -70,12 +70,12 @@ class Neo4jSchema(private val elementIdFunction: String = "elementId") : StoreSc
                 label = label,
                 properties = properties,
                 name = name,
-                dimensions = (indexConfig?.get("vector.dimensions") as? Number)?.toInt(),
+                dimensions = listedInt(indexConfig?.get("vector.dimensions")),
                 similarity = (indexConfig?.get("vector.similarity_function") as? String)?.let(::similarityFromName),
                 // What the server chose, pinned or not, so that drift from a pinned value is seen and the rest logged.
                 quantizationEnabled = quantizationEnabled(indexConfig),
-                hnswM = (indexConfig?.get("vector.hnsw.m") as? Number)?.toInt(),
-                hnswEfConstruction = (indexConfig?.get("vector.hnsw.ef_construction") as? Number)?.toInt(),
+                hnswM = listedInt(indexConfig?.get("vector.hnsw.m")),
+                hnswEfConstruction = listedInt(indexConfig?.get("vector.hnsw.ef_construction")),
             )
             SchemaItemKind.FULLTEXT_INDEX -> SchemaItemInfo(
                 kind = kind,
@@ -228,7 +228,7 @@ class MemgraphSchema(override val ddl: MemgraphDdl = MemgraphDdl()) : StoreSchem
             label = label,
             properties = listOf(property),
             name = map["index_name"] as? String,
-            dimensions = (map["dimension"] as? Number)?.toInt(),
+            dimensions = listedInt(map["dimension"]),
             similarity = (map["metric"] as? String)?.let(::metricFromName),
         )
     }
@@ -337,11 +337,11 @@ object FalkorDbSchema : StoreSchema {
                 label = label,
                 properties = listOf(property),
                 name = null,
-                dimensions = (vectorOptions?.get("dimension") as? Number)?.toInt(),
+                dimensions = listedInt(vectorOptions?.get("dimension")),
                 similarity = (vectorOptions?.get("similarityFunction") as? String)?.let(::similarityFromName),
                 // FalkorDB reports its HNSW parameters, its defaults where none was pinned (M 16, efConstruction 200).
-                hnswM = (vectorOptions?.get("M") as? Number)?.toInt(),
-                hnswEfConstruction = (vectorOptions?.get("efConstruction") as? Number)?.toInt(),
+                hnswM = listedInt(vectorOptions?.get("M")),
+                hnswEfConstruction = listedInt(vectorOptions?.get("efConstruction")),
                 status = status,
             )
         }

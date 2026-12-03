@@ -210,7 +210,7 @@ object CompileJson {
         require(given is ObjectNode) { "A vector index is {name, label, property, dimensions, similarity}." }
         val label = given["label"]?.textValue() ?: throw IllegalArgumentException("A vector index names its label.")
         val property = given["property"]?.textValue() ?: throw IllegalArgumentException("A vector index names its property.")
-        val dimensions = given["dimensions"]?.takeIf { it.isIntegralNumber }?.longValue()?.takeIf { it in 1..Int.MAX_VALUE }?.toInt()
+        val dimensions = wholeNumber(given["dimensions"])?.takeIf { it in 1..Int.MAX_VALUE }?.toInt()
             ?: throw IllegalArgumentException("A vector index gives its dimensions as a whole number.")
         val similarity = given["similarity"]?.textValue()?.let { name -> SimilarityFunction.entries.firstOrNull { it.name == name } }
             ?: throw IllegalArgumentException("A vector index gives its similarity as COSINE or EUCLIDEAN.")
@@ -225,6 +225,13 @@ object CompileJson {
         require(given.isBoolean) { "A request's graph gives $name as true or false." }
         return given.booleanValue()
     }
+
+    /**
+     * [node]'s whole number, where it gives one a long holds, else null: a number past a long's range is no such number,
+     * where `longValue` would read it as its low 64 bits, and so might take it as one in range
+     * (liberation-data/drivine-cypher-spec#462).
+     */
+    internal fun wholeNumber(node: JsonNode?): Long? = (node as? LongNode)?.value
 
     internal fun error(message: String) = StringBuilder().apply { append("{\"error\":"); TypedJson.write(message, this); append('}') }.toString()
 
