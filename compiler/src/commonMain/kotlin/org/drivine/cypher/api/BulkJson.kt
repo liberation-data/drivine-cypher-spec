@@ -3,7 +3,6 @@ package org.drivine.cypher.api
 import org.drivine.DrivineInternalApi
 import org.drivine.cypher.json.ArrayNode
 import org.drivine.cypher.json.JsonNode
-import org.drivine.cypher.json.LongNode
 import org.drivine.cypher.json.ObjectNode
 import org.drivine.cypher.store.bulk.BulkImportStatements
 import org.drivine.cypher.store.ddl.SqlStoreDdl
@@ -56,9 +55,8 @@ internal object BulkJson {
             end(it["from"], "A relationship's from") to end(it["to"], "A relationship's to")
         }
         val megabytes = given["maintenanceMegabytes"]?.takeUnless { it.isNull }?.let {
-            // A LongNode: a number past a long's range is read by longValue as its low 64 bits, which may be in range.
-            require(it is LongNode && it.longValue() in 1..Int.MAX_VALUE) { "A $KIND request gives maintenanceMegabytes as a whole number, 1 or more." }
-            it.longValue().toInt()
+            CompileJson.wholeNumber(it)?.takeIf { n -> n in 1..Int.MAX_VALUE }?.toInt()
+                ?: throw IllegalArgumentException("A $KIND request gives maintenanceMegabytes as a whole number, 1 or more.")
         } ?: 1024
         val answer = linkedMapOf<String, Any?>(
             "lock" to statements.lock, "lockTables" to statements.lockTables, "createStages" to statements.createStages,
