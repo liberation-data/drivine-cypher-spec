@@ -159,7 +159,7 @@ cases:
           - {person: "Laurence", titles: ["The Matrix"], first: 1999, years: 1999}
 
   - name: "A temporal value or a parameter of another kind as a condition"
-    description: "Neo4j refuses a temporal value the statement makes, and a parameter given an integer, a text or a map, read as a condition, when it plans the statement, and so does each SQL store, where they gave null or kept no row (#451); refusals.yaml holds the messages. Neo4j plans a temporal value compared or tested for null, one beside a null written or read in a coalesce(), a CASE or a list, which it types as any value, and a parameter given a float, a list, a truth value or null, and so does each SQL store."
+    description: "Neo4j refuses a temporal value the statement makes, and a parameter given an integer, a text or a map, read as a condition, when it plans the statement, and so does each SQL store, where they gave null or kept no row (#451); refusals.yaml holds the messages. Neo4j plans a temporal value compared or tested for null, one beside a null written or read in a coalesce(), a CASE or a list, an entry of a map taken from a list of maps, and what is worked out of them, which it types as any value, and a parameter given a float, a list, a truth value or null, and so does each SQL store."
     steps:
       - cypher: "RETURN date('2024-01-01') AND true"
         only: [neo4j, sql]
@@ -204,6 +204,12 @@ cases:
       - cypher: "MATCH (n:CyNone451) UNWIND [date('2024-01-01'), null] AS x WITH x WHERE x RETURN 1"
         only: [neo4j, sql]
         rows: []
+      - cypher: "MATCH (n:CyNone451) UNWIND [{a: date('2024-01-01')}] AS m RETURN [m.a AND true, (coalesce(date('2024-01-01'), null) + duration('P1D')) OR false]"
+        only: [neo4j, sql]
+        rows: []
+      - cypher: "RETURN {a: date('2024-01-01'), b: null}.a AND true"
+        only: [neo4j, sql]
+        error: true
       - cypher: "WITH 1 AS k WHERE $x RETURN k"
         only: [neo4j, sql]
         parameters: {x: true}

@@ -116,14 +116,12 @@ sealed interface Value {
          */
         val given: Known? = null,
         /**
-         * Whether it is a `coalesce()` or a `CASE` that has a null written among its values beside the temporal ones that give it its
-         * [temporal] kind, or an item of a list written so: Neo4j types such a value as any value when it plans the statement, not as
-         * that kind, and plans it as a condition (liberation-data/drivine-cypher-spec#451). Of a list written with a null among its
-         * items, so each item taken from it has it; and of what is made of a value that has it, at any depth, so that what is taken
-         * from that has it too: a `CASE`, a `coalesce()`, a list or a map of it, a union's column, a list reversed, sliced, put
-         * together, collected or worked over, and a variable bound to it again after a write or in a `FOREACH`.
+         * Whether Neo4j types it as any value when it plans the statement, though the compiler knows it [temporal], so plans it as a
+         * condition (liberation-data/drivine-cypher-spec#451): a `coalesce()`, a `CASE` or a list with a null written among its
+         * values beside the temporal ones, an entry of a map taken from a list of maps, and what is made of such a value (an item
+         * taken from such a list, a sum with a duration), at any depth. Of a list, of each item taken from it.
          */
-        val nullWritten: Boolean = false,
+        val anyTyped: Boolean = false,
     ) : Value
 
     /** A kind of value the statement writes: see [Json.known]. [noun] names a value of it, as a message does. */
