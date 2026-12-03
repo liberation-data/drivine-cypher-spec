@@ -6873,6 +6873,9 @@ abstract class SqlCypherCompiler(
                     // SPIKE: java.time's DateTimeException was caught here; kotlinx-datetime throws IllegalArgumentException.
                     throw CompilerException("'${written.value}' is no ${function.name}: ${e.message}", e)
                 }
+                if (kind == Temporal.DURATION && Temporals.pastLongLength(canonical)) {
+                    throw CompilerException("'${written.value}' is past the range of a duration, whose length runs from -9223372036854775808 to 9223372036854775807 seconds, a month as ${Temporals.MONTH_SECONDS} of them and a day as 86400.")
+                }
                 return taggedLiteral(kind, canonical)
             }
             if (written is Expression.MapLiteral) {

@@ -37,6 +37,24 @@ cases:
       - cypher: "WITH duration({days: 1, hours: 12}) AS d RETURN {days: d.days, hours: d.hours}"
         rows: [{days: 1, hours: 12}]
 
+  - name: "A duration at the ends of its range, and to the nanosecond"
+    description: "A duration holds its seconds to the nanosecond, and a fraction of a larger unit is worked out to the seconds it is; its length in seconds, a month as 2629746 of them and a day as 86400, runs to a 64-bit integer's ends, as Neo4j holds one (#491). Past either, a duration text the statement writes is refused: see refusals.yaml."
+    steps:
+      - cypher: "RETURN [toString(duration('PT1.123456789S')), toString(duration('P0.0000000001D')), toString(duration('P106751991167300D')), toString(duration('PT9223372036854775807S')), toString(duration('PT-9223372036854775808S'))]"
+        rows: [["PT1.123456789S", "PT0.00000864S", "P106751991167300D", "PT2562047788015215H30M7S", "PT-2562047788015215H-30M-8S"]]
+      - note: "The seconds count toward its length too: a day short of the end, and the seconds that reach it exactly, either way."
+        cypher: "RETURN [toString(duration('P106751991167300DT55807S')), toString(duration('P-106751991167300DT-55808S'))]"
+        rows: [["P106751991167300DT15H30M7S", "P-106751991167300DT-15H-30M-8S"]]
+      - note: "The whole seconds count and the nanoseconds don't, and a month counts beside negative seconds, as Neo4j works the length out."
+        cypher: "RETURN [toString(duration('PT9223372036854775807.999999999S')), toString(duration('P1MT-2629746S'))]"
+        rows: [["PT2562047788015215H30M7.999999999S", "P1MT-730H-29M-6S"]]
+      - note: "The days are added to the months before the seconds, so days that pass the end with the months are brought back by negative months, not by seconds."
+        cypher: "RETURN toString(duration('P-1M106751991167300DT55808S'))"
+        rows: ["P-1M106751991167300DT15H30M8S"]
+      - note: "A text the statement works out, past the nanosecond, fails as it runs, as Neo4j fails to parse it (#491); a literal is refused, in refusals.yaml."
+        cypher: "WITH ['PT0.0000000001S'] AS l UNWIND l AS s RETURN duration(s)"
+        error: true
+
   - name: "Adding durations"
     description: "A duration added to a moment lands on the month's last day if the day doesn't exist; durations add to each other."
     steps:
