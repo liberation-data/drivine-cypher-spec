@@ -64,6 +64,11 @@ class SetPropertiesFromNoMapTest {
             "CREATE (n:T \$p)" to mapOf("p" to listOf(1)),
             "MATCH (n)-[r]->() SET r += \$p" to mapOf("p" to 1),
         ).forEach { (cypher, parameters) -> refused(cypher, parameters) }
+        // A temporal value given is a tagged map, and named as what it is.
+        compilers.forEach { compiler ->
+            val message = assertThrows<CompilerException> { compiler.compile("MATCH (n) SET n = \$p", mapOf("p" to java.time.LocalDate.of(2024, 2, 29))) }.message!!
+            assertTrue(message.endsWith("not a temporal value, as in Neo4j."), "${compiler::class.simpleName}: $message")
+        }
     }
 
     @Test

@@ -3746,8 +3746,9 @@ abstract class SqlCypherCompiler(
 
         /**
          * Whether [written], what a write sets all of a node's or a relationship's properties from, is known when compiling to be a
-         * map in every row, so no row needs [refuseNoMap]'s test: none written in a pattern, a map written or projected, or one
-         * given. A node or a relationship may be null, as one an `OPTIONAL MATCH` didn't find, so its properties are tested.
+         * map in every row, so no row needs [refuseNoMap]'s test: none written in a pattern, a map written, or one given, a
+         * parameter's or each row's of a list given. A map projection, `n {.k}`, is null where `n` is, so it is tested; and a node
+         * or a relationship may be null, as one an `OPTIONAL MATCH` didn't find, so its properties are tested.
          */
         private fun knownMap(written: Expression?, scope: Map<String, Value>): Boolean {
             fun map(node: JsonNode?) = node != null && node.isObject && !ValueLayout.isTag(node)

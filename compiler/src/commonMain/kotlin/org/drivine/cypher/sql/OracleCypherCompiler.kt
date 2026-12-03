@@ -1533,7 +1533,7 @@ class OracleCypherCompiler(
         val string = "\"([^\"\\\\]|\\\\.)*\""
         val words = Temporal.entries.map { ValueLayout.word(it) }
         val letters = words.zip(listOf("P", "Q", "R", "S", "U", "V"))
-        val tag = "\\{(\"(${ValueLayout.TEXT}|${ValueLayout.KEY})\":$string,)*\"\\${ValueLayout.KIND}\":\"(${words.joinToString("|")})\"(,\"(${ValueLayout.TEXT}|${ValueLayout.KEY})\":$string)*\\}"
+        val tag = tagPattern()
         // A value written as extended JSON's, a float (`{"$numberDouble":2}`, and NaN and the infinities `{"$numberDouble":"Nan"}`,
         // where plain JSON writes the text "Nan") or another of Oracle's scalars, to a number first; then each tag to its kind's
         // word between @s, the texts and the rest; the words, kept whole by their @s, to their letters.
