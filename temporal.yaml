@@ -37,6 +37,24 @@ cases:
       - cypher: "WITH duration({days: 1, hours: 12}) AS d RETURN {days: d.days, hours: d.hours}"
         rows: [{days: 1, hours: 12}]
 
+  - name: "A duration at the ends of its range, and to the nanosecond"
+    description: "A duration holds its seconds to the nanosecond, and a fraction of a larger unit is worked out to the seconds it is; its length in seconds, a month as 2629746 of them and a day as 86400, runs to a 64-bit integer's ends, as Neo4j holds one (#491). Past either, a duration text the statement writes is refused: see refusals.yaml."
+    steps:
+      - cypher: "RETURN [toString(duration('PT1.123456789S')), toString(duration('P0.0000000001D')), toString(duration('P106751991167300D')), toString(duration('PT9223372036854775807S')), toString(duration('PT-9223372036854775808S'))]"
+        rows: [["PT1.123456789S", "PT0.00000864S", "P106751991167300D", "PT2562047788015215H30M7S", "PT-2562047788015215H-30M-8S"]]
+      - note: "The seconds count toward its length too: a day short of the end, and the seconds that reach it exactly, either way."
+        cypher: "RETURN [toString(duration('P106751991167300DT55807S')), toString(duration('P-106751991167300DT-55808S'))]"
+        rows: [["P106751991167300DT15H30M7S", "P-106751991167300DT-15H-30M-8S"]]
+      - note: "The whole seconds count and the nanoseconds don't, and a month counts beside negative seconds, as Neo4j works the length out."
+        cypher: "RETURN [toString(duration('PT9223372036854775807.999999999S')), toString(duration('P1MT-2629746S'))]"
+        rows: [["PT2562047788015215H30M7.999999999S", "P1MT-730H-29M-6S"]]
+      - note: "The days are added to the months before the seconds, so days that pass the end with the months are brought back by negative months, not by seconds."
+        cypher: "RETURN toString(duration('P-1M106751991167300DT55808S'))"
+        rows: ["P-1M106751991167300DT15H30M8S"]
+      - note: "A text the statement works out, past the nanosecond, fails as it runs, as Neo4j fails to parse it (#491); a literal is refused, in refusals.yaml."
+        cypher: "WITH ['PT0.0000000001S'] AS l UNWIND l AS s RETURN duration(s)"
+        error: true
+
   - name: "Adding durations"
     description: "A duration added to a moment lands on the month's last day if the day doesn't exist; durations add to each other."
     steps:
@@ -1137,7 +1155,7 @@ cases:
         error: true
 
   - name: "A nanosecond past the microsecond"
-    description: "A temporal value keeps its nanoseconds in its text on every store, written, stored and read back, compared and sorted by its key, and its fields read off its text. No store's timestamp keeps a nanosecond past the microsecond: Postgres's holds microseconds, Oracle's is written FF6, SQLite's to six places. So where a value is worked out through one, moved by a duration, measured by duration.between, made of a map's fields over one that gives its time or over a moment with an offset moved to another timezone beside a nanosecond, or a field read off it, as its week, day of the week or epochSeconds is, a nanosecond past the microsecond fails by name on the SQL stores, where they cut or rounded it away (drivine4j#421). Working it out exactly is drivine-cypher-spec#246. A value made of a nanosecond field keeps all nine digits in its text, and a truncation, to a unit of a microsecond or coarser, or a conversion reads its text cut to the microsecond, a time keeping its fraction, so each gives Neo4j's answer (#302). A date takes the whole days of a duration's time alone, so a duration's nanoseconds are no matter beside one."
+    description: "A temporal value keeps its nanoseconds on every store: in its text, written, stored and read back, compared and sorted by its key, its fields read off its text, and worked out. No store's timestamp keeps a nanosecond past the microsecond: Postgres's holds microseconds, Oracle's is written FF6, SQLite's to six places. So where a value is worked out through one, moved by a duration, measured by duration.between, made of a map's fields over one that gives its time, moved to another timezone, or a field read off it, as its week, day of the week or epochSeconds is, the timestamp is read of its text cut to the microsecond, and the nanoseconds past it, the value's and the duration's, are worked out beside it in whole numbers: carried into the microsecond where they come to one, and written after its six digits (#246). A date takes the whole days of a duration's time alone, so a duration's nanoseconds are no matter beside one."
     steps:
       - note: "Kept: written, its text, its fields and its order."
         only: [neo4j, sql]
@@ -1159,7 +1177,7 @@ cases:
         parameters: {n: 645876123}
         rows: ["12:00:00.645876123"]
       - only: [neo4j, sql]
-        cypher: "UNWIND [3, 1, 2] AS n WITH datetime({year: 1984, month: 10, day: 11, hour: 12, nanosecond: n, timezone: '+01:00'}) AS t RETURN toString(t) ORDER BY t"
+        cypher: "UNWIND [3, 1, 2] AS n WITH datetime({year: 1984, month: 10, day: 11, hour: 12, minute: 0, second: 0, nanosecond: n, timezone: '+01:00'}) AS t RETURN toString(t) ORDER BY t"
         rows: ["1984-10-11T12:00:00.000000001+01:00", "1984-10-11T12:00:00.000000002+01:00", "1984-10-11T12:00:00.000000003+01:00"]
       - note: "Kept: truncated, to any unit, each a microsecond or coarser; and converted to a date, or to a kind with a time, its fraction kept (#302)."
         only: [neo4j, sql]
@@ -1168,18 +1186,19 @@ cases:
       - note: "Kept: a date of a map whose date is of one (#302)."
         only: [neo4j, sql]
         cypher: "WITH localdatetime({year: 1984, month: 11, day: 11, hour: 12, minute: 31, second: 14, nanosecond: 645876123}) AS o RETURN [toString(date({date: o})), toString(date({date: o, day: 28})), toString(localdatetime({date: o, hour: 1}))]"
-        rows: [["1984-11-11", "1984-11-28", "1984-11-11T01:00"]]
-      - note: "Refused: worked out through the store's timestamp, a moment made of one moved."
-        only: [sql]
-        cypher: "RETURN localtime({hour: 12, minute: 0, second: 0, nanosecond: 645876123}) + duration('PT1S')"
-        error: true
-      - note: "Refused: a moment moved by a duration of a nanosecond past the microsecond, or a moment of one moved."
-        only: [sql]
-        cypher: "RETURN localdatetime('2024-01-01T00:00:00') + duration('PT0.000000001S')"
-        error: true
-      - only: [sql]
-        cypher: "RETURN localdatetime('2024-01-01T00:00:00.000000001') + duration('PT1S')"
-        error: true
+        rows: [["1984-11-11", "1984-11-28", "1984-11-11T01:00:00"]]
+      - note: "Worked out through the store's timestamp, which keeps microseconds: the nanoseconds past them, the moment's and the duration's, are added beside it, a microsecond carried into it or borrowed from it where they come to one, and written after its six digits (#246)."
+        only: [neo4j, sql]
+        cypher: "RETURN [toString(localtime({hour: 12, minute: 0, second: 0, nanosecond: 645876123}) + duration('PT1S')), toString(localdatetime('2024-01-01T00:00:00') + duration('PT0.000000001S')), toString(localdatetime('2024-01-01T00:00:00.000000001') + duration('PT1S'))]"
+        rows: [["12:00:01.645876123", "2024-01-01T00:00:00.000000001", "2024-01-01T00:00:01.000000001"]]
+      - note: "Carried into the microsecond and borrowed from it, across midnight and the year, and moved twice."
+        only: [neo4j, sql]
+        cypher: "RETURN [toString(localdatetime('2024-01-01T00:00:00.000000999') + duration('PT0.000000001S')), toString(localdatetime('2024-01-01T00:00:00') - duration('PT0.000000001S')), toString(localdatetime('2024-01-01T00:00:00.5') + duration('-PT0.500000001S')), toString(datetime('2024-01-01T00:00:00.123456789+10:00') - duration('PT0.000000001S')), toString((localtime('10:00:00.000000001') + duration({nanoseconds: 1})) + duration('PT0.000000998S'))]"
+        rows: [["2024-01-01T00:00:00.000001", "2023-12-31T23:59:59.999999999", "2023-12-31T23:59:59.999999999", "2024-01-01T00:00:00.123456788+10:00", "10:00:00.000001"]]
+      - note: "The duration between two values past the microsecond: exact, and its months counted as a calendar counts them where the time of day is earlier by nanoseconds alone."
+        only: [neo4j, sql]
+        cypher: "RETURN [toString(duration.between(localtime('12:00:00.000000001'), localtime('12:00:00.000000003'))), toString(duration.between(localdatetime('2024-01-01T00:00:00.000000002'), localdatetime('2024-02-01T00:00:00.000000001'))), toString(duration.between(localdatetime('2024-02-01T00:00:00.000000001'), localdatetime('2024-01-01T00:00:00.000000002'))), toString(duration.between(localdatetime('2024-01-01T00:00:00.000000001'), localdatetime('2024-02-01T00:00:00.000000001'))), toString(duration.inSeconds(localtime('12:00:00.999999999'), localtime('12:00:01.000000001'))), toString(duration.between(date('2024-01-01'), localtime('10:00:00.000000001')))]"
+        rows: [["PT0.000000002S", "P30DT23H59M59.999999999S", "P-30DT-23H-59M-59.999999999S", "P1M", "PT0.000000002S", "PT10H0.000000001S"]]
       - note: "Stored, as data another engine wrote would be: kept where it is read as it is."
         only: [neo4j, sql]
         cypher: "CREATE (:CyTemporal {id: 'ns', t: localtime('12:00:00.000000001'), at: localdatetime('2024-01-01T00:00:00.000000001'), d: duration('PT0.000000001S')})"
@@ -1189,45 +1208,111 @@ cases:
       - note: "Stored: truncated and converted from its text cut to the microsecond, a time's fraction kept (#302)."
         only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {id: 'ns'}) RETURN [toString(localtime.truncate('second', n.t)), toString(date(n.at)), toString(localtime(n.at))]"
-        rows: [["12:00", "2024-01-01", "00:00:00.000000001"]]
-      - note: "Stored: refused as the statement runs through each path that reads a store's timestamp of it."
-        only: [sql]
-        cypher: "MATCH (n:CyTemporal {id: 'ns'}) RETURN n.at + duration('PT1S')"
-        error: true
-      - only: [sql]
-        cypher: "MATCH (n:CyTemporal {id: 'ns'}) RETURN localdatetime('2024-01-01T00:00:00') + n.d"
-        error: true
-      - only: [sql]
-        cypher: "MATCH (n:CyTemporal {id: 'ns'}) RETURN n.at + n.d"
-        error: true
-      - only: [sql]
-        cypher: "MATCH (n:CyTemporal {id: 'ns'}) RETURN duration.between(n.at, localdatetime('2024-01-02T00:00:00'))"
-        error: true
-      - only: [sql]
-        cypher: "MATCH (n:CyTemporal {id: 'ns'}) RETURN localtime({time: n.t})"
-        error: true
-      - note: "A field read off the store's timestamp, not off the text."
-        only: [sql]
-        cypher: "MATCH (n:CyTemporal {id: 'ns'}) RETURN n.at.dayOfWeek"
-        error: true
-      - only: [sql]
-        cypher: "MATCH (n:CyTemporal {id: 'ns'}) RETURN n.at.epochSeconds"
-        error: true
-      - note: "A fraction of one to nine digits, beside an offset or Z: refused only where a seventh to ninth digit isn't 0, read as the store reads the text."
+        rows: [["12:00:00", "2024-01-01", "00:00:00.000000001"]]
+      - note: "Stored: worked out through each path that reads a store's timestamp of it, the nanoseconds kept beside it (#246)."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'ns'}) RETURN [toString(n.at + duration('PT1S')), toString(localdatetime('2024-01-01T00:00:00') + n.d), toString(duration.between(n.at, localdatetime('2024-01-02T00:00:00'))), toString(localtime({time: n.t})), toString(localtime({time: n.t, second: 5}))]"
+        rows: [["2024-01-01T00:00:01.000000001", "2024-01-01T00:00:00.000000001", "PT23H59M59.999999999S", "12:00:00.000000001", "12:00:05.000000001"]]
+      - note: "Both sides read from the store, worked out by the store's function of temporal arithmetic, or SQLite's host function (drivine4j#418)."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'ns'}) RETURN [toString(n.at + n.d), toString(n.at - n.d)]"
+        rows: [["2024-01-01T00:00:00.000000002", "2024-01-01T00:00:00"]]
+      - note: "A field read off the store's timestamp, not off the text: read of the text cut to the microsecond, as the seventh to ninth digits change no day, hour or minute; the epoch's seconds and milliseconds take them back (#246)."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'ns'}) RETURN [n.at.dayOfWeek, n.at.week, n.at.ordinalDay, n.at.quarter, n.t.hour]"
+        rows: [[1, 1, 1, 1, 12]]
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyTemporal {id: 'epochs', after: datetime('2024-01-01T00:00:00.999999999Z'), first: datetime('1970-01-01T00:00:00.000000001Z'), whole: datetime('1969-12-31T23:59:59Z'), half: datetime('1969-12-31T23:59:59.5Z'), before: datetime('1969-12-31T23:59:59.000000001Z'), beforeMilli: datetime('1969-12-31T23:59:59.999000001Z')})"
+      - note: "As Neo4j counts them before 1970: the milliseconds floored, and the seconds those milliseconds over 1000, counted toward zero, so a moment half a second before is -500 milliseconds and 0 seconds, and one a nanosecond past a whole second before is -1000 and -1 (#442)."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'epochs'}) RETURN [n.after.epochSeconds, n.after.epochMillis, n.first.epochSeconds, n.first.epochMillis, n.whole.epochSeconds, n.half.epochSeconds, n.half.epochMillis, n.before.epochSeconds, n.before.epochMillis, n.beforeMilli.epochSeconds, n.beforeMilli.epochMillis]"
+        rows: [[1704067200, 1704067200999, 0, 0, -1, 0, -500, -1, -1000, 0, -1]]
+      - only: [neo4j, sql]
+        cypher: "RETURN [datetime('1969-12-31T23:59:59.5Z').epochSeconds, datetime('1969-12-31T23:59:59.5Z').epochMillis, datetime('1969-12-31T23:59:59.999Z').epochMillis, datetime('1960-06-01T12:00:00.25+01:00').epochSeconds]"
+        rows: [[0, -500, -1, -302446799]]
+      - note: "A fraction of one to nine digits, beside an offset or Z, each moved as the store reads the text, the seventh to ninth digits beside its timestamp."
         only: [neo4j, sql]
         cypher: "CREATE (:CyTemporal {id: 'ns2', a: datetime('2024-01-01T00:00:00.123456789+10:00'), b: datetime('2024-01-01T00:00:00.5Z'), c: localdatetime('2024-01-01T00:00:00.1234560'), e: datetime('2024-01-01T00:00:00.12345+10:00'), f: localtime('12:00:00.123456001'), g: time('12:00:00.000000001Z')})"
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {id: 'ns2'}) RETURN [(n.b + duration('PT1S')).millisecond, (n.c + duration('PT1S')).microsecond, (n.e + duration('PT1S')).microsecond, (n.e + duration('PT1S')).timezone, (n.e + duration('PT1S')).second]"
         rows: [[500, 123456, 123450, "+10:00", 1]]
-      - only: [sql]
-        cypher: "MATCH (n:CyTemporal {id: 'ns2'}) RETURN n.a + duration('PT1S')"
-        error: true
-      - only: [sql]
-        cypher: "MATCH (n:CyTemporal {id: 'ns2'}) RETURN n.f + duration('PT1S')"
-        error: true
-      - only: [sql]
-        cypher: "MATCH (n:CyTemporal {id: 'ns2'}) RETURN n.g + duration('PT1S')"
-        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'ns2'}) RETURN [toString(n.a + duration('PT1S')), toString(n.f + duration('PT1S')), toString(n.g + duration('PT1S')), toString(datetime({datetime: n.a, timezone: '+01:00'}))]"
+        rows: [["2024-01-01T00:00:01.123456789+10:00", "12:00:01.123456001", "12:00:01.000000001Z", "2023-12-31T15:00:00.123456789+01:00"]]
+      - note: "Stored, and converted to each kind: a fraction past the microsecond kept beside an offset or none, and a fraction of six digits, three or none as the converted text writes it (#302, #338)."
+        only: [neo4j, sql]
+        cypher: "CREATE (:CyTemporal {id: 'ns3', a: datetime('2024-01-01T10:30:00.123456789+10:00'), b: localdatetime('2024-01-01T10:30:00.000000001'), c: time('10:30:00.123456789-05:30'), d: localdatetime('2024-01-01T10:30:00'), e: datetime('2024-01-01T10:30:00.123456-05:30'), f: localtime('10:30:00.123'), g: datetime('2024-01-01T10:30:00Z')})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'ns3'}) RETURN [toString(datetime(n.a)), toString(localdatetime(n.a)), toString(time(n.a)), toString(localtime(n.a)), toString(date(n.a))]"
+        rows: [["2024-01-01T10:30:00.123456789+10:00", "2024-01-01T10:30:00.123456789", "10:30:00.123456789+10:00", "10:30:00.123456789", "2024-01-01"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'ns3'}) RETURN [toString(datetime(n.b)), toString(localdatetime(n.b)), toString(time(n.b)), toString(localtime(n.b)), toString(time(n.c)), toString(localtime(n.c))]"
+        rows: [["2024-01-01T10:30:00.000000001Z", "2024-01-01T10:30:00.000000001", "10:30:00.000000001Z", "10:30:00.000000001", "10:30:00.123456789-05:30", "10:30:00.123456789"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'ns3'}) RETURN [toString(datetime(n.d)), toString(time(n.d)), toString(localtime(n.d)), toString(datetime(n.g)), toString(localdatetime(n.g)), toString(time(n.g)), toString(localtime(n.g))]"
+        rows: [["2024-01-01T10:30:00Z", "10:30:00Z", "10:30:00", "2024-01-01T10:30:00Z", "2024-01-01T10:30:00", "10:30:00Z", "10:30:00"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'ns3'}) RETURN [toString(datetime(n.e)), toString(localdatetime(n.e)), toString(time(n.e)), toString(localtime(n.e)), toString(time(n.f)), toString(localtime(n.f))]"
+        rows: [["2024-01-01T10:30:00.123456-05:30", "2024-01-01T10:30:00.123456", "10:30:00.123456-05:30", "10:30:00.123456", "10:30:00.123Z", "10:30:00.123"]]
+
+  - name: "A field of a fraction of six digits, of nine that end in zeros, and of nine"
+    description: "A field worked out of a store's timestamp is the same whatever the fraction of a second, as Neo4j gives it, whether the value is stored, or a text is made one as the statement runs. An ordinary value, of a year from 1000 on and none past the microsecond, is read as it is, which costs a fraction of reading it cut to the microsecond; a real nanosecond past the microsecond must not be, as a store's cast rounds it, to the next day at midnight."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyTemporal {id: 'frac', k: 0, name: 'six', l: localdatetime('2023-12-31T23:59:59.999999'), z: datetime('2023-12-31T23:59:59.999999Z'), w: datetime('2023-12-31T23:59:59.999999+02:00'), o: localdatetime('0999-12-31T23:59:59.999999'), tl: '2023-12-31T23:59:59.999999', tz: '2023-12-31T23:59:59.999999Z', to: '0999-12-31T23:59:59.999999'}), (:CyTemporal {id: 'frac', k: 1, name: 'zeros', l: localdatetime('2023-12-31T23:59:59.999999000'), z: datetime('2023-12-31T23:59:59.999999000Z'), w: datetime('2023-12-31T23:59:59.999999000+02:00'), o: localdatetime('0999-12-31T23:59:59.999999000'), tl: '2023-12-31T23:59:59.999999000', tz: '2023-12-31T23:59:59.999999000Z', to: '0999-12-31T23:59:59.999999000'}), (:CyTemporal {id: 'frac', k: 2, name: 'real', l: localdatetime('2023-12-31T23:59:59.999999999'), z: datetime('2023-12-31T23:59:59.999999999Z'), w: datetime('2023-12-31T23:59:59.999999999+02:00'), o: localdatetime('0999-12-31T23:59:59.999999999'), tl: '2023-12-31T23:59:59.999999999', tz: '2023-12-31T23:59:59.999999999Z', to: '0999-12-31T23:59:59.999999999'}), (:CyTemporal {id: 'frac', k: 3, name: 'carry', l: localdatetime('2023-12-31T23:59:59.123456789'), z: datetime('2023-12-31T23:59:59.123456789Z'), w: datetime('2023-12-31T23:59:59.123456789+02:00'), o: localdatetime('0999-12-31T23:59:59.123456789'), tl: '2023-12-31T23:59:59.123456789', tz: '2023-12-31T23:59:59.123456789Z', to: '0999-12-31T23:59:59.123456789'}), (:CyTemporal {id: 'frac', k: 4, name: 'none', l: localdatetime('2023-12-31T23:59:59'), z: datetime('2023-12-31T23:59:59Z'), w: datetime('2023-12-31T23:59:59+02:00'), o: localdatetime('0999-12-31T23:59:59'), tl: '2023-12-31T23:59:59', tz: '2023-12-31T23:59:59Z', to: '0999-12-31T23:59:59'})"
+      - note: "Read off a stored value, local and zoned: a cast that rounded the ninth digit would give the day, the week, the quarter and the year after."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, n.l AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay] ORDER BY n.k"
+        rows: [[7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, n.z AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay] ORDER BY n.k"
+        rows: [[7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, n.w AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay] ORDER BY n.k"
+        rows: [[7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365]]
+      - note: "Of a year before 1000, which no fast read takes. Oracle counts days before 1582 by the Julian calendar (drivine4j#526)."
+        only: [neo4j, postgres, sqlite]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, n.o AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay] ORDER BY n.k"
+        rows: [[2, 1, 4, 365], [2, 1, 4, 365], [2, 1, 4, 365], [2, 1, 4, 365], [2, 1, 4, 365]]
+      - note: "Read of a text made a value as the statement runs."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, localdatetime(n.tl) AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay] ORDER BY n.k"
+        rows: [[7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, datetime(n.tz) AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay] ORDER BY n.k"
+        rows: [[7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365]]
+      - only: [neo4j, postgres, sqlite]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, localdatetime(n.to) AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay] ORDER BY n.k"
+        rows: [[2, 1, 4, 365], [2, 1, 4, 365], [2, 1, 4, 365], [2, 1, 4, 365], [2, 1, 4, 365]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, n.z AS x RETURN [x.epochSeconds, x.epochMillis] ORDER BY n.k"
+        rows: [[1704067199, 1704067199999], [1704067199, 1704067199999], [1704067199, 1704067199999], [1704067199, 1704067199123], [1704067199, 1704067199000]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, datetime(n.tz) AS x RETURN [x.epochSeconds, x.epochMillis] ORDER BY n.k"
+        rows: [[1704067199, 1704067199999], [1704067199, 1704067199999], [1704067199, 1704067199999], [1704067199, 1704067199123], [1704067199, 1704067199000]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, n.w AS x RETURN [x.epochSeconds, x.epochMillis] ORDER BY n.k"
+        rows: [[1704059999, 1704059999999], [1704059999, 1704059999999], [1704059999, 1704059999999], [1704059999, 1704059999123], [1704059999, 1704059999000]]
+      - note: "An item of a list, stored values and texts made values."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n ORDER BY n.k WITH collect(n.l) AS l UNWIND l AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay]"
+        rows: [[7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [\"2023-12-31T23:59:59.999999\", \"2023-12-31T23:59:59.999999000\", \"2023-12-31T23:59:59.999999999\", \"2023-12-31T23:59:59.123456789\", \"2023-12-31T23:59:59\"] AS t WITH localdatetime(t) AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay]"
+        rows: [[7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [localdatetime('2023-12-31T23:59:59.999999999'), datetime('2023-12-31T23:59:59.999999999Z'), localdatetime('2023-12-31T23:59:59.999999')] AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay]"
+        rows: [[7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365]]
+      - note: "Moved two nanoseconds, and the duration between, of each fraction."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) RETURN toString(n.l + duration('PT0.000000002S')) ORDER BY n.k"
+        rows: ["2023-12-31T23:59:59.999999002", "2023-12-31T23:59:59.999999002", "2024-01-01T00:00:00.000000001", "2023-12-31T23:59:59.123456791", "2023-12-31T23:59:59.000000002"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n ORDER BY n.k RETURN toString(duration.inSeconds(n.l, localdatetime('2024-01-01T00:00:00')))"
+        rows: ["PT0.000001S", "PT0.000001S", "PT0.000000001S", "PT0.876543211S", "PT1S"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'frac'}) RETURN toString(date(n.l)) ORDER BY n.k"
+        rows: ["2023-12-31", "2023-12-31", "2023-12-31", "2023-12-31", "2023-12-31"]
 
   - name: "A sum or an average of durations, or of other kinds"
     description: "Neo4j's sum() and avg() take integers, floats and durations, and pass nulls by: a duration's they work out, and any other kind fails. The SQL stores' sum adds numbers alone, so it gave 0, and the average null, for any other item (#281). Now each fails by name there: a duration as not yet worked out (#282), any other kind as Neo4j fails it. Where the statement makes the items, it fails as it compiles; where it reads one from the store or is given it, as it runs."
@@ -1351,6 +1436,32 @@ cases:
                   months: duration.between(n.from, n.to).months, days: duration.between(n.from, n.to).days,
                   inDays: duration.inDays(n.from, n.to).days, durationDays: duration(toString(n.d)).days}
         rows: [{minute: 0, zone: "+02:00", months: 2, days: 5, inDays: 65, durationDays: 2}]
+
+  - name: "The duration between two values stored, of different kinds"
+    description: "duration.between of two values read from the store, where the statement knows neither's kind, reads each as the kind its own tag names: between a date and a time of day only their times of day are compared, a date's being its midnight, and between a date and a moment the date is its midnight, as when either side is written in the statement. Each was read as the first's kind before, so a SQL store failed on the second's text, gave null, or read a moment as its date (#440)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyTemporal {id: 'a', day: date('2024-01-01'), later: date('2024-03-05'), ten: localtime('10:00'), next: localdatetime('2024-01-02T10:00'), tenAt: time('10:00+01:00'), at: datetime('2024-01-02T10:00+01:00')})"
+      - note: "Of one kind, as before."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal) RETURN [toString(duration.between(n.day, n.later)), toString(duration.between(n.ten, n.ten))]"
+        rows: [["P2M4D", "PT0S"]]
+      - note: "A date and a time of day, either way round, and a time of day and a moment: their times of day."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal) RETURN [toString(duration.between(n.day, n.ten)), toString(duration.between(n.ten, n.day)), toString(duration.between(n.ten, n.next)), toString(duration.between(n.day, n.tenAt))]"
+        rows: [["PT10H", "PT-10H", "PT0S", "PT10H"]]
+      - note: "A date and a moment, local or zoned: the date at its midnight."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal) RETURN [toString(duration.between(n.day, n.next)), toString(duration.between(n.next, n.day)), toString(duration.between(n.day, n.at))]"
+        rows: [["P1DT10H", "P-1DT-10H", "P1DT10H"]]
+      - note: "In one unit: months, days and seconds."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal) RETURN [toString(duration.inMonths(n.day, n.next)), toString(duration.inDays(n.day, n.next)), toString(duration.inSeconds(n.day, n.ten)), toString(duration.inMonths(n.day, n.ten))]"
+        rows: [["PT0S", "P1D", "PT10H", "PT0S"]]
+      - note: "As when one side is written in the statement."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal) RETURN [toString(duration.between(n.day, localtime('10:00'))), toString(duration.between(date('2024-01-01'), n.next))]"
+        rows: [["PT10H", "P1DT10H"]]
 
   - name: "Dates take whole days of a duration"
     description: "A date takes a duration's time in whole days."
@@ -1873,15 +1984,15 @@ cases:
         rows: ["i", "b", "s", "du", "lt", "t", "d", "d0", "ldt", "dt2", "dt1", "l", "m"]
 
   - name: "A property stored as temporal values and values of other kinds, in Cypher's order of kinds"
-    description: "A temporal value's tag sorts among the other kinds as Cypher orders them: after a list, the moments, the local moments, the dates, the times, the local times and the durations, then the texts, the truth values and the numbers, and a missing property last; min() and max() take that order too, a tag by its sort key in its kind (#161). Postgres sorts the kinds as jsonb does (drivine4j#307), but the temporal kinds among themselves as Cypher does."
+    description: "A temporal value's tag sorts among the other kinds as Cypher orders them: after a list, the moments, the local moments, the dates, the times, the local times and the durations, then the texts, the truth values and the numbers, and a missing property last; min() and max() take that order too, a tag by its sort key in its kind (#161). Postgres sorted the kinds as jsonb does, a number before a truth value and a list after both (drivine4j#307)."
     steps:
       - cypher: "CREATE (:CyTemporal {id: 'l', v: [1]}), (:CyTemporal {id: 'dt1', v: datetime('2024-03-15T10:00:00+02:00')}), (:CyTemporal {id: 'dt2', v: datetime('2024-03-15T09:00:00Z')}), (:CyTemporal {id: 'd', v: date('2024-03-15')}), (:CyTemporal {id: 'lt', v: localtime('10:00:00')}), (:CyTemporal {id: 'du', v: duration('P1D')}), (:CyTemporal {id: 'sA', v: 'A'}), (:CyTemporal {id: 'sb', v: 'b'}), (:CyTemporal {id: 'tr', v: true}), (:CyTemporal {id: 'f', v: 1.5}), (:CyTemporal {id: 'i', v: 2}), (:CyTemporal {id: 'none'})"
         only: [neo4j, sql]
       - cypher: "MATCH (n:CyTemporal) RETURN n.id ORDER BY n.v"
-        only: [neo4j, oracle, sqlite]
+        only: [neo4j, sql]
         rows: ["l", "dt1", "dt2", "d", "lt", "du", "sA", "sb", "tr", "f", "i", "none"]
       - cypher: "MATCH (n:CyTemporal) RETURN n.id ORDER BY n.v DESC"
-        only: [neo4j, oracle, sqlite]
+        only: [neo4j, sql]
         rows: ["none", "i", "f", "tr", "sb", "sA", "du", "lt", "d", "dt2", "dt1", "l"]
       - note: "Temporal values of several kinds alone sort by kind, then within it, on Postgres too, which sorts a tag by its kind's rank and its key: as its own jsonb object it was sorted by time alone, whatever its kind."
         cypher: "MATCH (n:CyTemporal) WHERE n.id IN ['dt1', 'dt2', 'd', 'lt', 'du'] RETURN n.id ORDER BY n.v"
@@ -1899,3 +2010,148 @@ cases:
       - cypher: "MATCH (n:CyTemporal) WHERE n.id IN ['d', 'lt', 'du', 'sA'] RETURN [min(n.v) = date('2024-03-15'), max(n.v)]"
         only: [neo4j, sql]
         rows: [[true, "A"]]
+
+  - name: "A temporal value of a map a parameter or an expression gives"
+    description: "Neo4j makes a temporal value of a map however it is given, as of one written in the call, and refuses one of fields it doesn't take as the statement runs. The SQL stores refuse each by name (refusals.yaml, \"A temporal value of a map a parameter or an expression gives\"), where they gave null (drivine-cypher-spec#328). Captured from Neo4j 2026.10.2."
+    steps:
+      - only: [neo4j]
+        cypher: "RETURN toString(localtime($m))"
+        parameters: {m: {hour: 12, minute: 30}}
+        rows: ["12:30:00"]
+      - only: [neo4j]
+        cypher: "WITH {hour: 12, minute: 30} AS m RETURN toString(localtime(m))"
+        rows: ["12:30:00"]
+      - only: [neo4j]
+        cypher: "UNWIND [{hour: 1}, {hour: 2, minute: 3}] AS m RETURN toString(localtime(m))"
+        rows: ["01:00:00", "02:03:00"]
+      - only: [neo4j]
+        cypher: "RETURN toString(datetime($m))"
+        parameters: {m: {year: 2024, month: 1, day: 1, hour: 12, timezone: "+01:00"}}
+        rows: ["2024-01-01T12:00:00+01:00"]
+      - only: [neo4j]
+        cypher: "RETURN toString(localdatetime($m))"
+        parameters: {m: {year: 2024, week: 1, dayOfWeek: 2, hour: 1}}
+        rows: ["2024-01-02T01:00:00"]
+      - only: [neo4j]
+        cypher: "WITH {datetime: datetime('2024-01-01T00:00Z'), hour: 3} AS m RETURN toString(datetime(m))"
+        rows: ["2024-01-01T03:00:00Z"]
+      - only: [neo4j]
+        cypher: "RETURN toString(duration($m))"
+        parameters: {m: {days: 1, hours: 2}}
+        rows: ["P1DT2H"]
+      - note: "Refused as the statement runs: a sub-second field without a minute (as written in the call, #321), a field no such value has, no field."
+        only: [neo4j]
+        cypher: "RETURN toString(localtime($m))"
+        parameters: {m: {hour: 12, nanosecond: 1}}
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN toString(date($m))"
+        parameters: {m: {year: 2024, month: 3, day: 15, nope: 1}}
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN toString(date($m))"
+        parameters: {m: {}}
+        error: true
+      - note: "A null is null."
+        cypher: "RETURN date($m)"
+        parameters: {m: null}
+        rows: [null]
+      - note: "A map read only as the statement runs, an item of a list, fails the statement on the SQL stores, where it gave null."
+        only: [sql]
+        cypher: "WITH collect({hour: 1}) AS l RETURN localtime(l[0])"
+        error: true
+      - only: [sql]
+        cypher: "UNWIND $l AS m RETURN duration(m)"
+        parameters: {l: [{days: 1}]}
+        error: true
+
+  - name: "A temporal value of a list, a number or a truth value"
+    description: "Neo4j fails a temporal function of a list, a number or a truth value as the statement runs, as no text and no map of its fields. The SQL stores gave null (drivine-cypher-spec#331); they refuse one the compiler knows by name (refusals.yaml, \"A temporal value of a list, a number or a truth value\"), and any other fails it by name as it runs, or gives null where it is null. Captured from Neo4j 2026.10.2."
+    steps:
+      - only: [neo4j]
+        cypher: "WITH collect([1]) AS l RETURN toString(localtime(l[0]))"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN toString(localtime([1]))"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN toString(date([2024, 3, 15]))"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN toString(date($l))"
+        parameters: {l: [2024]}
+        error: true
+      - only: [neo4j]
+        cypher: "UNWIND [[1], [2]] AS l RETURN toString(localtime(l))"
+        error: true
+      - only: [neo4j]
+        cypher: "WITH [[1]] AS ls RETURN toString(duration(ls[0]))"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN toString(datetime([]))"
+        error: true
+      - only: [neo4j]
+        cypher: "WITH collect(true) AS l RETURN toString(date(l[0]))"
+        error: true
+      - only: [neo4j]
+        cypher: "WITH collect(5) AS l RETURN toString(date(l[0]))"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN toString(date(5))"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN toString(date(true))"
+        error: true
+      - note: "One only read as the statement runs, an item of a list, fails the statement on the SQL stores, where it gave null."
+        only: [sql]
+        cypher: "WITH collect([1]) AS l RETURN localtime(l[0])"
+        error: true
+      - only: [sql]
+        cypher: "WITH [[1]] AS ls RETURN duration(ls[0])"
+        error: true
+      - only: [sql]
+        cypher: "UNWIND [[1], [2]] AS l RETURN localtime(l)"
+        error: true
+      - only: [sql]
+        cypher: "WITH collect(true) AS l RETURN date(l[0])"
+        error: true
+      - only: [sql]
+        cypher: "WITH collect(5) AS l RETURN date(l[0])"
+        error: true
+      - only: [sql]
+        cypher: "UNWIND $l AS m RETURN datetime(m)"
+        parameters: {l: [2.5]}
+        error: true
+      - note: "A function's null is null, as of a function that gives a number where it gives one."
+        only: [sql]
+        cypher: "RETURN date(toFloat($x))"
+        parameters: {x: null}
+        rows: [null]
+      - note: "So is a variable's of a kind the statement knows, which may be null, as Neo4j's date(null) is."
+        only: [sql]
+        cypher: "WITH CASE WHEN false THEN 1 END AS n RETURN date(n)"
+        rows: [null]
+
+  - name: "Stored moments moved by a duration, taken least, greatest, in order and summed up"
+    description: "A stored moment moved by a duration, or a duration between it and another, given or bound, in min, max, ORDER BY, collect and a write. On Postgres each such value is a call of the store's function of temporal arithmetic, worked out once for each row: inline, its planner costed the SQL high enough to compile it with JIT, at a cost of minutes and gigabytes over a thousand nodes, and could end the backend (#448, #511). On Oracle such a value is kept apart where a min(), a max() or a sort reads it: merged into it, its SQL was written out at each read and Oracle took minutes to plan the copies over three nodes (#514). The answers are as they were."
+    steps:
+      - cypher: "CREATE (:CyTemporal {id: 'a', born: localdatetime('2024-03-05T10:11:12.123456')}), (:CyTemporal {id: 'b', born: localdatetime('2024-01-31T23:00:00')}), (:CyTemporal {id: 'c', born: localdatetime('2024-02-29T12:00:00')})"
+        only: [neo4j, sql]
+      - cypher: "MATCH (n:CyTemporal) WITH n.born + duration('P1DT2H') AS x RETURN [toString(min(x)), toString(max(x))]"
+        only: [neo4j, sql]
+        rows: [["2024-02-02T01:00:00", "2024-03-06T12:11:12.123456"]]
+      - cypher: "MATCH (n:CyTemporal) WITH n, n.born - duration('P1M') AS x RETURN n.id ORDER BY x DESC"
+        only: [neo4j, sql]
+        rows: ["a", "c", "b"]
+      - cypher: "MATCH (n:CyTemporal) WHERE n.id <> $skip WITH n.born + duration($d) AS x ORDER BY x RETURN collect(toString(x))"
+        parameters: {skip: "b", d: "PT30M"}
+        only: [neo4j, sql]
+        rows: [["2024-02-29T12:30:00", "2024-03-05T10:41:12.123456"]]
+      - cypher: "MATCH (n:CyTemporal) RETURN duration.inDays(localdatetime('2024-01-01T00:00'), n.born).days AS d ORDER BY d"
+        only: [neo4j, sql]
+        rows: [30, 59, 64]
+      - cypher: "MATCH (n:CyTemporal) SET n.later = n.born + duration('P1D')"
+        only: [neo4j, sql]
+      - cypher: "MATCH (n:CyTemporal) RETURN toString(n.later) ORDER BY n.later"
+        only: [neo4j, sql]
+        rows: ["2024-02-01T23:00:00", "2024-03-01T12:00:00", "2024-03-06T10:11:12.123456"]

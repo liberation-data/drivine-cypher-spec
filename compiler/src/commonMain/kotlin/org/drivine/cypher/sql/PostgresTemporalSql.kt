@@ -72,8 +72,6 @@ class PostgresTemporalSql(
         return if (kinds.none { it == Temporal.LOCAL_TIME || it == Temporal.TIME }) text else "$held($text)"
     }
 
-    /** A duration's text through the store's function too, where it keeps one: else [Temporals] tests it. */
-    override fun heldDurationMicros(text: String) = graph?.let { "${org.drivine.cypher.store.ddl.PostgresDdl.heldName(it)}($text)" }
 
     /**
      * Postgres reads no year before 1 in ISO text, but reads one BC after it: so 1 BC, the year `0000`, is `0001 … BC`,
@@ -126,6 +124,8 @@ class PostgresTemporalSql(
     override fun matches(text: String, pattern: String) = "($text ~ $pattern)"
 
     override fun group(text: String, pattern: String, group: Int) = "(regexp_match($text, $pattern))[$group]"
+
+    override val movesKnownAd = true
 
     override fun number(text: String) = "CAST(NULLIF($text, '') AS numeric)"
 

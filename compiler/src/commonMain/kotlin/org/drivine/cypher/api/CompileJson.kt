@@ -39,8 +39,9 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  *
  * A request with `search` or `searchIndex` in place of `cypher` is a full-text search, answered by [FullTextSearch]: see
  * [SearchJson]. One with `vector` is a vector search, answered by [VectorSearch]: see [VectorJson]. One with `read`,
- * `temporalKey`, `layout`, `expand` or `write` asks the store layout's questions: a column's value read, a temporal value's sort key, a
- * graph's layout judged, a statement of `store.yaml` with its generated functions written out, a value as the layout holds it; see [LayoutJson]. One with `fragment` asks for a part of a statement a library writes itself, a
+ * `temporalKey`, `layout`, `expand`, `write` or `rewrite` asks the store layout's questions: a column's value read, a temporal value's sort key, a
+ * graph's layout judged, a statement of `store.yaml` with its generated functions written out, a value as the layout holds it, a
+ * layout-1 row as layout 2 holds it; see [LayoutJson]. One with `fragment` asks for a part of a statement a library writes itself, a
  * condition, a value or an order's terms: see [FragmentJson]. One with `storeStatements` asks for a store's DDL and the statements of
  * its stamps and schema marker: see [StoreJson]. One with `schemaPlan` asks the schema planner for a round of statements to
  * run, or a host's runtime catalogs: see [SchemaPlanJson]. One with `idSql` asks for the SQL that finds a node by its id as the
@@ -54,7 +55,7 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  *   one (JavaScript), and for NaN and the infinities, which JSON has no number for;
  * - `{"$temporal": "DATE" | "LOCAL_TIME" | "TIME" | "LOCAL_DATE_TIME" | "DATE_TIME" | "DURATION", "text": "<ISO 8601>"}`
  *   is a temporal value of that kind;
- * - `{"$bytes": "<base64>"}` is a byte array;
+ * - `{"$bytes": "<base64>"}` is a byte array, bound as the list of its signed values, `[1, 2, -1]`, as the store layout holds it;
  * - `{"$map": {...}}` is the map it holds, its keys taken as they are: how a map with a key that starts with `$` is written;
  * - any other map is the map it is.
  *
@@ -97,7 +98,7 @@ object CompileJson {
         // A full-text search, asked of the same entry: a request with "search" or "searchIndex" in place of "cypher", and a
         // vector search, with "vector". A request asks one thing: one that gives two would have the other read past as though
         // it were not there.
-        val kinds = listOf("cypher", "search", "searchIndex", "vector", "settings", "fragment") + LayoutJson.KINDS + StoreJson.KIND + SchemaPlanJson.KIND + IdSqlJson.KIND
+        val kinds = listOf("cypher", "search", "searchIndex", "vector", "settings", "fragment") + LayoutJson.KINDS + StoreJson.KIND + SchemaPlanJson.KIND + IdSqlJson.KIND + MigrateJson.KIND
         if (kinds.count { tree.has(it) } > 1) {
             return error("A request gives one of ${kinds.dropLast(1).joinToString()} and ${kinds.last()}.")
         }
@@ -111,6 +112,8 @@ object CompileJson {
         if (tree.has(SchemaPlanJson.KIND)) return SchemaPlanJson.answer(tree)
         // A lookup of a node by its id, as the store's index is made over it: see IdSqlJson.
         if (tree.has(IdSqlJson.KIND)) return IdSqlJson.answer(tree)
+        // A store's layout migrated, a round at a time: see MigrateJson.
+        if (tree.has(MigrateJson.KIND)) return MigrateJson.answer(tree)
         if (tree.has("settings")) return settings(tree["settings"])
         if (tree.has("fragment")) return FragmentJson.answer(tree)
         val call = try {
@@ -207,7 +210,7 @@ object CompileJson {
         require(given is ObjectNode) { "A vector index is {name, label, property, dimensions, similarity}." }
         val label = given["label"]?.textValue() ?: throw IllegalArgumentException("A vector index names its label.")
         val property = given["property"]?.textValue() ?: throw IllegalArgumentException("A vector index names its property.")
-        val dimensions = given["dimensions"]?.takeIf { it.isIntegralNumber }?.longValue()?.takeIf { it in 1..Int.MAX_VALUE }?.toInt()
+        val dimensions = wholeNumber(given["dimensions"])?.takeIf { it in 1..Int.MAX_VALUE }?.toInt()
             ?: throw IllegalArgumentException("A vector index gives its dimensions as a whole number.")
         val similarity = given["similarity"]?.textValue()?.let { name -> SimilarityFunction.entries.firstOrNull { it.name == name } }
             ?: throw IllegalArgumentException("A vector index gives its similarity as COSINE or EUCLIDEAN.")
@@ -222,6 +225,13 @@ object CompileJson {
         require(given.isBoolean) { "A request's graph gives $name as true or false." }
         return given.booleanValue()
     }
+
+    /**
+     * [node]'s whole number, where it gives one a long holds, else null: a number past a long's range is no such number,
+     * where `longValue` would read it as its low 64 bits, and so might take it as one in range
+     * (liberation-data/drivine-cypher-spec#462).
+     */
+    internal fun wholeNumber(node: JsonNode?): Long? = (node as? LongNode)?.value
 
     internal fun error(message: String) = StringBuilder().apply { append("{\"error\":"); TypedJson.write(message, this); append('}') }.toString()
 

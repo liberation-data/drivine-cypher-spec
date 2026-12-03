@@ -21,6 +21,8 @@ import org.drivine.cypher.store.schema.Cause
 import org.drivine.cypher.store.schema.StoreError
 import org.drivine.schema.EnsureResult
 import org.drivine.schema.RangeIndexSpec
+import org.drivine.schema.SchemaItemInfo
+import org.drivine.schema.SchemaItemKind
 import org.drivine.schema.SchemaMode
 import org.drivine.schema.SchemaPolicy
 import org.drivine.schema.UniquenessConstraintSpec
@@ -90,8 +92,11 @@ class SchemaPlanJsonTest {
         )
         val request = PlanRequest("default", Operation.Enforce(), listOf(DeclaredCatalog(null, items = listOf(spec))), policy = SchemaPolicy(SchemaMode.WARN))
         fun outcome(action: PlanAction): PlanOutcome = when {
-            action is PlanAction.Execute && action.purpose == Purpose.DDL -> PlanOutcome.Failed(StoreError(Cause(sqlState = "23505", vendorCode = 0, message = "could not create unique index")))
+            // The create is refused; dropping the invalid index it leaves runs.
+            action is PlanAction.Execute && action.purpose == Purpose.DDL && !"${action.statement}".contains("DROP INDEX") -> PlanOutcome.Failed(StoreError(Cause(sqlState = "23505", vendorCode = 0, message = "could not create unique index")))
             action is PlanAction.Query && action.purpose == Purpose.SAMPLE -> PlanOutcome.Rows(listOf(row))
+            // The ensure's turn to build it (#382), its claim taken.
+            action is PlanAction.Query && action.statement.startsWith("INSERT INTO g_schema AS c") -> PlanOutcome.Rows(listOf("t1"))
             action is PlanAction.Query || action is PlanAction.ReadLowerCopies -> PlanOutcome.Rows(emptyList())
             else -> PlanOutcome.Ran
         }
@@ -137,8 +142,17 @@ class SchemaPlanJsonTest {
     }
 
     @Test
+    fun anItemsOwningConstraintIsWritten() {
+        // A host reads a range index left to, or served by, a uniqueness constraint as the constraint's (#325).
+        val item = SchemaItemInfo(SchemaItemKind.RANGE_INDEX, "Person", listOf("name"), name = "Person_name_unique", owningConstraint = "Person_name_unique")
+        assertEquals("Person_name_unique", PlanJson.item(item)?.get("owningConstraint"), "on $target")
+    }
+
+    @Test
     fun aRequestThePlannerCantAnswerIsAnError() {
         val request = json(PlanJson.requestTree(PlanRequest("neo4j", Operation.Enforce(Owners.All))))
+        val vector = json(PlanJson.requestTree(PlanRequest("neo4j", Operation.Enforce(Owners.All),
+            listOf(DeclaredCatalog(null, items = listOf(org.drivine.schema.VectorIndexSpec("Chunk", "embedding", 384)))))))
         for ((rest, message) in listOf(
             "\"start\": $request" to "A start or a resume gives now",
             "\"resume\": {}, \"outcomes\": [], \"now\": 1" to "A planner state has no request",
@@ -153,6 +167,12 @@ class SchemaPlanJsonTest {
             "\"runtimeOn\": 1" to "runtimeOn gives {",
             "\"runtimeOn\": {\"database\": \"neo4j\"}" to "runtimeOn gives runtime as a list",
             "\"start\": $request, \"now\": 1.5" to "A start or a resume gives now",
+            // 2^64 + 7: past a long's range, not read as its low 64 bits, 7 (#462).
+            "\"start\": $request, \"now\": 18446744073709551623" to "A start or a resume gives now",
+            // 2^64 + 384 and 2^32 + 384: not read as their low bits, 384 (#462).
+            "\"validate\": ${vector.replace(Regex("\"dimensions\":\\s*384"), "\"dimensions\": 18446744073709552000")}" to "A schema plan gives dimensions as a whole number",
+            "\"validate\": ${vector.replace(Regex("\"dimensions\":\\s*384"), "\"dimensions\": 4294967680")}" to "A schema plan gives dimensions as a whole number",
+            "\"validate\": ${request.replace(Regex("\"buildTimeoutMillis\":\\s*\\d+"), "\"buildTimeoutMillis\": 18446744073709551623")}" to "A schema plan gives buildTimeoutMillis as a whole number",
         )) {
             val error = ask(rest)["error"]?.textValue()
             assertTrue(error != null && error.startsWith(message), "on $target, $rest: $error")

@@ -42,6 +42,10 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
 
     override val lockTable: String get() = "CREATE TABLE IF NOT EXISTS $lock (name VARCHAR2(128) PRIMARY KEY)"
 
+    /**
+     * A `MERGE`, which does not read again before it inserts: of two sessions making the store at once, the second is
+     * refused on the lock table's key (`ORA-00001`), which [ensuring], as it runs it, takes as the row put.
+     */
     override val lockSeed: String get() =
         "MERGE INTO $lock l USING (SELECT '$lockRow' AS name FROM dual) s ON (l.name = s.name) WHEN NOT MATCHED THEN INSERT (name) VALUES (s.name)"
 
@@ -180,7 +184,8 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * it, says the rest is. It is looked for before anything is run: a schema statement wants its
      * table to itself, and would be turned away by a writer at work on a store that needs nothing
      * made. A graph made by an earlier version is replaced, and keeps its tables. One that another
-     * process made in the meantime (`ORA-00955`) is taken as made. A statement turned away because
+     * process made in the meantime (`ORA-00955`) is taken as made, and so is the lock table's row
+     * ([lockSeed]) where another process inserted it in the meantime (`ORA-00001`). A statement turned away because
      * another session holds a lock it wants (`ORA-00054`), as one making the same store from another
      * pool or process does, is tried again a tenth of a second later, for up to [BUSY_ATTEMPTS] tries:
      * Oracle's DDL does not wait for a lock unless the session is told to, and telling it would outlast
@@ -189,6 +194,10 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * Each of the [functions] is made where it is not there, not valid, or not of its version ([versions]), so a store an
      * earlier version made gains those it lacks, and those whose body has changed since. A user who may not make a function (`ORA-01031`: making one takes `CREATE PROCEDURE`, which the `RESOURCE` role
      * grants) still has the store made: a statement then calls none of those it lacks (see `GraphOptions.nullsEqualStored`).
+     * A function whose compile fails (`ORA-24344`, or `ORA-04021` and `ORA-04031`, a busy library cache or a short shared
+     * pool, as on a small server many first connections meet at once) is compiled again after a pause, up to
+     * [COMPILE_ATTEMPTS] tries, and then fails the block with [COMPILE_FAILED], naming the function and what the compiler
+     * said of it, read from `user_errors` (liberation-data/drivine#818).
      */
     val ensuring: String by lazy { """
         DECLARE
@@ -199,6 +208,12 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
             PRAGMA EXCEPTION_INIT(e_denied, -1031);
             e_busy EXCEPTION;
             PRAGMA EXCEPTION_INIT(e_busy, -54);
+            e_compiled EXCEPTION;
+            PRAGMA EXCEPTION_INIT(e_compiled, -24344);
+            e_pinned EXCEPTION;
+            PRAGMA EXCEPTION_INIT(e_pinned, -4021);
+            e_memory EXCEPTION;
+            PRAGMA EXCEPTION_INIT(e_memory, -4031);
             PROCEDURE make(p_ddl VARCHAR2) IS
             BEGIN
                 FOR attempt IN 1 .. $BUSY_ATTEMPTS LOOP
@@ -207,9 +222,35 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
                         RETURN;
                     EXCEPTION
                         WHEN e_exists THEN RETURN;
+                        -- The lock table's row, which another session inserted between this one's MERGE's look and its insert.
+                        WHEN DUP_VAL_ON_INDEX THEN RETURN;
                         WHEN e_busy THEN
                             IF attempt = $BUSY_ATTEMPTS THEN RAISE; END IF;
                             DBMS_SESSION.SLEEP(0.1);
+                    END;
+                END LOOP;
+            END;
+            -- A function, compiled again after a pause where its compile failed, which a compile that meets a busy library
+            -- cache or a short shared pool does, and named with what the compiler said where it fails each time.
+            PROCEDURE compile(p_name VARCHAR2, p_ddl CLOB) IS
+                v_why VARCHAR2(2000);
+            BEGIN
+                FOR attempt IN 1 .. $COMPILE_ATTEMPTS LOOP
+                    BEGIN
+                        EXECUTE IMMEDIATE p_ddl;
+                        RETURN;
+                    EXCEPTION
+                        WHEN e_denied THEN RETURN;
+                        WHEN e_compiled OR e_pinned OR e_memory THEN
+                            IF attempt = $COMPILE_ATTEMPTS THEN
+                                IF SQLCODE = -24344 THEN
+                                    FOR e IN (SELECT line, position, text FROM user_errors WHERE name = p_name AND type = 'FUNCTION' ORDER BY sequence) LOOP
+                                        v_why := SUBSTRB(v_why || CASE WHEN v_why IS NOT NULL THEN '; ' END || e.line || ':' || e.position || ' ' || REPLACE(e.text, CHR(10), ' '), 1, 1500);
+                                    END LOOP;
+                                END IF;
+                                RAISE_APPLICATION_ERROR($COMPILE_FAILED, 'Drivine could not compile ' || p_name || ' in $COMPILE_ATTEMPTS tries: ' || NVL(v_why, SQLERRM), TRUE);
+                            END IF;
+                            DBMS_SESSION.SLEEP(${COMPILE_PAUSE_SECONDS} * POWER(2, attempt - 1));
                     END;
                 END LOOP;
             END;
@@ -233,7 +274,7 @@ ${made.entries.joinToString("\n") { (function, making) ->
                     " AND EXISTS (SELECT 1 FROM user_source s WHERE s.name = o.object_name AND s.type = 'FUNCTION' AND s.line = 1" +
                     " AND INSTR(s.text, '$VERSION_MARK${versions.getValue(function)}') > 0);",
                 "IF v_made = 0 THEN",
-                "    BEGIN EXECUTE IMMEDIATE ${OracleSql.clob(making)}; EXCEPTION WHEN e_denied THEN NULL; END;",
+                "    compile('${function.uppercase()}', ${OracleSql.clob(making)});",
                 "END IF;",
             ).joinToString("\n") { "            $it" }
         }}
@@ -361,7 +402,7 @@ ${made.entries.joinToString("\n") { (function, making) ->
     }
 
     override fun createIndex(spec: IndexSpec, existing: CatalogItem?): List<DdlStatement> = when (spec) {
-        is RangeIndexSpec -> statements(*rangeIndex(spec).toTypedArray())
+        is RangeIndexSpec -> statements(*rangeIndex(spec, online = true).toTypedArray())
         is VectorIndexSpec -> vectorIndex(spec)
         is FullTextIndexSpec -> statements(textIndex(spec))
         is TextIndexSpec -> throw unsupportedTextIndex(spec, engine)
@@ -380,21 +421,27 @@ ${made.entries.joinToString("\n") { (function, making) ->
     /** See [sharedColumns]. */
     fun uniqueColumns(label: String, keys: List<String>): List<String> = keys.flatMap { OracleSql.uniqueIndex("n", label, keys, it) }
 
-    /** The index over the property of every node, whatever the label: what a save and a load by id find a node by. */
-    private fun sharedIndex(spec: RangeIndexSpec): Pair<String, String> {
+    /**
+     * The index over the property of every node, whatever the label: what a save and a load by id find a node by, built
+     * [ONLINE] with [online].
+     */
+    private fun sharedIndex(spec: RangeIndexSpec, online: Boolean = false): Pair<String, String> {
         val name = objectName(SHARED, spec.properties)
         val expressions = sharedColumns(spec.keys).joinToString(", ")
-        return name to busyWaiting("CREATE INDEX IF NOT EXISTS $name ON $nodes ($expressions)")
+        return name to busyWaiting("CREATE INDEX IF NOT EXISTS $name ON $nodes ($expressions)" + if (online) " $ONLINE" else "")
     }
 
     /**
      * A range index: the index over the property of every node, and the labelled index. It is
      * recorded with the name of its labelled index among its details, and a record already there
      * takes them: one made before there were labelled indexes is listed as incomplete (see
-     * [listed]), so `ensure` makes it again, and its labelled index with it.
+     * [listed]), so `ensure` makes it again, and its labelled index with it. With [online], each
+     * is built [ONLINE], as an index's own create builds them (#381). A uniqueness constraint's are built blocking writes,
+     * as its unique index is, where online builds of them beside a blocking one deadlocked in the library cache (ORA-04020,
+     * #382); sessions ensuring it at once build it in their turns ([buildClaim], drivine4j#777).
      */
-    private fun rangeIndex(spec: RangeIndexSpec): List<String> {
-        val (name, shared) = sharedIndex(spec)
+    private fun rangeIndex(spec: RangeIndexSpec, online: Boolean = false): List<String> {
+        val (name, shared) = sharedIndex(spec, online)
         val labelled = objectName(LABELLED, listOf(spec.label) + spec.properties)
         val scoped = labelledColumns(spec.label, spec.keys).joinToString(", ")
         // Not where a uniqueness constraint's index over the one property stands for it, as when the
@@ -411,7 +458,7 @@ ${made.entries.joinToString("\n") { (function, making) ->
             BEGIN
                 $standing;
                 IF v_unique = 0 THEN
-                    ${waitingOutBusy("CREATE INDEX IF NOT EXISTS $labelled ON $nodes n ($scoped)", 20)}
+                    ${waitingOutBusy("CREATE INDEX IF NOT EXISTS $labelled ON $nodes n ($scoped)" + if (online) " $ONLINE" else "", 20)}
                 END IF;
             END;
             """,
@@ -420,6 +467,17 @@ ${made.entries.joinToString("\n") { (function, making) ->
     }
 
     override fun dropIndex(item: CatalogItem): List<DdlStatement> = forgotten(item)
+
+    /**
+     * [statement] with its index built without `ONLINE`, which an edition without online builds refuses (`ORA-00439`): a
+     * build that blocks writes to the node table while it runs. The `ONLINE` ends the text of the DDL the block runs,
+     * `EXECUTE IMMEDIATE '…) ONLINE';`, which a label or a name holding the word, in a literal of its own, never ends so.
+     */
+    override fun blocking(statement: DdlStatement): DdlStatement? {
+        val text = (statement as? DdlStatement.Text)?.statement ?: return null
+        val plain = text.replace(") $ONLINE';", ")';")
+        return if (plain == text) null else DdlStatement.Text(plain)
+    }
 
     /**
      * A vector index. Oracle indexes a `VECTOR` column, and an embedding is a list among a node's
@@ -509,6 +567,50 @@ ${made.entries.joinToString("\n") { (function, making) ->
     }
 
     /**
+     * A claim in the catalog, of the kind `CLAIM:` and the item's, which no listing reads, marked `$at` by the ensure that
+     * takes it and stamped with when it was taken, in seconds of the store's own clock (UTC). Taken, and given up, each in
+     * a transaction of its own (`AUTONOMOUS_TRANSACTION`), so it commits nothing of the transaction the connection is in;
+     * one older than [CLAIM_STALE_SECONDS] is taken over where no online build is under way on the node table, as on
+     * Postgres: an `ONLINE` build keeps a journal, `SYS_JOURNAL_<the index's object id>`, which a session sees in
+     * `user_objects` without a grant, so a range index's build that outlasts it is never raced. A constraint's indexes are
+     * built blocking writes, and keep none: one that outlasts it is waited out on the table (`ORA-00054`) by the session
+     * that takes the claim over.
+     */
+    override fun buildClaim(spec: SchemaItemSpec): BuildClaim {
+        val key = "kind = ${literal(CLAIM + spec.kind.name)} AND label = ${literal(spec.label)} AND properties = ${literal(json(spec.properties))}"
+        // An online build under way of an index on the node table: its journal, SYS_JOURNAL_<the index's object id>, in the
+        // index's owner's schema, which a session reads without a grant.
+        val building = "EXISTS (SELECT 1 FROM user_objects j JOIN user_objects x ON j.object_name = 'SYS_JOURNAL_' || x.object_id " +
+            "JOIN user_indexes i ON i.index_name = x.object_name WHERE x.object_type = 'INDEX' AND i.table_name = UPPER(${literal(nodes)}))"
+        val take = """
+            DECLARE
+                PRAGMA AUTONOMOUS_TRANSACTION;
+                v_now NUMBER := (CAST(SYS_EXTRACT_UTC(SYSTIMESTAMP) AS DATE) - DATE '1970-01-01') * 86400;
+            BEGIN
+                DELETE FROM $catalog WHERE $key AND JSON_VALUE(details, '${'$'}.since' RETURNING NUMBER) < v_now - $CLAIM_STALE_SECONDS AND NOT $building;
+                INSERT INTO $catalog (kind, label, properties, details)
+                VALUES (${literal(CLAIM + spec.kind.name)}, ${literal(spec.label)}, ${literal(json(spec.properties))}, JSON_OBJECT('at' VALUE ${'$'}at, 'since' VALUE v_now));
+                COMMIT;
+            EXCEPTION
+                WHEN OTHERS THEN
+                    ROLLBACK;
+                    RAISE;
+            END;
+        """.trimIndent()
+        val release = """
+            DECLARE
+                PRAGMA AUTONOMOUS_TRANSACTION;
+            BEGIN
+                DELETE FROM $catalog WHERE $key AND JSON_VALUE(details, '${'$'}.at') = ${'$'}at;
+                COMMIT;
+            END;
+        """.trimIndent()
+        val held = "SELECT COUNT(*) FROM $catalog WHERE $key AND (JSON_VALUE(details, '${'$'}.since' RETURNING NUMBER) >= " +
+            "(CAST(SYS_EXTRACT_UTC(SYSTIMESTAMP) AS DATE) - DATE '1970-01-01') * 86400 - $CLAIM_STALE_SECONDS OR $building)"
+        return BuildClaim(take, release, BuildClaim.Taken.RAN, held)
+    }
+
+    /**
      * A uniqueness constraint, with the range index a node is found by. Over several properties the
      * range index is made whole. Over one, the unique index stands for its labelled index: the range
      * index is recorded as served by it, and a labelled index made for it before is dropped, once the
@@ -520,6 +622,8 @@ ${made.entries.joinToString("\n") { (function, making) ->
             val name = objectName(UNIQUE, listOf(spec.label) + spec.properties)
             // A node that lacks any of the properties is not constrained, as on the graph engines.
             val expressions = uniqueColumns(spec.label, spec.keys).joinToString(", ")
+            // Built blocking writes, as before #382: Oracle's online build of this unique index over keys the data repeats is
+            // not refused as a blocking one is (ORA-01452). The range index under it is built blocking too (see rangeIndex).
             val unique = busyWaiting("CREATE UNIQUE INDEX IF NOT EXISTS $name ON $nodes n ($expressions)")
             val range = RangeIndexSpec(spec.label, spec.properties)
             if (spec.properties.size > 1) {
@@ -692,6 +796,18 @@ ${made.entries.joinToString("\n") { (function, making) ->
          */
         const val BUSY_ATTEMPTS = 300
 
+        /**
+         * How many times [ensuring] compiles a function whose compile failed, a pause between each, twice as long as the
+         * one before, from [COMPILE_PAUSE_SECONDS] (liberation-data/drivine#818).
+         */
+        const val COMPILE_ATTEMPTS = 3
+
+        /** The first pause between a function's failed compile and its next, in seconds. */
+        const val COMPILE_PAUSE_SECONDS = 0.5
+
+        /** What [ensuring] fails with where a function's compile failed [COMPILE_ATTEMPTS] times, naming the function and why. */
+        const val COMPILE_FAILED = -20818
+
         /** An exception [waitingOutBusy] catches: another session made the index in the meantime (`ORA-00955`). */
         private const val EXISTS = "e_exists EXCEPTION; PRAGMA EXCEPTION_INIT(e_exists, -955);"
 
@@ -709,12 +825,24 @@ ${made.entries.joinToString("\n") { (function, making) ->
         const val LABELLED = "lx"
         const val UNIQUE = "uq"
 
+        /** What a [buildClaim]'s kind begins with, before the item's: no item's kind does. */
+        const val CLAIM = "CLAIM:"
+
+        /** How old a [buildClaim] is taken over at: a build's default timeout (`PlanRequest.DEFAULT_BUILD_TIMEOUT_MILLIS`). */
+        const val CLAIM_STALE_SECONDS = 60
+
         /** What the names of a vector index's and a full-text index's tables beside the nodes say they are, and their triggers' and indexes' after them. */
         const val VECTORS = "v"
         const val TEXTS = "t"
 
         /** The status a range index is listed with when it lacks what this version makes for it. */
         const val INCOMPLETE = "INCOMPLETE"
+
+        /**
+         * How a range index's indexes are built: online, so that writes to the node table go on while each is built. An
+         * edition without online builds refuses it (`ORA-00439`), and the index is built as [blocking] gives it.
+         */
+        const val ONLINE = "ONLINE"
 
         /** Why [name] cannot name a graph here; null where it can (see [SqlStoreDdl.refusal]). */
         fun refusal(name: String): String? = SqlStoreDdl.refusal(name, ENGINE, MAX_OBJECT_NAME)

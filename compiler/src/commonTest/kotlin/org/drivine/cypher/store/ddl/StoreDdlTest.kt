@@ -24,6 +24,7 @@ import org.drivine.schema.TextIndexSpec
 import org.drivine.schema.UniquenessConstraintSpec
 import org.drivine.schema.VectorIndexSpec
 import org.drivine.schema.made
+import org.drivine.cypher.store.IdSql
 import org.drivine.cypher.store.PostgresSql
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -201,6 +202,11 @@ class StoreDdlTest {
                 )
                 assertEquals(expectedOf(expected["drop"]!!), attempt { ddl.drop(named) }, "$name: drop on $id")
                 assertEquals(expectedOf(expected["dropUnnamed"] ?: expected["drop"]!!), attempt { ddl.drop(unnamed) }, "$name: drop unnamed on $id")
+                // The turn an ensure takes to build it, where the store builds in turns (Postgres, #382; Oracle, drivine4j#777).
+                val claim = ddl.buildClaim(made).takeIf { create.isArray }
+                assertEquals(expected["claim"]?.textValue(), claim?.take, "$name: claim on $id")
+                assertEquals(expected["release"]?.textValue(), claim?.release, "$name: release on $id")
+                assertEquals(expected["held"]?.textValue(), claim?.held, "$name: held on $id")
                 checked++
             }
             // FalkorDB's refusal of a constraint GRAPH.CONSTRAINT can't make, which a library asks before its create.
@@ -216,7 +222,9 @@ class StoreDdlTest {
      * Each SQL store's create is pinned to the form its record says ([SqlStoreDdl.CURRENT_FORM]), with a digest of its
      * statements: SHA-256 of their UTF-8, each after the first behind U+0000. A change to what a create makes changes its
      * digest, and is a new form: [SqlStoreDdl.CURRENT_FORM] goes up, and each case's `form` with it, so a store made in
-     * the form before is told apart from one made now (`store.schema`'s `ItemForm`).
+     * the form before is told apart from one made now (`store.schema`'s `ItemForm`). Each statement is digested as it
+     * blocks writes ([StoreDdl.blocking]): how an index is built, online or not, is no part of what it makes, so the same
+     * index built online is of the same form.
      */
     @Test
     fun eachSqlStoresCreateIsPinnedToItsFormByItsDigest() {
@@ -232,7 +240,8 @@ class StoreDdlTest {
                     continue
                 }
                 assertEquals(SqlStoreDdl.CURRENT_FORM.toLong(), expected["form"]?.longValue(), "$name on $id: the form it is pinned to")
-                val statements = stores.getValue(id).create(made, existing).drop(tables.getValue(id).size).map { (it as DdlStatement.Text).statement }
+                val ddl = stores.getValue(id)
+                val statements = ddl.create(made, existing).drop(tables.getValue(id).size).map { ((ddl.blocking(it) ?: it) as DdlStatement.Text).statement }
                 assertEquals(
                     expected["digest"]?.textValue(), digest(statements),
                     "$name on $id: its create is not the form ${SqlStoreDdl.CURRENT_FORM} it is pinned to. A change to what a create makes is a new form",
@@ -265,19 +274,21 @@ class StoreDdlTest {
                 expected ?: fail("$name on $id: its recreate isn't pinned")
                 val recreation = ddl.recreation(made)
                 fun texts(statements: List<DdlStatement>) = statements.map { (it as DdlStatement.Text).statement }
+                // As a create's: how an index is built, online or not, is no part of what it makes (#382).
+                fun blocking(statements: List<DdlStatement>) = texts(statements.map { ddl.blocking(it) ?: it })
                 assertEquals(texts(expected["leftover"]!!), texts(recreation.leftover), "$name on $id: leftover")
                 assertEquals(texts(expected["build"]!!), texts(recreation.build), "$name on $id: build")
                 assertEquals(texts(expected["swap"]!!), texts(recreation.swap), "$name on $id: swap")
                 assertEquals(texts(expected["finish"]!!), texts(recreation.finish), "$name on $id: finish")
                 assertEquals(expected["remade"]!!.textValue(), recreation.remade, "$name on $id: remade")
                 assertEquals(SqlStoreDdl.CURRENT_FORM.toLong(), expected["form"]?.longValue(), "$name on $id: the form its record says")
-                val statements = texts(recreation.leftover + recreation.build + recreation.swap + recreation.finish) + recreation.remade
+                val statements = blocking(recreation.leftover + recreation.build + recreation.swap + recreation.finish) + recreation.remade
                 assertEquals(expected["digest"]?.textValue(), digest(statements), "$name on $id: its recreate is not the form ${SqlStoreDdl.CURRENT_FORM} it is pinned to")
 
                 // What it leaves is what the create makes.
-                val create = texts(ddl.createConstraint(made))
+                val create = blocking(ddl.createConstraint(made))
                 val unique = create.single { "CREATE UNIQUE INDEX IF NOT EXISTS ${recreation.name} " in it }
-                assertEquals(unique.replace("IF NOT EXISTS ${recreation.name} ", "${recreation.temporary} "), texts(recreation.build).single(), "$name on $id: the build is the create's index")
+                assertEquals(unique.replace("IF NOT EXISTS ${recreation.name} ", "${recreation.temporary} "), blocking(recreation.build).single(), "$name on $id: the build is the create's index")
                 assertEquals(recreation.name + SqlStoreDdl.TEMPORARY, recreation.temporary, "$name on $id: the name built under first")
                 if (ddl is SqliteDdl) {
                     assertEquals(unique.replace("IF NOT EXISTS ", ""), texts(recreation.swap)[1], "$name on $id: the index made again under its name")
@@ -305,9 +316,10 @@ class StoreDdlTest {
         val made = UniquenessConstraintSpec("Person", listOf("${'$'}x", "y")).made()
         for (ddl in listOf(postgres, oracle, sqlite)) {
             val recreation = ddl.recreation(made)
-            val create = ddl.createConstraint(made).map { (it as DdlStatement.Text).statement }
+            fun blocking(statement: DdlStatement) = ((ddl.blocking(statement) ?: statement) as DdlStatement.Text).statement
+            val create = ddl.createConstraint(made).map(::blocking)
             val unique = create.single { "CREATE UNIQUE INDEX IF NOT EXISTS ${recreation.name} " in it }
-            assertEquals(unique.replace("IF NOT EXISTS ${recreation.name} ", "${recreation.temporary} "), (recreation.build.single() as DdlStatement.Text).statement, ddl.engine)
+            assertEquals(unique.replace("IF NOT EXISTS ${recreation.name} ", "${recreation.temporary} "), blocking(recreation.build.single()), ddl.engine)
         }
     }
 
@@ -418,6 +430,56 @@ class StoreDdlTest {
         (key + pair + range).filter { "CREATE" !in it }.forEach { assertTrue("e_busy" !in it && "e_exists" !in it, it) }
     }
 
+    /**
+     * drivine-cypher-spec#324: sessions making one Oracle store at once each ran the lock table's seed, a `MERGE`, and the
+     * second was refused on the lock table's key (`ORA-00001`). `ensuring`'s `make` takes that as the row put. It takes it
+     * so for whatever it runs, so each other statement it runs is one that can't raise `ORA-00001`: no row written, and no
+     * unique index, whose build over duplicate rows Oracle refuses with `ORA-01452`, never to be hidden.
+     */
+    @Test
+    fun oracleEnsuringTakesTheLockRowAnotherSessionInsertedAsPutAndNothingElse() {
+        val ensuring = oracle.ensuring
+        assertTrue(
+            Regex("""WHEN e_exists THEN RETURN;\s+(--[^\n]*\n\s+)?WHEN DUP_VAL_ON_INDEX THEN RETURN;\s+WHEN e_busy THEN""").containsMatchIn(ensuring),
+            "make takes a row another session inserted as put:\n$ensuring",
+        )
+        val made = Regex("""make\('((?:[^']|'')*)'\);""").findAll(ensuring).map { it.groupValues[1].replace("''", "'") }.toList()
+        // Made with the store, and again where an earlier version made it without the count store.
+        assertEquals(2, made.count { it == oracle.lockSeed }, "the lock table's row is put through make:\n$ensuring")
+        val ddl = listOf("CREATE TABLE IF NOT EXISTS ", "CREATE INDEX IF NOT EXISTS ", "CREATE MULTIVALUE INDEX IF NOT EXISTS ", "CREATE OR REPLACE PROPERTY GRAPH ", "ALTER TABLE ")
+        made.filter { it != oracle.lockSeed }.forEach { statement ->
+            assertTrue(ddl.any { statement.startsWith(it) }, "make runs no other statement that could raise ORA-00001:\n$statement")
+        }
+    }
+
+    /**
+     * liberation-data/drivine#818: a function's compile that fails (`ORA-24344`, `ORA-04021`, `ORA-04031`) is tried again
+     * after 0.5 s, then 1 s, up to [OracleDdl.COMPILE_ATTEMPTS] tries, and then fails `ensuring` with
+     * [OracleDdl.COMPILE_FAILED], naming the function and, on `ORA-24344`, its `user_errors`. A user who may not make a
+     * function (`ORA-01031`) still has the store made. The reason is cut by bytes, not characters, so a server's message in
+     * a language of several bytes a character still fits its `VARCHAR2(2000)` and `RAISE_APPLICATION_ERROR`'s 2,048 bytes,
+     * where a cut by characters would raise `ORA-06502` and hide the compile's error.
+     */
+    @Test
+    fun oracleEnsuringCompilesEachFunctionAgainAfterAFailedCompileAndThenNamesIt() {
+        val ensuring = oracle.ensuring
+        val attempts = OracleDdl.COMPILE_ATTEMPTS
+        val compile = ensuring.substring(ensuring.indexOf("PROCEDURE compile(p_name VARCHAR2, p_ddl CLOB) IS"), ensuring.indexOf("\nBEGIN\n"))
+        listOf("-24344", "-4021", "-4031", "-1031").forEach { assertTrue(Regex("""PRAGMA EXCEPTION_INIT\(e_\w+, $it\);""").containsMatchIn(ensuring), it) }
+        assertTrue("FOR attempt IN 1 .. $attempts LOOP" in compile, compile)
+        assertTrue(Regex("""EXECUTE IMMEDIATE p_ddl;\s+RETURN;\s+EXCEPTION\s+WHEN e_denied THEN RETURN;\s+WHEN e_compiled OR e_pinned OR e_memory THEN""").containsMatchIn(compile), compile)
+        assertTrue(Regex("""IF attempt = $attempts THEN\s+IF SQLCODE = -24344 THEN\s+FOR e IN \(SELECT line, position, text FROM user_errors WHERE name = p_name AND type = 'FUNCTION' ORDER BY sequence\) LOOP""").containsMatchIn(compile), compile)
+        assertTrue("v_why := SUBSTRB(" in compile && "1, 1500);" in compile, "the reason is cut within bytes:\n$compile")
+        assertTrue("RAISE_APPLICATION_ERROR(${OracleDdl.COMPILE_FAILED}, 'Drivine could not compile ' || p_name || ' in $attempts tries: ' || NVL(v_why, SQLERRM), TRUE);" in compile, compile)
+        assertTrue(Regex("""END IF;\s+DBMS_SESSION\.SLEEP\(0\.5 \* POWER\(2, attempt - 1\)\);""").containsMatchIn(compile), "paused after each try but the last:\n$compile")
+        // Each function goes through compile under the name user_errors keeps it by, and nothing else runs one.
+        oracle.versions.keys.zip(oracle.functions).forEach { (name, function) ->
+            assertTrue("compile('${name.uppercase()}', ${org.drivine.cypher.store.OracleSql.clob(function)});" in ensuring, name)
+        }
+        assertEquals(oracle.functions.size, Regex("""\bcompile\('""").findAll(ensuring).count(), ensuring)
+        assertEquals(2, Regex("EXECUTE IMMEDIATE").findAll(ensuring).count(), "only make and compile run a statement:\n$ensuring")
+    }
+
     @Test
     fun catalogIsListedAndAliasedAsDrivine4jDid() {
         val catalog = store["catalog"]!!
@@ -493,9 +555,12 @@ class StoreDdlTest {
         assertTrue("'drivine_find_' || md5('${PostgresDdl.VERSION} $graph'" in ddl, "the find's prepared lookup is named for the version:\n$ddl")
         // A ref or patch step of a library that sends no id is refused, rather than finding no node and reading as absent.
         assertTrue("IF p_id IS NULL THEN\n        RAISE EXCEPTION" in ddl, "a step without an id is refused:\n$ddl")
-        // An unlink names its targets by their ids' texts: a temporal target's id is read as its tag's text, `v`, both ways.
+        // An unlink names its targets by their ids' keys, as IdSql.planKey reads them: a temporal target's id as its tag's
+        // text, `v`, and a text id marked `t:`, so it keys apart from a date or a number that reads alike (#391), both ways.
         val unlinkRead = "COALESCE(t.props -> (v_shape ->> 'key') ->> 'v', t.props ->> (v_shape ->> 'key'))"
         assertEquals(3, ddl.split(unlinkRead).size, "an unlink reads a temporal target's id as its v:\n$ddl")
+        val marked = "CASE WHEN jsonb_typeof(t.props -> (v_shape ->> 'key')) = 'string' THEN '${IdSql.TEXT_MARK}' || (t.props ->> (v_shape ->> 'key')) ELSE $unlinkRead END"
+        assertEquals(3, ddl.split(marked).size, "an unlink marks a text target's id:\n$ddl")
     }
 
     @Test

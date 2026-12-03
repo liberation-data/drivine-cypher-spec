@@ -79,7 +79,9 @@ interface StoreStampStatements {
     /**
      * Reads every stamp as a map `{id, assignedAt, layout}`, the oldest first, tie-broken by id, so every reader picks the
      * same one, the first. A map and not several columns, as a row of several columns comes back as a list, which can't be
-     * read by name. `layout` is null where the stamp has none: see [StoreLayout].
+     * read by name. `layout` is null where the stamp has none, and otherwise its value as stored, a number or not, never read
+     * as a number first: one that is no layout is refused by name ([StoreLayout.layoutOf], liberation-data/drivine-cypher-spec#479),
+     * where a read as a number would have given null, layout 1's, and the graph dropped and restamped on the guess.
      */
     val readStamps: String
 
@@ -98,7 +100,8 @@ interface StoreStampStatements {
     /**
      * Lists the indexes, tables and triggers Drivine may have made for the graph, each a map `{name, type}`, so that
      * [StoreLayout.drops] finds an earlier layout's among them, and [StoreLayout.ownObjects] this layout's, its lock table
-     * among them. Null on a graph engine.
+     * among them, and a migration's checkpoint table ([org.drivine.cypher.store.ddl.SqlStoreDdl.migrate]), which the verdict
+     * refuses the graph by. Null on a graph engine.
      */
     val layoutObjects: String?
 
@@ -177,7 +180,7 @@ class PostgresStoreStampStatements(private val ddl: PostgresDdl) : StoreStampSta
         WHERE schemaname = current_schema() AND tablename = ${PostgresSql.literal(ddl.nodes.lowercase())}
         UNION ALL
         SELECT jsonb_build_object('name', tablename, 'type', 'TABLE') FROM pg_tables
-        WHERE schemaname = current_schema() AND tablename = ${PostgresSql.literal(ddl.lock.lowercase())}
+        WHERE schemaname = current_schema() AND tablename IN (${PostgresSql.literal(ddl.lock.lowercase())}, ${PostgresSql.literal(ddl.migrate.lowercase())})
         ORDER BY 1
     """.trimIndent()
 }
@@ -197,7 +200,7 @@ class OracleStoreStampStatements(private val ddl: OracleDdl) : StoreStampStateme
     """.trimIndent()
 
     override val readStamps: String = """
-        SELECT JSON_OBJECT('id' VALUE ${OracleSql.property("n", "storeId")}, 'assignedAt' VALUE ${OracleSql.property("n", "assignedAt")}, 'layout' VALUE ${OracleSql.number("n", "layout")} RETURNING JSON)
+        SELECT JSON_OBJECT('id' VALUE ${OracleSql.property("n", "storeId")}, 'assignedAt' VALUE ${OracleSql.property("n", "assignedAt")}, 'layout' VALUE JSON_QUERY(n.props, ${OracleSql.path("layout")} RETURNING JSON) RETURNING JSON)
         FROM ${ddl.nodes} n WHERE $stored
         ORDER BY ${OracleSql.property("n", "assignedAt")}, ${OracleSql.property("n", "storeId")}
     """.trimIndent()
@@ -234,7 +237,7 @@ class SqliteStoreStampStatements(private val ddl: SqliteDdl) : StoreStampStateme
 
     override val readStamps: String = """
         ${SqliteDdl.JSON_ROWS}
-        SELECT json_object('id', ${SqliteSql.property("n", "storeId")}, 'assignedAt', ${SqliteSql.property("n", "assignedAt")}, 'layout', ${SqliteSql.number("n", "layout")})
+        SELECT json_object('id', ${SqliteSql.property("n", "storeId")}, 'assignedAt', ${SqliteSql.property("n", "assignedAt")}, 'layout', ${SqliteSql.value("n", "layout")})
         FROM ${ddl.nodes} n WHERE $stored
         ORDER BY ${SqliteSql.property("n", "assignedAt")}, ${SqliteSql.property("n", "storeId")}
     """.trimIndent()
@@ -250,7 +253,7 @@ class SqliteStoreStampStatements(private val ddl: SqliteDdl) : StoreStampStateme
     override val layoutObjects: String = """
         ${SqliteDdl.JSON_ROWS}
         SELECT json_object('name', name, 'type', upper(type)) FROM sqlite_master
-        WHERE (type = 'index' AND tbl_name = ${SqliteSql.literal(ddl.nodes)}) OR (type = 'table' AND name = ${SqliteSql.literal(ddl.lock)})
+        WHERE (type = 'index' AND tbl_name = ${SqliteSql.literal(ddl.nodes)}) OR (type = 'table' AND name IN (${SqliteSql.literal(ddl.lock)}, ${SqliteSql.literal(ddl.migrate)}))
         ORDER BY name
     """.trimIndent()
 }

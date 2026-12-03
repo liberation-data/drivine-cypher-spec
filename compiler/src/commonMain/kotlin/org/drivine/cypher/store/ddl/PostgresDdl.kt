@@ -85,8 +85,7 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
             PRIMARY KEY (kind, label, properties)
         )
         """,
-        "CREATE INDEX IF NOT EXISTS ${name}_edge_src ON $edges (src, type)",
-        "CREATE INDEX IF NOT EXISTS ${name}_edge_dst ON $edges (dst, type)",
+        *edgeIndexes.toTypedArray(),
         "CREATE INDEX IF NOT EXISTS ${name}_node_labels ON $nodes USING GIN (labels jsonb_path_ops)",
         """
         CREATE TABLE IF NOT EXISTS $counts (
@@ -108,6 +107,21 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         lockTable,
         lockSeed,
     ).map { it.trimIndent() } + writes.ddl + temporalKeyFunction() + heldFunction() + TemporalArithmeticFunction.postgres(name) + listKeyFunction() + "COMMENT ON TABLE $nodes IS '$VERSION'" }
+
+    /**
+     * The edge table's two indexes, over each end and the type, as [ddl] makes them: what a traversal from either end reads,
+     * and what a bulk import drops and makes again (`BulkImportStatements`), so it makes them as they were.
+     */
+    val edgeIndexes: List<String> get() = listOf(
+        "CREATE INDEX IF NOT EXISTS ${name}_edge_src ON $edges (src, type)",
+        "CREATE INDEX IF NOT EXISTS ${name}_edge_dst ON $edges (dst, type)",
+    )
+
+    /**
+     * The names Postgres gives the edge table's two foreign keys, `REFERENCES` in [ddl]'s `CREATE TABLE`: the table's name,
+     * the column's and `fkey`, which a graph's name always leaves room for ([SqlStoreDdl.refusal]).
+     */
+    val edgeForeignKeys: Map<String, String> get() = listOf("src", "dst").associateWith { "${edges}_${it}_fkey" }
 
     override val lockTable: String get() = "CREATE TABLE IF NOT EXISTS $lock (name text PRIMARY KEY)"
 
@@ -353,32 +367,137 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      */
     fun indexColumns(keys: List<String>): List<String> = keys.map { "(${PostgresSql.indexed("", it)})" }
 
+    /**
+     * What makes [spec]: its index built `CONCURRENTLY`, so that writes to the graph go on while it is built, a statement
+     * of its own outside any block, as Postgres builds one so only there. Where a transaction holds the connection, Postgres
+     * refuses it, and the index is built as [blocking] gives it. A build cut short leaves the index invalid under its name:
+     * the listing says so ([INVALID]), and [completeIndex] builds it again.
+     */
     override fun createIndex(spec: IndexSpec, existing: CatalogItem?): List<DdlStatement> = when (spec) {
-        is RangeIndexSpec -> {
-            val name = objectName(RANGE, listOf(spec.label) + spec.properties)
-            statements("CREATE INDEX IF NOT EXISTS $name ON ${over(spec.label, spec.keys)}", recorded(spec, name))
-        }
+        is RangeIndexSpec -> statements("$CREATE_INDEX ${madeName(spec)} ON ${over(spec.label, spec.keys)}", recorded(spec, madeName(spec)))
         is VectorIndexSpec -> {
             // An HNSW index over the embeddings of the label's nodes that are of its size: one of another size is left out, not refused.
-            val name = objectName(VECTOR, listOf(spec.label, spec.properties.single()))
             val key = spec.keys.single()
             statements(
                 "CREATE EXTENSION IF NOT EXISTS vector",
-                "CREATE INDEX IF NOT EXISTS $name ON $nodes USING hnsw ((${PostgresSql.embedding("", key, spec.dimensions)}) ${PostgresSql.operators(spec.similarity)}) " +
+                "$CREATE_INDEX ${madeName(spec)} ON $nodes USING hnsw ((${PostgresSql.embedding("", key, spec.dimensions)}) ${PostgresSql.operators(spec.similarity)}) " +
                     "WHERE ${hasLabel("", spec.label)} AND ${PostgresSql.holdsEmbedding("", key, spec.dimensions)}",
-                recorded(spec, name, vectorDetails(spec)),
+                recorded(spec, madeName(spec), vectorDetails(spec)),
             )
         }
         is FullTextIndexSpec -> {
             // Trigrams of the text a search reads, which answer whether it holds a term's words.
-            val name = objectName(FULLTEXT, listOf(spec.label) + spec.properties)
             statements(
                 "CREATE EXTENSION IF NOT EXISTS pg_trgm",
-                "CREATE INDEX IF NOT EXISTS $name ON $nodes USING gin ((${PostgresSql.searchedText("", spec.keys)}) gin_trgm_ops) WHERE ${hasLabel("", spec.label)}",
-                recorded(spec, name, analyzerDetails(spec.analyzer)),
+                "$CREATE_INDEX ${madeName(spec)} ON $nodes USING gin ((${PostgresSql.searchedText("", spec.keys)}) gin_trgm_ops) WHERE ${hasLabel("", spec.label)}",
+                recorded(spec, madeName(spec), analyzerDetails(spec.analyzer)),
             )
         }
         is TextIndexSpec -> throw unsupportedTextIndex(spec, engine)
+    }
+
+    /** The name the index of [spec] is made under. */
+    private fun madeName(spec: IndexSpec): String = when (spec) {
+        is RangeIndexSpec -> objectName(RANGE, listOf(spec.label) + spec.properties)
+        is VectorIndexSpec -> objectName(VECTOR, listOf(spec.label, spec.properties.single()))
+        is FullTextIndexSpec -> objectName(FULLTEXT, listOf(spec.label) + spec.properties)
+        is TextIndexSpec -> throw unsupportedTextIndex(spec, engine)
+    }
+
+    /**
+     * The index of [spec] that the listing found invalid, an online build of it cut short, dropped and built again. It is
+     * dropped by the name this version makes it under, which is the invalid one's: an ensure completes only an item of this
+     * version's form, and one no record lists is found under that name ([org.drivine.cypher.store.schema.StoreSchema.isLeftIncomplete]).
+     * `IF NOT EXISTS` would pass over the invalid index, which stands under the name.
+     */
+    override fun completeIndex(spec: IndexSpec, existing: CatalogItem?): List<DdlStatement> = droppedIncomplete(spec) + createIndex(spec, existing)
+
+    /** A `CONCURRENTLY` build the data refuses leaves its index invalid under its name. */
+    override val buildsLeaveInvalidIndexes: Boolean
+        get() = true
+
+    /**
+     * Each online build under way on the node table, by `pg_stat_progress_create_index`; and as Postgres hides which table
+     * another role's build is on (its `relid` reads null), any build in this database whose table is hidden, as
+     * [statusOf] takes one.
+     */
+    override val onlineBuildsQuery: String
+        get() = "SELECT p.pid FROM pg_stat_progress_create_index p WHERE p.relid = to_regclass(${literal(nodes)}) " +
+            "OR (p.relid IS NULL AND p.datname = current_database())"
+
+    /**
+     * A claim in the catalog, of the kind `CLAIM:` and the item's, which no listing reads; taken over where it is older
+     * than [CLAIM_STALE_SECONDS] and no online build is under way on the node table ([onlineBuildsQuery]), as a session
+     * that holds it is building, or between its statements.
+     */
+    override fun buildClaim(spec: SchemaItemSpec): BuildClaim {
+        val key = "kind = ${literal(CLAIM + spec.kind.name)} AND label = ${literal(spec.label)} AND properties = ${literal(json(spec.properties))}"
+        val take = """
+            INSERT INTO $catalog AS c (kind, label, properties, details)
+            VALUES (${literal(CLAIM + spec.kind.name)}, ${literal(spec.label)}, ${literal(json(spec.properties))}, jsonb_build_object('at', clock_timestamp()::text))
+            ON CONFLICT (kind, label, properties) DO UPDATE SET details = EXCLUDED.details
+            WHERE (c.details ->> 'at')::timestamptz < clock_timestamp() - interval '$CLAIM_STALE_SECONDS seconds'
+              AND NOT EXISTS ($onlineBuildsQuery)
+            RETURNING c.details ->> 'at'
+        """.trimIndent()
+        return BuildClaim(take, "DELETE FROM $catalog WHERE $key AND details ->> 'at' = CAST(${'$'}at AS text) RETURNING kind")
+    }
+
+    /**
+     * The index of [spec] an online build left invalid, dropped by the name this version makes it under, which is the
+     * invalid one's: as before [completeIndex] builds an index again, and as after a uniqueness constraint's online build
+     * the data refuses (#382), which leaves its unique index invalid under the name, where `IF NOT EXISTS` would pass over it.
+     *
+     * Dropped only where it is invalid with no build of it under way, as the listing gives it [INVALID] ([statusOf]), and
+     * still invalid once its table is held: another session may have dropped it since it was listed, and built it again
+     * online, which is invalid too until it is done. One being built is left, and the ensure waits for that build in the
+     * listing: a lock queued behind the build would hold up every read and write of the graph's nodes until it ended, and
+     * the block's snapshot would hold up the build's last phase, which waits for older snapshots, a deadlock. A
+     * `DROP INDEX CONCURRENTLY` would wait for that build and then drop a valid index that holds the data unique. The cost
+     * is that reads and writes of the graph's nodes wait while the block holds the table, which is only for the drop of an
+     * invalid index, or for no time where there is none.
+     */
+    override fun droppedIncomplete(spec: SchemaItemSpec): List<DdlStatement> {
+        val name = madeObjectName(spec)
+        return listOf(
+            DdlStatement.Text(
+                statement(
+                    """
+                    DO ${'$'}incomplete${'$'}
+                    DECLARE
+                        v_table regclass;
+                    BEGIN
+                        SELECT x.indrelid::regclass INTO v_table FROM pg_index x WHERE x.indexrelid = to_regclass(${literal(name)}) AND ${statusOf("x")} = ${literal(INVALID)};
+                        IF v_table IS NOT NULL THEN
+                            EXECUTE 'LOCK TABLE ' || v_table || ' IN ACCESS EXCLUSIVE MODE';
+                            IF EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass(${literal(name)}) AND NOT indisvalid) THEN
+                                DROP INDEX $name;
+                            END IF;
+                        END IF;
+                    END
+                    ${'$'}incomplete${'$'}
+                    """
+                )
+            )
+        )
+    }
+
+    override fun forgottenUnbuilt(item: CatalogItem): String = statement("DELETE FROM $catalog WHERE ${recordOf(item)} AND to_regclass(object_name) IS NULL")
+
+    /** The name the index of [spec], an index or a uniqueness constraint, is made under. */
+    private fun madeObjectName(spec: SchemaItemSpec): String = when (spec) {
+        is IndexSpec -> madeName(spec)
+        is UniquenessConstraintSpec -> objectName(UNIQUE, listOf(spec.label) + spec.properties)
+    }
+
+    /**
+     * [statement] without `CONCURRENTLY`, which a transaction refuses: a build or a drop that blocks writes while it runs.
+     * Only a statement that begins so is one: a label or a name holding the words elsewhere is left as it is.
+     */
+    override fun blocking(statement: DdlStatement): DdlStatement? {
+        val text = (statement as? DdlStatement.Text)?.statement ?: return null
+        val verb = listOf("CREATE UNIQUE", "CREATE", "DROP").firstOrNull { text.startsWith("$it INDEX CONCURRENTLY ") } ?: return null
+        return DdlStatement.Text("$verb INDEX " + text.removePrefix("$verb INDEX CONCURRENTLY "))
     }
 
     override fun dropIndex(item: CatalogItem): List<DdlStatement> = forgotten(item)
@@ -386,7 +505,8 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
     override fun createConstraint(spec: ConstraintSpec): List<DdlStatement> = when (spec) {
         is UniquenessConstraintSpec -> {
             val name = objectName(UNIQUE, listOf(spec.label) + spec.properties)
-            statements("CREATE UNIQUE INDEX IF NOT EXISTS $name ON ${over(spec.label, spec.keys)}", recorded(spec, name))
+            // Online, as an index is (#382): a build the data refuses leaves it invalid, which the planner drops.
+            statements("CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS $name ON ${over(spec.label, spec.keys)}", recorded(spec, name))
         }
     }
 
@@ -434,16 +554,19 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * object of [objects], recorded or not, with what it is: its `type` (`relkind`), and of an index its `table`, whether
      * it is `unique`, its access `method`, the text of each of its `columns`, its predicate (`where`), as Postgres
      * writes them, and its operator classes (`opclasses`), which `store.schema` reads to tell another item under the name ([org.drivine.cypher.store.schema.ItemForm]).
+     * A record whose index is invalid has a `status` ([recordStatus]): [BUILDING] while a build of it is under way, and
+     * [INVALID] where none is. So has such an index among the objects, recorded or not: a build under way, or cut short,
+     * before its record was written leaves none.
      */
     private fun listed(kinds: String, objects: List<String>): String = if (objects.isEmpty()) """
-        SELECT jsonb_build_object('kind', kind, 'label', label, 'properties', properties::jsonb, 'name', name, 'details', details)
+        SELECT jsonb_build_object('kind', kind, 'label', label, 'properties', properties::jsonb, 'name', name, 'details', details, 'status', $recordStatus)
         FROM $catalog c
         WHERE kind IN ($kinds)
           AND (object_name IS NULL OR to_regclass(object_name) IS NOT NULL)
         ORDER BY label, properties
     """.trimIndent() else """
         SELECT listed FROM (
-            SELECT 0 AS part, label, properties, jsonb_build_object('kind', kind, 'label', label, 'properties', properties::jsonb, 'name', name, 'details', details) AS listed
+            SELECT 0 AS part, label, properties, jsonb_build_object('kind', kind, 'label', label, 'properties', properties::jsonb, 'name', name, 'details', details, 'status', $recordStatus) AS listed
             FROM $catalog c
             WHERE kind IN ($kinds)
               AND (object_name IS NULL OR to_regclass(object_name) IS NOT NULL)
@@ -452,7 +575,8 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
                    jsonb_build_object('object', o.relname, 'type', o.relkind, 'table', t.relname, 'unique', i.indisunique, 'method', a.amname,
                                       'columns', (SELECT jsonb_agg(pg_get_indexdef(i.indexrelid, k, true) ORDER BY k) FROM generate_series(1, i.indnatts) k),
                                       'where', pg_get_expr(i.indpred, i.indrelid, true),
-                                      'opclasses', (SELECT jsonb_agg(oc.opcname ORDER BY k.n) FROM unnest(i.indclass::oid[]) WITH ORDINALITY AS k(oid, n) JOIN pg_opclass oc ON oc.oid = k.oid))
+                                      'opclasses', (SELECT jsonb_agg(oc.opcname ORDER BY k.n) FROM unnest(i.indclass::oid[]) WITH ORDINALITY AS k(oid, n) JOIN pg_opclass oc ON oc.oid = k.oid),
+                                      'status', ${statusOf("i")})
             FROM pg_class o
             LEFT JOIN pg_index i ON i.indexrelid = o.oid
             LEFT JOIN pg_class t ON t.oid = i.indrelid
@@ -461,6 +585,21 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         ) l
         ORDER BY part, label, properties
     """.trimIndent()
+
+    /** The `status` of the record's index, as [statusOf] gives it: null where it is valid, or the record names none. */
+    private val recordStatus = """(SELECT ${statusOf("x")} FROM pg_index x WHERE x.indexrelid = to_regclass(c.object_name))"""
+
+    /**
+     * The `status` of the index of [index], a `pg_index` row: null where it is valid; [BUILDING] where it is invalid and a
+     * build of it is under way, an online build that isn't done; and [INVALID] where it is invalid and none is, a build cut
+     * short, or failed. Postgres hides which index another role's build is of (its `index_relid` reads null), so any build
+     * in this database whose index is hidden is taken as maybe this one's: an ensure that waits on it waits for that build.
+     */
+    private fun statusOf(index: String): String =
+        "CASE WHEN $index.indisvalid THEN NULL " +
+            "WHEN EXISTS (SELECT 1 FROM pg_stat_progress_create_index p WHERE p.index_relid = $index.indexrelid " +
+            "OR (p.index_relid IS NULL AND p.datname = current_database())) THEN ${literal(BUILDING)} " +
+            "ELSE ${literal(INVALID)} END"
 
     override fun listIndexesQuery(kind: SchemaItemKind): String = listed(literal(kind.name), objectKinds(kind))
 
@@ -487,14 +626,39 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         const val VECTOR = "v"
         const val FULLTEXT = "t"
 
+        /** How an index is begun: online, and only where there is none under its name. */
+        const val CREATE_INDEX = "CREATE INDEX CONCURRENTLY IF NOT EXISTS"
+
+        /**
+         * The `status` the listing gives a record whose index is invalid and not being built: an online build of it was cut
+         * short, or failed, and no statement reads it.
+         */
+        const val INVALID = "INVALID"
+
+        /** What a [buildClaim]'s kind begins with, before the item's: no item's kind does. */
+        const val CLAIM = "CLAIM:"
+
+        /** How old a [buildClaim] is taken over at: a build's default timeout (`PlanRequest.DEFAULT_BUILD_TIMEOUT_MILLIS`). */
+        const val CLAIM_STALE_SECONDS = 60
+
+        /**
+         * The `status` the listing gives a record, or an index among the objects, whose index another session is building
+         * online: invalid until the build is done, when it is valid, or [INVALID] where the data refuses it or it is cut
+         * short. An ensure waits for the build and reads how it ended, rather than take it as made or drop it (#382).
+         */
+        const val BUILDING = "BUILDING"
+
         /**
          * What the node table's comment says of a store this version made. A store an earlier version made has its functions
          * made again when it is ensured: 9 finds a node by its id's JSON (#245), and 10 keeps the function of temporal arithmetic
          * (drivine4j#418), whose body changes with the compiler's: a change of the DDL bumps it (`store.yaml`'s `generated`), as
          * 11 does, the function cutting a duration's quotients with `div` (drivine-cypher-spec#275), the `_held` function made beside it
-         * (drivine4j#421), and the `_list_key` function a sort calls (drivine-cypher-spec#284).
+         * (drivine4j#421), and the `_list_key` function a sort calls (drivine-cypher-spec#284); 12 keys an unlink's targets with a
+         * text id marked apart from a temporal value or a number that reads alike (drivine-cypher-spec#391); 14 works out
+         * `duration.between` and its units in the function of temporal arithmetic too, which every `+` and `-` of temporal values
+         * calls (drivine-cypher-spec#448).
          */
-        const val VERSION = "drivine:11"
+        const val VERSION = "drivine:14"
 
         /** The function the store of the graph [graph] keeps that works out a temporal value's sort key: see [temporalKey]. */
         fun temporalKeyName(graph: String) = "${graph}_temporal_key"

@@ -1,19 +1,16 @@
 package org.drivine.cypher.sql
 
+import org.drivine.cypher.store.ValueLayout
 import org.drivine.DrivineInternalApi
-import org.drivine.cypher.json.JsonNode
-import org.drivine.cypher.json.ArrayNode
-import org.drivine.cypher.json.DecimalNode
-import org.drivine.cypher.json.ObjectNode
 import org.drivine.cypher.CompilerException
 import org.drivine.cypher.ast.RelationshipPattern
 import org.drivine.cypher.json.CypherEncoder
-import org.drivine.cypher.json.CypherJson
 import org.drivine.cypher.store.PostgresSql
+import org.drivine.cypher.store.StoreValues
+import org.drivine.cypher.api.Store
 import org.drivine.cypher.store.ddl.PostgresDdl
 import org.drivine.cypher.store.Stamps
 import com.ionspin.kotlin.bignum.decimal.BigDecimal
-import org.drivine.cypher.json.jvmDoubleText
 import org.drivine.cypher.json.sha256
 import org.drivine.cypher.store.schema.SqlText
 
@@ -39,34 +36,17 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     // The constructor drivine4j's compiler had, kept so that what was compiled against it still links.
     constructor(graph: String) : this(graph, null)
 
-    override fun literalJson(value: Any?) = "CAST(${literal(written(value))} AS jsonb)"
+    override fun literalJson(value: Any?) = "CAST(${literal(parameterText(value))} AS jsonb)"
 
     override fun parameterJson(marker: String, text: String?) = "CAST($marker AS jsonb)"
 
-    override fun parameterText(value: Any?): String = written(value)
-
     /**
-     * [value] as JSON text, each float in it that is a whole number written out in full with a fraction, `10000000.0`: as
-     * Java writes it, `1.0E7`, `jsonb` reads it as the whole number 10000000, which is then read back as an integer.
+     * [value] as JSON text, as the store layout holds it ([StoreValues.text], which a library's save writes too, but not widened:
+     * a list the statement stores is widened as it writes it, #377): each float
+     * in it that is a whole number written out in full with a fraction, `10000000.0`, which `jsonb` keeps a float. NaN and
+     * the infinities are the numbers that stand for them (see the class), which a statement that writes refuses first.
      */
-    private fun written(value: Any?): String {
-        val tree = CypherJson.valueToTree(value, encoder)
-        return CypherJson.writeValueAsString(wholeFloats(tree), plainDecimals = true, encoder = encoder)
-    }
-
-    /**
-     * [node] with each float in it that is a whole number a decimal of one place, `10000000.0`, from its shortest decimal: the
-     * double's exact value, `999999999999999983222784.0` for `1e24`, is no number Postgres works out or reads as that float. NaN
-     * and the infinities are the numbers that stand for them: see the class.
-     */
-    private fun wholeFloats(node: JsonNode): JsonNode = when {
-        (node.isDouble || node.isFloat) && !node.doubleValue().isFinite() -> DecimalNode(standIn(node.doubleValue()), standInText(node.doubleValue()))
-        (node.isDouble || node.isFloat) && node.doubleValue().let { it.isFinite() && it == kotlin.math.round(it) } ->
-            wholePlain(jvmDoubleText(node.doubleValue())).let { DecimalNode(BigDecimal.parseString(it), it) }
-        node is ObjectNode -> node.apply { properties().toList().forEach { (key, value) -> set<JsonNode>(key, wholeFloats(value)) } }
-        node is ArrayNode -> node.apply { (0 until size()).forEach { set(it, wholeFloats(get(it))) } }
-        else -> node
-    }
+    override fun parameterText(value: Any?): String = StoreValues.postgres(value, encoder)
 
     override fun parameterCount(marker: String) = "CAST($marker AS bigint)"
 
@@ -115,7 +95,7 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         if (!nonFinite) super.jsonEquals(x, y) else shared(x, y) { (a, b) -> "($a = $b AND NOT ${holdsNaN(a)})" }
 
     /** As [jsonEquals] where the value given is or holds NaN or an infinity: no other is equal to NaN as JSON. */
-    override fun givenEquals(x: String, y: String, given: Any) = if (!nonFinite || !holdsNonFinite(given)) super.givenEquals(x, y, given) else jsonEquals(x, y)
+    override fun givenEquals(x: String, y: String, given: Any) = if (!nonFinite || !holdsNonFinite(given, encoder)) super.givenEquals(x, y, given) else jsonEquals(x, y)
 
     override fun integral(json: String) = shared(json) { (x) -> "(jsonb_typeof($x) = 'number' AND ($x #>> '{}') ~ '^-?[0-9]+$')" }
 
@@ -257,6 +237,9 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     override fun elements(json: String, alias: String) = "jsonb_array_elements($json) WITH ORDINALITY $alias (item, item_no)"
 
+    /** `jsonb_array_elements` fails for a value that is no list: a text, a number or a truth value is read as a list of it (#457). */
+    override fun oneAsList(json: String) = shared(json) { (x) -> "CASE WHEN jsonb_typeof($x) IN ('string', 'number', 'boolean') THEN jsonb_build_array($x) ELSE $x END" }
+
     override fun itemAt(json: String, index: Int) = "($json -> $index)"
 
     override fun listSize(json: String) = "jsonb_array_length($json)"
@@ -267,6 +250,35 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     override fun nullItem(json: String, entries: Boolean): String =
         if (entries) "EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof($json) = 'object' THEN $json END) ni WHERE ${nullItem("ni.value", false)})"
         else shared(json) { (x) -> "(jsonb_typeof($x) = 'array' AND $x @> '[null]')" }
+
+    /** PL/pgSQL works out an expression that reads no table without a query of its own. */
+    override fun containerGuard(json: String) = "jsonb_typeof($json) IN ('array', 'object')"
+
+    /**
+     * A map is no tag where its kind isn't a tag's word or its text no text; a list's items read in one pass, its kinds counted
+     * apart, whole and fractional numbers one, a tag by its kind. A map of properties has its first such value's number.
+     */
+    override fun unstorableItem(json: String, entries: Boolean): String {
+        fun tag(x: String) = "COALESCE($x ->> '${ValueLayout.KIND}' IN ($tagWords) AND jsonb_typeof($x -> '${ValueLayout.TEXT}') = 'string', false)"
+        fun item(x: String) = "CASE jsonb_typeof($x) WHEN 'object' THEN CASE WHEN ${tag(x)} THEN 0 ELSE $UNSTORABLE_MAP END " +
+            "WHEN 'array' THEN (SELECT CASE WHEN bool_or(jsonb_typeof(ui) = 'array' OR jsonb_typeof(ui) = 'object' AND NOT ${tag("ui")}) THEN $UNSTORABLE_NESTED " +
+            "WHEN COUNT(DISTINCT CASE jsonb_typeof(ui) WHEN 'object' THEN ui ->> '${ValueLayout.KIND}' WHEN 'null' THEN NULL ELSE jsonb_typeof(ui) END) > 1 THEN $UNSTORABLE_MIXED ELSE 0 END " +
+            "FROM jsonb_array_elements($x) ui) ELSE 0 END"
+        return if (!entries) item(json)
+        else "CASE WHEN jsonb_typeof($json) = 'object' THEN COALESCE((SELECT uc.c FROM (SELECT ${item("ue.value")} AS c FROM jsonb_each($json) ue) uc WHERE uc.c > 0 LIMIT 1), 0) ELSE 0 END"
+    }
+
+    /**
+     * A list's numbers each a float, where they are all numbers and one is a float: `jsonb` keeps a number's text, so a float
+     * is one written with a fraction or an exponent (as [StoreValues.postgres] writes each), and a whole number is made one by
+     * its text with `.0`, as a float that is a whole number is held. A map of properties has each of its values so.
+     */
+    override fun widenedNumbers(json: String, entries: Boolean, keys: Set<String>): String =
+        if (entries) "CASE WHEN jsonb_typeof($json) = 'object' THEN (SELECT COALESCE(jsonb_object_agg(we.key, ${widenedNumbers("we.value", false, keys)}), '{}'::jsonb) FROM jsonb_each($json) we) ELSE $json END"
+        else "CASE WHEN jsonb_typeof($json) = 'array' AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements($json) wn WHERE jsonb_typeof(wn) <> 'number') " +
+            "AND EXISTS (SELECT 1 FROM jsonb_array_elements($json) wf WHERE CAST(wf AS text) ~ '[.eE]') " +
+            "THEN (SELECT jsonb_agg(CASE WHEN CAST(wi.v AS text) ~ '[.eE]' THEN wi.v ELSE to_jsonb(CAST(CAST(wi.v AS text) || '.0' AS numeric)) END ORDER BY wi.n) " +
+            "FROM jsonb_array_elements($json) WITH ORDINALITY wi (v, n)) ELSE $json END"
 
     /**
      * The pairs of [x]'s and [y]'s items, and of their items', at any depth, walked together: a list's by place, a map's by key, where
@@ -376,11 +388,30 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
      * kinds sorted after texts, went through three tests before its own value, and a sort of 100,000 numbers to its first 100
      * took a fifth as long again as one of texts (#284). A map that is no tag is itself, as `jsonb` orders it.
      */
-    override fun sortKey(json: String) = shared(json) { (x) ->
-        "ROW(CASE jsonb_typeof($x) WHEN 'string' THEN '\"\"'::jsonb " +
-            "WHEN 'object' THEN CASE WHEN ${tagKind(x)} IS NOT NULL THEN jsonb_build_object('k', ${tagRank(x, "0") { "$it" }}, 's', COALESCE($x -> 's', $x -> 'v')) ELSE $x END " +
-            "WHEN 'array' THEN CAST(${flatListKey(x)} AS jsonb) " +
-            "ELSE ${nullIfJsonNull(x)} END, ${codePointText(x)})"
+    override fun sortKey(json: String) = sortKey(json, ranked = false)
+
+    /**
+     * [sortKey] where the statement leaves the kind open (drivine4j#307): each value with where its kind comes, as [kindOrder]
+     * ranks them, ahead of it, as the list `[rank, value]`, so values of several kinds sort as Cypher sorts them, a map, a list,
+     * the temporal kinds, a text, a truth value, a number, where `jsonb` sorts a text first and a number before a truth value.
+     * `jsonb` compares lists of one length item by item, so the rank decides first. In the one `CASE` over the kind that
+     * [sortKey] reads already, and not a second order term: an extra test of the kind in an order of 100,000 rows to its first
+     * 100 took a fifth as long again (#284). JSON's null is SQL's, ranked nowhere, so it ties with SQL's null still (#500).
+     */
+    override fun openSortKey(json: String) = listOf(sortKey(json, ranked = true))
+
+    /** [sortKey], each value with [ranked] the list of its kind's rank and itself: see [openSortKey]. */
+    private fun sortKey(json: String, ranked: Boolean) = shared(json) { (x) ->
+        fun rank(rank: String, value: String) = if (ranked) "jsonb_build_array($rank, $value)" else value
+        val text = if (ranked) "'[3, \"\"]'::jsonb" else "'\"\"'::jsonb"
+        // Ranked, a tag's rank is its kind's already, so only its sort key follows it.
+        val tag = if (ranked) "jsonb_build_array(${tagRank(x, "0")}, COALESCE($x -> 's', $x -> 'v'))"
+        else "jsonb_build_object('k', ${tagRank(x, "0") { "$it" }}, 's', COALESCE($x -> 's', $x -> 'v'))"
+        "ROW(CASE jsonb_typeof($x) WHEN 'string' THEN $text " +
+            "WHEN 'object' THEN CASE WHEN ${tagKind(x)} IS NOT NULL THEN $tag ELSE ${rank("1", x)} END " +
+            "WHEN 'array' THEN ${rank("2", "CAST(${flatListKey(x)} AS jsonb)")} " +
+            (if (ranked) "WHEN 'boolean' THEN jsonb_build_array(4, $x) WHEN 'number' THEN jsonb_build_array(5, $x) END" else "ELSE ${nullIfJsonNull(x)} END") +
+            ", ${codePointText(x)})"
     }
 
     /**
@@ -410,12 +441,12 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         "ROW(CASE WHEN jsonb_typeof($x) = 'string' THEN '\"\"'::jsonb ELSE ${nullIfJsonNull(x)} END, ${codePointText(x)})"
     }
 
-    override fun add(a: String, b: String, given: Pair<Any?, Any?>) =
+    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean) =
         "CASE WHEN jsonb_typeof($a) = 'number' AND jsonb_typeof($b) = 'number' THEN ${scalar("${number(a)} + ${number(b)}")} " +
             "WHEN jsonb_typeof($a) = 'array' AND jsonb_typeof($b) = 'array' THEN $a || $b " +
             "WHEN jsonb_typeof($a) = 'array' THEN $a || jsonb_build_array($b) " +
             "WHEN jsonb_typeof($b) = 'array' THEN jsonb_build_array($a) || $b " +
-            "WHEN jsonb_typeof($a) IN ('string', 'number') AND jsonb_typeof($b) IN ('string', 'number') THEN to_jsonb(${summedText(a, given)} || ${summedText(b, given.second to given.first)}) END"
+            "WHEN ${textSummed("jsonb_typeof($a)", "jsonb_typeof($b)", truths)} THEN to_jsonb(${summedText(a, given)} || ${summedText(b, given.second to given.first)}) END"
 
     /** The side [json] of a `+` whose sides the statement gives as [given], this side first, as text: see [summedText]. */
     private fun summedText(json: String, given: Pair<Any?, Any?>) = summedText(json, given.first, given.second, { "($it #>> '{}')" }, ::asText)
@@ -528,7 +559,8 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         "trim" -> "to_jsonb(btrim(${text(json)}))"
         "tostring" -> "to_jsonb(${asText(json)})"
         // NaN and the infinities, where the statement is given one, as Java casts them to a long, as Neo4j does: 0, and the long's ends.
-        "tointeger" -> if (!nonFinite) "to_jsonb(trunc(${numeric(json)}))" else shared(numeric(json)) { (n) ->
+        // A truth value is 1 or 0.
+        "tointeger" -> if (!nonFinite) "to_jsonb(trunc(${numeric(json, truths = true)}))" else shared(numeric(json, truths = true)) { (n) ->
             "to_jsonb(CASE $n WHEN 'NaN' THEN 0 WHEN 'Infinity' THEN ${Long.MAX_VALUE} WHEN '-Infinity' THEN ${Long.MIN_VALUE} ELSE trunc($n) END)"
         }
         // A text that names NaN or an infinity, as Java reads it, is that float, where the statement may work one out (#545),
@@ -555,12 +587,13 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
      *
      * Where [cypher], either is read as [textAsFloat] reads it. `toInteger`'s is not: Neo4j fails a text past a long's range,
      * and `numeric`'s failure is the nearer (drivine4j#694). Any other text is null, though Neo4j reads some of them
-     * (drivine4j#696).
+     * (drivine4j#696). Where [truths], true is 1 and false 0, as `toInteger` reads them.
      */
-    private fun numeric(json: String, cypher: Boolean = false) = shared(json) { (x) ->
+    private fun numeric(json: String, cypher: Boolean = false, truths: Boolean = false) = shared(json) { (x) ->
         "CASE WHEN jsonb_typeof($x) = 'number' THEN ${number(x)} WHEN ($x #>> '{}') ~ ${literal(NUMERIC_TEXT)} " +
             "THEN ${if (cypher) textAsFloat("$x #>> '{}'") else "CAST($x #>> '{}' AS numeric)"} " +
             (if (cypher) "WHEN ($x #>> '{}') ~ ${literal(CYPHER_NUMBER_TEXT)} THEN ${textAsFloat("btrim($x #>> '{}', $CYPHER_SPACE_CHARS)")} " else "") +
+            (if (truths) "WHEN jsonb_typeof($x) = 'boolean' THEN CASE WHEN $x = 'true'::jsonb THEN 1 ELSE 0 END " else "") +
             "END"
     }
 
@@ -593,8 +626,9 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     /** A statement that reads only: one that writes would store the number that stands for one, and fails as `numeric` does. */
     override fun nonFiniteWorkedOut(writes: Boolean) = !writes
 
-    override fun refuseNonFiniteWrite(parameters: Map<String, Any?>) =
-        throw CompilerException(NON_FINITE_WRITE.formatted("NaN or an infinity", "Postgres's `jsonb`"))
+    override fun refuseNonFiniteWrite(parameters: Map<String, Any?>) {
+        parameters.values.firstNotNullOfOrNull { StoreValues.nonFiniteRefusal(Store.POSTGRES, it, encoder) }?.let { throw CompilerException(it) }
+    }
 
     override fun page(skip: String?, limit: String?) = listOfNotNull(skip?.let { "OFFSET $it" }, limit?.let { "LIMIT $it" })
 
@@ -683,20 +717,59 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     override fun storedArithmetic(operator: String, x: String, y: String) = "$storedArithmetic('$operator', $x, $y)"
 
     /**
+     * A `+` or `-` of temporal values is the store's function's call: inline, the planner costs its SQL high enough to compile it
+     * with JIT, which took minutes and gigabytes over a thousand rows (drivine-cypher-spec#448). The call costs little to plan and
+     * about as much to run, and makes nothing as the statement runs, so it is read in a transaction that only reads, and on a standby.
+     */
+    override val routesTemporalArithmetic get() = true
+
+    override fun storedArithmeticCalled(sql: String) = "$storedArithmetic(" in sql
+
+    /** Kept apart by `OFFSET 0`, which Postgres merges no subquery past, as [boundSelect] keeps its own. */
+    override fun fenced(query: String) = "SELECT * FROM (\n${indent(query)}\n) kept OFFSET 0"
+
+    /**
      * Flags the pattern opens with, `(?i)`, are put before the anchors, where Postgres reads them, after `p`: a dot
      * matches no line break, as Java's does, unless the pattern says `(?s)`. The anchors are `\A` and `\Z`, the text's
      * start and end, which `(?m)` leaves as they are: it lets the pattern's own `^` and `$` match at a line break.
      * Postgres's `s` and `m` each undo the other, so the two together end in `w`, which keeps both. Java's `\z`, the
      * text's end, is Postgres's `\Z`, which it has no `\z` for: an unescaped one is written so (#416). The pattern is held
      * between the anchors by a group that captures nothing, `(?:…)`, so its own groups keep their numbers, as a backreference
-     * reads them (#236).
+     * reads them (#236). Under `(?m)` each `^` of its own is written so that it matches no end of the text ([lineStarts]).
      */
     override fun matches(text: String, pattern: String) =
-        "($text ~ regexp_replace(regexp_replace(${javaEnds(pattern)}, '^(\\(\\?([a-z]+)\\))?(.*)\$', '(?p\\2)\\\\A(?:\\3)\\\\Z'), " +
+        "($text ~ regexp_replace(regexp_replace(${javaEnds(lineStarts(pattern))}, '^(\\(\\?([a-z]+)\\))?(.*)\$', '(?p\\2)\\\\A(?:\\3)\\\\Z'), " +
             "'^\\(\\?([a-z]*(s[a-z]*m|m[a-z]*s)[a-z]*)\\)', '(?\\1w)'))"
+
+    /**
+     * [pattern] with, where the flags it opens with have `m`, each `^` that anchors written `^(?!\Z)`: Java's `^` under
+     * `(?m)` matches at no end of the text, so nowhere in the empty one, and Postgres's does (#227). A `^` that is escaped,
+     * or in a character class, anchors nothing. A lookahead holds no group and no text, so nothing else of the match changes.
+     * A pattern the statement gives that has no such `^` is left as it is. In one worked out as the statement runs, a negated
+     * class that names no line break, as it is asked of it alone, is written to match one too, as [PatternWriter] writes a given one's (#504).
+     */
+    private fun lineStarts(pattern: String) =
+        if (patternGiven?.let(Patterns::mayAnchorLines) == false) pattern else shared(pattern) { (p) ->
+            val lines = "$p ~ '^\\(\\?[a-z]*m[a-z]*\\)'"
+            val classes = "$p ~ '\\[\\^' AND $p !~ '^\\(\\?[a-z]*s[a-z]*\\)'"
+            val (test, piece) = if (patternGiven != null) lines to "CASE WHEN m[1] = '^' THEN '^(?!\\Z)' ELSE m[1] END" else
+                "($lines OR $classes)" to "CASE WHEN m[1] = '^' AND $lines THEN '^(?!\\Z)' WHEN m[1] LIKE '[^%' AND $classes AND chr(10) ~ m[1] THEN '(?:' || m[1] || '|\\n)' ELSE m[1] END"
+            "CASE WHEN $test THEN (SELECT string_agg($piece, '' ORDER BY o) " +
+                "FROM regexp_matches($p, CASE WHEN $p ~ '^\\(\\?[a-z]*x[a-z]*\\)' THEN ${literal("($TOKEN_X)")} ELSE ${literal("($TOKEN)")} END, 'g') WITH ORDINALITY x (m, o)) ELSE $p END"
+        }
 
     /** [pattern] with each `\z` that no backslash escapes written `\Z`, Postgres's end of the text. */
     private fun javaEnds(pattern: String) = "regexp_replace($pattern, '(^|[^\\\\])((\\\\\\\\)*)\\\\z', '\\1\\2\\\\Z', 'g')"
+
+    /**
+     * `\b`, `\B`, `\v`, `\H` and `\V`, which Postgres reads as something else; `\x61b`, where it reads every digit, and `\0141`,
+     * where it reads three; `\c` before what isn't `@` or a capital; half of a surrogate pair; `\Z` but at the end; and a class that holds another, but POSIX's, or an intersection: [PatternWriter].
+     */
+    override fun misreadComputed(text: String) = "$text ~ ${literal(Patterns.POSTGRES_MISREAD)}"
+
+    override val patternDialect = PatternWriter.Dialect.POSTGRES
+
+    override fun textOfMarker(marker: String) = "CAST($marker AS text)"
 
     override fun holdsBackreference(text: String) = "($text ~ ${literal(Patterns.BACKREFERENCE)})"
 
@@ -706,6 +779,11 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
      */
     override fun split(text: String, separator: String) = shared(text, separator) { (t, s) ->
         "CASE WHEN $s IS NOT NULL THEN CASE WHEN $t = '' THEN jsonb_build_array($t) ELSE to_jsonb(string_to_array($t, NULLIF($s, ''))) END END"
+    }
+
+    /** A null separator cuts the text at each character, as in [split]. */
+    override fun spaced(text: String, replacement: String) = shared(text, replacement) { (t, r) ->
+        scalar("CASE WHEN $t = '' THEN $r ELSE $r || array_to_string(string_to_array($t, CAST(NULL AS text)), $r) || $r END")
     }
 
     override fun reverseText(text: String) = "reverse($text)"
@@ -867,12 +945,24 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
             noLength + "ELSE $text END"
     }
 
+    override fun failed(failure: String) = "to_jsonb($failure)"
+
     /**
      * A text that is no whole number, cast to one: Postgres fails with the text in its message. Joined by `concat`, which
      * is stable, not immutable, so the planner does not work out a failure of constants alone before any row, as it
      * works out an immutable `||` and cast in a branch of a CASE no row takes: `round(1.5, -2)` over no rows.
      */
     override fun failure(message: String, value: String) = "CAST(concat(${literal("$message ")}, $value) AS integer)"
+
+    /**
+     * [failure] with an empty text read out of [of] beside it: `concat` keeps an `IF` or a `CASE` from working out a failure
+     * of constants, but not the planner's estimate of a comparison, which works out a stable function of constants in each
+     * branch of a `CASE` whose test it can't: a relationship's properties matched against `1 / n.i` failed every row, in a
+     * `MERGE` and an `OPTIONAL MATCH`, where no truth value was read (drivine-cypher-spec#399). Read out of the row, it is not
+     * a constant, so it is worked out only where a row takes its branch; it is no volatile function, which would keep the
+     * comparison from an index.
+     */
+    override fun failureOf(message: String, text: String, of: String) = "CAST(concat(${literal("$message ")}, $text, left(CAST($of AS text), 0)) AS integer)"
 
     override fun raise(message: String) = "RAISE EXCEPTION USING MESSAGE = ${literal(message)};"
 
@@ -936,6 +1026,16 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         private val JAVA_INFINITY = INFINITY_NAME.replace("""\s""", JAVA_SPACE)
         private val JAVA_NEGATIVE_INFINITY = NEGATIVE_INFINITY_NAME.replace("""\s""", JAVA_SPACE)
 
+        /**
+         * A piece of a regular expression as Postgres reads it, one of which is every `^` that anchors, and none any other `^`:
+         * an escape, `\cX`'s character with it, a character class, with what it names, `[:alpha:]`, `[.-.]` and `[=a=]`, and
+         * its own escapes, or one character.
+         */
+        private const val TOKEN = """\\c.|\\.|\[\^?\]?(?:\[:[a-z]+:\]|\[\.\]?[^\]]*\.\]|\[=\]?[^\]]*=\]|\\c.|\\[^c]|[^\]\\])*\]|."""
+
+        /** [TOKEN] under the flag `x`, where a `#` starts a comment, which a `[` in it opens no class in. */
+        private const val TOKEN_X = "#[^\\n]*|$TOKEN"
+
         /** An exponent of [EXPONENT_BOUND] or more, its sign kept as its first group, 0s before it allowed. */
         private const val LARGE_EXPONENT = """([eE][+-]?)0*[1-9][0-9]{4,}"""
 
@@ -979,7 +1079,7 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         private val NEGATIVE_INFINITY_TEXT: String by lazy { NEGATIVE_INFINITY.toPlainString() }
 
         /** The text of the number [standIn] gives [value]. */
-        private fun standInText(value: Double): String = when {
+        internal fun standInText(value: Double): String = when {
             value.isNaN() -> NOT_A_NUMBER_TEXT
             value > 0 -> INFINITY_TEXT
             else -> NEGATIVE_INFINITY_TEXT
@@ -1000,7 +1100,7 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         }
 
         /** The number a statement given [value], NaN or an infinity, writes for it: see the class. */
-        private fun standIn(value: Double): BigDecimal = when {
+        internal fun standIn(value: Double): BigDecimal = when {
             value.isNaN() -> NOT_A_NUMBER
             value > 0 -> INFINITY
             else -> NEGATIVE_INFINITY

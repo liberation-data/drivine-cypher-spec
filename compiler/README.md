@@ -54,9 +54,10 @@ a relationship or a list of them hold each one tagged:
 - a relationship as `{"$t": "relationship", "type": "...", "properties": {...}}`.
 
 A host reads tags only in those columns. Every other column holds what compiling untyped gives, so a map there with a
-`$t` key of its own is a map, and a node one query of a `UNION` gives in a `value` column is its properties. A temporal value is its ISO text until liberation-data/drivine-cypher-spec#161. After that it's
-`{"$t": "datetime", "v": "..."}` and the like: the tag scheme is agreed with #161's, and output stays a contract apart
-from how the store keeps a value. A path is still refused (#163). A node held in a map or a list the statement builds
+`$t` key of its own is a map, and a node one query of a `UNION` gives in a `value` column is its properties. A temporal
+value is its tag (#161), which a typed read (`read` with `"typed": true`, or `ValueLayout.readValue(value, typed = true)`
+of a host's own maps and lists) gives as `{"$t": "datetime", "v": "..."}` and the like, its kind and canonical text, so
+a host tells it from a text (liberation-data/drivine-cypher-spec#483). A path is still refused (#163). A node held in a map or a list the statement builds
 comes back as its properties (#164). Each library decodes the rows itself. Untyped, a statement compiles byte for byte
 as it did before, and the corpus checks that.
 
@@ -133,8 +134,8 @@ Values are plain JSON, tagged only where JSON, or a host's reading of it, loses 
 | a whole number (Long, or past a Long a big integer) | a JSON integer: `2` |
 | a float | `{"$float": "2.0"}` (or `{"$float": 2}`), or in a request a JSON number with a fraction or an exponent (`2.5`, `1e-7`). A host whose JSON writer drops a whole float's fraction (JavaScript writes `2.0` as `2`) tags its floats |
 | NaN, the infinities | `{"$float": "NaN"}`, `{"$float": "Infinity"}`, `{"$float": "-Infinity"}` |
-| a temporal value | `{"$temporal": "DATE", "text": "2026-11-07"}`: `DATE`, `LOCAL_TIME`, `TIME`, `LOCAL_DATE_TIME`, `DATE_TIME` or `DURATION`, and its ISO 8601 text. Untagged, its ISO text is a text: as in Neo4j, it is equal to no temporal value the statement makes and is not ordered beside one (`date('2026-11-07') = $d` is false for `"2026-11-07"`) |
-| bytes | `{"$bytes": "<base64>"}` |
+| a temporal value | `{"$temporal": "DATE", "text": "2026-11-07"}`: `DATE`, `LOCAL_TIME`, `TIME`, `LOCAL_DATE_TIME`, `DATE_TIME` or `DURATION`, and its ISO 8601 text, refused by name where it is no value of its kind, an offset with seconds (`-00:44:30`) among them, which the store layout holds none of ("A value given as a DATE_TIME isn't one: …"; a JVM caller's java.time value too). Untagged, its ISO text is a text: as in Neo4j, it is equal to no temporal value the statement makes and is not ordered beside one (`date('2026-11-07') = $d` is false for `"2026-11-07"`) |
+| bytes | `{"$bytes": "<base64>"}`, bound as the list of their signed values, `[1, 2, -1]`, as the store layout holds them |
 | a map with a key that starts with `$` | `{"$map": {"$key": …}}` |
 
 The values bound come back the same way, except that every float is tagged, whole or not: `{"$float": "2.0"}`,
@@ -195,7 +196,7 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
 
 Over JSON it is the same entry, `CompileJson.compile` (`compile`, `drivine_compile`): a request with `search` in place of
 `cypher` is a search, and one that gives more than one of `cypher`, `search`, `searchIndex`, `vector`, `settings`,
-`fragment`, `read`, `temporalKey`, `layout`, `expand`, `write`, `storeStatements`, `schemaPlan` and `idSql` is an error.
+`fragment`, `read`, `temporalKey`, `layout`, `expand`, `write`, `rewrite`, `storeStatements`, `schemaPlan` and `idSql` is an error.
 
 ```json
 {"store": "postgres", "graph": {"name": "g"},
@@ -247,10 +248,58 @@ gives the query vector's `size`, as only embeddings of that size are measured. `
 index in its catalog, the index of the label searched (`partitionLabel`'s, or the root's first): on Postgres and Oracle
 the `dimensions` it was made for, null where none is made, and on a graph
 engine its `name` where it isn't `<label>_<property>_vector`. A nearest search goes through the index only where it was
-made for the vector's size; a search among ids goes through any index made. `among` is `{ids, idProperty, threshold}`, each id
-searched once however often it is given, as drivine4j's `loadNearestAmong` searches them. On a SQL store the embedding, and an among search's
-`idProperty`, are read at the key store layout 2 holds the property under, `$$e` for a name `$e` that begins with `$`
-(`ValueLayout.escape`), as the DDL's index reads it.
+made for the vector's size; a search among ids with `searchK` goes through any index made, and one without measures
+every pair. `among` is
+`{ids, idProperty, threshold, neighbours}`, each id searched once however often it is given, as drivine4j's
+`loadNearestAmong` searches them. On a SQL store each id is its JSON as the node holds it, as a lookup by id is given it:
+the roots are found as that lookup finds them, through the index over the id (`IdSql.hasIdIn`), each joined to its place
+by the index's own expressions, and each id is read back as `IdSql.keyText` reads it, a temporal id as its tag's text
+(drivine4j#868). On a graph engine each id is the value the node holds, bound as a lookup by id binds it (over JSON
+a text, a number, `true` or `false`, or a tagged float or temporal value), so an id of any kind is found, and a number's is
+not found by its text (#422). There `1` and `1.0` are one id, as `=` has them, kept at its first place.
+
+`neighbours` is `AmongNeighbours.All`, every other root (as when it's left out), or `AmongNeighbours.After`, only the roots
+after each root in the ids, so each pair comes back once, under the root given first (#406). The direction is kept before
+each root's `topK` are cut, so no pair is lost to the cut when a root's nearest all come before it. The module compares no
+two ids: it keeps a root's neighbours by their places among the ids, so the library gives the ids in its id type's own
+order (numbers by value, text by code point, temporals by time), and every store agrees.
+
+- **Exact without `searchK`.** With no `searchK`, `All` or `After`, every pair of the roots is measured, through no index,
+  even where one is made (#408). The answer is exact, and its cost grows with the square of the number of ids.
+  - On a SQL store each root's place comes from the bound ids' own order (`WITH ORDINALITY`, `FOR ORDINALITY`,
+    `json_each`'s key). `All` keeps every other root; for `After` a pair is kept where the neighbour's place is after the
+    root's.
+  - On a graph engine, each root is unwound with its place. In a subquery of its own, it measures the roots at every other
+    place (`All`), or only those whose places come after its own (`After`), and keeps its best `topK`. So a statement holds
+    a root's `topK` rows at a time, never every pair.
+  - The ids are read through a variable bound once, `_ids`, never from the parameter at each pair: Memgraph copies a
+    parameter at each row that reads it: a search of 1000 ids for each pair once took 9.8 s reading the parameter, and
+    2.3 s reading the variable (#415). Neo4j and FalkorDB take either alike.
+  - The graph engines' scores come from each engine's own function of two embeddings: Neo4j's `vector.similarity.cosine`
+    and `vector.similarity.euclidean`; Memgraph's `vector_search.cosine_similarity`, and by Euclidean a sum in Cypher, as
+    Memgraph has no function for it; FalkorDB's `vec.cosineDistance` and `vec.euclideanDistance`.
+  - As on the SQL stores, a pair of two sizes has no score, and by cosine an embedding of no length is no seed and no
+    neighbour. FalkorDB has no size, norm or items of a stored vector, so it refuses a pair of two sizes, as its index
+    does; by cosine it tells one of no length by its text, `toJSON(e) =~ '.*[1-9].*'` (#409). A text of 1,536 floats takes
+    about 0.1 ms, so the places of the roots that have a length are kept first, each root's text made once. Of two
+    nodes of one id, one with a length, FalkorDB so measures both.
+- **Through the index with `searchK`.** With `searchK`, each root asks the index for its `searchK` nearest, where one is
+  made, and keeps those among the roots (for `After`, those after it). By cosine a root's
+  embedding is tested for a length as it is matched, so one of no length is no root: Neo4j's index refuses to be asked by
+  one, and Memgraph's and FalkorDB's give one as a neighbour (#409). A neighbour the index doesn't give a root is
+  missed, and the plan warns so: for `All` that a root's neighbours can be incomplete, for `After` that pairs can be
+  missed. SQLite makes no index, and measures every pair either way.
+
+Of two neighbours that score exactly alike, the one placed first among the ids comes first (#412): on a SQL store by each
+root's place, then its `nid`; on a graph engine by `_next` where every pair is measured; and through the index by
+each hit's place: the hits, and each root itself with its place, are grouped by node, so a hit that is a root has its
+place whatever kind its id is (each of them, where the engine takes two given ids for its one), and one that is none has none, and is left out (#422), one of the index's label alone too. No map keyed by the ids is bound, which
+a FalkorDB client wouldn't take (#416), and a row carries its root alone through the index's `CALL`, as Memgraph copies
+what a row carries there: 1000 ids with `searchK` 20 took 5.3 s with the map of their places, and take 0.2 s. Neo4j and FalkorDB score in float32, so
+two pairs that tie in exact arithmetic need not tie on every store: only an exact tie is decided so.
+
+On a SQL store the embedding, and an among search's `idProperty`, are read at the key store layout 2 holds the property
+under, `$$e` for a name `$e` that begins with `$` (`ValueLayout.escape`), as the DDL's index reads it.
 
 `plan` gives a `VectorPlan`, or a `Refusal` of a graph name the store can't take:
 
@@ -273,12 +322,20 @@ searched once however often it is given, as drivine4j's `loadNearestAmong` searc
   tests first, then its threshold, filters, projection and `LIMIT`. With a partition the index's name (FalkorDB's label)
   is bound, so one statement serves every partition.
 - A search among ids is the whole statement on every store, one row a root, `{seed, near}` (the column `result` on a SQL
-  store, `row` on a graph engine), `near` its `topK` neighbours as `{id, score}`, best first, none under the threshold.
-  By cosine, on a SQL store, a root whose embedding has no length is left out, as a seed and as a neighbour (#160).
+  store, `row` on a graph engine), `near` its `topK` neighbours as `{id, score}`, best first, none under the threshold. On a graph
+  engine each has its place too, `{seed, pos, near}` and `{id, pos, score}`: where its id is among the ids the statement binds,
+  counted from 0. `places` gives each id the library gave, a repeat too, that place, so the library tells which of its ids a row
+  is by the place, and compares no id: an engine can give one back as another value than was bound (FalkorDB a float in 15
+  digits, Memgraph a time in microseconds, a driver a duration of its own class).
+  By cosine a root whose embedding has no length is left out, as a seed and as a neighbour, on every store (#160, #409).
 - `parameters` are named `_cy_vec1`, `_cy_vec2`, …, with the compiler's reserved prefix. The query vector is not among
   them: `vector` names the parameter the library binds it as, as it binds a list, so a long vector doesn't pass through
-  the module. `indexK` is how many the index is asked for: `searchK`, or where it is left out `topK`, and among ids
-  `topK + 1`, as the index finds the root itself first (drivine4j's `loadNearestAmong`).
+  the module. `indexK` is how many the index is asked for: `searchK`, or where it is left out `topK` on a nearest search;
+  0 on a search among ids that measures every pair, which asks no index.
+- `timeoutMillis`, on FalkorDB, is the timeout the library runs the statement under, as `GRAPH.QUERY`'s `TIMEOUT`.
+  `VectorSearch.FALKORDB_AMONG_TIMEOUT_MILLIS`, 300 000, is given to a search among ids that measures every pair. It is a
+  ceiling, not a target: FalkorDB's image sets its legacy `TIMEOUT` to 1 s, which would end a search of a few hundred ids
+  that runs longer. Elsewhere it is null, and the statement runs as any does.
 
 Over JSON it is the same entry, `CompileJson.compile`: a request with `vector` in place of `cypher`.
 
@@ -288,7 +345,9 @@ Over JSON it is the same entry, `CompileJson.compile`: a request with `vector` i
 ```
 
 The answer is `{"sql": …, "parameters": {…}, "vector": …, "labelCheck": …, "indexK": …, "warnings": […]}`, with `cypher`
-in place of `sql` on a graph engine, or `{"refusal": …}`, or `{"error": …}` where the request is no request.
+in place of `sql` on a graph engine, `"timeoutMillis": …` after the warnings where the plan gives one, and on a graph
+engine's search among ids `"places": […]` last; or
+`{"refusal": …}`, or `{"error": …}` where the request is no request. An `among`'s `neighbours` is `"all"` or `"after"`.
 
 **Compiled Cypher.** The compiler compiles Neo4j's `CALL db.index.vector.queryNodes(index, k, vector) YIELD node, score`
 on each SQL store (liberation-data/drivine-cypher-spec#160) to the same candidates: `VectorSearch.candidates` writes them,
@@ -317,7 +376,15 @@ escaped (#217): 84 of the golden's entries were edited for it by a script. On Or
 layout 2 names its objects, `<graph>_v2_…` for drivine4j's `<graph>_v_…`, edited in each entry that names it. And the 168
 SQL entries of a nearest search by cosine were edited by a script to leave out a stored embedding of no length, as
 Neo4j's cosine index does, and the 40 of a search among ids by cosine to leave out a root with one (#160), which drivine4j
-at that commit does not. No other edit was made. `VectorSearchGoldenTest` checks
+at that commit does not. The 70 SQL entries of a search among ids were edited by a script to read each root's place
+among the ids and break a tie of two scores by place, then `nid`, and Neo4j's and Memgraph's 32 to bind each id's place as a
+map (#412). The graph engines' 48 were then edited by a script to find each hit's place by its node, the later parameters
+numbered back, to filter no hit by label, as one that is no root has no place, and to bind no map (#422, #416). The 70 SQL entries of a search among ids were then edited by a script to find each root
+through the index over its id (`IdSql.hasIdIn`, on Oracle hinted `NO_COALESCE_SQ`), join it to its place by the index's
+own expressions, the ids read as each id's JSON, and read each id back as `IdSql.keyText` reads it (drivine4j#868), on Oracle
+each id's JSON read as extended JSON (#474). The graph engines' 27 of a search among ids by cosine were then edited by a
+script to leave out a root whose embedding has no length (#409). The graph engines' 48 then gained each root's and each neighbour's place, `pos`, and
+leave a root out of its own hits, and through the index give a node of two given ids both places. No other edit was made. `VectorSearchGoldenTest` checks
 `plan`, and the JSON request, against each on every target, putting back on Oracle the document drivine4j selects beside
 each candidate's row before it compares.
 
@@ -467,13 +534,15 @@ of its own, so the three libraries read rows, key a temporal value and judge a g
   never rounds a whole number past 2^53 first (a fraction is read as a double, as the host's own reader would). The answer is `{"value": …}`: each temporal value's tag read as its text, and each map's
   keys unescaped (`$$k` read as `$k`), at any depth. A column that nests its arrays and objects more than 64 deep is an
   error, as a request is. With `"typed": true`, a tag is instead `{"$t": kind, "v": text}`, and a
-  map with a `$t` key of its own is `{"$t": "map", "v": …}`. `host.yaml`'s reads pin it.
+  map with a `$t` key of its own is `{"$t": "map", "v": …}`. `host.yaml`'s reads pin it. An infinity is answered as the
+  number SQLite writes for one, `9e999` or `-9e999`, which the host's JSON reader reads back as one.
 - **`temporalKey`** gives the sort key `s` of a temporal value's canonical text: `{"key": "…"}`, or null for a duration. A
   `v` that is not its kind's canonical text (`10:00` for a `localtime`, where it is `10:00:00`) is an error. A
   host writes it into a tag of its own (`{"$t", "v", "s"}`) where it builds a stored value itself. `host.yaml`'s keys pin it.
 - **`layout`** is asked on the graph's first connection, before anything is made in it: before the store's `ensuring` or `ddl` and the stamp's `prepare`, which make this layout's lock table, the evidence the verdict reads. A graph with no table of nodes yet is new, and asks nothing. It judges a graph by its stamps' layouts (as `readStamps` gives them), whether it holds a node other than
   Drivine's own (`foreignNodes`), and the objects `layoutObjects` listed. The engine is named as a stamp names it
-  (`POSTGRES`, not `postgres`), and a stamp's `layout` is a whole number, its text, or null. The answer is one of:
+  (`POSTGRES`, not `postgres`), and a stamp's `layout` is given as the store holds it: one that is no whole number from 1, or its text, or null, is
+  refused, naming it (#479). The answer is one of:
   - `{"verdict": "current"}`: use the graph;
   - `{"verdict": "stamp", "drops": [...], "assign": false, "parameters": {...}}`: run the drops, then `restampLayout` with
     the parameters, then read the stamps back, list the objects again, and ask again. Where `assign` is true, the graph has no stamp to give the layout:
@@ -486,10 +555,41 @@ of its own, so the three libraries read rows, key a temporal value and judge a g
   (`<TemporalArithmeticFunction.postgres(drivine)>`) written out as the module makes it: `store.yaml` holds the function of
   temporal arithmetic by its marker (drivine4j#418), so a runner expands each statement before it compares.
 - **`write`** takes a value as a request's parameters give one, each temporal value marked
-  `{"$temporal": "DATE", "text": "2024-01-01"}`, and gives it as the store layout holds it, `{"value": …}`: each temporal
-  value its tag `{"$t", "v", "s"}`, and each map key that begins with `$` with one more `$` before it, at any depth (#107).
-  It is what drivine4j writes a parameter, its save plan and a node's properties through, so a host writes them as the
-  other libraries do, with no writer of its own.
+  `{"$temporal": "DATE", "text": "2024-01-01"}`, and the store, `{"write": <value>, "store": "postgres"}`, and gives the
+  JSON text that store's layout holds it as, spliced in as it is, `{"value": …}` (#107, #329): each temporal value its tag
+  `{"$t", "v", "s"}`, each map key that begins with `$` with one more `$` before it, at any depth, and bytes the list of
+  their signed values, `[1, 2, -1]`, as a graph engine holds them. Each float is the store's own: on Postgres a whole one
+  with its fraction, `10000000.0`; on Oracle every one extended JSON's double, `{"$numberDouble": "1.5"}`, NaN and the
+  infinities `"NaN"`, `"Infinity"` and `"-Infinity"`, so a host parses what it writes there as extended JSON; on SQLite an
+  infinity `9e999` or `-9e999`. A list of numbers that holds a float and a whole number, at any depth, has each of its
+  numbers a float, `[1, 2.5]` is `[1.0, 2.5]`, as Neo4j stores it (#377). A float the store holds as no number, Postgres's
+  NaN and infinities and SQLite's NaN, is `{"error": …}`, with the message a statement that writes is refused with. `store` is `postgres`, `oracle` or `sqlite`, and
+  required: left out, or a graph engine's, it is an error. It is exactly the text a compiled statement that writes stores of
+  the value (`StoreValues.text` on the JVM; each compiler's parameters are spelled as it spells them but not widened, as a
+  statement may read one, and a list given to be stored is widened as the statement writes it), so a library's save plan
+  and a node's properties are held as `CREATE` holds them, and as the other libraries hold them, with no writer of its own.
+  `host.yaml`'s "Values a save writes" pins it.
+- **`rewrite`** takes a row of a layout-1 store, a node's or a relationship's `props` as the store gives their text
+  (Postgres's `props::text`, SQLite's text, Oracle's `JSON_SERIALIZE(props EXTENDED)`), the store, the node's labels or the
+  relationship's type, and what the migration is told of the properties' kinds,
+  `{"rewrite": "{\"born\":\"2024-03-15\"}", "store": "sqlite", "labels": ["Person"], "declarations": [{"label": "Person", "property": "born", "kind": "date"}]}`,
+  and gives the row as layout 2 holds it (#256): `{"value": …, "changed": true, "changes": [{"property": "born", "change":
+  "temporal"}], "invalid": [...]}`, the value spliced in as it is, exactly what `write` gives of the values the row holds,
+  but that a list of whole and fractional numbers is kept as it was, not widened: a row is written only for a change declared, so widened it would be so in some rows and not others.
+  A row is written only where `changed`; each of `invalid` is a declared value that is none of its kind, kept as it was,
+  with why. A kind is a temporal kind's word, `float` or `bytes`; declarations of one label's property as two kinds are an
+  error. `LayoutMigration.rewrite` on the JVM. The spec's README, "Migrating a store's layout", says what is rewritten, and
+  `migrate.yaml` pins it.
+
+- **`migrate`** runs a store's migration from layout 1 to layout 2 (#256) a round at a time, as `schemaPlan` runs a plan:
+  `{"migrate": {"store": "postgres", "graph": "g", "start": {"declarations": [...], "batchSize": 1000, "dryRun": false,
+  "keepInvalid": false}}}` (any of them left out: no declarations, and these defaults; a key a start doesn't know is
+  refused), then `{"migrate": {"store": …, "graph": …, "resume": <state>, "outcomes": [<outcome>, …]}}`, each
+  answered `{"run": [<action>, …], "state": <state>}` or `{"done": <report>}`. An action is `{"type": "query" | "execute",
+  "statement", "parameters", "purpose"}`, `{"type": "transaction", "statements": [<execute>, …]}`, `{"type": "prepare"}`,
+  `{"type": "lock", "statement"}` or `{"type": "assignStamp"}`; an outcome `{"type": "rows", "rows": [...]}`, `{"type": "ran"}` or `{"type": "failed",
+  "message"}`. `LayoutMigrator` on the JVM. The spec's README, "The migration's run", says what each step does and what
+  the host owes it.
 
 ### The store's own statements and the schema plan
 
@@ -511,7 +611,12 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     in `probes`, by each compiler flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`), the statement
     that finds whether the session may call the functions the flag names, and in `noFunction`, the Oracle error numbers that
     mean it may not (904, 942, 1031, 6575).
-    A library compiles with every flag it may call (drivine4j#808, #811);
+    A library compiles with every flag it may call (drivine4j#808, #811); and `session`, the statements a library runs once
+    on each connection as it opens it, before any other, so text is compared and sorted by its code points whatever the
+    session's `NLS_COMP` and `NLS_SORT` (`["ALTER SESSION SET NLS_COMP = BINARY NLS_SORT = BINARY"]`, #372); and
+    `labelled`, the query that lists the graph's labelled indexes, one JSON row each of `kind`, `label` and `properties`,
+    as `store.yaml`'s `catalog` pins it: a library tells the compiler each one's label and first property as
+    `indexedProperties`, so a key equality in a statement is read through the index (drivine4j#805);
   - `stamp` and `marker`, the statements of each node's stamp and of the schema marker, as `marker.yaml` pins them, each with
     the `constraint` that keeps one, after `prepare`.
 
@@ -547,13 +652,21 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
   made over the property (`store/IndexKey`), so the index answers it, and a temporal id's tag is equal only to the same
   value's (`IdSql`):
   - `hasId` (`alias`, `key`, `json`, the SQL of the id's JSON as the host binds it);
-  - `hasIdIn` (`alias`, `key`, `parameter`, the SQL of a JSON array of each id's JSON text, `["\"a\"", "1"]`, and on
-    SQLite `nodes`, the node table, and `labels`);
-  - `keyText`, a temporal id's tag read as its text, as a write plan keys a node; `property`; and `hasProperty`, each with
-    `alias` and `key`.
+  - `hasIdIn` (`alias`, `key`, `parameter`, the SQL of a JSON array of each id's JSON text, `["\"a\"", "1"]`, which Oracle
+    reads as extended JSON, as a float is written, and on SQLite `nodes`, the node table, and `labels`);
+  - `keyText`, a temporal id's tag read as its text; `planKey`, the key a write plan keys a node by, a text id marked `t:` so it
+    keys apart from a temporal value or a number that reads alike (drivine-cypher-spec#391); `property`; and `hasProperty`,
+    each with `alias` and `key`;
+  - `planKeyOf` (`json`, an id's JSON as the store's layout holds it), the key a library sends for an id in a write plan's
+    `ids` and `held`, as `planKey` reads it back, answered `{"key": "…"}`: a text marked `t:`, a temporal tag its `v`, a truth
+    value its word, and a number on Postgres as `numeric`'s text, on Oracle as the plain digits `JSON_VALUE` reads (a float
+    held as extended JSON's double too), and on SQLite as its JSON as written; the stamp is no id, and `planKey` refuses it;
+  - `hasLabels` (`alias`, `labels`, a list of the node's labels), the test a lookup by its id makes of each label beside
+    `hasId`: on Postgres and SQLite each as the label's partial index is made, so the labelled index answers the lookup, and
+    on Oracle each by its text, as its index over the id is no label's; `1 = 1` for no labels.
 
   Each key is given as the node holds it, escaped where it begins with `$`; the stamp's key is its column, and is refused as an
-  id. `json` and `parameter` are written into the SQL as given, in the host's own placeholder; on Oracle and SQLite `json` is
+  id. Each label is given as the node holds it, and is written into the SQL escaped, a quote in it too. `json` and `parameter` are written into the SQL as given, in the host's own placeholder; on Oracle and SQLite `json` is
   written more than once, so a host binds it by name (`:id`, not `?`).
 
   ```json
@@ -571,8 +684,8 @@ A library's object manager writes its own SQL, and asks for the parts of it that
 ```
 
 - `fragment` gives one of `condition`, `value` or `order`, an order with `descending` (false where left out), and `variables`: each a row of the library's SQL, `{"node": "<alias>", "labels": [...]}` or `{"relationship": "<alias>"}`. An alias ends with `_`, as none the compiler gives its own rows does, so a subquery the fragment writes doesn't take the library's row for one of its own (`n1`, `x`): another is refused. A node's columns are the table of nodes' (`nid`, `labels`, `props`, `stamp`); a relationship's, the table of relationships'.
-- A node's `labels` are those the library matched it by. An equality of its property with a value is then written with the index of that label and property, where the store's indexes are a label's: Oracle's, for the properties the graph's `indexedProperties` names. Postgres's and SQLite's indexes answer it without them.
-- The answer is `{"terms": [...], "parameters": {...}, "nonFinite": false, "hints": [...]}`, on Oracle with `storedFunctions` as a statement's answer has it. `hints` are the optimizer hints the library's query that holds the terms puts in its outermost `SELECT` (`SELECT /*+ … */`), on Oracle, `NO_JSON_TABLE_TRANSFORM` always, as a statement that compares a property, reads a list item by its place or reads the graph's tables twice is planned with it, and the library's query reads them beside the fragment's own reads, in a FROM the module doesn't see (without it Oracle 23 may give a comparison the wrong truth, or lose a row's label tests, #415); and `OPT_PARAM('_optimizer_use_feedback' 'false')` where a term tests a node's labels as one read by its key. None on Postgres and SQLite. A library puts in each it is given, as given. On Oracle each subquery a term or a statement reads in a condition, an `EXISTS`, an `IN (SELECT …)` or the count of a `COUNT { … }` or a quantifier, carries `NO_COALESCE_SQ` in its own `SELECT`, where alone it helps: Oracle 23.26 merged an `OR` of two of them wrongly and kept only the first one's rows (drivine-cypher-spec#252). A library writes no such hint itself, and keeps the terms' as they are. A `condition`'s term is for a `WHERE` to keep rows by: it may be false where Cypher's truth is null, as neither keeps the row, so a library never negates it in SQL, and writes `NOT` in the Cypher instead. A `value` is for the library's SQL to group or bind within it, not a column to read back (a statement's columns are, and Oracle re-encodes them as it returns them), nor to compare with SQL's operators, which compare as SQL does and not as Cypher does (temporal values, kinds): a `condition` compares. `typed` beside `fragment` is an error. `nonFinite` is a statement's: where it is true, a value the fragment gives may hold NaN or an infinity as a statement's rows do (`{"$numberDouble": "NaN"}`), and the library reads it back as it reads those. Each parameter `$p` is bound as `_cy_p`, to its JSON text, and on Oracle, where a property is compared with it by its class and key (`IndexKey.of`), as `_cyk_p`, to that key, and then as `_cy_p` only where the SQL reads it elsewhere (#287). A library binds what `parameters` holds beside its own, under those names, and no other, so it names the parameters of two fragments of one statement apart. `{"refusal": …}` is the compiler's refusal of the expression; a fragment that would call a function a statement declares before it is refused, as SQL a library writes declares none, and so is one that aggregates, as that SQL groups no rows for it, and one that calls `randomUUID()` within it (`toUpper(randomUUID())`), which a statement calls first, as a column of each row, so no subquery worked out once gives every row the same UUID: `randomUUID()` alone is called for each row.
+- A node's `labels` are those the library matched it by. An equality of its property with a value is then written with the index of that label and property, where the store's indexes are a label's: Oracle's, for the properties the graph's `indexedProperties` names. Postgres's and SQLite's indexes answer it without them. Only an equality the row must pass is written so, one of the condition's own conjuncts, not one within a subquery or a quantifier, which may stand under a `NOT` or beside an `OR`; and each of its branches, the one that lets through a value the index holds no key of too, is true only of a node with each label whose index it reads (drivine-cypher-spec#373). `impliedLabels` gives those labels, by variable, `{"n": ["Person"]}`: every row the condition keeps carries them, so the library's query need not test them again. It is empty for a value, an order, and on Postgres and SQLite, whose indexes' tests hold for a node of any label. A library reads it, and doesn't look for a label's test in the terms' text.
+- The answer is `{"terms": [...], "parameters": {...}, "nonFinite": false, "hints": [...], "impliedLabels": {...}}`, on Oracle with `storedFunctions` as a statement's answer has it. `hints` are the optimizer hints the library's query that holds the terms puts in its outermost `SELECT` (`SELECT /*+ … */`), on Oracle, `NO_JSON_TABLE_TRANSFORM` always, as a statement that compares a property, reads a list item by its place or reads the graph's tables twice is planned with it, and the library's query reads them beside the fragment's own reads, in a FROM the module doesn't see (without it Oracle 23 may give a comparison the wrong truth, or lose a row's label tests, #415); and `OPT_PARAM('_optimizer_use_feedback' 'false')` where a term tests a node's labels as one read by its key. None on Postgres and SQLite. A library puts in each it is given, as given. On Oracle each subquery a term or a statement reads in a condition, an `EXISTS`, an `IN (SELECT …)` or the count of a `COUNT { … }` or a quantifier, carries `NO_COALESCE_SQ` in its own `SELECT`, where alone it helps: Oracle 23.26 merged an `OR` of two of them wrongly and kept only the first one's rows (drivine-cypher-spec#252). A library writes no such hint itself, and keeps the terms' as they are. A `condition`'s term is for a `WHERE` to keep rows by: it may be false where Cypher's truth is null, as neither keeps the row, so a library never negates it in SQL, and writes `NOT` in the Cypher instead. A `value` is for the library's SQL to group or bind within it, not a column to read back (a statement's columns are, and Oracle re-encodes them as it returns them), nor to compare with SQL's operators, which compare as SQL does and not as Cypher does (temporal values, kinds): a `condition` compares. `typed` beside `fragment` is an error. `nonFinite` is a statement's: where it is true, a value the fragment gives may hold NaN or an infinity as a statement's rows do (`{"$numberDouble": "NaN"}`), and the library reads it back as it reads those. Each parameter `$p` is bound as `_cy_p`, to its JSON text, and on Oracle, where a property is compared with it by its class and key (`IndexKey.of`), as `_cyk_p`, to that key, and then as `_cy_p` only where the SQL reads it elsewhere (#287). A library binds what `parameters` holds beside its own, under those names, and no other, so it names the parameters of two fragments of one statement apart. `{"refusal": …}` is the compiler's refusal of the expression; a fragment that would call a function a statement declares before it is refused, as SQL a library writes declares none, and so is one that aggregates, as that SQL groups no rows for it, and one that calls `randomUUID()` within it (`toUpper(randomUUID())`), which a statement calls first, as a column of each row, so no subquery worked out once gives every row the same UUID: `randomUUID()` alone is called for each row.
 
 **The forms a fragment takes** are those the three libraries' object managers write their filters, orders and seeks in, and no other (`FragmentForms`):
 
@@ -700,7 +813,7 @@ int drivine_host_version(void);               /* the host functions' version the
 A NULL request is answered as an empty one, with `{"error": …}`. `drivine_compile` gives NULL only where it can't allocate
 the answer. The answer is the host's to free, with `drivine_free` and nothing else, as the library allocates it.
 
-Each call stands alone, so a host may call it from several threads at once.
+Each call stands alone, so a host may call it from several threads at once. The parse caches every call shares are read one statement at a time, and the rest of a compile runs alongside the others. Before [#385](https://github.com/liberation-data/drivine-cypher-spec/issues/385), two calls at once could corrupt those caches.
 
 ### The SQLite extension
 
@@ -736,7 +849,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 | `drivine_regex_group(text, pattern, group)` | the text the group of that number matches where the pattern first matches (0 the whole match), as Postgres's `regexp_match` gives it; null where it matches nowhere, the group takes no part or is past the pattern's, or the text or pattern is null. A null group is 0; a negative one fails the statement. Deterministic. |
 | `drivine_regexp_replace(text, pattern, replacement)` | the text with each match replaced, `\1` in the replacement naming a group as Postgres's and Oracle's do, anything else itself; null where any is null. A match whose replacement names a group the pattern hasn't fails the statement, as Java's does. Deterministic. |
 | `drivine_temporal(operation, …)` | what compiled SQL works out of a timestamp, the text of a wall clock to the microsecond (`2024-03-15T10:30:00.000000`), as java.time works it out, by its operation: `local(text, kind)` and `utc(text, kind)`, the wall clock an ISO text of a kind (`DATE_TIME` …) reads, its offset (`Z`, `±hh:mm` or `±hhmm`; one with seconds is none) left out or moved to UTC; `extract(timestamp, field)`, `YEAR`, `MONTH`, `DAY`, `HOUR`, `MINUTE` or `NANOSECOND_OF_MINUTE` (no `SECOND`); `day_of_week(timestamp)`; `add_months(timestamp, months)`; `add_time(timestamp, days, seconds, nanos)`, added as Java's `plusDays`, `plusSeconds` and `plusNanos` add them; `months_between(from, to)`; `seconds_between(from, to)`, whole seconds, floored, and `nanos_between(from, to)`, the nanoseconds past them, 0 to 999,999,999, so the two are exact over the whole range of years; `truncate(timestamp, unit)`. Whole numbers each, but for the timestamps; a count given as a float or a text is read as a decimal rounded half away from zero. A timestamp it writes keeps the microsecond, cut, never rounded. Null where an argument after the operation is null; a text that is no temporal value fails the statement, naming it. Deterministic. |
-| `drivine_temporal_arithmetic(operator, x, y)` | Cypher's `x + y`, `x - y`, `x * y` or `x / y` where either is the tag of a temporal value read from the store, as JSON text, or a duration the statement scales by a number or two durations it adds or takes one from the other, which SQLite's SQL worked out in doubles (#262, #275), as Postgres and Oracle work it out by the function they keep (`TemporalArithmeticFunction`, drivine4j#418): a moment moved by a duration, as the inline SQLite SQL moves one, to the microsecond, and a moment or a duration of a nanosecond past the microsecond fails, naming it, as the inline SQL fails it (drivine4j#421), but for a date, which takes a duration's whole days alone; two durations added or taken away, and a duration times or divided by a number, exactly, each part to nine places; a duration divided by zero fails (`/ by zero`), as on the other stores. `x` and `y` are JSON texts or SQL numbers; null where either is null, SQL's or JSON's, and NaN or an infinity fails, as no number a duration is scaled by. A pair Cypher has no arithmetic of fails the statement, naming it, as does a date or a moment with a date moved past the year 9999 or before -9999, as the inline SQL fails (#263). The wasm build exports it as `temporalArithmetic(operator, x, y)`, a JSON text or null for each side, which throws where the function fails. Deterministic. |
+| `drivine_temporal_arithmetic(operator, x, y)` | Cypher's `x + y`, `x - y`, `x * y` or `x / y` where either is the tag of a temporal value read from the store, as JSON text, or a duration the statement scales by a number or two durations it adds or takes one from the other, which SQLite's SQL worked out in doubles (#262, #275), as Postgres and Oracle work it out by the function they keep (`TemporalArithmeticFunction`, drivine4j#418): a moment moved by a duration, as the inline SQLite SQL moves one: its timestamp to the microsecond, and the nanoseconds past it, the moment's and the duration's, beside it, carried into it where they come to one (#246), but for a date, which takes a duration's whole days alone; two durations added or taken away, and a duration times or divided by a number, exactly, each part to nine places; a duration divided by zero fails (`/ by zero`), as on the other stores. `x` and `y` are JSON texts or SQL numbers; null where either is null, SQL's or JSON's, and NaN or an infinity fails, as no number a duration is scaled by. A pair Cypher has no arithmetic of fails the statement, naming it, as does a date or a moment with a date moved past the year 9999 or before -9999, as the inline SQL fails (#263). The wasm build exports it as `temporalArithmetic(operator, x, y)`, a JSON text or null for each side, which throws where the function fails. Deterministic. |
 | `drivine_trunc(number)` | the number with its fraction cut off, a whole number where one holds it, as Postgres's and Oracle's `TRUNC` give it; a float within two units of its last place of a whole number is that whole number (SQLite's binary misses `33.001 * 1e6` by that much); past a whole number's range, the float. Null of null. Deterministic. |
 | `drivine_to_char(value, pattern)` | a timestamp in a pattern of `YYYY`, `MM`, `DD`, `HH24`, `MI`, `SS`, `IYYY`, `IW`, `DDD` and quoted text, its year signed before 0 (`-0044`), or a number in an `FM` pattern (`FM0000`, `FM9999999999990.999999999`), rounded half away from zero, as Postgres's and Oracle's `to_char` write those compiled SQL writes; null where either is null. Deterministic. |
 | `drivine_host_version()` | the version of these functions' forms, `SqliteFunctions.HOST_VERSION`, which a host checks: see below. Deterministic. |
@@ -840,6 +953,32 @@ through SQL, the throwing ones too, and then the C API by ctypes from the same p
 `function` step of the spec's `host.yaml` whose function the extension registers (`./gradlew hostSpecJson` writes the
 file as JSON, in `build/host`), and names those it doesn't register yet. CI runs it on Linux x64 and macOS, and the
 release runs it on each platform's installed wheel, Windows and Linux arm64 too, without `host.yaml`.
+
+### `=~`'s patterns
+
+A pattern of `=~` is Java's, as Neo4j reads it. SQLite's `REGEXP` is Java's too; Postgres and Oracle read many of Java's
+escapes and classes as something else, with no error. `PatternWriter` reads a pattern the statement gives, written or bound,
+and writes it as the store reads the same: a bound one is bound beside the parameter, at `_cyp_<name>`. One that needs nothing
+written over compiles as it is (drivine-cypher-spec#504, #506).
+
+- **Written over:** `\n`, `\t`, `\r`, `\f`, `\a`, `\e`, `\xhh`, `\x{h}`, `\uhhhh`, octal and `\cX`; `\Q…\E`; `\h`, `\v` and
+  `\R`; `\p{…}` by POSIX's names, of ASCII; an escape, a class and a quoted text in a class; a negated class over a line
+  break, `\b`, `\B`, `\Z` and `$` before the last line break on Postgres; and what `(?x)` skips.
+- **Refused as the statement is compiled**, by name, where the store has nothing that reads it so:
+  - on both, an intersection of classes (`&&`), a negated class within a class, a negated class that holds a negated one and
+    more (`[^\P{Alpha}b]`, and on Oracle `[^\Wa]`), `\p{…}` by another name, `\G`, `\X`, `\N`, `\b{…}`, U+0000 and half
+    of a surrogate pair, more than 100 classes within a class, and under `(?x)` a range with a space in it, a space after a class's `&`, between `(` and `?` or in an escape;
+  - on Oracle, `\b` and `\B`, `^` under `(?m)` but as the first character and `$` but as the last, or either beside an
+    alternative, a possessive quantifier, and a class written as alternatives (`[\s\S]`) or `\R` beside a backreference, besides its groups (#242), and a repeated `\R`.
+- **Refused as the statement runs**, in a pattern it works out (`$a + $b`, a property), which can't be written over:
+  - on Postgres, `\b`, `\B`, `\v`, `\H`, `\V`, `\xhh` before a third hexadecimal digit, `\0` before three octal ones, `\c` before
+    what isn't `@` or a capital, half of a surrogate pair, `\Z` but at the end, and a class that holds another, but POSIX's, or an intersection;
+  - on Oracle, `\b`, `\B`, `\n`, `\t`, `\r`, `\f`, `\a`, `\e`, `\x`, `\u`, `\0`, `\c`, `\p`, `\P`, `\h`, `\H`, `\v`, `\V`, `\R`,
+    `\Q`, `\G`, `\X` and `\N`; an escape in a class but `\\`; a class that holds another or an intersection; and `^` under
+    `(?m)` but as the first character, or `$` but as the last.
+- **Left as the stores read them:** `\w`, `\b` and `\d` over Unicode's letters and digits, POSIX's `[[:alpha:]]`, `.`, `^` and `$`
+  with `\n` the one line terminator (#505), and, in a pattern worked out, what `(?x)` skips, `$` before the last line break,
+  and on Oracle `(?m)^` over the empty text and a possessive quantifier.
 
 ### Regular expressions
 
@@ -1071,8 +1210,18 @@ The JVM is the oracle. `./gradlew jvmOracle` writes, into `build/oracle`:
   verdict each SQL store's compiler gives each value a write makes, by position and form.
 - `nesting.json`: the spec's `nesting.yaml` as JSON, which `NestingTableTest` reads on every target: the verdict
   each SQL store's compiler gives each nesting of a dropped variable, and the lists the cells are built from.
+- `rebinding.json`: the spec's `rebinding.yaml` as JSON, which `RebindingTableTest` reads on every target: the verdict
+  each SQL store's compiler gives each binding again of a variable from outside a subquery, and the lists the cells are
+  built from.
 - `plans.json`: the spec's `plans.yaml` as JSON, which `StorePlanTest` reads on every target: each case's rounds that
   `org.drivine.cypher.store.plan`'s planner must give on each store, the answers it is given back, and its report.
+- `declarations.json`: the spec's `declarations.yaml` as JSON, which `DeclarationsTest` reads on every target: each
+  case's catalogs and runtime items, which `PlanRequest.fromJson` must read and `PlanRequest.toJson` write back as pinned.
+- `migrate.json`: the spec's `migrate.yaml` as JSON, which `LayoutMigrationTest` reads on every target: each layout-1
+  row that `LayoutMigration.rewrite`, and the JSON request `rewrite`, must give as layout 2 holds it on each store, with
+  its changes and its invalid values, and the declarations `LayoutMigration.refusal` refuses.
+- `bulk.json`: the spec's `bulk.yaml` as JSON, which `BulkImportStatementsTest` reads on every target: the
+  statements of a bulk import that `org.drivine.cypher.store.bulk.BulkImportStatements` must give on each store.
 - `host.json`: the spec's `host.yaml` as JSON, which `HostSpecTest` reads on every target: the `function` steps the
   module's host functions (`org.drivine.cypher.host.HostFunctions`) must give. `./gradlew hostSpecJson` writes it alone,
   into `build/host`, for `nativeExtensionCheck`.

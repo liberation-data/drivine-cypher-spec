@@ -193,6 +193,14 @@ expect fun platformTree(value: Any): JsonNode?
 expect fun platformTemporal(value: Any): org.drivine.cypher.sql.Temporal?
 
 /**
+ * Whether [value], which is no type of Kotlin's the compiler reads itself, is of a class of the platform's own whose JSON every
+ * host writes alike and holds no float but those of its items: a collection, a map or an array of the platform's, a decimal, a
+ * temporal value or a UUID. Any other is the application's, which only the host's encoder says what is: see
+ * [org.drivine.cypher.store.StoreValues.holdsNonFinite].
+ */
+expect fun platformOwn(value: Any): Boolean
+
+/**
  * [value] as the JVM's `Double.toString` writes it, as Jackson writes a double: the JVM's own, and elsewhere
  * [org.drivine.cypher.number.DoubleText].
  */
@@ -220,7 +228,8 @@ fun sha256(bytes: ByteArray): ByteArray = Sha256.digest(bytes)
  * A host's own writing of the values it gives the compiler as JSON, asked before the compiler's own of each value that is
  * not already a tree: null leaves the value to the compiler. drivine4j gives its Jackson mapper's, so that a value is
  * written as drivine4j has always written it, an object of the application's among them. A compiler is given one when it
- * is made, and it is asked only while that compiler compiles: no host shares one with another.
+ * is made, and it is asked only while that compiler compiles: no host shares one with another. It may be asked of one value
+ * more than once, and of a parameter the statement never reads, so a host gives an iterator's items as a list.
  */
 @DrivineInternalApi
 fun interface CypherEncoder {
@@ -244,17 +253,20 @@ object CypherJson {
      * [value] as a tree. [encoder], where given, is asked first of each value in it that is not already a tree, and its
      * tree taken where it gives one: see [CypherEncoder].
      */
-    @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
     fun valueToTree(value: Any?, encoder: CypherEncoder? = null): JsonNode {
         if (value is JsonNode) return value
         fun valueToTree(value: Any?) = valueToTree(value, encoder)
-        // A temporal value is its tag, and a map's keys are escaped, as the store layout holds them, whatever the host's encoder
-        // would write: a map or a list that holds either is walked here, each item asked of the encoder (see ValueLayout).
+        // A temporal value is its tag, a map's keys are escaped, and bytes are the list of their signed values, as the store
+        // layout holds them, whatever the host's encoder would write: a map or a list that holds any of them is walked here,
+        // each item asked of the encoder (see ValueLayout).
         temporalTag(value)?.let { return it }
         if (laidOut(value)) when (value) {
             is Map<*, *> -> return ObjectNode().apply { value.forEach { (k, v) -> set<JsonNode>(ValueLayout.escape(k.toString()), valueToTree(v)) } }
             is Iterable<*> -> return ArrayNode().apply { value.forEach { add(valueToTree(it)) } }
             is Array<*> -> return ArrayNode().apply { value.forEach { add(valueToTree(it)) } }
+            // As a graph engine holds bytes, and drivine4j's Neo4jObjectMapper writes them: [1, 2, -1], not base64 text, which
+            // the store would read back as a text (liberation-data/drivine-cypher-spec#329).
+            is ByteArray -> return ArrayNode().apply { value.forEach { add(LongNode(it.toLong())) } }
         }
         encoder?.tree(value)?.let { return it }
         return when (value) {
@@ -278,18 +290,17 @@ object CypherJson {
             is DoubleArray -> ArrayNode().apply { value.forEach { add(DoubleNode(it)) } }
             is FloatArray -> ArrayNode().apply { value.forEach { add(FloatNode(it)) } }
             is BooleanArray -> ArrayNode().apply { value.forEach { add(BooleanNode(it)) } }
-            // As Jackson writes a byte[]: its base64 text.
-            is ByteArray -> TextNode(kotlin.io.encoding.Base64.encode(value))
             is Enum<*> -> TextNode(value.name)
             else -> platformTree(value) ?: throw IllegalArgumentException("SPIKE: no JSON for a ${value::class.simpleName}")
         }
     }
 
     /**
-     * Whether [value], a map or a list, holds at any depth a temporal value or a map with a key that begins with `$`, which
-     * the store layout holds otherwise than a host's encoder writes them: see [valueToTree].
+     * Whether [value] is bytes, or a map or a list that holds at any depth a temporal value, bytes or a map with a key that
+     * begins with `$`, which the store layout holds otherwise than a host's encoder writes them: see [valueToTree].
      */
     private fun laidOut(value: Any?): Boolean = when (value) {
+        is ByteArray -> true
         is Map<*, *> -> value.keys.any { it.toString().startsWith('$') } || value.values.any { temporalTag(it) != null || laidOut(it) }
         is Iterable<*> -> value.any { temporalTag(it) != null || laidOut(it) }
         is Array<*> -> value.any { temporalTag(it) != null || laidOut(it) }
@@ -298,7 +309,10 @@ object CypherJson {
 
     /**
      * The tag of [value], where it is a temporal value, a [TemporalValue] or one of the platform's own temporal types, as the
-     * store layout holds one (see [ValueLayout]); null for any other value, and for one whose text is no value of its kind.
+     * store layout holds one (see [ValueLayout]); null for any other value. One whose text is no value of its kind, an offset
+     * with seconds among them (`-00:44:30`, as java.time writes a zone's local mean time), which the layout holds none of, is
+     * refused by name ([notOfItsKind]): written as its text, a parameter would be bound, and a save would store, a text, equal
+     * to no temporal value (liberation-data/drivine-cypher-spec#357). A value read from the store is a [JsonNode], never this.
      */
     fun temporalTag(value: Any?): JsonNode? {
         if (value == null || value is JsonNode) return null
@@ -310,9 +324,20 @@ object CypherJson {
             org.drivine.cypher.sql.Temporals.canonical(text, kind)
         } catch (e: IllegalArgumentException) {
             null
-        } ?: return TextNode(text)
+        } ?: throw org.drivine.cypher.CompilerException(notOfItsKind(kind, text))
         return ValueLayout.tag(kind, canonical)
     }
+
+    /**
+     * Why a value given as a temporal value of [kind], its text [text], is refused, as [temporalTag] refuses it: for an offset
+     * with seconds, that the store holds an offset to the minute.
+     */
+    internal fun notOfItsKind(kind: org.drivine.cypher.sql.Temporal, text: String): String =
+        "A value given as a ${kind.name} isn't one: $text" +
+            (if (kind.zoned && OFFSET_WITH_SECONDS.containsMatchIn(text)) " (the store holds an offset to the minute)." else ".")
+
+    /** An offset with seconds that a zoned text ends with: `-00:44:30`, `+024530`. */
+    private val OFFSET_WITH_SECONDS = Regex("[0-9][+-][0-9]{2}:?[0-9]{2}:?[0-9]{2}$")
 
     /** [value] as compact JSON text: as [encoder] writes it where it does (decimals written plain aside), else as its tree. */
     fun writeValueAsString(value: Any?, plainDecimals: Boolean = false, encoder: CypherEncoder? = null): String {

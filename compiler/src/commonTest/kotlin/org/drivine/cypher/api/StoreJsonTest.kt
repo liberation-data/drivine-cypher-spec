@@ -96,6 +96,24 @@ class StoreJsonTest {
     }
 
     @Test
+    fun oraclesLabelledIndexesQueryIsTheOneALibraryTellsTheCompilerOf() {
+        val got = answer("{\"storeStatements\": {\"store\": \"oracle\", \"graph\": \"g\"}}")["labelled"]!!
+        assertEquals(OracleDdl("g").labelledIndexesQuery(), got.textValue(), "on $target")
+        for (store in listOf("postgres", "sqlite", "neo4j")) {
+            assertTrue(answer("{\"storeStatements\": {\"store\": \"$store\", \"graph\": \"g\"}}")["labelled"] == null, "on $target, $store lists none")
+        }
+    }
+
+    @Test
+    fun oraclesSessionComparesTextByCodePointWhateverItsNlsSettings() {
+        val got = answer("{\"storeStatements\": {\"store\": \"oracle\", \"graph\": \"g\"}}")["session"] as ArrayNode
+        assertEquals(listOf("ALTER SESSION SET NLS_COMP = BINARY NLS_SORT = BINARY"), got.map { it.textValue() }, "on $target")
+        for (store in listOf("postgres", "sqlite", "neo4j")) {
+            assertTrue(answer("{\"storeStatements\": {\"store\": \"$store\", \"graph\": \"g\"}}")["session"] == null, "on $target, $store sets no session")
+        }
+    }
+
+    @Test
     fun eachSqlStoresDdlIsWhatStoreYamlPins() {
         // store.yaml's tables hold each statement with its generated functions marked: expanded, they are the store's own.
         val store = CypherJson.readTree(oracleFile("store.json"))
@@ -164,6 +182,8 @@ class StoreJsonTest {
             "{\"storeStatements\": {\"store\": \"postgres\"}}" to "A storeStatements request on postgres names its graph",
             "{\"storeStatements\": {\"store\": \"sqlite\", \"graph\": \"g\", \"stampParameters\": {\"storeId\": 1}}}" to "stampParameters gives storeId as text",
             "{\"storeStatements\": {\"store\": \"sqlite\", \"graph\": \"g\", \"markerParameters\": {\"scope\": \"s\", \"items\": \"\", \"appliedAt\": 1.5}}}" to "markerParameters gives appliedAt",
+            // 2^64 + 5: past a long's range, not read as its low 64 bits, 5 (#462).
+            "{\"storeStatements\": {\"store\": \"sqlite\", \"graph\": \"g\", \"markerParameters\": {\"scope\": \"s\", \"items\": \"\", \"appliedAt\": 18446744073709551621}}}" to "markerParameters gives appliedAt",
             "{\"storeStatements\": {\"store\": \"sqlite\", \"graph\": \"g\"}, \"cypher\": \"RETURN 1\"}" to "A request gives one of",
             "{\"storeStatements\": {\"store\": \"oracle\", \"graph\": \"1g\"}}" to OracleDdl.refusal("1g")!!,
             "{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\", \"stampParameters\": {\"storeId\": \"s\"}}}" to "stampParameters gives assignedAt as text",

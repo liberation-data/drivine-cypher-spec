@@ -154,6 +154,59 @@ class CompilerRefusalTest {
     }
 
     @Test
+    fun `size() of a map, a node or a relationship is refused, not given as null`() {
+        // Neo4j 2026.10.1: 22G03 "Type mismatch: expected String, Vector or List<T> but was Map", when it compiles the statement (#364).
+        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
+            listOf(
+                "RETURN size({a: 1, b: 2})",
+                "WITH {a: 1, b: 2} AS m RETURN size(m)",
+                "MATCH (n) WITH n, {a: 1} AS m SET n.p = size(m)",
+                "MATCH (n) WHERE size(n {.a}) > 0 RETURN n",
+                "RETURN SIZE({})",
+                "UNWIND [{a: 1}] AS m RETURN size(m)",
+                "MATCH (x:Nothing) WITH x {.a} AS m RETURN size(m)",
+                "UNWIND [{a: 1}] AS m CALL (m) { RETURN size(m) AS s } RETURN s",
+                "MATCH (x:Nothing) UNWIND [{a: 1}, {b: 2}] AS m RETURN [size(m)]",
+                "MATCH (n) UNWIND [{a: 1}, n {.a}] AS m WITH m RETURN size(m)",
+            ).forEach { cypher ->
+                val refused = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message!!
+                assertEquals("size() takes a list or a text, not a map, as in Neo4j.", refused)
+            }
+            listOf(
+                "MATCH (n) RETURN size(n)" to "a node",
+                "MATCH (n) WITH n AS m RETURN size(m)" to "a node",
+                "MATCH (x:Nothing)-[r]->() RETURN size(r)" to "a relationship",
+            ).forEach { (cypher, what) ->
+                val refused = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message!!
+                assertEquals("size() takes a list or a text, not $what, as in Neo4j.", refused)
+            }
+            // A map's value, a list or a text, and a map given as a parameter, known only as the statement runs, are compiled.
+            listOf(
+                "WITH {a: [1, 2]} AS m RETURN size(m.a)",
+                "WITH {a: 'xy'} AS m RETURN size(m.a)",
+                "RETURN size([{a: 1}])",
+                "WITH {a: 1} AS m WITH [1, 2] AS m RETURN size(m)",
+                // Of an UNWIND's map, Neo4j fails these only as each row runs, and not over no rows.
+                "UNWIND [{a: 1}, null] AS m RETURN size(m)",
+                "MATCH (x:Nothing) UNWIND [{a: 1}] AS m CREATE (:A {p: m})",
+                "MATCH (x:Nothing) WITH x {.a} AS m CREATE (:B {p: m})",
+                "CALL { UNWIND [{a: 1}] AS m RETURN m UNION RETURN 'xy' AS m } RETURN size(m)",
+                "UNWIND [{a: 1}] AS m RETURN m.a, keys(m)",
+                "MATCH ()-[r*1..2]->() RETURN size(r)",
+                "MATCH (x:Nothing) UNWIND [{a: 1}] AS m CREATE (:A {p: [m]})",
+                // An UNWIND of no maps, and a variable bound again as another value, are not refused as a map.
+                "UNWIND [] AS m RETURN size(m)",
+                "UNWIND [{a: 1}] AS m WITH 'xy' AS m RETURN size(m)",
+                "UNWIND [{a: 1}] AS m RETURN [m IN ['xy'] | size(m)]",
+            ).forEach { compiler.compile(it) }
+            // A pattern over an UNWIND's map is not refused here as a map used as a node: only as the compiler refuses an unwound item there.
+            val matched = assertThrows<CompilerException> { compiler.compile("MATCH (x:Nothing) UNWIND [{a: 1}] AS m MATCH (m) RETURN m") }.message!!
+            assertEquals("m is not a node, and is used as one in a pattern.", matched)
+            compiler.compile("RETURN size(\$m)", mapOf("m" to mapOf("a" to 1)))
+        }
+    }
+
+    @Test
     fun `round() compiles a precision below 0 or past 2147483647, written, negated or given, to fail on the row that rounds a number by it`() {
         // Neo4j reads the precision only when it rounds (#305), so none is refused when compiling, in both forms.
         listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
@@ -256,11 +309,20 @@ class CompilerRefusalTest {
                 assertThrows<CompilerException>(cypher) { compiler().compile(cypher, mapOf("k" to 1)) }.message,
                 cypher,
             )
-            // A value whose kind is known only when the row is read, a property, a parameter or an unwound item, is compiled, as
-            // Neo4j plans it; and so are null and the kinds each takes.
+            // A parameter given a value of another kind than AND, IN or a property takes is refused, as Neo4j 2026.10.2 refuses it
+            // when it plans the statement (Type mismatch for parameter: expected Boolean but was Integer, drivine4j#420).
+            for ((given, message) in listOf(
+                ("RETURN \$p AND true" to mapOf("p" to 1)) to "AND takes a truth value, not an integer, as in Neo4j.",
+                ("RETURN 1 IN \$p" to mapOf("p" to 1)) to "IN takes a list, not an integer, as in Neo4j.",
+                ("RETURN \$p.num" to mapOf("p" to 1)) to "An integer has no properties, as in Neo4j.",
+            )) {
+                val (statement, parameters) = given
+                assertEquals(message, assertThrows<CompilerException>(statement) { compiler().compile(statement, parameters) }.message, statement)
+            }
+            // A value whose kind is known only when the row is read, a property or an unwound item, is compiled, as Neo4j plans
+            // it; and so are null and the kinds each takes.
             listOf(
                 "MATCH (n) WHERE n.flag AND NOT n.other RETURN n" to emptyMap(),
-                "RETURN \$p AND true" to mapOf("p" to 1),
                 "MATCH (n) RETURN n.x.y, n.x[0], 1 IN n.x, range(0, n.x), properties(n.x)" to emptyMap(),
                 "UNWIND [{a: 1}] AS m RETURN m.a, m['a']" to emptyMap(),
                 "RETURN NOT null, null XOR true, null.num, null[0], [1, 2, 3][null], 1 IN null, properties(null)" to emptyMap(),
@@ -555,6 +617,27 @@ class CompilerRefusalTest {
                 "MATCH (a) CALL (a) { WITH a WHERE a.x > 1 RETURN a.x AS x } RETURN x",
                 "MATCH (a) CALL (a) { WITH DISTINCT a, 1 AS one ORDER BY a.x LIMIT 1 RETURN one } RETURN one",
             ).forEach { compiler.compile(it) }
+        }
+    }
+
+    @Test
+    fun `a procedure's YIELD of a variable bound already is refused as bound already with a WHERE as without one`() {
+        // Not in the spec yet (drivine4j#819): a procedure's WHERE is read as a WITH within its query, whose item is not a
+        // subquery binding a name from outside it, so it is refused as a CALL's item is, not as shadowing.
+        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
+            val store = compiler::class.simpleName
+            listOf(
+                "MATCH (label) CALL db.labels() YIELD label RETURN label",
+                "MATCH (label) CALL db.labels() YIELD label WHERE label <> 'x' RETURN label",
+                "MATCH (n) WITH n.name AS l CALL db.labels() YIELD label AS l WHERE l <> 'x' RETURN l",
+            ).forEach { cypher ->
+                val refused = assertThrows<CompilerException>("$store: $cypher") { compiler.compile(cypher) }.message!!
+                assertTrue(refused.endsWith("is bound already, so a CALL does not return or yield it, as in Cypher: name it with AS."), "$store: $cypher: $refused")
+            }
+            // Within a subquery that imports it, as shadowing, with a WHERE too, as Neo4j refuses it without one (its 42N07).
+            val cypher = "MATCH (m1:Movie) CALL (m1) { CALL db.labels() YIELD label AS m1 WHERE m1 <> 'x' RETURN m1 AS y } RETURN y"
+            val refused = assertThrows<CompilerException>("$store: $cypher") { compiler.compile(cypher) }.message!!
+            assertEquals("The variable m1 is shadowing a variable with the same name from the outer scope, as in Neo4j: rename it.", refused, "$store: $cypher")
         }
     }
 
@@ -929,5 +1012,28 @@ class CompilerRefusalTest {
             // refuses it, as it takes Items.ONE of each to be the same kind.
             refused("MATCH (p:Person) RETURN toString(collect(p.born) + collect(p.name))"),
         )
+    }
+
+    @Test
+    fun `a value read of a map or a list, a list bare, and a map set as properties, are no map written as a property`() {
+        // drivine4j#561: each stored by Neo4j 2026.10.1, as captured; refusals.yaml's "Map or list of lists written as a property"
+        // pins what it refuses. A map given as a parameter compiles, and fails as its row is written (#820, UnstorableGivenWriteTest).
+        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
+            listOf(
+                "MATCH (n) WITH n, {a: 1} AS m SET n.p = keys(m)",
+                "MATCH (n) WITH n, {a: 1} AS m SET n.p = [m.a, m.a]",
+                "MATCH (n) WITH n, [1, 2] AS l SET n.p = l",
+                "MATCH (n) WITH n, [1, 2] AS l SET n.p = [x IN l | x]",
+                "MATCH (n) SET n.p = CASE WHEN n.x > 1 THEN 1 ELSE 2 END",
+                "MATCH (n) SET n.p = [date('2024-01-02'), date('2024-01-03')]",
+                "MATCH (n) WITH n, {a: 1} AS m SET n += m",
+                "MATCH (n) WITH n, {a: 1} AS m SET n = m",
+                "MATCH (n) UNWIND [1, 2] AS m SET n.p = [m]",
+                "MATCH (n) WITH n, {a: 1} AS m FOREACH (m IN [1] | SET n.p = m)",
+                "MATCH (n) SET n.p = \$m",
+            ).forEach { cypher ->
+                runCatching { compiler.compile(cypher, mapOf("m" to mapOf("a" to 1))) }.exceptionOrNull()?.let { throw AssertionError("${compiler::class.simpleName}: $cypher: ${it.message}", it) }
+            }
+        }
     }
 }

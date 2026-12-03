@@ -117,6 +117,14 @@ class StoreMarkerTest {
             assertEquals(expected["delete"]!!.textValue(), statements.delete, "$id: delete")
             assertEquals(expected["scopes"]!!.textValue(), statements.scopes, "$id: scopes")
             assertEquals(constraint(id, ddl, SchemaMarker.CONSTRAINT), statements(expected["constraint"]!!), "$id: the marker's constraint")
+            // The turn an ensure of the marker's constraint takes to build it, where the store builds in turns (Postgres, #382; Oracle, drivine4j#777).
+            val claim = ddl.buildClaim(SchemaMarker.CONSTRAINT.made())
+            assertEquals(expected["claim"]?.textValue(), claim?.take, "$id: the marker's constraint's claim")
+            assertEquals(expected["release"]?.textValue(), claim?.release, "$id: the marker's constraint's release")
+            if (claim != null) assertEquals(listOf("at"), texts(expected["releaseParameters"]!!), "$id: a release binds when it was claimed alone")
+            assertEquals(expected["held"]?.textValue(), claim?.held, "$id: the marker's constraint's claims held")
+            // A take that marks its claim (Oracle) binds the mark alone.
+            assertEquals(if (claim?.taken == org.drivine.cypher.store.ddl.BuildClaim.Taken.RAN) listOf("at") else null, expected["claimParameters"]?.let(::texts), "$id: what a claim binds")
 
             val mark = expected["itemsMark"]!!.textValue()!!
             val bound = statements.mergeParameters("owner", "v1", "a\nb", 1_762_000_000_123L)
@@ -233,7 +241,10 @@ class StoreMarkerTest {
             val name = case["name"]!!.textValue()!!
             val id = case["store"]!!.textValue()!!
             val ddl = stores.getValue(id)
-            val stamps = case["stamps"]!!.map { stamp -> mapOf("layout" to stamp["layout"]?.takeUnless { it.isNull }?.longValue()) }
+            // Each layout as the store holds it, a number, a fraction or a text, as a host's reader gives it: one that is no layout is the verdict's to refuse (#479).
+            val stamps = case["stamps"]!!.map { stamp ->
+                mapOf("layout" to stamp["layout"]?.takeUnless { it.isNull }?.let { if (it.isTextual) it.textValue() else if (it.isIntegralNumber) it.longValue() else it.doubleValue() })
+            }
             val objects = case["objects"]?.map { mapOf("name" to it["name"]!!.textValue(), "type" to it["type"]?.textValue()) }.orEmpty()
             val verdict = StoreLayout.verdict(StoreStamp.engine(ddl), graph, stamps, case["foreignNodes"]!!.booleanValue(), objects, ddl)
             val expected = case["verdict"]!!
@@ -245,7 +256,7 @@ class StoreMarkerTest {
                     assertEquals(StoreStamp.restampParameters(StoreStamp.engine(ddl)), stamp.parameters, "$name: the re-stamp's parameters")
                     assertEquals(expected["stamp"]!!["assign"]?.booleanValue() ?: false, stamp.assign, "$name: whether it is stamped anew")
                 }
-                else -> assertEquals(StoreLayout.Verdict.Refuse(expected["refuse"]!!.textValue()!!), verdict, name)
+                else -> assertEquals(StoreLayout.Verdict.Refuse(expected["refuse"]!!.textValue()!!, expected["from"]?.longValue()?.toInt(), expected["inProgress"]?.booleanValue() ?: false), verdict, name)
             }
             checked++
         }
@@ -316,7 +327,7 @@ class StoreMarkerTest {
             assertEquals("${graph}_lock2", ddl.lock, "$name: the lock table the case names is the store's")
             // As the graph stands after the setup: no stamp, a node of the application's, and no object of this layout's.
             val verdict = StoreLayout.verdict(StoreStamp.engine(ddl), graph, emptyList(), true, emptyList(), ddl)
-            assertEquals(StoreLayout.Verdict.Refuse(case["refuse"]!!.textValue()!!.replace("{graph}", graph)), verdict, name)
+            assertEquals(case["refuse"]!!.textValue()!!.replace("{graph}", graph), (verdict as? StoreLayout.Verdict.Refuse)?.message, name)
             checked++
         }
         assertEquals(3, checked, "a case for each SQL store")

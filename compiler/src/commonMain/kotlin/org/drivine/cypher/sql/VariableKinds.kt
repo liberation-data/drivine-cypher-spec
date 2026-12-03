@@ -17,20 +17,41 @@ import org.drivine.cypher.ast.SetItem
  * with it, not for what the compiler does not take yet.
  *
  * Only a kind the statement fixes is known: a pattern's node, relationship, variable-length relationship or path, a value
- * written, and a variable a `WITH` passes on as it is. Any other value (a property, a parameter, an unwound item, a
- * function's result) may be of any kind, and is never refused here as being of another: what it is used as is left to
- * the compiler, as before.
+ * written, and a variable a `WITH` passes on as it is; and, for `size()` alone, an item an `UNWIND` gives of a list
+ * written of maps, and a map projection a `WITH` binds (see [Kind.SIZED_MAP]); and, for a text key alone, a temporal value the
+ * statement makes and an item an `UNWIND` gives of a list written of texts (see [Kind.TEMPORAL]). Any other value (a property,
+ * a parameter, any other unwound item, any other function's result) may be of any kind, and is never refused here as being of
+ * another: what it is used as is left to the compiler, as before.
  *
  * [aggregates] is the compiler's test of whether an expression aggregates, outside a nested query of its own, passed in
  * as [Aggregates] has it: after a `WITH` or a `RETURN` that groups, what its `ORDER BY` reads is not what it reads after one
- * that does not.
+ * that does not. [textGiven] is whether the statement's parameter of a name is given a text, so a key given as one is
+ * known to be a text ([textKey]).
  */
-internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
+internal class VariableKinds(private val aggregates: (Expression) -> Boolean, private val textGiven: (String) -> Boolean = { false }) {
 
     /** A kind of variable: see [VariableKinds]. [noun] names a variable of it, as a message does; a value's kind is named as in [Value.Known]. */
     private enum class Kind(val noun: String) {
         NODE("a node"), RELATIONSHIP("a relationship"), RELATIONSHIPS("a list of relationships"), PATH("a path"),
         INTEGER("an integer"), FLOAT("a float"), TEXT("a text"), BOOLEAN("a truth value"), LIST("a list"), MAP("a map"),
+
+        /**
+         * A value Neo4j types a map when it compiles the statement, for `size()` alone (#364): one an `UNWIND` gives of a list
+         * written of maps, `UNWIND [{a: 1}] AS m`, or a map projection a `WITH` binds, `WITH n {.a} AS m`. A write of it as a
+         * property, or a pattern that reads it as a node, fails only as each row runs, and not over no rows, so it is any
+         * value to all else ([fits], [stored]).
+         */
+        SIZED_MAP("a map"),
+
+        /**
+         * A temporal value the statement makes: a temporal function's value, a `WITH` that binds one, or an item an `UNWIND`
+         * gives of a list written of them. Neo4j refuses a text key of it when it plans the statement
+         * (liberation-data/drivine-cypher-spec#484); it is any value to all else ([fits]).
+         */
+        TEMPORAL("a temporal value"),
+
+        /** An item an `UNWIND` gives of a list written of texts, a text to a key of a temporal value ([textKey]), and any value to all else ([fits]). */
+        UNWOUND_TEXT("a text"),
 
         /** Any kind at all: a value whose kind the statement leaves open. */
         ANY("a value"),
@@ -41,7 +62,12 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
      * a value there may read them, but a pattern names none of them (see [use]), in a subquery's too. One bound again within, as a
      * comprehension's variable, is no longer one of them. Of those, the ones a `WITH` that neither groups nor is `DISTINCT`
      * drops that no `WITH` before it had dropped ([shadowing]): Neo4j still reads them there, so a quantified path pattern's group names none of them as its own
-     * (see [grouped]).
+     * (see [grouped]). [shadowing] holds the names a subquery has from outside it too, those a `CALL`'s brackets import and those in
+     * scope for an `EXISTS { … }` or a `COUNT { … }`: within it, a `WITH`'s or an `UNWIND`'s alias, or a `CALL`'s item, binds
+     * none of them again, nor, in an `EXISTS { … }` or a `COUNT { … }`, its `RETURN`'s alias, as Neo4j refuses (its 42N07,
+     * drivine4j#819; see [rebinding]); a `WITH` that passes one on as it is keeps it so. A `CALL () { … }` within, which imports
+     * none, binds them as its own, but they stay [outer] in it, at any depth, and a `CALL`'s item there names none of them
+     * either: Neo4j has it so within an `EXISTS { … }` or a `COUNT { … }`, and the names a `CALL` imports are taken alike.
      *
      * Within the `WHERE` or the order of a `WITH` or a `RETURN` that groups or is DISTINCT, in a subquery there at any depth
      * too, [horizon] holds the names that projection can read, its items and what a subquery reads from outside it: Neo4j
@@ -59,8 +85,9 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
         val shadowing: MutableSet<String> = LinkedHashSet(),
         var horizon: Set<String>? = null,
         val hidden: MutableSet<String> = LinkedHashSet(),
+        val outer: MutableSet<String> = LinkedHashSet(),
     ) {
-        fun copy() = Scope(LinkedHashMap(kinds), LinkedHashSet(dropped), LinkedHashSet(shadowing), horizon, LinkedHashSet(hidden))
+        fun copy() = Scope(LinkedHashMap(kinds), LinkedHashSet(dropped), LinkedHashSet(shadowing), horizon, LinkedHashSet(hidden), LinkedHashSet(outer))
 
         /** A copy, with [names] bound within an expression, as a comprehension's variable, of any kind. */
         fun binding(vararg names: String) = copy().also { scope -> names.forEach { scope[it] = Kind.ANY } }
@@ -70,6 +97,7 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
             dropped -= name
             shadowing -= name
             hidden -= name
+            outer -= name
         }
     }
 
@@ -99,15 +127,22 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
         val kept = outer.kinds.filterKeys { name -> name !in outer.dropped }
         // Within a horizon, what [outer] reads joins it, but what a CALL (*) hides, as Neo4j reads a CALL's brackets as of where the subquery is (drivine4j#681).
         val horizon = outer.horizon?.plus(kept.keys - outer.hidden)
-        return (listOf(query.clauses) + query.unions.map { it.clauses }).map { part -> clauses(part, outer.copy().also { it.horizon = horizon }, kept = kept) }
+        // What it reads from outside, it binds not again (drivine4j#819).
+        return (listOf(query.clauses) + query.unions.map { it.clauses }).map { part ->
+            clauses(part, outer.copy().also { it.horizon = horizon; it.shadowing += kept.keys }, kept = kept, returning = true)
+        }
     }
 
     /**
      * [clauses] in turn, over [scope]: what their `RETURN` returns, of the kinds it returns. Within a `FOREACH`, [foreach],
      * a `CREATE` or a `MERGE` may name a variable bound already, as Neo4j takes it there. [kept] stay in scope after each
      * `WITH` that does not name them, as what a `CALL`'s brackets import does, and a subquery's variables from outside it.
+     * Those of an `EXISTS { … }` or a `COUNT { … }`, [returning], bind with their `RETURN`'s aliases too; and an `UNWIND` binds
+     * no variable in scope again (see [redeclared]).
      */
-    private fun clauses(clauses: List<Clause>, scope: Scope, foreach: Boolean = false, kept: Map<String, Kind> = emptyMap()): Map<String, Kind> {
+    private fun clauses(
+        clauses: List<Clause>, scope: Scope, foreach: Boolean = false, kept: Map<String, Kind> = emptyMap(), returning: Boolean = false,
+    ): Map<String, Kind> {
         var current = scope
         var returned = emptyMap<String, Kind>()
         for (clause in clauses) {
@@ -119,13 +154,32 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
                 is Clause.Unwind -> {
                     expression(clause.list, current)
                     valued(clause.list, condition = false)
-                    current[clause.variable] = Kind.ANY
+                    rebinding(clause.variable, current.shadowing)
+                    if (clause.variable !in current.shadowing && current[clause.variable] != null && clause.variable !in current.dropped) throw redeclared(clause.variable)
+                    current[clause.variable] = (clause.list as? Expression.ListLiteral)?.items
+                        ?.takeIf { items -> items.isNotEmpty() && items.all { it is Expression.MapLiteral || it is Expression.MapProjection } }
+                        ?.let { Kind.SIZED_MAP }
+                        ?: (clause.list as? Expression.ListLiteral)?.items?.takeIf { it.isNotEmpty() }?.let { items ->
+                            when {
+                                items.all { temporal(it, current) } -> Kind.TEMPORAL
+                                items.all { (it as? Expression.Literal)?.value is String } -> Kind.UNWOUND_TEXT
+                                else -> null
+                            }
+                        } ?: Kind.ANY
                 }
-                is Clause.With -> current = projected(clause.projection, current, clause.where, kept.keys).also { next ->
-                    // Into its kinds alone, so one an outer WITH's WHERE still reads, kept in a subquery of an order there, stays shadowing (drivine4j#681).
-                    kept.forEach { (name, kind) -> if (next[name] == null) next.kinds[name] = kind }
+                is Clause.With -> {
+                    // An item that passes a variable on as it is, WITH m1, binds nothing again.
+                    clause.projection.items.forEach { if ((it.expression as? Expression.Variable)?.name != it.name) rebinding(it.name, current.shadowing) }
+                    current = projected(clause.projection, current, clause.where, kept.keys).also { next ->
+                        // Into its kinds alone, so one an outer WITH's WHERE still reads, kept in a subquery of an order there, stays shadowing (drivine4j#681).
+                        kept.forEach { (name, kind) -> if (next[name] == null) next.kinds[name] = kind }
+                    }
                 }
-                is Clause.Return -> returned = projected(clause.projection, current, null, kept.keys).kinds
+                is Clause.Return -> {
+                    // EXISTS { RETURN 'x' AS m1 } binds m1 again, as Neo4j has it (drivine4j#819).
+                    if (returning) clause.projection.items.forEach { if ((it.expression as? Expression.Variable)?.name != it.name) rebinding(it.name, current.shadowing) }
+                    returned = projected(clause.projection, current, null, kept.keys).kinds
+                }
                 is Clause.Create -> {
                     val made = mutableSetOf<String>()
                     val before = current.copy()
@@ -156,7 +210,10 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
                     inner[clause.variable] = Kind.ANY
                     clauses(clause.clauses, inner, foreach = true)
                 }
-                is Clause.Call -> called(clause, current).forEach { (name, kind) -> current[name] = kind }
+                is Clause.Call -> called(clause, current).forEach { (name, kind) ->
+                    rebinding(name, current.shadowing + current.outer)
+                    current[name] = kind
+                }
             }
         }
         return returned
@@ -183,7 +240,13 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
             val shadowing = scope.shadowing.filterTo(LinkedHashSet()) { it in imported }
             // What CALL (*) imports there that the projection can't read, is refused where it is read (drivine4j#681); not a procedure's.
             val hidden = imported.filterTo(LinkedHashSet()) { it in scope.hidden || (call.importsAll && !call.procedure && scope.horizon?.contains(it) == false) }
-            clauses(clauses, Scope(inner, dropped, shadowing, scope.horizon, hidden), kept = if (call.imports != null || call.importsAll) inner.filterKeys { it !in dropped } else emptyMap())
+            // What its brackets import, it binds not again; and what a subquery around it has from outside stays outer within it (drivine4j#819).
+            // What a leading WITH imports, Neo4j has declared in the subquery's own scope, as at the top (see [redeclared]).
+            // Not a procedure's: the WITH of its WHERE yields a variable as its item, and one bound already is refused as such, as without one.
+            val bracketed = call.imports != null || call.importsAll
+            if (bracketed && !call.procedure) shadowing += imported - dropped
+            val outer = LinkedHashSet(scope.outer).apply { addAll(scope.shadowing) }
+            clauses(clauses, Scope(inner, dropped, shadowing, scope.horizon, hidden, outer), kept = if (bracketed) inner.filterKeys { it !in dropped } else emptyMap())
         }
         return parts.first().mapValues { (name, kind) -> if (parts.all { it[name] == kind }) kind else Kind.ANY }
     }
@@ -240,22 +303,24 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
         }
         // What a WITH outside drops stays dropped after a subquery's own WITH, but for an item that names it again.
         // The clauses after it are within whatever projection [scope] is within, as it is.
-        val next = if (projection.star) scope.copy() else Scope(dropped = LinkedHashSet(scope.dropped), shadowing = LinkedHashSet(scope.shadowing), horizon = scope.horizon, hidden = LinkedHashSet(scope.hidden))
+        val next = if (projection.star) scope.copy() else Scope(dropped = LinkedHashSet(scope.dropped), shadowing = LinkedHashSet(scope.shadowing), horizon = scope.horizon, hidden = LinkedHashSet(scope.hidden), outer = LinkedHashSet(scope.outer))
         projection.items.forEach { next[it.name] = kindOf(it.expression, scope) }
+        // An item that passes a name from outside the subquery on as it is, WITH m1, keeps it from outside, so it is bound again no more after (drivine4j#819).
+        projection.items.forEach { if ((it.expression as? Expression.Variable)?.name == it.name && it.name in scope.shadowing) next.shadowing += it.name }
         val groups = projection.distinct || projection.items.any { aggregates(it.expression) }
         // Its own WHERE and order are within it, where it groups: they read its items, and what a subquery reads from outside it,
         // within a projection that groups outside it too (drivine4j#681).
         val horizon = if (!groups) scope.horizon else (next.kinds.keys + kept).toSet()
         // What an outer WITH's WHERE reads that it drops stays shadowing in a subquery's order, as in its WHERE, and what a
         // WITH outside dropped stays dropped there, as after it.
-        val reading = Scope(scope.kinds.mapValuesTo(LinkedHashMap()) { Kind.ANY }.apply { putAll(next.kinds) }, LinkedHashSet(next.dropped), LinkedHashSet(next.shadowing), horizon, LinkedHashSet(next.hidden))
+        val reading = Scope(scope.kinds.mapValuesTo(LinkedHashMap()) { Kind.ANY }.apply { putAll(next.kinds) }, LinkedHashSet(next.dropped), LinkedHashSet(next.shadowing), horizon, LinkedHashSet(next.hidden), LinkedHashSet(next.outer))
         where?.let {
             val dropped = scope.kinds.keys.filterTo(LinkedHashSet(next.dropped)) { name -> next[name] == null && name !in kept }
             // Not one a WITH before had dropped already, which Neo4j reads here no more than there.
             val shadowing = if (groups) LinkedHashSet(next.shadowing) else dropped.filterTo(LinkedHashSet(next.shadowing)) { it !in scope.dropped }
-            expression(it, Scope(LinkedHashMap(reading.kinds), dropped, shadowing, horizon, LinkedHashSet(next.hidden)))
+            expression(it, Scope(LinkedHashMap(reading.kinds), dropped, shadowing, horizon, LinkedHashSet(next.hidden), LinkedHashSet(next.outer)))
         }
-        val items = Scope(scope.kinds.filterKeys { it in kept }.mapValuesTo(LinkedHashMap()) { Kind.ANY }.apply { putAll(next.kinds) }, LinkedHashSet(next.dropped), LinkedHashSet(next.shadowing), horizon, LinkedHashSet(next.hidden))
+        val items = Scope(scope.kinds.filterKeys { it in kept }.mapValuesTo(LinkedHashMap()) { Kind.ANY }.apply { putAll(next.kinds) }, LinkedHashSet(next.dropped), LinkedHashSet(next.shadowing), horizon, LinkedHashSet(next.hidden), LinkedHashSet(next.outer))
         // Read first, so a pattern that names a variable the order can't read is refused for that (42N29), before as a value (42I34), as Neo4j does.
         projection.orderBy.forEach {
             expression(it.expression, if (groups && !aggregates(it.expression)) items.copy() else reading)
@@ -273,7 +338,30 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
         is Expression.Literal -> Value.Known.of(expression.value)?.let { Kind.valueOf(it.name) } ?: Kind.ANY
         is Expression.ListLiteral -> Kind.LIST
         is Expression.MapLiteral -> Kind.MAP
+        is Expression.MapProjection -> Kind.SIZED_MAP
+        is Expression.Function -> if (temporal(expression, scope)) Kind.TEMPORAL else Kind.ANY
         else -> Kind.ANY
+    }
+
+    /**
+     * Whether the statement makes [expression] a temporal value, as Neo4j types it when it plans the statement: a temporal
+     * function's value, a variable bound to one ([Kind.TEMPORAL]), an item of a list written of them, or an entry of a map
+     * written that holds one. One that only may be, as a `coalesce()`'s or an item unwound beside values of other kinds, is not.
+     */
+    private fun temporal(expression: Expression, scope: Scope): Boolean = when (expression) {
+        is Expression.Function -> expression.name.lowercase().let { Temporal.ofFunction(it) != null || it.removeSuffix(".truncate").let { kind -> kind != it && Temporal.ofFunction(kind) != null } }
+        is Expression.Variable -> scope[expression.name] == Kind.TEMPORAL
+        is Expression.Index -> (expression.subject as? Expression.ListLiteral)?.items?.let { items -> items.isNotEmpty() && items.all { temporal(it, scope) } } == true
+        is Expression.Property -> (expression.subject as? Expression.MapLiteral)?.entries?.firstOrNull { it.first == expression.key }?.let { temporal(it.second, scope) } == true
+        else -> false
+    }
+
+    /** Whether the statement makes [key] a text: a text written, a variable bound to one, or a parameter given one ([textGiven]). */
+    private fun textKey(key: Expression, scope: Scope): Boolean = when (key) {
+        is Expression.Literal -> key.value is String
+        is Expression.Parameter -> textGiven(key.name)
+        is Expression.Variable -> scope[key.name].let { it == Kind.TEXT || it == Kind.UNWOUND_TEXT }
+        else -> false
     }
 
     /**
@@ -309,6 +397,49 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
         names.forEach { if (scope[it] == null) scope[it] = Kind.ANY }
     }
 
+    /**
+     * [variable] bound again within a subquery, by a `WITH`'s or an `UNWIND`'s alias, a `CALL`'s item, or an `EXISTS { … }`'s
+     * or a `COUNT { … }`'s `RETURN` alias, where it is one of [outside], the names the subquery has from outside it (see
+     * [Scope.shadowing] and [Scope.outer]), after a `WITH` that passes it on as it is too: Neo4j refuses it (its 42N07,
+     * drivine4j#819), where the compiler gave the subquery's own value for it. A `FOREACH`'s variable, and a pattern's,
+     * which reads the one from outside, are not refused, as Neo4j takes them. One a `CALL { … }`'s leading `WITH` imports is
+     * not from outside: see [redeclared].
+     */
+    private fun rebinding(variable: String, outside: Set<String>) {
+        if (variable !in outside) return
+        val refused = CompilerException("The variable $variable is shadowing a variable with the same name from the outer scope, as in Neo4j: rename it.")
+        if (!making) throw refused
+        shadowed = shadowed ?: refused
+    }
+
+    /**
+     * [variable] bound again by an `UNWIND` while it is in scope, `MATCH (m1) UNWIND ['u'] AS m1`, after a `WITH` that passes
+     * it on, or where a `CALL { … }`'s leading `WITH` imports it, `CALL { WITH m1 UNWIND ['u'] AS m1 … }`, which Neo4j has
+     * declared in the subquery's own scope, as at the top: Neo4j refuses it as declared already (its 42N59, "Variable `m1`
+     * already declared"), where the compiler gave the `UNWIND`'s value for it (drivine4j#819). One from outside a subquery is
+     * refused as shadowing instead (see [rebinding]); a `WITH`'s alias projects it anew, as Neo4j takes it.
+     */
+    private fun redeclared(variable: String) =
+        CompilerException("Variable `$variable` already declared, as in Neo4j: an UNWIND binds no variable in scope again. Rename it.")
+
+    /**
+     * Within a property a `CREATE` or a `MERGE` makes ([making]), the first binding again [rebinding] finds, held until
+     * [madeHere] has looked: Neo4j refuses a subquery there that binds a variable the same clause makes for that (its 42I58),
+     * `CREATE (a), (m {f: COUNT { UNWIND [1] AS a RETURN a }})`, before as one shadowing it (its 42N07).
+     */
+    private var shadowed: CompilerException? = null
+    private var making = false
+
+    /** [properties] a `CREATE` or a `MERGE` makes, read over [scope] as any expression is, but a binding again held in [shadowed]. */
+    private fun madeExpression(properties: Expression, scope: Scope) {
+        making = true
+        try {
+            expression(properties, scope)
+        } finally {
+            making = false
+        }
+    }
+
     /** [variable] where a pattern binds it as [kind]: bound so, or used so where it is bound already as that kind. */
     private fun use(variable: String, kind: Kind, scope: Scope) {
         // One a WITH does not pass on, in its WHERE: read there as a new node, it would match every row (drivine4j#504).
@@ -324,7 +455,9 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
     }
 
     /** Whether a variable bound as [bound] may be used where a pattern takes [kind]. */
-    private fun fits(bound: Kind, kind: Kind) = bound == kind || bound == Kind.ANY || (kind == Kind.RELATIONSHIPS && bound == Kind.LIST)
+    private fun fits(bound: Kind, kind: Kind) =
+        bound == kind || bound == Kind.ANY || bound == Kind.SIZED_MAP || bound == Kind.TEMPORAL || bound == Kind.UNWOUND_TEXT ||
+            (kind == Kind.RELATIONSHIPS && bound == Kind.LIST)
 
     private fun conflict(variable: String, bound: Kind, used: Kind) =
         CompilerException("$variable is ${bound.noun}, and is used as ${used.noun}: a variable is of one kind, as in Neo4j.")
@@ -337,14 +470,15 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
      * already in each of these places, and only one of another kind is refused. [before] is the scope before the clause,
      * and [own] the variables the clause makes (see [madeBy]): a property it makes reads none of them (see [madeHere]), and
      * a pattern in the properties of a node made with no relationship names none of those bound before it either (see
-     * [declared]); and none is a node, a relationship or a path (see [stored]).
+     * [declared]); and none is a node, a relationship, a path or a map, nor a list of maps or lists (see [stored]).
      */
     private fun made(pattern: Pattern, scope: Scope, before: Scope, own: Set<String>, made: MutableSet<String>, merging: Boolean, foreach: Boolean) {
         val clause = if (merging) "MERGE" else "CREATE"
         pattern.nodes.forEach { node ->
             node.properties?.let {
-                expression(it, scope)
+                madeExpression(it, scope)
                 madeHere(it, own, clause)
+                shadowed?.let { shadowed = null; throw it }
                 if (pattern.relationships.isEmpty() && !foreach) declared(it, before)
                 valued(it, condition = false)
                 properties(it, scope)
@@ -366,8 +500,9 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
         }
         pattern.relationships.forEach { relationship ->
             relationship.properties?.let {
-                expression(it, scope)
+                madeExpression(it, scope)
                 madeHere(it, own, clause)
+                shadowed?.let { shadowed = null; throw it }
                 valued(it, condition = false)
                 properties(it, scope)
             }
@@ -672,7 +807,7 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
      * A `SET` item's value, over [scope]: a pattern is no value to set, as Neo4j refuses it (see [valued]); nor is a node, a
      * relationship or a path, `SET m.f = m`, a list written of one, `SET m.f = [m]`, or an entry of a map set, `SET n += {f: m}`,
      * which Neo4j refuses when it runs (its 22N01, "Property values can only be of primitive types or arrays thereof"), and
-     * the store would hold as a document (see [stored]). Read after the rest of it, as Neo4j refuses what it refuses before
+     * the store would hold as a document, nor a map or a list of maps or lists (see [stored]). Read after the rest of it, as Neo4j refuses what it refuses before
      * it runs first: `SET n.p = [b, zz]` is refused for `zz`, which is not defined.
      */
     private fun set(item: SetItem, scope: Scope) {
@@ -683,18 +818,35 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
     }
 
     /**
-     * Refuses [value], a property written, where it is a variable of [scope] bound as a node, a relationship or a path, or a
-     * list written that holds one, `[b]`, as Neo4j refuses it when it runs (its 22N01).
+     * Refuses [value], a property written, as Neo4j refuses it when it runs (its 22N01, inside 22G03): a variable of [scope]
+     * bound as a node, a relationship or a path, or a list written that holds one, `[b]`; a map, written, projected
+     * (`n {.id}`) or a variable bound to one written (`WITH {a: 1} AS m`); and a list written that holds a map or a list,
+     * `[{a: 1}]`, `[[1, 2]]`, `[m]` (liberation-data/drivine4j#561). The store would hold each as a document. A map or a list
+     * the statement doesn't fix the kind of, as a parameter's, is left to the write, which fails as it writes one, given or
+     * worked out as it runs, that is no property (drivine4j#820).
      */
     private fun stored(value: Expression, scope: Scope) {
         when (value) {
-            is Expression.Variable -> scope[value.name]?.takeIf { it in setOf(Kind.NODE, Kind.RELATIONSHIP, Kind.RELATIONSHIPS, Kind.PATH) }?.let { kind ->
-                throw CompilerException("${value.name} is ${kind.noun}, and a property holds no node, relationship or path, as in Neo4j: set a property of it, or its elementId(), instead.")
+            is Expression.Variable -> when (val kind = scope[value.name]) {
+                Kind.NODE, Kind.RELATIONSHIP, Kind.RELATIONSHIPS, Kind.PATH ->
+                    throw CompilerException("${value.name} is ${kind.noun}, and a property holds no node, relationship or path, as in Neo4j: set a property of it, or its elementId(), instead.")
+                Kind.MAP -> throw notProperty("a map")
+                else -> {}
             }
-            is Expression.ListLiteral -> value.items.forEach { stored(it, scope) }
+            is Expression.MapLiteral, is Expression.MapProjection -> throw notProperty("a map")
+            is Expression.ListLiteral -> value.items.forEach { item ->
+                val container = item is Expression.MapLiteral || item is Expression.MapProjection || item is Expression.ListLiteral ||
+                    item is Expression.Variable && scope[item.name].let { it == Kind.MAP || it == Kind.LIST }
+                if (container) throw notProperty("a list of maps or lists")
+                stored(item, scope)
+            }
             else -> {}
         }
     }
+
+    /** The refusal of a property written as [what], a map or a list of maps or lists, in #448's words (see `SqlCypherCompiler`'s `SET`). */
+    private fun notProperty(what: String) =
+        CompilerException("A property is a number, a text, a truth value, a temporal value or a list of them, not $what, as in Neo4j.")
 
     /** Refuses each entry of [properties], a map written of the properties a write makes or sets, as [stored] refuses a property. */
     private fun properties(properties: Expression, scope: Scope) {
@@ -728,6 +880,10 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
             is Expression.Index -> {
                 expression(expression.subject, scope)
                 expression(expression.index, scope)
+                // A temporal value is no map, a node or a relationship: Neo4j refuses a text key of it (liberation-data/drivine-cypher-spec#484).
+                if (temporal(expression.subject, scope) && textKey(expression.index, scope)) {
+                    throw CompilerException("A temporal value is not a map, a node or a relationship, and has no key, as in Neo4j: read its parts by name, as d.days.")
+                }
             }
             is Expression.Slice -> listOfNotNull(expression.subject, expression.from, expression.to).forEach { expression(it, scope) }
             is Expression.Function -> {
@@ -906,17 +1062,21 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
     }
 
     /**
-     * A function of a variable whose kind it does not take, as Neo4j refuses it: `size()` of a path, and `size()` of a
-     * pattern, `size((a)-->())` (Neo4j's 42I52). Read after its arguments, so a pattern there that names a new variable is
-     * refused for that first, as Neo4j does.
+     * A function of a value whose kind it does not take, as Neo4j refuses it: `size()` of a path, `size()` of a pattern,
+     * `size((a)-->())` (Neo4j's 42I52), and `size()` of a map written, `{a: 1}` or `n {.a}`, of a variable a `WITH` binds to
+     * one, a map projection, or of one an `UNWIND` gives of a list written of maps, and `size()` of a node or a relationship (Neo4j's 22G03,
+     * drivine-cypher-spec#364; the SQL stores gave null). Read after its arguments, so a pattern there that
+     * names a new variable is refused for that first, as Neo4j does.
      */
     private fun function(function: Expression.Function, scope: Scope) {
-        if (function.name.equals("size", ignoreCase = true) && function.arguments.singleOrNull() is Expression.PatternPredicate) {
+        if (!function.name.equals("size", ignoreCase = true)) return
+        val argument = function.arguments.singleOrNull() ?: return
+        if (argument is Expression.PatternPredicate) {
             throw CompilerException("size() takes a list or a text, not a pattern, as in Neo4j: COUNT { … } counts a pattern's matches.")
         }
-        val argument = (function.arguments.singleOrNull() as? Expression.Variable)?.let { scope[it.name] } ?: return
-        if (function.name.equals("size", ignoreCase = true) && argument == Kind.PATH) {
-            throw CompilerException("size() takes a list or a text, not a path, as in Neo4j: length() takes a path.")
-        }
+        val kind = kindOf(argument, scope)
+        if (kind == Kind.PATH) throw CompilerException("size() takes a list or a text, not a path, as in Neo4j: length() takes a path.")
+        if (kind == Kind.MAP || kind == Kind.SIZED_MAP) throw CompilerException("size() takes a list or a text, not a map, as in Neo4j.")
+        if (kind == Kind.NODE || kind == Kind.RELATIONSHIP) throw CompilerException("size() takes a list or a text, not ${kind.noun}, as in Neo4j.")
     }
 }

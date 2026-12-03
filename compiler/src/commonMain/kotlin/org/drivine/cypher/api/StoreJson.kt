@@ -8,6 +8,7 @@ import org.drivine.cypher.store.ddl.MemgraphDdl
 import org.drivine.cypher.store.ddl.Neo4jDdl
 import org.drivine.cypher.store.ddl.OracleDdl
 import org.drivine.cypher.store.ddl.OracleFunctionProbes
+import org.drivine.cypher.store.ddl.OracleSession
 import org.drivine.cypher.store.ddl.PostgresDdl
 import org.drivine.cypher.store.ddl.SqliteDdl
 import org.drivine.cypher.store.ddl.StoreDdl
@@ -36,7 +37,10 @@ import org.drivine.schema.made
  *     in `probes`, the statement that finds whether the session may call the functions each compiler flag names, by the
  *     flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`), and in `noFunction`, the error numbers a
  *     probe fails with where it finds none
- *     ([OracleFunctionProbes]);
+ *     ([OracleFunctionProbes]); and on Oracle, `session`, the statements each connection runs once as it opens, so text is
+ *     compared by its code points whatever the session's NLS settings ([OracleSession]); and on Oracle, `labelled`, the
+ *     query that lists the graph's labelled indexes, a row of `kind`, `label` and `properties` each, whose labels and first
+ *     properties a library gives the compiler as `indexedProperties` ([OracleDdl.labelledIndexesQuery]);
  *   - `stamp`, [StoreStampStatements.of] the store: `prepare`, `assignIfAbsent`, `readStamps`, `foreignNodes`,
  *     `restampLayout`, `layoutObjects` and `constraint`, the statements that make the stamp's uniqueness constraint after
  *     `prepare`, each null where the store has none;
@@ -104,6 +108,8 @@ internal object StoreJson {
             is OracleDdl -> {
                 answer["ddl"] = ddl.ddl; answer["ensuring"] = ddl.ensuring; answer["functions"] = ddl.functions; answer["versions"] = ddl.versions
                 answer["storedFunctions"] = linkedMapOf("probes" to OracleFunctionProbes.probes(ddl.name), "noFunction" to OracleFunctionProbes.NO_FUNCTION)
+                answer["session"] = OracleSession.STATEMENTS
+                answer["labelled"] = ddl.labelledIndexesQuery()
             }
             is SqliteDdl -> { answer["ddl"] = ddl.ddl; answer["ensuring"] = null }
             else -> {}
@@ -156,7 +162,7 @@ internal object StoreJson {
         val scope = given["scope"]?.takeIf { it.isTextual }?.textValue() ?: throw IllegalArgumentException("markerParameters gives scope as text.")
         val version = given["version"]?.takeUnless { it.isNull }?.let { it.textValue() ?: throw IllegalArgumentException("markerParameters gives version as text or null.") }
         val items = given["items"]?.takeIf { it.isTextual }?.textValue() ?: throw IllegalArgumentException("markerParameters gives items as text.")
-        val appliedAt = given["appliedAt"]?.takeIf { it.isIntegralNumber }?.longValue()
+        val appliedAt = CompileJson.wholeNumber(given["appliedAt"])
             ?: throw IllegalArgumentException("markerParameters gives appliedAt as a whole number of milliseconds.")
         return MarkerStatements.of(ddl).mergeParameters(scope, version, items, appliedAt)
     }

@@ -55,11 +55,23 @@ class LayoutJsonTest {
                 else -> {
                     assertEquals("refuse", got["verdict"]?.textValue(), "on $target, $name: $got")
                     assertEquals(expected["refuse"]!!.textValue(), got["message"]?.textValue(), "on $target, $name")
+                    assertEquals(expected["from"]?.longValue(), got["from"]?.longValue(), "on $target, $name: the layout a migration moves it from")
+                    assertEquals(expected["inProgress"]?.booleanValue() ?: false, got["inProgress"]?.booleanValue() ?: false, "on $target, $name: part way through a migration")
                 }
             }
             checked++
         }
         assertTrue(checked > 0, "marker.yaml has no storeLayout cases")
+    }
+
+    @Test
+    /** A stamp whose layout is a map or a list is refused naming it as its JSON, as a host that calls the verdict itself is shown it (#479). */
+    fun aStampWhoseLayoutIsAMapOrAListIsRefusedNamingItsJson() {
+        for ((layout, shown) in listOf("{\"n\": 2}" to "{\"n\":2}", "[2]" to "[2]")) {
+            val got = answer("{\"layout\": {\"engine\": \"POSTGRES\", \"graph\": \"g\", \"stamps\": [{\"layout\": $layout}], \"foreignNodes\": false}}")
+            assertEquals("refuse", got["verdict"]?.textValue(), "$layout: $got")
+            assertTrue(got["message"]!!.textValue()!!.contains("whose layout is $shown, which is no layout Drivine writes"), "$layout: $got")
+        }
     }
 
     @Test
@@ -92,6 +104,13 @@ class LayoutJsonTest {
     }
 
     @Test
+    fun anInfinityIsReadBackAsANumberAsSqliteWritesOne() {
+        // SQLite writes an infinity as 9e999: read beside a tag or an escaped key, it stays a number, not the text "Infinity".
+        val got = CompileJson.compile("{\"read\": ${json("{\"\$\$k\":[9e999,-9e999,\"Infinity\"],\"d\":{\"\$t\":\"date\",\"v\":\"2024-01-01\"}}")}}")
+        assertEquals("{\"value\":{\"\$k\":[9e999,-9e999,\"Infinity\"],\"d\":\"2024-01-01\"}}", got, "on $target")
+    }
+
+    @Test
     fun aRequestTheLayoutCantAnswerIsAnError() {
         for ((request, message) in listOf(
             "{\"temporalKey\": {\"kind\": \"week\", \"v\": \"2024-W01\"}}" to "No temporal kind week: datetime, localdatetime, date, time, localtime, duration.",
@@ -111,11 +130,19 @@ class LayoutJsonTest {
             "{\"layout\": {\"engine\": \"POSTGRES\", \"stamps\": [], \"foreignNodes\": false}}" to "A layout request gives the graph as a text.",
             "{\"layout\": {\"engine\": \"POSTGRES\", \"graph\": \"g\", \"stamps\": {}, \"foreignNodes\": false}}" to "A layout request gives the stamps as a list.",
             "{\"layout\": {\"engine\": \"POSTGRES\", \"graph\": \"g\", \"stamps\": [2], \"foreignNodes\": false}}" to "A layout request's stamp is a map.",
-            "{\"layout\": {\"engine\": \"POSTGRES\", \"graph\": \"g\", \"stamps\": [{\"layout\": 2.5}], \"foreignNodes\": false}}" to "A layout request's stamp gives its layout as a whole number: 2.5.",
-            "{\"layout\": {\"engine\": \"POSTGRES\", \"graph\": \"g\", \"stamps\": [{\"layout\": 4294967298}], \"foreignNodes\": false}}" to "A layout request's stamp gives its layout as a whole number: 4294967298.",
             "{\"layout\": {\"engine\": \"POSTGRES\", \"graph\": \"g\", \"stamps\": [], \"foreignNodes\": false, \"objects\": {}}}" to "A layout request gives the objects as a list.",
             "{\"layout\": {\"engine\": \"POSTGRES\", \"graph\": \"g\", \"stamps\": [], \"foreignNodes\": false, \"objects\": [\"x\"]}}" to "A layout request's object is a map.",
-            "{\"read\": \"1\", \"cypher\": \"RETURN 1\"}" to "A request gives one of cypher, search, searchIndex, vector, settings, fragment, read, temporalKey, layout, expand, write, storeStatements, schemaPlan and idSql.",
+            "{\"rewrite\": {}, \"store\": \"sqlite\", \"labels\": []}" to "A rewrite request gives the row as its JSON text.",
+            "{\"rewrite\": \"{}\", \"labels\": []}" to "A rewrite request gives the store: postgres, oracle or sqlite.",
+            "{\"rewrite\": \"{}\", \"store\": \"neo4j\", \"labels\": []}" to "A rewrite request gives the store as postgres, oracle or sqlite, not neo4j.",
+            "{\"rewrite\": \"{}\", \"store\": \"sqlite\"}" to "A rewrite request gives the labels as a list.",
+            "{\"rewrite\": \"{}\", \"store\": \"sqlite\", \"labels\": [1]}" to "A rewrite request's label is a text.",
+            "{\"rewrite\": \"{}\", \"store\": \"sqlite\", \"labels\": [], \"declarations\": {}}" to "A rewrite request gives the declarations as a list.",
+            "{\"rewrite\": \"{}\", \"store\": \"sqlite\", \"labels\": [], \"declarations\": [{\"label\": \"A\", \"kind\": \"date\"}]}" to "A rewrite request's declaration gives its property as a text.",
+            "{\"rewrite\": \"{}\", \"store\": \"sqlite\", \"labels\": [], \"declarations\": [{\"label\": \"A\", \"property\": \"p\", \"kind\": \"week\"}]}" to "No kind week to declare: date, localtime, time, localdatetime, datetime, duration, float, bytes.",
+            "{\"rewrite\": \"{}\", \"store\": \"sqlite\", \"labels\": [], \"declarations\": [{\"label\": \"A\", \"property\": \"p\", \"kind\": \"date\"}, {\"label\": \"A\", \"property\": \"p\", \"kind\": \"float\"}]}" to "The property p of A is declared date and float: declare one kind.",
+            "{\"rewrite\": \"[1]\", \"store\": \"sqlite\", \"labels\": []}" to "A row's properties are a JSON object, not [1].",
+            "{\"read\": \"1\", \"cypher\": \"RETURN 1\"}" to "A request gives one of cypher, search, searchIndex, vector, settings, fragment, read, temporalKey, layout, expand, write, rewrite, storeStatements, schemaPlan, idSql and migrate.",
         )) {
             assertEquals(message, answer(request)["error"]?.textValue(), request)
         }
@@ -148,8 +175,27 @@ class LayoutJsonTest {
     }
 
     @Test
-    fun aValueWrittenIsAsDrivine4jWritesItThroughValueToTree() {
-        // Each request's value beside the Kotlin value drivine4j gives valueToTree: the same JSON, on every target.
+    fun eachValueASaveWritesIsAsHostYamlSays() {
+        var checked = 0
+        for (case in host["cases"]!!) for ((index, step) in case["steps"]!!.withIndex()) {
+            val write = step["write"] ?: continue
+            val where = "on $target, ${case["name"]!!.textValue()}, step ${index + 1}"
+            val request = "{\"write\": ${CypherJson.writeValueAsString(write["value"]!!)}" +
+                write["store"]?.let { ", \"store\": ${CypherJson.writeValueAsString(it)}" }.orEmpty() + "}"
+            val got = CompileJson.compile(request)
+            // The text compared as it is: an infinity's 9e999 and a whole float's fraction would not survive a read of it.
+            when (val error = step["error"]) {
+                null -> assertEquals("{\"value\":${step["result"]!!.textValue()}}", got, "$where: $request")
+                else -> assertEquals(error.textValue(), answer(request)["error"]?.textValue(), "$where: $request gave $got")
+            }
+            checked++
+        }
+        assertTrue(checked >= 30, "host.yaml has $checked write steps")
+    }
+
+    @Test
+    fun aValueWrittenIsAsTheStoreHoldsItThroughStoreValues() {
+        // Each request's value beside the Kotlin value a library gives StoreValues.text: the same text, on every target.
         val date = org.drivine.cypher.json.TemporalValue(org.drivine.cypher.sql.Temporal.DATE, "2024-01-01")
         val at = org.drivine.cypher.json.TemporalValue(org.drivine.cypher.sql.Temporal.DATE_TIME, "2024-01-01T10:00:00+02:00")
         val cases = listOf(
@@ -160,18 +206,24 @@ class LayoutJsonTest {
                 listOf(org.drivine.cypher.json.TemporalValue(org.drivine.cypher.sql.Temporal.DURATION, "PT1S"), "x", null),
             "9007199254740993" to 9007199254740993L,
             "1.5" to 1.5,
+            "[2.0, {\"\$float\": \"1e24\"}]" to listOf(2.0, 1e24),
             "\"\$t\"" to "\$t",
             "null" to null,
         )
-        for ((given, value) in cases) {
-            val got = answer("{\"write\": $given}")
-            assertEquals(json(value), got["value"]?.let(CypherJson::writeValueAsString), "on $target, $given: $got")
+        for (store in Store.entries) for ((given, value) in cases) {
+            val got = CompileJson.compile("{\"write\": $given, \"store\": \"${store.id}\"}")
+            assertEquals("{\"value\":${org.drivine.cypher.store.StoreValues.text(value, store)}}", got, "on $target, ${store.id}, $given")
         }
         // A temporal value's tag holds its sort key, and a key that begins with `$` is escaped, however deep.
-        val written = answer("{\"write\": {\"m\": {\"\$x\": {\"\$temporal\": \"DATE\", \"text\": \"2024-01-01\"}}}}")["value"]!!
+        val written = answer("{\"write\": {\"m\": {\"\$x\": {\"\$temporal\": \"DATE\", \"text\": \"2024-01-01\"}}}, \"store\": \"postgres\"}")["value"]!!
         assertEquals("date", written["m"]!!["\$\$x"]!!["\$t"]!!.textValue(), "on $target: $written")
-        assertTrue(written["m"]!!["\$\$x"]!!["s"]!!.isTextual, "on $target: $written")
-        assertTrue(answer("{\"write\": ${"[".repeat(65) + "]".repeat(65)}}")["error"] != null, "a value nested past MAX_DEPTH is refused")
+        assertTrue(written["m"]!!["s"] == null && written["m"]!!["\$\$x"]!!["s"]!!.isTextual, "on $target: $written")
+        // Postgres writes a whole float with its fraction, which jsonb keeps; Oracle every float as extended JSON's double.
+        assertEquals("{\"value\":[10000000.0,1.5]}", CompileJson.compile("{\"write\": [1e7, 1.5], \"store\": \"postgres\"}"))
+        // A list of a float and a whole number is written with each a float, as Neo4j stores it (#377).
+        assertEquals("{\"value\":[{\"\$numberDouble\":\"1.0E7\"},{\"\$numberDouble\":\"2.0\"}]}", CompileJson.compile("{\"write\": [1e7, 2], \"store\": \"oracle\"}"))
+        assertEquals("{\"value\":[1.0E7,9e999]}", CompileJson.compile("{\"write\": [1e7, {\"\$float\": \"Infinity\"}], \"store\": \"sqlite\"}"))
+        assertTrue(answer("{\"write\": ${"[".repeat(65) + "]".repeat(65)}, \"store\": \"sqlite\"}")["error"] != null, "a value nested past MAX_DEPTH is refused")
     }
 
     @Test
@@ -186,24 +238,51 @@ class LayoutJsonTest {
             // Valid text of another form is written as its kind's canonical text, as drivine4j writes a java.time value.
             "{\"\$temporal\": \"DATE_TIME\", \"text\": \"2024-01-01T10:00+0200\"}" to
                 org.drivine.cypher.json.TemporalValue(org.drivine.cypher.sql.Temporal.DATE_TIME, "2024-01-01T10:00:00+02:00"),
-        )) {
-            val got = answer("{\"write\": $given}")
-            assertEquals(json(value), got["value"]?.let(CypherJson::writeValueAsString), "on $target, $given: $got")
+        )) for (store in Store.entries) {
+            val got = CompileJson.compile("{\"write\": $given, \"store\": \"${store.id}\"}")
+            assertEquals("{\"value\":${org.drivine.cypher.store.StoreValues.text(value, store)}}", got, "on $target, ${store.id}, $given")
+        }
+        // Bytes are the list of their signed values on every store, not base64 text, which a store reads back as a text.
+        for (store in Store.entries) {
+            assertEquals("{\"value\":[1,2,-1]}", CompileJson.compile("{\"write\": {\"\$bytes\": \"AQL/\"}, \"store\": \"${store.id}\"}"), "on $target, ${store.id}")
         }
     }
 
     @Test
-    fun aWriteOfNoValueOfItsKindIsAnError() {
+    fun aWriteOfNoValueOfItsKindOrForNoSqlStoreIsAnError() {
         // A temporal value whose text is no value of its kind is refused, not written as a text the layout reads as one.
         for ((request, message) in listOf(
-            "{\"write\": {\"\$temporal\": \"DATE\", \"text\": \"2024-1-1\"}}" to "No DATE is 2024-1-1",
-            "{\"write\": [{\"a\": {\"\$temporal\": \"DURATION\", \"text\": \"1 day\"}}]}" to "No DURATION is 1 day",
-            "{\"write\": {\"\$temporal\": \"DAY\", \"text\": \"2024-01-01\"}}" to "No temporal kind DAY",
-            "{\"write\": {\"\$bytes\": 1}}" to "{\"\$bytes\": …} holds base64 text.",
-            "{\"write\": {\"\$map\": 1}}" to "{\"\$map\": …} holds a map.",
+            "{\"write\": {\"\$temporal\": \"DATE\", \"text\": \"2024-1-1\"}, \"store\": \"postgres\"}" to "A value given as a DATE isn't one: 2024-1-1.",
+            "{\"write\": [{\"a\": {\"\$temporal\": \"DURATION\", \"text\": \"1 day\"}}], \"store\": \"oracle\"}" to "A value given as a DURATION isn't one: 1 day.",
+            "{\"write\": {\"\$temporal\": \"DAY\", \"text\": \"2024-01-01\"}, \"store\": \"sqlite\"}" to "No temporal kind DAY",
+            "{\"write\": {\"\$bytes\": 1}, \"store\": \"sqlite\"}" to "{\"\$bytes\": …} holds base64 text.",
+            "{\"write\": {\"\$map\": 1}, \"store\": \"sqlite\"}" to "{\"\$map\": …} holds a map.",
+            "{\"write\": 1}" to "A write request gives the store: postgres, oracle or sqlite.",
+            "{\"write\": 1, \"store\": null}" to "A write request gives the store: postgres, oracle or sqlite.",
+            "{\"write\": 1, \"store\": 1}" to "A write request gives the store: postgres, oracle or sqlite.",
+            "{\"write\": 1, \"store\": \"POSTGRES\"}" to "A write request gives the store as postgres, oracle or sqlite, not POSTGRES.",
+            "{\"write\": 1, \"store\": \"memgraph\"}" to "A write request gives the store as postgres, oracle or sqlite, not memgraph.",
+            "{\"write\": null, \"store\": \"sqlite\"}" to "",
         )) {
-            val error = answer(request)["error"]?.textValue()
+            val answer = answer(request)
+            if (message.isEmpty()) {
+                assertEquals("null", CypherJson.writeValueAsString(answer["value"]!!), "on $target, $request: $answer")
+                continue
+            }
+            val error = answer["error"]?.textValue()
             assertTrue(error != null && error.startsWith(message), "on $target, $request: $error")
+        }
+    }
+
+    @Test
+    fun aRewriteRequestOfNoDeclarationsDeclaresNothing() {
+        // Declarations left out, or null, are none: a property is rewritten only as needs no declaration.
+        for (declarations in listOf("", ", \"declarations\": null")) {
+            val request = "{\"rewrite\": ${json("{\"born\":\"2024-03-15\",\"\$t\":1}")}, \"store\": \"sqlite\", \"labels\": [\"Person\"]$declarations}"
+            assertEquals(
+                "{\"value\":{\"born\":\"2024-03-15\",\"\$\$t\":1},\"changed\":true,\"changes\":[{\"property\":\"\$t\",\"change\":\"escapedKey\"}],\"invalid\":[]}",
+                CompileJson.compile(request), "on $target, $request",
+            )
         }
     }
 

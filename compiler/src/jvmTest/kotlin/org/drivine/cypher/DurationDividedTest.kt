@@ -35,7 +35,7 @@ class DurationDividedTest {
     @Test
     fun `on Postgres the dividend is given 20 places, so 3600000000 seconds over 7 keep the ninth, not numeric's 8`() {
         val sql = PostgresCypherCompiler("g").compile(cypher, emptyMap()).sql
-        assertTrue(Regex("""\bROUND\(\(CASE WHEN .*, 20\) / """).containsMatchIn(sql), sql)
+        assertTrue(Regex("""\bROUND\(CAST\(NULLIF\('3600000000', ''\) AS numeric\), 20\) / """).containsMatchIn(sql), sql)
     }
 
     @Test

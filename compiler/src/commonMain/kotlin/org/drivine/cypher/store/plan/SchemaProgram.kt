@@ -1,9 +1,11 @@
 package org.drivine.cypher.store.plan
 
 import org.drivine.cypher.CompilerException
+import org.drivine.cypher.store.ddl.BuildClaim
 import org.drivine.cypher.store.ddl.CatalogItem
 import org.drivine.cypher.store.ddl.DdlStatement
 import org.drivine.cypher.store.ddl.FalkorDbDdl
+import org.drivine.cypher.store.ddl.OracleDdl
 import org.drivine.cypher.store.ddl.SqlStoreDdl
 import org.drivine.cypher.store.ddl.UniqueRecreation
 import org.drivine.cypher.store.ddl.unsupportedTextIndex
@@ -17,6 +19,7 @@ import org.drivine.cypher.store.schema.StoreSchema
 import org.drivine.cypher.store.schema.catalogItem
 import org.drivine.schema.ConstraintSpec
 import org.drivine.schema.EnsureResult
+import org.drivine.schema.FullTextIndexSpec
 import org.drivine.schema.IndexSpec
 import org.drivine.schema.RangeIndexSpec
 import org.drivine.schema.SchemaItemInfo
@@ -65,6 +68,12 @@ internal class SchemaProgram(
     /** The listings read since the plan's own DDL last ran, by statement: their rows, or null where the first round's read failed, until it is used. */
     private val listings = mutableMapOf<String, List<Any?>?>()
 
+    /**
+     * What this plan dropped of each item, by the item as made: each record of it over its properties in another order whose
+     * index was left invalid, and its aliases ([droppedReordered]). Forgotten once the item is made ([forgetReordered]).
+     */
+    private val reordered = mutableMapOf<SchemaItemSpec, List<Pair<SchemaItemInfo, List<String>>>>()
+
     /** The markers' properties read, by scope and property: the outcome of each read. */
     private val markerReads = mutableMapOf<Pair<String, String>, PlanOutcome>()
 
@@ -79,6 +88,12 @@ internal class SchemaProgram(
 
     /** What finishes a recreate of an item cut off, or still running, for the line that says it is kept as it is: as [remake]. */
     private var finish = "Call recreate() to finish it."
+
+    /**
+     * Whether the store has refused to build an index online in this plan ([StoreSchema.isOnlineRefused]): each build
+     * after is run as one that blocks writes, with no try online first, and it is said once.
+     */
+    private var onlineRefused = false
 
     /** The names a mismatch has been said of: each once a plan, though a recreate after it reads it again. */
     private val mismatchesSaid = mutableSetOf<String>()
@@ -556,24 +571,40 @@ internal class SchemaProgram(
         requireSupported(spec)
         // An index that ignores case is over copies every node of its label has. One made anew fills them in again,
         // recorded or not: they may have gone out of step while it was gone.
-        fillIn(spec) { findIndex(spec) == null }
-        return ensureMadeIndex(spec.made(), build)
+        // One a uniqueness constraint serves is never listed, and is not made anew (#325).
+        fillIn(spec) { findIndex(spec) == null && servingConstraint(spec.made()) == null }
+        return inTurn(spec) {
+            val result = afterBuildDeadlocks(spec) { ensureMadeIndex(spec.made(), build) }
+            result.also { forgetReordered(spec.made(), it) }
+        }
     }
 
     private fun ensureMadeIndex(spec: IndexSpec, build: Build): EnsureResult {
         val items = indexes(spec.kind)
-        val existing = items.firstOrNull { store.matchesIdentity(it, spec) }
+        // Another session's online build of it under way (Postgres, #382), recorded or not: waited for, and read as it ended,
+        // so one the data refuses, or cut short, is built here rather than taken as made.
+        val waited = awaitIndexBuildUnderWay(spec, items.firstOrNull { store.matchesIdentity(it, spec) }, build)
+        if (waited is IndexWait.StillBuilding) {
+            return EnsureResult.AlreadyMatching(unbuilt(UnbuiltIndex(spec, stillBuilding = true, waited.message), waited.info, build) ?: SchemaItemInfo.fromSpec(spec))
+        }
+        val existing = (waited as IndexWait.Ended).info
         val form = formOf(spec)
         // Another item under a name Drivine gives this one's objects: never taken as made, and never made over.
         if (form is ItemForm.Mismatch) return mismatched(spec, existing, form)
+        if (form is ItemForm.Current && droppedReordered(spec)) return ensureMadeIndex(spec, build)
         if (existing == null) {
+            servedByConstraint(spec)?.let { return EnsureResult.AlreadyMatching(it) }
             // A related item (of the kind and label, not the spec's) lets a store with an index a label (FalkorDB) make
             // only the properties missing.
             val related = items.firstOrNull { it.kind == spec.kind && it.label == spec.label }
+            // Before anything is said: the ensure is run again in its turn, which says it then.
+            awaitTurn(spec)
             warnUnsupportedTuning(spec)
-            ddl(store.ddl.createIndex(spec, related?.catalogItem))
+            val leftIncomplete = isLeftIncomplete(spec)
+            if (leftIncomplete) ddlOnAQuietTable(made(spec, related, true)) else ddl(made(spec, related, false))
             val created = awaitBuilt(spec, findIndex(spec), build) ?: SchemaItemInfo.fromSpec(spec)
-            log(LogLevel.INFO, INDEX_MANAGER, "Created $engine ${spec.kind} on ${spec.label}${spec.properties}")
+            val completed = if (leftIncomplete) ": ${store.incompleteness(SchemaItemInfo.fromSpec(spec))}" else ""
+            log(LogLevel.INFO, INDEX_MANAGER, "${if (leftIncomplete) "Completed" else "Created"} $engine ${spec.kind} on ${spec.label}${spec.properties}$completed")
             logEffectiveVectorConfig(spec, created)
             return EnsureResult.Created(created)
         }
@@ -584,9 +615,10 @@ internal class SchemaProgram(
                 keepForm(spec, form)
                 return EnsureResult.AlreadyMatching(existing)
             }
-            ddl(store.ddl.createIndex(spec, existing.catalogItem))
+            awaitTurn(spec)
+            ddlOnAQuietTable(store.ddl.completeIndex(spec, existing.catalogItem))
             val completed = awaitBuilt(spec, findIndex(spec), build) ?: SchemaItemInfo.fromSpec(spec)
-            log(LogLevel.INFO, INDEX_MANAGER, "Completed $engine ${spec.kind} on ${spec.label}${spec.properties}: it lacked part of what is made for it")
+            log(LogLevel.INFO, INDEX_MANAGER, "Completed $engine ${spec.kind} on ${spec.label}${spec.properties}: ${store.incompleteness(existing)}")
             return EnsureResult.Created(completed)
         }
         return if (store.matchesShape(existing, spec)) {
@@ -602,6 +634,37 @@ internal class SchemaProgram(
         }
     }
 
+    /**
+     * The uniqueness constraint's index that serves [spec], a range index over one property, where the store keeps such a
+     * constraint as a unique index a lookup reads but lists it apart from its range indexes
+     * ([StoreSchema.uniquenessConstraintsServeRangeIndexes]): as the range index, owned by the constraint, so none is made
+     * beside it and a drop leaves it (liberation-data/drivine-cypher-spec#325). Null where there is none, or its build failed.
+     */
+    private fun servedByConstraint(spec: IndexSpec): SchemaItemInfo? {
+        val constraint = servingConstraint(spec) ?: return null
+        val owner = constraint.name ?: "the uniqueness constraint on ${spec.label}${spec.properties}"
+        log(LogLevel.INFO, INDEX_MANAGER, "Range index on ${spec.label}${spec.properties} is served by $owner's index: nothing made beside it")
+        return SchemaItemInfo(kind = spec.kind, label = spec.label, properties = spec.properties, name = constraint.name, owningConstraint = owner)
+    }
+
+    /** The uniqueness constraint whose index serves [spec], as it is made, as [servedByConstraint] takes it: null where none does. */
+    private fun servingConstraint(spec: IndexSpec): SchemaItemInfo? {
+        if (spec.kind != SchemaItemKind.RANGE_INDEX || spec.properties.size != 1 || !store.uniquenessConstraintsServeRangeIndexes) return null
+        return constraints().firstOrNull {
+            it.kind == SchemaItemKind.UNIQUENESS_CONSTRAINT && it.label == spec.label && it.properties == spec.properties && !it.buildFailed
+        }
+    }
+
+    /**
+     * The name of the uniqueness constraint whose own index [existing], a range index, is, on a store that lists such an index
+     * among its range indexes under the constraint's name ([StoreSchema.constraintIndexesListedAsIndexes]): read from the
+     * constraints. Null where it is no constraint's.
+     */
+    private fun owningConstraint(existing: SchemaItemInfo): String? {
+        if (existing.kind != SchemaItemKind.RANGE_INDEX || existing.name == null || !store.constraintIndexesListedAsIndexes) return null
+        return constraints().firstOrNull { it.kind == SchemaItemKind.UNIQUENESS_CONSTRAINT && it.name == existing.name }?.name
+    }
+
     /** `IndexManager.find`: the index [spec] is, as the store lists it. */
     private fun findIndex(spec: IndexSpec, poll: Long? = null): SchemaItemInfo? {
         requireSupported(spec)
@@ -612,8 +675,23 @@ internal class SchemaProgram(
     /** `IndexManager.drop`. */
     private fun dropIndex(spec: IndexSpec): Boolean {
         val existing = findIndex(spec) ?: return false
-        dropExisting(existing, spec.made())
+        if (leftToConstraint(existing, spec, "dropped") != null) return false
+        throughBuildDeadlocks(spec, DROP, { dropExisting(existing, spec.made()) })
         return true
+    }
+
+    /**
+     * The constraint whose own index [existing], the index [spec] is, is, read from the constraints ([owningConstraint]),
+     * which the store refuses to drop apart from it (Neo4j: "Index belongs to constraint"): so it is left, and said so, as
+     * [what] (dropped or recreated) it isn't (liberation-data/drivine-cypher-spec#325). Null where it is no constraint's.
+     */
+    private fun leftToConstraint(existing: SchemaItemInfo, spec: IndexSpec, what: String): String? {
+        val owner = owningConstraint(existing) ?: return null
+        log(
+            LogLevel.INFO, INDEX_MANAGER,
+            "Range index on ${spec.label}${spec.properties} is the index of constraint $owner, so it is not $what: drop the constraint to drop it",
+        )
+        return owner
     }
 
     /** `IndexManager.recreate`. */
@@ -629,16 +707,24 @@ internal class SchemaProgram(
         // its name is gone the listing leaves the record out, and it is still to be forgotten, and written again in this
         // version's form.
         val found = findIndex(spec)
+        if (found != null) leftToConstraint(found, spec, "recreated")?.let { owner -> return EnsureResult.AlreadyMatching(found.copy(owningConstraint = owner)) }
         val aliases = if (found != null) aliasesOfIndex(spec) else emptyList()
         val cleared = clearMismatched(spec, found) { findIndex(spec) }
         cleared.drift?.let { return it }
         val existing = cleared.existing ?: found
-        if (existing != null) dropExisting(existing, spec)
+        if (existing != null) throughBuildDeadlocks(spec, RECREATE, { dropExisting(existing, spec) })
         // Read again after the drop: on a store with an index a label, the label may still have one over other
         // properties, which the create takes into account.
         val related = indexes(spec.kind).firstOrNull { it.kind == spec.kind && it.label == spec.label }
         warnUnsupportedTuning(spec)
-        ddl(store.ddl.createIndex(spec, related?.catalogItem))
+        // An online build cancelled mid-build leaves its index invalid under the name, which its create would pass over:
+        // run again as what makes an index left so whole, which drops it on a quiet table first.
+        val incomplete = isLeftIncomplete(spec)
+        throughBuildDeadlocks(
+            spec, RECREATE,
+            { if (incomplete) ddlOnAQuietTable(made(spec, related, true)) else ddl(made(spec, related, false)) },
+            { ddlOnAQuietTable(made(spec, related, true)) },
+        )
         val created = awaitBuilt(spec, findIndex(spec), build) ?: SchemaItemInfo.fromSpec(spec)
         if (aliases.isNotEmpty()) alias(created, aliases)
         logEffectiveVectorConfig(spec, created)
@@ -649,6 +735,26 @@ internal class SchemaProgram(
         )
         return EnsureResult.Recreated(existing, created)
     }
+
+    /**
+     * Whether [spec]'s index stands incomplete under its name with no record listing it, as its listing last read shows
+     * ([StoreSchema.isLeftIncomplete]): a Postgres build cut short, or refused, before its record was written.
+     */
+    private fun isLeftIncomplete(spec: SchemaItemSpec): Boolean =
+        listings[listingOf(spec)]?.let { store.isLeftIncomplete(spec, it) } == true
+
+    /**
+     * Whether [info], [spec] as last listed, is another session's build of it under way: one listed still being built, and
+     * not left invalid ([StoreSchema.isIncomplete]), or, of no record, an index under its name being built
+     * ([StoreSchema.isBeingBuilt]). Another item under the name ([ItemForm.Mismatch]) is none, built or not: it is drift.
+     */
+    private fun buildUnderWay(spec: SchemaItemSpec, info: SchemaItemInfo?): Boolean =
+        formOf(spec) !is ItemForm.Mismatch &&
+            if (info != null) info.buildInProgress && !store.isIncomplete(info) else listings[listingOf(spec)]?.let { store.isBeingBuilt(spec, it) } == true
+
+    /** What makes [spec], [related] as [org.drivine.cypher.store.ddl.StoreDdl.createIndex] takes it: its create, or what completes it where [leftIncomplete]. */
+    private fun made(spec: IndexSpec, related: SchemaItemInfo?, leftIncomplete: Boolean): List<DdlStatement> =
+        if (leftIncomplete) store.ddl.completeIndex(spec, related?.catalogItem) else store.ddl.createIndex(spec, related?.catalogItem)
 
     /** A TEXT index is Neo4j's: refused elsewhere before anything is read or made, as one of another kind would look like it took effect. */
     private fun requireSupported(spec: IndexSpec) {
@@ -737,6 +843,36 @@ internal class SchemaProgram(
         return info
     }
 
+    /** How [awaitIndexBuildUnderWay] ended: the build it waited for [Ended], and the index as then listed, or [StillBuilding] past the timeout. */
+    private sealed interface IndexWait {
+        class Ended(val info: SchemaItemInfo?) : IndexWait
+        class StillBuilding(val info: SchemaItemInfo?, val message: String) : IndexWait
+    }
+
+    /**
+     * [listed], the index [spec] is as listed, once no build of it under way is listed, on a store that builds an index in
+     * the statement that makes it, where another session's online build stands invalid under the name until it is done
+     * (Postgres's [org.drivine.cypher.store.ddl.PostgresDdl.BUILDING], recorded or not: its record is written once it is
+     * done). It is polled until it ends, for as long as [build] waits. A store that builds in the background is waited on
+     * after its create, as before ([awaitBuilt]).
+     */
+    private fun awaitIndexBuildUnderWay(spec: IndexSpec, listed: SchemaItemInfo?, build: Build): IndexWait {
+        if (store.indexOperationsAreAsync || store.awaitIndexStatement != null) return IndexWait.Ended(listed)
+        val deadline = io.clock() + build.timeoutMillis
+        var info = listed
+        while (buildUnderWay(spec, info)) {
+            val left = deadline - io.clock()
+            if (left <= 0) {
+                return IndexWait.StillBuilding(
+                    info,
+                    "$engine ${spec.kind} on ${spec.label}${spec.properties} is still being built by another session, having waited ${javaDuration(build.timeoutMillis)}",
+                )
+            }
+            info = findIndex(spec, poll = minOf(POLL_MILLIS, left).coerceAtLeast(1))
+        }
+        return IndexWait.Ended(info)
+    }
+
     /** The state Neo4j gives the index [name]; null where it gives none, or the read fails. */
     private fun indexState(name: String): String? {
         val statement = store.indexStateStatement ?: return null
@@ -819,16 +955,47 @@ internal class SchemaProgram(
         // A constraint that ignores case is over copies every node of its label has, so a node saved before there were
         // copies is held to it too. One made anew fills them in again, recorded or not.
         fillIn(spec) { findConstraint(spec) == null }
-        return ensureMadeConstraint(spec.made(), violationSampleSize, replaceBlockingIndex)
+        return inTurn(spec) {
+            val result = afterBuildDeadlocks(spec) { ensureMadeConstraint(spec.made(), violationSampleSize, replaceBlockingIndex) }
+            result.also { forgetReordered(spec.made(), it) }
+        }
     }
 
-    private fun ensureMadeConstraint(spec: ConstraintSpec, violationSampleSize: Int, replaceBlockingIndex: Boolean): EnsureResult {
+    /** `ConstraintManager.ensure` of [spec] as made; where not [again], one already made again for a create that passed over an invalid index. */
+    private fun ensureMadeConstraint(spec: ConstraintSpec, violationSampleSize: Int, replaceBlockingIndex: Boolean, again: Boolean = true): EnsureResult {
+        // A unique index an online build left invalid (Postgres, #382), recorded or not: no statement reads it, and its create
+        // would pass over it, so it is dropped and built below, as a range index is (#381).
+        // Only one of this version's form: another item under the name is never dropped, and one of another form is never
+        // touched, but is drift (below), as it holds nothing unique. The constraint is found first: that reads the listing again where DDL cleared it, which
+        // its form and an unrecorded index are told by.
         // A constraint still being built, by another process or an earlier run, may yet fail: its build is waited for, as
-        // one made here. One dropped meanwhile is made again below.
-        val existing = findConstraint(spec)?.let { if (it.buildInProgress) awaitBuild(spec, untilListed = false) else it }
+        // one made here, recorded or not (Postgres's online build writes its record once it is done), and the constraint
+        // is read as it ended. One dropped meanwhile is made again below. One left invalid is no build under way, whose
+        // wait would run out: of this version's form it is dropped and built, and of another it is drift, and nothing is run on it.
+        val found = awaitBuildUnderWay(spec)
         val form = formOf(spec)
+        if (form is ItemForm.Current && droppedReordered(spec)) return ensureMadeConstraint(spec, violationSampleSize, replaceBlockingIndex, again)
+        val invalid = form !is ItemForm.Mismatch && form !is ItemForm.Stale && form !is ItemForm.Newer &&
+            if (found != null) store.isIncomplete(found) else isLeftIncomplete(spec)
+        if (invalid) {
+            awaitTurn(spec)
+            ddlOnAQuietTable(store.ddl.droppedIncomplete(spec))
+        }
+        // The drop leaves one another session began building since it was listed: waited for, as above, rather than built
+        // over (a create would queue behind it), and taken as made where it ends valid.
+        val existing = if (invalid) awaitBuildUnderWay(spec)?.takeUnless { store.isIncomplete(it) } else found
         // Another item under the name Drivine gives this one's index: never taken as made, and never made over.
         if (form is ItemForm.Mismatch) return mismatched(spec, existing, form)
+        if (existing != null && store.isIncomplete(existing) && (form is ItemForm.Stale || form is ItemForm.Newer)) {
+            // Of another version's form, and left invalid: nothing holds the data unique. Never made whole here, which would
+            // rewrite that version's item, nor taken as made: drift, which a recreate makes again in this version's form.
+            log(
+                LogLevel.WARN, CONSTRAINT_MANAGER,
+                "$engine ${spec.kind} on ${spec.label}${spec.properties}: its index was left invalid in another version's form, so nothing holds the data unique. " +
+                    "Call recreate() to make it again in this version's form (destructive).",
+            )
+            return EnsureResult.Drift(existing, spec)
+        }
         if (existing != null && existing.buildFailed) {
             // FalkorDB keeps listing a constraint whose build failed, though it enforces nothing: dropped, and built again,
             // which gives a violation where the data still repeats a key.
@@ -866,11 +1033,15 @@ internal class SchemaProgram(
             ensureIndex(RangeIndexSpec(spec.label, spec.properties), Build(PlanRequest.DEFAULT_BUILD_TIMEOUT_MILLIS, null))
         }
 
+        awaitTurn(spec)
         try {
             ddl(store.ddl.createConstraint(spec))
         } catch (refused: RawFailure) {
             if (store.isViolation(refused.error)) {
-                confirmedViolation(spec, violationSampleSize)?.let { return it }
+                // An online build the data refuses leaves its unique index invalid under the name (Postgres): dropped, so the
+                // next ensure builds it, rather than passing over it as made. Only once the sample bears the refusal out: a
+                // 23505 of another session's build under the name (pg_class) is no refusal of the data, and the index is its.
+                confirmedViolation(spec, violationSampleSize)?.let { ddlOnAQuietTable(store.ddl.droppedIncomplete(spec)); return it }
             }
             if (store.isBlockedByIndex(refused.error)) {
                 val index = blockingIndex(spec) ?: throw refused
@@ -891,9 +1062,252 @@ internal class SchemaProgram(
 
         if (store.constraintCreationIsAsync) return awaitAsyncCreation(spec, violationSampleSize)
 
-        val created = findConstraint(spec) ?: SchemaItemInfo.fromSpec(spec)
-        log(LogLevel.INFO, CONSTRAINT_MANAGER, "Created $engine ${spec.kind} on ${spec.label}${spec.properties}")
+        // The create passes over an index under the name (`IF NOT EXISTS`): another session's online build, which may be
+        // under way still, is waited for (Postgres, #382).
+        val listed = if (store.ddl.buildsLeaveInvalidIndexes) awaitBuildUnderWay(spec) else findConstraint(spec)
+        // Listed invalid after that build ended, or not listed at all: the data refused it, or it was cut short, and that
+        // session may have dropped it since. Never reported made: made here, once, as one found invalid is, so the data's
+        // refusal is this ensure's too; and where it is again not made, thrown, as nothing holds the data unique.
+        if (store.ddl.buildsLeaveInvalidIndexes && (listed == null || store.isIncomplete(listed))) {
+            if (again) return ensureMadeConstraint(spec, violationSampleSize, replaceBlockingIndex, again = false)
+            throw OwnerFailure(
+                "$engine ${spec.kind} on ${spec.label}${spec.properties} was not made: another session's build of it under the same name " +
+                    "was cut short or dropped, twice, while this ensure made it. Nothing holds the data unique: ensure it again.",
+            )
+        }
+        val created = listed ?: SchemaItemInfo.fromSpec(spec)
+        val completed = if (invalid) ": ${store.incompleteness(found ?: SchemaItemInfo.fromSpec(spec))}" else ""
+        log(LogLevel.INFO, CONSTRAINT_MANAGER, "${if (invalid) "Completed" else "Created"} $engine ${spec.kind} on ${spec.label}${spec.properties}$completed")
         return EnsureResult.Created(created)
+    }
+
+    /**
+     * The claim of the item this ensure holds its turn to build, where it builds in turns ([inTurn]), or ensures without one
+     * once the wait for it ran out or it couldn't be taken; null before then, so [awaitTurn] throws.
+     */
+    private var turn: BuildClaim? = null
+
+    /** What an ensure throws where it would build an item before its turn ([awaitTurn]), for [inTurn] to take its turn and ensure it again. */
+    private class TurnAwaited : RuntimeException()
+
+    /**
+     * Before DDL that builds or drops [spec]'s objects, where the store builds an item in turns ([org.drivine.cypher.store.ddl.StoreDdl.buildClaim]):
+     * nothing where this ensure holds its turn, and where it doesn't, thrown to [inTurn], which waits for it.
+     */
+    private fun awaitTurn(spec: SchemaItemSpec) {
+        if (turn == null && store.ddl.buildClaim(spec) != null) throw TurnAwaited()
+    }
+
+    /**
+     * [ensure] of [spec], which reads the store as it is, and where it would build or drop [spec]'s objects ([awaitTurn]),
+     * ensured again in its turn (Postgres, #382; Oracle, drivine4j#777): sessions ensuring one item at once build it one after another, and those
+     * after the first find it made. Its turn is claimed ([BuildClaim.take]), polled for while another session's ensure
+     * holds it, for [PlanRequest.DEFAULT_BUILD_TIMEOUT_MILLIS] at most; and given up once the ensure ends, made or not.
+     * Where the wait runs out, or the claim can't be written (on Oracle, nor its count of claims held read), it is ensured
+     * without its turn, as before turns.
+     */
+    private fun inTurn(spec: SchemaItemSpec, ensure: () -> EnsureResult): EnsureResult {
+        val claim = store.ddl.buildClaim(spec.made()) ?: return ensure()
+        try {
+            return ensure()
+        } catch (awaited: TurnAwaited) {
+            // Its turn, below.
+        }
+        val at = claimed(spec, claim)
+        turn = claim
+        // Read again in its turn: another session may have made it while this one waited.
+        listings.clear()
+        // Given up once the ensure ends, made or failed; not where the program suspends for the library to run an action
+        // (Suspend, no Exception), which is no end: run again from the start, it gets here again.
+        val result = try {
+            ensure()
+        } catch (failed: Exception) {
+            turn = null
+            if (at != null) release(claim, at)
+            throw failed
+        }
+        turn = null
+        if (at != null) release(claim, at)
+        return result
+    }
+
+    /**
+     * Gives up the claim taken [at], a query on a schema connection, as its take is: on Postgres, where a caller's
+     * transaction holds that connection, the claim it holds uncommitted is seen and given up there; on Oracle a block of
+     * its own transaction. One that fails is let be: a claim left behind is taken over once it is old.
+     */
+    private fun release(claim: BuildClaim, at: String) {
+        io.ask(PlanAction.Query(claim.release, mapOf("at" to at), Purpose.LISTING))
+    }
+
+    /** When [claim] was taken (on Oracle, the ensure's own mark of it), once it is this ensure's turn; null where it ensures without one ([inTurn]). */
+    private fun claimed(spec: SchemaItemSpec, claim: BuildClaim): String? {
+        val deadline = io.clock() + PlanRequest.DEFAULT_BUILD_TIMEOUT_MILLIS
+        var poll = 0L
+        while (io.clock() + poll < deadline) {
+            if (claim.taken == BuildClaim.Taken.RAN) {
+                // Polled while another session holds it, then taken, marked with this ensure's clock, which its replay
+                // reads again as it was: run, it is this ensure's; refused as a key the catalog has, another's took it first.
+                val held = (io.ask(PlanAction.Query(claim.held!!, purpose = Purpose.LISTING, delayMillis = poll)) as? PlanOutcome.Rows)?.rows ?: return null
+                poll = POLL_MILLIS
+                if (held.firstNotNullOfOrNull(::value)?.toLongOrNull()?.let { it > 0 } == true) continue
+                val at = io.clock().toString()
+                // A query on a schema connection, as every plan has one: an IndexManager's or ConstraintManager's call is
+                // given no auto-commit manager, which runs a marker's statements.
+                when (val outcome = io.ask(PlanAction.Query(claim.take, mapOf("at" to at), Purpose.LISTING))) {
+                    is PlanOutcome.Failed -> if (store.isViolation(outcome.error)) continue else return null
+                    else -> return at
+                }
+            }
+            val rows = (io.ask(PlanAction.Query(claim.take, purpose = Purpose.LISTING, delayMillis = poll)) as? PlanOutcome.Rows)?.rows ?: return null
+            // A row of one column, when it was claimed, as text: as a library gives a row of one column, its value.
+            val at = rows.firstNotNullOfOrNull(::value)
+            if (at != null) return at
+            poll = POLL_MILLIS
+        }
+        log(
+            LogLevel.INFO, if (spec is ConstraintSpec) CONSTRAINT_MANAGER else INDEX_MANAGER,
+            "$engine ${spec.kind} on ${spec.label}${spec.properties}: another session's ensure of it held its turn to build it for " +
+                "${javaDuration(PlanRequest.DEFAULT_BUILD_TIMEOUT_MILLIS)}: ensuring it without",
+        )
+        return null
+    }
+
+    /**
+     * What [ensure] gives for [spec], run again where the store cancels one of its statements as a deadlock with another
+     * session's online build on the same table ([StoreSchema.isBuildDeadlock]): that session's build goes on, and the
+     * ensure run again finds it under way, and waits for it, or ended, as another session's. Said at INFO; after
+     * [BUILD_DEADLOCK_TRIES] tries, a failure that says so, never the store's bare deadlock.
+     */
+    private fun afterBuildDeadlocks(spec: SchemaItemSpec, ensure: () -> EnsureResult): EnsureResult = throughBuildDeadlocks(spec, ENSURE, ensure)
+
+    /**
+     * [first] of [spec]'s [what] (an ensure, a recreate or a drop), and in its place [again], run where the store cancels
+     * one of its statements as a deadlock with another session's online build on the same table
+     * ([StoreSchema.isBuildDeadlock]), once no online build is under way there ([awaitNoOnlineBuild]): that session's build
+     * goes on, and the step run again finds it ended. A recreate or a drop runs again only the step cancelled, which the
+     * store cancelled whole (drivine-cypher-spec#410), as a recreate read what serves the item before its drop. Said at
+     * INFO; after [BUILD_DEADLOCK_TRIES] tries, a failure that says so, never the store's bare deadlock.
+     */
+    private fun <T> throughBuildDeadlocks(spec: SchemaItemSpec, what: String, first: () -> T, again: () -> T = first): T {
+        var tries = 0
+        var run = first
+        while (true) {
+            try {
+                return run()
+            } catch (refused: RawFailure) {
+                if (!store.isBuildDeadlock(refused.error)) throw refused
+                if (++tries >= BUILD_DEADLOCK_TRIES) {
+                    val after = if (what == ENSURE) "Nothing was made: ensure it again" else "Nothing more was run: $what it again"
+                    throw OwnerFailure(
+                        "$engine cancelled the $what of ${spec.kind} on ${spec.label}${spec.properties} $BUILD_DEADLOCK_TRIES times, deadlocked each time with " +
+                            "another session's online build on the same table (${messageOf(refused.error, "null")}). $after once those builds have ended.",
+                    )
+                }
+                log(
+                    LogLevel.INFO, if (spec is ConstraintSpec) CONSTRAINT_MANAGER else INDEX_MANAGER,
+                    "$engine cancelled a statement of the $what of ${spec.kind} on ${spec.label}${spec.properties}, deadlocked with another session's online build " +
+                        "on the same table: ${if (what == ENSURE) "ensuring it again" else "running it again"} once no build is under way there",
+                )
+                awaitNoOnlineBuild()
+                run = again
+            }
+        }
+    }
+
+    /**
+     * Drops the index of each record of [spec]'s item over its properties in another order than [spec]'s, where an online build
+     * left it invalid (Postgres, #394), and says whether there was one: the item is then ensured again. The name of [spec]'s
+     * own order isn't that index's, so dropped by it, it stood; and, listed first, its record was read in place of the one made,
+     * so a constraint just made was taken as not made, and an index was made whole at each ensure. Only one of this
+     * version's form, under the name its record's order gives, as [org.drivine.cypher.store.ddl.StoreDdl.droppedIncomplete] drops one.
+     * Once for a record in an ensure. Its record, which lists no index then, is forgotten once the item is made ([forgetReordered]).
+     */
+    private fun droppedReordered(spec: SchemaItemSpec): Boolean {
+        if (!store.ddl.buildsLeaveInvalidIndexes || spec.properties.size < 2) return false
+        val rows = listings[listingOf(spec)] ?: return false
+        val before = reordered[spec].orEmpty().map { (info, _) -> info.properties }
+        val (records, objects) = rows.partition { (it as? Map<*, *>)?.containsKey(SqlStoreSchema.OBJECT) != true }
+        val left = records.mapNotNull { row ->
+            val info = (if (spec is ConstraintSpec) store.parseConstraintRows(listOf(row)) else store.parseIndexRows(listOf(row))).singleOrNull()
+            info?.takeIf {
+                store.matchesIdentity(it, spec) && it.properties != spec.properties && it.properties !in before && store.isIncomplete(it) &&
+                    store.formOf(over(spec, it.properties), objects + listOf(row)) is ItemForm.Current
+            }?.let { it to store.aliasesOf(row) }
+        }.ifEmpty { return false }
+        awaitTurn(spec)
+        for (record in left) {
+            val (info, _) = record
+            ddlOnAQuietTable(store.ddl.droppedIncomplete(over(spec, info.properties)))
+            // Kept as each is dropped: an ensure run again, as a deadlock at a later drop, lists this one no more.
+            reordered[spec] = reordered[spec].orEmpty() + record
+            log(
+                LogLevel.INFO, if (spec is ConstraintSpec) CONSTRAINT_MANAGER else INDEX_MANAGER,
+                "Dropped $engine ${spec.kind} on ${spec.label}${info.properties}, recorded over its properties in another order than declared: " +
+                    "an online build of it had been cut short or had failed, which left it invalid. It is kept as ${spec.label}${spec.properties}",
+            )
+        }
+        return true
+    }
+
+    /** [spec] over [properties], its own in another order. */
+    private fun over(spec: SchemaItemSpec, properties: List<String>): SchemaItemSpec = when (spec) {
+        is RangeIndexSpec -> spec.copy(properties = properties)
+        is FullTextIndexSpec -> spec.copy(properties = properties)
+        is UniquenessConstraintSpec -> spec.copy(properties = properties)
+        else -> spec
+    }
+
+    /**
+     * Forgets each record of [spec]'s item whose index [droppedReordered] dropped, once [result] says the item is there, drifted or not, and
+     * gives the item's record its aliases: the one of [spec]'s order, or, where the item was found over another order still,
+     * that one. One another session has built again since is kept, as it is in use. Where no record of the item is listed
+     * (another session's build of it outlasted the wait, or only the index a recreate cut off built first holds it), or the
+     * item isn't made, as its data refuses it, the record stays, listed no more: the ensure that makes it later gives
+     * its record no alias of that one's.
+     */
+    private fun forgetReordered(spec: SchemaItemSpec, result: EnsureResult) {
+        val left = reordered[spec] ?: return
+        if (result !is EnsureResult.Created && result !is EnsureResult.AlreadyMatching && result !is EnsureResult.Drift) return
+        val ddl = store.ddl as? SqlStoreDdl ?: return
+        val listed = listingRows(listingOf(spec)).orEmpty().flatMap { row ->
+            (if (spec is ConstraintSpec) store.parseConstraintRows(listOf(row)) else store.parseIndexRows(listOf(row)))
+                .filter { store.matchesIdentity(it, spec) && !store.isIncomplete(it) }.map { it to store.aliasesOf(row) }
+        }
+        val (item, own) = listed.firstOrNull { (info, _) -> info.properties == spec.properties } ?: listed.firstOrNull() ?: return
+        reordered.remove(spec)
+        for ((info, _) in left) ddl.forgottenUnbuilt(info.catalogItem)?.let(::updateRecord)
+        val aliases = (own + left.flatMap { it.second }).distinct()
+        if (aliases != own) updateRecord(ddl.aliased(item.catalogItem, aliases))
+    }
+
+    /**
+     * [statements], which drop an index left invalid ([org.drivine.cypher.store.ddl.StoreDdl.droppedIncomplete]), run once
+     * no online build is under way on the graph's node table ([awaitNoOnlineBuild]): the drop holds the table, and a lock
+     * queued behind another session's build, of any index on it, would hold up every read and write of the graph's nodes
+     * until that build ended.
+     */
+    private fun ddlOnAQuietTable(statements: List<DdlStatement>) {
+        if (statements.isEmpty()) return
+        awaitNoOnlineBuild()
+        ddl(statements)
+    }
+
+    /**
+     * Polls until no online build is under way on the graph's node table ([org.drivine.cypher.store.ddl.StoreDdl.onlineBuildsQuery]),
+     * for [PlanRequest.DEFAULT_BUILD_TIMEOUT_MILLIS] at most: whichever index the other session is building, an ensure run
+     * again after then never starts its own build while that one runs, which would deadlock with it again, and a drop of an
+     * index left invalid never queues behind it. Where the wait runs out, or the store has no such listing, it returns.
+     */
+    private fun awaitNoOnlineBuild() {
+        val query = store.ddl.onlineBuildsQuery ?: return
+        val deadline = io.clock() + PlanRequest.DEFAULT_BUILD_TIMEOUT_MILLIS
+        var poll = 0L
+        while (io.clock() + poll < deadline) {
+            val outcome = io.ask(PlanAction.Query(query, purpose = Purpose.LISTING, delayMillis = poll))
+            if ((outcome as? PlanOutcome.Rows)?.rows.isNullOrEmpty()) return
+            poll = POLL_MILLIS
+        }
     }
 
     /** FalkorDB refuses a constraint over a property whose name isn't plain, before anything is read. */
@@ -917,8 +1331,8 @@ internal class SchemaProgram(
         val existing = findConstraint(spec) ?: return dropCutOff(spec)
         // On a SQL store, what a recreate left under the name it builds under first goes too: it would go on refusing keys
         // for a constraint no one declares.
-        (store.ddl as? SqlStoreDdl)?.let { sql -> ddl(sql.recreation(spec.made()).leftover) }
-        ddl(store.ddl.dropConstraint(existing.catalogItem))
+        (store.ddl as? SqlStoreDdl)?.let { sql -> throughBuildDeadlocks(spec, DROP, { ddl(sql.recreation(spec.made()).leftover) }) }
+        throughBuildDeadlocks(spec, DROP, { ddl(store.ddl.dropConstraint(existing.catalogItem)) })
         log(LogLevel.INFO, CONSTRAINT_MANAGER, "Dropped $engine ${spec.kind} on ${spec.label}${spec.properties}")
         return true
     }
@@ -961,9 +1375,10 @@ internal class SchemaProgram(
         val schema = store as? SqlStoreSchema ?: return false
         val made = spec.made()
         val recreation = sql.recreation(made)
-        if (!schema.cutOff(made, listings[sql.listConstraintsQuery()].orEmpty(), recreation.name, recreation.temporary)) return false
-        ddl(recreation.leftover)
-        ddl(sql.dropConstraint(CatalogItem(made.kind, made.label, made.properties, made.effectiveName)))
+        // One left invalid too: it may go on refusing keys all the same.
+        if (!schema.cutOff(made, listings[sql.listConstraintsQuery()].orEmpty(), recreation.name, recreation.temporary, invalid = true)) return false
+        throughBuildDeadlocks(spec, DROP, { ddl(recreation.leftover) })
+        throughBuildDeadlocks(spec, DROP, { ddl(sql.dropConstraint(CatalogItem(made.kind, made.label, made.properties, made.effectiveName))) })
         log(
             LogLevel.INFO, CONSTRAINT_MANAGER,
             "Dropped $engine ${spec.kind} on ${spec.label}${spec.properties}, held by ${recreation.temporary}, the index a recreate of it that was cut off built first",
@@ -1050,7 +1465,8 @@ internal class SchemaProgram(
             throw OwnerFailure(messageOf(refused))
         }
         try {
-            ddl(recreation.build)
+            // A blocking build the store cancels builds nothing: run again as it was.
+            throughBuildDeadlocks(made, RECREATE, { ddl(recreation.build) })
         } catch (refused: RawFailure) {
             if (store.isViolation(refused.error)) return confirmedViolation(made, violationSampleSize) ?: throw refused
             if (!store.isAlreadyIndexed(refused.error)) throw refused
@@ -1138,7 +1554,8 @@ internal class SchemaProgram(
      */
     private fun remake(spec: ConstraintSpec, recreation: UniqueRecreation, previous: SchemaItemInfo?, violationSampleSize: Int, aliases: List<String> = emptyList()): EnsureResult {
         try {
-            ddl(store.ddl.createConstraint(spec))
+            // Cancelled at its table's lock, before it reads the name, the create changed nothing: run again as it was.
+            throughBuildDeadlocks(spec, RECREATE, { ddl(store.ddl.createConstraint(spec)) })
         } catch (refused: RawFailure) {
             if (store.isViolation(refused.error)) return confirmedViolation(spec, violationSampleSize) ?: throw refused
             throw refused
@@ -1158,7 +1575,7 @@ internal class SchemaProgram(
      * where it doesn't.
      */
     private fun awaitAsyncCreation(spec: ConstraintSpec, violationSampleSize: Int): EnsureResult {
-        val info = awaitBuild(spec, untilListed = true)!!
+        val info = awaitBuild(spec)
         if (info.buildFailed) {
             dropFailedBuild(spec, info)
             val failed = "Constraint on ${spec.label}${spec.properties} failed to build on $engine, but no key it covers repeats in the data"
@@ -1178,16 +1595,32 @@ internal class SchemaProgram(
     }
 
     /**
-     * Polls the constraint [spec] is until its build has ended, and gives it as last listed. While it isn't listed,
-     * polling goes on where [untilListed] (one just made), and otherwise ends with null (one dropped meanwhile). drivine4j
-     * sleeps, then looks at its clock: the poll after a sleep that would end past the deadline isn't run.
+     * The constraint [spec] is, as listed once no build of it is under way: a build another process, or an earlier run, has
+     * under way (FalkorDB's `UNDER CONSTRUCTION`, or Postgres's [org.drivine.cypher.store.ddl.PostgresDdl.BUILDING], recorded
+     * or not: its record is written once the build is done) is polled until it ends. Null where it is not listed then.
+     * One left invalid is no build under way ([StoreSchema.isIncomplete]): given as it is listed.
      */
-    private fun awaitBuild(spec: ConstraintSpec, untilListed: Boolean): SchemaItemInfo? {
+    private fun awaitBuildUnderWay(spec: ConstraintSpec): SchemaItemInfo? {
+        val deadline = io.clock() + ASYNC_TIMEOUT_MILLIS
+        var poll: Long? = null
+        while (io.clock() + (poll ?: 0) < deadline) {
+            val info = findConstraint(spec, poll)
+            if (!buildUnderWay(spec, info)) return info
+            poll = POLL_MILLIS
+        }
+        throw OwnerFailure("Timed out after ${javaDuration(ASYNC_TIMEOUT_MILLIS)} waiting for constraint on ${spec.label}${spec.properties} to become operational")
+    }
+
+    /**
+     * Polls the constraint [spec] is, just made, until it is listed and its build has ended, and gives it as last listed.
+     * drivine4j sleeps, then looks at its clock: the poll after a sleep that would end past the deadline isn't run. One
+     * found being built before a create is waited for by [awaitBuildUnderWay].
+     */
+    private fun awaitBuild(spec: ConstraintSpec): SchemaItemInfo {
         val deadline = io.clock() + ASYNC_TIMEOUT_MILLIS
         var poll = 0L
         while (io.clock() + poll < deadline) {
             val info = findConstraint(spec, poll)
-            if (info == null && !untilListed) return null
             if (info != null && !info.buildInProgress) return info
             poll = POLL_MILLIS
         }
@@ -1230,12 +1663,13 @@ internal class SchemaProgram(
      * What the listing [spec] was last found in says of its form ([StoreSchema.formOf]): read from the rows a find has just
      * read, and never read again for it; [ItemForm.Current] where that read failed.
      */
-    private fun formOf(spec: SchemaItemSpec): ItemForm {
-        val statement = when (spec) {
-            is IndexSpec -> store.ddl.listIndexesQuery(spec.kind)
-            is ConstraintSpec -> store.ddl.listConstraintsQuery()
-        }
-        return listings[statement]?.let { store.formOf(spec, it) } ?: ItemForm.Current
+    private fun formOf(spec: SchemaItemSpec): ItemForm =
+        listings[listingOf(spec)]?.let { store.formOf(spec, it) } ?: ItemForm.Current
+
+    /** The listing [spec] is found in: its kind's indexes, or the constraints. */
+    private fun listingOf(spec: SchemaItemSpec): String = when (spec) {
+        is IndexSpec -> store.ddl.listIndexesQuery(spec.kind)
+        is ConstraintSpec -> store.ddl.listConstraintsQuery()
     }
 
     /**
@@ -1323,17 +1757,47 @@ internal class SchemaProgram(
     private fun constraints(poll: Long? = null): List<SchemaItemInfo> =
         listingRows(store.ddl.listConstraintsQuery(), poll)?.let { store.parseConstraintRows(it) }.orEmpty()
 
-    /** Runs [statements], DDL, in order, stopping at the first the store refuses; the listings read before are read again after, whatever came of it. */
+    /**
+     * Runs [statements], DDL, in order, stopping at the first the store refuses; the listings read before are read again
+     * after, whatever came of it. A statement that builds or drops an index online, which the store refuses to do online
+     * here ([StoreSchema.isOnlineRefused]), is run again as one that blocks writes ([org.drivine.cypher.store.ddl.StoreDdl.blocking]), and so is each
+     * after it in the plan: said once, at WARN, as writes to the graph's nodes wait while each such index is built.
+     */
     private fun ddl(statements: List<DdlStatement>) {
         try {
             for (statement in statements) {
+                val blocking = store.ddl.blocking(statement)
+                if (onlineRefused && blocking != null) {
+                    execute(blocking)
+                    continue
+                }
                 val action = PlanAction.Execute(statement, purpose = Purpose.DDL)
                 val outcome = io.run(action)
-                if (outcome is PlanOutcome.Failed) throw RawFailure(outcome.error, action, io.lastRound)
+                if (outcome !is PlanOutcome.Failed) continue
+                if (blocking == null || !store.isOnlineRefused(outcome.error)) throw RawFailure(outcome.error, action, io.lastRound)
+                onlineRefused = true
+                log(
+                    LogLevel.WARN, INDEX_MANAGER,
+                    "$engine can't build an index online here (${messageOf(outcome.error)}), so it is built by a statement that blocks " +
+                        "writes to the graph's nodes until it is done. ${onlineAdvice()}",
+                )
+                execute(blocking)
             }
         } finally {
             listings.clear()
         }
+    }
+
+    /** What lets an index be built online where the store couldn't here: on Oracle, an edition with online builds; on Postgres, no transaction. */
+    private fun onlineAdvice(): String =
+        if (engine == OracleDdl.ENGINE) "An edition with online index builds (Enterprise Edition) builds it with writes going on."
+        else "Ensure the schema outside a transaction to build it with writes going on."
+
+    /** Runs [statement], DDL, and throws what the store refused it with. */
+    private fun execute(statement: DdlStatement) {
+        val action = PlanAction.Execute(statement, purpose = Purpose.DDL)
+        val outcome = io.run(action)
+        if (outcome is PlanOutcome.Failed) throw RawFailure(outcome.error, action, io.lastRound)
     }
 
     private fun log(level: LogLevel, logger: String, message: String) {
@@ -1353,6 +1817,14 @@ internal class SchemaProgram(
 
         /** How long a drop, or a constraint's build, in the background is waited for, as drivine4j waits. */
         const val ASYNC_TIMEOUT_MILLIS = 30_000L
+
+        /** How many times an ensure, or a recreate's or a drop's step, is run in all where the store cancels it as a deadlock with another session's online build. */
+        const val BUILD_DEADLOCK_TRIES = 3
+
+        /** What [throughBuildDeadlocks] runs again, as its lines name it. */
+        private const val ENSURE = "ensure"
+        private const val RECREATE = "recreate"
+        private const val DROP = "drop"
 
         /** The sample size drivine4j's marker constraint is made with: `ConstraintManager.DEFAULT_VIOLATION_SAMPLE_SIZE`. */
         const val DEFAULT_VIOLATION_SAMPLE_SIZE = 10

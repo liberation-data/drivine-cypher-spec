@@ -16,6 +16,7 @@ import org.drivine.schema.ConstraintSpec
 import org.drivine.schema.EnsureResult
 import org.drivine.schema.FalkorDbVectorOptions
 import org.drivine.schema.FullTextIndexSpec
+import org.drivine.schema.IndexSpec
 import org.drivine.schema.Neo4jVectorOptions
 import org.drivine.schema.SchemaItemInfo
 import org.drivine.schema.SchemaItemSpec
@@ -56,6 +57,27 @@ interface StoreSchema {
 
     /** Whether the store has Neo4j's TEXT index. Only Neo4j does; elsewhere a schema manager refuses one before it touches the store. */
     val supportsTextIndex: Boolean
+        get() = false
+
+    /**
+     * Whether a uniqueness constraint over one property is a unique index over it that a lookup reads, though the store
+     * lists it as the constraint's, not among its range indexes (Postgres, SQLite): a range index over that label and
+     * property is then served by it, and none is made beside it (liberation-data/drivine-cypher-spec#325). False where the
+     * store lists the constraint's index as a range index itself (Neo4j, FalkorDB); on Oracle, whose range index is also
+     * an index over every node's property that the constraint's index doesn't stand for; and where a constraint may be no
+     * index a lookup reads (Memgraph, until shown).
+     */
+    val uniquenessConstraintsServeRangeIndexes: Boolean
+        get() = false
+
+    /**
+     * Whether the store lists a uniqueness constraint's own index among its range indexes, under the constraint's name, and
+     * refuses to drop it apart from the constraint (Neo4j, 4.4 and 5 alike: "Index belongs to constraint"). A drop or a recreate
+     * of a range index then reads the constraints first, to leave such an index to its constraint
+     * (liberation-data/drivine-cypher-spec#325). Read from the constraints, not from `SHOW INDEXES`' `owningConstraint`, which
+     * Neo4j 4.4 hasn't.
+     */
+    val constraintIndexesListedAsIndexes: Boolean
         get() = false
 
     /** Whether a uniqueness constraint needs an exact-match index over its properties made first (FalkorDB). */
@@ -158,10 +180,30 @@ interface StoreSchema {
     }
 
     /**
-     * Whether [existing], an item the listing gave, lacks part of what its create makes, so that an ensure makes it again
-     * (Oracle's range index listed `INCOMPLETE`). Never, on a store whose items are made whole.
+     * Whether [existing], an item the listing gave, lacks part of what its create makes, so that an ensure completes it
+     * ([org.drivine.cypher.store.ddl.StoreDdl.completeIndex]): Oracle's range index listed `INCOMPLETE`, and Postgres's
+     * index, or uniqueness constraint's index, left invalid ([org.drivine.cypher.store.ddl.PostgresDdl.INVALID]), which is
+     * dropped ([org.drivine.cypher.store.ddl.StoreDdl.droppedIncomplete]) and built again. Never, on a store whose items are made whole.
      */
     fun isIncomplete(existing: SchemaItemInfo): Boolean = false
+
+    /** What [existing], an item [isIncomplete], lacked, as the line that says it was completed gives it. */
+    fun incompleteness(existing: SchemaItemInfo): String = "it lacked part of what is made for it"
+
+    /**
+     * Whether [rows], the listing [spec] is found in, show [spec]'s index standing incomplete under its name with no
+     * record listing it, which its create would pass over: on Postgres, an index, or a uniqueness constraint's index, whose
+     * online build was cut short or refused before its record was written, left invalid ([org.drivine.cypher.store.ddl.PostgresDdl.INVALID]).
+     * It is dropped and built again ([org.drivine.cypher.store.ddl.StoreDdl.completeIndex], [org.drivine.cypher.store.ddl.StoreDdl.droppedIncomplete]).
+     */
+    fun isLeftIncomplete(spec: SchemaItemSpec, rows: List<Any?>): Boolean = false
+
+    /**
+     * Whether [rows], the listing [spec] is found in, show another session building [spec]'s index under its name with no
+     * record listing it yet: on Postgres, an online build under way ([org.drivine.cypher.store.ddl.PostgresDdl.BUILDING]),
+     * whose record is written once it is done. An ensure waits for it and reads how it ended, rather than pass over it as made (#382).
+     */
+    fun isBeingBuilt(spec: SchemaItemSpec, rows: List<Any?>): Boolean = false
 
     /**
      * What [rows], the rows of the listing [spec] is found in ([StoreDdl.listIndexesQuery] of its kind, or
@@ -239,6 +281,24 @@ interface StoreSchema {
      */
     fun isAlreadyIndexed(error: StoreError): Boolean = false
 
+    /**
+     * Whether [error], from a statement that builds or drops an index online, says the store can't do it online here, so
+     * it is run again as a build that blocks writes ([org.drivine.cypher.store.ddl.StoreDdl.blocking]): Postgres's
+     * `CONCURRENTLY` in a transaction (`25001`), as on a connection a Spring transaction holds, and Oracle's `ONLINE` on an
+     * edition without it (`ORA-00439`). Never, on a store that builds no index online.
+     */
+    fun isOnlineRefused(error: StoreError): Boolean = false
+
+    /**
+     * Whether [error], from an ensure's, a recreate's or a drop's statements, says the store cancelled one of them as a
+     * deadlock with another session's online build on the same table: on Postgres (`40P01`), two `CREATE INDEX CONCURRENTLY`
+     * on one table wait for each other where the index is over an expression, or partial, as Drivine's are, and the store
+     * cancels one. The ensure, or the recreate's or drop's step cancelled, is run again
+     * ([org.drivine.cypher.store.plan.SchemaProgram]), and then finds that session's build under way, or ended, as another
+     * session's. Never, on a store that builds no index online.
+     */
+    fun isBuildDeadlock(error: StoreError): Boolean = false
+
     companion object {
 
         /** The key of a record's `details` that holds its aliases, as the module's DDL writes them there. */
@@ -273,6 +333,14 @@ val SchemaItemInfo.catalogItem: CatalogItem
  * the store, and a null [observed] is one the store doesn't report. Only two values present and different are drift.
  */
 internal fun <T> pinnedMatches(pinned: T?, observed: T?): Boolean = pinned == null || observed == null || pinned == observed
+
+/**
+ * The whole number a listing gives as [value], null where it gives none an Int holds: `toInt` would read 2^32 + 384 as 384
+ * (liberation-data/drivine-cypher-spec#462). Read as a double, which a JVM host's `BigInteger` gives as the nearest, where
+ * `toLong` would give its low 64 bits. A float is read as before, cut to its whole part.
+ */
+internal fun listedInt(value: Any?): Int? =
+    (value as? Number)?.toDouble()?.takeIf { it >= Int.MIN_VALUE && it <= Int.MAX_VALUE }?.toInt()
 
 /** The name of an options class, as drivine4j names it by its Kotlin class: spelled out, so every target gives it alike. */
 private fun optionsName(options: org.drivine.schema.EngineVectorOptions): String = when (options) {

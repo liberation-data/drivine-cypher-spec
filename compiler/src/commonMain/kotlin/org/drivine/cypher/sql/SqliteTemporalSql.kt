@@ -71,6 +71,9 @@ class SqliteTemporalSql(shared: (List<String>, (List<String>) -> String) -> Stri
 
     override val exactTime = true
 
+    /** The host function's `local` and `utc` write SQLite's timestamp to the microsecond, cutting the rest ([SqliteTimestamps.write]). */
+    override val cutsPastMicros = true
+
     override fun addExactTime(timestamp: String, days: String, seconds: String, nanos: String) = temporal("add_time", timestamp, days, seconds, nanos)
 
     override fun monthsBetween(from: String, to: String) = temporal("months_between", from, to)

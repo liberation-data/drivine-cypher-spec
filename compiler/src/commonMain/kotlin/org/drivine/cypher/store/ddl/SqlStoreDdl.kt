@@ -72,6 +72,29 @@ data class UniqueRecreation(
 )
 
 /**
+ * The turn of an ensure to build an item ([StoreDdl.buildClaim]), a row of the catalog of its own kind, keyed as the item.
+ * A claim older than a build's default timeout (with no online build under way on the node table, where the store has
+ * online builds) is taken over: its session ended, or failed, without giving it up. How a take says it is this
+ * ensure's turn is [taken]'s:
+ * - [Taken.ROW] (Postgres): [take] is a query that gives a row, `at`, when it was claimed, where it is this ensure's
+ *   turn, and none where another session holds it. [release] gives up the claim taken at `$at`, its one parameter: a
+ *   query too, so it runs where the take ran, on the connection of a caller's transaction too, and so sees the claim
+ *   that transaction holds uncommitted.
+ * - [Taken.RAN] (Oracle, which gives no rows of DML in a query): [take] is a block run with `$at`, the ensure's own
+ *   mark of its claim, as a query on a schema connection that gives no rows, which runs where it is this ensure's turn
+ *   and fails as a key the catalog has already (`ORA-00001`) where another session holds it. [release] gives up the
+ *   claim marked `$at`. Each commits only the claim, in a transaction of its own, whatever transaction the connection is
+ *   in. [held] is a query of one row, how many claims of the item another session holds that can't be taken over yet
+ *   (not old enough, or with an online build under way on the node table), polled while it is more than none, before
+ *   each take.
+ */
+@DrivineInternalApi
+data class BuildClaim(val take: String, val release: String, val taken: Taken = Taken.ROW, val held: String? = null) {
+    /** How a [BuildClaim]'s take says it is the ensure's turn. */
+    enum class Taken { ROW, RAN }
+}
+
+/**
  * The statements that make, drop and list a store's indexes and constraints, for a graph and the schema specs: what the
  * three libraries' schema grammars each wrote, written once here so that a store one library makes is the store another
  * reads. Each is a pure function of its arguments. Running them, and deciding what to run, stays each library's.
@@ -89,6 +112,60 @@ interface StoreDdl {
      * it: FalkorDB indexes a label's properties one at a time, and refuses one indexed already.
      */
     fun createIndex(spec: IndexSpec, existing: CatalogItem? = null): List<DdlStatement>
+
+    /**
+     * What makes whole [spec], whose index [existing] the listing found incomplete
+     * ([org.drivine.cypher.store.schema.StoreSchema.isIncomplete]), or which stands incomplete with no record
+     * ([org.drivine.cypher.store.schema.StoreSchema.isLeftIncomplete], [existing] then the related item, as for
+     * [createIndex]): its create, which makes what it lacks (Oracle's), unless the store has more to do first. On
+     * Postgres, an index whose online build was cut short is left invalid under its name, which its create would pass
+     * over, so it is dropped first.
+     */
+    fun completeIndex(spec: IndexSpec, existing: CatalogItem?): List<DdlStatement> = createIndex(spec, existing)
+
+    /**
+     * What drops the index of [spec], an index or a uniqueness constraint, that an online build left invalid under its
+     * name, which no statement reads and `IF NOT EXISTS` would pass over (Postgres): before it is built again, and after a
+     * build the data refuses. Nothing on a store whose builds leave nothing so.
+     */
+    fun droppedIncomplete(spec: SchemaItemSpec): List<DdlStatement> = emptyList()
+
+    /**
+     * What forgets [item], whose index left invalid was dropped ([droppedIncomplete]), where nothing stands under the name it
+     * records: not where another session has built it since. Null on a store whose builds leave nothing so.
+     */
+    fun forgottenUnbuilt(item: CatalogItem): String? = null
+
+    /** Whether a build the data refuses can leave its index behind, invalid ([droppedIncomplete]): Postgres's online builds. */
+    val buildsLeaveInvalidIndexes: Boolean
+        get() = false
+
+    /**
+     * A listing of the online index builds under way on the graph's node table, a row for each, and none where there is
+     * none: Postgres's, as two online builds on one table can deadlock ([org.drivine.cypher.store.schema.StoreSchema.isBuildDeadlock]),
+     * and an ensure the store cancelled so waits for the other session's to end before it is run again. Null on a store
+     * whose builds can't deadlock so.
+     */
+    val onlineBuildsQuery: String?
+        get() = null
+
+    /**
+     * The turn an ensure takes before it builds or drops [spec]'s objects, where the store's online builds can deadlock and
+     * leave an index invalid: Postgres's. Sessions ensuring one item at once, as replicas booting together do, then build it
+     * one after another, and those after the first find it made, where each building it at once had deadlocked, and each
+     * then dropped and built again the index a cancelled build left invalid, together, until the tries ran out (#382). On
+     * Oracle, sessions issuing the same `CREATE INDEX` at once on one table deadlock in the library cache, each held up
+     * about nine seconds or refused (`ORA-04020`), which a turn spares them (drivine4j#777). Null on a store whose
+     * ensures can't deadlock so (SQLite locks the database).
+     */
+    fun buildClaim(spec: SchemaItemSpec): BuildClaim? = null
+
+    /**
+     * [statement] as a build that blocks writes while it runs, where [statement] builds or drops an index online
+     * (Postgres's `CONCURRENTLY`, Oracle's `ONLINE`) and the store refused that
+     * ([org.drivine.cypher.store.schema.StoreSchema.isOnlineRefused]); null for a statement that does neither.
+     */
+    fun blocking(statement: DdlStatement): DdlStatement? = null
 
     /** What makes [spec]. */
     fun createConstraint(spec: ConstraintSpec): List<DdlStatement>
@@ -135,7 +212,9 @@ internal fun unsupportedTextIndex(spec: TextIndexSpec, engine: String): Compiler
  *   by the names the graph engines store them under) and its stamp;
  * - `<name>_edge`: a row for each relationship, keyed by `eid`, from the node `src` to the node `dst`, with its type and its
  *   properties, removed with either node;
- * - `<name>_schema`: the catalog, a row for each index or constraint made, keyed by its kind, label and properties.
+ * - `<name>_schema`: the catalog, a row for each index or constraint made, keyed by its kind, label and properties; on
+ *   Postgres and Oracle, a row too for each ensure's turn to build an item, while it is held, of the kind `CLAIM:` and the item's
+ *   ([StoreDdl.buildClaim]).
  *
  * What a store makes beside the tables is named by [objectName], within the [maxObjectName] it allows.
  *
@@ -178,6 +257,13 @@ abstract class SqlStoreDdl(val name: String, final override val engine: String, 
      * deadlocked on the library cache lock, drivine4j#777). Its name carries the store layout ([ValueLayout.LAYOUT]).
      */
     val lock = "${name}_lock${ValueLayout.LAYOUT}"
+
+    /**
+     * The table a migration of the graph to this layout keeps its checkpoint in, while it runs
+     * ([org.drivine.cypher.store.migrate.LayoutMigrator]): only a migration makes it, and it is dropped when the migration is
+     * done, so a graph that has it is part way through one, which [org.drivine.cypher.store.marker.StoreLayout.verdict] refuses.
+     */
+    val migrate = "${name}_migrate${ValueLayout.LAYOUT}"
 
     /** The row of [lock] an executor locks to make a schema change. */
     val lockRow = LOCK_ROW

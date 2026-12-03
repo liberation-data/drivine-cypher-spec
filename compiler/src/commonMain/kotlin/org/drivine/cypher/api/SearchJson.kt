@@ -84,8 +84,9 @@ internal object SearchJson {
             it as? ObjectNode ?: throw IllegalArgumentException("A request's search index is a JSON object.")
         }
         val topK = search["topK"]?.takeUnless { it.isNull }?.let {
-            require(it.isIntegralNumber && it.longValue() in 0..Int.MAX_VALUE.toLong()) { "A request's search gives its topK as a whole number." }
-            it.longValue().toInt()
+            val topK = CompileJson.wholeNumber(it)
+            require(topK != null && topK in 0..Int.MAX_VALUE.toLong()) { "A request's search gives its topK as a whole number." }
+            topK.toInt()
         }
         return SearchRequest(
             labels = labels,

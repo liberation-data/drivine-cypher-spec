@@ -80,7 +80,7 @@ class TemporalArithmeticHostTest {
     }
 
     @Test
-    fun `a nanosecond past the microsecond fails on both but for a date's duration (drivine4j#421)`() {
+    fun `a nanosecond past the microsecond is worked out alike on both (drivine-cypher-spec#246)`() {
         val past = mapOf(
             Temporal.LOCAL_TIME to "12:00:00.000000001", Temporal.TIME to "12:00:00.123456789+02:00",
             Temporal.LOCAL_DATE_TIME to "2024-01-01T00:00:00.1234567", Temporal.DATE_TIME to "2024-01-01T00:00:00.000000001Z",
@@ -91,12 +91,12 @@ class TemporalArithmeticHostTest {
             if (inline != host || (inline == "fails") != fails) differ += "$x $op $y: inline $inline, host $host"
         }
         past.forEach { (kind, text) -> listOf("PT1S", "P1D", "PT0.000001S").forEach { d ->
-            check("+", literal(kind, text), literal(Temporal.DURATION, d), fails = true)
-            check("-", literal(kind, text), literal(Temporal.DURATION, d), fails = true)
+            check("+", literal(kind, text), literal(Temporal.DURATION, d), fails = false)
+            check("-", literal(kind, text), literal(Temporal.DURATION, d), fails = false)
         } }
         moments.forEach { (kind, texts) -> listOf("PT0.000000001S", "-PT1.0000001S").forEach { d ->
-            check("+", literal(kind, texts.first()), literal(Temporal.DURATION, d), fails = kind != Temporal.DATE)
-            check("+", literal(Temporal.DURATION, d), literal(kind, texts.first()), fails = kind != Temporal.DATE)
+            check("+", literal(kind, texts.first()), literal(Temporal.DURATION, d), fails = false)
+            check("+", literal(Temporal.DURATION, d), literal(kind, texts.first()), fails = false)
         } }
         assertTrue(differ.isEmpty(), differ.joinToString("\n"))
     }

@@ -75,6 +75,8 @@ class SchemaListingsJsonTest {
             val got = ask(id, "\"listings\": {}")
             val pinned = store["catalog"]!!["stores"]!![id]!!
             assertEquals(pinned["constraints"]!!.textValue(), got["constraints"]!!.textValue(), "on $target, $id: the constraint listing")
+            // The online builds under way on the node table, which a plan reads before it drops an index left invalid (#382).
+            assertEquals(pinned["onlineBuilds"]?.textValue(), ddl.onlineBuildsQuery, "on $target, $id: the online builds listing")
             val kinds = (got["indexes"] as ObjectNode).properties().map { (kind, _) -> kind }
             val expected = listOfNotNull("VECTOR_INDEX", "RANGE_INDEX", "FULLTEXT_INDEX", "TEXT_INDEX".takeIf { schema.supportsTextIndex })
             assertEquals(expected, kinds, "on $target, $id: a listing for each kind of index the store has")
@@ -103,6 +105,18 @@ class SchemaListingsJsonTest {
                 val unfiltered = ask(id, "\"items\": {\"of\": \"$of\", \"rows\": ${json(rows)}, \"spec\": null}")
                 assertEquals(CypherJson.writeValueAsString(got["items"]!!), CypherJson.writeValueAsString(unfiltered["items"]!!), "on $target, $id, $of: $unfiltered")
             }
+        }
+    }
+
+    @Test
+    fun aRowsWholeNumberPastALongIsNotReadAsItsLow64Bits() {
+        // 2^64 + 384 and 2^32 + 384: a vector index's dimensions not read as 384, nor as any other number (#462), on each store.
+        for (id in ddls.keys) for (dimensions in listOf("18446744073709552000", "4294967680")) {
+            val rows = json(ListingRows.rows(id, indexes, false)).replace(Regex("(\"(?:vector\\.)?dimensions?\":\\s*)384"), "$1$dimensions")
+            assertTrue(dimensions in rows, "on $id: $rows")
+            val got = ask(id, "\"items\": {\"of\": \"indexes\", \"rows\": $rows}")
+            val vector = got["items"]!!.single { it["kind"]?.textValue() == "VECTOR_INDEX" }
+            assertTrue(vector["dimensions"]?.isNull != false, "on $target, $id, $dimensions: $got")
         }
     }
 

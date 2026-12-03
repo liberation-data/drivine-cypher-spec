@@ -554,6 +554,74 @@ cases:
       - cypher: "MATCH (p:Person) OPTIONAL MATCH (p)-[:ACTED_IN]->(m) RETURN [(p)-[:KNOWS]->(f) | f.name] AS knows, count(m) AS c ORDER BY c, size(knows)"
         rows: [[["Keanu"], 1], [[], 2], [["Carrie"], 3]]
 
+  - name: "An ordered DISTINCT keeps the first row of each kind where it came"
+    description: "A DISTINCT of rows that come in an order keeps each where the first of its kind came, as a SKIP, a LIMIT, collect() or the rows returned see them."
+    steps:
+      - note: "A LIMIT after a DISTINCT keeps the first rows of each kind, in the order they came (#316). 2,000 rows, so a store that hashes them would show it."
+        cypher: "UNWIND range(1, 2000) AS i WITH i ORDER BY (i * 7919) % 2000 WITH DISTINCT i % 37 AS k LIMIT 5 RETURN k"
+        only: [neo4j, sql]
+        rows: [2, 14, 26, 1, 13]
+      - cypher: "UNWIND range(1, 2000) AS i WITH i ORDER BY (i * 7919) % 2000 WITH DISTINCT i % 37 AS k SKIP 32 RETURN k"
+        only: [neo4j, sql]
+        rows: [16, 28, 3, 15, 27]
+      - cypher: "UNWIND range(1, 2000) AS i WITH i ORDER BY (i * 7919) % 2000 WITH DISTINCT i % 37 AS k RETURN collect(k)"
+        only: [neo4j, sql]
+        rows: [[2, 14, 26, 1, 13, 25, 0, 12, 24, 36, 11, 23, 35, 10, 22, 34, 9, 21, 33, 8, 20, 32, 7, 19, 31, 6, 18, 30, 5, 17, 29, 4, 16, 28, 3, 15, 27]]
+      - cypher: "UNWIND range(1, 2000) AS i WITH i ORDER BY (i * 7919) % 2000 WITH DISTINCT i % 37 AS k WITH k LIMIT 5 RETURN collect(k)"
+        only: [neo4j, sql]
+        rows: [[2, 14, 26, 1, 13]]
+      - note: "The rows a WITH passes on are returned in their order; so is what reads collect()'s list."
+        cypher: "UNWIND range(1, 2000) AS i WITH i ORDER BY (i * 7919) % 2000 WITH DISTINCT i % 37 AS k WITH k, 1 AS one RETURN k LIMIT 6"
+        only: [neo4j, sql]
+        rows: [2, 14, 26, 1, 13, 25]
+      - cypher: "UNWIND range(1, 2000) AS i WITH i ORDER BY (i * 7919) % 2000 WITH DISTINCT i % 37 AS k RETURN head(collect(k))"
+        only: [neo4j, sql]
+        rows: [2]
+      - note: "Each part of a UNION ALL keeps its own order."
+        cypher: "UNWIND range(1, 2000) AS i WITH i ORDER BY (i * 7919) % 2000 RETURN DISTINCT i % 37 AS k LIMIT 3 UNION ALL UNWIND range(1, 2000) AS i WITH i ORDER BY (i * 7919) % 2000 RETURN DISTINCT i % 5 AS k"
+        only: [neo4j, sql]
+        rows: [2, 14, 26, 0, 4, 3, 2, 1]
+      - note: "The order an UNWIND gives its rows in is kept too."
+        cypher: "UNWIND [i IN range(1, 2000) | (i * 7919) % 2000] AS r WITH DISTINCT r % 37 AS k LIMIT 5 RETURN k"
+        only: [neo4j, sql]
+        rows: [32, 25, 18, 11, 4]
+      - cypher: "UNWIND range(1, 2000) AS i WITH i ORDER BY (i * 7919) % 2000 RETURN DISTINCT i % 37 AS k"
+        only: [neo4j, sql]
+        rows: [2, 14, 26, 1, 13, 25, 0, 12, 24, 36, 11, 23, 35, 10, 22, 34, 9, 21, 33, 8, 20, 32, 7, 19, 31, 6, 18, 30, 5, 17, 29, 4, 16, 28, 3, 15, 27]
+      - cypher: "UNWIND range(1, 2000) AS i WITH i ORDER BY (i * 7919) % 2000 RETURN DISTINCT i % 37 AS k LIMIT 5"
+        only: [neo4j, sql]
+        rows: [2, 14, 26, 1, 13]
+      - cypher: "UNWIND range(1, 2000) AS i WITH i ORDER BY (i * 7919) % 2000 DESC WITH DISTINCT i % 37 AS k, i % 2 AS p LIMIT 5 RETURN k, p"
+        only: [neo4j, sql]
+        rows: [[25, 1], [13, 0], [1, 1], [26, 0], [14, 1]]
+      - note: "The order of rows a LIMIT picked, carried on through a WITH."
+        cypher: "UNWIND range(1, 2000) AS i WITH i ORDER BY (i * 7919) % 2000 DESC LIMIT 100 WITH i, 1 AS one WITH DISTINCT i % 37 AS k LIMIT 5 RETURN k"
+        only: [neo4j, sql]
+        rows: [25, 13, 1, 26, 14]
+      - note: "A CALL's rows are read in its order."
+        cypher: "CALL { UNWIND [i IN range(1, 2000) | (i * 7919) % 2000] AS r RETURN DISTINCT r % 37 AS k } RETURN k LIMIT 5"
+        only: [neo4j, sql]
+        rows: [32, 25, 18, 11, 4]
+      - cypher: "UNWIND [1, 2] AS j CALL (j) { UNWIND [i IN range(1, 2000) | (i * 7919) % 2000] AS r WITH DISTINCT (r + j) % 37 AS k LIMIT 3 RETURN k } RETURN j, k"
+        only: [neo4j, sql]
+        rows: [[1, 33], [1, 26], [1, 19], [2, 34], [2, 27], [2, 20]]
+      - note: "Where only a count or a sum reads them, their order is not seen."
+        cypher: "UNWIND range(1, 2000) AS i WITH i ORDER BY (i * 7919) % 2000 WITH DISTINCT i % 37 AS k RETURN count(k), sum(k)"
+        only: [neo4j, sql]
+        rows: [[37, 666]]
+      - note: "A later sort keeps the order its ties came in. The SQL stores' sorts aren't stable, so their ties lose the earlier order (liberation-data/drivine-cypher-spec#335, post-north-star)."
+        cypher: "UNWIND range(1, 2000) AS i WITH i ORDER BY (i * 7919) % 2000 WITH i ORDER BY i % 3 WITH DISTINCT i % 37 AS k LIMIT 3 RETURN k"
+        except: [memgraph, falkordb, neptune, sql]
+        rows: [14, 26, 1]
+
+  - name: "DISTINCT keeps the order its rows come in"
+    description: "WITH DISTINCT keeps each value where its first row came, in the order the rows come in, and a LIMIT after it keeps the first of them (#316)."
+    steps:
+      - cypher: "UNWIND [{k: 3}, {k: 1}, {k: 2}, {k: 1}] AS m WITH m ORDER BY m.k DESC WITH DISTINCT m.k AS k RETURN collect(k)"
+        rows: [[3, 2, 1]]
+      - cypher: "UNWIND [{k: 3}, {k: 1}, {k: 2}, {k: 1}] AS m WITH m ORDER BY m.k DESC WITH DISTINCT m.k AS k LIMIT 2 RETURN collect(k)"
+        rows: [[3, 2]]
+
   - name: "min and max of mixed kinds"
     description: "min() and max() of mixed kinds of values order them as Cypher does."
     steps:
@@ -676,27 +744,33 @@ cases:
   - name: "Values of several kinds in Cypher's order of kinds"
     description: "ORDER BY sorts a map, then a list, a text, a truth value, a number, and null last ascending (first descending), and values of one kind among themselves; min() and max() take that order too."
     steps:
-      - note: "Postgres sorts a number before a truth value, and a map and a list last (drivine4j#307)."
-        cypher: "UNWIND [1, {a: 1}, 'b', true, [2], 2.5, null, false, 'A', [1, 2], -1] AS t RETURN t ORDER BY t"
-        except: [postgres]
+      - cypher: "UNWIND [1, {a: 1}, 'b', true, [2], 2.5, null, false, 'A', [1, 2], -1] AS t RETURN t ORDER BY t"
         rows: [{a: 1}, [1, 2], [2], "A", "b", false, true, -1, 1, 2.5, null]
       - cypher: "UNWIND [1, {a: 1}, 'b', true, [2], 2.5, null, false, 'A', [1, 2], -1] AS t RETURN t ORDER BY t DESC"
-        except: [postgres]
         rows: [null, 2.5, 1, -1, true, false, "b", "A", [2], [1, 2], {a: 1}]
       - note: "Carried out of a WITH that pages them."
         cypher: "UNWIND [1, {a: 1}, 'b', true, [2], 2.5, null, false, 'A', [1, 2], -1] AS t WITH t ORDER BY t SKIP 3 LIMIT 4 RETURN t"
-        except: [postgres]
         rows: ["A", "b", false, true]
       - cypher: "UNWIND [2, 'b', true, 2, 'b'] AS t RETURN DISTINCT t ORDER BY t"
-        except: [postgres]
         rows: ["b", true, 2]
+      - note: "A grouping key."
+        only: [neo4j, sql]
+        cypher: "UNWIND [2, 'b', true, 2, 'b', false] AS t RETURN t, count(*) AS c ORDER BY t"
+        rows: [["b", 2], [false, 1], [true, 1], [2, 2]]
+      - note: "A temporal value after a map and a list, before a text."
+        only: [neo4j, sql]
+        cypher: "UNWIND [[0, date('2024-03-15')], [1, {a: 1}], [2, [1]], [3, 'a']] AS p RETURN p[0] ORDER BY p[1]"
+        rows: [1, 2, 0, 3]
+      - note: "NaN a number, after a text and a truth value."
+        only: [neo4j, sql]
+        cypher: "UNWIND [$p, true, 'a', 1.0] AS t RETURN t ORDER BY t"
+        parameters: {p: {$float: "NaN"}}
+        rows: ["a", true, 1.0, {$float: "NaN"}]
       - note: "An item of a list, whose kind the statement leaves open, beside another term."
         cypher: "UNWIND [[2, 0], [1, 3], [2, false], [1, 'a']] AS p RETURN p ORDER BY p[0], p[1]"
-        except: [postgres]
         rows: [[1, "a"], [1, 3], [2, false], [2, 0]]
       - note: "A truth value before a number, though SQLite reads one as 1 or 0."
         cypher: "UNWIND [1, true, 0, false] AS t RETURN t ORDER BY t"
-        except: [postgres]
         rows: [false, true, 0, 1]
       - cypher: "UNWIND [true, 1, 'b', [1], {a: 1}] AS t RETURN min(t), max(t)"
         rows: [[{a: 1}, 1]]
@@ -932,8 +1006,7 @@ cases:
         rows: [2, 3]
       - cypher: "RETURN split('a', null)"
         rows: [null]
-      - note: "An empty separator cuts at each character. Oracle's empty text is null."
-        except: [oracle]
+      - note: "An empty separator cuts at each character."
         cypher: "RETURN [split('abc', ''), split('', ',')]"
         rows: [[["a", "b", "c"], [""]]]
 
@@ -1186,6 +1259,193 @@ cases:
         cypher: "WITH '(?i)' + $b AS p RETURN ['X' =~ p, 'X' =~ '(?i)x']"
         parameters: {b: "x"}
         rows: [[true, true]]
+  - name: "A regular expression's escapes and classes"
+    description: "The escapes and classes of a pattern are Java's. Postgres and Oracle read many of them as something else, with no error: the compiler writes a pattern the statement gives as each reads the same, and refuses by name what one has nothing for (liberation-data/drivine-cypher-spec#504, #506). A pattern worked out as the statement runs isn't written over, so one that holds what a store misreads fails there. Words, \\w and \\b, are Unicode's on the SQL stores and ASCII's on Neo4j, and \\n the one line break . and $ know (#505), so neither is asked here."
+    steps:
+      - note: "Class escapes in a class, which Oracle has none of."
+        only: [neo4j, sql]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v1, $v3 =~ $v1, $v4 =~ $v5, $v6 =~ $v7, $v8 =~ $v7, $v9 =~ $v7, $v10 =~ $v11, $v12 =~ $v11, $v13 =~ $v14, $v6 =~ $v14]"
+        parameters: {v0: "a", v1: "[\\w.-]+", v2: "a.b-c_1", v3: "a b", v4: "a@b.c", v5: "[\\w.]+@[\\w.]+", v6: "1", v7: "[\\d]+", v8: "d", v9: "\\", v10: " ", v11: "[^\\s]+", v12: "s", v13: "x", v14: "[^\\d]"}
+        rows: [[true, true, false, true, true, false, false, false, true, true, false]]
+      - note: "What is no digit, word or space in a class."
+        only: [neo4j, sql]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v3, $v4 =~ $v5, $v2 =~ $v6, $v7 =~ $v6, $v2 =~ $v8, $v4 =~ $v9, $v10 =~ $v9]"
+        parameters: {v0: "a\n1", v1: "[\\s\\S]*", v2: "1", v3: "[\\D]", v4: "a", v5: "[\\D.]", v6: "[\\D1]", v7: "2", v8: "[^\\D]", v9: "[^\\W_]", v10: "_"}
+        rows: [[true, false, true, true, false, true, true, false]]
+      - note: "What a class escapes, and what it reads by its place."
+        only: [neo4j, sql]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v1, $v3 =~ $v1, $v4 =~ $v5, $v2 =~ $v6, $v7 =~ $v8, $v9 =~ $v8, $v10 =~ $v11, $v3 =~ $v12, $v3 =~ $v13, $v14 =~ $v15, $v7 =~ $v15, $v16 =~ $v17, $v18 =~ $v19, $v20 =~ $v19]"
+        parameters: {v0: "]", v1: "[\\]^]", v2: "^", v3: "\\", v4: "a", v5: "[a\\]^]", v6: "[\\^]", v7: "-", v8: "[a\\-z]", v9: "b", v10: "[", v11: "[\\[]", v12: "[\\\\]", v13: "[\\w]", v14: ".", v15: "[+--]", v16: "9", v17: "[0-9-z]", v18: "5", v19: "[0-9-\\/]", v20: "/"}
+        rows: [[true, true, false, true, true, true, false, true, true, false, false, true, true, true, true]]
+      - note: "A class within a class is joined to it, and a quoted text in one is its characters."
+        only: [neo4j, sql]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v1, $v3 =~ $v4, $v5 =~ $v4]"
+        parameters: {v0: "b", v1: "[a[bc]d]", v2: "[", v3: "]", v4: "[\\Qa]\\E]", v5: "Q"}
+        rows: [[true, false, true, false]]
+      - note: "Escapes of one character: \\n, \\t, \\r, \\f, \\a, \\e, \\xhh, \\x{h}, \\uhhhh, octal and control."
+        only: [neo4j, sql]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v3, $v4 =~ $v5, $v6 =~ $v5, $v7 =~ $v8, $v9 =~ $v10, $v11 =~ $v12, $v13 =~ $v14, $v15 =~ $v16, $v15 =~ $v17, $v18 =~ $v19, $v18 =~ $v20, $v18 =~ $v21, $v4 =~ $v22, $v4 =~ $v23, $v6 =~ $v23, $v18 =~ $v24, $v25 =~ $v26, $v18 =~ $v26]"
+        parameters: {v0: "a\nb", v1: "a\\nb", v2: "n", v3: "\\n", v4: "\t", v5: "\\t", v6: "t", v7: "\r\n", v8: "\\r\\n", v9: "\f", v10: "\\f", v11: "\u0007", v12: "\\a", v13: "\u001b", v14: "\\e", v15: "ab", v16: "\\x61b", v17: "\\x61\\x62", v18: "a", v19: "\\x{61}", v20: "\\u0061", v21: "\\0141", v22: "\\cI", v23: "[\\t]", v24: "[\\x61-c]", v25: ".", v26: "\\x2e"}
+        rows: [[true, false, true, false, true, true, true, true, true, true, true, true, true, true, true, false, true, true, false]]
+      - note: "A quoted text, POSIX's classes, of ASCII, and the spaces: \\Q…\\E, \\p{…}, \\h, \\v and \\R."
+        only: [neo4j, sql]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v1, $v5 =~ $v6, $v7 =~ $v6, $v8 =~ $v9, $v10 =~ $v11, $v12 =~ $v13, $v14 =~ $v15, $v16 =~ $v15, $v16 =~ $v17, $v18 =~ $v17, $v19 =~ $v17, $v16 =~ $v20, $v18 =~ $v21, $v22 =~ $v23, $v16 =~ $v23]"
+        parameters: {v0: "a.b", v1: "\\Qa.b\\E", v2: "axb", v5: "ab", v6: "\\p{Alpha}+", v7: "a1", v8: "1", v9: "\\P{Alpha}", v10: "!", v11: "[\\p{Punct}]", v12: "F", v13: "\\p{XDigit}", v14: " ", v15: "\\h", v16: "\n", v17: "\\v", v18: "\u000b", v19: "v", v20: "\\H", v21: "[\\v-]", v22: "\r\n", v23: "\\R"}
+        rows: [[true, false, true, false, true, true, true, true, false, true, true, false, true, true, true, true]]
+      - note: "A negated class matches a line break that it doesn't name, with (?s) or without (#504)."
+        only: [neo4j, sql]
+        cypher: "RETURN [$v0 =~ $v1, $v0 =~ $v2, $v3 =~ $v4, $v0 =~ $v5, $v0 =~ $v6, $v0 =~ $v7, $v0 =~ $v8, $v0 =~ $v9, $v0 =~ $v10, $v0 =~ $v11, $v0 =~ $v12]"
+        parameters: {v0: "\n", v1: "[^a]", v2: "[^a]*", v3: "a\nb", v4: "a[^b]*b", v5: "[^\\n]", v6: "[^\\s]", v7: "(?s)[^a]", v8: "(?m)[^a]", v9: "[^\n]", v10: ".", v11: "(?s).", v12: "\\P{Alpha}"}
+        rows: [[true, true, true, false, false, true, true, false, false, true, true]]
+      - note: "$ before a line break that ends the text, where the pattern goes on to read it, and \\Z (#505)."
+        only: [neo4j, sql]
+        cypher: "RETURN [$v0 =~ $v1, $v0 =~ $v2, $v0 =~ $v3, $v4 =~ $v5, $v0 =~ $v6, $v4 =~ $v7]"
+        parameters: {v0: "a\n", v1: "a$\\n", v2: "a$", v3: "(a$|b)\\n", v4: "a", v5: "^a$|^b$", v6: "a\\Z\\n", v7: "a\\Z"}
+        rows: [[true, false, true, true, true, true]]
+      - note: "What (?x) skips: spaces and comments, in a class too."
+        only: [neo4j, sql]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v3, $v4 =~ $v3, $v5 =~ $v6]"
+        parameters: {v0: "a.b", v1: "(?x) a \\. b # c\n", v2: "a1", v3: "(?x)[ a \\d ]+", v4: " ", v5: "a b", v6: "(?x)a\\ b"}
+        rows: [[true, true, false, true]]
+      - note: "A word boundary."
+        only: [neo4j, postgres, sqlite]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v3, $v4 =~ $v3, $v0 =~ $v5]"
+        parameters: {v0: "ab", v1: "\\bab\\b", v2: "see ab now", v3: ".*\\bab\\b.*", v4: "see abs now", v5: "a\\Bb"}
+        rows: [[true, true, false, true]]
+      - note: "A quoted text is read as Java reads it, in a range and in a comment; and a group beside a class that ends in a backslash."
+        only: [neo4j, postgres, oracle]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v1, $v0 =~ $v3, $v4 =~ $v5, $v6 =~ $v5, $v7 =~ $v8, $v9 =~ $v8]"
+        parameters: {v0: "b", v1: "[\\Qa\\E-c]", v2: "-", v3: "[a-\\Qc\\E]", v4: "ab", v5: "(?x)a#\\Q\n\\Eb", v6: "a", v7: "\\a", v8: "[\\\\](?:a)", v9: "a"}
+        rows: [[true, false, true, true, false, true, false]]
+      - note: "A digit an escape writes after a backreference is no digit of its number, and an optional group gives back what it took."
+        only: [neo4j, postgres, oracle]
+        cypher: "RETURN ['aa2' =~ $p, $n =~ $p, 'aa2' =~ $q, $r =~ $o]"
+        parameters: {p: "(a)\\1\\x32", q: "(a)\\1\\Q2\\E", n: "a\n", r: "\r\n", o: "(?:\\R)?\\n"}
+        rows: [[true, false, true, true]]
+      - note: "\\R repeated never parts a carriage return from its line feed."
+        only: [neo4j, postgres]
+        cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v1, $v0 =~ $v3, $v0 =~ $v4, $v0 =~ $v5]"
+        parameters: {v0: "\r\n", v1: "\\R{2}", v2: "\r\n\n", v3: "\\R+", v4: "\\R+\\n", v5: "\\R\\n"}
+        rows: [[false, true, true, false, true]]
+      - note: "Refused: \\R repeated, on Oracle."
+        only: [oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "\\R{2}"}
+        error: true
+      - note: "Worked out: a negated class that holds a line break by a range or an escape, and one that holds a backslash and an n."
+        only: [neo4j, postgres]
+        cypher: "WITH $a + $b AS p, $a + $c AS q RETURN [$n =~ p, 'a' =~ p, $n =~ q, $t =~ ($a + $d)]"
+        parameters: {a: "[^", b: "\\x00-\\x1f]", c: "\\\\n]", d: "\\[a]", n: "\n", t: "b"}
+        rows: [[false, true, true, true]]
+      - note: "Written in the statement, over rows, and over the empty text."
+        only: [neo4j, sql]
+        cypher: "UNWIND ['', 'a1', 'a b', '1'] AS t RETURN t, t =~ '[\\\\w]*', t =~ '[^\\\\s]*', t =~ '\\\\p{Alpha}?', t =~ '\\\\Q\\\\E' ORDER BY t"
+        rows: [["", true, true, true, true], ["1", true, true, false, false], ["a b", false, false, false, false], ["a1", true, true, false, false]]
+      - note: "A line break a pattern writes, in a statement written over lines: written in it, and bound."
+        only: [neo4j, sql]
+        cypher: "UNWIND $texts AS t WITH t WHERE t =~ 'a\\\\nb' OR t =~ '\\\\R' OR t =~ $p WITH t ORDER BY t RETURN t LIMIT 9 UNION UNWIND $texts AS t WITH t WHERE t =~ '[\\\\x0b-\\\\x0d]x' RETURN t"
+        parameters: {texts: ["a\nb", "a b", "\r\n", "\n", " ", "\rx", "c\r\nd", "a   b"], p: "c\\r\\nd"}
+        rows: ["\n", "\r\n", "a\nb", "c\r\nd", "\rx"]
+        unordered: true
+      - note: "A pattern bound and read twice, and one that needs nothing written over beside it."
+        only: [neo4j, sql]
+        cypher: "UNWIND $texts AS t WITH t WHERE t =~ $p OR t =~ $q RETURN t, t =~ $p ORDER BY t"
+        parameters: {texts: ["a-1", "b b", "cc"], p: "[\\w-]+", q: "b.b"}
+        rows: [["a-1", true], ["b b", false], ["cc", true]]
+      - note: "(?m)'s ^ as the first character and $ as the last, on Oracle too."
+        only: [neo4j, sql]
+        cypher: "RETURN [$e =~ '(?m)^', $e =~ '(?m)$', $e =~ '(?m)^.*$', 'ab' =~ '(?m)^ab$']"
+        parameters: {e: ""}
+        rows: [[false, true, false, true]]
+      - note: "Refused: an intersection of classes."
+        only: [postgres, oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "[a-z&&[b]]"}
+        error: true
+      - note: "Refused: a negated class within a class."
+        only: [postgres, oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "[a[^b]]"}
+        error: true
+      - note: "Refused: a negated class that holds a negated one and more."
+        only: [postgres, oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "[^\\P{Alpha}b]"}
+        error: true
+      - note: "Refused: a property of Unicode's."
+        only: [postgres, oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "\\p{L}"}
+        error: true
+      - note: "Refused: \\X."
+        only: [postgres, oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "\\X"}
+        error: true
+      - note: "Refused: a word boundary on Oracle."
+        only: [oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "\\ba"}
+        error: true
+      - note: "Refused: ^ under (?m) past the first character, on Oracle."
+        only: [oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "(?m)a\\n^b"}
+        error: true
+      - note: "Refused: a possessive quantifier, on Oracle, and by Postgres itself."
+        only: [postgres, oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "a?+"}
+        error: true
+      - note: "Refused: $ under (?m) before the last, on Oracle."
+        only: [oracle]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "(?m)a$\\nb"}
+        error: true
+      - note: "Refused as the statement runs, worked out: \\b."
+        only: [postgres, oracle]
+        cypher: "WITH $a + $b AS p RETURN 'a' =~ p"
+        parameters: {a: "\\", b: "ba"}
+        error: true
+      - note: "Refused as the statement runs, worked out: a class within a class."
+        only: [postgres, oracle]
+        cypher: "WITH $a + $b AS p RETURN 'a' =~ p"
+        parameters: {a: "[", b: "a[^b]]"}
+        error: true
+      - note: "Refused as the statement runs, worked out: \\x before a third digit, which Postgres reads."
+        only: [postgres]
+        cypher: "WITH $a + $b AS p RETURN 'a' =~ p"
+        parameters: {a: "\\", b: "x61b"}
+        error: true
+      - note: "Refused as the statement runs, worked out: an escape in a class, on Oracle."
+        only: [oracle]
+        cypher: "WITH $a + $b AS p RETURN 'a' =~ p"
+        parameters: {a: "[", b: "\\w.]"}
+        error: true
+      - note: "Refused as the statement runs, worked out: \\n, on Oracle."
+        only: [oracle]
+        cypher: "WITH $a + $b AS p RETURN 'a' =~ p"
+        parameters: {a: "\\", b: "n"}
+        error: true
+      - note: "Refused as the statement runs, worked out: \\p, on Oracle."
+        only: [oracle]
+        cypher: "WITH $a + $b AS p RETURN 'a' =~ p"
+        parameters: {a: "\\", b: "p{Alpha}"}
+        error: true
+      - note: "Refused as the statement runs, worked out: ^ under (?m), on Oracle."
+        only: [oracle]
+        cypher: "WITH $a + $b AS p RETURN 'a' =~ p"
+        parameters: {a: "(", b: "?m)a\n^b"}
+        error: true
+      - note: "Worked out, and answered: what every store reads as Java does, and on Postgres a negated class over a line break."
+        only: [neo4j, sql]
+        cypher: "WITH $a + $b AS p RETURN ['a1' =~ p, 'b' =~ p]"
+        parameters: {a: "[a-c]", b: "\\d+\\.?"}
+        rows: [[true, false]]
+      - only: [neo4j, sql]
+        cypher: "WITH $a + $b AS p RETURN [$n =~ p, 'b' =~ p, 'a' =~ p]"
+        parameters: {a: "[^", b: "a]", n: "\n"}
+        rows: [[true, true, false]]
   - name: "A regular expression over the empty text"
     description: "The empty text matches a pattern that matches it whole, as Java's matches() reads it, and no other; a pattern that is null makes null. Oracle's empty text is null as SQL text, so its regular expressions gave null there (drivine4j#416)."
     steps:
@@ -1216,11 +1476,31 @@ cases:
         cypher: "RETURN [$a =~ $z, $ab =~ $z, $ab =~ $zb]"
         parameters: {a: "a", ab: "ab", z: "a\\z", zb: "a.\\z"}
         rows: [[true, false, true]]
-      - note: "Java's ^ under (?m) never matches at the input's end, which in the empty text is its start. Postgres's does, so it gives true (liberation-data/drivine-cypher-spec#227)."
-        only: [neo4j, oracle, sqlite]
-        cypher: "RETURN $e =~ $m"
-        parameters: {e: "", m: "(?m)^$"}
-        rows: [false]
+      - note: "Java's ^ under (?m) never matches at the input's end, which in the empty text is its start; without it, it does (liberation-data/drivine-cypher-spec#227)."
+        only: [neo4j, sql]
+        cypher: "RETURN [$e =~ $m, $e =~ $w, '' =~ '(?m)^$']"
+        parameters: {e: "", m: "(?m)^$", w: "^$"}
+        rows: [[false, true, false]]
+      - note: "Nor at the end of a text that ends in a line break, nor under (?ms), in a group or an alternative; a ^ before the end matches as it did. Oracle's ^ and $ match at a line break only where nothing reads past it, and over the empty text its ^ alone matches under (?m)."
+        only: [neo4j, postgres, sqlite]
+        cypher: "RETURN [$t =~ $p1, $t =~ $p2, $t =~ $p3, $t =~ $p4, $e =~ $p5, $e =~ $p6, $u =~ $p7, $u =~ $p8, $t =~ $p9, $t =~ $p10]"
+        parameters: {e: "", t: "a\n", u: "a\nb", p1: "(?m)a\n^", p2: "(?ms).*^", p3: "(?m)a\n(^|b)", p4: "(?im)A\n(?:^)", p5: "(?m)^", p6: "(?m)a|^", p7: "(?m)a\n^b", p8: "(?m)^a$\n^b$", p9: "(?m)^a\n", p10: "a\n"}
+        rows: [[false, false, false, false, false, false, true, true, true, true]]
+      - note: "A ^ that is escaped, or in a character class, is no anchor."
+        only: [neo4j, postgres, sqlite]
+        cypher: "UNWIND $patterns AS p RETURN '^' =~ p, 'a^' =~ p"
+        parameters: {patterns: ["(?m)\\^", "(?m)a\\^", "(?m)[a^]", "(?m)a[\\]^]", "(?m)[^b]", "(?m)^\\^", "(?m)\\\\^"]}
+        rows: [[true, false], [false, true], [true, false], [false, true], [true, false], [true, false], [false, false]]
+      - note: "Nor in a class that names another, that escapes a control character, or after a (?x) comment that writes a [, where # comments only under (?x). Java reads [[=a=]^] and [[.-.]^a] as a class within a class, with the same answers here."
+        only: [neo4j, postgres, sqlite]
+        cypher: "RETURN ['^' =~ $p1, '^' =~ $p2, '^' =~ $p3, 'a' =~ $p4, 'a' =~ $p5, '#' =~ $p6, $h =~ $p7]"
+        parameters: {p1: "(?m)[[=a=]^]", p2: "(?m)[[.a.]^]", p3: "(?m)[\\c]^]", p4: "(?m)[[.-.]^a]", p5: "(?mx)#[\n[]^a]", p6: "(?m)#", h: "#\n", p7: "(?m)#\n^"}
+        rows: [[true, true, true, true, true, true, false]]
+      - note: "A pattern worked out as the statement runs."
+        only: [neo4j, sql]
+        cypher: "UNWIND ['(?m)', ''] AS f RETURN f, $e =~ (f + '^$')"
+        parameters: {e: ""}
+        rows: [["(?m)", false], ["", true]]
       - note: "(?x) skips the whitespace written in a pattern, and only that."
         only: [neo4j, sql]
         cypher: "RETURN [$e =~ $x, $e =~ $xs, 'ab' =~ $xs]"
@@ -1236,6 +1516,66 @@ cases:
         cypher: "RETURN [null =~ '', $e =~ null, $e =~ $n, $n =~ $e]"
         parameters: {e: "", n: null}
         rows: [[null, null, null, null]]
+
+  - name: "An empty separator, and an empty text replaced"
+    description: "split() by the empty text cuts at each character, and replace() of the empty text puts the replacement before each character and at the end, as Neo4j does. Oracle's split() gave null, and replace() on Oracle, Postgres and SQLite gave the text as it was (drivine4j#416). A null text, separator or replacement still makes null. A character past U+FFFF is one character."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "RETURN [replace('abc', '', 'x'), replace('a', '', 'xy'), replace('', '', 'x'), replace('abc', '', ''), replace('', '', '')]"
+        rows: [["xaxbxcx", "xyaxy", "x", "abc", ""]]
+      - only: [neo4j, sql]
+        cypher: "RETURN [split('a😀é漢', ''), split('', ''), split(' a ', '')], replace('a😀é漢', '', '-'), replace('ab', '', '😀')"
+        rows: [[[["a", "😀", "é", "漢"], [""], [" ", "a", " "]], "-a-😀-é-漢-", "😀a😀b😀"]]
+      - only: [neo4j, sql]
+        cypher: "RETURN split($t, $e), replace($t, $e, $r), replace($t, $e, $e), replace($e, $e, $r)"
+        parameters: {t: "abc", e: "", r: "x"}
+        rows: [[["a", "b", "c"], "xaxbxcx", "abc", "x"]]
+      - note: "Worked out for each row."
+        only: [neo4j, sql]
+        cypher: "UNWIND [null, '', 'ab'] AS t UNWIND [null, '', 'b'] AS s UNWIND [null, '', 'x'] AS r RETURN t, s, r, replace(t, s, r), split(t, s)"
+        rows:
+          - [null, null, null, null, null]
+          - [null, null, "", null, null]
+          - [null, null, "x", null, null]
+          - [null, "", null, null, null]
+          - [null, "", "", null, null]
+          - [null, "", "x", null, null]
+          - [null, "b", null, null, null]
+          - [null, "b", "", null, null]
+          - [null, "b", "x", null, null]
+          - ["", null, null, null, null]
+          - ["", null, "", null, null]
+          - ["", null, "x", null, null]
+          - ["", "", null, null, [""]]
+          - ["", "", "", "", [""]]
+          - ["", "", "x", "x", [""]]
+          - ["", "b", null, null, [""]]
+          - ["", "b", "", "", [""]]
+          - ["", "b", "x", "", [""]]
+          - ["ab", null, null, null, null]
+          - ["ab", null, "", null, null]
+          - ["ab", null, "x", null, null]
+          - ["ab", "", null, null, ["a", "b"]]
+          - ["ab", "", "", "ab", ["a", "b"]]
+          - ["ab", "", "x", "xaxbx", ["a", "b"]]
+          - ["ab", "b", null, null, ["a", ""]]
+          - ["ab", "b", "", "a", ["a", ""]]
+          - ["ab", "b", "x", "ax", ["a", ""]]
+      - note: "A null beside the empty text."
+        only: [neo4j, sql]
+        cypher: "RETURN [replace('abc', '', null), replace(null, '', 'x'), replace('abc', null, ''), split(null, ''), split('abc', null), replace($t, $e, $n)]"
+        parameters: {t: "abc", e: "", n: null}
+        rows: [[null, null, null, null, null, null]]
+      - note: "What JSON escapes, and what a regular expression or its replacement reads."
+        only: [neo4j, sql]
+        cypher: "RETURN split($t, ''), replace($t, '', '-'), replace('ab', '', $t)"
+        parameters: {t: "\",\"\\1\n\t\u0001$1&.u0041"}
+        rows: [[["\"", ",", "\"", "\\", "1", "\n", "\t", "\u0001", "$", "1", "&", ".", "u", "0", "0", "4", "1"], "-\"-,-\"-\\-1-\n-\t-\u0001-$-1-&-.-u-0-0-4-1-", "\",\"\\1\n\t\u0001$1&.u0041a\",\"\\1\n\t\u0001$1&.u0041b\",\"\\1\n\t\u0001$1&.u0041"]]
+      - note: "A text past 32 KB, and one past 4,000 bytes with a character past U+FFFF across its 4,000th unit."
+        only: [neo4j, sql]
+        cypher: "RETURN size(split($long, '')), size(replace($long, '', 'yz')), split($pairs, '')[2000], replace($pairs, '', '') = $pairs"
+        parameters: {long: {$repeat: "x", times: 40000}, pairs: {$repeat: "😀a", times: 1500}}
+        rows: [[40000, 120002, "😀", true]]
 
   - name: "The empty text made"
     description: "A function that makes a text makes the empty text where Cypher does: of empty texts, or of a count of 0. Oracle's empty text is null as SQL text, so its functions gave null there (drivine4j#416). An argument that is null still makes null."
@@ -1433,6 +1773,133 @@ cases:
         rows: [["Carrie", 2], ["Hugo", 0], ["Keanu", 3], ["Laurence", 1]]
       - cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN COUNT { MATCH (p)-[:ACTED_IN]->(m) WITH m WHERE m.released < 2000 RETURN m.title }"
         rows: [2]
+
+  - name: "EXISTS { } and COUNT { } of the row alone"
+    description: "An EXISTS { } or a COUNT { } whose query reads only the row it is in, as a MATCH of a node bound already with a label, is true or counted for each row as its query finds a row, as a WHERE, an item of a RETURN or a WITH, an order or within an expression (drivine4j#829)."
+    steps:
+      - note: "EXISTS { } and COUNT { } whose query reads only the row, its node's labels: as a WHERE, an item of a RETURN and a WITH, and an order. Oracle gave such an EXISTS null or false as a value, and sorted by it as if all were alike."
+        cypher: "MATCH (n) WHERE NOT n:Code AND EXISTS { MATCH (n:Movie) RETURN n.title AS y } RETURN coalesce(n.title, n.name) AS k ORDER BY k"
+        rows: ["Johnny Mnemonic", "The Matrix", "The Matrix Reloaded"]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { MATCH (n:Movie) RETURN n.title AS y } AS y ORDER BY k"
+        rows: [["Carrie", false], ["Hugo", false], ["Johnny Mnemonic", true], ["Keanu", false], ["Laurence", false], ["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (n) WHERE NOT n:Code WITH n, EXISTS { MATCH (n:Movie) RETURN n.title AS y } AS y RETURN coalesce(n.title, n.name) AS k, y ORDER BY k"
+        rows: [["Carrie", false], ["Hugo", false], ["Johnny Mnemonic", true], ["Keanu", false], ["Laurence", false], ["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k ORDER BY EXISTS { MATCH (n:Movie) RETURN n.title AS y }, k"
+        rows: ["Carrie", "Hugo", "Keanu", "Laurence", "Johnny Mnemonic", "The Matrix", "The Matrix Reloaded"]
+      - cypher: "MATCH (n) WHERE NOT n:Code AND NOT EXISTS { MATCH (n:Movie) RETURN n.title AS y } RETURN coalesce(n.title, n.name) AS k ORDER BY k"
+        rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, NOT EXISTS { MATCH (n:Movie) RETURN n.title AS y } AS y ORDER BY k"
+        rows: [["Carrie", true], ["Hugo", true], ["Johnny Mnemonic", false], ["Keanu", true], ["Laurence", true], ["The Matrix", false], ["The Matrix Reloaded", false]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k ORDER BY EXISTS { MATCH (n:Movie) RETURN n.title AS y } DESC, k"
+        rows: ["Johnny Mnemonic", "The Matrix", "The Matrix Reloaded", "Carrie", "Hugo", "Keanu", "Laurence"]
+      - note: "The query returns a new variable, a WITH's of the row's property."
+        cypher: "MATCH (n) WHERE NOT n:Code AND EXISTS { MATCH (n:Movie) WITH n.title AS t RETURN t AS y } RETURN coalesce(n.title, n.name) AS k ORDER BY k"
+        rows: ["Johnny Mnemonic", "The Matrix", "The Matrix Reloaded"]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { MATCH (n:Movie) WITH n.title AS t RETURN t AS y } AS y ORDER BY k"
+        rows: [["Carrie", false], ["Hugo", false], ["Johnny Mnemonic", true], ["Keanu", false], ["Laurence", false], ["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (n) WHERE NOT n:Code WITH n, EXISTS { MATCH (n:Movie) WITH n.title AS t RETURN t AS y } AS y RETURN coalesce(n.title, n.name) AS k, y ORDER BY k"
+        rows: [["Carrie", false], ["Hugo", false], ["Johnny Mnemonic", true], ["Keanu", false], ["Laurence", false], ["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k ORDER BY EXISTS { MATCH (n:Movie) WITH n.title AS t RETURN t AS y }, k"
+        rows: ["Carrie", "Hugo", "Keanu", "Laurence", "Johnny Mnemonic", "The Matrix", "The Matrix Reloaded"]
+      - cypher: "MATCH (n) WHERE NOT n:Code AND NOT EXISTS { MATCH (n:Movie) WITH n.title AS t RETURN t AS y } RETURN coalesce(n.title, n.name) AS k ORDER BY k"
+        rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, NOT EXISTS { MATCH (n:Movie) WITH n.title AS t RETURN t AS y } AS y ORDER BY k"
+        rows: [["Carrie", true], ["Hugo", true], ["Johnny Mnemonic", false], ["Keanu", true], ["Laurence", true], ["The Matrix", false], ["The Matrix Reloaded", false]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k ORDER BY EXISTS { MATCH (n:Movie) WITH n.title AS t RETURN t AS y } DESC, k"
+        rows: ["Johnny Mnemonic", "The Matrix", "The Matrix Reloaded", "Carrie", "Hugo", "Keanu", "Laurence"]
+      - note: "The query reads the graph, a relationship to a new node, and returns that node's property: Oracle got these right."
+        cypher: "MATCH (n) WHERE NOT n:Code AND EXISTS { MATCH (n:Movie)<-[:ACTED_IN]-(a) RETURN a.name AS y } RETURN coalesce(n.title, n.name) AS k ORDER BY k"
+        rows: ["Johnny Mnemonic", "The Matrix", "The Matrix Reloaded"]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { MATCH (n:Movie)<-[:ACTED_IN]-(a) RETURN a.name AS y } AS y ORDER BY k"
+        rows: [["Carrie", false], ["Hugo", false], ["Johnny Mnemonic", true], ["Keanu", false], ["Laurence", false], ["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (n) WHERE NOT n:Code WITH n, EXISTS { MATCH (n:Movie)<-[:ACTED_IN]-(a) RETURN a.name AS y } AS y RETURN coalesce(n.title, n.name) AS k, y ORDER BY k"
+        rows: [["Carrie", false], ["Hugo", false], ["Johnny Mnemonic", true], ["Keanu", false], ["Laurence", false], ["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k ORDER BY EXISTS { MATCH (n:Movie)<-[:ACTED_IN]-(a) RETURN a.name AS y }, k"
+        rows: ["Carrie", "Hugo", "Keanu", "Laurence", "Johnny Mnemonic", "The Matrix", "The Matrix Reloaded"]
+      - cypher: "MATCH (n) WHERE NOT n:Code AND NOT EXISTS { MATCH (n:Movie)<-[:ACTED_IN]-(a) RETURN a.name AS y } RETURN coalesce(n.title, n.name) AS k ORDER BY k"
+        rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, NOT EXISTS { MATCH (n:Movie)<-[:ACTED_IN]-(a) RETURN a.name AS y } AS y ORDER BY k"
+        rows: [["Carrie", true], ["Hugo", true], ["Johnny Mnemonic", false], ["Keanu", true], ["Laurence", true], ["The Matrix", false], ["The Matrix Reloaded", false]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k ORDER BY EXISTS { MATCH (n:Movie)<-[:ACTED_IN]-(a) RETURN a.name AS y } DESC, k"
+        rows: ["Johnny Mnemonic", "The Matrix", "The Matrix Reloaded", "Carrie", "Hugo", "Keanu", "Laurence"]
+      - note: "A COUNT { } of the same queries, which Oracle got right."
+        cypher: "MATCH (n) WHERE NOT n:Code AND COUNT { MATCH (n:Movie) RETURN n.title AS y } >= 1 RETURN coalesce(n.title, n.name) AS k ORDER BY k"
+        rows: ["Johnny Mnemonic", "The Matrix", "The Matrix Reloaded"]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, COUNT { MATCH (n:Movie) RETURN n.title AS y } AS y ORDER BY k"
+        rows: [["Carrie", 0], ["Hugo", 0], ["Johnny Mnemonic", 1], ["Keanu", 0], ["Laurence", 0], ["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (n) WHERE NOT n:Code WITH n, COUNT { MATCH (n:Movie) RETURN n.title AS y } AS y RETURN coalesce(n.title, n.name) AS k, y ORDER BY k"
+        rows: [["Carrie", 0], ["Hugo", 0], ["Johnny Mnemonic", 1], ["Keanu", 0], ["Laurence", 0], ["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k ORDER BY COUNT { MATCH (n:Movie) RETURN n.title AS y }, k"
+        rows: ["Carrie", "Hugo", "Keanu", "Laurence", "Johnny Mnemonic", "The Matrix", "The Matrix Reloaded"]
+      - cypher: "MATCH (n) WHERE NOT n:Code AND COUNT { MATCH (n:Movie) WITH n.title AS t RETURN t AS y } >= 1 RETURN coalesce(n.title, n.name) AS k ORDER BY k"
+        rows: ["Johnny Mnemonic", "The Matrix", "The Matrix Reloaded"]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, COUNT { MATCH (n:Movie) WITH n.title AS t RETURN t AS y } AS y ORDER BY k"
+        rows: [["Carrie", 0], ["Hugo", 0], ["Johnny Mnemonic", 1], ["Keanu", 0], ["Laurence", 0], ["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (n) WHERE NOT n:Code WITH n, COUNT { MATCH (n:Movie) WITH n.title AS t RETURN t AS y } AS y RETURN coalesce(n.title, n.name) AS k, y ORDER BY k"
+        rows: [["Carrie", 0], ["Hugo", 0], ["Johnny Mnemonic", 1], ["Keanu", 0], ["Laurence", 0], ["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k ORDER BY COUNT { MATCH (n:Movie) WITH n.title AS t RETURN t AS y }, k"
+        rows: ["Carrie", "Hugo", "Keanu", "Laurence", "Johnny Mnemonic", "The Matrix", "The Matrix Reloaded"]
+      - cypher: "MATCH (n) WHERE NOT n:Code AND COUNT { MATCH (n:Movie)<-[:ACTED_IN]-(a) RETURN a.name AS y } >= 1 RETURN coalesce(n.title, n.name) AS k ORDER BY k"
+        rows: ["Johnny Mnemonic", "The Matrix", "The Matrix Reloaded"]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, COUNT { MATCH (n:Movie)<-[:ACTED_IN]-(a) RETURN a.name AS y } AS y ORDER BY k"
+        rows: [["Carrie", 0], ["Hugo", 0], ["Johnny Mnemonic", 1], ["Keanu", 0], ["Laurence", 0], ["The Matrix", 3], ["The Matrix Reloaded", 2]]
+      - cypher: "MATCH (n) WHERE NOT n:Code WITH n, COUNT { MATCH (n:Movie)<-[:ACTED_IN]-(a) RETURN a.name AS y } AS y RETURN coalesce(n.title, n.name) AS k, y ORDER BY k"
+        rows: [["Carrie", 0], ["Hugo", 0], ["Johnny Mnemonic", 1], ["Keanu", 0], ["Laurence", 0], ["The Matrix", 3], ["The Matrix Reloaded", 2]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k ORDER BY COUNT { MATCH (n:Movie)<-[:ACTED_IN]-(a) RETURN a.name AS y }, k"
+        rows: ["Carrie", "Hugo", "Keanu", "Laurence", "Johnny Mnemonic", "The Matrix Reloaded", "The Matrix"]
+      - note: "The statement drivine4j#819's table found: Oracle gave null for y."
+        cypher: "MATCH (:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, EXISTS { MATCH (m1:Movie) RETURN m1.title AS y } AS y ORDER BY title"
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, EXISTS { MATCH (m1:Person) RETURN m1.title AS y } AS y ORDER BY title"
+        rows: [["The Matrix", false], ["The Matrix Reloaded", false]]
+      - cypher: "MATCH (:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, EXISTS { MATCH (m1) RETURN m1.title AS y } AS y ORDER BY title"
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - note: "Other queries of the row alone: none, a pattern, a node, a WHERE, a WITH, a LIMIT, an OPTIONAL MATCH, a UNION, and the EXISTS in a CASE, a comprehension and an AND."
+        cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { MATCH (n:Movie) } AS y ORDER BY k"
+        rows: [["Carrie", false], ["Hugo", false], ["Johnny Mnemonic", true], ["Keanu", false], ["Laurence", false], ["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { (n:Movie) } AS y ORDER BY k"
+        rows: [["Carrie", false], ["Hugo", false], ["Johnny Mnemonic", true], ["Keanu", false], ["Laurence", false], ["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { MATCH (n:Movie) RETURN n } AS y ORDER BY k"
+        rows: [["Carrie", false], ["Hugo", false], ["Johnny Mnemonic", true], ["Keanu", false], ["Laurence", false], ["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { MATCH (n:Movie) WHERE n.released > 2000 RETURN n.title AS y } AS y ORDER BY k"
+        rows: [["Carrie", false], ["Hugo", false], ["Johnny Mnemonic", false], ["Keanu", false], ["Laurence", false], ["The Matrix", false], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { WITH n WHERE n:Movie RETURN n.title AS y } AS y ORDER BY k"
+        rows: [["Carrie", false], ["Hugo", false], ["Johnny Mnemonic", true], ["Keanu", false], ["Laurence", false], ["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { WITH n MATCH (n:Movie) RETURN n.title AS y } AS y ORDER BY k"
+        rows: [["Carrie", false], ["Hugo", false], ["Johnny Mnemonic", true], ["Keanu", false], ["Laurence", false], ["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { MATCH (n:Movie) WITH n WHERE n.released > 2000 RETURN n.title AS y } AS y ORDER BY k"
+        rows: [["Carrie", false], ["Hugo", false], ["Johnny Mnemonic", false], ["Keanu", false], ["Laurence", false], ["The Matrix", false], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { MATCH (n:Movie) RETURN n.title AS y ORDER BY y LIMIT 1 } AS y ORDER BY k"
+        rows: [["Carrie", false], ["Hugo", false], ["Johnny Mnemonic", true], ["Keanu", false], ["Laurence", false], ["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { OPTIONAL MATCH (n:Movie) RETURN n.title AS y } AS y ORDER BY k"
+        rows: [["Carrie", true], ["Hugo", true], ["Johnny Mnemonic", true], ["Keanu", true], ["Laurence", true], ["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { MATCH (n:Movie) RETURN n.title AS y UNION MATCH (n:Person) RETURN n.name AS y } AS y ORDER BY k"
+        rows: [["Carrie", true], ["Hugo", true], ["Johnny Mnemonic", true], ["Keanu", true], ["Laurence", true], ["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { MATCH (n:Movie) RETURN n.title AS y UNION MATCH (n:Code) RETURN n.code AS y } AS y ORDER BY k"
+        rows: [["Carrie", false], ["Hugo", false], ["Johnny Mnemonic", true], ["Keanu", false], ["Laurence", false], ["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, CASE WHEN EXISTS { MATCH (n:Movie) RETURN n.title AS y } THEN 'y' ELSE 'n' END AS y ORDER BY k"
+        rows: [["Carrie", "n"], ["Hugo", "n"], ["Johnny Mnemonic", "y"], ["Keanu", "n"], ["Laurence", "n"], ["The Matrix", "y"], ["The Matrix Reloaded", "y"]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, [x IN [1] WHERE EXISTS { MATCH (n:Movie) RETURN n.title AS y }] AS y ORDER BY k"
+        rows: [["Carrie", []], ["Hugo", []], ["Johnny Mnemonic", [1]], ["Keanu", []], ["Laurence", []], ["The Matrix", [1]], ["The Matrix Reloaded", [1]]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, [x IN [1] | EXISTS { MATCH (n:Movie) RETURN n.title AS y }] AS y ORDER BY k"
+        rows: [["Carrie", [false]], ["Hugo", [false]], ["Johnny Mnemonic", [true]], ["Keanu", [false]], ["Laurence", [false]], ["The Matrix", [true]], ["The Matrix Reloaded", [true]]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { MATCH (n:Movie) RETURN n.title AS y } AND n.released > 2000 AS y ORDER BY k"
+        rows: [["Carrie", false], ["Hugo", false], ["Johnny Mnemonic", false], ["Keanu", false], ["Laurence", false], ["The Matrix", false], ["The Matrix Reloaded", true]]
+      - note: "A query of the row alone whose WHERE holds a subquery that reads the graph."
+        cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { WITH n WHERE n:Movie AND EXISTS { (n)<-[:ACTED_IN]-(:Person {name: 'Carrie'}) } RETURN 1 AS y } AS y ORDER BY k"
+        rows: [["Carrie", false], ["Hugo", false], ["Johnny Mnemonic", false], ["Keanu", false], ["Laurence", false], ["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { MATCH (n:Movie) WHERE COUNT { (n)<--() } > 1 RETURN n.title AS y } AS y ORDER BY k"
+        rows: [["Carrie", false], ["Hugo", false], ["Johnny Mnemonic", false], ["Keanu", false], ["Laurence", false], ["The Matrix", true], ["The Matrix Reloaded", true]]
+      - note: "Controls: a list's rows, a COUNT { } of a pattern, a pattern comprehension."
+        cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { UNWIND [n] AS z WITH z WHERE z:Movie RETURN z } AS y ORDER BY k"
+        rows: [["Carrie", false], ["Hugo", false], ["Johnny Mnemonic", true], ["Keanu", false], ["Laurence", false], ["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, COUNT { MATCH (n:Movie) WHERE n.released > 2000 RETURN n.title AS y } AS y ORDER BY k"
+        rows: [["Carrie", 0], ["Hugo", 0], ["Johnny Mnemonic", 0], ["Keanu", 0], ["Laurence", 0], ["The Matrix", 0], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, COUNT { (n:Movie) } AS y ORDER BY k"
+        rows: [["Carrie", 0], ["Hugo", 0], ["Johnny Mnemonic", 1], ["Keanu", 0], ["Laurence", 0], ["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, [(n:Movie)<-[:ACTED_IN]-(a) | a.name] AS y ORDER BY k"
+        rows: [["Carrie", []], ["Hugo", []], ["Johnny Mnemonic", ["Keanu"]], ["Keanu", []], ["Laurence", []], ["The Matrix", ["Carrie", "Laurence", "Keanu"]], ["The Matrix Reloaded", ["Keanu", "Carrie"]]]
+        unorderedLists: true
 
   - name: "EXISTS { } over UNWIND"
     description: "An EXISTS { } whose body unwinds a list is true where the body gives a row, in a RETURN, a WHERE, a CASE or a list comprehension, whatever order the body gives its rows in; an ORDER BY that a LIMIT or a SKIP of the body reads still picks the rows they keep (drivine4j#449)."
@@ -3648,10 +4115,6 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q, count(*) AS c WHERE size([w1 IN [q] WHERE EXISTS { (w1) ((a)-->(b))+ () }]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads the WITH's grouping key here by the expression it groups by, p, where the SQL stores don't yet, and refuse it."
-        cypher: "MATCH (p:Person) WITH p AS q, count(*) AS c WHERE size([w1 IN [q] WHERE p.name IS NOT NULL]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
-        rows: []
       - cypher: "MATCH (p:Person) WITH p AS q, count(*) AS c WHERE EXISTS { (q)-->(m1) WHERE EXISTS { (m1) ((p)-->(b))+ () } } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
@@ -3946,10 +4409,6 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q, count(*) AS c WHERE size([w1 IN [q] WHERE size([w2 IN [w1] WHERE EXISTS { (w2) ((a)-->(b))+ () }]) > 0]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads the WITH's grouping key here by the expression it groups by, p, where the SQL stores don't yet, and refuse it."
-        cypher: "MATCH (p:Person) WITH p AS q, count(*) AS c WHERE size([w1 IN [q] WHERE size([w2 IN [w1] WHERE p.name IS NOT NULL]) > 0]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
-        rows: []
 
   - name: "Nesting of a dropped variable: a WITH that drops p and groups, in its ORDER BY"
     description: "nesting.yaml's cells in a WITH that drops p and groups, in its ORDER BY that Neo4j gives rows for, and the SQL stores, but where a note says they refuse it (see refusals.yaml, \"Nesting of a dropped variable refused: a WITH that drops p and groups, in its ORDER BY\"; drivine4j#681)."
@@ -5024,6 +5483,369 @@ cases:
         only: [neo4j, sql]
         rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
   # nesting.yaml's cells, to here.
+
+  # rebinding.yaml's cells, from here (drivine4j#819): generated, see README.md, "Rebinding a variable from outside a subquery".
+  - name: "Rebinding a variable from outside a subquery: CALL (x) importing it"
+    description: "rebinding.yaml's cells in CALL (x) importing it that Neo4j gives rows for, and the SQL stores alike (drivine4j#819)."
+    steps:
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL (m0) { WITH 'w' AS m1 RETURN m1 AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "w"], ["The Matrix Reloaded", "w"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (m1) { WITH m1 AS z RETURN z.title AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL (m0) { UNWIND ['u'] AS m1 RETURN m1 AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "u"], ["The Matrix Reloaded", "u"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (m1) { UNWIND [m1] AS z RETURN z.title AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL (m0) { CALL () { RETURN 'c' AS m1 } RETURN m1 AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "c"], ["The Matrix Reloaded", "c"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (m1) { CALL (m1) { RETURN m1.title AS z } RETURN z AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (m1) { FOREACH (m1 IN [] | CREATE (:Tmp)) RETURN 'f' AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "f"], ["The Matrix Reloaded", "f"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL (m0) { FOREACH (m1 IN [] | CREATE (:Tmp)) RETURN 'f' AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "f"], ["The Matrix Reloaded", "f"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (m1) { FOREACH (z IN [m1][0..0] | CREATE (:Tmp)) RETURN 'f' AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "f"], ["The Matrix Reloaded", "f"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (m1) { MATCH (m1:Movie) RETURN m1.title AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL (m0) { MATCH (m1:Movie) RETURN m1.title AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "Johnny Mnemonic"], ["The Matrix", "The Matrix"], ["The Matrix", "The Matrix Reloaded"], ["The Matrix Reloaded", "Johnny Mnemonic"], ["The Matrix Reloaded", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (m1) { MATCH (z:Movie) WHERE z = m1 RETURN z.title AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (m1) { OPTIONAL MATCH (m1:Movie) RETURN m1.title AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL (m0) { OPTIONAL MATCH (m1:Movie) RETURN m1.title AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "Johnny Mnemonic"], ["The Matrix", "The Matrix"], ["The Matrix", "The Matrix Reloaded"], ["The Matrix Reloaded", "Johnny Mnemonic"], ["The Matrix Reloaded", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (m1) { OPTIONAL MATCH (z:Movie) WHERE z = m1 RETURN z.title AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+
+  - name: "Rebinding a variable from outside a subquery: CALL (*)"
+    description: "rebinding.yaml's cells in CALL (*) that Neo4j gives rows for, and the SQL stores alike (drivine4j#819)."
+    steps:
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL (*) { WITH 'w' AS m1 RETURN m1 AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "w"], ["The Matrix Reloaded", "w"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (*) { WITH m1 AS z RETURN z.title AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL (*) { UNWIND ['u'] AS m1 RETURN m1 AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "u"], ["The Matrix Reloaded", "u"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (*) { UNWIND [m1] AS z RETURN z.title AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL (*) { CALL () { RETURN 'c' AS m1 } RETURN m1 AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "c"], ["The Matrix Reloaded", "c"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (*) { CALL (m1) { RETURN m1.title AS z } RETURN z AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (*) { FOREACH (m1 IN [] | CREATE (:Tmp)) RETURN 'f' AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "f"], ["The Matrix Reloaded", "f"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL (*) { FOREACH (m1 IN [] | CREATE (:Tmp)) RETURN 'f' AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "f"], ["The Matrix Reloaded", "f"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (*) { FOREACH (z IN [m1][0..0] | CREATE (:Tmp)) RETURN 'f' AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "f"], ["The Matrix Reloaded", "f"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (*) { MATCH (m1:Movie) RETURN m1.title AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL (*) { MATCH (m1:Movie) RETURN m1.title AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "Johnny Mnemonic"], ["The Matrix", "The Matrix"], ["The Matrix", "The Matrix Reloaded"], ["The Matrix Reloaded", "Johnny Mnemonic"], ["The Matrix Reloaded", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (*) { MATCH (z:Movie) WHERE z = m1 RETURN z.title AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (*) { OPTIONAL MATCH (m1:Movie) RETURN m1.title AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL (*) { OPTIONAL MATCH (m1:Movie) RETURN m1.title AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "Johnny Mnemonic"], ["The Matrix", "The Matrix"], ["The Matrix", "The Matrix Reloaded"], ["The Matrix Reloaded", "Johnny Mnemonic"], ["The Matrix Reloaded", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (*) { OPTIONAL MATCH (z:Movie) WHERE z = m1 RETURN z.title AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+
+  - name: "Rebinding a variable from outside a subquery: CALL () at the top level"
+    description: "rebinding.yaml's cells in CALL () at the top level that Neo4j gives rows for, and the SQL stores alike (drivine4j#819)."
+    steps:
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL () { WITH 'w' AS m1 RETURN m1 AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "w"], ["The Matrix Reloaded", "w"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL () { WITH 'w' AS m1 RETURN m1 AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "w"], ["The Matrix Reloaded", "w"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL () { UNWIND ['u'] AS m1 RETURN m1 AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "u"], ["The Matrix Reloaded", "u"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL () { UNWIND ['u'] AS m1 RETURN m1 AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "u"], ["The Matrix Reloaded", "u"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL () { CALL () { RETURN 'c' AS m1 } RETURN m1 AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "c"], ["The Matrix Reloaded", "c"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL () { CALL () { RETURN 'c' AS m1 } RETURN m1 AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "c"], ["The Matrix Reloaded", "c"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL () { FOREACH (m1 IN [] | CREATE (:Tmp)) RETURN 'f' AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "f"], ["The Matrix Reloaded", "f"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL () { FOREACH (m1 IN [] | CREATE (:Tmp)) RETURN 'f' AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "f"], ["The Matrix Reloaded", "f"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL () { MATCH (m1:Movie) RETURN m1.title AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "Johnny Mnemonic"], ["The Matrix", "The Matrix"], ["The Matrix", "The Matrix Reloaded"], ["The Matrix Reloaded", "Johnny Mnemonic"], ["The Matrix Reloaded", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL () { MATCH (m1:Movie) RETURN m1.title AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "Johnny Mnemonic"], ["The Matrix", "The Matrix"], ["The Matrix", "The Matrix Reloaded"], ["The Matrix Reloaded", "Johnny Mnemonic"], ["The Matrix Reloaded", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL () { OPTIONAL MATCH (m1:Movie) RETURN m1.title AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "Johnny Mnemonic"], ["The Matrix", "The Matrix"], ["The Matrix", "The Matrix Reloaded"], ["The Matrix Reloaded", "Johnny Mnemonic"], ["The Matrix Reloaded", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL () { OPTIONAL MATCH (m1:Movie) RETURN m1.title AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "Johnny Mnemonic"], ["The Matrix", "The Matrix"], ["The Matrix", "The Matrix Reloaded"], ["The Matrix Reloaded", "Johnny Mnemonic"], ["The Matrix Reloaded", "The Matrix"], ["The Matrix Reloaded", "The Matrix Reloaded"]]
+
+  - name: "Rebinding a variable from outside a subquery: CALL () inside EXISTS"
+    description: "rebinding.yaml's cells in CALL () inside EXISTS that Neo4j gives rows for, and the SQL stores alike (drivine4j#819)."
+    steps:
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, EXISTS { CALL () { WITH 'w' AS m1 RETURN m1 AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, EXISTS { CALL () { WITH 'w' AS m1 RETURN m1 AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, EXISTS { CALL () { UNWIND ['u'] AS m1 RETURN m1 AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, EXISTS { CALL () { UNWIND ['u'] AS m1 RETURN m1 AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, EXISTS { CALL () { CALL () { RETURN 'c' AS m1 } RETURN m1 AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, EXISTS { CALL () { MATCH (m1:Movie) RETURN m1.title AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, EXISTS { CALL () { MATCH (m1:Movie) RETURN m1.title AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, EXISTS { CALL () { OPTIONAL MATCH (m1:Movie) RETURN m1.title AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, EXISTS { CALL () { OPTIONAL MATCH (m1:Movie) RETURN m1.title AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+
+  - name: "Rebinding a variable from outside a subquery: CALL () inside COUNT"
+    description: "rebinding.yaml's cells in CALL () inside COUNT that Neo4j gives rows for, and the SQL stores alike (drivine4j#819)."
+    steps:
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, COUNT { CALL () { WITH 'w' AS m1 RETURN m1 AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, COUNT { CALL () { WITH 'w' AS m1 RETURN m1 AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, COUNT { CALL () { UNWIND ['u'] AS m1 RETURN m1 AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, COUNT { CALL () { UNWIND ['u'] AS m1 RETURN m1 AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, COUNT { CALL () { CALL () { RETURN 'c' AS m1 } RETURN m1 AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, COUNT { CALL () { MATCH (m1:Movie) RETURN m1.title AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 3], ["The Matrix Reloaded", 3]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, COUNT { CALL () { MATCH (m1:Movie) RETURN m1.title AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 3], ["The Matrix Reloaded", 3]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, COUNT { CALL () { OPTIONAL MATCH (m1:Movie) RETURN m1.title AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 3], ["The Matrix Reloaded", 3]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, COUNT { CALL () { OPTIONAL MATCH (m1:Movie) RETURN m1.title AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 3], ["The Matrix Reloaded", 3]]
+
+  - name: "Rebinding a variable from outside a subquery: EXISTS"
+    description: "rebinding.yaml's cells in EXISTS that Neo4j gives rows for, and the SQL stores alike (drivine4j#819)."
+    steps:
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, EXISTS { WITH 'w' AS m1 RETURN m1 AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, EXISTS { WITH m1 AS z RETURN z.title AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, EXISTS { UNWIND ['u'] AS m1 RETURN m1 AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, EXISTS { UNWIND [m1] AS z RETURN z.title AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, EXISTS { CALL () { RETURN 'c' AS m1 } RETURN m1 AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, EXISTS { CALL (m1) { RETURN m1.title AS z } RETURN z AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, EXISTS { MATCH (m1:Movie) RETURN m1.title AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, EXISTS { MATCH (m1:Movie) RETURN m1.title AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, EXISTS { MATCH (z:Movie) WHERE z = m1 RETURN z.title AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, EXISTS { OPTIONAL MATCH (m1:Movie) RETURN m1.title AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, EXISTS { OPTIONAL MATCH (m1:Movie) RETURN m1.title AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, EXISTS { OPTIONAL MATCH (z:Movie) WHERE z = m1 RETURN z.title AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+
+  - name: "Rebinding a variable from outside a subquery: COUNT"
+    description: "rebinding.yaml's cells in COUNT that Neo4j gives rows for, and the SQL stores alike (drivine4j#819)."
+    steps:
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, COUNT { WITH 'w' AS m1 RETURN m1 AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, COUNT { WITH m1 AS z RETURN z.title AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, COUNT { UNWIND ['u'] AS m1 RETURN m1 AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, COUNT { UNWIND [m1] AS z RETURN z.title AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, COUNT { CALL () { RETURN 'c' AS m1 } RETURN m1 AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, COUNT { CALL (m1) { RETURN m1.title AS z } RETURN z AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, COUNT { MATCH (m1:Movie) RETURN m1.title AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, COUNT { MATCH (m1:Movie) RETURN m1.title AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 3], ["The Matrix Reloaded", 3]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, COUNT { MATCH (z:Movie) WHERE z = m1 RETURN z.title AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, COUNT { OPTIONAL MATCH (m1:Movie) RETURN m1.title AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, COUNT { OPTIONAL MATCH (m1:Movie) RETURN m1.title AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 3], ["The Matrix Reloaded", 3]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, COUNT { OPTIONAL MATCH (z:Movie) WHERE z = m1 RETURN z.title AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 1], ["The Matrix Reloaded", 1]]
+
+  - name: "Rebinding a variable from outside a subquery: the depth-2 canary"
+    description: "rebinding.yaml's cells in the depth-2 canary that Neo4j gives rows for, and the SQL stores alike (drivine4j#819)."
+    steps:
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL () { RETURN COUNT { UNWIND ['u'] AS m1 RETURN m1 AS y } AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, EXISTS { RETURN COUNT { CALL () { RETURN 'c' AS m1 } RETURN m1 AS y } AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, EXISTS { CALL () { CALL (*) { OPTIONAL MATCH (m1:Movie) RETURN m1.title AS y } RETURN y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL (*) { RETURN EXISTS { UNWIND ['u'] AS m1 RETURN m1 AS y } AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL (*) { CALL () { UNWIND ['u'] AS m1 RETURN m1 AS y } RETURN y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "u"], ["The Matrix Reloaded", "u"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, EXISTS { CALL () { RETURN COUNT { MATCH (m1:Movie) RETURN m1.title AS y } AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, EXISTS { CALL () { RETURN COUNT { CALL () { UNWIND ['u'] AS m1 RETURN m1 AS y } RETURN y } AS y } RETURN y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, COUNT { RETURN EXISTS { WITH 'w' AS m1 RETURN m1 AS y } AS y } AS y ORDER BY title"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL () { CALL (*) { FOREACH (m1 IN [] | CREATE (:Tmp)) RETURN 'f' AS y } RETURN y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", "f"], ["The Matrix Reloaded", "f"]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (*) { RETURN EXISTS { CALL (m1) { RETURN m1.title AS z } RETURN z AS y } AS y } RETURN m1.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", true], ["The Matrix Reloaded", true]]
+      - cypher: "MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL (m0) { RETURN COUNT { MATCH (m1:Movie) RETURN m1.title AS y } AS y } RETURN m0.title AS title, y ORDER BY title, y"
+        only: [neo4j, sql]
+        rows: [["The Matrix", 3], ["The Matrix Reloaded", 3]]
+  # rebinding.yaml's cells, to here.
+
+  - name: "Rebinding a variable a CALL { … }'s leading WITH imports"
+    description: "A name a CALL { … }'s leading WITH imports, WITH m1 or WITH *, is declared in the subquery's own scope, as at the top: a WITH's alias projects it anew, a CALL within may import it, a pattern reads it, and after a WITH that drops it an UNWIND binds a new one; and beside them what Neo4j takes that binds a name from outside a subquery, or one a WITH drops: a comprehension's or a reduce()'s variable, which binds it within the expression alone, at the top too, an UNWIND after a WITH at the top that drops it, and an EXISTS { … } in the WHERE of a WITH that groups, which reads the WITH's items alone; as Neo4j 2026.10.1 gives them. An UNWIND that binds a name a leading WITH imports again is refused (see refusals.yaml, \"Rebinding a variable from outside a subquery refused: after a WITH passes it on, and beyond the table\") (drivine4j#819)."
+    steps:
+      - cypher: "MATCH (m1:Movie) CALL { WITH * WITH 'w' AS m1 RETURN m1 AS y } RETURN y"
+        only: [neo4j, sql]
+        rows: ["w", "w", "w"]
+      - cypher: "MATCH (m1:Movie) CALL { WITH * WITH m1.title AS m1 RETURN m1 AS y } RETURN y ORDER BY y"
+        only: [neo4j, sql]
+        rows: ["Johnny Mnemonic", "The Matrix", "The Matrix Reloaded"]
+      - cypher: "MATCH (m1:Movie) CALL { WITH m1 WITH 'w' AS m1 RETURN m1 AS y } RETURN y"
+        only: [neo4j, sql]
+        rows: ["w", "w", "w"]
+      - cypher: "MATCH (m1:Movie) CALL { WITH m1 CALL (m1) { RETURN 'x' AS z } RETURN z AS y } RETURN y"
+        only: [neo4j, sql]
+        rows: ["x", "x", "x"]
+      - note: "No movie has a relationship to itself."
+        cypher: "MATCH (m1:Movie) CALL { WITH m1 MATCH (m1)-[]->(m1) RETURN m1 AS y } RETURN y"
+        only: [neo4j, sql]
+        rows: []
+      - note: "A WITH that drops m1 within the subquery: an UNWIND after it binds a new m1."
+        cypher: "MATCH (m1:Movie) CALL { WITH m1 WITH m1.title AS t UNWIND ['u'] AS m1 RETURN m1 AS y } RETURN y"
+        only: [neo4j, sql]
+        rows: ["u", "u", "u"]
+      - note: "A comprehension's or a reduce()'s variable named after a name from outside the subquery binds it within the expression alone, as at the top."
+        cypher: "MATCH (m1:Movie) CALL (m1) { RETURN [m1 IN ['c'] | m1] AS y } RETURN y"
+        only: [neo4j, sql]
+        rows: [["c"], ["c"], ["c"]]
+      - cypher: "MATCH (m1:Movie) CALL (m1) { RETURN reduce(m1 = 0, z IN [1] | m1 + z) AS y } RETURN y"
+        only: [neo4j, sql]
+        rows: [1, 1, 1]
+      - cypher: "MATCH (m1:Movie) RETURN EXISTS { WITH [m1 IN ['c'] | m1] AS z RETURN z } AS y"
+        only: [neo4j, sql]
+        rows: [true, true, true]
+      - cypher: "MATCH (m1:Movie) RETURN [m1 IN ['c'] | m1] AS y"
+        only: [neo4j, sql]
+        rows: [["c"], ["c"], ["c"]]
+      - note: "A name a WITH drops at the top: an UNWIND after it binds a new one, and an EXISTS { … } in the WHERE of a WITH that groups, which reads the WITH's items alone, may bind it."
+        cypher: "MATCH (m1:Movie) WITH m1.title AS t UNWIND [1] AS m1 RETURN t, m1 ORDER BY t"
+        only: [neo4j, sql]
+        rows: [["Johnny Mnemonic", 1], ["The Matrix", 1], ["The Matrix Reloaded", 1]]
+      - cypher: "MATCH (q:Person), (m1:Movie) WITH q, count(*) AS c WHERE EXISTS { UNWIND [1] AS m1 RETURN m1 } RETURN q.name AS n ORDER BY n"
+        only: [neo4j, sql]
+        rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
 
   - name: "A CALL in the order of a RETURN that groups or is DISTINCT, and CALL (*) where a projection groups"
     description: "The same places as refusals.yaml's \"A CALL in the order of a RETURN that groups or is DISTINCT, and CALL (*) where a projection groups\" that Neo4j gives rows for: a CALL (*) there that reads nothing the projection can't, a CALL whose brackets name an item, a projection that groups within the subquery, whose own items a CALL within reads, a comprehension's, a quantifier's, a reduce()'s or a pattern comprehension's own variable that a CALL names, a subquery's own variable that a CALL in a subquery within it names, in its WHERE or its items, a procedure's CALL whose WHERE reads a subquery's own variable, a subquery in an aggregate of the order, which reads what is bound before the projection, and one in the order or the WHERE of a WITH within the subquery, which reads what is in scope there; and, Neo4j's alone, a variable a WITH within the subquery drops, read in its WHERE (drivine4j#681, #426, #504)."
@@ -6827,11 +7649,18 @@ cases:
         cypher: "RETURN [toString($l), toString($k)]"
         parameters: {l: [1, "a", [2, [true, null]], 2.5], k: [1, 2]}
         rows: [["[1, a, [2, [true, null]], 2.5]", "[1, 2]"]]
-      - note: "Neo4j 2026.10.1 plans a member of a map given as a parameter as a value of any kind, and gives a list there as its text. A SQL store gives its JSON text, as it gives toString() of a value whose kind is left open."
-        only: [neo4j]
+      - note: "Neo4j 2026.10.1 plans a member of a map given as a parameter as a value of any kind, and gives a list there as its text. A SQL store writes a value whose kind is left open as a list, item by item, where it turns out one as the statement runs (liberation-data/drivine-cypher-spec#297)."
+        only: [neo4j, sql]
         cypher: "WITH $m AS m RETURN toString(m.l)"
         parameters: {m: {l: [1, 2]}}
         rows: ["[1, 2]"]
+      - note: "Neo4j 2026.10.1 gives a map read as the statement runs as its text (captured). A SQL store doesn't know its keys when compiling, and fails by name as the statement runs (liberation-data/drivine-cypher-spec#301), where it gave its JSON text."
+        only: [neo4j]
+        cypher: "WITH {a: {b: 1}} AS m RETURN toString(m.a)"
+        rows: ["{b: 1}"]
+      - only: [sql]
+        cypher: "WITH {a: {b: 1}} AS m RETURN toString(m.a)"
+        error: true
       - note: "Neo4j 2026.10.1 gives these, lists of items of more than one kind (liberation-data/drivine-cypher-spec#296): tail(), a slice and reverse() of one, and two lists joined by + whose items are of two kinds."
         cypher: "RETURN [toString([true, 1]), toString([[1], 1]), toString([{a: 1}, 1]), toString(tail([1, 'a', 2])), toString([1, 'a', 2][0..2]), toString(reverse([1, 'a'])), toString([1] + ['a'])]"
         rows: [["[true, 1]", "[[1], 1]", "[{a: 1}, 1]", "[a, 2]", "[1, a]", "[a, 1]", "[1, a]"]]
@@ -6846,14 +7675,14 @@ cases:
         cypher: "RETURN toString([x IN $l | x])"
         parameters: {l: [1, 2]}
         rows: ["[1, 2]"]
-      - note: "Neo4j 2026.10.1 gives these (liberation-data/drivine-cypher-spec#296). A SQL store refuses a list that holds a temporal value by name (see refusals.yaml), and gives coalesce() of lists as its JSON text, as it gives toString() of a value whose kind is left open."
+      - note: "Neo4j 2026.10.1 gives these (liberation-data/drivine-cypher-spec#296). A SQL store refuses a list that holds a temporal value by name (see refusals.yaml)."
         only: [neo4j]
         cypher: "RETURN [toString([date('2024-01-02'), 1]), toString(coalesce([1, 'a'], [2]))]"
         rows: [["[2024-01-02, 1]", "[1, a]"]]
-      - note: "Neo4j 2026.10.1 gives coalesce() with a null among its arguments as a list of any items (liberation-data/drivine-cypher-spec#296). A SQL store gives its JSON text, as it gives toString() of a value whose kind is left open (liberation-data/drivine-cypher-spec#297)."
-        only: [neo4j]
-        cypher: "RETURN toString(coalesce(null, [1, 2]))"
-        rows: ["[1, 2]"]
+      - note: "coalesce() of lists, one of whose items are of two kinds, and coalesce() with a null among its arguments, Neo4j 2026.10.1 gives as lists of any items (liberation-data/drivine-cypher-spec#296). A SQL store leaves coalesce()'s kind open, and writes it as a list, item by item, as the statement runs (liberation-data/drivine-cypher-spec#297)."
+        only: [neo4j, sql]
+        cypher: "RETURN [toString(coalesce([1, 'a'], [2])), toString(coalesce(null, [1, 2]))]"
+        rows: [["[1, a]", "[1, 2]"]]
       - note: "Neo4j 2026.10.1 gives a CASE one of whose values is a list of any items as a list of any items (liberation-data/drivine-cypher-spec#296)."
         cypher: "RETURN toString(CASE WHEN true THEN [1, 2] ELSE [1, 'a'] END)"
         rows: ["[1, 2]"]
@@ -7171,6 +8000,72 @@ cases:
         cypher: "RETURN [toString(0.0 / 0.0), toString(1.0 / 0), toString(-1.0 / 0)]"
         except: [memgraph, falkordb]
         rows: [["NaN", "Infinity", "-Infinity"]]
+
+  - name: "A truth value put together with a text or a list"
+    description: "+ puts a truth value together with a text, as its text, and with a list, as an item, as Neo4j 2026.10.2 gives each; with null it is null. The SQL stores gave null for a truth value beside a text (liberation-data/drivine-cypher-spec#341). Beside a number, a truth value or a map Neo4j refuses it as it plans the statement where it knows both kinds, as the SQL stores now do (refusals.yaml's \"Arithmetic of a value that isn't a number\"), and fails as it runs otherwise, as the SQL stores now do where a truth value is read beside a number the statement makes or gives (liberation-data/drivine-cypher-spec#345): they gave null. Read beside a value of a kind left open as well, a truth value still gives null on the SQL stores. The graph engines other than Neo4j are not pinned here."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "RETURN 'a' + true"
+        rows: ["atrue"]
+      - only: [neo4j, sql]
+        cypher: "RETURN true + 'a'"
+        rows: ["truea"]
+      - only: [neo4j, sql]
+        cypher: "RETURN [1] + true"
+        rows: [[1, true]]
+      - only: [neo4j, sql]
+        cypher: "RETURN true + [1]"
+        rows: [[true, 1]]
+      - only: [neo4j, sql]
+        cypher: "RETURN true + null"
+        rows: [null]
+      - note: "A truth value given as a parameter, put together with a text either side."
+        only: [neo4j, sql]
+        cypher: "RETURN ['a' + $b, $b + 'a', $b + [1]]"
+        parameters: {b: false}
+        rows: [["afalse", "falsea", [false, 1]]]
+      - note: "Read as the statement runs, an item of a list given, put together with a text."
+        only: [neo4j, sql]
+        cypher: "UNWIND $l AS b RETURN 'a' + b"
+        parameters: {l: [true]}
+        rows: ["atrue"]
+      - note: "Read beside a number, a truth value fails the statement, on Neo4j as it plans it or as it runs, and on the SQL stores as it runs, where they gave null (liberation-data/drivine-cypher-spec#345). They test the side read alone: #341's test of each side's kind in every + made a sum of sums too long."
+        only: [neo4j, sql]
+        cypher: "UNWIND $l AS b RETURN b + 1"
+        parameters: {l: [true]}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH collect(true) AS l RETURN l[0] - 1"
+        error: true
+      - note: "Of items of two kinds, Neo4j fails as it runs: Cannot add `Boolean` and `Long`."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1, true] AS b RETURN b + 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [null] AS b RETURN b + 1"
+        rows: [null]
+      - note: "Not captured from Neo4j: the other side first, the other operators, and a parameter's key."
+        only: [sql]
+        cypher: "UNWIND $l AS b RETURN 1.5 + b"
+        parameters: {l: [true]}
+        error: true
+      - only: [sql]
+        cypher: "UNWIND $l AS b RETURN b * 2"
+        parameters: {l: [false]}
+        error: true
+      - only: [sql]
+        cypher: "UNWIND $l AS b RETURN 2 / b"
+        parameters: {l: [true]}
+        error: true
+      - only: [sql]
+        cypher: "RETURN $m.b + 1"
+        parameters: {m: {b: true}}
+        error: true
+      - note: "A number or null read beside a number is added as before."
+        only: [sql]
+        cypher: "UNWIND $l AS b RETURN b + 1"
+        parameters: {l: [1, 1.5, null]}
+        rows: [2, 2.5, null]
 
   - name: "Sorted by a list"
     description: "A sort by a list compares two lists item by item, the shorter first where one begins the other, items of different kinds as Cypher orders kinds and null last, as by what collect gathered."
@@ -7974,6 +8869,32 @@ cases:
         only: [neo4j]
         cypher: "RETURN [1.0 / toFloat('-0'), 1.0 / toFloat('-0.0'), 1.0 / toFloat('-0x0p0')]"
         rows: [[{$float: "-Infinity"}, {$float: "-Infinity"}, {$float: "-Infinity"}]]
+
+  - name: "toInteger() of a truth value"
+    description: "toInteger(true) is 1 and toInteger(false) 0, where the SQL stores gave null."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "RETURN [toInteger(true), toInteger(false), toInteger(1 = 1), toInteger(NOT true), toInteger(null)]"
+        rows: [[1, 0, 1, 0, null]]
+      - only: [neo4j, sql]
+        cypher: "WITH true AS t RETURN toInteger(t) + 1"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "RETURN [toInteger($t), toInteger($f), toInteger($m.t)]"
+        parameters: {t: true, f: false, m: {t: true}}
+        rows: [[1, 0, 1]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [true, false, 'true', 'x', 2.7, '3', null] AS x RETURN toInteger(x)"
+        rows: [1, 0, null, null, 2, 3, null]
+      - only: [neo4j, sql]
+        cypher: "RETURN [x IN [true, false] | toInteger(x)]"
+        rows: [[1, 0]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toInteger(p.born > 1900) + toInteger(p.nope IS NULL)"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "RETURN [toInteger(true) / 2.0, sum(toInteger(true))]"
+        rows: [[0.5, 1]]
 
   - name: "toInteger() of a list"
     description: "toInteger() of a list the statement makes fails each row it reads, as Neo4j plans it and fails it, where the SQL stores gave null (liberation-data/drivine4j#420); over no rows nothing fails, and of a list that is null it is null. Neo4j 2026.10.1: Invalid input for function 'toInteger()': Expected a String, Float, Integer or Boolean, got: List{…}."

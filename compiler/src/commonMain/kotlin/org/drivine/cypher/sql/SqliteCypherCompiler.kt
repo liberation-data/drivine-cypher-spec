@@ -1,7 +1,10 @@
 package org.drivine.cypher.sql
 
+import org.drivine.cypher.store.ValueLayout
 import org.drivine.cypher.CompilerException
 import org.drivine.cypher.store.SqliteCypherValues
+import org.drivine.cypher.store.StoreValues
+import org.drivine.cypher.api.Store
 import org.drivine.cypher.store.SqliteFunctions
 import org.drivine.cypher.store.SqliteSql
 import org.drivine.cypher.json.CypherEncoder
@@ -49,14 +52,16 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     override fun literalJson(value: Any?) = literal(parameterText(value))
 
-    /** As JSON, NaN and the infinities as the class writes them. */
-    override fun parameterText(value: Any?): String =
-        if (!holdsNonFinite(value)) CypherJson.writeValueAsString(value, encoder = encoder)
-        else SqliteCypherValues.write(CypherJson.valueToTree(value, encoder))
+    /**
+     * As JSON, NaN and the infinities as the class writes them: as the store layout holds a value ([StoreValues.text], which a
+     * library's save writes too, but not widened: a list the statement stores is widened as it writes it, #377), where a
+     * statement that writes refuses NaN first.
+     */
+    override fun parameterText(value: Any?): String = StoreValues.sqlite(value, encoder)
 
     /** NaN, which SQLite's JSON holds as no number: an infinity it holds, as the number it writes for one. */
     override fun refuseNonFiniteWrite(parameters: Map<String, Any?>) {
-        if (parameters.values.any { holdsNonFinite(it, Double::isNaN) }) throw CompilerException(NON_FINITE_WRITE.formatted("NaN", "SQLite's JSON"))
+        parameters.values.firstNotNullOfOrNull { StoreValues.nonFiniteRefusal(Store.SQLITE, it, encoder) }?.let { throw CompilerException(it) }
     }
 
     /** Whether the JSON [json] is NaN, as a statement given one writes it: see the class. */
@@ -114,6 +119,9 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
             noLength + "ELSE $json END"
     }
 
+    /** SQLite's `CASE` takes a value of any type in each branch. */
+    override fun failed(failure: String) = failure
+
     /** SQLite has no failing expression of its own: Drivine's function fails with the text. */
     override fun failure(message: String, value: String) = "${SqliteFunctions.FAIL}(${literal("$message ")} || $value)"
 
@@ -124,6 +132,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     private fun kindOf(json: String) =
         "(CASE json_type($json) WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'text' THEN 'string' WHEN 'true' THEN 'boolean' " +
             "WHEN 'false' THEN 'boolean' WHEN 'array' THEN 'array' WHEN 'object' THEN 'object' WHEN 'null' THEN 'null' END)"
+
+    override fun isTruth(json: String) = "json_type($json) IN ('true', 'false')"
 
     override fun isJsonNull(json: String) = "COALESCE(json_type($json), 'null') = 'null'"
 
@@ -206,8 +216,25 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
             "${SqliteSql.indexClass(props, path)} = '${kind.function}' AND ${SqliteSql.indexKey(props, path)} = ${if (binds(key)) "(SELECT $key)" else key}"
         }
 
-    /** As [indexedEquality], for a value of any kind: its class and key are worked out as the index's are, the same for every kind. */
-    override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean): String? = indexedEquality(property, value, of)
+    /**
+     * As [indexedEquality], for a value of any kind: its class and key are worked out as the index's are. A list's key is its
+     * JSON text, which differs where its items don't (`[1.0,2.5]` and `[1,2.5]`, or a temporal item's tag written with its key
+     * and without), so a list is let through by its class alone, to be compared as JSON (liberation-data/drivine-cypher-spec#354).
+     * The key is tested as a range, from the value's key to itself, or for a list from the empty text to the empty blob, which
+     * holds every text: SQLite reads the index by a range as by an equality, where an `OR` beside the key had it read every node
+     * of the label for each row. Where the value is known to be no list or map ([scalar]) the key is compared as it is.
+     */
+    override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean): String? {
+        if (scalar) return indexedEquality(property, value, of)
+        return SqlText.arrowRead(property)?.let { (props, path) ->
+            val held = SqliteSql.indexKey(props, path)
+            shared(value) { (x) ->
+                val list = "json_type($x) = 'array'"
+                "${SqliteSql.indexClass(props, path)} = ${SqliteSql.valueClass(x)} AND $held >= CASE WHEN $list THEN '' ELSE ${SqliteSql.valueKey(x)} END " +
+                    "AND $held <= CASE WHEN $list THEN X'' ELSE ${SqliteSql.valueKey(x)} END"
+            }
+        }
+    }
 
     /** SQLite compares an `INTEGER PRIMARY KEY` with a float by its value, so `5.0` reads the row whose key is `5`. */
     override fun keyValue(json: String) = shared(json) { (x) -> "(CASE WHEN json_type($x) IN ('integer', 'real') THEN $x ->> '\$' END)" }
@@ -233,6 +260,38 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
             if (entries) "(json_type($x) = 'object' AND EXISTS (SELECT 1 FROM json_each($x) AS ni WHERE ni.type = 'array' AND $held))"
             else "(json_type($x) = 'array' AND $held)"
         }
+
+    /**
+     * As Postgres's: a value's type read once, [json]'s own or, of a map of properties, each entry's as `json_each` gives it,
+     * so a text entry is never read as JSON.
+     */
+    override fun unstorableItem(json: String, entries: Boolean): String {
+        // NaN, held as a map ([isNaN]), is a number here, so the write fails for it, as [finite] fails it.
+        fun tag(x: String) = "COALESCE(json_extract($x, '\$.\"${ValueLayout.KIND}\"') IN ($tagWords) AND json_type($x, '\$.${ValueLayout.TEXT}') = 'text', 0)" +
+            if (nonFinite) " OR COALESCE(${isNaN(x)}, 0)" else ""
+        // An item's value is JSON only where it is a map or a list: a text item's is its text, which no JSON function reads.
+        fun item(type: String, x: String) = "CASE $type WHEN 'object' THEN CASE WHEN ${tag(x)} THEN 0 ELSE $UNSTORABLE_MAP END " +
+            "WHEN 'array' THEN (SELECT CASE WHEN MAX(CASE ui.type WHEN 'array' THEN 1 WHEN 'object' THEN NOT (${tag("ui.value")}) ELSE 0 END) THEN $UNSTORABLE_NESTED " +
+            "WHEN COUNT(DISTINCT CASE ui.type WHEN 'object' THEN CASE WHEN ${if (nonFinite) "COALESCE(${isNaN("ui.value")}, 0)" else "0"} THEN 'number' ELSE json_extract(ui.value, '\$.\"${ValueLayout.KIND}\"') END " +
+            "WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'null' THEN NULL ELSE ui.type END) > 1 THEN $UNSTORABLE_MIXED ELSE 0 END " +
+            "FROM json_each($x) ui) ELSE 0 END"
+        return if (!entries) item("json_type($json)", json)
+        else "CASE WHEN json_type($json) = 'object' THEN COALESCE((SELECT uc.c FROM (SELECT ${item("ue.type", "ue.value")} AS c FROM json_each($json) ue) uc WHERE uc.c > 0 LIMIT 1), 0) ELSE 0 END"
+    }
+
+    /**
+     * A list's numbers each a float, where they are all numbers and one is a float (`real`): a whole number made one by its text
+     * with `.0`, and each other item its text as it was, read by its path. A map of properties has each of its values so.
+     */
+    override fun widenedNumbers(json: String, entries: Boolean, keys: Set<String>): String {
+        fun list(x: String) = "CASE WHEN json_type($x) = 'array' AND NOT EXISTS (SELECT 1 FROM json_each($x) wn WHERE wn.type NOT IN ('integer', 'real')) " +
+            "AND EXISTS (SELECT 1 FROM json_each($x) wf WHERE wf.type = 'real') " +
+            "THEN (SELECT json_group_array(json(CASE wi.type WHEN 'integer' THEN wi.atom || '.0' ELSE $x -> wi.fullkey END)) " +
+            "FROM (SELECT * FROM json_each($x) ORDER BY key) wi) ELSE $x END"
+        return if (entries) "CASE WHEN json_type($json) = 'object' THEN (SELECT json_group_object(we.key, json(CASE WHEN we.type = 'array' " +
+            "THEN ${list("($json -> we.fullkey)")} ELSE $json -> we.fullkey END)) FROM json_each($json) we) ELSE $json END"
+        else list(json)
+    }
 
     override fun nullsEqual(x: String, y: String, equals: (String, String) -> String) = equals(x, y)
 
@@ -381,7 +440,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         "CASE WHEN $x IS NOT NULL THEN (SELECT json_group_array(CASE WHEN t.type = 'null' THEN json('null') ELSE json_object(${literal(key)}, t.value) END ORDER BY t.key) FROM json_each($x) t) END"
     }
 
-    override fun add(a: String, b: String, given: Pair<Any?, Any?>) = "${SqliteFunctions.ADD}($a, $b)"
+    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean) = "${SqliteFunctions.ADD}($a, $b)"
 
     /** `%` of two whole numbers, and of any other two `mod`, which keeps the fraction: SQLite's `%` takes whole numbers alone. */
     override fun modulo(a: String, b: String) = shared(a, b) { (x, y) -> "CASE WHEN typeof($x) = 'integer' AND typeof($y) = 'integer' THEN $x % $y ELSE mod($x, $y) END" }
@@ -407,7 +466,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         // NaN, where the statement is given it, as Java casts it to a long, as Neo4j does: 0. An infinity is cast so already.
         "tointeger" -> shared(json) { (x) ->
             (if (nonFinite) "CASE WHEN ${isNaN(x)} THEN '0' ELSE " else "") +
-            "CASE json_type($x) WHEN 'integer' THEN $x WHEN 'real' THEN json_quote(CAST($x ->> '$' AS INTEGER)) " +
+            "CASE json_type($x) WHEN 'integer' THEN $x WHEN 'real' THEN json_quote(CAST($x ->> '$' AS INTEGER)) WHEN 'true' THEN '1' WHEN 'false' THEN '0' " +
                 "WHEN 'text' THEN CASE WHEN ($x ->> '$') REGEXP ${literal(WHOLE_TEXT)} THEN json_quote(CAST(($x ->> '$') AS INTEGER)) " +
                 "WHEN ($x ->> '$') REGEXP ${literal(DECIMAL_TEXT)} THEN json_quote(CAST(CAST(trim($x ->> '$') AS REAL) AS INTEGER)) " +
                 "WHEN ($x ->> '$') REGEXP ${literal(CYPHER_NUMBER_TEXT)} THEN json_quote(${cypherInteger("($x ->> '$')")}) END END" +
@@ -669,6 +728,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun holdsBackreference(text: String) = "($text REGEXP ${literal(Patterns.BACKREFERENCE)})"
 
     override fun split(text: String, separator: String) = "${SqliteFunctions.SPLIT}($text, $separator)"
+
+    /** A null text is cut into no characters, and an empty one into itself, so the empty text is asked for first. */
+    override fun spaced(text: String, replacement: String) = shared(text, replacement) { (t, r) ->
+        scalar("CASE WHEN $t = '' THEN $r ELSE (SELECT $r || group_concat(cut.value || $r, '') FROM json_each(${characters(t)}) AS cut) END")
+    }
 
     override fun reverseText(text: String) = "${SqliteFunctions.REVERSE}($text)"
 

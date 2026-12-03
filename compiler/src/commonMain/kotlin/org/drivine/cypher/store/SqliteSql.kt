@@ -71,7 +71,9 @@ object SqliteSql {
     /**
      * The key of the value at [path] of the JSON [json], beside its [indexClass]: a temporal value's tag's sort key `s`, or
      * its text `v` where it has none, a duration's; any other value as `->>` reads it, which SQLite compares as Neo4j does
-     * within a class, the integer 1 equal to the real 1.0, and each integer exactly.
+     * within a class, the integer 1 equal to the real 1.0, and each integer exactly. A list's is its JSON text, which differs
+     * where its items don't (`[1.0]` and `[1]`), so a lookup lets a list past it by its class and compares it as JSON
+     * (`SqliteCypherCompiler.indexedEqualityOfAny`, liberation-data/drivine-cypher-spec#354).
      */
     fun indexKey(json: String, path: String): String =
         "COALESCE($json ->> ${extended(path, ".${ValueLayout.KEY}")}, $json ->> ${extended(path, ".${ValueLayout.TEXT}")}, $json ->> $path)"
@@ -128,10 +130,13 @@ object SqliteSql {
     fun score(alias: String, key: String, similarity: SimilarityFunction, vector: String): String =
         "${SqliteFunctions.SIMILARITY}(${value(alias, key)}, $vector, ${literal(similarity.name)})"
 
-    /** The texts of the JSON array bound as [parameter], as rows of one column, each as a property is read as text ([propertyText]). */
-    fun textValues(parameter: String): String =
-        "SELECT (CASE v.type WHEN 'text' THEN v.value WHEN 'null' THEN NULL WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' " +
-            "WHEN 'integer' THEN json_quote(v.value) WHEN 'real' THEN json_quote(v.value) ELSE v.value END) FROM json_each($parameter) v"
+    /**
+     * The ids bound as [parameter], a JSON array of each id's JSON text, as rows: each id's class and key, `id_class` and `id_key`,
+     * as [IdSql.hasIdIn] reads them, so the index over a node's id ([IndexKey.column]) answers a join on them, beside its place
+     * in the array, `pos`, counted from 0.
+     */
+    fun placedIds(parameter: String): String =
+        "SELECT ${valueClass("v.value")} AS id_class, ${valueKey("v.value")} AS id_key, v.key AS pos FROM json_each($parameter) v"
 
     /** A JSON object of [entries] whose values are put in as the SQL values they are, a text as a string, each laid out under its key. */
     fun plainObject(entries: List<Pair<String, String>>): String =
