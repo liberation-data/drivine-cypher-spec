@@ -4533,8 +4533,9 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * The rows [select] reads with each aggregate's argument that [shared] would bind a value in worked out first, in a
-         * `WITH *` of its own, and the projection with the aggregate of that argument read from there; null where there is none.
+         * The rows [select] reads with each aggregate's argument that [shared] would bind a value in, or that is [costly], worked out
+         * first, in a `WITH *` of its own, and the projection with the aggregate of that argument read from there; null where there
+         * is none.
          * An aggregate's argument is compiled with no value bound ([aggregating]): bound in a subquery around the aggregate,
          * a value would be taken from the group the aggregate reads, which no store reads from a subquery's FROM. Unbound, an
          * operation that reads its operands more than once writes them out again at each level, and `count(t + duration({minutes: i}))`
