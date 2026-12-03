@@ -52,10 +52,15 @@ class PostgresStoredArithmeticTest {
             "MATCH (n:T) RETURN duration('P1D') + date('2024-01-01')" to false,
             "MATCH (n:T) RETURN duration('P1D') + duration('PT1H')" to false,
             "MATCH (n:T) RETURN [1] + date('2024-01-01')" to true,
+            "MATCH (n:T) RETURN n.born + duration('P1D')" to true,
+            "MATCH (n:T) RETURN duration('P1D') + n.born" to true,
         ).forEach { (cypher, added) ->
             val sql = sql(cypher)
             assertEquals(1, calls(sql), cypher)
             assertEquals(added, "COALESCE(CASE WHEN" in sql, cypher)
+            // The function is called only where the side read from the store is a tag of the kind it reads, so a list or a text
+            // reaches the sum, not the function, which fails on it.
+            if (added) assertTrue(Regex("COALESCE\\(CASE WHEN [^\n]*'\\\$t'[^\n]* THEN g_temporal_arith\\(").containsMatchIn(sql), cypher)
         }
     }
 
