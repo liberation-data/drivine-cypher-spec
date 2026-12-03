@@ -237,6 +237,9 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     override fun elements(json: String, alias: String) = "jsonb_array_elements($json) WITH ORDINALITY $alias (item, item_no)"
 
+    /** `jsonb_array_elements` fails for a value that is no list or map (#457). */
+    override fun oneAsList(json: String) = shared(json) { (x) -> "CASE WHEN jsonb_typeof($x) IN ('string', 'number', 'boolean') THEN jsonb_build_array($x) ELSE $x END" }
+
     override fun itemAt(json: String, index: Int) = "($json -> $index)"
 
     override fun listSize(json: String) = "jsonb_array_length($json)"

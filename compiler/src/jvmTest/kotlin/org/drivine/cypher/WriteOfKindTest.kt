@@ -1,0 +1,122 @@
+package org.drivine.cypher
+
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * A statement that writes fails where only the row tells that a value is of a kind Neo4j fails it for, before it writes
+ * anything, and fails nothing for a row its other conditions leave out, whichever is written first (drivine-cypher-spec#493).
+ * writes.yaml pins these on each store; this runs them on SQLite in memory, through the procedure a write compiles to, and
+ * reads back what each left.
+ */
+class WriteOfKindTest {
+    private val seed = "CREATE (:T {k: 1, s: 'a', l: ['x', 'y'], f: 1.5, d: date('2024-01-01'), b: true, k0: false, i: 1, z: 'kept'})-[:R {w: 1}]->(:E {v: 1})"
+    private val left = "MATCH (n:T)-[r:R]->(m:E) RETURN [n.k, n.s, n.z, r.w, m.v, m.z]"
+    private val kept = """[[1,"a","kept",1,1,null]]"""
+
+    /** [cypher] run over the node [seed] makes, given [parameters]: what it gives, and what it left. */
+    private fun written(cypher: String, parameters: Map<String, Any?> = emptyMap()): Pair<String, String> = SqliteStore().use { store ->
+        store.run(seed)
+        store.run(cypher, parameters) to store.run(left).replace(" ", "")
+    }
+
+    @Test
+    fun `a value of another kind that only the row tells fails a write, which leaves the data as it was`() {
+        for ((cypher, parameters) in listOf(
+            "MATCH (n:T) WHERE (NOT n.k) IS NULL DETACH DELETE n" to emptyMap(),
+            "MATCH (n:T) SET n.z = (NOT n.s)" to emptyMap(),
+            "MATCH (n:T) SET n.z = CASE WHEN n.k THEN 'y' ELSE 'n' END" to emptyMap(),
+            "MATCH (n:T) WHERE coalesce(n.k XOR true, true) DETACH DELETE n" to emptyMap(),
+            "MATCH (n:T) WHERE (NOT n.d) IS NULL DETACH DELETE n" to emptyMap(),
+            "MATCH (n:T) WITH n WHERE (NOT n.s) IS NULL DETACH DELETE n" to emptyMap(),
+            "MATCH (n:T) SET n.z = n.k[0]" to emptyMap(),
+            "MATCH (n:T) WHERE NOT (n.k[0] = 9) DETACH DELETE n" to emptyMap(),
+            "MATCH (n:T) SET n.z = (n.l[n.f] = 'q')" to emptyMap(),
+            "UNWIND \$rows AS row MATCH (n:T) SET n.z = n.l[row.key]" to mapOf("rows" to listOf(mapOf("key" to 1.7))),
+            "MATCH (n:T) MERGE (m:E {id: coalesce(n.k[0], 'x')})" to emptyMap(),
+            "MATCH (n:T) OPTIONAL MATCH (n)-[r:R]->(m) WHERE n.k[0] IS NULL DELETE r" to emptyMap(),
+            "MATCH (n:T) WHERE EXISTS { (n)-[:R]->(m) WHERE n.k[0] IS NULL } DETACH DELETE n" to emptyMap(),
+            "MATCH (n:T) WHERE COUNT { (n)-[:R]->(m) WHERE n.k[0] = 1 } = 0 DETACH DELETE n" to emptyMap(),
+            "MATCH (n:T) CALL { WITH n RETURN n.k[0] AS v } WITH n, v WHERE v IS NULL DETACH DELETE n" to emptyMap(),
+            "MATCH (n:T) WITH n ORDER BY n.k[0] LIMIT 1 DETACH DELETE n" to emptyMap(),
+            "MATCH (n:T) FOREACH (i IN CASE WHEN n.k[0] IS NULL THEN [1] ELSE [] END | DETACH DELETE n)" to emptyMap(),
+            "MATCH (n:T) SET n.s = 'changed' WITH n SET n.z = n.k[0]" to emptyMap(),
+            "MATCH (n:T) WHERE NOT ('x' IN n) DETACH DELETE n" to emptyMap(),
+            "MATCH (n:T) WHERE NOT ('x' IN properties(n)) DETACH DELETE n" to emptyMap(),
+            "MATCH (n:T) SET n.z = (any(x IN properties(n) WHERE x = 'q'))" to emptyMap(),
+            "MATCH (n:T) WHERE NOT (size([x IN properties(n) WHERE x = 'q']) = 1) DETACH DELETE n" to emptyMap(),
+            "MATCH (n:T) WHERE none(x IN \$m WHERE x = 'x') DETACH DELETE n" to mapOf("m" to mapOf("a" to 1)),
+            "MATCH (n:T) SET n.z = [x IN \$m | x]" to mapOf("m" to mapOf("a" to 1)),
+            "WITH \$l AS l MATCH (n:T) SET n.z = l['a']" to mapOf("l" to listOf(1, 2)),
+            "WITH \$s AS s MATCH (n:T) SET n.z = s[0]" to mapOf("s" to "abc"),
+            "UNWIND [duration('P2DT3S'), 1] AS d WITH d LIMIT 1 MATCH (n:T) SET n.z = d['v']" to emptyMap(),
+            "UNWIND [duration('P2DT3S'), 1] AS d WITH d LIMIT 1 UNWIND ['days'] AS k MATCH (n:T) SET n.z = d[k]" to emptyMap(),
+            // Where Neo4j's answer depends on its plan: fails wherever the condition is read.
+            "MATCH (n:T) SET n.z = (n.b OR n.s)" to emptyMap(),
+            "MATCH (n:T) WHERE n.s OR n.b DETACH DELETE n" to emptyMap(),
+            "MATCH (n:T) WHERE NOT (n.k0 AND n.s) DETACH DELETE n" to emptyMap(),
+        )) {
+            val (gave, left) = written(cypher, parameters)
+            assertTrue(gave.startsWith("fails: "), "$cypher: $gave")
+            assertEquals(kept, left, cypher)
+        }
+    }
+
+    @Test
+    fun `a condition joined by AND that is false fails no write for another's kind, whichever is written first`() {
+        for (cypher in listOf(
+            "MATCH (n:T) WHERE n.s AND n.i = 2 DETACH DELETE n",
+            "MATCH (n:T) WHERE n.i = 2 AND n.s DETACH DELETE n",
+            "MATCH (n:T) WHERE n.k0 AND n.s DETACH DELETE n",
+            "MATCH (n:T) WHERE n.s AND n.k0 DETACH DELETE n",
+            "MATCH (n:T) WHERE n.i = 2 AND n.k[0] = 1 SET n.z = 'set'",
+            "MATCH (n:T) WHERE n.l[n.f] = 1 AND n.i = 2 SET n.z = 'set'",
+        )) assertEquals("[]" to kept, written(cypher), cypher)
+        SqliteStore().use { store ->
+            store.run("CREATE (:T {kind: 'l', k: 0, s: true, z: 'kept'}), (:T {kind: 't', k: 'z', s: 'a', z: 'kept'})")
+            for (cypher in listOf(
+                "MATCH (n:T) WHERE n.kind IN ['l'] AND [1, 2, 3][n.k] = 1 SET n.z = 'set'",
+                "MATCH (n:T) WHERE [1, 2, 3][n.k] = 1 AND n.kind IN ['l'] SET n.z = 'again'",
+                "MATCH (n:T) WHERE n.s AND n.kind = 'l' SET n.y = 1",
+            )) assertEquals("[]", store.run(cypher), cypher)
+            assertEquals("""[["l","again",1],["t","kept",null]]""", store.run("MATCH (n:T) RETURN [n.kind, n.z, n.y] ORDER BY n.kind").replace(" ", ""))
+        }
+    }
+
+    @Test
+    fun `a value of the kind it is read as, or reached by no row, writes as before`() {
+        for ((cypher, z) in listOf(
+            "MATCH (n:T) SET n.z = (NOT n.b)" to "false",
+            "MATCH (n:T) SET n.z = n.l[1]" to "\"y\"",
+            "MATCH (n:T) SET n.z = CASE WHEN n.b THEN 'y' ELSE n.k[0] END" to "\"y\"",
+            "MATCH (n:T) SET n.z = coalesce(n.s, n.k[0])" to "\"a\"",
+            "MATCH (n:T) SET n.z = ('x' IN n.l)" to "true",
+            "MATCH (n:T) SET n.z = ('a' IN n.s)" to "true",
+            "MATCH (n:T) SET n.z = any(x IN [n.b, n.s] WHERE x)" to "true",
+            "MATCH (n:T) SET n.z = all(x IN [n.k0, n.s] WHERE x)" to "false",
+            "UNWIND [duration('P2DT3S'), 1] AS d WITH d LIMIT 1 MATCH (n:T) SET n.z = d['days']" to "2",
+            "WITH coalesce(null, duration('P2DT3S')) AS d MATCH (n:T) SET n.z = d['days']" to "2",
+            "UNWIND [{v: 7}, 1] AS x WITH x LIMIT 1 MATCH (n:T) SET n.z = x['v']" to "7",
+            "MATCH (n:T) WITH n, null AS a, null AS b WHERE a IN b DETACH DELETE n" to "\"kept\"",
+            // A value only the row tells the kind of is read as a list of it, as Neo4j reads it: a stored date, a map (#459).
+            "MATCH (n:T) WHERE any(x IN n.d WHERE x = 'date') DETACH DELETE n" to "\"kept\"",
+            "MATCH (n:T) SET n.z = size([x IN n.d | x])" to "1",
+            // A list is true where it holds an item, false where it is empty, and a map true, as Neo4j reads them (#445).
+            "MATCH (n:T) SET n.z = (NOT n.l)" to "false",
+            "UNWIND [[], 1] AS m WITH m LIMIT 1 MATCH (n:T) SET n.z = CASE WHEN m THEN 'y' ELSE 'n' END" to "\"n\"",
+            "UNWIND [{a: 1}, 1] AS m WITH m LIMIT 1 MATCH (n:T) SET n.z = CASE WHEN m THEN 'y' ELSE 'n' END" to "\"y\"",
+        )) assertEquals("[[1,\"a\",$z,1,1,null]]", written(cypher).second, cypher)
+        assertEquals("[[1,\"a\",false,1,1,null]]", written("UNWIND \$rows AS row MATCH (n:T) SET n.z = (1 IN row.m)", mapOf("rows" to listOf(mapOf("m" to mapOf("a" to 1))))).second)
+        assertEquals("[[1,\"a\",1,1,1,null]]", written("UNWIND \$rows AS row MATCH (n:T) SET n.z = size([x IN row.m | x])", mapOf("rows" to listOf(mapOf("m" to mapOf("a" to 1))))).second)
+    }
+
+    @Test
+    fun `a read of another kind that only the row tells is still null`() {
+        SqliteStore().use { store ->
+            store.run(seed)
+            assertEquals("[null]", store.run("MATCH (n:T) RETURN NOT n.k"))
+            assertEquals("[null]", store.run("MATCH (n:T) RETURN n.k[0]"))
+        }
+    }
+}
