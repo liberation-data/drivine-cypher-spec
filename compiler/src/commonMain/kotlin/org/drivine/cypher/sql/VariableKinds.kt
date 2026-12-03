@@ -51,11 +51,11 @@ internal class VariableKinds(
         /**
          * A temporal value the statement makes: a temporal function's value, a `WITH` that binds one, or an item an `UNWIND`
          * gives of a list written of them. Neo4j refuses a text key of it when it plans the statement
-         * (liberation-data/drivine-cypher-spec#484); it is any value to all else ([fits]).
+         * (liberation-data/drivine-cypher-spec#484), and `SET n = x` of it (#485, [noMap]); it is any value to all else ([fits]).
          */
         TEMPORAL("a temporal value"),
 
-        /** An item an `UNWIND` gives of a list written of texts, a text to a key of a temporal value ([textKey]), and any value to all else ([fits]). */
+        /** An item an `UNWIND` gives of a list written of texts, a text to a key of a temporal value ([textKey]) and to `SET n = x` ([noMap]), and any value to all else ([fits]). */
         UNWOUND_TEXT("a text"),
 
         /** Any kind at all: a value whose kind the statement leaves open. */
@@ -887,7 +887,7 @@ internal class VariableKinds(
      * statement, in words: a value written, a parameter given ([noMapGiven]), a property of a node or a relationship, which holds
      * no map, a variable bound to a value of another kind, an operator's value, a temporal or other function's of a fixed kind,
      * a list made, and a `CASE` or a `coalesce()` each of whose values is one ([coalesced]). Null where it may be a map, or null,
-     * which is left to the write (#485): null written, an item unwound, a key of a row, `head()`'s. Neo4j refuses a property of
+     * which is left to the write (#485): null written, an item unwound but of a list written of texts or of temporal values, a key of a row, `head()`'s. Neo4j refuses a property of
      * a node or a relationship, which holds no map, when it plans, of no row too: `MATCH (n:None) SET n += n.k` (measured).
      */
     private fun noMap(expression: Expression, scope: Scope): String? = when (expression) {

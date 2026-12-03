@@ -66,6 +66,8 @@ class SetPropertiesFromNoMapTest {
             "CREATE (n:T \$p)" to mapOf("p" to "text"),
             "CREATE (n:T \$p)" to mapOf("p" to listOf(1)),
             "MATCH (n)-[r]->() SET r += \$p" to mapOf("p" to 1),
+            "CREATE (a)-[:R \$p]->(b)" to mapOf("p" to "text"),
+            "MATCH (n) UNWIND [date('2024-02-29')] AS t SET n = t" to emptyMap(),
         ).forEach { (cypher, parameters) -> refused(cypher, parameters) }
         // A value read of a map written is named as its entry is; values of two kinds as of another kind.
         listOf("MATCH (n) SET n = {k: 'a'}.k" to "a text", "MATCH (n) SET n = coalesce('a', 1)" to "a value of another kind").forEach { (cypher, what) ->
@@ -92,6 +94,7 @@ class SetPropertiesFromNoMapTest {
             "MATCH (n) SET n += n {.k}" to emptyMap(),
             "MATCH (n) SET n = \$p" to mapOf("p" to mapOf("a" to 1)),
             "CREATE (n:T \$p)" to mapOf("p" to mapOf("a" to 1)),
+            "CREATE (a)-[:R \$p]->(b)" to mapOf("p" to mapOf("a" to 1)),
             // Null, and values only the row tells: failed as the row is written.
             "MATCH (n) SET n = null" to emptyMap(),
             "MATCH (n) SET n += \$p" to mapOf("p" to null),
