@@ -56,19 +56,19 @@ class VectorAmongTiesTest {
             val given = request(neighbours, searchK = 20)
             val indexed = plan(store, given.copy(among = given.among!!.copy(ids = listOf(2L, 1.5, true), idProperty = "the id")))
             val cypher = indexed.cypher!!
-            assertTrue("UNWIND [{node: seed, place: _pos}] + _hits AS _hit\nWITH _hit.node AS n, max(_hit.place) AS _place, " in cypher, "${store.id}:\n$cypher")
-            assertTrue("\nWHERE _place IS NOT NULL\n" in cypher, "a hit that is no root has no place, ${store.id}:\n$cypher")
+            assertTrue("UNWIND [{node: seed, place: _pos}] + _hits AS _hit\nWITH _hit.node AS n, collect(DISTINCT _hit.place) AS _places, " in cypher, "${store.id}:\n$cypher")
+            assertTrue("\nUNWIND _places AS _place\nUNWIND _found AS _hit\n" in cypher, "a hit that is no root has no place, and a node of two ids both, ${store.id}:\n$cypher")
             val kept = if (neighbours == AmongNeighbours.After) "_place > _pos" else "_place <> _pos"
-            assertTrue("collect(CASE WHEN $kept THEN {id: n.`the id`, score: _score} END) AS _near" in cypher, "${store.id} $neighbours:\n$cypher")
+            assertTrue("collect(CASE WHEN _score IS NOT NULL AND $kept THEN {id: n.`the id`, pos: _place, score: _score} END) AS _near" in cypher, "${store.id} $neighbours:\n$cypher")
             // No hit is filtered by label before its root's row is made: a root whose every hit is of the index's label alone
             // would have no row, and no place as another's hit.
             val labelled = plan(store, given.copy(labels = listOf("Doc", "Chunk"))).cypher!!
-            assertTrue("AS _score\nWITH _pos, _seedId, seed, collect({node: n, score: _score}) AS _hits\n" in labelled, "${store.id}:\n$labelled")
+            assertTrue("AS _score\nWITH _pos, _seedId, seed, collect(CASE WHEN n <> seed THEN {node: n, score: _score} END) AS _hits\n" in labelled, "${store.id}:\n$labelled")
             // No map keyed by the ids' text is bound, which no id but a text is found in, and no FalkorDB client takes (#416).
             assertTrue("toString(" !in cypher && indexed.parameters.values.none { it is Map<*, *> }, "${store.id}: ${indexed.parameters}\n$cypher")
             assertEquals(listOf<Any>(2L, 1.5, true), indexed.parameters["_cy_vec1"], store.id)
             // Memgraph copies what a row carries through the index's CALL, so a row carries its root alone, and no list.
-            val call = cypher.substring(cypher.indexOf("\nCALL "), cypher.indexOf("collect({node"))
+            val call = cypher.substring(cypher.indexOf("\nCALL "), cypher.indexOf("collect(CASE WHEN n <> seed"))
             assertTrue("\nWITH _pos, _seedId, seed, node AS n, " in call && "_ids" !in call, "${store.id}:\n$cypher")
         }
     }
@@ -77,7 +77,20 @@ class VectorAmongTiesTest {
     fun aRepeatedIdIsPlacedOnceAtItsFirstPlace() {
         for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) for (neighbours in listOf(AmongNeighbours.All, AmongNeighbours.After)) {
             val repeated = plan(store, request(neighbours, searchK = 20, ids = listOf("a", "b", "a", "c", "b")))
-            assertEquals(plan(store, request(neighbours, searchK = 20)), repeated, store.id)
+            assertEquals(plan(store, request(neighbours, searchK = 20)).copy(places = repeated.places), repeated, store.id)
+            assertEquals(listOf(0, 1, 0, 2, 1), repeated.places, store.id)
+        }
+    }
+
+    @Test
+    fun throughTheIndexARootsLengthIsTestedOnceByCosineAlone() {
+        for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) for (similarity in org.drivine.schema.SimilarityFunction.entries) {
+            val cypher = plan(store, request(AmongNeighbours.All, searchK = 20).copy(similarity = similarity)).cypher!!
+            // Neo4j's index refuses to be asked by an embedding of no length, and the others' give one as a neighbour (#409).
+            val test = if (store == SearchStore.FALKORDB) "toJSON(seed.embedding) =~ '.*[1-9].*'" else "any(_x IN seed.embedding WHERE _x <> 0)"
+            val cosine = similarity == org.drivine.schema.SimilarityFunction.COSINE
+            val root = "WHERE seed.id = _seedId AND seed.embedding IS NOT NULL" + (if (cosine) " AND $test" else "") + "\nCALL "
+            assertTrue(root in cypher && cypher.split(test).size == (if (cosine) 2 else 1), "${store.id} $similarity:\n$cypher")
         }
     }
 }

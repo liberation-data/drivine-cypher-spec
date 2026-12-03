@@ -25,7 +25,8 @@ import org.drivine.schema.SimilarityFunction
  * id as the node holds it, a text, a number, `true` or `false`, or a value tagged as a request's parameter is
  * (`{"$float": …}`, `{"$temporal": …, "text": …}`): [VectorAmong.ids]), and on a graph engine `alias` and `scoreAlias` where they aren't `n` and `_score`. The answer
  * is `{"sql": …, "parameters": {…}, "vector": …, "labelCheck": …, "indexK": …, "warnings": […]}`, on a graph engine `cypher`
- * in place of `sql`, and `"timeoutMillis": …` after the warnings where the plan gives one; or `{"refusal": …}`, or
+ * in place of `sql`, and `"timeoutMillis": …` after the warnings where the plan gives one, and on a graph
+ * engine's search among ids `"places": […]` after that ([VectorPlan.places]); or `{"refusal": …}`, or
  * `{"error": …}` where the request is no request. `vector` is the parameter the library binds its query vector as, null among
  * ids; `labelCheck` is null but on a graph engine's nearest search of a root the index's label alone doesn't make. The
  * `parameters` are tagged as a compiled statement's are.
@@ -56,6 +57,7 @@ internal object VectorJson {
                 append(",\"indexK\":").append(result.indexK)
                 append(",\"warnings\":"); TypedJson.write(result.warnings, this)
                 result.timeoutMillis?.let { append(",\"timeoutMillis\":").append(it) }
+                result.places?.let { append(",\"places\":"); TypedJson.write(it, this) }
                 append('}')
             }.toString()
         }

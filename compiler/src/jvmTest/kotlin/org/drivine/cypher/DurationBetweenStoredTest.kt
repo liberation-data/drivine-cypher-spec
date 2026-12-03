@@ -58,10 +58,13 @@ class DurationBetweenStoredTest {
         }
     }
 
-    /** Each side is read in a `CASE` of its own kind and the other's, and the duration worked out once: 48,000 characters on Postgres, 34,000 on SQLite. */
+    /**
+     * Each side is read in a `CASE` of its own kind and the other's, and the duration worked out once: 48,000 characters on Postgres, 34,000 on SQLite.
+     * Postgres's inline, as the body of the store's function that a statement there calls holds it (drivine-cypher-spec#448).
+     */
     @Test
     fun `two values of open kinds compile to one duration's SQL, not one for each pair of kinds`() {
-        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
+        listOf(PostgresCypherCompiler("g").apply { inlineTemporalArithmetic = true }, OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
             val one = compiler.compile("MATCH (n:T) RETURN duration.between(n.a, n.b) AS r", emptyMap()).sql.length
             val two = compiler.compile("MATCH (n:T) RETURN [duration.between(n.a, n.b), duration.between(n.b, n.a)] AS r", emptyMap()).sql.length
             assertTrue(one < 60_000, "${compiler::class.simpleName}: $one characters")

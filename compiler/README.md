@@ -278,17 +278,21 @@ order (numbers by value, text by code point, temporals by time), and every store
     and `vector.similarity.euclidean`; Memgraph's `vector_search.cosine_similarity`, and by Euclidean a sum in Cypher, as
     Memgraph has no function for it; FalkorDB's `vec.cosineDistance` and `vec.euclideanDistance`.
   - As on the SQL stores, a pair of two sizes has no score, and by cosine an embedding of no length is no seed and no
-    neighbour. FalkorDB can't tell either of a stored vector, so it refuses a pair of two sizes, as its index does, and by
-    cosine measures one of no length (#409).
+    neighbour. FalkorDB has no size, norm or items of a stored vector, so it refuses a pair of two sizes, as its index
+    does; by cosine it tells one of no length by its text, `toJSON(e) =~ '.*[1-9].*'` (#409). A text of 1,536 floats takes
+    about 0.1 ms, so the places of the roots that have a length are kept first, each root's text made once. Of two
+    nodes of one id, one with a length, FalkorDB so measures both.
 - **Through the index with `searchK`.** With `searchK`, each root asks the index for its `searchK` nearest, where one is
-  made, and keeps those among the roots (for `After`, those after it). A neighbour the index doesn't give a root is
+  made, and keeps those among the roots (for `After`, those after it). By cosine a root's
+  embedding is tested for a length as it is matched, so one of no length is no root: Neo4j's index refuses to be asked by
+  one, and Memgraph's and FalkorDB's give one as a neighbour (#409). A neighbour the index doesn't give a root is
   missed, and the plan warns so: for `All` that a root's neighbours can be incomplete, for `After` that pairs can be
   missed. SQLite makes no index, and measures every pair either way.
 
 Of two neighbours that score exactly alike, the one placed first among the ids comes first (#412): on a SQL store by each
 root's place, then its `nid`; on a graph engine by `_next` where every pair is measured; and through the index by
 each hit's place: the hits, and each root itself with its place, are grouped by node, so a hit that is a root has its
-place whatever kind its id is, and one that is none has none, and is left out (#422), one of the index's label alone too. No map keyed by the ids is bound, which
+place whatever kind its id is (each of them, where the engine takes two given ids for its one), and one that is none has none, and is left out (#422), one of the index's label alone too. No map keyed by the ids is bound, which
 a FalkorDB client wouldn't take (#416), and a row carries its root alone through the index's `CALL`, as Memgraph copies
 what a row carries there: 1000 ids with `searchK` 20 took 5.3 s with the map of their places, and take 0.2 s. Neo4j and FalkorDB score in float32, so
 two pairs that tie in exact arithmetic need not tie on every store: only an exact tie is decided so.
@@ -317,8 +321,12 @@ under, `$$e` for a name `$e` that begins with `$` (`ValueLayout.escape`), as the
   tests first, then its threshold, filters, projection and `LIMIT`. With a partition the index's name (FalkorDB's label)
   is bound, so one statement serves every partition.
 - A search among ids is the whole statement on every store, one row a root, `{seed, near}` (the column `result` on a SQL
-  store, `row` on a graph engine), `near` its `topK` neighbours as `{id, score}`, best first, none under the threshold.
-  By cosine, on a SQL store, a root whose embedding has no length is left out, as a seed and as a neighbour (#160).
+  store, `row` on a graph engine), `near` its `topK` neighbours as `{id, score}`, best first, none under the threshold. On a graph
+  engine each has its place too, `{seed, pos, near}` and `{id, pos, score}`: where its id is among the ids the statement binds,
+  counted from 0. `places` gives each id the library gave, a repeat too, that place, so the library tells which of its ids a row
+  is by the place, and compares no id: an engine can give one back as another value than was bound (FalkorDB a float in 15
+  digits, Memgraph a time in microseconds, a driver a duration of its own class).
+  By cosine a root whose embedding has no length is left out, as a seed and as a neighbour, on every store (#160, #409).
 - `parameters` are named `_cy_vec1`, `_cy_vec2`, …, with the compiler's reserved prefix. The query vector is not among
   them: `vector` names the parameter the library binds it as, as it binds a list, so a long vector doesn't pass through
   the module. `indexK` is how many the index is asked for: `searchK`, or where it is left out `topK` on a nearest search;
@@ -336,7 +344,8 @@ Over JSON it is the same entry, `CompileJson.compile`: a request with `vector` i
 ```
 
 The answer is `{"sql": …, "parameters": {…}, "vector": …, "labelCheck": …, "indexK": …, "warnings": […]}`, with `cypher`
-in place of `sql` on a graph engine, and `"timeoutMillis": …` after the warnings where the plan gives one; or
+in place of `sql` on a graph engine, `"timeoutMillis": …` after the warnings where the plan gives one, and on a graph
+engine's search among ids `"places": […]` last; or
 `{"refusal": …}`, or `{"error": …}` where the request is no request. An `among`'s `neighbours` is `"all"` or `"after"`.
 
 **Compiled Cypher.** The compiler compiles Neo4j's `CALL db.index.vector.queryNodes(index, k, vector) YIELD node, score`
@@ -372,7 +381,9 @@ map (#412). The graph engines' 48 were then edited by a script to find each hit'
 numbered back, to filter no hit by label, as one that is no root has no place, and to bind no map (#422, #416). The 70 SQL entries of a search among ids were then edited by a script to find each root
 through the index over its id (`IdSql.hasIdIn`, on Oracle hinted `NO_COALESCE_SQ`), join it to its place by the index's
 own expressions, the ids read as each id's JSON, and read each id back as `IdSql.keyText` reads it (drivine4j#868), on Oracle
-each id's JSON read as extended JSON (#474). No other edit was made. `VectorSearchGoldenTest` checks
+each id's JSON read as extended JSON (#474). The graph engines' 27 of a search among ids by cosine were then edited by a
+script to leave out a root whose embedding has no length (#409). The graph engines' 48 then gained each root's and each neighbour's place, `pos`, and
+leave a root out of its own hits, and through the index give a node of two given ids both places. No other edit was made. `VectorSearchGoldenTest` checks
 `plan`, and the JSON request, against each on every target, putting back on Oracle the document drivine4j selects beside
 each candidate's row before it compares.
 
@@ -529,7 +540,8 @@ of its own, so the three libraries read rows, key a temporal value and judge a g
   host writes it into a tag of its own (`{"$t", "v", "s"}`) where it builds a stored value itself. `host.yaml`'s keys pin it.
 - **`layout`** is asked on the graph's first connection, before anything is made in it: before the store's `ensuring` or `ddl` and the stamp's `prepare`, which make this layout's lock table, the evidence the verdict reads. A graph with no table of nodes yet is new, and asks nothing. It judges a graph by its stamps' layouts (as `readStamps` gives them), whether it holds a node other than
   Drivine's own (`foreignNodes`), and the objects `layoutObjects` listed. The engine is named as a stamp names it
-  (`POSTGRES`, not `postgres`), and a stamp's `layout` is a whole number, its text, or null. The answer is one of:
+  (`POSTGRES`, not `postgres`), and a stamp's `layout` is given as the store holds it: one that is no whole number from 1, or its text, or null, is
+  refused, naming it (#479). The answer is one of:
   - `{"verdict": "current"}`: use the graph;
   - `{"verdict": "stamp", "drops": [...], "assign": false, "parameters": {...}}`: run the drops, then `restampLayout` with
     the parameters, then read the stamps back, list the objects again, and ask again. Where `assign` is true, the graph has no stamp to give the layout:
@@ -940,6 +952,32 @@ through SQL, the throwing ones too, and then the C API by ctypes from the same p
 `function` step of the spec's `host.yaml` whose function the extension registers (`./gradlew hostSpecJson` writes the
 file as JSON, in `build/host`), and names those it doesn't register yet. CI runs it on Linux x64 and macOS, and the
 release runs it on each platform's installed wheel, Windows and Linux arm64 too, without `host.yaml`.
+
+### `=~`'s patterns
+
+A pattern of `=~` is Java's, as Neo4j reads it. SQLite's `REGEXP` is Java's too; Postgres and Oracle read many of Java's
+escapes and classes as something else, with no error. `PatternWriter` reads a pattern the statement gives, written or bound,
+and writes it as the store reads the same: a bound one is bound beside the parameter, at `_cyp_<name>`. One that needs nothing
+written over compiles as it is (drivine-cypher-spec#504, #506).
+
+- **Written over:** `\n`, `\t`, `\r`, `\f`, `\a`, `\e`, `\xhh`, `\x{h}`, `\uhhhh`, octal and `\cX`; `\Q…\E`; `\h`, `\v` and
+  `\R`; `\p{…}` by POSIX's names, of ASCII; an escape, a class and a quoted text in a class; a negated class over a line
+  break, `\b`, `\B`, `\Z` and `$` before the last line break on Postgres; and what `(?x)` skips.
+- **Refused as the statement is compiled**, by name, where the store has nothing that reads it so:
+  - on both, an intersection of classes (`&&`), a negated class within a class, a negated class that holds a negated one and
+    more (`[^\P{Alpha}b]`, and on Oracle `[^\Wa]`), `\p{…}` by another name, `\G`, `\X`, `\N`, `\b{…}`, U+0000 and half
+    of a surrogate pair, more than 100 classes within a class, and under `(?x)` a range with a space in it, a space after a class's `&`, between `(` and `?` or in an escape;
+  - on Oracle, `\b` and `\B`, `^` under `(?m)` but as the first character and `$` but as the last, or either beside an
+    alternative, a possessive quantifier, and a class written as alternatives (`[\s\S]`) or `\R` beside a backreference, besides its groups (#242), and a repeated `\R`.
+- **Refused as the statement runs**, in a pattern it works out (`$a + $b`, a property), which can't be written over:
+  - on Postgres, `\b`, `\B`, `\v`, `\H`, `\V`, `\xhh` before a third hexadecimal digit, `\0` before three octal ones, `\c` before
+    what isn't `@` or a capital, half of a surrogate pair, `\Z` but at the end, and a class that holds another, but POSIX's, or an intersection;
+  - on Oracle, `\b`, `\B`, `\n`, `\t`, `\r`, `\f`, `\a`, `\e`, `\x`, `\u`, `\0`, `\c`, `\p`, `\P`, `\h`, `\H`, `\v`, `\V`, `\R`,
+    `\Q`, `\G`, `\X` and `\N`; an escape in a class but `\\`; a class that holds another or an intersection; and `^` under
+    `(?m)` but as the first character, or `$` but as the last.
+- **Left as the stores read them:** `\w`, `\b` and `\d` over Unicode's letters and digits, POSIX's `[[:alpha:]]`, `.`, `^` and `$`
+  with `\n` the one line terminator (#505), and, in a pattern worked out, what `(?x)` skips, `$` before the last line break,
+  and on Oracle `(?m)^` over the empty text and a possessive quantifier.
 
 ### Regular expressions
 
