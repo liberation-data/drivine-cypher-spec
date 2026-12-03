@@ -61,7 +61,8 @@ class TemporalLongYearTest {
     @Test
     fun `a moment's text is tested for a long year on Postgres and SQLite, and not on Oracle, whose timestamp holds none`() {
         val cypher = "UNWIND ['9999-12-01'] AS d RETURN toString(date(d) + duration('P1M'))"
-        assertTrue(">= TIMESTAMP '10000-01-01 00:00:00'" in sql(PostgresCypherCompiler("g"), cypher))
+        // Postgres's inline, as the store's function of temporal arithmetic holds it, which a statement calls (drivine-cypher-spec#448).
+        assertTrue(">= TIMESTAMP '10000-01-01 00:00:00'" in sql(PostgresCypherCompiler("g").apply { inlineTemporalArithmetic = true }, cypher))
         assertTrue("GLOB '[-+][0-9][0-9][0-9][0-9][0-9]*'" in sql(SqliteCypherCompiler("g"), cypher))
         assertFalse(refusal in sql(OracleCypherCompiler("g"), cypher))
         // A time of day has no year.

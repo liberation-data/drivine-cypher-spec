@@ -145,7 +145,7 @@ class LayoutMigrator(private val ddl: SqlStoreDdl) {
         val checkpoint = checkpointOf(rows)
             // Made, and nothing written: a migration stopped as it began, which begins again from its scan; or one that made
             // its table, or waited on the lock, as another finished, whose empty table is dropped.
-            ?: return if (finishedMeanwhile(stampRows)) abandon(state) else scan(state.copy(phase = Phase.SCAN), Table.NODES, 0)
+            ?: return unreadableStamp(state, stampRows) ?: if (finishedMeanwhile(stampRows)) abandon(state) else scan(state.copy(phase = Phase.SCAN), Table.NODES, 0)
         refusalToResume(state, checkpoint)?.let { return MigrationStep.Done(state.report.ended(Status.REFUSED, it)) }
         val at = state.copy(phase = Phase.WRITE, table = checkpoint.table, after = checkpoint.after, report = checkpoint.report, uniques = checkpoint.uniques)
         // The earlier layout's objects dropped again, as a migration stopped among its drops left some: each drop is safe to run again.
@@ -219,7 +219,20 @@ class LayoutMigrator(private val ddl: SqlStoreDdl) {
     )
 
     /** Whether [stampRows], read under the lock with no checkpoint, are another migration's that finished: of this layout. */
-    private fun finishedMeanwhile(stampRows: List<Any?>) = stampRows.any { layoutOf(map(it)["layout"]) == LayoutMigration.TO }
+    private fun finishedMeanwhile(stampRows: List<Any?>) = stampRows.any { StoreLayout.layoutOf(map(it)["layout"]) == LayoutMigration.TO }
+
+    /**
+     * The refusal of [stampRows], read under the lock, where one holds a `layout` that is no layout (liberation-data/drivine-cypher-spec#479):
+     * written meanwhile by something other than Drivine, it is neither taken as another migration's finish nor migrated past. The
+     * empty checkpoint is kept: once the stamp is corrected, a resume finds it and judges the stamp again, dropping it as
+     * [abandon] does where another migration finished, or migrating from the scan.
+     */
+    private fun unreadableStamp(state: MigrationState, stampRows: List<Any?>): MigrationStep? =
+        stampRows.map { map(it)["layout"] }.firstOrNull { StoreLayout.layoutOf(it) == null }?.let {
+            MigrationStep.Done(state.report.ended(Status.REFUSED,
+                "The graph '${ddl.name}' has a store stamp whose layout is ${StoreLayout.shownLayout(it)}, which is no layout Drivine writes, written meanwhile: " +
+                    "nothing was migrated. Correct the stamp's layout to the one the graph was written in, then resume the migration."))
+        }
 
     /** The empty checkpoint table dropped, of a migration another finished before it: see [finishedMeanwhile]. */
     private fun abandon(state: MigrationState) =
@@ -231,6 +244,7 @@ class LayoutMigrator(private val ddl: SqlStoreDdl) {
             return MigrationStep.Done(state.report.ended(Status.REFUSED,
                 "Another migration of the graph '${ddl.name}' to store layout ${LayoutMigration.TO} began meanwhile: resume it, once it has stopped."))
         }
+        unreadableStamp(state, stampRows)?.let { return it }
         // Another migration that judged the graph with this one, and finished, dropping its checkpoint, before this one took the
         // lock: the graph is stamped this layout, its values rewritten, and would be rewritten again. The empty checkpoint table
         // this one made is dropped, and the graph left as the other left it.
@@ -601,12 +615,6 @@ data class Kept(val table: String, val id: Long, val labels: List<String>, val p
     }
 }
 
-/** The layout a stamp's `layout` names, as the verdict reads it: a number, or its text; null for none. */
-private fun layoutOf(value: Any?): Int? = when (value) {
-    is Number -> value.toInt()
-    is String -> value.toIntOrNull()
-    else -> null
-}
 
 /** A row a batch reads: see [MigrationStatements.readBatch]. */
 internal data class Row(val id: Long, val labels: List<String>, val props: String)

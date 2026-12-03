@@ -130,6 +130,12 @@ interface StoreDdl {
      */
     fun droppedIncomplete(spec: SchemaItemSpec): List<DdlStatement> = emptyList()
 
+    /**
+     * What forgets [item], whose index left invalid was dropped ([droppedIncomplete]), where nothing stands under the name it
+     * records: not where another session has built it since. Null on a store whose builds leave nothing so.
+     */
+    fun forgottenUnbuilt(item: CatalogItem): String? = null
+
     /** Whether a build the data refuses can leave its index behind, invalid ([droppedIncomplete]): Postgres's online builds. */
     val buildsLeaveInvalidIndexes: Boolean
         get() = false

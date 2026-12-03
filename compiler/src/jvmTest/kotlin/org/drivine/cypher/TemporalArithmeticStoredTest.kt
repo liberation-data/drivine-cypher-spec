@@ -20,7 +20,12 @@ import kotlin.test.assertTrue
  */
 class TemporalArithmeticStoredTest {
 
-    private val compilers = listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g"))
+    /**
+     * Postgres's compiles its arithmetic inline, as the function's bodies are: a statement on Postgres calls the function for
+     * arithmetic whose kinds it knows too (drivine-cypher-spec#448, `PostgresStoredArithmeticTest`), and the rule here is of
+     * which sides the inline SQL tests for a tag.
+     */
+    private val compilers = listOf(PostgresCypherCompiler("g").apply { inlineTemporalArithmetic = true }, OracleCypherCompiler("g"), SqliteCypherCompiler("g"))
 
     private val refusal = "compiled to SQL yet (drivine4j#418)"
 
