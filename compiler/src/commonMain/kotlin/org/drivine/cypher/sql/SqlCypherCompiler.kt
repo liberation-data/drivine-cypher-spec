@@ -5214,7 +5214,9 @@ abstract class SqlCypherCompiler(
             val kinds = if (key in temporals.fieldNames) Temporal.entries.filter { temporals.field("NULL", it, key) != null }.map { it.function } else emptyList()
             val temporalKey = if (kinds.isEmpty()) "$tag IS NOT NULL" else "$tag IS NOT NULL AND NOT $tag IN (${kinds.joinToString { "'$it'" }})"
             val test = truly("NOT ${isJsonNull(map)} AND (NOT ${typeOf(map)} = 'object' OR $temporalKey)")
-            return read.copy(sql = kindTested(test, read.sql) { "CASE WHEN $test THEN ${failed(failureOf(INDEX_OF_KIND, literal("text"), map))} ELSE ${read.sql} END" })
+            return read.copy(sql = kindTested(test, read.sql) {
+                "CASE WHEN $test THEN ${failed(failureOf(KEY_OF_KIND, "CASE WHEN $tag IS NOT NULL THEN 'temporal value' ELSE ${typeOf(map)} END", map))} ELSE ${read.sql} END"
+            })
         }
 
         /**
@@ -9164,6 +9166,9 @@ abstract class SqlCypherCompiler(
 
         /** What an index or a key of another kind than its subject takes fails with as it runs in a statement that writes, before the key's kind (#493): see indexFailing. */
         const val INDEX_OF_KIND = "A list is read by a whole number and a map, a node or a relationship by a text, as in Neo4j, not by a"
+
+        /** What a text key of a value that is no map, or of a temporal value but for a field of its kind, fails with as it runs in a statement that writes, before the value's kind (#493, #484): see keyTested. */
+        const val KEY_OF_KIND = "A text key reads a map, a node, a relationship or a field of a temporal value of its kind, as in Neo4j, not a key of a"
 
         /** What a value read as a list that is none fails with as it runs in a statement that writes, before its kind (#493): see overItems. */
         const val LIST_OF_KIND = "A list is read for its items, as in Neo4j, not a"

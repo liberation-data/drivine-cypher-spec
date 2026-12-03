@@ -79,6 +79,19 @@ class WriteOfKindTest {
             "MATCH (n:T) SET n.z = (n.b OR n.s)" to emptyMap(),
             "MATCH (n:T) WHERE n.s OR n.b DETACH DELETE n" to emptyMap(),
             "MATCH (n:T) WHERE NOT (n.k0 AND n.s) DETACH DELETE n" to emptyMap(),
+            // A value read in an UNWIND's list, a map projection, a CASE in a WHERE, a CALL in a CALL, an ON CREATE SET, a list
+            // comprehension's item, a quantifier read as single(), a sort before a LIMIT, a parameter as a condition, and a RETURN
+            // after a write.
+            "MATCH (n:T) UNWIND [n.k[0]] AS v SET n.z = v" to emptyMap(),
+            "MATCH (n:T) SET n.z = size(keys(n{.k, y: n.l[n.f]}))" to emptyMap(),
+            "MATCH (n:T) WHERE CASE WHEN n.s THEN true ELSE false END DETACH DELETE n" to emptyMap(),
+            "MATCH (n:T) CALL { WITH n CALL { WITH n RETURN n.k[0] AS v } RETURN v } SET n.z = v" to emptyMap(),
+            "MATCH (n:T), (m:E) MERGE (n)-[:S]->(m) ON CREATE SET n.z = n.k[0]" to emptyMap(),
+            "MATCH (n:T) SET n.z = [x IN n.l | x[0]]" to emptyMap(),
+            "MATCH (n:T) SET n.z = single(x IN n.l WHERE x)" to emptyMap(),
+            "MATCH (n:T) WITH n, n.k AS k ORDER BY NOT n.s LIMIT 1 SET n.z = 1" to emptyMap(),
+            "UNWIND \$l AS x MATCH (n:T) WHERE x SET n.z = 1" to mapOf("l" to listOf("a")),
+            "MATCH (n:T) SET n.z = 1 RETURN NOT n.s" to emptyMap(),
         )) {
             val (gave, left) = written(cypher, parameters)
             assertTrue(gave.startsWith("fails: "), "$cypher: $gave")
@@ -140,6 +153,13 @@ class WriteOfKindTest {
             "MATCH (n:T) SET n.z = (NOT n.l)" to "false",
             "UNWIND [[], 1] AS m WITH m LIMIT 1 MATCH (n:T) SET n.z = CASE WHEN m THEN 'y' ELSE 'n' END" to "\"n\"",
             "UNWIND [{a: 1}, 1] AS m WITH m LIMIT 1 MATCH (n:T) SET n.z = CASE WHEN m THEN 'y' ELSE 'n' END" to "\"y\"",
+            // A comprehension's item its condition leaves out, a CASE's branch not taken, a quantifier an earlier item decides, and a
+            // condition joined by AND that is false for the row.
+            "MATCH (n:T) SET n.z = [x IN [1, 2] WHERE x = 3 | n.l[n.f]]" to "[]",
+            "MATCH (n:T) SET n.z = CASE WHEN n.b THEN 1 ELSE COUNT { MATCH (m:E) WHERE NOT m.v } END" to "1",
+            "MATCH (n:T) SET n.z = none(x IN [n.b, n.s] WHERE x)" to "false",
+            "MATCH (n:T) WHERE n.i = 2 AND CASE WHEN n.s THEN true END DETACH DELETE n" to "\"kept\"",
+            "UNWIND [1, 2] AS i MATCH (n:T) WHERE i = 3 AND n.s SET n.z = i" to "\"kept\"",
         )) assertEquals("[[1,\"a\",$z,1,1,null]]", written(cypher).second, cypher)
         assertEquals("[[1,\"a\",false,1,1,null]]", written("UNWIND \$rows AS row MATCH (n:T) SET n.z = (1 IN row.m)", mapOf("rows" to listOf(mapOf("m" to mapOf("a" to 1))))).second)
         assertEquals("[[1,\"a\",1,1,1,null]]", written("UNWIND \$rows AS row MATCH (n:T) SET n.z = size([x IN row.m | x])", mapOf("rows" to listOf(mapOf("m" to mapOf("a" to 1))))).second)
@@ -150,6 +170,8 @@ class WriteOfKindTest {
         // A reduce()'s step reads its accumulator, so a kind in it fails as it runs, by its own message.
         assertTrue(written("MATCH (n:T) SET n.z = reduce(a = false, x IN [1] | a OR 'x' IN n)").first.contains("as in Neo4j, not a node"))
         assertTrue(written("MATCH (n:T) SET n.z = reduce(a = false, x IN [1] | a OR 'x' IN properties(n))").first.contains("as in Neo4j, not a map"))
+        // A key of a value that is no map, by its kind, not the key's.
+        written("MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | a + n.k.a)").first.let { assertTrue(it.contains("as in Neo4j, not a key of a") && "not by a text" !in it, it) }
     }
 
     @Test
