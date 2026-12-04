@@ -6,6 +6,7 @@ import org.drivine.cypher.api.GraphOptions
 import org.drivine.cypher.api.IndexKind
 import org.drivine.cypher.api.Store
 import org.drivine.cypher.json.CypherJson
+import org.drivine.cypher.store.OracleSql
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.test.assertEquals
@@ -76,5 +77,65 @@ class OracleIndexKindTest {
         val refused = CompileJson.compile("""{"store": "oracle", "graph": {"name": "g", "indexedProperties": [["Person", "born", "hash"]]}, "cypher": "RETURN 1"}""")
         assertTrue(refused.contains("""\"range\" or \"unique\""""), refused)
         assertThrows<Exception> { IndexKind.valueOf("HASH") }
+    }
+
+    /** Whether [sql] compares the uniqueness constraint's key column and the range index's, as [OracleSql] writes them. */
+    private fun compared(sql: String, alias: String, label: String, key: String): Pair<Boolean, Boolean> =
+        (OracleSql.uniqueIndex(alias, label, listOf(key), key)[1] in sql) to (OracleSql.labelledIndex(alias, label, key)[1] in sql)
+
+    private fun compile(cypher: String, kinds: Set<Triple<String, String, IndexKind>>, parameters: Map<String, Any?>): String =
+        (CypherCompiler.compile(Store.ORACLE, GraphOptions("g", indexKinds = kinds), cypher, parameters) as org.drivine.cypher.api.Compiled).sql
+
+    @Test
+    fun `a kind is found for a property held at a key of its own, one that begins with a dollar`() {
+        val cypher = "MATCH (p:Person {`\$x`: \$b}) RETURN p.name"
+        val range = compile(cypher, setOf(Triple("Person", "\$x", IndexKind.RANGE)), mapOf("b" to 1907))
+        assertEquals<Pair<Boolean, Boolean>>(false to true, compared(range, "n1", "Person", "\$\$x"), range)
+        val unique = compile(cypher, setOf(Triple("Person", "\$x", IndexKind.UNIQUE)), mapOf("b" to 1907))
+        assertEquals<Pair<Boolean, Boolean>>(true to false, compared(unique, "n1", "Person", "\$\$x"), unique)
+    }
+
+    @Test
+    fun `each label of a node compares its own index's`() {
+        val kinds = setOf(Triple("Person", "born", IndexKind.RANGE), Triple("Author", "born", IndexKind.UNIQUE))
+        val sql = compile("MATCH (p:Person:Author {born: \$b}) RETURN p.name", kinds, mapOf("b" to 1907))
+        assertEquals<Pair<Boolean, Boolean>>(false to true, compared(sql, "n1", "Person", "born"), sql)
+        assertEquals<Pair<Boolean, Boolean>>(true to false, compared(sql, "n1", "Author", "born"), sql)
+    }
+
+    @Test
+    fun `a temporal value worked out compares the one index's too`() {
+        val kinds = setOf(Triple("Person", "born", IndexKind.UNIQUE))
+        val dated = compile("MATCH (p:Person {born: date(\$d)}) RETURN p.name", kinds, mapOf("d" to "1907-05-01"))
+        assertEquals<Pair<Boolean, Boolean>>(true to false, compared(dated, "n1", "Person", "born"), dated)
+    }
+
+    @Test
+    fun `a fragment's request takes the kinds as a statement's does`() {
+        fun terms(indexed: String) = CompileJson.compile(
+            """{"store": "oracle", "graph": {"name": "g", "indexedProperties": $indexed},
+               "fragment": {"condition": "n.born = ${'$'}b", "variables": {"n": {"node": "people_", "labels": ["Person"]}}},
+               "parameters": {"b": 1907}}""",
+        ).let { answer -> (CypherJson.readTree(answer)["terms"] as? org.drivine.cypher.json.ArrayNode ?: error(answer)).joinToString("\n") { it.textValue() ?: "" } }
+        val unique = terms("""[["Person", "born", "unique"]]""")
+        assertTrue(OracleSql.uniqueIndex("people_", "Person", listOf("born"), "born")[1] in unique, unique)
+        assertTrue(OracleSql.labelledIndex("people_", "Person", "born")[1] !in unique, unique)
+        val range = terms("""[["Person", "born", "range"]]""")
+        assertTrue(OracleSql.uniqueIndex("people_", "Person", listOf("born"), "born")[1] !in range, range)
+        assertTrue(OracleSql.labelledIndex("people_", "Person", "born")[1] in range, range)
+    }
+
+    @Test
+    fun `a request's indexed property of another size, or a kind that is no text, is refused`() {
+        fun answer(indexed: String) =
+            CompileJson.compile("""{"store": "oracle", "graph": {"name": "g", "indexedProperties": $indexed}, "cypher": "RETURN 1"}""")
+        listOf("""[["Person", "born", "range", "x"]]""", """[["Person"]]""", """["Person"]""").forEach {
+            val refused = answer(it)
+            assertTrue("[label, property] or [label, property, kind]" in refused, refused)
+        }
+        listOf("""[["Person", "born", 1]]""", """[["Person", "born", null]]""", """[["Person", "born", "RANGE"]]""").forEach {
+            val refused = answer(it)
+            assertTrue("""\"range\" or \"unique\"""" in refused, refused)
+        }
     }
 }

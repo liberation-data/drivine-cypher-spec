@@ -173,7 +173,7 @@ object CompileJson {
         val graph = tree["graph"] as? ObjectNode ?: throw IllegalArgumentException("A request gives its graph: {\"name\": …}.")
         val name = graph["name"]?.textValue() ?: throw IllegalArgumentException("A request's graph has a name.")
         val indexedGiven = graph["indexedProperties"]?.takeUnless { it.isNull }
-        require(indexedGiven == null || indexedGiven is ArrayNode) { "A request's indexedProperties are [[label, property], …]." }
+        require(indexedGiven == null || indexedGiven is ArrayNode) { "A request's indexedProperties are [[label, property] or [label, property, kind], …]." }
         // Each [label, property], or [label, property, kind] with the kind of the index, "range" or "unique" (#306): a property
         // with both is given twice, once with each.
         val entries = (indexedGiven as ArrayNode?)?.map { entry ->
@@ -183,7 +183,7 @@ object CompileJson {
             require(label != null && property != null) { "An indexed property is [label, property] or [label, property, kind]." }
             val kind = if (entry.size() == 3) {
                 val word = entry[2]?.textValue()
-                requireNotNull(word?.let(IndexKind::of)) { "An indexed property's kind is \"range\" or \"unique\", not ${entry[2]}." }
+                requireNotNull(word?.let(IndexKind::of)) { "An indexed property's kind is \"range\" or \"unique\", not ${CypherJson.writeValueAsString(entry[2])}." }
             } else {
                 null
             }

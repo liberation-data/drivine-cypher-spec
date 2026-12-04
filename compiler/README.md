@@ -633,7 +633,8 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     `labelled`, the query that lists the graph's labelled indexes, one JSON row each of `kind`, `label` and `properties`,
     as `store.yaml`'s `catalog` pins it: a library tells the compiler each one's label and first property as
     `indexedProperties`, so a key equality in a statement is read through the index (drivine4j#805), and with it the index's
-    kind, `range` or `unique`, so the statement compares only that index's expressions (#306);
+    kind, `range` for a row's `RANGE_INDEX` and `unique` for its `UNIQUENESS_CONSTRAINT`, so the statement compares only that
+    index's expressions (#306);
   - `stamp` and `marker`, the statements of each node's stamp and of the schema marker, as `marker.yaml` pins them, each with
     the `constraint` that keeps one, after `prepare`.
 
