@@ -9615,6 +9615,10 @@ cases:
         parameters: {rows: [[{a: 1}], {a: 2}]}
         rows: [null, 2]
       - only: [sql]
+        cypher: "UNWIND $rows AS t RETURN t.a.b"
+        parameters: {rows: [{a: [{b: 1}]}, {a: {b: 2}}]}
+        rows: [null, 2]
+      - only: [sql]
         cypher: "UNWIND [[{a: 1}], {a: 2}] AS x WITH x WHERE x.a = 1 RETURN count(*)"
         rows: [0]
       - only: [sql]

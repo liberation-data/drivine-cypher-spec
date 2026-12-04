@@ -15,7 +15,8 @@ import kotlin.test.assertTrue
  * Postgres's `->` and SQLite's `->` read nothing of a list, and are as they were.
  */
 class KeyOfListTest {
-    private val guard = Regex("""\.type\(\)'\) = 'object' THEN (CASE|JSON_QUERY)""")
+    // The test of an object before a key's read, as each read starts: not before a temporal value's tag's, JSON_VALUE of $t.
+    private val guard = Regex("""\.type\(\)'\) = 'object' THEN (CASE|JSON_QUERY|COALESCE|JSON\()""")
 
     private fun oracle(cypher: String, p: Map<String, Any?>) = OracleCypherCompiler("g", nullsEqualStored = true, eraStored = true).compile(cypher, p).sql
     private fun postgres(cypher: String, p: Map<String, Any?>) = PostgresCypherCompiler("g").compile(cypher, p).sql
@@ -23,6 +24,7 @@ class KeyOfListTest {
 
     private val listOfOne = mapOf("p" to mapOf("l" to listOf(mapOf("a" to 1))))
     private val rowsWithAList = mapOf("rows" to listOf(listOf(mapOf("a" to 1)), mapOf("a" to 2)))
+    private val rowsHoldingAList = mapOf("rows" to listOf(mapOf("a" to listOf(mapOf("b" to 1))), mapOf("a" to mapOf("b" to 2))))
 
     @Test
     fun `a key of a value that may be a list is read only of an object, on Oracle`() {
@@ -34,6 +36,9 @@ class KeyOfListTest {
             "RETURN \$p.l['a']" to listOfOne,
             "RETURN \$p.l.a" to listOfOne,
             "UNWIND \$rows AS x RETURN x.a" to rowsWithAList,
+            // A key of a key of rows given that are maps, where the first key is a list of one map in a row.
+            "UNWIND \$rows AS t RETURN t.a.b" to rowsHoldingAList,
+            "UNWIND \$rows AS t WITH t.a AS u RETURN u.b" to rowsHoldingAList,
             // A temporal field's name read of a value that is no temporal value, and a map projection's key.
             "UNWIND [[{year: 1}], {year: 2}] AS x RETURN x.year" to emptyMap(),
             "UNWIND [[{a: 1}], {a: 2}] AS x RETURN x {.a}" to emptyMap(),
