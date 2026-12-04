@@ -7444,8 +7444,8 @@ abstract class SqlCypherCompiler(
             scaledOfKind(binary, left, right)
             val truthsRead = truthRead(binary, left, right, scope)
             temporalBinary(binary.operator, left, right, binary.left, binary.right)?.let { worked ->
-                // Of a side Neo4j types as any value, so is what is worked out of it (#451).
-                val anyTyped = listOf(left, right).any { (it as? Value.Json)?.anyTyped == true }
+                // A sum with a side Neo4j types as any value is of any kind to it too, where `-`, `*` and `/` of one are temporal (#451).
+                val anyTyped = binary.operator == Operator.ADD && listOf(left, right).any { (it as? Value.Json)?.anyTyped == true }
                 return if (anyTyped && worked is Value.Json) worked.copy(anyTyped = true) else worked
             }
             val a = comparable(json(left))

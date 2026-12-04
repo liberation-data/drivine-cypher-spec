@@ -309,7 +309,7 @@ class CompilerRefusalTest {
             "MATCH (n) SET n.z = coalesce(date(n.s)) AND true", "MATCH (n) FOREACH (i IN CASE WHEN $date THEN [1] ELSE [] END | SET n.z = 1)",
             "MATCH (n) WHERE date(n.s) RETURN n", "RETURN CASE WHEN true THEN $date END AND true", "MATCH (n) RETURN date(n.s) OR false", "WITH $date AS x RETURN x XOR true",
             "RETURN datetime('2024-01-01T00:00Z') AND true", "RETURN localdatetime('2024-01-01T00:00') AND true", "RETURN time('12:00Z') AND true",
-            "RETURN localtime('12:00') AND true", "RETURN duration('P1D') AND true", "RETURN {a: $date, b: null}.a AND true",
+            "RETURN localtime('12:00') AND true", "RETURN duration('P1D') AND true", "RETURN {a: $date, b: null}.a AND true", "RETURN (coalesce($date, null) - duration('P1D')) AND true", "RETURN (coalesce(duration('P1D'), null) * 2) AND true",
         ).map { (it to emptyMap<String, Any?>()) to "A temporal value is not a condition, as in Neo4j." }
         val given = listOf(123 to "An integer", "a" to "A text", mapOf("a" to 1) to "A map").flatMap { (value, noun) ->
             listOf(
@@ -337,7 +337,7 @@ class CompilerRefusalTest {
                 "MATCH (n) WHERE coalesce(n.d, $date) AND [n.b, $date][0] RETURN n" to emptyMap(),
                 // An entry of a map taken from a list of maps, and a sum of a duration and a value Neo4j types as any value, are of any kind to it too.
                 "UNWIND [{a: $date}] AS m RETURN m.a AND true, [{a: $date}, {a: null}][0].a AND true, head([{a: $date}]).a AND true, last([{a: $date}]).a AND true" to emptyMap(),
-                "RETURN (coalesce($date, null) + duration('P1D')) AND true" to emptyMap(),
+                "RETURN (coalesce($date, null) + duration('P1D')) AND true, (duration('P1D') + coalesce($date, null)) AND true" to emptyMap(),
                 // So is what is made of such a value, and what is taken from that, however it is carried.
                 "RETURN reverse([$date, null])[0] AND true, tail([$date, null])[0] AND true, [$date, null][0..1][0] AND true, head([$date, null]) AND true, last([$date, null]) AND true" to emptyMap(),
                 "RETURN [x IN [$date, null] | x][0] AND true, [x IN [$date, null] WHERE true][0] AND true, [[$date, null]][0][0] AND true, ([$date] + [$date, null])[0] AND true" to emptyMap(),

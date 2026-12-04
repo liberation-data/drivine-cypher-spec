@@ -159,7 +159,7 @@ cases:
           - {person: "Laurence", titles: ["The Matrix"], first: 1999, years: 1999}
 
   - name: "A temporal value or a parameter of another kind as a condition"
-    description: "Neo4j refuses a temporal value the statement makes, and a parameter given an integer, a text or a map, read as a condition, when it plans the statement, and so does each SQL store, where they gave null or kept no row (#451); refusals.yaml holds the messages. Neo4j plans a temporal value compared or tested for null, one beside a null written or read in a coalesce(), a CASE or a list, an entry of a map taken from a list of maps, and what is worked out of them, which it types as any value, and a parameter given a float, a list, a truth value or null, and so does each SQL store."
+    description: "Neo4j refuses a temporal value the statement makes, and a parameter given an integer, a text or a map, read as a condition, when it plans the statement, and so does each SQL store, where they gave null or kept no row (#451); refusals.yaml holds the messages. Neo4j plans a temporal value compared or tested for null, one beside a null written or read in a coalesce(), a CASE or a list, an entry of a map taken from a list of maps, and a sum of one, which it types as any value, and a parameter given a float, a list, a truth value or null, and so does each SQL store."
     steps:
       - cypher: "RETURN date('2024-01-01') AND true"
         only: [neo4j, sql]
