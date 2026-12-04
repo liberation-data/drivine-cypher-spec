@@ -4,6 +4,7 @@ import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -32,6 +33,23 @@ class InNullListTest {
             assertTrue(guard.containsMatchIn(oracle(cypher, p)), "oracle: $cypher")
             assertTrue(guard.containsMatchIn(postgres(cypher, p)), "postgres: $cypher")
             assertFalse(guard.containsMatchIn(sqlite(cypher, p)), "sqlite: $cypher")
+        }
+    }
+
+    @Test
+    fun `on Oracle a number is compared with the items by its keys inside the test, which is made once`() {
+        // A number past 1e126 is compared by its double and exact key (drivine-cypher-spec#309) where the list is no null, by IN and
+        // by its NOT alike, and the list is tested once, not again around the comparison the keys are read for.
+        listOf(
+            "MATCH (n:K) WITH n, CASE WHEN n.i = 1 THEN null ELSE [1e200] END AS s WHERE n.k IN s RETURN n.i",
+            "MATCH (n:K) WITH n, CASE WHEN n.i = 1 THEN null ELSE [1e200] END AS s WHERE NOT n.k IN s RETURN n.i",
+            "MATCH (n:K) WITH n, \$m.s AS s WHERE n.k IN s RETURN n.i",
+        ).forEach { cypher ->
+            val sql = oracle(cypher, mapOf("m" to mapOf("s" to null)))
+            val tested = Regex("""CASE WHEN NVL\(JSON_VALUE\((w\d+\.c\d+), '\$\.type\(\)'\), 'null'\) = 'null' THEN NULL""").findAll(sql).toList()
+            assertEquals(1, tested.size, "oracle: $cypher\n$sql")
+            val after = sql.substring(tested.single().range.last)
+            assertTrue("RETURNING BINARY_DOUBLE" in after && "> 9007199254740992" in after, "oracle: $cypher\n$sql")
         }
     }
 
