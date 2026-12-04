@@ -109,6 +109,31 @@ sealed interface Value {
          * one compared, sorted or stored is made whole there (see [inflight]). Nothing else reads it, and it is not carried on.
          */
         val inflightItems: String? = null,
+        /**
+         * Whether the compiler makes it an integer, though the statement leaves its kind open to Neo4j: an id, `id(n)` or
+         * `elementId(n)`, the row's key. A store that compares other numbers by keys of their own compares it as it is, and a
+         * variable a `WITH` binds to it is one too (drivine-cypher-spec#309).
+         */
+        val integer: Boolean = false,
+        /**
+         * Where a query carries it out as a column, a `WITH`'s or a row's, the SQL of the store's number keys of it, each a column
+         * of its own beside it (`c1k1`, `c1k2`), read once where the value was worked out: a value read after reads them, not
+         * the value's column again, which may be a property read through its text (see `SqlCypherCompiler.numberKeys`).
+         */
+        val keys: List<String>? = null,
+        /**
+         * Where a parameter gives it, or a variable a `WITH` binds to one, the kind of the value it is given: Neo4j types a
+         * parameter by its value when it plans the statement, and refuses an integer, a text or a map read as a condition there
+         * (liberation-data/drivine-cypher-spec#451). Unlike [known], nothing else is compiled by it.
+         */
+        val given: Known? = null,
+        /**
+         * Whether Neo4j types it as any value when it plans the statement, though the compiler knows it [temporal], so plans it as a
+         * condition (liberation-data/drivine-cypher-spec#451): a `coalesce()`, a `CASE` or a list with a null written among its
+         * values beside the temporal ones, an entry of a map taken from a list of maps, and what is made of such a value (an item
+         * taken from such a list, a sum with a duration), at any depth. Of a list, of each item taken from it.
+         */
+        val anyTyped: Boolean = false,
     ) : Value
 
     /** A kind of value the statement writes: see [Json.known]. [noun] names a value of it, as a message does. */

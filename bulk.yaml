@@ -115,3 +115,7 @@ json:
       error: "gives its key as text"
     - request: { bulkStatements: { store: postgres, graph: drivine, maintenanceMegabytes: 0 } }
       error: "maintenanceMegabytes as a whole number, 1 or more"
+    - request: { bulkStatements: { store: postgres, graph: drivine, nodes: [ { label: "", key: id } ] } }
+      error: "A label is empty"
+    - request: { bulkStatements: { store: postgres, graph: drivine, relationships: [ { from: { label: "", key: id }, to: { label: Repo, key: id } } ] } }
+      error: "A label is empty"

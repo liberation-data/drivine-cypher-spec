@@ -446,6 +446,7 @@ abstract class SqlCypherCompiler(
         nonFinite = given || (nonFiniteWorkedOut(false) && (worksOutNonFinite(query, parameters) || (infinitiesStored && worksOutNaN(query, parameters))))
         nanWorkedOut = given || worksOutNonFinite(query, parameters) || worksOutNaN(query, parameters)
         idsAtMost(mostIds(query))
+        carriedKeys.clear()
         procedural = false
         // The functions the statements compiled before declared are set aside, and put back after: one the fragment calls is
         // seen though such a statement declared it already, and none it declares is left for the next statement.
@@ -539,6 +540,7 @@ abstract class SqlCypherCompiler(
         nonFinite = given || (nonFiniteWorkedOut(writes) && (worksOutNonFinite(query, parameters) || (infinitiesStored && worksOutNaN(query, parameters))))
         nanWorkedOut = given || worksOutNonFinite(query, parameters) || worksOutNaN(query, parameters)
         idsAtMost(mostIds(query))
+        carriedKeys.clear()
         if (query.unions.isNotEmpty()) return withFunctions(union(query, parameters))
         if (!writes) {
             val writer = Writer(Parameters(parameters, ::parameterJson, ::parameterCount, text = ::parameterText, asPath = parameterPath))
@@ -580,6 +582,9 @@ abstract class SqlCypherCompiler(
 
     /** Whether [shared] binds [values]: where one is long or [costly], and values are bound here at all. */
     protected fun binds(vararg values: String) = sharing && values.any { it.length > SHARED_ABOVE || costly(it) }
+
+    /** Whether values are bound here at all, as [binds] asks first: not where a subquery would take an aggregate from its group. */
+    protected val bindsHere get() = sharing
 
     /** [body] over the sides [a] and [b] of a `+`, as [shared] binds them: see Oracle's. */
     protected open fun sharedSum(a: String, b: String, body: (List<String>) -> String): String = shared(a, b, body = body)
@@ -1321,8 +1326,9 @@ abstract class SqlCypherCompiler(
     protected open fun keyEquals(x: String, kind: String, key: String, given: Any): String? = null
 
     /**
-     * [x] [operator] [y], JSON values, where the statement writes or is given [left] or [right], one of them a whole number from
-     * 2^53 on that the store compares with a float inexactly: null where it compares them as it compares any two (see Oracle's).
+     * [x] [operator] [y], JSON values, where the statement writes or is given [left] or [right], and they are not both integers it
+     * makes: a store that compares a number so given otherwise than any two values says how (see Oracle's); null where it
+     * compares them as it compares any two.
      */
     protected open fun orderedPast(x: String, operator: String, y: String, left: Any?, right: Any?): String? = null
 
@@ -1356,6 +1362,105 @@ abstract class SqlCypherCompiler(
 
     /** Whether the JSON values [x] and [y], of one kind, a number, a text or a truth value, stand as [operator] says (`<`, `>=`…). */
     protected open fun ordered(x: String, operator: String, y: String) = "$x $operator $y"
+
+    /**
+     * [ordered], where [numbers] says the two may be numbers that are not both integers the statement makes (see `integral`):
+     * where not, as they are both integers, or either is a text or a truth value the statement makes or is given, a store that
+     * compares other numbers by keys of their own may compare these as they are, which orders them exactly.
+     */
+    protected open fun ordered(x: String, operator: String, y: String, numbers: Boolean) = ordered(x, operator, y)
+
+    /**
+     * Whether the JSON values [x] and [y], which the statement makes integers both (see `integral`), are equal: as [otherwise]
+     * compares any two values, unless a store that compares other numbers by keys of their own compares two integers more
+     * cheaply as they are.
+     */
+    protected open fun integerEquals(x: String, y: String, otherwise: () -> String) = otherwise()
+
+    /**
+     * Whether the JSON values [x] and [y], neither of them null, are equal, where the statement makes or is given one of them a
+     * text or a truth value, which is no number: as [jsonEquals], unless a store compares numbers by keys of its own, which it
+     * then needn't read.
+     */
+    protected open fun numberlessEquals(x: String, y: String) = jsonEquals(x, y)
+
+    /**
+     * Whether an item of a list the statement writes, of literals, lists and maps, is equal to the JSON value [value], as [jsonEquals]
+     * compares them: [items] are the literals' values, each list or map an empty list. A store that compares numbers by keys of
+     * its own may compare one more cheaply beside written numbers it knows.
+     */
+    protected open fun writtenItemEquals(item: String, value: String, items: List<Any?>) = jsonEquals(item, value)
+
+    /**
+     * The keys a store compares, sorts and counts the JSON value [json] by beside the value itself, where it may be a number and
+     * the store's JSON loses a number's value in comparing it: none by default, where the JSON's own order and equality are
+     * Cypher's for numbers. Each is a SQL value: the first null where [json] is no number, which so tells it from any number.
+     */
+    protected open fun numberKeys(json: String): List<String> = emptyList()
+
+    /**
+     * Whether a query that carries the JSON value [json] out as a column carries its [numberKeys] beside it, read where the value
+     * is: else they are read of the column in the query after, as a long value worked out in the query, written out again for
+     * each key, would grow the statement.
+     */
+    protected open fun carriesNumberKeys(json: String) = true
+
+    /**
+     * The number keys of the values a query carries with them, by the SQL a value is read by after it, `w3.c1`: the columns
+     * that carry its keys (see [Value.Json.keys]), noted where the value is read, for the store to read in place of the value's
+     * own keys. Set aside as each statement is compiled.
+     */
+    protected val carriedKeys = mutableMapOf<String, List<String>>()
+
+    /**
+     * The terms a group keys the JSON value [json], which may be a number, by in its place, where the store's comparison of it
+     * as a value keeps two equal numbers apart: SQLite's, of their text, kept `1` from `1.0` and `0.0` from `0`. Not `DISTINCT`,
+     * a `SELECT DISTINCT` or, where it keeps the order its rows come in, a `GROUP BY` of its columns (#316), either of which
+     * compares the value as its JSON (drivine-cypher-spec#315).
+     * Null where the value keys it, as on a store that compares numbers by their values (Postgres's `jsonb`), or where the store
+     * groups a number as its JSON compares it, as Oracle does (drivine-cypher-spec#315).
+     */
+    protected open fun groupedValue(json: String): List<String>? = null
+
+    /**
+     * Whether a query carries the [numberKeys] of the JSON value [json] beside it to the query after, where that reads it: where
+     * they are read cheaply here, as a property's by its path, and only dearly of the column after, as through its text.
+     */
+    protected open fun carriesKeysAfter(json: String) = false
+
+    /**
+     * Whether the terms compiled read the values of a query that groups its rows, where a value the groups are keyed by is grouped
+     * as it is, and its number keys must be read of it, not of the property it is read from by the property's own path, which is
+     * no group's key (ORA-00979): see [groupedReads].
+     */
+    protected var groupedTerms = false
+        private set
+
+    /** [work], its terms [groupedTerms] where [grouped]. */
+    protected fun <T> groupedReads(grouped: Boolean, work: () -> T): T {
+        val was = groupedTerms
+        groupedTerms = grouped || was
+        try {
+            return work()
+        } finally {
+            groupedTerms = was
+        }
+    }
+
+    /** Whether the store compares, sorts and counts a number by [numberKeys]: by default it keeps none. */
+    protected open val keepsNumberKeys = false
+
+    /** [openSortKey] of the JSON value [json], where [keys] are its [numberKeys], read where they are read. */
+    protected open fun openSortKey(json: String, keys: List<String>): List<String> = openSortKey(json)
+
+    /** [jsonNullSortKey] of the JSON value [json], where [keys] are its [numberKeys], read where they are read. */
+    protected open fun jsonNullSortKey(json: String, keys: List<String>): List<String> = jsonNullSortKey(json)
+
+    /**
+     * `count(DISTINCT …)` of the JSON value [json], whose count reads [counted] (JSON's null as SQL's), where it may be a float:
+     * null where the store counts [counted] once each as it counts any value.
+     */
+    protected open fun distinctCount(json: String, counted: String): String? = null
 
     /**
      * Where the JSON list [x] comes beside the JSON list [y], neither of them null, as Cypher orders two lists in a comparison
@@ -2107,14 +2212,14 @@ abstract class SqlCypherCompiler(
          * on nothing, as Neo4j has it, and is left out: SQL has no query of no column (#472). Its `WHERE` is met on the rows it
          * reads, which hold what that reads; with `DISTINCT`, an order, `SKIP` or `LIMIT` it is refused, as it was.
          */
-        private fun read(select: Select, clause: Clause, outer: Map<String, Value> = emptyMap(), orderSeen: Boolean = true): Select = when (clause) {
+        private fun read(select: Select, clause: Clause, outer: Map<String, Value> = emptyMap(), orderSeen: Boolean = true, keysAfter: Boolean = true): Select = when (clause) {
             is Clause.Match -> match(select, clause)
             is Clause.Unwind -> anewBefore(select, listOf(clause.list), whole = true)
                 ?.let { (made, read) -> made.also { unwind(it, clause.copy(list = read.single())) } } ?: select.also { unwind(it, clause) }
             is Clause.With ->
                 if (clause.projection == Projection(false, true, emptyList(), emptyList(), null, null) && select.bound.keys.all { it in madeAnew }) {
                     clause.where?.let { filtered(select, it) } ?: select
-                } else with(select, clause, outer, orderSeen = orderSeen)
+                } else with(select, clause, outer, orderSeen = orderSeen, keysAfter = keysAfter)
             is Clause.Call -> anewCall(select, clause)
             is Clause.VectorSearch -> vectorSearch(select, clause)
             else -> error("${clause::class.simpleName} reads nothing")
@@ -2293,9 +2398,9 @@ abstract class SqlCypherCompiler(
         }
 
         /** A `WITH`: a query of its own, which the rest of the statement reads from, as it reads [outer]. */
-        private fun with(select: Select, clause: Clause.With, outer: Map<String, Value> = emptyMap(), apart: Boolean = false, orderSeen: Boolean = true): Select {
+        private fun with(select: Select, clause: Clause.With, outer: Map<String, Value> = emptyMap(), apart: Boolean = false, orderSeen: Boolean = true, keysAfter: Boolean = true): Select {
             val (with, hidden) = having(clause)
-            return withHaving(select, with, outer, apart, orderSeen).also { next -> hidden.forEach { next.bound.remove(it) } }
+            return withHaving(select, with, outer, apart, orderSeen, keysAfter).also { next -> hidden.forEach { next.bound.remove(it) } }
         }
 
         /**
@@ -2333,8 +2438,8 @@ abstract class SqlCypherCompiler(
         }
 
         /** A `WITH` [having] has read: see [with]. */
-        private fun withHaving(select: Select, with: Clause.With, outer: Map<String, Value>, apart: Boolean, orderSeen: Boolean = true): Select {
-            val projected = project(select, with.projection, final = false, orderSeen = orderSeen)
+        private fun withHaving(select: Select, with: Clause.With, outer: Map<String, Value>, apart: Boolean, orderSeen: Boolean = true, keysAfter: Boolean = true): Select {
+            val projected = project(select, with.projection, final = false, keysAfter = keysAfter, orderSeen = orderSeen)
             val name = alias("w")
             val next = Select(outer)
             next.walks = select.walks
@@ -2468,7 +2573,7 @@ abstract class SqlCypherCompiler(
             try {
                 var select = Select(scope)
                 for ((i, clause) in query.clauses.withIndex()) {
-                    if (clause is Clause.Return) return project(select, clause.projection, final = false, orderSeen = false).sql
+                    if (clause is Clause.Return) return project(select, clause.projection, final = false, keysAfter = false, orderSeen = false).sql
                     select = read(select, clause, scope, orderSeenAfter(query.clauses, i, seenAtEnd = false))
                 }
                 guard(select)
@@ -2718,7 +2823,8 @@ abstract class SqlCypherCompiler(
             val names = returns.first().projection.items.map { it.name }
             if (returns.any { r -> r.projection.items.map { it.name }.toSet() != names.toSet() }) throw CompilerException("Each query of a UNION returns the same names, as in Cypher.")
             val distinct = !query.unions.first().all
-            val projected = comparingParts(distinct) { parts.map { calledPart(select, call, it, names, distinct) } }
+            // Each query's columns alike: none carries number keys, which one query's value may have and another's not.
+            val projected = comparingParts(distinct) { keyless { parts.map { calledPart(select, call, it, names, distinct) } } }
             if (projected.map { p -> p.scope.values.map { it::class } }.distinct().size > 1) unsupported("A UNION in CALL { … } whose queries return values of different kinds")
             // A map or a list that holds a node carries a column more, of its identity. Where one query's value has it and another's
             // has none, as `{x: c}` beside `{x: 1}`, the other gives its value as its identity, which it is, so their columns match
@@ -2765,11 +2871,14 @@ abstract class SqlCypherCompiler(
             // A value is of a temporal kind where each query makes it of that one. It is at keys of a write's row ([Value.Json.rowKeys])
             // only where each query takes it from those: a property of it is read from the row there, which would read the first
             // query's value for every query's rows (#336). It is read from an unwound item ([Value.Json.fromList]) only where each
-            // query reads it from one. Its kind is known only where each query writes it as a value of that one. It may be JSON's null
+            // query reads it from one. Its kind is known only where each query writes it as a value of that one, and a parameter's kind
+            // ([Value.Json.given]) only where each query gives it a value of that one (#451). It may be JSON's null
             // ([Value.Json.jsonNull]) where any query's may be, so that what reads it after compares that null and SQL's as one (#512).
             // It is a list ([Value.Json.list]) only where each query makes it one, so that an order sorts the others' numbers and
             // maps by their kinds, not as lists; and it holds no null ([Value.Json.flat]) only where each query's holds none. It keeps
             // its keys' order ([Value.Json.ordered]) where any query's does, as each is then written as one that does ([orderedJson]).
+            // It is an integer the compiler makes ([Value.Json.integer]) only where each query's is: else a store that compares other
+            // numbers by keys of their own would compare another query's float as JSON (drivine-cypher-spec#309).
             val first = unidentified(projected.first())
             val scope = projected.first().scope.mapValues { (variable, value) ->
                 val all = projected.map { it.scope.getValue(variable) as? Value.Json }
@@ -2781,8 +2890,9 @@ abstract class SqlCypherCompiler(
                     itemItems = all.map { it?.itemItems }.distinct().singleOrNull(), temporals = all.any { it?.temporals == true },
                     entries = all.map { it?.entries }.distinct().singleOrNull(), itemEntries = all.map { it?.itemEntries }.distinct().singleOrNull(),
                     text = all.all { it?.text == true }, texts = all.all { it?.texts == true },
-                    known = all.map { it?.known }.distinct().singleOrNull(), itemsKnown = unionItems(all.map { it?.itemsKnown }), jsonNull = all.any { it?.jsonNull == true },
+                    known = all.map { it?.known }.distinct().singleOrNull(), given = all.map { it?.given }.distinct().singleOrNull(), anyTyped = all.any { it?.anyTyped == true }, itemsKnown = unionItems(all.map { it?.itemsKnown }), jsonNull = all.any { it?.jsonNull == true },
                     list = all.all { it?.list == true }, itemLists = all.all { it?.itemLists == true }, flat = all.all { it?.flat == true },
+                    integer = all.all { it?.integer == true },
                     // Its identity is the column beside it where any query gives one, the first query's own or its value's.
                     identity = if (variable in byProperties) null else value.identity ?: first[variable]?.let { (column, _) -> "$PENDING.${column}_identity" },
                     tagText = null, tagKey = null,
@@ -2837,7 +2947,7 @@ abstract class SqlCypherCompiler(
                 unwind.variable,
                 Value.Json(
                     if (inflight != null) completed(item(name)) else item(name), inflight = inflight?.let { item(name) },
-                    temporal = itemsOf(list), items = itemItemsOf(list), entries = itemEntriesOf(list), temporals = itemTemporalsOf(list),
+                    temporal = itemsOf(list), anyTyped = itemAnyTyped(list) || itemEntriesOf(list) != null, items = itemItemsOf(list), entries = itemEntriesOf(list), temporals = itemTemporalsOf(list),
                     list = holdsLists(list), flat = isFlat(list),
                     text = holdsTexts(list) || isText(list), fromList = true, jsonNull = !isFlat(list),
                     known = itemsKind(unwind.list, select.scope),
@@ -3229,7 +3339,7 @@ abstract class SqlCypherCompiler(
             val inner = scope + (
                 comprehension.variable to
                     Value.Json(
-                        item(name), temporal = itemsOf(listed), items = itemItemsOf(listed), temporals = itemTemporalsOf(listed), list = holdsLists(listed),
+                        item(name), temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), items = itemItemsOf(listed), temporals = itemTemporalsOf(listed), list = holdsLists(listed),
                         known = itemsKind(comprehension.list, scope),
                     )
                 )
@@ -3260,6 +3370,7 @@ abstract class SqlCypherCompiler(
                 ),
                 ordered = true,
                 items = if (projected != null) (projected as? Value.Json)?.temporal else itemsOf(listed),
+                anyTyped = if (projected != null) itemAnyTyped(projected) else itemAnyTyped(listed),
                 itemItems = if (projected != null) itemsOf(projected) else itemItemsOf(listed),
                 temporals = if (projected != null) hasTemporals(projected) else holdsTemporals(listed),
                 list = true,
@@ -3295,7 +3406,7 @@ abstract class SqlCypherCompiler(
                 is Value.Node -> Value.Entities(comparable(Value.Json(list, ordered = true)), false)
                 is Value.Relationship -> Value.Entities(comparable(Value.Json(list, ordered = true)), true)
                 else -> Value.Json(
-                    list, ordered = true, items = (projected as? Value.Json)?.temporal, itemItems = projected?.let(::itemsOf), list = true,
+                    list, ordered = true, items = (projected as? Value.Json)?.temporal, anyTyped = projected?.let(::itemAnyTyped) == true, itemItems = projected?.let(::itemsOf), list = true,
                     itemLists = projected?.let(::isList) == true, temporals = projected?.let(::hasTemporals) == true,
                 )
             }
@@ -3372,7 +3483,7 @@ abstract class SqlCypherCompiler(
                 when {
                     clause is Clause.Return -> step(ProcedureStep.Return(project(select, clause.projection, final = true, statement = true).sql))
                     clause is Clause.Delete && i == clauses.lastIndex && deleteMatched(select, clause) -> Unit
-                    else -> select = next(select, clause, orderSeenAfter(clauses, i, seenAtEnd = true))
+                    else -> select = next(select, clause, orderSeenAfter(clauses, i, seenAtEnd = true), keysAfter = !carriedNext(clauses, i))
                 }
             }
             check(unguarded.isEmpty()) { "A test of a kind only the row tells was made a guard of nowhere" }
@@ -3380,8 +3491,8 @@ abstract class SqlCypherCompiler(
         }
 
         /** [clause] over the rows [select] reads, written for them where it writes: the rows the clauses after it read. */
-        private fun next(select: Select, clause: Clause, orderSeen: Boolean = true): Select {
-            if (!writes(clause)) return read(select, clause, orderSeen = orderSeen)
+        private fun next(select: Select, clause: Clause, orderSeen: Boolean = true, keysAfter: Boolean = true): Select {
+            if (!writes(clause)) return read(select, clause, orderSeen = orderSeen, keysAfter = keysAfter)
             carry(select)
             when (clause) {
                 is Clause.Foreach -> foreach(clause)
@@ -3390,6 +3501,12 @@ abstract class SqlCypherCompiler(
             }
             return rows()
         }
+
+        /**
+         * Whether the rows the clause at [i] of [clauses] gives are carried into [ROWS] next, as JSON, by the write after it: no
+         * query after reads its items' number keys ([project]'s `keysAfter`), so a `WITH` there works out none.
+         */
+        private fun carriedNext(clauses: List<Clause>, i: Int) = clauses.getOrNull(i + 1)?.let(::writes) == true
 
         /** [clauses] with each run of `CREATE`s one `CREATE` of all their patterns, which makes the same, in one loop over the rows. */
         private fun creates(clauses: List<Clause>): List<Clause> = clauses.fold(mutableListOf()) { merged, clause ->
@@ -3528,13 +3645,13 @@ abstract class SqlCypherCompiler(
                                 // Known so only while the row is this one: a variable carried again of another value is not.
                                 values[variable]?.sql?.let { unwoundGiven[it] ?: rowGiven[it] }?.let { rowGiven[sql] = it } ?: rowGiven.remove(sql)
                             },
-                            temporal = values[variable]?.temporal, items = values[variable]?.items,
+                            temporal = values[variable]?.temporal, anyTyped = values[variable]?.anyTyped == true, items = values[variable]?.items,
                             itemItems = values[variable]?.itemItems, temporals = values[variable]?.temporals == true,
                             entries = values[variable]?.entries, itemEntries = values[variable]?.itemEntries,
                             list = values[variable]?.list == true, itemLists = values[variable]?.itemLists == true,
                             text = values[variable]?.text == true, texts = values[variable]?.texts == true,
-                            rowKeys = if (written) listOf(key) else null, fromList = !written, known = values[variable]?.known,
-                            itemsKnown = values[variable]?.itemsKnown,
+                            rowKeys = if (written) listOf(key) else null, fromList = !written, known = values[variable]?.known, given = values[variable]?.given,
+                            itemsKnown = values[variable]?.itemsKnown, integer = values[variable]?.integer == true,
                         ),
                     )
                     // A list or a path that is null is held as JSON's null, and read as SQL's.
@@ -3619,21 +3736,22 @@ abstract class SqlCypherCompiler(
                 if (ret != null || rebound) let(caller, "$RECORD.item")
                 restore(before.filterKeys { it in imported }, carriedBefore.filterKeys { it in imported })
                 var select = rows()
-                for (clause in clauses) {
+                for ((i, clause) in clauses.withIndex()) {
                     select = when {
-                        clause is Clause.Return -> with(select, Clause.With(clause.projection, null))
+                        // Its rows are carried into the rows the call gives, as JSON: no query after reads their number keys.
+                        clause is Clause.Return -> with(select, Clause.With(clause.projection, null), keysAfter = false)
                         // What brackets import is seen throughout the call, as Neo4j has it, after a WITH that does not pass it on too:
                         // read again from the row the call is written for, so `CALL (a) { WITH 1 AS one CREATE (a)-[:R]->() }` joins
                         // the row's a, not a new node. Its WHERE reads them too, so it is met after; one that filters groups reads
                         // the aggregates [having] made items of the WITH.
                         clause is Clause.With && rebound -> having(clause).let { (with, hidden) ->
-                            withHaving(select, with.copy(where = null), emptyMap(), apart = false).also { w ->
+                            withHaving(select, with.copy(where = null), emptyMap(), apart = false, keysAfter = !carriedNext(clauses, i)).also { w ->
                                 bindRow(w, caller, imported - w.scope.keys, held = before, values = carriedBefore)
                                 with.where?.let { filter(w, it) }
                                 hidden.forEach { w.bound.remove(it) }
                             }
                         }
-                        else -> next(select, clause)
+                        else -> next(select, clause, keysAfter = !carriedNext(clauses, i))
                     }
                 }
                 if (ret != null) {
@@ -4336,17 +4454,56 @@ abstract class SqlCypherCompiler(
         )
 
         /**
+         * The columns of a projection's query that carry an item's [numberKeys] beside it, by the item's column, `p3.c1`: an order
+         * of the item in the query after reads them, not the item's column again (see [project]).
+         */
+        private val keyedColumns = mutableMapOf<String, List<String>>()
+
+        /**
+         * Whether no value is [keyed], and none carries keys it was given: in the queries of a `UNION` in `CALL { … }`, whose
+         * columns are matched, where one query's value may have them and another's not.
+         */
+        private var keysLeft = false
+
+        /** [work], no value [keyed] in it. */
+        private fun <T> keyless(work: () -> T): T {
+            val was = keysLeft
+            keysLeft = true
+            try {
+                return work()
+            } finally {
+                keysLeft = was
+            }
+        }
+
+        /**
+         * [value], where it may be a number, with the store's number keys of it ([Value.Json.keys]) to carry beside it for a query
+         * after to read, where they are read cheaply here and dearly there, as a property's by its path ([carriesKeysAfter]). As
+         * it is where the store keeps none, or reads them of the column after.
+         */
+        private fun keyed(value: Value): Value {
+            if (value !is Value.Json || !keepsNumberKeys || !value.mayBeNumber() || value.keys != null) return value
+            val sql = value.inflight ?: value.sql
+            if (!carriesNumberKeys(sql) || !carriesKeysAfter(sql)) return value
+            return value.copy(keys = groupedNumberKeys(sql).ifEmpty { return value })
+        }
+
+        /**
          * The query a `WITH` or a `RETURN` makes of [select]: its items as columns, grouped where it
          * aggregates, or is `DISTINCT` and orders by an aggregate ([groupsRows]), then ordered, skipped and limited. Rows it does not order, group or keep distinct
          * stay in the order [select] reads them, as a graph engine keeps them. With [statement], it is the statement's own last
          * `RETURN`, or one of its `UNION`'s, not a subquery's: it names the statement's columns ([returned]), and where the
          * statement is compiled [typed], gives its nodes and relationships tagged ([output]), and its `result` as the host's
          * driver reads it back (`returned(json)`, which Oracle encodes again with `oracleReencodeJson`).
+         * Where [keysAfter], a query after may read its items' number keys, which are carried beside them ([keyed]): a final
+         * `RETURN`, or a `COUNT { … }`'s or an `EXISTS { … }`'s, whose columns nothing reads, carries none, nor one whose rows a write
+         * gathers into [ROWS] as JSON ([carriedNext], a writing `CALL { … }`'s `RETURN`); nor does a query that compares its rows
+         * (`DISTINCT`, `GROUP BY`), which compares an item as its JSON (drivine-cypher-spec#315).
          *
          * A `DISTINCT` of rows that come in an order keeps each row where the first of its kind came, as Neo4j does (#316), where
          * that order can be seen: by its own `SKIP` or `LIMIT`, or, with [orderSeen], by what reads its rows ([orderSeenAfter]).
          */
-        fun project(select: Select, written: Projection, final: Boolean, statement: Boolean = false, orderSeen: Boolean = true): Projected {
+        fun project(select: Select, written: Projection, final: Boolean, statement: Boolean = false, keysAfter: Boolean = !final, orderSeen: Boolean = true): Projected {
             // As in Neo4j, a star gives the variables in the order of their names, before the items named after it.
             // Not a randomUUID() made first for a CALL or a condition (see `anewCall`), which the statement never named.
             val starred = select.bound.keys.filterNot { it in madeAnew }.sorted()
@@ -4361,13 +4518,13 @@ abstract class SqlCypherCompiler(
             )
             // Before aggregatesFirst, which names each variable it groups by as an item of its own.
             requireExplicitGrouping(items, projection.orderBy, select.scope.keys, projection.distinct)
-            anewFirst(select, projection, items)?.let { (made, kept) -> return project(made, kept, final, statement, orderSeen) }
-            casesFirst(select, projection, items)?.let { (cased, kept) -> return project(cased, kept, final, statement, orderSeen) }
+            anewFirst(select, projection, items)?.let { (made, kept) -> return project(made, kept, final, statement, keysAfter, orderSeen) }
+            casesFirst(select, projection, items)?.let { (cased, kept) -> return project(cased, kept, final, statement, keysAfter, orderSeen) }
             // After casesFirst, which refuses what it must of an aggregate's CASE before working it out first.
-            sharedFirst(select, projection, items)?.let { (shared, kept) -> return project(shared, kept, final, statement, orderSeen) }
-            sortsFirst(select, projection, items)?.let { (sorted, kept) -> return project(sorted, kept, final, statement, orderSeen) }
-            aggregatesFirst(select, projection, items)?.let { (grouped, kept) -> return project(grouped, kept, final, statement, orderSeen) }
-            heldFirst(select, projection, items)?.let { (held, keyed) -> return project(held, keyed, final, statement, orderSeen) }
+            sharedFirst(select, projection, items)?.let { (shared, kept) -> return project(shared, kept, final, statement, keysAfter, orderSeen) }
+            sortsFirst(select, projection, items)?.let { (sorted, kept) -> return project(sorted, kept, final, statement, keysAfter, orderSeen) }
+            aggregatesFirst(select, projection, items)?.let { (grouped, kept) -> return project(grouped, kept, final, statement, keysAfter, orderSeen) }
+            heldFirst(select, projection, items)?.let { (held, keyed) -> return project(held, keyed, final, statement, keysAfter, orderSeen) }
             if (final && items.size > 1) {
                 warn(
                     "The statement returns ${items.size} items (${items.joinToString { it.name }}). Prefer returning a single map or value, such as RETURN { key1: val1, key2: val2 }: " +
@@ -4382,7 +4539,20 @@ abstract class SqlCypherCompiler(
             val aggregating = groupsRows(projection, items)
             // Where rows are compared (DISTINCT, GROUP BY), each item is compared as [compared] has it.
             val compared = projection.distinct || aggregating
-            val columns = compiled.mapIndexed { i, (_, value) -> "c${i + 1}" to (if (compared) compared(value) else value) }
+            // An item that may be a number carries the store's number keys beside it where a query after reads them (see
+            // numberKeys): read once here, where the value is, as a property by its own path. Not where rows are compared (DISTINCT,
+            // GROUP BY), which compare an item as JSON, by itself alone, keys and all: grouped by them too, an aggregate over a few
+            // walks took a third as long again and more (drivine-cypher-spec#315 keeps the numbers JSON groups as one).
+            val columns = compiled.mapIndexed { i, (_, value) ->
+                val column = if (compared) compared(value) else value
+                // Where no query after reads it, or in a query of a UNION in CALL { … }, whose columns are matched, a value carried
+                // with keys is carried without them.
+                "c${i + 1}" to when {
+                    contains(items[i].expression, ::isAggregate) -> column
+                    !keysLeft && !compared && keysAfter -> keyed(column)
+                    else -> (column as? Value.Json)?.takeIf { it.keys != null }?.copy(keys = null) ?: column
+                }
+            }
             val selectList = columns.flatMap { (column, value) -> value.columns(column) }.toMutableList()
             // A row of DISTINCT whose item is NaN, equal to nothing, is kept apart, as Neo4j keeps it (drivine4j#685): its own
             // number beside it, which no other row has. Only where an item may be NaN ([bareNaN]), so a statement given and working
@@ -4397,6 +4567,12 @@ abstract class SqlCypherCompiler(
             }
             // An order is written over the items' names, and where nothing is grouped or kept distinct, the variables too.
             val name = alias("p")
+            // An item carried with the store's number keys ([keyed]), where no rows are compared: an order of the item in the query
+            // after reads them from their columns, where read of the item's column again they would be read through a property's
+            // text.
+            columns.forEach { (column, value) ->
+                (value as? Value.Json)?.keys?.let { keys -> keyedColumns["$name.$column"] = keys.indices.map { "$name.${column}k${it + 1}" } }
+            }
             // Where rows are compared, an order term of the items that is no item is read over their columns, once compared:
             // a group is keyed by an item, and by no part of one.
             val itemColumns = items.zip(columns).associate { (item, pair) -> item.name to pair.second.columnsOf(name, pair.first) }
@@ -4409,9 +4585,19 @@ abstract class SqlCypherCompiler(
             val anew = items.filter { contains(it.expression, ::isAnew) }.map { it.name }.toSet()
             var sortsAnew = false
             fun carried(column: String, value: () -> Value, aggregates: Expression) {
-                val (carried, sorts) = aggregating(aggregates) { sortTerm(value()) }
+                val (carried, numbered, sorts) = aggregating(aggregates) { sortTerm(value()) }
                 selectList += "$carried AS $column"
-                sorted[column] = sorts
+                // The value's number keys (see numberKeys) carried beside it, each read once, where the value is read, where
+                // the store reads them so ([carriesNumberKeys]): read again of the column in the query after, a property read
+                // through its text would be read through it for each. Any other value's are read of its column there.
+                // Not where rows are compared: read of the value by its path beside a GROUP BY of its JSON, a key was no group's
+                // (ORA-00979); they are read of the column it is carried in, after.
+                if (!numbered || compared || !carriesNumberKeys(carried)) {
+                    sorted[column] = { at -> sorts(at, if (numbered) numberKeys(at) else emptyList()) }
+                    return
+                }
+                val keyColumns = numberKeys(carried).mapIndexed { k, key -> "${column}k${k + 1}".also { selectList += "$key AS $it" } }
+                sorted[column] = { at -> sorts(at, keyColumns.map { "$name.$it" }) }
             }
             // A DISTINCT of rows that come in an order, and that orders them no way of its own, keeps each row where the first of
             // its kind came, as Neo4j keeps it (#316): each row is numbered in that order, and the distinct rows are ordered by the
@@ -4423,7 +4609,9 @@ abstract class SqlCypherCompiler(
                 (orderSeen || projection.skip != null || projection.limit != null) &&
                 items.none { item -> variablesIn(item.expression).any(Procedure::reads) }
             if (numbered) selectList += "ROW_NUMBER() OVER (ORDER BY ${orderOf(select)}) AS rn"
-            val sorts = projection.orderBy.mapIndexed { i, sort ->
+            // Where rows are grouped, a term's number keys are read of the values the groups are keyed by, not by their paths
+            // (see groupedReads).
+            val sorts = groupedReads(aggregating) { projection.orderBy.mapIndexed { i, sort ->
                 val column = "s${i + 1}"
                 // An order term that is an item, as written, is that item: so it may be ordered by where rows are compared.
                 val item = items.indexOfFirst { it.expression == sort.expression }
@@ -4461,7 +4649,7 @@ abstract class SqlCypherCompiler(
                     }
                 }
                 column to sort.descending
-            }.ifEmpty {
+            } }.ifEmpty {
                 if (numbered) listOf("o1" to false)
                 else if (compared) emptyList() else select.order.mapIndexed { i, (term, descending) ->
                     val name = "o${i + 1}"
@@ -5660,7 +5848,9 @@ abstract class SqlCypherCompiler(
             // A null written is JSON's null, as a map's is: see [Value.Json.jsonNull].
             is Expression.Literal -> Value.Json(literalJson(expression.value), text = expression.value is String, jsonNull = expression.value == null)
             is Expression.Parameter ->
-                givenParameters?.get(expression.name) ?: Value.Json(parameters.json(expression.name), temporal = Temporal.ofValue(parameters.value(expression.name)))
+                givenParameters?.get(expression.name) ?: Value.Json(
+                    parameters.json(expression.name), temporal = Temporal.ofValue(parameters.value(expression.name)), given = givenKind(expression, emptyMap()),
+                )
             is Expression.Variable -> scope[expression.name] ?: throw CompilerException("${expression.name} is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used.")
             is Expression.Property -> {
                 // A parameter given a value of another kind than a map has no properties, as Neo4j refuses `${'$'}x.num` of 123
@@ -5708,7 +5898,7 @@ abstract class SqlCypherCompiler(
                         ordered = true,
                         inflightItems = items.takeIf { all -> all.any { (it as? Value.Json)?.inflight != null } }
                             ?.let { all -> jsonArray(all.map { json(it).let { item -> item.inflight ?: item.sql } }) },
-                        items = kindOf(expression.items.zip(items)),
+                        items = kindOf(expression.items.zip(items)), anyTyped = Expression.Literal(null) in expression.items || items.any(::itemAnyTyped),
                         identity = identityHolding(items) { jsonArray(it) },
                         itemItems = itemKindOf(expression.items.zip(items)),
                         itemEntries = itemEntriesOf(expression.items.zip(items)),
@@ -5727,7 +5917,7 @@ abstract class SqlCypherCompiler(
                     ordered = true,
                     identity = identityHolding(entries.map { it.second }) { ids -> jsonObject(entries.map { it.first }.zip(ids)) },
                     entries = entries.mapNotNull { (key, value) -> (value as? Value.Json)?.temporal?.let { key to it } }.toMap().takeIf { it.isNotEmpty() },
-                    temporals = entries.any { hasTemporals(it.second) },
+                    anyTyped = entries.any { itemAnyTyped(it.second) }, temporals = entries.any { hasTemporals(it.second) },
                 )
             }
             is Expression.MapProjection -> mapProjection(expression, scope)
@@ -5768,7 +5958,7 @@ abstract class SqlCypherCompiler(
                         else if (untested) element(subject(), at, itemsOf(listed)) else listItem(subject(), at)
                     ).let { item ->
                         Value.Json(
-                            item, temporal = itemsOf(listed), items = itemItemsOf(listed), entries = itemEntriesOf(listed),
+                            item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed) || itemEntriesOf(listed) != null, items = itemItemsOf(listed), entries = itemEntriesOf(listed),
                             identity = identityOf(listed, item, true) { element(it, at) },
                             list = holdsLists(listed), text = holdsTexts(listed), temporals = itemTemporalsOf(listed), jsonNull = !isFlat(listed),
                         )
@@ -5799,7 +5989,7 @@ abstract class SqlCypherCompiler(
                         // Of a node or a relationship the statement deleted, a failure, as a read of a property by name is (drivine4j#420).
                         readOfDeleted(listed, read).let { taken ->
                             Value.Json(
-                                taken, temporal = itemsOf(listed), items = itemItemsOf(listed), entries = itemEntriesOf(listed),
+                                taken, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed) || itemEntriesOf(listed) != null, items = itemItemsOf(listed), entries = itemEntriesOf(listed),
                                 identity = identityOf(listed, taken, true) { item(it, tested = false) },
                                 list = holdsLists(listed), text = holdsTexts(listed), temporals = itemTemporalsOf(listed), jsonNull = !isFlat(listed),
                             )
@@ -5838,17 +6028,19 @@ abstract class SqlCypherCompiler(
                     reduce(
                         alias("f"), initial, list,
                         step = { accumulator, item ->
-                            val inner = scope + mapOf(expression.accumulator to Value.Json(accumulator), expression.variable to Value.Json(item, temporal = itemsOf(listed), temporals = itemTemporalsOf(listed), known = known))
+                            val inner = scope + mapOf(expression.accumulator to Value.Json(accumulator), expression.variable to Value.Json(item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known))
                             // Its step reads the accumulator, so a test of a kind in it fails as it runs, in turn, as in Neo4j (#493).
                             ungathered { comparable(json(expression(expression.expression, inner))) }
                         },
                         context = context,
                         contextStep = { accumulator, item, map ->
                             // A value read from the map is of the kind the statement made it.
-                            val inner = read.associateWith { (scope.getValue(it) as? Value.Json).let { v -> Value.Json(propertyOf(map, it), temporal = v?.temporal, items = v?.items, known = v?.known) } } +
-                                mapOf(expression.accumulator to Value.Json(accumulator), expression.variable to Value.Json(item, temporal = itemsOf(listed), temporals = itemTemporalsOf(listed), known = known))
+                            val inner = read.associateWith { (scope.getValue(it) as? Value.Json).let { v -> Value.Json(propertyOf(map, it), temporal = v?.temporal, anyTyped = v?.anyTyped == true, items = v?.items, known = v?.known, given = v?.given) } } +
+                                mapOf(expression.accumulator to Value.Json(accumulator), expression.variable to Value.Json(item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known))
                             val was = givenParameters
-                            givenParameters = given.associateWith { Value.Json(propertyOf(map, "$$it"), temporal = Temporal.ofValue(parameters.value(it))) }
+                            givenParameters = given.associateWith {
+                                Value.Json(propertyOf(map, "$$it"), temporal = Temporal.ofValue(parameters.value(it)), given = givenKind(Expression.Parameter(it), emptyMap()))
+                            }
                             try {
                                 ungathered { comparable(json(expression(expression.expression, inner))) }
                             } finally {
@@ -5889,7 +6081,7 @@ abstract class SqlCypherCompiler(
                     is Value.Node -> Value.Entities(comparable(Value.Json(gathered(scalar(projected.nid)), ordered = true)), false, gathered(json(projected).sql))
                     is Value.Relationship -> Value.Entities(comparable(Value.Json(gathered(scalar(projected.eid)), ordered = true)), true, gathered(json(projected).sql))
                     else -> Value.Json(
-                        gathered(json(projected).sql), ordered = true, items = (projected as? Value.Json)?.temporal, itemItems = itemsOf(projected), list = true,
+                        gathered(json(projected).sql), ordered = true, items = (projected as? Value.Json)?.temporal, anyTyped = itemAnyTyped(projected), itemItems = itemsOf(projected), list = true,
                         itemLists = isList(projected), temporals = hasTemporals(projected),
                     )
                 }
@@ -5963,7 +6155,7 @@ abstract class SqlCypherCompiler(
                         // Over a list of nodes or relationships, each item is the node or the relationship, read from its table.
                         if (listed is Value.Entities) bindsUngathered(listed.ids) { (ids) -> entityItems(ids, listed.relationships, name).let { (from, item) -> quantified(from, item, "$ids IS NULL", itemNo(name)) } }
                         else bindsUngathered(rowItems(listed, comparable(json(listed)))) { (items) ->
-                            val item = Value.Json(item(name), temporal = itemsOf(listed), temporals = itemTemporalsOf(listed), known = itemsKind(expression.list, scope))
+                            val item = Value.Json(item(name), temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = itemsKind(expression.list, scope))
                             quantified("FROM ${elementsOf(listed, items, name)}", item, isJsonNull(items), itemNo(name))
                         },
                         truth = true, expression.list, scope,
@@ -6001,7 +6193,7 @@ abstract class SqlCypherCompiler(
             return if (listed is Value.Entities) Value.Entities(sliced(list), listed.relationships)
             else sliced(list).let { taken ->
                 Value.Json(
-                    taken, items = itemsOf(listed), identity = identityOf(listed, taken, false, ::sliced), itemItems = itemItemsOf(listed), list = true,
+                    taken, items = itemsOf(listed), anyTyped = itemAnyTyped(listed), identity = identityOf(listed, taken, false, ::sliced), itemItems = itemItemsOf(listed), list = true,
                     itemLists = holdsLists(listed), texts = holdsTexts(listed), temporals = holdsTemporals(listed),
                 )
             }
@@ -6441,8 +6633,8 @@ abstract class SqlCypherCompiler(
                 // An entry of a map the statement makes of a temporal kind is of it, though it is named like a temporal field: read
                 // from the row a write is making where the map is in it, as any entry of it is.
                 ?: subject.entries?.get(key)?.let { kind ->
-                    subject.rowKeys?.let { keys -> Value.Json(rowValue(keys + key), temporal = kind, rowKeys = keys + key, jsonNull = !subject.flat) }
-                        ?: Value.Json(mapProperty(subject, comparable(subject), key), temporal = kind, jsonNull = !subject.flat)
+                    subject.rowKeys?.let { keys -> Value.Json(rowValue(keys + key), temporal = kind, anyTyped = subject.anyTyped, rowKeys = keys + key, jsonNull = !subject.flat) }
+                        ?: Value.Json(mapProperty(subject, comparable(subject), key), temporal = kind, anyTyped = subject.anyTyped, jsonNull = !subject.flat)
                 }
                 ?: temporalField(subject, key) ?: subject.rowKeys?.let { keys -> Value.Json(rowValue(keys + key), rowKeys = keys + key, jsonNull = !subject.flat) }
                 ?: mapProperty(subject, comparable(subject), key).let { taken ->
@@ -6560,6 +6752,9 @@ abstract class SqlCypherCompiler(
 
         /** The temporal kind the statement makes each item of the list [list]: see [Value.Json.items]. */
         private fun itemsOf(list: Value): Temporal? = (list as? Value.Json)?.items
+
+        /** Whether Neo4j types the items of the list [list] as any value, though the statement makes them temporal: see [Value.Json.anyTyped]. */
+        private fun itemAnyTyped(list: Value): Boolean = (list as? Value.Json)?.anyTyped == true
 
         /** The temporal kind the statement makes each item of each item of the list [list]: see [Value.Json.itemItems]. */
         private fun itemItemsOf(list: Value): Temporal? = (list as? Value.Json)?.itemItems
@@ -7434,7 +7629,11 @@ abstract class SqlCypherCompiler(
             if (binary.operator == Operator.ADD) sumOfKind(binary, left, right, scope)
             scaledOfKind(binary, left, right)
             val truthsRead = truthRead(binary, left, right, scope)
-            temporalBinary(binary.operator, left, right, binary.left, binary.right)?.let { return it }
+            temporalBinary(binary.operator, left, right, binary.left, binary.right)?.let { worked ->
+                // A sum with a side Neo4j types as any value is of any kind to it too, where `-`, `*` and `/` of one are temporal (#451).
+                val anyTyped = binary.operator == Operator.ADD && (itemAnyTyped(left) || itemAnyTyped(right))
+                return if (anyTyped && worked is Value.Json) worked.copy(anyTyped = true) else worked
+            }
             val a = comparable(json(left))
             val b = comparable(json(right))
             return when (binary.operator) {
@@ -7460,14 +7659,18 @@ abstract class SqlCypherCompiler(
                     // Two temporal values' tags of one kind, not durations, by their sort keys, as Cypher orders them: a side in flight
                     // by the key of its text, where it has none.
                     else {
-                        // A whole number from 2^53 on, written or given, beside a number: as the store compares it exactly, where one is.
-                        listOf(binary.left, binary.right).map { given(it) }.let { (gl, gr) -> orderedPast(a, operator, b, gl, gr) }?.let { return Value.Bool(it) }
+                        // A number written or given beside a value: as the store compares it, where it compares one so (see Oracle's).
+                        // Two integers the statement makes are compared as any two values (see ordered).
+                        val integers = integral(left, binary.left) && integral(right, binary.right)
+                        if (!integers) listOf(binary.left, binary.right).map { given(it) }.let { (gl, gr) -> orderedPast(a, operator, b, gl, gr) }?.let { return Value.Bool(it) }
+                        // Where a side is a text or a truth value the statement makes or is given, the two are no numbers.
+                        val numbers = !integers && listOf(left to binary.left, right to binary.right).none { (value, written) -> numberless(value, written) }
                         val flights = listOf(left, right).map { json(it) }
                         fun key(json: String, side: Int) = if (flights[side].inflight != null) keyOf(json) else tagKey(json)
                         // Where a side is known to be no temporal value, a text or a number written or given, no pair of tags is compared.
                         val tags = !untemporal(left, binary.left) && !untemporal(right, binary.right)
                         Value.Bool(sharedCompared(comparable(inFlight(flights[0])), comparable(inFlight(flights[1]))) { (x, y) ->
-                            "CASE WHEN ${typeOf(x)} = ${typeOf(y)} AND ${typeOf(x)} IN ('number', 'string', 'boolean') THEN ${ordered(x, operator, y)} " +
+                            "CASE WHEN ${typeOf(x)} = ${typeOf(y)} AND ${typeOf(x)} IN ('number', 'string', 'boolean') THEN ${ordered(x, operator, y, numbers)} " +
                                 (if (tags) "WHEN ${tagKind(x)} = ${tagKind(y)} AND ${tagKind(x)} <> '${Temporal.DURATION.function}' THEN ${key(x, 0)} $operator ${key(y, 1)} " else "") + "END"
                         })
                     }
@@ -7487,7 +7690,7 @@ abstract class SqlCypherCompiler(
                             val given = (givenLeft ?: MadeText.takeIf { textLeft }) to (givenRight ?: MadeText.takeIf { textRight })
                             temporalRefused(binary, left, right, x, y, truthsRead) { addTagged(x, left, y, right, textLeft, textRight) { p, q -> add(p, q, given, truths) } }
                         },
-                        items = itemsOf(left)?.takeIf { it == itemsOf(right) }, itemItems = itemItemsOf(left)?.takeIf { it == itemItemsOf(right) },
+                        items = itemsOf(left)?.takeIf { it == itemsOf(right) }, anyTyped = itemAnyTyped(left) || itemAnyTyped(right), itemItems = itemItemsOf(left)?.takeIf { it == itemItemsOf(right) },
                         temporals = hasTemporals(left) || hasTemporals(right),
                         list = isList(left) || isList(right), itemLists = holdsLists(left) && (holdsLists(right) || !isList(right)),
                         text = (textLeft && (textRight || isGivenNumber(givenRight))) || (textRight && isGivenNumber(givenLeft)),
@@ -7760,8 +7963,10 @@ abstract class SqlCypherCompiler(
             val entities = left is Value.Entities && right is Value.Entities && left.relationships == right.relationships
             val a = if (entities) (left as Value.Entities).ids else comparable(json(left))
             val b = if (entities) (right as Value.Entities).ids else comparable(json(right))
+            // A list or a map, or a text or a truth value, made or given beside any value: no number keys are read (see numberlessEquals).
+            val numberless = numberless(left, leftWritten) || numberless(right, rightWritten)
             // Either may hold a null, which makes the comparison null where no item or entry differs.
-            if (!plain) return nullableEquals(a, b, ::jsonEquals)
+            if (!plain) return nullableEquals(a, b, if (numberless) ::numberlessEquals else ::jsonEquals)
             val given = written?.let(::given)
             // A value the statement is given is known as it compiles; one it isn't, as an unwound row's, may be of any kind,
             // and is compared with the index's text as each of its kinds can be: else the join reads every node for each row (#617).
@@ -7781,7 +7986,16 @@ abstract class SqlCypherCompiler(
             val keyed = if (given != null && comparesByKey(a, given)) boundKey(written, given)?.let { (kind, key) -> keyEquals(a, kind, key, given) } else null
             // The parameter's own JSON, which the comparison by its key doesn't read, is bound only where the SQL reads it elsewhere.
             if (keyed != null && written is Expression.Parameter) parameters.mayLeaveUnread(written.name)
-            val equal = if (given != null) (keyed ?: givenEquals(a, b, given)).let { if (stored || keyed != null) it else "CASE WHEN NOT ${isJsonNull(a)} THEN $it END" } else sharedCompared(a, b) { (x, y) -> "CASE WHEN NOT ${isJsonNull(x)} AND NOT ${isJsonNull(y)} THEN ${jsonEquals(x, y)} END" }
+            // Two integers the statement makes are compared as the store compares them, which is exact for them (see integerEquals).
+            val integers = leftWritten != null && rightWritten != null && integral(left, leftWritten) && integral(right, rightWritten)
+            fun equals(x: String, y: String) = when {
+                integers -> integerEquals(x, y) { jsonEquals(x, y) }
+                numberless -> numberlessEquals(x, y)
+                else -> jsonEquals(x, y)
+            }
+            val equal = if (given != null) (keyed ?: if (integers) integerEquals(a, b) { givenEquals(a, b, given) } else givenEquals(a, b, given))
+                .let { if (stored || keyed != null) it else "CASE WHEN NOT ${isJsonNull(a)} THEN $it END" }
+            else sharedCompared(a, b) { (x, y) -> "CASE WHEN NOT ${isJsonNull(x)} AND NOT ${isJsonNull(y)} THEN ${equals(x, y)} END" }
             if (indexed != null) indexedEmitted = true
             if (indexed != null && of != null && of.props in labelsOf) implied.getOrPut(of.props) { mutableSetOf() } += impliedLabels(of)
             return if (indexed != null) "($indexed AND $equal)" else equal
@@ -8182,10 +8396,15 @@ abstract class SqlCypherCompiler(
             // Where the store tests the value alone beside such items (see givenItemsTest), it is tested once, beside the EXISTS,
             // and not in each item's comparison, which is then the store's givenItemMatches.
             val test = items?.let(::givenItemsTest)
+            // A list written of literals, lists and maps, whose numbers the store may compare more cheaply (see writtenItemEquals).
+            val written = (binary.right as? Expression.ListLiteral)?.items?.takeIf { id == null && !identities }
+                ?.map { item -> if (item is Expression.Literal) item.value else if (item is Expression.ListLiteral || item is Expression.MapLiteral) emptyList<Any?>() else null }
+                ?.takeIf { (binary.right as Expression.ListLiteral).items.all { it is Expression.Literal || it is Expression.ListLiteral || it is Expression.MapLiteral } }
             fun matches(item: String, value: String) = when {
                 id != null -> "$item = $value"
                 test != null -> givenItemMatches(item, value, items!!)
                 items != null -> givenItemEquals(item, value, items)
+                written != null -> writtenItemEquals(item, value, written)
                 else -> equals(item, value)
             }
             /** Whether an item of the list [l], read as [i], is equal to the value [v], and [v] meets the store's test where it has one. */
@@ -8237,7 +8456,7 @@ abstract class SqlCypherCompiler(
                 cases += "WHEN ${held?.let { "NOT ($it) AND " }.orEmpty()}${found(l, v, i)} THEN TRUE"
                 if (!(within && whole)) {
                     val k = alias("i")
-                    val undecided = if (id != null) isJsonNull(item(k)) else "(${nullableEquals(item(k), v, equals)}) IS NULL"
+                    val undecided = if (id != null) isJsonNull(item(k)) else "(${nullableEquals(item(k), v, written?.let { w -> { a: String, b: String -> writtenItemEquals(a, b, w) } } ?: equals)}) IS NULL"
                     cases += "WHEN EXISTS (${predicateQuery("SELECT 1 FROM ${elementsOf(right, l, k)} WHERE $undecided")}) THEN NULL"
                 }
                 "CASE ${cases.joinToString(" ")} ELSE FALSE END"
@@ -8304,6 +8523,26 @@ abstract class SqlCypherCompiler(
         /** Whether [expression] is a value the statement gives, as [given] reads it, whatever it is: written, a parameter or a parameter's key. */
         private fun givenAsWritten(expression: Expression): Boolean = expression is Expression.Literal || expression is Expression.Parameter ||
             (expression is Expression.Property && expression.subject is Expression.Parameter)
+
+        /**
+         * Whether the statement makes [value], compiled from [expression], an integer: known as one ([Value.Json.known]), a whole
+         * number it is given, or a count (`count()`, `count(*)`, `COUNT { … }`) or a size. Two such values compare as the store compares any two values, which is
+         * exact for integers, where a store compares other numbers by keys of their own (see Oracle's [numberKeys]).
+         */
+        private fun integral(value: Value, expression: Expression): Boolean =
+            (value as? Value.Json)?.let { it.known == Value.Known.INTEGER || it.integer } == true ||
+                given(expression).let { it is Long || it is Int || it is Short || it is Byte } ||
+                (expression is Expression.Function && expression.name.lowercase() in COUNTS) || expression is Expression.CountStar ||
+                (expression is Expression.Subquery && expression.kind == Expression.Subquery.Kind.COUNT)
+
+        /**
+         * Whether the statement makes [value], compiled from [expression], no number: a text, a truth value, a list or a map, a
+         * temporal value, a node or a relationship, one that holds one, a list of them, or one given so.
+         */
+        private fun numberless(value: Value, expression: Expression?): Boolean = value !is Value.Json ||
+            value.known.let { it == Value.Known.TEXT || it == Value.Known.BOOLEAN || it == Value.Known.LIST || it == Value.Known.MAP } ||
+            value.text || value.list || value.identity != null || value.temporal != null ||
+            expression?.let(::given).let { it is String || it is Boolean || it is List<*> || it is Map<*, *> }
 
         /** The value [expression] is where the statement gives it: written, or bound to a parameter or a parameter's key; null where it is not given, or is null. */
         private fun given(expression: Expression): Any? = when (expression) {
@@ -8373,7 +8612,7 @@ abstract class SqlCypherCompiler(
                 }
             }
             return Value.Json(
-                sql, temporal = kindOf(results), items = itemKindOf(results), identity = identity, temporals = results.any { hasTemporals(it.second) },
+                sql, temporal = kindOf(results), anyTyped = results.any { (written, value) -> written == Expression.Literal(null) || itemAnyTyped(value) }, items = itemKindOf(results), identity = identity, temporals = results.any { hasTemporals(it.second) },
                 list = results.all { isList(it.second) }, itemLists = results.all { holdsLists(it.second) },
                 text = results.all { isText(it.second) }, texts = results.all { holdsTexts(it.second) }, jsonNull = results.any { mayBeJsonNull(it.second) },
             )
@@ -8414,8 +8653,8 @@ abstract class SqlCypherCompiler(
                 "labels" -> (one() as? Value.Node)?.let { Value.Json(readOfDeleted(it, it.labels)) } ?: throw CompilerException("labels() takes a node.")
                 "type" -> (one() as? Value.Relationship)?.let { Value.Json(scalar(it.type), text = true) } ?: throw CompilerException("type() takes a relationship.")
                 "id", "elementid" -> when (val subject = one()) {
-                    is Value.Node -> Value.Json(scalar(subject.nid))
-                    is Value.Relationship -> Value.Json(scalar(subject.eid))
+                    is Value.Node -> Value.Json(scalar(subject.nid), integer = true)
+                    is Value.Relationship -> Value.Json(scalar(subject.eid), integer = true)
                     else -> throw CompilerException("${function.name}() takes a node or a relationship.")
                 }
                 "length" -> (one() as? Value.Path)?.let { Value.Json(idCount(it.eids)) } ?: throw CompilerException("length() takes a path.")
@@ -8427,7 +8666,7 @@ abstract class SqlCypherCompiler(
                         .also { if (it.isEmpty()) throw CompilerException("coalesce() takes at least one argument.") }
                         .also { read -> if (kindErrors != null) reachedArguments.forEachIndexed { i, reached -> reached(read.take(i).joinToString(" AND ") { "$it IS NULL" }.ifEmpty { "1 = 1" }) } }
                         .let { read -> read.singleOrNull() ?: "COALESCE(${read.joinToString(", ")})" },
-                    temporal = kindOf(function.arguments.zip(arguments)),
+                    temporal = kindOf(function.arguments.zip(arguments)), anyTyped = function.arguments.any { it == Expression.Literal(null) } || arguments.any(::itemAnyTyped),
                     // A list of one kind where each is, or is null or an empty list written, as `coalesce(l, [])`: so Oracle reads its items
                     // by their places, as it reads l's (#347).
                     items = listKindOf(function.arguments.zip(arguments), ::itemsOf), itemItems = listKindOf(function.arguments.zip(arguments), ::itemItemsOf),
@@ -8442,7 +8681,7 @@ abstract class SqlCypherCompiler(
                     is Value.Relationship -> Value.Entities(gatheredIds("CASE WHEN ${gathered.eid} IS NOT NULL THEN ${scalar(gathered.eid)} END"), true, collected(gathered))
                     // What holds a node or a relationship, a map or a list of them, is gathered beside its identity too.
                     else -> Value.Json(
-                        collected(gathered), ordered = true, items = (gathered as? Value.Json)?.temporal, itemItems = itemsOf(gathered),
+                        collected(gathered), ordered = true, items = (gathered as? Value.Json)?.temporal, anyTyped = itemAnyTyped(gathered), itemItems = itemsOf(gathered),
                         itemsKnown = listItems(function, scope),
                         itemEntries = (gathered as? Value.Json)?.entries, list = true,
                         itemLists = isList(gathered), texts = isText(gathered), temporals = hasTemporals(gathered),
@@ -8455,11 +8694,11 @@ abstract class SqlCypherCompiler(
                     // What holds a node or a relationship once each by its identity, not its properties.
                     is Value.Json -> list.identity?.let { identity ->
                         Value.Json(
-                            firstOfEach(comparable(list), identity), ordered = true, items = list.items, identity = comparable(Value.Json(distinctItems(identity), ordered = true)),
+                            firstOfEach(comparable(list), identity), ordered = true, items = list.items, anyTyped = list.anyTyped, identity = comparable(Value.Json(distinctItems(identity), ordered = true)),
                             itemItems = list.itemItems, list = true, itemLists = list.itemLists, texts = list.texts, temporals = list.temporals,
                         )
                     } ?: Value.Json(
-                        distinctItems(comparable(list), temporal = holdsTemporals(list)), ordered = true, items = list.items, itemItems = list.itemItems, list = true, itemLists = list.itemLists,
+                        distinctItems(comparable(list), temporal = holdsTemporals(list)), ordered = true, items = list.items, anyTyped = list.anyTyped, itemItems = list.itemItems, list = true, itemLists = list.itemLists,
                         texts = list.texts, temporals = list.temporals,
                     )
                     else -> Value.Json(distinctItems(comparable(json(list))), ordered = true)
@@ -8487,7 +8726,7 @@ abstract class SqlCypherCompiler(
                         ?: value.itemItems?.takeIf { it != Temporal.DURATION && value.itemLists }?.let { momentsKey(comparable(value), it, depth = 2) }
                         ?: if (extremesByListKey && isList(one())) listSortKey(comparable(value)) else null
                     Value.Json(
-                        extreme(comparable(value), min = name == "min", key = key), temporal = value.temporal, items = value.items, itemItems = value.itemItems,
+                        extreme(comparable(value), min = name == "min", key = key), temporal = value.temporal, anyTyped = value.anyTyped, items = value.items, itemItems = value.itemItems,
                         list = value.list, itemLists = value.itemLists, text = isText(value), temporals = value.temporals,
                     )
                 }
@@ -8511,12 +8750,12 @@ abstract class SqlCypherCompiler(
                     val e = alias("e")
                     "CASE ${reversedKind(x)} WHEN 'string' THEN ${madeText(x) { (t) -> reversedText(t) }} " +
                         "WHEN 'array' THEN (SELECT ${comparable(Value.Json(aggregateList(item(e), "${itemNo(e)} DESC"), ordered = true))} FROM ${elementsOf(one(), x, e)}) END"
-                }, items = itemsOf(one()), itemItems = itemItemsOf(one()), list = isList(one()), itemLists = holdsLists(one()), text = isText(one()), texts = holdsTexts(one()),
+                }, items = itemsOf(one()), anyTyped = itemAnyTyped(one()), itemItems = itemItemsOf(one()), list = isList(one()), itemLists = holdsLists(one()), text = isText(one()), texts = holdsTexts(one()),
                     temporals = holdsTemporals(one()))
                 "tail" -> Value.Json(shared(comparable(json(one()))) { (x) ->
                     val e = alias("e")
                     "CASE WHEN ${typeOf(x)} = 'array' THEN (SELECT ${comparable(Value.Json(aggregateList(item(e), itemNo(e)), ordered = true))} FROM ${elementsOf(one(), x, e)} WHERE ${itemNo(e)} > 1) END"
-                }, items = itemsOf(one()), itemItems = itemItemsOf(one()), list = isList(one()), itemLists = holdsLists(one()), texts = holdsTexts(one()),
+                }, items = itemsOf(one()), anyTyped = itemAnyTyped(one()), itemItems = itemItemsOf(one()), list = isList(one()), itemLists = holdsLists(one()), texts = holdsTexts(one()),
                     temporals = holdsTemporals(one()))
                 // A text is read as Cypher reads it, its case and the spaces around it aside; a number is true but for 0.
                 "toboolean" -> {
@@ -8659,7 +8898,7 @@ abstract class SqlCypherCompiler(
                     }
                     Value.Json(
                         result,
-                        temporal = if (taken) itemsOf(one()) else null,
+                        temporal = if (taken) itemsOf(one()) else null, anyTyped = taken && (itemAnyTyped(one()) || itemEntriesOf(one()) != null),
                         items = if (taken) itemItemsOf(one()) else null, entries = if (taken) itemEntriesOf(one()) else null,
                         identity = if (taken) identityOf(one(), result, true) { list -> shared(list) { (x) -> function(name, x)!! } } else null,
                         list = taken && holdsLists(one()), temporals = taken && itemTemporalsOf(one()),
@@ -9012,6 +9251,8 @@ abstract class SqlCypherCompiler(
         private fun counted(value: Value, distinct: Boolean): String {
             val counted = countable(value)
             // Not asked of a value the statement makes of a kind that is no float, nor of a temporal value, which is none.
+            // Where the store counts a number by keys of its own, as Oracle does, NaN among them.
+            if (distinct && (value as? Value.Json)?.let(::mayBeFloat) == true) distinctCount(identified(value), counted)?.let { return it }
             val nan = (value as? Value.Json)?.takeIf { distinct && mayBeFloat(it) }?.let { bareNaN(counted) }
                 ?: return "count(${if (distinct) "DISTINCT " else ""}$counted)"
             // Asked as WHEN, not NOT: a store's test may be null where a value holds no NaN (SQLite's of a map without its key),
@@ -9049,7 +9290,8 @@ abstract class SqlCypherCompiler(
 
         /** A value as JSON, for a projection or a comparison. A node is its properties, its stamp among them, as drivine gives a node. */
         fun json(value: Value): Value.Json = when (value) {
-            is Value.Json -> value
+            // A value carried with its number keys: the store reads them, not its column (see carriedKeys).
+            is Value.Json -> value.also { v -> v.keys?.let { carriedKeys[v.sql] = it } }
             is Value.Bool -> Value.Json(boolJson(value.sql))
             // One the statement deleted has no properties, as in Neo4j (drivine4j#420).
             is Value.Node -> Value.Json(nodeJson(value).let { if (value.deletable) "CASE WHEN ${isDeleted(value)} THEN ${literalJson(emptyMap<String, Any>())} ELSE $it END" else it })
@@ -9108,11 +9350,16 @@ abstract class SqlCypherCompiler(
          * writes as a value of another kind ([Value.Json.known]) is refused, as Neo4j refuses it when it plans the statement. One
          * whose kind it leaves open is not tested as the statement runs, though Neo4j fails a predicate that turns out a number, a
          * text or a temporal value: it tests only the rows its other conditions leave, where a SQL engine orders conditions as it
-         * likes, so a test here failed statements for rows they exclude (drivine-cypher-spec#453).
+         * likes, so a test here failed statements for rows they exclude (drivine-cypher-spec#453). A temporal value the statement makes
+         * or a parameter gives, and a parameter given an integer, a text or a map ([Value.Json.given]), are refused, as Neo4j types
+         * them when it plans the statement and refuses them there; not one Neo4j types as any value ([Value.Json.anyTyped])
+         * (drivine-cypher-spec#451).
          */
         fun bool(value: Value): String = when (value) {
             is Value.Bool -> value.sql
             is Value.Json -> value.known?.takeIf { it != Value.Known.BOOLEAN }?.let { throw CompilerException("${it.noun.replaceFirstChar(Char::uppercase)} is not a condition, as in Neo4j.") }
+                ?: value.temporal?.takeUnless { value.anyTyped }?.let { throw CompilerException(TEMPORAL_NOT_A_CONDITION) }
+                ?: value.given?.takeIf { it in UNCONDITIONAL_GIVEN }?.let { throw CompilerException("${it.noun.replaceFirstChar(Char::uppercase)} is not a condition, as in Neo4j.") }
                 ?: if (!checking || value.known == Value.Known.BOOLEAN) boolOf(comparable(value)) else comparable(value).let { x ->
                     // In a statement that writes, a number, a text or a temporal value fails it, as in Neo4j (#493); a list is true where it
                     // holds an item and false where it is empty, and a map true, as Neo4j reads them (#445).
@@ -9128,7 +9375,27 @@ abstract class SqlCypherCompiler(
          * What an order sorts a value by: JSON's order for a value, a node by its properties. JSON's null, as a map
          * or a list the statement builds holds it, is SQL's null, which comes last, as a graph engine orders null.
          */
-        private fun sortable(value: Value): List<String> = sortTerm(value).let { (carried, sorts) -> sorts(carried) }
+        private fun sortable(value: Value): List<String> =
+            sortTerm(value).let { (carried, numbered, sorts) ->
+                // A long value worked out is sorted as the store sorts it, with no keys, which would write it out again for each.
+                sorts(carried, if (!numbered) emptyList() else keyedColumns[carried] ?: if (carriesNumberKeys(carried)) numberKeys(carried) else emptyList())
+            }
+
+        /**
+         * A value as an order sorts it: [carried], the value as a column carries it; [numbered], whether it is sorted by its
+         * [numberKeys] too; and [sorts], the terms that sort it, of that column and the keys.
+         */
+        private inner class SortTerm(val carried: String, val numbered: Boolean, val sorts: (String, List<String>) -> List<String>) {
+            operator fun component1() = carried
+            operator fun component2() = numbered
+            operator fun component3() = sorts
+        }
+
+        /** Whether [value] is sorted by the store's [numberKeys]: where it keeps any, and the value may be a number. */
+        private fun numbered(value: Value.Json) = keepsNumberKeys && value.mayBeNumber()
+
+        /** A [SortTerm] of a value of one kind, which no number key sorts. */
+        private fun sortTerm(carried: String, sorts: (String) -> List<String>) = SortTerm(carried, false) { column, _ -> sorts(column) }
 
         /**
          * What [sortable] sorts [value] by, in two: the value as a column carries it, and the terms that sort it, of that column.
@@ -9137,24 +9404,25 @@ abstract class SqlCypherCompiler(
          * list of them by its moments, another list by [listSortKeys] (on Oracle a key, and the list where the key may tie), any
          * other by [sortKey].
          */
-        private fun sortTerm(value: Value): Pair<String, (String) -> List<String>> = when {
-            value is Value.Bool -> value.sql to { listOf(it) }
+        private fun sortTerm(value: Value): SortTerm = when {
+            value is Value.Bool -> sortTerm(value.sql) { listOf(it) }
             // A temporal value the statement makes of a kind sorts by its tag's sort key, a zoned one as the moment it is, then its
             // offset; a duration by its text.
             value is Value.Json && value.temporal != null ->
-                comparable(value) to { listOf(if (value.temporal == Temporal.DURATION) tagText(it) else tagKey(it)) }
+                sortTerm(comparable(value)) { listOf(if (value.temporal == Temporal.DURATION) tagText(it) else tagKey(it)) }
             // A list of temporal values the statement makes of a kind sorts item by item by their sort keys: of one kind, a list, it
             // needs no rank of its kind.
-            value is Value.Json && value.list && value.items != null && value.items != Temporal.DURATION -> comparable(value) to { listOf(momentsKey(it, value.items)) }
+            value is Value.Json && value.list && value.items != null && value.items != Temporal.DURATION -> sortTerm(comparable(value)) { listOf(momentsKey(it, value.items)) }
             value is Value.Json && value.itemLists && value.itemItems != null && value.itemItems != Temporal.DURATION ->
-                comparable(value) to { listOf(momentsKey(it, value.itemItems, depth = 2)) }
+                sortTerm(comparable(value)) { listOf(momentsKey(it, value.itemItems, depth = 2)) }
             // A list the statement makes sorts as Cypher sorts lists, item by item; any other value as the store sorts its JSON.
-            isList(value) -> comparable(json(value)) to { listSortKeys(it) }
+            isList(value) -> sortTerm(comparable(json(value))) { listSortKeys(it) }
             // A text has no tag whose key it is sorted by.
-            isText(value) -> comparable(json(value)) to { listOf(textSortKey(it)) }
-            value !is Value.Json || value.temporal != null -> comparable(json(value)) to { listOf(sortKey(it)) }
-            mayBeJsonNull(value) -> comparable(json(value)) to { jsonNullSortKey(it) }
-            else -> comparable(json(value)) to { openSortKey(it) }
+            isText(value) -> sortTerm(comparable(json(value))) { listOf(textSortKey(it)) }
+            value !is Value.Json || value.temporal != null -> sortTerm(comparable(json(value))) { listOf(sortKey(it)) }
+            // A value that may be a number, by the store's number keys too, where it keeps any (see numberKeys).
+            mayBeJsonNull(value) -> SortTerm(comparable(json(value)), numbered(value as Value.Json)) { column, keys -> jsonNullSortKey(column, keys) }
+            else -> SortTerm(comparable(json(value)), numbered(value as Value.Json)) { column, keys -> openSortKey(column, keys) }
         }
     }
 
@@ -9317,6 +9585,9 @@ abstract class SqlCypherCompiler(
         /** The functions that read a value without giving it on, so read it as it is in flight (see [Value.Json.inflight]). */
         val READS_IN_FLIGHT = setOf("size", "length", "tostring", "tointeger", "tofloat", "toboolean")
 
+        /** The functions that give an integer or null, whatever they are given: see `integral`. */
+        val COUNTS = setOf("count", "size", "length")
+
         /**
          * A fragment's row ([FragmentVariable.row]): a name that ends with `_`, as none of the rows and columns the compiler names
          * its own does, so a subquery the fragment writes doesn't take the library's row for one of its own.
@@ -9425,6 +9696,18 @@ abstract class SqlCypherCompiler(
 
         /** What a value read as a list that is none fails with as it runs in a statement that writes, before its kind (#493): see overItems. */
         const val LIST_OF_KIND = "A list is read for its items, as in Neo4j, not a"
+
+        /**
+         * What a temporal value the statement makes or a parameter gives, read as a condition, is refused with: Neo4j types it so
+         * when it plans the statement, and refuses it there (liberation-data/drivine-cypher-spec#451).
+         */
+        const val TEMPORAL_NOT_A_CONDITION = "A temporal value is not a condition, as in Neo4j."
+
+        /**
+         * The kinds of a parameter's value Neo4j refuses as a condition when it plans the statement (liberation-data/drivine-cypher-spec#451):
+         * not a float, which it fails only as a row reads it, nor a list, which it reads by whether it holds an item.
+         */
+        private val UNCONDITIONAL_GIVEN = setOf(Value.Known.INTEGER, Value.Known.TEXT, Value.Known.MAP)
 
         /** What a condition that is no truth value fails with as it runs in a statement that writes, before its kind (#493): see bool. */
         const val NOT_A_CONDITION = "A condition is a truth value or null, as in Neo4j, not a"
@@ -10300,7 +10583,8 @@ abstract class SqlCypherCompiler(
     /** The select-list entries that carry this value out of a query, under [name]. */
     private fun Value.columns(name: String): List<String> = when (this) {
         // A value in flight is carried so, and made whole where it is read whole (see [columnsOf]).
-        is Value.Json -> listOf("${inflight ?: sql} AS $name") + listOfNotNull(identity?.let { "$it AS ${name}_identity" })
+        is Value.Json -> listOf("${inflight ?: sql} AS $name") + listOfNotNull(identity?.let { "$it AS ${name}_identity" }) +
+            keys.orEmpty().mapIndexed { k, key -> "$key AS ${name}k${k + 1}" }
         is Value.Entities -> listOf("$ids AS $name")
         is Value.Bool -> listOf("$sql AS $name")
         is Value.Node -> listOf("$nid AS ${name}_nid", "$labels AS ${name}_labels", "$props AS ${name}_props", "$stamp AS ${name}_stamp")
@@ -10322,7 +10606,7 @@ abstract class SqlCypherCompiler(
             // never given its key (see [Value.Json.inflight]).
             is Value.Json -> "$prefix$base".let { column ->
                 copy(sql = if (inflight != null) completed(column) else column, identity = identity?.let { "$prefix${base}_identity" }, tagText = null, tagKey = null,
-                    inflight = inflight?.let { column }, inflightItems = null)
+                    inflight = inflight?.let { column }, inflightItems = null, keys = keys?.indices?.map { "$prefix${base}k${it + 1}" })
             }
             is Value.Entities -> Value.Entities("$prefix$base", relationships, flat = flat)
             is Value.Bool -> Value.Bool("$prefix$base")
@@ -10346,7 +10630,7 @@ abstract class SqlCypherCompiler(
 
     /** This value with each piece of its SQL [transform]ed. */
     private fun Value.mapSql(transform: (String) -> String): Value = when (this) {
-        is Value.Json -> copy(sql = transform(sql), identity = identity?.let(transform), tagText = tagText?.let(transform), tagKey = tagKey?.let(transform), inflight = inflight?.let(transform), inflightItems = inflightItems?.let(transform))
+        is Value.Json -> copy(sql = transform(sql), identity = identity?.let(transform), tagText = tagText?.let(transform), tagKey = tagKey?.let(transform), inflight = inflight?.let(transform), inflightItems = inflightItems?.let(transform), keys = keys?.map(transform))
         is Value.Entities -> copy(ids = transform(ids), gathered = gathered?.let(transform))
         is Value.Bool -> copy(sql = transform(sql))
         is Value.Node -> copy(nid = transform(nid), labels = transform(labels), props = transform(props), stamp = transform(stamp))
@@ -10356,7 +10640,7 @@ abstract class SqlCypherCompiler(
 
     /** The columns [columns] gives this value under [name], each named and whether it holds JSON, in the same order. */
     private fun Value.columnKinds(name: String): List<Pair<String, Boolean>> = when (this) {
-        is Value.Json -> listOf(name to true) + listOfNotNull(identity?.let { "${name}_identity" to true })
+        is Value.Json -> listOf(name to true) + listOfNotNull(identity?.let { "${name}_identity" to true }) + keys.orEmpty().indices.map { "${name}k${it + 1}" to false }
         is Value.Entities -> listOf(name to true)
         is Value.Bool -> listOf(name to false)
         is Value.Node -> listOf("${name}_nid" to false, "${name}_labels" to true, "${name}_props" to true, "${name}_stamp" to false)
@@ -10365,11 +10649,32 @@ abstract class SqlCypherCompiler(
     }
 
     /**
+     * Whether this value may be a number that is no integer the statement makes: not where it makes it of another kind, a
+     * text, a list, a temporal value, a truth value, a map, or an integer, which the store's JSON compares exactly.
+     */
+    private fun Value.Json.mayBeNumber() = (known == null || known == Value.Known.FLOAT) && !integer && !text && !list && temporal == null && identity == null
+
+    /**
+     * [numberKeys] of [json] written out, not bound in a subquery: as a query carries them beside the value ([keyed]), and
+     * under an aggregate, which binds none.
+     */
+    protected fun groupedNumberKeys(json: String): List<String> {
+        val was = sharing
+        sharing = false
+        try {
+            return numberKeys(json)
+        } finally {
+            sharing = was
+        }
+    }
+
+    /**
      * What a projection that aggregates is grouped by, to keep this value: a node by its columns; a value in flight as it is
-     * carried ([columns]), which keeps the groups of a whole one.
+     * carried ([columns]), which keeps the groups of a whole one; and a value that may be a number as the store groups one by
+     * its value ([groupedValue]), where it groups its JSON otherwise.
      */
     private fun Value.groupKeys(): List<String> = when (this) {
-        is Value.Json -> listOf(inflight ?: sql) + listOfNotNull(identity)
+        is Value.Json -> (inflight ?: sql).let { value -> (if (mayBeNumber()) groupedValue(value) else null) ?: listOf(value) } + listOfNotNull(identity)
         is Value.Entities -> listOf(ids)
         is Value.Bool -> listOf(sql)
         is Value.Node -> listOf(nid, labels, props, stamp)
