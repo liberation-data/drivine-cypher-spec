@@ -5747,6 +5747,12 @@ cases:
       - cypher: "RETURN 1.0e-200 AS k UNION RETURN 0 AS k UNION RETURN 1 AS k UNION RETURN 1.0 AS k"
         unordered: true
         rows: [1.0e-200, 0, 1]
+      - cypher: "RETURN 1 AS a, 'x' AS b UNION RETURN 1.0 AS a, 'x' AS b"
+        note: "Rows of several columns, one of them a number"
+        rows: [[1, "x"]]
+      - cypher: "RETURN 1.0e-200 AS a, 'x' AS b UNION RETURN 0 AS a, 'x' AS b"
+        unordered: true
+        rows: [[1.0e-200, "x"], [0, "x"]]
 
   - name: "#309's remaining paths: lists and maps holding 1 and 1.0"
     description: "A list or a map holding 1 is one with one holding 1.0 in count(DISTINCT), as Neo4j does. SQLite counts them apart until #315."
