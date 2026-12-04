@@ -2189,14 +2189,14 @@ abstract class SqlCypherCompiler(
          * on nothing, as Neo4j has it, and is left out: SQL has no query of no column (#472). Its `WHERE` is met on the rows it
          * reads, which hold what that reads; with `DISTINCT`, an order, `SKIP` or `LIMIT` it is refused, as it was.
          */
-        private fun read(select: Select, clause: Clause, outer: Map<String, Value> = emptyMap(), orderSeen: Boolean = true): Select = when (clause) {
+        private fun read(select: Select, clause: Clause, outer: Map<String, Value> = emptyMap(), orderSeen: Boolean = true, keysAfter: Boolean = true): Select = when (clause) {
             is Clause.Match -> match(select, clause)
             is Clause.Unwind -> anewBefore(select, listOf(clause.list), whole = true)
                 ?.let { (made, read) -> made.also { unwind(it, clause.copy(list = read.single())) } } ?: select.also { unwind(it, clause) }
             is Clause.With ->
                 if (clause.projection == Projection(false, true, emptyList(), emptyList(), null, null) && select.bound.keys.all { it in madeAnew }) {
                     clause.where?.let { filtered(select, it) } ?: select
-                } else with(select, clause, outer, orderSeen = orderSeen)
+                } else with(select, clause, outer, orderSeen = orderSeen, keysAfter = keysAfter)
             is Clause.Call -> anewCall(select, clause)
             is Clause.VectorSearch -> vectorSearch(select, clause)
             else -> error("${clause::class.simpleName} reads nothing")
@@ -2375,9 +2375,9 @@ abstract class SqlCypherCompiler(
         }
 
         /** A `WITH`: a query of its own, which the rest of the statement reads from, as it reads [outer]. */
-        private fun with(select: Select, clause: Clause.With, outer: Map<String, Value> = emptyMap(), apart: Boolean = false, orderSeen: Boolean = true): Select {
+        private fun with(select: Select, clause: Clause.With, outer: Map<String, Value> = emptyMap(), apart: Boolean = false, orderSeen: Boolean = true, keysAfter: Boolean = true): Select {
             val (with, hidden) = having(clause)
-            return withHaving(select, with, outer, apart, orderSeen).also { next -> hidden.forEach { next.bound.remove(it) } }
+            return withHaving(select, with, outer, apart, orderSeen, keysAfter).also { next -> hidden.forEach { next.bound.remove(it) } }
         }
 
         /**
@@ -2415,8 +2415,8 @@ abstract class SqlCypherCompiler(
         }
 
         /** A `WITH` [having] has read: see [with]. */
-        private fun withHaving(select: Select, with: Clause.With, outer: Map<String, Value>, apart: Boolean, orderSeen: Boolean = true): Select {
-            val projected = project(select, with.projection, final = false, orderSeen = orderSeen)
+        private fun withHaving(select: Select, with: Clause.With, outer: Map<String, Value>, apart: Boolean, orderSeen: Boolean = true, keysAfter: Boolean = true): Select {
+            val projected = project(select, with.projection, final = false, keysAfter = keysAfter, orderSeen = orderSeen)
             val name = alias("w")
             val next = Select(outer)
             next.walks = select.walks
@@ -3458,7 +3458,7 @@ abstract class SqlCypherCompiler(
                 when {
                     clause is Clause.Return -> step(ProcedureStep.Return(project(select, clause.projection, final = true, statement = true).sql))
                     clause is Clause.Delete && i == clauses.lastIndex && deleteMatched(select, clause) -> Unit
-                    else -> select = next(select, clause, orderSeenAfter(clauses, i, seenAtEnd = true))
+                    else -> select = next(select, clause, orderSeenAfter(clauses, i, seenAtEnd = true), keysAfter = !carriedNext(clauses, i))
                 }
             }
             check(unguarded.isEmpty()) { "A test of a kind only the row tells was made a guard of nowhere" }
@@ -3466,8 +3466,8 @@ abstract class SqlCypherCompiler(
         }
 
         /** [clause] over the rows [select] reads, written for them where it writes: the rows the clauses after it read. */
-        private fun next(select: Select, clause: Clause, orderSeen: Boolean = true): Select {
-            if (!writes(clause)) return read(select, clause, orderSeen = orderSeen)
+        private fun next(select: Select, clause: Clause, orderSeen: Boolean = true, keysAfter: Boolean = true): Select {
+            if (!writes(clause)) return read(select, clause, orderSeen = orderSeen, keysAfter = keysAfter)
             carry(select)
             when (clause) {
                 is Clause.Foreach -> foreach(clause)
@@ -3476,6 +3476,12 @@ abstract class SqlCypherCompiler(
             }
             return rows()
         }
+
+        /**
+         * Whether the rows the clause at [i] of [clauses] gives are carried into [ROWS] next, as JSON, by the write after it: no
+         * query after reads its items' number keys ([project]'s `keysAfter`), so a `WITH` there works out none.
+         */
+        private fun carriedNext(clauses: List<Clause>, i: Int) = clauses.getOrNull(i + 1)?.let(::writes) == true
 
         /** [clauses] with each run of `CREATE`s one `CREATE` of all their patterns, which makes the same, in one loop over the rows. */
         private fun creates(clauses: List<Clause>): List<Clause> = clauses.fold(mutableListOf()) { merged, clause ->
@@ -3705,21 +3711,22 @@ abstract class SqlCypherCompiler(
                 if (ret != null || rebound) let(caller, "$RECORD.item")
                 restore(before.filterKeys { it in imported }, carriedBefore.filterKeys { it in imported })
                 var select = rows()
-                for (clause in clauses) {
+                for ((i, clause) in clauses.withIndex()) {
                     select = when {
-                        clause is Clause.Return -> with(select, Clause.With(clause.projection, null))
+                        // Its rows are carried into the rows the call gives, as JSON: no query after reads their number keys.
+                        clause is Clause.Return -> with(select, Clause.With(clause.projection, null), keysAfter = false)
                         // What brackets import is seen throughout the call, as Neo4j has it, after a WITH that does not pass it on too:
                         // read again from the row the call is written for, so `CALL (a) { WITH 1 AS one CREATE (a)-[:R]->() }` joins
                         // the row's a, not a new node. Its WHERE reads them too, so it is met after; one that filters groups reads
                         // the aggregates [having] made items of the WITH.
                         clause is Clause.With && rebound -> having(clause).let { (with, hidden) ->
-                            withHaving(select, with.copy(where = null), emptyMap(), apart = false).also { w ->
+                            withHaving(select, with.copy(where = null), emptyMap(), apart = false, keysAfter = !carriedNext(clauses, i)).also { w ->
                                 bindRow(w, caller, imported - w.scope.keys, held = before, values = carriedBefore)
                                 with.where?.let { filter(w, it) }
                                 hidden.forEach { w.bound.remove(it) }
                             }
                         }
-                        else -> next(select, clause)
+                        else -> next(select, clause, keysAfter = !carriedNext(clauses, i))
                     }
                 }
                 if (ret != null) {
