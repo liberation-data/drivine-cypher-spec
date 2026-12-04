@@ -62,8 +62,9 @@ internal object HostTemporalArithmetic {
     /**
      * `drivine_temporal('duration', field, number, …)`: the canonical text of the duration of the fields, each a name of Cypher's
      * (`years`, `quarters`, `months`, `weeks`, `days`, `hours`, `minutes`, `seconds`, `milliseconds`, `microseconds`,
-     * `nanoseconds`) then its number, a whole number or a finite float, worked out exactly in decimals as
-     * `Temporals.durationOfFields` works out a map the statement writes. Only the duration made is checked, failing by name where
+     * `nanoseconds`) then its number, a whole number or a finite float, the float read as `Double.toString` writes it, as the
+     * compiler reads one the statement writes, worked out exactly in decimals as `Temporals.durationOfFields` works out a map the
+     * statement writes. Only the duration made is checked, failing by name where
      * its length passes a Long ([Temporals.PAST_LONG]), never a sum of some of its fields on the way, so `{seconds:
      * 9223372036854775807, hours: 1, minutes: -60}` is taken, as Neo4j takes it (#498). SQLite's whole numbers overflow to floats
      * past a Long, so its SQL can't. A name of no field, one named twice, and a number that is a text, NaN or an infinity fail,
