@@ -59,6 +59,20 @@ class DurationRangeSqliteTest {
             "WITH 9223372036854775807 AS s RETURN duration({days: 1, seconds: s})" to PAST,
             "WITH -9223372036854775808 AS s RETURN duration({days: -1, seconds: s})" to PAST,
             "WITH 9223372036854775807 AS s RETURN toString(duration({days: -1, seconds: s}))" to "P-1DT2562047788015215H30M7S",
+            // Only the duration made is checked, as Neo4j checks it, never a sum of some of its fields on the way: these are
+            // taken though the seconds and an hour, or the hours alone, pass a Long.
+            "WITH 9223372036854775807 AS s RETURN toString(duration({seconds: s, hours: 1, minutes: -60}))" to "PT2562047788015215H30M7S",
+            "WITH -9223372036854775808 AS s RETURN toString(duration({seconds: s, hours: -1, minutes: 60}))" to "PT-2562047788015215H-30M-8S",
+            "WITH 9223372036854775807 AS s RETURN toString(duration({seconds: s, days: 1, hours: -24}))" to "P1DT2562047788015191H30M7S",
+            "WITH 2562047788015216 AS h RETURN toString(duration({hours: h, seconds: -3600}))" to "PT2562047788015215H",
+            "RETURN toString(duration({seconds: 9223372036854775807, hours: 1, minutes: -60}))" to "PT2562047788015215H30M7S",
+            "RETURN toString(duration({seconds: -9223372036854775808, hours: -1, minutes: 60}))" to "PT-2562047788015215H-30M-8S",
+            "RETURN toString(duration({hours: 2562047788015216, seconds: -3600}))" to "PT2562047788015215H",
+            // Neo4j wraps the seconds of these past a Long, and takes them (PT-2562047788015215H-30M-8S and PT-2562047788015215H-29M-9S):
+            // a wrapped duration is no answer, so they fail, as the map the statement writes is refused (refusals.yaml).
+            "WITH 2562047788015215 AS h RETURN duration({hours: h, seconds: 1808})" to PAST,
+            "WITH 9223372036854775807 AS s RETURN duration({seconds: s, minutes: 1})" to PAST,
+            "WITH 9223372036854775807 AS s RETURN duration({seconds: s, milliseconds: 1000})" to PAST,
         ), mapOf("d" to 106751991167301L))
         assertTrue(differ.isEmpty(), differ.joinToString("\n"))
     }

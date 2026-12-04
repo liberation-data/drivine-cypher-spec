@@ -75,6 +75,18 @@ cases:
         error: true
       - cypher: "WITH -9223372036854775808 AS s RETURN duration({days: -1, seconds: s})"
         error: true
+      - note: "Only the duration made is checked, never a sum of some of its fields on the way: the seconds and an hour, or the hours alone, pass a 64-bit integer here, and each duration is taken, from a map the statement works out or writes."
+        cypher: "WITH 9223372036854775807 AS a, -9223372036854775808 AS b, 2562047788015216 AS h RETURN [toString(duration({seconds: a, hours: 1, minutes: -60})), toString(duration({seconds: b, hours: -1, minutes: 60})), toString(duration({seconds: a, days: 1, hours: -24})), toString(duration({hours: h, seconds: -3600}))]"
+        rows: [["PT2562047788015215H30M7S", "PT-2562047788015215H-30M-8S", "P1DT2562047788015191H30M7S", "PT2562047788015215H"]]
+      - cypher: "RETURN [toString(duration({seconds: 9223372036854775807, hours: 1, minutes: -60})), toString(duration({seconds: -9223372036854775808, hours: -1, minutes: 60})), toString(duration({hours: 2562047788015216, seconds: -3600}))]"
+        rows: [["PT2562047788015215H30M7S", "PT-2562047788015215H-30M-8S", "PT2562047788015215H"]]
+      - note: "Hours, minutes and seconds the statement works out whose sum passes a 64-bit integer: Neo4j 2026.10.1 wraps the seconds and takes these (PT-2562047788015215H-30M-8S and PT-2562047788015215H-29M-9S); a wrapped duration is no answer, so the SQL stores fail them, as a map the statement writes is refused (refusals.yaml)."
+        cypher: "WITH 2562047788015215 AS h RETURN duration({hours: h, seconds: 1808})"
+        only: [sql]
+        error: true
+      - cypher: "WITH 9223372036854775807 AS s RETURN duration({seconds: s, minutes: 1})"
+        only: [sql]
+        error: true
       - note: "A text the statement works out: past either end, by its days and its seconds together, and past a 64-bit integer's digits."
         cypher: "WITH 'P106751991167301D' AS s RETURN duration(s)"
         error: true

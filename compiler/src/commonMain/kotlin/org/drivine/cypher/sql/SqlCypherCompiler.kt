@@ -9537,7 +9537,7 @@ abstract class SqlCypherCompiler(
         val INSTANT_MAP_FIELDS = setOf("year", "month", "day", "hour", "minute", "second", "millisecond", "microsecond", "nanosecond", "timezone")
 
         /** The fields a map makes a duration of. */
-        val DURATION_MAP_FIELDS = setOf("years", "quarters", "months", "weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds")
+        val DURATION_MAP_FIELDS = Temporals.DURATION_FIELDS
 
         /** The functions of a temporal kind that truncate a value to a unit. */
         val TEMPORAL_TRUNCATE = listOf("date", "localtime", "time", "localdatetime", "datetime").map { "$it.truncate" }

@@ -34,7 +34,8 @@ import org.drivine.DrivineInternalApi
  *   and [SqliteTemporalFunction]. The module implements them in common code (`org.drivine.cypher.host.HostFunctions`),
  *   in the forms the compiler's SQL calls: `drivine_temporal`'s `add_time(timestamp, days, seconds, nanos)`, whole
  *   numbers each; `seconds_between(from, to)`, whole seconds, floored, and `nanos_between(from, to)`, the nanoseconds past
- *   them; and `extract(timestamp, 'NANOSECOND_OF_MINUTE')`, where `SECOND` is no field.
+ *   them; `extract(timestamp, 'NANOSECOND_OF_MINUTE')`, where `SECOND` is no field; and `duration(field, number, …)`,
+ *   a duration of a map's fields worked out exactly.
  * - `drivine_temporal_arithmetic` (`TemporalArithmeticFunction.HOST`) works out `+`, `-`, `*` and `/` of a temporal value
  *   read from the store, as Postgres and Oracle do by the function they keep: the module's alone
  *   (`org.drivine.cypher.host.HostFunctions.temporalArithmetic`, drivine4j#418).
@@ -83,7 +84,8 @@ object SqliteFunctions {
      * with, which the spec's host.yaml pins. A change to a function's form bumps it, in the same change as its host.yaml
      * steps, so a host that registers older functions fails on connecting, not mid-statement. 1 is the first a function
      * reports; functions with no [HOST_VERSION_FUNCTION] are drivine4j's older forms. 2 adds `drivine_temporal_arithmetic`
-     * (drivine4j#418), which the compiler's SQL calls on SQLite.
+     * (drivine4j#418), which the compiler's SQL calls on SQLite. 3 adds `drivine_temporal`'s `duration`, a duration of a map's
+     * fields worked out exactly, and fails a duration `drivine_temporal_arithmetic` works out past a Long's length (#498).
      */
-    const val HOST_VERSION = 2
+    const val HOST_VERSION = 3
 }

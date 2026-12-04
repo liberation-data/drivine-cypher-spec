@@ -132,8 +132,11 @@ class DurationRangeTest {
         assertTrue(TemporalArithmeticFunction.name("g") in sql(Store.POSTGRES, sum))
         assertTrue(Temporals.PAST_LONG in TemporalArithmeticFunction.postgres("g"))
         assertTrue(Temporals.PAST_LONG in TemporalArithmeticFunction.oracle("g"))
-        // SQLite's whole numbers overflow to floats past a Long, so each is worked out in decimals by its host function, a map too.
-        for (cypher in listOf(map, text, times, divided, sum)) assertTrue(TemporalArithmeticFunction.HOST in sql(Store.SQLITE, cypher), cypher)
+        // SQLite's whole numbers overflow to floats past a Long, so each is worked out in decimals by a host function: a map by
+        // drivine_temporal's duration, which checks only the duration made, never a sum of some of its fields on the way.
+        for (cypher in listOf(text, times, divided, sum)) assertTrue(TemporalArithmeticFunction.HOST in sql(Store.SQLITE, cypher), cypher)
+        assertTrue("${org.drivine.cypher.store.SqliteFunctions.TEMPORAL}('duration', 'days', " in sql(Store.SQLITE, map))
+        assertFalse(TemporalArithmeticFunction.HOST in sql(Store.SQLITE, map))
         assertFalse(Temporals.PAST_LONG in sql(Store.SQLITE, map))
     }
 }

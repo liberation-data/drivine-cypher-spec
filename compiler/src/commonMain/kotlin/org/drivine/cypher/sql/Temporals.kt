@@ -1028,8 +1028,8 @@ class Temporals(
      * can take of it, then each sum, of parts within it, tested against what is left of the bound, so no sum past a Long decides.
      * It is only as exact as the parts it is given: where the store's whole numbers overflow to floats past a Long, as SQLite's
      * do, a part worked out there is a float, and may be one off, so SQLite works out such a duration in decimals instead, by
-     * the host function of temporal arithmetic ([TemporalSql.durationOfFields], [TemporalSql.durationHeld], and its arithmetic
-     * of durations).
+     * its host functions: `drivine_temporal`'s `duration` of a map's fields ([TemporalSql.durationOfFields]), and the
+     * function of temporal arithmetic of a text ([TemporalSql.durationHeld]) and of durations.
      */
     private fun pastLong(months: String, days: String, seconds: String): String {
         val (most, least) = Long.MAX_VALUE to Long.MIN_VALUE
@@ -1553,6 +1553,9 @@ class Temporals(
          * one made from a map, of a text worked out, or by arithmetic, as Neo4j fails each (#498).
          */
         const val PAST_LONG = "A duration whose length in seconds, a month as 2629746 of them and a day as 86400, passes a 64-bit integer is no duration, as Neo4j holds one (#498):"
+
+        /** The fields a map makes a duration of, by Cypher's names. */
+        val DURATION_FIELDS = setOf("years", "quarters", "months", "weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds")
 
         /**
          * The canonical duration text of the map of fields [fields], numbers each by Cypher's names (`years`, `months`, `weeks`,

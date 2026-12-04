@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
 import org.drivine.cypher.sql.Temporal
 import org.drivine.cypher.sql.TemporalSql
+import org.drivine.cypher.sql.Temporals
 import java.io.File
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -133,6 +134,7 @@ object HostTemporals {
                 "seconds_between" -> Duration.between(clock(1), clock(2)).seconds
                 "nanos_between" -> Duration.between(clock(1), clock(2)).nano.toLong()
                 "truncate" -> write(truncate(clock(1), text(args[2])!!))
+                "duration" -> duration(args)
                 else -> throw SqlFailure("drivine_temporal has no operation $operation.")
             }
         } catch (e: DateTimeParseException) {
@@ -141,6 +143,62 @@ object HostTemporals {
         } catch (e: DateTimeException) {
             throw SqlFailure(e.message!!)
         }
+    }
+
+    /**
+     * `duration(field, number, …)`: the canonical text of the duration of a map's fields, worked out in java.math, as Neo4j
+     * writes one, a fraction of a month going to days at 30.436875 of them and a fraction of a day to seconds, the seconds to
+     * nine places; failing where its length passes a long, each step of it checked as Neo4j's `DurationValue` checks it: the
+     * months' seconds, the days', the two added, then the whole seconds, floored (#498).
+     */
+    private fun duration(args: List<Any?>): String {
+        if (args.size % 2 != 1) throw SqlFailure("$TEMPORAL('duration', …) takes a number after each field's name, not ${args.size - 1} arguments.")
+        var months = BigDecimal.ZERO
+        var days = BigDecimal.ZERO
+        var seconds = BigDecimal.ZERO
+        for (i in 1 until args.size step 2) {
+            val name = text(args[i])!!
+            val n = when (val v = args[i + 1]) {
+                is Long -> BigDecimal.valueOf(v)
+                is Double -> if (v.isFinite()) BigDecimal(v.toString()) else null
+                else -> null
+            }
+            fun number() = n ?: throw SqlFailure("$TEMPORAL('duration', …) takes a number of $name.")
+            when (name) {
+                "years" -> months += number() * BigDecimal(12)
+                "quarters" -> months += number() * BigDecimal(3)
+                "months" -> months += number()
+                "weeks" -> days += number() * BigDecimal(7)
+                "days" -> days += number()
+                "hours" -> seconds += number() * BigDecimal(3600)
+                "minutes" -> seconds += number() * BigDecimal(60)
+                "seconds" -> seconds += number()
+                "milliseconds" -> seconds += number().movePointLeft(3)
+                "microseconds" -> seconds += number().movePointLeft(6)
+                "nanoseconds" -> seconds += number().movePointLeft(9)
+                else -> throw SqlFailure("$TEMPORAL('duration', …) has no field $name.")
+            }
+        }
+        val wholeMonths = months.setScale(0, RoundingMode.DOWN)
+        val exactDays = days + (months - wholeMonths) * BigDecimal("30.436875")
+        val wholeDays = exactDays.setScale(0, RoundingMode.DOWN)
+        val secs = (seconds + (exactDays - wholeDays) * BigDecimal(86400)).setScale(9, RoundingMode.HALF_UP)
+        val text = if (wholeMonths.signum() == 0 && wholeDays.signum() == 0 && secs.signum() == 0) "PT0S" else {
+            fun unit(value: BigDecimal, letter: String) = if (value.signum() != 0) value.stripTrailingZeros().toPlainString() + letter else ""
+            val years = wholeMonths.divideToIntegralValue(BigDecimal(12))
+            val hours = secs.divideToIntegralValue(BigDecimal(3600))
+            val minutes = (secs - hours * BigDecimal(3600)).divideToIntegralValue(BigDecimal(60))
+            val time = if (secs.signum() != 0) "T" + unit(hours, "H") + unit(minutes, "M") + unit(secs - hours * BigDecimal(3600) - minutes * BigDecimal(60), "S") else ""
+            "P" + unit(years, "Y") + unit(wholeMonths - years * BigDecimal(12), "M") + unit(wholeDays, "D") + time
+        }
+        fun past(value: BigDecimal) = value < BigDecimal.valueOf(Long.MIN_VALUE) || value > BigDecimal.valueOf(Long.MAX_VALUE)
+        val ofMonths = wholeMonths * BigDecimal(Temporals.MONTH_SECONDS)
+        val ofDays = wholeDays * BigDecimal(86400)
+        val wholeSeconds = secs.setScale(0, RoundingMode.FLOOR)
+        if (listOf(wholeMonths, wholeDays, wholeSeconds, ofMonths, ofDays, ofMonths + ofDays, ofMonths + ofDays + wholeSeconds).any(::past)) {
+            throw SqlFailure("${Temporals.PAST_LONG} $text")
+        }
+        return text
     }
 
     /**
@@ -545,6 +603,25 @@ object HostTemporals {
         case(TEMPORAL, "operations", "nothing", "2024-03-15T10:30:00.000000")
         case(TEMPORAL, "operations", null, "2024-03-15T10:30:00.000000")
         case(TEMPORAL, "operations", "LOCAL", "2024-03-15", "DATE")
+
+        // duration: a map's fields, at a long's ends and past them, and the fractions of each unit (#498).
+        val durationEdges: List<Any> = listOf(
+            0L, 1L, -1L, Long.MAX_VALUE, Long.MIN_VALUE, 106751991167300L, 106751991167301L, -106751991167301L, 3507324295523L, 3507324295524L,
+            292277024626L, 2562047788015215L, 2562047788015216L, -3600L, 55808L, 999999999L, 1000000000L, -1000000000L,
+            0.5, -1.5, 0.001, 106751991167300.9, -106751991167300.5, 1e19, -9.223372036854776E18, 1.25e-10,
+        )
+        repeat(4000) {
+            val fields = Temporals.DURATION_FIELDS.shuffled(random).take(random.nextInt(1, 5))
+            val args = fields.flatMap { listOf(it, if (random.nextInt(3) == 0) durationEdges.random(random) else random.nextLong(-1_000_000_000, 1_000_000_000)) }
+            case(TEMPORAL, "duration", "duration", *args.toTypedArray())
+        }
+        for (x in durationEdges) for (name in Temporals.DURATION_FIELDS) case(TEMPORAL, "duration", "duration", name, x)
+        case(TEMPORAL, "duration", "duration", "seconds", Long.MAX_VALUE, "hours", 1L, "minutes", -60L)
+        case(TEMPORAL, "duration", "duration", "hours", 2562047788015216L, "seconds", -3600L)
+        case(TEMPORAL, "duration", "duration", "fortnights", 1L)
+        case(TEMPORAL, "duration", "duration", "days")
+        case(TEMPORAL, "null", "duration", "days", null)
+        case(TEMPORAL, "null", "duration", null, 1L)
 
         // drivine_trunc: whole numbers, and floats near a whole number, of every size.
         for (n in listOf(0L, 1L, -1L, Long.MAX_VALUE, Long.MIN_VALUE)) case(TRUNC, "trunc", n)

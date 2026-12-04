@@ -16,6 +16,7 @@ import org.drivine.cypher.sql.Temporal
 import org.drivine.cypher.sql.TemporalArithmeticFunction
 import org.drivine.cypher.sql.Temporals
 import org.drivine.cypher.store.SqliteCypherValues
+import org.drivine.cypher.store.SqliteFunctions
 import org.drivine.cypher.store.SqliteTimestamps
 import org.drivine.cypher.store.ValueLayout
 
@@ -56,6 +57,25 @@ internal object HostTemporalArithmetic {
             else -> return result.error("${TemporalArithmeticFunction.UNDEFINED} $operator, ${x.word} and ${y.word}")
         }
         result.text(CypherJson.writeValueAsString(ValueLayout.tag(kind, v)))
+    }
+
+    /**
+     * `drivine_temporal('duration', field, number, …)`: the canonical text of the duration of the fields, each a name of Cypher's
+     * (`years`, `quarters`, `months`, `weeks`, `days`, `hours`, `minutes`, `seconds`, `milliseconds`, `microseconds`,
+     * `nanoseconds`) then its number, a whole number or a float, worked out exactly in decimals as `Temporals.durationOfFields`
+     * works out a map the statement writes. Only the duration made is checked, failing by name where its length passes a Long
+     * ([Temporals.PAST_LONG]), never a sum of some of its fields on the way, so `{seconds: 9223372036854775807, hours: 1,
+     * minutes: -60}` is taken, as Neo4j takes it (#498). SQLite's whole numbers overflow to floats past a Long, so its SQL can't.
+     */
+    fun duration(args: HostArgs, count: Int, result: HostResult) {
+        require(count % 2 == 1) { "${SqliteFunctions.TEMPORAL}('duration', …) takes a number after each field's name, not ${count - 1} arguments." }
+        val fields = (1 until count step 2).associate { i ->
+            val name = args.text(i)!!
+            require(name in Temporals.DURATION_FIELDS) { "${SqliteFunctions.TEMPORAL}('duration', …) has no field $name." }
+            val number = side(args, i + 1)?.number ?: throw IllegalArgumentException("${SqliteFunctions.TEMPORAL}('duration', …) takes a number of $name.")
+            name to number
+        }
+        result.text(held(Temporals.durationOfFields(fields)))
     }
 
     private val Temporal?.moment get() = this != null && this != Temporal.DURATION
