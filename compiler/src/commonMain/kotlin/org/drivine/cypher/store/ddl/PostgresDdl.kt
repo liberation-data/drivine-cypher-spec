@@ -657,7 +657,8 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
          * text id marked apart from a temporal value or a number that reads alike (drivine-cypher-spec#391); 14 works out
          * `duration.between` and its units in the function of temporal arithmetic too, which every `+` and `-` of temporal values
          * calls (drivine-cypher-spec#448); 15 fails a duration the function works out whose length passes a 64-bit integer's
-         * seconds, as Neo4j fails it, and writes a duration's parts to 19 digits (drivine-cypher-spec#498).
+         * seconds, as Neo4j fails it, writes a duration's parts to 19 digits, and works its months out in numeric, never a
+         * double (drivine-cypher-spec#498).
          */
         const val VERSION = "drivine:15"
 

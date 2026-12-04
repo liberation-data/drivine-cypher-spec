@@ -998,9 +998,11 @@ class Temporals(
     /**
      * The duration text of the parts [parts], as Neo4j writes one: whole years and months, days, then hours,
      * minutes and seconds, each signed, and `PT0S` for none. A fraction of a month or a day goes to the parts
-     * below it, as Cypher's does: a month as 30.436875 days. Null where a part is null.
+     * below it, as Cypher's does: a month as 30.436875 days. Null where a part is null. The months are [TemporalSql.exact]: of
+     * whole numbers, as a map's fields give them, Postgres's `TRUNC` of them was a double, and the days and seconds summed with
+     * it too, so a map's seconds of 9223372036854775807 were 9223372036854780000 and failed as past a Long (#498).
      */
-    private fun text(parts: Parts, past: String? = null): String = shared(listOf(parts.months, parts.days, parts.seconds)) { (m0, d0, s0) ->
+    private fun text(parts: Parts, past: String? = null): String = shared(listOf(sql.exact(parts.months), parts.days, parts.seconds)) { (m0, d0, s0) ->
         val m = "${sql.trunc}($m0)"
         val d = "${sql.trunc}($d0 + ($m0 - ${sql.trunc}($m0)) * 30.436875)"
         // The seconds rounded to the nine places [number] writes before they are split, so a hair under a minute is no `59M60S`,

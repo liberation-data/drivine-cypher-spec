@@ -116,7 +116,7 @@ cases:
         cypher: "RETURN duration('PT-1.999999999S') * 4611686018427387905"
         error: true
       - cypher: "RETURN toString(duration('PT-1.999999999S') * 4611686018427387904)"
-        rows: [["PT-2562047786734191H-36M-29.572612096S"]]
+        rows: ["PT-2562047786734191H-36M-29.572612096S"]
 
   - name: "Adding durations"
     description: "A duration added to a moment lands on the month's last day if the day doesn't exist; durations add to each other."

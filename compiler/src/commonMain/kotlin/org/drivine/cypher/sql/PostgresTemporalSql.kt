@@ -121,6 +121,8 @@ class PostgresTemporalSql(
      */
     override fun truncatedQuotient(a: String, b: String) = "div(CAST($a AS numeric), $b)"
 
+    override fun exact(number: String) = "CAST($number AS numeric)"
+
     override fun matches(text: String, pattern: String) = "($text ~ $pattern)"
 
     override fun group(text: String, pattern: String, group: Int) = "(regexp_match($text, $pattern))[$group]"

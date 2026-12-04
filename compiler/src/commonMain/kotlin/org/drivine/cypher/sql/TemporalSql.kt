@@ -99,6 +99,12 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     /** The name of the function that cuts a number's fraction off, as `TRUNC` does. */
     open val trunc = "TRUNC"
 
+    /**
+     * The number [number] as one [trunc] keeps exact, and the sums it is in with it: see [Temporals.text]. Postgres's `TRUNC` of
+     * a whole number is of double precision, its preferred number type, which keeps 15 digits or so (#498).
+     */
+    open fun exact(number: String) = number
+
     /** [number] rounded half away from zero to [places] places, a number of the store's: see [Temporals.text]. */
     open fun round(number: String, places: Int) = "ROUND($number, $places)"
 

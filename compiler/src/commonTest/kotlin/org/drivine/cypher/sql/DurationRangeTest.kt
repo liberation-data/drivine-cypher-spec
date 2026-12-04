@@ -117,6 +117,30 @@ class DurationRangeTest {
         }
     }
 
+    // Postgres's TRUNC and FLOOR of a whole number are of double precision, its preferred number type, which keeps 15 digits or
+    // so: a duration's months as whole numbers, as a map's fields give them, made its seconds a double, so
+    // duration({seconds: s}) of s = 9223372036854775807 worked out became 9223372036854780000 seconds and failed as past a
+    // Long (#498). No TRUNC or FLOOR in the SQL of a duration is of whole numbers alone.
+    @Test
+    fun postgresTruncatesNoWholeNumberAsADouble() {
+        // Each TRUNC or FLOOR whose argument, to its closing parenthesis, is whole numbers and operators alone.
+        fun wholeNumbers(sql: String): String? = Regex("""(TRUNC|FLOOR)\(""").findAll(sql).map { call ->
+            var depth = 1
+            val end = (call.range.last + 1 until sql.length).first { i -> depth += mapOf('(' to 1, ')' to -1)[sql[i]] ?: 0; depth == 0 }
+            sql.substring(call.range.first, end + 1)
+        }.firstOrNull { Regex("""\w+\([0-9 *+()-]+\)""").matches(it) }
+        for (cypher in listOf(
+            "WITH 9223372036854775807 AS a RETURN toString(duration({seconds: a})) AS v",
+            "WITH 9223372036854775807 AS a RETURN toString(duration({months: 1, seconds: a})) AS v",
+            "RETURN toString(duration({seconds: 9223372036854775807})) AS v",
+            "WITH 'P1D' AS s RETURN toString(duration(s) * 2) AS v",
+        )) {
+            val sql = (CypherCompiler.compile(Store.POSTGRES, GraphOptions("g"), cypher) as Compiled).sql
+            assertEquals(null, wholeNumbers(sql), cypher)
+        }
+        assertEquals(null, wholeNumbers(TemporalArithmeticFunction.postgres("g")))
+    }
+
     // The SQL each store's duration is made by tests its length, and fails it by name, where the statement can fail as it runs:
     // inline, or within the function a statement calls, Postgres's of temporal arithmetic and SQLite's host function, which
     // works it out and tests it in decimals.
