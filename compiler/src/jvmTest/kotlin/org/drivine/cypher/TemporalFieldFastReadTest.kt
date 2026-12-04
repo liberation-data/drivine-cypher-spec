@@ -73,7 +73,8 @@ class TemporalFieldFastReadTest {
     fun `a stored moment moved by a duration the statement writes reads an ordinary one as it is on Postgres, and parses no duration`() {
         for (duration in listOf("P1DT2H", "P1M", "-PT0.5S", "PT0.000000001S")) for (sign in listOf("+", "-")) {
             val cypher = "MATCH (n:N) RETURN n.at $sign duration('$duration')"
-            val sql = PostgresCypherCompiler("g").compile(cypher).sql
+            // Inline, as the store's function of temporal arithmetic holds it, which a statement calls (drivine-cypher-spec#448).
+            val sql = PostgresCypherCompiler("g").apply { inlineTemporalArithmetic = true }.compile(cypher).sql
             // Of a date, and a local and a zoned moment.
             assertEquals(3, branches(sql).size, "$cypher: $sql")
             for (branch in branches(sql)) {

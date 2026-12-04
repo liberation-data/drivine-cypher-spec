@@ -141,9 +141,9 @@ class VectorAmongAfterTest {
             |  WITH n, _next, _score
             |  ORDER BY _score DESC, _next
             |  LIMIT ${'$'}_cy_vec3
-            |  RETURN collect({id: n.id, score: _score}) AS near
+            |  RETURN collect({id: n.id, pos: _next, score: _score}) AS near
             |}
-            |RETURN {seed: _seedId, near: near} AS row
+            |RETURN {seed: _seedId, pos: _pos, near: near} AS row
         """.trimMargin(),
         SearchStore.MEMGRAPH to """
             |WITH ${'$'}_cy_vec1 AS _ids
@@ -156,36 +156,44 @@ class VectorAmongAfterTest {
             |  UNWIND range(_pos + 1, size(_ids) - 1) AS _next
             |  WITH seed, _next, _ids[_next] AS _nextId
             |  MATCH (n:Doc)
-            |  WHERE n.id = _nextId AND n.embedding IS NOT NULL AND any(_x IN n.embedding WHERE _x <> 0) AND size(n.embedding) = size(seed.embedding)
+            |  WHERE n.id = _nextId AND n <> seed AND n.embedding IS NOT NULL AND any(_x IN n.embedding WHERE _x <> 0) AND size(n.embedding) = size(seed.embedding)
             |  WITH n, _next, (1.0 + vector_search.cosine_similarity(seed.embedding, n.embedding)) / 2.0 AS _score
             |  WHERE _score >= ${'$'}_cy_vec2
             |  WITH n, _next, _score
             |  ORDER BY _score DESC, _next
             |  LIMIT ${'$'}_cy_vec3
-            |  RETURN collect({id: n.id, score: _score}) AS near
+            |  RETURN collect({id: n.id, pos: _next, score: _score}) AS near
             |}
-            |RETURN {seed: _seedId, near: near} AS row
+            |RETURN {seed: _seedId, pos: _pos, near: near} AS row
         """.trimMargin(),
         SearchStore.FALKORDB to """
             |WITH ${'$'}_cy_vec1 AS _ids
             |UNWIND range(0, size(_ids) - 1) AS _pos
-            |WITH _ids, _pos, _ids[_pos] AS _seedId
+            |WITH _pos, _ids[_pos] AS _seedId
+            |MATCH (n:Doc)
+            |WHERE n.id = _seedId AND n.embedding IS NOT NULL AND toJSON(n.embedding) =~ '.*[1-9].*'
+            |WITH DISTINCT _pos
+            |ORDER BY _pos
+            |WITH collect(_pos) AS _kept
+            |WITH _kept, ${'$'}_cy_vec1 AS _ids
+            |UNWIND _kept AS _pos
+            |WITH _kept, _ids, _pos, _ids[_pos] AS _seedId
             |MATCH (seed:Doc)
             |WHERE seed.id = _seedId AND seed.embedding IS NOT NULL
             |CALL {
-            |  WITH seed, _pos, _ids
-            |  UNWIND range(_pos + 1, size(_ids) - 1) AS _next
+            |  WITH seed, _pos, _kept, _ids
+            |  UNWIND [_at IN _kept WHERE _at > _pos] AS _next
             |  WITH seed, _next, _ids[_next] AS _nextId
             |  MATCH (n:Doc)
-            |  WHERE n.id = _nextId AND n.embedding IS NOT NULL
+            |  WHERE n.id = _nextId AND n <> seed AND n.embedding IS NOT NULL
             |  WITH n, _next, 1.0 - vec.cosineDistance(seed.embedding, n.embedding) / 2.0 AS _score
             |  WHERE _score >= ${'$'}_cy_vec2
             |  WITH n, _next, _score
             |  ORDER BY _score DESC, _next
             |  LIMIT ${'$'}_cy_vec3
-            |  RETURN collect({id: n.id, score: _score}) AS near
+            |  RETURN collect({id: n.id, pos: _next, score: _score}) AS near
             |}
-            |RETURN {seed: _seedId, near: near} AS row
+            |RETURN {seed: _seedId, pos: _pos, near: near} AS row
         """.trimMargin(),
     )
 
@@ -225,6 +233,10 @@ class VectorAmongAfterTest {
             // An embedding of no length has no cosine, and Neo4j's and Memgraph's functions refuse one; Euclidean measures it.
             val length = "any(_x IN n.embedding WHERE _x <> 0)"
             assertEquals(similarity == SimilarityFunction.COSINE && store != SearchStore.FALKORDB, length in cypher, "${store.id} ${similarity.name}")
+            // FalkorDB tells one by the stored vector's text, once for each root and at no pair (#409).
+            val text = "toJSON(n.embedding) =~ '.*[1-9].*'"
+            assertEquals(if (similarity == SimilarityFunction.COSINE && store == SearchStore.FALKORDB) 1 else 0, cypher.split("toJSON(").size - 1, "${store.id} ${similarity.name}:\n$cypher")
+            if (text in cypher) assertTrue(cypher.indexOf(text) < cypher.indexOf("WITH DISTINCT _pos\nORDER BY _pos\nWITH collect(_pos) AS _kept\n"), cypher)
             // Each engine's function refuses two sizes; FalkorDB can't tell a stored vector's size.
             assertEquals(store != SearchStore.FALKORDB, "size(n.embedding) = size(seed.embedding)" in cypher, store.id)
         }
@@ -236,8 +248,15 @@ class VectorAmongAfterTest {
         // through a variable bound once 2.3 s (liberation-data/drivine-cypher-spec#415).
         for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) for (neighbours in listOf(AmongNeighbours.After, AmongNeighbours.All)) {
             val cypher = plan(store, request(neighbours = neighbours)).cypher!!
-            assertTrue(cypher.startsWith("WITH \$_cy_vec1 AS _ids\n") && cypher.split("\$_cy_vec1").size == 2, "${store.id} $neighbours:\n$cypher")
-            val imports = if (store == SearchStore.NEO4J) "CALL (seed, _pos, _ids) {" else "CALL {\n  WITH seed, _pos, _ids\n"
+            // Twice on FalkorDB, as the roots kept come first, each time as one row: never at a root or a pair.
+            val reads = cypher.split("\$_cy_vec1").size - 1
+            val read = cypher.split("\$_cy_vec1 AS _ids\n").size - 1
+            assertTrue(cypher.startsWith("WITH \$_cy_vec1 AS _ids\n") && reads == read && reads == (if (store == SearchStore.FALKORDB) 2 else 1), "${store.id} $neighbours:\n$cypher")
+            val imports = when (store) {
+                SearchStore.NEO4J -> "CALL (seed, _pos, _ids) {"
+                SearchStore.MEMGRAPH -> "CALL {\n  WITH seed, _pos, _ids\n"
+                else -> "CALL {\n  WITH seed, _pos, _kept, _ids\n"
+            }
             assertTrue(imports in cypher && "  WITH seed, _next, _ids[_next] AS _nextId\n" in cypher, "${store.id} $neighbours:\n$cypher")
         }
     }
@@ -247,6 +266,9 @@ class VectorAmongAfterTest {
         for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) {
             val cypher = plan(store, request(labels = listOf("Doc", "Chunk"))).cypher!!
             assertTrue("MATCH (seed:Doc:Chunk)\n" in cypher && "  MATCH (n:Doc:Chunk)\n" in cypher, "${store.id}:\n$cypher")
+            // A name's own line break and spaces are kept in each MATCH, FalkorDB's that keeps the ids first among them.
+            val broken = plan(store, request(labels = listOf("Do\n                   c"))).cypher!!
+            assertEquals(if (store == SearchStore.FALKORDB) 3 else 2, broken.split(":`Do\n                   c`)").size - 1, "${store.id}:\n$broken")
         }
     }
 
@@ -255,7 +277,7 @@ class VectorAmongAfterTest {
         // The later roots alone are measured, so a root whose nearest all come before it still keeps its topK after it.
         for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) {
             val cypher = plan(store, request()).cypher!!
-            assertTrue(cypher.indexOf("UNWIND range(_pos + 1, size(_ids) - 1) AS _next") in 0 until cypher.indexOf("LIMIT \$_cy_vec3"), cypher)
+            assertTrue(cypher.indexOf(if (store == SearchStore.FALKORDB) "UNWIND [_at IN _kept WHERE _at > _pos] AS _next" else "UNWIND range(_pos + 1, size(_ids) - 1) AS _next") in 0 until cypher.indexOf("LIMIT \$_cy_vec3"), cypher)
         }
         // On Postgres each root's own LIMIT cuts it; on Oracle and SQLite each pair is numbered within its root, and cut by place.
         for (store in listOf(SearchStore.POSTGRES, SearchStore.ORACLE, SearchStore.SQLITE)) {
@@ -271,7 +293,8 @@ class VectorAmongAfterTest {
         for (store in SearchStore.entries) for (searchK in listOf(null, 20)) {
             val repeated = request(searchK = searchK).let { it.copy(among = it.among!!.copy(ids = listOf("a", "b", "a", "c", "b"))) }
             val planned = plan(store, repeated)
-            assertEquals(plan(store, request(searchK = searchK)), planned, "${store.id} $searchK")
+            assertEquals(plan(store, request(searchK = searchK)).copy(places = planned.places), planned, "${store.id} $searchK")
+            assertEquals(if (store.graphEngine) listOf(0, 1, 0, 2, 1) else null, planned.places, "${store.id} $searchK")
             assertEquals(listOf("a", "b", "c"), planned.parameters["_cy_vec1"], "${store.id} $searchK")
         }
     }
@@ -291,7 +314,7 @@ class VectorAmongAfterTest {
             val planned = plan(store, request(searchK = 20))
             val cypher = planned.cypher!!
             assertTrue(cypher.startsWith("WITH \$_cy_vec1 AS _ids\nUNWIND range(0, size(_ids) - 1) AS _pos\nWITH _pos, _ids[_pos] AS _seedId\n"), cypher)
-            assertTrue("collect(CASE WHEN _place > _pos AND _score >= \$_cy_vec3 THEN {id: n.id, score: _score} END) AS _near\nRETURN {seed: _seedId, near: _near[0..\$_cy_vec4]} AS row" in cypher, cypher)
+            assertTrue("collect(CASE WHEN _score IS NOT NULL AND _place > _pos AND _score >= \$_cy_vec3 THEN {id: n.id, pos: _place, score: _score} END) AS _near\nRETURN {seed: _seedId, pos: _pos, near: _near[0..\$_cy_vec4]} AS row" in cypher, cypher)
             assertEquals(20, planned.indexK, store.id)
             assertEquals(1, planned.warnings.size, store.id)
             assertTrue("pairs can be missed" in planned.warnings.single() && "nearest 20" in planned.warnings.single(), planned.warnings.single())

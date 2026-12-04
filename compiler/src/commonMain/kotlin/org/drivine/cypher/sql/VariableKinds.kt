@@ -18,15 +18,22 @@ import org.drivine.cypher.ast.SetItem
  *
  * Only a kind the statement fixes is known: a pattern's node, relationship, variable-length relationship or path, a value
  * written, and a variable a `WITH` passes on as it is; and, for `size()` alone, an item an `UNWIND` gives of a list
- * written of maps, and a map projection a `WITH` binds (see [Kind.SIZED_MAP]). Any other value (a property, a parameter, any other unwound item, a
- * function's result) may be of any kind, and is never refused here as being of another: what it is used as is left to
- * the compiler, as before.
+ * written of maps, and a map projection a `WITH` binds (see [Kind.SIZED_MAP]); and, for a text key alone, a temporal value the
+ * statement makes and an item an `UNWIND` gives of a list written of texts (see [Kind.TEMPORAL]). Any other value (a property,
+ * a parameter, any other unwound item, any other function's result) may be of any kind, and is never refused here as being of
+ * another: what it is used as is left to the compiler, as before.
  *
  * [aggregates] is the compiler's test of whether an expression aggregates, outside a nested query of its own, passed in
  * as [Aggregates] has it: after a `WITH` or a `RETURN` that groups, what its `ORDER BY` reads is not what it reads after one
- * that does not.
+ * that does not. [textGiven] is whether the statement's parameter of a name is given a text, so a key given as one is
+ * known to be a text ([textKey]). [noMapGiven] is what the parameter of a name is given as, in words, where that is no map and
+ * not null, so that `SET n = $p` of it is refused ([noMap]).
  */
-internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
+internal class VariableKinds(
+    private val aggregates: (Expression) -> Boolean,
+    private val textGiven: (String) -> Boolean = { false },
+    private val noMapGiven: (String) -> String? = { null },
+) {
 
     /** A kind of variable: see [VariableKinds]. [noun] names a variable of it, as a message does; a value's kind is named as in [Value.Known]. */
     private enum class Kind(val noun: String) {
@@ -40,6 +47,16 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
          * value to all else ([fits], [stored]).
          */
         SIZED_MAP("a map"),
+
+        /**
+         * A temporal value the statement makes: a temporal function's value, a `WITH` that binds one, or an item an `UNWIND`
+         * gives of a list written of them. Neo4j refuses a text key of it when it plans the statement
+         * (liberation-data/drivine-cypher-spec#484), and `SET n = x` of it (#485, [noMap]); it is any value to all else ([fits]).
+         */
+        TEMPORAL("a temporal value"),
+
+        /** An item an `UNWIND` gives of a list written of texts, a text to a key of a temporal value ([textKey]) and to `SET n = x` ([noMap]), and any value to all else ([fits]). */
+        UNWOUND_TEXT("a text"),
 
         /** Any kind at all: a value whose kind the statement leaves open. */
         ANY("a value"),
@@ -146,7 +163,14 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
                     if (clause.variable !in current.shadowing && current[clause.variable] != null && clause.variable !in current.dropped) throw redeclared(clause.variable)
                     current[clause.variable] = (clause.list as? Expression.ListLiteral)?.items
                         ?.takeIf { items -> items.isNotEmpty() && items.all { it is Expression.MapLiteral || it is Expression.MapProjection } }
-                        ?.let { Kind.SIZED_MAP } ?: Kind.ANY
+                        ?.let { Kind.SIZED_MAP }
+                        ?: (clause.list as? Expression.ListLiteral)?.items?.takeIf { it.isNotEmpty() }?.let { items ->
+                            when {
+                                items.all { temporal(it, current) } -> Kind.TEMPORAL
+                                items.all { (it as? Expression.Literal)?.value is String } -> Kind.UNWOUND_TEXT
+                                else -> null
+                            }
+                        } ?: Kind.ANY
                 }
                 is Clause.With -> {
                     // An item that passes a variable on as it is, WITH m1, binds nothing again.
@@ -233,6 +257,24 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
     }
 
     companion object {
+        /** How a refusal of a value that all of a node's or a relationship's properties are set from starts ([noMap]): `SqlCypherCompiler.NO_MAP`'s words. */
+        const val NO_MAP = "All the properties of a node or a relationship are set from a map, a node or a relationship"
+
+        /** The kinds a variable is bound as that are no map, node or relationship, which `SET n = x` of it is refused for ([noMap]). */
+        private val NO_MAPS = setOf(
+            Kind.INTEGER, Kind.FLOAT, Kind.TEXT, Kind.BOOLEAN, Kind.LIST, Kind.TEMPORAL, Kind.UNWOUND_TEXT, Kind.PATH, Kind.RELATIONSHIPS,
+        )
+
+        /** Functions whose value is never a map, node or relationship, as Neo4j types them: a text's, a number's, a list's or an id's. */
+        private val NO_MAP_FUNCTIONS = setOf(
+            "toupper", "tolower", "trim", "ltrim", "rtrim", "btrim", "replace", "substring", "left", "right", "reverse", "split",
+            "tostring", "tostringornull", "tointeger", "tointegerornull", "tofloat", "tofloatornull", "toboolean", "tobooleanornull",
+            "size", "length", "abs", "ceil", "floor", "round", "sign", "sqrt", "exp", "log", "log10", "rand", "pi", "e",
+            "id", "elementid", "type", "labels", "keys", "range", "nodes", "relationships", "char_length", "character_length",
+            "normalize", "lower", "upper", "tail", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "degrees", "radians",
+            "isempty", "isnan", "exists", "randomuuid", "timestamp", "valuetype",
+        )
+
         /**
          * The variables of the row, of [names], that the query [clauses] of [call] imports, as Neo4j has it: those its brackets
          * name, `CALL (a, b) { … }`, or each with `CALL (*) { … }`; with no brackets, those its leading `WITH` names as they are,
@@ -320,7 +362,29 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
         is Expression.ListLiteral -> Kind.LIST
         is Expression.MapLiteral -> Kind.MAP
         is Expression.MapProjection -> Kind.SIZED_MAP
+        is Expression.Function -> if (temporal(expression, scope)) Kind.TEMPORAL else Kind.ANY
         else -> Kind.ANY
+    }
+
+    /**
+     * Whether the statement makes [expression] a temporal value, as Neo4j types it when it plans the statement: a temporal
+     * function's value, a variable bound to one ([Kind.TEMPORAL]), an item of a list written of them, or an entry of a map
+     * written that holds one. One that only may be, as a `coalesce()`'s or an item unwound beside values of other kinds, is not.
+     */
+    private fun temporal(expression: Expression, scope: Scope): Boolean = when (expression) {
+        is Expression.Function -> expression.name.lowercase().let { Temporal.ofFunction(it) != null || it.removeSuffix(".truncate").let { kind -> kind != it && Temporal.ofFunction(kind) != null } }
+        is Expression.Variable -> scope[expression.name] == Kind.TEMPORAL
+        is Expression.Index -> (expression.subject as? Expression.ListLiteral)?.items?.let { items -> items.isNotEmpty() && items.all { temporal(it, scope) } } == true
+        is Expression.Property -> (expression.subject as? Expression.MapLiteral)?.entries?.firstOrNull { it.first == expression.key }?.let { temporal(it.second, scope) } == true
+        else -> false
+    }
+
+    /** Whether the statement makes [key] a text: a text written, a variable bound to one, or a parameter given one ([textGiven]). */
+    private fun textKey(key: Expression, scope: Scope): Boolean = when (key) {
+        is Expression.Literal -> key.value is String
+        is Expression.Parameter -> textGiven(key.name)
+        is Expression.Variable -> scope[key.name].let { it == Kind.TEXT || it == Kind.UNWOUND_TEXT }
+        else -> false
     }
 
     /**
@@ -415,7 +479,8 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
 
     /** Whether a variable bound as [bound] may be used where a pattern takes [kind]. */
     private fun fits(bound: Kind, kind: Kind) =
-        bound == kind || bound == Kind.ANY || bound == Kind.SIZED_MAP || (kind == Kind.RELATIONSHIPS && bound == Kind.LIST)
+        bound == kind || bound == Kind.ANY || bound == Kind.SIZED_MAP || bound == Kind.TEMPORAL || bound == Kind.UNWOUND_TEXT ||
+            (kind == Kind.RELATIONSHIPS && bound == Kind.LIST)
 
     private fun conflict(variable: String, bound: Kind, used: Kind) =
         CompilerException("$variable is ${bound.noun}, and is used as ${used.noun}: a variable is of one kind, as in Neo4j.")
@@ -806,9 +871,57 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
     private fun notProperty(what: String) =
         CompilerException("A property is a number, a text, a truth value, a temporal value or a list of them, not $what, as in Neo4j.")
 
-    /** Refuses each entry of [properties], a map written of the properties a write makes or sets, as [stored] refuses a property. */
+    /**
+     * Refuses each entry of [properties], a map written of the properties a write makes or sets, as [stored] refuses a property;
+     * and [properties] whole where the statement makes it no map, as Neo4j refuses it when it plans the statement
+     * (liberation-data/drivine-cypher-spec#485): `SET n = 'text'`, `SET n += n.k`, `SET n = date()`, `CREATE (n $p)` of a
+     * parameter given a list. Stored, it took the place of every property. A value only the row tells is tested as it is written.
+     */
     private fun properties(properties: Expression, scope: Scope) {
         if (properties is Expression.MapLiteral) properties.entries.forEach { stored(it.second, scope) }
+        noMap(properties, scope)?.let { throw CompilerException("$NO_MAP, not $it, as in Neo4j.") }
+    }
+
+    /**
+     * What [expression] is where the statement makes it no map, node or relationship, as Neo4j types it when it plans the
+     * statement, in words: a value written, a parameter given ([noMapGiven]), a property of a node or a relationship, which holds
+     * no map, a variable bound to a value of another kind, an operator's value, a temporal or other function's of a fixed kind,
+     * a list made, and a `CASE` or a `coalesce()` each of whose values is one ([coalesced]). Null where it may be a map, or null,
+     * which is left to the write (#485): null written, an item unwound but of a list written of texts or of temporal values, a key of a row, `head()`'s. Neo4j refuses a property of
+     * a node or a relationship, which holds no map, when it plans, of no row too: `MATCH (n:None) SET n += n.k` (measured).
+     */
+    private fun noMap(expression: Expression, scope: Scope): String? = when (expression) {
+        is Expression.Literal -> if (expression.value == null) null else kindOf(expression, scope).takeUnless { it == Kind.ANY }?.noun ?: "a value of another kind"
+        is Expression.Parameter -> noMapGiven(expression.name)
+        is Expression.Variable -> scope[expression.name]?.takeIf { it in NO_MAPS }?.noun
+        is Expression.Property -> when (val subject = expression.subject) {
+            is Expression.Variable -> if (scope[subject.name] == Kind.NODE || scope[subject.name] == Kind.RELATIONSHIP) "a property" else null
+            is Expression.MapLiteral -> subject.entries.lastOrNull { it.first == expression.key }?.let { noMap(it.second, scope) }
+            else -> null
+        }
+        is Expression.ListLiteral, is Expression.ListComprehension, is Expression.PatternComprehension, is Expression.Slice -> Kind.LIST.noun
+        is Expression.Binary, is Expression.Unary, is Expression.HasLabels, is Expression.Quantifier, is Expression.Exists,
+        is Expression.PatternPredicate, is Expression.Subquery -> "an operator's value"
+        is Expression.Function -> expression.name.lowercase().let { name ->
+            when {
+                temporal(expression, scope) -> Kind.TEMPORAL.noun
+                name == "coalesce" -> coalesced(expression.arguments, scope)
+                name in NO_MAP_FUNCTIONS -> "${expression.name}()'s value"
+                else -> null
+            }
+        }
+        is Expression.Case -> expression.otherwise?.let { coalesced(expression.alternatives.map { it.second } + it, scope) }
+        else -> null
+    }
+
+    /**
+     * What [values] are, the values of a `coalesce()` or a `CASE`, where each is no map ([noMap]). Null where one is null
+     * written, or a `CASE` has no `ELSE`: Neo4j types the whole as any value then, and runs `MATCH (n:None) SET n =
+     * coalesce(null, 'text')` of no row, so it is left to the write.
+     */
+    private fun coalesced(values: List<Expression>, scope: Scope): String? {
+        val kinds = values.map { noMap(it, scope) ?: return null }
+        return kinds.distinct().singleOrNull() ?: kinds.firstOrNull()?.let { "a value of another kind" }
     }
 
     /**
@@ -838,6 +951,10 @@ internal class VariableKinds(private val aggregates: (Expression) -> Boolean) {
             is Expression.Index -> {
                 expression(expression.subject, scope)
                 expression(expression.index, scope)
+                // A temporal value is no map, a node or a relationship: Neo4j refuses a text key of it (liberation-data/drivine-cypher-spec#484).
+                if (temporal(expression.subject, scope) && textKey(expression.index, scope)) {
+                    throw CompilerException("A temporal value is not a map, a node or a relationship, and has no key, as in Neo4j: read its parts by name, as d.days.")
+                }
             }
             is Expression.Slice -> listOfNotNull(expression.subject, expression.from, expression.to).forEach { expression(it, scope) }
             is Expression.Function -> {

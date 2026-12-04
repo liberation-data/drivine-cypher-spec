@@ -1,6 +1,7 @@
 package org.drivine.cypher.store
 
 import com.ionspin.kotlin.bignum.decimal.BigDecimal
+import com.ionspin.kotlin.bignum.integer.BigInteger
 import org.drivine.DrivineInternalApi
 import org.drivine.cypher.CompilerException
 import org.drivine.cypher.api.Store
@@ -13,7 +14,9 @@ import org.drivine.cypher.json.FloatNode
 import org.drivine.cypher.json.JsonNode
 import org.drivine.cypher.json.JsonNodeFactory
 import org.drivine.cypher.json.ObjectNode
+import org.drivine.cypher.json.TemporalValue
 import org.drivine.cypher.json.jvmDoubleText
+import org.drivine.cypher.json.platformOwn
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.formatted
 
@@ -80,17 +83,47 @@ object StoreValues {
 
     /**
      * Why [store] refuses to write [value], a value or its tree, for a float in it, at any depth, that its JSON holds as no
-     * number: Postgres's NaN and the infinities, SQLite's NaN. Null where it holds them all, as Oracle does.
+     * number: Postgres's NaN and the infinities, SQLite's NaN. Null where it holds them all, as Oracle does. A value of the
+     * application's own class is what [encoder] writes it as.
      */
-    internal fun nonFiniteRefusal(store: Store, value: Any?): String? = when (store) {
-        Store.POSTGRES -> if (holdsNonFinite(value)) NON_FINITE_WRITE.formatted("NaN or an infinity", "Postgres's `jsonb`") else null
-        Store.SQLITE -> if (holdsNonFinite(value, Double::isNaN)) NON_FINITE_WRITE.formatted("NaN", "SQLite's JSON") else null
+    internal fun nonFiniteRefusal(store: Store, value: Any?, encoder: CypherEncoder? = null): String? = when (store) {
+        Store.POSTGRES -> if (holdsNonFinite(value, encoder)) NON_FINITE_WRITE.formatted("NaN or an infinity", "Postgres's `jsonb`") else null
+        Store.SQLITE -> if (holdsNonFinite(value, encoder, Double::isNaN)) NON_FINITE_WRITE.formatted("NaN", "SQLite's JSON") else null
         Store.ORACLE -> null
     }
 
     /**
-     * Whether [value], a value as the caller gave it or its tree, is or holds a float that is [nonFinite], at any depth: by
-     * default NaN or an infinity.
+     * Whether [value], a value as the caller gave it, is or holds as [encoder] writes it a float that is [nonFinite], at any
+     * depth: by default NaN or an infinity. A value of the platform's own classes is read as it is, which makes no tree; one
+     * that holds any other, an object of the application's that only the encoder knows is a float or holds one, is read as the
+     * tree the statement binds (#334). One the encoder can't write holds none here: it fails where it is written, and a
+     * parameter the statement never reads is not.
+     */
+    internal fun holdsNonFinite(value: Any?, encoder: CypherEncoder?, nonFinite: (Double) -> Boolean = { !it.isFinite() }): Boolean {
+        if (encoder == null || own(value)) return holdsNonFinite(value, nonFinite)
+        val tree = try {
+            CypherJson.valueToTree(value, encoder)
+        } catch (e: Throwable) {
+            // A StackOverflowError too, which common Kotlin doesn't name: drivine4j's encoder makes no tree of raw JSON (Jackson's
+            // `@JsonRawValue`) but fails so, though it writes its text, which is what SQLite binds.
+            return holdsNonFinite(value, nonFinite)
+        }
+        return holdsNonFinite(tree, nonFinite)
+    }
+
+    /** Whether [value] is, and holds at any depth, only what the compiler and every host write alike: see [holdsNonFinite]. */
+    internal fun own(value: Any?): Boolean = when (value) {
+        null, is String, is Boolean, is Int, is Long, is Double, is Float, is Short, is Byte, is Char, is JsonNode, is TemporalValue,
+        is BigInteger, is BigDecimal, is ByteArray, is ShortArray, is IntArray, is LongArray, is DoubleArray, is FloatArray, is BooleanArray -> true
+        is Map<*, *> -> platformOwn(value) && value.values.all(::own)
+        is Iterable<*> -> platformOwn(value) && value.all(::own)
+        is Array<*> -> value.all(::own)
+        else -> platformOwn(value)
+    }
+
+    /**
+     * Whether [value], a value of the platform's own classes or its tree, is or holds a float that is [nonFinite], at any depth:
+     * by default NaN or an infinity.
      */
     internal fun holdsNonFinite(value: Any?, nonFinite: (Double) -> Boolean = { !it.isFinite() }): Boolean = when (value) {
         is Double -> nonFinite(value)
@@ -152,7 +185,7 @@ object StoreValues {
      * [SqliteCypherValues.NAN], as a statement given one reads it. A statement that writes refuses NaN first.
      */
     internal fun sqlite(value: Any?, encoder: CypherEncoder?): String =
-        if (!holdsNonFinite(value)) CypherJson.writeValueAsString(value, encoder = encoder)
+        if (!holdsNonFinite(value, encoder)) CypherJson.writeValueAsString(value, encoder = encoder)
         else SqliteCypherValues.write(CypherJson.valueToTree(value, encoder))
 
     /**

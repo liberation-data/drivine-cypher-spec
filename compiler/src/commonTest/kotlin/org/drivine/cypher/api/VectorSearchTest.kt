@@ -203,7 +203,7 @@ class VectorSearchTest {
         val repeated = request().copy(among = VectorAmong(listOf("a", "b", "a"), "id"))
         for (store in SearchStore.entries) {
             val plan = plan(store, repeated)
-            assertEquals(plan(store, repeated.copy(among = VectorAmong(listOf("a", "b"), "id"))), plan, store.id)
+            assertEquals(plan(store, repeated.copy(among = VectorAmong(listOf("a", "b"), "id"))).copy(places = plan.places), plan, store.id)
             assertTrue(listOf("a", "b") in plan.parameters.values, "${store.id}: ${plan.parameters}")
         }
     }
@@ -267,7 +267,7 @@ class VectorSearchTest {
         val vector = "\"vector\": {$base, \"similarity\": \"COSINE\"}"
         for (other in listOf("\"cypher\": \"RETURN 1\"", "\"search\": {}", "\"searchIndex\": {}", "\"settings\": {}")) {
             val request = "{\"store\": \"postgres\", \"graph\": {\"name\": \"g\"}, $vector, $other}"
-            assertEquals("{\"error\":\"A request gives one of cypher, search, searchIndex, vector, settings, fragment, read, temporalKey, layout, expand, write, rewrite, storeStatements, schemaPlan, idSql and migrate.\"}", CompileJson.compile(request), request)
+            assertEquals("{\"error\":\"A request gives one of cypher, search, searchIndex, vector, settings, fragment, read, temporalKey, layout, expand, write, rewrite, storeStatements, schemaPlan, idSql, migrate and bulkStatements.\"}", CompileJson.compile(request), request)
         }
         // A SQL store's search names its graph; a graph engine's needs none.
         assertTrue(CompileJson.compile("{\"store\": \"oracle\", \"vector\": {$base, \"similarity\": \"COSINE\"}}").contains("gives its graph"))

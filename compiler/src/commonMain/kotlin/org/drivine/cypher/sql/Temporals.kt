@@ -1098,9 +1098,13 @@ class Temporals(
         text(Parts(sql.quotient(p.months, k), sql.quotient(p.days, k), sql.quotient(p.seconds, k)))
     }
 
-    /** The canonical duration text of the duration text [text]: null where it is none. */
+    /**
+     * The canonical duration text of the duration text [text]: null where it is none. One whose seconds run to more than nine
+     * places, which Neo4j fails to parse, fails by name ([PAST_NANOS]) where the statement can fail as it runs (#491).
+     */
     fun duration(text: String): String = shared(listOf(text)) { (t) ->
-        "CASE WHEN ${isKind(t, Temporal.DURATION)} THEN ${if (sql.exactTime) exactCanonical(t) else text(parts(t))} END"
+        val past = refuse?.let { refusing -> "WHEN ${sql.matches(t, literal(sql.regex(PAST_NANOS_PATTERN)))} THEN ${refusing(PAST_NANOS, t)} " }.orEmpty()
+        "CASE ${past}WHEN ${isKind(t, Temporal.DURATION)} THEN ${if (sql.exactTime) exactCanonical(t) else text(parts(t))} END"
     }
 
     /**
@@ -1269,6 +1273,12 @@ class Temporals(
             "millisecondsOfSecond", "microsecondsOfSecond", "nanosecondsOfSecond",
         )
 
+        /** What a duration whose seconds run past the nanosecond fails with, then its text (#491). */
+        const val PAST_NANOS = "A duration's seconds to more than nine places is no duration, as Neo4j holds a duration to the nanosecond (#491):"
+
+        /** A duration text whose seconds run to more than nine places, as [pastNanoseconds] tells one. */
+        const val PAST_NANOS_PATTERN = "[.][0-9]{10,}S$"
+
         /** Why a temporal value whose fraction of a second goes past the microsecond fails: see `held`. */
         const val SUB_MICRO = "A fraction of a second past the microsecond isn't kept by the store's time, so isn't worked out yet (drivine4j#421, drivine-cypher-spec#246):"
 
@@ -1310,7 +1320,8 @@ class Temporals(
          * value the statement writes: null where the text is of no temporal kind.
          */
         fun canonical(text: String, kind: Temporal): String? {
-            if (kind == Temporal.DURATION) return if (Temporal.DURATION.regex.matches(text)) canonicalDuration(text) else null
+            // A duration's seconds to more than nine places, which Neo4j fails to parse, is none (#491).
+            if (kind == Temporal.DURATION) return if (Temporal.DURATION.regex.matches(text) && !pastNanoseconds(text)) canonicalDuration(text) else null
             // A year past 9999, or before -9999, as ISO 8601 and Neo4j write one, signed (`+999999999-12-31`): read as the year of the
             // same place in the Gregorian calendar's 400-year cycle, which has the same days, and written back with its own.
             EXTENDED_YEAR.find(text)?.let { found ->
@@ -1449,6 +1460,39 @@ class Temporals(
             val year = isoYear(date.year.toLong())
             return "$year-${date.month.number.toString().padStart(2, '0')}-${date.day.toString().padStart(2, '0')}"
         }
+
+        /**
+         * Whether the duration text [text] writes its seconds to more than nine places, as `PT0.0000000001S`: Neo4j holds a
+         * duration to the nanosecond and fails to parse such a text, where a fraction of a larger unit (`P0.0000000001D`) is
+         * worked out to the seconds it is (#491).
+         */
+        fun pastNanoseconds(text: String): Boolean =
+            Temporal.DURATION.regex.matchEntire(text)?.groupValues?.get(16)?.substringAfter('.', "")?.let { it.length > 9 } ?: false
+
+        /**
+         * Whether the canonical duration text [canonical] is longer than a duration can be: Neo4j refuses one whose length in
+         * whole seconds, a month as [MONTH_SECONDS] of them and a day as 86400, passes a 64-bit integer either way, each product
+         * and each sum on the way checked, the days' added to the months' before the seconds, so days alone past it are refused
+         * though negative seconds would bring it back (#491, as cypher-shell 2026.10.1 was recorded giving it).
+         */
+        fun pastLongLength(canonical: String): Boolean {
+            val (months, days, seconds) = durationParts(canonical)
+            val min = BigDecimal.fromLong(Long.MIN_VALUE)
+            val max = BigDecimal.fromLong(Long.MAX_VALUE)
+            fun past(value: BigDecimal) = value < min || value > max
+            // As Neo4j's DurationValue works it out, each step checked: months and days times their seconds, the days' added to
+            // the months', then the whole seconds, the nanoseconds left out (a duration's seconds are floored, its nanoseconds
+            // from 0 up).
+            val wholeSeconds = seconds.roundToDigitPositionAfterDecimalPoint(0, com.ionspin.kotlin.bignum.decimal.RoundingMode.FLOOR)
+            val ofMonths = months * BigDecimal.fromLong(MONTH_SECONDS)
+            val ofDays = days * BigDecimal.fromInt(86400)
+            if (past(months) || past(days) || past(wholeSeconds) || past(ofMonths) || past(ofDays)) return true
+            val monthsAndDays = ofDays + ofMonths
+            return past(monthsAndDays) || past(monthsAndDays + wholeSeconds)
+        }
+
+        /** A month's average length in seconds, as Neo4j reckons a duration's: 365.2425 days a year, over twelve. */
+        const val MONTH_SECONDS = 2629746L
 
         /** The canonical text of the duration text [text], as [text] of its parts writes it. */
         private fun canonicalDuration(text: String): String = durationParts(text).let { (m0, d0, s0) -> durationText(m0, d0, s0) }

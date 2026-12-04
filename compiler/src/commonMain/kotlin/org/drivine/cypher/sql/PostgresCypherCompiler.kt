@@ -95,7 +95,7 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         if (!nonFinite) super.jsonEquals(x, y) else shared(x, y) { (a, b) -> "($a = $b AND NOT ${holdsNaN(a)})" }
 
     /** As [jsonEquals] where the value given is or holds NaN or an infinity: no other is equal to NaN as JSON. */
-    override fun givenEquals(x: String, y: String, given: Any) = if (!nonFinite || !holdsNonFinite(given)) super.givenEquals(x, y, given) else jsonEquals(x, y)
+    override fun givenEquals(x: String, y: String, given: Any) = if (!nonFinite || !holdsNonFinite(given, encoder)) super.givenEquals(x, y, given) else jsonEquals(x, y)
 
     override fun integral(json: String) = shared(json) { (x) -> "(jsonb_typeof($x) = 'number' AND ($x #>> '{}') ~ '^-?[0-9]+$')" }
 
@@ -181,14 +181,6 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     override fun element(json: String, index: String) = "($json -> CAST($index #>> '{}' AS int))"
 
-    /**
-     * A list's by a path, which is null where its step is no integer, or is past an `int`, with no test: a regular expression's
-     * test made an index read up to 70% slower. A map's path would read the key of those digits, so a value that may be one is
-     * read by [element], of a number of nine digits or fewer, which is read once for it.
-     */
-    override fun elementAt(json: String, index: String, items: Temporal?, list: Boolean) =
-        if (list) "($json #> ARRAY[$index #>> '{}'])" else "($json -> CASE WHEN ($index #>> '{}') ~ '^-?[0-9]{1,9}$' THEN CAST($index #>> '{}' AS int) END)"
-
     override fun keyed(json: String, key: String) = "$json -> ${escapedKey("($key #>> '{}')")}"
 
     /** The test a partial index over the label's nodes is made with: see [PostgresSql.holdsLabel]. */
@@ -245,13 +237,8 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     override fun elements(json: String, alias: String) = "jsonb_array_elements($json) WITH ORDINALITY $alias (item, item_no)"
 
-    /**
-     * Put after an empty list, a list is as it is, and any other value a list of one: `jsonb_array_elements` fails the statement
-     * for a value that is no list, and Postgres may read it for a row another condition leaves out. A value tested by its kind
-     * instead is read once for each time it is named, which made a wide row's read half as slow again. JSON's null is a list of
-     * null, which a reader of one that may be null tests beside.
-     */
-    override fun asList(json: String) = "'[]'::jsonb || ($json)"
+    /** `jsonb_array_elements` fails for a value that is no list: a text, a number or a truth value is read as a list of it (#457). */
+    override fun oneAsList(json: String) = shared(json) { (x) -> "CASE WHEN jsonb_typeof($x) IN ('string', 'number', 'boolean') THEN jsonb_build_array($x) ELSE $x END" }
 
     override fun itemAt(json: String, index: Int) = "($json -> $index)"
 
@@ -640,7 +627,7 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     override fun nonFiniteWorkedOut(writes: Boolean) = !writes
 
     override fun refuseNonFiniteWrite(parameters: Map<String, Any?>) {
-        StoreValues.nonFiniteRefusal(Store.POSTGRES, parameters.values)?.let { throw CompilerException(it) }
+        parameters.values.firstNotNullOfOrNull { StoreValues.nonFiniteRefusal(Store.POSTGRES, it, encoder) }?.let { throw CompilerException(it) }
     }
 
     override fun page(skip: String?, limit: String?) = listOfNotNull(skip?.let { "OFFSET $it" }, limit?.let { "LIMIT $it" })
@@ -730,20 +717,59 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     override fun storedArithmetic(operator: String, x: String, y: String) = "$storedArithmetic('$operator', $x, $y)"
 
     /**
+     * A `+` or `-` of temporal values is the store's function's call: inline, the planner costs its SQL high enough to compile it
+     * with JIT, which took minutes and gigabytes over a thousand rows (drivine-cypher-spec#448). The call costs little to plan and
+     * about as much to run, and makes nothing as the statement runs, so it is read in a transaction that only reads, and on a standby.
+     */
+    override val routesTemporalArithmetic get() = true
+
+    override fun storedArithmeticCalled(sql: String) = "$storedArithmetic(" in sql
+
+    /** Kept apart by `OFFSET 0`, which Postgres merges no subquery past, as [boundSelect] keeps its own. */
+    override fun fenced(query: String) = "SELECT * FROM (\n${indent(query)}\n) kept OFFSET 0"
+
+    /**
      * Flags the pattern opens with, `(?i)`, are put before the anchors, where Postgres reads them, after `p`: a dot
      * matches no line break, as Java's does, unless the pattern says `(?s)`. The anchors are `\A` and `\Z`, the text's
      * start and end, which `(?m)` leaves as they are: it lets the pattern's own `^` and `$` match at a line break.
      * Postgres's `s` and `m` each undo the other, so the two together end in `w`, which keeps both. Java's `\z`, the
      * text's end, is Postgres's `\Z`, which it has no `\z` for: an unescaped one is written so (#416). The pattern is held
      * between the anchors by a group that captures nothing, `(?:…)`, so its own groups keep their numbers, as a backreference
-     * reads them (#236).
+     * reads them (#236). Under `(?m)` each `^` of its own is written so that it matches no end of the text ([lineStarts]).
      */
     override fun matches(text: String, pattern: String) =
-        "($text ~ regexp_replace(regexp_replace(${javaEnds(pattern)}, '^(\\(\\?([a-z]+)\\))?(.*)\$', '(?p\\2)\\\\A(?:\\3)\\\\Z'), " +
+        "($text ~ regexp_replace(regexp_replace(${javaEnds(lineStarts(pattern))}, '^(\\(\\?([a-z]+)\\))?(.*)\$', '(?p\\2)\\\\A(?:\\3)\\\\Z'), " +
             "'^\\(\\?([a-z]*(s[a-z]*m|m[a-z]*s)[a-z]*)\\)', '(?\\1w)'))"
+
+    /**
+     * [pattern] with, where the flags it opens with have `m`, each `^` that anchors written `^(?!\Z)`: Java's `^` under
+     * `(?m)` matches at no end of the text, so nowhere in the empty one, and Postgres's does (#227). A `^` that is escaped,
+     * or in a character class, anchors nothing. A lookahead holds no group and no text, so nothing else of the match changes.
+     * A pattern the statement gives that has no such `^` is left as it is. In one worked out as the statement runs, a negated
+     * class that names no line break, as it is asked of it alone, is written to match one too, as [PatternWriter] writes a given one's (#504).
+     */
+    private fun lineStarts(pattern: String) =
+        if (patternGiven?.let(Patterns::mayAnchorLines) == false) pattern else shared(pattern) { (p) ->
+            val lines = "$p ~ '^\\(\\?[a-z]*m[a-z]*\\)'"
+            val classes = "$p ~ '\\[\\^' AND $p !~ '^\\(\\?[a-z]*s[a-z]*\\)'"
+            val (test, piece) = if (patternGiven != null) lines to "CASE WHEN m[1] = '^' THEN '^(?!\\Z)' ELSE m[1] END" else
+                "($lines OR $classes)" to "CASE WHEN m[1] = '^' AND $lines THEN '^(?!\\Z)' WHEN m[1] LIKE '[^%' AND $classes AND chr(10) ~ m[1] THEN '(?:' || m[1] || '|\\n)' ELSE m[1] END"
+            "CASE WHEN $test THEN (SELECT string_agg($piece, '' ORDER BY o) " +
+                "FROM regexp_matches($p, CASE WHEN $p ~ '^\\(\\?[a-z]*x[a-z]*\\)' THEN ${literal("($TOKEN_X)")} ELSE ${literal("($TOKEN)")} END, 'g') WITH ORDINALITY x (m, o)) ELSE $p END"
+        }
 
     /** [pattern] with each `\z` that no backslash escapes written `\Z`, Postgres's end of the text. */
     private fun javaEnds(pattern: String) = "regexp_replace($pattern, '(^|[^\\\\])((\\\\\\\\)*)\\\\z', '\\1\\2\\\\Z', 'g')"
+
+    /**
+     * `\b`, `\B`, `\v`, `\H` and `\V`, which Postgres reads as something else; `\x61b`, where it reads every digit, and `\0141`,
+     * where it reads three; `\c` before what isn't `@` or a capital; half of a surrogate pair; `\Z` but at the end; and a class that holds another, but POSIX's, or an intersection: [PatternWriter].
+     */
+    override fun misreadComputed(text: String) = "$text ~ ${literal(Patterns.POSTGRES_MISREAD)}"
+
+    override val patternDialect = PatternWriter.Dialect.POSTGRES
+
+    override fun textOfMarker(marker: String) = "CAST($marker AS text)"
 
     override fun holdsBackreference(text: String) = "($text ~ ${literal(Patterns.BACKREFERENCE)})"
 
@@ -999,6 +1025,16 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         private val JAVA_NAN = NAN_NAME.replace("""\s""", JAVA_SPACE)
         private val JAVA_INFINITY = INFINITY_NAME.replace("""\s""", JAVA_SPACE)
         private val JAVA_NEGATIVE_INFINITY = NEGATIVE_INFINITY_NAME.replace("""\s""", JAVA_SPACE)
+
+        /**
+         * A piece of a regular expression as Postgres reads it, one of which is every `^` that anchors, and none any other `^`:
+         * an escape, `\cX`'s character with it, a character class, with what it names, `[:alpha:]`, `[.-.]` and `[=a=]`, and
+         * its own escapes, or one character.
+         */
+        private const val TOKEN = """\\c.|\\.|\[\^?\]?(?:\[:[a-z]+:\]|\[\.\]?[^\]]*\.\]|\[=\]?[^\]]*=\]|\\c.|\\[^c]|[^\]\\])*\]|."""
+
+        /** [TOKEN] under the flag `x`, where a `#` starts a comment, which a `[` in it opens no class in. */
+        private const val TOKEN_X = "#[^\\n]*|$TOKEN"
 
         /** An exponent of [EXPONENT_BOUND] or more, its sign kept as its first group, 0s before it allowed. */
         private const val LARGE_EXPONENT = """([eE][+-]?)0*[1-9][0-9]{4,}"""
