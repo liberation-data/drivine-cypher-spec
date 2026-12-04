@@ -652,7 +652,9 @@ class CompiledSizeTest {
                 "$walk RETURN a.id AS a ORDER BY $minute, $below * $minute" to "$walk WITH a, b, $minute AS t RETURN a.id AS a ORDER BY t, $below * t",
                 "$walk RETURN a.id AS a ORDER BY -($below * $minute)" to "$walk WITH a, b, $minute AS t RETURN a.id AS a ORDER BY -($below * t)",
                 "$walk RETURN a.id AS a ORDER BY $below > $minute" to "$walk WITH a, b, $minute AS t RETURN a.id AS a ORDER BY $below > t",
-                "$walk WITH a.id AS a, b ORDER BY $below * $minute SKIP 1 RETURN a" to "$walk WITH a.id AS a, b, $minute AS t WITH a, b ORDER BY $below * t SKIP 1 RETURN a",
+                // Its reference projects `a.id AS a` in the WITH that sorts too: there `a` is read by its path, keys and all (#309),
+                // which is no part worked out twice.
+                "$walk WITH a.id AS a, b ORDER BY $below * $minute SKIP 1 RETURN a" to "$walk WITH a, b, $minute AS t WITH a.id AS a, b ORDER BY $below * t SKIP 1 RETURN a",
                 "$walk RETURN a, b ORDER BY COUNT { MATCH (x:E) WHERE x.id <= a.id } * $minute" to
                     "$walk WITH a, b, $minute AS t RETURN a, b ORDER BY COUNT { MATCH (x:E) WHERE x.id <= a.id } * t",
                 "$walk RETURN randomUUID() AS u ORDER BY u + coalesce(toString($minute), ''), COUNT { MATCH (x:E) WHERE x.id <= u } * $minute" to
