@@ -12,6 +12,7 @@ import org.drivine.cypher.json.CypherJson
 import org.drivine.cypher.json.ObjectNode
 import org.drivine.cypher.sql.Temporal
 import org.drivine.cypher.sql.TemporalArithmeticFunction
+import org.drivine.cypher.store.SqliteFunctions
 import org.drivine.cypher.store.SqliteTimestamps
 import org.drivine.cypher.store.ValueLayout
 import kotlin.test.Test
@@ -98,4 +99,14 @@ class HostTemporalArithmeticTest {
     private operator fun <T> Array<T>.component6() = this[5]
     private operator fun <T> Array<T>.component7() = this[6]
     private operator fun <T> Array<T>.component8() = this[7]
+
+    @Test
+    fun `drivine_temporal's duration fails naming its field where a number is NaN or an infinity`() {
+        val temporal = HostFunctions.all.filter { it.name == SqliteFunctions.TEMPORAL }
+        for (x in listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
+            val failed = runCatching { callHost(temporal, listOf("duration", "hours", 1L, "days", x), "") }.exceptionOrNull()?.message
+            assertEquals("drivine_temporal('duration', …) takes a number of days.", failed?.substringAfter("failed: "), "$x")
+        }
+        assertEquals("P1DT1H", callHost(temporal, listOf("duration", "hours", 1L, "days", 1.0), ""))
+    }
 }

@@ -156,8 +156,10 @@ object HostTemporals {
         var months = BigDecimal.ZERO
         var days = BigDecimal.ZERO
         var seconds = BigDecimal.ZERO
+        val named = mutableSetOf<String>()
         for (i in 1 until args.size step 2) {
             val name = text(args[i])!!
+            if (name in Temporals.DURATION_FIELDS && !named.add(name)) throw SqlFailure("$TEMPORAL('duration', …) names $name twice.")
             val n = when (val v = args[i + 1]) {
                 is Long -> BigDecimal.valueOf(v)
                 is Double -> if (v.isFinite()) BigDecimal(v.toString()) else null
@@ -620,6 +622,10 @@ object HostTemporals {
         case(TEMPORAL, "duration", "duration", "hours", 2562047788015216L, "seconds", -3600L)
         case(TEMPORAL, "duration", "duration", "fortnights", 1L)
         case(TEMPORAL, "duration", "duration", "days")
+        case(TEMPORAL, "duration", "duration", "days", 1L, "days", 2L)
+        case(TEMPORAL, "duration", "duration", "days", "5")
+        case(TEMPORAL, "duration", "duration", "days", "x")
+        case(TEMPORAL, "duration", "duration", "hours", 1L, "days", "{\"${org.drivine.cypher.store.ValueLayout.KIND}\":\"duration\",\"${org.drivine.cypher.store.ValueLayout.TEXT}\":\"P1D\"}")
         case(TEMPORAL, "null", "duration", "days", null)
         case(TEMPORAL, "null", "duration", null, 1L)
 
