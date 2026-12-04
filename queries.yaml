@@ -9618,6 +9618,13 @@ cases:
         cypher: "UNWIND $rows AS t RETURN t.a.b"
         parameters: {rows: [{a: [{b: 1}]}, {a: {b: 2}}]}
         rows: [null, 2]
+      - note: "A key named as a temporal value's field, and a map projection's key."
+        only: [sql]
+        cypher: "UNWIND [[{year: 1}], {year: 2}] AS x RETURN x.year"
+        rows: [null, 2]
+      - only: [sql]
+        cypher: "UNWIND [[{a: 1}], {a: 2}] AS x RETURN x {.a}"
+        rows: [{a: null}, {a: 2}]
       - only: [sql]
         cypher: "UNWIND [[{a: 1}], {a: 2}] AS x WITH x WHERE x.a = 1 RETURN count(*)"
         rows: [0]
