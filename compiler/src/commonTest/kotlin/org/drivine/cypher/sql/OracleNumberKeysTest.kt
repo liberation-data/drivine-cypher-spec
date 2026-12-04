@@ -159,6 +159,10 @@ class OracleNumberKeysTest {
         // An IN of given items compares each with the value as their text (#512), which tells 1e-140 from 0 and 1e200 from
         // -1e200 too: writes.yaml's "IN a given list of floats" pins the rows.
         assertTrue(Regex("""JSON_SERIALIZE\(i\d+\.item RETURNING VARCHAR2\(4000\)\) = JSON_SERIALIZE\(""").containsMatchIn(within), within)
+        // Where an item isn't compared so, as the text "Inf", a number among them is compared by its keys, as JSON finds 1e-200
+        // equal to 0: writes.yaml's "IN a given list of 0 and the text \"Inf\"" pins the rows.
+        val beside = compiler.compile("MATCH (n:K) WHERE n.k IN \$l RETURN n.i", mapOf("l" to listOf(0, "Inf"))).sql
+        assertTrue(Regex("""JSON_VALUE\(i\d+\.item, '\$' RETURNING BINARY_DOUBLE NULL ON ERROR TYPE\(STRICT\)\) = """ + Regex.escape(double("n1.props", "$.k"))).containsMatchIn(beside), beside)
         // Beside a number from -2^53 to 2^53 the doubles alone decide.
         assertTrue(big("n1.props", "$.k") !in equal, equal)
         val ordered = compiler.compile("MATCH (n:K) RETURN n.k < \$g", mapOf("g" to 1.0e-140)).sql
