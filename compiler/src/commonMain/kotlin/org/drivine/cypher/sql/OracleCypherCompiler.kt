@@ -658,7 +658,7 @@ class OracleCypherCompiler(
 
     /**
      * Where each of [items] is null or read as a `VARCHAR2` (see [givenEquals]), whether a value is read as one too, or is no
-     * text: then each item is compared with it as JSON, a plain equality, as before #389, and where it is a text that isn't,
+     * text: then each item is compared with it as [givenItemMatches] compares them, and where it is a text that isn't,
      * it is longer than any of them, or empty, and in none. Tested once for the value, beside the `EXISTS` over the items, and
      * not in each item's comparison: over 20,000 rows `n.name IN ['n1', 'n2', 'n3']` took 8.8 ms so, against 14.4 ms with
      * the test in each item's comparison (#475). Not where an item is NaN, which a plain equality finds equal to itself: each
@@ -669,6 +669,22 @@ class OracleCypherCompiler(
 
     /** Not in a statement that writes, nor in the step of a `reduce()`, which compare as before (see [asJson]). */
     override val givenItemsDecided get() = !asJson
+
+    /**
+     * An item and the value compared as JSON's text, each as `JSON_SERIALIZE` writes it, which is the same for two values equal
+     * as JSON: as [givenItemsTest] has it, each item is null, a number, a truth value or a short text, and the value one of
+     * those or a text too long to be any. Compared as JSON, Oracle 23.26.4 unnested the `EXISTS` of an `IN` over a value a
+     * `WITH` binds into a join it sorts or groups by that JSON, and failed for a stored text past 32 KB (ORA-40180,
+     * liberation-data/drivine-cypher-spec#512). As text, no JSON is sorted, and a value whose text is past 4,000 bytes is null
+     * and equal to no item, as none is that long. Not where an item's text could be: its characters each escaped, as
+     * `\u0000`, with its quotes, past [SHORT_TEXT] bytes; nor where an item is an infinity, or a text `JSON_SERIALIZE` writes
+     * NaN or one as (`"Nan"`, `"Inf"`, `"-Inf"`): a text and a float it wrote alike would be equal. Over 20,000 rows, `IN` of 3 and of 1,000 texts took as long as
+     * compared as JSON on 23.26.3, and on 23.26.4 too, and the two agreed on numbers (`1` and `1.0`, `-0.0` and `0`, `1e20`,
+     * `0.1`), truth values, texts that escape and null, in `IN`, `NOT IN` and over a `WITH`.
+     */
+    override fun givenItemMatches(item: String, value: String, items: List<Any?>) =
+        if (items.any { it is String && (it.length * 6 + 2 > SHORT_TEXT || it in NON_FINITE_TEXTS) || holdsNonFinite(it, encoder) }) super.givenItemMatches(item, value, items)
+        else "JSON_SERIALIZE($item RETURNING VARCHAR2($SHORT_TEXT)) = JSON_SERIALIZE($value RETURNING VARCHAR2($SHORT_TEXT) NULL ON ERROR)"
 
     /**
      * As [jsonEquals], but where none of [items] is NaN, neither side is tested for it: the item holds none, and two values
@@ -1987,6 +2003,18 @@ class OracleCypherCompiler(
     override fun boundSelect(columns: String) = "SELECT /*+ NO_MERGE */ $columns"
 
     /**
+     * A value worked out by temporal arithmetic inline is costly ([costly]): merged into the query that reads it, it was written
+     * out again at each read, and Oracle took minutes to plan a `min()` of a moved moment over three rows (drivine-cypher-spec#514;
+     * `oracle/moved-min/`).
+     */
+    override val marksInlineTemporalArithmetic get() = true
+
+    /** Kept apart as [called] keeps a query apart, by `NO_MERGE`. */
+    override fun fenced(query: String) = called(query)
+
+    override val calledKeepsApart get() = true
+
+    /**
      * Oracle merges a `CALL { … }` query into the row's query that joins it, and a value bound in that row from what
      * the query returns is then read as null (`CALL { WITH n RETURN n.day AS d } RETURN d + duration('P1D')`).
      *
@@ -2794,6 +2822,9 @@ class OracleCypherCompiler(
 
         /** The most bytes [asText] writes a number in: Java's text of a double, `-2.2250738585072014E-308`, and some to spare. */
         const val NUMBER_TEXT = 32
+
+        /** NaN and the infinities as plain `JSON_SERIALIZE` writes a `BINARY_DOUBLE` of them, as texts: see [givenItemMatches]. */
+        private val NON_FINITE_TEXTS = setOf("Nan", "Inf", "-Inf")
 
         /** NaN, as `JSON_SERIALIZE(… EXTENDED)` writes it: see [holdsNaN]. */
         private const val EXTENDED_NAN = "{\"\$numberDouble\":\"Nan\"}"

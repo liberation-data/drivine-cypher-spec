@@ -73,10 +73,10 @@ class OracleCompareTextTest {
         assertTrue(number.contains("COALESCE(JSON_VALUE(n1.props, '\$.t' RETURNING NUMBER NULL ON ERROR TYPE(STRICT)) = TO_NUMBER('5'), "), number)
         val empty = sql("MATCH (n:Doc) WHERE n.t = '' RETURN n")
         assertTrue(empty.contains("THEN ${clobs(property("n1", clob = true), "JSON_VALUE(JSON('\"\"'), '\$' RETURNING CLOB)", "=")}") && !empty.contains("ELSE FALSE END"), empty)
-        // Items each read as a VARCHAR2, written or given, are compared as JSON with the property, a plain equality, where it is
-        // read as one too or is no text: tested once, beside the items, and not in each item's comparison (#475).
+        // Items each read as a VARCHAR2, written or given, are compared with the property as JSON's text, where it is read as one
+        // too or is no text: tested once, beside the items, and not in each item's comparison (#475, #512).
         val tested = "(${property("n1")} IS NOT NULL OR NVL(JSON_VALUE(n1.props, '\$.t.type()'), 'null') <> 'string') AND EXISTS (SELECT /*+ NO_COALESCE_SQ */ 1 FROM "
-        val item = Regex("WHERE i\\d+\\.item = " + Regex.escape(OracleReads.routedRead("n1.props", "'\$.t'")) + "\\)")
+        val item = Regex("WHERE JSON_SERIALIZE\\(i\\d+\\.item RETURNING VARCHAR2\\(4000\\)\\) = JSON_SERIALIZE\\(" + Regex.escape(OracleReads.routedRead("n1.props", "'\$.t'")) + " RETURNING VARCHAR2\\(4000\\) NULL ON ERROR\\)\\)")
         for (cypher in listOf("MATCH (n:Doc) WHERE n.t IN \$xs RETURN n", "MATCH (n:Doc) RETURN n.t IN \$xs", "MATCH (n:Doc) RETURN n.t IN ['a', 5, null, \$x]")) {
             val listed = sql(cypher, mapOf("xs" to listOf("a", "b"), "x" to "abc"))
             assertTrue(listed.contains(tested) && item.containsMatchIn(listed) && !listed.contains("DBMS_LOB"), listed)
@@ -109,11 +109,12 @@ class OracleCompareTextTest {
             val listed = sql("MATCH (n:Doc) RETURN n.t IN \$l", mapOf("l" to items))
             assertTrue(listed.contains(if (null in items) " THEN TRUE ELSE NULL END" else " THEN FALSE END)"), listed)
             assertTrue(listed.contains("DBMS_LOB.COMPARE(") == items.any { it is String && it.length !in 1..4_000 }, listed)
-            assertTrue(!Regex("JSON_SERIALIZE\\((?!JSON_TRANSFORM\\(n1\\.props, KEEP)").containsMatchIn(listed) && !listed.contains("g_nulls_equal") && !listed.contains("JSON_VALUE(JSON_QUERY("), listed)
+            assertTrue(!Regex("JSON_SERIALIZE\\((?!JSON_TRANSFORM\\(n1\\.props, KEEP|i\\d+\\.item RETURNING VARCHAR2\\(4000\\)\\)|COALESCE\\(JSON_QUERY\\(n1\\.props)").containsMatchIn(listed) && !listed.contains("g_nulls_equal") && !listed.contains("JSON_VALUE(JSON_QUERY("), listed)
         }
-        // A value that may hold a null, beside items that hold none, is in none where none is equal, and not read for its nulls.
+        // A value that may hold a null, beside items that hold none, is in none where none is equal, and not read for its nulls,
+        // as a CLOB of its text: compared with each item, it is read as a VARCHAR2 of its text, null past 4,000 bytes (#512).
         val holding = sql("RETURN \$v IN \$l", mapOf("v" to listOf(1L, null), "l" to listOf("a", 5L)))
-        assertTrue(holding.contains(" THEN TRUE ELSE FALSE END") && !holding.contains("JSON_SERIALIZE") && !holding.contains("g_nulls_equal"), holding)
+        assertTrue(holding.contains(" THEN TRUE ELSE FALSE END") && !holding.contains("RETURNING CLOB") && !holding.contains("g_nulls_equal"), holding)
     }
 
     @Test

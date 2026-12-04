@@ -83,15 +83,25 @@ object ValueLayout {
         else -> node
     }
 
-    /** [read] of a value a host has read from the row's JSON into its own maps and lists, with no typed output. */
-    fun readValue(value: Any?): Any? = when (value) {
+    /**
+     * [read] of a value a host has read from the row's JSON into its own maps and lists: each tag its text `v`, or with
+     * [typed] `{"$t", "v"}` without its key, and a map that has a `$t` key of its own, with [typed], `{"$t": "map", "v": map}`,
+     * at any depth, as [read] gives them. Typed, a host tells a temporal value from a text, as a result's typed values do
+     * (drivine-cypher-spec#483).
+     */
+    fun readValue(value: Any?, typed: Boolean = false): Any? = when (value) {
         is Map<*, *> -> {
             val kind = (value[KIND] as? String)?.let(::kindOf)
             val text = value[TEXT] as? String
-            if (kind != null && text != null) text
-            else value.entries.associate { (key, item) -> (key as? String)?.let(::unescape) to readValue(item) }
+            when {
+                kind != null && text != null -> if (typed) mapOf(KIND to value[KIND], TEXT to text) else text
+                else -> {
+                    val map = value.entries.associate { (key, item) -> (key as? String)?.let(::unescape) to readValue(item, typed) }
+                    if (typed && map.containsKey(KIND)) mapOf(KIND to "map", TEXT to map) else map
+                }
+            }
         }
-        is List<*> -> value.map(::readValue)
+        is List<*> -> value.map { readValue(it, typed) }
         else -> value
     }
 }
