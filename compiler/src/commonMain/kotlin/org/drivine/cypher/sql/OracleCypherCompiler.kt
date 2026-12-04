@@ -748,13 +748,18 @@ class OracleCypherCompiler(
      * `\u0000`, with its quotes, past [SHORT_TEXT] bytes; nor where an item is an infinity, or a text `JSON_SERIALIZE` writes
      * NaN or one as (`"Nan"`, `"Inf"`, `"-Inf"`): a text and a float it wrote alike would be equal. Over 20,000 rows, `IN` of 3 and of 1,000 texts took as long as
      * compared as JSON on 23.26.3, and on 23.26.4 too, and the two agreed on numbers (`1` and `1.0`, `-0.0` and `0`, `1e20`,
-     * `0.1`), truth values, texts that escape and null, in `IN`, `NOT IN` and over a `WITH`. Where not, a number among the
-     * items is compared by [numbersEqual], as JSON finds 1e-200 equal to 0 (drivine-cypher-spec#309).
+     * `0.1`), truth values, texts that escape and null, in `IN`, `NOT IN` and over a `WITH`, but not on a number past 2^53, which
+     * is compared by [numbersEqual]. Where not as text, a number among the items is compared by [numbersEqual] too, as JSON finds
+     * 1e-200 equal to 0 (drivine-cypher-spec#309).
      */
-    override fun givenItemMatches(item: String, value: String, items: List<Any?>) =
-        if (items.any { it is String && (it.length * 6 + 2 > SHORT_TEXT || it in NON_FINITE_TEXTS) || holdsNonFinite(it, encoder) }) {
-            if (items.any { it is Number }) numbersEqual(item, value, small = items.all { it !is Number || small(it) }) else super.givenItemMatches(item, value, items)
-        } else "JSON_SERIALIZE($item RETURNING VARCHAR2($SHORT_TEXT)) = JSON_SERIALIZE($value RETURNING VARCHAR2($SHORT_TEXT) NULL ON ERROR)"
+    override fun givenItemMatches(item: String, value: String, items: List<Any?>) = when {
+        // As text, the float 2^53 was the stored integer 2^53 + 1 and not the integer 2^53 (writes.yaml, "An integer and a float
+        // near 2^53, compared exactly"): a number past 2^53 among them is compared by its keys.
+        items.any { it is Number && !small(it) } -> numbersEqual(item, value, small = false)
+        items.any { it is String && (it.length * 6 + 2 > SHORT_TEXT || it in NON_FINITE_TEXTS) || holdsNonFinite(it, encoder) } ->
+            if (items.any { it is Number }) numbersEqual(item, value, small = true) else super.givenItemMatches(item, value, items)
+        else -> "JSON_SERIALIZE($item RETURNING VARCHAR2($SHORT_TEXT)) = JSON_SERIALIZE($value RETURNING VARCHAR2($SHORT_TEXT) NULL ON ERROR)"
+    }
 
     /**
      * As [jsonEquals], but where none of [items] is NaN, neither side is tested for it: the item holds none, and two values

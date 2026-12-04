@@ -155,10 +155,15 @@ class OracleNumberKeysTest {
     fun aGivenFloatAndAListOfThemAreComparedByTheirKeys() {
         val equal = compiler.compile("MATCH (n:K) WHERE n.k = \$g RETURN n.i", mapOf("g" to 1.0e-140)).sql
         assertTrue("${double("n1.props", "$.k")} = ${double("JSON(\$_cy_g EXTENDED)", "$")}" in equal, equal)
-        val within = compiler.compile("MATCH (n:K) WHERE n.k IN \$l RETURN n.i", mapOf("l" to listOf(1.0e-140, 1.0e200))).sql
-        // An IN of given items compares each with the value as their text (#512), which tells 1e-140 from 0 and 1e200 from
-        // -1e200 too: writes.yaml's "IN a given list of floats" pins the rows.
+        // An IN of given items from -2^53 to 2^53 compares each with the value as their text (#512), which tells 1e-140 from 0
+        // too: writes.yaml's "IN a given list of floats" pins the rows.
+        val within = compiler.compile("MATCH (n:K) WHERE n.k IN \$l RETURN n.i", mapOf("l" to listOf(1.0e-140, 0.5))).sql
         assertTrue(Regex("""JSON_SERIALIZE\(i\d+\.item RETURNING VARCHAR2\(4000\)\) = JSON_SERIALIZE\(""").containsMatchIn(within), within)
+        // A number past 2^53 among them, as 1e200, is compared by its keys, the integer past 2^53 told apart from the double
+        // nearest it too: as text, the float 2^53 was the integer 2^53 + 1 ("An integer and a float near 2^53, compared exactly").
+        val past = compiler.compile("MATCH (n:K) WHERE n.k IN \$l RETURN n.i", mapOf("l" to listOf(1.0e-140, 1.0e200))).sql
+        assertTrue("${double("i2.item", "$")} = ${double("n1.props", "$.k")}" in past && "JSON_SERIALIZE(i" !in past, past)
+        assertTrue("CASE WHEN ABS(${big("n1.props", "$.k")}" in past, past)
         // Where an item isn't compared so, as the text "Inf", a number among them is compared by its keys, as JSON finds 1e-200
         // equal to 0: writes.yaml's "IN a given list of 0 and the text \"Inf\"" pins the rows.
         val beside = compiler.compile("MATCH (n:K) WHERE n.k IN \$l RETURN n.i", mapOf("l" to listOf(0, "Inf"))).sql
