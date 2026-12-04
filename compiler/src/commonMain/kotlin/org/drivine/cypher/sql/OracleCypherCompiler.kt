@@ -1524,6 +1524,18 @@ class OracleCypherCompiler(
 
     override fun unstorableItem(json: String, entries: Boolean): String = unstorableItem(json, entries, nullItem = false)
 
+    /** Read as its text, as [unstorableItem] reads it: a value past 32 KB read as JSON, on two rows or more, closes the session. A tag is short. */
+    override fun noMap(json: String) =
+        "EXISTS (${predicateQuery("SELECT 1 FROM (SELECT JSON_SERIALIZE($json RETURNING CLOB) AS t FROM DUAL) nm " +
+            "WHERE nm.t IS NULL OR DBMS_LOB.SUBSTR(nm.t, 1, 1) <> '{' OR DBMS_LOB.GETLENGTH(nm.t) <= 4000 AND REGEXP_LIKE(nm.t, '^${tagPattern()}$')")})"
+
+    /** A tag's text, its keys in any order, as a regular expression whose fourth group is the word of its kind. */
+    private fun tagPattern(): String {
+        val string = "\"([^\"\\\\]|\\\\.)*\""
+        val words = Temporal.entries.joinToString("|") { ValueLayout.word(it) }
+        return "\\{(\"(${ValueLayout.TEXT}|${ValueLayout.KEY})\":$string,)*\"\\${ValueLayout.KIND}\":\"($words)\"(,\"(${ValueLayout.TEXT}|${ValueLayout.KEY})\":$string)*\\}"
+    }
+
     /**
      * The value read once, as its extended JSON's text, `JSON_SERIALIZE … RETURNING CLOB EXTENDED`, as [nullItem] reads it
      * as text: no part of it is read as JSON, as `type()` or a `JSON_TABLE` read of a text past 32 KB, on two rows or more, closes the session (ORA-03113,
@@ -1537,7 +1549,7 @@ class OracleCypherCompiler(
         val string = "\"([^\"\\\\]|\\\\.)*\""
         val words = Temporal.entries.map { ValueLayout.word(it) }
         val letters = words.zip(listOf("P", "Q", "R", "S", "U", "V"))
-        val tag = "\\{(\"(${ValueLayout.TEXT}|${ValueLayout.KEY})\":$string,)*\"\\${ValueLayout.KIND}\":\"(${words.joinToString("|")})\"(,\"(${ValueLayout.TEXT}|${ValueLayout.KEY})\":$string)*\\}"
+        val tag = tagPattern()
         // A value written as extended JSON's, a float (`{"$numberDouble":2}`, and NaN and the infinities `{"$numberDouble":"Nan"}`,
         // where plain JSON writes the text "Nan") or another of Oracle's scalars, to a number first; then each tag to its kind's
         // word between @s, the texts and the rest; the words, kept whole by their @s, to their letters.
