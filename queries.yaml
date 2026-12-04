@@ -9562,3 +9562,9 @@ cases:
       - only: [neo4j, sql]
         cypher: "WITH null AS x, null AS s RETURN [x IN s, 1 IN s, 'a' IN s, x IN [], 1 IN [null], 1 IN [1], 1 IN [2]]"
         rows: [[null, null, null, false, null, true, false]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) WHERE 1 IN p.none RETURN p.name"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) WHERE NOT 1 IN p.none RETURN p.name"
+        rows: []
