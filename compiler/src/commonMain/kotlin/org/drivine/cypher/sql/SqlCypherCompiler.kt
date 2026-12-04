@@ -263,9 +263,10 @@ abstract class SqlCypherCompiler(
     protected open fun fenced(query: String) = query
 
     /**
-     * [read] of the JSON [json], a key's read of it, where [json] may be a list: null there, as a key reads nothing of a list on
-     * Postgres and SQLite. As it is here: see Oracle's, whose lax path reads into a list's items. [read] is given [json] as
-     * [shared] binds it, so a long value is written out once.
+     * [read], a key's read of the JSON [json], where [json] may be a list: null there, as a key reads nothing of a list on
+     * Postgres and SQLite, whose `->` reads only of an object, so here [read] is taken as it is. A store whose path reads into a
+     * list's items, as Oracle's lax path does, reads only of an object (drivine-cypher-spec#488), giving [read] [json] as [shared]
+     * binds it, so a long value is written out once.
      */
     protected open fun objectKeyed(json: String, read: (String) -> String) = read(json)
 
