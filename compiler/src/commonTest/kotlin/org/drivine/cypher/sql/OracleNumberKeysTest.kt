@@ -164,10 +164,19 @@ class OracleNumberKeysTest {
         val past = compiler.compile("MATCH (n:K) WHERE n.k IN \$l RETURN n.i", mapOf("l" to listOf(1.0e-140, 1.0e200))).sql
         assertTrue("${double("i2.item", "$")} = ${double("n1.props", "$.k")}" in past && "JSON_SERIALIZE(i" !in past, past)
         assertTrue("CASE WHEN ABS(${big("n1.props", "$.k")}" in past, past)
+        // The integer 2^53 is past it so; 2^53 - 1 is compared as text.
+        val edge = compiler.compile("MATCH (n:K) WHERE n.k IN \$l RETURN n.i", mapOf("l" to listOf(9007199254740992L))).sql
+        assertTrue("CASE WHEN ABS(${big("n1.props", "$.k")}" in edge && "JSON_SERIALIZE(i" !in edge, edge)
+        val below = compiler.compile("MATCH (n:K) WHERE n.k IN \$l RETURN n.i", mapOf("l" to listOf(9007199254740991L))).sql
+        assertTrue("JSON_SERIALIZE(i" in below && big("n1.props", "$.k") !in below, below)
         // Where an item isn't compared so, as the text "Inf", a number among them is compared by its keys, as JSON finds 1e-200
         // equal to 0: writes.yaml's "IN a given list of 0 and the text \"Inf\"" pins the rows.
         val beside = compiler.compile("MATCH (n:K) WHERE n.k IN \$l RETURN n.i", mapOf("l" to listOf(0, "Inf"))).sql
         assertTrue(Regex("""JSON_VALUE\(i\d+\.item, '\$' RETURNING BINARY_DOUBLE NULL ON ERROR TYPE\(STRICT\)\) = """ + Regex.escape(double("n1.props", "$.k"))).containsMatchIn(beside), beside)
+        assertTrue(big("n1.props", "$.k") !in beside && "JSON_SERIALIZE(i" !in beside, beside)
+        // With no number among them, as JSON alone.
+        val inf = compiler.compile("MATCH (n:K) WHERE n.k IN \$l RETURN n.i", mapOf("l" to listOf("Inf", null))).sql
+        assertTrue("BINARY_DOUBLE NULL ON ERROR TYPE(STRICT)" !in inf && "JSON_SERIALIZE(i" !in inf, inf)
         // Beside a number from -2^53 to 2^53 the doubles alone decide.
         assertTrue(big("n1.props", "$.k") !in equal, equal)
         val ordered = compiler.compile("MATCH (n:K) RETURN n.k < \$g", mapOf("g" to 1.0e-140)).sql
