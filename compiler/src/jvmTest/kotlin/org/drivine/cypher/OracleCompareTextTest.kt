@@ -102,9 +102,7 @@ class OracleCompareTextTest {
         // too or is no text: tested once, beside the items, and not in each item's comparison (#475, #512).
         val tested = "(${property("n1")} IS NOT NULL OR NVL(JSON_VALUE(n1.props, '\$.t.type()'), 'null') <> 'string') AND EXISTS (SELECT /*+ NO_COALESCE_SQ */ 1 FROM "
         val textItem = Regex("WHERE JSON_SERIALIZE\\(i\\d+\\.item RETURNING VARCHAR2\\(4000\\)\\) = JSON_SERIALIZE\\(" + Regex.escape(OracleReads.routedRead("n1.props", "'\$.t'")) + " RETURNING VARCHAR2\\(4000\\) NULL ON ERROR\\)\\)")
-        // A number among them by its double, as JSON finds 1e-200 equal to 0 (drivine-cypher-spec#309).
-        val numberItem = Regex("i\\d+\\.item = " + Regex.escape(OracleReads.routedRead("n1.props", "'\$.t'")) + "( END)?\\)")
-        for ((cypher, item) in listOf("MATCH (n:Doc) WHERE n.t IN \$xs RETURN n" to textItem, "MATCH (n:Doc) RETURN n.t IN \$xs" to textItem, "MATCH (n:Doc) RETURN n.t IN ['a', 5, null, \$x]" to numberItem)) {
+        for ((cypher, item) in listOf("MATCH (n:Doc) WHERE n.t IN \$xs RETURN n" to textItem, "MATCH (n:Doc) RETURN n.t IN \$xs" to textItem, "MATCH (n:Doc) RETURN n.t IN ['a', 5, null, \$x]" to textItem)) {
             val listed = sql(cypher, mapOf("xs" to listOf("a", "b"), "x" to "abc"))
             assertTrue(listed.contains(tested) && item.containsMatchIn(listed) && !listed.contains("DBMS_LOB"), listed)
         }

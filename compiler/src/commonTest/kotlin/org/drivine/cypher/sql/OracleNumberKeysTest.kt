@@ -156,11 +156,11 @@ class OracleNumberKeysTest {
         val equal = compiler.compile("MATCH (n:K) WHERE n.k = \$g RETURN n.i", mapOf("g" to 1.0e-140)).sql
         assertTrue("${double("n1.props", "$.k")} = ${double("JSON(\$_cy_g EXTENDED)", "$")}" in equal, equal)
         val within = compiler.compile("MATCH (n:K) WHERE n.k IN \$l RETURN n.i", mapOf("l" to listOf(1.0e-140, 1.0e200))).sql
-        assertTrue("${double("i2.item", "$")} = ${double("n1.props", "$.k")}" in within, within)
-        // Beside a number from -2^53 to 2^53 the doubles alone decide; beside 1e200, a whole number past 2^53, an integer past
-        // 2^53 is told apart from the double nearest it too.
+        // An IN of given items compares each with the value as their text (#512), which tells 1e-140 from 0 and 1e200 from
+        // -1e200 too: writes.yaml's "IN a given list of floats" pins the rows.
+        assertTrue(Regex("""JSON_SERIALIZE\(i\d+\.item RETURNING VARCHAR2\(4000\)\) = JSON_SERIALIZE\(""").containsMatchIn(within), within)
+        // Beside a number from -2^53 to 2^53 the doubles alone decide.
         assertTrue(big("n1.props", "$.k") !in equal, equal)
-        assertTrue("CASE WHEN ABS(${big("n1.props", "$.k")}" in within, within)
         val ordered = compiler.compile("MATCH (n:K) RETURN n.k < \$g", mapOf("g" to 1.0e-140)).sql
         assertTrue("CASE WHEN ${double("n1.props", "$.k")} IS NOT NULL AND ${double("JSON(\$_cy_g EXTENDED)", "$")} IS NOT NULL THEN (${double("n1.props", "$.k")} < " in ordered, ordered)
         assertTrue(big("n1.props", "$.k") !in ordered, ordered)
