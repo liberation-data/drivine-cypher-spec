@@ -33,6 +33,9 @@ class KeyOfListTest {
             "UNWIND [[{a: 1}], {a: 2}] AS x RETURN x[\$k]" to mapOf("k" to "a"),
             "UNWIND [[{a: 1}], {a: 2}] AS x RETURN x.a" to emptyMap(),
             "UNWIND [[{a: 1}], {a: 2}] AS x WITH x WHERE x.a = 1 RETURN count(*)" to emptyMap(),
+            // In an aggregate's argument, compiled with no value bound, and in a grouping key.
+            "UNWIND [[{a: 1}], {a: 2}] AS x RETURN sum(x.a), collect(x['a'])" to emptyMap(),
+            "UNWIND [[{a: 1}], {a: 2}] AS x RETURN x.a, count(*)" to emptyMap(),
             "RETURN \$p.l['a']" to listOfOne,
             "RETURN \$p.l.a" to listOfOne,
             "UNWIND \$rows AS x RETURN x.a" to rowsWithAList,

@@ -9595,7 +9595,7 @@ cases:
         rows: [[1, 1], [2, 2]]
 
   - name: "A text key of a list of one map"
-    description: "A text key, written, given or the row's, of a list is null on the SQL stores in a statement that only reads, where Neo4j fails it (see README.md), a list of one map among them: Oracle's lax JSON path read into the list's items and gave that map's entry (liberation-data/drivine-cypher-spec#488). A key of a map beside it is its entry."
+    description: "A text key, written, given or the row's, of a list is null on the SQL stores in a statement that only reads, where Neo4j fails it (see README.md), a list of one map among them: Oracle's lax JSON path read into the list's items and gave that map's entry (liberation-data/drivine-cypher-spec#488). A key of a map beside it is its entry, returned, aggregated or grouped by."
     steps:
       - only: [sql]
         cypher: "UNWIND [[{a: 1}], {a: 2}] AS x RETURN x['a']"
@@ -9625,6 +9625,12 @@ cases:
         cypher: "RETURN [$p.l['a'], $p.l.a]"
         parameters: {p: {l: [{a: 1}]}}
         rows: [[null, null]]
+      - only: [sql]
+        cypher: "UNWIND [[{a: 1}], {a: 2}, {a: 2}] AS x RETURN sum(x.a), collect(x.a), max(x.a)"
+        rows: [[4, [2, 2], 2]]
+      - only: [sql]
+        cypher: "UNWIND [[{a: 1}], {a: 2}, {a: 2}] AS x RETURN x.a AS a, count(*) AS c ORDER BY a"
+        rows: [[2, 2], [null, 1]]
       - note: "Neo4j, Memgraph and FalkorDB fail a key of a list."
         only: [neo4j, memgraph, falkordb]
         cypher: "UNWIND [[{a: 1}], {a: 2}] AS x RETURN x.a"
