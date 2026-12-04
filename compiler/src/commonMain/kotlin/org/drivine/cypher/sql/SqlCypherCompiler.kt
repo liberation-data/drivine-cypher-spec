@@ -1385,13 +1385,6 @@ abstract class SqlCypherCompiler(
     protected open fun numberlessEquals(x: String, y: String) = jsonEquals(x, y)
 
     /**
-     * Whether an item of a list of [items], each a text, a number, a truth value or null, is equal to the JSON value [value],
-     * where the store's [givenItemsTest] has passed it: a plain equality, unless a store whose JSON equality loses a number's
-     * value compares a number otherwise.
-     */
-    protected open fun testedItemEquals(item: String, value: String, items: List<Any?>) = "$item = $value"
-
-    /**
      * Whether an item of a list the statement writes, of literals, lists and maps, is equal to the JSON value [value], as [jsonEquals]
      * compares them: [items] are the literals' values, each list or map an empty list. A store that compares numbers by keys of
      * its own may compare one more cheaply beside written numbers it knows.

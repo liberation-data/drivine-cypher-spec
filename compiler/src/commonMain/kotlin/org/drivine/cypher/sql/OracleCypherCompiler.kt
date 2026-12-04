@@ -1038,10 +1038,6 @@ class OracleCypherCompiler(
     /** As JSON, which compares two integers exactly, and reads each once (see [numbersEqual]). */
     override fun integerEquals(x: String, y: String, otherwise: () -> String) = "$x = $y"
 
-    /** A number among [items] by [numbersEqual]: as JSON, 1e-200 is in `[0]`. */
-    override fun testedItemEquals(item: String, value: String, items: List<Any?>) =
-        if (items.any { it is Number }) numbersEqual(item, value, small = items.all { it !is Number || small(it) }) else "$item = $value"
-
     /**
      * Each value once, a number by its keys ([numberKeys]), read where the value is, written out as nothing is bound under an
      * aggregate: any other value as JSON, a number by its double, and an integer past 2^53 by the `NUMBER` it is, each read once
