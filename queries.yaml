@@ -9594,6 +9594,14 @@ cases:
         parameters: {rows: [{"$t": 1, "a": 1}, {"$t": 2, "a": 2}]}
         rows: [[1, 1], [2, 2]]
 
+  - name: "A float literal with a signed exponent"
+    description: "A float's exponent may carry a + sign: 1.0e+2 is 100.0."
+    steps:
+      - note: "Neo4j reads a + in a float's exponent, where the SQL stores' parser doesn't yet, and refuse it (drivine-cypher-spec#313)."
+        cypher: "RETURN [1.0e+2, 1e+2, 1.5E+3]"
+        only: [neo4j]
+        rows: [[100.0, 100.0, 1500.0]]
+
   - name: "A text key of a list of one map"
     description: "A text key, written, given or the row's, of a list is null on the SQL stores in a statement that only reads, where Neo4j fails it (see README.md), a list of one map among them: Oracle's lax JSON path read into the list's items and gave that map's entry (liberation-data/drivine-cypher-spec#488). A key of a map beside it is its entry, returned, aggregated, grouped by or compared with the node it holds."
     steps:
