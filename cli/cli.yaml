@@ -1160,6 +1160,36 @@ cases:
     stdout: ":begin\n// not exported: full-text index doc_text on Doc(text); make it again after the import\n// not exported: vector index doc_embedding on Doc(embedding); make it again after the import\nCREATE RANGE INDEX FOR (n:Movie) ON (n.title);\nCREATE CONSTRAINT person_name FOR (node:Person) REQUIRE (node.name) IS UNIQUE;\nCREATE CONSTRAINT UNIQUE_IMPORT_NAME FOR (node:`UNIQUE IMPORT LABEL`) REQUIRE (node.`UNIQUE IMPORT ID`) IS UNIQUE;\n:commit\nCALL db.awaitIndexes(300);\n:begin\nUNWIND [{_id:0, properties:{embedding:[0.1, 0.2, 0.3], text:\"hello\"}}] AS row\nCREATE (n:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row._id}) SET n += row.properties SET n:Doc;\nUNWIND [{_id:1, properties:{title:\"M\"}}] AS row\nCREATE (n:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row._id}) SET n += row.properties SET n:Movie;\nUNWIND [{name:\"Ada\", properties:{}}, {name:\"Bob\", properties:{}}] AS row\nCREATE (n:Person{name: row.name}) SET n += row.properties;\n:commit\n:begin\nUNWIND [{start: {name:\"Ada\"}, end: {_id:1}, properties:{}}] AS row\nMATCH (start:Person{name: row.start.name})\nMATCH (end:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.end._id})\nCREATE (start)-[r:WATCHED]->(end) SET r += row.properties;\nUNWIND [{start: {name:\"Ada\"}, end: {_id:0}, properties:{}}] AS row\nMATCH (start:Person{name: row.start.name})\nMATCH (end:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.end._id})\nCREATE (start)-[r:WROTE]->(end) SET r += row.properties;\n:commit\n:begin\nMATCH (n:`UNIQUE IMPORT LABEL`)  WITH n LIMIT 1000 REMOVE n:`UNIQUE IMPORT LABEL` REMOVE n.`UNIQUE IMPORT ID`;\n:commit\n:begin\nDROP CONSTRAINT UNIQUE_IMPORT_NAME;\n:commit\n"
     exit: 0
 
+  - name: "--export writes a constraint made with no name with the schema API's name"
+    only: [neo4j, sql]
+    note: "Neo4j named the constraints constraint_43bf92ef and constraint_20c37f0f, the same names in two fresh containers, and APOC wrote those; the export writes the schema API's names instead, as Memgraph, which keeps no name, gives them in the next case. Recorded with apoc.export.cypher.all(null, {format: 'cypher-shell', batchSize: 1000, useOptimizations: {type: 'UNWIND_BATCH', unwindBatchSize: 100}}) from APOC 2026.10.1 on Neo4j 2026.10.1, ordered and named as the README's 'Where it differs from APOC' says."
+    files:
+      "seed.cypher": "CREATE CONSTRAINT FOR (p:Person) REQUIRE p.name IS UNIQUE;\nCREATE CONSTRAINT FOR (t:`Odd Label`) REQUIRE t.`a key` IS UNIQUE;\nCREATE (ada:Person {name: 'Ada'})\nCREATE (o:`Odd Label` {`a key`: 'k'})\nCREATE (m:Movie {title: 'M'})\nCREATE (ada)-[:WATCHED]->(m);\n"
+    before: [["-f", "seed.cypher"]]
+    args: ["--export"]
+    stdout: ":begin\nCREATE CONSTRAINT Person_name_unique FOR (node:Person) REQUIRE (node.name) IS UNIQUE;\nCREATE CONSTRAINT `Odd Label_a key_unique` FOR (node:`Odd Label`) REQUIRE (node.`a key`) IS UNIQUE;\nCREATE CONSTRAINT UNIQUE_IMPORT_NAME FOR (node:`UNIQUE IMPORT LABEL`) REQUIRE (node.`UNIQUE IMPORT ID`) IS UNIQUE;\n:commit\nCALL db.awaitIndexes(300);\n:begin\nUNWIND [{_id:0, properties:{title:\"M\"}}] AS row\nCREATE (n:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row._id}) SET n += row.properties SET n:Movie;\nUNWIND [{`a key`:\"k\", properties:{}}] AS row\nCREATE (n:`Odd Label`{`a key`: row.`a key`}) SET n += row.properties;\nUNWIND [{name:\"Ada\", properties:{}}] AS row\nCREATE (n:Person{name: row.name}) SET n += row.properties;\n:commit\n:begin\nUNWIND [{start: {name:\"Ada\"}, end: {_id:0}, properties:{}}] AS row\nMATCH (start:Person{name: row.start.name})\nMATCH (end:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.end._id})\nCREATE (start)-[r:WATCHED]->(end) SET r += row.properties;\n:commit\n:begin\nMATCH (n:`UNIQUE IMPORT LABEL`)  WITH n LIMIT 1000 REMOVE n:`UNIQUE IMPORT LABEL` REMOVE n.`UNIQUE IMPORT ID`;\n:commit\n:begin\nDROP CONSTRAINT UNIQUE_IMPORT_NAME;\n:commit\n"
+    exit: 0
+
+  - name: "--export writes a Memgraph constraint, which has no name, as every store writes one made with no name"
+    only: [memgraph, sql]
+    note: "The seed makes the constraints in Memgraph's own form, which the SQL stores read too; the text is the previous case's."
+    files:
+      "seed.cypher": "CREATE CONSTRAINT ON (p:Person) ASSERT p.name IS UNIQUE;\nCREATE CONSTRAINT ON (t:`Odd Label`) ASSERT t.`a key` IS UNIQUE;\nCREATE (ada:Person {name: 'Ada'})\nCREATE (o:`Odd Label` {`a key`: 'k'})\nCREATE (m:Movie {title: 'M'})\nCREATE (ada)-[:WATCHED]->(m);\n"
+    before: [["-f", "seed.cypher"]]
+    args: ["--export"]
+    stdout: ":begin\nCREATE CONSTRAINT Person_name_unique FOR (node:Person) REQUIRE (node.name) IS UNIQUE;\nCREATE CONSTRAINT `Odd Label_a key_unique` FOR (node:`Odd Label`) REQUIRE (node.`a key`) IS UNIQUE;\nCREATE CONSTRAINT UNIQUE_IMPORT_NAME FOR (node:`UNIQUE IMPORT LABEL`) REQUIRE (node.`UNIQUE IMPORT ID`) IS UNIQUE;\n:commit\nCALL db.awaitIndexes(300);\n:begin\nUNWIND [{_id:0, properties:{title:\"M\"}}] AS row\nCREATE (n:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row._id}) SET n += row.properties SET n:Movie;\nUNWIND [{`a key`:\"k\", properties:{}}] AS row\nCREATE (n:`Odd Label`{`a key`: row.`a key`}) SET n += row.properties;\nUNWIND [{name:\"Ada\", properties:{}}] AS row\nCREATE (n:Person{name: row.name}) SET n += row.properties;\n:commit\n:begin\nUNWIND [{start: {name:\"Ada\"}, end: {_id:0}, properties:{}}] AS row\nMATCH (start:Person{name: row.start.name})\nMATCH (end:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.end._id})\nCREATE (start)-[r:WATCHED]->(end) SET r += row.properties;\n:commit\n:begin\nMATCH (n:`UNIQUE IMPORT LABEL`)  WITH n LIMIT 1000 REMOVE n:`UNIQUE IMPORT LABEL` REMOVE n.`UNIQUE IMPORT ID`;\n:commit\n:begin\nDROP CONSTRAINT UNIQUE_IMPORT_NAME;\n:commit\n"
+    exit: 0
+
+  - name: "An export of a constraint made with no name replays with -f and exports the same text again"
+    only: [neo4j, sql]
+    note: "The replay makes the constraint under the schema API's name, which the export writes again."
+    files:
+      "export.cypher": ":begin\nCREATE CONSTRAINT Person_name_unique FOR (node:Person) REQUIRE (node.name) IS UNIQUE;\nCREATE CONSTRAINT `Odd Label_a key_unique` FOR (node:`Odd Label`) REQUIRE (node.`a key`) IS UNIQUE;\nCREATE CONSTRAINT UNIQUE_IMPORT_NAME FOR (node:`UNIQUE IMPORT LABEL`) REQUIRE (node.`UNIQUE IMPORT ID`) IS UNIQUE;\n:commit\nCALL db.awaitIndexes(300);\n:begin\nUNWIND [{_id:0, properties:{title:\"M\"}}] AS row\nCREATE (n:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row._id}) SET n += row.properties SET n:Movie;\nUNWIND [{`a key`:\"k\", properties:{}}] AS row\nCREATE (n:`Odd Label`{`a key`: row.`a key`}) SET n += row.properties;\nUNWIND [{name:\"Ada\", properties:{}}] AS row\nCREATE (n:Person{name: row.name}) SET n += row.properties;\n:commit\n:begin\nUNWIND [{start: {name:\"Ada\"}, end: {_id:0}, properties:{}}] AS row\nMATCH (start:Person{name: row.start.name})\nMATCH (end:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.end._id})\nCREATE (start)-[r:WATCHED]->(end) SET r += row.properties;\n:commit\n:begin\nMATCH (n:`UNIQUE IMPORT LABEL`)  WITH n LIMIT 1000 REMOVE n:`UNIQUE IMPORT LABEL` REMOVE n.`UNIQUE IMPORT ID`;\n:commit\n:begin\nDROP CONSTRAINT UNIQUE_IMPORT_NAME;\n:commit\n"
+    before: [["-f", "export.cypher"]]
+    args: ["--export"]
+    stdout: ":begin\nCREATE CONSTRAINT Person_name_unique FOR (node:Person) REQUIRE (node.name) IS UNIQUE;\nCREATE CONSTRAINT `Odd Label_a key_unique` FOR (node:`Odd Label`) REQUIRE (node.`a key`) IS UNIQUE;\nCREATE CONSTRAINT UNIQUE_IMPORT_NAME FOR (node:`UNIQUE IMPORT LABEL`) REQUIRE (node.`UNIQUE IMPORT ID`) IS UNIQUE;\n:commit\nCALL db.awaitIndexes(300);\n:begin\nUNWIND [{_id:0, properties:{title:\"M\"}}] AS row\nCREATE (n:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row._id}) SET n += row.properties SET n:Movie;\nUNWIND [{`a key`:\"k\", properties:{}}] AS row\nCREATE (n:`Odd Label`{`a key`: row.`a key`}) SET n += row.properties;\nUNWIND [{name:\"Ada\", properties:{}}] AS row\nCREATE (n:Person{name: row.name}) SET n += row.properties;\n:commit\n:begin\nUNWIND [{start: {name:\"Ada\"}, end: {_id:0}, properties:{}}] AS row\nMATCH (start:Person{name: row.start.name})\nMATCH (end:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.end._id})\nCREATE (start)-[r:WATCHED]->(end) SET r += row.properties;\n:commit\n:begin\nMATCH (n:`UNIQUE IMPORT LABEL`)  WITH n LIMIT 1000 REMOVE n:`UNIQUE IMPORT LABEL` REMOVE n.`UNIQUE IMPORT ID`;\n:commit\n:begin\nDROP CONSTRAINT UNIQUE_IMPORT_NAME;\n:commit\n"
+    exit: 0
+
   - name: "An export replays with -f and exports the same text again"
     note: "The round trip. On Neo4j, cypher-shell's replay of this text, exported again with APOC, gave it again."
     files:
@@ -1195,6 +1225,15 @@ cases:
       "r.cypher": ":begin\nCREATE CONSTRAINT UNIQUE_IMPORT_NAME FOR (node:`UNIQUE IMPORT LABEL`) REQUIRE (node.`UNIQUE IMPORT ID`) IS UNIQUE;\n:commit\nCALL db.awaitIndexes(300);\n:begin\nUNWIND [{_id:0, properties:{born:1964, managedBy:\"embabel\", name:\"Bob \\\"the builder\\\"\", score:2.5}}] AS row\nCREATE (n:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row._id}) SET n += row.properties SET n:Actor:Person;\nUNWIND [{_id:1, properties:{big:9007199254740993, flags:[true, false], ids:[1, 2, 3], managedBy:\"embabel\", neg:-42, rating:1.0E10, ratings:[1.5, 2.0], released:1999, small:0.001, title:\"Line one\\nLine two\\ttabbed \\\\ backslash 'single'\"}}] AS row\nCREATE (n:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row._id}) SET n += row.properties SET n:Movie;\nUNWIND [{_id:2, properties:{`__drivine.stamp`:\"3fa9c1d27b40e8a6:\", `key with space`:\"v\"}}] AS row\nCREATE (n:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row._id}) SET n += row.properties SET n:`Odd Label`;\nUNWIND [{_id:3, properties:{active:false, managedBy:\"other\", name:\"Cy\", tags:[\"x\", \"y\"]}}, {_id:4, properties:{born:1815, managedBy:\"embabel\", name:\"Ada\"}}] AS row\nCREATE (n:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row._id}) SET n += row.properties SET n:Person;\n:commit\n:begin\nUNWIND [{start: {_id:0}, end: {_id:1}, properties:{note:\"say \\\"hi\\\"\", roles:[\"Neo\"]}}] AS row\nMATCH (start:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.start._id})\nMATCH (end:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.end._id})\nCREATE (start)-[r:ACTED_IN]->(end) SET r += row.properties;\nUNWIND [{start: {_id:3}, end: {_id:4}, properties:{}}] AS row\nMATCH (start:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.start._id})\nMATCH (end:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.end._id})\nCREATE (start)-[r:KNOWS]->(end) SET r += row.properties;\nUNWIND [{start: {_id:3}, end: {_id:1}, properties:{stars:5}}] AS row\nMATCH (start:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.start._id})\nMATCH (end:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.end._id})\nCREATE (start)-[r:LIKES]->(end) SET r += row.properties;\nUNWIND [{start: {_id:4}, end: {_id:1}, properties:{}}] AS row\nMATCH (start:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.start._id})\nMATCH (end:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.end._id})\nCREATE (start)-[r:ACTED_IN]->(end) SET r += row.properties;\nUNWIND [{start: {_id:4}, end: {_id:0}, properties:{since:2001, weight:0.5}}] AS row\nMATCH (start:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.start._id})\nMATCH (end:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.end._id})\nCREATE (start)-[r:KNOWS]->(end) SET r += row.properties;\n:commit\n:begin\nMATCH (n:`UNIQUE IMPORT LABEL`)  WITH n LIMIT 1000 REMOVE n:`UNIQUE IMPORT LABEL` REMOVE n.`UNIQUE IMPORT ID`;\n:commit\n:begin\nDROP CONSTRAINT UNIQUE_IMPORT_NAME;\n:commit\nMATCH (n) RETURN count(n) AS nodes;\nMATCH ()-[r]->() RETURN count(r) AS relationships;\nMATCH (n:`UNIQUE IMPORT LABEL`) RETURN count(n) AS imported;\nMATCH (n:Movie) RETURN n.big AS big, n.title AS title;\nMATCH (:Person {name: 'Ada'})-[k:KNOWS]->(b) RETURN k.since AS since, b.name AS name;\n"
     args: ["--format", "plain", "-f", "r.cypher"]
     stdout: "nodes\n5\nrelationships\n5\nimported\n0\nbig, title\n9007199254740993, \"Line one\nLine two\ttabbed \\ backslash 'single'\"\nsince, name\n2001, \"Bob \\\"the builder\\\"\"\n"
+    exit: 0
+
+  - name: "Two nodes of the same labels and properties that differ in their relationships replay to the same graph"
+    note: "Which :Tag node comes first is the store's ids' to decide, so the export's text isn't pinned, as the README's 'Its order' says; its replay is. Each run but the case's own must exit with 0."
+    files:
+      "seed.cypher": "CREATE (ada:Person {name: 'Ada'})\nCREATE (bob:Person {name: 'Bob'})\nCREATE (t1:Tag)-[:TAGS]->(ada)\nCREATE (t2:Tag)-[:TAGS]->(bob);\n"
+    before: [["-f", "seed.cypher"], ["--export", "-o", "export.cypher"], ["-c", "MATCH (n) WHERE n:Person OR n:Tag DETACH DELETE n"], ["-f", "export.cypher"]]
+    args: ["--format", "plain", "MATCH (t:Tag)-[:TAGS]->(p:Person) RETURN count(DISTINCT t) AS tags, count(DISTINCT p) AS people, collect(p.name) = ['Ada', 'Bob'] OR collect(p.name) = ['Bob', 'Ada'] AS both"]
+    stdout: "tags, people, both\n2, 2, true\n"
     exit: 0
 
   - name: "--export-where writes the nodes the predicate holds and the relationships between them"
@@ -1296,6 +1335,27 @@ cases:
     store: false
     args: ["--export", "-o"]
     stdout: ""
+    exit: 2
+
+  - name: "An empty --export-where exits with 2"
+    store: false
+    args: ["--export", "--export-where", ""]
+    stdout: ""
+    stderr: "--export-where"
+    exit: 2
+
+  - name: "An --export-where of spaces alone exits with 2"
+    store: false
+    args: ["--export", "--export-where", "  "]
+    stdout: ""
+    stderr: "--export-where"
+    exit: 2
+
+  - name: "An empty -o exits with 2"
+    store: false
+    args: ["--export", "-o", ""]
+    stdout: ""
+    stderr: "-o"
     exit: 2
 
   - name: "An -o file that can't be written exits with 2"
