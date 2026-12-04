@@ -1392,7 +1392,8 @@ abstract class SqlCypherCompiler(
     /**
      * The terms a group keys the JSON value [json], which may be a number, by in its place, where the store's comparison of it
      * as a value keeps two equal numbers apart: SQLite's, of their text, kept `1` from `1.0` and `0.0` from `0`. Not `DISTINCT`,
-     * which keeps its rows in the order they come in, as a `GROUP BY` would not (drivine-cypher-spec#315).
+     * a `SELECT DISTINCT` or, where it keeps the order its rows come in, a `GROUP BY` of its columns (#316), either of which
+     * compares the value as its JSON (drivine-cypher-spec#315).
      * Null where the value keys it, as on a store that compares numbers by their values (Postgres's `jsonb`), or where the store
      * groups a number as its JSON compares it, as Oracle does (drivine-cypher-spec#315).
      */

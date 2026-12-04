@@ -46,7 +46,8 @@ class SqliteNumberGroupsTest {
 
     @Test
     fun distinctKeepsTheOrderItsRowsComeInAsBefore() {
-        // writes.yaml, "DISTINCT keeps the order its rows come in": a DISTINCT, not a GROUP BY, which SQLite gives sorted by its keys.
+        // writes.yaml, "DISTINCT keeps the order its rows come in": grouped by its columns beside each row's number (#316), not by
+        // the numbers' values, as a GROUP BY of the statement's own is; one in no order seen, a SELECT DISTINCT.
         val ordered = "UNWIND [{k: 3}, {k: 1}, {k: 2}, {k: 1}] AS m WITH m ORDER BY m.k DESC WITH DISTINCT m.k AS k"
         assertEquals("[3,2,1]", run("$ordered RETURN collect(k)", emptyList()))
         assertEquals("[3,2]", run("$ordered LIMIT 2 RETURN collect(k)", emptyList()))
