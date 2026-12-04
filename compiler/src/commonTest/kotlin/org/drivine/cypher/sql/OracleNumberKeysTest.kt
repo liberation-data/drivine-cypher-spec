@@ -8,7 +8,7 @@ import kotlin.test.assertTrue
  * A number compared, ordered and counted on Oracle by its keys, its double and what tells an integer past 2^53 apart beyond
  * it, where Oracle's JSON compares and sorts one through a decimal `NUMBER`, which holds no double nearer 0 than 1e-130 or
  * past 1e126 and rounds an integer beside a float near 2^53 (liberation-data/drivine-cypher-spec#309). A group and a
- * `DISTINCT` compare a number as JSON, as before (drivine-cypher-spec#315). Each key is read from the stored properties by
+ * `DISTINCT` compare a number as JSON, as before; a `UNION` keys its rows by them (drivine-cypher-spec#315). Each key is read from the stored properties by
  * the property's path, never from the property read through its text, which each read would work out again; but a value a
  * group is keyed by has its keys read of it, after the `GROUP BY`, as no other read of it is a group's key (ORA-00979).
  */
@@ -351,5 +351,25 @@ class OracleNumberKeysTest {
         val n = big("people_.props", "$.age")
         assertTrue(order.any { it == "CASE WHEN ABS($n) > 9007199254740992 THEN $n END" }, "$order")
         assertTrue(order.none { it == n }, "$order")
+    }
+
+    @Test
+    fun aUnionKeysAnItemThatMayBeANumberByItsDoubleAndExactKey() {
+        // writes.yaml, "#309's remaining paths: a UNION's rows": 1e-200 apart from 0, which JSON finds equal through a decimal
+        // NUMBER, and 1 and 1.0 one, the first row's of them given.
+        val sql = compiler.compile("RETURN 1.0e-200 AS k UNION RETURN 0 AS k UNION RETURN 1 AS k UNION RETURN 1.0 AS k", emptyMap()).sql
+        val d = double("u.result", "$")
+        val groupBy = sql.lines().single { it.trim().startsWith("GROUP BY ") }.trim()
+        assertTrue(groupBy.startsWith("GROUP BY u.result, $d, CASE WHEN ABS("), sql)
+        assertTrue(groupBy.endsWith(" - (CAST(FLOOR($d / 4294967296) AS NUMBER) * 4294967296 + CAST($d - FLOOR($d / 4294967296) * 4294967296 AS NUMBER)) ELSE 0 END"), sql)
+        assertTrue("SELECT MIN(u.result) KEEP (DENSE_RANK FIRST ORDER BY u.part, u.n) AS result, MIN(u.part * 1000000000.0 + u.n) AS k FROM (" in sql, sql)
+        // Of a row of several, each item that may be a number at its place; one that is a text is no number, and has no keys.
+        val row = compiler.compile("RETURN 1 AS a, 'x' AS b UNION RETURN 1.0 AS a, 'y' AS b", emptyMap()).sql
+        assertTrue(double("u.result", "$[0]") in row && "'$[1]' RETURNING BINARY_DOUBLE" !in row, row)
+        // A UNION of values that are no numbers, or nodes, groups by the result alone, as before.
+        for (cypher in listOf("RETURN 'a' AS k UNION RETURN 'b' AS k", "MATCH (a:A) RETURN a AS n UNION MATCH (b:B) RETURN b AS n")) {
+            val plain = compiler.compile(cypher, emptyMap()).sql
+            assertTrue("SELECT u.result, MIN(" in plain && "BINARY_DOUBLE" !in plain.substringAfter("GROUP BY"), "$cypher: $plain")
+        }
     }
 }

@@ -77,10 +77,26 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * A number by its value as SQLite reads it out of the JSON, `->>`, an `INTEGER` or a `REAL`, and any other value by its JSON
      * text: SQLite groups a value by its text, where `1` and `1.0`, and `0`, `0.0` and `-0.0`, are equal numbers, as in Neo4j,
      * and other stores, keep them (drivine-cypher-spec#309). SQLite compares an integer with a float exactly, so an integer
-     * past 2^53 stays apart from the double nearest it. `DISTINCT` still keeps them apart (drivine-cypher-spec#315).
+     * past 2^53 stays apart from the double nearest it. A `DISTINCT` and a `UNION` key a number so too ([distinctByValue],
+     * [unionKeys]; drivine-cypher-spec#315).
      */
     override fun groupedValue(json: String) =
         listOf("CASE WHEN ${isNumber(json)} THEN NULL ELSE $json END", "CASE WHEN ${isNumber(json)} THEN $json ->> '\$' END")
+
+    /** SQLite's `SELECT DISTINCT` compares the JSON text, which kept `1` from `1.0`: so a number is kept distinct by its value. */
+    override val distinctByValue = true
+
+    /**
+     * Each item that may be a number by its value ([groupedValue]), of a row of several the item at its place in the JSON list,
+     * and the result else, by its text: so `RETURN 1 AS k UNION RETURN 1.0 AS k` gives one row, as in Neo4j (drivine-cypher-spec#315).
+     * The result, then no key, is the group's first row's: SQLite reads a column that is no key beside the query's single min(),
+     * the least place, from the row that gives it (sqlite.org/lang_select.html, "Bare columns in an aggregate query").
+     */
+    override fun unionKeys(result: String, items: Int, numbers: List<Boolean>): List<String> = when {
+        numbers.none { it } -> listOf(result)
+        items == 1 -> groupedValue(result)
+        else -> numbers.withIndex().flatMap { (i, number) -> (result + " -> '\$[$i]'").let { if (number) groupedValue(it) else listOf(it) } }
+    }
 
     /**
      * As [groupedValue] keys it: the numbers by their values, counted apart from any other value, by its JSON text. NaN, which

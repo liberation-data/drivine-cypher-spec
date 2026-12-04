@@ -5714,8 +5714,7 @@ cases:
       - note: "grouped by the value"
         cypher: "MATCH (n:CyWrite) WITH n.k AS k, count(*) AS c RETURN c ORDER BY c"
         rows: [2, 3]
-      - note: "WITH DISTINCT. SQLite keeps a number distinct by its text, so 1 from 1.0 and 0 from 0.0 (drivine-cypher-spec#315)."
-        except: [sqlite]
+      - note: "WITH DISTINCT"
         cypher: "MATCH (n:CyWrite) WITH DISTINCT n.k AS k RETURN count(*)"
         rows: [2]
       - note: "= a given -0.0"
@@ -5743,10 +5742,9 @@ cases:
         rows: [[-0.0, "-0.0"]]
 
   - name: "#309's remaining paths: a UNION's rows"
-    description: "A UNION keeps a double nearer 0 than a decimal holds apart from 0, and 1 and 1.0 as one, as Neo4j does. Oracle merges the double with 0, and SQLite keeps 1 and 1.0 apart, until #315."
+    description: "A UNION keeps a double nearer 0 than a decimal holds apart from 0, and 1 and 1.0 as one, as Neo4j does (drivine-cypher-spec#315)."
     steps:
       - cypher: "RETURN 1.0e-200 AS k UNION RETURN 0 AS k UNION RETURN 1 AS k UNION RETURN 1.0 AS k"
-        except: [oracle, sqlite]
         unordered: true
         rows: [1.0e-200, 0, 1]
 
@@ -5768,12 +5766,11 @@ cases:
         rows: [[false, false, false]]
 
   - name: "#309's remaining paths: DISTINCT of float arithmetic"
-    description: "RETURN DISTINCT keeps 2 and 2.0 once, as Neo4j does. SQLite keeps them apart until #315."
+    description: "RETURN DISTINCT keeps 2 and 2.0 once, as Neo4j does (drivine-cypher-spec#315)."
     steps:
       - cypher: "CREATE (:CyWrite {k: 1}), (:CyWrite {k: 1.0})"
         rows: []
       - cypher: "MATCH (n:CyWrite) RETURN DISTINCT n.k + n.k AS s"
-        except: [sqlite]
         rows: [2]
 
   - name: "DISTINCT keeps the order its rows come in"

@@ -22,6 +22,12 @@ class UnionIdentityTest {
     private fun each(check: (name: String, sql: (String) -> String) -> Unit) =
         compilers.forEach { compiler -> check(compiler::class.simpleName!!) { cypher -> compiler.compile(cypher).sql } }
 
+    /**
+     * The terms the statement's `UNION` groups its rows by. Where an item may be a number, Oracle groups by its keys beside the
+     * result, and SQLite by its value in its place (drivine-cypher-spec#315).
+     */
+    private fun unionGroupBy(sql: String): String = sql.lines().last { it.trim().startsWith("GROUP BY ") && "u.result" in it }.trim()
+
     /** The select list of each query of the statement's `UNION`, as the union reads it. */
     private fun partHeads(sql: String): List<String> =
         Regex("""SELECT (\d+ AS part, .*?) FROM \(\n""").findAll(sql).map { it.groupValues[1] }.toList()
@@ -36,7 +42,8 @@ class UnionIdentityTest {
             ).forEach { cypher ->
                 val compiled = sql(cypher)
                 assertFalse("identity" in compiled, "$store: $compiled")
-                assertTrue("GROUP BY u.result\n" in compiled, "$store: $compiled")
+                // Of a map, no number: by its result alone on every store; of values that may be numbers, so on Postgres.
+                if ("{name:" in cypher || store == "PostgresCypherCompiler") assertEquals("GROUP BY u.result", unionGroupBy(compiled), "$store: $compiled")
             }
         }
     }
@@ -59,7 +66,10 @@ class UnionIdentityTest {
                     assertTrue(head.startsWith("${i + 1} AS part, "), "$store: $head")
                     assertTrue(head.endsWith(" AS result, q.identity AS identity"), "$store: $head")
                 }
-                assertTrue("GROUP BY u.result, u.identity\n" in compiled, "$store: $compiled")
+                // An item that may be a number, `c.x`, is keyed before the identity on Oracle and SQLite (drivine-cypher-spec#315).
+                val groupBy = unionGroupBy(compiled)
+                if ("c.x" !in cypher || store == "PostgresCypherCompiler") assertEquals("GROUP BY u.result, u.identity", groupBy, "$store: $compiled")
+                else assertTrue(groupBy.startsWith("GROUP BY ") && groupBy.endsWith(", u.identity"), "$store: $compiled")
                 // What the statement gives is the result alone, as before.
                 assertTrue(Regex("""^SELECT (/\*\+ [A-Z_ ]+ \*/ )?d\.result FROM \(\n""").containsMatchIn(compiled), "$store: $compiled")
             }

@@ -875,7 +875,7 @@ class OracleCypherCompiler(
      * each key, from the stored properties: never from its value read through its text ([itemProperty]), which each read would
      * work out again (an order by such keys read so took twice as long and more, where read from the property it took 11 to 18%
      * longer than JSON's order). Where [json] is no number, both are null. Not grouped by, nor kept `DISTINCT` by: a group or
-     * `DISTINCT` compares a number as JSON, as before (drivine-cypher-spec#315).
+     * `DISTINCT` compares a number as JSON, as before (drivine-cypher-spec#315); a `UNION`'s rows are keyed by them ([unionKeys]).
      */
     override fun numberKeys(json: String): List<String> {
         carriedKeys[json]?.let { return it }
@@ -917,6 +917,21 @@ class OracleCypherCompiler(
 
     /** [exactKey] of the `NUMBER` [n] ([numberRead]) and the double [d] ([doubleKey]) of one value, read already. */
     private fun exactOf(n: String, d: String) = "CASE WHEN ABS($n) > $EXACT_DOUBLES THEN $n - (${OracleSql.wholeNumber(d)}) ELSE 0 END"
+
+    /**
+     * The result, where JSON compares a number through a decimal `NUMBER`, and so found 1e-200 equal to 0; and of each item that
+     * may be a number, of a row of several the item at its place, its double and its exact key ([exactOf]), as [numberKeys]
+     * reads them: so 1e-200 stays apart from 0, and 1 and 1.0 are one, as in Neo4j (drivine-cypher-spec#315).
+     */
+    override fun unionKeys(result: String, items: Int, numbers: List<Boolean>): List<String> =
+        listOf(result) + numbers.withIndex().filter { it.value }.flatMap { (i, _) ->
+            val (d, n) = groupedNumberKeys(if (items == 1) result else itemAt(result, i))
+            listOf(d, exactOf(n, d))
+        }
+
+    /** The first row's, of the rows of a group, which JSON may find equal but for its form, `1` and `1.0`. */
+    override fun unionResult(result: String, first: String, numbers: List<Boolean>) =
+        if (numbers.none { it }) result else "MIN($result) KEEP (DENSE_RANK FIRST ORDER BY $first)"
 
     /**
      * The value at the path [path] of [json] as the `NUMBER` it is, where it is a `NUMBER` (an integer, not a double); else null:
