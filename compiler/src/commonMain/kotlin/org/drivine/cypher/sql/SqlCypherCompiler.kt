@@ -9121,9 +9121,10 @@ abstract class SqlCypherCompiler(
          * writes as a value of another kind ([Value.Json.known]) is refused, as Neo4j refuses it when it plans the statement. One
          * whose kind it leaves open is not tested as the statement runs, though Neo4j fails a predicate that turns out a number, a
          * text or a temporal value: it tests only the rows its other conditions leave, where a SQL engine orders conditions as it
-         * likes, so a test here failed statements for rows they exclude (drivine-cypher-spec#453). A temporal value the statement makes,
-         * and a parameter given an integer, a text or a map ([Value.Json.given]), are refused, as Neo4j types them when it plans the
-         * statement and refuses them there; not one Neo4j types as any value ([Value.Json.anyTyped]) (drivine-cypher-spec#451).
+         * likes, so a test here failed statements for rows they exclude (drivine-cypher-spec#453). A temporal value the statement makes
+         * or a parameter gives, and a parameter given an integer, a text or a map ([Value.Json.given]), are refused, as Neo4j types
+         * them when it plans the statement and refuses them there; not one Neo4j types as any value ([Value.Json.anyTyped])
+         * (drivine-cypher-spec#451).
          */
         fun bool(value: Value): String = when (value) {
             is Value.Bool -> value.sql
