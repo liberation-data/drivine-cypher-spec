@@ -75,6 +75,9 @@ class SqliteNumberGroupsTest {
         assertEquals(listOf("[1.0,\"a\"]", "[1,\"b\"]"), rows("UNWIND [1.0, 1, 1, 1.0] AS x WITH x, CASE WHEN x = 1 AND toString(x) = '1' THEN 'b' ELSE 'a' END AS t RETURN DISTINCT x, t"))
         // Its own order, of the first row of each kind.
         assertEquals(listOf("3", "2.0", "1"), rows("UNWIND [1, 2.0, 1.0, 3, 2] AS x RETURN DISTINCT x ORDER BY x DESC"))
+        assertEquals(listOf("2", "3"), rows("UNWIND [3, 1, 1.0, 2] AS x RETURN DISTINCT x ORDER BY x SKIP 1 LIMIT 2"))
+        // In a CALL { … }, for each row it runs for.
+        assertEquals(listOf("[1,1]", "[2,1]"), rows("UNWIND [1, 2] AS y CALL (y) { UNWIND [1, 1.0] AS x RETURN DISTINCT x } RETURN y, x"))
         // A text and a list are no numbers, kept apart from the number they spell.
         assertEquals(listOf("\"1\"", "1", "[1]"), rows("UNWIND [1, '1', [1], 1.0] AS x RETURN DISTINCT x").sorted())
     }
@@ -91,6 +94,8 @@ class SqliteNumberGroupsTest {
         // writes.yaml, "#309's remaining paths: a UNION's rows": the first of its kind, where it came.
         assertEquals(listOf("1.0E-200", "0", "1"), rows("RETURN 1.0e-200 AS k UNION RETURN 0 AS k UNION RETURN 1 AS k UNION RETURN 1.0 AS k").map { it.uppercase() })
         assertEquals(listOf("1.0"), rows("RETURN 1.0 AS k UNION RETURN 1 AS k"))
+        // UNION ALL keeps every row, as before.
+        assertEquals(listOf("1", "1.0"), rows("RETURN 1 AS k UNION ALL RETURN 1.0 AS k"))
         assertEquals(listOf("[1,\"x\"]", "[1,\"1\"]"), rows("RETURN 1 AS a, 'x' AS b UNION RETURN 1.0 AS a, 'x' AS b UNION RETURN 1 AS a, '1' AS b"))
         assertEquals(listOf("1", "\"1\"", "[1]"), rows("UNWIND [1, '1', [1]] AS x RETURN x AS k UNION UNWIND [1.0, '1', [1]] AS x RETURN x AS k"))
         // Grouped by each item's value, the result read of the group's first row beside its least place.

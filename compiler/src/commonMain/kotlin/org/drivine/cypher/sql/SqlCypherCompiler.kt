@@ -1436,7 +1436,8 @@ abstract class SqlCypherCompiler(
      * What a `UNION` without `ALL` groups its rows by, of each row's `result`, [result], whose [items] are its columns (more than one,
      * a JSON list of them): where [numbers] says which may be a number, the result, or what tells such numbers apart that the
      * store's comparison of the result does not. As it is on a store whose comparison of JSON compares a number by its value,
-     * Postgres's `jsonb`.
+     * Postgres's `jsonb`. A statement's `UNION` alone: one in `CALL { … }` or a subquery is SQL's `UNION`, which still compares
+     * a number as the store compares its JSON, SQLite's `1` apart from `1.0` (drivine-cypher-spec#315).
      */
     protected open fun unionKeys(result: String, items: Int, numbers: List<Boolean>): List<String> = listOf(result)
 
