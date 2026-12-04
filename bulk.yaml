@@ -89,3 +89,29 @@ statements:
     analyze:
       - "ANALYZE drivine_node"
       - "ANALYZE drivine_edge"
+# The same statements through the JSON entry (liberation-data/drivine-cypher-spec#435), for a library with no Kotlin types:
+# `request` asks for them for the graph, the nodes and the relationships above. It is answered with `statements.postgres`,
+# each once, except that `takenKeys` and `makeNodes` are given in `nodes`, one entry for each of the request's, and
+# `ambiguousKeys`, `findEnds`, `missingEnds`, `makeEdges` and `relink` in `relationships`, one entry for each of its.
+# `refused` gives requests the entry refuses, each with a part of what it answers.
+json:
+  request:
+    bulkStatements:
+      store: postgres
+      graph: drivine
+      nodes:
+        - { label: Person, key: id }
+      relationships:
+        - { from: { label: Person, key: id }, to: { label: Repo, key: "$slug" } }
+      maintenanceMegabytes: 1024
+  refused:
+    - request: { bulkStatements: { store: oracle, graph: drivine } }
+      error: "No bulk import on Oracle yet"
+    - request: { bulkStatements: { store: neo4j } }
+      error: "No bulk import on Neo4j"
+    - request: { bulkStatements: { store: postgres, graph: drivine, relationship: [] } }
+      error: "gives no relationship"
+    - request: { bulkStatements: { store: postgres, graph: drivine, nodes: [ { label: Person } ] } }
+      error: "gives its key as text"
+    - request: { bulkStatements: { store: postgres, graph: drivine, maintenanceMegabytes: 0 } }
+      error: "maintenanceMegabytes as a whole number, 1 or more"
