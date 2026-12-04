@@ -1395,8 +1395,14 @@ class OracleCypherCompiler(
         "CASE ${kind(x)} WHEN 'double' THEN JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) WHEN 'float' THEN JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) ELSE TO_BINARY_DOUBLE(${number(x)}) END"
     }
 
-    /** A side that is a property is read from the properties by its own path: see [direct]. */
-    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean) = direct(direct(
+    /**
+     * A side that is a property is read from the properties by its own path: see [direct]. Two sides the statement gives or
+     * makes as texts ([MadeText]) are only put together as texts, or null where either is null: a sum read as a number or a
+     * list too, over `toString()` of aggregates of a moved moment, took Oracle over a minute to plan (drivine-cypher-spec#519).
+     */
+    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean) = if (listOf(given.first, given.second).all { it is String || it === MadeText }) {
+        direct(direct("CASE WHEN ${typeOf(a)} = 'string' AND ${typeOf(b)} = 'string' THEN ${textSum(a, b, given)} END", a), b)
+    } else direct(direct(
         "CASE WHEN ${typeOf(a)} = 'number' AND ${typeOf(b)} = 'number' THEN ${arithmetic(a, b, "+")} " +
             "WHEN ${kind(a)} = 'array' AND ${kind(b)} = 'array' THEN JSON_QUERY(JSON_ARRAY($a, $b RETURNING JSON), '\$[*][*]' RETURNING JSON WITH ARRAY WRAPPER) " +
             "WHEN ${kind(a)} = 'array' THEN JSON_TRANSFORM($a, APPEND '\$' = $b) " +
