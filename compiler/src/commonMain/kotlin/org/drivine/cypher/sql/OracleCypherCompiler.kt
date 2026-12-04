@@ -658,7 +658,7 @@ class OracleCypherCompiler(
 
     /**
      * Where each of [items] is null or read as a `VARCHAR2` (see [givenEquals]), whether a value is read as one too, or is no
-     * text: then each item is compared with it as JSON, a plain equality, as before #389, and where it is a text that isn't,
+     * text: then each item is compared with it as [givenItemMatches] compares them, and where it is a text that isn't,
      * it is longer than any of them, or empty, and in none. Tested once for the value, beside the `EXISTS` over the items, and
      * not in each item's comparison: over 20,000 rows `n.name IN ['n1', 'n2', 'n3']` took 8.8 ms so, against 14.4 ms with
      * the test in each item's comparison (#475). Not where an item is NaN, which a plain equality finds equal to itself: each
@@ -669,6 +669,22 @@ class OracleCypherCompiler(
 
     /** Not in a statement that writes, nor in the step of a `reduce()`, which compare as before (see [asJson]). */
     override val givenItemsDecided get() = !asJson
+
+    /**
+     * An item and the value compared as JSON's text, each as `JSON_SERIALIZE` writes it, which is the same for two values equal
+     * as JSON: as [givenItemsTest] has it, each item is null, a number, a truth value or a short text, and the value one of
+     * those or a text too long to be any. Compared as JSON, Oracle 23.26.4 unnested the `EXISTS` of an `IN` over a value a
+     * `WITH` binds into a join it sorts or groups by that JSON, and failed for a stored text past 32 KB (ORA-40180,
+     * liberation-data/drivine-cypher-spec#512). As text, no JSON is sorted, and a value whose text is past 4,000 bytes is null
+     * and equal to no item, as none is that long. Not where an item's text could be: its characters each escaped, as
+     * `\u0000`, with its quotes, past [SHORT_TEXT] bytes; nor where an item is an infinity, or a text `JSON_SERIALIZE` writes
+     * NaN or one as (`"Nan"`, `"Inf"`, `"-Inf"`): a text and a float it wrote alike would be equal. Over 20,000 rows, `IN` of 3 and of 1,000 texts took as long as
+     * compared as JSON on 23.26.3, and on 23.26.4 too, and the two agreed on numbers (`1` and `1.0`, `-0.0` and `0`, `1e20`,
+     * `0.1`), truth values, texts that escape and null, in `IN`, `NOT IN` and over a `WITH`.
+     */
+    override fun givenItemMatches(item: String, value: String, items: List<Any?>) =
+        if (items.any { it is String && (it.length * 6 + 2 > SHORT_TEXT || it in NON_FINITE_TEXTS) || holdsNonFinite(it, encoder) }) super.givenItemMatches(item, value, items)
+        else "JSON_SERIALIZE($item RETURNING VARCHAR2($SHORT_TEXT)) = JSON_SERIALIZE($value RETURNING VARCHAR2($SHORT_TEXT) NULL ON ERROR)"
 
     /**
      * As [jsonEquals], but where none of [items] is NaN, neither side is tested for it: the item holds none, and two values
@@ -1379,8 +1395,14 @@ class OracleCypherCompiler(
         "CASE ${kind(x)} WHEN 'double' THEN JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) WHEN 'float' THEN JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) ELSE TO_BINARY_DOUBLE(${number(x)}) END"
     }
 
-    /** A side that is a property is read from the properties by its own path: see [direct]. */
-    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean) = direct(direct(
+    /**
+     * A side that is a property is read from the properties by its own path: see [direct]. Two sides the statement gives or
+     * makes as texts ([MadeText]) are only put together as texts, or null where either is null: a sum read as a number or a
+     * list too, over `toString()` of aggregates of a moved moment, took Oracle over a minute to plan (drivine-cypher-spec#519).
+     */
+    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean) = if (listOf(given.first, given.second).all { it is String || it === MadeText }) {
+        direct(direct("CASE WHEN ${typeOf(a)} = 'string' AND ${typeOf(b)} = 'string' THEN ${textSum(a, b, given)} END", a), b)
+    } else direct(direct(
         "CASE WHEN ${typeOf(a)} = 'number' AND ${typeOf(b)} = 'number' THEN ${arithmetic(a, b, "+")} " +
             "WHEN ${kind(a)} = 'array' AND ${kind(b)} = 'array' THEN JSON_QUERY(JSON_ARRAY($a, $b RETURNING JSON), '\$[*][*]' RETURNING JSON WITH ARRAY WRAPPER) " +
             "WHEN ${kind(a)} = 'array' THEN JSON_TRANSFORM($a, APPEND '\$' = $b) " +
@@ -1508,6 +1530,18 @@ class OracleCypherCompiler(
 
     override fun unstorableItem(json: String, entries: Boolean): String = unstorableItem(json, entries, nullItem = false)
 
+    /** Read as its text, as [unstorableItem] reads it: a value past 32 KB read as JSON, on two rows or more, closes the session. A tag is short. */
+    override fun noMap(json: String) =
+        "EXISTS (${predicateQuery("SELECT 1 FROM (SELECT JSON_SERIALIZE($json RETURNING CLOB) AS t FROM DUAL) nm " +
+            "WHERE nm.t IS NULL OR DBMS_LOB.SUBSTR(nm.t, 1, 1) <> '{' OR DBMS_LOB.GETLENGTH(nm.t) <= 4000 AND REGEXP_LIKE(nm.t, '^${tagPattern()}$')")})"
+
+    /** A tag's text, its keys in any order, as a regular expression whose fourth group is the word of its kind. */
+    private fun tagPattern(): String {
+        val string = "\"([^\"\\\\]|\\\\.)*\""
+        val words = Temporal.entries.joinToString("|") { ValueLayout.word(it) }
+        return "\\{(\"(${ValueLayout.TEXT}|${ValueLayout.KEY})\":$string,)*\"\\${ValueLayout.KIND}\":\"($words)\"(,\"(${ValueLayout.TEXT}|${ValueLayout.KEY})\":$string)*\\}"
+    }
+
     /**
      * The value read once, as its extended JSON's text, `JSON_SERIALIZE … RETURNING CLOB EXTENDED`, as [nullItem] reads it
      * as text: no part of it is read as JSON, as `type()` or a `JSON_TABLE` read of a text past 32 KB, on two rows or more, closes the session (ORA-03113,
@@ -1521,7 +1555,7 @@ class OracleCypherCompiler(
         val string = "\"([^\"\\\\]|\\\\.)*\""
         val words = Temporal.entries.map { ValueLayout.word(it) }
         val letters = words.zip(listOf("P", "Q", "R", "S", "U", "V"))
-        val tag = "\\{(\"(${ValueLayout.TEXT}|${ValueLayout.KEY})\":$string,)*\"\\${ValueLayout.KIND}\":\"(${words.joinToString("|")})\"(,\"(${ValueLayout.TEXT}|${ValueLayout.KEY})\":$string)*\\}"
+        val tag = tagPattern()
         // A value written as extended JSON's, a float (`{"$numberDouble":2}`, and NaN and the infinities `{"$numberDouble":"Nan"}`,
         // where plain JSON writes the text "Nan") or another of Oracle's scalars, to a number first; then each tag to its kind's
         // word between @s, the texts and the rest; the words, kept whole by their @s, to their letters.
@@ -2794,6 +2828,9 @@ class OracleCypherCompiler(
 
         /** The most bytes [asText] writes a number in: Java's text of a double, `-2.2250738585072014E-308`, and some to spare. */
         const val NUMBER_TEXT = 32
+
+        /** NaN and the infinities as plain `JSON_SERIALIZE` writes a `BINARY_DOUBLE` of them, as texts: see [givenItemMatches]. */
+        private val NON_FINITE_TEXTS = setOf("Nan", "Inf", "-Inf")
 
         /** NaN, as `JSON_SERIALIZE(… EXTENDED)` writes it: see [holdsNaN]. */
         private const val EXTENDED_NAN = "{\"\$numberDouble\":\"Nan\"}"

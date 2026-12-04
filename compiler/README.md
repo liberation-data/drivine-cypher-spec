@@ -54,9 +54,10 @@ a relationship or a list of them hold each one tagged:
 - a relationship as `{"$t": "relationship", "type": "...", "properties": {...}}`.
 
 A host reads tags only in those columns. Every other column holds what compiling untyped gives, so a map there with a
-`$t` key of its own is a map, and a node one query of a `UNION` gives in a `value` column is its properties. A temporal value is its ISO text until liberation-data/drivine-cypher-spec#161. After that it's
-`{"$t": "datetime", "v": "..."}` and the like: the tag scheme is agreed with #161's, and output stays a contract apart
-from how the store keeps a value. A path is still refused (#163). A node held in a map or a list the statement builds
+`$t` key of its own is a map, and a node one query of a `UNION` gives in a `value` column is its properties. A temporal
+value is its tag (#161), which a typed read (`read` with `"typed": true`, or `ValueLayout.readValue(value, typed = true)`
+of a host's own maps and lists) gives as `{"$t": "datetime", "v": "..."}` and the like, its kind and canonical text, so
+a host tells it from a text (liberation-data/drivine-cypher-spec#483). A path is still refused (#163). A node held in a map or a list the statement builds
 comes back as its properties (#164). Each library decodes the rows itself. Untyped, a statement compiles byte for byte
 as it did before, and the corpus checks that.
 
@@ -195,7 +196,8 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
 
 Over JSON it is the same entry, `CompileJson.compile` (`compile`, `drivine_compile`): a request with `search` in place of
 `cypher` is a search, and one that gives more than one of `cypher`, `search`, `searchIndex`, `vector`, `settings`,
-`fragment`, `read`, `temporalKey`, `layout`, `expand`, `write`, `rewrite`, `storeStatements`, `schemaPlan` and `idSql` is an error.
+`fragment`, `read`, `temporalKey`, `layout`, `expand`, `write`, `rewrite`, `storeStatements`, `schemaPlan`, `idSql`,
+`migrate` and `bulkStatements` is an error.
 
 ```json
 {"store": "postgres", "graph": {"name": "g"},
@@ -589,6 +591,14 @@ of its own, so the three libraries read rows, key a temporal value and judge a g
   `{"type": "lock", "statement"}` or `{"type": "assignStamp"}`; an outcome `{"type": "rows", "rows": [...]}`, `{"type": "ran"}` or `{"type": "failed",
   "message"}`. `LayoutMigrator` on the JVM. The spec's README, "The migration's run", says what each step does and what
   the host owes it.
+
+- **`bulkStatements`** gives the statements of a bulk import into a Postgres graph (#435), by the names `bulk.yaml` pins:
+  `{"bulkStatements": {"store": "postgres", "graph": "g", "nodes": [{"label", "key"}, …], "relationships": [{"from":
+  {"label", "key"}, "to": {"label", "key"}}, …], "maintenanceMegabytes": 1024}}` (`nodes` and `relationships` may be left
+  out, and the memory is 1024 MB where it is left out). Answered with each statement every import runs once, `nodes` one
+  `{"takenKeys", "makeNodes"}` for each of the request's, and `relationships` one `{"ambiguousKeys": {"src", "dst"},
+  "findEnds": {"src", "dst"}, "missingEnds", "makeEdges", "relink"}` for each of its. Another store is an error.
+  `BulkImportStatements` on the JVM. The spec's README, "Importing a graph in bulk", says the order a library runs them in.
 
 ### The store's own statements and the schema plan
 
@@ -1227,7 +1237,8 @@ The JVM is the oracle. `./gradlew jvmOracle` writes, into `build/oracle`:
   row that `LayoutMigration.rewrite`, and the JSON request `rewrite`, must give as layout 2 holds it on each store, with
   its changes and its invalid values, and the declarations `LayoutMigration.refusal` refuses.
 - `bulk.json`: the spec's `bulk.yaml` as JSON, which `BulkImportStatementsTest` reads on every target: the
-  statements of a bulk import that `org.drivine.cypher.store.bulk.BulkImportStatements` must give on each store.
+  statements of a bulk import that `org.drivine.cypher.store.bulk.BulkImportStatements` must give on each store; and,
+  which `BulkJsonTest` reads, the JSON request `bulkStatements` must answer with them, and the requests it refuses.
 - `host.json`: the spec's `host.yaml` as JSON, which `HostSpecTest` reads on every target: the `function` steps the
   module's host functions (`org.drivine.cypher.host.HostFunctions`) must give. `./gradlew hostSpecJson` writes it alone,
   into `build/host`, for `nativeExtensionCheck`.

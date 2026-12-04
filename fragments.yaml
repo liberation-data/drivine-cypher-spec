@@ -146,7 +146,7 @@ cases:
       postgres:
         - "EXISTS (SELECT 1 FROM jsonb_array_elements(CAST($_cy_l AS jsonb)) WITH ORDINALITY i1 (item, item_no) WHERE i1.item = (people_.props -> 'name'))"
       oracle:
-        - "((JSON_VALUE(people_.props, '$.name') IS NOT NULL OR NVL(JSON_VALUE(people_.props, '$.name.type()'), 'null') <> 'string') AND EXISTS (SELECT /*+ NO_COALESCE_SQ */ 1 FROM JSON_TABLE(JSON($_cy_l), '$[*]' COLUMNS (item_no FOR ORDINALITY, item JSON PATH '$')) i1 WHERE i1.item = COALESCE(JSON_QUERY(people_.props, '$?(@.name.type() != \"string\" || @.name.length() <= 4000).name' RETURNING JSON), CASE WHEN JSON_EXISTS(people_.props, '$.name') THEN JSON(JSON_QUERY(JSON_SERIALIZE(JSON_TRANSFORM(people_.props, KEEP '$.name') RETURNING CLOB EXTENDED), '$.name' RETURNING CLOB) EXTENDED) END)))"
+        - "((JSON_VALUE(people_.props, '$.name') IS NOT NULL OR NVL(JSON_VALUE(people_.props, '$.name.type()'), 'null') <> 'string') AND EXISTS (SELECT /*+ NO_COALESCE_SQ */ 1 FROM JSON_TABLE(JSON($_cy_l), '$[*]' COLUMNS (item_no FOR ORDINALITY, item JSON PATH '$')) i1 WHERE JSON_SERIALIZE(i1.item RETURNING VARCHAR2(4000)) = JSON_SERIALIZE(COALESCE(JSON_QUERY(people_.props, '$?(@.name.type() != \"string\" || @.name.length() <= 4000).name' RETURNING JSON), CASE WHEN JSON_EXISTS(people_.props, '$.name') THEN JSON(JSON_QUERY(JSON_SERIALIZE(JSON_TRANSFORM(people_.props, KEEP '$.name') RETURNING CLOB EXTENDED), '$.name' RETURNING CLOB) EXTENDED) END) RETURNING VARCHAR2(4000) NULL ON ERROR)))"
       sqlite:
         - "EXISTS (SELECT 1 FROM json_each($_cy_l) AS i1 WHERE drivine_equal((CASE i1.type WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' WHEN 'null' THEN 'null' WHEN 'array' THEN i1.value WHEN 'object' THEN i1.value ELSE json_quote(i1.value) END), (people_.props -> '$.\"name\"')))"
   - name: "A property not in a list given"
@@ -157,7 +157,7 @@ cases:
       postgres:
         - "(NOT ((EXISTS (SELECT 1 FROM jsonb_array_elements(CAST($_cy_l AS jsonb)) WITH ORDINALITY i1 (item, item_no) WHERE i1.item = (people_.props -> 'name')) OR CASE WHEN NOT COALESCE(jsonb_typeof((people_.props -> 'name')), 'null') = 'null' THEN FALSE END)))"
       oracle:
-        - "(NOT ((((JSON_VALUE(people_.props, '$.name') IS NOT NULL OR NVL(JSON_VALUE(people_.props, '$.name.type()'), 'null') <> 'string') AND EXISTS (SELECT /*+ NO_COALESCE_SQ */ 1 FROM JSON_TABLE(JSON($_cy_l), '$[*]' COLUMNS (item_no FOR ORDINALITY, item JSON PATH '$')) i1 WHERE i1.item = COALESCE(JSON_QUERY(people_.props, '$?(@.name.type() != \"string\" || @.name.length() <= 4000).name' RETURNING JSON), CASE WHEN JSON_EXISTS(people_.props, '$.name') THEN JSON(JSON_QUERY(JSON_SERIALIZE(JSON_TRANSFORM(people_.props, KEEP '$.name') RETURNING CLOB EXTENDED), '$.name' RETURNING CLOB) EXTENDED) END))) OR CASE WHEN NOT NVL(JSON_VALUE(people_.props, '$.name.type()'), 'null') = 'null' THEN FALSE END)))"
+        - "(NOT ((((JSON_VALUE(people_.props, '$.name') IS NOT NULL OR NVL(JSON_VALUE(people_.props, '$.name.type()'), 'null') <> 'string') AND EXISTS (SELECT /*+ NO_COALESCE_SQ */ 1 FROM JSON_TABLE(JSON($_cy_l), '$[*]' COLUMNS (item_no FOR ORDINALITY, item JSON PATH '$')) i1 WHERE JSON_SERIALIZE(i1.item RETURNING VARCHAR2(4000)) = JSON_SERIALIZE(COALESCE(JSON_QUERY(people_.props, '$?(@.name.type() != \"string\" || @.name.length() <= 4000).name' RETURNING JSON), CASE WHEN JSON_EXISTS(people_.props, '$.name') THEN JSON(JSON_QUERY(JSON_SERIALIZE(JSON_TRANSFORM(people_.props, KEEP '$.name') RETURNING CLOB EXTENDED), '$.name' RETURNING CLOB) EXTENDED) END) RETURNING VARCHAR2(4000) NULL ON ERROR))) OR CASE WHEN NOT NVL(JSON_VALUE(people_.props, '$.name.type()'), 'null') = 'null' THEN FALSE END)))"
       sqlite:
         - "(NOT ((EXISTS (SELECT 1 FROM json_each($_cy_l) AS i1 WHERE drivine_equal((CASE i1.type WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' WHEN 'null' THEN 'null' WHEN 'array' THEN i1.value WHEN 'object' THEN i1.value ELSE json_quote(i1.value) END), (people_.props -> '$.\"name\"'))) OR CASE WHEN NOT COALESCE(json_type((people_.props -> '$.\"name\"')), 'null') = 'null' THEN FALSE END)))"
   - name: "A text that starts with one"
@@ -362,7 +362,7 @@ table:
     - form: "n.name IN $l"
       parameters: {"l": ["Ada", "Grace"]}
       rows: [["p1", "p2"], ["p3", "p4"], ["p1", "p2", "p5"], ["p1", "p2"]]
-      digests: {"postgres": ["b7028a085a097ab8", "1e0ce5b6314ec76a", "72f62c473187d97d", "a468f7c291a588d1"], "oracle": ["0ca16b04729b1567", "d3ef48cea4b30ff7", "09510f2614cb1d1d", "eb5e47a7d48cf89e"], "sqlite": ["fffec6a2bff80969", "5aed69db05581667", "2d575c8a54c98d1f", "698ba16a73d12938"]}
+      digests: {"postgres": ["b7028a085a097ab8", "1e0ce5b6314ec76a", "72f62c473187d97d", "a468f7c291a588d1"], "oracle": ["c9dab39d64146d54", "b924a0da47f22ef3", "c26d93f7e6cd5d3a", "c2fc3e2b3088d191"], "sqlite": ["fffec6a2bff80969", "5aed69db05581667", "2d575c8a54c98d1f", "698ba16a73d12938"]}
     - form: "$t IN n.tags"
       parameters: {"t": "navy"}
       rows: [["p2"], ["p1", "p4"], ["p2", "p5"], ["p2"]]
@@ -403,7 +403,7 @@ table:
     - form: "any(x IN labels(n) WHERE x IN $ls)"
       parameters: {"ls": ["Admin"]}
       rows: [["p2"], ["p1", "p3", "p4", "p5"], ["p2", "p5"], ["p2"]]
-      digests: {"postgres": ["6fd80a2e2631e857", "9714e436721a198c", "fbf10695b7debeed", "d50c10e0c0c49772"], "oracle": ["4524d1f80754868f", "f3c4cd64ac853d96", "1e4ef08c78b8f710", "fd7ec67c1c0aa8e5"], "sqlite": ["190c145283a54f51", "aacaded47b6db136", "5786c64ca9e82b35", "a82a2ba4e280fffe"]}
+      digests: {"postgres": ["6fd80a2e2631e857", "9714e436721a198c", "fbf10695b7debeed", "d50c10e0c0c49772"], "oracle": ["f904753ffa6a3905", "35f1c4a5c26ddc2c", "fd5aa8ea0cc3c66b", "f37b38baa9a778df"], "sqlite": ["190c145283a54f51", "aacaded47b6db136", "5786c64ca9e82b35", "a82a2ba4e280fffe"]}
     - form: "EXISTS { (n)-[:KNOWS]->(m:Person) WHERE m.age > $a }"
       parameters: {"a": 40}
       rows: [["p1"], ["p2", "p3", "p4", "p5"], ["p1", "p5"], ["p1"]]
@@ -479,7 +479,7 @@ table:
     - form: "n.name IN [$p, 'Grace']"
       parameters: {"p": "ada"}
       rows: [["p2", "p3"], ["p1", "p4"], ["p2", "p3", "p5"], ["p2", "p3"]]
-      digests: {"postgres": ["a806ba9936024e55", "84d26f28bdd9d237", "4fc33277364335b5", "ff7aa9dd0bc3c7bc"], "oracle": ["875af98c0da3a9c1", "9846a663fdf6232e", "3c08875f0b602c50", "019dcbe7951d9391"], "sqlite": ["81fdb6b5bdb40623", "77a12bb5e0408207", "45298e37c77373a0", "db2ea7b0bb1c0797"]}
+      digests: {"postgres": ["a806ba9936024e55", "84d26f28bdd9d237", "4fc33277364335b5", "ff7aa9dd0bc3c7bc"], "oracle": ["3e0b8e5f0a8698a2", "a2432b02bcb72378", "23767875088d3324", "a02a866d65e94f17"], "sqlite": ["81fdb6b5bdb40623", "77a12bb5e0408207", "45298e37c77373a0", "db2ea7b0bb1c0797"]}
     - form: "n:Person:Admin"
       rows: [["p2"], ["p1", "p3", "p4", "p5"], ["p2", "p5"], ["p2"]]
       digests: {"postgres": ["dd075ace4b3c861a", "f33abca7fbb911fc", "177703f4ec149de6", "0d3694c17c0734fb"], "oracle": ["7d8feee9955a8c91", "32ab58f21c2f68b5", "fdc663d85fc19c51", "5807bb8907666990"], "sqlite": ["83a1d53c09fedfd4", "a925e806ed8ef8fe", "9c3a0f8ab527725d", "e4efbcb1a85f2497"]}
