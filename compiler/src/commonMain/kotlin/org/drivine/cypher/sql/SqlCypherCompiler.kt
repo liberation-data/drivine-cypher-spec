@@ -4441,7 +4441,8 @@ abstract class SqlCypherCompiler(
          * statement is compiled [typed], gives its nodes and relationships tagged ([output]), and its `result` as the host's
          * driver reads it back (`returned(json)`, which Oracle encodes again with `oracleReencodeJson`).
          * Where [keysAfter], a query after may read its items' number keys, which are carried beside them ([keyed]): a final
-         * `RETURN`, or a `COUNT { … }`'s or an `EXISTS { … }`'s, whose columns nothing reads, carries none; nor does a query
+         * `RETURN`, or a `COUNT { … }`'s or an `EXISTS { … }`'s, whose columns nothing reads, carries none, nor one whose rows a write
+         * gathers into [ROWS] as JSON ([carriedNext]); nor does a query
          * that compares its rows (`DISTINCT`, `GROUP BY`), which compares an item as its JSON (drivine-cypher-spec#315).
          *
          * A `DISTINCT` of rows that come in an order keeps each row where the first of its kind came, as Neo4j does (#316), where
