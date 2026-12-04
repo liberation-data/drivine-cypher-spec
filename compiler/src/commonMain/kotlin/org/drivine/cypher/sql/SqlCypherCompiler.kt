@@ -5849,7 +5849,7 @@ abstract class SqlCypherCompiler(
                         context = context,
                         contextStep = { accumulator, item, map ->
                             // A value read from the map is of the kind the statement made it.
-                            val inner = read.associateWith { (scope.getValue(it) as? Value.Json).let { v -> Value.Json(propertyOf(map, it), temporal = v?.temporal, anyTyped = v?.anyTyped == true, items = v?.items, known = v?.known) } } +
+                            val inner = read.associateWith { (scope.getValue(it) as? Value.Json).let { v -> Value.Json(propertyOf(map, it), temporal = v?.temporal, anyTyped = v?.anyTyped == true, items = v?.items, known = v?.known, given = v?.given) } } +
                                 mapOf(expression.accumulator to Value.Json(accumulator), expression.variable to Value.Json(item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known))
                             val was = givenParameters
                             givenParameters = given.associateWith {

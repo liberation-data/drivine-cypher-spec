@@ -310,7 +310,15 @@ class CompilerRefusalTest {
             "MATCH (n) WHERE date(n.s) RETURN n", "RETURN CASE WHEN true THEN $date END AND true", "MATCH (n) RETURN date(n.s) OR false", "WITH $date AS x RETURN x XOR true",
             "RETURN datetime('2024-01-01T00:00Z') AND true", "RETURN localdatetime('2024-01-01T00:00') AND true", "RETURN time('12:00Z') AND true",
             "RETURN localtime('12:00') AND true", "RETURN duration('P1D') AND true", "RETURN {a: $date, b: null}.a AND true", "RETURN (coalesce($date, null) - duration('P1D')) AND true", "RETURN (coalesce(duration('P1D'), null) * 2) AND true",
-        ).map { (it to emptyMap<String, Any?>()) to "A temporal value is not a condition, as in Neo4j." }
+            // An aggregate or an item taken from a list of temporal values is of their kind.
+            "RETURN max($date) AND true", "RETURN min($date) AND true", "WITH max($date) AS m WHERE m RETURN 1", "RETURN head(collect($date)) AND true",
+            "RETURN collect($date)[0] AND true", "RETURN reverse([$date])[0] AND true", "RETURN [x IN [$date] | x][0] AND true",
+            "WITH $date AS x RETURN (x - duration('P1D')) AND true",
+        ).map { (it to emptyMap<String, Any?>()) to "A temporal value is not a condition, as in Neo4j." } +
+            // A parameter given a temporal value is of its kind too.
+            listOf(java.time.LocalDate.of(2024, 1, 1), java.time.Duration.ofDays(1)).flatMap { v ->
+                listOf("WITH 1 AS k WHERE \$x RETURN k", "WITH \$x AS x RETURN x AND true").map { (it to mapOf<String, Any?>("x" to v)) to "A temporal value is not a condition, as in Neo4j." }
+            }
         val given = listOf(123 to "An integer", "a" to "A text", mapOf("a" to 1) to "A map").flatMap { (value, noun) ->
             listOf(
                 "WITH 1 AS k WHERE \$x RETURN k", "WITH \$x AS x WHERE x RETURN 1", "WITH \$x AS x RETURN x OR false",
@@ -320,6 +328,10 @@ class CompilerRefusalTest {
                 "WITH \$x AS x CREATE (m) WITH x, m WHERE x RETURN m",
                 // A parameter the step of reduce() reads from the row given it, on Oracle, is of its kind there too.
                 "RETURN reduce(a = 0, y IN [1] | a + CASE WHEN \$x THEN 1 ELSE 0 END)",
+                // So is one carried by a DISTINCT, an ORDER BY, a CALL or an OPTIONAL CALL, the row a reduce() reads on Oracle, or across a write.
+                "WITH DISTINCT \$x AS x WHERE x RETURN x", "WITH \$x AS x ORDER BY x WHERE x RETURN x", "CALL { RETURN \$x AS x } WITH x WHERE x RETURN x",
+                "OPTIONAL CALL { RETURN \$x AS x } WITH x WHERE x RETURN x", "WITH \$x AS x RETURN reduce(a = 0, y IN [1] | a + CASE WHEN x THEN 1 ELSE 0 END)",
+                "MATCH (n) SET n.z = 1 WITH \$x AS x WHERE x RETURN x", "WITH \$x AS x MATCH (n) SET n.z = 1 WITH x WHERE x RETURN x",
             ).map { (it to mapOf("x" to value)) to "$noun is not a condition, as in Neo4j." }
         }
         listOf({ PostgresCypherCompiler("g") }, { OracleCypherCompiler("g") }, { SqliteCypherCompiler("g") }).forEach { compiler ->
