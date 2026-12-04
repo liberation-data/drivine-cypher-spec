@@ -1280,6 +1280,13 @@ cases:
     stdout: ""
     exit: 0
 
+  - name: "An empty graph exports to an empty -o file"
+    files: {"export.cypher": "old\n"}
+    args: ["--export", "-o", "export.cypher"]
+    stdout: ""
+    written: {"export.cypher": ""}
+    exit: 0
+
   - name: "--export doesn't read stdin"
     stdin: "CREATE (:CliExport);\n"
     args: ["--export"]
