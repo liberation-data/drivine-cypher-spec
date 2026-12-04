@@ -40,7 +40,8 @@ class HeldFunctionTest {
     @Test
     fun `Postgres moves a stored text with no refusal, reading it through the function cut to the microsecond`() {
         // The function reads a year BC too: it is given the text cut to the microsecond, which it never refuses.
-        val stored = PostgresCypherCompiler("g").compile("MATCH (n) RETURN n.at + duration('PT1S')").sql
+        // Inline, as the store's function of temporal arithmetic holds it, which a statement calls (drivine-cypher-spec#448).
+        val stored = PostgresCypherCompiler("g").apply { inlineTemporalArithmetic = true }.compile("MATCH (n) RETURN n.at + duration('PT1S')").sql
         assertTrue("g_held(REGEXP_REPLACE(((n1.props -> 'at') ->> 'v'), '([.][0-9]{6})[0-9]+', '\\1'))" in stored, stored)
         assertFalse(Temporals.SUB_MICRO in stored, stored)
     }

@@ -34,6 +34,8 @@ class MigrateJsonTest {
             "\"start\": {\"declarations\": [{\"label\": \"DrivineStore\", \"property\": \"at\", \"kind\": \"date\"}]}" to "Drivine's own label",
             "\"start\": {\"batchSize\": 0}" to "batches of 1 or more",
             "\"start\": {\"batchSize\": 1.5}" to "batchSize as a whole number",
+            // 2^64 + 1000: past a long's range, not read as its low 64 bits, 1000 (#462).
+            "\"start\": {\"batchSize\": 18446744073709552616}" to "batchSize as a whole number",
             "\"start\": {\"dryRun\": \"yes\"}" to "dryRun as true or false",
             "\"resume\": {\"phase\": \"judge\"}, \"outcomes\": []" to "A resume gives back the state",
         )) {

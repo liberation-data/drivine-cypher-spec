@@ -306,10 +306,10 @@ object OracleSql {
     /**
      * The ids bound as [parameter], a JSON array of each id's JSON text, as rows: each id's class and key, `id_class` and `id_key`,
      * as [IdSql.hasIdIn] reads them, so the index over a node's id ([IndexKey.column]) answers a join on them, beside its place
-     * in the array, `pos`, counted from 1.
+     * in the array, `pos`, counted from 1. Each is read as extended JSON, which a float id is written as (#474).
      */
     fun placedIds(parameter: String): String =
-        "SELECT ${valueClass("JSON(v.json)")} AS id_class, ${valueKey("JSON(v.json)")} AS id_key, v.pos " +
+        "SELECT ${valueClass("JSON(v.json EXTENDED)")} AS id_class, ${valueKey("JSON(v.json EXTENDED)")} AS id_key, v.pos " +
             "FROM JSON_TABLE($parameter, '$[*]' COLUMNS (pos FOR ORDINALITY, json VARCHAR2(4000) PATH '$')) v"
 
     /** A JSON object of [entries], each a key and the expression for its value, laid out under the key. */

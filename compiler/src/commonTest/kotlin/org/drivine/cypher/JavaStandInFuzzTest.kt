@@ -113,9 +113,13 @@ class JavaStandInFuzzTest {
         val whole = if (compiled++ % 40 != 0) null else {
             val result = CypherCompiler.compile(Store.SQLITE, GraphOptions("g"), "RETURN $function('$text') AS v")
             val refused = (result as? Refusal)?.message
+            // A duration Java reads whose length in seconds passes a Long the compiler refuses, as Neo4j does (#491).
+            val pastRange = kind == Temporal.DURATION && java.startsWith("=") && Temporals.pastLongLength(java.drop(1))
             when {
                 java.startsWith("!") && refused != java.drop(1) -> "compiled: ${refused ?: "no refusal"}"
-                java.startsWith("=") && refused != null -> "compiled: $refused"
+                pastRange && refused != "'$text' is past the range of a duration, whose length runs from -9223372036854775808 to 9223372036854775807 seconds, a month as ${Temporals.MONTH_SECONDS} of them and a day as 86400." ->
+                    "compiled: ${refused ?: "no refusal"}, where its length is past a Long's"
+                !pastRange && java.startsWith("=") && refused != null -> "compiled: $refused"
                 else -> null
             }
         }

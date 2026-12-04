@@ -3,6 +3,7 @@ package org.drivine.cypher.store.plan
 import org.drivine.cypher.json.ArrayNode
 import org.drivine.cypher.json.CypherJson
 import org.drivine.cypher.json.JsonNode
+import org.drivine.cypher.json.LongNode
 import org.drivine.cypher.json.ObjectNode
 import org.drivine.cypher.store.ddl.DdlStatement
 import org.drivine.cypher.store.schema.Cause
@@ -238,7 +239,18 @@ internal object PlanJson {
 
     private fun JsonNode.text(key: String): String? = this[key]?.takeUnless { it.isNull }?.textValue()
 
-    private fun JsonNode.int(key: String): Int? = this[key]?.takeUnless { it.isNull }?.longValue()?.toInt()
+    /**
+     * The whole number at [key], null where it is left out or null; refused where it is none, or past an Int's range: `longValue`
+     * would read 2^64 + 3 as 3, and `toInt` 2^32 + 3 as 3 (liberation-data/drivine-cypher-spec#462).
+     */
+    private fun JsonNode.int(key: String): Int? = this[key]?.takeUnless { it.isNull }?.let { node ->
+        (node as? LongNode)?.value?.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
+            ?: throw IllegalArgumentException("A schema plan gives $key as a whole number, not ${CypherJson.writeValueAsString(node)}.")
+    }
+
+    /** The whole number at [key], refused where it is none, or past a long's range (#462). */
+    private fun JsonNode.long(key: String): Long =
+        (at(key) as? LongNode)?.value ?: throw IllegalArgumentException("A schema plan gives $key as a whole number, not ${CypherJson.writeValueAsString(at(key))}.")
 
     private fun JsonNode.texts(key: String): List<String> = at(key).map { it.textValue()!! }
 
@@ -256,7 +268,7 @@ internal object PlanJson {
                 violationSampleSize = policy.int("violationSampleSize")!!,
                 replaceBlockingIndex = policy.at("replaceBlockingIndex").booleanValue(),
             ),
-            buildTimeoutMillis = node.at("buildTimeoutMillis").longValue(),
+            buildTimeoutMillis = node.long("buildTimeoutMillis"),
         )
     }
 
@@ -327,12 +339,15 @@ internal object PlanJson {
 
     private fun cause(node: JsonNode) = Cause(node.text("sqlState"), node.int("vendorCode"), node.text("code"), node.text("gqlStatus"), node.text("message"))
 
-    /** The plain value [node] holds: a map, a list, text, a whole number as a `Long`, a double, a boolean or null. */
+    /**
+     * The plain value [node] holds: a map, a list, text, a whole number as a `Long`, a double, a boolean or null. A whole
+     * number past a long's range is the double nearest it, not its low 64 bits (#462).
+     */
     fun plain(node: JsonNode): Any? = when {
         node.isNull -> null
         node.isTextual -> node.textValue()
         node.isBoolean -> node.booleanValue()
-        node.isIntegralNumber -> node.longValue()
+        node is LongNode -> node.value
         node.isNumber -> node.doubleValue()
         node is ArrayNode -> node.map(::plain)
         node is ObjectNode -> node.properties().associate { it.key to plain(it.value) }

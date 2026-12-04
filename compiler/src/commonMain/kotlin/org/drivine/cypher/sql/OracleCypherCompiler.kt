@@ -440,10 +440,10 @@ class OracleCypherCompiler(
      * the end of an empty one; an unescaped `\z` is read as `\Z` here, for the same. A pattern of Java's that reads a line
      * break of its own reads this one, and finds no second (`\n`, `\s`, `[^a]`, `(?s).`): it matches no empty text, as in
      * Java. The line break the pattern must leave is written as a class, `[[:cntrl:]]`, which `(?x)` doesn't skip, as it
-     * skips a line break written as it is. Each `(?:` is written `(`, as [matches] writes it (#242). queries.yaml's "A regular
+     * skips a line break written as it is. A pattern given that starts with `^` under `(?m)` matches no empty text. Each `(?:` is written `(`, as [matches] writes it (#242). queries.yaml's "A regular
      * expression over the empty text" checks it against Neo4j.
      */
-    private fun matchesEmpty(pattern: String) = shared(pattern) { (p) ->
+    private fun matchesEmpty(pattern: String) = if (patternGiven?.let(Patterns::startsAtLine) == true) "FALSE" else shared(pattern) { (p) ->
         val flags = "REGEXP_SUBSTR($p, '^\\(\\?([a-z]+)\\)', 1, 1, NULL, 1)"
         val written = """REGEXP_REPLACE(REGEXP_REPLACE($p, '^\(\?[a-z]+\)', ''), '(^|[^\\])((\\\\)*)\\z', '\1\2\\Z')"""
         "REGEXP_LIKE(CHR(10), '\\A(' || ${backreferencesShifted(noncapturingAsGroups(written))} || ')[[:cntrl:]]\\z', NVL(REPLACE($flags, 's', 'n'), 'c'))"
@@ -586,7 +586,7 @@ class OracleCypherCompiler(
      * [jsonEquals] (#409).
      */
     override fun givenEquals(x: String, y: String, given: Any): String {
-        if (holdsNonFinite(given, Double::isNaN)) return jsonEquals(x, y)
+        if (holdsNonFinite(given, encoder, Double::isNaN)) return jsonEquals(x, y)
         // A whole number from 2^53 on, a float or an integer, by the exact key an index holds a number by: Oracle compares a NUMBER
         // with a binary double as a double, so 2^53 + 1 was equal to the float 2^53 (#161). Below it, every integer is a double's.
         val past = (given as? Double)?.let { it == kotlin.math.floor(it) && kotlin.math.abs(it) >= EXACT_DOUBLES } ?: (given is Long && (given >= EXACT_DOUBLES || given <= -EXACT_DOUBLES))
@@ -658,24 +658,40 @@ class OracleCypherCompiler(
 
     /**
      * Where each of [items] is null or read as a `VARCHAR2` (see [givenEquals]), whether a value is read as one too, or is no
-     * text: then each item is compared with it as JSON, a plain equality, as before #389, and where it is a text that isn't,
+     * text: then each item is compared with it as [givenItemMatches] compares them, and where it is a text that isn't,
      * it is longer than any of them, or empty, and in none. Tested once for the value, beside the `EXISTS` over the items, and
      * not in each item's comparison: over 20,000 rows `n.name IN ['n1', 'n2', 'n3']` took 8.8 ms so, against 14.4 ms with
      * the test in each item's comparison (#475). Not where an item is NaN, which a plain equality finds equal to itself: each
      * item is then compared as [jsonEquals] compares them, which finds NaN equal to nothing (#409).
      */
     override fun givenItemsTest(items: List<Any?>): ((String) -> String)? =
-        if (asJson || !items.all { it == null || readShort(it) && !holdsNonFinite(it, Double::isNaN) }) null else { value -> "(${shortOrNoText(value)})" }
+        if (asJson || !items.all { it == null || readShort(it) && !holdsNonFinite(it, encoder, Double::isNaN) }) null else { value -> "(${shortOrNoText(value)})" }
 
     /** Not in a statement that writes, nor in the step of a `reduce()`, which compare as before (see [asJson]). */
     override val givenItemsDecided get() = !asJson
+
+    /**
+     * An item and the value compared as JSON's text, each as `JSON_SERIALIZE` writes it, which is the same for two values equal
+     * as JSON: as [givenItemsTest] has it, each item is null, a number, a truth value or a short text, and the value one of
+     * those or a text too long to be any. Compared as JSON, Oracle 23.26.4 unnested the `EXISTS` of an `IN` over a value a
+     * `WITH` binds into a join it sorts or groups by that JSON, and failed for a stored text past 32 KB (ORA-40180,
+     * liberation-data/drivine-cypher-spec#512). As text, no JSON is sorted, and a value whose text is past 4,000 bytes is null
+     * and equal to no item, as none is that long. Not where an item's text could be: its characters each escaped, as
+     * `\u0000`, with its quotes, past [SHORT_TEXT] bytes; nor where an item is an infinity, or a text `JSON_SERIALIZE` writes
+     * NaN or one as (`"Nan"`, `"Inf"`, `"-Inf"`): a text and a float it wrote alike would be equal. Over 20,000 rows, `IN` of 3 and of 1,000 texts took as long as
+     * compared as JSON on 23.26.3, and on 23.26.4 too, and the two agreed on numbers (`1` and `1.0`, `-0.0` and `0`, `1e20`,
+     * `0.1`), truth values, texts that escape and null, in `IN`, `NOT IN` and over a `WITH`.
+     */
+    override fun givenItemMatches(item: String, value: String, items: List<Any?>) =
+        if (items.any { it is String && (it.length * 6 + 2 > SHORT_TEXT || it in NON_FINITE_TEXTS) || holdsNonFinite(it, encoder) }) super.givenItemMatches(item, value, items)
+        else "JSON_SERIALIZE($item RETURNING VARCHAR2($SHORT_TEXT)) = JSON_SERIALIZE($value RETURNING VARCHAR2($SHORT_TEXT) NULL ON ERROR)"
 
     /**
      * As [jsonEquals], but where none of [items] is NaN, neither side is tested for it: the item holds none, and two values
      * equal as JSON hold NaN only where both do. Tested, a stored text past 32 KB was taken out as JSON (#475).
      */
     override fun givenItemEquals(item: String, value: String, items: List<Any?>) =
-        jsonEquals(item, value, oneNaNFree = items.none { holdsNonFinite(it, Double::isNaN) })
+        jsonEquals(item, value, oneNaNFree = items.none { holdsNonFinite(it, encoder, Double::isNaN) })
 
     /** [equal], a comparison of [json] with a value, but false where [json] is or holds NaN, which is equal to nothing (#409). */
     private fun notNaN(equal: String, json: String) = "($equal AND NOT ${holdsNaN(json)})"
@@ -1760,7 +1776,8 @@ class OracleCypherCompiler(
         // NaN and the infinities, which no NUMBER holds, as Java casts them to a long, as Neo4j does: 0, and the long's ends.
         "tointeger" -> shared(json) { (x) ->
             val double = "JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE)"
-            "CASE WHEN ${kind(x)} <> 'double' THEN JSON_SCALAR(TRUNC(TO_NUMBER(JSON_VALUE($x, '\$') DEFAULT NULL ON CONVERSION ERROR))) " +
+            "CASE WHEN ${kind(x)} = 'boolean' THEN JSON_SCALAR(DECODE(JSON_VALUE($x, '\$'), 'true', 1, 0)) " +
+                "WHEN ${kind(x)} <> 'double' THEN JSON_SCALAR(TRUNC(TO_NUMBER(JSON_VALUE($x, '\$') DEFAULT NULL ON CONVERSION ERROR))) " +
                 "WHEN $double IS NAN THEN JSON_SCALAR(0) WHEN $double = BINARY_DOUBLE_INFINITY THEN JSON_SCALAR(${Long.MAX_VALUE}) " +
                 "WHEN $double = -BINARY_DOUBLE_INFINITY THEN JSON_SCALAR(${Long.MIN_VALUE}) " +
                 "ELSE JSON_SCALAR(TRUNC(TO_NUMBER(JSON_VALUE($x, '\$') DEFAULT NULL ON CONVERSION ERROR))) END"
@@ -1972,6 +1989,18 @@ class OracleCypherCompiler(
      * another and the row reads another property, the merged query reads the value as null: each is kept apart.
      */
     override fun boundSelect(columns: String) = "SELECT /*+ NO_MERGE */ $columns"
+
+    /**
+     * A value worked out by temporal arithmetic inline is costly ([costly]): merged into the query that reads it, it was written
+     * out again at each read, and Oracle took minutes to plan a `min()` of a moved moment over three rows (drivine-cypher-spec#514;
+     * `oracle/moved-min/`).
+     */
+    override val marksInlineTemporalArithmetic get() = true
+
+    /** Kept apart as [called] keeps a query apart, by `NO_MERGE`. */
+    override fun fenced(query: String) = called(query)
+
+    override val calledKeepsApart get() = true
 
     /**
      * Oracle merges a `CALL { … }` query into the row's query that joins it, and a value bound in that row from what
@@ -2246,6 +2275,12 @@ class OracleCypherCompiler(
         if (patternGiven?.let(Patterns::holdsBackreference) != true) pattern else (8 downTo 1).fold(pattern) { x, n ->
             (1..2).fold(x) { y, _ -> """REGEXP_REPLACE($y, '(^|[^\\])((\\\\)*)\\$n', '\1\2\\${n + 1}')""" }
         }
+
+    /** An escape of Java's that Oracle reads as its letter, one in a class, where Oracle has none, a class within a class, and `^` or `$` under `m`: [PatternWriter]. */
+    override fun misreadComputed(text: String) =
+        "REGEXP_LIKE($text, ${literal(Patterns.ORACLE_MISREAD)}) OR REGEXP_LIKE($text, ${literal(Patterns.ORACLE_LINES)}, 'n')"
+
+    override val patternDialect = PatternWriter.Dialect.ORACLE
 
     override fun holdsBackreference(text: String) = "REGEXP_LIKE($text, ${literal(Patterns.BACKREFERENCE)})"
 
@@ -2775,6 +2810,9 @@ class OracleCypherCompiler(
 
         /** The most bytes [asText] writes a number in: Java's text of a double, `-2.2250738585072014E-308`, and some to spare. */
         const val NUMBER_TEXT = 32
+
+        /** NaN and the infinities as plain `JSON_SERIALIZE` writes a `BINARY_DOUBLE` of them, as texts: see [givenItemMatches]. */
+        private val NON_FINITE_TEXTS = setOf("Nan", "Inf", "-Inf")
 
         /** NaN, as `JSON_SERIALIZE(… EXTENDED)` writes it: see [holdsNaN]. */
         private const val EXTENDED_NAN = "{\"\$numberDouble\":\"Nan\"}"

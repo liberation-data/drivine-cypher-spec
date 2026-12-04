@@ -182,6 +182,8 @@ class StoreJsonTest {
             "{\"storeStatements\": {\"store\": \"postgres\"}}" to "A storeStatements request on postgres names its graph",
             "{\"storeStatements\": {\"store\": \"sqlite\", \"graph\": \"g\", \"stampParameters\": {\"storeId\": 1}}}" to "stampParameters gives storeId as text",
             "{\"storeStatements\": {\"store\": \"sqlite\", \"graph\": \"g\", \"markerParameters\": {\"scope\": \"s\", \"items\": \"\", \"appliedAt\": 1.5}}}" to "markerParameters gives appliedAt",
+            // 2^64 + 5: past a long's range, not read as its low 64 bits, 5 (#462).
+            "{\"storeStatements\": {\"store\": \"sqlite\", \"graph\": \"g\", \"markerParameters\": {\"scope\": \"s\", \"items\": \"\", \"appliedAt\": 18446744073709551621}}}" to "markerParameters gives appliedAt",
             "{\"storeStatements\": {\"store\": \"sqlite\", \"graph\": \"g\"}, \"cypher\": \"RETURN 1\"}" to "A request gives one of",
             "{\"storeStatements\": {\"store\": \"oracle\", \"graph\": \"1g\"}}" to OracleDdl.refusal("1g")!!,
             "{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\", \"stampParameters\": {\"storeId\": \"s\"}}}" to "stampParameters gives assignedAt as text",

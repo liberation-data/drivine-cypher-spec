@@ -42,6 +42,9 @@ class SearchJsonTest {
                 "A full-text search on neo4j gives its topK.",
             search("neo4j", "{\"labels\": [\"A\"], \"properties\": [\"t\"], \"query\": \"x\", \"topK\": -1}", graph = null) to
                 "A request's search gives its topK as a whole number.",
+            // 2^64 + 10: past a long's range, not read as its low 64 bits, 10 (#462).
+            search("neo4j", "{\"labels\": [\"A\"], \"properties\": [\"t\"], \"query\": \"x\", \"topK\": 18446744073709551626}", graph = null) to
+                "A request's search gives its topK as a whole number.",
             search("neo4j", "{\"labels\": [\"A\"], \"properties\": [\"t\"], \"query\": \"x\", \"topK\": 1.5}", graph = null) to
                 "A request's search gives its topK as a whole number.",
             CompileJson.compile("{\"store\": \"postgres\", \"graph\": {\"name\": \"g\"}, \"searchIndex\": {\"properties\": [\"t\"]}}") to
@@ -57,7 +60,7 @@ class SearchJsonTest {
             "{\"store\": \"postgres\", \"graph\": {\"name\": \"g\"}, \"cypher\": \"RETURN 1\", \"search\": $search}",
             "{\"store\": \"postgres\", \"graph\": {\"name\": \"g\"}, \"search\": $search, \"searchIndex\": {\"label\": \"A\", \"properties\": [\"t\"]}}",
         )
-        for (request in both) assertEquals(error("A request gives one of cypher, search, searchIndex, vector, settings, fragment, read, temporalKey, layout, expand, write, rewrite, storeStatements, schemaPlan, idSql and migrate."), CompileJson.compile(request), request)
+        for (request in both) assertEquals(error("A request gives one of cypher, search, searchIndex, vector, settings, fragment, read, temporalKey, layout, expand, write, rewrite, storeStatements, schemaPlan, idSql, migrate and bulkStatements."), CompileJson.compile(request), request)
         // Neither is a Cypher request that lacks its statement; a Cypher request alone is compiled.
         assertEquals(error("A request gives its statement as cypher."), CompileJson.compile("{\"store\": \"postgres\", \"graph\": {\"name\": \"g\"}}"))
         assertTrue(CompileJson.compile("{\"store\": \"postgres\", \"graph\": {\"name\": \"g\"}, \"cypher\": \"RETURN 1\"}").startsWith("{\"sql\":"))
