@@ -1179,7 +1179,7 @@ tables:
           RETURN digits(y + 1000000000, 10) || digits(m, 2) || digits(d, 2) || digits(TRUNC(u / 3600), 2) || digits(MOD(TRUNC(u / 60), 60), 2) || digits(MOD(u, 60), 2) || f || digits(o + 64800, 6);
       END;');
                   END IF;
-                  SELECT COUNT(*) INTO v_made FROM user_objects o WHERE o.object_type = 'FUNCTION' AND o.object_name = 'DRIVINE_TEMPORAL_ARITH' AND o.status = 'VALID' AND EXISTS (SELECT 1 FROM user_source s WHERE s.name = o.object_name AND s.type = 'FUNCTION' AND s.line = 1 AND INSTR(s.text, '-- drivine:81ca609ad8f8') > 0);
+                  SELECT COUNT(*) INTO v_made FROM user_objects o WHERE o.object_type = 'FUNCTION' AND o.object_name = 'DRIVINE_TEMPORAL_ARITH' AND o.status = 'VALID' AND EXISTS (SELECT 1 FROM user_source s WHERE s.name = o.object_name AND s.type = 'FUNCTION' AND s.line = 1 AND INSTR(s.text, '-- drivine:14ff54abd4c8') > 0);
                   IF v_made = 0 THEN
                       compile('DRIVINE_TEMPORAL_ARITH', <TemporalArithmeticFunction.oracleClob(drivine)>);
                   END IF;
@@ -1237,23 +1237,23 @@ generated:
   # The digests of what each marker of a generated function stands for (GeneratedFunctions; see README.md, The store
   # layout), the Postgres DDL's digest at each PostgresDdl.VERSION, and each Oracle function's version comment.
   digests:
-    postgres: "536eebf32374b7b010284d1858c19d3b0b6eb1a3343dcf147773388f37d3b33e"
-    postgresEnsuring: "6fa93af229497c2c2bec4f275692bc097f251a2304b5d0dc603749e992c7125e"
-    oracle: "5c3f8bf590dcc30d8e55dba2b5579d1b31493cdbdc2a32ac164b43188b229752"
-    oracleClob: "033f77754a0f3b311579a66c211edb049393183a7afb98598795167c720dcb41"
+    postgres: "e5d05701084912844532435aae16a7356e061ac6f1420906e017bc091b2dc1b6"
+    postgresEnsuring: "5006e2a3d17aecacb3b0e6cdec9c17d6ea3152ee340b113c092413be5ef6cb2a"
+    oracle: "7ced472080740470abb0558ba684ffbe62da728c7a5fef91da47e7a30342e082"
+    oracleClob: "e3b3e6ca797a229f6f6e59550c7d18b33fc1059a50e029155703048d2b15c238"
   postgresVersions:
     "drivine:10": "b67fab8ec3349fa482c2dac7ffdc6ddfcf66da2ba3b158197a0a954058170471"
     "drivine:11": "9a9e9d7954125ce6d6e0a3fd3477ddf23d65bb3febd290400d9e340145cb2618"
     "drivine:12": "2f36c79ca76aedcc4dd84143d495dfbbdf13bd4a417c2a2ce0a1a2d5feae516d"
     "drivine:13": "b7f231fd0660b143aa3ba231c4903750aca9c6e820d53fa8b13887cd4a32899d"
     "drivine:14": "61c3d16d05b247b56136a4e7eabbd50ed842aee78290eadc69d87dd50c3e9c10"
-    "drivine:15": "7a38bf0161ab6d8daf81ff7a07c449506f295dc8ba418bb2a7332c84d48d24ca"
+    "drivine:15": "dd782d3d464c2a7995e56e4935b44338486fe107bf8205082dcfc6c70e850e5c"
   oracleVersions:
     drivine_nulls_equal: "ca86ed401a58"
     drivine_era: "09f7d49aa2ed"
     drivine_era_date: "5447820123db"
     drivine_temporal_key: "98bc9deef4c7"
-    drivine_temporal_arith: "81ca609ad8f8"
+    drivine_temporal_arith: "14ff54abd4c8"
 catalog:
   item: {kind: "RANGE_INDEX", label: "Person", properties: ["name"], name: "Person_name_range"}
   aliases: ["a", "b\"c"]

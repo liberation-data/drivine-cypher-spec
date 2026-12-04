@@ -202,30 +202,31 @@ internal object HostTemporalArithmetic {
 
     /**
      * The duration text [text], or the statement failing by name where its length passes a Long ([Temporals.pastLongLength]), or
-     * with [nanos] the nanoseconds of the second of a duration scaled, where they pass one: Neo4j fails such a duration as it is
-     * made, and scales each part of one on its own, so fails a part that overflows (#498).
+     * where one of [scaled], the whole seconds and the nanoseconds of the second of a duration scaled ([partsOf]), does: Neo4j
+     * fails such a duration as it is made, and scales each part of one on its own, so fails a part that overflows (#498).
      */
-    private fun held(text: String, nanos: BigDecimal? = null): String {
-        val past = nanos != null && (nanos > BigDecimal.fromLong(Long.MAX_VALUE) || nanos < BigDecimal.fromLong(Long.MIN_VALUE))
+    private fun held(text: String, scaled: List<BigDecimal> = emptyList()): String {
+        val past = scaled.any { it > BigDecimal.fromLong(Long.MAX_VALUE) || it < BigDecimal.fromLong(Long.MIN_VALUE) }
         if (past || Temporals.pastLongLength(text)) throw IllegalArgumentException("${Temporals.PAST_LONG} $text")
         return text
     }
 
-    /** The nanoseconds of the second of the seconds [seconds], 0 up to a second, as Neo4j holds a duration's. */
-    private fun nanosOf(seconds: BigDecimal): BigDecimal =
-        (seconds - seconds.roundToDigitPositionAfterDecimalPoint(0, RoundingMode.FLOOR)) * BigDecimal.fromInt(1000000000)
+    /** The whole seconds, floored, and the nanoseconds of the second, 0 up to a second, of the seconds [seconds], as Neo4j holds a duration's. */
+    private fun partsOf(seconds: BigDecimal): List<BigDecimal> = seconds.roundToDigitPositionAfterDecimalPoint(0, RoundingMode.FLOOR).let { whole ->
+        listOf(whole, (seconds - whole) * BigDecimal.fromInt(1000000000))
+    }
 
     /** The duration text of [duration] times [factor], as `Temporals.times` writes it: each part to nine places, as its `number` does. */
     private fun times(duration: Side, factor: BigDecimal): String {
         val (m, d, s) = Temporals.durationParts(duration.v!!)
-        return held(Temporals.durationText(m * factor, d * factor, s * factor, PLACES), nanosOf(s) * factor)
+        return held(Temporals.durationText(m * factor, d * factor, s * factor, PLACES), partsOf(s).map { it * factor })
     }
 
     /** The duration text of [duration] divided by [divisor], each part of it divided, as Cypher divides a duration; by zero it fails, in Neo4j's words, as the other stores fail. */
     private fun divided(duration: Side, divisor: BigDecimal): String {
         if (divisor.isZero()) throw IllegalArgumentException(SqliteCypherCompiler.BY_ZERO)
         val (m, d, s) = Temporals.durationParts(duration.v!!)
-        return held(Temporals.durationText(m.divide(divisor, QUOTIENT), d.divide(divisor, QUOTIENT), s.divide(divisor, QUOTIENT), PLACES), nanosOf(s).divide(divisor, QUOTIENT))
+        return held(Temporals.durationText(m.divide(divisor, QUOTIENT), d.divide(divisor, QUOTIENT), s.divide(divisor, QUOTIENT), PLACES), partsOf(s).map { it.divide(divisor, QUOTIENT) })
     }
 
     /** The groups of [Temporal.DURATION] of its years, months, weeks, days, hours and minutes. */

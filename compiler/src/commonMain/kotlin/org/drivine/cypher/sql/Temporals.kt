@@ -1108,16 +1108,21 @@ class Temporals(
     /** The duration text of the duration text [duration] times [factor], a SQL number. */
     fun times(duration: String, factor: String): String = shared(listOf(duration, factor)) { (d, f) ->
         val p = parts(d)
-        shared(listOf(p.seconds)) { (s) -> text(Parts("(${p.months} * $f)", "(${p.days} * $f)", "($s * $f)"), scaledNanosPast(s) { "$it * $f" }) }
+        shared(listOf(p.seconds)) { (s) -> text(Parts("(${p.months} * $f)", "(${p.days} * $f)", "($s * $f)"), scaledPartsPast(s) { "$it * $f" }) }
     }
 
     /**
-     * Whether the nanoseconds of the duration whose seconds are [seconds], scaled by [scale], pass a Long: Neo4j scales each part
-     * of a duration on its own, its nanoseconds of the second, 0 up to a second, among them, and fails one whose part overflows,
-     * though the duration scaled is within its range (`duration('PT0.5S') * 20000000000`, #498).
+     * Whether the whole seconds or the nanoseconds of the duration whose seconds are [seconds], scaled by [scale], pass a Long:
+     * Neo4j scales each part of a duration on its own, its whole seconds, floored, and its nanoseconds of the second, 0 up to a
+     * second, among them, and fails one whose part overflows, though the duration scaled is within its range
+     * (`duration('PT0.5S') * 20000000000`, and `duration('PT-1.999999999S') * 4611686018427387905`, whose -2 seconds pass, #498).
      */
-    private fun scaledNanosPast(seconds: String, scale: (String) -> String): String =
-        scale("(($seconds - ${sql.floor(seconds)}) * 1000000000)").let { "($it > ${Long.MAX_VALUE} OR $it < ${Long.MIN_VALUE})" }
+    private fun scaledPartsPast(seconds: String, scale: (String) -> String): String {
+        val whole = sql.floor(seconds)
+        return listOf(whole, "(($seconds - $whole) * 1000000000)").joinToString(" OR ", "(", ")") { part ->
+            scale(part).let { "$it > ${Long.MAX_VALUE} OR $it < ${Long.MIN_VALUE}" }
+        }
+    }
 
     /**
      * The duration text of the duration text [duration] divided by [divisor], a SQL number: each part divided, as Cypher divides
@@ -1125,7 +1130,7 @@ class Temporals(
      */
     fun divided(duration: String, divisor: String): String = shared(listOf(duration, divisor)) { (d, k) ->
         val p = parts(d)
-        shared(listOf(p.seconds)) { (s) -> text(Parts(sql.quotient(p.months, k), sql.quotient(p.days, k), sql.quotient(s, k)), scaledNanosPast(s) { sql.quotient(it, k) }) }
+        shared(listOf(p.seconds)) { (s) -> text(Parts(sql.quotient(p.months, k), sql.quotient(p.days, k), sql.quotient(s, k)), scaledPartsPast(s) { sql.quotient(it, k) }) }
     }
 
     /**

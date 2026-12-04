@@ -114,6 +114,10 @@ class DurationRangeSqliteTest {
             // Neo4j scales the nanoseconds of the second on their own, and fails them past a Long, the duration within its range.
             "RETURN duration('PT0.5S') * 20000000000" to PAST,
             "RETURN duration('PT0.5S') * 20000000000.0" to PAST,
+            // And its whole seconds, floored, on their own: -2 of them times this passes a Long, though -1.999999999 times it doesn't.
+            // Not recorded: Neo4j's DurationValue.mul multiplies each part exactly (Math.multiplyExact), the seconds among them.
+            "RETURN duration('PT-1.999999999S') * 4611686018427387905" to PAST,
+            "RETURN toString(duration('PT-1.999999999S') * 4611686018427387904)" to "PT-2562047786734191H-36M-29.572612096S",
             "RETURN duration('P106751991167300D') / 0.5" to PAST,
             "RETURN toString(duration('P106751991167300D') / 2)" to "P53375995583650D",
             "RETURN toString(duration('P1D') / 0.000000000001)" to "P1000000000000D",
