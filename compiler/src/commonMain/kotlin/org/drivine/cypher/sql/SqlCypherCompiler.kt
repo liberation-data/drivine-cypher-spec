@@ -8672,7 +8672,7 @@ abstract class SqlCypherCompiler(
                     }
                     Value.Json(
                         result,
-                        temporal = if (taken) itemsOf(one()) else null, anyTyped = taken && itemAnyTyped(one()),
+                        temporal = if (taken) itemsOf(one()) else null, anyTyped = taken && (itemAnyTyped(one()) || itemEntriesOf(one()) != null),
                         items = if (taken) itemItemsOf(one()) else null, entries = if (taken) itemEntriesOf(one()) else null,
                         identity = if (taken) identityOf(one(), result, true) { list -> shared(list) { (x) -> function(name, x)!! } } else null,
                         list = taken && holdsLists(one()), temporals = taken && itemTemporalsOf(one()),

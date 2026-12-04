@@ -336,7 +336,7 @@ class CompilerRefusalTest {
                 "MATCH (n) RETURN CASE WHEN n.b THEN $date ELSE null END AND true, head([$date, true]) AND true" to emptyMap(),
                 "MATCH (n) WHERE coalesce(n.d, $date) AND [n.b, $date][0] RETURN n" to emptyMap(),
                 // An entry of a map taken from a list of maps, and a sum of a duration and a value Neo4j types as any value, are of any kind to it too.
-                "UNWIND [{a: $date}] AS m RETURN m.a AND true, [{a: $date}, {a: null}][0].a AND true" to emptyMap(),
+                "UNWIND [{a: $date}] AS m RETURN m.a AND true, [{a: $date}, {a: null}][0].a AND true, head([{a: $date}]).a AND true, last([{a: $date}]).a AND true" to emptyMap(),
                 "RETURN (coalesce($date, null) + duration('P1D')) AND true" to emptyMap(),
                 // So is what is made of such a value, and what is taken from that, however it is carried.
                 "RETURN reverse([$date, null])[0] AND true, tail([$date, null])[0] AND true, [$date, null][0..1][0] AND true, head([$date, null]) AND true, last([$date, null]) AND true" to emptyMap(),
