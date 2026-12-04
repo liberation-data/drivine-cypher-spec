@@ -68,6 +68,13 @@ cases:
         error: true
       - cypher: "WITH 106751991167300 AS d RETURN duration({days: d, seconds: 55808})"
         error: true
+      - note: "Seconds the statement works out at either end of a 64-bit integer are taken exactly, with nanoseconds or a day the other way beside them; a nanosecond or a day further fails."
+        cypher: "WITH 9223372036854775807 AS a, -9223372036854775808 AS b RETURN [toString(duration({seconds: a})), toString(duration({seconds: b})), toString(duration({seconds: a, nanoseconds: 999999999})), toString(duration({seconds: a, milliseconds: -1})), toString(duration({days: -1, seconds: a}))]"
+        rows: [["PT2562047788015215H30M7S", "PT-2562047788015215H-30M-8S", "PT2562047788015215H30M7.999999999S", "PT2562047788015215H30M6.999S", "P-1DT2562047788015215H30M7S"]]
+      - cypher: "WITH 9223372036854775807 AS s RETURN duration({seconds: s, nanoseconds: 1000000000})"
+        error: true
+      - cypher: "WITH -9223372036854775808 AS s RETURN duration({days: -1, seconds: s})"
+        error: true
       - note: "A text the statement works out: past either end, by its days and its seconds together, and past a 64-bit integer's digits."
         cypher: "WITH 'P106751991167301D' AS s RETURN duration(s)"
         error: true
@@ -93,6 +100,11 @@ cases:
         error: true
       - cypher: "RETURN duration('PT0.5S') * 20000000000"
         error: true
+      - note: "And its whole seconds, floored, which Neo4j scales on their own too: -2 of them times this passes a 64-bit integer, though the duration times it, -1.999999999 seconds, doesn't; a factor one less is taken."
+        cypher: "RETURN duration('PT-1.999999999S') * 4611686018427387905"
+        error: true
+      - cypher: "RETURN toString(duration('PT-1.999999999S') * 4611686018427387904)"
+        rows: [["PT-2562047786734191H-36M-29.572612096S"]]
 
   - name: "Adding durations"
     description: "A duration added to a moment lands on the month's last day if the day doesn't exist; durations add to each other."

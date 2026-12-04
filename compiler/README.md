@@ -898,7 +898,9 @@ clock's `second`, `millisecond`, `microsecond` and `nanosecond` of `NANOSECOND_O
 its seconds (`hours` to `nanosecondsOfSecond`) and the canonical text of a duration text (`duration($d)`) of its whole
 seconds and nanoseconds read from its text (#278), whole numbers each (`TemporalSql.exactTime`). SQLite's whole numbers
 overflow to floats past a 64-bit integer, so a duration text with a part of twelve digits or more, which alone may be past
-a duration's length, is told so by `drivine_temporal_arithmetic`, in decimals (#498). Postgres's and Oracle's SQL is unchanged.
+a duration's length, is told so by `drivine_temporal_arithmetic`, in decimals, and a duration made from a map is worked
+out by it too, each field its unit times it, summed (`TemporalSql.durationOfFields`), so a field at either end of a 64-bit
+integer is exact (#498). Postgres's and Oracle's SQL is unchanged.
 
 A direct-only function changes the process's state, so SQLite lets only the host's own statements call it, never a
 trigger or view of the database's. A function that throws fails its statement with its message (`drivine_gc_heap: the

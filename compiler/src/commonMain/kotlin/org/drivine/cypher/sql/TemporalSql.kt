@@ -140,6 +140,14 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
      */
     open fun durationHeld(text: String): String? = null
 
+    /**
+     * Where [exactTime], the duration text of the fields [fields], SQL numbers each by Cypher's names (`years`, `months`, `weeks`,
+     * `days`, `hours`…), worked out exactly, failing by name where its length passes a Long (`Temporals.PAST_LONG`): the store's
+     * whole numbers overflow to floats past one, so its SQL can't work out a field at either end of one (#498). Null where the
+     * store's numbers hold it.
+     */
+    open fun durationOfFields(fields: Map<String, String>): String? = null
+
     /** The year of [timestamp], a number, as Cypher numbers it: see [numbersBcFromOne]. */
     open fun year(timestamp: String): String =
         if (!numbersBcFromOne) extract("YEAR", timestamp) else shared(listOf(extract("YEAR", timestamp))) { (y) -> "($y + CASE WHEN $y < 0 THEN 1 ELSE 0 END)" }

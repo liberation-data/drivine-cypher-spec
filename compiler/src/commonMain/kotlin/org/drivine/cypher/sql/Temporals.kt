@@ -981,8 +981,12 @@ class Temporals(
         }
     }
 
-    /** The duration text of the fields [fields], SQL numbers each by Cypher's names (`years`, `months`, `weeks`, `days`, `hours`…). */
+    /**
+     * The duration text of the fields [fields], SQL numbers each by Cypher's names (`years`, `months`, `weeks`, `days`, `hours`…):
+     * the store's own exact form where its whole numbers overflow to floats ([TemporalSql.durationOfFields], #498).
+     */
     fun duration(fields: Map<String, String>): String {
+        sql.durationOfFields(fields)?.let { return it }
         fun f(name: String) = fields[name] ?: "0"
         return text(Parts(
             "(${f("years")} * 12 + ${f("quarters")} * 3 + ${f("months")})",
@@ -1020,10 +1024,12 @@ class Temporals(
 
     /**
      * Whether a duration of the whole [months], the whole [days] and the [seconds], with their fraction, is longer than a duration
-     * can be, as [pastLongLength] tells one, the steps Neo4j checks each tested: SQL that stays exact where the store's whole
-     * numbers overflow to floats past a Long, as SQLite's do, so a length a second past either end is told. Each part is first
-     * held to what a Long's length can take of it, then each sum, of parts within it, tested against what is left of the
-     * bound, so no sum past a Long decides.
+     * can be, as [pastLongLength] tells one, the steps Neo4j checks each tested. Each part is first held to what a Long's length
+     * can take of it, then each sum, of parts within it, tested against what is left of the bound, so no sum past a Long decides.
+     * It is only as exact as the parts it is given: where the store's whole numbers overflow to floats past a Long, as SQLite's
+     * do, a part worked out there is a float, and may be one off, so SQLite works out such a duration in decimals instead, by
+     * the host function of temporal arithmetic ([TemporalSql.durationOfFields], [TemporalSql.durationHeld], and its arithmetic
+     * of durations).
      */
     private fun pastLong(months: String, days: String, seconds: String): String {
         val (most, least) = Long.MAX_VALUE to Long.MIN_VALUE

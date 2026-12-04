@@ -48,6 +48,17 @@ class DurationRangeSqliteTest {
             "WITH 106751991167300.5 AS d RETURN toString(duration({days: d}))" to "P106751991167300DT12H",
             "UNWIND [106751991167300, 106751991167301] AS d RETURN toString(duration({days: d}))" to PAST,
             "WITH \$d AS d RETURN duration({days: d})" to PAST,
+            // Seconds at either end of a Long, and the nanoseconds and the days beside them, worked out exactly, never in floats.
+            "WITH 9223372036854775807 AS s RETURN toString(duration({seconds: s}))" to "PT2562047788015215H30M7S",
+            "WITH -9223372036854775808 AS s RETURN toString(duration({seconds: s}))" to "PT-2562047788015215H-30M-8S",
+            "WITH 9223372036854775807 AS s RETURN toString(duration({seconds: s, nanoseconds: 999999999}))" to "PT2562047788015215H30M7.999999999S",
+            "WITH 9223372036854775807 AS s RETURN duration({seconds: s, nanoseconds: 1000000000})" to PAST,
+            "WITH 9223372036854775807 AS s RETURN toString(duration({seconds: s, milliseconds: -1}))" to "PT2562047788015215H30M6.999S",
+            "WITH 9223372036854775806 AS s RETURN toString(duration({seconds: s, milliseconds: 1500}))" to "PT2562047788015215H30M7.5S",
+            "WITH 2562047788015215 AS h RETURN toString(duration({hours: h, seconds: 1807}))" to "PT2562047788015215H30M7S",
+            "WITH 9223372036854775807 AS s RETURN duration({days: 1, seconds: s})" to PAST,
+            "WITH -9223372036854775808 AS s RETURN duration({days: -1, seconds: s})" to PAST,
+            "WITH 9223372036854775807 AS s RETURN toString(duration({days: -1, seconds: s}))" to "P-1DT2562047788015215H30M7S",
         ), mapOf("d" to 106751991167301L))
         assertTrue(differ.isEmpty(), differ.joinToString("\n"))
     }
@@ -115,7 +126,6 @@ class DurationRangeSqliteTest {
             "RETURN duration('PT0.5S') * 20000000000" to PAST,
             "RETURN duration('PT0.5S') * 20000000000.0" to PAST,
             // And its whole seconds, floored, on their own: -2 of them times this passes a Long, though -1.999999999 times it doesn't.
-            // Not recorded: Neo4j's DurationValue.mul multiplies each part exactly (Math.multiplyExact), the seconds among them.
             "RETURN duration('PT-1.999999999S') * 4611686018427387905" to PAST,
             "RETURN toString(duration('PT-1.999999999S') * 4611686018427387904)" to "PT-2562047786734191H-36M-29.572612096S",
             "RETURN duration('P106751991167300D') / 0.5" to PAST,

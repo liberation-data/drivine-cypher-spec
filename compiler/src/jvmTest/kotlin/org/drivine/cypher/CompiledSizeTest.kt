@@ -599,11 +599,10 @@ class CompiledSizeTest {
         compilers.forEach { compiler ->
             statements.forEach { (sorting, first) ->
                 val (size, reference) = listOf(sorting, first).map { compiler.compile(it, emptyMap()).sql.length }
-                assertTrue(size < 65_000 && size < reference * 1.2, "${compiler::class.simpleName}: $sorting: $size characters, $reference with a WITH first")
+                assertTrue(size < 60_000 && size < reference * 1.2, "${compiler::class.simpleName}: $sorting: $size characters, $reference with a WITH first")
             }
-            // Some 62,000 characters on SQLite, the duration of each map's length tested (#498).
             val size = compiler.compile(distinct, emptyMap()).sql.length
-            assertTrue(size < 65_000, "${compiler::class.simpleName}: $distinct: $size characters")
+            assertTrue(size < 60_000, "${compiler::class.simpleName}: $distinct: $size characters")
         }
     }
 

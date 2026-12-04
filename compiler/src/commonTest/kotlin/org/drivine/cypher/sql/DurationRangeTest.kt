@@ -119,7 +119,7 @@ class DurationRangeTest {
 
     // The SQL each store's duration is made by tests its length, and fails it by name, where the statement can fail as it runs:
     // inline, or within the function a statement calls, Postgres's of temporal arithmetic and SQLite's host function, which
-    // tests it in decimals.
+    // works it out and tests it in decimals.
     @Test
     fun theSqlOfADurationMadeAsTheStatementRunsTestsItsLength() {
         val (map, text, times, divided, sum) = listOf(
@@ -132,7 +132,8 @@ class DurationRangeTest {
         assertTrue(TemporalArithmeticFunction.name("g") in sql(Store.POSTGRES, sum))
         assertTrue(Temporals.PAST_LONG in TemporalArithmeticFunction.postgres("g"))
         assertTrue(Temporals.PAST_LONG in TemporalArithmeticFunction.oracle("g"))
-        assertTrue(Temporals.PAST_LONG in sql(Store.SQLITE, map))
-        for (cypher in listOf(text, times, divided, sum)) assertTrue(TemporalArithmeticFunction.HOST in sql(Store.SQLITE, cypher), cypher)
+        // SQLite's whole numbers overflow to floats past a Long, so each is worked out in decimals by its host function, a map too.
+        for (cypher in listOf(map, text, times, divided, sum)) assertTrue(TemporalArithmeticFunction.HOST in sql(Store.SQLITE, cypher), cypher)
+        assertFalse(Temporals.PAST_LONG in sql(Store.SQLITE, map))
     }
 }

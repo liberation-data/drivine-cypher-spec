@@ -79,10 +79,28 @@ class SqliteTemporalSql(shared: (List<String>, (List<String>) -> String) -> Stri
      * Long is cast to the Long nearest it (#498). A shorter text is no such length, and calls nothing.
      */
     override fun durationHeld(text: String): String {
-        val (kind, v, duration) = Triple(ValueLayout.KIND, ValueLayout.TEXT, Temporal.DURATION.function)
-        val summed = "${TemporalArithmeticFunction.HOST}('+', json_object('$kind', '$duration', '$v', $text), '{\"$kind\":\"$duration\",\"$v\":\"PT0S\"}')"
+        val summed = "${TemporalArithmeticFunction.HOST}('+', json_object('${ValueLayout.KIND}', '${Temporal.DURATION.function}', '${ValueLayout.TEXT}', $text), ${durationTag("PT0S")})"
         return "($text GLOB '*${"[0-9]".repeat(12)}*' AND $summed IS NULL)"
     }
+
+    /**
+     * The host function of temporal arithmetic's duration of the fields, each a field's unit times it, the units below a second
+     * then divided down, summed: worked out in decimals, so a field at either end of a Long is exact, where SQLite's whole
+     * numbers overflow to floats past one, and a duration whose length passes a Long fails, naming it (`Temporals.PAST_LONG`),
+     * as Neo4j fails it as it is made (#498).
+     */
+    override fun durationOfFields(fields: Map<String, String>): String {
+        fun host(operator: Char, x: String, y: String) = "${TemporalArithmeticFunction.HOST}('$operator', $x, $y)"
+        val terms = FIELD_UNITS.mapNotNull { (name, unit) ->
+            val (text, divisor) = unit
+            fields[name]?.let { field -> host('*', durationTag(text), field).let { if (divisor == null) it else host('/', it, divisor) } }
+        }
+        val summed = terms.reduceOrNull { sum, term -> host('+', sum, term) } ?: return "'PT0S'"
+        return "json_extract($summed, '$.${ValueLayout.TEXT}')"
+    }
+
+    /** The JSON text, a SQL literal, of the tag of the duration of the canonical text [text]. */
+    private fun durationTag(text: String) = "'{\"${ValueLayout.KIND}\":\"${Temporal.DURATION.function}\",\"${ValueLayout.TEXT}\":\"$text\"}'"
 
     /** The host function's `local` and `utc` write SQLite's timestamp to the microsecond, cutting the rest ([SqliteTimestamps.write]). */
     override val cutsPastMicros = true
@@ -130,4 +148,13 @@ class SqliteTemporalSql(shared: (List<String>, (List<String>) -> String) -> Stri
 
     /** The temporal function's [operation] of [arguments]. */
     private fun temporal(operation: String, vararg arguments: String) = "${SqliteFunctions.TEMPORAL}('$operation', ${arguments.joinToString(", ")})"
+
+    private companion object {
+        /** Each field of a duration, by Cypher's name, in the order summed: its unit's canonical text, and what a unit below a second is divided by. */
+        val FIELD_UNITS: List<Pair<String, Pair<String, String?>>> = listOf(
+            "years" to ("P1Y" to null), "quarters" to ("P3M" to null), "months" to ("P1M" to null), "weeks" to ("P7D" to null),
+            "days" to ("P1D" to null), "hours" to ("PT1H" to null), "minutes" to ("PT1M" to null), "seconds" to ("PT1S" to null),
+            "milliseconds" to ("PT1S" to "1000"), "microseconds" to ("PT1S" to "1000000"), "nanoseconds" to ("PT1S" to "1000000000"),
+        )
+    }
 }
