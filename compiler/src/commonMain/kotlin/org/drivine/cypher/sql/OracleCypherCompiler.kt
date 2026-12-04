@@ -2021,6 +2021,12 @@ class OracleCypherCompiler(
     override val calledKeepsApart get() = true
 
     /**
+     * Read only of an object, as [keyed] reads a key the row gives: a written or given key's path is lax, and read into a list's
+     * items, so a list of one map gave that map's entry, where Postgres and SQLite give null (drivine-cypher-spec#488).
+     */
+    override fun objectKeyed(json: String, read: String) = shared(json) { (x) -> "CASE WHEN ${kind(x)} = 'object' THEN ${read.replace(json, x)} END" }
+
+    /**
      * Oracle merges a `CALL { … }` query into the row's query that joins it, and a value bound in that row from what
      * the query returns is then read as null (`CALL { WITH n RETURN n.day AS d } RETURN d + duration('P1D')`).
      *

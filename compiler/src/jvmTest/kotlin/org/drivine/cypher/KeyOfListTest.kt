@@ -1,0 +1,56 @@
+package org.drivine.cypher
+
+import org.drivine.cypher.sql.OracleCypherCompiler
+import org.drivine.cypher.sql.PostgresCypherCompiler
+import org.drivine.cypher.sql.SqliteCypherCompiler
+import org.junit.jupiter.api.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * A text key of a list is null on the SQL stores, where Neo4j fails it (drivine-cypher-spec#488). Oracle's lax path `'$.a'` read
+ * into a list's items, so a key of a list of one map gave that map's entry; so there a key read of a value that may be a list is
+ * tested for an object first. Not where the statement makes the value a map, nor where each row it is given holds a map there,
+ * so a bulk write of rows given is compiled as it was. Postgres's `->` and SQLite's `->` read nothing of a list, and are as they were.
+ */
+class KeyOfListTest {
+    private val guard = Regex("""\.type\(\)'\) = 'object' THEN (CASE|JSON_QUERY)""")
+
+    private fun oracle(cypher: String, p: Map<String, Any?>) = OracleCypherCompiler("g", nullsEqualStored = true, eraStored = true).compile(cypher, p).sql
+    private fun postgres(cypher: String, p: Map<String, Any?>) = PostgresCypherCompiler("g").compile(cypher, p).sql
+    private fun sqlite(cypher: String, p: Map<String, Any?>) = SqliteCypherCompiler("g").compile(cypher, p).sql
+
+    private val listOfOne = mapOf("p" to mapOf("l" to listOf(mapOf("a" to 1))))
+    private val rowsWithAList = mapOf("rows" to listOf(listOf(mapOf("a" to 1)), mapOf("a" to 2)))
+
+    @Test
+    fun `a key of a value that may be a list is read only of an object, on Oracle`() {
+        listOf(
+            "UNWIND [[{a: 1}], {a: 2}] AS x RETURN x['a']" to emptyMap<String, Any?>(),
+            "UNWIND [[{a: 1}], {a: 2}] AS x RETURN x[\$k]" to mapOf("k" to "a"),
+            "UNWIND [[{a: 1}], {a: 2}] AS x RETURN x.a" to emptyMap(),
+            "UNWIND [[{a: 1}], {a: 2}] AS x WITH x WHERE x.a = 1 RETURN count(*)" to emptyMap(),
+            "RETURN \$p.l['a']" to listOfOne,
+            "RETURN \$p.l.a" to listOfOne,
+            "UNWIND \$rows AS x RETURN x.a" to rowsWithAList,
+        ).forEach { (cypher, p) ->
+            assertTrue(guard.containsMatchIn(oracle(cypher, p)), "oracle: $cypher")
+            assertFalse(guard.containsMatchIn(postgres(cypher, p)), "postgres: $cypher")
+            assertFalse(guard.containsMatchIn(sqlite(cypher, p)), "sqlite: $cypher")
+        }
+    }
+
+    @Test
+    fun `a key of a map the statement makes, of rows given that are maps, or of a node is read as before`() {
+        val rows = mapOf("rows" to listOf(mapOf("a" to 1), null, mapOf("a" to 2)))
+        listOf(
+            "WITH {a: 1} AS m RETURN m.a" to emptyMap<String, Any?>(),
+            "UNWIND \$rows AS t RETURN t.a" to rows,
+            "UNWIND \$rows AS t RETURN sum(t.a)" to rows,
+            "UNWIND \$rows AS t CREATE (:T {a: t.a})" to rows,
+            "UNWIND \$rows AS t RETURN t['a']" to rows,
+            "RETURN \$p.a" to mapOf("p" to mapOf("a" to 1)),
+            "MATCH (n:T) RETURN n.a" to emptyMap(),
+        ).forEach { (cypher, p) -> assertFalse(guard.containsMatchIn(oracle(cypher, p)), "oracle: $cypher") }
+    }
+}

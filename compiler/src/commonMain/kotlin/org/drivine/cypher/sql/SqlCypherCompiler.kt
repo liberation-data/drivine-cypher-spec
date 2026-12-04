@@ -262,6 +262,12 @@ abstract class SqlCypherCompiler(
      */
     protected open fun fenced(query: String) = query
 
+    /**
+     * [read], a key's read of the JSON [json], where [json] may be a list: null there, as a key reads nothing of a list on
+     * Postgres and SQLite. As it is here: see Oracle's, whose lax path reads into a list's items.
+     */
+    protected open fun objectKeyed(json: String, read: String) = read
+
     /** Whether [called] keeps its query apart already, as [fenced] does, so a query it keeps is not kept apart twice: Oracle's. */
     protected open val calledKeepsApart: Boolean get() = false
 
@@ -5673,7 +5679,7 @@ abstract class SqlCypherCompiler(
                     throw CompilerException("${it.noun.replaceFirstChar(Char::uppercase)} has no properties, as in Neo4j.")
                 }
                 inParameter(expression)?.let { Value.Json(it, jsonNull = true) } ?: expression(expression.subject, scope).let { subjectValue ->
-                    property(subjectValue, expression.key).let { read ->
+                    property(subjectValue, expression.key, mapsGiven(expression.subject, scope)).let { read ->
                         // In a statement that writes, a key of a value that turns out no map fails it, as `x['k']` does (#493): not of
                         // one the statement makes a map, nor of a map each row the statement gives holds there ([givenMaps]).
                         if (!checking || subjectValue !is Value.Json || read !is Value.Json || subjectValue.temporal != null ||
@@ -5753,7 +5759,7 @@ abstract class SqlCypherCompiler(
                 when {
                     known is String -> inParameter(expression)?.let { Value.Json(it, jsonNull = true) }
                         ?: expression(expression.subject, scope).let { subjectValue ->
-                            property(subjectValue, ValueLayout.escape(known)).let { read ->
+                            property(subjectValue, ValueLayout.escape(known), mapsGiven(expression.subject, scope)).let { read ->
                                 // In a statement that writes, a text key of a value that turns out no map fails it, as in Neo4j (#493).
                                 if (!checking || subjectValue !is Value.Json || subjectValue.temporal != null || read !is Value.Json) read
                                 else keyTested(comparable(json(subjectValue)), known, read)
@@ -6375,7 +6381,9 @@ abstract class SqlCypherCompiler(
                     routesMembers = false
                 }
             }
-            if (expression is Expression.Property && !select.walks) storedProperty(expression(expression.subject, select.scope), expression.key)?.let { return it }
+            if (expression is Expression.Property && !select.walks) {
+                storedProperty(expression(expression.subject, select.scope), expression.key, mapsGiven(expression.subject, select.scope))?.let { return it }
+            }
             return expression(expression, select.scope)
         }
 
@@ -6385,7 +6393,7 @@ abstract class SqlCypherCompiler(
          * a node's stamp, read from its column, or [subject] is neither, or a value of an unwound item [itemValue] doesn't read.
          * A property of a node or a relationship holds no null in a list, as expression() marks it (see flat).
          */
-        private fun storedProperty(subject: Value, key: String): Value? = when (subject) {
+        private fun storedProperty(subject: Value, key: String, maps: Boolean = false): Value? = when (subject) {
             is Value.Node -> if (key != Stamps.PROPERTY) Value.Json(readOfDeleted(subject, itemProperty(subject.props, key)), flat = true) else null
             is Value.Relationship -> Value.Json(readOfDeleted(subject, itemProperty(subject.props, key)), flat = true)
             // A value of an unwound item, but a temporal value's field, and one a write reads from its row as rowValue does.
@@ -6393,7 +6401,7 @@ abstract class SqlCypherCompiler(
             // One of a kind known other than a map is left to property(), which refuses it.
             is Value.Json -> if (subject.fromList && subject.temporal == null && subject.rowKeys == null && key !in temporals.fieldNames &&
                 (subject.known == null || subject.known == Value.Known.MAP))
-                Value.Json(itemValue(comparable(subject), key), temporals = subject.temporals, jsonNull = !subject.flat)
+                comparable(subject).let { json -> Value.Json(ofMap(subject, json, itemValue(json, key), maps), temporals = subject.temporals, jsonNull = !subject.flat) }
             else null
             else -> null
         }
@@ -6426,7 +6434,7 @@ abstract class SqlCypherCompiler(
                 // Only a variable's node or relationship, looked up and not compiled: compiled twice, another subject would
                 // take new aliases and bindings, and change what the rest of the statement compiles to.
                 val subject = ((member as? Expression.Property)?.subject as? Expression.Variable)?.let { scope[it.name] }
-                if (subject != null) storedProperty(subject, (member as Expression.Property).key)?.let { return it }
+                if (subject != null) (member as Expression.Property).let { storedProperty(subject, it.key, mapsGiven(it.subject, scope)) }?.let { return it }
                 if (routes(member)) routesMembers = true
             }
             return expression(member, scope)
@@ -6438,7 +6446,7 @@ abstract class SqlCypherCompiler(
          * out, as [valueProperty] reads it, which on Oracle reads a long text through its text (#531), a temporal field's name
          * among the keys too ([temporalField]). An unwound item's, which `JSON_TABLE` takes out, is read as [propertyOf] reads it.
          */
-        private fun property(subject: Value, key: String): Value = when (subject) {
+        private fun property(subject: Value, key: String, maps: Boolean = false): Value = when (subject) {
             is Value.Entities -> throw CompilerException("A list has no properties.")
             is Value.Node -> Value.Json(readOfDeleted(subject, if (key == Stamps.PROPERTY) scalar(subject.stamp) else propertyOfRow(subject.props, key)))
             is Value.Relationship -> Value.Json(readOfDeleted(subject, propertyOfRow(subject.props, key)))
@@ -6448,10 +6456,10 @@ abstract class SqlCypherCompiler(
                 // from the row a write is making where the map is in it, as any entry of it is.
                 ?: subject.entries?.get(key)?.let { kind ->
                     subject.rowKeys?.let { keys -> Value.Json(rowValue(keys + key), temporal = kind, anyTyped = subject.anyTyped, rowKeys = keys + key, jsonNull = !subject.flat) }
-                        ?: Value.Json(mapProperty(subject, comparable(subject), key), temporal = kind, anyTyped = subject.anyTyped, jsonNull = !subject.flat)
+                        ?: Value.Json(mapProperty(subject, comparable(subject), key, maps), temporal = kind, anyTyped = subject.anyTyped, jsonNull = !subject.flat)
                 }
                 ?: temporalField(subject, key) ?: subject.rowKeys?.let { keys -> Value.Json(rowValue(keys + key), rowKeys = keys + key, jsonNull = !subject.flat) }
-                ?: mapProperty(subject, comparable(subject), key).let { taken ->
+                ?: mapProperty(subject, comparable(subject), key, maps).let { taken ->
                     Value.Json(taken, identity = identityOf(subject, taken, true) { propertyOf(it, key) }, temporals = subject.temporals, jsonNull = !subject.flat)
                 }
             is Value.Bool -> throw CompilerException("A truth value has no properties.")
@@ -6488,7 +6496,19 @@ abstract class SqlCypherCompiler(
          * The property [key] of [json], the value of [subject]: as [propertyOf] reads it where [subject] is an unwound item
          * ([Value.Json.fromList]), which `JSON_TABLE` takes out, and as [valueProperty] reads it elsewhere.
          */
-        private fun mapProperty(subject: Value.Json, json: String, key: String) = if (subject.fromList) propertyOf(json, key) else valueProperty(json, key)
+        private fun mapProperty(subject: Value.Json, json: String, key: String, maps: Boolean = false) =
+            ofMap(subject, json, if (subject.fromList) propertyOf(json, key) else valueProperty(json, key), maps)
+
+        /**
+         * [read], a key's read of [json], the value of [subject], as [objectKeyed] has it where [subject] may be a list, which a
+         * key reads nothing of (drivine-cypher-spec#488): not where the statement makes it a map, nor where [maps], a map or null
+         * in each row the statement is given ([mapsGiven]), so a bulk write of rows given is compiled as it was.
+         */
+        private fun ofMap(subject: Value.Json, json: String, read: String, maps: Boolean) =
+            if (maps || subject.known == Value.Known.MAP) read else objectKeyed(json, read)
+
+        /** Whether [expression] is a map or null in each row the statement is given, or out of a parameter: see [givenMaps], [givenMap]. */
+        private fun mapsGiven(expression: Expression, scope: Map<String, Value>) = givenMaps(expression, scope) || givenMap(expression)
 
         /**
          * The temporal kind the statement makes each of [values], as each is written and compiled, where it makes
