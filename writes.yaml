@@ -5059,3 +5059,30 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (m:CyWriteT) RETURN m.v"
         rows: [1]
+
+  - name: "IN of a list given, over a stored text past 32 KB"
+    description: "x IN a list given of texts, numbers and null, where x is a stored text past 32 KB, read from the node or as a WITH binds it, is null beside the null and else false, as for any text in none of the items. Oracle 23.26.4 unnested the EXISTS of an IN over a value a WITH binds into a join it sorted by the value as JSON, and failed the statement (ORA-40180, #512)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "UNWIND range(0, 5) AS i CREATE (:CyWrite {i: i, t: [$long, $long, $other, 'abc', null, 5][i]})"
+        parameters: {long: {$repeat: "x", times: 40000}, other: {$repeat: "y", times: 40000}}
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n.t AS t WHERE t IN $list RETURN count(*)"
+        parameters: {list: ["abc", 5, null]}
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.t IN $list RETURN count(*)"
+        parameters: {list: ["abc", 5, null]}
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n.i AS i, n.t AS t RETURN i, t IN $list ORDER BY i"
+        parameters: {list: ["abc", 5, null]}
+        rows: [[0, null], [1, null], [2, null], [3, true], [4, null], [5, true]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n.i AS i, n.t AS t WHERE t IN $list RETURN i ORDER BY i"
+        parameters: {list: ["abc", "xyz", 5, 1.5]}
+        rows: [3, 5]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n.i AS i, n.t AS t WHERE NOT t IN $list RETURN i ORDER BY i"
+        parameters: {list: ["abc", "xyz", 5, 1.5]}
+        rows: [0, 1, 2]
