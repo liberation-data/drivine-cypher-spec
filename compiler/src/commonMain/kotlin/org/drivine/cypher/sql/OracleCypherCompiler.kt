@@ -123,6 +123,21 @@ class OracleCypherCompiler(
         encoder: CypherEncoder?,
     ) : this(graph, nullsEqualStored, eraStored, indexedProperties, encoder, false, false, false)
 
+    /**
+     * The kind of each index over a label's property, as the store's catalog records it: see `GraphOptions.indexKinds`. Set
+     * before [compile]; none by default, so a lookup compares the expressions of a range index and of a uniqueness constraint
+     * alike, as before #306 ([labelledHeld]).
+     */
+    var indexKinds: Set<Triple<String, String, org.drivine.cypher.api.IndexKind>> = emptySet()
+        set(value) {
+            field = value
+            kindsByKey = value.groupBy({ (label, property) -> label to SqlStoreDdl.storedKeys(listOf(property)).single() }) { it.third }
+                .mapValues { it.value.toSet() }
+        }
+
+    /** [indexKinds] by the label and the key a node's `props` holds the property at, as [indexedKeys] has them. */
+    private var kindsByKey: Map<Pair<String, String>, Set<org.drivine.cypher.api.IndexKind>> = emptyMap()
+
     /** [indexedProperties] by the keys a node's `props` holds them at ([SqlStoreDdl.storedKeys]), as a pattern's property is read. */
     private val indexedKeys = indexedProperties.map { (label, property) -> label to SqlStoreDdl.storedKeys(listOf(property)).single() }.toSet()
 
@@ -932,17 +947,28 @@ class OracleCypherCompiler(
     }
 
     /**
-     * The class and the key [held] equal to the property [of] names, as each index a label of its node may have over it holds
-     * them: a range index's labelled one, and a uniqueness constraint's over the one property, which stands for it and has it
-     * dropped. Both are written, for each label [indexedProperties] says has an index over the property: on a node with the
-     * label and the property they are the same value, and Oracle reads through whichever index is there. Null where it names
-     * no such label.
+     * The class and the key [held] equal to the property [of] names, as each index a label of its node has over it holds
+     * them: a uniqueness constraint's over the one property, where [indexKinds] says the label has one, as Oracle reads through
+     * it; else a range index's labelled one, where it says the label has that. Where it says neither, both are written, as
+     * before #306: on a node with the label and the property they are the same value, and Oracle reads through whichever index
+     * is there. Only one is written where the kind is known, as Oracle evaluates the other's expressions over `props` as a
+     * filter on each row the index gives: a lookup of 100 nodes by a range index took 4.18 ms on Oracle 23.26.4 so, and 1.37 ms
+     * with the range index's alone (#306). Neither drops a node: the equality of the property itself is always written beside
+     * it. Null where [indexedProperties] names no label of the node with an index over the property.
      */
     private fun labelledHeld(of: IndexedProperty?, held: List<String>): String? {
         val indexed = indexedLabels(of) ?: return null
         val alias = of!!.props.removeSuffix(".props")
         return indexed.joinToString(" AND ") { label ->
-            (OracleSql.labelledIndex(alias, label, of.key) + OracleSql.uniqueIndex(alias, label, listOf(of.key), of.key)).zip(held + held).joinToString(" AND ") { (column, it) -> "$column = $it" }
+            val kinds = kindsByKey[label to of.key].orEmpty()
+            val unique = OracleSql.uniqueIndex(alias, label, listOf(of.key), of.key)
+            val range = OracleSql.labelledIndex(alias, label, of.key)
+            val columns = when {
+                org.drivine.cypher.api.IndexKind.UNIQUE in kinds -> unique
+                org.drivine.cypher.api.IndexKind.RANGE in kinds -> range
+                else -> range + unique
+            }
+            columns.zip(held + held).joinToString(" AND ") { (column, it) -> "$column = $it" }
         }
     }
 

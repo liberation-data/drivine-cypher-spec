@@ -63,6 +63,11 @@ enum class Store(val id: String) {
  *   driver reads a `JSON` value's numbers through a double: node-oracledb's thin mode does, so 9007199254740993 came back
  *   9007199254740992 (#198). The rows keep their order. drivine4j leaves it false, as JDBC keeps a number's digits. A
  *   statement that writes, one compiled typed, and every statement on the other stores, is compiled alike either way.
+ * @param indexKinds of [indexedProperties], the kind of each index over a label's property, as `(label, property, kind)`: one
+ *   for each the store has, so a property with a range index and a uniqueness constraint over it alone is given twice. On
+ *   Oracle, a lookup by a property compares the expressions of the index the store has, and of no other, which it evaluates
+ *   as a filter on each row the index gives (liberation-data/drivine-cypher-spec#306): a uniqueness constraint's where there is
+ *   one, as Oracle reads through it, else a range index's. Where none is given for a property, as before #306, both are compared.
  * @param vectorIndexes the graph's vector indexes, as its catalog records them: what `db.index.vector.queryNodes` searches by
  *   name, its label, property, dimensions and similarity, as a SQL store keeps no index a statement can name
  *   (liberation-data/drivine-cypher-spec#160). An index not given is refused as Neo4j refuses one that does not exist.
@@ -77,6 +82,7 @@ data class GraphOptions(
     val oracleReadsAsText: Boolean = false,
     val vectorIndexes: List<VectorIndexSpec> = emptyList(),
     val temporalArithmeticStored: Boolean = true,
+    val indexKinds: Set<Triple<String, String, IndexKind>> = emptySet(),
 )
 
 /** What compiling a statement gives: the SQL, or the compiler's refusal of the statement. */
@@ -176,10 +182,12 @@ object CypherCompiler {
     internal fun compiler(store: Store, graph: GraphOptions): SqlCypherCompiler {
         val compiler: SqlCypherCompiler = when (store) {
             Store.POSTGRES -> PostgresCypherCompiler(graph.name)
-            Store.ORACLE -> OracleCypherCompiler(graph.name, graph.nullsEqualStored, graph.eraStored, graph.indexedProperties, encoder = null, rowsAsText = graph.oracleRowsAsText, reencodeJson = graph.oracleReencodeJson, readsAsText = graph.oracleReadsAsText, temporalArithmeticStored = graph.temporalArithmeticStored)
+            // A property given only with its kind is indexed too.
+            Store.ORACLE -> OracleCypherCompiler(graph.name, graph.nullsEqualStored, graph.eraStored, graph.indexedProperties + graph.indexKinds.map { (label, property) -> label to property }, encoder = null, rowsAsText = graph.oracleRowsAsText, reencodeJson = graph.oracleReencodeJson, readsAsText = graph.oracleReadsAsText, temporalArithmeticStored = graph.temporalArithmeticStored)
             Store.SQLITE -> SqliteCypherCompiler(graph.name)
         }
         compiler.vectorIndexes = graph.vectorIndexes
+        (compiler as? OracleCypherCompiler)?.indexKinds = graph.indexKinds
         return compiler
     }
 
