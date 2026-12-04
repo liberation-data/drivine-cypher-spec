@@ -3535,7 +3535,7 @@ abstract class SqlCypherCompiler(
                             entries = values[variable]?.entries, itemEntries = values[variable]?.itemEntries,
                             list = values[variable]?.list == true, itemLists = values[variable]?.itemLists == true,
                             text = values[variable]?.text == true, texts = values[variable]?.texts == true,
-                            rowKeys = if (written) listOf(key) else null, fromList = !written, known = values[variable]?.known,
+                            rowKeys = if (written) listOf(key) else null, fromList = !written, known = values[variable]?.known, given = values[variable]?.given,
                             itemsKnown = values[variable]?.itemsKnown,
                         ),
                     )
@@ -7445,7 +7445,7 @@ abstract class SqlCypherCompiler(
             val truthsRead = truthRead(binary, left, right, scope)
             temporalBinary(binary.operator, left, right, binary.left, binary.right)?.let { worked ->
                 // A sum with a side Neo4j types as any value is of any kind to it too, where `-`, `*` and `/` of one are temporal (#451).
-                val anyTyped = binary.operator == Operator.ADD && listOf(left, right).any { (it as? Value.Json)?.anyTyped == true }
+                val anyTyped = binary.operator == Operator.ADD && (itemAnyTyped(left) || itemAnyTyped(right))
                 return if (anyTyped && worked is Value.Json) worked.copy(anyTyped = true) else worked
             }
             val a = comparable(json(left))

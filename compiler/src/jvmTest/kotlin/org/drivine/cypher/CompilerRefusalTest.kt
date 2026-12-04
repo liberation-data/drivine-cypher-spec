@@ -316,6 +316,8 @@ class CompilerRefusalTest {
                 "WITH 1 AS k WHERE \$x RETURN k", "WITH \$x AS x WHERE x RETURN 1", "WITH \$x AS x RETURN x OR false",
                 "RETURN CASE WHEN \$x THEN 1 ELSE 2 END", "RETURN [y IN [1] WHERE \$x]", "MATCH (n) WHERE \$x SET n.z = 1",
                 "MERGE (m:E {id: CASE WHEN \$x THEN 1 END})", "MATCH (n) FOREACH (i IN CASE WHEN \$x THEN [1] ELSE [] END | SET n.z = 1)",
+                // A variable bound to it is of its kind after a write too, read from the row the write makes.
+                "WITH \$x AS x CREATE (m) WITH x, m WHERE x RETURN m",
                 // A parameter the step of reduce() reads from the row given it, on Oracle, is of its kind there too.
                 "RETURN reduce(a = 0, y IN [1] | a + CASE WHEN \$x THEN 1 ELSE 0 END)",
             ).map { (it to mapOf("x" to value)) to "$noun is not a condition, as in Neo4j." }
