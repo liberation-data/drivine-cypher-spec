@@ -266,29 +266,74 @@ A plan's text is the store's, and changes with its version and its data, so case
 
 ## Exporting
 
-`--export` writes the graph, or part of it, as Cypher in the shape `apoc.export.cypher` writes with `format: 'cypher-shell'`, so `drivine -f` replays it onto any store, and cypher-shell onto Neo4j. It runs no statement: given with a statement, `-c`, `-f` or `--explain`, it is a bad invocation. The export goes to stdout, or with `-o FILE` (`--output FILE`) to the file, made or replaced; `-o` and `--export-where` without `--export` are bad invocations.
+`--export` writes the graph, or part of it, as Cypher in the shape `apoc.export.cypher` writes with `format: 'cypher-shell'`, `batchSize: 1000` and `useOptimizations: {type: 'UNWIND_BATCH', unwindBatchSize: 100}`, so `drivine -f` replays it onto any store, and cypher-shell onto Neo4j. It runs no statement: given with a statement, `-c`, `-f` or `--explain`, it is a bad invocation, and stdin isn't read. The export goes to stdout, or with `-o FILE` (`--output FILE`) to the file, made or replaced; `-o` and `--export-where` without `--export` are bad invocations, and so is an `-o` file that can't be written, as one in a directory that doesn't exist.
 
-**What it holds.** Every node, or with `--export-where PREDICATE` each node `n` for which the Cypher predicate `PREDICATE` is true, as `n:Person AND n.managedBy = 'embabel'`; then each relationship both of whose ends it holds. Drivine's own nodes, the schema marker (`_DrivineSchema`) and the store's stamp (`DrivineStore`), are never held. A node's stamp (`__drivine.stamp`) is held as its properties hold it, so a replay writes it back and the graph comes back as it was.
+The shape below was recorded from APOC 2026.10.1 on Neo4j 2026.10.1, and the export differs from APOC's only where APOC's text depends on the store's own order or ids, or loses an index: see [Where it differs from APOC](#where-it-differs-from-apoc).
 
-**Its shape.** Each part is in `:begin` and `:commit`, as APOC writes it:
+**What it holds.** Every node, or with `--export-where PREDICATE` each node `n` for which the Cypher predicate `PREDICATE` is true, as `n:Person AND n.managedBy = 'embabel'`; then each relationship both of whose ends it holds. Drivine's own nodes, the schema marker (`_DrivineSchema`) and the store's stamp (`DrivineStore`), are never held. A node's stamp (`__drivine.stamp`) is held as its properties hold it, so a replay writes it back and the graph comes back as it was. An export that holds no node and no index or constraint, as an empty graph's with none, is empty: nothing at all is written.
 
-1. The schema: each range index and uniqueness constraint the store has on a label a held node carries, on one property, as `CREATE RANGE INDEX FOR (n:Movie) ON (n.title);` and `CREATE CONSTRAINT person_name FOR (node:Person) REQUIRE (node.name) IS UNIQUE;`, ordered by their text; then `CREATE CONSTRAINT UNIQUE_IMPORT_NAME FOR (node:\`UNIQUE IMPORT LABEL\`) REQUIRE (node.\`UNIQUE IMPORT ID\`) IS UNIQUE;`. After the part, `CALL db.awaitIndexes(300);`. A store that lists no such item, as FalkorDB lists none in Cypher, gives the import constraint alone. Full-text and vector indexes and other constraints aren't written, since a store's own DDL for them doesn't replay through Neo4j's: where the store has one on a label a held node carries, the part says so first, in a comment of its own line for each, `// not exported: full-text index docs_text on Doc(text); make it again after the import`, sorted by its text, so the import loses no index unknowingly.
-2. The nodes: in batches of up to 1000 rows a part, each an `UNWIND [{_id: 0, properties: {…}}, …] AS row CREATE (n:\`UNIQUE IMPORT LABEL\`{\`UNIQUE IMPORT ID\`: row._id}) SET n += row.properties SET n:L1:L2;` of up to 100 rows, the nodes of one set of labels together.
-3. The relationships: likewise, `UNWIND [{start: {_id: 0}, end: {_id: 1}, properties: {…}}, …] AS row MATCH (start:\`UNIQUE IMPORT LABEL\`{\`UNIQUE IMPORT ID\`: row.start._id}) MATCH (end:\`UNIQUE IMPORT LABEL\`{\`UNIQUE IMPORT ID\`: row.end._id}) CREATE (start)-[r:TYPE]->(end) SET r += row.properties;`, the relationships of one type together.
-4. The cleanup: `MATCH (n:\`UNIQUE IMPORT LABEL\`) WITH n LIMIT 1000 REMOVE n:\`UNIQUE IMPORT LABEL\` REMOVE n.\`UNIQUE IMPORT ID\`;` as many times as 1000 nodes make the held ones, then `DROP CONSTRAINT UNIQUE_IMPORT_NAME;`.
+**Its order.** The nodes are ordered by their labels, sorted, then by their properties as written below; two nodes of the same labels and properties, which no case holds, are ordered by the store's own ids. A node's place is its index in that order, from 0. The relationships are ordered by their start's place, their type, their end's place and their properties as written.
 
-Every node is matched by `UNIQUE IMPORT ID`, never by a constraint's key, as APOC matches a node with none.
+**Its shape.** Four parts, in that order, their statements in transactions that `:begin` and `:commit` open and close, each on a line of its own, and every line ending in `\n`:
 
-**The same on every store.** The export of a graph is the same text, byte for byte, from every store that holds it:
+1. **The schema.** One `:begin`, then a line for each item, then `:commit`:
+   - first, for each full-text and vector index the store has (on a label a held node carries, with `--export-where`), a comment on its own line, `// not exported: full-text index doc_text on Doc(text); make it again after the import` or `// not exported: vector index doc_embedding on Doc(embedding); make it again after the import`, sorted by their text. APOC writes these indexes as `CREATE FULLTEXT INDEX …` and `CREATE VECTOR INDEX …`, the latter with no dimensions or similarity function, and a store's own DDL for them doesn't replay through Neo4j's, so the export names them rather than write them, and the import loses no index unknowingly;
+   - then each range index on one property, with no name, as `CREATE RANGE INDEX FOR (n:Movie) ON (n.title);`, sorted by their text;
+   - then each uniqueness constraint on one property, with its name, as `CREATE CONSTRAINT person_name FOR (node:Person) REQUIRE (node.name) IS UNIQUE;`, sorted by their text;
+   - last, where any node is written by its place, ``CREATE CONSTRAINT UNIQUE_IMPORT_NAME FOR (node:`UNIQUE IMPORT LABEL`) REQUIRE (node.`UNIQUE IMPORT ID`) IS UNIQUE;``.
 
-- The nodes are ordered by their labels, sorted, then by their properties as written below, and their `_id`s are 0, 1, 2… in that order; two nodes of the same labels and properties, which no case holds, are ordered by the store's own ids. A set of labels' batches come in the order of its first node.
-- The relationships are ordered by their start's `_id`, their type, their end's `_id` and their properties; a type's batches come in the order of its first relationship.
-- A map's keys, a node's and a relationship's properties among them, are written sorted, by their UTF-16 code units, each as a name, as APOC writes them (`{name: "Ada", born: 1964}`), in backticks where it isn't a plain name (`` `__drivine.stamp` ``, a backtick in it doubled). A node with no labels has no `SET n:…`.
-- A value is written as a Cypher literal: a text in `"…"` with `\\`, `\"`, and `\n`, `\r` and `\t` escaped, a whole number as it is, a float as `plain` prints it (`2.0`, `1.0E10`), `NaN` and the infinities as `0.0/0.0`, `1.0/0.0` and `-1.0/0.0`, a truth value as `true` or `false`, a list as `[…]`, and a temporal value as its function of its text as `plain` prints it, as `date('2024-02-29')`, `datetime('2024-02-29T12:34:56.789+05:30')` and `duration('P1Y2M')`.
+   A whole graph's export holds every such index and constraint the store has; `--export-where`'s, those on a label a held node carries. Other indexes and constraints aren't written. A store that lists no such item, as FalkorDB lists none in Cypher, gives the import constraint alone. After the part's `:commit`, outside any transaction, comes `CALL db.awaitIndexes(300);`: always for a whole graph, and for `--export-where` only where the part holds more than the import constraint. A part with nothing to hold isn't written.
+2. **The nodes.** Taken in their order, in transactions of up to 1000 nodes, each its own `:begin` and `:commit`. Within one, the nodes are gathered into groups of the same labels and the same key (below), the groups in the order of their first node, and each group is written in `UNWIND` statements of up to 100 nodes, over two lines:
 
-Full-text and vector indexes aren't exported, and each is named in a comment, as above. What a store holds differently stays different: Neo4j keeps `-0.0` where the SQL stores hold `0.0`, and a datetime of a named zone (`[Europe/Berlin]`), which a SQL store refuses to replay; Memgraph and FalkorDB hold fewer temporal kinds and less of a second (see `results.yaml`). An export of such a value replays onto the stores that hold it.
+   ```
+   UNWIND [{_id:0, properties:{born:1964, name:"Bob"}}, {_id:1, properties:{}}] AS row
+   CREATE (n:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row._id}) SET n += row.properties SET n:Actor:Person;
+   ```
 
-**Failures.** A predicate that fails, or a store that fails a read, fails the export as a statement fails, with exit code 1, and writes nothing to `-o`'s file; a store that can't be reached exits with 3.
+   `_id` is the node's place. A node with no labels has no ` SET n:…`. A node that carries a label with a uniqueness constraint on one property, and has that property, is written by that property, its key, instead of its place, as APOC writes it, and the key is left out of its `properties`. Where it carries two such labels, which no case holds, the first of them, sorted, gives the key. Its other labels, sorted, follow `SET n:`:
+
+   ```
+   UNWIND [{name:"Ada", properties:{}}, {name:"Bob", properties:{}}] AS row
+   CREATE (n:Person{name: row.name}) SET n += row.properties;
+   ```
+3. **The relationships.** Likewise in transactions of up to 1000, gathered into groups of the same type and the same labels and key at each end, in `UNWIND` statements of up to 100, over four lines, each end matched as it was written:
+
+   ```
+   UNWIND [{start: {_id:3}, end: {_id:1}, properties:{stars:5}}] AS row
+   MATCH (start:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.start._id})
+   MATCH (end:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.end._id})
+   CREATE (start)-[r:LIKES]->(end) SET r += row.properties;
+   ```
+
+   An end written by its key is `{name:"Ada"}` in the row, matched by `MATCH (start:Person{name: row.start.name})`.
+4. **The cleanup**, where any node is written by its place: ``MATCH (n:`UNIQUE IMPORT LABEL`)  WITH n LIMIT 1000 REMOVE n:`UNIQUE IMPORT LABEL` REMOVE n.`UNIQUE IMPORT ID`;``, with two spaces before `WITH`, as APOC writes it, in a transaction of its own, once for each 1000 such nodes or part of 1000; then `DROP CONSTRAINT UNIQUE_IMPORT_NAME;` in a transaction of its own.
+
+**Its values.** A map is written `{key:value, …}`, with no space after a key's `:` and `, ` between entries, but for a relationship's row, whose `start: ` and `end: ` have one, as above. A node's and a relationship's properties are written sorted by their keys, by their UTF-16 code units. A key, a label and a type are written as they are where they are a Java identifier with no `$` in it, as `born`, `_under` and `ünï` are, and in backticks otherwise, as `` `__drivine.stamp` ``, `` `key with space` `` and `` `1digit` ``, a backtick in one doubled. A value is written as a Cypher literal, as APOC writes it:
+
+- a text in `"…"`, with only `\` written `\\`, `"` written `\"`, and a line feed, a carriage return and a tab written `\n`, `\r` and `\t`: every other character is written as it is, `'`, U+2028 and other control characters among them;
+- a whole number as it is, past 2^53 too;
+- a float as Java's `Double.toString` writes it, as `plain` prints one (`2.0`, `1.0E10`, `1.0E-7`, `0.30000000000000004`, `-0.0`), and NaN and the infinities as `NaN`, `Infinity` and `-Infinity`, which Neo4j's Cypher reads as floats;
+- a truth value as `true` or `false`, and a list as `[1.5, 2.0]`, `, ` between its items, `[]` when empty;
+- a temporal value as its function of its ISO 8601 text in `'…'`: `date('2024-02-29')`, `localtime('01:02:03.5')`, `time('12:34:56+01:00')`, `localdatetime('2024-02-29T12:00:00')`, `datetime('2024-02-29T12:34:56.789+05:30')`, `datetime('2024-02-29T12:00:00Z')` and `duration('P1Y2M')`. Unlike `plain`, a time's seconds are always written, `00` too, and its fraction with as few digits as hold it; a year before 1 or past 9999 is written with its sign, as `date('-0001-01-01')` and `date('+10000-01-01')`; a datetime of a named zone is written with its offset and its zone, as `datetime('2024-02-29T12:00:00+01:00[Europe/Berlin]')`; and a duration is written as `plain` prints one (`P1Y2M`, `P14D`, `P-1Y`, `P1DT12H`, `PT0S`).
+
+**The same on every store.** The export of a graph is the same text, byte for byte, from every store that holds it. What a store holds differently stays different: Neo4j keeps `-0.0` where the SQL stores hold `0.0`; NaN and the infinities are held only where `writes.yaml` ("NaN and the infinities written") says, so not on Postgres, and not NaN on SQLite; Neo4j keeps a datetime of a named zone, which a SQL store refuses to replay; Memgraph and FalkorDB hold fewer temporal kinds and less of a second (see `results.yaml`). An export of such a value replays onto the stores that hold it.
+
+### Where it differs from APOC
+
+APOC's text holds things that depend on the store, so two exports of one graph from two stores, or from one store before and after a replay, would differ. Where they do, the export writes one order instead, and is otherwise APOC's text:
+
+| APOC writes | The export writes |
+|---|---|
+| A node's internal id as its `_id`. | Its place, so the ids are 0, 1, 2… on every store, with gaps only where a node is written by its key. |
+| A transaction's groups in a hash map's order. | The groups in the order of their first node or relationship. |
+| A node's properties in the order the store gives them. | Sorted by their keys. |
+| A node's labels after `SET n:` in a hash set's order. | Sorted. |
+| Constraints in the order the store gives them. | Sorted by their text, as APOC sorts the indexes. |
+| Full-text and vector indexes as statements. | A comment naming each, as **The schema** says. |
+
+Replayed onto Neo4j with cypher-shell, an export gives the same graph, and an export of that gives the same text again, but for the comments, since the indexes they name weren't made. That was recorded with APOC's own export of the replayed graph, ordered as this table says.
+
+**Failures.** A predicate that fails, or a store that fails a read, fails the export as a statement fails, with exit code 1, and leaves `-o`'s file as it was; a store that can't be reached exits with 3.
 
 ## Failures and exit codes
 
@@ -300,7 +345,7 @@ Full-text and vector indexes aren't exported, and each is named in a comment, as
 |---|---|
 | 0 | Everything ran. |
 | 1 | A statement or a command failed. |
-| 2 | The invocation is wrong: an unknown or refused flag, a bad value, two inputs, no address, a `-f` file that can't be read, a bad profile. Nothing ran. The invocation is checked before the CLI connects, so it exits with 2, not 3, where the store can't be reached too. |
+| 2 | The invocation is wrong: an unknown or refused flag, a bad value, two inputs, no address, a `-f` file that can't be read, an `-o` file that can't be written, a bad profile. Nothing ran. The invocation is checked before the CLI connects, so it exits with 2, not 3, where the store can't be reached too. |
 | 3 | The store can't be reached, or it refused the user and password. Nothing ran. |
 
 Once connected, the REPL exits as [The REPL](#the-repl) says, not by this table, except that a `-P` whose expression fails exits with 1, as [Parameters](#parameters) says, before the REPL prints its starting lines.
