@@ -262,6 +262,13 @@ abstract class SqlCypherCompiler(
      */
     protected open fun fenced(query: String) = query
 
+    /**
+     * Whether the store's read of a list's elements does other than give none where the list is JSON's null: Oracle's lax
+     * `JSON_TABLE` gives one item, null, and Postgres's `jsonb_array_elements` fails on a scalar. So `x IN s` tests `s` for it
+     * first where it may be one (drivine-cypher-spec#460). SQLite's `json_each` gives none.
+     */
+    protected open val elementsOfJsonNull: Boolean get() = false
+
     /** Whether [called] keeps its query apart already, as [fenced] does, so a query it keeps is not kept apart twice: Oracle's. */
     protected open val calledKeepsApart: Boolean get() = false
 
@@ -8210,8 +8217,13 @@ abstract class SqlCypherCompiler(
                 // But JSON's null is equal as JSON to an item that is, so a value that may be JSON's null (not a property read from
                 // the store, which is SQL's null where it is not there) is in a list that may hold a null only where it is not null.
                 val nullable = !within && id == null && !present(binary.left) && !stored(binary.left, scope) && holdsNull("x") != null
-                if (!nullable) return if (test == null) found(list, x, i) else sharedCompared(list, x) { (l, v) -> found(l, v, i) }
-                return sharedCompared(list, x) { (l, v) -> "(${found(l, v, i)} AND NOT ${isJsonNull(v)})" }
+                // A list that may be JSON's null, written or a map's entry, is in nothing where it is: null, as Cypher has `x IN null` in
+                // every context, so a NOT of it keeps no row either. Where the store reads its elements, Oracle read JSON's null as a
+                // list of one null, equal to a null value, and kept the row; Postgres refused it as a scalar (drivine-cypher-spec#460).
+                val nullList = elementsOfJsonNull && !present(binary.right) && !stored(binary.right, scope)
+                fun guarded(l: String, sql: String) = if (nullList) "CASE WHEN ${isJsonNull(l)} THEN NULL ELSE $sql END" else sql
+                if (!nullable) return if (test == null && !nullList) found(list, x, i) else sharedCompared(list, x) { (l, v) -> guarded(l, found(l, v, i)) }
+                return sharedCompared(list, x) { (l, v) -> guarded(l, "(${found(l, v, i)} AND NOT ${isJsonNull(v)})") }
             }
             // A value that may be null, in a list that is not and holds none: in where an item is equal, null where the value is
             // null, else not, written so the store still answers the first as it did, as a semi-join.
