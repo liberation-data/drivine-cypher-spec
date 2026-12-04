@@ -1319,6 +1319,30 @@ cases:
     stdout: ""
     exit: 2
 
+  - name: "-P binds a parameter in --export-where, as in a statement"
+    files:
+      "seed.cypher": "CREATE (:Person {name: 'Ada', managedBy: 'embabel'}), (:Person {name: 'Cy', managedBy: 'other'});\n"
+    before: [["-f", "seed.cypher"]]
+    args: ["--export", "--export-where", "n.managedBy = $owner", "-P", "owner='embabel'"]
+    stdout: ":begin\nCREATE CONSTRAINT UNIQUE_IMPORT_NAME FOR (node:`UNIQUE IMPORT LABEL`) REQUIRE (node.`UNIQUE IMPORT ID`) IS UNIQUE;\n:commit\n:begin\nUNWIND [{_id:0, properties:{managedBy:\"embabel\", name:\"Ada\"}}] AS row\nCREATE (n:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row._id}) SET n += row.properties SET n:Person;\n:commit\n:begin\nMATCH (n:`UNIQUE IMPORT LABEL`)  WITH n LIMIT 1000 REMOVE n:`UNIQUE IMPORT LABEL` REMOVE n.`UNIQUE IMPORT ID`;\n:commit\n:begin\nDROP CONSTRAINT UNIQUE_IMPORT_NAME;\n:commit\n"
+    exit: 0
+
+  - name: "--export with --format exits with 2, naming both"
+    store: false
+    note: "An export is always Cypher text. The address can't be reached, so a CLI that connected first would exit with 3."
+    args: ["-a", "bolt://localhost:1", "--export", "--format", "plain"]
+    stdout: ""
+    stderr: "--format can't be given with --export"
+    exit: 2
+
+  - name: "--export with --continue exits with 2, naming both"
+    store: false
+    note: "An export runs no statements. The address can't be reached, so a CLI that connected first would exit with 3."
+    args: ["-a", "bolt://localhost:1", "--export", "--continue"]
+    stdout: ""
+    stderr: "--continue can't be given with --export"
+    exit: 2
+
   - name: "--export-where without --export exits with 2"
     store: false
     args: ["--export-where", "n.x = 1"]
@@ -1367,8 +1391,8 @@ cases:
 
   - name: "An -o file that can't be written exits with 2"
     store: false
-    note: "Its directory doesn't exist. The invocation is checked before the CLI connects."
-    args: ["--export", "-o", "missing/export.cypher"]
+    note: "Its directory doesn't exist. The invocation is checked before the CLI connects, so it exits with 2, not 3, though the address can't be reached."
+    args: ["-a", "bolt://localhost:1", "--export", "-o", "missing/export.cypher"]
     stdout: ""
     exit: 2
 

@@ -109,11 +109,11 @@ Flags and environment variables override the profile, key by key. So `DRIVINE_PA
 | `-g GRAPH`, `--graph GRAPH` | The graph: see [The database and the graph](#the-database-and-the-graph). |
 | `-u USER`, `--user USER`, `--username USER` | The user: see [The user and the password](#the-user-and-the-password). |
 | `--profile NAME` | The profile to connect with: see [Profiles](#profiles). |
-| `-P PARAM`, `--param PARAM` | A parameter: see [Parameters](#parameters). It may be given more than once. |
-| `--format FORMAT` | `auto`, `table`, `plain`, `json` or `csv`. The default is `auto`. See [Output](#output). |
+| `-P PARAM`, `--param PARAM` | A parameter: see [Parameters](#parameters). It may be given more than once. With `--export`, it binds a `$name` in `--export-where`. |
+| `--format FORMAT` | `auto`, `table`, `plain`, `json` or `csv`. The default is `auto`. See [Output](#output). With `--export`, a bad invocation: see [Exporting](#exporting). |
 | `--sample-rows N` | For `table`, the number of rows sampled to size its columns: see [Output](#output). The default is 1000. N is a whole number, 1 or more: any other is a bad value. |
 | `--wrap {true,false}` | For `table`, whether a value wider than its column wraps onto lines of its own, or is cut: see [Output](#output). The default is `true`. Any value but `true` or `false` is a bad value. |
-| `--continue` | Keeps going past a failed statement or command: see [Failures and exit codes](#failures-and-exit-codes). |
+| `--continue` | Keeps going past a failed statement or command: see [Failures and exit codes](#failures-and-exit-codes). With `--export`, a bad invocation: see [Exporting](#exporting). |
 | `--explain`, `--explain=sql`, `--explain=plan` | Prints what each statement would run, and runs none: see [Explaining](#explaining). |
 | `--export` | Writes the graph as Cypher, as `apoc.export.cypher` does, and runs no statement: see [Exporting](#exporting). |
 | `--export-where PREDICATE` | With `--export`, the nodes to write: those `n` for which the Cypher predicate is true. An empty value, or one of spaces alone, is a bad value. |
@@ -266,7 +266,7 @@ A plan's text is the store's, and changes with its version and its data, so case
 
 ## Exporting
 
-`--export` writes the graph, or part of it, as Cypher in the shape `apoc.export.cypher` writes with `format: 'cypher-shell'`, `batchSize: 1000` and `useOptimizations: {type: 'UNWIND_BATCH', unwindBatchSize: 100}`, so `drivine -f` replays it onto any store, and cypher-shell onto Neo4j. It runs no statement: given with a statement, `-c`, `-f` or `--explain`, it is a bad invocation, and stdin isn't read. The export goes to stdout, or with `-o FILE` (`--output FILE`) to the file, made or replaced; `-o` and `--export-where` without `--export` are bad invocations, and so is an `-o` file that can't be written, as one in a directory that doesn't exist.
+`--export` writes the graph, or part of it, as Cypher in the shape `apoc.export.cypher` writes with `format: 'cypher-shell'`, `batchSize: 1000` and `useOptimizations: {type: 'UNWIND_BATCH', unwindBatchSize: 100}`, so `drivine -f` replays it onto any store, and cypher-shell onto Neo4j. It runs no statement: given with a statement, `-c`, `-f` or `--explain`, it is a bad invocation, and stdin isn't read. Given with `--format`, whatever its value, it is a bad invocation, with one line on stderr, `drivine: --format can't be given with --export, which always writes Cypher text.`; given with `--continue`, likewise, with `drivine: --continue can't be given with --export, which runs no statements.` `-P` and `--param` are taken, as [Parameters](#parameters) says: each is evaluated before the export, a `$name` in `--export-where` is bound to the parameter of that name as in a statement, and one that isn't set fails the predicate as it fails a statement. A `-P` whose expression fails fails the export, with exit code 1, whether or not `--export-where` uses it. The export goes to stdout, or with `-o FILE` (`--output FILE`) to the file, made or replaced; `-o` and `--export-where` without `--export` are bad invocations, and so is an `-o` file that can't be written, as one in a directory that doesn't exist.
 
 The shape below was recorded from APOC 2026.10.1 on Neo4j 2026.10.1, and the export differs from APOC's only where APOC's text depends on the store's own order or ids, loses an index or a name, or holds what only Neo4j reads: see [Where it differs from APOC](#where-it-differs-from-apoc).
 
@@ -296,7 +296,7 @@ The shape below was recorded from APOC 2026.10.1 on Neo4j 2026.10.1, and the exp
    UNWIND [{name:"Ada", properties:{}}, {name:"Bob", properties:{}}] AS row
    CREATE (n:Person{name: row.name}) SET n += row.properties;
    ```
-3. **The relationships.** Likewise in transactions of up to 1000, gathered into groups of the same type and the same labels and key at each end, in `UNWIND` statements of up to 100, over four lines, each end matched as it was written:
+3. **The relationships.** Likewise in transactions of up to 1000, gathered into groups of the same type and, at each end, the same labels, the node's own and not those it is matched by, and the same key, or none, in `UNWIND` statements of up to 100, over four lines, each end matched as it was written:
 
    ```
    UNWIND [{start: {_id:3}, end: {_id:1}, properties:{stars:5}}] AS row
@@ -339,7 +339,7 @@ APOC's text holds things that depend on the store, so two exports of one graph f
 
 Replayed onto Neo4j with cypher-shell, an export gives the same graph, and an export of that gives the same text again, but for the comments, since the indexes they name weren't made. That was recorded with APOC's own export of the replayed graph, ordered as this table says.
 
-**Failures.** A predicate that fails, or a store that fails a read, fails the export as a statement fails, with exit code 1, and leaves `-o`'s file as it was; a store that can't be reached exits with 3.
+**Failures.** A predicate that fails, a `-P` whose expression fails, or a store that fails a read, fails the export as a statement fails, with exit code 1, and leaves `-o`'s file as it was; a store that can't be reached exits with 3.
 
 ## Failures and exit codes
 
@@ -351,7 +351,7 @@ Replayed onto Neo4j with cypher-shell, an export gives the same graph, and an ex
 |---|---|
 | 0 | Everything ran. |
 | 1 | A statement or a command failed. |
-| 2 | The invocation is wrong: an unknown or refused flag, a bad value, two inputs, no address, a `-f` file that can't be read, an `-o` file that can't be written, a bad profile. Nothing ran. The invocation is checked before the CLI connects, so it exits with 2, not 3, where the store can't be reached too. |
+| 2 | The invocation is wrong: an unknown or refused flag, a bad value, two inputs, two flags that can't be given together, as `--export` with `--format`, `--continue` or a statement, no address, a `-f` file that can't be read, an `-o` file that can't be written, a bad profile. Nothing ran. The invocation is checked before the CLI connects, so it exits with 2, not 3, where the store can't be reached too. |
 | 3 | The store can't be reached, or it refused the user and password. Nothing ran. |
 
 Once connected, the REPL exits as [The REPL](#the-repl) says, not by this table, except that a `-P` whose expression fails exits with 1, as [Parameters](#parameters) says, before the REPL prints its starting lines.
