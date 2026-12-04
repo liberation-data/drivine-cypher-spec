@@ -30,6 +30,8 @@ class OracleTextSumTest {
             "UNWIND range(1, 3) AS i RETURN 'value ' + toString(i)" to emptyMap(),
             "RETURN \$a + 'b'" to mapOf("a" to "x"),
             "MATCH (n:T) RETURN toLower(n.name) + toUpper(n.name)" to emptyMap(),
+            // In a procedure, which reads each parameter from the one object it takes.
+            "CREATE (n:T {name: \$a + 'b'}) RETURN n.name" to mapOf("a" to "x"),
         ).forEach { (cypher, parameters) ->
             val sql = oracle(cypher, parameters)
             assertFalse(anySum(sql), cypher)
