@@ -1405,6 +1405,16 @@ cases:
       "export.cypher": "old\n"
     exit: 1
 
+  - name: "A -P whose expression fails fails the export with 1 and leaves the -o file as it was"
+    note: "There is no --export-where to use it; it fails the export all the same."
+    files:
+      "export.cypher": "old\n"
+    args: ["--export", "-P", "x => 1/0", "-o", "export.cypher"]
+    stdout: ""
+    written:
+      "export.cypher": "old\n"
+    exit: 1
+
   - name: "A predicate on a variable other than n fails"
     args: ["--export", "--export-where", "m.name = 'Ada'"]
     stdout: ""
