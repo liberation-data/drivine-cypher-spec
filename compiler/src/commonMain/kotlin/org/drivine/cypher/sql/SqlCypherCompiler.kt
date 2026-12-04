@@ -263,10 +263,11 @@ abstract class SqlCypherCompiler(
     protected open fun fenced(query: String) = query
 
     /**
-     * [read], a key's read of the JSON [json], where [json] may be a list: null there, as a key reads nothing of a list on
-     * Postgres and SQLite. As it is here: see Oracle's, whose lax path reads into a list's items.
+     * [read] of the JSON [json], a key's read of it, where [json] may be a list: null there, as a key reads nothing of a list on
+     * Postgres and SQLite. As it is here: see Oracle's, whose lax path reads into a list's items. [read] is given [json] as
+     * [shared] binds it, so a long value is written out once.
      */
-    protected open fun objectKeyed(json: String, read: String) = read
+    protected open fun objectKeyed(json: String, read: (String) -> String) = read(json)
 
     /** Whether [called] keeps its query apart already, as [fenced] does, so a query it keeps is not kept apart twice: Oracle's. */
     protected open val calledKeepsApart: Boolean get() = false
@@ -6401,7 +6402,7 @@ abstract class SqlCypherCompiler(
             // One of a kind known other than a map is left to property(), which refuses it.
             is Value.Json -> if (subject.fromList && subject.temporal == null && subject.rowKeys == null && key !in temporals.fieldNames &&
                 (subject.known == null || subject.known == Value.Known.MAP))
-                comparable(subject).let { json -> Value.Json(ofMap(subject, json, itemValue(json, key), maps), temporals = subject.temporals, jsonNull = !subject.flat) }
+                Value.Json(ofMap(subject, comparable(subject), maps) { itemValue(it, key) }, temporals = subject.temporals, jsonNull = !subject.flat)
             else null
             else -> null
         }
@@ -6456,9 +6457,9 @@ abstract class SqlCypherCompiler(
                 // from the row a write is making where the map is in it, as any entry of it is.
                 ?: subject.entries?.get(key)?.let { kind ->
                     subject.rowKeys?.let { keys -> Value.Json(rowValue(keys + key), temporal = kind, anyTyped = subject.anyTyped, rowKeys = keys + key, jsonNull = !subject.flat) }
-                        ?: Value.Json(mapProperty(subject, comparable(subject), key, maps), temporal = kind, anyTyped = subject.anyTyped, jsonNull = !subject.flat)
+                        ?: Value.Json(mapProperty(subject, comparable(subject), key, maps = true), temporal = kind, anyTyped = subject.anyTyped, jsonNull = !subject.flat)
                 }
-                ?: temporalField(subject, key) ?: subject.rowKeys?.let { keys -> Value.Json(rowValue(keys + key), rowKeys = keys + key, jsonNull = !subject.flat) }
+                ?: temporalField(subject, key, maps) ?: subject.rowKeys?.let { keys -> Value.Json(rowValue(keys + key), rowKeys = keys + key, jsonNull = !subject.flat) }
                 ?: mapProperty(subject, comparable(subject), key, maps).let { taken ->
                     Value.Json(taken, identity = identityOf(subject, taken, true) { propertyOf(it, key) }, temporals = subject.temporals, jsonNull = !subject.flat)
                 }
@@ -6497,18 +6498,24 @@ abstract class SqlCypherCompiler(
          * ([Value.Json.fromList]), which `JSON_TABLE` takes out, and as [valueProperty] reads it elsewhere.
          */
         private fun mapProperty(subject: Value.Json, json: String, key: String, maps: Boolean = false) =
-            ofMap(subject, json, if (subject.fromList) propertyOf(json, key) else valueProperty(json, key), maps)
+            ofMap(subject, json, maps) { if (subject.fromList) propertyOf(it, key) else valueProperty(it, key) }
 
         /**
          * [read], a key's read of [json], the value of [subject], as [objectKeyed] has it where [subject] may be a list, which a
          * key reads nothing of (drivine-cypher-spec#488): not where the statement makes it a map, nor where [maps], a map or null
          * in each row the statement is given ([mapsGiven]), so a bulk write of rows given is compiled as it was.
          */
-        private fun ofMap(subject: Value.Json, json: String, read: String, maps: Boolean) =
-            if (maps || subject.known == Value.Known.MAP) read else objectKeyed(json, read)
+        private fun ofMap(subject: Value.Json, json: String, maps: Boolean, read: (String) -> String) =
+            if (maps || subject.known == Value.Known.MAP) read(json) else objectKeyed(json, read)
 
-        /** Whether [expression] is a map or null in each row the statement is given, or out of a parameter: see [givenMaps], [givenMap]. */
-        private fun mapsGiven(expression: Expression, scope: Map<String, Value>) = givenMaps(expression, scope) || givenMap(expression)
+        /**
+         * Whether [expression] is a map or null in each row the statement is given, or out of a parameter ([givenMaps], [givenMap]), or
+         * is a property a node or a relationship stores, which is never a map nor a list of maps, so its key is read as before
+         * (`size(n.m.a)` by its whole path, see Oracle's [valueProperty]).
+         */
+        private fun mapsGiven(expression: Expression, scope: Map<String, Value>) = givenMaps(expression, scope) || givenMap(expression) ||
+            ((expression as? Expression.Property)?.subject as? Expression.Variable)?.let { scope[it.name] }
+                .let { it is Value.Node || it is Value.Relationship }
 
         /**
          * The temporal kind the statement makes each of [values], as each is written and compiled, where it makes
@@ -6627,9 +6634,9 @@ abstract class SqlCypherCompiler(
         /**
          * A field of a temporal value, `d.year` or `dur.days`: of the kind the statement makes it, or of the kind a
          * text's shape tells, where a map's is its entry of that name; null for a name no temporal value has. A map's entry
-         * may hold what the map holds, as `{minute: l}.minute` does: see [Value.Json.temporals].
+         * may hold what the map holds, as `{minute: l}.minute` does: see [Value.Json.temporals]. [maps] as [ofMap] takes it.
          */
-        private fun temporalField(subject: Value.Json, key: String): Value? {
+        private fun temporalField(subject: Value.Json, key: String, maps: Boolean = false): Value? {
             if (key !in temporals.fieldNames) return null
             subject.temporal?.let { kind ->
                 val field = temporals.field(tagTextOf(subject), kind, key) ?: return Value.Json(literalJson(null))
@@ -6639,7 +6646,7 @@ abstract class SqlCypherCompiler(
             return Value.Json(shared(comparable(inFlight(subject))) { (x) ->
                 val kinds = Temporal.entries.filter { temporals.field("NULL", it, key) != null }
                 val read = temporals.byTag(tagKind(x), tagText(x), kinds) { kind, t -> scalar(temporals.field(t, kind, key)!!.sql) }
-                "CASE WHEN ${tagKind(x)} IS NOT NULL THEN $read ELSE ${mapProperty(subject, x, key)} END"
+                "CASE WHEN ${tagKind(x)} IS NOT NULL THEN $read ELSE ${mapProperty(subject, x, key, maps)} END"
             }, temporals = subject.temporals)
         }
 
@@ -7356,7 +7363,9 @@ abstract class SqlCypherCompiler(
             val values = projection.elements.filterNot { it is Expression.MapProjection.Element.All }.map { element ->
                 when (element) {
                     is Expression.MapProjection.Element.Selected ->
-                        element.key to ((if (routed) storedProperty(subject, element.key) else null) ?: property(subject, element.key))
+                        mapsGiven(Expression.Variable(projection.variable), scope).let { maps ->
+                            element.key to ((if (routed) storedProperty(subject, element.key, maps) else null) ?: property(subject, element.key, maps))
+                        }
                     is Expression.MapProjection.Element.Entry -> element.key to member(element.value, scope, routed)
                     is Expression.MapProjection.Element.Variable -> element.name to (scope[element.name] ?: throw CompilerException("${element.name} is not defined."))
                     Expression.MapProjection.Element.All -> error("filtered")

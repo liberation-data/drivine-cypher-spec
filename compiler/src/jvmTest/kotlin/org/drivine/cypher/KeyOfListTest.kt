@@ -11,7 +11,8 @@ import kotlin.test.assertTrue
  * A text key of a list is null on the SQL stores, where Neo4j fails it (drivine-cypher-spec#488). Oracle's lax path `'$.a'` read
  * into a list's items, so a key of a list of one map gave that map's entry; so there a key read of a value that may be a list is
  * tested for an object first. Not where the statement makes the value a map, nor where each row it is given holds a map there,
- * so a bulk write of rows given is compiled as it was. Postgres's `->` and SQLite's `->` read nothing of a list, and are as they were.
+ * so a bulk write of rows given is compiled as it was, nor of a property a node stores, which is never a map nor a list of maps.
+ * Postgres's `->` and SQLite's `->` read nothing of a list, and are as they were.
  */
 class KeyOfListTest {
     private val guard = Regex("""\.type\(\)'\) = 'object' THEN (CASE|JSON_QUERY)""")
@@ -33,6 +34,9 @@ class KeyOfListTest {
             "RETURN \$p.l['a']" to listOfOne,
             "RETURN \$p.l.a" to listOfOne,
             "UNWIND \$rows AS x RETURN x.a" to rowsWithAList,
+            // A temporal field's name read of a value that is no temporal value, and a map projection's key.
+            "UNWIND [[{year: 1}], {year: 2}] AS x RETURN x.year" to emptyMap(),
+            "UNWIND [[{a: 1}], {a: 2}] AS x RETURN x {.a}" to emptyMap(),
         ).forEach { (cypher, p) ->
             assertTrue(guard.containsMatchIn(oracle(cypher, p)), "oracle: $cypher")
             assertFalse(guard.containsMatchIn(postgres(cypher, p)), "postgres: $cypher")
@@ -41,7 +45,7 @@ class KeyOfListTest {
     }
 
     @Test
-    fun `a key of a map the statement makes, of rows given that are maps, or of a node is read as before`() {
+    fun `a key of a map the statement makes, of rows given that are maps, or of a node or a property it stores is read as before`() {
         val rows = mapOf("rows" to listOf(mapOf("a" to 1), null, mapOf("a" to 2)))
         listOf(
             "WITH {a: 1} AS m RETURN m.a" to emptyMap<String, Any?>(),
@@ -49,8 +53,15 @@ class KeyOfListTest {
             "UNWIND \$rows AS t RETURN sum(t.a)" to rows,
             "UNWIND \$rows AS t CREATE (:T {a: t.a})" to rows,
             "UNWIND \$rows AS t RETURN t['a']" to rows,
+            "UNWIND \$rows AS t RETURN t.year" to rows,
+            "UNWIND \$rows AS t CREATE (:T {y: t.year})" to rows,
+            "UNWIND \$rows AS t RETURN t {.a}" to rows,
+            "UNWIND \$rows AS t CREATE (n:T) SET n = t {.a}" to rows,
+            "UNWIND [{a: date()}, {a: date()}] AS x RETURN x.a" to emptyMap(),
             "RETURN \$p.a" to mapOf("p" to mapOf("a" to 1)),
             "MATCH (n:T) RETURN n.a" to emptyMap(),
+            "MATCH (n:T) RETURN n.m.a" to emptyMap(),
+            "MATCH ()-[r:R]->() RETURN r.m.a" to emptyMap(),
         ).forEach { (cypher, p) -> assertFalse(guard.containsMatchIn(oracle(cypher, p)), "oracle: $cypher") }
     }
 }
