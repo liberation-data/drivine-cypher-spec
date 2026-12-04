@@ -9445,8 +9445,8 @@ abstract class SqlCypherCompiler(
         const val LIST_OF_KIND = "A list is read for its items, as in Neo4j, not a"
 
         /**
-         * What a value the statement makes temporal, read as a condition, is refused with: Neo4j types it so when it plans the
-         * statement, and refuses it there (liberation-data/drivine-cypher-spec#451).
+         * What a temporal value the statement makes or a parameter gives, read as a condition, is refused with: Neo4j types it so
+         * when it plans the statement, and refuses it there (liberation-data/drivine-cypher-spec#451).
          */
         const val TEMPORAL_NOT_A_CONDITION = "A temporal value is not a condition, as in Neo4j."
 
