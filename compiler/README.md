@@ -196,7 +196,8 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
 
 Over JSON it is the same entry, `CompileJson.compile` (`compile`, `drivine_compile`): a request with `search` in place of
 `cypher` is a search, and one that gives more than one of `cypher`, `search`, `searchIndex`, `vector`, `settings`,
-`fragment`, `read`, `temporalKey`, `layout`, `expand`, `write`, `rewrite`, `storeStatements`, `schemaPlan` and `idSql` is an error.
+`fragment`, `read`, `temporalKey`, `layout`, `expand`, `write`, `rewrite`, `storeStatements`, `schemaPlan`, `idSql`,
+`migrate` and `bulkStatements` is an error.
 
 ```json
 {"store": "postgres", "graph": {"name": "g"},
@@ -590,6 +591,14 @@ of its own, so the three libraries read rows, key a temporal value and judge a g
   `{"type": "lock", "statement"}` or `{"type": "assignStamp"}`; an outcome `{"type": "rows", "rows": [...]}`, `{"type": "ran"}` or `{"type": "failed",
   "message"}`. `LayoutMigrator` on the JVM. The spec's README, "The migration's run", says what each step does and what
   the host owes it.
+
+- **`bulkStatements`** gives the statements of a bulk import into a Postgres graph (#435), by the names `bulk.yaml` pins:
+  `{"bulkStatements": {"store": "postgres", "graph": "g", "nodes": [{"label", "key"}, …], "relationships": [{"from":
+  {"label", "key"}, "to": {"label", "key"}}, …], "maintenanceMegabytes": 1024}}` (`nodes` and `relationships` may be left
+  out, and the memory is 1024 MB where it is left out). Answered with each statement every import runs once, `nodes` one
+  `{"takenKeys", "makeNodes"}` for each of the request's, and `relationships` one `{"ambiguousKeys": {"src", "dst"},
+  "findEnds": {"src", "dst"}, "missingEnds", "makeEdges", "relink"}` for each of its. Another store is an error.
+  `BulkImportStatements` on the JVM. The spec's README, "Importing a graph in bulk", says the order a library runs them in.
 
 ### The store's own statements and the schema plan
 
@@ -1221,7 +1230,8 @@ The JVM is the oracle. `./gradlew jvmOracle` writes, into `build/oracle`:
   row that `LayoutMigration.rewrite`, and the JSON request `rewrite`, must give as layout 2 holds it on each store, with
   its changes and its invalid values, and the declarations `LayoutMigration.refusal` refuses.
 - `bulk.json`: the spec's `bulk.yaml` as JSON, which `BulkImportStatementsTest` reads on every target: the
-  statements of a bulk import that `org.drivine.cypher.store.bulk.BulkImportStatements` must give on each store.
+  statements of a bulk import that `org.drivine.cypher.store.bulk.BulkImportStatements` must give on each store; and,
+  which `BulkJsonTest` reads, the JSON request `bulkStatements` must answer with them, and the requests it refuses.
 - `host.json`: the spec's `host.yaml` as JSON, which `HostSpecTest` reads on every target: the `function` steps the
   module's host functions (`org.drivine.cypher.host.HostFunctions`) must give. `./gradlew hostSpecJson` writes it alone,
   into `build/host`, for `nativeExtensionCheck`.

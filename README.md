@@ -13,7 +13,7 @@ These files say what a statement in Drivine's flavour of Cypher gives on each st
 - `store.yaml`: the store layout's DDL: the tables, the probe that finds them made, and each index and constraint as each store makes, drops and lists it, for the graph `drivine` and a set of schema specs, with a read for each index that the compiler must answer from it. Read with no store. See [The store layout](#the-store-layout). It also holds the store's schema: how each store's listings are read back, whether an item is a spec's and in its shape, and on a SQL store of which form, what each store can do, and what its errors say. See [The store's schema](#the-stores-schema).
 - `marker.yaml`: the schema marker (`_DrivineSchema`) and the stamps: the statements each store reads and writes the marker and the store's stamp (`DrivineStore`) with, the marker's inventory as it is written and read back, the version token, and the form of the stamp each node carries. Read with no store. See [The schema marker and the stamps](#the-schema-marker-and-the-stamps).
 - `migrate.yaml`: a store's layout migrated, from layout 1 to layout 2: each row of a node's or a relationship's properties as layout 1 held it, on each SQL store, rewritten as layout 2 holds it, under what the migration is told of the properties' kinds. Read with no store. See [Migrating a store's layout](#migrating-a-stores-layout).
-- `bulk.yaml`: a bulk import of nodes and relationships into a SQL store: the statements a library runs, in order, in one transaction, for the graph `drivine`. Read with no store. See [Importing a graph in bulk](#importing-a-graph-in-bulk).
+- `bulk.yaml`: a bulk import of nodes and relationships into a SQL store: the statements a library runs, in order, in one transaction, for the graph `drivine`, and the JSON entry's request for them (`json`). Read with no store. See [Importing a graph in bulk](#importing-a-graph-in-bulk).
 - `plans.yaml`: the schema plan: what a schema manager runs on each store, round by round, for an enforce, a recreate, an ensure or a remove, what the store answers, and what the manager reports, its log lines among it. Read with no store. See [The schema plan](#the-schema-plan).
 - `declarations.yaml`: what each library's schema declarations give the schema planner: the catalogs of a request, and the items ensured at runtime, for each of a set of declarations. Read with no store. See [The schema declarations](#the-schema-declarations).
 - `host.yaml`: what each library's own code does with the values compiled SQL hands it: the functions it registers on SQLite, and how it reads a column of a statement's rows. Read with no store. See [Host functions and readers](#host-functions-and-readers).
@@ -480,6 +480,23 @@ Checked as each relationship is written, a foreign key locks its node's row, whi
 table outgrows the cache, each check is a read and a write of the disk. At scale 10 of Graph Bench (44.8M relationships)
 that took the load from 1,870 s to 219 s. Made again at the end, the foreign keys check every relationship, so one with
 no node at an end fails the import there. The staging tables are temporary, and dropped at the commit.
+
+A library with no Kotlin types asks the module's JSON entry for the statements (drivine-cypher-spec#435):
+
+```json
+{"bulkStatements": {"store": "postgres", "graph": "g",
+  "nodes": [{"label": "Person", "key": "id"}],
+  "relationships": [{"from": {"label": "Person", "key": "id"}, "to": {"label": "Repo", "key": "$slug"}}],
+  "maintenanceMegabytes": 1024}}
+```
+
+It is answered with the statements `bulk.yaml` pins, by their names. The statements every import runs come once.
+`takenKeys` and `makeNodes` come in `nodes`, one entry for each of the request's. `ambiguousKeys`, `findEnds`,
+`missingEnds`, `makeEdges` and `relink` come in `relationships`, likewise. The library runs them in `bulk.yaml`'s order and
+does the `COPY` itself. `nodes` and `relationships` may be left out, and `maintenanceMegabytes` is 1024 where it is left out. A
+store other than Postgres, a key the request doesn't know, or an empty label or property name, which no statement reads, is
+answered with an error. `bulk.yaml`'s `json` pins the
+request and what is refused.
 
 ## The schema plan
 

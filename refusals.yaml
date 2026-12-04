@@ -4963,3 +4963,36 @@ cases:
       - cypher: "MATCH (n) RETURN [(n)-->(m $p) | m]"
         parameters: {p: {name: "Keanu"}}
         error: "A parameter's map gives a pattern its properties only in CREATE, as in Cypher: match each one, as in MATCH (n) WHERE n.k = $p.k, or (n {k: $p.k})."
+
+  - name: "SET n = x and SET n += x of a value the statement makes no map"
+    description: "All the properties of a node or a relationship are set from a map, a node or a relationship: Neo4j refuses a value the statement or a parameter makes of another kind when it plans the statement. The SQL stores set the properties to it, so every one was lost (#485). Null, and a value only the row tells, fail as the row is written: see writes.yaml."
+    steps:
+      - cypher: "MATCH (n) SET n = 'text'"
+        error: "All the properties of a node or a relationship are set from a map, a node or a relationship, not a text, as in Neo4j."
+      - cypher: "MATCH (n) SET n += 1"
+        error: "All the properties of a node or a relationship are set from a map, a node or a relationship, not an integer, as in Neo4j."
+      - cypher: "MATCH (n) SET n += n.k"
+        error: "All the properties of a node or a relationship are set from a map, a node or a relationship, not a property, as in Neo4j."
+      - cypher: "MATCH ()-[r]->() SET r = r.w"
+        error: "All the properties of a node or a relationship are set from a map, a node or a relationship, not a property, as in Neo4j."
+      - cypher: "MATCH (n) SET n = date('2024-02-29')"
+        error: "All the properties of a node or a relationship are set from a map, a node or a relationship, not a temporal value, as in Neo4j."
+      - cypher: "MATCH (n) WITH n, duration('P1D') AS d SET n += d"
+        error: "All the properties of a node or a relationship are set from a map, a node or a relationship, not a temporal value, as in Neo4j."
+      - cypher: "MATCH (n) SET n = [1]"
+        error: "All the properties of a node or a relationship are set from a map, a node or a relationship, not a list, as in Neo4j."
+      - cypher: "MATCH (n) SET n = toUpper('a')"
+        error: "All the properties of a node or a relationship are set from a map, a node or a relationship, not toUpper()'s value, as in Neo4j."
+      - cypher: "MATCH (n) SET n = n.k + 1"
+        error: "All the properties of a node or a relationship are set from a map, a node or a relationship, not an operator's value, as in Neo4j."
+      - cypher: "MATCH (n) SET n = coalesce('a', 'text')"
+        error: "All the properties of a node or a relationship are set from a map, a node or a relationship, not a text, as in Neo4j."
+      - cypher: "MATCH (n) SET n = $p"
+        parameters: {p: "text"}
+        error: "All the properties of a node or a relationship are set from a map, a node or a relationship, not a text, as in Neo4j."
+      - cypher: "MATCH (n) SET n += $p"
+        parameters: {p: [{a: 1}]}
+        error: "All the properties of a node or a relationship are set from a map, a node or a relationship, not a list, as in Neo4j."
+      - cypher: "CREATE (n:T $p)"
+        parameters: {p: 1}
+        error: "All the properties of a node or a relationship are set from a map, a node or a relationship, not a number, as in Neo4j."

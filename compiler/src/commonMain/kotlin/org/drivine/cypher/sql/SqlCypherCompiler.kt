@@ -500,9 +500,27 @@ abstract class SqlCypherCompiler(
     /** The statement [compiled] as the store runs it, after the last pass the store makes over it: none here. */
     protected open fun finished(compiled: CompiledCypher): CompiledCypher = compiled
 
+    /**
+     * What the parameter [name] of [parameters] is given as, in words, where that is no map and not null: `SET n = $p` and
+     * `CREATE (n $p)` of it are refused (drivine-cypher-spec#485). A temporal value given, a tagged map, is no map.
+     */
+    private fun noMapGiven(parameters: Map<String, Any?>, name: String): String? {
+        if (!parameters.containsKey(name)) return null
+        val given = CypherJson.valueToTree(parameters[name], encoder)
+        return when {
+            given.isNull || given.isMissingNode || given.isObject && !ValueLayout.isTag(given) -> null
+            given.isObject -> "a temporal value"
+            given.isArray -> "a list"
+            given.isTextual -> "a text"
+            given.isBoolean -> "a truth value"
+            given.isNumber -> "a number"
+            else -> "a value of another kind"
+        }
+    }
+
     private fun compiled(query: Query, parameters: Map<String, Any?>): CompiledCypher {
         // A variable used as two kinds, or made where it is bound already, is refused for that, before what is not compiled yet.
-        val inaccessible = VariableKinds({ contains(it, ::isAggregate) }) { parameters[it] is String }.check(query) ?: return checked(query, parameters)
+        val inaccessible = VariableKinds({ contains(it, ::isAggregate) }, { parameters[it] is String }, { noMapGiven(parameters, it) }).check(query) ?: return checked(query, parameters)
         // One a CALL's brackets name that the projection that groups it can't read is refused after a variable not defined
         // anywhere, as Neo4j refuses them (its 42N62 before its 42N44), and before anything else (drivine4j#681).
         try {
@@ -1249,6 +1267,12 @@ abstract class SqlCypherCompiler(
      */
     protected open fun containerGuard(json: String): String? = null
 
+    /**
+     * Whether the JSON [json], what a write sets all of a node's or a relationship's properties from, is no map: null, JSON's null,
+     * or a value of another kind, a temporal value's tag among them (drivine-cypher-spec#485). Never null itself.
+     */
+    protected open fun noMap(json: String): String = shared(json) { (x) -> "(COALESCE(${typeOf(x)}, 'null') <> 'object' OR COALESCE(${tagKind(x)}, '') IN ($tagWords))" }
+
     /** The words a temporal value's tag names its kind by ([ValueLayout.KIND]), as SQL's list of texts: see [unstorableItem]. */
     protected val tagWords: String = Temporal.entries.joinToString(", ") { "'${ValueLayout.word(it)}'" }
 
@@ -1310,8 +1334,8 @@ abstract class SqlCypherCompiler(
 
     /**
      * A test of a JSON value alone, for an `IN` of a list whose items the statement writes or is given, [items], each a text, a
-     * number, a truth value or null: where the value meets it, an item is equal to it where it is equal as JSON, a plain `=`, and
-     * where it doesn't, no item is. Null where the store has no such test: then each item is compared with the value as
+     * number, a truth value or null: where the value meets it, an item is equal to it where it is equal as JSON (see
+     * [givenItemMatches]), and where it doesn't, no item is. Null where the store has no such test: then each item is compared with the value as
      * [jsonEquals] compares them.
      */
     protected open fun givenItemsTest(items: List<Any?>): ((String) -> String)? = null
@@ -1321,6 +1345,12 @@ abstract class SqlCypherCompiler(
      * value or null, is equal to the JSON value [value], as an `IN` tests it where the store has no [givenItemsTest] for them.
      */
     protected open fun givenItemEquals(item: String, value: String, items: List<Any?>) = jsonEquals(item, value)
+
+    /**
+     * Whether [item], an item of a list of [items] the store's [givenItemsTest] holds for, is equal to the JSON value [value], which
+     * meets that test: a plain `=` as JSON, as before, unless the store compares them another way.
+     */
+    protected open fun givenItemMatches(item: String, value: String, items: List<Any?>) = "$item = $value"
 
     /**
      * Whether an `IN` of such items, where none is equal to the value, is null where they hold a null and else false, as the
@@ -3914,7 +3944,7 @@ abstract class SqlCypherCompiler(
 
         /**
          * [evaluate] of [written] into [VALUE], [value] the JSON it writes, a property's or with [entries] a map of properties,
-         * and the statement failed where that is or has a list that holds null ([refuseNullItems]), or where the statement gives
+         * and the statement failed where a map of properties is no map ([refuseNoMap]), or where that is or has a list that holds null ([refuseNullItems]), or where the statement gives
          * it as no property Neo4j stores ([unstorableGiven]), or the row's value is ([unstorableItem], tested where its kind is not
          * known as the statement compiles, [knownStorable]), and [target], the id of the node or relationship a `SET` writes to,
          * is not null. A list of whole and fractional numbers the statement gives in it is then widened in [VALUE], each of its
@@ -3925,9 +3955,11 @@ abstract class SqlCypherCompiler(
             var unstorable: String? = null
             var tested = false
             var widened: Set<String>? = null
+            var mapped = true
             evaluate(VALUE, written) { scope ->
                 value(scope).also {
                     val carried = asCarried(scope)
+                    mapped = !entries || knownMap(written, carried)
                     tests = nullItemTests(written, carried, VALUE, entries)
                     // A row given that is no property is tested for as it is written, as a value worked out as it runs is: a
                     // row a MATCH or a WHERE leaves out then fails nothing, as in Neo4j. Rows given that are all properties need no test.
@@ -3938,9 +3970,37 @@ abstract class SqlCypherCompiler(
                     widened = widenedGiven(written, carried, entries)
                 }
             }
+            if (!mapped) refuseNoMap(target)
             unstorable?.let { refuseNullItems(null, target, notProperty(it)) }
             refuseNullItems(tests, target, unstorable = if (tested) entries else null)
             widened?.let { assign(VALUE, widenedNumbers(VALUE, entries, it)) }
+        }
+
+        /**
+         * Whether [written], what a write sets all of a node's or a relationship's properties from, is known when compiling to be a
+         * map in every row, so no row needs [refuseNoMap]'s test: none written in a pattern, a map written, or one given, a
+         * parameter's or each row's of a list given. A map projection, `n {.k}`, is null where `n` is, so it is tested; and a node
+         * or a relationship may be null, as one an `OPTIONAL MATCH` didn't find, so its properties are tested.
+         */
+        private fun knownMap(written: Expression?, scope: Map<String, Value>): Boolean {
+            fun map(node: JsonNode?) = node != null && node.isObject && !ValueLayout.isTag(node)
+            return when (written) {
+                null, is Expression.MapLiteral -> true
+                is Expression.Parameter -> map(parameterTree(written.name))
+                else -> givenRows(written, scope)?.all(::map) == true
+            }
+        }
+
+        /**
+         * Fails the statement where [VALUE], what it sets all of a node's or a relationship's properties from, is no map ([noMap]),
+         * before anything is written of it: stored, it took the place of every property (drivine-cypher-spec#485). As the row
+         * is written, so one a `MATCH` or a `WHERE` leaves out fails nothing; and where [target], the id a `SET` writes to, is null,
+         * nothing fails, as for [refuseNullItems].
+         */
+        private fun refuseNoMap(target: String?) {
+            val refused = listOfNotNull(target?.let { "$it IS NOT NULL" }, noMap(VALUE)).joinToString(" AND ")
+            step(ProcedureStep.Select(COUNT, "CASE WHEN $refused THEN 1 ELSE 0 END", ""))
+            branch("$COUNT = 1") { step(ProcedureStep.Raise(NO_MAP)) }
         }
 
         /**
@@ -8328,7 +8388,7 @@ abstract class SqlCypherCompiler(
             val equals: (String, String) -> String = if (identities) ::identityEquals else ::jsonEquals
             val items = if (id == null && !identities) givenItems(binary.right) else null
             // Where the store tests the value alone beside such items (see givenItemsTest), it is tested once, beside the EXISTS,
-            // and not in each item's comparison, which is then a plain equality.
+            // and not in each item's comparison, which is then the store's givenItemMatches.
             val test = items?.let(::givenItemsTest)
             // A list written of literals, lists and maps, whose numbers the store may compare more cheaply (see writtenItemEquals).
             val written = (binary.right as? Expression.ListLiteral)?.items?.takeIf { id == null && !identities }
@@ -8336,7 +8396,7 @@ abstract class SqlCypherCompiler(
                 ?.takeIf { (binary.right as Expression.ListLiteral).items.all { it is Expression.Literal || it is Expression.ListLiteral || it is Expression.MapLiteral } }
             fun matches(item: String, value: String) = when {
                 id != null -> "$item = $value"
-                test != null -> testedItemEquals(item, value, items!!)
+                test != null -> givenItemMatches(item, value, items!!)
                 items != null -> givenItemEquals(item, value, items)
                 written != null -> writtenItemEquals(item, value, written)
                 else -> equals(item, value)
@@ -9654,6 +9714,9 @@ abstract class SqlCypherCompiler(
 
         /** Why a statement that writes a property that is a list that holds null fails, as Neo4j fails it (drivine4j#557). */
         const val NULL_ITEM = "A property is a number, a text, a truth value, a temporal value or a list of them, not a list that holds null, as in Neo4j."
+
+        /** Why a statement that sets all of a node's or a relationship's properties from a value that is no map fails, as Neo4j fails it (drivine-cypher-spec#485). */
+        const val NO_MAP = "${VariableKinds.NO_MAP}, not null or a value of another kind, as in Neo4j."
 
         /** The numbers a write's test of a row names what makes its value no property by: see [SqlCypherCompiler.unstorableItem]. */
         const val UNSTORABLE_MAP = 1
