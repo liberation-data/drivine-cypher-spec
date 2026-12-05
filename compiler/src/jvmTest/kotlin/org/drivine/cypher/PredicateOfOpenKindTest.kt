@@ -137,6 +137,16 @@ class PredicateOfOpenKindTest {
                 "MATCH (n:T) WITH n.n AND true AS v RETURN v AND true" to "[1]",
                 "MATCH (n:T) WITH CASE WHEN n.b THEN n.n END AS v RETURN v AND true" to "[1]",
                 "UNWIND [1, 'x'] AS v WITH v RETURN v AND true" to "[1, \"x\"]",
+                // Typed by Neo4j, so compiled as before: an item of a comprehension of integers, an entry of a map written, an
+                // item unwound from a list of integers (measured on Neo4j 2026.10.2, each refused when it plans the statement).
+                "MATCH (n:T) WITH [x IN n.tags | size(x)] AS l RETURN l[0] AND true" to "[null]",
+                "MATCH (n:T) WITH {a: 1} AS m RETURN m.a AND true" to "[null]",
+                "MATCH (n:T) WITH {a: size(n.tags)} AS m RETURN m.a AND true" to "[null]",
+                "MATCH (n:T) WITH size(n.tags) AS s WITH collect(s) AS l UNWIND l AS v RETURN v AND true" to "[null]",
+                "MATCH (n:T) WITH [size(n.tags)] AS l UNWIND l AS v RETURN v AND true" to "[null]",
+                // Items written of two kinds are of any kind, and a UNION column one of whose queries gives any value is too.
+                "UNWIND [[1], {a: 1}] AS v RETURN v AND true" to "[[1], {\"a\":1}]",
+                "CALL { MATCH (n:T) RETURN size(n.tags) AS s UNION ALL MATCH (n:T) RETURN toString(n.n) AS s } RETURN s AND true" to "[null, null]",
                 "MATCH (n:T) WITH size(n.tags) AS s RETURN s AND true" to "[null]",
                 "MATCH (n:T) WITH count(*) AS c RETURN c OR false" to "[null]",
                 "MATCH (n:T) WITH toString(n.n) AS u RETURN u OR false" to "[null]",

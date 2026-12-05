@@ -3012,7 +3012,7 @@ abstract class SqlCypherCompiler(
                     entries = all.map { it?.entries }.distinct().singleOrNull(), itemEntries = all.map { it?.itemEntries }.distinct().singleOrNull(),
                     text = all.all { it?.text == true }, texts = all.all { it?.texts == true },
                     known = all.map { it?.known }.distinct().singleOrNull(), given = all.map { it?.given }.distinct().singleOrNull(), anyTyped = all.any { it?.anyTyped == true }, itemsKnown = unionItems(all.map { it?.itemsKnown }), jsonNull = all.any { it?.jsonNull == true },
-                    truth = all.all { it?.truth == true }, typed = all.all { it?.typed == true }, itemsTyped = all.all { it?.itemsTyped == true },
+                    truth = all.all { it?.truth == true }, planned = all.any { it?.planned == true }, itemsPlanned = all.any { it?.itemsPlanned == true },
                     list = all.all { it?.list == true }, itemLists = all.all { it?.itemLists == true }, flat = all.all { it?.flat == true },
                     integer = all.all { it?.integer == true },
                     // Its identity is the column beside it where any query gives one, the first query's own or its value's.
@@ -3074,6 +3074,7 @@ abstract class SqlCypherCompiler(
                     text = holdsTexts(list) || isText(list), fromList = true, jsonNull = !isFlat(list),
                     known = itemsKind(unwind.list, select.scope),
                     itemsKnown = innerItems(unwind.list, select.scope),
+                    planned = itemsPlannedAsAny(unwind.list, select.scope),
                 ),
             )
             select.order += itemNo(name) to false
@@ -3768,7 +3769,7 @@ abstract class SqlCypherCompiler(
                                 values[variable]?.sql?.let { unwoundGiven[it] ?: rowGiven[it] }?.let { rowGiven[sql] = it } ?: rowGiven.remove(sql)
                             },
                             temporal = values[variable]?.temporal, anyTyped = values[variable]?.anyTyped == true, items = values[variable]?.items,
-                            truth = values[variable]?.truth == true, typed = values[variable]?.typed == true, itemsTyped = values[variable]?.itemsTyped == true, itemItems = values[variable]?.itemItems, temporals = values[variable]?.temporals == true,
+                            truth = values[variable]?.truth == true, planned = values[variable]?.planned == true, itemsPlanned = values[variable]?.itemsPlanned == true, itemItems = values[variable]?.itemItems, temporals = values[variable]?.temporals == true,
                             entries = values[variable]?.entries, itemEntries = values[variable]?.itemEntries,
                             list = values[variable]?.list == true, itemLists = values[variable]?.itemLists == true,
                             text = values[variable]?.text == true, texts = values[variable]?.texts == true,
@@ -4667,11 +4668,7 @@ abstract class SqlCypherCompiler(
                 item.name to tested { aggregating(item.expression) { item(item.expression, select) } }.let { value ->
                     // Typed as Neo4j types what it is bound to, for a truth value written beside it ([plannedAsAny]).
                     if (value !is Value.Json) value
-                    else value.copy(
-                        typed = value.typed || !plannedAsAny(item.expression, select.scope),
-                        itemsTyped = value.itemsTyped || (item.expression is Expression.ListLiteral || (item.expression as? Expression.Function)?.name?.lowercase() == "collect") &&
-                            !itemsPlannedAsAny(item.expression, select.scope),
-                    )
+                    else value.copy(planned = plannedAsAny(item.expression, select.scope), itemsPlanned = itemsPlannedAsAny(item.expression, select.scope))
                 }
             }
             val aggregating = groupsRows(projection, items)
@@ -7990,8 +7987,13 @@ abstract class SqlCypherCompiler(
             is Expression.Literal -> expression.value == null || expression.value is Boolean
             is Expression.Property -> when (val subject = expression.subject) {
                 is Expression.MapLiteral -> subject.entries.firstOrNull { it.first == expression.key }?.second?.let { plannedAsAny(it, scope) } != false
-                // An entry of a map the statement makes, carried by a WITH, of a temporal kind it makes: Neo4j types it so.
-                is Expression.Variable -> (scope[subject.name] as? Value.Json)?.let { it.entries?.containsKey(expression.key) == true && !it.anyTyped } != true
+                // A property of a node or a relationship; an entry of a map a variable holds where Neo4j types the map as any value
+                // ([Value.Json.planned]), but not one of a temporal kind the statement makes.
+                is Expression.Variable -> when (val value = scope[subject.name]) {
+                    is Value.Node, is Value.Relationship -> true
+                    is Value.Json -> value.planned && (value.entries?.containsKey(expression.key) != true || value.anyTyped)
+                    else -> false
+                }
                 else -> true
             }
             // Not a temporal value given, which Neo4j refuses as a condition when it plans the statement (#451).
@@ -7999,7 +8001,7 @@ abstract class SqlCypherCompiler(
                 Temporal.ofValue(parameters.value(expression.name)) == null
             is Expression.Variable -> when (val value = scope[expression.name]) {
                 is Value.Bool -> true
-                is Value.Json -> !value.typed && value.known.let { it == null || it == Value.Known.BOOLEAN } && value.given !in UNCONDITIONAL_GIVEN &&
+                is Value.Json -> value.planned && value.known.let { it == null || it == Value.Known.BOOLEAN } && value.given !in UNCONDITIONAL_GIVEN &&
                     value.given != Value.Known.LIST && (value.temporal == null || value.anyTyped)
                 else -> false
             }
@@ -8023,10 +8025,12 @@ abstract class SqlCypherCompiler(
          */
         private fun itemsPlannedAsAny(list: Expression, scope: Map<String, Value>): Boolean = when (list) {
             is Expression.Property, is Expression.Parameter -> true
-            is Expression.ListLiteral -> list.items.any { plannedAsAny(it, scope) }
-            // A list collect() gathers of values of any kind is of one kind or another ([Value.Items.ONE]), its items of any; not one
-            // a WITH binds to a list of values Neo4j types otherwise ([Value.Json.itemsTyped]).
-            is Expression.Variable -> (scope[list.name] as? Value.Json)?.let { !it.itemsTyped && it.itemsKnown.let { k -> k == null || k == Value.Items.ONE } && it.items == null && it.known.let { k -> k == null || k == Value.Known.LIST } } == true
+            // Items of two kinds written are of any kind, as Neo4j plans `v AND true` of `UNWIND [1, 'x'] AS v` as v.
+            is Expression.ListLiteral -> list.items.any { plannedAsAny(it, scope) } ||
+                list.items.map { knownKind(it, scope) }.let { kinds -> null !in kinds && kinds.distinct().size > 1 }
+            // A list collect() gathers of values of any kind is of one kind or another ([Value.Items.ONE]), its items of any, where a
+            // WITH binds it so ([Value.Json.itemsPlanned]).
+            is Expression.Variable -> (scope[list.name] as? Value.Json)?.let { it.itemsPlanned && it.itemsKnown.let { k -> k == null || k == Value.Items.ONE } && it.items == null && it.known.let { k -> k == null || k == Value.Known.LIST } } == true
             is Expression.Function -> list.name.lowercase() == "collect" && list.arguments.singleOrNull()?.let { plannedAsAny(it, scope) } == true
             else -> false
         }
