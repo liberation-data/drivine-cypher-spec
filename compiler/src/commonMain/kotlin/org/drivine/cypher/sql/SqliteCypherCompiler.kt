@@ -198,6 +198,15 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
             "json_insert($list, ${part.joinToString(", ") { "'$[#]', json($it)" }})"
         }
 
+    override fun listSize(json: String) = "json_array_length($json)"
+
+    /** NaN, an object here where the statement is given or works one out ([nonFinite]), is a number, and so null, not a map. */
+    override fun conditionRead(json: String, maps: Boolean) = shared(json) { (x) ->
+        val number = if (nonFinite) " AND NOT COALESCE(${isNaN(x)}, 0)" else ""
+        "CASE json_type($x) WHEN 'true' THEN 1 WHEN 'false' THEN 0 WHEN 'array' THEN ${listSize(x)} > 0 " +
+            (if (maps) "WHEN 'object' THEN CASE WHEN ${tagKind(x)} IS NULL$number THEN 1 END " else "") + "END"
+    }
+
     override fun tagKind(json: String) = "($json ->> '\$.\"\$t\"')"
 
     /** Its keys in the order SQLite's store writes an object's, by their text, so a tag worked out is the same text as one stored. */

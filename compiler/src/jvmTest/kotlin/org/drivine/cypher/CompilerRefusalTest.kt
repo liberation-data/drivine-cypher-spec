@@ -369,6 +369,20 @@ class CompilerRefusalTest {
     }
 
     @Test
+    fun `a list of nodes or relationships, or a pattern comprehension, read as a condition is refused, as other lists Neo4j types are`() {
+        // liberation-data/drivine-cypher-spec#445: refusals.yaml pins the other forms Neo4j types as a list; these are typed alike.
+        listOf({ PostgresCypherCompiler("g") }, { OracleCypherCompiler("g") }, { SqliteCypherCompiler("g") }).forEach { compiler ->
+            for ((cypher, message) in listOf(
+                "MATCH p = (n)-->() WHERE nodes(p) RETURN n" to "A list is not a condition, as in Neo4j.",
+                "MATCH p = (n)-->() RETURN NOT relationships(p)" to "NOT takes a truth value, not a list, as in Neo4j.",
+                "MATCH (n) WHERE [(n)-->(m) | m] RETURN n" to "A list is not a condition, as in Neo4j.",
+                "MATCH (n) RETURN [(n)-->(m) | m.i] AND true" to "AND takes a truth value, not a list, as in Neo4j.",
+                "MATCH (n) WHERE [(n)-->(m) | m] SET n.z = 1" to "A list is not a condition, as in Neo4j.",
+            )) assertEquals(message, assertThrows<CompilerException>(cypher) { compiler().compile(cypher) }.message, cypher)
+        }
+    }
+
+    @Test
     fun `a value the statement writes as one of a kind an operator or a function does not take is refused, as Neo4j refuses it`() {
         // #420: each gave null, false or a value. The spec's refusals hold the statements refused, but for this one.
         // A compiler is made for each statement, as a connection makes one: one that has compiled a write compiles the next as one.
