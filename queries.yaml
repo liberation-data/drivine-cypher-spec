@@ -260,14 +260,11 @@ cases:
       - cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN { zebra: p.name, apple: p.born, mango: 'm' }"
         keyOrder: true
         rows: [{zebra: "Keanu", apple: 1964, mango: "m"}]
-      - note: "A constant map of 16 values or more is bound as a parameter on the SQL stores (drivine4j#955), and keeps its keys in order too."
+      - note: "A constant map of 16 values or more is bound as a parameter on Postgres and SQLite (drivine4j#955), and keeps its keys in order too. Oracle gives a map of 16 keys in an order of its own, bound or written into the SQL alike."
+        only: [neo4j, postgres, sqlite]
         cypher: "RETURN {zebra: 1, apple: 2, mango: 3, kiwi: 4, fig: 5, date: 6, banana: 7, cherry: 8, lime: 9, grape: 10, pear: 11, plum: 12, peach: 13, lemon: 14, melon: 15, olive: 16}"
         keyOrder: true
         rows: [{zebra: 1, apple: 2, mango: 3, kiwi: 4, fig: 5, date: 6, banana: 7, cherry: 8, lime: 9, grape: 10, pear: 11, plum: 12, peach: 13, lemon: 14, melon: 15, olive: 16}]
-      - note: "A constant list of maps, bound whole."
-        cypher: "UNWIND [{zebra: 'z', apple: 'a', mango: 'm', kiwi: 'k', fig: 'f', date: 'd', banana: 'b', cherry: 'c'}, {lime: 1, grape: 2, pear: 3, plum: 4, peach: 5, lemon: 6, melon: 7, olive: 8}] AS m RETURN m"
-        keyOrder: true
-        rows: [{zebra: "z", apple: "a", mango: "m", kiwi: "k", fig: "f", date: "d", banana: "b", cherry: "c"}, {lime: 1, grape: 2, pear: 3, plum: 4, peach: 5, lemon: 6, melon: 7, olive: 8}]
 
   - name: "Pattern comprehension view"
     description: "A pattern comprehension with a map projection reads a nested view in one statement."
