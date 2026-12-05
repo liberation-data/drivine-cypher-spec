@@ -2320,6 +2320,8 @@ class OracleCypherCompiler(
 
     override val calledKeepsApart get() = true
 
+    override val elementsOfJsonNull get() = true
+
     /**
      * Oracle merges a `CALL { … }` query into the row's query that joins it, and a value bound in that row from what
      * the query returns is then read as null (`CALL { WITH n RETURN n.day AS d } RETURN d + duration('P1D')`).

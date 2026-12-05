@@ -9601,3 +9601,43 @@ cases:
         cypher: "RETURN [1.0e+2, 1e+2, 1.5E+3]"
         only: [neo4j]
         rows: [[100.0, 100.0, 1500.0]]
+
+  - name: "IN of a list that is null, written or a map's entry"
+    description: "x IN null is null in every context, as Neo4j has it: a WHERE keeps no row by it, nor by its NOT. Oracle read JSON's null as a list of one null, which a null value was equal to, and kept the row; Postgres failed it (cannot extract elements from a scalar) (#460). A list holding a null, an empty list and SQL's null of a property not there are answered as before."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "WITH null AS x, null AS s WHERE x IN s RETURN 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH null AS x, null AS s WHERE NOT x IN s RETURN 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH 1 AS x, null AS s WHERE x IN s RETURN 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH 'a' AS x, null AS s WHERE NOT x IN s RETURN 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH null AS x, $m.s AS s WHERE x IN s RETURN 1"
+        parameters: {m: {s: null}}
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH 1 AS x, $m.s AS s WHERE x IN s RETURN 1"
+        parameters: {m: {s: null}}
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH 1 AS x, $m.s AS s WHERE NOT x IN s RETURN 1"
+        parameters: {m: {s: null}}
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH null AS x, [] AS s WHERE NOT x IN s RETURN 1"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "WITH null AS x, null AS s RETURN [x IN s, 1 IN s, 'a' IN s, x IN [], 1 IN [null], 1 IN [1], 1 IN [2]]"
+        rows: [[null, null, null, false, null, true, false]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) WHERE 1 IN p.none RETURN p.name"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) WHERE NOT 1 IN p.none RETURN p.name"
+        rows: []
