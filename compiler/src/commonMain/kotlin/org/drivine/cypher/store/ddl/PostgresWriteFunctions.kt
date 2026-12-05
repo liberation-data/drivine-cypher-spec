@@ -24,8 +24,8 @@ import org.drivine.cypher.store.LowerCopies
  *   not planned again for each node. Its name holds the store's version, as the other prepared queries' do.
  *   So each step that finds a node, `node`, `ref` and `patch`, carries `id`: one without it is refused.
  * - `<graph>_owns(bag, key)` says whether a property bag owns a stored key.
- * - `<graph>_lowered(props, keys)` gives the properties with the lowercased copy of each of `keys`:
- *   see [LowerCopies].
+ * - `<graph>_lowered(props, keys)` gives the properties with the lowercased copy of each of `keys`, each
+ *   named as the properties hold it, the copy under the user's name: see [LowerCopies].
  * - `<graph>_write(plan, shapes, mark, returns, patched_if)` carries out the plan. `shapes` are the
  *   shapes its steps name by number, each `{labels, key}`; `mark` is the stamp new relationship tokens
  *   are taken from; `returns` is what to give back (`STAMPS`, `EACH_STAMP` or `COUNT`); `patched_if`,
