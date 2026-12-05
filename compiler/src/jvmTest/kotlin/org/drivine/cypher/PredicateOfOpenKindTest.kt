@@ -123,6 +123,34 @@ class PredicateOfOpenKindTest {
     }
 
     @Test
+    fun `a variable beside a truth value written is folded as what it is bound to`() {
+        // Neo4j 2026.10.2 types a variable a WITH binds as it types the value: one of any kind is folded, one of a kind it names
+        // (size(), count(*), toString(), keys(), a slice, a value written) is refused when it plans the statement, and is
+        // compiled as before here, not folded: a list refused, a number or a text read as a condition (#555).
+        SqliteStore().use { store ->
+            store.run("CREATE (:T {n: 1, t: 'x', tags: ['a'], b: true})")
+            for ((cypher, expected) in listOf(
+                "MATCH (n:T) WITH n.n AS v RETURN v AND true" to "[1]",
+                "MATCH (n:T) WITH coalesce(n.n, 1) AS v RETURN v AND true" to "[1]",
+                "MATCH (n:T) WITH max(n.n) AS v RETURN v AND true" to "[1]",
+                "MATCH (n:T) WITH collect(n.n) AS l RETURN l[0] AND true" to "[1]",
+                "MATCH (n:T) WITH n.n AND true AS v RETURN v AND true" to "[1]",
+                "MATCH (n:T) WITH CASE WHEN n.b THEN n.n END AS v RETURN v AND true" to "[1]",
+                "UNWIND [1, 'x'] AS v WITH v RETURN v AND true" to "[1, \"x\"]",
+                "MATCH (n:T) WITH size(n.tags) AS s RETURN s AND true" to "[null]",
+                "MATCH (n:T) WITH count(*) AS c RETURN c OR false" to "[null]",
+                "MATCH (n:T) WITH toString(n.n) AS u RETURN u OR false" to "[null]",
+                "MATCH (n:T) WITH n, keys(n) AS k RETURN k OR false" to "fails: OR takes a truth value, not a list, as in Neo4j.",
+                // Not folded: read as the row is, as a slice carried by a WITH is read where Neo4j refuses it (#445).
+                "MATCH (n:T) WITH n.tags[0..1] AS t RETURN t AND true" to "[true]",
+            )) assertEquals(expected, store.run(cypher), cypher)
+            // Written: not folded, so the number fails the statement as a condition, and nothing is set.
+            assertTrue(store.run("MATCH (n:T) WITH n, size(n.tags) AS s SET n.w = s AND true").startsWith("fails: "))
+            assertEquals("[null]", store.run("MATCH (n:T) RETURN n.w"))
+        }
+    }
+
+    @Test
     fun `a list or a map of open kind is read as Neo4j reads it`() {
         // A list is true where it holds an item, and a map true, an empty one too, as Neo4j 2026.10.2 reads them (#445).
         for ((cypher, expected) in listOf(

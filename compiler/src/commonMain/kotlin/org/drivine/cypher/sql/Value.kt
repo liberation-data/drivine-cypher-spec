@@ -141,6 +141,14 @@ sealed interface Value {
          * as the row is, as a value of open kind is.
          */
         val truth: Boolean = false,
+        /**
+         * Whether a `WITH` or a `RETURN` binds it to a value Neo4j types as other than any value when it plans the statement: a
+         * value a function of one kind gives (`size()`, `toString()`, `keys()`, `tail()`, `properties()`), an aggregate such as
+         * `count(*)`, a slice, a comprehension, a sum, a value written. Neo4j types the variable as it types that value, so refuses
+         * `s AND true` of `WITH size(n.l) AS s` where it plans `v AND true` of `WITH n.n AS v` as v
+         * (liberation-data/drivine-cypher-spec#555): beside a truth value written, such a variable is compiled as before, not folded.
+         */
+        val typed: Boolean = false,
     ) : Value
 
     /** A kind of value the statement writes: see [Json.known]. [noun] names a value of it, as a message does. */
