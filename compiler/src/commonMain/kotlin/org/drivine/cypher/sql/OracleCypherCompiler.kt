@@ -3258,6 +3258,12 @@ class OracleCypherCompiler(
         /** The key extended JSON writes a double under, `{"${'$'}numberDouble": …}`, as a text: see [holdsDouble]. */
         private const val EXTENDED_DOUBLE = "\"\$numberDouble\""
 
+        /**
+         * A double as extended JSON writes it, `{"${'$'}numberDouble":1E-200}`, its member a JSON number (NaN and the infinities are
+         * texts), as an Oracle regular expression whose group 1 is the number's text: see [valuesEqualFunction].
+         */
+        internal const val DOUBLE_MEMBER = "\\{\"\\\$numberDouble\":\\s*(-?[0-9][0-9.Ee+-]*)\\s*\\}"
+
         /** The function a query declares that compares two lists as Cypher orders them: see [listOrder]. */
         private const val LIST_ORDER = "cy_list_order"
 
@@ -3584,7 +3590,14 @@ class OracleCypherCompiler(
          */
         internal fun valuesEqualFunction(name: String): String = listOf(
             "FUNCTION $name(cy_x JSON, cy_y JSON) RETURN NUMBER IS",
-            // The double extended JSON writes as `{"${'$'}numberDouble": "1.5"}`, NaN as "Nan" and the infinities as "Inf" and "-Inf"; null for any other value.
+            // The value as extended JSON writes it, a double `{"${'$'}numberDouble": 1E-200}`, its member a JSON number, made a text,
+            // `{"${'$'}numberDouble": "1E-200"}`, as NaN's "Nan" and the infinities' "Inf" and "-Inf" are. Parsed as a number, the
+            // member would be read through a NUMBER, where 1E-200 is 0 (#315). No text holds the pattern: its quotes are escaped.
+            "    FUNCTION ext(v JSON) RETURN CLOB IS",
+            "    BEGIN",
+            "        RETURN REGEXP_REPLACE(JSON_SERIALIZE(v RETURNING CLOB EXTENDED), '$DOUBLE_MEMBER', '{\"\$numberDouble\":\"\\1\"}');",
+            "    END;",
+            // The double, read from the text its member holds (see ext), NaN "Nan" and the infinities "Inf" and "-Inf"; null for any other value.
             "    FUNCTION dbl(a JSON_ELEMENT_T) RETURN BINARY_DOUBLE IS",
             "        o JSON_OBJECT_T;",
             "        s VARCHAR2(64);",
@@ -3661,7 +3674,7 @@ class OracleCypherCompiler(
             "        RETURN 0;",
             "    END;",
             "BEGIN",
-            "    RETURN eq(JSON_ELEMENT_T.parse(JSON_SERIALIZE(cy_x RETURNING CLOB EXTENDED)), JSON_ELEMENT_T.parse(JSON_SERIALIZE(cy_y RETURNING CLOB EXTENDED)));",
+            "    RETURN eq(JSON_ELEMENT_T.parse(ext(cy_x)), JSON_ELEMENT_T.parse(ext(cy_y)));",
             "END;",
         ).joinToString("\n")
 

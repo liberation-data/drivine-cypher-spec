@@ -436,6 +436,31 @@ class OracleNumberKeysTest {
     }
 
     @Test
+    fun theQuerysFunctionReadsADoublesMemberAsATextNeverThroughANumber() {
+        // On Oracle, extended JSON writes a double as {"$numberDouble":1E-200}, its member a JSON number: parsed as one, the
+        // member was read through a NUMBER, where 1E-200 is 0, and [1.0e-200] = [0] was true (#315). The function makes the
+        // member a text before it parses the value, and reads the double from that text.
+        val function = OracleCypherCompiler.valuesEqualFunction("cy_values_equal")
+        val ext = "RETURN REGEXP_REPLACE(JSON_SERIALIZE(v RETURNING CLOB EXTENDED), " +
+            "'\\{\"\\${'$'}numberDouble\":\\s*(-?[0-9][0-9.Ee+-]*)\\s*\\}', '{\"${'$'}numberDouble\":\"\\1\"}');"
+        assertTrue(ext in function, function)
+        assertTrue("RETURN eq(JSON_ELEMENT_T.parse(ext(cy_x)), JSON_ELEMENT_T.parse(ext(cy_y)));" in function, function)
+        assertTrue("s := o.get_String('${'$'}numberDouble');" in function, function)
+        // Never the value's text parsed as it is written.
+        assertTrue("JSON_ELEMENT_T.parse(JSON_SERIALIZE(" !in function, function)
+        // The pattern, as Kotlin's regex reads it too: a double's member, of either sign and exponent, is matched; a text,
+        // NaN's or one a map holds, is not.
+        val member = Regex(OracleCypherCompiler.DOUBLE_MEMBER)
+        for (text in listOf("[{\"${'$'}numberDouble\":1E-200}]", "{\"a\":{\"${'$'}numberDouble\":-1.5E+200}}", "{\"${'$'}numberDouble\":2}")) {
+            assertTrue(member.containsMatchIn(text), text)
+        }
+        assertEquals("[{\"${'$'}numberDouble\":\"1E-200\"}]", member.replace("[{\"${'$'}numberDouble\":1E-200}]", "{\"\\${'$'}numberDouble\":\"${'$'}1\"}"))
+        for (text in listOf("[{\"${'$'}numberDouble\":\"Nan\"}]", "[{\"${'$'}numberDouble\":\"-Inf\"}]", "[\"{\\\"${'$'}numberDouble\\\":1}\"]")) {
+            assertTrue(!member.containsMatchIn(text), text)
+        }
+    }
+
+    @Test
     fun twoListsWrittenWithNoFloatAreComparedAsJsonAlone() {
         // Every number in them a decimal, which JSON compares exactly: no test, no function.
         for (cypher in listOf("RETURN [1, 2] = [1, 3]", "RETURN {a: [1]} = {a: [1]}", "RETURN [1, 'a'] <> [1, 'b']")) {
