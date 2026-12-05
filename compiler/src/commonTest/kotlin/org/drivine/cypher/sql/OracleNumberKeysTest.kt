@@ -405,4 +405,112 @@ class OracleNumberKeysTest {
         val texts = compiler.compile("UNWIND ['a', 'b'] AS x RETURN collect(DISTINCT x)", emptyMap()).sql
         assertTrue("PARTITION BY e.item ORDER BY e.item_no" in texts, texts)
     }
+
+    /**
+     * The gate `containersEqual` writes for [x] and [y], each of [tested] tested for a double, and where [kind] is given, a value
+     * of one kind, by that read of [x]'s kind, true: see OracleCypherCompiler.
+     */
+    private fun gated(x: String, y: String, vararg tested: String, kind: String? = null): String {
+        val scalar = if (kind != null) "WHEN $kind NOT IN ('array', 'object') THEN TRUE " else ""
+        val tests = tested.joinToString(" OR ") { "INSTR(JSON_SERIALIZE($it RETURNING CLOB EXTENDED), '\"\$numberDouble\"') > 0" }
+        return "CASE WHEN NOT ($x = $y) THEN FALSE ${scalar}WHEN $tests THEN (cy_values_equal($x, $y) = 1) ELSE TRUE END"
+    }
+
+    private val written = "JSON_ARRAY(JSON_SCALAR(TO_BINARY_DOUBLE('1.0E-200')) NULL ON NULL RETURNING JSON)"
+    private val zero = "JSON_ARRAY(JSON('0') NULL ON NULL RETURNING JSON)"
+
+    @Test
+    fun twoListsOrMapsJsonFindsEqualAreComparedByTheirNumbersWhereEitherHoldsADouble() {
+        // writes.yaml, "#309's remaining paths: a number past a decimal's range in a list or a map": JSON compares a number in
+        // a list or a map through a decimal NUMBER, and found [1.0e-200] equal to [0] (#315). Unequal as JSON, false at once;
+        // equal, by the query's function where a side holds a double. A value written of literals with no float is not tested.
+        val sql = compiler.compile("RETURN [[1.0e-200] = [0], {a: 1.0e-200} = {a: 0}]", emptyMap()).sql
+        assertTrue(sql.startsWith("WITH\nFUNCTION cy_values_equal(cy_x JSON, cy_y JSON) RETURN NUMBER IS\n"), sql)
+        assertEquals(1, Regex("FUNCTION cy_values_equal").findAll(sql).count(), sql)
+        assertTrue(gated(written, zero, written) in sql, sql)
+        val map = "JSON_OBJECT('a' VALUE JSON_SCALAR(TO_BINARY_DOUBLE('1.0E-200')) NULL ON NULL RETURNING JSON)"
+        assertTrue(gated(map, "JSON_OBJECT('a' VALUE JSON('0') NULL ON NULL RETURNING JSON)", map) in sql, sql)
+        // Nested, as the walk is.
+        val nested = compiler.compile("RETURN [[1.0e-200]] = [[0]]", emptyMap()).sql
+        assertTrue("cy_values_equal(JSON_ARRAY(JSON_ARRAY(JSON_SCALAR(TO_BINARY_DOUBLE('1.0E-200'))" in nested, nested)
+    }
+
+    @Test
+    fun twoListsWrittenWithNoFloatAreComparedAsJsonAlone() {
+        // Every number in them a decimal, which JSON compares exactly: no test, no function.
+        for (cypher in listOf("RETURN [1, 2] = [1, 3]", "RETURN {a: [1]} = {a: [1]}", "RETURN [1, 'a'] <> [1, 'b']")) {
+            val sql = compiler.compile(cypher, emptyMap()).sql
+            assertTrue("cy_values_equal" !in sql && "\$numberDouble\"') > 0" !in sql, "$cypher: $sql")
+        }
+    }
+
+    @Test
+    fun storedAndGivenListsAreEachTestedForADouble() {
+        // Two properties, which may be numbers, texts, lists or maps: where neither is a number, the gate, with a value of one
+        // kind true where JSON finds it equal.
+        val stored = compiler.compile("MATCH (n:N), (m:N) RETURN n.l = m.l", emptyMap()).sql
+        val (l, r) = "JSON_QUERY(n1.props, '$.l' RETURNING JSON)" to "JSON_QUERY(n2.props, '$.l' RETURNING JSON)"
+        val kind = "JSON_VALUE(n1.props, '$.l.type()')"
+        assertTrue("COALESCE(sh1.v1 = sh1.v3 AND " in stored && gated(l, r, l, r, kind = kind) in stored, stored)
+        // Beside a list given, the given one tested where it holds a float; one of integers alone holds no double.
+        val given = compiler.compile("MATCH (n:N) RETURN n.l = \$p", mapOf("p" to listOf(1.5))).sql
+        assertTrue(gated(l, "JSON(\$_cy_p EXTENDED)", l, "JSON(\$_cy_p EXTENDED)", kind = kind) in given, given)
+        val integers = compiler.compile("MATCH (n:N) RETURN n.l = \$p", mapOf("p" to listOf(0L))).sql
+        assertTrue(gated(l, "JSON(\$_cy_p)", l, kind = kind) in integers, integers)
+        // IN a list of lists: each item as = compares it.
+        val among = compiler.compile("MATCH (n:N) WHERE n.l IN [[0], [1.0e200]] RETURN n", emptyMap()).sql
+        assertTrue("cy_values_equal(" in among, among)
+    }
+
+    @Test
+    fun aValueOfOneKindIsComparedAsBefore() {
+        // Beside a number, a text or a truth value written or given, no list or map is equal: JSON alone, no function.
+        for ((cypher, parameters) in listOf(
+            "MATCH (n:N) RETURN n.k = 1" to emptyMap(),
+            "MATCH (n:N) RETURN n.k = 1.5" to emptyMap(),
+            "MATCH (n:N) RETURN n.k = 'a'" to emptyMap(),
+            "MATCH (n:N) RETURN n.k = true" to emptyMap(),
+            "MATCH (n:N) RETURN n.k = \$p" to mapOf("p" to 1.5),
+            "MATCH (n:N) RETURN n.k = \$p" to mapOf("p" to "a"),
+            "MATCH (n:N) RETURN n.k IN [1, 2.5, 'a']" to emptyMap(),
+            "MATCH (n:N) RETURN toUpper(n.s) = n.t" to emptyMap(),
+        )) {
+            val sql = compiler.compile(cypher, parameters).sql
+            assertTrue("cy_values_equal" !in sql, "$cypher: $sql")
+        }
+    }
+
+    @Test
+    fun twoValuesThatHoldANullAndADoubleAreWalkedByTheQuerysFunction() {
+        // The store's function reads each number as a decimal NUMBER: [1.0e-200, null] = [0, null] was null, where Cypher's is
+        // false. Where either holds a double, the query's function walks them, which is null where a pair holds a null.
+        val sql = compiler.compile("WITH \$a AS a, \$b AS b RETURN a = b", mapOf("a" to listOf(1.0e-200, null), "b" to listOf(0L, null))).sql
+        val (a, b) = "w2.c1" to "w2.c2"
+        val tests = listOf(a, b).joinToString(" OR ") { "INSTR(JSON_SERIALIZE($it RETURNING CLOB EXTENDED), '\"\$numberDouble\"') > 0" }
+        assertTrue("THEN FALSE ELSE CASE WHEN $tests THEN (cy_values_equal($a, $b) = 1) ELSE (g_nulls_equal($a, $b) = 1) END END" in sql, sql)
+        // Where the store keeps no function, the query declares both.
+        val declared = OracleCypherCompiler("g", false, true, emptySet()).compile("WITH \$a AS a, \$b AS b RETURN a = b", mapOf("a" to listOf(1.0e-200, null), "b" to listOf(0L, null))).sql
+        assertTrue("ELSE (cy_nulls_equal($a, $b) = 1) END" in declared && "FUNCTION cy_values_equal(" in declared && "FUNCTION cy_nulls_equal(" in declared, declared)
+    }
+
+    @Test
+    fun aWriteAndAReducesStepCompareTwoListsAsJsonAlone() {
+        // A procedure's queries call no function the query declares, nor do a reduce()'s step's: there two lists are compared
+        // as JSON, and two that hold a null by the store's function, which reads their numbers as decimals (spec#537). Pinned in
+        // writes.yaml, "#309's remaining paths: a number past a decimal's range in a list or a map", except on Oracle.
+        for (cypher in listOf(
+            "CREATE (n:N {l: [1.0e-200]}) RETURN n.l = [0]",
+            "MATCH (n:N) SET n.e = n.l = [0]",
+            "RETURN reduce(s = true, x IN [[1.0e-200]] | x = [0])",
+            "UNWIND [[1.0e-200, null]] AS l RETURN reduce(s = true, x IN [l] | x = [0, null])",
+        )) {
+            // A compiler of its own for each: one that compiled a write compiles the next as a write's block.
+            val sql = OracleCypherCompiler("g", true, true, emptySet()).compile(cypher, emptyMap()).sql
+            assertTrue("cy_values_equal" !in sql, "$cypher: $sql")
+        }
+        val write = OracleCypherCompiler("g", true, true, emptySet()).compile("CREATE (n:N {l: [1.0e-200]}) RETURN n.l = [0]", emptyMap()).sql
+        assertTrue(") = $zero END AS c1" in write, write)
+        val folded = OracleCypherCompiler("g", true, true, emptySet()).compile("UNWIND [[1.0e-200, null]] AS l RETURN reduce(s = true, x IN [l] | x = [0, null])", emptyMap()).sql
+        assertTrue("g_nulls_equal(cy_step.item, " in folded, folded)
+    }
 }

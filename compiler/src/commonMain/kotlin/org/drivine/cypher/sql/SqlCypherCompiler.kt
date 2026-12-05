@@ -121,6 +121,12 @@ abstract class SqlCypherCompiler(
      */
     protected var rowAlone = 0
 
+    /**
+     * Whether a fragment is being compiled, whose terms go into SQL a library writes, which declares no function: a store that
+     * declares one only to compare more exactly than its plain SQL compares leaves it out there.
+     */
+    protected var fragmentary = false
+
     /** The functions a query of the statement calls, which it declares before it: see [declare]. */
     private val functions = mutableListOf<String>()
 
@@ -453,6 +459,7 @@ abstract class SqlCypherCompiler(
         val declared = functions.toList()
         functions.clear()
         val hinting = startHints()
+        fragmentary = true
         try {
             val writer = Writer(Parameters(parameters, ::parameterJson, ::parameterCount, text = ::parameterText, asPath = parameterPath))
             writer.labelsOf = variables.values.mapNotNull { variable -> (variable as? FragmentVariable.Node)?.let { "${it.row}.props" to it.labels } }.toMap()
@@ -473,6 +480,7 @@ abstract class SqlCypherCompiler(
             }.toMap()
             return SqlFragment(terms, writer.parameters.valuesOf(terms.joinToString("\n")), nonFinite, fragmentHints(terms), implied)
         } finally {
+            fragmentary = false
             functions.clear()
             functions += declared
             endHints(hinting)
@@ -1386,6 +1394,12 @@ abstract class SqlCypherCompiler(
      * then needn't read.
      */
     protected open fun numberlessEquals(x: String, y: String) = jsonEquals(x, y)
+
+    /**
+     * [numberlessEquals], where the statement makes or is given one of them a text or a truth value, which no list or map is
+     * equal to: as [numberlessEquals], unless a store compares two lists or maps otherwise than two such values.
+     */
+    protected open fun numberlessScalarEquals(x: String, y: String) = numberlessEquals(x, y)
 
     /**
      * Whether an item of a list the statement writes, of literals, lists and maps, is equal to the JSON value [value], as [jsonEquals]
@@ -8054,8 +8068,12 @@ abstract class SqlCypherCompiler(
             val b = if (entities) (right as Value.Entities).ids else comparable(json(right))
             // A list or a map, or a text or a truth value, made or given beside any value: no number keys are read (see numberlessEquals).
             val numberless = numberless(left, leftWritten) || numberless(right, rightWritten)
+            // A text, a truth value or a temporal value among them, which no list or map that may hold a number is equal to (see
+            // numberlessScalarEquals).
+            val scalarless = numberless && (scalarKnown(left, leftWritten) || scalarKnown(right, rightWritten))
+            val unnumbered: (String, String) -> String = if (scalarless) ::numberlessScalarEquals else ::numberlessEquals
             // Either may hold a null, which makes the comparison null where no item or entry differs.
-            if (!plain) return nullableEquals(a, b, if (numberless) ::numberlessEquals else ::jsonEquals)
+            if (!plain) return nullableEquals(a, b, if (numberless) unnumbered else ::jsonEquals)
             val given = written?.let(::given)
             // A value the statement is given is known as it compiles; one it isn't, as an unwound row's, may be of any kind,
             // and is compared with the index's text as each of its kinds can be: else the join reads every node for each row (#617).
@@ -8079,7 +8097,7 @@ abstract class SqlCypherCompiler(
             val integers = leftWritten != null && rightWritten != null && integral(left, leftWritten) && integral(right, rightWritten)
             fun equals(x: String, y: String) = when {
                 integers -> integerEquals(x, y) { jsonEquals(x, y) }
-                numberless -> numberlessEquals(x, y)
+                numberless -> unnumbered(x, y)
                 else -> jsonEquals(x, y)
             }
             val equal = if (given != null) (keyed ?: if (integers) integerEquals(a, b) { givenEquals(a, b, given) } else givenEquals(a, b, given))
@@ -8632,6 +8650,14 @@ abstract class SqlCypherCompiler(
             value.known.let { it == Value.Known.TEXT || it == Value.Known.BOOLEAN || it == Value.Known.LIST || it == Value.Known.MAP } ||
             value.text || value.list || value.identity != null || value.temporal != null ||
             expression?.let(::given).let { it is String || it is Boolean || it is List<*> || it is Map<*, *> }
+
+        /**
+         * Whether [value] is a text, a truth value or a temporal value the statement makes or is given ([numberless]), no list,
+         * and no map but a temporal value's tag, which holds texts alone.
+         */
+        private fun scalarKnown(value: Value, expression: Expression?): Boolean = value is Value.Json &&
+            (value.known.let { it == Value.Known.TEXT || it == Value.Known.BOOLEAN } || value.text || value.temporal != null) ||
+            expression?.let(::given).let { it is String || it is Boolean }
 
         /** The value [expression] is where the statement gives it: written, or bound to a parameter or a parameter's key; null where it is not given, or is null. */
         private fun given(expression: Expression): Any? = when (expression) {

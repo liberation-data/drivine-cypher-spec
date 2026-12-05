@@ -1621,3 +1621,11 @@ the change that syncs the tag bringing it: the next is `host.yaml`, the host fun
 - A host's reading of schema DDL: `compile` refuses it with drivine4j's schema-command message, and no entry gives a
   host the spec a DDL statement reads as.
 - `Float` text off the JVM is the platform's own: only a JVM host binds a `Float`.
+- On Oracle, two lists or maps compared in a statement that writes, or in the step of a `reduce()`, have their numbers
+  compared as JSON compares them, through a decimal `NUMBER`, which holds no double nearer 0 than 1e-130 or past 1e126:
+  `[1.0e-200] = [0]` is true there, and two that hold a null are compared by the store's `_nulls_equal`, which reads each
+  number as a decimal too (#537). Elsewhere, where JSON finds two such values equal and either holds a double, the query
+  declares `cy_values_equal`, which compares each pair of numbers in them by its double and, past 2^53, exactly (#315); a
+  procedure's block and a `reduce()`'s function call no function the query declares, nor does a library's SQL that holds
+  a fragment's terms, which compare such values as JSON too. `writes.yaml` pins the gap
+  ("#309's remaining paths: a number past a decimal's range in a list or a map", its steps `except: [oracle]`).
