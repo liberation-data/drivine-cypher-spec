@@ -8,8 +8,8 @@ import kotlin.test.assertTrue
  * A number compared, ordered and counted on Oracle by its keys, its double and what tells an integer past 2^53 apart beyond
  * it, where Oracle's JSON compares and sorts one through a decimal `NUMBER`, which holds no double nearer 0 than 1e-130 or
  * past 1e126 and rounds an integer beside a float near 2^53 (liberation-data/drivine-cypher-spec#309). A group and a
- * `DISTINCT` compare a number as JSON, as before; a `UNION`, in `CALL { … }` and `COUNT { … }` too, keys its rows by them
- * (drivine-cypher-spec#315). Each key is read from the stored properties by
+ * `DISTINCT` compare a number as JSON, as before; a `UNION`, in `CALL { … }` and `COUNT { … }` too, keys its rows by them, and
+ * `collect(DISTINCT …)` its items (drivine-cypher-spec#315). Each key is read from the stored properties by
  * the property's path, never from the property read through its text, which each read would work out again; but a value a
  * group is keyed by has its keys read of it, after the `GROUP BY`, as no other read of it is a group's key (ORA-00979).
  */
@@ -393,5 +393,16 @@ class OracleNumberKeysTest {
             val plain = compiler.compile(cypher, emptyMap()).sql
             assertTrue(union.containsMatchIn(plain) && "GROUP BY" !in plain && "first_row" !in plain, "$cypher: $plain")
         }
+    }
+
+    @Test
+    fun collectDistinctKeepsAnItemThatMayBeANumberByItsDoubleAndExactKey() {
+        // queries.yaml, "collect(DISTINCT) keeps a number by its value": 1e-200 apart from 0, which JSON finds equal.
+        val sql = compiler.compile("UNWIND [1.0e-200, 0, 1.0e-200] AS x RETURN collect(DISTINCT x)", emptyMap()).sql
+        val d = double("e.item", "$")
+        assertTrue("ROW_NUMBER() OVER (PARTITION BY e.item, $d, ${exactOf(big("e.item", "$"), d)} ORDER BY e.item_no)" in sql, sql)
+        // Of texts, by the item alone, as before.
+        val texts = compiler.compile("UNWIND ['a', 'b'] AS x RETURN collect(DISTINCT x)", emptyMap()).sql
+        assertTrue("PARTITION BY e.item ORDER BY e.item_no" in texts, texts)
     }
 }

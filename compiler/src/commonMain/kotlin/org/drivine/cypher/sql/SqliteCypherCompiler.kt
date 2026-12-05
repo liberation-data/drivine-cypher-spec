@@ -77,8 +77,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * A number by its value as SQLite reads it out of the JSON, `->>`, an `INTEGER` or a `REAL`, and any other value by its JSON
      * text: SQLite groups a value by its text, where `1` and `1.0`, and `0`, `0.0` and `-0.0`, are equal numbers, as in Neo4j,
      * and other stores, keep them (drivine-cypher-spec#309). SQLite compares an integer with a float exactly, so an integer
-     * past 2^53 stays apart from the double nearest it. A `DISTINCT` and a `UNION` key a number so too ([distinctByValue],
-     * [unionKeys]; drivine-cypher-spec#315).
+     * past 2^53 stays apart from the double nearest it. A `DISTINCT`, a `UNION` and `collect(DISTINCT …)` key a number so
+     * too ([distinctByValue], [unionKeys], [distinctItems]; drivine-cypher-spec#315).
      */
     override fun groupedValue(json: String) =
         listOf("CASE WHEN ${isNumber(json)} THEN NULL ELSE $json END", "CASE WHEN ${isNumber(json)} THEN $json ->> '\$' END")
@@ -428,11 +428,21 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     override fun joinedTexts(text: String, order: String) = "group_concat($text, '' ORDER BY $order)"
 
-    /** Each item where it is first among those equal to it, and each that is NaN, which is equal to nothing ([bareNaN]). */
-    override fun distinctItems(list: String, temporal: Boolean) =
-        "(SELECT json_group_array(json(d.item) ORDER BY d.first) FROM (SELECT min(${itemNo("e")}) AS first, ${item("e")} AS item " +
-            "FROM ${elements(list, "e")} GROUP BY ${SqliteFunctions.CANONICAL}(${item("e")})" +
+    /**
+     * Each item where it is first among those equal to it, and each that is NaN, which is equal to nothing ([bareNaN]). Where
+     * an item may be a number ([numbers]), a number is grouped by its value as `json_each` reads it, an `INTEGER` or a `REAL`,
+     * as [groupedValue] groups one, and any other item by its canonical text: SQLite's text kept `1` apart from `1.0`
+     * (drivine-cypher-spec#315). The item, then no key, is the group's first, read beside its single min(), as SQLite reads a
+     * column that is no key (sqlite.org/lang_select.html, "Bare columns in an aggregate query").
+     */
+    override fun distinctItems(list: String, temporal: Boolean, numbers: Boolean): String {
+        val number = "e.type IN ('integer', 'real')"
+        val keys = if (!numbers) "${SqliteFunctions.CANONICAL}(${item("e")})"
+        else "CASE WHEN $number THEN NULL ELSE ${SqliteFunctions.CANONICAL}(${item("e")}) END, CASE WHEN $number THEN e.value END"
+        return "(SELECT json_group_array(json(d.item) ORDER BY d.first) FROM (SELECT min(${itemNo("e")}) AS first, ${item("e")} AS item " +
+            "FROM ${elements(list, "e")} GROUP BY $keys" +
             "${bareNaN(item("e"))?.let { ", CASE WHEN $it THEN ${itemNo("e")} END" }.orEmpty()}) d)"
+    }
 
     /** Each item read at its place: `json_each` is no table a join can look a place up in, so a join reads it whole for each. */
     override fun firstOfEach(list: String, identities: String) =

@@ -1607,9 +1607,11 @@ abstract class SqlCypherCompiler(
     /**
      * The items of the JSON list [list] once each, where each is first: what `collect(DISTINCT …)` keeps of what a `WITH`
      * before it collected, for a store dedupes no aggregate in the query that makes it. Where [temporal], the statement makes its
-     * list hold temporal values at any depth, and its items are read as [temporalElements] reads them.
+     * list hold temporal values at any depth, and its items are read as [temporalElements] reads them. Where [numbers], an item
+     * may be a number, which a store whose comparison of an item tells it apart from an equal one (SQLite's text, `1` and `1.0`;
+     * Oracle's decimal, 1e-200 and 0) keeps once by its value, the first of its kind given (drivine-cypher-spec#315).
      */
-    protected abstract fun distinctItems(list: String, temporal: Boolean = false): String
+    protected abstract fun distinctItems(list: String, temporal: Boolean = false, numbers: Boolean = false): String
 
     /**
      * The items of the JSON list [list] whose item in [identities], a list as long, is first among those equal to it, as
@@ -8773,7 +8775,7 @@ abstract class SqlCypherCompiler(
                             itemItems = list.itemItems, list = true, itemLists = list.itemLists, texts = list.texts, temporals = list.temporals,
                         )
                     } ?: Value.Json(
-                        distinctItems(comparable(list), temporal = holdsTemporals(list)), ordered = true, items = list.items, anyTyped = list.anyTyped, itemItems = list.itemItems, list = true, itemLists = list.itemLists,
+                        distinctItems(comparable(list), temporal = holdsTemporals(list), numbers = mayHoldNumbers(list)), ordered = true, items = list.items, anyTyped = list.anyTyped, itemItems = list.itemItems, list = true, itemLists = list.itemLists,
                         texts = list.texts, temporals = list.temporals,
                     )
                     else -> Value.Json(distinctItems(comparable(json(list))), ordered = true)
@@ -9334,6 +9336,13 @@ abstract class SqlCypherCompiler(
             // and such a value is counted among the others, not left out.
             return "(count(DISTINCT CASE WHEN $nan THEN NULL ELSE $counted END) + count(CASE WHEN $nan THEN 1 END))"
         }
+
+        /**
+         * Whether the list [list] `collect()` gathered may hold a number ([distinctItems]): not where the statement makes its items
+         * texts, lists or temporal values, or of another kind it names ([Value.Json.itemsKnown]).
+         */
+        private fun mayHoldNumbers(list: Value.Json) = !list.texts && !list.itemLists && list.items == null &&
+            list.itemsKnown.let { it == null || it == Value.Items.NUMBER || it == Value.Items.ONE }
 
         /** Whether [value] may be a float, and so NaN: not where the statement makes it of another kind, a text, a list or a temporal value. */
         private fun mayBeFloat(value: Value.Json) =

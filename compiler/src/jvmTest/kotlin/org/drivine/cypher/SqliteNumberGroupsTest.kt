@@ -125,4 +125,21 @@ class SqliteNumberGroupsTest {
         val numbers = SqliteCypherCompiler("g").compile("CALL { RETURN 1 AS k UNION RETURN 1.0 AS k } RETURN k").sql
         assertTrue(!Regex("""\n\s*UNION\n""").containsMatchIn(numbers) && "first_row" in numbers, numbers)
     }
+
+    @Test
+    fun collectDistinctKeepsANumberByItsValue() {
+        // queries.yaml, "collect(DISTINCT) keeps a number by its value": the first of its kind, in the order the rows come.
+        assertEquals(listOf("[1]"), rows("UNWIND [1, 1.0] AS x RETURN collect(DISTINCT x)"))
+        assertEquals(listOf("[1.0,2]"), rows("UNWIND [1.0, 1, 2, 2.0] AS x RETURN collect(DISTINCT x)"))
+        assertEquals(listOf("[0]"), rows("UNWIND [0, 0.0, -0.0] AS x RETURN collect(DISTINCT x)"))
+        assertEquals(listOf("2"), rows("UNWIND [1.0e-200, 0, 1.0e-200] AS x RETURN size(collect(DISTINCT x))"))
+        assertEquals(listOf("[1,\"1\",[1]]"), rows("UNWIND [1, '1', [1], 1.0] AS x RETURN collect(DISTINCT x)"))
+        assertEquals(listOf("[2]"), rows("MATCH (n:CyWrite) RETURN collect(DISTINCT n.k + n.k)", "CREATE (:CyWrite {k: 1}), (:CyWrite {k: 1.0})"))
+        // An integer past 2^53 stays apart from the double nearest it, as SQLite compares them exactly.
+        assertEquals(listOf("[9007199254740993,9007199254740992.0]"), rows("UNWIND [9007199254740993, 9007199254740992.0] AS x RETURN collect(DISTINCT x)"))
+        // Each NaN apart, as before; and a list of texts as before, by its canonical text.
+        assertEquals(listOf("2"), rows("UNWIND [0.0, 0.0] AS z RETURN size(collect(DISTINCT z / z))"))
+        val texts = SqliteCypherCompiler("g").compile("UNWIND ['a', 'b'] AS x RETURN collect(DISTINCT x)").sql
+        assertTrue("GROUP BY drivine_canonical(" in texts && "e.type IN ('integer', 'real')" !in texts, texts)
+    }
 }
