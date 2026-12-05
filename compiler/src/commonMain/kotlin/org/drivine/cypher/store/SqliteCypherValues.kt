@@ -8,6 +8,7 @@ import org.drivine.cypher.json.JsonNode
 import org.drivine.cypher.json.JsonNodeFactory
 import org.drivine.cypher.json.NullNode
 import org.drivine.cypher.json.ObjectNode
+import org.drivine.cypher.number.DoubleText
 import org.drivine.cypher.sql.Temporal
 import org.drivine.cypher.text.CommonUnicode
 import kotlin.math.floor
@@ -117,6 +118,32 @@ object SqliteCypherValues {
         is ObjectNode -> JsonNodeFactory.instance.objectNode().apply { node.properties().sortedBy { it.key }.forEach { (key, value) -> set<JsonNode>(key, canonical(value)) } }
         is ArrayNode -> JsonNodeFactory.instance.arrayNode().apply { node.forEach { add(canonical(it)) } }
         else -> node
+    }
+
+    /**
+     * The text two JSON values Cypher finds equal as SQLite groups them by share, and two it tells apart don't: [canonical]'s, and
+     * each number in it, at any depth, written one way for its value, so `[1]`, `[1.0]` and `[1.00]` are one, as `{a: 0}` and
+     * `{a: -0.0}` are, where their JSON texts kept them apart (drivine-cypher-spec#315). An integer is its digits; a float that is
+     * a whole number in a long's range is that long's digits; any other float as Java writes it ([DoubleText]), on every
+     * platform alike; an infinity as SQLite writes one ([INFINITY]); NaN as [NAN]. A text, a truth value and a temporal value's
+     * tag, whose entries are texts, are themselves, a map's keys in order. Only compared, never given back as a value.
+     */
+    fun valueKey(node: JsonNode): String = CypherJson.writeValueAsString(keyed(node))
+
+    /** [node] as [valueKey] writes it. */
+    private fun keyed(node: JsonNode): JsonNode = when {
+        node is ObjectNode -> JsonNodeFactory.instance.objectNode().apply { node.properties().sortedBy { it.key }.forEach { (key, value) -> set<JsonNode>(key, keyed(value)) } }
+        node is ArrayNode -> JsonNodeFactory.instance.arrayNode().apply { node.forEach { add(keyed(it)) } }
+        !node.isNumber || node.isIntegralNumber -> node
+        else -> node.doubleValue().let { x ->
+            when {
+                x.isNaN() -> NAN
+                x.isInfinite() -> JsonNodeFactory.instance.rawValueNode(if (x > 0) INFINITY else "-$INFINITY")
+                // -2^63 to 2^63, a long's range: within it a whole float is the long of its value, -0.0 among them 0.
+                x == floor(x) && x >= -LONG_RANGE && x < LONG_RANGE -> JsonNodeFactory.instance.numberNode(x.toLong())
+                else -> JsonNodeFactory.instance.rawValueNode(DoubleText.of(x))
+            }
+        }
     }
 
     /**
@@ -275,6 +302,9 @@ object SqliteCypherValues {
 
     /** What follows a tag's rank, after its kind's rank, a list's: above each item's rank and a list's [END]. */
     private const val TAG = '7'
+
+    /** 2^63, the first whole float past a long's range, whose least, -2^63, is a float exactly. */
+    private const val LONG_RANGE = 9.223372036854775808E18
 
     private val LONG_MIN = BigInteger.fromLong(Long.MIN_VALUE)
     private val LONG_MAX = BigInteger.fromLong(Long.MAX_VALUE)

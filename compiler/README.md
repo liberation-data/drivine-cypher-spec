@@ -860,6 +860,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 | `drivine_equal(a, b)` | 1 or 0, whether the JSON values are equal as Cypher compares them (`1` equal to `1.0`, maps by their entries in any order, NaN equal to nothing); null where either is no value or a null in them decides. Deterministic. |
 | `drivine_add(a, b)` | Cypher's `a + b` of the JSON values, as JSON text: numbers summed (a whole number where both are, past a long's range too), lists joined or an item added, texts and numbers written together; null where Cypher adds no such two. Deterministic. |
 | `drivine_canonical(json)` | the JSON text with each map in it, at any depth, its keys in order, so two maps of the same entries group together; JSON's null as given, null of null. Deterministic. |
+| `drivine_value_key(json)` | a text two JSON values Cypher finds equal share and two it tells apart don't, for SQL that groups and compares a list or a map by it (`count(DISTINCT …)`, a grouping, `DISTINCT`, a `UNION`, `collect(DISTINCT …)`), never given back: `drivine_canonical`'s, with each number in it, at any depth, written one way for its value, so `[1]` and `[1.0]` are one, as in Neo4j. An integer is its digits; a float that is a whole number from -2^63 up to but not 2^63 is that whole number's digits (`-0.0` is `0`); any other float as Java writes a double (`1.0E-200`), alike on every target; an infinity (`9e999`, `-9e999`) and NaN's tag as they are; a text, a truth value and a temporal value's tag themselves. JSON's null as given, null of null. Deterministic. |
 | `drivine_sort_key(json)` | of a JSON list, a text that orders, as SQLite orders text, as Cypher orders lists; of any other value its JSON text as given, null of null. Deterministic. |
 | `drivine_list_order(a, b)` | -1, 0 or 1, where the JSON list `a` comes beside the list `b` in a comparison (`<`, `>=` …); null where either is no list or the pair that decides isn't ordered. Deterministic. |
 | `drivine_round(number, precision, mode)` | the number rounded to as many decimal places by the mode (`HALF_UP`, `HALF_EVEN` … as Java names them), in decimal as Neo4j rounds, so 2.345 to 2 places `HALF_UP` is 2.35; a float. An infinity is itself; null where the number or the precision is. Deterministic. |
@@ -879,7 +880,8 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 
 The compiled SQL calls the host functions in the forms the spec's `host.yaml` pins, which change now and then
 (`drivine_temporal`'s `add_time` took a float of seconds before version 1; version 2 adds `drivine_temporal_arithmetic`;
-version 3 adds `drivine_temporal`'s `duration`, and fails a duration past a 64-bit integer's length in both, #498).
+version 3 adds `drivine_temporal`'s `duration`, and fails a duration past a 64-bit integer's length in both, #498; version 4
+adds `drivine_value_key`, #315).
 `SqliteFunctions.HOST_VERSION` is the version of the forms the compiler's SQL calls, bumped with each change to them, in the same change as their `host.yaml` steps;
 `drivine_host_version()` gives the version of the functions registered. A host that registers the functions itself
 (drivine4j on xerial, the TypeScript and Python libraries) checks the two agree once on each connection, right after
@@ -889,8 +891,8 @@ functions) is not the compiler's. A host with no Kotlin types reads the compiler
 in C or `hostVersion()` in wasm, and words the failure as `HostCheck` does:
 
 ```text
-SQLite's drivine_ functions are version 2, the compiler needs 3: register the module's host functions
-SQLite has no drivine_host_version(): its drivine_ functions are older than version 3, the compiler's: register the module's host functions
+SQLite's drivine_ functions are version 3, the compiler needs 4: register the module's host functions
+SQLite has no drivine_host_version(): its drivine_ functions are older than version 4, the compiler's: register the module's host functions
 ```
 
 The extension registers the module's own functions, so on a connection that loaded it the two always agree.
@@ -972,9 +974,20 @@ extension can run (Node's better-sqlite3 can call no C function), and `drivine_g
 later connection's init leaves the floor as the host set it. A host that loads only the C API, and never the extension,
 keeps Kotlin/Native's defaults.
 
+**Kept loaded.** SQLite closes an extension's library with the last connection that loaded it, but the Kotlin/Native
+runtime starts threads of its own, the collector's, on the first load, and they keep running the library's code. So the
+library stays loaded once its runtime has started (#351): on Linux it is linked with `-z nodelete`; on macOS its first
+init opens its own path again with `RTLD_NODELETE`, which it never closes; on Windows its first init finds its DLL's
+path (`VirtualQuery`, `GetModuleFileNameW`) and pins it (`GET_MODULE_HANDLE_EX_FLAG_PIN`). The first init does so even
+where it refuses, as SQLite closes the library at once then; where the platform gives no handle, the library loads as it
+did before, kept only as long as a host holds it open itself. A host that opens or closes a connection at will, as a
+pool does, needs no handle of its own on the library to keep it in the process.
+
 `./gradlew nativeExtensionCheck` loads the host's release library into apsw's SQLite (`check/extension-native.py`; a
 Python with apsw, installed by hash from `check/extension-requirements.txt`, as `-Ppython=<path>`), calls each function
-through SQL, the throwing ones too, and then the C API by ctypes from the same path. It also calls, through SQL, each
+through SQL, the throwing ones too, and then the C API by ctypes from the same path. First, in a process of its own, it
+checks the library is still loaded after the last connection that loaded it closes, and that 200 connections, each
+loading, using and closing it in turn, leave the process running. It also calls, through SQL, each
 `function` step of the spec's `host.yaml` whose function the extension registers (`./gradlew hostSpecJson` writes the
 file as JSON, in `build/host`), and names those it doesn't register yet. CI runs it on Linux x64 and macOS, and the
 release runs it on each platform's installed wheel, Windows and Linux arm64 too, without `host.yaml`.
@@ -1636,3 +1649,11 @@ the change that syncs the tag bringing it: the next is `host.yaml`, the host fun
 - A host's reading of schema DDL: `compile` refuses it with drivine4j's schema-command message, and no entry gives a
   host the spec a DDL statement reads as.
 - `Float` text off the JVM is the platform's own: only a JVM host binds a `Float`.
+- On Oracle, two lists or maps compared in a statement that writes, or in the step of a `reduce()`, have their numbers
+  compared as JSON compares them, through a decimal `NUMBER`, which holds no double nearer 0 than 1e-130 or past 1e126:
+  `[1.0e-200] = [0]` is true there, and two that hold a null are compared by the store's `_nulls_equal`, which reads each
+  number as a decimal too (#537). Elsewhere, where JSON finds two such values equal and either holds a double, the query
+  declares `cy_values_equal`, which compares each pair of numbers in them by its double and, past 2^53, exactly (#315); a
+  procedure's block and a `reduce()`'s function call no function the query declares, nor does a library's SQL that holds
+  a fragment's terms, which compare such values as JSON too. `writes.yaml` pins the gap
+  ("#309's remaining paths: a number past a decimal's range in a list or a map", its steps `except: [oracle]`).

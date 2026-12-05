@@ -67,6 +67,12 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     /** Whether the JSON [json] is NaN, as a statement given one writes it: see the class. */
     private fun isNaN(json: String) = "(json_type($json) = 'object' AND json_extract($json, '\$.\"\$numberDouble\"') = 'NaN')"
 
+    /** Only where the statement is given or works out NaN ([nonFinite]): SQLite's JSON holds none. */
+    override fun nanOf(json: String) = if (nonFinite) isNaN(json) else null
+
+    /** SQLite's JSON holds an infinity, given, worked out or stored, as a real past any double. */
+    override fun infiniteOf(json: String) = "(json_type($json) = 'real' AND abs($json ->> '\$') > 1.7976931348623157e308)"
+
     /** Where the statement is given or works out NaN or an infinity ([nonFinite]): SQLite's JSON holds no NaN, whose write is refused. */
     override fun bareNaN(json: String) = if (!nonFinite) null else isNaN(json)
 
@@ -77,18 +83,47 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * A number by its value as SQLite reads it out of the JSON, `->>`, an `INTEGER` or a `REAL`, and any other value by its JSON
      * text: SQLite groups a value by its text, where `1` and `1.0`, and `0`, `0.0` and `-0.0`, are equal numbers, as in Neo4j,
      * and other stores, keep them (drivine-cypher-spec#309). SQLite compares an integer with a float exactly, so an integer
-     * past 2^53 stays apart from the double nearest it. `DISTINCT` still keeps them apart (drivine-cypher-spec#315).
+     * past 2^53 stays apart from the double nearest it. A list or a map is keyed by [SqliteFunctions.VALUE_KEY], each number
+     * in it by its value, so `[1]` and `[1.0]` are one too ([keysContainers]). A `DISTINCT`, a `UNION` and `collect(DISTINCT …)`
+     * key a number so too ([distinctByValue], [unionKeys], [distinctItems]; drivine-cypher-spec#315).
      */
     override fun groupedValue(json: String) =
-        listOf("CASE WHEN ${isNumber(json)} THEN NULL ELSE $json END", "CASE WHEN ${isNumber(json)} THEN $json ->> '\$' END")
+        listOf("CASE WHEN ${isNumber(json)} THEN NULL ${keyedContainer(json)} ELSE $json END", "CASE WHEN ${isNumber(json)} THEN $json ->> '\$' END")
+
+    /** Lists and maps are keyed by [SqliteFunctions.VALUE_KEY], each number in them by its value: see [groupedValue]. */
+    override val keysContainers = true
 
     /**
-     * As [groupedValue] keys it: the numbers by their values, counted apart from any other value, by its JSON text. NaN, which
-     * a statement given one holds as a value of its own ([bareNaN]), is counted each time, as before.
+     * The `WHEN` of a `CASE` that keys the JSON [json], where it is a list or a map, by [SqliteFunctions.VALUE_KEY]: whose
+     * text, each number in it written one way for its value, keeps `[1]` with `[1.0]`, where SQLite's JSON text kept them apart
+     * (drivine-cypher-spec#315). A scalar is keyed as before, by SQL alone.
+     */
+    private fun keyedContainer(json: String, type: String = "json_type($json)") =
+        "WHEN $type IN ('array', 'object') THEN ${SqliteFunctions.VALUE_KEY}($json)"
+
+    /** SQLite's `SELECT DISTINCT` compares the JSON text, which kept `1` from `1.0`: so a number is kept distinct by its value. */
+    override val distinctByValue = true
+
+    /**
+     * Each item that may be a number by its value ([groupedValue]), of a row of several the item at its place in the JSON list,
+     * and the result else, by its text: so `RETURN 1 AS k UNION RETURN 1.0 AS k` gives one row, as in Neo4j (drivine-cypher-spec#315).
+     * The result, then no key, is the group's first row's: SQLite reads a column that is no key beside the query's single min(),
+     * the least place, from the row that gives it (sqlite.org/lang_select.html, "Bare columns in an aggregate query").
+     */
+    override fun unionKeys(result: String, items: Int, numbers: List<Boolean>): List<String> = when {
+        numbers.none { it } -> listOf(result)
+        items == 1 -> groupedValue(result)
+        else -> numbers.withIndex().flatMap { (i, number) -> (result + " -> '\$[$i]'").let { if (number) groupedValue(it) else listOf(it) } }
+    }
+
+    /**
+     * As [groupedValue] keys it: the numbers by their values, counted apart from any other value, by its JSON text, a list or a
+     * map by [SqliteFunctions.VALUE_KEY]. NaN, which a statement given one holds as a value of its own ([bareNaN]), is counted
+     * each time, as before.
      */
     override fun distinctCount(json: String, counted: String): String {
         val nan = bareNaN(counted)
-        val others = "CASE WHEN ${nan?.let { "$it OR " }.orEmpty()}${isNumber(json)} THEN NULL ELSE $counted END"
+        val others = "CASE WHEN ${nan?.let { "$it OR " }.orEmpty()}${isNumber(json)} THEN NULL ${keyedContainer(json)} ELSE $counted END"
         return "(count(DISTINCT $others) + count(DISTINCT CASE WHEN ${isNumber(json)} THEN $json ->> '\$' END)" +
             "${nan?.let { " + count(CASE WHEN $it THEN 1 END)" }.orEmpty()})"
     }
@@ -169,6 +204,15 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
             "json_insert($list, ${part.joinToString(", ") { "'$[#]', json($it)" }})"
         }
 
+    override fun listSize(json: String) = "json_array_length($json)"
+
+    /** NaN, an object here where the statement is given or works one out ([nonFinite]), is a number, and so null, not a map. */
+    override fun conditionRead(json: String, maps: Boolean) = shared(json) { (x) ->
+        val number = if (nonFinite) " AND NOT COALESCE(${isNaN(x)}, 0)" else ""
+        "CASE json_type($x) WHEN 'true' THEN 1 WHEN 'false' THEN 0 WHEN 'array' THEN ${listSize(x)} > 0 " +
+            (if (maps) "WHEN 'object' THEN CASE WHEN ${tagKind(x)} IS NULL$number THEN 1 END " else "") + "END"
+    }
+
     override fun tagKind(json: String) = "($json ->> '\$.\"\$t\"')"
 
     /** Its keys in the order SQLite's store writes an object's, by their text, so a tag worked out is the same text as one stored. */
@@ -203,11 +247,17 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     /**
      * The property's text, as a range index or a uniqueness constraint reads it (see [SqliteSql.propertyText]), compared
-     * with the value's: a string's text, or a truth value's JSON.
+     * with the value's: a string's text, or a truth value's JSON. A value [shared] would bind is bound beside the test, not
+     * around it: the index's class and key are compared as a row with a subquery that gives the value's, which SQLite splits
+     * into an equality of each and searches the index by (a row value compared by `=` is split into its
+     * columns' equalities, https://sqlite.org/rowvalue.html). Bound around the test, the index's expressions were within a
+     * subquery SQLite reads for each node, and each row scanned the label (liberation-data/drivine-cypher-spec#358).
      */
     override fun indexedEquality(property: String, value: String, of: IndexedProperty?): String? =
         SqlText.arrowRead(property)?.let { (props, path) ->
-            shared(value) { (x) -> "${SqliteSql.indexClass(props, path)} = ${SqliteSql.valueClass(x)} AND ${SqliteSql.indexKey(props, path)} = ${SqliteSql.valueKey(x)}" }
+            val (held, key) = SqliteSql.indexClass(props, path) to SqliteSql.indexKey(props, path)
+            if (binds(value)) "($held, $key) = ${sharedBound(value) { (x) -> "${SqliteSql.valueClass(x)}, ${SqliteSql.valueKey(x)}" }}"
+            else "$held = ${SqliteSql.valueClass(value)} AND $key = ${SqliteSql.valueKey(value)}"
         }
 
     /** The property's class and key beside the kind's word and the value's key, a subquery of its own where it is long. */
@@ -223,16 +273,17 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * The key is tested as a range, from the value's key to itself, or for a list from the empty text to the empty blob, which
      * holds every text: SQLite reads the index by a range as by an equality, where an `OR` beside the key had it read every node
      * of the label for each row. Where the value is known to be no list or map ([scalar]) the key is compared as it is.
+     * A value [shared] would bind is bound beside each side of the test, in a subquery of its own, as in [indexedEquality]:
+     * SQLite splits no row compared as a range, so the class and each end of the range are each read from the value apart.
      */
     override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean): String? {
         if (scalar) return indexedEquality(property, value, of)
         return SqlText.arrowRead(property)?.let { (props, path) ->
             val held = SqliteSql.indexKey(props, path)
-            shared(value) { (x) ->
-                val list = "json_type($x) = 'array'"
-                "${SqliteSql.indexClass(props, path)} = ${SqliteSql.valueClass(x)} AND $held >= CASE WHEN $list THEN '' ELSE ${SqliteSql.valueKey(x)} END " +
-                    "AND $held <= CASE WHEN $list THEN X'' ELSE ${SqliteSql.valueKey(x)} END"
-            }
+            val side: (String, (String) -> String) -> String = { x, read -> if (binds(x)) sharedBound(x) { (v) -> read(v) } else read(x) }
+            val low: (String) -> String = { x -> "CASE WHEN json_type($x) = 'array' THEN '' ELSE ${SqliteSql.valueKey(x)} END" }
+            val high: (String) -> String = { x -> "CASE WHEN json_type($x) = 'array' THEN X'' ELSE ${SqliteSql.valueKey(x)} END" }
+            "${SqliteSql.indexClass(props, path)} = ${side(value, SqliteSql::valueClass)} AND $held >= ${side(value, low)} AND $held <= ${side(value, high)}"
         }
     }
 
@@ -412,11 +463,22 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     override fun joinedTexts(text: String, order: String) = "group_concat($text, '' ORDER BY $order)"
 
-    /** Each item where it is first among those equal to it, and each that is NaN, which is equal to nothing ([bareNaN]). */
-    override fun distinctItems(list: String, temporal: Boolean) =
-        "(SELECT json_group_array(json(d.item) ORDER BY d.first) FROM (SELECT min(${itemNo("e")}) AS first, ${item("e")} AS item " +
-            "FROM ${elements(list, "e")} GROUP BY ${SqliteFunctions.CANONICAL}(${item("e")})" +
+    /**
+     * Each item where it is first among those equal to it, and each that is NaN, which is equal to nothing ([bareNaN]). Where
+     * an item may be a number ([numbers]), a number is grouped by its value as `json_each` reads it, an `INTEGER` or a `REAL`,
+     * as [groupedValue] groups one, a list or a map by [SqliteFunctions.VALUE_KEY], so `[1]` is one with `[1.0]`, and any other
+     * item by its canonical text: SQLite's text kept `1` apart from `1.0` (drivine-cypher-spec#315). The item, then no key, is
+     * the group's first, read beside its single min(), as SQLite reads a column that is no key (sqlite.org/lang_select.html,
+     * "Bare columns in an aggregate query").
+     */
+    override fun distinctItems(list: String, temporal: Boolean, numbers: Boolean): String {
+        val number = "e.type IN ('integer', 'real')"
+        val keys = if (!numbers) "${SqliteFunctions.CANONICAL}(${item("e")})"
+        else "CASE WHEN $number THEN NULL ${keyedContainer("e.value", "e.type")} ELSE ${SqliteFunctions.CANONICAL}(${item("e")}) END, CASE WHEN $number THEN e.value END"
+        return "(SELECT json_group_array(json(d.item) ORDER BY d.first) FROM (SELECT min(${itemNo("e")}) AS first, ${item("e")} AS item " +
+            "FROM ${elements(list, "e")} GROUP BY $keys" +
             "${bareNaN(item("e"))?.let { ", CASE WHEN $it THEN ${itemNo("e")} END" }.orEmpty()}) d)"
+    }
 
     /** Each item read at its place: `json_each` is no table a join can look a place up in, so a join reads it whole for each. */
     override fun firstOfEach(list: String, identities: String) =

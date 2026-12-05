@@ -84,6 +84,13 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     /** Whether the JSON [json] is NaN, as a statement given one writes it: see the class. */
     private fun isNaN(json: String) = "($json = $NOT_A_NUMBER_JSON)"
 
+    /** Only where the statement is given or works out NaN or an infinity ([nonFinite]): Postgres's JSON holds none. */
+    override fun nanOf(json: String) = if (nonFinite) isNaN(json) else null
+
+    /** A number past any double's, which stands for an infinity, or for NaN, which [nanOf] reads first: see the class. */
+    override fun infiniteOf(json: String) =
+        if (nonFinite) "(jsonb_typeof($json) = 'number' AND ($json >= '$INFINITE'::jsonb OR $json <= '-$INFINITE'::jsonb))" else null
+
     /** Whether the JSON [json] is or holds NaN, at any depth, as a statement given one writes it: see the class. */
     private fun holdsNaN(json: String) = "jsonb_path_exists($json, '\$.** ? (@ == \$n)', jsonb_build_object('n', $NOT_A_NUMBER_JSON))"
 
@@ -244,6 +251,11 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     override fun listSize(json: String) = "jsonb_array_length($json)"
 
+    override fun conditionRead(json: String, maps: Boolean) = shared(json) { (x) ->
+        "CASE jsonb_typeof($x) WHEN 'boolean' THEN CAST($x AS boolean) WHEN 'array' THEN ${listSize(x)} > 0 " +
+            (if (maps) "WHEN 'object' THEN CASE WHEN ${tagKind(x)} IS NULL THEN TRUE END " else "") + "END"
+    }
+
     override fun holdsNull(json: String) = "jsonb_path_exists($json, '$.** ? (@ == null)')"
 
     /** A list that holds JSON's null contains `[null]`, as `@>` reads it: a list held in it, or a map, does not. */
@@ -305,7 +317,7 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     override fun joinedTexts(text: String, order: String) = "string_agg($text, '' ORDER BY $order)"
 
     /** Each item where it is first among those equal to it, and each that is NaN, which is equal to nothing ([bareNaN]). */
-    override fun distinctItems(list: String, temporal: Boolean) =
+    override fun distinctItems(list: String, temporal: Boolean, numbers: Boolean) =
         "(SELECT COALESCE(json_agg(d.item ORDER BY d.first), '[]'::json) FROM (SELECT min(e.item_no) AS first, e.item FROM ${elements(list, "e")} " +
             "GROUP BY e.item${bareNaN("e.item")?.let { ", CASE WHEN $it THEN e.item_no END" }.orEmpty()}) d)"
 
