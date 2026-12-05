@@ -623,10 +623,11 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
   - `engine`, the store as a stamp names it, and `layout`, the layout a stamp of it records;
   - on a SQL store, `ddl`, the statements that make the graph's tables, indexes and functions, and `ensuring`, the block
     that makes them where the store's version is not the module's (null on SQLite);
-  - on Oracle, `functions` and `versions` (each function's `-- drivine:<hash>`), and `storedFunctions`, `{"probes": {…}, "noFunction": […]}`:
+  - on Oracle, `functions` and `versions` (each function's `-- drivine:<hash>`), and `storedFunctions`, `{"probes": {…}, "functions": {…}, "noFunction": […]}`:
     in `probes`, by each compiler flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`), the statement
     that finds whether the session may call the functions the flag names (`temporalArithmeticStored`'s calls the function of
-    temporal arithmetic and `<graph>_list_text`, which `toString()` of a list of open kind calls on the same flag, #346), and in `noFunction`, the Oracle error numbers that
+    temporal arithmetic and `<graph>_list_text`, which `toString()` of a list of open kind calls on the same flag, #346); in `functions`, by the same flag's name, each function it gates by its name and the
+    statement that calls that one alone, so a library whose flag's probe fails names the function the session may not call; and in `noFunction`, the Oracle error numbers that
     mean it may not (904, 942, 1031, 6575).
     A library compiles with every flag it may call (drivine4j#808, #811); and `session`, the statements a library runs once
     on each connection as it opens it, before any other, so text is compared and sorted by its code points whatever the
