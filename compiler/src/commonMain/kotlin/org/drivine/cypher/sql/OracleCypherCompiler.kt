@@ -163,9 +163,10 @@ class OracleCypherCompiler(
     private val storedTemporalArithmetic = if (temporalArithmeticStored) TemporalArithmeticFunction.name(graph) else null
 
     /**
-     * Whether the statement compiled calls [TemporalArithmeticFunction.name]'s function, which a store made by an earlier
-     * version, or by a user who may not make a function, does not have: compiled again with `temporalArithmeticStored = false`,
-     * it calls none, and such arithmetic fails by name as it runs.
+     * Whether the statement compiled calls [TemporalArithmeticFunction.name]'s function or [listTextName]'s, which a store made
+     * by an earlier version, or by a user who may not make a function, does not have: compiled again with
+     * `temporalArithmeticStored = false`, it calls neither, such arithmetic fails by name as it runs, and a list's text is
+     * written out where it is read (drivine-cypher-spec#346).
      */
     var callsStoredTemporalArithmetic = false
         private set
