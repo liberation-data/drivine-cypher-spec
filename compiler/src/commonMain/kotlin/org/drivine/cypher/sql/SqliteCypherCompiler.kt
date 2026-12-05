@@ -234,7 +234,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * The property's text, as a range index or a uniqueness constraint reads it (see [SqliteSql.propertyText]), compared
      * with the value's: a string's text, or a truth value's JSON. A value [shared] would bind is bound beside the test, not
      * around it: the index's class and key are compared as a row with a subquery that gives the value's, which SQLite splits
-     * into an equality of each and searches the index by. Bound around the test, the index's expressions were within a
+     * into an equality of each and searches the index by (a row value compared by `=` is split into its
+     * columns' equalities, https://sqlite.org/rowvalue.html). Bound around the test, the index's expressions were within a
      * subquery SQLite reads for each node, and each row scanned the label (liberation-data/drivine-cypher-spec#358).
      */
     override fun indexedEquality(property: String, value: String, of: IndexedProperty?): String? =

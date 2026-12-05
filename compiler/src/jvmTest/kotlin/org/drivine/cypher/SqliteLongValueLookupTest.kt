@@ -39,7 +39,7 @@ class SqliteLongValueLookupTest {
         ids.joinToString(", ", "[", "]") { "{start: {_id: $it}, end: {_id: ${it.toIntOrNull()?.plus(1) ?: it}}, properties: {}}" }
 
     private fun Connection.rows(sql: String): List<String> =
-        createStatement().use { s -> s.executeQuery(sql).use { r -> buildList { while (r.next()) add(r.getString(1)) } } }
+        createStatement().use { s -> s.executeQuery(sql).use { r -> buildList { while (r.next()) add(r.getString(1) ?: "NULL") } } }
 
     /** The detail of each line of the statement's query plan. */
     private fun Connection.plan(sql: String): List<String> =
@@ -81,5 +81,22 @@ class SqliteLongValueLookupTest {
         val plan = c.plan(sql)
         assertTrue(plan.any { Regex("""SEARCH n2 USING INDEX g_uq2_\w+ \(<expr>=\? AND <expr>>\? AND <expr><\?\)""").matches(it) }, "$sql\n$plan")
         assertTrue(plan.none { it.startsWith("SCAN n2") }, "$sql\n$plan")
+    }
+
+    @Test
+    fun `a long value that is missing finds no node, a float finds its integer, and a long text is searched for as given`() = store().use { c ->
+        // A row with no id compares a null, by the row form and by the range form alike: the optional match keeps the row, empty.
+        for ((ids, found) in listOf(listOf("41.0", "-", "0", "1", "2") to listOf("1041", "NULL", "1000", "1001", "1002"), listOf("'7'", "-", "[1, 2.0]") to listOf("7", "NULL", "8"))) {
+            val list = ids.joinToString(", ", "[", "]") { if (it == "-") "{start: {}}" else "{start: {_id: $it}}" }
+            val sql = SqliteCypherCompiler("g").compile("UNWIND $list AS row OPTIONAL MATCH (start:`$label` {`UNIQUE IMPORT ID`: row.start._id}) RETURN start.k", emptyMap()).sql
+            assertTrue(sql.contains(Regex("""AS v1\) sh\d+""")), sql)
+            assertEquals(found, c.rows(sql), sql)
+            assertTrue(c.plan(sql).any { it.startsWith("SEARCH n2 USING INDEX g_uq2_") }, sql)
+        }
+        val long = "y".repeat(300)
+        c.createStatement().use { it.execute("""INSERT INTO g_node (labels, props) VALUES ('["$label"]', '{"UNIQUE IMPORT ID":"$long","k":9}')""") }
+        val sql = SqliteCypherCompiler("g").compile("MATCH (s:`$label` {`UNIQUE IMPORT ID`: '$long'}) RETURN s.k", emptyMap()).sql
+        assertEquals(listOf("9"), c.rows(sql), sql)
+        assertTrue(c.plan(sql).any { Regex("""SEARCH n1 USING INDEX g_uq2_\w+ \(<expr>=\? AND <expr>=\?\)""").matches(it) }, sql)
     }
 }
