@@ -17,6 +17,7 @@ each check that failed.
 import ctypes
 import json
 import math
+import subprocess
 import sys
 
 import apsw
@@ -143,12 +144,70 @@ def host_steps(connection, host):
     report("host.yaml: every function it calls is registered", not pending, f"not registered: {', '.join(sorted(pending))}")
 
 
+# Run in a process of its own, which nothing else holds the library open in: no connection kept, no ctypes handle.
+CHURN = r"""
+import ctypes, sys, apsw
+
+library, rounds = sys.argv[1], int(sys.argv[2])
+
+
+def mapped():
+    # Whether the library is still in the process, or None where this can't be read (Windows).
+    if sys.platform.startswith("linux"):
+        with open("/proc/self/maps", encoding="utf-8") as maps:
+            return "libdrivinecypher" in maps.read()
+    if sys.platform == "darwin":
+        libc = ctypes.CDLL(None)
+        libc._dyld_image_count.restype = ctypes.c_uint32
+        libc._dyld_get_image_name.restype = ctypes.c_char_p
+        libc._dyld_get_image_name.argtypes = [ctypes.c_uint32]
+        return any(b"libdrivinecypher" in (libc._dyld_get_image_name(i) or b"") for i in range(libc._dyld_image_count()))
+    return None
+
+
+def used():
+    connection = apsw.Connection(":memory:")
+    connection.enable_load_extension(True)
+    connection.load_extension(library)
+    connection.execute("SELECT drivine_gc_collect(), drivine_float_text(1.0 / 3)").fetchall()
+    connection.close()
+
+
+used()
+print("mapped", mapped())
+for _ in range(rounds):
+    used()
+connection = apsw.Connection(":memory:")
+connection.enable_load_extension(True)
+connection.load_extension(library)
+print("answers", connection.execute("SELECT drivine_extension_version()").fetchall()[0][0])
+"""
+
+
+def churn(library, version, rounds=200):
+    """
+    The library stays loaded once its runtime has started, though SQLite closes it with the last connection that loaded
+    it: the runtime's own threads, the collector's, run its code after that (drivine-cypher-spec#351). In a process of
+    its own, one connection loads and uses it and closes, and the library must still be mapped; then [rounds] more, each
+    opened, used and closed in turn, and a last call must answer.
+    """
+    run = subprocess.run([sys.executable, "-c", CHURN, library, str(rounds)], capture_output=True, text=True, timeout=600)
+    lines = dict(line.split(" ", 1) for line in run.stdout.splitlines() if " " in line)
+    if lines.get("mapped") != "None":
+        check("The library stays loaded once the last connection that loaded it closes", lines.get("mapped"), "True")
+    report(f"{rounds} connections, each loading, using and closing it in turn, and the process carries on",
+           run.returncode == 0 and lines.get("answers") == version,
+           f"exit {run.returncode}, stdout {run.stdout[-300:]!r}, stderr {run.stderr[-600:]!r}")
+
+
 def main(library, version, host=None):
     if library == "--installed":
         import drivine_cypher_compiler
 
         library = drivine_cypher_compiler.library_path()
     print(f"apsw {apsw.apswversion()}, SQLite {apsw.sqlite_lib_version()}, loading {library}")
+    # First, before this process loads the library itself and so holds it.
+    churn(library, version)
 
     connection = apsw.Connection(":memory:")
     connection.enable_load_extension(True)

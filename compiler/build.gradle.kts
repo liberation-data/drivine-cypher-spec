@@ -149,7 +149,12 @@ kotlin {
         target.binaries.sharedLib("drivinecypher") {
             when (target.konanTarget.family) {
                 org.jetbrains.kotlin.konan.target.Family.LINUX ->
-                    linkerOpts("-Wl,--as-needed", "-Wl,--version-script=${exports.file("exports.map").asFile.absolutePath}")
+                    // -z nodelete: SQLite's close of the last connection that loaded it doesn't unmap the library under
+                    // the Kotlin/Native runtime's own threads (drivine-cypher-spec#351, KeepLoaded.kt).
+                    linkerOpts(
+                        "-Wl,--as-needed", "-Wl,-z,nodelete",
+                        "-Wl,--version-script=${exports.file("exports.map").asFile.absolutePath}",
+                    )
                 org.jetbrains.kotlin.konan.target.Family.OSX ->
                     linkerOpts("-Wl,-exported_symbols_list,${exports.file("exports.txt").asFile.absolutePath}")
                 else -> {}

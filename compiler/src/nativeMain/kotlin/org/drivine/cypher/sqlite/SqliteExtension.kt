@@ -16,6 +16,7 @@ import kotlinx.cinterop.invoke
 import kotlinx.cinterop.pointed
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.set
+import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import kotlin.concurrent.AtomicInt
@@ -61,8 +62,9 @@ internal val hostFunctions: List<HostFunction> = HostFunctions.all + listOf(
 /**
  * The extension's entry point, which sqlite3_load_extension calls with the loading SQLite's routines, and which a host
  * linking SQLite statically registers with sqlite3_auto_extension (or calls on each connection itself). It registers
- * [hostFunctions] on [db]; the first time in the process, it binds the library to [routines] and defers collection
- * ([GcFloor]). It returns SQLite's result code, and where it fails, its message in [errorMessage], allocated by SQLite.
+ * [hostFunctions] on [db]; the first time in the process, it binds the library to [routines], defers collection
+ * ([GcFloor]) and keeps the library loaded ([KeepLoaded]). It returns SQLite's result code, and where it fails, its
+ * message in [errorMessage], allocated by SQLite.
  */
 @CName("sqlite3_drivinecypher_init")
 fun drivinecypherInit(db: CPointer<sqlite3>?, errorMessage: CPointer<CPointerVar<ByteVar>>?, routines: CPointer<sqlite3_api_routines>?): Int {
@@ -77,6 +79,8 @@ fun drivinecypherInit(db: CPointer<sqlite3>?, errorMessage: CPointer<CPointerVar
         }
         if (refused != null) return refuse(routines, errorMessage, refused)
         GcFloor.deferOnce()
+        // The runtime's threads run from here on, so SQLite's close must not unmap the library under them (#351).
+        KeepLoaded.once(staticCFunction(::drivinecypherInit))
         for (function in hostFunctions) {
             val rc = register(db, function)
             if (rc != SQLITE_OK) return refuse(routines, errorMessage, "libdrivinecypher couldn't register ${function.name} (SQLite's code $rc).", rc)
