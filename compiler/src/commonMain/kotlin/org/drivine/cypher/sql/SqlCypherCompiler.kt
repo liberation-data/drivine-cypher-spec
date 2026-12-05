@@ -1449,7 +1449,7 @@ abstract class SqlCypherCompiler(
      * as a value keeps two equal numbers apart: SQLite's, of their text, kept `1` from `1.0` and `0.0` from `0`. A `DISTINCT`
      * is kept by them too where the store keeps one so ([distinctByValue]), and a `UNION`'s rows ([unionKeys]).
      * Null where the value keys it, as on a store that compares numbers by their values (Postgres's `jsonb`), or where the store
-     * groups a number as its JSON compares it, as Oracle does (drivine-cypher-spec#315).
+     * groups a number as its JSON compares it, as Oracle does (drivine-cypher-spec#547).
      */
     protected open fun groupedValue(json: String): List<String>? = null
 
@@ -4643,7 +4643,7 @@ abstract class SqlCypherCompiler(
             // An item that may be a number carries the store's number keys beside it where a query after reads them (see
             // numberKeys): read once here, where the value is, as a property by its own path. Not where rows are compared (DISTINCT,
             // GROUP BY), which compare an item as JSON, by itself alone, keys and all: grouped by them too, an aggregate over a few
-            // walks took a third as long again and more (drivine-cypher-spec#315 keeps the numbers JSON groups as one).
+            // walks took a third as long again and more (drivine-cypher-spec#547 keeps the numbers JSON groups as one).
             val columns = compiled.mapIndexed { i, (_, value) ->
                 val column = if (compared) compared(value) else value
                 // Where no query after reads it, or in a query of a UNION in CALL { … }, whose columns are matched, a value carried

@@ -922,7 +922,7 @@ class OracleCypherCompiler(
      * each key, from the stored properties: never from its value read through its text ([itemProperty]), which each read would
      * work out again (an order by such keys read so took twice as long and more, where read from the property it took 11 to 18%
      * longer than JSON's order). Where [json] is no number, both are null. Not grouped by, nor kept `DISTINCT` by: a group or
-     * `DISTINCT` compares a number as JSON, as before (drivine-cypher-spec#315); a `UNION`'s rows are keyed by them ([unionKeys]), and
+     * `DISTINCT` compares a number as JSON, as before (drivine-cypher-spec#547); a `UNION`'s rows are keyed by them ([unionKeys]), and
      * `collect(DISTINCT …)`'s items ([distinctItems]).
      */
     override fun numberKeys(json: String): List<String> {
@@ -1738,7 +1738,7 @@ class OracleCypherCompiler(
         // reads no tag's order; any other value by its kind, and then as MIN orders it.
         // A number by its double after its kind (see numberKeys), read from the property by its path once; of those of one
         // double, MIN or MAX of the JSON, as before. With its NUMBER too, the property was named five times, and min() and max()
-        // took 17% longer: an integer past 2^53 and a float of its double are not told apart (drivine-cypher-spec#315).
+        // took 17% longer: an integer past 2^53 and a float of its double are not told apart (drivine-cypher-spec#547).
         val order = if (key == null) (listOf(sortRank(value)) + groupedNumberKeys(value).take(1)).joinToString(", ") { "$it $direction NULLS LAST" }
             else "${kindOrder(value)} $direction NULLS LAST, $key $direction NULLS LAST"
         return "${if (min) "MIN" else "MAX"}(${nullIfJsonNull(value)}) KEEP (DENSE_RANK FIRST ORDER BY $order)"
