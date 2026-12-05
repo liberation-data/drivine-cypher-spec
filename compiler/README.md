@@ -974,9 +974,20 @@ extension can run (Node's better-sqlite3 can call no C function), and `drivine_g
 later connection's init leaves the floor as the host set it. A host that loads only the C API, and never the extension,
 keeps Kotlin/Native's defaults.
 
+**Kept loaded.** SQLite closes an extension's library with the last connection that loaded it, but the Kotlin/Native
+runtime starts threads of its own, the collector's, on the first load, and they keep running the library's code. So the
+library stays loaded once its runtime has started (#351): on Linux it is linked with `-z nodelete`; on macOS its first
+init opens its own path again with `RTLD_NODELETE`, which it never closes; on Windows its first init finds its DLL's
+path (`VirtualQuery`, `GetModuleFileNameW`) and pins it (`GET_MODULE_HANDLE_EX_FLAG_PIN`). The first init does so even
+where it refuses, as SQLite closes the library at once then; where the platform gives no handle, the library loads as it
+did before, kept only as long as a host holds it open itself. A host that opens or closes a connection at will, as a
+pool does, needs no handle of its own on the library to keep it in the process.
+
 `./gradlew nativeExtensionCheck` loads the host's release library into apsw's SQLite (`check/extension-native.py`; a
 Python with apsw, installed by hash from `check/extension-requirements.txt`, as `-Ppython=<path>`), calls each function
-through SQL, the throwing ones too, and then the C API by ctypes from the same path. It also calls, through SQL, each
+through SQL, the throwing ones too, and then the C API by ctypes from the same path. First, in a process of its own, it
+checks the library is still loaded after the last connection that loaded it closes, and that 200 connections, each
+loading, using and closing it in turn, leave the process running. It also calls, through SQL, each
 `function` step of the spec's `host.yaml` whose function the extension registers (`./gradlew hostSpecJson` writes the
 file as JSON, in `build/host`), and names those it doesn't register yet. CI runs it on Linux x64 and macOS, and the
 release runs it on each platform's installed wheel, Windows and Linux arm64 too, without `host.yaml`.
