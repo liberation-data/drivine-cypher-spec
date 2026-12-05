@@ -1325,6 +1325,19 @@ abstract class SqlCypherCompiler(
     protected open fun listSize(json: String) = number(function("size", json)!!)
 
     /**
+     * The JSON [json], of a kind only the row tells, read as a condition as Neo4j reads it (drivine-cypher-spec#445): a truth value
+     * as itself, a list as whether it holds an item, a map as true, and anything else, a temporal value's tag among them, as null.
+     * Its kind is read once, a truth value's first, as most conditions are one: a store reads it as it reads its own kinds. With no
+     * [maps], where it is a property the store holds ([stored]), which is never a map, an object is a temporal value's tag, and
+     * null, with no key of it read: Oracle then orders a condition of it beside others as it did, the cheaper first. [json] is
+     * bound once where it is long ([shared]), as it is read for its kind and again for its value.
+     */
+    protected open fun conditionRead(json: String, maps: Boolean): String = shared(json) { (x) ->
+        "CASE ${typeOf(x)} WHEN 'boolean' THEN ${boolOf(x)} WHEN 'array' THEN CASE WHEN ${listSize(x)} > 0 THEN TRUE ELSE FALSE END " +
+            (if (maps) "WHEN 'object' THEN CASE WHEN ${tagKind(x)} IS NULL THEN TRUE END " else "") + "END"
+    }
+
+    /**
      * Whether the JSON values [x] and [y] are equal, as Cypher compares values that may hold a null: null where either is null,
      * and as [nullsEqual] compares them where one holds one; else as [equals] compares them.
      */
@@ -5629,7 +5642,7 @@ abstract class SqlCypherCompiler(
             conjoining = true
             conditions++
             return try {
-                bool(expression(where, scope)) to comparedKeys
+                conditionOf(where, scope) to comparedKeys
             } finally {
                 filtering = false
                 conjoining = false
@@ -6237,7 +6250,7 @@ abstract class SqlCypherCompiler(
                     val kind = expression.kind
                     // In a statement that writes, where tests of kinds are gathered, an item's that fails fails the statement, where no item
                     // before it decides the quantifier, as Neo4j reads them in turn (#493): each item's condition is read three-valued.
-                    val itemTests = if (kindErrors == null || expression.where == null) null else gathered { bool(expression(expression.where, inner)) }
+                    val itemTests = if (kindErrors == null || expression.where == null) null else gathered { conditionOf(expression.where, inner) }
                     if (itemTests != null && itemTests.second.isNotEmpty()) {
                         val (condition, tests) = itemTests
                         val e = anyOf(tests)
@@ -6270,13 +6283,13 @@ abstract class SqlCypherCompiler(
                     else if (filter && kind != Expression.Quantifier.Kind.SINGLE) {
                         // any() is true where an item's condition is true, and all() where each one's is: each is kept where its condition
                         // is true, as a WHERE keeps a row, so an IN in it is false where it is null. none() is true where each one's is false.
-                        val condition = expression.where?.let { if (kind == Expression.Quantifier.Kind.NONE) bool(expression(it, inner)) else condition(it, inner) } ?: "TRUE"
+                        val condition = expression.where?.let { if (kind == Expression.Quantifier.Kind.NONE) conditionOf(it, inner) else condition(it, inner) } ?: "TRUE"
                         when (kind) {
                             Expression.Quantifier.Kind.ANY -> exists(condition)
                             Expression.Quantifier.Kind.ALL -> "NOT ${exists("CASE WHEN $condition THEN 0 ELSE 1 END = 1")}"
                             else -> "NOT ${exists("CASE WHEN NOT ($condition) THEN 0 ELSE 1 END = 1")}"
                         }
-                    } else counted(expression.where?.let { bool(expression(it, inner)) } ?: "TRUE")
+                    } else counted(expression.where?.let { conditionOf(it, inner) } ?: "TRUE")
                     // Of a null list, null, as in Cypher, and its items are not read, where it may be one.
                     return if (present(expression.list)) value else "CASE WHEN NOT ($listNull) THEN $value END"
                 }
@@ -6646,12 +6659,54 @@ abstract class SqlCypherCompiler(
         /**
          * Refuses [expression], an operand of [operator], where its kind is known ([knownKind]) to be other than a truth value, as
          * Neo4j refuses it. A parameter is of its value's kind too ([givenKind]), as Neo4j 2026.10.2 refuses `NOT ${'$'}s` of a text
-         * (liberation-data/drivine-cypher-spec#345) and `${'$'}x AND true` of 123 when it plans the statement (drivine4j#420).
+         * (liberation-data/drivine-cypher-spec#345) and `${'$'}x AND true` of 123 when it plans the statement (drivine4j#420). A list
+         * or a map Neo4j types as one when it plans the statement is refused too ([typedKind]); a parameter given a list is not, as
+         * Neo4j reads it by whether it holds an item (drivine-cypher-spec#445).
          */
         private fun requireCondition(expression: Expression, scope: Map<String, Value>, operator: String) {
-            val kind = givenKind(expression, scope) ?: return
+            val kind = givenKind(expression, scope) ?: typedKind(expression, scope) ?: return
+            // A list given is read as whether it holds an item, as Neo4j reads it (#445); one written is refused, as there.
+            if (kind == Value.Known.LIST && expression is Expression.Parameter) return
             if (kind != Value.Known.BOOLEAN) throw CompilerException("$operator takes a truth value, not ${kind.noun}, as in Neo4j.")
         }
+
+        /**
+         * [expression] read as a condition: refused where Neo4j types it as a list or a map when it plans the statement
+         * ([typedKind]), as Neo4j refuses it, and else [bool] of it (drivine-cypher-spec#445).
+         */
+        private fun conditionOf(expression: Expression, scope: Map<String, Value>): String {
+            typedKind(expression, scope)?.let { throw CompilerException("${it.noun.replaceFirstChar(Char::uppercase)} is not a condition, as in Neo4j.") }
+            return bool(expression(expression, scope), stored(expression, scope))
+        }
+
+        /**
+         * A list or a map, where Neo4j types [expression] as one when it plans the statement though the statement doesn't write it
+         * as one ([knownKind]), as Neo4j 2026.10.2 refuses each read as a condition (drivine-cypher-spec#445): a list a function
+         * makes (`tail()`, `keys()`, `labels()`, `range()`, `split()`, `collect()`, `nodes()`, `relationships()`), a list
+         * comprehension, a pattern comprehension, a slice, a `+` with a side of these, a `reduce()` whose start and step are
+         * lists, or a list whose items' kind is typed ([listItems]); and `properties()` or a map projection. Null where Neo4j types it as any value, as it does a property, an
+         * item unwound from a list of values of any kind, `reverse()`, `coalesce()`, a `CASE` and an item or an entry of a
+         * parameter: those are read as the row is ([bool]).
+         */
+        private fun typedKind(expression: Expression, scope: Map<String, Value>): Value.Known? = when (expression) {
+            is Expression.Function -> when (expression.name.lowercase()) {
+                "tail", "keys", "labels", "range", "split", "collect", "nodes", "relationships" -> Value.Known.LIST
+                "properties" -> Value.Known.MAP
+                else -> null
+            }
+            is Expression.ListComprehension, is Expression.PatternComprehension, is Expression.Slice -> Value.Known.LIST
+            is Expression.MapProjection -> Value.Known.MAP
+            // Neo4j types reduce() by its start and its step, the accumulator typed as its start (Cannot coerce LIST to BOOLEAN).
+            is Expression.Reduce -> Value.Known.LIST.takeIf { list ->
+                val inner = scope + (expression.accumulator to Value.Json("NULL", known = list)) + (expression.variable to Value.Json("NULL"))
+                (knownKind(expression.initial, scope) ?: typedKind(expression.initial, scope)) == list &&
+                    (knownKind(expression.expression, inner) ?: typedKind(expression.expression, inner)) == list
+            }
+            is Expression.Binary -> Value.Known.LIST.takeIf {
+                expression.operator == Operator.ADD && listOf(expression.left, expression.right).any { side -> (knownKind(side, scope) ?: typedKind(side, scope)) == Value.Known.LIST }
+            }
+            else -> null
+        } ?: Value.Known.LIST.takeIf { knownKind(expression, scope) == null && listItems(expression, scope) != null }
 
         /**
          * A value in a parameter that is a map, `${'$'}p.text`, `${'$'}p.a.b` or `${'$'}p['a'].b`, each key a property or an index
@@ -7848,8 +7903,8 @@ abstract class SqlCypherCompiler(
             val conjunct = conjoined
             if (binary.operator == Operator.AND || binary.operator == Operator.OR || binary.operator == Operator.XOR) {
                 listOf(binary.left, binary.right).forEach { requireCondition(it, scope, binary.operator.name) }
-                val left = bool(expression(binary.left, scope))
-                val right = bool(expression(binary.right, scope))
+                val left = bool(expression(binary.left, scope), stored(binary.left, scope))
+                val right = bool(expression(binary.right, scope), stored(binary.right, scope))
                 return Value.Bool(
                     when (binary.operator) {
                         Operator.AND -> "($left AND $right)"
@@ -8822,7 +8877,7 @@ abstract class SqlCypherCompiler(
             if (unary.operator == Expression.Unary.Operator.NOT) requireCondition(unary.operand, scope, "NOT")
             val operand = expression(unary.operand, scope)
             return when (unary.operator) {
-                Expression.Unary.Operator.NOT -> Value.Bool("(NOT (${bool(operand)}))")
+                Expression.Unary.Operator.NOT -> Value.Bool("(NOT (${bool(operand, stored(unary.operand, scope))}))")
                 // Taken from 0, so a floating-point number stays one where the store keeps the kind apart.
                 Expression.Unary.Operator.NEGATE -> Value.Json(shared(comparable(json(operand))) { (x) -> arithmetic(literalJson(0L), x, "-") })
                 Expression.Unary.Operator.IS_NULL -> Value.Bool("(${isNull(operand)})")
@@ -8850,7 +8905,7 @@ abstract class SqlCypherCompiler(
                     if (subject != null) expression(key, scope).let { value ->
                         equality(subject, value, plain = plain(case.subject!!, key, subject, value, scope), leftWritten = case.subject, rightWritten = key)
                     }
-                    else bool(expression(key, scope))
+                    else conditionOf(key, scope)
                 }
             }
             val conditions = conditionsReached.map { it.first }
@@ -9628,18 +9683,23 @@ abstract class SqlCypherCompiler(
          * likes, so a test here failed statements for rows they exclude (drivine-cypher-spec#453). A temporal value the statement makes
          * or a parameter gives, and a parameter given an integer, a text or a map ([Value.Json.given]), are refused, as Neo4j types
          * them when it plans the statement and refuses them there; not one Neo4j types as any value ([Value.Json.anyTyped])
-         * (drivine-cypher-spec#451).
+         * (drivine-cypher-spec#451). A list of open kind is read as whether it holds an item, and a map as true, as Neo4j reads
+         * them as the row is read (drivine-cypher-spec#445); one Neo4j types as a list or a map when it plans the statement is
+         * refused before this ([requireCondition], [conditionOf]). [stored] is whether it is a property the store holds,
+         * which is never a map: its object is then a temporal value's tag, read with no map's test ([conditionRead]).
          */
-        fun bool(value: Value): String = when (value) {
+        fun bool(value: Value, stored: Boolean = false): String = when (value) {
             is Value.Bool -> value.sql
             is Value.Json -> value.known?.takeIf { it != Value.Known.BOOLEAN }?.let { throw CompilerException("${it.noun.replaceFirstChar(Char::uppercase)} is not a condition, as in Neo4j.") }
                 ?: value.temporal?.takeUnless { value.anyTyped }?.let { throw CompilerException(TEMPORAL_NOT_A_CONDITION) }
                 ?: value.given?.takeIf { it in UNCONDITIONAL_GIVEN }?.let { throw CompilerException("${it.noun.replaceFirstChar(Char::uppercase)} is not a condition, as in Neo4j.") }
-                ?: if (!checking || value.known == Value.Known.BOOLEAN) boolOf(comparable(value)) else comparable(value).let { x ->
-                    // In a statement that writes, a number, a text or a temporal value fails it, as in Neo4j (#493); a list is true where it
-                    // holds an item and false where it is empty, and a map true, as Neo4j reads them (#445).
+                ?: if (value.known == Value.Known.BOOLEAN || value.given == Value.Known.BOOLEAN) boolOf(comparable(value)) else comparable(value).let { x ->
+                    // A list is true where it holds an item and false where it is empty, and a map true, as Neo4j reads them (#445). In
+                    // a statement that writes, a number, a text or a temporal value fails it, as in Neo4j (#493); in one that only reads
+                    // it is null, as a SQL engine orders conditions as it likes (#453).
+                    if (!checking) return@let conditionRead(x, maps = !stored)
                     val (kind, map) = typeOf(x) to "${typeOf(x)} = 'object' AND ${tagKind(x)} IS NULL"
-                    val read = "CASE WHEN $kind = 'array' THEN CASE WHEN ${listSize(x)} > 0 THEN TRUE ELSE FALSE END WHEN $map THEN TRUE ELSE ${boolOf(x)} END"
+                    val read = conditionRead(x, maps = !stored)
                     val test = truly("NOT ${isJsonNull(x)} AND NOT ${isTruth(x)} AND NOT $kind = 'array' AND NOT ($map)")
                     kindTested(test, read) { "CASE WHEN $test THEN ${failureOf(NOT_A_CONDITION, kindNoun(x), x)} = 1 ELSE $read END" }
                 }

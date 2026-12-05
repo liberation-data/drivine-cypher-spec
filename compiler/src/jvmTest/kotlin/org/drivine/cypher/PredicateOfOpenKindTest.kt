@@ -6,10 +6,12 @@ import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * A value whose kind the statement leaves open, read as a predicate (a WHERE, NOT, XOR, a CASE's WHEN, a list's filter or a
- * quantifier's) where it turns out no truth value, is null, and never fails the statement. Neo4j fails it, but only for a row its
+ * quantifier's) where it turns out a number, a text or a temporal value, is null, and never fails the statement; a list is read
+ * as whether it holds an item, and a map as true (drivine-cypher-spec#445). Neo4j fails it, but only for a row its
  * other conditions leave; a SQL engine orders conditions as it likes, so a test as the statement runs failed statements for rows
  * they exclude (drivine-cypher-spec#453). writes.yaml pins those statements on each store; this runs the predicates on SQLite in
  * memory, and checks that no store's SQL of one can fail by name.
@@ -38,14 +40,53 @@ class PredicateOfOpenKindTest {
             "WITH [1, false] AS l RETURN all(x IN l WHERE x)" to "[false]",
             "WITH [1, true] AS l UNWIND [0] AS i WITH i, l WHERE any(x IN l WHERE x) RETURN i" to "[0]",
             "UNWIND [true, date('2024-01-01')] AS x RETURN NOT x" to "[false, null]",
-            "UNWIND [true, false, null, [1]] AS x WITH x WHERE x IS NULL OR x RETURN x" to "[true, null]",
-            "UNWIND [true, false, null, [1]] AS x RETURN NOT x" to "[false, true, null, null]",
-            "UNWIND [true, {a: 1}] AS x RETURN NOT x" to "[false, null]",
             "UNWIND [null, 1] AS x WITH x LIMIT 1 RETURN CASE WHEN x THEN 1 ELSE 0 END" to "[0]",
             "UNWIND [null, 1] AS x WITH x LIMIT 1 RETURN [y IN [x] WHERE y]" to "[[]]",
-            "UNWIND [1, 'a', {a: 1}, true] AS x RETURN x AND true" to "[null, null, null, true]",
-            "UNWIND [1, 'a', {a: 1}, false] AS x RETURN x OR false" to "[null, null, null, false]",
+            "UNWIND [1, 'a', true] AS x RETURN x AND true" to "[null, null, true]",
+            "UNWIND [1, 'a', false] AS x RETURN x OR false" to "[null, null, false]",
         )) assertEquals(expected, sqlite(cypher), cypher)
+    }
+
+    @Test
+    fun `a list or a map of open kind is read as Neo4j reads it`() {
+        // A list is true where it holds an item, and a map true, an empty one too, as Neo4j 2026.10.2 reads them (#445).
+        for ((cypher, expected) in listOf(
+            "UNWIND [true, false, null, [1]] AS x WITH x WHERE x IS NULL OR x RETURN x" to "[true, null, [1]]",
+            "UNWIND [true, false, null, [1], []] AS x RETURN NOT x" to "[false, true, null, false, true]",
+            "UNWIND [true, {a: 1}, {}] AS x RETURN NOT x" to "[false, false, false]",
+            "UNWIND [[1], {a: 1}, [], {}, null] AS x WITH x WHERE x RETURN count(x)" to "[3]",
+            "UNWIND [1, 'a', {a: 1}, [], true] AS x RETURN x AND true" to "[null, null, true, false, true]",
+            "UNWIND [1, 'a', {a: 1}, [1], false] AS x RETURN x OR false" to "[null, null, true, true, false]",
+            "UNWIND [[1], []] AS l WITH [l, false] AS p RETURN [[x IN p WHERE x], any(x IN p WHERE x)]" to "[[[[1]],true], [[],false]]",
+        )) assertEquals(expected, sqlite(cypher), cypher)
+    }
+
+    @Test
+    fun `a stored list is read as whether it holds an item, and a stored temporal value as null, in a read and a write`() {
+        // A stored property is never a map: its object is a temporal value's tag, read with no map branch (#445).
+        SqliteStore().use { store ->
+            store.run("CREATE (:T {i: 1, l: ['a'], e: [], d: date('2024-01-01'), z: 'kept'}), (:T {i: 2, l: [], e: [], d: date('2024-01-01'), z: 'kept'})")
+            assertEquals("[1]", store.run("MATCH (n:T) WHERE n.l RETURN n.i"))
+            assertEquals("""[[false,true,null,true,"y",false,true]]""",
+                store.run("MATCH (n:T {i: 1}) RETURN [NOT n.l, NOT n.e, NOT n.d, n.e XOR true, CASE WHEN n.l THEN 'y' ELSE 'n' END, n.l AND n.e, n.l OR n.e]").replace(" ", ""))
+            assertEquals("[[true,true,false,false]]", store.run("RETURN [\$l AND true, \$l OR false, NOT \$l, \$l XOR true]", mapOf("l" to listOf(1))).replace(" ", ""))
+            assertEquals("[]", store.run("MATCH (n:T) WHERE n.l SET n.z = 'set'"))
+            assertEquals("""[[1,"set"],[2,"kept"]]""", store.run("MATCH (n:T) RETURN [n.i, n.z] ORDER BY n.i").replace(" ", ""))
+            // A temporal value fails a write, as in Neo4j (#493), and leaves the data as it was.
+            assertTrue(store.run("MATCH (n:T) WHERE n.d SET n.z = 'd'").startsWith("fails"))
+            assertEquals("[]", store.run("MATCH (n:T) WHERE NOT n.l DETACH DELETE n"))
+            assertEquals("[1]", store.run("MATCH (n:T) RETURN n.i"))
+        }
+    }
+
+    @Test
+    fun `NaN of open kind read as a condition is a number, null, not a map, on SQLite`() {
+        // SQLite's JSON holds NaN as an object, which was read as a map, true, where a number is null (#445, #453).
+        SqliteStore().use { store ->
+            assertEquals("[null, false]", store.run("UNWIND [\$f, true] AS x RETURN NOT x", mapOf("f" to Double.NaN)))
+            assertEquals("[2]", store.run("UNWIND [\$f, true, {}] AS x WITH x WHERE x RETURN count(x)", mapOf("f" to Double.NaN)))
+            assertEquals("[null, false]", store.run("UNWIND [0.0 / 0.0, true] AS x RETURN NOT x"))
+        }
     }
 
     @Test

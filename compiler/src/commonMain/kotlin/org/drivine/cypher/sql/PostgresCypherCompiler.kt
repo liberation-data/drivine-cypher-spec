@@ -251,6 +251,11 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     override fun listSize(json: String) = "jsonb_array_length($json)"
 
+    override fun conditionRead(json: String, maps: Boolean) = shared(json) { (x) ->
+        "CASE jsonb_typeof($x) WHEN 'boolean' THEN CAST($x AS boolean) WHEN 'array' THEN ${listSize(x)} > 0 " +
+            (if (maps) "WHEN 'object' THEN CASE WHEN ${tagKind(x)} IS NULL THEN TRUE END " else "") + "END"
+    }
+
     override fun holdsNull(json: String) = "jsonb_path_exists($json, '$.** ? (@ == null)')"
 
     /** A list that holds JSON's null contains `[null]`, as `@>` reads it: a list held in it, or a map, does not. */
