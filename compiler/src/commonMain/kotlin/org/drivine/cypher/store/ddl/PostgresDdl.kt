@@ -106,7 +106,7 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         "CREATE INDEX IF NOT EXISTS $countDeltasIndex ON $countDeltas (kind, name)",
         lockTable,
         lockSeed,
-    ).map { it.trimIndent() } + writes.ddl + temporalKeyFunction() + heldFunction() + TemporalArithmeticFunction.postgres(name) + listKeyFunction() + "COMMENT ON TABLE $nodes IS '$VERSION'" }
+    ).map { it.trimIndent() } + writes.ddl + temporalKeyFunction() + heldFunction() + TemporalArithmeticFunction.postgres(name) + listKeyFunction() + listTextFunction() + "COMMENT ON TABLE $nodes IS '$VERSION'" }
 
     /**
      * The edge table's two indexes, over each end and the type, as [ddl] makes them: what a traversal from either end reads,
@@ -171,6 +171,21 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
     private fun listKeyFunction(): String =
         "CREATE OR REPLACE FUNCTION $listKey(cy_list jsonb) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE COST 5 AS '" +
             PostgresCypherCompiler(name).flatListKeyBody("cy_list").replace("'", "''") + "'"
+
+    /** The function compiled Cypher writes a list's text by, as `toString()` writes it: see [listTextFunction]. */
+    val listText: String = listTextName(name)
+
+    /**
+     * Makes [listText]: the text of a JSON list, as `toString()` writes it, item by item, as Neo4j writes a list (`[1, a]`), the
+     * query the compiler writes for it (`SqlCypherCompiler.listTextBody`) over its argument, where it gave the store's JSON
+     * text (drivine-cypher-spec#346). Compiled Cypher calls it for `toString()` of a value of open kind, a property among them,
+     * where the value is a list as the statement runs: the query written out where it is read cost every such `toString()` some
+     * 5,000 characters. SQL, as [listKeyFunction]'s is, its body a text in quotes, not dollars, so the block [ensuring] makes
+     * the store in reads it as one statement.
+     */
+    private fun listTextFunction(): String =
+        "CREATE OR REPLACE FUNCTION $listText(cy_list jsonb) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS '" +
+            "SELECT ${PostgresCypherCompiler(name).listTextBody("cy_list")}".replace("'", "''") + "'"
 
     /** The function compiled Cypher works out a temporal value's sort key by: see [temporalKeyFunction]. */
     val temporalKey: String = temporalKeyName(name)
@@ -659,9 +674,11 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
          * calls (drivine-cypher-spec#448); 15 fails a duration the function works out whose length passes a 64-bit integer's
          * seconds, as Neo4j fails it, writes a duration's parts to 19 digits, and works its months out in numeric, never a
          * double (drivine-cypher-spec#498); 16 names the lowercased copy of a property held under a `$` escape for the user's
-         * name, `__drivine.lower.$mail` for `$$mail`, as each lookup and the ignore-case index read it (drivine-cypher-spec#355).
+         * name, `__drivine.lower.$mail` for `$$mail`, as each lookup and the ignore-case index read it (drivine-cypher-spec#355);
+         * 17 makes the `_list_text` function `toString()` of a list of open kind calls, a property's among them, and writes a
+         * temporal value in a list as its text (drivine-cypher-spec#346).
          */
-        const val VERSION = "drivine:16"
+        const val VERSION = "drivine:17"
 
         /** The function the store of the graph [graph] keeps that works out a temporal value's sort key: see [temporalKey]. */
         fun temporalKeyName(graph: String) = "${graph}_temporal_key"
@@ -671,6 +688,9 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
 
         /** [listKey]'s name, for the graph [graph]: what it adds to the name is at most 16 long, as each name the store gives is. */
         fun listKeyName(graph: String) = "${graph}_list_key"
+
+        /** [listText]'s name, for the graph [graph]: what it adds to the name is at most 16 long, as each name the store gives is. */
+        fun listTextName(graph: String) = "${graph}_list_text"
 
         /** Why [name] cannot name a graph here; null where it can (see [SqlStoreDdl.refusal]). */
         fun refusal(name: String): String? = SqlStoreDdl.refusal(name, ENGINE, MAX_OBJECT_NAME)

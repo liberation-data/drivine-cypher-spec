@@ -12,7 +12,8 @@ import kotlin.test.assertFalse
  * liberation-data/drivine-cypher-spec#297: `toString()` of a value whose kind the statement leaves open, which turns out a list
  * as the statement runs, gives Neo4j's text of a list, item by item, where it gave the store's JSON text (`[1,2]`). A map so
  * read, on its own or inside such a list, fails by name, as its keys aren't known here (#301). A number, a text, a truth
- * value or null so read gives the text it gave. A store's property keeps the store's JSON text of a list (SqlCypherCompiler's mayHoldList).
+ * value or null so read gives the text it gave. A store's property, which holds no map, and a variable alone, are tested for a list
+ * alone, and written by the store's function where one is (#346, ListTextStoredTest).
  */
 class OpenListTextTest {
 
@@ -95,15 +96,15 @@ class OpenListTextTest {
     }
 
     @Test
-    fun `a value of a known kind is compiled as before, with no read of a list`() {
+    fun `a value of a known kind, a property or a variable is compiled with no test for a map`() {
         listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
             listOf(
                 "RETURN toString(1)", "RETURN toString('a')", "RETURN toString(\$p)", "RETURN toString(1 + 2)", "MATCH (n) RETURN toString(count(*))",
-                // A store's property keeps the store's JSON text of a list, as Neo4j's text would cost every toString() of a property
-                // thousands of characters of SQL; so does a function of one, or a sort or a condition by one.
+                // A store's property holds no map: a list in one is written by the store's function (#346), and so is one of a
+                // function of one, or a sort or a condition by one.
                 "MATCH (n) RETURN toString(n.tags)", "MATCH ()-[r]->() RETURN toString(r.tags)", "MATCH (n) RETURN toString(coalesce(n.tags, 'x'))",
                 "MATCH (n) RETURN n ORDER BY toString(n.name)", "MATCH (n) WHERE toString(n.age) = '1' RETURN n",
-                // A variable alone keeps no kind to tell a list by: an aggregate read by its item's name is one.
+                // A variable alone keeps no kind to tell a map by: an aggregate read by its item's name is one.
                 "MATCH (n) RETURN count(*) AS c ORDER BY toString(c)", "MATCH (n) WITH n.tags AS t RETURN toString(coalesce(t, 'x'))",
             ).forEach { cypher ->
                 val sql = compiler.compile(cypher, mapOf("p" to 3)).sql

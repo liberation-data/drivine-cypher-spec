@@ -256,9 +256,12 @@ class CompilerRefusalTest {
                 val empty = compiler.compile(cypher).sql
                 assertFalse(empty.contains("||  ||"), "${compiler::class.simpleName}: $cypher: $empty")
             }
-            // A list read as the statement runs is written item by item, and a map in it fails by name as it is read.
+            // A list read as the statement runs is written item by item by the store's function, whose body is the compiler's own
+            // (ListTextStoredTest), and a map in it fails by name as it is read (#346).
+            val listText = if (compiler is SqliteCypherCompiler) "drivine_list_text(" else "g_list_text("
             val sql = compiler.compile("WITH [1, 'a'] AS l RETURN toString(l)").sql
-            assertTrue(sql.contains("it holds ") && sql.contains("a map"), "${compiler::class.simpleName}: $sql")
+            assertTrue(sql.contains(listText), "${compiler::class.simpleName}: $sql")
+            assertTrue(compiler.listTextBody("x").let { it.contains("it holds ") && it.contains("a map") }, "${compiler::class.simpleName}")
             // So does a node or a relationship among items of other kinds, held as its properties, a map (refusals.yaml).
             listOf("MATCH (n) RETURN toString([n, 1])", "MATCH ()-[r]->() RETURN toString([r, 'a'])").forEach { cypher ->
                 val among = compiler.compile(cypher).sql
@@ -268,13 +271,12 @@ class CompilerRefusalTest {
             // JSON text, [1,2] on SQLite. A map given as one, whose keys aren't written, is refused by name.
             listOf(listOf(1, 2), listOf(1, "a")).forEach { l ->
                 val given = compiler.compile("RETURN toString(\$l)", mapOf("l" to l)).sql
-                assertTrue(given.contains("it holds ") && given.contains("a map"), "${compiler::class.simpleName}: $given")
+                assertTrue(given.contains(listText), "${compiler::class.simpleName}: $given")
             }
             val map = assertThrows<CompilerException> { compiler.compile("RETURN toString(\$m)", mapOf("m" to mapOf("a" to 1))) }.message
             assertEquals("toString() of a map the statement doesn't write in its argument is Cypher, and is not compiled to SQL yet.", map)
             // A list read as it runs is written three lists deep, and one deeper fails by name, as a map in it does.
-            val deep = compiler.compile("WITH [1, [2, ['b', [true, 'q']]], 'a'] AS l RETURN toString(l)").sql
-            assertTrue(deep.contains("it holds ") && deep.contains("a list 3 deep"), "${compiler::class.simpleName}: $deep")
+            assertTrue(compiler.listTextBody("x").contains("a list 3 deep"), "${compiler::class.simpleName}")
             // A text past 4,000 bytes among the items, which Oracle reads as null, fails by name there, as it would be written as nothing.
             val long = compiler.compile("MATCH (n) RETURN toString([n.name, 1])").sql.contains("that holds a text past 4,000 bytes is not compiled to SQL on Oracle yet")
             assertEquals(compiler is OracleCypherCompiler, long, "${compiler::class.simpleName}")

@@ -173,6 +173,22 @@ class OracleCypherCompiler(
     override fun storedArithmetic(operator: String, x: String, y: String) =
         storedTemporalArithmetic?.let { name -> callsStoredTemporalArithmetic = true; "$name('$operator', $x, $y)" }
 
+    /**
+     * A list's text, as `toString()` writes it, by the store's function ([listTextName]), whose body is the compiler's own
+     * ([listTextBody]): written out where it is read, it cost every `toString()` of a property some 9,000 characters
+     * (drivine-cypher-spec#346). The store makes it beside the function of temporal arithmetic, so a session that may call
+     * that one ([callsStoredTemporalArithmetic], `temporalArithmeticStored`, whose probe calls both) calls it; else the text is
+     * written out where it is read.
+     */
+    override fun storedListText(x: String) =
+        storedTemporalArithmetic?.let { callsStoredTemporalArithmetic = true; "$storedListText($x)" }
+
+    /** Oracle's own type of the JSON, which names a list as Cypher does: no need of [typeOf]'s renaming of the doubles. */
+    override fun isArray(json: String) = "${kind(json)} = 'array'"
+
+    /** The store's function [storedListText] calls, where the session may call it. */
+    private val storedListText = listTextName(graph)
+
     override fun literalJson(value: Any?) =
         if (value is Double) "JSON_SCALAR(TO_BINARY_DOUBLE(${literal(org.drivine.cypher.json.jvmDoubleText(value))}))"
         else "JSON(${textLiteral(CypherJson.writeValueAsString(value, encoder = encoder))})"
@@ -3324,6 +3340,54 @@ class OracleCypherCompiler(
         /** The function the store keeps beside the graph [graph]'s tables that works out a temporal value's sort key: see [temporalKeyFunction]. */
         @DrivineInternalApi
         fun temporalKeyName(graph: String) = "${graph}_temporal_key"
+
+        /** The function the store keeps beside the graph [graph]'s tables that writes a list's text as `toString()` does: see [listTextFunction]. */
+        @DrivineInternalApi
+        fun listTextName(graph: String) = "${graph}_list_text"
+
+        /**
+         * The function [listTextName] names for the graph [graph], which gives the text of a JSON list as `toString()` writes it,
+         * item by item, as Neo4j writes a list (`[1, a]`): the query the compiler writes for it (`SqlCypherCompiler.listTextBody`)
+         * over its argument, where Oracle gave null, as `JSON_VALUE` of a list is (drivine-cypher-spec#346). A `VARCHAR2`, as
+         * the text written out where it is read is, which `LISTAGG` cuts at 4,000 bytes.
+         *
+         * The store's copy is part of the store layout the three libraries share: `CREATE OR REPLACE ` and this text, its version
+         * comment after its first line's end ([org.drivine.cypher.store.ddl.OracleDdl.versions]), which changes with its body.
+         */
+        @DrivineInternalApi
+        fun listTextFunction(graph: String): String = listOf(
+            "FUNCTION ${listTextName(graph)}(cy_list JSON) RETURN VARCHAR2 IS",
+            "    r VARCHAR2(32767);",
+            "BEGIN",
+            "    SELECT ${lines(OracleCypherCompiler(graph).listTextBody("cy_list"), "        ")}",
+            "        INTO r FROM DUAL;",
+            "    RETURN r;",
+            "END;",
+        ).joinToString("\n")
+
+        /**
+         * The SQL [sql] in lines of about [LINE] characters, each after the first begun with [indent], broken at a space outside
+         * a quoted text, so a function's source keeps no line past what `user_source` holds of one.
+         */
+        private fun lines(sql: String, indent: String): String {
+            val out = StringBuilder()
+            var quoted = false
+            var since = 0
+            for (c in sql) {
+                if (c == '\'') quoted = !quoted
+                if (c == ' ' && !quoted && since >= LINE) {
+                    out.append('\n').append(indent)
+                    since = 0
+                } else {
+                    out.append(c)
+                    since++
+                }
+            }
+            return out.toString()
+        }
+
+        /** How long a line [lines] writes is, about: well within the 4,000 bytes `user_source` holds of one. */
+        private const val LINE = 200
 
         /**
          * The function [name], which gives the sort key `s` of the canonical text `t` of a temporal value of the kind `k`, its

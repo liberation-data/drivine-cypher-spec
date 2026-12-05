@@ -752,6 +752,16 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun storedArithmetic(operator: String, x: String, y: String) = "${TemporalArithmeticFunction.HOST}('$operator', $x, $y)"
 
     /**
+     * A list's text, as `toString()` writes it, by the host function each library registers (`HostFunctions.listText`), which
+     * writes it as the compiler's own text of a list does on the other stores: written out where it is read, it cost every
+     * `toString()` of a property some 8,000 characters (drivine-cypher-spec#346).
+     */
+    override fun storedListText(x: String) = "${SqliteFunctions.LIST_TEXT}($x)"
+
+    /** SQLite's own type of the JSON, which names a list as Cypher does: no need of [typeOf]'s renaming of the others. */
+    override fun isArray(json: String) = "json_type($json) = 'array'"
+
+    /**
      * A duration scaled by a number, by the host function too: SQLite's SQL works its parts out in doubles, which left a tail of
      * a nanosecond or two in its seconds (`P1Y / 2.5` was `…16.800000002S`), where the host function works them out in decimals
      * as Postgres and Oracle do (drivine-cypher-spec#262). The duration is given as its tag, the number as SQL's; null where

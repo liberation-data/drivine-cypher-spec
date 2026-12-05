@@ -19,7 +19,8 @@ object OracleFunctionProbes {
      * The statement that calls every function the compiler flag names calls, by the flag's name: `nullsEqualStored`,
      * `eraStored` (the era functions and the temporal key, which the compiler calls on the one flag, drivine4j#808) and
      * `temporalArithmeticStored` (which calls the era functions and the key in turn, so where they are missing it is there
-     * but not valid, drivine4j#811). Each gives a row where the session may call them all.
+     * but not valid, drivine4j#811, and the list's text, `toString()`'s, which the compiler calls on the same flag,
+     * drivine-cypher-spec#346). Each gives a row where the session may call them all.
      */
     fun probes(graph: String): Map<String, String> {
         val era = OracleCypherCompiler.eraName(graph)
@@ -29,7 +30,8 @@ object OracleFunctionProbes {
             "nullsEqualStored" to "SELECT ${OracleCypherCompiler.nullsEqualName(graph)}(JSON('[1]'), JSON('[1]')) FROM DUAL",
             "eraStored" to "SELECT $era('0000-01-01'), $eraDate('-0001-01-01'), $key('date', '2024-01-01') FROM DUAL",
             "temporalArithmeticStored" to "SELECT JSON_SERIALIZE(${TemporalArithmeticFunction.name(graph)}('+', " +
-                "JSON('{\"\$t\":\"date\",\"v\":\"2024-01-01\"}'), JSON('{\"\$t\":\"duration\",\"v\":\"P1D\"}'))) FROM DUAL",
+                "JSON('{\"\$t\":\"date\",\"v\":\"2024-01-01\"}'), JSON('{\"\$t\":\"duration\",\"v\":\"P1D\"}'))), " +
+                "${OracleCypherCompiler.listTextName(graph)}(JSON('[1]')) FROM DUAL",
         )
     }
 
