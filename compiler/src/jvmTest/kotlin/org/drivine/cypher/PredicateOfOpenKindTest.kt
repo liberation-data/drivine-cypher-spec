@@ -102,6 +102,25 @@ class PredicateOfOpenKindTest {
     }
 
     @Test
+    fun `an item, an entry or a parameter of any kind beside a truth value written is that value, on each store`() {
+        // Each as Neo4j 2026.10.2 gives it, beside a truth value written that is decided by a side of any kind too (#555).
+        val cases = listOf(
+            "UNWIND \$l AS v RETURN v AND true" to "[1]",
+            "MATCH (n:T) WITH n.tags AS l RETURN l[0] AND true" to "[\"a\"]",
+            "MATCH (n:T) WITH [n.n] AS l RETURN l[0] AND true" to "[1]",
+            "MATCH (n:T) RETURN [last(n.tags) AND true, properties(n).n AND true, \$p.a AND true, \$l[0] AND true]" to "[[\"a\",1,1,1]]",
+            "MATCH (n:T) RETURN collect(n.n)[0] AND true" to "[1]",
+            "MATCH (n:T) RETURN [n.n AND (n.b OR true), n.n OR NOT true, n.n AND NOT NOT true, n.n AND NOT true]" to "[[1,1,1,false]]",
+        )
+        val parameters = mapOf("l" to listOf(1), "p" to mapOf("a" to 1))
+        SqliteStore().use { store ->
+            store.run("CREATE (:T {n: 1, tags: ['a'], b: false})")
+            for ((cypher, expected) in cases) assertEquals(expected, store.run(cypher, parameters).replace(" ", ""), cypher)
+        }
+        for (compiler in listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"))) for ((cypher, _) in cases) compiler.compile(cypher, parameters)
+    }
+
+    @Test
     fun `a list or a map of open kind is read as Neo4j reads it`() {
         // A list is true where it holds an item, and a map true, an empty one too, as Neo4j 2026.10.2 reads them (#445).
         for ((cypher, expected) in listOf(
