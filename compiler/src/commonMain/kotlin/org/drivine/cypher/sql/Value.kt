@@ -149,6 +149,12 @@ sealed interface Value {
          * (liberation-data/drivine-cypher-spec#555): beside a truth value written, such a variable is compiled as before, not folded.
          */
         val typed: Boolean = false,
+        /**
+         * Whether a `WITH` or a `RETURN` binds it to a list whose items Neo4j types as other than any value: `collect()` or a list
+         * written of values [typed] so, as `collect(s)` of `WITH size(n.l) AS s`, a list of integers. Beside a truth value
+         * written, an item of it is compiled as before, as one of `collect(s)` written there is (liberation-data/drivine-cypher-spec#555).
+         */
+        val itemsTyped: Boolean = false,
     ) : Value
 
     /** A kind of value the statement writes: see [Json.known]. [noun] names a value of it, as a message does. */

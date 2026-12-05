@@ -3887,6 +3887,13 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) WITH n, n.n AND true AS v WHERE v = 1 RETURN [v, (n.t OR false) + 'y']"
         rows: [[1, "xy"]]
+      - note: "A variable a WITH binds is typed as what it is bound to: one of any kind is folded, one Neo4j types as a number or a text is not."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n.n AS v, coalesce(n.t, 'y') AS c, collect(n.n) AS l RETURN [v AND true, c OR false, l[0] AND true]"
+        rows: [[1, "x", 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n, size(n.l) AS s SET n.w = s AND true"
+        error: true
       - note: "Typed as a truth value when the statement is planned."
         only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN (n.n AND true) + 1"

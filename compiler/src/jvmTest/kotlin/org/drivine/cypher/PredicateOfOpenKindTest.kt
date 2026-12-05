@@ -143,7 +143,22 @@ class PredicateOfOpenKindTest {
                 "MATCH (n:T) WITH n, keys(n) AS k RETURN k OR false" to "fails: OR takes a truth value, not a list, as in Neo4j.",
                 // Not folded: read as the row is, as a slice carried by a WITH is read where Neo4j refuses it (#445).
                 "MATCH (n:T) WITH n.tags[0..1] AS t RETURN t AND true" to "[true]",
+                // Typed through a renaming WITH, WITH *, DISTINCT, ORDER BY, a CALL { … }'s RETURN, and a UNION whose every query types it.
+                "MATCH (n:T) WITH size(n.tags) AS s WITH s AS t RETURN t AND true" to "[null]",
+                "MATCH (n:T) WITH n.n AS s WITH * RETURN s AND true" to "[1]",
+                "MATCH (n:T) WITH size(n.tags) AS s WITH * RETURN s AND true" to "[null]",
+                "MATCH (n:T) WITH DISTINCT size(n.tags) AS s ORDER BY s RETURN s AND true" to "[null]",
+                "CALL { MATCH (n:T) RETURN size(n.tags) AS s } RETURN s AND true" to "[null]",
+                "CALL { MATCH (n:T) RETURN size(n.tags) AS s UNION ALL RETURN 2 AS s } RETURN s AND true" to "[null, null]",
+                "CALL { MATCH (n:T) RETURN size(n.tags) AS s UNION ALL MATCH (n:T) RETURN n.n AS s } RETURN s AND true" to "[1, 1]",
+                "MATCH (n:T) SET n.x = 1 WITH n, n.n AS v RETURN v AND true" to "[1]",
+                // An item of a list a WITH binds to collect() or a list written of such values is typed as they are.
+                "MATCH (n:T) WITH size(n.tags) AS s WITH collect(s) AS l RETURN l[0] AND true" to "[null]",
+                "MATCH (n:T) WITH toString(n.n) AS u WITH [u] AS l RETURN l[0] AND true" to "[null]",
+                "MATCH (n:T) WITH n.n AS v WITH collect(v) AS l, [v] AS m RETURN [l[0] AND true, m[0] AND true]" to "[[1,1]]",
             )) assertEquals(expected, store.run(cypher), cypher)
+            // Carried by a WITH in a statement that writes, a size() is still typed so: read as a condition, it fails.
+            assertTrue(store.run("MATCH (n:T) SET n.x = 1 WITH n, size(n.tags) AS s RETURN s AND true").startsWith("fails: "))
             // Written: not folded, so the number fails the statement as a condition, and nothing is set.
             assertTrue(store.run("MATCH (n:T) WITH n, size(n.tags) AS s SET n.w = s AND true").startsWith("fails: "))
             assertEquals("[null]", store.run("MATCH (n:T) RETURN n.w"))
