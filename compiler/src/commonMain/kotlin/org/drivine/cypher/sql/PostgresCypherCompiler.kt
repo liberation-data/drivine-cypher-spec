@@ -312,7 +312,7 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     override fun joinedTexts(text: String, order: String) = "string_agg($text, '' ORDER BY $order)"
 
     /** Each item where it is first among those equal to it, and each that is NaN, which is equal to nothing ([bareNaN]). */
-    override fun distinctItems(list: String, temporal: Boolean) =
+    override fun distinctItems(list: String, temporal: Boolean, numbers: Boolean) =
         "(SELECT COALESCE(json_agg(d.item ORDER BY d.first), '[]'::json) FROM (SELECT min(e.item_no) AS first, e.item FROM ${elements(list, "e")} " +
             "GROUP BY e.item${bareNaN("e.item")?.let { ", CASE WHEN $it THEN e.item_no END" }.orEmpty()}) d)"
 

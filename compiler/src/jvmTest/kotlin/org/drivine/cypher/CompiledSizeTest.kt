@@ -306,11 +306,12 @@ class CompiledSizeTest {
         val fallback = none.compile(write).sql
         assertTrue(!none.callsStoredNullsEqual && "nulls_equal" !in fallback && "THEN NULL ELSE FALSE END" in fallback, fallback)
         val read = OracleCypherCompiler("g", nullsEqualStored = false).compile("MATCH (c:Claim) WITH [c.a, null] AS l, [c.b] AS m RETURN l = m").sql
-        assertTrue(read.startsWith("WITH\nFUNCTION cy_nulls_equal(") && "THEN FALSE ELSE (cy_nulls_equal(" in read, read)
+        // Either may hold a double, which the query's own function compares as Cypher does (drivine-cypher-spec#315).
+        assertTrue(read.startsWith("WITH\nFUNCTION cy_nulls_equal(") && Regex("""THEN FALSE ELSE CASE WHEN [^\n]*? THEN \(cy_values_equal\([^\n]*? ELSE \(cy_nulls_equal\(""").containsMatchIn(read), read)
         // Two of different kinds are false before the walk, which parses each as a list or a map: a number, a text or a truth
         // value it fails on (drivine4j#518).
         val mixed = OracleCypherCompiler("g").compile("CALL { RETURN 1 AS v UNION ALL RETURN [1] AS v } RETURN v = [null] AS r").sql
-        assertTrue(Regex("""WHEN JSON_VALUE\(([\w.]+), '\$\.type\(\)'\) <> JSON_VALUE\([^\n]*?'\$\.type\(\)'\) THEN FALSE ELSE \(g_nulls_equal\(\1, """).containsMatchIn(mixed), mixed)
+        assertTrue(Regex("""WHEN JSON_VALUE\(([\w.]+), '\$\.type\(\)'\) <> JSON_VALUE\([^\n]*?'\$\.type\(\)'\) THEN FALSE ELSE (CASE WHEN [^\n]*? ELSE )?\(g_nulls_equal\(\1, """).containsMatchIn(mixed), mixed)
         // A statement that compares no value that may hold a null calls no function.
         val flat = OracleCypherCompiler("g")
         flat.compile("MATCH (c:Claim) SET c.e = c.a = c.b, c.f = c.list = [1]")
@@ -520,8 +521,12 @@ class CompiledSizeTest {
                 assertTrue(size < reference * 1.2, "$name: $value IN the list: $size characters, the list alone $reference")
             }
             listOf("MATCH (n) WHERE n.v IN $list RETURN n", "UNWIND [-1, [5, null]] AS x RETURN x IN $list").forEach { statement ->
-                val size = compiler.compile(statement, emptyMap()).sql.length
-                assertTrue(size < reference * 1.2, "$name: ${statement.take(40)}: $size characters, the list alone $reference")
+                // The functions a statement declares once before it, whatever the list's length (Oracle's cy_values_equal), left out.
+                val sql = compiler.compile(statement, emptyMap()).sql
+                val size = if (sql.startsWith("WITH\nFUNCTION ")) sql.length - (sql.lastIndexOf("\nEND;\n") + "\nEND;\n".length) else sql.length
+                // And a few hundred characters of each comparison's own, however long the list: on Oracle, where two lists
+                // JSON finds equal hold a double (drivine-cypher-spec#315), for the value beside the list's lists and maps.
+                assertTrue(size < reference * 1.2 + 1_000, "$name: ${statement.take(40)}: $size characters, the list alone $reference")
             }
         }
     }
@@ -555,7 +560,7 @@ class CompiledSizeTest {
         ).forEach { statement ->
             val sql = OracleCypherCompiler("g", nullsEqualStored = false).compile(statement).sql
             assertEquals(1, Regex("FUNCTION cy_nulls_equal\\(").findAll(sql).count(), "$statement: $sql")
-            assertTrue("THEN FALSE ELSE (cy_nulls_equal(" in sql, "$statement: $sql")
+            assertTrue(Regex("""THEN FALSE ELSE (CASE WHEN [^\n]*? ELSE )?\(cy_nulls_equal\(""").containsMatchIn(sql), "$statement: $sql")
         }
         // Two lists compared, in an aggregate's argument that binds a value or not, and in an order term beside a walk (#349).
         listOf(
@@ -602,7 +607,8 @@ class CompiledSizeTest {
                 assertTrue(size < 60_000 && size < reference * 1.2, "${compiler::class.simpleName}: $sorting: $size characters, $reference with a WITH first")
             }
             val size = compiler.compile(distinct, emptyMap()).sql.length
-            assertTrue(size < 60_000, "${compiler::class.simpleName}: $distinct: $size characters")
+            // On SQLite, its items, which may be numbers, are kept distinct by value in a query of their own (drivine-cypher-spec#315).
+            assertTrue(size < 62_000, "${compiler::class.simpleName}: $distinct: $size characters")
         }
     }
 

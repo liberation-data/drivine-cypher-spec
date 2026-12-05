@@ -580,8 +580,21 @@ class OracleCypherCompiler(
     override fun sharedCompared(a: String, b: String, body: (List<String>) -> String): String {
         if (asJson) return shared(a, b, body = body)
         if (propertyRead(a) != null || propertyRead(b) != null) readsCompared = true
-        return sharedSum(a, b, keyed = true) { sides -> sides.fold(body(sides)) { sql, side -> direct(sql, side) } }
+        return sharedSum(a, b, keyed = true) { sides ->
+            // What each side stands for, where it is bound under a name: see [doubleFree].
+            // Only while the body is written: a name is bound again for another value elsewhere.
+            val bound = sides.zip(listOf(a, b)).filter { (side, value) -> side != value && side !in boundSides }
+            bound.forEach { (side, value) -> boundSides[side] = value }
+            try {
+                sides.fold(body(sides)) { sql, side -> direct(sql, side) }
+            } finally {
+                bound.forEach { (side, _) -> boundSides -= side }
+            }
+        }
     }
+
+    /** The value each name [sharedCompared] binds a side under stands for, so a value the statement writes is known by it. */
+    private val boundSides = mutableMapOf<String, String>()
 
     /**
      * Whether a comparison reads a property by its own path (see [sharedCompared]): the statement is then not rewritten by
@@ -635,11 +648,18 @@ class OracleCypherCompiler(
     /**
      * [jsonEquals], where [oneNaNFree] says one side holds no NaN, and so neither is tested for it; where not [numbers], one
      * side is known to be no number, and no number key is read ([valuesEqual]); and where [small], one side is a number from -2^53
-     * to 2^53 or no number, beside which the doubles alone decide ([numbersEqual]).
+     * to 2^53 or no number, beside which the doubles alone decide ([numbersEqual]). Where not [containers], one side is known to
+     * be no list or map, so the two are not compared as lists or maps are ([containersEqual]).
      */
-    private fun jsonEquals(x: String, y: String, oneNaNFree: Boolean, numbers: Boolean = true, small: Boolean = false): String {
+    private fun jsonEquals(x: String, y: String, oneNaNFree: Boolean, numbers: Boolean = true, small: Boolean = false, containers: Boolean = true): String {
         fun guarded(equal: String, json: String) = if (oneNaNFree) equal else notNaN(equal, json)
-        fun scalarsEqual(a: String, b: String) = if (numbers) valuesEqual(a, b, small) else "$a = $b"
+        // Beside a value of one kind the statement writes, which may be bound under another name below, no list or map is equal.
+        val lists = containers && listOf(x, y).none { writtenScalar(boundSides[it] ?: it) == true }
+        fun scalarsEqual(a: String, b: String, held: Boolean = lists) = when {
+            numbers -> valuesEqual(a, b, small, held)
+            !held || writtenScalar(a) == true || writtenScalar(b) == true -> "$a = $b"
+            else -> containersEqual(a, b, scalars = writtenScalar(a) == null && writtenScalar(b) == null)
+        }
         if (asJson || written(x) && written(y)) {
             if (oneNaNFree || nanFree(x) || nanFree(y)) return scalarsEqual(x, y)
             return sharedCompared(x, y) { (a, b) -> guarded(scalarsEqual(a, b), a) }
@@ -652,7 +672,8 @@ class OracleCypherCompiler(
             return sharedCompared(other, value) { (a, b) -> oneSided(a, b, containers = false, equal = scalarsEqual(a, b)) }
         }
         return sharedCompared(x, y) { (a, b) ->
-            guarded("CASE WHEN ${short(a)} IS NOT NULL AND ${short(b)} IS NOT NULL THEN ${scalarsEqual(a, b)} " +
+            // Read as VARCHAR2s, both are of one kind, no list or map.
+            guarded("CASE WHEN ${short(a)} IS NOT NULL AND ${short(b)} IS NOT NULL THEN ${scalarsEqual(a, b, held = false)} " +
                 "WHEN ${kind(a)} = 'string' AND ${kind(b)} = 'string' THEN ${clobOrder(a, "=", b)} " +
                 "WHEN ${kind(a)} IS NULL OR ${kind(b)} IS NULL THEN NULL WHEN ${kind(a)} = 'string' OR ${kind(b)} = 'string' THEN FALSE ELSE ${scalarsEqual(a, b)} END", a)
         }
@@ -673,10 +694,18 @@ class OracleCypherCompiler(
             return sharedCompared(x, y) { (a, b) -> "(${OracleSql.valueClass(a)} = ${OracleSql.valueClass(b)} AND ${OracleSql.valueKey(a)} = ${OracleSql.valueKey(b)})" }
         }
         // A number by its keys (see numbersEqual), and a text or a truth value as JSON, which compares them as Cypher does.
-        val equal = if (given is Number) { a: String, b: String -> if (decimalExact(a) && decimalExact(b)) "$a = $b" else numbersEqual(a, b, small(given)) }
+        val equal = if (given is Number) { a: String, b: String -> if (decimalExact(a) && decimalExact(b)) "$a = $b" else numbersEqual(a, b, small(given), containers = false) }
             else { a: String, b: String -> "$a = $b" }
         if (asJson) return equal(x, y)
-        if (!readShort(given)) return jsonEquals(x, y, oneNaNFree = false, numbers = false)
+        if (!readShort(given)) {
+            // A list or a map given whose numbers are all integers holds no double: it is not tested for one ([containersEqual]).
+            if (integral(given)) givenIntegral += y
+            try {
+                return jsonEquals(x, y, oneNaNFree = false, numbers = false, containers = given is List<*> || given is Map<*, *>)
+            } finally {
+                givenIntegral -= y
+            }
+        }
         if (written(x)) return equal(x, y)
         return sharedCompared(x, y) { (a, b) -> oneSided(a, b, equal = equal(a, b)) }
     }
@@ -770,9 +799,9 @@ class OracleCypherCompiler(
     override fun givenItemMatches(item: String, value: String, items: List<Any?>) = when {
         // As text, the float 2^53 was the stored integer 2^53 + 1 and not the integer 2^53 (writes.yaml, "An integer and a float
         // near 2^53, compared exactly"): a number past 2^53 among them is compared by its keys.
-        items.any { it is Number && !small(it) } -> numbersEqual(item, value, small = false)
+        items.any { it is Number && !small(it) } -> numbersEqual(item, value, small = false, containers = false)
         items.any { it is String && (it.length * 6 + 2 > SHORT_TEXT || it in NON_FINITE_TEXTS) || holdsNonFinite(it, encoder) } ->
-            if (items.any { it is Number }) numbersEqual(item, value, small = true) else super.givenItemMatches(item, value, items)
+            if (items.any { it is Number }) numbersEqual(item, value, small = true, containers = false) else super.givenItemMatches(item, value, items)
         else -> "JSON_SERIALIZE($item RETURNING VARCHAR2($SHORT_TEXT)) = JSON_SERIALIZE($value RETURNING VARCHAR2($SHORT_TEXT) NULL ON ERROR)"
     }
 
@@ -781,7 +810,10 @@ class OracleCypherCompiler(
      * equal as JSON hold NaN only where both do. Tested, a stored text past 32 KB was taken out as JSON (#475).
      */
     override fun givenItemEquals(item: String, value: String, items: List<Any?>) =
-        jsonEquals(item, value, oneNaNFree = items.none { holdsNonFinite(it, encoder, Double::isNaN) })
+        jsonEquals(item, value, oneNaNFree = items.none { holdsNonFinite(it, encoder, Double::isNaN) }, containers = items.any(::container))
+
+    /** Whether [item], an item of a list the statement writes or is given, is a list or a map, to which alone a list or a map is equal. */
+    private fun container(item: Any?) = item is List<*> || item is Map<*, *>
 
     /** [equal], a comparison of [json] with a value, but false where [json] is or holds NaN, which is equal to nothing (#409). */
     private fun notNaN(equal: String, json: String) = "($equal AND NOT ${holdsNaN(json)})"
@@ -890,7 +922,8 @@ class OracleCypherCompiler(
      * each key, from the stored properties: never from its value read through its text ([itemProperty]), which each read would
      * work out again (an order by such keys read so took twice as long and more, where read from the property it took 11 to 18%
      * longer than JSON's order). Where [json] is no number, both are null. Not grouped by, nor kept `DISTINCT` by: a group or
-     * `DISTINCT` compares a number as JSON, as before (drivine-cypher-spec#315).
+     * `DISTINCT` compares a number as JSON, as before (drivine-cypher-spec#547); a `UNION`'s rows are keyed by them ([unionKeys]), and
+     * `collect(DISTINCT …)`'s items ([distinctItems]).
      */
     override fun numberKeys(json: String): List<String> {
         carriedKeys[json]?.let { return it }
@@ -934,6 +967,21 @@ class OracleCypherCompiler(
     private fun exactOf(n: String, d: String) = "CASE WHEN ABS($n) > $EXACT_DOUBLES THEN $n - (${OracleSql.wholeNumber(d)}) ELSE 0 END"
 
     /**
+     * The result, where JSON compares a number through a decimal `NUMBER`, and so found 1e-200 equal to 0; and of each item that
+     * may be a number, of a row of several the item at its place, its double and its exact key ([exactOf]), as [numberKeys]
+     * reads them: so 1e-200 stays apart from 0, and 1 and 1.0 are one, as in Neo4j (drivine-cypher-spec#315).
+     */
+    override fun unionKeys(result: String, items: Int, numbers: List<Boolean>): List<String> =
+        listOf(result) + numbers.withIndex().filter { it.value }.flatMap { (i, _) ->
+            val (d, n) = groupedNumberKeys(if (items == 1) result else itemAt(result, i))
+            listOf(d, exactOf(n, d))
+        }
+
+    /** The first row's, of the rows of a group, which JSON may find equal but for its form, `1` and `1.0`. */
+    override fun unionResult(result: String, first: String, numbers: List<Boolean>) =
+        if (numbers.none { it }) result else "MIN($result) KEEP (DENSE_RANK FIRST ORDER BY $first)"
+
+    /**
      * The value at the path [path] of [json] as the `NUMBER` it is, where it is a `NUMBER` (an integer, not a double); else null:
      * see [exactKey]. Its kind is asked first, apart, and the value read only where it is a number,
      * as an earlier form caused an Oracle server crash (ORA-00600): see OracleNumberKeyPathsTest.
@@ -967,24 +1015,77 @@ class OracleCypherCompiler(
      * Any other two as JSON. Where [small], one is a number from -2^53 to 2^53, or NaN or an infinity, beside which the doubles
      * alone decide: no integer past 2^53 has its double. NaN is equal to itself as a `BINARY_DOUBLE`: each caller tests for it,
      * as [jsonEquals] does, where both sides may hold it. Each side is read more than once, so a long one is bound ([shared]).
+     * Where either is no number, as JSON; but two lists or maps, where [containers] says both may be, by [containersEqual], which
+     * compares the numbers in them so too (#315).
      */
-    private fun numbersEqual(a: String, b: String, small: Boolean = false): String = shared(a, b) { (x, y) ->
+    private fun numbersEqual(a: String, b: String, small: Boolean = false, containers: Boolean = true): String = shared(a, b) { (x, y) ->
         val (dx, dy) = doubleKey(x) to doubleKey(y)
         // Null where either is no number, a double read of no other value (TYPE(STRICT)): the two are then compared as JSON.
         val equal = if (small) "$dx = $dy" else "$dx = $dy AND ${exactKey(x)} = ${exactKey(y)}"
-        "COALESCE($equal, $x = $y)"
+        "COALESCE($equal, ${if (containers) containersEqual(x, y, scalars = true) else "$x = $y"})"
     }
 
     /**
-     * Whether the JSON values [a] and [b] are equal, as [numbersEqual] compares them; but as JSON alone where either is a list
-     * or a map, a text or a truth value the statement writes, which is no number.
+     * Whether the JSON values [a] and [b] are equal, as [numbersEqual] compares them; but as JSON alone where either is a text
+     * or a truth value the statement writes, which is no number, and by [containersEqual] where either is a list or a map it
+     * writes.
      */
-    private fun valuesEqual(a: String, b: String, small: Boolean = false) = when {
-        writtenNumberless(a) || writtenNumberless(b) -> "$a = $b"
+    private fun valuesEqual(a: String, b: String, small: Boolean = false, containers: Boolean = true) = when {
+        writtenScalar(a) == true && writtenNumberless(a) || writtenScalar(b) == true && writtenNumberless(b) -> "$a = $b"
+        writtenScalar(a) == false || writtenScalar(b) == false -> if (containers) containersEqual(a, b, scalars = false) else "$a = $b"
         // Two numbers written, each 0 or of a magnitude a decimal NUMBER holds exactly enough to tell doubles apart, and short of
         // 2^53: as JSON, which compares them so, as before.
         decimalExact(a) && decimalExact(b) -> "$a = $b"
-        else -> numbersEqual(a, b, small = small || writtenSmall(a) || writtenSmall(b))
+        // Beside a number written, the other is a list or a map only where the two are not equal, which JSON finds.
+        else -> numbersEqual(a, b, small = small || writtenSmall(a) || writtenSmall(b), containers = containers && !written(a) && !written(b))
+    }
+
+    /**
+     * Whether the JSON values [x] and [y] are equal, where both may be lists or maps (and where [scalars], values of one kind
+     * too, which are compared as JSON), with each number in them compared as Cypher compares numbers (#315): JSON compares
+     * one through a decimal `NUMBER`, which holds no double nearer 0 than 1e-130 or past 1e126, so `[1.0e-200] = [0]`,
+     * `{a: 1.0e-200} = {a: 0}` and `[1.0e200] = [-1.0e200]` were true. Compared as JSON first, which finds two values unequal only
+     * where Cypher does: a number it finds unequal to another differs from it in its decimal, so in its double too, and two of
+     * one kind are otherwise compared as Cypher compares them (`1` and `1.0`, `-0.0` and `0` are equal). Where JSON finds them
+     * equal and neither holds a double, its answer is exact, as every number in them is a decimal; where one does (extended
+     * JSON writes it as `{"${'$'}numberDouble": …}`), by [VALUES_EQUAL], a function the query declares, which walks the two and
+     * compares each pair of numbers by its double and exact key, as [numbersEqual] does, and is null where a pair holds a null
+     * and none differs. So the function runs only for two values JSON finds equal that hold a double. A value the statement
+     * writes of literals alone, with no float, holds none, and is not tested for it.
+     *
+     * Not in a statement that writes, nor in the step of a `reduce()` ([asJson]), whose queries call no function the query
+     * declares, nor in a fragment, whose SQL the library writes and declares none in: there two such values are compared as
+     * JSON alone, as before.
+     */
+    private fun containersEqual(x: String, y: String, scalars: Boolean): String {
+        if (asJson || fragmentary) return "$x = $y"
+        val tests = listOf(x, y).filter { !doubleFree(it) }.map(::holdsDouble)
+        if (tests.isEmpty()) return "$x = $y"
+        declare(valuesEqualFunction(VALUES_EQUAL))
+        // Two equal values of one kind, as no list or map is, hold no double where JSON compares them (see numbersEqual).
+        val scalar = if (scalars) "WHEN ${kind(x)} NOT IN ('array', 'object') THEN TRUE " else ""
+        return "CASE WHEN NOT ($x = $y) THEN FALSE ${scalar}WHEN ${tests.joinToString(" OR ")} THEN ($VALUES_EQUAL($x, $y) = 1) ELSE TRUE END"
+    }
+
+    /** Whether the JSON [json] is or holds a double, by its text as extended JSON writes it: see [containersEqual]. */
+    private fun holdsDouble(json: String) = "INSTR(JSON_SERIALIZE($json RETURNING CLOB EXTENDED), '$EXTENDED_DOUBLE') > 0"
+
+    /**
+     * Whether [json] holds no double: a value the statement writes of literals alone, with no float among them ([nanFree]), or
+     * one it is given whose numbers are all integers ([givenIntegral]).
+     */
+    private fun doubleFree(json: String): Boolean = json in givenIntegral || boundSides[json]?.let(::doubleFree) == true ||
+        nanFree(json) && "TO_BINARY_DOUBLE" !in withoutLiterals(json)
+
+    /** The JSON of a value given that [givenEquals] compares, while it does, where its numbers are all integers ([integral]). */
+    private val givenIntegral = mutableSetOf<String>()
+
+    /** Whether each number in [value], a value given, at any depth, is an integer, which the store holds as a decimal `NUMBER`. */
+    private fun integral(value: Any?): Boolean = when (value) {
+        is List<*> -> value.all(::integral)
+        is Map<*, *> -> value.values.all(::integral)
+        is Number -> wholeNumber(value) != null
+        else -> value == null || value is String || value is Boolean
     }
 
     /**
@@ -1050,12 +1151,18 @@ class OracleCypherCompiler(
         }
     }
 
-    /** As [jsonEquals], each number written from -2^53 to 2^53 ([small]), beside which the doubles alone decide. */
+    /**
+     * As [jsonEquals], each number written from -2^53 to 2^53 ([small]), beside which the doubles alone decide; where no item is
+     * a list or a map, none is compared as one ([containersEqual]).
+     */
     override fun writtenItemEquals(item: String, value: String, items: List<Any?>) =
-        jsonEquals(item, value, oneNaNFree = false, small = items.all { it !is Number || small(it) })
+        jsonEquals(item, value, oneNaNFree = false, small = items.all { it !is Number || small(it) }, containers = items.any(::container))
 
     /** As [jsonEquals], but with no number key read, beside a value that is no number. */
     override fun numberlessEquals(x: String, y: String) = jsonEquals(x, y, oneNaNFree = false, numbers = false)
+
+    /** As [numberlessEquals], beside a text or a truth value, which no list or map is equal to: as JSON, as before. */
+    override fun numberlessScalarEquals(x: String, y: String) = jsonEquals(x, y, oneNaNFree = false, numbers = false, containers = false)
 
     /** As JSON, which compares two integers exactly, and reads each once (see [numbersEqual]). */
     override fun integerEquals(x: String, y: String, otherwise: () -> String) = "$x = $y"
@@ -1608,12 +1715,16 @@ class OracleCypherCompiler(
     /**
      * Each item where it is first among those equal to it as `JSON` compares them, kept as it is: not by its text, which is
      * at most 4,000 bytes and keeps a map's keys in the order written, and not read back from it, which would read a float
-     * that is a whole number, `2.0`, as the number 2. Each that is NaN, equal to nothing, is kept ([bareNaN]).
+     * that is a whole number, `2.0`, as the number 2. Each that is NaN, equal to nothing, is kept ([bareNaN]). Where an item
+     * may be a number ([numbers]), by its double and exact key too, as a `UNION` keys one ([unionKeys]): JSON compares a number
+     * through a decimal `NUMBER`, and so found 1e-200 equal to 0 (drivine-cypher-spec#315).
      */
-    override fun distinctItems(list: String, temporal: Boolean) =
-        "(SELECT COALESCE(JSON_ARRAYAGG(d.item ORDER BY d.item_no RETURNING JSON), JSON('[]')) " +
-            "FROM (SELECT e.item_no, e.item, ROW_NUMBER() OVER (PARTITION BY e.item${bareNaN("e.item")?.let { ", CASE WHEN $it THEN e.item_no END" }.orEmpty()} " +
+    override fun distinctItems(list: String, temporal: Boolean, numbers: Boolean): String {
+        val keys = if (!numbers) "" else groupedNumberKeys("e.item").let { (d, n) -> ", $d, ${exactOf(n, d)}" }
+        return "(SELECT COALESCE(JSON_ARRAYAGG(d.item ORDER BY d.item_no RETURNING JSON), JSON('[]')) " +
+            "FROM (SELECT e.item_no, e.item, ROW_NUMBER() OVER (PARTITION BY e.item$keys${bareNaN("e.item")?.let { ", CASE WHEN $it THEN e.item_no END" }.orEmpty()} " +
             "ORDER BY e.item_no) AS n FROM ${elements(list, "e", temporal)}) d WHERE d.n = 1)"
+    }
 
     override fun firstOfEach(list: String, identities: String) =
         "(SELECT ${aggregateList("v.item", "v.item_no")} FROM ${elements(list, "v")} JOIN (SELECT d.item_no FROM (SELECT e.item_no, " +
@@ -1627,7 +1738,7 @@ class OracleCypherCompiler(
         // reads no tag's order; any other value by its kind, and then as MIN orders it.
         // A number by its double after its kind (see numberKeys), read from the property by its path once; of those of one
         // double, MIN or MAX of the JSON, as before. With its NUMBER too, the property was named five times, and min() and max()
-        // took 17% longer: an integer past 2^53 and a float of its double are not told apart (drivine-cypher-spec#315).
+        // took 17% longer: an integer past 2^53 and a float of its double are not told apart (drivine-cypher-spec#547).
         val order = if (key == null) (listOf(sortRank(value)) + groupedNumberKeys(value).take(1)).joinToString(", ") { "$it $direction NULLS LAST" }
             else "${kindOrder(value)} $direction NULLS LAST, $key $direction NULLS LAST"
         return "${if (min) "MIN" else "MAX"}(${nullIfJsonNull(value)}) KEEP (DENSE_RANK FIRST ORDER BY $order)"
@@ -1927,7 +2038,9 @@ class OracleCypherCompiler(
      * do a `reduce`'s step's, so there two equal as JSON are null and any other two false, as before null was compared item
      * by item: `[null] = [1]` is false there, where Cypher's is null. Two of different kinds, a list beside a map or a
      * number, are false before either is walked: one that holds a null is a list or a map, and the function parses each
-     * as one, which a number, a text or a truth value fails with ORA-40587 (drivine4j#518).
+     * as one, which a number, a text or a truth value fails with ORA-40587 (drivine4j#518). Where either holds a double, outside
+     * a write and a `reduce`'s step, the two are walked by [VALUES_EQUAL] instead, which compares their numbers as Cypher does:
+     * the store's function reads each number as a decimal `NUMBER` (#315, and spec#537 for the store's own).
      */
     override fun nullsEqual(x: String, y: String, equals: (String, String) -> String): String {
         if (!nullsEqualStored && (procedural || folding)) return "CASE WHEN ${equals(x, y)} THEN NULL ELSE FALSE END"
@@ -1938,6 +2051,17 @@ class OracleCypherCompiler(
             // Declared once, however often it is called; and again where a compile only to see gave its declaration back.
             declare(nullsEqualFunction(NULLS_EQUAL))
             "($NULLS_EQUAL($x, $y) = 1)"
+        }.let { walked ->
+            // Either holding a double, by the query's own function, which compares numbers as Cypher does (#315): the store's
+            // reads each as a decimal NUMBER, so `[1.0e-200, null] = [0, null]` was null, where Cypher's is false. Not in a
+            // statement that writes, nor in a reduce()'s step, whose queries call no function the query declares: there the
+            // store's (spec#537).
+            val tests = listOf(x, y).filter { !doubleFree(it) }.map(::holdsDouble)
+            if (asJson || fragmentary || tests.isEmpty()) walked
+            else {
+                declare(valuesEqualFunction(VALUES_EQUAL))
+                "CASE WHEN ${tests.joinToString(" OR ")} THEN ($VALUES_EQUAL($x, $y) = 1) ELSE $walked END"
+            }
         }
         fun text(json: String) = "JSON_SERIALIZE($json RETURNING VARCHAR2(4000) NULL ON ERROR)"
         // Two of one text that hold NaN are not equal where it is: the pair it is in is not (#409).
@@ -3174,6 +3298,18 @@ class OracleCypherCompiler(
         /** The name a query that works out a temporal value's sort key, on a store that keeps no function for it, declares its own by. */
         private const val TEMPORAL_KEY = "cy_temporal_key"
 
+        /** The function a query declares that compares two lists or maps, their numbers as Cypher compares them: see [containersEqual]. */
+        private const val VALUES_EQUAL = "cy_values_equal"
+
+        /** The key extended JSON writes a double under, `{"${'$'}numberDouble": …}`, as a text: see [holdsDouble]. */
+        private const val EXTENDED_DOUBLE = "\"\$numberDouble\""
+
+        /**
+         * A double as extended JSON writes it, `{"${'$'}numberDouble":1E-200}`, its member a JSON number (NaN and the infinities are
+         * texts), as an Oracle regular expression whose group 1 is the number's text: see [valuesEqualFunction].
+         */
+        internal const val DOUBLE_MEMBER = "\\{\"\\\$numberDouble\":\\s*(-?[0-9][0-9.Ee+-]*)\\s*\\}"
+
         /** The function a query declares that compares two lists as Cypher orders them: see [listOrder]. */
         private const val LIST_ORDER = "cy_list_order"
 
@@ -3330,13 +3466,28 @@ class OracleCypherCompiler(
         ).joinToString("\n")
 
         /**
+         * The lines of `ext`, a function nested in a declared one: the value as extended JSON writes it, a double
+         * `{"${'$'}numberDouble": 1E-200}`, its member a JSON number, made a text, `{"${'$'}numberDouble": "1E-200"}`, as NaN's
+         * "Nan" and the infinities' "Inf" and "-Inf" are. Parsed as a number, the member would be read through a NUMBER, where
+         * 1E-200 is 0 (#315). No text holds the pattern: its quotes are escaped. [valuesEqualFunction], [listOrderFunction] and
+         * [LIST_KEY] parse a value's text through it, never as `JSON_SERIALIZE` writes it.
+         */
+        private fun extendedText() = listOf(
+            "    FUNCTION ext(v JSON) RETURN CLOB IS",
+            "    BEGIN",
+            "        RETURN REGEXP_REPLACE(JSON_SERIALIZE(v RETURNING CLOB EXTENDED), '$DOUBLE_MEMBER', '{\"\$numberDouble\":\"\\1\"}');",
+            "    END;",
+        )
+
+        /**
          * The function a query declares to sort a list as Cypher sorts lists (drivine4j#205): a key of bytes, compared
          * byte by byte, as `RAW` is ordered. Each item is where its kind comes ([kindOrder]'s ranks, null last), then the
          * item: a list its items' keys and a byte 0, so a list that another starts with comes first; a text its UTF-8 bytes,
          * which are in its code points' order, and a byte 0 (a 0 in the text is written as the bytes 1 and 1, and a 1 as 1 and 2, so the two keep their order); a truth value false before true;
          * a number its `NUMBER` bytes, which Oracle keeps in the number's order, and a byte 0, below any of them, so `1` comes before `1.04` whatever follows it.
          * The list is read as extended JSON, so a double is one, not a map: -Infinity comes before any `NUMBER`, and a double
-         * past one's range before or after them all, Infinity after that and NaN last, as Cypher orders them. A text is cut at
+         * past one's range before or after them all, one nearer 0 than any `NUMBER` but 0 beside 0, Infinity after that and NaN
+         * last, as Cypher orders them; its member is read as its text ([extendedText]), never through a `NUMBER`. A text is cut at
          * 2,000 characters, more than the key holds, so one too long for a `VARCHAR2` is read. A temporal value's tag
          * (layout 2's `{"${'$'}t", "v", "s"}`) comes after every list and before every text, as Cypher orders them: the list's
          * byte 2 and then 255, above any item's rank or a list's end, then its kind's place in [TAG_ORDER] and its sort key
@@ -3346,14 +3497,15 @@ class OracleCypherCompiler(
          * it: by their text ([listSortKeys]). It is the query's own,
          * declared with `WITH FUNCTION`, not the store's.
          */
-        private val LIST_KEY = listOf(
+        internal val LIST_KEY = (listOf(
             "FUNCTION cy_list_key(cy_x JSON) RETURN RAW IS",
             "    r RAW(32767);",
             "    e JSON_ELEMENT_T;",
             "    too_long EXCEPTION;",
             "    PRAGMA EXCEPTION_INIT(too_long, -40478);",
             "    PROCEDURE add(b RAW) IS BEGIN IF UTL_RAW.LENGTH(NVL(r, HEXTORAW('00'))) < 2000 THEN r := UTL_RAW.CONCAT(r, b); END IF; END;",
-            // The double extended JSON writes as `{"${'$'}numberDouble": 1.5}`, NaN as "Nan" and the infinities as "Inf" and "-Inf", as text; null for any other value.
+        ) + extendedText() + listOf(
+            // The double, the text its member holds (see ext), NaN "Nan" and the infinities "Inf" and "-Inf"; null for any other value.
             "    FUNCTION dbl(v JSON_ELEMENT_T) RETURN VARCHAR2 IS",
             "        o JSON_OBJECT_T;",
             "    BEGIN",
@@ -3406,19 +3558,24 @@ class OracleCypherCompiler(
             "            f := TO_BINARY_DOUBLE(CASE WHEN d = 'Nan' THEN 'NaN' ELSE d END DEFAULT NULL ON CONVERSION ERROR);",
             "            add(CASE WHEN f IS NAN THEN HEXTORAW('05FFFF01') WHEN f = BINARY_DOUBLE_INFINITY THEN HEXTORAW('05FFFF00')",
             "                WHEN f = -BINARY_DOUBLE_INFINITY THEN HEXTORAW('050000') WHEN f >= 1E126D THEN HEXTORAW('05FFFE')",
-            "                WHEN f <= -1E126D THEN HEXTORAW('050001') ELSE UTL_RAW.CONCAT(HEXTORAW('05'), UTL_RAW.CAST_FROM_NUMBER(TO_NUMBER(f)), HEXTORAW('00')) END);",
+            "                WHEN f <= -1E126D THEN HEXTORAW('050001')",
+            // A double nearer 0 than any NUMBER but 0, which TO_NUMBER makes 0 (#315): between 0's bytes, 80, and the least
+            // NUMBER above it, 80 02, or the greatest below it, 7F 64 66; ordered among its kind by itself times 1E200, a NUMBER.
+            "                WHEN f > 0 AND f < 1E-130D THEN UTL_RAW.CONCAT(HEXTORAW('058001'), UTL_RAW.CAST_FROM_NUMBER(TO_NUMBER(f * 1E200D)), HEXTORAW('00'))",
+            "                WHEN f < 0 AND f > -1E-130D THEN UTL_RAW.CONCAT(HEXTORAW('057FFF'), UTL_RAW.CAST_FROM_NUMBER(TO_NUMBER(f * 1E200D)), HEXTORAW('00'))",
+            "                ELSE UTL_RAW.CONCAT(HEXTORAW('05'), UTL_RAW.CAST_FROM_NUMBER(TO_NUMBER(f)), HEXTORAW('00')) END);",
             "        ELSE",
             "            add(UTL_RAW.CONCAT(HEXTORAW('05'), UTL_RAW.CAST_FROM_NUMBER(TREAT(v AS JSON_SCALAR_T).to_Number), HEXTORAW('00')));",
             "        END IF;",
             "    END;",
             "BEGIN",
             "    IF cy_x IS NULL THEN RETURN NULL; END IF;",
-            "    e := JSON_ELEMENT_T.parse(JSON_SERIALIZE(cy_x RETURNING CLOB EXTENDED));",
+            "    e := JSON_ELEMENT_T.parse(ext(cy_x));",
             "    IF e.is_Null THEN RETURN NULL; END IF;",
             "    k(e);",
             "    RETURN UTL_RAW.SUBSTR(r, 1, LEAST(UTL_RAW.LENGTH(r), 2000));",
             "END;",
-        ).joinToString("\n")
+        )).joinToString("\n")
 
         /**
          * The function [name], which compares two JSON values as Cypher compares values that may hold a null: 1 where
@@ -3490,14 +3647,109 @@ class OracleCypherCompiler(
         ).joinToString("\n")
 
         /**
+         * The function [name], which compares two JSON values as Cypher compares them (#315): 1 where they are equal, 0 where
+         * they differ, and null where a pair of their items holds a null and no pair differs, as [nullsEqualFunction]'s does,
+         * walking the two together with `JSON_ELEMENT_T` at any depth. They are read as extended JSON, as [listOrderFunction]
+         * reads them, so a double is one: two numbers are compared by their doubles, NaN equal to none, and where the doubles are
+         * equal, an integer past 2^53, held as a `NUMBER`, by what tells it from its double, worked out exactly
+         * (`OracleSql.wholeNumber`), as [numbersEqual] compares two; two `NUMBER`s as they are, which is exact. A query declares
+         * it with `WITH FUNCTION`; the store keeps none.
+         */
+        internal fun valuesEqualFunction(name: String): String = (listOf(
+            "FUNCTION $name(cy_x JSON, cy_y JSON) RETURN NUMBER IS",
+        ) + extendedText() + listOf(
+            // The double, read from the text its member holds (see ext), NaN "Nan" and the infinities "Inf" and "-Inf"; null for any other value.
+            "    FUNCTION dbl(a JSON_ELEMENT_T) RETURN BINARY_DOUBLE IS",
+            "        o JSON_OBJECT_T;",
+            "        s VARCHAR2(64);",
+            "    BEGIN",
+            "        IF NOT a.is_Object THEN RETURN NULL; END IF;",
+            "        o := TREAT(a AS JSON_OBJECT_T);",
+            "        IF o.get_Size <> 1 OR NOT o.has('\$numberDouble') THEN RETURN NULL; END IF;",
+            "        s := o.get_String('\$numberDouble');",
+            "        RETURN TO_BINARY_DOUBLE(CASE WHEN s = 'Nan' THEN 'NaN' ELSE s END DEFAULT NULL ON CONVERSION ERROR);",
+            "    END;",
+            // What tells an integer past 2^53, a NUMBER, from its double; 0 for a double, and for any other NUMBER.
+            "    FUNCTION past(a JSON_ELEMENT_T, d BINARY_DOUBLE) RETURN NUMBER IS",
+            "        n NUMBER;",
+            "    BEGIN",
+            "        IF NOT a.is_Number THEN RETURN 0; END IF;",
+            "        n := a.to_Number;",
+            "        IF ABS(n) <= $EXACT_DOUBLES THEN RETURN 0; END IF;",
+            "        RETURN n - (${org.drivine.cypher.store.OracleSql.wholeNumber("d")});",
+            "    END;",
+            "    FUNCTION eq(a JSON_ELEMENT_T, b JSON_ELEMENT_T) RETURN NUMBER IS",
+            "        r NUMBER := 1;",
+            "        e NUMBER;",
+            "        la JSON_ARRAY_T;",
+            "        lb JSON_ARRAY_T;",
+            "        oa JSON_OBJECT_T;",
+            "        ob JSON_OBJECT_T;",
+            "        ks JSON_KEY_LIST;",
+            "        too_long EXCEPTION;",
+            "        PRAGMA EXCEPTION_INIT(too_long, -40478);",
+            "        da BINARY_DOUBLE;",
+            "        db BINARY_DOUBLE;",
+            "    BEGIN",
+            "        IF a.is_Null OR b.is_Null THEN RETURN NULL; END IF;",
+            "        IF (dbl(a) IS NOT NULL OR a.is_Number) AND (dbl(b) IS NOT NULL OR b.is_Number) THEN",
+            "            IF a.is_Number AND b.is_Number THEN RETURN CASE WHEN a.to_Number = b.to_Number THEN 1 ELSE 0 END; END IF;",
+            "            da := NVL(dbl(a), TO_BINARY_DOUBLE(a.to_Number));",
+            "            db := NVL(dbl(b), TO_BINARY_DOUBLE(b.to_Number));",
+            "            IF da IS NAN OR db IS NAN OR da <> db THEN RETURN 0; END IF;",
+            "            RETURN CASE WHEN past(a, da) = past(b, db) THEN 1 ELSE 0 END;",
+            "        END IF;",
+            "        IF a.is_Array AND b.is_Array THEN",
+            "            la := TREAT(a AS JSON_ARRAY_T);",
+            "            lb := TREAT(b AS JSON_ARRAY_T);",
+            "            IF la.get_Size <> lb.get_Size THEN RETURN 0; END IF;",
+            "            FOR i IN 0 .. la.get_Size - 1 LOOP",
+            "                e := eq(la.get(i), lb.get(i));",
+            "                IF e = 0 THEN RETURN 0; END IF;",
+            "                IF e IS NULL THEN r := NULL; END IF;",
+            "            END LOOP;",
+            "            RETURN r;",
+            "        END IF;",
+            "        IF a.is_Object AND b.is_Object AND dbl(a) IS NULL AND dbl(b) IS NULL THEN",
+            "            oa := TREAT(a AS JSON_OBJECT_T);",
+            "            ob := TREAT(b AS JSON_OBJECT_T);",
+            "            IF oa.get_Size <> ob.get_Size THEN RETURN 0; END IF;",
+            "            ks := oa.get_Keys;",
+            "            FOR i IN 1 .. ks.COUNT LOOP",
+            "                IF NOT ob.has(ks(i)) THEN RETURN 0; END IF;",
+            "                e := eq(oa.get(ks(i)), ob.get(ks(i)));",
+            "                IF e = 0 THEN RETURN 0; END IF;",
+            "                IF e IS NULL THEN r := NULL; END IF;",
+            "            END LOOP;",
+            "            RETURN r;",
+            "        END IF;",
+            // As VARCHAR2s, as CLOBs where one is past 32 KB, which to_String raises on (ORA-40478), as nullsEqualFunction's. The
+            // empty text is null as a VARCHAR2, so two are equal where both are null, as listOrderFunction finds them.
+            "        IF a.is_String AND b.is_String THEN",
+            "            BEGIN",
+            "                RETURN CASE WHEN a.to_String = b.to_String OR a.to_String IS NULL AND b.to_String IS NULL THEN 1 ELSE 0 END;",
+            "            EXCEPTION WHEN too_long THEN",
+            "                RETURN CASE WHEN DBMS_LOB.COMPARE(a.to_Clob, b.to_Clob) = 0 THEN 1 ELSE 0 END;",
+            "            END;",
+            "        END IF;",
+            "        IF a.is_Boolean AND b.is_Boolean THEN RETURN CASE WHEN a.to_Boolean = b.to_Boolean THEN 1 ELSE 0 END; END IF;",
+            "        RETURN 0;",
+            "    END;",
+            "BEGIN",
+            "    RETURN eq(JSON_ELEMENT_T.parse(ext(cy_x)), JSON_ELEMENT_T.parse(ext(cy_y)));",
+            "END;",
+        )).joinToString("\n")
+
+        /**
          * The function [name], which gives where the JSON list `cy_x` comes beside the JSON list `cy_y` as Cypher orders two values in
          * a comparison (see `SqlCypherCompiler.listOrder`): -1, 0 or 1, and null where the pair that decides is not ordered. It walks
          * the two together with `JSON_ELEMENT_T`, as [nullsEqualFunction]'s does. A text is compared as a `VARCHAR2`, by its bytes,
          * which in UTF-8 order as its code points do; Oracle's empty text is null there, and comes before any other.
          */
-        internal fun listOrderFunction(name: String): String = listOf(
+        internal fun listOrderFunction(name: String): String = (listOf(
             "FUNCTION $name(cy_x JSON, cy_y JSON) RETURN NUMBER IS",
-            // The double extended JSON writes as `{"${'$'}numberDouble": "1.5"}`, NaN as "Nan" and the infinities as "Inf" and "-Inf"; null for any other value.
+        ) + extendedText() + listOf(
+            // The double, read from the text its member holds (see ext), NaN "Nan" and the infinities "Inf" and "-Inf"; null for any other value.
             "    FUNCTION dbl(a JSON_ELEMENT_T) RETURN BINARY_DOUBLE IS",
             "        o JSON_OBJECT_T;",
             "        s VARCHAR2(64);",
@@ -3566,8 +3818,8 @@ class OracleCypherCompiler(
             "        RETURN NULL;",
             "    END;",
             "BEGIN",
-            "    RETURN cmp(JSON_ELEMENT_T.parse(JSON_SERIALIZE(cy_x RETURNING CLOB EXTENDED)), JSON_ELEMENT_T.parse(JSON_SERIALIZE(cy_y RETURNING CLOB EXTENDED)));",
+            "    RETURN cmp(JSON_ELEMENT_T.parse(ext(cy_x)), JSON_ELEMENT_T.parse(ext(cy_y)));",
             "END;",
-        ).joinToString("\n")
+        )).joinToString("\n")
     }
 }
