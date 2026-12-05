@@ -658,9 +658,10 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
          * `duration.between` and its units in the function of temporal arithmetic too, which every `+` and `-` of temporal values
          * calls (drivine-cypher-spec#448); 15 fails a duration the function works out whose length passes a 64-bit integer's
          * seconds, as Neo4j fails it, writes a duration's parts to 19 digits, and works its months out in numeric, never a
-         * double (drivine-cypher-spec#498).
+         * double (drivine-cypher-spec#498); 16 names the lowercased copy of a property held under a `$` escape for the user's
+         * name, `__drivine.lower.$mail` for `$$mail`, as each lookup and the ignore-case index read it (drivine-cypher-spec#355).
          */
-        const val VERSION = "drivine:15"
+        const val VERSION = "drivine:16"
 
         /** The function the store of the graph [graph] keeps that works out a temporal value's sort key: see [temporalKey]. */
         fun temporalKeyName(graph: String) = "${graph}_temporal_key"

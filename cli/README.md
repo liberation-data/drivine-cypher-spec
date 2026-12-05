@@ -109,12 +109,15 @@ Flags and environment variables override the profile, key by key. So `DRIVINE_PA
 | `-g GRAPH`, `--graph GRAPH` | The graph: see [The database and the graph](#the-database-and-the-graph). |
 | `-u USER`, `--user USER`, `--username USER` | The user: see [The user and the password](#the-user-and-the-password). |
 | `--profile NAME` | The profile to connect with: see [Profiles](#profiles). |
-| `-P PARAM`, `--param PARAM` | A parameter: see [Parameters](#parameters). It may be given more than once. |
-| `--format FORMAT` | `auto`, `table`, `plain`, `json` or `csv`. The default is `auto`. See [Output](#output). |
+| `-P PARAM`, `--param PARAM` | A parameter: see [Parameters](#parameters). It may be given more than once. With `--export`, it binds a `$name` in `--export-where`. |
+| `--format FORMAT` | `auto`, `table`, `plain`, `json` or `csv`. The default is `auto`. See [Output](#output). With `--export`, a bad invocation: see [Exporting](#exporting). |
 | `--sample-rows N` | For `table`, the number of rows sampled to size its columns: see [Output](#output). The default is 1000. N is a whole number, 1 or more: any other is a bad value. |
 | `--wrap {true,false}` | For `table`, whether a value wider than its column wraps onto lines of its own, or is cut: see [Output](#output). The default is `true`. Any value but `true` or `false` is a bad value. |
-| `--continue` | Keeps going past a failed statement or command: see [Failures and exit codes](#failures-and-exit-codes). |
+| `--continue` | Keeps going past a failed statement or command: see [Failures and exit codes](#failures-and-exit-codes). With `--export`, a bad invocation: see [Exporting](#exporting). |
 | `--explain`, `--explain=sql`, `--explain=plan` | Prints what each statement would run, and runs none: see [Explaining](#explaining). |
+| `--export` | Writes the graph as Cypher, as `apoc.export.cypher` does, and runs no statement: see [Exporting](#exporting). |
+| `--export-where PREDICATE` | With `--export`, the nodes to write: those `n` for which the Cypher predicate is true. An empty value, or one of spaces alone, is a bad value. |
+| `-o FILE`, `--output FILE` | With `--export`, the file to write it to, in place of stdout. An empty value is a bad value. |
 | `--non-interactive` | No REPL, even on a terminal: see [The REPL](#the-repl). |
 | `--history FILE` | The REPL's history file, or `in-memory` or `disable`. The default is `~/.drivine/history`. Outside the REPL it is taken and does nothing. An empty value is a bad value. |
 | `--idle-timeout T` | Leaves the REPL after T without input (later: see [The REPL](#the-repl)), given as `<hours>h<minutes>m<seconds>s`, as in `1h30m`. |
@@ -261,6 +264,83 @@ A plan's text is the store's, and changes with its version and its data, so case
 
 **`PROFILE`**, which runs a statement and gives its plan with what each step did, comes later. Until then a statement that starts with `PROFILE` runs as the store runs it, and prints what the store gives.
 
+## Exporting
+
+`--export` writes the graph, or part of it, as Cypher in the shape `apoc.export.cypher` writes with `format: 'cypher-shell'`, `batchSize: 1000` and `useOptimizations: {type: 'UNWIND_BATCH', unwindBatchSize: 100}`, so `drivine -f` replays it onto any store, and cypher-shell onto Neo4j. It runs no statement: given with a statement, `-c`, `-f` or `--explain`, it is a bad invocation, and stdin isn't read. Given with `--format`, whatever its value, it is a bad invocation, with one line on stderr, `drivine: --format can't be given with --export, which always writes Cypher text.`; given with `--continue`, likewise, with `drivine: --continue can't be given with --export, which runs no statements.` `-P` and `--param` are taken, as [Parameters](#parameters) says: each is evaluated before the export, a `$name` in `--export-where` is bound to the parameter of that name as in a statement, and one that isn't set fails the predicate as it fails a statement. A `-P` whose expression fails fails the export, with exit code 1, whether or not `--export-where` uses it. The export goes to stdout, or with `-o FILE` (`--output FILE`) to the file, made or replaced; `-o` and `--export-where` without `--export` are bad invocations, and so is an `-o` file that can't be written, as one in a directory that doesn't exist.
+
+The shape below was recorded from APOC 2026.10.1 on Neo4j 2026.10.1, and the export differs from APOC's only where APOC's text depends on the store's own order or ids, loses an index or a name, or holds what only Neo4j reads: see [Where it differs from APOC](#where-it-differs-from-apoc).
+
+**What it holds.** Every node, or with `--export-where PREDICATE` each node `n` for which the Cypher predicate `PREDICATE` is true, as `n:Person AND n.managedBy = 'embabel'`; then each relationship both of whose ends it holds. Drivine's own nodes, the schema marker (`_DrivineSchema`) and the store's stamp (`DrivineStore`), are never held, nor is an index or a constraint on their labels or on `UNIQUE IMPORT LABEL`, as the one a replay leaves on Memgraph (see [Files](#files)), nor a node that still carries `UNIQUE IMPORT LABEL`, as one a replay cut short leaves. A node's stamp (`__drivine.stamp`) is held as its properties hold it, so a replay writes it back and the graph comes back as it was. An export that holds no node and no index or constraint, as an empty graph's with none, is empty: nothing at all is written, and an `-o` file is made or replaced empty.
+
+**Its order.** Texts are compared by their UTF-16 code units, here and wherever the export sorts. The nodes are ordered by their labels, sorted, compared as lists, name by name, a list before a longer one it begins, so a node with no labels comes first; then by the text of all their properties, the key (below) among them, written as one map as **Its values** says. Two nodes of the same labels and properties are ordered by the store's own ids, so where such nodes differ in their relationships, as two `:Tag` nodes with no properties tagging different nodes, which of them comes first, and so their places and the relationships' order, can differ from store to store and from one export to the next: the text then differs only in those places and that order, and replays to the same graph. A total order that no store's ids decide would need a canonical form of the graph, which costs far more than an export should; a node with a property of its own that no other node of its labels shares, as an id, never ties. A node's place is its index in that order, from 0. The relationships are ordered by their start's place, their type, their end's place and the text of their properties written as a map.
+
+**Its shape.** Four parts, in that order, their statements in transactions that `:begin` and `:commit` open and close, each on a line of its own, and every line ending in `\n`:
+
+1. **The schema.** One `:begin`, then a line for each item, then `:commit`:
+   - first, for each full-text and vector index the store has (on a label a held node carries, with `--export-where`), a comment on its own line, `// not exported: full-text index doc_text on Doc(text); make it again after the import` or `// not exported: vector index doc_embedding on Doc(embedding); make it again after the import`, the index's name (see **Its names**), its labels joined by `|` and its properties by `, `, in the order the index lists them, each as it is, with no backticks; the comments are sorted by their text. APOC writes these indexes as `CREATE FULLTEXT INDEX …` and `CREATE VECTOR INDEX …`, the latter with no dimensions or similarity function, and a store's own DDL for them doesn't replay through Neo4j's, so the export names them rather than write them, and the import loses no index unknowingly;
+   - then each range index on one property of a label, with no name, as `CREATE RANGE INDEX FOR (n:Movie) ON (n.title);`, sorted by their text, but for one on the label and property of a uniqueness constraint, as Neo4j makes for each, which the constraint makes again;
+   - then each uniqueness constraint on one property of a label, with its name (see **Its names**), as `CREATE CONSTRAINT person_name FOR (node:Person) REQUIRE (node.name) IS UNIQUE;`, sorted by their text;
+   - last, where any node is written by its place, ``CREATE CONSTRAINT UNIQUE_IMPORT_NAME FOR (node:`UNIQUE IMPORT LABEL`) REQUIRE (node.`UNIQUE IMPORT ID`) IS UNIQUE;``.
+
+   A whole graph's export holds every such index and constraint the store has; `--export-where`'s, those on a label a held node carries. Other indexes and constraints, as those on a relationship type or on two properties, aren't written. A store that lists no such item gives the import constraint alone. After the part's `:commit`, outside any transaction, comes `CALL db.awaitIndexes(300);`: always for a whole graph, and for `--export-where` only where the part holds a comment, an index or a constraint besides the import constraint. A part with nothing to hold isn't written.
+2. **The nodes.** Taken in their order, in transactions of up to 1000 nodes, each its own `:begin` and `:commit`. Within one, the nodes are gathered into groups of the same labels and the same key property (below), or none, the groups in the order of their first node, and each group is written in `UNWIND` statements of up to 100 nodes, over two lines:
+
+   ```
+   UNWIND [{_id:0, properties:{born:1964, name:"Bob"}}, {_id:1, properties:{}}] AS row
+   CREATE (n:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row._id}) SET n += row.properties SET n:Actor:Person;
+   ```
+
+   `_id` is the node's place. A node with no labels has no ` SET n:…`. A node that carries a label with a uniqueness constraint on one property, and has that property, is written by that property, its key, instead of its place, as APOC writes it, and the key is left out of its `properties`. Where it carries two such labels, which no case holds, the first of them, sorted, gives the key, for its row, its `CREATE` and its relationships' `MATCH`; where one label has two such constraints, the one on the first property, sorted, gives it. Its other labels, sorted, follow `SET n:`:
+
+   ```
+   UNWIND [{name:"Ada", properties:{}}, {name:"Bob", properties:{}}] AS row
+   CREATE (n:Person{name: row.name}) SET n += row.properties;
+   ```
+3. **The relationships.** Likewise in transactions of up to 1000, gathered into groups of the same type and, at each end, the same labels, the node's own and not those it is matched by, and the same key, or none, in `UNWIND` statements of up to 100, over four lines, each end matched as it was written:
+
+   ```
+   UNWIND [{start: {_id:3}, end: {_id:1}, properties:{stars:5}}] AS row
+   MATCH (start:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.start._id})
+   MATCH (end:`UNIQUE IMPORT LABEL`{`UNIQUE IMPORT ID`: row.end._id})
+   CREATE (start)-[r:LIKES]->(end) SET r += row.properties;
+   ```
+
+   An end written by its key is `{name:"Ada"}` in the row, matched by `MATCH (start:Person{name: row.start.name})`.
+4. **The cleanup**, where any node is written by its place: ``MATCH (n:`UNIQUE IMPORT LABEL`)  WITH n LIMIT 1000 REMOVE n:`UNIQUE IMPORT LABEL` REMOVE n.`UNIQUE IMPORT ID`;``, with two spaces before `WITH`, as APOC writes it, in a transaction of its own, once for each 1000 such nodes or part of 1000; then `DROP CONSTRAINT UNIQUE_IMPORT_NAME;` in a transaction of its own.
+
+**Its names.** An index or a constraint is written with the name it was made with. On Neo4j that is its name, but for one Neo4j made itself, as it does for a statement that gives none: `constraint_` or `index_` and hex digits, as `constraint_43bf92ef`. On a SQL store, whose record of the item has the schema API's name, it is the first of the record's aliases, the names its statements gave it (see `schema.yaml`), sorted, or the record's name where it has none. Memgraph keeps no name for a constraint. An item with no such name is written with the name the schema API gives it, its label, its properties and its kind's `unique`, `fulltext` or `vector` joined by `_`, as `Person_name_unique` and `` `Odd Label_a key_unique` ``, so a constraint made with no name is written alike from every store. Two such names can be the same, as label `A_b` with property `c` and label `A` with property `b_c` both give `A_b_c_unique`; what the export writes and replays then is undefined, and no case holds it. APOC writes the name Neo4j made.
+
+**Its values.** A map is written `{key:value, …}`, with no space after a key's `:` and `, ` between entries, but for a relationship's row, whose `start: ` and `end: ` have one, as above. A node's and a relationship's properties are written sorted by their keys, by their UTF-16 code units. A map value, where a store holds one, is written with its keys sorted likewise; a row's own keys, `_id` or the key, `start`, `end` and `properties`, keep the order shown above. A key, a label, a type and a constraint's name are written as they are where they are a Java identifier with no `$` in it, as Java 21's `SourceVersion.isIdentifier` reads one, so `born`, `_under`, `ünï` and a keyword as `class` are, and in backticks otherwise, as `` `__drivine.stamp` ``, `` `key with space` `` and `` `1digit` ``, each backtick in one doubled and nothing else changed. A value is written as a Cypher literal, as APOC writes it:
+
+- a text in `"…"`, `""` when empty, with only `\` written `\\`, `"` written `\"`, and a line feed, a carriage return and a tab written `\n`, `\r` and `\t`: every other character is written as it is, `'`, U+2028 and other control characters among them;
+- a whole number as it is, past 2^53 too;
+- a float as Java's `Double.toString` writes it, as `plain` prints one (`2.0`, `1.0E10`, `1.0E-7`, `0.30000000000000004`, `-0.0`), and NaN and the infinities as `NaN`, `Infinity` and `-Infinity`, which Neo4j's Cypher reads as floats;
+- a truth value as `true` or `false`, and a list as `[1.5, 2.0]`, `, ` between its items, each written as its own kind is, a list of mixed kinds too, as `[1, "a", 2.0]`, and `[]` when empty;
+- a temporal value as its function of its ISO 8601 text in `'…'`: `date('2024-02-29')`, `localtime('01:02:03.5')`, `time('12:34:56+01:00')`, `localdatetime('2024-02-29T12:00:00')`, `datetime('2024-02-29T12:34:56.789+05:30')`, `datetime('2024-02-29T12:00:00Z')` and `duration('P1Y2M')`. Unlike `plain`, a time's seconds are always written, `00` too, and its fraction with as few digits as hold it; a year before 1 or past 9999 is written with its sign, as `date('-0001-01-01')` and `date('+10000-01-01')`; a datetime of a named zone is written with its offset and its zone, as `datetime('2024-02-29T12:00:00+01:00[Europe/Berlin]')`; and a duration is written as `plain` prints one (`P1Y2M`, `P14D`, `P-1Y`, `P1DT12H`, `PT0S`).
+
+**The same on every store.** The export of a graph is the same text, byte for byte, from every store that holds it. What a store holds differently stays different: Neo4j keeps `-0.0` where the SQL stores hold `0.0`; NaN and the infinities are held only where `writes.yaml` ("NaN and the infinities written") says, so not on Postgres, and not NaN on SQLite; Neo4j keeps a datetime of a named zone, which a SQL store refuses to replay; Memgraph and FalkorDB hold fewer temporal kinds and less of a second (see `results.yaml`). An export of such a value replays onto the stores that hold it.
+
+### Where it differs from APOC
+
+APOC's text holds things that depend on the store, so two exports of one graph from two stores, or from one store before and after a replay, would differ. Where they do, the export writes one order instead; where APOC's text loses a name or an index, or holds what only Neo4j reads, the export writes what the table says; and it is otherwise APOC's text:
+
+| APOC writes | The export writes |
+|---|---|
+| A node's internal id as its `_id`. | Its place, so the ids are 0, 1, 2… on every store, with gaps only where a node is written by its key. |
+| A transaction's groups in a hash map's order. | The groups in the order of their first node or relationship. |
+| A node's and a relationship's properties in the order the store gives them. | Sorted by their keys. |
+| A node's labels after `SET n:` in a hash set's order. | Sorted. |
+| Constraints in the order the store gives them. | Sorted by their text, as APOC sorts the indexes. |
+| The name Neo4j made for an index or a constraint made with none, as `constraint_43bf92ef`. | The schema API's name, as **Its names** says, which every store gives alike. |
+| Full-text and vector indexes as statements. | A comment naming each, as **The schema** says. |
+| Every other index and constraint but the token lookup indexes, and a node of a label with a node key or a uniqueness constraint on two properties written by those. | Range indexes and uniqueness constraints on one property of a label alone, and such a node written by its place, unless another label gives it a key. |
+| For a node of two labels with uniqueness constraints, both keys in its row, and the label from a hash map's order in its `CREATE` and its relationships' `MATCH`. | The first of the labels, sorted, and its key alone, everywhere. |
+| A name in backticks with `\n`, `\t`, `\u0060` and other escapes in it turned into what they stand for, a pair of backticks left as it is and `\\` made `\`, so it comes back changed. | Each backtick doubled and nothing else changed, so the name comes back as it was. |
+
+Replayed onto Neo4j with cypher-shell, an export gives the same graph, and an export of that gives the same text again, but for the comments, since the indexes they name weren't made. That was recorded with APOC's own export of the replayed graph, ordered as this table says.
+
+**Failures.** A predicate that fails, a `-P` whose expression fails, or a store that fails a read, fails the export as a statement fails, with exit code 1, and leaves `-o`'s file as it was; a store that can't be reached exits with 3.
+
 ## Failures and exit codes
 
 **Stopping.** By default, the CLI stops at the first statement or command that fails. With `--continue`, it runs everything and reports each failure as it comes.
@@ -271,7 +351,7 @@ A plan's text is the store's, and changes with its version and its data, so case
 |---|---|
 | 0 | Everything ran. |
 | 1 | A statement or a command failed. |
-| 2 | The invocation is wrong: an unknown or refused flag, a bad value, two inputs, no address, a `-f` file that can't be read, a bad profile. Nothing ran. The invocation is checked before the CLI connects, so it exits with 2, not 3, where the store can't be reached too. |
+| 2 | The invocation is wrong: an unknown or refused flag, a bad value, two inputs, two flags that can't be given together, as `--export` with `--format`, `--continue` or a statement, no address, a `-f` file that can't be read, an `-o` file that can't be written, a bad profile. Nothing ran. The invocation is checked before the CLI connects, so it exits with 2, not 3, where the store can't be reached too. |
 | 3 | The store can't be reached, or it refused the user and password. Nothing ran. |
 
 Once connected, the REPL exits as [The REPL](#the-repl) says, not by this table, except that a `-P` whose expression fails exits with 1, as [Parameters](#parameters) says, before the REPL prints its starting lines.
@@ -318,7 +398,7 @@ The cases marked `mode: cypher-shell` are the mode's tests. Each also marked `cy
 
 ## Cases
 
-`cli.yaml` holds the cases each build runs. A runner runs each one against every store the case names, giving the CLI that store's address and credentials. The address goes in `-a`, in its store's own scheme, as `memgraph://` for Memgraph, since a `bolt://` one with no `--type` is Neo4j, and the credentials in `DRIVINE_USER` and `DRIVINE_PASSWORD`, each unless the case gives that variable itself, even as null. In `args`, `env` and the texts of `files`, `$user` and `$password` stand for the store's. The runner empties the graph before each case, and runs each case in an empty directory of its own, with `HOME` another empty directory, and with no `DRIVINE_` or `NEO4J_` variable set but those it gives. It skips a case marked `mode: cypher-shell` until the [compatibility mode](#cypher-shell-compatibility-later) exists.
+`cli.yaml` holds the cases each build runs. A runner runs each one against every store the case names, giving the CLI that store's address and credentials. The address goes in `-a`, in its store's own scheme, as `memgraph://` for Memgraph, since a `bolt://` one with no `--type` is Neo4j, and the credentials in `DRIVINE_USER` and `DRIVINE_PASSWORD`, each unless the case gives that variable itself, even as null. In `args`, `env` and the texts of `files`, `$user` and `$password` stand for the store's. The runner empties the graph before each case, and its indexes and constraints with it, so a case's `before` runs start from an empty store, and runs each case in an empty directory of its own, with `HOME` another empty directory, and with no `DRIVINE_` or `NEO4J_` variable set but those it gives. It skips a case marked `mode: cypher-shell` until the [compatibility mode](#cypher-shell-compatibility-later) exists.
 
 A store in `only` and `except` is `neo4j`, `memgraph`, `falkordb`, `postgres`, `oracle` or `sqlite`: the CLI doesn't reach Neptune. `graph` names the first three, and `sql` the last three.
 
@@ -338,9 +418,11 @@ A store in `only` and `except` is `neo4j`, `memgraph`, `falkordb`, `postgres`, `
 | `stdin` | Text fed to stdin. With no `stdin`, stdin is empty. Either way it isn't a terminal. |
 | `files` | Files written into the run's own empty directory before the CLI runs, by name. Each is its text, or a map of its `text` and its `mode`, in octal, as in `{text: "…", mode: "600"}`. A file is written with mode 0644, which others can read, unless it gives a `mode`. |
 | `env` | Environment variables set for the run. A variable the case gives as null is unset. |
+| `before` | Runs of the CLI before the case's own, in order, each a list of its arguments as `args` is, against the same store, in the same directory and with the same `env`, and with empty stdin. Each must exit with 0, and what it prints isn't checked. A case seeds the graph that it reads so, as an `--export` case does with `["-f", "seed.cypher"]`. |
 | `stdout` | What stdout must be, exactly. A case with neither `stdout` nor `stdoutLines` doesn't check stdout. |
 | `stdoutLines` | Regular expressions that stdout's lines must match in order, each found anywhere in its line unless `^` and `$` anchor it, each a line after the one the expression before it matched. The lines between them aren't checked. |
 | `stderr` | Text stderr must contain. |
+| `written` | Files the run must leave in its directory, by name, each its text exactly, as `-o` writes one. |
 | `exit` | The exit code. |
 | `store` | `false` for a case that runs with no store, where the runner gives no address. |
 | `only`, `except` | The stores it runs on, or doesn't, as in the spec's other files. |
@@ -351,4 +433,4 @@ A store in `only` and `except` is `neo4j`, `memgraph`, `falkordb`, `postgres`, `
 
 Lines of `table`'s timing line are taken out of stdout before it is compared.
 
-`.github/scripts/cli-cases-check.py`, which CI runs on every change to `cli/`, checks the cases against this section without a CLI or a store. The file must be YAML, with no key twice in one map, whose `cases` each have a unique `name`, their `args` and an `exit`, and only the keys the table above names. `only`, `except` and `os` must name what they're allowed to. `stdin`, `stdout`, `stderr`, `description` and `note` must be texts, and `stdoutLines` a list of texts. The keys whose values the table gives exactly, as `files`, `env`, `store`, `cypherShell` and `mode`, must have them. Where a case runs with `--format json`, and with no `--explain` in any of its forms, `--help`, `--version` or `--driver-version`, and no `:params`, `:help` or statement that starts with `EXPLAIN` in its Cypher, stdin or files, which print something else to stdout, each line of its `stdout` must be one JSON object of `columns` and `rows`, and its `stdout` must end in a line break.
+`.github/scripts/cli-cases-check.py`, which CI runs on every change to `cli/`, checks the cases against this section without a CLI or a store. The file must be YAML, with no key twice in one map, whose `cases` each have a unique `name`, their `args` and an `exit`, and only the keys the table above names. `only`, `except` and `os` must name what they're allowed to. `stdin`, `stdout`, `stderr`, `description` and `note` must be texts, and `stdoutLines` a list of texts. `before` must be a list of lists of texts, and `written` a map of names to texts. The keys whose values the table gives exactly, as `files`, `env`, `store`, `cypherShell` and `mode`, must have them. Where a case runs with `--format json`, and with no `--explain` in any of its forms, `--help`, `--version` or `--driver-version`, and no `:params`, `:help` or statement that starts with `EXPLAIN` in its Cypher, stdin or files, which print something else to stdout, each line of its `stdout` must be one JSON object of `columns` and `rows`, and its `stdout` must end in a line break.

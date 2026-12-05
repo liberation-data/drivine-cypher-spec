@@ -190,6 +190,23 @@ refused "a mode the README doesn't name" "cases:
 $ok
     mode: default" "\`mode\` is only ever \"cypher-shell\""
 
+passes "a case that seeds its graph with before runs and checks a file it writes" "cases:
+$ok
+    before: [[\"-f\", \"seed.cypher\"], [\"-c\", \"RETURN 1\"]]
+    written: {\"out.cypher\": \"x\\n\"}"
+refused "before as a list of texts, not of runs" "cases:
+$ok
+    before: [\"-f\", \"seed.cypher\"]" "\`before\` is a list of runs, each a list of texts"
+refused "a before run holding a number" "cases:
+$ok
+    before: [[\"-f\", 1]]" "\`before\` is a list of runs, each a list of texts"
+refused "written as a list" "cases:
+$ok
+    written: [\"out.cypher\"]" "\`written\` maps each name to its text"
+refused "a written file whose text is null" "cases:
+$ok
+    written: {\"out.cypher\": null}" "\`written\` maps each name to its text"
+
 # Whatever the check can't read is a finding about the file, not a traceback: a README that isn't UTF-8 is one such input.
 printf '%s\n' "cases:
 $ok" > "$root/cases.yaml"

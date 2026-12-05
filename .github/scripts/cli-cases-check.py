@@ -8,7 +8,7 @@ Checks the drivine CLI's cases, cli/cli.yaml, against what cli/README.md says a 
 - `only` and `except` name stores the README names, or `graph` and `sql`; `os` names linux, macos or windows;
 - `stdin`, `stdout`, `stderr`, `description` and `note` are texts, and `stdoutLines` a list of texts;
 - `files` maps each name to its text, or to a map of its `text` and an octal `mode`; `env` maps each name to a text or
-  null; `store` is only ever false, `cypherShell` only ever true, and `mode` only ever cypher-shell;
+  null; `before` is a list of runs, each a list of texts; `written` maps each name to a text; `store` is only ever false, `cypherShell` only ever true, and `mode` only ever cypher-shell;
 - where a case runs with `--format json`, and with no `--explain` in any of its forms, `--help`, `--version` or
   `--driver-version`, and no `:params`, `:help` or statement that starts with `EXPLAIN` in its args' Cypher, its stdin
   or its files, which print something else to stdout, each line of
@@ -156,6 +156,14 @@ def problems(cases_text, readme_text):
         files = case.get("files", {})
         if not isinstance(files, dict) or not all(isinstance(f, str) and a_file(t) for f, t in files.items()):
             found.append(f"{label}: `files` maps each name to its text, or to a map of its `text` and an octal `mode`")
+        before = case.get("before", [])
+        if not isinstance(before, list) or not all(
+                isinstance(run, list) and all(isinstance(a, str) for a in run) for run in before):
+            found.append(f"{label}: `before` is a list of runs, each a list of texts")
+        written = case.get("written", {})
+        if not isinstance(written, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in written.items()):
+            found.append(f"{label}: `written` maps each name to its text")
         env = case.get("env", {})
         if not isinstance(env, dict) or not all(
                 isinstance(k, str) and (v is None or isinstance(v, str)) for k, v in env.items()):
