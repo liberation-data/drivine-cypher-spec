@@ -725,6 +725,8 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     override fun storedArithmeticCalled(sql: String) = "$storedArithmetic(" in sql
 
+    override val elementsOfJsonNull get() = true
+
     /** Kept apart by `OFFSET 0`, which Postgres merges no subquery past, as [boundSelect] keeps its own. */
     override fun fenced(query: String) = "SELECT * FROM (\n${indent(query)}\n) kept OFFSET 0"
 

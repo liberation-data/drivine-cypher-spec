@@ -25,7 +25,9 @@ import org.drivine.schema.UniquenessConstraintSpec
 import org.drivine.schema.VectorIndexSpec
 import org.drivine.schema.made
 import org.drivine.cypher.store.IdSql
+import org.drivine.cypher.store.LowerCopies
 import org.drivine.cypher.store.PostgresSql
+import org.drivine.cypher.store.ValueLayout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -561,6 +563,26 @@ class StoreDdlTest {
         assertEquals(3, ddl.split(unlinkRead).size, "an unlink reads a temporal target's id as its v:\n$ddl")
         val marked = "CASE WHEN jsonb_typeof(t.props -> (v_shape ->> 'key')) = 'string' THEN '${IdSql.TEXT_MARK}' || (t.props ->> (v_shape ->> 'key')) ELSE $unlinkRead END"
         assertEquals(3, ddl.split(marked).size, "an unlink marks a text target's id:\n$ddl")
+    }
+
+    /**
+     * `<graph>_lowered` reads each key as the properties hold it and names the copy for the user's name,
+     * `LowerCopies.of(ValueLayout.unescape(held))`, as each lookup and the ignore-case index read it (drivine-cypher-spec#355).
+     */
+    @Test
+    fun postgresLoweredNamesTheCopyForTheUsersName() {
+        val ddl = PostgresDdl(graph).writes.ddl.joinToString("\n")
+        val copy = "v_copy := '${LowerCopies.PREFIX}' || CASE WHEN left(v_key, 2) = '\$\$' THEN substr(v_key, 2) ELSE v_key END;"
+        assertTrue(copy in ddl, "the copy is named for the user's name:\n$ddl")
+        assertTrue("jsonb_build_object(v_copy, lower(v_props ->> v_key))" in ddl && "v_props - v_copy;" in ddl, ddl)
+        // The CASE, as Kotlin: ValueLayout.unescape. A key of one `$` alone, drivine4j's until its port, is named as it is.
+        fun sqlCopy(key: String) = LowerCopies.PREFIX + if (key.take(2) == "\$\$") key.drop(1) else key
+        for (user in listOf("mail", "\$mail", "\$\$x", "\$", "")) {
+            val held = ValueLayout.escape(user)
+            assertEquals(LowerCopies.of(user), sqlCopy(held), held)
+            assertEquals(LowerCopies.of(ValueLayout.unescape(held)), sqlCopy(held), held)
+        }
+        assertEquals(LowerCopies.of("\$mail"), sqlCopy("\$mail"), "a key of one \$ alone")
     }
 
     @Test

@@ -16,6 +16,7 @@ import org.drivine.cypher.sql.Temporal
 import org.drivine.cypher.sql.TemporalArithmeticFunction
 import org.drivine.cypher.sql.Temporals
 import org.drivine.cypher.store.SqliteCypherValues
+import org.drivine.cypher.store.SqliteFunctions
 import org.drivine.cypher.store.SqliteTimestamps
 import org.drivine.cypher.store.ValueLayout
 
@@ -31,8 +32,9 @@ import org.drivine.cypher.store.ValueLayout
  *
  * x and y are JSON texts, or SQL numbers. Either null, SQL's or JSON's, or an empty text, gives null. A pair of kinds Cypher has
  * no arithmetic of fails by name ([TemporalArithmeticFunction.UNDEFINED]), as does a date or a moment with a date whose year is past
- * 9999 or before -9999 ([Temporals.LONG_YEAR]), which the inline SQL refuses as it writes the moment. The answer is the tag the arithmetic makes, as
- * JSON text.
+ * 9999 or before -9999 ([Temporals.LONG_YEAR]), which the inline SQL refuses as it writes the moment, and a duration whose length passes
+ * a Long, or one scaled whose nanoseconds of the second do ([Temporals.PAST_LONG]), as the inline SQL fails it (#498). The answer is the tag
+ * the arithmetic makes, as JSON text.
  */
 internal object HostTemporalArithmetic {
 
@@ -55,6 +57,30 @@ internal object HostTemporalArithmetic {
             else -> return result.error("${TemporalArithmeticFunction.UNDEFINED} $operator, ${x.word} and ${y.word}")
         }
         result.text(CypherJson.writeValueAsString(ValueLayout.tag(kind, v)))
+    }
+
+    /**
+     * `drivine_temporal('duration', field, number, …)`: the canonical text of the duration of the fields, each a name of Cypher's
+     * (`years`, `quarters`, `months`, `weeks`, `days`, `hours`, `minutes`, `seconds`, `milliseconds`, `microseconds`,
+     * `nanoseconds`) then its number, a whole number or a finite float, the float read as `Double.toString` writes it, as the
+     * compiler reads one the statement writes, worked out exactly in decimals as `Temporals.durationOfFields` works out a map the
+     * statement writes. Only the duration made is checked, failing by name where
+     * its length passes a Long ([Temporals.PAST_LONG]), never a sum of some of its fields on the way, so `{seconds:
+     * 9223372036854775807, hours: 1, minutes: -60}` is taken, as Neo4j takes it (#498). SQLite's whole numbers overflow to floats
+     * past a Long, so its SQL can't. A name of no field, one named twice, and a number that is a text, NaN or an infinity fail,
+     * naming it: no map has them.
+     */
+    fun duration(args: HostArgs, count: Int, result: HostResult) {
+        require(count % 2 == 1) { "${SqliteFunctions.TEMPORAL}('duration', …) takes a number after each field's name, not ${count - 1} arguments." }
+        val fields = mutableMapOf<String, BigDecimal>()
+        for (i in 1 until count step 2) {
+            val name = args.text(i)!!
+            require(name in Temporals.DURATION_FIELDS) { "${SqliteFunctions.TEMPORAL}('duration', …) has no field $name." }
+            require(name !in fields) { "${SqliteFunctions.TEMPORAL}('duration', …) names $name twice." }
+            val number = if (args.type(i + 1) == SqlType.INTEGER || args.type(i + 1) == SqlType.FLOAT) side(args, i + 1)?.number else null
+            fields[name] = number ?: throw IllegalArgumentException("${SqliteFunctions.TEMPORAL}('duration', …) takes a number of $name.")
+        }
+        result.text(held(Temporals.durationOfFields(fields)))
     }
 
     private val Temporal?.moment get() = this != null && this != Temporal.DURATION
@@ -196,20 +222,36 @@ internal object HostTemporalArithmetic {
         val (m1, d1, s1) = Temporals.durationParts(x.v!!)
         val (m2, d2, s2) = Temporals.durationParts(y.v!!)
         val k = BigDecimal.fromInt(sign)
-        return Temporals.durationText(m1 + m2 * k, d1 + d2 * k, s1 + s2 * k, PLACES)
+        return held(Temporals.durationText(m1 + m2 * k, d1 + d2 * k, s1 + s2 * k, PLACES))
+    }
+
+    /**
+     * The duration text [text], or the statement failing by name where its length passes a Long ([Temporals.pastLongLength]), or
+     * where one of [scaled], the whole seconds and the nanoseconds of the second of a duration scaled ([partsOf]), does: Neo4j
+     * fails such a duration as it is made, and scales each part of one on its own, so fails a part that overflows (#498).
+     */
+    private fun held(text: String, scaled: List<BigDecimal> = emptyList()): String {
+        val past = scaled.any { it > BigDecimal.fromLong(Long.MAX_VALUE) || it < BigDecimal.fromLong(Long.MIN_VALUE) }
+        if (past || Temporals.pastLongLength(text)) throw IllegalArgumentException("${Temporals.PAST_LONG} $text")
+        return text
+    }
+
+    /** The whole seconds, floored, and the nanoseconds of the second, 0 up to a second, of the seconds [seconds], as Neo4j holds a duration's. */
+    private fun partsOf(seconds: BigDecimal): List<BigDecimal> = seconds.roundToDigitPositionAfterDecimalPoint(0, RoundingMode.FLOOR).let { whole ->
+        listOf(whole, (seconds - whole) * BigDecimal.fromInt(1000000000))
     }
 
     /** The duration text of [duration] times [factor], as `Temporals.times` writes it: each part to nine places, as its `number` does. */
     private fun times(duration: Side, factor: BigDecimal): String {
         val (m, d, s) = Temporals.durationParts(duration.v!!)
-        return Temporals.durationText(m * factor, d * factor, s * factor, PLACES)
+        return held(Temporals.durationText(m * factor, d * factor, s * factor, PLACES), partsOf(s).map { it * factor })
     }
 
     /** The duration text of [duration] divided by [divisor], each part of it divided, as Cypher divides a duration; by zero it fails, in Neo4j's words, as the other stores fail. */
     private fun divided(duration: Side, divisor: BigDecimal): String {
         if (divisor.isZero()) throw IllegalArgumentException(SqliteCypherCompiler.BY_ZERO)
         val (m, d, s) = Temporals.durationParts(duration.v!!)
-        return Temporals.durationText(m.divide(divisor, QUOTIENT), d.divide(divisor, QUOTIENT), s.divide(divisor, QUOTIENT), PLACES)
+        return held(Temporals.durationText(m.divide(divisor, QUOTIENT), d.divide(divisor, QUOTIENT), s.divide(divisor, QUOTIENT), PLACES), partsOf(s).map { it.divide(divisor, QUOTIENT) })
     }
 
     /** The groups of [Temporal.DURATION] of its years, months, weeks, days, hours and minutes. */

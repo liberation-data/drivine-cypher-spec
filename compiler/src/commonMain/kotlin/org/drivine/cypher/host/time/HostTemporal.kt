@@ -50,6 +50,9 @@ internal object HostTemporal {
      * - `seconds_between(from, to)` and `nanos_between(from, to)`: `Duration.between`'s seconds, floored, and the
      *   nanoseconds past them, 0 to 999,999,999, exact over the whole range.
      * - `truncate(timestamp, unit)`: to one of [TemporalSql.UNITS].
+     * - `duration(field, number, …)`: the canonical text of the duration of the fields, each named as Cypher's map names it
+     *   (`days`, `seconds`…), worked out exactly in decimals, failing by name where its length passes a Long: see
+     *   [HostTemporalArithmetic.duration].
      *
      * A count is read as drivine4j's `whole` reads it: a whole number as it is, anything else as a decimal text rounded
      * half away from zero, wrapping past a long's range.
@@ -89,6 +92,7 @@ internal object HostTemporal {
             "seconds_between" -> result.long(JavaTime.between(clock(1), clock(2)).first)
             "nanos_between" -> result.long(JavaTime.between(clock(1), clock(2)).second)
             "truncate" -> result.text(write(truncate(clock(1), arg(2))))
+            "duration" -> HostTemporalArithmetic.duration(args, count, result)
             else -> throw IllegalArgumentException("${SqliteFunctions.TEMPORAL} has no operation $operation.")
         }
     }

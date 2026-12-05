@@ -29,6 +29,11 @@ class HostCheckTest {
             assertFailsWith<IllegalStateException> { HostCheck.verify(other) }.message,
         )
         assertFailsWith<IllegalStateException> { HostCheck.verify(0) }
+        // A host whose functions are the version before, which lacks a form the compiled SQL calls.
+        assertEquals(
+            "SQLite's drivine_ functions are version ${SqliteFunctions.HOST_VERSION - 1}, the compiler needs ${SqliteFunctions.HOST_VERSION}: register the module's host functions",
+            assertFailsWith<IllegalStateException> { HostCheck.verify(SqliteFunctions.HOST_VERSION - 1L) }.message,
+        )
     }
 
     @Test
