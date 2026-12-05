@@ -8,6 +8,7 @@ import org.antlr.v4.kotlinruntime.RecognitionException
 import org.antlr.v4.kotlinruntime.Recognizer
 import org.antlr.v4.kotlinruntime.atn.PredictionMode
 import org.antlr.v4.kotlinruntime.misc.ParseCancellationException
+import org.antlr.v4.kotlinruntime.tree.ParseTree
 import org.antlr.v4.kotlinruntime.tree.TerminalNode
 import org.drivine.cypher.CompilerException
 import org.drivine.cypher.ast.Clause
@@ -240,7 +241,7 @@ object CypherReader {
                 SetItem.Property(variable, key, expression(item.oC_Expression()!!))
             }
             item.oC_NodeLabels() != null -> SetItem.Labels(name(item.oC_Variable()!!), labels(item.oC_NodeLabels()!!))
-            item.children!!.any { it.text == "+=" } -> SetItem.Add(name(item.oC_Variable()!!), expression(item.oC_Expression()!!))
+            item.children!!.any { it.isToken("+=") } -> SetItem.Add(name(item.oC_Variable()!!), expression(item.oC_Expression()!!))
             else -> SetItem.Replace(name(item.oC_Variable()!!), expression(item.oC_Expression()!!))
         }
     }
@@ -263,8 +264,8 @@ object CypherReader {
     private fun subquery(call: OC_SubqueryCallContext): Clause.Call = Clause.Call(
         call.OPTIONAL() != null,
         regular(call.oC_RegularQuery()),
-        imports = if (call.children!!.any { it.text == "(" }) call.oC_Variable().map(::name) else null,
-        importsAll = call.children!!.any { it.text == "*" },
+        imports = if (call.children!!.any { it.isToken("(") }) call.oC_Variable().map(::name) else null,
+        importsAll = call.children!!.any { it.isToken("*") },
     )
 
     private fun reading(context: OC_ReadingClauseContext): Clause = when {
@@ -288,7 +289,7 @@ object CypherReader {
         val items = context.oC_ProjectionItems()
         return Projection(
             distinct = context.DISTINCT() != null,
-            star = items.children!!.firstOrNull()?.text == "*",
+            star = items.children!!.firstOrNull()?.isToken("*") == true,
             // As Neo4j names them: an item a variable or a map projection is, unnamed, after its variable, `a` for `` `a` ``, so
             // `ORDER BY p.name` after `RETURN p {.name}, count(*)` reads the item.
             items = items.oC_ProjectionItem().map { item ->
@@ -386,9 +387,9 @@ object CypherReader {
      * braces with no bound in them, `{}`, and a least bound above the greatest, `{3,1}`, are refused.
      */
     private fun range(context: OC_PathQuantifierContext): RelationshipPattern.Range {
-        if (context.text == "+") return RelationshipPattern.Range(1, null)
-        if (context.text == "*") return RelationshipPattern.Range(0, null)
-        val comma = context.children!!.indexOfFirst { it.text == "," }
+        if (context.children!!.singleOrNull()?.isToken("+") == true) return RelationshipPattern.Range(1, null)
+        if (context.children!!.singleOrNull()?.isToken("*") == true) return RelationshipPattern.Range(0, null)
+        val comma = context.children!!.indexOfFirst { it.isToken(",") }
         if (comma < 0) {
             val bound = context.oC_IntegerLiteral().singleOrNull()?.let { integer(it).toInt() }
                 ?: throw CompilerException("A quantifier in braces has a bound in them, as in {2} or {1,3}.")
@@ -429,14 +430,14 @@ object CypherReader {
     /** `*`, `*2`, `*1..3`, `*..3`, `*2..`: a bare number is both bounds. */
     private fun range(context: OC_RangeLiteralContext): RelationshipPattern.Range {
         val bounds = context.oC_IntegerLiteral().map { integer(it).toInt() }
-        val dots = context.children!!.any { it.text == ".." }
+        val dots = context.children!!.any { it.isToken("..") }
         return when {
             !dots && bounds.size == 1 -> RelationshipPattern.Range(bounds[0], bounds[0])
             !dots -> RelationshipPattern.Range(null, null)
             bounds.size == 2 -> RelationshipPattern.Range(bounds[0], bounds[1])
             bounds.isEmpty() -> RelationshipPattern.Range(null, null)
             // One bound and the dots: before them it is the least, after them the most.
-            context.children!!.indexOfFirst { it.text == ".." } < context.children!!.indexOf(context.oC_IntegerLiteral(0)!!) ->
+            context.children!!.indexOfFirst { it.isToken("..") } < context.children!!.indexOf(context.oC_IntegerLiteral(0)!!) ->
                 RelationshipPattern.Range(null, bounds[0])
             else -> RelationshipPattern.Range(bounds[0], null)
         }
@@ -511,7 +512,7 @@ object CypherReader {
 
     private fun additive(context: OC_AddOrSubtractExpressionContext): Expression {
         val operands = context.oC_MultiplyDivideModuloExpression().map(::multiplicative)
-        val operators = context.children!!.filter { it.text == "+" || it.text == "-" }.map { it.text }
+        val operators = context.children!!.filter { it.isToken("+") || it.isToken("-") }.map { it.text }
         return operands.drop(1).zip(operators).fold(operands.first()) { left, (right, operator) ->
             Expression.Binary(if (operator == "+") Expression.Binary.Operator.ADD else Expression.Binary.Operator.SUBTRACT, left, right)
         }
@@ -519,7 +520,7 @@ object CypherReader {
 
     private fun multiplicative(context: OC_MultiplyDivideModuloExpressionContext): Expression {
         val operands = context.oC_PowerOfExpression().map(::power)
-        val operators = context.children!!.filter { it.text == "*" || it.text == "/" || it.text == "%" }.map { it.text }
+        val operators = context.children!!.filter { it.isToken("*") || it.isToken("/") || it.isToken("%") }.map { it.text }
         return operands.drop(1).zip(operators).fold(operands.first()) { left, (right, operator) ->
             val kind = when (operator) {
                 "*" -> Expression.Binary.Operator.MULTIPLY
@@ -534,7 +535,7 @@ object CypherReader {
         context.oC_UnaryAddOrSubtractExpression().map(::unary).reduce { a, b -> Expression.Binary(Expression.Binary.Operator.POWER, a, b) }
 
     private fun unary(context: OC_UnaryAddOrSubtractExpressionContext): Expression {
-        val negated = context.children!!.first().text == "-"
+        val negated = context.children!!.first().isToken("-")
         val written = context.oC_NonArithmeticOperatorExpression()
         // The least whole number, -9223372036854775808, is written negated: its digits alone are past the greatest.
         if (negated && written!!.childCount == 1) {
@@ -556,12 +557,12 @@ object CypherReader {
             result = when (child) {
                 is OC_PropertyLookupContext -> Expression.Property(result, key(child.oC_PropertyKeyName()!!))
                 is OC_ListOperatorExpressionContext -> {
-                    val dots = child.children!!.any { it.text == ".." }
+                    val dots = child.children!!.any { it.isToken("..") }
                     if (!dots) {
                         Expression.Index(result, expression(child.oC_Expression(0)!!))
                     } else {
                         // Which bound each expression is: before the dots, the start; after them, the end.
-                        val split = child.children!!.indexOfFirst { it.text == ".." }
+                        val split = child.children!!.indexOfFirst { it.isToken("..") }
                         val bounds = child.oC_Expression()
                         val from = bounds.firstOrNull { child.children!!.indexOf(it) < split }?.let(::expression)
                         val to = bounds.firstOrNull { child.children!!.indexOf(it) > split }?.let(::expression)
@@ -778,6 +779,13 @@ object CypherReader {
     }
 
     /** Cypher the compiler does not take: refused by name, so the caller is told what, and not that the SQL failed. */
+    /**
+     * Whether [this] is the token [text]. Only a terminal is tested: the text of a rule is rebuilt from its whole subtree
+     * each time it is read, so testing an operand's text at each level of precedence was most of the time a statement
+     * with a large literal took to read.
+     */
+    private fun ParseTree.isToken(text: String): Boolean = this is TerminalNode && this.text == text
+
     private fun refuse(construct: String): Nothing =
         throw CompilerException("$construct is Cypher, and is not compiled to SQL yet.")
 }
