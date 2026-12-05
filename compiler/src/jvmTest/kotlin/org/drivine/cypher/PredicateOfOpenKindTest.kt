@@ -61,6 +61,29 @@ class PredicateOfOpenKindTest {
     }
 
     @Test
+    fun `a value of open kind beside a truth value written keeps what it holds, its aggregate and its refusals`() {
+        SqliteStore().use { store ->
+            store.run("CREATE (:T {n: 1}), (:T {n: 5})")
+            // x AND true is x, a list that holds null among them, which no property holds, as SET n.w = r.l stores none (#555).
+            val rows = mapOf("rows" to listOf(mapOf("l" to listOf(1, null))))
+            for (written in listOf("r.l", "r.l AND true", "r.l OR false", "coalesce(r.l AND true, 1)")) {
+                val cypher = "UNWIND \$rows AS r MATCH (n:T) SET n.w = $written"
+                assertTrue(store.run(cypher, rows).startsWith("fails: [SQLITE_ERROR] SQL error or missing database (java.sql.SQLException: A property is"), cypher)
+            }
+            // An aggregate beside a truth value that decides is compiled as before, one row, as a constant in its place gave a row of each.
+            assertEquals("[false]", store.run("MATCH (n:T) RETURN max(n.n) AND false"))
+            assertEquals("[true]", store.run("MATCH (n:T) RETURN max(n.n) OR (true OR max(n.n))"))
+            assertEquals("[5]", store.run("MATCH (n:T) RETURN max(n.n) AND true"))
+            // x beside a truth value that decides is compiled for what Neo4j refuses in it when it plans the statement, and read by no row:
+            // a write it would fail for fails nothing, and a parameter it reads is bound only where the SQL reads it.
+            assertTrue(store.run("MATCH (n:T) RETURN coalesce(n.n, {a: 1} + 1) AND false").startsWith("fails: + of a map takes"))
+            assertEquals("[false, false]", store.run("MATCH (n:T) SET n.w = n.n[0] AND false RETURN n.w"))
+            assertEquals("[true]", store.run("RETURN coalesce(\$p, \$f) OR true", mapOf("p" to null, "f" to 1.5)))
+            assertEquals(emptyMap(), SqliteCypherCompiler("g").compile("RETURN coalesce(\$p, \$f) OR true", mapOf("p" to null, "f" to 1.5)).parameters)
+        }
+    }
+
+    @Test
     fun `a list or a map of open kind is read as Neo4j reads it`() {
         // A list is true where it holds an item, and a map true, an empty one too, as Neo4j 2026.10.2 reads them (#445).
         for ((cypher, expected) in listOf(

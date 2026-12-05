@@ -7911,16 +7911,35 @@ abstract class SqlCypherCompiler(
          * `NOT x`, and a side Neo4j types otherwise, which it reads as a condition or refuses (a list given, a sum, a number made).
          */
         private fun folded(binary: Expression.Binary, scope: Map<String, Value>): Value? {
-            val (truth, side) = writtenTruth(binary.left, scope)?.let { it to binary.right } ?: writtenTruth(binary.right, scope)?.let { it to binary.left } ?: return null
-            if (binary.operator == Operator.XOR && truth || writtenTruth(side, scope) != null || !plannedAsAny(side, scope)) return null
+            val (side, constant) = foldOf(binary, scope) ?: return null
             // A parameter given a float, a truth value or null is planned as any value too, as Neo4j plans `$f AND true` as $f.
             if (side !is Expression.Parameter) requireCondition(side, scope, binary.operator.name)
-            // `x AND false` and `x OR true` are the truth value written, `x AND true`, `x OR false` and `x XOR false` x.
-            if ((binary.operator == Operator.AND) != truth) return Value.Bool(if (truth) "TRUE" else "FALSE")
+            if (constant != null) {
+                // Compiled beside a constant too, for what Neo4j refuses in it when it plans the statement (`{a: 1} + 1`); no row
+                // reads it, so a test of a kind it reads in a statement that writes is dropped ([gathered]), and a parameter unbound.
+                gathered { expression(side, scope) }
+                parametersIn(side).forEach(parameters::mayLeaveUnread)
+                return Value.Bool(if (constant) "TRUE" else "FALSE")
+            }
             return when (val value = expression(side, scope)) {
                 is Value.Json -> value.copy(truth = true)
                 else -> value
             }
+        }
+
+        /**
+         * The side `x` of [binary] Neo4j plans it as ([folded]), and the truth value written in its place where that decides
+         * (`x AND false` is false, `x OR true` true), null where [binary] is `x` itself. Null where [binary] is compiled as
+         * before: no `AND`, `OR` or `XOR` folded so, and a side that aggregates beside a truth value that decides, as a constant
+         * in its place would read no aggregate, so a `RETURN` of it would give a row of each row it groups.
+         */
+        private fun foldOf(binary: Expression.Binary, scope: Map<String, Value>): Pair<Expression, Boolean?>? {
+            if (binary.operator != Operator.AND && binary.operator != Operator.OR && binary.operator != Operator.XOR) return null
+            val (truth, side) = writtenTruth(binary.left, scope)?.let { it to binary.right } ?: writtenTruth(binary.right, scope)?.let { it to binary.left } ?: return null
+            if (binary.operator == Operator.XOR && truth || writtenTruth(side, scope) != null || !plannedAsAny(side, scope)) return null
+            // `x AND false` and `x OR true` are the truth value written, `x AND true`, `x OR false` and `x XOR false` x.
+            if ((binary.operator == Operator.AND) == truth) return side to null
+            return if (contains(side, ::isAggregate)) null else side to truth
         }
 
         /**
@@ -7934,8 +7953,9 @@ abstract class SqlCypherCompiler(
             is Expression.Unary -> if (expression.operator == Expression.Unary.Operator.NOT) writtenTruth(expression.operand, scope)?.not() else null
             is Expression.Binary -> {
                 val (left, right) = writtenTruth(expression.left, scope) to writtenTruth(expression.right, scope)
-                // The side that decides, beside one of any kind: `false AND x` is false, `true OR x` true.
-                fun decides(truth: Boolean) = (left == truth && plannedAsAny(expression.right, scope)) || (right == truth && plannedAsAny(expression.left, scope))
+                // The side that decides, beside one of any kind that aggregates nothing ([foldOf]): `false AND x` is false, `true OR x` true.
+                fun beside(side: Expression) = plannedAsAny(side, scope) && !contains(side, ::isAggregate)
+                fun decides(truth: Boolean) = (left == truth && beside(expression.right)) || (right == truth && beside(expression.left))
                 when (expression.operator) {
                     Operator.AND -> if (left != null && right != null) left && right else false.takeIf { decides(false) }
                     Operator.OR -> if (left != null && right != null) left || right else true.takeIf { decides(true) }
@@ -7963,7 +7983,9 @@ abstract class SqlCypherCompiler(
                 is Expression.Variable -> (scope[subject.name] as? Value.Json)?.let { it.entries?.containsKey(expression.key) == true && !it.anyTyped } != true
                 else -> true
             }
-            is Expression.Parameter -> givenKind(expression, scope).let { it == null || it == Value.Known.FLOAT || it == Value.Known.BOOLEAN }
+            // Not a temporal value given, which Neo4j refuses as a condition when it plans the statement (#451).
+            is Expression.Parameter -> givenKind(expression, scope).let { it == null || it == Value.Known.FLOAT || it == Value.Known.BOOLEAN } &&
+                Temporal.ofValue(parameters.value(expression.name)) == null
             is Expression.Variable -> when (val value = scope[expression.name]) {
                 is Value.Bool -> true
                 is Value.Json -> value.known.let { it == null || it == Value.Known.BOOLEAN } && value.given !in UNCONDITIONAL_GIVEN &&
@@ -8497,8 +8519,10 @@ abstract class SqlCypherCompiler(
             is Expression.Exists, is Expression.Subquery, is Expression.Quantifier -> true
             is Expression.Parameter -> parameterTree(expression.name)?.isContainerNode != true
             is Expression.Variable -> scope[expression.name] is Value.Bool
-            // A sum is a list where either side is; every other operator gives a number, a text, a temporal value or a truth value.
-            is Expression.Binary -> expression.operator != Operator.ADD || (scalar(expression.left, scope) && scalar(expression.right, scope))
+            // A sum is a list where either side is, and so is `x AND true` of a list x ([foldOf]); every other operator gives a
+            // number, a text, a temporal value or a truth value.
+            is Expression.Binary -> foldOf(expression, scope)?.let { (side, constant) -> constant != null || scalar(side, scope) }
+                ?: (expression.operator != Operator.ADD || (scalar(expression.left, scope) && scalar(expression.right, scope)))
             is Expression.Function -> expression.name.lowercase() in SCALAR_FUNCTIONS
             else -> false
         }
@@ -8517,9 +8541,10 @@ abstract class SqlCypherCompiler(
                 ?: flat(expression.subject, scope)
             is Expression.ListLiteral -> expression.items.all { present(it) && flat(it, scope) }
             is Expression.MapLiteral -> expression.entries.all { (_, value) -> present(value) && flat(value, scope) }
-            // A list and an item that may be null are a list that holds it.
-            is Expression.Binary -> expression.operator != Operator.ADD || (flat(expression.left, scope) && flat(expression.right, scope) &&
-                (present(expression.left) || presentScalar(expression.right, scope)) && (present(expression.right) || presentScalar(expression.left, scope)))
+            // A list and an item that may be null are a list that holds it; `x AND true` is x ([foldOf]).
+            is Expression.Binary -> foldOf(expression, scope)?.let { (side, constant) -> constant != null || flat(side, scope) }
+                ?: (expression.operator != Operator.ADD || (flat(expression.left, scope) && flat(expression.right, scope) &&
+                    (present(expression.left) || presentScalar(expression.right, scope)) && (present(expression.right) || presentScalar(expression.left, scope))))
             is Expression.Index -> flat(expression.subject, scope)
             is Expression.Slice -> flat(expression.subject, scope)
             is Expression.Function -> expression.name.lowercase().let { name ->
