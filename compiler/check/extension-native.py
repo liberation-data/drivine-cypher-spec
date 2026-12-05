@@ -1,7 +1,9 @@
 """
 The SQLite extension's check: the shared library loaded by a real SQLite, apsw's, as a loadable extension, and its
 functions called through SQL; then drivine_compile and drivine_gc_collect called through ctypes from the same path, in
-the same process, so one image serves both.
+the same process, so one image serves both. First, in a process of its own, it checks the library stays loaded once the
+last connection that loaded it closes, and that connections loading, using and closing it in turn leave the process
+running (#351).
 
     python3 check/extension-native.py <libdrivinecypher.so|.dylib|.dll> <compiler version> [host.json]
 
