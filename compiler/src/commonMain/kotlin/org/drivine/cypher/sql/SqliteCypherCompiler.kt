@@ -247,11 +247,17 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     /**
      * The property's text, as a range index or a uniqueness constraint reads it (see [SqliteSql.propertyText]), compared
-     * with the value's: a string's text, or a truth value's JSON.
+     * with the value's: a string's text, or a truth value's JSON. A value [shared] would bind is bound beside the test, not
+     * around it: the index's class and key are compared as a row with a subquery that gives the value's, which SQLite splits
+     * into an equality of each and searches the index by (a row value compared by `=` is split into its
+     * columns' equalities, https://sqlite.org/rowvalue.html). Bound around the test, the index's expressions were within a
+     * subquery SQLite reads for each node, and each row scanned the label (liberation-data/drivine-cypher-spec#358).
      */
     override fun indexedEquality(property: String, value: String, of: IndexedProperty?): String? =
         SqlText.arrowRead(property)?.let { (props, path) ->
-            shared(value) { (x) -> "${SqliteSql.indexClass(props, path)} = ${SqliteSql.valueClass(x)} AND ${SqliteSql.indexKey(props, path)} = ${SqliteSql.valueKey(x)}" }
+            val (held, key) = SqliteSql.indexClass(props, path) to SqliteSql.indexKey(props, path)
+            if (binds(value)) "($held, $key) = ${sharedBound(value) { (x) -> "${SqliteSql.valueClass(x)}, ${SqliteSql.valueKey(x)}" }}"
+            else "$held = ${SqliteSql.valueClass(value)} AND $key = ${SqliteSql.valueKey(value)}"
         }
 
     /** The property's class and key beside the kind's word and the value's key, a subquery of its own where it is long. */
@@ -267,16 +273,17 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * The key is tested as a range, from the value's key to itself, or for a list from the empty text to the empty blob, which
      * holds every text: SQLite reads the index by a range as by an equality, where an `OR` beside the key had it read every node
      * of the label for each row. Where the value is known to be no list or map ([scalar]) the key is compared as it is.
+     * A value [shared] would bind is bound beside each side of the test, in a subquery of its own, as in [indexedEquality]:
+     * SQLite splits no row compared as a range, so the class and each end of the range are each read from the value apart.
      */
     override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean): String? {
         if (scalar) return indexedEquality(property, value, of)
         return SqlText.arrowRead(property)?.let { (props, path) ->
             val held = SqliteSql.indexKey(props, path)
-            shared(value) { (x) ->
-                val list = "json_type($x) = 'array'"
-                "${SqliteSql.indexClass(props, path)} = ${SqliteSql.valueClass(x)} AND $held >= CASE WHEN $list THEN '' ELSE ${SqliteSql.valueKey(x)} END " +
-                    "AND $held <= CASE WHEN $list THEN X'' ELSE ${SqliteSql.valueKey(x)} END"
-            }
+            val side: (String, (String) -> String) -> String = { x, read -> if (binds(x)) sharedBound(x) { (v) -> read(v) } else read(x) }
+            val low: (String) -> String = { x -> "CASE WHEN json_type($x) = 'array' THEN '' ELSE ${SqliteSql.valueKey(x)} END" }
+            val high: (String) -> String = { x -> "CASE WHEN json_type($x) = 'array' THEN X'' ELSE ${SqliteSql.valueKey(x)} END" }
+            "${SqliteSql.indexClass(props, path)} = ${side(value, SqliteSql::valueClass)} AND $held >= ${side(value, low)} AND $held <= ${side(value, high)}"
         }
     }
 
