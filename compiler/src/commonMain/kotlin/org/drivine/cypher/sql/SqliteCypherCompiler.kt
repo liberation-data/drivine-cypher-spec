@@ -67,6 +67,12 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     /** Whether the JSON [json] is NaN, as a statement given one writes it: see the class. */
     private fun isNaN(json: String) = "(json_type($json) = 'object' AND json_extract($json, '\$.\"\$numberDouble\"') = 'NaN')"
 
+    /** Only where the statement is given or works out NaN ([nonFinite]): SQLite's JSON holds none. */
+    override fun nanOf(json: String) = if (nonFinite) isNaN(json) else null
+
+    /** SQLite's JSON holds an infinity, given, worked out or stored, as a real past any double. */
+    override fun infiniteOf(json: String) = "(json_type($json) = 'real' AND abs($json ->> '\$') > 1.7976931348623157e308)"
+
     /** Where the statement is given or works out NaN or an infinity ([nonFinite]): SQLite's JSON holds no NaN, whose write is refused. */
     override fun bareNaN(json: String) = if (!nonFinite) null else isNaN(json)
 
