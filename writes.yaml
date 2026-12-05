@@ -1886,6 +1886,19 @@ cases:
         cypher: "MATCH (a:CyWrite)-[r:KNOWS]->(b:CyWrite) RETURN [a.name, r.since, b.name] ORDER BY a.name"
         rows: [["Ada", 2020, "Bob"], ["Bob", null, "Cy"]]
 
+  - name: "A long constant batch"
+    description: "Batches as an export's replay writes them, each a constant list of 16 values or more, which the SQL stores bind as one parameter (drivine4j#955): each row makes its node or relationship."
+    steps:
+      - cypher: "UNWIND [{_id: 1, properties: {name: 'n1', rank: 10}}, {_id: 2, properties: {name: 'n2', rank: 20}}, {_id: 3, properties: {name: 'n3', rank: 30}}, {_id: 4, properties: {name: 'n4', rank: 40}}, {_id: 5, properties: {name: 'n5', rank: 50}}, {_id: 6, properties: {name: 'n6', rank: 60}}, {_id: 7, properties: {name: 'n7', rank: 70}}, {_id: 8, properties: {name: 'n8', rank: 80}}] AS row CREATE (n:CyWrite:`UNIQUE IMPORT LABEL` {`UNIQUE IMPORT ID`: row._id}) SET n += row.properties RETURN count(n)"
+        rows: [8]
+      - cypher: "UNWIND [{start: {_id: 1}, end: {_id: 2}, properties: {since: 2001}}, {start: {_id: 2}, end: {_id: 3}, properties: {since: 2002}}, {start: {_id: 3}, end: {_id: 4}, properties: {since: 2003}}, {start: {_id: 4}, end: {_id: 5}, properties: {since: 2004}}, {start: {_id: 5}, end: {_id: 6}, properties: {since: 2005}}, {start: {_id: 6}, end: {_id: 7}, properties: {since: 2006}}, {start: {_id: 7}, end: {_id: 8}, properties: {since: 2007}}] AS row MATCH (start:`UNIQUE IMPORT LABEL` {`UNIQUE IMPORT ID`: row.start._id}) MATCH (end:`UNIQUE IMPORT LABEL` {`UNIQUE IMPORT ID`: row.end._id}) CREATE (start)-[r:KNOWS]->(end) SET r += row.properties RETURN count(r)"
+        rows: [7]
+      - cypher: "MATCH (a:CyWrite)-[r:KNOWS]->(b:CyWrite) RETURN [a.name, a.rank, r.since, b.name] ORDER BY a.rank"
+        rows: [["n1", 10, 2001, "n2"], ["n2", 20, 2002, "n3"], ["n3", 30, 2003, "n4"], ["n4", 40, 2004, "n5"], ["n5", 50, 2005, "n6"], ["n6", 60, 2006, "n7"], ["n7", 70, 2007, "n8"]]
+      - note: "A constant map of 16 values or more set whole."
+        cypher: "MATCH (n:CyWrite {name: 'n1'}) SET n = {p1: 1, p2: 2, p3: 3, p4: 4, p5: 5, p6: 6, p7: 7, p8: 8, p9: 9, p10: 10, p11: 11, p12: 12, p13: 13, p14: 14, p15: 15, p16: 16} RETURN n.p1 + n.p16, size(keys(n))"
+        rows: [[17, 16]]
+
   - name: "Schema: a uniqueness constraint"
     description: "A uniqueness constraint made by Neo4j's DDL refuses a second node of its key; made again IF NOT EXISTS it gives no rows, and without it fails; dropped by its name, it refuses no more, and dropped again it fails unless IF EXISTS. The SQL stores apply the DDL through Drivine's schema machinery."
     steps:

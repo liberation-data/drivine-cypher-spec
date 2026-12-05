@@ -1,0 +1,195 @@
+package org.drivine.cypher.sql
+
+import org.drivine.DrivineInternalApi
+import org.drivine.cypher.api.CompileJson
+import org.drivine.cypher.api.Compiled
+import org.drivine.cypher.api.CypherCompiler
+import org.drivine.cypher.api.GraphOptions
+import org.drivine.cypher.api.Store
+import org.drivine.cypher.json.CypherJson
+import org.drivine.cypher.json.ObjectNode
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * A constant list or map literal of [Parameters.BOUND_LITERAL_LEAVES] leaves or more is bound as a parameter of its
+ * own, `_cyl_<n>`, rather than written into the SQL, so statements that differ only in such a literal are one SQL text
+ * (liberation-data/drivine4j#955): Oracle parsed each batch of a replay anew, and its session's memory grew until ORA-04036.
+ * Only the outermost literal is bound, and only where it is constant: a constant literal inside one that isn't is never bound
+ * on its own. Binding `{b: 1}` alone inside `[{a: null}, {b: 1}]`, under a group by the unwound item, failed on Oracle with
+ * ORA-00979, as the group's key and the item read the bind apart; binding each small item of a long list of them slowed a
+ * statement on Oracle from 2.4 s to 29.7 s.
+ */
+@OptIn(DrivineInternalApi::class)
+class BoundLiteralTest {
+
+    private val leaves = Parameters.BOUND_LITERAL_LEAVES
+
+    private val stores = listOf(Store.POSTGRES, Store.ORACLE, Store.SQLITE)
+
+    private fun compiled(store: Store, cypher: String, parameters: Map<String, Any?> = emptyMap(), bindLiterals: Boolean = true): Compiled =
+        CypherCompiler.compile(store, GraphOptions("g", bindLiterals = bindLiterals), cypher, parameters) as Compiled
+
+    /** The literals [compiled] binds, by name: its own parameters, or a procedure's entries of [Parameters.OBJECT]. */
+    private fun bound(compiled: Compiled): Map<String, String> {
+        val own = compiled.parameters.filterKeys { it.startsWith("_cyl_") }.mapValues { it.value as String }
+        val inObject = (compiled.parameters[Parameters.OBJECT] as String?)?.let { CypherJson.readTree(it) as ObjectNode }
+            ?.properties()?.filter { it.key.startsWith("_cyl_") }?.associate { it.key to CypherJson.writeValueAsString(it.value) }
+            .orEmpty()
+        return own + inObject
+    }
+
+    private fun ints(n: Int, from: Int = 1) = (from until from + n).joinToString(", ", "[", "]")
+
+    private fun map(n: Int) = (1..n).joinToString(", ", "{", "}") { "k$it: $it" }
+
+    @Test
+    fun `a constant list of 16 leaves is bound, and one of 15 is written`() {
+        stores.forEach { store ->
+            val bound = compiled(store, "MATCH (p:P) WHERE p.born IN ${ints(leaves)} RETURN p.name")
+            assertEquals(mapOf("_cyl_0" to ints(leaves).replace(" ", "")), bound(bound), "$store")
+            assertFalse(bound.sql.contains("${leaves - 1}, $leaves") || bound.sql.contains("${leaves - 1},$leaves"), "$store: ${bound.sql}")
+            val written = compiled(store, "MATCH (p:P) WHERE p.born IN ${ints(leaves - 1)} RETURN p.name")
+            assertEquals(emptyMap(), bound(written), "$store")
+        }
+    }
+
+    @Test
+    fun `each store reads the bound literal as its JSON`() {
+        val cypher = "RETURN ${map(leaves)} AS m"
+        assertTrue(compiled(Store.POSTGRES, cypher).sql.contains("CAST(\$_cyl_0 AS json)"), "a map keeps its keys' order on Postgres")
+        assertTrue(compiled(Store.ORACLE, cypher).sql.contains("JSON(\$_cyl_0)"))
+        assertTrue(compiled(Store.ORACLE, "RETURN ${(1..leaves).joinToString(", ", "[", "]") { "$it.5" }} AS l").sql.contains("JSON(\$_cyl_0 EXTENDED)"), "a float stays one")
+        assertTrue(compiled(Store.SQLITE, cypher).sql.contains("\$_cyl_0"))
+    }
+
+    @Test
+    fun `statements that differ only in a bound literal are one SQL text`() {
+        stores.forEach { store ->
+            val one = compiled(store, "UNWIND ${ints(100)} AS i MATCH (p:P {id: i}) RETURN p.name")
+            val other = compiled(store, "UNWIND ${ints(100, from = 101)} AS i MATCH (p:P {id: i}) RETURN p.name")
+            assertEquals(one.sql, other.sql, "$store")
+        }
+    }
+
+    @Test
+    fun `the same literal twice is bound once`() {
+        stores.forEach { store ->
+            val compiled = compiled(store, "MATCH (p:P) WHERE p.a IN ${ints(leaves)} OR p.b IN ${ints(leaves)} RETURN p.name")
+            assertEquals(setOf("_cyl_0"), bound(compiled).keys, "$store")
+        }
+    }
+
+    @Test
+    fun `only the outermost constant literal is bound, whole`() {
+        stores.forEach { store ->
+            val compiled = compiled(store, "UNWIND [${map(leaves)}, ${map(leaves)}, ${ints(leaves)}] AS x RETURN x")
+            val bound = bound(compiled)
+            assertEquals(1, bound.size, "$store: $bound")
+            assertEquals(3, CypherJson.readTree(bound.values.single()).size(), "$store")
+        }
+    }
+
+    /**
+     * The case of ORA-00979 (CypherQueryOracleTest "A null in a map and a missing key are one null", bound from 1 leaf): `{b: 1}`
+     * bound on its own inside `[{a: null}, {b: 1}]` under a group by the unwound item. A constant literal of any size inside a
+     * list or a map that isn't constant is written, not bound.
+     */
+    @Test
+    fun `a constant literal inside one that isn't constant is never bound on its own`() {
+        val statements = listOf(
+            "UNWIND [{a: null}, ${map(leaves)}] AS x RETURN x.a, count(*)",
+            "UNWIND [{a: null}, ${map(leaves)}] AS x WITH x.a AS a, count(*) AS c RETURN a, c",
+            "UNWIND [null, ${ints(leaves)}] AS l RETURN l[0] AS v, count(*) AS c",
+            "RETURN [\$x, ${ints(leaves)}] AS l",
+            "RETURN {a: \$x, b: ${ints(leaves)}, c: ${map(leaves)}} AS m",
+            "MATCH (p:P) RETURN [p.name, ${map(leaves)}] AS l",
+            "RETURN [size(${ints(leaves)}), null] AS l",
+        )
+        stores.forEach { store ->
+            statements.forEach { cypher -> assertEquals(emptyMap(), bound(compiled(store, cypher, mapOf("x" to 1L))), "$store: $cypher") }
+        }
+    }
+
+    /**
+     * A long list of small items that hold nulls binds nothing: bound item by item, as every constant sub-literal was, one such
+     * statement went from 2.4 s to 29.7 s on Oracle, with hundreds of binds.
+     */
+    @Test
+    fun `a long list of small items holding nulls binds nothing`() {
+        val items = (1..120).joinToString(", ", "[", "]") { "{id: $it, name: 'n$it', tags: ['a', 'b'], gone: null}" }
+        listOf(
+            "UNWIND $items AS row RETURN row.id, row.gone",
+            "UNWIND $items AS row MERGE (n:P {id: row.id}) SET n.name = row.name RETURN count(n)",
+        ).forEach { cypher ->
+            stores.forEach { store -> assertEquals(emptyMap(), bound(compiled(store, cypher)), "$store: ${cypher.take(40)}") }
+        }
+    }
+
+    @Test
+    fun `a literal holding a null, the least whole number or negative zero is written`() {
+        listOf(
+            ints(leaves - 1).dropLast(1) + ", null]",
+            ints(leaves - 1).dropLast(1) + ", -9223372036854775808]",
+            ints(leaves - 1).dropLast(1) + ", -0.0]",
+        ).forEach { list ->
+            stores.forEach { store -> assertEquals(emptyMap(), bound(compiled(store, "RETURN $list AS l")), "$store: $list") }
+        }
+        // A negated number is a constant.
+        stores.forEach { store -> assertEquals(1, bound(compiled(store, "RETURN ${ints(leaves - 1).dropLast(1)}, -2.5] AS l")).size, "$store") }
+    }
+
+    @Test
+    fun `a write binds its literals as entries of its one object`() {
+        val batch = (1..20).joinToString(", ", "[", "]") { "{id: $it, name: 'n$it'}" }
+        stores.forEach { store ->
+            val compiled = compiled(store, "UNWIND $batch AS row CREATE (n:B) SET n = row RETURN count(n)")
+            assertEquals(setOf(Parameters.OBJECT), compiled.parameters.keys, "$store")
+            assertEquals(1, bound(compiled).size, "$store")
+            assertFalse(compiled.sql.contains("n20"), "$store: the batch is no part of the SQL")
+        }
+        // A parameter the caller names as a bound literal would be doesn't meet one.
+        stores.forEach { store ->
+            val compiled = compiled(store, "UNWIND $batch AS row CREATE (n:B) SET n = row, n.x = \$_cyl_0 RETURN count(n)", mapOf("_cyl_0" to 7L))
+            val entries = CypherJson.readTree(compiled.parameters[Parameters.OBJECT] as String)
+            assertEquals(7L, entries["_cyl_0"]!!.longValue(), "$store")
+            assertEquals(2, entries.size(), "$store")
+        }
+    }
+
+    @Test
+    fun `no literal is bound in the step of Oracle's reduce, which reads no bind`() {
+        val compiled = compiled(Store.ORACLE, "RETURN reduce(s = 0, x IN \$l | s + x + size(${ints(leaves)})) AS r", mapOf("l" to listOf(1L, 2L)))
+        assertEquals(emptyMap(), bound(compiled))
+        // Its list, outside the step, is bound.
+        assertEquals(1, bound(compiled(Store.ORACLE, "RETURN reduce(s = 0, x IN ${ints(leaves)} | s + x) AS r")).size)
+    }
+
+    @Test
+    fun `a fragment binds no literal, as a library names its fragments' parameters apart`() {
+        stores.forEach { store ->
+            val compiler = CypherCompiler.compiler(store, GraphOptions("g"))
+            val fragment = compiler.condition("n.born IN ${ints(leaves)}", mapOf("n" to FragmentVariable.Node("n_")))
+            assertEquals(emptyMap(), fragment.parameters, "$store")
+        }
+    }
+
+    @Test
+    fun `a host may turn binding off`() {
+        val cypher = "MATCH (p:P) WHERE p.born IN ${ints(leaves)} RETURN p.name"
+        stores.forEach { store ->
+            assertEquals(emptyMap(), bound(compiled(store, cypher, bindLiterals = false)), "$store")
+            val name = store.name.lowercase()
+            fun json(graph: String) = CypherJson.readTree(CompileJson.compile("{\"store\": \"$name\", \"graph\": $graph, \"cypher\": \"$cypher\"}"))["parameters"]!!
+            assertTrue(json("{\"name\": \"g\"}").has("_cyl_0"), "$store")
+            assertTrue(json("{\"name\": \"g\", \"bindLiterals\": true}").has("_cyl_0"), "$store")
+            assertFalse(json("{\"name\": \"g\", \"bindLiterals\": false}").has("_cyl_0"), "$store")
+        }
+        assertEquals(
+            "{\"error\":\"A request's graph gives bindLiterals as true or false.\"}",
+            CompileJson.compile("{\"store\": \"postgres\", \"graph\": {\"name\": \"g\", \"bindLiterals\": \"no\"}, \"cypher\": \"RETURN 1\"}"),
+        )
+    }
+}
