@@ -7784,6 +7784,13 @@ cases:
         only: [neo4j, sql]
         cypher: "UNWIND [[1, 'a'], 2, ['x', [2, 'y']], [1.0, null], [date('2024-02-29')]] AS x RETURN toString(x)"
         rows: ["[1, a]", "2", "[x, [2, y]]", "[1.0, null]", "[2024-02-29]"]
+      - note: "A map in a list of open kind: Neo4j writes it, as it writes toString([{a: 1}, 1]) (\"Lists, conversions and text tests\"); a SQL store fails by name, in the store's function on Postgres and Oracle, as a map's keys aren't known to its SQL (#301)."
+        only: [neo4j]
+        cypher: "UNWIND [[1, {a: 1}], 2] AS x RETURN toString(x)"
+        rows: ["[1, {a: 1}]", "2"]
+      - only: [sql]
+        cypher: "UNWIND [[1, {a: 1}], 2] AS x RETURN toString(x)"
+        error: true
 
   - name: "A walk sorted in a WITH"
     description: "A walk sorted by an expression of where it ends in a WITH, skipped and limited, keeps that order in the query that reads it."
