@@ -75,6 +75,23 @@ class ReusedCompilerTest {
     }
 
     @Test
+    fun eachStoreReportsOnlyTheWarningsOfTheStatementLastCompiledAsAFreshCompilerDoes() {
+        // A RETURN of several items warns; a compiler reused after it carries that warning into no later statement, as a fresh
+        // compiler, which warns only of what it is given, does not.
+        val warns = "MATCH (n:K) RETURN n.a, n.b"
+        val quiet = "MATCH (n:K) RETURN n.a"
+        for (store in stores) {
+            assertTrue(store().also { it.compile(warns) }.warnings.isNotEmpty(), "${store()::class.simpleName} does not warn")
+            val reused = store()
+            reused.compile(warns)
+            reused.compile(quiet)
+            assertEquals(emptyList<String>(), reused.warnings, "${reused::class.simpleName} carried a warning into a quiet statement")
+            reused.compile(warns)
+            assertEquals(store().also { it.compile(warns) }.warnings, reused.warnings, "${reused::class.simpleName} doubled a warning")
+        }
+    }
+
+    @Test
     fun eachStoreCompilesAFragmentAfterAWriteAndAWriteAfterAFragmentAsAFreshCompilerDoes() {
         val variables = mapOf("n" to FragmentVariable.Node("n_", listOf("K")))
         val parameters = mapOf<String, Any?>("p" to 1.5)

@@ -413,6 +413,9 @@ abstract class SqlCypherCompiler(
         taggedReturned.clear()
         costlyColumns.clear()
         costlyValues.clear()
+        // The warnings are the statement's own: a compiler reused after one that warned carried its warning on, where a fresh
+        // compiler gives only this statement's (drivine-cypher-spec#540). A fragment adds none, and surfaces none.
+        warned.clear()
         return finished(compiled(query, parameters)).copy(columns = returned.orEmpty())
     }
 

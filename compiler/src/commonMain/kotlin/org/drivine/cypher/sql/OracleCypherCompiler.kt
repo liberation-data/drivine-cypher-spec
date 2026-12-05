@@ -2534,6 +2534,13 @@ class OracleCypherCompiler(
         return listOfNotNull(NO_JSON_TABLE_TRANSFORM, NO_FEEDBACK.takeIf { keyed.any { it in text } })
     }
 
+    /**
+     * Sets Oracle's per-statement reads back, so a compiler reused after a statement compiles the next as a fresh one does
+     * (drivine-cypher-spec#540): which of the graph's stored functions it calls ([callsStoredNullsEqual], [callsStoredEra],
+     * [callsStoredTemporalArithmetic], read back as [org.drivine.cypher.api.StoredFunctions]); its parameters read as extended
+     * JSON ([extended], [extendedParameters]), whose leak read a later write's same-named `{"${'$'}numberLong": …}` map as a float,
+     * the wrong value; and the reads it hints ([readsCompared], [readsByPlace], [keyed]) and plans for one row ([oneRow]).
+     */
     override fun started() {
         super.started()
         callsStoredNullsEqual = false
