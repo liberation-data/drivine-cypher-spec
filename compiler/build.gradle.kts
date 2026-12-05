@@ -424,7 +424,8 @@ val hostSpecJson = tasks.register<Exec>("hostSpecJson") {
 /**
  * The SQLite extension's check on the host's native target: the release shared library loaded as a SQLite extension by
  * apsw, in a Python (`python3`, or -Ppython=<path>) that has it (check/extension-requirements.txt), its functions called
- * through SQL, host.yaml's steps among them, and the C API called from the same path in the same process.
+ * through SQL, host.yaml's steps among them, and the C API called from the same path in the same process; first, in a
+ * process of its own, that the library stays loaded once the last connection that loaded it closes (#351).
  */
 tasks.register<Exec>("nativeExtensionCheck") {
     description = "Checks the host's native shared library loads as a SQLite extension, beside its C API."

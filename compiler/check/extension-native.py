@@ -154,7 +154,14 @@ library, rounds = sys.argv[1], int(sys.argv[2])
 
 
 def mapped():
-    # Whether the library is still in the process, or None where this can't be read (Windows).
+    # Whether the library is still in the process, or None where this can't be read.
+    if sys.platform == "win32":
+        import os
+
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+        kernel32.GetModuleHandleW.argtypes = [ctypes.c_wchar_p]
+        return kernel32.GetModuleHandleW(os.path.basename(library)) is not None
     if sys.platform.startswith("linux"):
         with open("/proc/self/maps", encoding="utf-8") as maps:
             return "libdrivinecypher" in maps.read()
