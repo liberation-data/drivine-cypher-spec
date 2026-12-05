@@ -7260,16 +7260,15 @@ abstract class SqlCypherCompiler(
             return shared(*read.map { comparable(json(it.second)) }.toTypedArray()) { xs ->
                 val keys = read.map { it.first }
                 val numbers = given + keys.zip(xs).associate { (key, x) -> key to "COALESCE(${number(x)}, 0)" }
-                fun failing(message: String, text: String, of: String) = "('' || ${failureOf(message, text, of)})"
                 // A field the statement makes an integer is tested for its null alone.
                 val open = read.indices.filter { (read[it].second as? Value.Json)?.known != Value.Known.INTEGER }.map { keys[it] to xs[it] }
                 val kinds = open.joinToString("") { (key, x) ->
-                    "WHEN NOT ${isJsonNull(x)} AND ${typeOf(x)} <> 'number' THEN ${failing(TEMPORAL_FIELD, "'$name() takes a number for $key, not a ' || ${kindNoun(x)}", x)} "
+                    "WHEN NOT ${isJsonNull(x)} AND ${typeOf(x)} <> 'number' THEN ('' || ${failureOf(TEMPORAL_FIELD, "'$name() takes a number for $key, not a ' || ${kindNoun(x)}", x)}) "
                 }
                 val none = if (given.isNotEmpty()) "" else
-                    "WHEN ${xs.joinToString(" AND ") { isJsonNull(it) }} THEN ${failing(TEMPORAL_FIELD, literal("$name() takes a field that isn't null"), xs.first())} "
+                    "WHEN ${xs.joinToString(" AND ") { isJsonNull(it) }} THEN ${textFailing(TEMPORAL_FIELD, "$name() takes a field that isn't null", xs.first())} "
                 val nan = open.mapNotNull { nanOf(it.second) }.takeIf { it.isNotEmpty() }?.let { "WHEN ${it.joinToString(" OR ")} THEN 'PT0S' " }.orEmpty()
-                val infinite = open.mapNotNull { (key, x) -> infiniteOf(x)?.let { "WHEN $it THEN ${failing(Temporals.PAST_LONG, literal("$name() of an infinity, or a float past its range, for $key"), x)} " } }.joinToString("")
+                val infinite = open.mapNotNull { (key, x) -> infiniteOf(x)?.let { "WHEN $it THEN ${textFailing(Temporals.PAST_LONG, "$name() of an infinity, or a float past its range, for $key", x)} " } }.joinToString("")
                 val tests = "$kinds$none$nan$infinite"
                 if (tests.isEmpty()) temporals.duration(numbers) else "CASE ${tests}ELSE ${temporals.duration(numbers)} END"
             }
