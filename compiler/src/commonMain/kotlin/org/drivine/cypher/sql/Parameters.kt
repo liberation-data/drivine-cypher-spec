@@ -180,8 +180,8 @@ class Parameters(
          * shape on Postgres or Oracle: only the subquery that built the literal went. What it slowed came only from binding tiny
          * literals: one Oracle statement of a long list of small items holding nulls went from 2.4 s to 29.7 s with hundreds of
          * binds, and one failed with ORA-00979. What it is for is long: a replay's batches are 100 rows, each a map of several
-         * leaves, so far past 16, and bound they are one SQL text a batch shape, which Oracle parses once (a 7.9 MB export
-         * went from 4,270 hard parses and ORA-04036 in one session to 1,642 and a 70.6 s run).
+         * leaves, so far past 16, and bound they are one SQL text a batch shape, which Oracle parses once: a 7.9 MB export
+         * replayed in one session went from 4,270 hard parses and ORA-04036 after 34 s to 1,615 and a 65.1 s run, its PGA at 135 MB.
          */
         const val BOUND_LITERAL_LEAVES = 16
     }
