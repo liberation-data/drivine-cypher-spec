@@ -144,10 +144,10 @@ sealed interface Value {
         /**
          * Whether Neo4j types it as any value when it plans the statement, where a variable holds it: a `WITH` or a `RETURN` binds
          * it to such a value (a property, `coalesce()` of one, an item of a list read from the store), or an `UNWIND` to an item of a
-         * list whose items are of any kind (a parameter, a list read from the store, a list written of items of two kinds or with
-         * one of any kind). Beside a truth value written, only such a variable is folded, as Neo4j plans `v AND true` of `WITH n.n
-         * AS v` as v but refuses `s AND true` of `WITH size(n.l) AS s`, and `v AND true` of `UNWIND [1, 2] AS v`
-         * (liberation-data/drivine-cypher-spec#555). A variable bound otherwise is compiled as before.
+         * list whose items are of any kind (a parameter, a list read from the store, a list written of items of two kinds, an integer
+         * and a float both numbers, or with one of any kind). Beside a truth value written, only such a variable is folded, as Neo4j
+         * plans `v AND true` of `WITH n.n AS v` as v but refuses `s AND true` of `WITH size(n.l) AS s`, and `v AND true` of `UNWIND
+         * [1, 2] AS v` (liberation-data/drivine-cypher-spec#555). A variable bound otherwise is compiled as before.
          */
         val planned: Boolean = false,
         /**

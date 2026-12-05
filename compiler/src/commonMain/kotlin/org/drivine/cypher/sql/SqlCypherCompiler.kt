@@ -8025,9 +8025,10 @@ abstract class SqlCypherCompiler(
          */
         private fun itemsPlannedAsAny(list: Expression, scope: Map<String, Value>): Boolean = when (list) {
             is Expression.Property, is Expression.Parameter -> true
-            // Items of two kinds written are of any kind, as Neo4j plans `v AND true` of `UNWIND [1, 'x'] AS v` as v.
+            // Items of two kinds written are of any kind, as Neo4j plans `v AND true` of `UNWIND [1, 'x'] AS v` as v; an integer and a
+            // float are both numbers ([itemOf]), as Neo4j types `[1, 2.5]` as a list of numbers.
             is Expression.ListLiteral -> list.items.any { plannedAsAny(it, scope) } ||
-                list.items.map { knownKind(it, scope) }.let { kinds -> null !in kinds && kinds.distinct().size > 1 }
+                list.items.map { item -> knownKind(item, scope)?.let { itemOf(item, scope) } }.let { kinds -> null !in kinds && kinds.distinct().size > 1 }
             // A list collect() gathers of values of any kind is of one kind or another ([Value.Items.ONE]), its items of any, where a
             // WITH binds it so ([Value.Json.itemsPlanned]).
             is Expression.Variable -> (scope[list.name] as? Value.Json)?.let { it.itemsPlanned && it.itemsKnown.let { k -> k == null || k == Value.Items.ONE } && it.items == null && it.known.let { k -> k == null || k == Value.Known.LIST } } == true

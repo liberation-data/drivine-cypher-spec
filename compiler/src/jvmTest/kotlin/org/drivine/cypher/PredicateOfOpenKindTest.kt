@@ -146,6 +146,9 @@ class PredicateOfOpenKindTest {
                 "MATCH (n:T) WITH [size(n.tags)] AS l UNWIND l AS v RETURN v AND true" to "[null]",
                 // Items written of two kinds are of any kind, and a UNION column one of whose queries gives any value is too.
                 "UNWIND [[1], {a: 1}] AS v RETURN v AND true" to "[[1], {\"a\":1}]",
+                // An integer and a float are both numbers, as Neo4j types `[1, 2.5]` as a list of numbers: compiled as before.
+                "UNWIND [1, 2.5] AS v RETURN v AND true" to "[null, null]",
+                "WITH [1, 2.5] AS l RETURN l[1] AND true" to "[null]",
                 "CALL { MATCH (n:T) RETURN size(n.tags) AS s UNION ALL MATCH (n:T) RETURN toString(n.n) AS s } RETURN s AND true" to "[null, null]",
                 "MATCH (n:T) WITH size(n.tags) AS s RETURN s AND true" to "[null]",
                 "MATCH (n:T) WITH count(*) AS c RETURN c OR false" to "[null]",
