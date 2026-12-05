@@ -22,18 +22,8 @@ object OracleFunctionProbes {
      * but not valid, drivine4j#811, and the list's text, `toString()`'s, which the compiler calls on the same flag,
      * drivine-cypher-spec#346). Each gives a row where the session may call them all.
      */
-    fun probes(graph: String): Map<String, String> {
-        val era = OracleCypherCompiler.eraName(graph)
-        val eraDate = OracleCypherCompiler.eraDateName(graph)
-        val key = OracleCypherCompiler.temporalKeyName(graph)
-        return linkedMapOf(
-            "nullsEqualStored" to "SELECT ${OracleCypherCompiler.nullsEqualName(graph)}(JSON('[1]'), JSON('[1]')) FROM DUAL",
-            "eraStored" to "SELECT $era('0000-01-01'), $eraDate('-0001-01-01'), $key('date', '2024-01-01') FROM DUAL",
-            "temporalArithmeticStored" to "SELECT JSON_SERIALIZE(${TemporalArithmeticFunction.name(graph)}('+', " +
-                "JSON('{\"\$t\":\"date\",\"v\":\"2024-01-01\"}'), JSON('{\"\$t\":\"duration\",\"v\":\"P1D\"}'))), " +
-                "${OracleCypherCompiler.listTextName(graph)}(JSON('[1]')) FROM DUAL",
-        )
-    }
+    fun probes(graph: String): Map<String, String> =
+        calls(graph).mapValues { (_, each) -> "SELECT ${each.values.joinToString(", ")} FROM DUAL" }
 
     /**
      * For each flag of [probes], each function it lets the compiler call, by its name, and a statement that calls that one
@@ -41,7 +31,11 @@ object OracleFunctionProbes {
      * gates the function of temporal arithmetic and the list's text together (drivine-cypher-spec#346). Each statement fails
      * as its flag's does ([NO_FUNCTION]).
      */
-    fun functions(graph: String): Map<String, Map<String, String>> {
+    fun functions(graph: String): Map<String, Map<String, String>> =
+        calls(graph).mapValues { (_, each) -> each.mapValues { (_, call) -> "SELECT $call FROM DUAL" } }
+
+    /** For each flag, each function it gates, by its name, and the call of it [probes] and [functions] select, so the two agree. */
+    private fun calls(graph: String): Map<String, Map<String, String>> {
         val era = OracleCypherCompiler.eraName(graph)
         val eraDate = OracleCypherCompiler.eraDateName(graph)
         val key = OracleCypherCompiler.temporalKeyName(graph)
@@ -49,16 +43,16 @@ object OracleFunctionProbes {
         val arithmetic = TemporalArithmeticFunction.name(graph)
         val listText = OracleCypherCompiler.listTextName(graph)
         return linkedMapOf(
-            "nullsEqualStored" to linkedMapOf(nullsEqual to "SELECT $nullsEqual(JSON('[1]'), JSON('[1]')) FROM DUAL"),
+            "nullsEqualStored" to linkedMapOf(nullsEqual to "$nullsEqual(JSON('[1]'), JSON('[1]'))"),
             "eraStored" to linkedMapOf(
-                era to "SELECT $era('0000-01-01') FROM DUAL",
-                eraDate to "SELECT $eraDate('-0001-01-01') FROM DUAL",
-                key to "SELECT $key('date', '2024-01-01') FROM DUAL",
+                era to "$era('0000-01-01')",
+                eraDate to "$eraDate('-0001-01-01')",
+                key to "$key('date', '2024-01-01')",
             ),
             "temporalArithmeticStored" to linkedMapOf(
-                arithmetic to "SELECT JSON_SERIALIZE($arithmetic('+', JSON('{\"\$t\":\"date\",\"v\":\"2024-01-01\"}'), " +
-                    "JSON('{\"\$t\":\"duration\",\"v\":\"P1D\"}'))) FROM DUAL",
-                listText to "SELECT $listText(JSON('[1]')) FROM DUAL",
+                arithmetic to "JSON_SERIALIZE($arithmetic('+', JSON('{\"\$t\":\"date\",\"v\":\"2024-01-01\"}'), " +
+                    "JSON('{\"\$t\":\"duration\",\"v\":\"P1D\"}')))",
+                listText to "$listText(JSON('[1]'))",
             ),
         )
     }
