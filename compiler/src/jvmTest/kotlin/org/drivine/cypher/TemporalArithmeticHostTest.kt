@@ -122,7 +122,7 @@ class TemporalArithmeticHostTest {
     @Test
     fun `a number given as a SQL integer or float is the number its JSON text is, and an empty text is no value`() {
         val month = tag(Temporal.DURATION, "P1M")
-        listOf<Pair<Any, String>>(3L to "3", 1.5 to "1.5", 1e-7 to "1e-7", 1e20 to "1e20", -7L to "-7").forEach { (number, json) ->
+        listOf<Pair<Any, String>>(3L to "3", 1.5 to "1.5", 1e-7 to "1e-7", 1e10 to "1e10", -7L to "-7").forEach { (number, json) ->
             listOf("*", "/").forEach { op ->
                 assertEquals(call(op, month, json), call(op, month, number), "$op $number")
             }

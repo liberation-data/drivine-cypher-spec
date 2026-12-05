@@ -99,6 +99,12 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     /** The name of the function that cuts a number's fraction off, as `TRUNC` does. */
     open val trunc = "TRUNC"
 
+    /**
+     * The number [number] as one [trunc] keeps exact, and the sums it is in with it: see [Temporals.text]. Postgres's `TRUNC` of
+     * a whole number is of double precision, its preferred number type, which keeps 15 digits or so (#498).
+     */
+    open fun exact(number: String) = number
+
     /** [number] rounded half away from zero to [places] places, a number of the store's: see [Temporals.text]. */
     open fun round(number: String, places: Int) = "ROUND($number, $places)"
 
@@ -132,6 +138,21 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
 
     /** The store's type of a text a number or a timestamp is cast to, as a refusal of a year it doesn't hold names it. */
     open val textType = "VARCHAR(40)"
+
+    /**
+     * Where [exactTime], a condition that fails the statement by name where the duration text [text] is longer than a duration
+     * can be (`Temporals.pastLongLength`), and is false otherwise, worked out exactly: the store's whole numbers overflow to
+     * floats past a Long, so its SQL can't tell such a length exactly (#498). Null where the store's numbers hold it.
+     */
+    open fun durationHeld(text: String): String? = null
+
+    /**
+     * Where [exactTime], the duration text of the fields [fields], SQL numbers each by Cypher's names (`years`, `months`, `weeks`,
+     * `days`, `hours`…), worked out exactly, failing by name where its length passes a Long (`Temporals.PAST_LONG`): the store's
+     * whole numbers overflow to floats past one, so its SQL can't work out a field at either end of one (#498). Null where the
+     * store's numbers hold it.
+     */
+    open fun durationOfFields(fields: Map<String, String>): String? = null
 
     /** The year of [timestamp], a number, as Cypher numbers it: see [numbersBcFromOne]. */
     open fun year(timestamp: String): String =

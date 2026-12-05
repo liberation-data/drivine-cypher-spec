@@ -112,7 +112,14 @@ JavaScript registers each as a call of the module's own, rather than keeping a c
 `store` is `postgres`, `oracle` or `sqlite`. `graph` has the graph's `name`; the rest of it is Oracle's, and may be left
 out: `nullsEqualStored`, `eraStored` and `temporalArithmeticStored` (true where left out), `indexedProperties`, `oracleRowsAsText`, `oracleReencodeJson` and
 `oracleReadsAsText` (false where left out, see [Oracle's rows as text](#oracles-rows-as-text),
-[Oracle's documents encoded again](#oracles-documents-encoded-again) and [Oracle's reads as text](#oracles-reads-as-text)). On every store,
+[Oracle's documents encoded again](#oracles-documents-encoded-again) and [Oracle's reads as text](#oracles-reads-as-text)).
+`indexedProperties` lists the graph's labelled indexes, a range index's or a uniqueness constraint's over one property, each
+as `[label, property]`, or `[label, property, kind]` with its kind, `"range"` or `"unique"`, as the store's catalog records it;
+a property with both is given twice, once with each (`GraphOptions.indexKinds`). On Oracle a lookup by the property then
+compares the expressions of the index the store has, a uniqueness constraint's where there is one, else a range index's, and
+not the other's, which Oracle would evaluate over `props` as a filter on each row the index gives
+(liberation-data/drivine-cypher-spec#306): an indexed lookup of 100 nodes took 4.18 ms on Oracle 23.26.4 with both, 1.37 ms
+with the one. Given no kind, as before #306, both are compared, and Oracle reads through whichever index is there. On every store,
 `vectorIndexes`, the graph's vector indexes as its catalog records them, `[{name, label, property, dimensions, similarity}, …]`
 (`GraphOptions.vectorIndexes`, `SqlCypherCompiler.vectorIndexes`), is what `db.index.vector.queryNodes` finds by name:
 see [Vector search in the module](#vector-search-in-the-module). `typed`, false where left out, asks for the rows' nodes and
@@ -625,7 +632,9 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     session's `NLS_COMP` and `NLS_SORT` (`["ALTER SESSION SET NLS_COMP = BINARY NLS_SORT = BINARY"]`, #372); and
     `labelled`, the query that lists the graph's labelled indexes, one JSON row each of `kind`, `label` and `properties`,
     as `store.yaml`'s `catalog` pins it: a library tells the compiler each one's label and first property as
-    `indexedProperties`, so a key equality in a statement is read through the index (drivine4j#805);
+    `indexedProperties`, so a key equality in a statement is read through the index (drivine4j#805), and with it the index's
+    kind, `range` for a row's `RANGE_INDEX` and `unique` for its `UNIQUENESS_CONSTRAINT`, so the statement compares only that
+    index's expressions (#306);
   - `stamp` and `marker`, the statements of each node's stamp and of the schema marker, as `marker.yaml` pins them, each with
     the `constraint` that keeps one, after `prepare`.
 
@@ -857,8 +866,8 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 | `regexp(pattern, text)` | 1 where the regular expression matches somewhere in the text, 0 where it matches nowhere; null where either is null. SQLite calls it for `text REGEXP pattern`. The pattern is Java's: see [Regular expressions](#regular-expressions). Deterministic. |
 | `drivine_regex_group(text, pattern, group)` | the text the group of that number matches where the pattern first matches (0 the whole match), as Postgres's `regexp_match` gives it; null where it matches nowhere, the group takes no part or is past the pattern's, or the text or pattern is null. A null group is 0; a negative one fails the statement. Deterministic. |
 | `drivine_regexp_replace(text, pattern, replacement)` | the text with each match replaced, `\1` in the replacement naming a group as Postgres's and Oracle's do, anything else itself; null where any is null. A match whose replacement names a group the pattern hasn't fails the statement, as Java's does. Deterministic. |
-| `drivine_temporal(operation, …)` | what compiled SQL works out of a timestamp, the text of a wall clock to the microsecond (`2024-03-15T10:30:00.000000`), as java.time works it out, by its operation: `local(text, kind)` and `utc(text, kind)`, the wall clock an ISO text of a kind (`DATE_TIME` …) reads, its offset (`Z`, `±hh:mm` or `±hhmm`; one with seconds is none) left out or moved to UTC; `extract(timestamp, field)`, `YEAR`, `MONTH`, `DAY`, `HOUR`, `MINUTE` or `NANOSECOND_OF_MINUTE` (no `SECOND`); `day_of_week(timestamp)`; `add_months(timestamp, months)`; `add_time(timestamp, days, seconds, nanos)`, added as Java's `plusDays`, `plusSeconds` and `plusNanos` add them; `months_between(from, to)`; `seconds_between(from, to)`, whole seconds, floored, and `nanos_between(from, to)`, the nanoseconds past them, 0 to 999,999,999, so the two are exact over the whole range of years; `truncate(timestamp, unit)`. Whole numbers each, but for the timestamps; a count given as a float or a text is read as a decimal rounded half away from zero. A timestamp it writes keeps the microsecond, cut, never rounded. Null where an argument after the operation is null; a text that is no temporal value fails the statement, naming it. Deterministic. |
-| `drivine_temporal_arithmetic(operator, x, y)` | Cypher's `x + y`, `x - y`, `x * y` or `x / y` where either is the tag of a temporal value read from the store, as JSON text, or a duration the statement scales by a number or two durations it adds or takes one from the other, which SQLite's SQL worked out in doubles (#262, #275), as Postgres and Oracle work it out by the function they keep (`TemporalArithmeticFunction`, drivine4j#418): a moment moved by a duration, as the inline SQLite SQL moves one: its timestamp to the microsecond, and the nanoseconds past it, the moment's and the duration's, beside it, carried into it where they come to one (#246), but for a date, which takes a duration's whole days alone; two durations added or taken away, and a duration times or divided by a number, exactly, each part to nine places; a duration divided by zero fails (`/ by zero`), as on the other stores. `x` and `y` are JSON texts or SQL numbers; null where either is null, SQL's or JSON's, and NaN or an infinity fails, as no number a duration is scaled by. A pair Cypher has no arithmetic of fails the statement, naming it, as does a date or a moment with a date moved past the year 9999 or before -9999, as the inline SQL fails (#263). The wasm build exports it as `temporalArithmetic(operator, x, y)`, a JSON text or null for each side, which throws where the function fails. Deterministic. |
+| `drivine_temporal(operation, …)` | what compiled SQL works out of a timestamp, the text of a wall clock to the microsecond (`2024-03-15T10:30:00.000000`), as java.time works it out, by its operation: `local(text, kind)` and `utc(text, kind)`, the wall clock an ISO text of a kind (`DATE_TIME` …) reads, its offset (`Z`, `±hh:mm` or `±hhmm`; one with seconds is none) left out or moved to UTC; `extract(timestamp, field)`, `YEAR`, `MONTH`, `DAY`, `HOUR`, `MINUTE` or `NANOSECOND_OF_MINUTE` (no `SECOND`); `day_of_week(timestamp)`; `add_months(timestamp, months)`; `add_time(timestamp, days, seconds, nanos)`, added as Java's `plusDays`, `plusSeconds` and `plusNanos` add them; `months_between(from, to)`; `seconds_between(from, to)`, whole seconds, floored, and `nanos_between(from, to)`, the nanoseconds past them, 0 to 999,999,999, so the two are exact over the whole range of years; `truncate(timestamp, unit)`; `duration(field, number, …)`, each field named as Cypher's duration map names it, the canonical text of the duration of the fields, worked out exactly in decimals, a float read as the decimal Java's `Double.toString` writes of it, as the compiler reads a float the statement writes, failing by name where its length passes a 64-bit integer's seconds (#498), only the duration made checked, never a sum of some of its fields on the way; a name of no field, one named twice, or a number that is a text, NaN or an infinity fails, naming it. Whole numbers each, but for the timestamps and `duration`'s numbers; a count given as a float or a text is read as a decimal rounded half away from zero. A timestamp it writes keeps the microsecond, cut, never rounded. Null where an argument after the operation is null; a text that is no temporal value fails the statement, naming it. Deterministic. |
+| `drivine_temporal_arithmetic(operator, x, y)` | Cypher's `x + y`, `x - y`, `x * y` or `x / y` where either is the tag of a temporal value read from the store, as JSON text, or a duration the statement scales by a number or two durations it adds or takes one from the other, which SQLite's SQL worked out in doubles (#262, #275), as Postgres and Oracle work it out by the function they keep (`TemporalArithmeticFunction`, drivine4j#418): a moment moved by a duration, as the inline SQLite SQL moves one: its timestamp to the microsecond, and the nanoseconds past it, the moment's and the duration's, beside it, carried into it where they come to one (#246), but for a date, which takes a duration's whole days alone; two durations added or taken away, and a duration times or divided by a number, exactly, each part to nine places; a duration divided by zero fails (`/ by zero`), as on the other stores, and a duration it makes whose length passes a 64-bit integer's seconds, or one scaled whose whole seconds or nanoseconds of the second, each scaled on their own, pass one, fails, naming it (`Temporals.PAST_LONG`), as Neo4j fails it (drivine-cypher-spec#498). `x` and `y` are JSON texts or SQL numbers; null where either is null, SQL's or JSON's, and NaN or an infinity fails, as no number a duration is scaled by. A pair Cypher has no arithmetic of fails the statement, naming it, as does a date or a moment with a date moved past the year 9999 or before -9999, as the inline SQL fails (#263). The wasm build exports it as `temporalArithmetic(operator, x, y)`, a JSON text or null for each side, which throws where the function fails. Deterministic. |
 | `drivine_trunc(number)` | the number with its fraction cut off, a whole number where one holds it, as Postgres's and Oracle's `TRUNC` give it; a float within two units of its last place of a whole number is that whole number (SQLite's binary misses `33.001 * 1e6` by that much); past a whole number's range, the float. Null of null. Deterministic. |
 | `drivine_to_char(value, pattern)` | a timestamp in a pattern of `YYYY`, `MM`, `DD`, `HH24`, `MI`, `SS`, `IYYY`, `IW`, `DDD` and quoted text, its year signed before 0 (`-0044`), or a number in an `FM` pattern (`FM0000`, `FM9999999999990.999999999`), rounded half away from zero, as Postgres's and Oracle's `to_char` write those compiled SQL writes; null where either is null. Deterministic. |
 | `drivine_host_version()` | the version of these functions' forms, `SqliteFunctions.HOST_VERSION`, which a host checks: see below. Deterministic. |
@@ -869,8 +878,9 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 #### The host functions' version
 
 The compiled SQL calls the host functions in the forms the spec's `host.yaml` pins, which change now and then
-(`drivine_temporal`'s `add_time` took a float of seconds before version 1; version 2 adds `drivine_temporal_arithmetic`). `SqliteFunctions.HOST_VERSION` is the version
-of the forms the compiler's SQL calls, bumped with each change to them, in the same change as their `host.yaml` steps;
+(`drivine_temporal`'s `add_time` took a float of seconds before version 1; version 2 adds `drivine_temporal_arithmetic`;
+version 3 adds `drivine_temporal`'s `duration`, and fails a duration past a 64-bit integer's length in both, #498).
+`SqliteFunctions.HOST_VERSION` is the version of the forms the compiler's SQL calls, bumped with each change to them, in the same change as their `host.yaml` steps;
 `drivine_host_version()` gives the version of the functions registered. A host that registers the functions itself
 (drivine4j on xerial, the TypeScript and Python libraries) checks the two agree once on each connection, right after
 registering, so a stale copy fails on connecting rather than mid-statement: `HostCheck.SQL` is the statement to run, and
@@ -879,8 +889,8 @@ functions) is not the compiler's. A host with no Kotlin types reads the compiler
 in C or `hostVersion()` in wasm, and words the failure as `HostCheck` does:
 
 ```text
-SQLite's drivine_ functions are version 1, the compiler needs 2: register the module's host functions
-SQLite has no drivine_host_version(): its drivine_ functions are older than version 2, the compiler's: register the module's host functions
+SQLite's drivine_ functions are version 2, the compiler needs 3: register the module's host functions
+SQLite has no drivine_host_version(): its drivine_ functions are older than version 3, the compiler's: register the module's host functions
 ```
 
 The extension registers the module's own functions, so on a connection that loaded it the two always agree.
@@ -906,7 +916,13 @@ On SQLite the compiler reads no float of seconds: a duration is added as whole s
 `duration.between`, `epochSeconds` and `epochMillis` are worked out of `seconds_between` and `nanos_between`, a
 clock's `second`, `millisecond`, `microsecond` and `nanosecond` of `NANOSECOND_OF_MINUTE`, and a duration's fields of
 its seconds (`hours` to `nanosecondsOfSecond`) and the canonical text of a duration text (`duration($d)`) of its whole
-seconds and nanoseconds read from its text (#278), whole numbers each (`TemporalSql.exactTime`). Postgres's and Oracle's SQL is unchanged.
+seconds and nanoseconds read from its text (#278), whole numbers each (`TemporalSql.exactTime`); Postgres's and Oracle's
+SQL of these is unchanged. SQLite's whole numbers
+overflow to floats past a 64-bit integer, so a duration text with a part of twelve digits or more, which alone may be past
+a duration's length, is told so by `drivine_temporal_arithmetic`, in decimals, and a duration made from a map is worked
+out by `drivine_temporal`'s `duration`, in decimals (`TemporalSql.durationOfFields`), so a field at either end of a 64-bit
+integer is exact, and only the duration made is checked, never a sum of some of its fields on the way, as Postgres and
+Oracle check it, inline (#498).
 
 A direct-only function changes the process's state, so SQLite lets only the host's own statements call it, never a
 trigger or view of the database's. A function that throws fails its statement with its message (`drivine_gc_heap: the

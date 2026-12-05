@@ -173,13 +173,24 @@ object CompileJson {
         val graph = tree["graph"] as? ObjectNode ?: throw IllegalArgumentException("A request gives its graph: {\"name\": …}.")
         val name = graph["name"]?.textValue() ?: throw IllegalArgumentException("A request's graph has a name.")
         val indexedGiven = graph["indexedProperties"]?.takeUnless { it.isNull }
-        require(indexedGiven == null || indexedGiven is ArrayNode) { "A request's indexedProperties are [[label, property], …]." }
-        val indexed = (indexedGiven as ArrayNode?)?.map { pair ->
-            val label = if (pair.isArray && pair.size() == 2) pair[0]?.textValue() else null
-            val property = if (pair.isArray && pair.size() == 2) pair[1]?.textValue() else null
-            require(label != null && property != null) { "An indexed property is [label, property]." }
-            label to property
-        }?.toSet() ?: emptySet()
+        require(indexedGiven == null || indexedGiven is ArrayNode) { "A request's indexedProperties are [[label, property] or [label, property, kind], …]." }
+        // Each [label, property], or [label, property, kind] with the kind of the index, "range" or "unique" (#306): a property
+        // with both is given twice, once with each.
+        val entries = (indexedGiven as ArrayNode?)?.map { entry ->
+            val sized = entry.isArray && (entry.size() == 2 || entry.size() == 3)
+            val label = if (sized) entry[0]?.textValue() else null
+            val property = if (sized) entry[1]?.textValue() else null
+            require(label != null && property != null) { "An indexed property is [label, property] or [label, property, kind]." }
+            val kind = if (entry.size() == 3) {
+                val word = entry[2]?.textValue()
+                requireNotNull(word?.let(IndexKind::of)) { "An indexed property's kind is \"range\" or \"unique\", not ${CypherJson.writeValueAsString(entry[2])}." }
+            } else {
+                null
+            }
+            Triple(label, property, kind)
+        }.orEmpty()
+        val indexed = entries.map { (label, property) -> label to property }.toSet()
+        val indexKinds = entries.mapNotNull { (label, property, kind) -> kind?.let { Triple(label, property, it) } }.toSet()
         val vectorGiven = graph["vectorIndexes"]?.takeUnless { it.isNull }
         require(vectorGiven == null || vectorGiven is ArrayNode) {
             "A request's vectorIndexes are [{name, label, property, dimensions, similarity}, …]."
@@ -195,6 +206,7 @@ object CompileJson {
             oracleReadsAsText = flag(graph, "oracleReadsAsText", default = false),
             vectorIndexes = vectorIndexes,
             temporalArithmeticStored = flag(graph, "temporalArithmeticStored"),
+            indexKinds = indexKinds,
         )
     }
 
