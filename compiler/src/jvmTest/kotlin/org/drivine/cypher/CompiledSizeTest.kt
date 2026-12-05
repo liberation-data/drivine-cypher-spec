@@ -73,6 +73,17 @@ class CompiledSizeTest {
     }
 
     @Test
+    fun `a condition of open kind nested in one compiles to a statement that grows with each, not exponentially`() {
+        // drivine-cypher-spec#445: a value of open kind read as a condition is read for its kind and again for its value, a list's
+        // size or a map's tag. Unbound, on Postgres six nested compiled to 1.4 million characters, and on SQLite 280,000.
+        fun nested(times: Int) = "MATCH (n) WHERE " + (1..times).fold("n.l") { e, _ -> "coalesce(CASE WHEN $e THEN n.l END, n.m)" } + " RETURN n"
+        compilers.forEach { compiler ->
+            val (two, four) = listOf(2, 4).map { compiler.compile(nested(it)).sql.length }
+            assertTrue(four < 3 * two, "${compiler::class.simpleName}: $two, then $four characters")
+        }
+    }
+
+    @Test
     fun `a truncation with fields of a truncation with fields compiles to a statement that writes the text of its fields once`() {
         // #469: the text a truncation makes of its fields is read twice to number its year as the store does. Written out
         // twice, four nested compiled to about 18,000 characters on Oracle and Postgres; bound once, to about 9,000. On
