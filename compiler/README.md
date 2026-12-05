@@ -977,9 +977,11 @@ keeps Kotlin/Native's defaults.
 **Kept loaded.** SQLite closes an extension's library with the last connection that loaded it, but the Kotlin/Native
 runtime starts threads of its own, the collector's, on the first load, and they keep running the library's code. So the
 library stays loaded once its runtime has started (#351): on Linux it is linked with `-z nodelete`; on macOS its first
-init opens its own path again with `RTLD_NODELETE`, which it never closes; on Windows its first init pins its DLL
-(`GET_MODULE_HANDLE_EX_FLAG_PIN`). A host that opens or closes a connection at will, as a pool does, needs no handle of
-its own on the library to keep it in the process.
+init opens its own path again with `RTLD_NODELETE`, which it never closes; on Windows its first init finds its DLL's
+path (`VirtualQuery`, `GetModuleFileNameW`) and pins it (`GET_MODULE_HANDLE_EX_FLAG_PIN`). The first init does so even
+where it refuses, as SQLite closes the library at once then; where the platform gives no handle, the library loads as it
+did before, kept only as long as a host holds it open itself. A host that opens or closes a connection at will, as a
+pool does, needs no handle of its own on the library to keep it in the process.
 
 `./gradlew nativeExtensionCheck` loads the host's release library into apsw's SQLite (`check/extension-native.py`; a
 Python with apsw, installed by hash from `check/extension-requirements.txt`, as `-Ppython=<path>`), calls each function
