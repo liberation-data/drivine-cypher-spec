@@ -1129,6 +1129,12 @@ class OracleCypherCompiler(
     override fun jsonArray(items: List<String>) =
         if (items.isEmpty()) "JSON('[]')" else "JSON_ARRAY(${items.joinToString(", ")} NULL ON NULL RETURNING JSON)"
 
+    /** Its kind read once by [kind]; within its `'object'` branch the tag is read by its key alone, as [tagKind] tests the kind first. */
+    override fun conditionRead(json: String, maps: Boolean) = shared(json) { (x) ->
+        "CASE ${kind(x)} WHEN 'boolean' THEN JSON_VALUE($x, '$' RETURNING BOOLEAN) WHEN 'array' THEN CASE WHEN ${listSize(x)} > 0 THEN TRUE ELSE FALSE END " +
+            (if (maps) "WHEN 'object' THEN CASE WHEN JSON_VALUE($x, '\$.\"\$t\"') IS NULL THEN TRUE END " else "") + "END"
+    }
+
     /**
      * Of an object alone: Oracle's path is lax, and reads the key `$t` of a list's items, so a list that holds a temporal value
      * was taken for that value's tag, and a duration added to it as to the value (#161).
