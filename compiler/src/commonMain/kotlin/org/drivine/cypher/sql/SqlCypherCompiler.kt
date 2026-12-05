@@ -7135,9 +7135,7 @@ abstract class SqlCypherCompiler(
                     // SPIKE: java.time's DateTimeException was caught here; kotlinx-datetime throws IllegalArgumentException.
                     throw CompilerException("'${written.value}' is no ${function.name}: ${e.message}", e)
                 }
-                if (kind == Temporal.DURATION && Temporals.pastLongLength(canonical)) {
-                    throw CompilerException("'${written.value}' is past the range of a duration, whose length runs from -9223372036854775808 to 9223372036854775807 seconds, a month as ${Temporals.MONTH_SECONDS} of them and a day as 86400.")
-                }
+                if (kind == Temporal.DURATION && Temporals.pastLongLength(canonical)) throw CompilerException(Temporals.pastRange("'${written.value}'"))
                 return taggedLiteral(kind, canonical)
             }
             if (written is Expression.MapLiteral) {
@@ -7152,7 +7150,10 @@ abstract class SqlCypherCompiler(
                 // "subsecond cannot be specified without minute"), where the stores made it with that one at 0 (#321).
                 if (kind.instant && kind != Temporal.DATE) timeFieldsInOrder(function.name, fields.keys)
                 val numbers = fields.filterKeys { it != "timezone" }.mapValues { number(comparable(json(it.value))) }
-                if (kind == Temporal.DURATION) return of(temporals.duration(numbers))
+                if (kind == Temporal.DURATION) {
+                    durationPastRange(function, written)?.let { throw CompilerException(it) }
+                    return of(temporals.duration(numbers))
+                }
                 // A zone the statement writes or a parameter gives is read here: one by name, which no store's text holds yet,
                 // an offset with seconds, and a text that is no zone are refused rather than given as null, or on SQLite failing
                 // as the statement runs, so a value made from such a moment, `time({time: other})`, is refused too (#508,
@@ -7216,6 +7217,26 @@ abstract class SqlCypherCompiler(
                         "WHEN 'array' THEN ${failed("a list")} WHEN 'number' THEN ${failed("a number")} WHEN 'boolean' THEN ${failed("a truth value")} ELSE $fromText END END"
                 })
             }
+        }
+
+        /**
+         * Why the duration the map [written], the argument of [function], makes is refused, where each of its fields is a number
+         * the statement writes, and its length passes a Long ([Temporals.pastLongLength]), as Neo4j fails it as it is made: null
+         * where it is within one, or a field is worked out as the statement runs, whose duration the SQL tests (#498).
+         */
+        private fun durationPastRange(function: Expression.Function, written: Expression.MapLiteral): String? {
+            fun number(e: Expression): Pair<String, com.ionspin.kotlin.bignum.decimal.BigDecimal>? = when {
+                e is Expression.Literal && (e.value is Long || e.value is Int) -> e.value.toString().let { it to com.ionspin.kotlin.bignum.decimal.BigDecimal.parseString(it) }
+                // A float as its decimal, written in full, so the refusal names 106751991167300.9 as it is written, not as 1.067519911673009E14.
+                e is Expression.Literal && e.value is Double && (e.value as Double).isFinite() ->
+                    com.ionspin.kotlin.bignum.decimal.BigDecimal.parseString(org.drivine.cypher.json.jvmDoubleText(e.value as Double)).let { it.toPlainString() to it }
+                e is Expression.Unary && e.operator == Expression.Unary.Operator.NEGATE -> number(e.operand)?.let { (text, value) -> "-$text" to value.negate() }
+                else -> null
+            }
+            val fields = written.entries.map { (key, value) -> key to (number(value) ?: return null) }
+            val canonical = Temporals.durationOfFields(fields.associate { (key, value) -> key to value.second })
+            if (!Temporals.pastLongLength(canonical)) return null
+            return Temporals.pastRange("${function.name}({${fields.joinToString(", ") { (key, value) -> "$key: ${value.first}" }}})")
         }
 
         /**
@@ -9875,7 +9896,7 @@ abstract class SqlCypherCompiler(
         val INSTANT_MAP_FIELDS = setOf("year", "month", "day", "hour", "minute", "second", "millisecond", "microsecond", "nanosecond", "timezone")
 
         /** The fields a map makes a duration of. */
-        val DURATION_MAP_FIELDS = setOf("years", "quarters", "months", "weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds")
+        val DURATION_MAP_FIELDS = Temporals.DURATION_FIELDS
 
         /** The functions of a temporal kind that truncate a value to a unit. */
         val TEMPORAL_TRUNCATE = listOf("date", "localtime", "time", "localdatetime", "datetime").map { "$it.truncate" }

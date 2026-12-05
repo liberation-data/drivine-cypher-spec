@@ -2,6 +2,7 @@ package org.drivine.cypher.sql
 
 import org.drivine.cypher.store.SqliteFunctions
 import org.drivine.cypher.store.SqliteTimestamps
+import org.drivine.cypher.store.ValueLayout
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 
@@ -70,6 +71,29 @@ class SqliteTemporalSql(shared: (List<String>, (List<String>) -> String) -> Stri
     override fun addTime(timestamp: String, days: String, seconds: String) = addExactTime(timestamp, days, seconds, "0")
 
     override val exactTime = true
+
+    /**
+     * Of a text with a part of twelve digits or more, which alone may make a duration so long, the host function of temporal
+     * arithmetic's sum of it and `PT0S`, which it works out in decimals and fails, naming it, where its length passes a Long
+     * (`Temporals.PAST_LONG`), and is never null otherwise: SQLite's whole numbers overflow to floats there, and a part past a
+     * Long is cast to the Long nearest it (#498). A shorter text is no such length, and calls nothing.
+     */
+    override fun durationHeld(text: String): String {
+        val summed = "${TemporalArithmeticFunction.HOST}('+', json_object('${ValueLayout.KIND}', '${Temporal.DURATION.function}', '${ValueLayout.TEXT}', $text), ${durationTag("PT0S")})"
+        return "($text GLOB '*${"[0-9]".repeat(12)}*' AND $summed IS NULL)"
+    }
+
+    /**
+     * The temporal function's duration of the fields ([org.drivine.cypher.host.time.HostTemporalArithmetic.duration]), each named
+     * and its number: worked out in decimals, so a field at either end of a Long is exact, where SQLite's whole numbers overflow
+     * to floats past one, and only the duration made checked, as Neo4j checks it, failing by name where its length passes a Long
+     * (`Temporals.PAST_LONG`, #498). Null where a field is.
+     */
+    override fun durationOfFields(fields: Map<String, String>): String =
+        if (fields.isEmpty()) "'PT0S'" else temporal("duration", *fields.flatMap { (name, value) -> listOf("'$name'", value) }.toTypedArray())
+
+    /** The JSON text, a SQL literal, of the tag of the duration of the canonical text [text]. */
+    private fun durationTag(text: String) = "'{\"${ValueLayout.KIND}\":\"${Temporal.DURATION.function}\",\"${ValueLayout.TEXT}\":\"$text\"}'"
 
     /** The host function's `local` and `utc` write SQLite's timestamp to the microsecond, cutting the rest ([SqliteTimestamps.write]). */
     override val cutsPastMicros = true
