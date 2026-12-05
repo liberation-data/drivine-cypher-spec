@@ -1436,8 +1436,9 @@ abstract class SqlCypherCompiler(
      * What a `UNION` without `ALL` groups its rows by, of each row's `result`, [result], whose [items] are its columns (more than one,
      * a JSON list of them): where [numbers] says which may be a number, the result, or what tells such numbers apart that the
      * store's comparison of the result does not. As it is on a store whose comparison of JSON compares a number by its value,
-     * Postgres's `jsonb`. A statement's `UNION` alone: one in `CALL { … }` or a subquery is SQL's `UNION`, which still compares
-     * a number as the store compares its JSON, SQLite's `1` apart from `1.0` (drivine-cypher-spec#315).
+     * Postgres's `jsonb`. A statement's `UNION`, and one in `CALL { … }` or a `COUNT { … }`, of each column or of the one result
+     * there, where SQL's `UNION` compared a number as the store compares its JSON, SQLite's `1` apart from `1.0`
+     * (drivine-cypher-spec#315). Not an `EXISTS { … }`'s, whose truth no row kept twice changes.
      */
     protected open fun unionKeys(result: String, items: Int, numbers: List<Boolean>): List<String> = listOf(result)
 
@@ -2586,10 +2587,20 @@ abstract class SqlCypherCompiler(
                         val result = if (distinct) comparable(Value.Json("q.result", ordered = true)) else orderedJson("q.result")
                         // Compared by identity too, where a query's rows hold a node or a relationship, as a statement's are (drivine4j#213).
                         val identities = projected.any { it.identity } && comparedByProperties(returns, projected).isEmpty()
-                        projected.joinToString(if (distinct) "\nUNION\n" else "\nUNION ALL\n") { part ->
+                        // Where an item may be a number that the store's comparison of the result tells apart from one equal to it
+                        // ([unionKeys]), the rows are grouped by the keys a statement's UNION groups by, not compared by SQL's UNION,
+                        // which kept SQLite's 1 apart from 1.0 and merged Oracle's 1e-200 with 0 (drivine-cypher-spec#315). Not in an
+                        // EXISTS { … }, whose truth no row kept twice changes. Nothing reads which row of a group is given.
+                        val items = returns.first().items.size
+                        val numbers = (0 until items).map { i -> projected.any { it.numbers.getOrElse(i) { false } } }
+                        val keys = unionKeys("u.result", items, numbers)
+                        val byValue = distinct && identified && keys != listOf("u.result")
+                        val parts = projected.joinToString(if (distinct && !byValue) "\nUNION\n" else "\nUNION ALL\n") { part ->
                             val identity = if (!identities) "" else ", ${if (part.identity) "q.identity" else result} AS identity"
                             "SELECT $result AS result$identity FROM (\n${indent(part.sql)}\n) q"
                         }
+                        if (!byValue) parts
+                        else "SELECT u.result FROM (\n${indent(parts)}\n) u\nGROUP BY ${(keys + listOfNotNull("u.identity".takeIf { identities })).joinToString(", ")}"
                     }
                 } finally {
                     rowOrder = order
@@ -2872,7 +2883,14 @@ abstract class SqlCypherCompiler(
             val mixed = projected.first().scope.keys.filter { variable -> projected.map { (it.scope.getValue(variable) as? Value.Json)?.ordered }.distinct().size > 1 }
             // Each query's columns, and only those: a query's rows also carry what it orders them by, as an UNWIND's places, which
             // another query's need not (drivine4j#506).
-            val sql = projected.joinToString(if (distinct) "\nUNION\n" else "\nUNION ALL\n") { part ->
+            // Where a column may be a number that the store's comparison tells apart from one equal to it ([unionKeys]), the rows are
+            // grouped by the keys a statement's UNION groups by, not compared by SQL's UNION, which kept SQLite's 1 apart from 1.0
+            // and merged Oracle's 1e-200 with 0 (drivine-cypher-spec#315): each group gives its first row, by each part's place
+            // and each row's in it, as [unionResult] reads it. Every other column is a key as it is.
+            val numberColumns = projected.first().scope.keys.filter { variable -> projected.any { (it.scope.getValue(variable) as? Value.Json)?.mayBeNumber() == true } }
+                .mapNotNull { variable -> (projected.first().scope.getValue(variable) as? Value.Json)?.let { PENDING_COLUMN.find(it.sql)?.groupValues?.get(1) } }.toSet()
+            val byValue = distinct && numberColumns.any { unionKeys("u.$it", 1, listOf(true)) != listOf("u.$it") }
+            val sql = projected.withIndex().joinToString(if (distinct && !byValue) "\nUNION\n" else "\nUNION ALL\n") { (i, part) ->
                 val q = alias("q")
                 val unordered = mixed.mapNotNull { variable ->
                     (part.scope.getValue(variable) as? Value.Json)?.takeUnless { it.ordered }?.let { PENDING_COLUMN.find(it.sql)?.groupValues?.get(1) }
@@ -2892,7 +2910,18 @@ abstract class SqlCypherCompiler(
                     listOf(valuedAs ?: whole ?: if (column in unordered) "${orderedJson("$q.$column")} AS $column" else "$q.$column") +
                         listOfNotNull(plain[column]?.let { "${comparable(Value.Json("$q.$column", ordered = it.ordered))} AS ${column}_identity" })
                 }.joinToString(", ")
-                "SELECT $columns FROM (\n${indent(part.sql)}\n) $q"
+                "SELECT ${if (byValue) "${i + 1} AS part, $rowNumber AS n, " else ""}$columns FROM (\n${indent(part.sql)}\n) $q"
+            }.let { parts ->
+                if (!byValue) parts else {
+                    val first = unidentified(projected.first()).values.map { it.first }.toSet()
+                    val named = returned(projected.first()).flatMap { (column, _) -> listOf(column) + listOfNotNull("${column}_identity".takeIf { column in first }) }
+                    val read = named.map { column ->
+                        if (column !in numberColumns) "u.$column"
+                        else unionResult("u.$column", "u.part, u.n", listOf(true)).let { if (it == "u.$column") it else "$it AS $column" }
+                    }
+                    val keys = named.flatMap { column -> if (column in numberColumns) unionKeys("u.$column", 1, listOf(true)) else listOf("u.$column") }
+                    "SELECT ${read.joinToString(", ")}, MIN(u.part * 1000000000.0 + u.n) AS first_row FROM (\n${indent(parts)}\n) u\nGROUP BY ${keys.joinToString(", ")}"
+                }
             }
             // A value is of a temporal kind where each query makes it of that one. It is at keys of a write's row ([Value.Json.rowKeys])
             // only where each query takes it from those: a property of it is read from the row there, which would read the first

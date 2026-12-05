@@ -8,7 +8,8 @@ import kotlin.test.assertTrue
  * A number compared, ordered and counted on Oracle by its keys, its double and what tells an integer past 2^53 apart beyond
  * it, where Oracle's JSON compares and sorts one through a decimal `NUMBER`, which holds no double nearer 0 than 1e-130 or
  * past 1e126 and rounds an integer beside a float near 2^53 (liberation-data/drivine-cypher-spec#309). A group and a
- * `DISTINCT` compare a number as JSON, as before; a `UNION` keys its rows by them (drivine-cypher-spec#315). Each key is read from the stored properties by
+ * `DISTINCT` compare a number as JSON, as before; a `UNION`, in `CALL { … }` and `COUNT { … }` too, keys its rows by them
+ * (drivine-cypher-spec#315). Each key is read from the stored properties by
  * the property's path, never from the property read through its text, which each read would work out again; but a value a
  * group is keyed by has its keys read of it, after the `GROUP BY`, as no other read of it is a group's key (ORA-00979).
  */
@@ -321,7 +322,7 @@ class OracleNumberKeysTest {
             "MATCH (n:K) WITH n.k AS k CALL (k) { RETURN k AS a UNION ALL RETURN 1.5 AS a } RETURN a ORDER BY a",
         )) {
             val sql = compiler.compile(cypher, emptyMap()).sql
-            val parts = Regex("SELECT (q\\d+\\.c1.*) FROM \\(").findAll(sql).map { it.groupValues[1].replace(Regex("q\\d+\\."), "") }.toList()
+            val parts = Regex("SELECT (?:\\d+ AS part, ROWNUM AS n, )?(q\\d+\\.c1.*) FROM \\(").findAll(sql).map { it.groupValues[1].replace(Regex("q\\d+\\."), "") }.toList()
             assertEquals(listOf("c1", "c1"), parts, "$cypher: $sql")
         }
     }
@@ -370,6 +371,27 @@ class OracleNumberKeysTest {
         for (cypher in listOf("RETURN 'a' AS k UNION RETURN 'b' AS k", "MATCH (a:A) RETURN a AS n UNION MATCH (b:B) RETURN b AS n")) {
             val plain = compiler.compile(cypher, emptyMap()).sql
             assertTrue("SELECT u.result, MIN(" in plain && "BINARY_DOUBLE" !in plain.substringAfter("GROUP BY"), "$cypher: $plain")
+        }
+    }
+
+    @Test
+    fun aUnionInACallOrACountKeysAnItemThatMayBeANumberByItsDoubleAndExactKey() {
+        // queries.yaml, "A UNION in CALL { … } or COUNT { … } keeps a number by its value": in CALL { … }, the column grouped
+        // by its keys beside it, the first row's value given; in COUNT { … }, the result grouped as a statement's UNION groups
+        // it. No SQL UNION compares them.
+        val called = compiler.compile("CALL { RETURN 1.0e-200 AS k UNION RETURN 0 AS k } RETURN k", emptyMap()).sql
+        val c = Regex("""MIN\(u\.(\w+)\) KEEP \(DENSE_RANK FIRST ORDER BY u\.part, u\.n\) AS (\w+), MIN\(u\.part \* 1000000000\.0 \+ u\.n\) AS first_row""").find(called)
+        assertTrue(c != null && c.groupValues[1] == c.groupValues[2], called)
+        val column = c!!.groupValues[1]
+        val d = double("u.$column", "$")
+        val union = Regex("\\n\\s*UNION\\n")
+        assertTrue("GROUP BY u.$column, $d, CASE WHEN ABS(" in called && !union.containsMatchIn(called), called)
+        val counted = compiler.compile("RETURN COUNT { RETURN 1.0e-200 AS k UNION RETURN 0 AS k }", emptyMap()).sql
+        assertTrue("GROUP BY u.result, ${double("u.result", "$")}, CASE WHEN ABS(" in counted && !union.containsMatchIn(counted), counted)
+        // EXISTS { … }, and a UNION of values that are no numbers, as before: SQL's UNION.
+        for (cypher in listOf("RETURN EXISTS { RETURN 1.0e-200 AS k UNION RETURN 0 AS k }", "CALL { RETURN 'a' AS k UNION RETURN 'b' AS k } RETURN k", "RETURN COUNT { RETURN 'a' AS k UNION RETURN 'b' AS k }")) {
+            val plain = compiler.compile(cypher, emptyMap()).sql
+            assertTrue(union.containsMatchIn(plain) && "GROUP BY" !in plain && "first_row" !in plain, "$cypher: $plain")
         }
     }
 }

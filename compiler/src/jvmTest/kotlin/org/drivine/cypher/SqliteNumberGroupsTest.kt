@@ -103,4 +103,26 @@ class SqliteNumberGroupsTest {
         assertTrue("GROUP BY CASE WHEN json_type(u.result -> '\$[0]') IN ('integer', 'real') THEN NULL ELSE u.result -> '\$[0]' END" in sql, sql)
         assertTrue("u.result -> '\$[1]'\n" in sql, sql)
     }
+
+    @Test
+    fun aUnionInACallOrASubqueryKeepsANumberByItsValue() {
+        // queries.yaml, "A UNION in CALL { … } or COUNT { … } keeps a number by its value": in CALL { … }, the first of its kind.
+        assertEquals(listOf("1"), rows("CALL { RETURN 1 AS k UNION RETURN 1.0 AS k } RETURN k"))
+        assertEquals(listOf("1.0"), rows("CALL { RETURN 1.0 AS k UNION RETURN 1 AS k } RETURN k"))
+        assertEquals(listOf("[1,\"x\"]"), rows("CALL { RETURN 1 AS a, 'x' AS b UNION RETURN 1.0 AS a, 'x' AS b } RETURN [a, b]"))
+        assertEquals(listOf("1", "2"), rows("UNWIND [1, 2] AS y CALL (y) { RETURN y AS k UNION RETURN y * 1.0 AS k } RETURN k"))
+        // A text is no number, kept apart from the number it spells; UNION ALL keeps every row, as before.
+        assertEquals(listOf("\"1\"", "1"), rows("CALL { RETURN 1 AS k UNION RETURN '1' AS k UNION RETURN 1.0 AS k } RETURN k").sorted())
+        assertEquals(listOf("1", "1.0"), rows("CALL { RETURN 1 AS k UNION ALL RETURN 1.0 AS k } RETURN k").sorted())
+        // COUNT { … }, and EXISTS { … }, which a UNION's rows leave as it was.
+        assertEquals(listOf("1"), rows("RETURN COUNT { RETURN 1 AS k UNION RETURN 1.0 AS k }"))
+        assertEquals(listOf("2"), rows("RETURN COUNT { RETURN 0 AS k UNION RETURN 0.0 AS k UNION RETURN 1.0e-200 AS k }"))
+        assertEquals(listOf("2"), rows("RETURN COUNT { RETURN 1 AS k UNION ALL RETURN 1.0 AS k }"))
+        assertEquals(listOf("true"), rows("RETURN EXISTS { RETURN 1 AS k UNION RETURN 1.0 AS k }"))
+        // A UNION of values that are no numbers is SQL's, as before.
+        val texts = SqliteCypherCompiler("g").compile("CALL { RETURN 'a' AS k UNION RETURN 'b' AS k } RETURN k").sql
+        assertTrue(Regex("""\n\s*UNION\n""").containsMatchIn(texts) && "first_row" !in texts, texts)
+        val numbers = SqliteCypherCompiler("g").compile("CALL { RETURN 1 AS k UNION RETURN 1.0 AS k } RETURN k").sql
+        assertTrue(!Regex("""\n\s*UNION\n""").containsMatchIn(numbers) && "first_row" in numbers, numbers)
+    }
 }
