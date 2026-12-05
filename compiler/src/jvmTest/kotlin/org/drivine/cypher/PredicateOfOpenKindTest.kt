@@ -80,6 +80,8 @@ class PredicateOfOpenKindTest {
             assertEquals("[false, false]", store.run("MATCH (n:T) SET n.w = n.n[0] AND false RETURN n.w"))
             assertEquals("[true]", store.run("RETURN coalesce(\$p, \$f) OR true", mapOf("p" to null, "f" to 1.5)))
             assertEquals(emptyMap(), SqliteCypherCompiler("g").compile("RETURN coalesce(\$p, \$f) OR true", mapOf("p" to null, "f" to 1.5)).parameters)
+            // A key worked out of a parameter, as Oracle binds one a comparison reads, is bound only where the SQL reads it too.
+            assertEquals(emptyMap(), OracleCypherCompiler("g").compile("MATCH (n:T) RETURN CASE WHEN n.n = \$k THEN n.n END AND false", mapOf("k" to 1)).parameters)
             // A property read by its key is of any kind too, as Neo4j 2026.10.2 plans n['n'] AND true as n['n'].
             assertEquals("[1, 5]", store.run("MATCH (n:T) RETURN n['n'] AND true AS v ORDER BY v"))
             // Typed as a truth value where each query of a UNION gives one, and of no kind known where one gives another, whichever is first.
