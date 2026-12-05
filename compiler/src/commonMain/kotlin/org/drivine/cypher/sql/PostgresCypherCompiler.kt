@@ -40,6 +40,12 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     override fun parameterJson(marker: String, text: String?) = "CAST($marker AS jsonb)"
 
+    /** A constant literal bound as a parameter is read as the `json` it compiles to, which keeps its keys' order. */
+    override fun literalParameterJson(marker: String, text: String?) = "CAST($marker AS json)"
+
+    /** A procedure reads its parameters, the literals it binds among them, from `jsonb`, which orders keys its own way. */
+    override val procedureLiteralsOrdered = false
+
     /**
      * [value] as JSON text, as the store layout holds it ([StoreValues.text], which a library's save writes too, but not widened:
      * a list the statement stores is widened as it writes it, #377): each float

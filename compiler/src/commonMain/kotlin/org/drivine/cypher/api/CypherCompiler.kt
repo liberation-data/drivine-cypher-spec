@@ -71,6 +71,10 @@ enum class Store(val id: String) {
  * @param vectorIndexes the graph's vector indexes, as its catalog records them: what `db.index.vector.queryNodes` searches by
  *   name, its label, property, dimensions and similarity, as a SQL store keeps no index a statement can name
  *   (liberation-data/drivine-cypher-spec#160). An index not given is refused as Neo4j refuses one that does not exist.
+ * @param bindLiterals on every store, whether a constant list or map literal of 16 leaves or more, the outermost, is bound as a
+ *   parameter of the statement rather than written into its SQL (`SqlCypherCompiler.bindLiterals`, liberation-data/drivine4j#955):
+ *   true where left out. Statements that differ only in such a literal are then one SQL text, which a store parses once. False
+ *   writes every literal into the SQL, as before: a host's way out, should a store read a bound literal otherwise.
  */
 data class GraphOptions(
     val name: String,
@@ -83,6 +87,7 @@ data class GraphOptions(
     val vectorIndexes: List<VectorIndexSpec> = emptyList(),
     val temporalArithmeticStored: Boolean = true,
     val indexKinds: Set<Triple<String, String, IndexKind>> = emptySet(),
+    val bindLiterals: Boolean = true,
 )
 
 /** What compiling a statement gives: the SQL, or the compiler's refusal of the statement. */
@@ -187,6 +192,7 @@ object CypherCompiler {
             Store.SQLITE -> SqliteCypherCompiler(graph.name)
         }
         compiler.vectorIndexes = graph.vectorIndexes
+        compiler.bindLiterals = graph.bindLiterals
         (compiler as? OracleCypherCompiler)?.indexKinds = graph.indexKinds
         return compiler
     }

@@ -72,6 +72,84 @@ abstract class SqlCypherCompiler(
     // The constructor drivine4j's compiler had, kept so that what was compiled against it still links.
     constructor(graph: String) : this(graph, null)
 
+    /**
+     * Whether a constant list or map literal of [Parameters.BOUND_LITERAL_LEAVES] leaves or more is bound as a parameter of the statement
+     * rather than written into its SQL ([Parameters.literal], liberation-data/drivine4j#955): true by default, on every store
+     * and target. A host may turn it off (`GraphOptions.bindLiterals`, the request's `bindLiterals`); every literal is then
+     * written into the SQL, as before.
+     */
+    var bindLiterals: Boolean = true
+
+    /** The JSON text bound at [marker], read as a constant literal is: see [Parameters.literal]. */
+    protected open fun literalParameterJson(marker: String, text: String?): String = parameterJson(marker, text)
+
+    /** Whether a constant literal bound in a procedure's parameters keeps the order of its keys as it is read. */
+    protected open val procedureLiteralsOrdered: Boolean = true
+
+    /**
+     * The statement's list and map literals that are bound as parameters ([Parameters.literal]): each that is constant
+     * ([constantValue]), of [Parameters.BOUND_LITERAL_LEAVES] leaves or more, and the outermost, held by no list or map literal
+     * anywhere in the statement. A constant literal within one that isn't constant is never bound on its own: bound so, `{b: 1}`
+     * in `[{a: null}, {b: 1}]`, grouped by the item unwound, failed on Oracle with ORA-00979, and the small items of a long list
+     * of them, each bound, made a statement twelve times as slow there. None where [bindLiterals] is false, nor for a fragment,
+     * whose parameters a library names apart from another fragment's.
+     */
+    private var boundLiterals: Set<Expression> = emptySet()
+
+    /** [boundLiterals] of [query]: compared by value, so a literal the compiler writes again, as it was written, is one too. */
+    private fun boundLiteralsOf(query: Query): Set<Expression> {
+        if (!bindLiterals) return emptySet()
+        val outermost = mutableSetOf<Expression>()
+        val within = mutableSetOf<Expression>()
+        fun literal(expression: Expression) = expression is Expression.ListLiteral || expression is Expression.MapLiteral
+        fun holds(expression: Expression) {
+            for (child in children(expression)) {
+                if (literal(child) && !within.add(child)) continue
+                holds(child)
+            }
+        }
+        Texts(mutableSetOf()) { expression ->
+            if (literal(expression) && expression !in within) {
+                if (leaves(constantValue(expression)) >= Parameters.BOUND_LITERAL_LEAVES) outermost += expression
+                holds(expression)
+            }
+        }.query(query)
+        return outermost - within
+    }
+
+    /**
+     * The value of [expression], a literal whose every leaf is a text, a truth value, a whole number or a finite float, written
+     * or negated, in lists and maps of such: null where it is anything else, a null among them. Nor where a leaf is the least
+     * whole number or a negative zero, which the store's literal writes apart from their JSON text.
+     */
+    private fun constantValue(expression: Expression): Any? = when (expression) {
+        is Expression.Literal -> expression.value.takeIf(::constantLeaf)
+        is Expression.Unary -> if (expression.operator != Expression.Unary.Operator.NEGATE) null else when (val v = (expression.operand as? Expression.Literal)?.value) {
+            is Long -> if (v == Long.MIN_VALUE) null else -v
+            is Double -> (-v).takeIf(::constantLeaf)
+            else -> null
+        }
+        is Expression.ListLiteral -> expression.items.map { constantValue(it) ?: return null }
+        is Expression.MapLiteral -> expression.entries.associate { (key, value) -> ValueLayout.unescape(key) to (constantValue(value) ?: return null) }
+            .takeIf { it.size == expression.entries.size }
+        else -> null
+    }
+
+    private fun constantLeaf(value: Any?) = when (value) {
+        is String, is Boolean -> true
+        is Long -> value != Long.MIN_VALUE
+        is Double -> value.isFinite() && !(value == 0.0 && 1.0 / value < 0)
+        else -> false
+    }
+
+    /** How many texts, truth values and numbers [value], a [constantValue], holds: 0 for null. */
+    private fun leaves(value: Any?): Int = when (value) {
+        null -> 0
+        is List<*> -> value.sumOf(::leaves)
+        is Map<*, *> -> value.values.sumOf(::leaves)
+        else -> 1
+    }
+
 
     /**
      * The graph's vector indexes, which `db.index.vector.queryNodes` searches by name: see `GraphOptions.vectorIndexes`.
@@ -503,6 +581,8 @@ abstract class SqlCypherCompiler(
         nanWorkedOut = given || worksOutNonFinite(query, parameters) || worksOutNaN(query, parameters)
         idsAtMost(mostIds(query))
         carriedKeys.clear()
+        // A library names each fragment's parameters apart, and a bound literal's name is the compiler's own.
+        boundLiterals = emptySet()
         procedural = false
         started()
         // The functions the statements compiled before declared are set aside, and put back after: one the fragment calls is
@@ -603,9 +683,10 @@ abstract class SqlCypherCompiler(
         // Each statement starts out of a procedure: a compiler reused after a statement that writes compiled the next that
         // reads as if in that write's block (drivine-cypher-spec#540).
         procedural = false
+        boundLiterals = boundLiteralsOf(query)
         if (query.unions.isNotEmpty()) return withFunctions(union(query, parameters))
         if (!writes) {
-            val writer = Writer(Parameters(parameters, ::parameterJson, ::parameterCount, text = ::parameterText, asPath = parameterPath))
+            val writer = Writer(Parameters(parameters, ::parameterJson, ::parameterCount, text = ::parameterText, asPath = parameterPath, asLiteral = ::literalParameterJson))
             return withFunctions(writer.query(query).let { sql -> CompiledCypher(planned(sql), writer.parameters.valuesOf(sql), nonFinite) })
         }
         if (given) refuseNonFiniteWrite(parameters)
@@ -621,7 +702,8 @@ abstract class SqlCypherCompiler(
         // body reads it as extended JSON.
         val values = writer.parameters.values
         val body = writer.procedure(query)
-        return CompiledCypher(procedure(body), values, nonFinite)
+        // The constant literals the body bound are entries of the object too, written after it.
+        return CompiledCypher(procedure(body), if (writer.parameters.bindsLiterals) writer.parameters.values else values, nonFinite)
     }
 
     /**
@@ -785,7 +867,7 @@ abstract class SqlCypherCompiler(
             throw CompilerException("Each query of a UNION returns the same names, as in Cypher: ${names.joinToString(" and ") { it.joinToString(prefix = "(", postfix = ")") }}.")
         }
         fun written(untagged: Set<Int>): Pair<Writer, List<Writer.Projected>> {
-            val writer = Writer(Parameters(parameters, ::parameterJson, ::parameterCount, text = ::parameterText, asPath = parameterPath))
+            val writer = Writer(Parameters(parameters, ::parameterJson, ::parameterCount, text = ::parameterText, asPath = parameterPath, asLiteral = ::literalParameterJson))
             writer.untagged = untagged
             // Every query's names, before any is compiled: a name made in one is no variable of a later one's.
             writer.give(query)
@@ -6068,7 +6150,7 @@ abstract class SqlCypherCompiler(
                 is Value.Node -> Value.Bool("(${if (subject.nid in grouped) groupedLabels(subject.labels, expression.labels) else hasLabels(subject.labels, expression.labels)})")
                 else -> throw CompilerException("A label is tested of a node.")
             }
-            is Expression.ListLiteral -> {
+            is Expression.ListLiteral -> literal(expression) {
                 val routed = membersRouted()
                 val items = expression.items.map { member(it, scope, routed) }
                 // A null written among nodes or relationships is an item of a list of them, as a node that is null is.
@@ -6102,7 +6184,7 @@ abstract class SqlCypherCompiler(
                     )
                 }
             }
-            is Expression.MapLiteral -> {
+            is Expression.MapLiteral -> literal(expression) {
                 val routed = membersRouted()
                 val entries = expression.entries.map { (key, value) -> key to member(value, scope, routed) }
                 Value.Json(
@@ -8816,6 +8898,25 @@ abstract class SqlCypherCompiler(
          */
         private fun plainJson(value: Value): Boolean =
             value is Value.Json && value.identity == null && !holdsTemporals(value) && value.temporal == null
+
+        /** How many list or map literals are being compiled around the expression compiled: one within them is bound by none. */
+        private var literalsAround = 0
+
+        /**
+         * [compiled], the list or map literal [expression] as it compiles; but where it is one of the statement's
+         * [boundLiterals], and no literal is compiled around it, its SQL is a parameter bound to its value
+         * ([Parameters.literal]), and what the compile knows of it, its items' kinds and that it is a list, is kept. Nothing
+         * compiled within a literal is bound on its own. Nor in a body that reads its parameters from a map it is given
+         * (Oracle's `reduce()` step, a function the query declares), which reads no bind.
+         */
+        private fun literal(expression: Expression, compiled: () -> Value): Value {
+            val bound = literalsAround == 0 && givenParameters == null && expression in boundLiterals
+            literalsAround++
+            val written = try { compiled() } finally { literalsAround-- }
+            if (!bound || written !is Value.Json || written.inflightItems != null || written.identity != null || written.temporals) return written
+            val sql = parameters.literal(constantValue(expression))
+            return written.copy(sql = sql, ordered = written.ordered && (!procedural || procedureLiteralsOrdered))
+        }
 
         /**
          * Whether [expression] is a constant that holds no null: a number, a text or a truth value the statement writes, a
