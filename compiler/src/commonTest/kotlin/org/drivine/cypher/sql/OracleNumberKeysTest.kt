@@ -436,6 +436,16 @@ class OracleNumberKeysTest {
     }
 
     @Test
+    fun theQuerysFunctionFindsTwoEmptyTextsEqual() {
+        // Two lists JSON finds equal that hold a double and the empty text go to the function, where the empty text is null as a
+        // VARCHAR2: compared with =, two were unequal, and ['', 1.5] = ['', 1.5] was false.
+        val sql = compiler.compile("RETURN ['', 1.5] = ['', 1.5]", emptyMap()).sql
+        assertTrue("cy_values_equal(" in sql, sql)
+        val function = OracleCypherCompiler.valuesEqualFunction("cy_values_equal")
+        assertTrue("RETURN CASE WHEN a.to_String = b.to_String OR a.to_String IS NULL AND b.to_String IS NULL THEN 1 ELSE 0 END;" in function, function)
+    }
+
+    @Test
     fun theQuerysFunctionReadsADoublesMemberAsATextNeverThroughANumber() {
         // On Oracle, extended JSON writes a double as {"$numberDouble":1E-200}, its member a JSON number: parsed as one, the
         // member was read through a NUMBER, where 1E-200 is 0, and [1.0e-200] = [0] was true (#315). The function makes the

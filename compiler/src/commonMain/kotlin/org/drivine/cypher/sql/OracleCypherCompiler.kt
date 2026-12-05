@@ -3711,10 +3711,11 @@ class OracleCypherCompiler(
             "            END LOOP;",
             "            RETURN r;",
             "        END IF;",
-            // As VARCHAR2s, as CLOBs where one is past 32 KB, which to_String raises on (ORA-40478), as nullsEqualFunction's.
+            // As VARCHAR2s, as CLOBs where one is past 32 KB, which to_String raises on (ORA-40478), as nullsEqualFunction's. The
+            // empty text is null as a VARCHAR2, so two are equal where both are null, as listOrderFunction finds them.
             "        IF a.is_String AND b.is_String THEN",
             "            BEGIN",
-            "                RETURN CASE WHEN a.to_String = b.to_String THEN 1 ELSE 0 END;",
+            "                RETURN CASE WHEN a.to_String = b.to_String OR a.to_String IS NULL AND b.to_String IS NULL THEN 1 ELSE 0 END;",
             "            EXCEPTION WHEN too_long THEN",
             "                RETURN CASE WHEN DBMS_LOB.COMPARE(a.to_Clob, b.to_Clob) = 0 THEN 1 ELSE 0 END;",
             "            END;",

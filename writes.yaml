@@ -5782,6 +5782,9 @@ cases:
       - note: "Nested, equal to itself, an integer equal to its float, and <>"
         cypher: "RETURN [[[1.0e-200]] = [[0]], {a: [1.0e-200]} = {a: [0]}, [1.0e-200] = [1.0e-200], [1] = [1.0], [1.0e-200] <> [0]]"
         rows: [[false, false, true, true, true]]
+      - note: "Equal, holding a double and the empty text, alone and beside a null"
+        cypher: "RETURN [['', 1.5] = ['', 1.5], {a: '', b: 1.5} = {a: '', b: 1.5}, ['', 1.5, null] = ['', 1.5, null]]"
+        rows: [[true, true, null]]
       - cypher: "CREATE (:CyWrite {i: 1, l: [1.0e-200]}), (:CyWrite {i: 2, l: [0]}), (:CyWrite {i: 3, l: [1.0e200]}), (:CyWrite {i: 4, l: [-1.0e200]}), (:CyWrite {i: 5, l: [1.0e-200]})"
         rows: []
       - note: "Two stored lists, ="
