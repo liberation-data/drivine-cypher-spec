@@ -1901,6 +1901,18 @@ class OracleCypherCompiler(
     /** Oracle's JSON holds NaN, which a write may store. */
     override fun writtenNaN(json: String) = isNaN(json)
 
+    /** Oracle's floats hold NaN, given, worked out or stored. */
+    override fun nanOf(json: String) = isNaN(json)
+
+    /**
+     * Oracle's floats hold the infinities, given, worked out or stored. A float of 1e28 or more either way is read so too, as it
+     * passes a duration's range in any unit, the nanosecond among them, where [number], a `NUMBER`, holds none past 1e126 and
+     * read 1e300 days as null, so as no field.
+     */
+    override fun infiniteOf(json: String) = shared(json) { (x) ->
+        "(${kind(x)} = 'double' AND (JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) IS INFINITE OR ABS(JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE)) >= 1e28))"
+    }
+
     /**
      * Only where the statement is given or may work out NaN or an infinity ([nanWorkedOut]), as on the other stores: a NaN stored
      * and read by a statement that works none out is kept once, where Neo4j keeps each apart, as testing every value read made

@@ -1699,6 +1699,19 @@ abstract class SqlCypherCompiler(
     /** Whether the JSON value [json] is neither a number, as [number] reads one, nor null: what a `sum` passes by. */
     protected open fun notNumber(json: String): String = "(NOT ${isJsonNull(json)} AND ${number(json)} IS NULL)"
 
+    /**
+     * Whether the JSON number [json] is NaN, as the store holds one: null where it can be none, as the statement is given or works
+     * out none and the store holds none. A duration made of a map with a field that is NaN is `PT0S`, as Neo4j makes it (#534).
+     */
+    protected open fun nanOf(json: String): String? = null
+
+    /**
+     * Whether the JSON number [json] is an infinity, either way, as the store holds one, or a float the store reads as no number,
+     * past any duration's range: null where it can be none. Read only where [nanOf] is false. A duration made of a map with a field
+     * that is one fails, as Neo4j fails it (#534).
+     */
+    protected open fun infiniteOf(json: String): String? = null
+
     /** `avg` of the JSON values [json] of a group, as [sum] adds them, as a float: null where there are none. */
     protected open fun avg(json: String, distinct: String) = scalar(float("avg($distinct${number(json)})"))
 
@@ -7337,10 +7350,15 @@ abstract class SqlCypherCompiler(
                 // A field of the time beside none of the one above it, as Neo4j refuses it (`{hour: 12, nanosecond: 1}`:
                 // "subsecond cannot be specified without minute"), where the stores made it with that one at 0 (#321).
                 if (kind.instant && kind != Temporal.DATE) timeFieldsInOrder(function.name, fields.keys)
-                val numbers = fields.filterKeys { it != "timezone" }.mapValues { number(comparable(json(it.value))) }
+                // A map of no fields is no value, as Neo4j fails it: "missing temporal unit" (#534).
+                if (fields.isEmpty()) throw CompilerException("${function.name}() takes a map of at least one field, as in Neo4j, not {}.")
                 if (kind == Temporal.DURATION) {
                     durationPastRange(function, written)?.let { throw CompilerException(it) }
-                    return of(temporals.duration(numbers))
+                    return of(durationOfMap(function, written, fields))
+                }
+                // A field that is null is given as its least, as Neo4j gives it: the year 0, the first month or day, and no time (#534).
+                val numbers = written.entries.filter { it.first != "timezone" }.associate { (key, value) ->
+                    key to wholeField(function.name, key, value, fields.getValue(key), "${OVER_LEAST[key] ?: 0}")
                 }
                 // A zone the statement writes or a parameter gives is read here: one by name, which no store's text holds yet,
                 // an offset with seconds, and a text that is no zone are refused rather than given as null, or on SQLite failing
@@ -7408,6 +7426,72 @@ abstract class SqlCypherCompiler(
         }
 
         /**
+         * The duration text [function] makes of the map [written], its fields' values [fields], as Neo4j makes one (#534): a field
+         * that is null is left out, and one that is no number fails, the first written; then where every field is null it fails,
+         * as there is no field ("missing temporal unit"); then a field that is NaN makes `PT0S`, and an infinity fails, as past the
+         * duration's range. A field written is tested as the statement compiles, and one read as it runs, as it runs.
+         */
+        private fun durationOfMap(function: Expression.Function, written: Expression.MapLiteral, fields: Map<String, Value>): String {
+            val name = function.name
+            val given = mutableMapOf<String, String>()
+            val read = mutableListOf<Pair<String, Value>>()
+            written.entries.forEach { (key, value) ->
+                val literal = writtenLiteral(value)
+                when (val number = literal?.value) {
+                    null -> if (literal == null) read += key to fields.getValue(key)
+                    is Number -> given[key] = number(comparable(json(fields.getValue(key))))
+                    else -> throw CompilerException("$name() takes a number for $key, not ${writtenText(number)}.")
+                }
+            }
+            if (given.isEmpty() && read.isEmpty()) throw CompilerException("$name() takes a field that isn't null, as in Neo4j.")
+            if (read.isEmpty()) return temporals.duration(given)
+            return shared(*read.map { comparable(json(it.second)) }.toTypedArray()) { xs ->
+                val keys = read.map { it.first }
+                val numbers = given + keys.zip(xs).associate { (key, x) -> key to "COALESCE(${number(x)}, 0)" }
+                // A field the statement makes an integer is tested for its null alone.
+                val open = read.indices.filter { (read[it].second as? Value.Json)?.known != Value.Known.INTEGER }.map { keys[it] to xs[it] }
+                val kinds = open.joinToString("") { (key, x) ->
+                    "WHEN NOT ${isJsonNull(x)} AND ${typeOf(x)} <> 'number' THEN ('' || ${failureOf(TEMPORAL_FIELD, "'$name() takes a number for $key, not a ' || ${kindNoun(x)}", x)}) "
+                }
+                val none = if (given.isNotEmpty()) "" else
+                    "WHEN ${xs.joinToString(" AND ") { isJsonNull(it) }} THEN ${textFailing(TEMPORAL_FIELD, "$name() takes a field that isn't null", xs.first())} "
+                val nan = open.mapNotNull { nanOf(it.second) }.takeIf { it.isNotEmpty() }?.let { "WHEN ${it.joinToString(" OR ")} THEN 'PT0S' " }.orEmpty()
+                val infinite = open.mapNotNull { (key, x) -> infiniteOf(x)?.let { "WHEN $it THEN ${textFailing(Temporals.PAST_LONG, "$name() of an infinity, or a float past its range, for $key", x)} " } }.joinToString("")
+                val tests = "$kinds$none$nan$infinite"
+                if (tests.isEmpty()) temporals.duration(numbers) else "CASE ${tests}ELSE ${temporals.duration(numbers)} END"
+            }
+        }
+
+        /**
+         * The SQL number of [key], a field of a date or a time [function] makes of a map, [written] and its value [value], as Neo4j
+         * reads it (#534): [least] where it is null, and a whole number, else it fails, a float as much as a text, as the statement
+         * compiles where it is written, and as it runs where it is read.
+         */
+        private fun wholeField(function: String, key: String, written: Expression, value: Value, least: String): String {
+            val literal = writtenLiteral(written)
+            return when (val number = literal?.value) {
+                null -> if (literal != null) least else wholeRead(function, key, comparable(json(value)), least, (value as? Value.Json)?.known == Value.Known.INTEGER)
+                is Long, is Int -> number(comparable(json(value)))
+                else -> throw CompilerException("$function() takes a whole number for $key, not ${writtenText(number)}.")
+            }
+        }
+
+        /**
+         * The SQL number of the JSON [json], the field [key] of a date or a time [function] makes, read as the statement runs: [least]
+         * where it is null, and the whole number it is, or the statement fails by name, as Neo4j fails a float, a text or any other
+         * value (#534). Where the statement makes it an integer ([integer]), only its null is read.
+         */
+        private fun wholeRead(function: String, key: String, json: String, least: String, integer: Boolean = false): String =
+            if (integer) "COALESCE(${number(json)}, $least)" else shared(json) { (x) ->
+                val kind = "CASE WHEN ${typeOf(x)} = 'number' THEN 'float' ELSE ${kindNoun(x)} END"
+                "CASE WHEN ${isJsonNull(x)} THEN $least WHEN ${integral(x)} THEN ${number(x)} " +
+                    "ELSE ${failureOf(TEMPORAL_FIELD, "'$function() takes a whole number for $key, not a ' || $kind", x)} END"
+            }
+
+        /** A value written in the statement as a message quotes it: a text in quotes, else as Java writes it. */
+        private fun writtenText(value: Any?) = if (value is String) "'$value'" else org.drivine.cypher.text.JavaText.of(value)
+
+        /**
          * Why the duration the map [written], the argument of [function], makes is refused, where each of its fields is a number
          * the statement writes, and its length passes a Long ([Temporals.pastLongLength]), as Neo4j fails it as it is made: null
          * where it is within one, or a field is worked out as the statement runs, whose duration the SQL tests (#498).
@@ -7421,7 +7505,8 @@ abstract class SqlCypherCompiler(
                 e is Expression.Unary && e.operator == Expression.Unary.Operator.NEGATE -> number(e.operand)?.let { (text, value) -> "-$text" to value.negate() }
                 else -> null
             }
-            val fields = written.entries.map { (key, value) -> key to (number(value) ?: return null) }
+            // A field that is null is left out, as Neo4j leaves it out (#534).
+            val fields = written.entries.filter { it.second != Expression.Literal(null) }.map { (key, value) -> key to (number(value) ?: return null) }
             val canonical = Temporals.durationOfFields(fields.associate { (key, value) -> key to value.second })
             if (!Temporals.pastLongLength(canonical)) return null
             return Temporals.pastRange("${function.name}({${fields.joinToString(", ") { (key, value) -> "$key: ${value.first}" }}})")
@@ -7452,7 +7537,7 @@ abstract class SqlCypherCompiler(
                     null -> CALENDAR_LEAST.getValue(key)
                     is Long -> literal
                     is Int -> literal.toLong()
-                    else -> throw CompilerException("$name() takes a whole number for $key, not ${if (literal is String) "'$literal'" else org.drivine.cypher.text.JavaText.of(literal)}.")
+                    else -> throw CompilerException("$name() takes a whole number for $key, not ${writtenText(literal)}.")
                 }
             }
             val year = numbers.getValue("year")
@@ -7552,7 +7637,7 @@ abstract class SqlCypherCompiler(
             val time = datetime ?: base("time", listOf(Temporal.DATE_TIME, Temporal.LOCAL_DATE_TIME, Temporal.TIME, Temporal.LOCAL_TIME))
             var fields = entries.filterKeys { it !in Temporals.SELECTORS && it != "timezone" }.mapValues { (key, value) ->
                 when (val literal = writtenLiteral(value)?.value) {
-                    null -> if (value is Expression.Literal) "${OVER_LEAST[key] ?: 0}" else "COALESCE(${number(comparable(json(expression(value, scope))))}, ${OVER_LEAST[key] ?: 0})"
+                    null -> if (value is Expression.Literal) "${OVER_LEAST[key] ?: 0}" else wholeRead(name, key, comparable(json(expression(value, scope))), "${OVER_LEAST[key] ?: 0}")
                     is Long, is Int -> {
                         // Beside a millisecond or a microsecond given, a microsecond or a nanosecond runs to the next one's.
                         val beside = when {
@@ -7567,7 +7652,7 @@ abstract class SqlCypherCompiler(
                         }
                         "$literal"
                     }
-                    else -> throw CompilerException("$name() takes a whole number for $key, not ${if (literal is String) "'$literal'" else org.drivine.cypher.text.JavaText.of(literal)}.")
+                    else -> throw CompilerException("$name() takes a whole number for $key, not ${writtenText(literal)}.")
                 }
             }
             val zoneRead = entries["timezone"]?.takeUnless { it is Expression.Parameter && given(it) is String }
@@ -7645,13 +7730,13 @@ abstract class SqlCypherCompiler(
          * zone the statement writes, or a parameter gives, as a text is read with [offset] here, and the value is as it is;
          * one written, or a parameter that gives, as no text is refused. A zone an expression gives, which the store reads as the statement
          * runs, fails the statement where it is given and is no offset the store's text reads, as a zone by name or an
-         * offset with seconds is, or as a value that is no text is, rather than give null in its place (drivine4j#424): the
-         * zone is tested, not the value's null, which a field that is null makes too.
+         * offset with seconds is, or as a value that is no text is, rather than give null in its place (drivine4j#424). A zone
+         * that is null fails too, as Neo4j fails it, written or given as the statement compiles (#534).
          */
         private fun zoneGuard(function: Expression.Function, written: Expression?, zone: String?): (String) -> String {
             if (written == null || zone == null || written is Expression.Literal) {
                 when (val value = (written as? Expression.Literal)?.value) {
-                    null -> {}
+                    null -> if (written != null) throw CompilerException("${function.name}() takes a time zone, not null.")
                     is String -> offset(value)
                     else -> throw CompilerException("${function.name}() takes a time zone, not ${org.drivine.cypher.text.JavaText.of(value)}.")
                 }
@@ -7659,7 +7744,7 @@ abstract class SqlCypherCompiler(
             }
             if (written is Expression.Parameter) {
                 when (val given = given(written)) {
-                    null -> return { it }
+                    null -> throw CompilerException("${function.name}() takes a time zone, not null.")
                     is String -> { offset(given); return { it } }
                     else -> throw CompilerException("${function.name}() takes a time zone, not ${org.drivine.cypher.text.JavaText.of(given)}.")
                 }
@@ -7668,7 +7753,8 @@ abstract class SqlCypherCompiler(
             return { made ->
                 shared(made, zone) { (value, x) ->
                     shared(text(x)) { (z) ->
-                        "CASE WHEN ${isJsonNull(x)} OR $z IS NOT NULL AND ${temporalSql.matches(z, read)} THEN $value " +
+                        "CASE WHEN $z IS NOT NULL AND ${temporalSql.matches(z, read)} THEN $value " +
+                            "WHEN ${isJsonNull(x)} THEN ${text(scalar(failureOf(TEMPORAL_FIELD, literal("${function.name}() takes a time zone, not null"), x)))} " +
                             "ELSE ${text(scalar(failure(ZONE_NOT_COMPILED, "COALESCE($z, ${typeOf(x)})")))} END"
                     }
                 }
@@ -7714,7 +7800,7 @@ abstract class SqlCypherCompiler(
             val numbers = entries.filter { it.first != "timezone" }.associate { (key, value) ->
                 val least = TRUNCATION_LEAST[key] ?: 0
                 val number = when (val literal = writtenLiteral(value)?.value) {
-                    null -> if (value is Expression.Literal) "$least" else "COALESCE(${number(comparable(json(expression(value, scope))))}, $least)"
+                    null -> if (value is Expression.Literal) "$least" else wholeRead(function.name, key, comparable(json(expression(value, scope))), "$least")
                     is Long, is Int -> {
                         val range = if (key == "microsecond" && millis) 0L..999L else TRUNCATION_RANGES[key]
                         if (range != null && (literal as Number).toLong() !in range) {
@@ -7724,7 +7810,7 @@ abstract class SqlCypherCompiler(
                         }
                         "$literal"
                     }
-                    else -> throw CompilerException("${function.name}() takes a whole number for $key, not ${if (literal is String) "'$literal'" else org.drivine.cypher.text.JavaText.of(literal)}.")
+                    else -> throw CompilerException("${function.name}() takes a whole number for $key, not ${writtenText(literal)}.")
                 }
                 key to number
             }
@@ -9905,6 +9991,12 @@ abstract class SqlCypherCompiler(
          * Neo4j fails it (drivine-cypher-spec#331): see `temporal`. The function's name and the value's kind follow.
          */
         const val TEMPORAL_OF_KIND = "A temporal value is made of a text or a map of its fields, as in Neo4j:"
+
+        /**
+         * What a temporal function fails with, as it runs, of a map whose field is of a kind it takes none of, as Neo4j fails it
+         * (`22N40`), or a duration's whose every field is null (`22N30`) (drivine-cypher-spec#534). The function and the field follow.
+         */
+        const val TEMPORAL_FIELD = "A temporal value is made of a map whose fields are numbers, a date's and a time's whole numbers, and a duration's not all null, as in Neo4j:"
 
         /**
          * Texts in the order of their Unicode code points, as Neo4j orders a map's keys where `toString()` writes it: UTF-16's

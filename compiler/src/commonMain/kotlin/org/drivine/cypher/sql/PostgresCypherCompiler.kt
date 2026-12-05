@@ -84,6 +84,13 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     /** Whether the JSON [json] is NaN, as a statement given one writes it: see the class. */
     private fun isNaN(json: String) = "($json = $NOT_A_NUMBER_JSON)"
 
+    /** Only where the statement is given or works out NaN or an infinity ([nonFinite]): Postgres's JSON holds none. */
+    override fun nanOf(json: String) = if (nonFinite) isNaN(json) else null
+
+    /** A number past any double's, which stands for an infinity, or for NaN, which [nanOf] reads first: see the class. */
+    override fun infiniteOf(json: String) =
+        if (nonFinite) "(jsonb_typeof($json) = 'number' AND ($json >= '$INFINITE'::jsonb OR $json <= '-$INFINITE'::jsonb))" else null
+
     /** Whether the JSON [json] is or holds NaN, at any depth, as a statement given one writes it: see the class. */
     private fun holdsNaN(json: String) = "jsonb_path_exists($json, '\$.** ? (@ == \$n)', jsonb_build_object('n', $NOT_A_NUMBER_JSON))"
 
