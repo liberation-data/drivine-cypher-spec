@@ -196,6 +196,14 @@ abstract class SqlCypherCompiler(
     private var shares = 0
 
     /**
+     * Sets back what the statements and fragments compiled before left, as each is compiled from its start, so a compiler kept
+     * and given one after another compiles each as a fresh one does (drivine-cypher-spec#540): see Oracle's.
+     */
+    protected open fun started() {
+        shares = 0
+    }
+
+    /**
      * Whether [shared] binds a long value: not in an expression that aggregates, whose aggregate a subquery would take
      * from its group, nor in a term a projection beside a variable-length walk sorts by that is none of its items (see `project`).
      */
@@ -392,6 +400,8 @@ abstract class SqlCypherCompiler(
 
     /** The statement [query], read already, with its parameters' values [parameters], as SQL: a query, or a procedure where it writes. */
     fun compile(query: Query, parameters: Map<String, Any?>): CompiledCypher {
+        functions.clear()
+        started()
         returned = null
         taggedReturned.clear()
         costlyColumns.clear()
@@ -463,6 +473,7 @@ abstract class SqlCypherCompiler(
         idsAtMost(mostIds(query))
         carriedKeys.clear()
         procedural = false
+        started()
         // The functions the statements compiled before declared are set aside, and put back after: one the fragment calls is
         // seen though such a statement declared it already, and none it declares is left for the next statement.
         val declared = functions.toList()
@@ -556,6 +567,9 @@ abstract class SqlCypherCompiler(
         nanWorkedOut = given || worksOutNonFinite(query, parameters) || worksOutNaN(query, parameters)
         idsAtMost(mostIds(query))
         carriedKeys.clear()
+        // Each statement starts out of a procedure: a compiler reused after a statement that writes compiled the next that
+        // reads as if in that write's block (drivine-cypher-spec#540).
+        procedural = false
         if (query.unions.isNotEmpty()) return withFunctions(union(query, parameters))
         if (!writes) {
             val writer = Writer(Parameters(parameters, ::parameterJson, ::parameterCount, text = ::parameterText, asPath = parameterPath))

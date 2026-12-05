@@ -2392,6 +2392,19 @@ class OracleCypherCompiler(
         return listOfNotNull(NO_JSON_TABLE_TRANSFORM, NO_FEEDBACK.takeIf { keyed.any { it in text } })
     }
 
+    override fun started() {
+        super.started()
+        callsStoredNullsEqual = false
+        callsStoredEra = false
+        callsStoredTemporalArithmetic = false
+        extended.clear()
+        extendedParameters.clear()
+        readsCompared = false
+        readsByPlace = false
+        keyed.clear()
+        oneRow.clear()
+    }
+
     override fun startHints(): Any? = (readsCompared to readsByPlace).also { readsCompared = false; readsByPlace = false }
 
     override fun endHints(saved: Any?) {
