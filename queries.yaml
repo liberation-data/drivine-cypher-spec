@@ -7805,6 +7805,27 @@ cases:
       - cypher: "UNWIND [{a: 1, b: 2}, {b: 2, a: 1}] AS x RETURN collect(DISTINCT x)"
         rows: [[{a: 1, b: 2}]]
 
+  - name: "collect(DISTINCT) keeps a number by its value"
+    description: "collect(DISTINCT …) keeps 1 and 1.0 once, the first of them, and a double nearer 0 than a decimal holds apart from 0, as Neo4j does (drivine-cypher-spec#315)."
+    steps:
+      - cypher: "UNWIND [1, 1.0] AS x RETURN collect(DISTINCT x)"
+        rows: [[1]]
+      - cypher: "UNWIND [1.0e-200, 0, 1.0e-200] AS x RETURN collect(DISTINCT x)"
+        rows: [[1.0e-200, 0]]
+
+  - name: "A UNION in CALL { … } or COUNT { … } keeps a number by its value"
+    description: "A UNION in CALL { … } or COUNT { … } keeps 1 and 1.0 as one, and a double nearer 0 than a decimal holds apart from 0, as a statement's UNION does and as Neo4j does (drivine-cypher-spec#315)."
+    steps:
+      - cypher: "CALL { RETURN 1 AS k UNION RETURN 1.0 AS k } RETURN k"
+        rows: [1]
+      - cypher: "CALL { RETURN 1.0e-200 AS k UNION RETURN 0 AS k } RETURN k"
+        unordered: true
+        rows: [1.0e-200, 0]
+      - cypher: "RETURN COUNT { RETURN 1 AS k UNION RETURN 1.0 AS k }"
+        rows: [1]
+      - cypher: "RETURN COUNT { RETURN 1.0e-200 AS k UNION RETURN 0 AS k }"
+        rows: [2]
+
   - name: "A map parameter keyed with $"
     description: "A map parameter with a key that begins with $, such as extended JSON's $numberDouble, comes back the map it is, alone or beside a float that is a whole number."
     steps:

@@ -34,6 +34,7 @@ class HostCallSqliteTest {
         "drivine_round" to { v -> listOf(12345L, v, "HALF_UP") },
         "drivine_round" to { v -> listOf(v, 1L, "HALF_UP") },
         "drivine_canonical" to { v -> listOf(v) },
+        "drivine_value_key" to { v -> listOf(v) },
         "drivine_to_char" to { v -> listOf(v, "FM9990.00") },
     )
 

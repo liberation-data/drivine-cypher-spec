@@ -73,8 +73,14 @@ class OracleCompareTextTest {
         val json = "COALESCE(SH.v1 = SH.v3 AND ${exactOf("SH.v2", "SH.v1")} = ${exactOf("SH.v4", "SH.v3")}, " +
             "JSON_QUERY(n1.props, '\$.t' RETURNING JSON) = JSON_QUERY(n2.props, '\$.t' RETURNING JSON))"
         val kinds = "JSON_VALUE(n1.props, '\$.t.type()') = 'string' %s JSON_VALUE(n2.props, '\$.t.type()') = 'string'"
+        // Where neither is a number, text or short, two lists or maps JSON finds equal are compared by their numbers where either
+        // holds a double (drivine-cypher-spec#315).
+        val (l, r) = "JSON_QUERY(n1.props, '\$.t' RETURNING JSON)" to "JSON_QUERY(n2.props, '\$.t' RETURNING JSON)"
+        fun holdsDouble(x: String) = "INSTR(JSON_SERIALIZE($x RETURNING CLOB EXTENDED), '\"\$numberDouble\"') > 0"
+        val containers = json.replace("$l = $r)", "CASE WHEN NOT ($l = $r) THEN FALSE WHEN JSON_VALUE(n1.props, '\$.t.type()') NOT IN ('array', 'object') THEN TRUE " +
+            "WHEN ${holdsDouble(l)} OR ${holdsDouble(r)} THEN (cy_values_equal($l, $r) = 1) ELSE TRUE END)")
         val compared = "CASE WHEN ${n[0]} IS NOT NULL AND ${n[1]} IS NOT NULL THEN $json WHEN ${kinds.format("AND")} THEN ${clobs(n[2], n[3], "=")} " +
-            "WHEN JSON_VALUE(n1.props, '\$.t.type()') IS NULL OR JSON_VALUE(n2.props, '\$.t.type()') IS NULL THEN NULL WHEN ${kinds.format("OR")} THEN FALSE ELSE $json END"
+            "WHEN JSON_VALUE(n1.props, '\$.t.type()') IS NULL OR JSON_VALUE(n2.props, '\$.t.type()') IS NULL THEN NULL WHEN ${kinds.format("OR")} THEN FALSE ELSE $containers END"
         assertEquals(2, Regex(Regex.escape(compared).replace("SH", "\\E(sh\\d+)\\Q")).findAll(equal).count(), equal)
         assertEquals(2, Regex(Regex.escape(" FROM (SELECT /*+ NO_MERGE */ ${keys("n1")}, ${keys("n2", 3)}) ")).findAll(equal).count(), equal)
         assertTrue(!equal.contains("JSON_VALUE(JSON_QUERY("), equal)
@@ -159,7 +165,10 @@ class OracleCompareTextTest {
         assertTrue(written.contains("JSON_SCALAR(TO_BINARY_DOUBLE('1.5')) = JSON('2')") && !written.contains("DBMS_LOB"), written)
         // Beside a stored value, as beside a given one: equal as JSON where it is read as a VARCHAR2 or is no text, else not.
         val stored = sql("MATCH (n:Doc) RETURN n.t = [1, null]")
-        assertTrue(stored.contains("CASE WHEN ${property("n1")} IS NOT NULL OR NVL(JSON_VALUE(n1.props, '\$.t.type()'), 'null') <> 'string' THEN JSON_QUERY(n1.props, '\$.t' RETURNING JSON) = JSON_ARRAY(JSON('1'), JSON('null') NULL ON NULL RETURNING JSON) ELSE FALSE END"), stored)
+        // A list written with no float holds no double: only the other side is tested for one (drivine-cypher-spec#315).
+        val (t, list) = "JSON_QUERY(n1.props, '\$.t' RETURNING JSON)" to "JSON_ARRAY(JSON('1'), JSON('null') NULL ON NULL RETURNING JSON)"
+        val containers = "CASE WHEN NOT ($t = $list) THEN FALSE WHEN INSTR(JSON_SERIALIZE($t RETURNING CLOB EXTENDED), '\"\$numberDouble\"') > 0 THEN (cy_values_equal($t, $list) = 1) ELSE TRUE END"
+        assertTrue(stored.contains("CASE WHEN ${property("n1")} IS NOT NULL OR NVL(JSON_VALUE(n1.props, '\$.t.type()'), 'null') <> 'string' THEN $containers ELSE FALSE END"), stored)
         // Beside a written value of one kind, a list or a map is not equal, and isn't compared as JSON.
         val tags = sql("MATCH (n:Doc) WHERE 'a' IN n.tags RETURN n")
         assertTrue(Regex("NOT IN \\('string', 'array', 'object'\\) THEN i\\d+\\.item = JSON\\('\"a\"'\\) ELSE FALSE END").containsMatchIn(tags), tags)
