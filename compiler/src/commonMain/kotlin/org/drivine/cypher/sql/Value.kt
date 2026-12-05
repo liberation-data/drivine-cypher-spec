@@ -134,6 +134,13 @@ sealed interface Value {
          * taken from such a list, a sum with a duration), at any depth. Of a list, of each item taken from it.
          */
         val anyTyped: Boolean = false,
+        /**
+         * Whether Neo4j types it as a truth value though it holds a value of open kind: an `AND`, an `OR` or an `XOR` whose other
+         * side is a truth value written, which Neo4j plans as the value of this side, unchanged (liberation-data/drivine-cypher-spec#555).
+         * What takes no truth value refuses it, as Neo4j refuses it when it plans the statement; read as a condition, it is read
+         * as the row is, as a value of open kind is.
+         */
+        val truth: Boolean = false,
     ) : Value
 
     /** A kind of value the statement writes: see [Json.known]. [noun] names a value of it, as a message does. */

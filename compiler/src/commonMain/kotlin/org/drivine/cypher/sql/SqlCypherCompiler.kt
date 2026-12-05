@@ -3767,7 +3767,7 @@ abstract class SqlCypherCompiler(
                                 values[variable]?.sql?.let { unwoundGiven[it] ?: rowGiven[it] }?.let { rowGiven[sql] = it } ?: rowGiven.remove(sql)
                             },
                             temporal = values[variable]?.temporal, anyTyped = values[variable]?.anyTyped == true, items = values[variable]?.items,
-                            itemItems = values[variable]?.itemItems, temporals = values[variable]?.temporals == true,
+                            truth = values[variable]?.truth == true, itemItems = values[variable]?.itemItems, temporals = values[variable]?.temporals == true,
                             entries = values[variable]?.entries, itemEntries = values[variable]?.itemEntries,
                             list = values[variable]?.list == true, itemLists = values[variable]?.itemLists == true,
                             text = values[variable]?.text == true, texts = values[variable]?.texts == true,
@@ -6626,7 +6626,7 @@ abstract class SqlCypherCompiler(
          * statement runs beside a number fails it ([truthRead]).
          */
         private fun sumOfKind(binary: Expression.Binary, left: Value, right: Value, scope: Map<String, Value>) {
-            fun kind(value: Value, written: Expression): Value.Known? = if (value is Value.Bool) Value.Known.BOOLEAN else givenKind(written, scope)
+            fun kind(value: Value, written: Expression): Value.Known? = if (value is Value.Bool || truthTyped(value)) Value.Known.BOOLEAN else givenKind(written, scope)
             fun temporal(value: Value) = (value as? Value.Json)?.temporal != null
             fun noun(value: Value, written: Expression): String? = if (temporal(value)) "a temporal value" else kind(value, written)?.noun
             val sides = listOf(left to binary.left, right to binary.right)
@@ -6819,7 +6819,7 @@ abstract class SqlCypherCompiler(
             is Value.Node -> Value.Json(readOfDeleted(subject, if (key == Stamps.PROPERTY) scalar(subject.stamp) else propertyOfRow(subject.props, key)))
             is Value.Relationship -> Value.Json(readOfDeleted(subject, propertyOfRow(subject.props, key)))
             // A value the statement writes as one of a kind other than a map has none, as Neo4j says when it plans the statement.
-            is Value.Json -> subject.known?.takeIf { it != Value.Known.MAP }?.let { throw CompilerException("${it.noun.replaceFirstChar(Char::uppercase)} has no properties.") }
+            is Value.Json -> subject.takeIf { it.truth }?.let { throw CompilerException("A truth value has no properties.") } ?: subject.known?.takeIf { it != Value.Known.MAP }?.let { throw CompilerException("${it.noun.replaceFirstChar(Char::uppercase)} has no properties.") }
                 // An entry of a map the statement makes of a temporal kind is of it, though it is named like a temporal field: read
                 // from the row a write is making where the map is in it, as any entry of it is.
                 ?: subject.entries?.get(key)?.let { kind ->
@@ -6963,6 +6963,9 @@ abstract class SqlCypherCompiler(
 
         /** Whether Neo4j types the items of the list [list] as any value, though the statement makes them temporal: see [Value.Json.anyTyped]. */
         private fun itemAnyTyped(list: Value): Boolean = (list as? Value.Json)?.anyTyped == true
+
+        /** Whether [value] holds a value of open kind Neo4j types as a truth value: see [Value.Json.truth]. */
+        private fun truthTyped(value: Value): Boolean = (value as? Value.Json)?.truth == true
 
         /** The temporal kind the statement makes each item of each item of the list [list]: see [Value.Json.itemItems]. */
         private fun itemItemsOf(list: Value): Temporal? = (list as? Value.Json)?.itemItems
@@ -7172,6 +7175,7 @@ abstract class SqlCypherCompiler(
          */
         private fun refusedSum(name: String, value: Value, written: Expression, scope: Map<String, Value>): String? {
             fun not(noun: String) = "$NOT_SUMMED $name() of ${noun}."
+            if (truthTyped(value)) return not("a truth value")
             return when (value) {
                 is Value.Bool -> not("a truth value")
                 is Value.Node -> not("a node")
@@ -7382,7 +7386,7 @@ abstract class SqlCypherCompiler(
             }
             fun refused(noun: String): Nothing = throw CompilerException("${function.name}() takes a text or a map of its fields, not $noun, as in Neo4j.")
             val given = when (val argument = arguments.single()) {
-                is Value.Json -> argument
+                is Value.Json -> argument.also { if (it.truth) refused("a truth value") }
                 is Value.Bool -> refused("a truth value")
                 is Value.Entities -> refused("a list")
                 else -> throw CompilerException("${function.name}() takes a text or a map of its fields.")
@@ -7627,7 +7631,7 @@ abstract class SqlCypherCompiler(
                     throw CompilerException("$name() takes ${nouns.dropLast(1).joinToString(", ")} or ${nouns.last()} for $key, not $given.")
                 if (value is Expression.Literal) refused(when (val v = value.value) { null -> "null"; is String -> "'$v'"; else -> org.drivine.cypher.text.JavaText.of(v) })
                 val given = expression(value, scope)
-                if (given !is Value.Json) refused(if (given is Value.Bool) "a truth value" else "a node, a relationship or a path")
+                if (given !is Value.Json || given.truth) refused(if (given is Value.Bool || truthTyped(given)) "a truth value" else "a node, a relationship or a path")
                 given.known?.let { refused(it.noun) }
                 given.temporal?.let { if (it !in kinds) refused("a ${it.function}") }
                 return Temporals.Base(if (given.temporal != null) tagTextOf(given) else tagText(comparable(inFlight(given))), given.temporal?.let { listOf(it) } ?: kinds)
@@ -7898,10 +7902,103 @@ abstract class SqlCypherCompiler(
             }
         }
 
+        /**
+         * [binary], an `AND`, an `OR` or an `XOR` one side of which is a truth value written ([writtenTruth]), as Neo4j 2026.10.2
+         * plans it where it types the other side as any value ([plannedAsAny]) (drivine-cypher-spec#555): `x AND true`, `x OR false`
+         * and `x XOR false` are the value of `x`, unchanged, whatever its kind, `n.tags AND true` the list and `n.n OR false` the
+         * number; `x AND false` is false and `x OR true` true, with no test of `x`, in a statement that writes too. What it gives
+         * is typed as a truth value ([Value.Json.truth]). Null where the statement compiles it as before: `x XOR true`, which is
+         * `NOT x`, and a side Neo4j types otherwise, which it reads as a condition or refuses (a list given, a sum, a number made).
+         */
+        private fun folded(binary: Expression.Binary, scope: Map<String, Value>): Value? {
+            val (truth, side) = writtenTruth(binary.left, scope)?.let { it to binary.right } ?: writtenTruth(binary.right, scope)?.let { it to binary.left } ?: return null
+            if (binary.operator == Operator.XOR && truth || writtenTruth(side, scope) != null || !plannedAsAny(side, scope)) return null
+            // A parameter given a float, a truth value or null is planned as any value too, as Neo4j plans `$f AND true` as $f.
+            if (side !is Expression.Parameter) requireCondition(side, scope, binary.operator.name)
+            // `x AND false` and `x OR true` are the truth value written, `x AND true`, `x OR false` and `x XOR false` x.
+            if ((binary.operator == Operator.AND) != truth) return Value.Bool(if (truth) "TRUE" else "FALSE")
+            return when (val value = expression(side, scope)) {
+                is Value.Json -> value.copy(truth = true)
+                else -> value
+            }
+        }
+
+        /**
+         * The truth value [expression] is where the statement writes it as one Neo4j plans away: `true`, `false`, `NOT` of
+         * one, an `AND`, an `OR` or an `XOR` of two, and `false AND x` or `true OR x` of an `x` Neo4j types as any value
+         * ([plannedAsAny]), as Neo4j plans `x AND NOT false` and `x OR (false AND y)` as `x` (drivine-cypher-spec#555). Null for
+         * any other: a comparison of values written, `1 = 1`, is a condition, as is a parameter.
+         */
+        private fun writtenTruth(expression: Expression, scope: Map<String, Value>): Boolean? = when (expression) {
+            is Expression.Literal -> expression.value as? Boolean
+            is Expression.Unary -> if (expression.operator == Expression.Unary.Operator.NOT) writtenTruth(expression.operand, scope)?.not() else null
+            is Expression.Binary -> {
+                val (left, right) = writtenTruth(expression.left, scope) to writtenTruth(expression.right, scope)
+                // The side that decides, beside one of any kind: `false AND x` is false, `true OR x` true.
+                fun decides(truth: Boolean) = (left == truth && plannedAsAny(expression.right, scope)) || (right == truth && plannedAsAny(expression.left, scope))
+                when (expression.operator) {
+                    Operator.AND -> if (left != null && right != null) left && right else false.takeIf { decides(false) }
+                    Operator.OR -> if (left != null && right != null) left || right else true.takeIf { decides(true) }
+                    Operator.XOR -> if (left != null && right != null) left != right else null
+                    else -> null
+                }
+            }
+            else -> null
+        }
+
+        /**
+         * Whether Neo4j types [expression] as any value when it plans the statement, so plans `x AND true` as `x` ([folded]),
+         * as Neo4j 2026.10.2 does (drivine-cypher-spec#555): a property, a parameter given a float, a truth value or null, null
+         * written, a variable bound to such a value, an item of a list or an entry of a map of such values, a `coalesce()`, a
+         * `CASE`, `max()` or `min()` with such a value among its values, `head()` or `last()` of a list of them, and an `AND`, an
+         * `OR` or an `XOR` folded so. Not one it types as a list, which it reads as a condition (a list given, a sum, which
+         * may be one), nor one of another kind, which it refuses (a number made, an item of a list of numbers written, a
+         * temporal value made): those are compiled as before.
+         */
+        private fun plannedAsAny(expression: Expression, scope: Map<String, Value>): Boolean = when (expression) {
+            is Expression.Literal -> expression.value == null || expression.value is Boolean
+            is Expression.Property -> when (val subject = expression.subject) {
+                is Expression.MapLiteral -> subject.entries.firstOrNull { it.first == expression.key }?.second?.let { plannedAsAny(it, scope) } != false
+                // An entry of a map the statement makes, carried by a WITH, of a temporal kind it makes: Neo4j types it so.
+                is Expression.Variable -> (scope[subject.name] as? Value.Json)?.let { it.entries?.containsKey(expression.key) == true && !it.anyTyped } != true
+                else -> true
+            }
+            is Expression.Parameter -> givenKind(expression, scope).let { it == null || it == Value.Known.FLOAT || it == Value.Known.BOOLEAN }
+            is Expression.Variable -> when (val value = scope[expression.name]) {
+                is Value.Bool -> true
+                is Value.Json -> value.known.let { it == null || it == Value.Known.BOOLEAN } && value.given !in UNCONDITIONAL_GIVEN &&
+                    value.given != Value.Known.LIST && (value.temporal == null || value.anyTyped)
+                else -> false
+            }
+            is Expression.Index -> itemsPlannedAsAny(expression.subject, scope)
+            is Expression.Case -> (expression.alternatives.map { it.second } + listOfNotNull(expression.otherwise)).any { plannedAsAny(it, scope) }
+            is Expression.Function -> when (expression.name.lowercase()) {
+                "coalesce", "max", "min" -> expression.arguments.any { plannedAsAny(it, scope) }
+                "head", "last" -> expression.arguments.singleOrNull()?.let { itemsPlannedAsAny(it, scope) } == true
+                else -> false
+            }
+            is Expression.Binary -> expression.operator in setOf(Operator.AND, Operator.OR, Operator.XOR) &&
+                (writtenTruth(expression.left, scope)?.let { plannedAsAny(expression.right, scope) } ?: writtenTruth(expression.right, scope)?.let { plannedAsAny(expression.left, scope) } ?: false)
+            else -> false
+        }
+
+        /**
+         * Whether Neo4j types the items of [list] as any value ([plannedAsAny]): a list read from the store or given, one written
+         * with such an item among its items, or a variable bound to a list whose items' kind the statement leaves open.
+         */
+        private fun itemsPlannedAsAny(list: Expression, scope: Map<String, Value>): Boolean = when (list) {
+            is Expression.Property, is Expression.Parameter -> true
+            is Expression.ListLiteral -> list.items.any { plannedAsAny(it, scope) }
+            is Expression.Variable -> (scope[list.name] as? Value.Json)?.let { it.itemsKnown == null && it.items == null && it.known.let { k -> k == null || k == Value.Known.LIST } } == true
+            is Expression.Function -> list.name.lowercase() == "collect" && list.arguments.singleOrNull()?.let { plannedAsAny(it, scope) } == true
+            else -> false
+        }
+
         private fun binary(binary: Expression.Binary, scope: Map<String, Value>): Value {
             val filter = filtered
             val conjunct = conjoined
             if (binary.operator == Operator.AND || binary.operator == Operator.OR || binary.operator == Operator.XOR) {
+                folded(binary, scope)?.let { return it }
                 listOf(binary.left, binary.right).forEach { requireCondition(it, scope, binary.operator.name) }
                 val left = bool(expression(binary.left, scope), stored(binary.left, scope))
                 val right = bool(expression(binary.right, scope), stored(binary.right, scope))

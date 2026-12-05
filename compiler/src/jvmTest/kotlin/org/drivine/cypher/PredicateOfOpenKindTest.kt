@@ -42,8 +42,21 @@ class PredicateOfOpenKindTest {
             "UNWIND [true, date('2024-01-01')] AS x RETURN NOT x" to "[false, null]",
             "UNWIND [null, 1] AS x WITH x LIMIT 1 RETURN CASE WHEN x THEN 1 ELSE 0 END" to "[0]",
             "UNWIND [null, 1] AS x WITH x LIMIT 1 RETURN [y IN [x] WHERE y]" to "[[]]",
-            "UNWIND [1, 'a', true] AS x RETURN x AND true" to "[null, null, true]",
-            "UNWIND [1, 'a', false] AS x RETURN x OR false" to "[null, null, false]",
+            "UNWIND [1, 'a', true] AS x RETURN x AND x IS NOT NULL" to "[null, null, true]",
+            "UNWIND [1, 'a', false] AS x RETURN x OR x IS NULL" to "[null, null, false]",
+        )) assertEquals(expected, sqlite(cypher), cypher)
+    }
+
+    @Test
+    fun `a value of open kind beside a truth value written is that value`() {
+        // Neo4j 2026.10.2 plans x AND true, x OR false and x XOR false as x, x AND false as false and x OR true as true, where it
+        // types x as any value; x XOR true is NOT x (#555).
+        for ((cypher, expected) in listOf(
+            "UNWIND [1, 'a', {a: 1}, [], true, null] AS x RETURN x AND true" to "[1, \"a\", {\"a\":1}, [], true, null]",
+            "UNWIND [1, 'a', [1], false] AS x RETURN [x OR false, false XOR x, x AND NOT false]" to "[[1,1,1], [\"a\",\"a\",\"a\"], [[1],[1],[1]], [false,false,false]]",
+            "UNWIND [1, 'a', [1], null] AS x RETURN [x AND false, x OR true, x OR (false AND x)]" to "[[false,true,1], [false,true,\"a\"], [false,true,[1]], [false,true,null]]",
+            "UNWIND [[1], [], true] AS x RETURN x XOR true" to "[false, true, false]",
+            "UNWIND [1, 'a'] AS x WITH x AND true AS v RETURN v" to "[1, \"a\"]",
         )) assertEquals(expected, sqlite(cypher), cypher)
     }
 
@@ -55,8 +68,8 @@ class PredicateOfOpenKindTest {
             "UNWIND [true, false, null, [1], []] AS x RETURN NOT x" to "[false, true, null, false, true]",
             "UNWIND [true, {a: 1}, {}] AS x RETURN NOT x" to "[false, false, false]",
             "UNWIND [[1], {a: 1}, [], {}, null] AS x WITH x WHERE x RETURN count(x)" to "[3]",
-            "UNWIND [1, 'a', {a: 1}, [], true] AS x RETURN x AND true" to "[null, null, true, false, true]",
-            "UNWIND [1, 'a', {a: 1}, [1], false] AS x RETURN x OR false" to "[null, null, true, true, false]",
+            "UNWIND [1, 'a', {a: 1}, [], true] AS x RETURN x AND x IS NOT NULL" to "[null, null, true, false, true]",
+            "UNWIND [1, 'a', {a: 1}, [1], false] AS x RETURN x OR x IS NULL" to "[null, null, true, true, false]",
             "UNWIND [[1], []] AS l WITH [l, false] AS p RETURN [[x IN p WHERE x], any(x IN p WHERE x)]" to "[[[[1]],true], [[],false]]",
         )) assertEquals(expected, sqlite(cypher), cypher)
     }
