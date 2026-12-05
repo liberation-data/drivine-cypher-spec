@@ -328,6 +328,15 @@ cases:
         function: "drivine_value_key"
         args: ['1.0']
         result: '1'
+      - function: "drivine_value_key"
+        args: ['"a"']
+        result: '"a"'
+      - function: "drivine_value_key"
+        args: ['null']
+        result: 'null'
+      - function: "drivine_value_key"
+        args: [null]
+        result: null
 
   - name: "drivine_list_text"
     description: "drivine_list_text(json) is the text of a JSON list as toString() writes it, item by item, as Neo4j writes a list: each item after ', ', a text as it is, without quotes, null as null, an integer as its digits, however long, a float as Java writes a double, NaN and an infinity, as SQLite's JSON writes them, by Java's names, a truth value as true or false, a temporal value's tag as its text, and a list as this writes one. Compiled SQL calls it for toString() of a value of open kind, a node's or a relationship's property among them, where the value is a list as the statement runs, where SQLite gave its JSON text; Postgres and Oracle call a function of the store's whose body is the compiler's own SQL, and write alike. A list that holds a map, whose keys the other stores' SQL doesn't know, or a list nested three deep, fails by name, as the compiler's SQL fails. Null of null, of JSON's null and of a value that is no list."
@@ -387,15 +396,6 @@ cases:
         args: ['null']
         result: null
       - function: "drivine_list_text"
-        args: [null]
-        result: null
-      - function: "drivine_value_key"
-        args: ['"a"']
-        result: '"a"'
-      - function: "drivine_value_key"
-        args: ['null']
-        result: 'null'
-      - function: "drivine_value_key"
         args: [null]
         result: null
 
