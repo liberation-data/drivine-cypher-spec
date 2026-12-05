@@ -46,7 +46,7 @@ class BoundLiteralTest {
     private fun map(n: Int) = (1..n).joinToString(", ", "{", "}") { "k$it: $it" }
 
     @Test
-    fun `a constant list of 16 leaves is bound, and one of 15 is written`() {
+    fun `a constant list of 16 leaves is bound and one of 15 is written`() {
         stores.forEach { store ->
             val bound = compiled(store, "MATCH (p:P) WHERE p.born IN ${ints(leaves)} RETURN p.name")
             assertEquals(mapOf("_cyl_0" to ints(leaves).replace(" ", "")), bound(bound), "$store")
@@ -83,7 +83,7 @@ class BoundLiteralTest {
     }
 
     @Test
-    fun `only the outermost constant literal is bound, whole`() {
+    fun `only the outermost constant literal is bound whole`() {
         stores.forEach { store ->
             val compiled = compiled(store, "UNWIND [${map(leaves)}, ${map(leaves)}, ${ints(leaves)}] AS x RETURN x")
             val bound = bound(compiled)
@@ -129,7 +129,7 @@ class BoundLiteralTest {
     }
 
     @Test
-    fun `a literal holding a null, the least whole number or negative zero is written`() {
+    fun `a literal holding a null or the least whole number or negative zero is written`() {
         listOf(
             ints(leaves - 1).dropLast(1) + ", null]",
             ints(leaves - 1).dropLast(1) + ", -9223372036854775808]",
@@ -160,7 +160,7 @@ class BoundLiteralTest {
     }
 
     @Test
-    fun `no literal is bound in the step of Oracle's reduce, which reads no bind`() {
+    fun `no literal is bound in the step of Oracle's reduce as it reads no bind`() {
         val compiled = compiled(Store.ORACLE, "RETURN reduce(s = 0, x IN \$l | s + x + size(${ints(leaves)})) AS r", mapOf("l" to listOf(1L, 2L)))
         assertEquals(emptyMap(), bound(compiled))
         // Its list, outside the step, is bound.
@@ -168,7 +168,7 @@ class BoundLiteralTest {
     }
 
     @Test
-    fun `a fragment binds no literal, as a library names its fragments' parameters apart`() {
+    fun `a fragment binds no literal as a library names its fragments' parameters apart`() {
         stores.forEach { store ->
             val compiler = CypherCompiler.compiler(store, GraphOptions("g"))
             val fragment = compiler.condition("n.born IN ${ints(leaves)}", mapOf("n" to FragmentVariable.Node("n_")))
