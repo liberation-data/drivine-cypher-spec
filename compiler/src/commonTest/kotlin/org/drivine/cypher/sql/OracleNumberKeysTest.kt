@@ -113,7 +113,7 @@ class OracleNumberKeysTest {
     fun minAndMaxOrderByTheKeysOfThePropertyAfterItsKind() {
         val sql = compiler.compile("MATCH (p:Person) RETURN [min(p.karma), max(p.karma)]", emptyMap()).sql
         // The kind, then the double alone; of one double, MIN or MAX of the JSON, as before (an integer past 2^53 and a float of its
-        // double are not told apart: drivine-cypher-spec#315).
+        // double are not told apart: drivine-cypher-spec#547).
         assertTrue("ASC NULLS LAST, ${double("n1.props", "$.karma")} ASC NULLS LAST)" in sql, sql)
         assertTrue("DESC NULLS LAST, ${double("n1.props", "$.karma")} DESC NULLS LAST)" in sql, sql)
         assertTrue(Regex("KEEP \\([^)]*RETURNING NUMBER").find(sql) == null && "THEN ${big("n1.props", "$.karma")} END" !in sql, sql)
@@ -191,7 +191,7 @@ class OracleNumberKeysTest {
     @Test
     fun aGroupAndADistinctReadNoNumberKey() {
         // A group or a DISTINCT compares a number as JSON, as before: keyed too, an aggregate over a few walks took a third as long
-        // again and more (drivine-cypher-spec#315 keeps 1e200 and -1e200 one group).
+        // again and more (drivine-cypher-spec#547 keeps 1e200 and -1e200 one group).
         for (cypher in listOf(
             "MATCH (n:K) RETURN n.k AS k, count(*) AS c", "MATCH (n:K) RETURN DISTINCT n.k", "MATCH (n:K) WITH DISTINCT n.k AS k RETURN k",
             "MATCH (n:K) WITH n.k AS k, count(*) AS c RETURN k, c",
