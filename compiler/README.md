@@ -892,7 +892,7 @@ in C or `hostVersion()` in wasm, and words the failure as `HostCheck` does:
 
 ```text
 SQLite's drivine_ functions are version 3, the compiler needs 4: register the module's host functions
-SQLite has no drivine_host_version(): its drivine_ functions are older than version 3, the compiler's: register the module's host functions
+SQLite has no drivine_host_version(): its drivine_ functions are older than version 4, the compiler's: register the module's host functions
 ```
 
 The extension registers the module's own functions, so on a connection that loaded it the two always agree.
