@@ -70,6 +70,22 @@ object HostFunctions {
     }
 
     /**
+     * `drivine_value_key(json)`: a text two JSON values Cypher finds equal share and two it tells apart don't
+     * ([SqliteCypherValues.valueKey]): [canonical]'s, each number in it written one way for its value, so `[1]` and `[1.0]`
+     * group and are kept once, as in Neo4j (drivine-cypher-spec#315). Compiled SQL groups and compares by it, a list or a
+     * map alone, and never gives it back. Null of null; JSON's null as it is given.
+     */
+    val valueKey = HostFunction(SqliteFunctions.VALUE_KEY, 1, deterministic = true) { args, _, result ->
+        val text = args.text(0)
+        val node = SqliteCypherValues.read(text)
+        when {
+            text == null -> result.nullValue()
+            node == null -> result.text(text)
+            else -> result.text(SqliteCypherValues.valueKey(node))
+        }
+    }
+
+    /**
      * `drivine_sort_key(json)`: of a JSON list, a text that orders, as SQLite orders text, as Cypher orders lists
      * ([SqliteCypherValues.sortKey]). Null where the value is null; of a value that is no list, its JSON text as given.
      */
@@ -198,6 +214,6 @@ object HostFunctions {
 
     /** Every host function the module implements, in the order each host registers them. */
     val all: List<HostFunction> = listOf(
-        floatText, equal, add, canonical, sortKey, listOrder, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, hostVersion,
+        floatText, equal, add, canonical, valueKey, sortKey, listOrder, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, hostVersion,
     )
 }

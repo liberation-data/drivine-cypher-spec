@@ -21,7 +21,8 @@ import org.drivine.DrivineInternalApi
  * Compiled Cypher calls the rest, for what Cypher does with its values, JSON text each, that SQLite does not:
  *
  * - [EQUAL], [CANONICAL] and [ADD] compare, group and add them: see [SqliteEqualFunction],
- *   [SqliteCanonicalFunction] and [SqliteAddFunction].
+ *   [SqliteCanonicalFunction] and [SqliteAddFunction]. [VALUE_KEY] keys a list or a map as Cypher compares it, `[1]` as
+ *   `[1.0]`, for SQL that groups by it: the module's alone (`org.drivine.cypher.host.HostFunctions.valueKey`).
  * - [UPPER], [SPLIT], [REVERSE] and [UUID] are Cypher's `toUpper`, `split`, `reverse` and `randomUUID`: see
  *   [SqliteUpperFunction], [SqliteSplitFunction], [SqliteReverseFunction] and [SqliteUuidFunction].
  * - [MATH] and [ROUND] work out Cypher's functions of numbers, `exp`, `log`, `sin` …, and `round` by a mode, as
@@ -59,6 +60,7 @@ object SqliteFunctions {
     const val EQUAL = "drivine_equal"
     const val ADD = "drivine_add"
     const val CANONICAL = "drivine_canonical"
+    const val VALUE_KEY = "drivine_value_key"
     const val CYPHER = "drivine_cypher"
     const val UPPER = "drivine_upper"
     const val SPLIT = "drivine_split"
@@ -83,7 +85,8 @@ object SqliteFunctions {
      * with, which the spec's host.yaml pins. A change to a function's form bumps it, in the same change as its host.yaml
      * steps, so a host that registers older functions fails on connecting, not mid-statement. 1 is the first a function
      * reports; functions with no [HOST_VERSION_FUNCTION] are drivine4j's older forms. 2 adds `drivine_temporal_arithmetic`
-     * (drivine4j#418), which the compiler's SQL calls on SQLite.
+     * (drivine4j#418), which the compiler's SQL calls on SQLite. 3 adds `drivine_value_key`, which SQLite's grouping and
+     * comparison of rows by a list or a map call (drivine-cypher-spec#315).
      */
-    const val HOST_VERSION = 2
+    const val HOST_VERSION = 3
 }

@@ -851,6 +851,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 | `drivine_equal(a, b)` | 1 or 0, whether the JSON values are equal as Cypher compares them (`1` equal to `1.0`, maps by their entries in any order, NaN equal to nothing); null where either is no value or a null in them decides. Deterministic. |
 | `drivine_add(a, b)` | Cypher's `a + b` of the JSON values, as JSON text: numbers summed (a whole number where both are, past a long's range too), lists joined or an item added, texts and numbers written together; null where Cypher adds no such two. Deterministic. |
 | `drivine_canonical(json)` | the JSON text with each map in it, at any depth, its keys in order, so two maps of the same entries group together; JSON's null as given, null of null. Deterministic. |
+| `drivine_value_key(json)` | a text two JSON values Cypher finds equal share and two it tells apart don't, for SQL that groups and compares a list or a map by it (`count(DISTINCT …)`, a grouping, `DISTINCT`, a `UNION`, `collect(DISTINCT …)`), never given back: `drivine_canonical`'s, with each number in it, at any depth, written one way for its value, so `[1]` and `[1.0]` are one, as in Neo4j. An integer is its digits; a float that is a whole number from -2^63 up to but not 2^63 is that whole number's digits (`-0.0` is `0`); any other float as Java writes a double (`1.0E-200`), alike on every target; an infinity (`9e999`, `-9e999`) and NaN's tag as they are; a text, a truth value and a temporal value's tag themselves. JSON's null as given, null of null. Deterministic. |
 | `drivine_sort_key(json)` | of a JSON list, a text that orders, as SQLite orders text, as Cypher orders lists; of any other value its JSON text as given, null of null. Deterministic. |
 | `drivine_list_order(a, b)` | -1, 0 or 1, where the JSON list `a` comes beside the list `b` in a comparison (`<`, `>=` …); null where either is no list or the pair that decides isn't ordered. Deterministic. |
 | `drivine_round(number, precision, mode)` | the number rounded to as many decimal places by the mode (`HALF_UP`, `HALF_EVEN` … as Java names them), in decimal as Neo4j rounds, so 2.345 to 2 places `HALF_UP` is 2.35; a float. An infinity is itself; null where the number or the precision is. Deterministic. |
@@ -869,7 +870,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 #### The host functions' version
 
 The compiled SQL calls the host functions in the forms the spec's `host.yaml` pins, which change now and then
-(`drivine_temporal`'s `add_time` took a float of seconds before version 1; version 2 adds `drivine_temporal_arithmetic`). `SqliteFunctions.HOST_VERSION` is the version
+(`drivine_temporal`'s `add_time` took a float of seconds before version 1; version 2 adds `drivine_temporal_arithmetic`; version 3 adds `drivine_value_key`). `SqliteFunctions.HOST_VERSION` is the version
 of the forms the compiler's SQL calls, bumped with each change to them, in the same change as their `host.yaml` steps;
 `drivine_host_version()` gives the version of the functions registered. A host that registers the functions itself
 (drivine4j on xerial, the TypeScript and Python libraries) checks the two agree once on each connection, right after
@@ -879,8 +880,8 @@ functions) is not the compiler's. A host with no Kotlin types reads the compiler
 in C or `hostVersion()` in wasm, and words the failure as `HostCheck` does:
 
 ```text
-SQLite's drivine_ functions are version 1, the compiler needs 2: register the module's host functions
-SQLite has no drivine_host_version(): its drivine_ functions are older than version 2, the compiler's: register the module's host functions
+SQLite's drivine_ functions are version 2, the compiler needs 3: register the module's host functions
+SQLite has no drivine_host_version(): its drivine_ functions are older than version 3, the compiler's: register the module's host functions
 ```
 
 The extension registers the module's own functions, so on a connection that loaded it the two always agree.

@@ -9,8 +9,8 @@ import kotlin.test.assertTrue
  * On SQLite, a number is counted and grouped by its value, not by its JSON text: `1` and `1.0`, and `0`, `0.0` and `-0.0`, are
  * one, as in Neo4j and on the other stores, where SQLite's text kept them apart (writes.yaml, "A zero and a whole float
  * compared, counted and grouped with the integer they equal"; drivine-cypher-spec#309). `DISTINCT` and a `UNION` keep a number
- * by its value too, each row where the first of its kind came (writes.yaml, "#309's remaining paths"; drivine-cypher-spec#315).
- * Run on SQLite in memory.
+ * by its value too, each row where the first of its kind came (writes.yaml, "#309's remaining paths"; drivine-cypher-spec#315),
+ * and a list or a map by the numbers it holds, `[1]` as `[1.0]`, keyed by `drivine_value_key`. Run on SQLite in memory.
  */
 class SqliteNumberGroupsTest {
 
@@ -100,7 +100,8 @@ class SqliteNumberGroupsTest {
         assertEquals(listOf("1", "\"1\"", "[1]"), rows("UNWIND [1, '1', [1]] AS x RETURN x AS k UNION UNWIND [1.0, '1', [1]] AS x RETURN x AS k"))
         // Grouped by each item's value, the result read of the group's first row beside its least place.
         val sql = SqliteCypherCompiler("g").compile("RETURN 1 AS a, 'x' AS b UNION RETURN 1.0 AS a, 'x' AS b").sql
-        assertTrue("GROUP BY CASE WHEN json_type(u.result -> '\$[0]') IN ('integer', 'real') THEN NULL ELSE u.result -> '\$[0]' END" in sql, sql)
+        assertTrue("GROUP BY CASE WHEN json_type(u.result -> '\$[0]') IN ('integer', 'real') THEN NULL WHEN json_type(u.result -> '\$[0]') IN ('array', 'object') " +
+            "THEN drivine_value_key(u.result -> '\$[0]') ELSE u.result -> '\$[0]' END" in sql, sql)
         assertTrue("u.result -> '\$[1]'\n" in sql, sql)
     }
 
@@ -141,5 +142,48 @@ class SqliteNumberGroupsTest {
         assertEquals(listOf("2"), rows("UNWIND [0.0, 0.0] AS z RETURN size(collect(DISTINCT z / z))"))
         val texts = SqliteCypherCompiler("g").compile("UNWIND ['a', 'b'] AS x RETURN collect(DISTINCT x)").sql
         assertTrue("GROUP BY drivine_canonical(" in texts && "e.type IN ('integer', 'real')" !in texts, texts)
+    }
+
+    @Test
+    fun aListOrAMapIsCountedAndGroupedByTheNumbersItHolds() {
+        // writes.yaml, "#309's remaining paths: lists and maps holding 1 and 1.0": [1] is one with [1.0], {a: 1} with {a: 1.0}, as in
+        // Neo4j, keyed by drivine_value_key, where SQLite's JSON text kept them apart.
+        assertEquals(listOf("2"), rows("UNWIND [[1], [1.0], [2]] AS l RETURN count(DISTINCT l)"))
+        assertEquals(listOf("2"), rows("UNWIND [{a: 1}, {a: 1.0}, {a: 2}] AS m RETURN count(DISTINCT m)"))
+        assertEquals(listOf("2"), rows("UNWIND [{b: [0.0], a: 1}, {a: 1.0, b: [-0.0]}, {a: 1, b: [0]}, {a: 1, b: ['0']}] AS m RETURN count(DISTINCT m)"))
+        // Grouped by.
+        assertEquals(listOf("1", "2"), rows("UNWIND [[1], [1.0], [2]] AS l WITH l, count(*) AS c RETURN c ORDER BY c"))
+        assertEquals(listOf("1", "2"), rows("UNWIND [{a: 1}, {a: 1.0}, {a: 2}] AS m WITH m, count(*) AS c RETURN c ORDER BY c"))
+        // A property that may be a list or a map, or a number, as its value is read from the store.
+        assertEquals("3", run("MATCH (n:CyWrite) RETURN count(DISTINCT n.k)", listOf("[1]", "[1.0]", "{\"a\":1}", "{\"a\":1.0}", "1", "1.0")))
+        assertEquals("[2,2,2]", run("MATCH (n:CyWrite) WITH n.k AS k, count(*) AS c WITH c ORDER BY c RETURN collect(c)", listOf("[1]", "[1.0]", "{\"a\":1}", "{\"a\":1.0}", "1", "1.0")))
+        // Apart where Neo4j finds them apart: 1e-200 from 0, 2^53 + 1 from the float 2^53, a text from the number it spells.
+        assertEquals(listOf("5"), rows("UNWIND [[1.0e-200], [0], [9007199254740993], [9007199254740992.0], ['0']] AS l RETURN count(DISTINCT l)"))
+        // A list of texts is no list of numbers, and is counted as before, by SQL alone.
+        val texts = SqliteCypherCompiler("g").compile("UNWIND [['a'], ['b']] AS l RETURN count(DISTINCT l)").sql
+        assertTrue("drivine_value_key" !in texts, texts)
+    }
+
+    @Test
+    fun aListOrAMapIsKeptDistinctByTheNumbersItHolds() {
+        assertEquals(listOf("[1]", "[2]"), rows("UNWIND [[1], [1.0], [2]] AS l RETURN DISTINCT l"))
+        assertEquals(listOf("[1.0]", "[2]"), rows("UNWIND [[1.0], [1], [2]] AS l RETURN DISTINCT l"))
+        assertEquals(listOf("2"), rows("UNWIND [{a: 1}, {a: 1.0}, {a: 2}] AS m WITH DISTINCT m RETURN count(*)"))
+        // In a UNION, the statement's and in CALL { … } or COUNT { … }.
+        assertEquals(listOf("[1]"), rows("RETURN [1] AS k UNION RETURN [1.0] AS k"))
+        assertEquals(listOf("{\"a\":1.0}"), rows("RETURN {a: 1.0} AS k UNION RETURN {a: 1} AS k"))
+        assertEquals(listOf("[[1],\"x\"]"), rows("RETURN [1] AS a, 'x' AS b UNION RETURN [1.0] AS a, 'x' AS b"))
+        assertEquals(listOf("[1]"), rows("CALL { RETURN [1] AS k UNION RETURN [1.0] AS k } RETURN k"))
+        assertEquals(listOf("1"), rows("RETURN COUNT { RETURN [1] AS k UNION RETURN [1.0] AS k }"))
+        assertEquals(listOf("1"), rows("RETURN COUNT { RETURN {a: 1} AS k UNION RETURN {a: 1.0} AS k }"))
+        assertEquals(listOf("2"), rows("RETURN COUNT { RETURN [1.0e-200] AS k UNION RETURN [0] AS k }"))
+    }
+
+    @Test
+    fun collectDistinctKeepsAListOrAMapByTheNumbersItHolds() {
+        assertEquals(listOf("[[1],[2]]"), rows("UNWIND [[1], [1.0], [2]] AS l RETURN collect(DISTINCT l)"))
+        assertEquals(listOf("[{\"a\":1.0}]"), rows("UNWIND [{a: 1.0}, {a: 1}] AS m RETURN collect(DISTINCT m)"))
+        assertEquals(listOf("[[1],1]"), rows("UNWIND [[1], 1, [1.0], 1.0] AS x RETURN collect(DISTINCT x)"))
+        assertEquals(listOf("2"), rows("UNWIND [[1.0e-200], [0], [0.0]] AS l RETURN size(collect(DISTINCT l))"))
     }
 }

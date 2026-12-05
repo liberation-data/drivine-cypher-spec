@@ -42,8 +42,10 @@ class UnionIdentityTest {
             ).forEach { cypher ->
                 val compiled = sql(cypher)
                 assertFalse("identity" in compiled, "$store: $compiled")
-                // Of a map, no number: by its result alone on every store; of values that may be numbers, so on Postgres.
-                if ("{name:" in cypher || store == "PostgresCypherCompiler") assertEquals("GROUP BY u.result", unionGroupBy(compiled), "$store: $compiled")
+                // Of values that may be numbers, by the result alone on Postgres; of a map, so on Oracle too. SQLite keys a map,
+                // which may hold a number, by drivine_value_key, so {name: 1} is one with {name: 1.0} (drivine-cypher-spec#315).
+                if (store == "PostgresCypherCompiler" || "{name:" in cypher && store == "OracleCypherCompiler") assertEquals("GROUP BY u.result", unionGroupBy(compiled), "$store: $compiled")
+                if ("{name:" in cypher && store == "SqliteCypherCompiler") assertTrue("drivine_value_key(u.result)" in unionGroupBy(compiled), "$store: $compiled")
             }
         }
     }
