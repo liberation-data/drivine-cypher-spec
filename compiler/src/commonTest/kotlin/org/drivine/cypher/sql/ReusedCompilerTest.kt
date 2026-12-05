@@ -19,7 +19,7 @@ class ReusedCompilerTest {
     )
 
     @Test
-    fun aStatementThatReadsCompiledAfterOneThatWritesIsCompiledAsByAFreshCompiler() {
+    fun onOracleAStatementThatReadsCompiledAfterOneThatWritesIsCompiledAsByAFreshCompiler() {
         for (read in reads) {
             val reused = OracleCypherCompiler("g")
             reused.compile(write)
