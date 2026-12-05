@@ -80,6 +80,24 @@ class PredicateOfOpenKindTest {
             assertEquals("[false, false]", store.run("MATCH (n:T) SET n.w = n.n[0] AND false RETURN n.w"))
             assertEquals("[true]", store.run("RETURN coalesce(\$p, \$f) OR true", mapOf("p" to null, "f" to 1.5)))
             assertEquals(emptyMap(), SqliteCypherCompiler("g").compile("RETURN coalesce(\$p, \$f) OR true", mapOf("p" to null, "f" to 1.5)).parameters)
+            // A property read by its key is of any kind too, as Neo4j 2026.10.2 plans n['n'] AND true as n['n'].
+            assertEquals("[1, 5]", store.run("MATCH (n:T) RETURN n['n'] AND true AS v ORDER BY v"))
+            // Typed as a truth value where each query of a UNION gives one, and of no kind known where one gives another, whichever is first.
+            for (cypher in listOf(
+                "CALL { MATCH (n:T) RETURN n.n AND true AS x UNION RETURN 1 AS x } RETURN x + 1 AS y ORDER BY y",
+                "CALL { RETURN 1 AS x UNION MATCH (n:T) RETURN n.n AND true AS x } RETURN x + 1 AS y ORDER BY y",
+            )) assertEquals("[2, 6]", store.run(cypher), cypher)
+            assertEquals(
+                "fails: + of a truth value takes a text or a list, not an integer, as in Neo4j.",
+                store.run("CALL { MATCH (n:T) RETURN n.n AND true AS x UNION MATCH (n:T) RETURN n.n OR false AS x } RETURN x + 1"),
+            )
+            // What takes no truth value refuses it, as it refuses a truth value written.
+            for ((cypher, message) in listOf(
+                "MATCH (n:T) RETURN (n.n AND true).a" to "A truth value has no properties.",
+                "MATCH (n:T) RETURN sum(n.n AND true)" to "sum() and avg() take integers, floats and durations alone, as in Neo4j: sum() of a truth value.",
+                "MATCH (n:T) RETURN date(n.t OR false)" to "date() takes a text or a map of its fields, not a truth value, as in Neo4j.",
+                "MATCH (n:T) RETURN datetime({date: n.d AND true, hour: 1})" to "datetime() takes a date, a localdatetime or a datetime for date, not a truth value.",
+            )) assertEquals("fails: $message", store.run(cypher), cypher)
         }
     }
 

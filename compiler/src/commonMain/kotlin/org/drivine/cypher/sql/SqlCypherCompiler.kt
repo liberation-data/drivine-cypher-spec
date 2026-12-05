@@ -3012,6 +3012,7 @@ abstract class SqlCypherCompiler(
                     entries = all.map { it?.entries }.distinct().singleOrNull(), itemEntries = all.map { it?.itemEntries }.distinct().singleOrNull(),
                     text = all.all { it?.text == true }, texts = all.all { it?.texts == true },
                     known = all.map { it?.known }.distinct().singleOrNull(), given = all.map { it?.given }.distinct().singleOrNull(), anyTyped = all.any { it?.anyTyped == true }, itemsKnown = unionItems(all.map { it?.itemsKnown }), jsonNull = all.any { it?.jsonNull == true },
+                    truth = all.all { it?.truth == true },
                     list = all.all { it?.list == true }, itemLists = all.all { it?.itemLists == true }, flat = all.all { it?.flat == true },
                     integer = all.all { it?.integer == true },
                     // Its identity is the column beside it where any query gives one, the first query's own or its value's.
@@ -7992,7 +7993,9 @@ abstract class SqlCypherCompiler(
                     value.given != Value.Known.LIST && (value.temporal == null || value.anyTyped)
                 else -> false
             }
-            is Expression.Index -> itemsPlannedAsAny(expression.subject, scope)
+            // A property read by its key, `n['k']`, is one too.
+            is Expression.Index -> itemsPlannedAsAny(expression.subject, scope) ||
+                (expression.subject as? Expression.Variable)?.let { scope[it.name] }.let { it is Value.Node || it is Value.Relationship }
             is Expression.Case -> (expression.alternatives.map { it.second } + listOfNotNull(expression.otherwise)).any { plannedAsAny(it, scope) }
             is Expression.Function -> when (expression.name.lowercase()) {
                 "coalesce", "max", "min" -> expression.arguments.any { plannedAsAny(it, scope) }
