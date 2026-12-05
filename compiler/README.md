@@ -61,6 +61,22 @@ a host tells it from a text (liberation-data/drivine-cypher-spec#483). A path is
 comes back as its properties (#164). Each library decodes the rows itself. Untyped, a statement compiles byte for byte
 as it did before, and the corpus checks that.
 
+### Long constant literals
+
+A list or a map literal that is constant (texts, truth values and numbers, in lists and maps, and no null) and holds
+16 of them or more (`Parameters.BOUND_LITERAL_LEAVES`) is bound as a parameter of its own, `_cyl_<n>`, rather than
+written into the SQL (liberation-data/drivine4j#955). Statements that differ only in such a literal, as an export's
+batches do, are then one SQL text, which the store parses once: replaying a 7.9 MB export on Oracle in one session parsed
+each batch anew and ran out of the session's memory (ORA-04036) before. Postgres reads it as `json`, which keeps its keys'
+order; Oracle as `JSON(…)`, `EXTENDED` where it holds a float; SQLite as the text bound. In a statement that writes it is an
+entry of `_cy_params` beside the caller's parameters, whose names it keeps clear of; on Postgres it is read from that
+`jsonb` there, which orders a map's keys its own way. The same literal is bound once.
+
+Only the outermost literal is bound: a constant literal within a list or a map that isn't constant, or within one bound, is
+written as before, as is one in the step of Oracle's `reduce()`, a function the query declares, and in a fragment, whose
+parameters a library names apart. A host turns it off with `bindLiterals: false` (`GraphOptions.bindLiterals`), and every
+literal is written into the SQL.
+
 ### drivine4j's own calls
 
 drivine4j calls more of the module than the API above: the compiler classes themselves, the parts of its own SQL
@@ -112,7 +128,8 @@ JavaScript registers each as a call of the module's own, rather than keeping a c
 `store` is `postgres`, `oracle` or `sqlite`. `graph` has the graph's `name`; the rest of it is Oracle's, and may be left
 out: `nullsEqualStored`, `eraStored` and `temporalArithmeticStored` (true where left out), `indexedProperties`, `oracleRowsAsText`, `oracleReencodeJson` and
 `oracleReadsAsText` (false where left out, see [Oracle's rows as text](#oracles-rows-as-text),
-[Oracle's documents encoded again](#oracles-documents-encoded-again) and [Oracle's reads as text](#oracles-reads-as-text)).
+[Oracle's documents encoded again](#oracles-documents-encoded-again) and [Oracle's reads as text](#oracles-reads-as-text)). On every store, `bindLiterals`, true
+where left out, binds a long constant literal as a parameter: see [Long constant literals](#long-constant-literals).
 `indexedProperties` lists the graph's labelled indexes, a range index's or a uniqueness constraint's over one property, each
 as `[label, property]`, or `[label, property, kind]` with its kind, `"range"` or `"unique"`, as the store's catalog records it;
 a property with both is given twice, once with each (`GraphOptions.indexKinds`). On Oracle a lookup by the property then
