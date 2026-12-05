@@ -197,7 +197,8 @@ abstract class SqlCypherCompiler(
 
     /**
      * Sets back what the statements and fragments compiled before left, as each is compiled from its start, so a compiler kept
-     * and given one after another compiles each as a fresh one does (drivine-cypher-spec#540): see Oracle's.
+     * and given one after another compiles each as a fresh one does (drivine-cypher-spec#540): see Oracle's. Fragments a library
+     * writes into one statement may name their [bound] subqueries alike, as each name is read only within the subquery it names.
      */
     protected open fun started() {
         shares = 0

@@ -91,4 +91,40 @@ class ReusedCompilerTest {
             assertEquals(store().compile(write, parameters).sql, reused.compile(write, parameters).sql, reused::class.simpleName)
         }
     }
+
+    @Test
+    fun eachStoreNamesTheValuesTwoFragmentsOfOneStatementBindWithinEachOwnSubquery() {
+        // A library writes the fragments one compiler gives into one statement: each binds its values in subqueries named
+        // from the start again, which is no clash as each name is read only within the subquery that names it.
+        val variables = mapOf("n" to FragmentVariable.Node("n_", listOf("K")))
+        for (store in stores) {
+            val compiler = store()
+            val condition = compiler.condition("toFloat(n.s) / 0 > 1", variables).terms
+            val order = compiler.order("toFloat(n.t) / 0", false, variables).terms
+            val (first, second) = listOf(condition, order).map { terms -> terms.flatMap { Regex("""\bsh\d+\b""").findAll(it).map { m -> m.value } }.toSet() }
+            assertTrue(first.intersect(second).isNotEmpty(), "${compiler::class.simpleName} names apart: $first, $second")
+            val terms = condition + order
+            for (term in terms) {
+                for (read in Regex("""\b(sh\d+)\.""").findAll(term)) {
+                    assertTrue(subqueriesNaming(term, read.groupValues[1]).any { read.range.first in it }, "${compiler::class.simpleName}: ${read.value} outside its subquery in $term")
+                }
+            }
+        }
+    }
+
+    /** The spans of [sql]'s parenthesised subqueries that end by naming the rows [alias]: `(SELECT … FROM (…) alias)`. */
+    private fun subqueriesNaming(sql: String, alias: String): List<IntRange> {
+        val opened = ArrayDeque<Int>()
+        val spans = mutableListOf<IntRange>()
+        var quoted = false
+        sql.forEachIndexed { i, c ->
+            when {
+                c == '\'' -> quoted = !quoted
+                quoted -> {}
+                c == '(' -> opened.addLast(i)
+                c == ')' -> opened.removeLastOrNull()?.let { start -> if (sql.substring(start, i).endsWith(") $alias")) spans += start..i }
+            }
+        }
+        return spans
+    }
 }
