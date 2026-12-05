@@ -36,6 +36,34 @@ object OracleFunctionProbes {
     }
 
     /**
+     * For each flag of [probes], each function it lets the compiler call, by its name, and a statement that calls that one
+     * alone, so a library whose flag's probe finds no function to call names the one the session may not call: one flag
+     * gates the function of temporal arithmetic and the list's text together (drivine-cypher-spec#346). Each statement fails
+     * as its flag's does ([NO_FUNCTION]).
+     */
+    fun functions(graph: String): Map<String, Map<String, String>> {
+        val era = OracleCypherCompiler.eraName(graph)
+        val eraDate = OracleCypherCompiler.eraDateName(graph)
+        val key = OracleCypherCompiler.temporalKeyName(graph)
+        val nullsEqual = OracleCypherCompiler.nullsEqualName(graph)
+        val arithmetic = TemporalArithmeticFunction.name(graph)
+        val listText = OracleCypherCompiler.listTextName(graph)
+        return linkedMapOf(
+            "nullsEqualStored" to linkedMapOf(nullsEqual to "SELECT $nullsEqual(JSON('[1]'), JSON('[1]')) FROM DUAL"),
+            "eraStored" to linkedMapOf(
+                era to "SELECT $era('0000-01-01') FROM DUAL",
+                eraDate to "SELECT $eraDate('-0001-01-01') FROM DUAL",
+                key to "SELECT $key('date', '2024-01-01') FROM DUAL",
+            ),
+            "temporalArithmeticStored" to linkedMapOf(
+                arithmetic to "SELECT JSON_SERIALIZE($arithmetic('+', JSON('{\"\$t\":\"date\",\"v\":\"2024-01-01\"}'), " +
+                    "JSON('{\"\$t\":\"duration\",\"v\":\"P1D\"}'))) FROM DUAL",
+                listText to "SELECT $listText(JSON('[1]')) FROM DUAL",
+            ),
+        )
+    }
+
+    /**
      * The Oracle error numbers a probe that finds no function to call fails with: ORA-00904 where there is none, or none the
      * session may call (and of a synonym for one that is gone), ORA-06575 where it is not valid, and ORA-00942 or ORA-01031
      * where something it reads is not granted. Any other error, a connection lost among them, is the statement's to report.

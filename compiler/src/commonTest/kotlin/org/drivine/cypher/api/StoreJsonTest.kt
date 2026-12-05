@@ -97,6 +97,27 @@ class StoreJsonTest {
     }
 
     @Test
+    fun oraclesFunctionsAreEachFunctionAFlagGatesCalledAlone() {
+        val got = answer("{\"storeStatements\": {\"store\": \"oracle\", \"graph\": \"g\"}}")["storedFunctions"]!!
+        val probes = (got["probes"] as ObjectNode).properties().associate { (k, v) -> k to v.textValue()!! }
+        val functions = (got["functions"] as ObjectNode).properties().associate { (flag, each) ->
+            flag to (each as ObjectNode).properties().associate { (name, sql) -> name to sql.textValue()!! }
+        }
+        assertEquals(probes.keys, functions.keys, "on $target, a function list for each flag")
+        assertEquals(listOf("g_temporal_arith", "g_list_text"), functions.getValue("temporalArithmeticStored").keys.toList(), "on $target")
+        assertEquals(listOf("g_era", "g_era_date", "g_temporal_key"), functions.getValue("eraStored").keys.toList(), "on $target")
+        val called = Regex("\\b(g_[a-z_]+)\\(")
+        for ((flag, each) in functions) {
+            // The flag's probe calls every function it gates, and each function's statement calls that one alone.
+            assertEquals(each.keys, called.findAll(probes.getValue(flag)).map { it.groupValues[1] }.toSet(), "on $target, $flag's probe")
+            for ((name, sql) in each) {
+                assertEquals(setOf(name), called.findAll(sql).map { it.groupValues[1] }.toSet(), "on $target, $name's statement")
+                assertTrue(sql.startsWith("SELECT ") && sql.endsWith(" FROM DUAL"), "on $target, $name's statement: $sql")
+            }
+        }
+    }
+
+    @Test
     fun oraclesLabelledIndexesQueryIsTheOneALibraryTellsTheCompilerOf() {
         val got = answer("{\"storeStatements\": {\"store\": \"oracle\", \"graph\": \"g\"}}")["labelled"]!!
         assertEquals(OracleDdl("g").labelledIndexesQuery(), got.textValue(), "on $target")
