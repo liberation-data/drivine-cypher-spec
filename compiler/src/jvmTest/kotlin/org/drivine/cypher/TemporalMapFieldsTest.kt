@@ -138,6 +138,25 @@ class TemporalMapFieldsTest {
     }
 
     @Test
+    fun `a field the statement makes an integer, or reads from a map or a list, is read by the same rules`() {
+        val differ = differ(listOf(
+            // An integer the statement makes is tested for its null alone.
+            "WITH toInteger(null) AS d RETURN toString(duration({days: d, hours: 1}))" to "PT1H",
+            "WITH toInteger(null) AS d RETURN duration({days: d})" to "${FAILS}duration() takes a field that isn't null",
+            "WITH toInteger(null) AS m RETURN toString(date({year: 2024, month: m}))" to "2024-01-01",
+            "WITH toInteger('3') AS m RETURN toString(date({year: 2024, month: m}))" to "2024-03-01",
+            "WITH [1.5] AS l RETURN toString(duration({days: l[0]}))" to "P1DT12H",
+            "WITH [2.0] AS l RETURN date({year: 2024, month: l[0]})" to "${FAILS}date() takes a whole number for month, not a float",
+            "WITH {m: '1'} AS p RETURN date({year: 2024, month: p.m})" to "${FAILS}date() takes a whole number for month, not a text",
+            "UNWIND [{d: 1}, {d: 'x'}] AS m RETURN duration({days: m.d})" to "${FAILS}duration() takes a number for days, not a text",
+            "WITH datetime('2024-01-01T00:00Z') AS b, '1' AS h RETURN datetime({datetime: b, hour: h})" to "${FAILS}datetime() takes a whole number for hour, not a text",
+            "WITH 1.5 AS m RETURN localtime.truncate('hour', localtime('01:02'), {minute: m})" to "${FAILS}localtime.truncate() takes a whole number for minute, not a float",
+            "WITH null AS z RETURN time({hour: 1, timezone: z})" to "${FAILS}time() takes a time zone, not null",
+        ))
+        assertTrue(differ.isEmpty(), differ.joinToString("\n"))
+    }
+
+    @Test
     fun `a time zone given as null is refused as it compiles`() {
         compilers.forEach { compiler ->
             val refused = assertFailsWith<CompilerException> { compiler.compile("RETURN datetime({year: 2024, timezone: \$z})", mapOf("z" to null)) }

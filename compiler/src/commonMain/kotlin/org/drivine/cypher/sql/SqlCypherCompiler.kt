@@ -7350,7 +7350,7 @@ abstract class SqlCypherCompiler(
                     null -> CALENDAR_LEAST.getValue(key)
                     is Long -> literal
                     is Int -> literal.toLong()
-                    else -> throw CompilerException("$name() takes a whole number for $key, not ${if (literal is String) "'$literal'" else org.drivine.cypher.text.JavaText.of(literal)}.")
+                    else -> throw CompilerException("$name() takes a whole number for $key, not ${writtenText(literal)}.")
                 }
             }
             val year = numbers.getValue("year")
@@ -7465,7 +7465,7 @@ abstract class SqlCypherCompiler(
                         }
                         "$literal"
                     }
-                    else -> throw CompilerException("$name() takes a whole number for $key, not ${if (literal is String) "'$literal'" else org.drivine.cypher.text.JavaText.of(literal)}.")
+                    else -> throw CompilerException("$name() takes a whole number for $key, not ${writtenText(literal)}.")
                 }
             }
             val zoneRead = entries["timezone"]?.takeUnless { it is Expression.Parameter && given(it) is String }
@@ -7623,7 +7623,7 @@ abstract class SqlCypherCompiler(
                         }
                         "$literal"
                     }
-                    else -> throw CompilerException("${function.name}() takes a whole number for $key, not ${if (literal is String) "'$literal'" else org.drivine.cypher.text.JavaText.of(literal)}.")
+                    else -> throw CompilerException("${function.name}() takes a whole number for $key, not ${writtenText(literal)}.")
                 }
                 key to number
             }
