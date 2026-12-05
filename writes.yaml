@@ -5775,7 +5775,7 @@ cases:
         rows: [1]
 
   - name: "#309's remaining paths: a number past a decimal's range in a list or a map"
-    description: "A list or a map holding such a double is equal only to one holding that double, as Neo4j does: written, stored or given, in IN and beside a null (drivine-cypher-spec#315). On Oracle a statement that writes, and the step of a reduce(), call no function the query declares, and compare two such lists as JSON still, which finds them equal, and two that hold a null by the store's function, which reads their numbers as decimals (#537): those steps run on the other stores."
+    description: "A list or a map holding such a double is equal only to one holding that double, and a list is ordered and sorted by it, as Neo4j does: written, stored or given, in IN and beside a null (drivine-cypher-spec#315). On Oracle a statement that writes, and the step of a reduce(), call no function the query declares, and compare two such lists as JSON still, which finds them equal, and two that hold a null by the store's function, which reads their numbers as decimals (#537): those steps run on the other stores."
     steps:
       - cypher: "RETURN [[1.0e-200] = [0], {a: 1.0e-200} = {a: 0}, [1.0e200] = [-1.0e200]]"
         rows: [[false, false, false]]
@@ -5805,6 +5805,12 @@ cases:
         cypher: "WITH $a AS a, $b AS b, $c AS c, $d AS d RETURN [a = b, c = d]"
         parameters: {a: [1, null], b: [1.0, null], c: [1.0e-200, null], d: [0, null]}
         rows: [[null, false]]
+      - note: "Ordered beside 0 and a number a decimal holds, in a comparison and nested"
+        cypher: "RETURN [[1.0e-200] < [1.0e-100], [1.0e-200] < [0], [0] < [1.0e-200], [[1.0e-200]] = [[0]]]"
+        rows: [[true, false, true, false]]
+      - note: "Sorted after 0 and before a number a decimal holds"
+        cypher: "UNWIND [[1.0e-100], [0], [1.0e-200]] AS l RETURN l ORDER BY l"
+        rows: [[0], [1.0e-200], [1.0e-100]]
       - except: [oracle]
         note: "In a statement that writes, which on Oracle compares two lists as JSON alone (#315)"
         cypher: "MATCH (n:CyWrite {i: 1}) SET n.e = (n.l = [0]) RETURN n.e"

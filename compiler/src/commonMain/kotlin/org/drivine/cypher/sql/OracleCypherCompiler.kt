@@ -3420,13 +3420,28 @@ class OracleCypherCompiler(
         ).joinToString("\n")
 
         /**
+         * The lines of `ext`, a function nested in a declared one: the value as extended JSON writes it, a double
+         * `{"${'$'}numberDouble": 1E-200}`, its member a JSON number, made a text, `{"${'$'}numberDouble": "1E-200"}`, as NaN's
+         * "Nan" and the infinities' "Inf" and "-Inf" are. Parsed as a number, the member would be read through a NUMBER, where
+         * 1E-200 is 0 (#315). No text holds the pattern: its quotes are escaped. [valuesEqualFunction], [listOrderFunction] and
+         * [LIST_KEY] parse a value's text through it, never as `JSON_SERIALIZE` writes it.
+         */
+        private fun extendedText() = listOf(
+            "    FUNCTION ext(v JSON) RETURN CLOB IS",
+            "    BEGIN",
+            "        RETURN REGEXP_REPLACE(JSON_SERIALIZE(v RETURNING CLOB EXTENDED), '$DOUBLE_MEMBER', '{\"\$numberDouble\":\"\\1\"}');",
+            "    END;",
+        )
+
+        /**
          * The function a query declares to sort a list as Cypher sorts lists (drivine4j#205): a key of bytes, compared
          * byte by byte, as `RAW` is ordered. Each item is where its kind comes ([kindOrder]'s ranks, null last), then the
          * item: a list its items' keys and a byte 0, so a list that another starts with comes first; a text its UTF-8 bytes,
          * which are in its code points' order, and a byte 0 (a 0 in the text is written as the bytes 1 and 1, and a 1 as 1 and 2, so the two keep their order); a truth value false before true;
          * a number its `NUMBER` bytes, which Oracle keeps in the number's order, and a byte 0, below any of them, so `1` comes before `1.04` whatever follows it.
          * The list is read as extended JSON, so a double is one, not a map: -Infinity comes before any `NUMBER`, and a double
-         * past one's range before or after them all, Infinity after that and NaN last, as Cypher orders them. A text is cut at
+         * past one's range before or after them all, one nearer 0 than any `NUMBER` but 0 beside 0, Infinity after that and NaN
+         * last, as Cypher orders them; its member is read as its text ([extendedText]), never through a `NUMBER`. A text is cut at
          * 2,000 characters, more than the key holds, so one too long for a `VARCHAR2` is read. A temporal value's tag
          * (layout 2's `{"${'$'}t", "v", "s"}`) comes after every list and before every text, as Cypher orders them: the list's
          * byte 2 and then 255, above any item's rank or a list's end, then its kind's place in [TAG_ORDER] and its sort key
@@ -3436,14 +3451,15 @@ class OracleCypherCompiler(
          * it: by their text ([listSortKeys]). It is the query's own,
          * declared with `WITH FUNCTION`, not the store's.
          */
-        private val LIST_KEY = listOf(
+        internal val LIST_KEY = (listOf(
             "FUNCTION cy_list_key(cy_x JSON) RETURN RAW IS",
             "    r RAW(32767);",
             "    e JSON_ELEMENT_T;",
             "    too_long EXCEPTION;",
             "    PRAGMA EXCEPTION_INIT(too_long, -40478);",
             "    PROCEDURE add(b RAW) IS BEGIN IF UTL_RAW.LENGTH(NVL(r, HEXTORAW('00'))) < 2000 THEN r := UTL_RAW.CONCAT(r, b); END IF; END;",
-            // The double extended JSON writes as `{"${'$'}numberDouble": 1.5}`, NaN as "Nan" and the infinities as "Inf" and "-Inf", as text; null for any other value.
+        ) + extendedText() + listOf(
+            // The double, the text its member holds (see ext), NaN "Nan" and the infinities "Inf" and "-Inf"; null for any other value.
             "    FUNCTION dbl(v JSON_ELEMENT_T) RETURN VARCHAR2 IS",
             "        o JSON_OBJECT_T;",
             "    BEGIN",
@@ -3496,19 +3512,24 @@ class OracleCypherCompiler(
             "            f := TO_BINARY_DOUBLE(CASE WHEN d = 'Nan' THEN 'NaN' ELSE d END DEFAULT NULL ON CONVERSION ERROR);",
             "            add(CASE WHEN f IS NAN THEN HEXTORAW('05FFFF01') WHEN f = BINARY_DOUBLE_INFINITY THEN HEXTORAW('05FFFF00')",
             "                WHEN f = -BINARY_DOUBLE_INFINITY THEN HEXTORAW('050000') WHEN f >= 1E126D THEN HEXTORAW('05FFFE')",
-            "                WHEN f <= -1E126D THEN HEXTORAW('050001') ELSE UTL_RAW.CONCAT(HEXTORAW('05'), UTL_RAW.CAST_FROM_NUMBER(TO_NUMBER(f)), HEXTORAW('00')) END);",
+            "                WHEN f <= -1E126D THEN HEXTORAW('050001')",
+            // A double nearer 0 than any NUMBER but 0, which TO_NUMBER makes 0 (#315): between 0's bytes, 80, and the least
+            // NUMBER above it, 80 02, or the greatest below it, 7F 64 66; ordered among its kind by itself times 1E200, a NUMBER.
+            "                WHEN f > 0 AND f < 1E-130D THEN UTL_RAW.CONCAT(HEXTORAW('058001'), UTL_RAW.CAST_FROM_NUMBER(TO_NUMBER(f * 1E200D)), HEXTORAW('00'))",
+            "                WHEN f < 0 AND f > -1E-130D THEN UTL_RAW.CONCAT(HEXTORAW('057FFF'), UTL_RAW.CAST_FROM_NUMBER(TO_NUMBER(f * 1E200D)), HEXTORAW('00'))",
+            "                ELSE UTL_RAW.CONCAT(HEXTORAW('05'), UTL_RAW.CAST_FROM_NUMBER(TO_NUMBER(f)), HEXTORAW('00')) END);",
             "        ELSE",
             "            add(UTL_RAW.CONCAT(HEXTORAW('05'), UTL_RAW.CAST_FROM_NUMBER(TREAT(v AS JSON_SCALAR_T).to_Number), HEXTORAW('00')));",
             "        END IF;",
             "    END;",
             "BEGIN",
             "    IF cy_x IS NULL THEN RETURN NULL; END IF;",
-            "    e := JSON_ELEMENT_T.parse(JSON_SERIALIZE(cy_x RETURNING CLOB EXTENDED));",
+            "    e := JSON_ELEMENT_T.parse(ext(cy_x));",
             "    IF e.is_Null THEN RETURN NULL; END IF;",
             "    k(e);",
             "    RETURN UTL_RAW.SUBSTR(r, 1, LEAST(UTL_RAW.LENGTH(r), 2000));",
             "END;",
-        ).joinToString("\n")
+        )).joinToString("\n")
 
         /**
          * The function [name], which compares two JSON values as Cypher compares values that may hold a null: 1 where
@@ -3588,15 +3609,9 @@ class OracleCypherCompiler(
          * (`OracleSql.wholeNumber`), as [numbersEqual] compares two; two `NUMBER`s as they are, which is exact. A query declares
          * it with `WITH FUNCTION`; the store keeps none.
          */
-        internal fun valuesEqualFunction(name: String): String = listOf(
+        internal fun valuesEqualFunction(name: String): String = (listOf(
             "FUNCTION $name(cy_x JSON, cy_y JSON) RETURN NUMBER IS",
-            // The value as extended JSON writes it, a double `{"${'$'}numberDouble": 1E-200}`, its member a JSON number, made a text,
-            // `{"${'$'}numberDouble": "1E-200"}`, as NaN's "Nan" and the infinities' "Inf" and "-Inf" are. Parsed as a number, the
-            // member would be read through a NUMBER, where 1E-200 is 0 (#315). No text holds the pattern: its quotes are escaped.
-            "    FUNCTION ext(v JSON) RETURN CLOB IS",
-            "    BEGIN",
-            "        RETURN REGEXP_REPLACE(JSON_SERIALIZE(v RETURNING CLOB EXTENDED), '$DOUBLE_MEMBER', '{\"\$numberDouble\":\"\\1\"}');",
-            "    END;",
+        ) + extendedText() + listOf(
             // The double, read from the text its member holds (see ext), NaN "Nan" and the infinities "Inf" and "-Inf"; null for any other value.
             "    FUNCTION dbl(a JSON_ELEMENT_T) RETURN BINARY_DOUBLE IS",
             "        o JSON_OBJECT_T;",
@@ -3676,7 +3691,7 @@ class OracleCypherCompiler(
             "BEGIN",
             "    RETURN eq(JSON_ELEMENT_T.parse(ext(cy_x)), JSON_ELEMENT_T.parse(ext(cy_y)));",
             "END;",
-        ).joinToString("\n")
+        )).joinToString("\n")
 
         /**
          * The function [name], which gives where the JSON list `cy_x` comes beside the JSON list `cy_y` as Cypher orders two values in
@@ -3684,9 +3699,10 @@ class OracleCypherCompiler(
          * the two together with `JSON_ELEMENT_T`, as [nullsEqualFunction]'s does. A text is compared as a `VARCHAR2`, by its bytes,
          * which in UTF-8 order as its code points do; Oracle's empty text is null there, and comes before any other.
          */
-        internal fun listOrderFunction(name: String): String = listOf(
+        internal fun listOrderFunction(name: String): String = (listOf(
             "FUNCTION $name(cy_x JSON, cy_y JSON) RETURN NUMBER IS",
-            // The double extended JSON writes as `{"${'$'}numberDouble": "1.5"}`, NaN as "Nan" and the infinities as "Inf" and "-Inf"; null for any other value.
+        ) + extendedText() + listOf(
+            // The double, read from the text its member holds (see ext), NaN "Nan" and the infinities "Inf" and "-Inf"; null for any other value.
             "    FUNCTION dbl(a JSON_ELEMENT_T) RETURN BINARY_DOUBLE IS",
             "        o JSON_OBJECT_T;",
             "        s VARCHAR2(64);",
@@ -3755,8 +3771,8 @@ class OracleCypherCompiler(
             "        RETURN NULL;",
             "    END;",
             "BEGIN",
-            "    RETURN cmp(JSON_ELEMENT_T.parse(JSON_SERIALIZE(cy_x RETURNING CLOB EXTENDED)), JSON_ELEMENT_T.parse(JSON_SERIALIZE(cy_y RETURNING CLOB EXTENDED)));",
+            "    RETURN cmp(JSON_ELEMENT_T.parse(ext(cy_x)), JSON_ELEMENT_T.parse(ext(cy_y)));",
             "END;",
-        ).joinToString("\n")
+        )).joinToString("\n")
     }
 }

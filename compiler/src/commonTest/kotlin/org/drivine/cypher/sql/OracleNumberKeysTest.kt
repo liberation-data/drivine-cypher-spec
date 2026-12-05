@@ -461,6 +461,33 @@ class OracleNumberKeysTest {
     }
 
     @Test
+    fun theListOrderAndListKeyFunctionsReadADoublesMemberAsATextToo() {
+        // The same defect in the two other functions that parse a value's extended JSON: [0] < [1.0e-200] was false, and
+        // [1.0e-200] sorted with [0] (#315). Each reads the value through the same ext, never parsing its text as written.
+        val ext = "RETURN REGEXP_REPLACE(JSON_SERIALIZE(v RETURNING CLOB EXTENDED), " +
+            "'\\{\"\\${'$'}numberDouble\":\\s*(-?[0-9][0-9.Ee+-]*)\\s*\\}', '{\"${'$'}numberDouble\":\"\\1\"}');"
+        val order = OracleCypherCompiler.listOrderFunction("cy_list_order")
+        val key = OracleCypherCompiler.LIST_KEY
+        for (function in listOf(order, key)) {
+            assertTrue("    FUNCTION ext(v JSON) RETURN CLOB IS\n    BEGIN\n        $ext\n    END;" in function, function)
+            assertTrue("get_String('${'$'}numberDouble')" in function, function)
+            assertTrue("JSON_ELEMENT_T.parse(JSON_SERIALIZE(" !in function, function)
+        }
+        assertTrue("RETURN cmp(JSON_ELEMENT_T.parse(ext(cy_x)), JSON_ELEMENT_T.parse(ext(cy_y)));" in order, order)
+        assertTrue("e := JSON_ELEMENT_T.parse(ext(cy_x));" in key, key)
+        // PL/SQL declares a block's variables before its subprograms: ext comes after the key's variables and add.
+        assertTrue(key.indexOf("    r RAW(32767);") < key.indexOf("FUNCTION ext(") && key.indexOf("PROCEDURE add(") < key.indexOf("FUNCTION ext("), key)
+        // A double nearer 0 than any NUMBER but 0, which TO_NUMBER makes 0, is keyed beside 0, not as it.
+        assertTrue("WHEN f > 0 AND f < 1E-130D THEN UTL_RAW.CONCAT(HEXTORAW('058001'), UTL_RAW.CAST_FROM_NUMBER(TO_NUMBER(f * 1E200D)), HEXTORAW('00'))" in key, key)
+        assertTrue("WHEN f < 0 AND f > -1E-130D THEN UTL_RAW.CONCAT(HEXTORAW('057FFF'), UTL_RAW.CAST_FROM_NUMBER(TO_NUMBER(f * 1E200D)), HEXTORAW('00'))" in key, key)
+        // A query that orders lists declares them so.
+        val compared = compiler.compile("RETURN [0] < [1.0e-200]", emptyMap()).sql
+        assertTrue("FUNCTION ext(v JSON) RETURN CLOB IS" in compared && "JSON_ELEMENT_T.parse(JSON_SERIALIZE(" !in compared, compared)
+        val sorted = compiler.compile("UNWIND [[1.0e-100], [0], [1.0e-200]] AS l RETURN l ORDER BY l", emptyMap()).sql
+        assertTrue("FUNCTION cy_list_key(cy_x JSON) RETURN RAW IS" in sorted && "JSON_ELEMENT_T.parse(JSON_SERIALIZE(" !in sorted, sorted)
+    }
+
+    @Test
     fun twoListsWrittenWithNoFloatAreComparedAsJsonAlone() {
         // Every number in them a decimal, which JSON compares exactly: no test, no function.
         for (cypher in listOf("RETURN [1, 2] = [1, 3]", "RETURN {a: [1]} = {a: [1]}", "RETURN [1, 'a'] <> [1, 'b']")) {
