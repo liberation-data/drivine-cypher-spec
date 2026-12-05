@@ -125,18 +125,26 @@ ${'$'}fn${'$'} LANGUAGE plpgsql IMMUTABLE
      * `<graph>_lowered(props, keys)`: [props] with the lowercased copy of each property [keys] names,
      * and without the copy of one that has no value. Postgres lowercases it, as it lowercases what a
      * lookup compares the copy with. See [LowerCopies].
+     *
+     * Each of [keys] names a property as [props] holds it ([org.drivine.cypher.store.ValueLayout.escape]),
+     * `$$mail` for the user's `$mail`, and the copy is named for the user's name, `__drivine.lower.$mail`,
+     * as each library's lookup and the module's ignore-case index read it (liberation-data/drivine-cypher-spec#355).
+     * A key held with a `$` begins with `$$`, so the one `$` taken off undoes the escape; a key that begins
+     * with one `$` alone is no held key, and is read and named as it is.
      */
     private fun lowering(): String = """
 CREATE OR REPLACE FUNCTION $lowered(p_props jsonb, p_keys jsonb) RETURNS jsonb AS ${'$'}fn${'$'}
 DECLARE
     v_props jsonb := p_props;
     v_key   text;
+    v_copy  text;
 BEGIN
     FOR v_key IN SELECT jsonb_array_elements_text(COALESCE(p_keys, '[]'::jsonb)) LOOP
+        v_copy := '${LowerCopies.PREFIX}' || CASE WHEN left(v_key, 2) = '${'$'}${'$'}' THEN substr(v_key, 2) ELSE v_key END;
         IF v_props ->> v_key IS NULL THEN
-            v_props := v_props - ('${LowerCopies.PREFIX}' || v_key);
+            v_props := v_props - v_copy;
         ELSE
-            v_props := v_props || jsonb_build_object('${LowerCopies.PREFIX}' || v_key, lower(v_props ->> v_key));
+            v_props := v_props || jsonb_build_object(v_copy, lower(v_props ->> v_key));
         END IF;
     END LOOP;
     RETURN v_props;
