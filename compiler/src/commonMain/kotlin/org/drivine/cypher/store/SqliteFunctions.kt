@@ -31,6 +31,7 @@ import org.drivine.DrivineInternalApi
  *   [SqliteRegexGroupFunction] and [SqliteRegexReplaceFunction].
  * - [FLOAT_TEXT] writes a float as Java does, for `toString`, [SORT_KEY] orders a list as Cypher does, and [LIST_ORDER]
  *   compares two lists as Cypher does: see [SqliteFloatTextFunction], [SqliteSortKeyFunction] and [SqliteListOrderFunction].
+ *   [LIST_TEXT] writes a list as `toString` does, `[1, a]`: the module's alone (`org.drivine.cypher.host.HostFunctions.listText`).
  * - [TRUNC], [TO_CHAR] and [TEMPORAL] work out temporal values: see [SqliteTruncFunction], [SqliteToCharFunction]
  *   and [SqliteTemporalFunction]. The module implements them in common code (`org.drivine.cypher.host.HostFunctions`),
  *   in the forms the compiler's SQL calls: `drivine_temporal`'s `add_time(timestamp, days, seconds, nanos)`, whole
@@ -75,6 +76,7 @@ object SqliteFunctions {
     const val FLOAT_TEXT = "drivine_float_text"
     const val SORT_KEY = "drivine_sort_key"
     const val LIST_ORDER = "drivine_list_order"
+    const val LIST_TEXT = "drivine_list_text"
     const val MATH = "drivine_math"
     const val ROUND = "drivine_round"
     const val FAIL = "drivine_fail"
@@ -89,7 +91,8 @@ object SqliteFunctions {
      * (drivine4j#418), which the compiler's SQL calls on SQLite. 3 adds `drivine_temporal`'s `duration`, a duration of a map's
      * fields worked out exactly, and fails a duration `drivine_temporal_arithmetic` works out past a Long's length (#498).
      * 4 adds `drivine_value_key`, which SQLite's grouping and comparison of rows by a list or a map call
-     * (drivine-cypher-spec#315).
+     * (drivine-cypher-spec#315). 5 adds `drivine_list_text`, which `toString()` of a list of open kind calls, a property's
+     * among them (drivine-cypher-spec#346).
      */
-    const val HOST_VERSION = 4
+    const val HOST_VERSION = 5
 }

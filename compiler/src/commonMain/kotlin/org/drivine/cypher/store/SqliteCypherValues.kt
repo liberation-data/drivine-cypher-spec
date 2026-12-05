@@ -179,6 +179,42 @@ object SqliteCypherValues {
     /** An infinity as SQLite reads it, as it reads `9.0e+999`, which its JSON writes for one. */
     const val INFINITY = "9e999"
 
+    /**
+     * The text of the JSON list [list] as `toString()` writes it, item by item, as Neo4j writes a list, and as the compiler's
+     * SQL writes it on the other stores (`SqlCypherCompiler.listTextBody`, drivine-cypher-spec#346): `[1, a]` of `[1,"a"]`. Each
+     * item after `, `: a text as it is, without quotes; null as `null`; an integer as its digits, however long; a float as Java
+     * writes a double ([DoubleText]), NaN ([NAN]) and an infinity by Java's names; a truth value as `true` or `false`; a temporal
+     * value's tag ([ValueLayout.isTag]) as its text; a list as this writes one. A map, whose keys the other stores' SQL doesn't
+     * know, fails by name ([ListTextHeld]), and so does a list [LIST_TEXT_DEPTH] lists deep.
+     */
+    fun listText(list: ArrayNode): String = listText(list, 1)
+
+    private fun listText(list: JsonNode, depth: Int): String = list.joinToString(", ", "[", "]") { itemText(it, depth) }
+
+    private fun itemText(node: JsonNode, depth: Int): String = when {
+        node.isNull -> "null"
+        node.isTextual -> node.textValue()!!
+        node.isArray -> if (depth < LIST_TEXT_DEPTH) listText(node, depth + 1) else throw ListTextHeld("a list $LIST_TEXT_DEPTH deep")
+        isNaN(node) -> "NaN"
+        ValueLayout.isTag(node) -> node[ValueLayout.TEXT]!!.textValue()!!
+        node.isObject -> throw ListTextHeld("a map")
+        node.isBoolean -> node.booleanValue().toString()
+        node.isIntegralNumber -> node.bigIntegerValue().toString()
+        else -> DoubleText.of(node.doubleValue())
+    }
+
+    /** What [listText] fails with, of a list that holds [what], [LIST_TEXT_HELD] and then [what], as the compiler's SQL fails. */
+    class ListTextHeld(what: String) : IllegalArgumentException("$LIST_TEXT_HELD $what")
+
+    /**
+     * What `toString()` of a list or a map fails with, as it runs, where it holds what its text is not known of: a map, whose
+     * keys the SQL doesn't know (drivine-cypher-spec#301), or a list nested [LIST_TEXT_DEPTH] deep. What it holds follows.
+     */
+    const val LIST_TEXT_HELD = "toString() of a list or a map that holds a map read as the statement runs or a list nested deeper is not compiled to SQL yet: it holds"
+
+    /** How many lists deep `toString()` writes a list read as the statement runs, as [listText] and the compiler's SQL write it. */
+    const val LIST_TEXT_DEPTH = 3
+
     /** Whether [node] is a number, NaN among them. */
     private fun isNumeric(node: JsonNode) = node.isNumber || isNaN(node)
 
