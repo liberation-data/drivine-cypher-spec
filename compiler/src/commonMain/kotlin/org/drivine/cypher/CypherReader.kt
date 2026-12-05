@@ -778,7 +778,6 @@ object CypherReader {
         return out.toString()
     }
 
-    /** Cypher the compiler does not take: refused by name, so the caller is told what, and not that the SQL failed. */
     /**
      * Whether [this] is the token [text]. Only a terminal is tested: the text of a rule is rebuilt from its whole subtree
      * each time it is read, so testing an operand's text at each level of precedence was most of the time a statement
@@ -786,6 +785,7 @@ object CypherReader {
      */
     private fun ParseTree.isToken(text: String): Boolean = this is TerminalNode && this.text == text
 
+    /** Cypher the compiler does not take: refused by name, so the caller is told what, and not that the SQL failed. */
     private fun refuse(construct: String): Nothing =
         throw CompilerException("$construct is Cypher, and is not compiled to SQL yet.")
 }

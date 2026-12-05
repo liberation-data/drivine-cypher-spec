@@ -136,6 +136,32 @@ class CypherReaderTest {
     }
 
     @Test
+    fun `each operator is read by its token, among operands of any length`() {
+        val (one, two, three) = listOf(1L, 2L, 3L).map(Expression::Literal)
+        val xs = Expression.Variable("xs")
+        assertEquals(
+            Expression.Binary(Operator.ADD, Expression.Binary(Operator.SUBTRACT, xs, Expression.Unary(Expression.Unary.Operator.NEGATE, one)), two),
+            returned("RETURN xs - -1 + 2"),
+        )
+        assertEquals(
+            Expression.Binary(Operator.MODULO, Expression.Binary(Operator.DIVIDE, Expression.Binary(Operator.MULTIPLY, one, two), three), xs),
+            returned("RETURN 1 * 2 / 3 % xs"),
+        )
+        assertEquals(Expression.Slice(xs, one, two), returned("RETURN xs[1..2]"))
+        assertEquals(Expression.Slice(xs, one, null), returned("RETURN xs[1..]"))
+        assertEquals(Expression.Index(xs, Expression.Unary(Expression.Unary.Operator.NEGATE, one)), returned("RETURN xs[-1]"))
+        fun range(relationship: String) =
+            (CypherReader.read("MATCH (a)$relationship(b) RETURN a").clauses.first() as Clause.Match).patterns.single().relationships.single().range
+        assertEquals(RelationshipPattern.Range(1, null), range("-[:R]->+"))
+        assertEquals(RelationshipPattern.Range(0, null), range("-[:R]->*"))
+        assertEquals(RelationshipPattern.Range(2, 2), range("-[:R]->{2}"))
+        assertEquals(RelationshipPattern.Range(1, null), range("-[:R]->{1,}"))
+        assertEquals(RelationshipPattern.Range(0, 3), range("-[:R]->{,3}"))
+        assertEquals(RelationshipPattern.Range(2, null), range("-[:R*2..]->"))
+        assertEquals(RelationshipPattern.Range(null, 3), range("-[:R*..3]->"))
+    }
+
+    @Test
     fun `strings, names in backticks, parameters and numbers read as their values`() {
         assertEquals(Expression.Literal("it's \"quoted\"\n"), returned("""RETURN 'it\'s "quoted"\n'"""))
         assertEquals(Expression.Property(Expression.Variable("my var"), "odd`key"), returned("RETURN `my var`.`odd``key`"))
