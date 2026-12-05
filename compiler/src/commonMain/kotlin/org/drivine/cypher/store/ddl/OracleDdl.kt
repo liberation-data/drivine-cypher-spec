@@ -756,7 +756,8 @@ ${made.entries.joinToString("\n") { (function, making) ->
     /**
      * The indexes over the nodes of one label a filter can be read through, as rows of `kind`,
      * `label` and `properties`: each range index whose labelled index is there, and each uniqueness
-     * constraint over one property whose index is there: what a library reads to tell the compiler `GraphOptions.indexedProperties`.
+     * constraint over one property whose index is there: what a library reads to tell the compiler `GraphOptions.indexedProperties`,
+     * and by each row's `kind`, `GraphOptions.indexKinds` (#306).
      */
     fun labelledIndexesQuery(): String = """
         SELECT JSON_OBJECT('kind' VALUE kind, 'label' VALUE label, 'properties' VALUE JSON(properties) RETURNING JSON)

@@ -112,7 +112,14 @@ JavaScript registers each as a call of the module's own, rather than keeping a c
 `store` is `postgres`, `oracle` or `sqlite`. `graph` has the graph's `name`; the rest of it is Oracle's, and may be left
 out: `nullsEqualStored`, `eraStored` and `temporalArithmeticStored` (true where left out), `indexedProperties`, `oracleRowsAsText`, `oracleReencodeJson` and
 `oracleReadsAsText` (false where left out, see [Oracle's rows as text](#oracles-rows-as-text),
-[Oracle's documents encoded again](#oracles-documents-encoded-again) and [Oracle's reads as text](#oracles-reads-as-text)). On every store,
+[Oracle's documents encoded again](#oracles-documents-encoded-again) and [Oracle's reads as text](#oracles-reads-as-text)).
+`indexedProperties` lists the graph's labelled indexes, a range index's or a uniqueness constraint's over one property, each
+as `[label, property]`, or `[label, property, kind]` with its kind, `"range"` or `"unique"`, as the store's catalog records it;
+a property with both is given twice, once with each (`GraphOptions.indexKinds`). On Oracle a lookup by the property then
+compares the expressions of the index the store has, a uniqueness constraint's where there is one, else a range index's, and
+not the other's, which Oracle would evaluate over `props` as a filter on each row the index gives
+(liberation-data/drivine-cypher-spec#306): an indexed lookup of 100 nodes took 4.18 ms on Oracle 23.26.4 with both, 1.37 ms
+with the one. Given no kind, as before #306, both are compared, and Oracle reads through whichever index is there. On every store,
 `vectorIndexes`, the graph's vector indexes as its catalog records them, `[{name, label, property, dimensions, similarity}, …]`
 (`GraphOptions.vectorIndexes`, `SqlCypherCompiler.vectorIndexes`), is what `db.index.vector.queryNodes` finds by name:
 see [Vector search in the module](#vector-search-in-the-module). `typed`, false where left out, asks for the rows' nodes and
@@ -625,7 +632,9 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     session's `NLS_COMP` and `NLS_SORT` (`["ALTER SESSION SET NLS_COMP = BINARY NLS_SORT = BINARY"]`, #372); and
     `labelled`, the query that lists the graph's labelled indexes, one JSON row each of `kind`, `label` and `properties`,
     as `store.yaml`'s `catalog` pins it: a library tells the compiler each one's label and first property as
-    `indexedProperties`, so a key equality in a statement is read through the index (drivine4j#805);
+    `indexedProperties`, so a key equality in a statement is read through the index (drivine4j#805), and with it the index's
+    kind, `range` for a row's `RANGE_INDEX` and `unique` for its `UNIQUENESS_CONSTRAINT`, so the statement compares only that
+    index's expressions (#306);
   - `stamp` and `marker`, the statements of each node's stamp and of the schema marker, as `marker.yaml` pins them, each with
     the `constraint` that keeps one, after `prepare`.
 

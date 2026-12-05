@@ -151,16 +151,20 @@ class CompileJsonTest {
             request("1", "{\"name\": \"g\", \"nullsEqualStored\": \"false\"}", "oracle"),
         )
         assertEquals(
-            "{\"error\":\"A request's indexedProperties are [[label, property], …].\"}",
+            "{\"error\":\"A request's indexedProperties are [[label, property] or [label, property, kind], …].\"}",
             request("1", "{\"name\": \"g\", \"indexedProperties\": {\"Person\": \"name\"}}", "oracle"),
         )
-        for (pairs in listOf("[[\"Person\"]]", "[[\"Person\", 1]]", "[\"Person\"]", "[[\"Person\", \"name\", \"x\"]]")) {
+        for (pairs in listOf("[[\"Person\"]]", "[[\"Person\", 1]]", "[\"Person\"]", "[[\"Person\", \"name\", \"range\", \"x\"]]")) {
             assertEquals(
-                "{\"error\":\"An indexed property is [label, property].\"}",
+                "{\"error\":\"An indexed property is [label, property] or [label, property, kind].\"}",
                 request("1", "{\"name\": \"g\", \"indexedProperties\": $pairs}", "oracle"),
                 pairs,
             )
         }
+        assertEquals(
+            "{\"error\":\"An indexed property's kind is \\\"range\\\" or \\\"unique\\\", not \\\"x\\\".\"}",
+            request("1", "{\"name\": \"g\", \"indexedProperties\": [[\"Person\", \"name\", \"x\"]]}", "oracle"),
+        )
         assertEquals(
             request("1", "{\"name\": \"g\"}", "oracle"),
             request("1", "{\"name\": \"g\", \"nullsEqualStored\": null, \"eraStored\": true, \"indexedProperties\": null}", "oracle"),
