@@ -156,9 +156,18 @@ class PredicateOfOpenKindTest {
                 "MATCH (n:T) WITH size(n.tags) AS s WITH collect(s) AS l RETURN l[0] AND true" to "[null]",
                 "MATCH (n:T) WITH toString(n.n) AS u WITH [u] AS l RETURN l[0] AND true" to "[null]",
                 "MATCH (n:T) WITH n.n AS v WITH collect(v) AS l, [v] AS m RETURN [l[0] AND true, m[0] AND true]" to "[[1,1]]",
+                "CALL { MATCH (n:T) WITH size(n.tags) AS s RETURN collect(s) AS l UNION ALL RETURN [2] AS l } RETURN l[0] AND true" to "[null, null]",
+                "CALL { MATCH (n:T) WITH size(n.tags) AS s RETURN collect(s) AS l UNION ALL MATCH (n:T) RETURN [n.n] AS l } RETURN l[0] AND true" to "[1, 1]",
             )) assertEquals(expected, store.run(cypher), cypher)
-            // Carried by a WITH in a statement that writes, a size() is still typed so: read as a condition, it fails.
+            // Carried by a WITH in a statement that writes, a size() is still typed so: read as a condition, it fails. So is an item of a
+            // collect() of one, and a value folded beside a truth value written is still typed as a truth value.
             assertTrue(store.run("MATCH (n:T) SET n.x = 1 WITH n, size(n.tags) AS s RETURN s AND true").startsWith("fails: "))
+            assertTrue(store.run("MATCH (n:T) SET n.x = 1 WITH n, size(n.tags) AS s WITH n, collect(s) AS l RETURN l[0] AND true").startsWith("fails: "))
+            assertEquals("[1]", store.run("MATCH (n:T) SET n.x = 1 WITH n, n.n AS s WITH n, collect(s) AS l RETURN l[0] AND true"))
+            assertEquals(
+                "fails: + of a truth value takes a text or a list, not an integer, as in Neo4j.",
+                store.run("MATCH (n:T) SET n.x = 1 WITH n, n.n AND true AS v RETURN v + 1"),
+            )
             // Written: not folded, so the number fails the statement as a condition, and nothing is set.
             assertTrue(store.run("MATCH (n:T) WITH n, size(n.tags) AS s SET n.w = s AND true").startsWith("fails: "))
             assertEquals("[null]", store.run("MATCH (n:T) RETURN n.w"))
