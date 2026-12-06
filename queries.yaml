@@ -260,7 +260,7 @@ cases:
       - cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN { zebra: p.name, apple: p.born, mango: 'm' }"
         keyOrder: true
         rows: [{zebra: "Keanu", apple: 1964, mango: "m"}]
-      - note: "A constant map of 16 values or more is bound as a parameter on Postgres and SQLite (drivine4j#955), and keeps its keys in order too. Neo4j (5.26) and Oracle give a map of 16 keys in an order of their own, on Oracle bound or written into the SQL alike."
+      - note: "A constant map of 16 values or more is bound as a parameter on Postgres and SQLite (drivine4j#955), and keeps its keys in order too. Neo4j (2026.10.1) and Oracle give a map of 16 keys in an order of their own, on Oracle bound or written into the SQL alike."
         only: [postgres, sqlite]
         cypher: "RETURN {zebra: 1, apple: 2, mango: 3, kiwi: 4, fig: 5, date: 6, banana: 7, cherry: 8, lime: 9, grape: 10, pear: 11, plum: 12, peach: 13, lemon: 14, melon: 15, olive: 16}"
         keyOrder: true
