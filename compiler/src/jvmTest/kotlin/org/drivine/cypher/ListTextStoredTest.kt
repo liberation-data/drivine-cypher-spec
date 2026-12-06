@@ -1,5 +1,7 @@
 package org.drivine.cypher
 
+import org.drivine.DrivineInternalApi
+import org.drivine.cypher.sql.FragmentVariable
 import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqlCypherCompiler
@@ -100,6 +102,16 @@ class ListTextStoredTest {
         val reused = PostgresCypherCompiler("g")
         reused.compile("RETURN toString(\$l)", mapOf("l" to listOf(Double.NaN)))
         assertContains(reused.compile("RETURN toString(\$l)", mapOf("l" to listOf(1.0, 2.0))).sql, "g_list_text(")
+        // One in a list a list holds is written out too, and a map one holds still fails by name.
+        val nested = PostgresCypherCompiler("g").compile("UNWIND \$l AS x RETURN toString(x)", mapOf("l" to listOf(listOf(listOf(Double.NaN), mapOf("a" to Double.NaN)), 2))).sql
+        assertFalse("g_list_text(" in nested, nested)
+        assertContains(nested, "'NaN'")
+        assertContains(nested, "it holds ', 'a map'")
+        // So is a fragment's, given one.
+        @OptIn(DrivineInternalApi::class)
+        val fragment = PostgresCypherCompiler("g").value("toString(n.p)", mapOf("n" to FragmentVariable.Node("n_")), mapOf("l" to listOf(Double.NaN))).terms.single()
+        assertFalse("g_list_text(" in fragment, fragment)
+        assertContains(fragment, "'NaN'")
     }
 
     @Test
