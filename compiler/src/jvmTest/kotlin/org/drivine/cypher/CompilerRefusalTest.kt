@@ -314,10 +314,13 @@ class CompilerRefusalTest {
             "RETURN max($date) AND true", "RETURN min($date) AND true", "WITH max($date) AS m WHERE m RETURN 1", "RETURN head(collect($date)) AND true",
             "RETURN collect($date)[0] AND true", "RETURN reverse([$date])[0] AND true", "RETURN [x IN [$date] | x][0] AND true",
             "WITH $date AS x RETURN (x - duration('P1D')) AND true",
+            // Beside a truth value that decides, a value of any kind is still compiled, for what Neo4j refuses in it (#555).
+            "MATCH (n) RETURN CASE WHEN $date THEN n.n END AND false", "MATCH (n) SET n.z = coalesce(n.n, CASE WHEN $date THEN 1 END) OR true",
         ).map { (it to emptyMap<String, Any?>()) to "A temporal value is not a condition, as in Neo4j." } +
             // A parameter given a temporal value is of its kind too.
             listOf(java.time.LocalDate.of(2024, 1, 1), java.time.Duration.ofDays(1)).flatMap { v ->
-                listOf("WITH 1 AS k WHERE \$x RETURN k", "WITH \$x AS x RETURN x AND true").map { (it to mapOf<String, Any?>("x" to v)) to "A temporal value is not a condition, as in Neo4j." }
+                // Neo4j plans `${'$'}x AND true` as ${'$'}x of a value of any kind given (#555), not of a temporal value.
+                listOf("WITH 1 AS k WHERE \$x RETURN k", "WITH \$x AS x RETURN x AND true", "RETURN \$x AND true", "RETURN \$x OR true").map { (it to mapOf<String, Any?>("x" to v)) to "A temporal value is not a condition, as in Neo4j." }
             }
         val given = listOf(123 to "An integer", "a" to "A text", mapOf("a" to 1) to "A map").flatMap { (value, noun) ->
             listOf(
