@@ -5614,7 +5614,7 @@ cases:
         rows: [[-1.0e+200, 1], [1.0e-200, 1], [1.0e-140, 1], [1.0e+200, 1]]
 
   - name: "An integer and a float near 2^53, compared exactly"
-    description: "A whole number and a float compare by their exact values, not as doubles: the integer 2^53 + 1 is not the float 2^53, and the float 2^53 is the integer 2^53 (drivine-cypher-spec#309)."
+    description: "A whole number and a float compare by their exact values, not as doubles: the integer 2^53 + 1 is not the float 2^53, and the float 2^53 is the integer 2^53, as they are ordered, and as min, max and count(DISTINCT) take them (drivine-cypher-spec#309, #547)."
     steps:
       - cypher: "CREATE (:CyWrite {i: 1, k: 9007199254740993}), (:CyWrite {i: 2, k: 9007199254740992.0}), (:CyWrite {i: 3, k: 9007199254740992}), (:CyWrite {i: 4, k: 9007199254740994.0})"
         rows: []
@@ -5696,6 +5696,23 @@ cases:
         note: "IN a given list of the integer 2^53 + 1, exactly"
         parameters: {l: [9007199254740993]}
         rows: [1]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i IN [1, 2] RETURN min(n.k), max(n.k)"
+        note: "min and max of the integer 2^53 + 1 and the float 2^53 it rounds to, exactly (drivine-cypher-spec#547)"
+        rows: [[9.007199254740992e+15, 9007199254740993]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i ORDER BY n.k, n.i"
+        note: "ordered exactly, the float 2^53 before the integer 2^53 + 1, and tied with the integer 2^53"
+        rows: [2, 3, 1, 4]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i ORDER BY n.k DESC, n.i"
+        note: "ordered exactly, descending"
+        rows: [4, 1, 2, 3]
+      - cypher: "CREATE (:CyWrite {i: 5, k: 9007199254740994})"
+        rows: []
+      - cypher: "MATCH (n:CyWrite) RETURN count(DISTINCT n.k)"
+        note: "the integer 2^53 + 2 and the float of it counted once, as are the integer and the float 2^53 (drivine-cypher-spec#547)"
+        rows: [3]
+      - cypher: "UNWIND [9007199254740994, 9007199254740994.0, 9007199254740993] AS x RETURN count(DISTINCT x)"
+        note: "count(DISTINCT) of an unwound integer 2^53 + 2 and the float of it, exactly"
+        rows: [2]
 
   - name: "NaN compared, ordered and counted"
     description: "NaN is equal to nothing and is ordered against nothing; it sorts after every number, max() is NaN, and two are counted apart. Only where a write may store NaN: Postgres and SQLite refuse it (drivine-cypher-spec#309)."

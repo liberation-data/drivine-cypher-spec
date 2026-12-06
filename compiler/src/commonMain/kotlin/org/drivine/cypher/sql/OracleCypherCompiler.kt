@@ -300,16 +300,16 @@ class OracleCypherCompiler(
     /**
      * The terms a number is ordered by, of its [numberKeys], [keys], the double and the `NUMBER`: where they are columns a query
      * carries, the double, then the exact key worked out of the two ([exactOf]), with no read of the value; where they are reads
-     * of it, the double, then the `NUMBER` where it is an integer past 2^53 alone, each read once: within ±2^53 an integer and a
-     * float of one value tie, as in Neo4j (36 and 36.0 were ordered apart by the `NUMBER` of the one, the other's null). Read
-     * so, an integer past 2^53 is ordered among those of its double, but a float of that double comes after them, or before
-     * them descending, where it may be between two.
+     * of it, the double, then the exact key of the `NUMBER` read ([exactOf]), which reads the double again only where the
+     * value is an integer past 2^53: within ±2^53 an integer and a float of one value tie, as in Neo4j (36 and 36.0 were
+     * ordered apart by the `NUMBER` of the one, the other's null). Keyed by the `NUMBER` alone, a float of an integer's double
+     * came after every integer of that double, where it may be between two (drivine-cypher-spec#547).
      */
     private fun numberOrder(keys: List<String>): List<String> {
         if (keys.isEmpty()) return keys
         val (d, n) = keys
         return if (COLUMN_KEY.matches(d) && COLUMN_KEY.matches(n)) listOf(d, exactOf(n, d))
-            else listOf(d, "CASE WHEN ABS($n) > $EXACT_DOUBLES THEN $n END")
+            else listOf(d, exactOf(n, d))
     }
 
     /** Oracle groups by no subquery, so the value is not bound in one, as [nullIfJsonNull] binds a long one: it is read twice. */
@@ -967,6 +967,14 @@ class OracleCypherCompiler(
     private fun exactOf(n: String, d: String) = "CASE WHEN ABS($n) > $EXACT_DOUBLES THEN $n - (${OracleSql.wholeNumber(d)}) ELSE 0 END"
 
     /**
+     * That the double [d] ([doubleKey]) is a whole number from 2^53 to 2^63, either sign: the doubles an integer past 2^53 may
+     * be equal to, or round to, and so the only numbers whose `NUMBER` need be read to tell them apart. 2^53 is among them, as
+     * 2^53 + 1 rounds to it. Each such double is worked out exactly within a long's range ([OracleSql.wholeNumber]); NaN,
+     * which Oracle orders past every number, and the infinities are not among them, nor is a value that is no number.
+     */
+    private fun pastExactDoubles(d: String) = "ABS($d) >= $EXACT_DOUBLES AND ABS($d) <= $LONG_BOUND"
+
+    /**
      * The result, where JSON compares a number through a decimal `NUMBER`, and so found 1e-200 equal to 0; and of each item that
      * may be a number, of a row of several the item at its place, its double and its exact key ([exactOf]), as [numberKeys]
      * reads them: so 1e-200 stays apart from 0, and 1 and 1.0 are one, as in Neo4j (drivine-cypher-spec#315).
@@ -1170,7 +1178,9 @@ class OracleCypherCompiler(
     /**
      * Each value once, a number by its keys ([numberKeys]), read where the value is, written out as nothing is bound under an
      * aggregate: any other value as JSON, a number by its double, and an integer past 2^53 by the `NUMBER` it is, each read once
-     * for each row: such an integer that a double is equal to is counted twice. NaN, equal to nothing, is counted each time
+     * for each row. A number whose double is a whole one past 2^53 ([pastExactDoubles]) is counted by the `NUMBER` it is, an
+     * integer's read and a double's worked out of it ([OracleSql.wholeNumber]), so such an integer and the double equal to it
+     * are counted once (drivine-cypher-spec#547); the `NUMBER` is read of no other. NaN, equal to nothing, is counted each time
      * (drivine4j#558), where a double, which Oracle finds equal to itself, would count it once: a property's, and any where the
      * statement is given or works out NaN ([bareNaN]). Else, as of an item of a stored list, a NaN is counted once, as
      * `collect(DISTINCT …)` keeps it, as before (writes.yaml, "MERGE of a null or NaN property").
@@ -1179,9 +1189,10 @@ class OracleCypherCompiler(
         val (d, n) = groupedNumberKeys(json)
         // A NaN apart where it is a property's, or the statement is given or works out NaN ([bareNaN]); else once.
         val apart = (propertyRead(json) ?: keptRead(json)) != null || bareNaN(counted) != null
-        val big = "ABS($n) > $EXACT_DOUBLES"
+        val big = pastExactDoubles(d)
         val doubles = if (apart) "CASE WHEN $d IS NAN OR $big THEN NULL ELSE $d END" else "CASE WHEN $big THEN NULL ELSE $d END"
-        return "(count(DISTINCT CASE WHEN $d IS NULL THEN $counted END) + count(DISTINCT $doubles) + count(DISTINCT CASE WHEN $big THEN $n END)" +
+        return "(count(DISTINCT CASE WHEN $d IS NULL THEN $counted END) + count(DISTINCT $doubles) + " +
+            "count(DISTINCT CASE WHEN $big THEN COALESCE($n, ${OracleSql.wholeNumber(d)}) END)" +
             "${if (apart) " + count(CASE WHEN $d IS NAN THEN 1 END)" else ""})"
     }
 
@@ -1742,10 +1753,12 @@ class OracleCypherCompiler(
         val direction = if (min) "ASC" else "DESC"
         // A temporal value's tag of a kind the statement does not know by its sort key, which its rank holds ([sortRank]), as MIN
         // reads no tag's order; any other value by its kind, and then as MIN orders it.
-        // A number by its double after its kind (see numberKeys), read from the property by its path once; of those of one
-        // double, MIN or MAX of the JSON, as before. With its NUMBER too, the property was named five times, and min() and max()
-        // took 17% longer: an integer past 2^53 and a float of its double are not told apart (drivine-cypher-spec#547).
-        val order = if (key == null) (listOf(sortRank(value)) + groupedNumberKeys(value).take(1)).joinToString(", ") { "$it $direction NULLS LAST" }
+        // A number by its double after its kind (see numberKeys), then, where the double is a whole one past 2^53
+        // ([pastExactDoubles]), by its exact key ([exactOf]), so an integer past 2^53 and a float of its double are told apart
+        // (drivine-cypher-spec#547); of those still equal, MIN or MAX of the JSON, as before. The NUMBER is read of no other
+        // value: read for each, the property was named five times, and min() and max() took 17% longer.
+        val order = if (key == null) (listOf(sortRank(value)) + groupedNumberKeys(value).let { (d, n) -> listOf(d, "CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(n, d)} END") })
+            .joinToString(", ") { "$it $direction NULLS LAST" }
             else "${kindOrder(value)} $direction NULLS LAST, $key $direction NULLS LAST"
         return "${if (min) "MIN" else "MAX"}(${nullIfJsonNull(value)}) KEEP (DENSE_RANK FIRST ORDER BY $order)"
     }
@@ -3320,6 +3333,9 @@ class OracleCypherCompiler(
 
         /** 2^53: an integer past it may be no double's, and is compared with one exactly. */
         private const val EXACT_DOUBLES = 9_007_199_254_740_992L
+
+        /** 2^63, past a long's range, written as a literal: see [pastExactDoubles]. */
+        private const val LONG_BOUND = "9223372036854775808"
 
         /** The name a query that works out a temporal value's sort key, on a store that keeps no function for it, declares its own by. */
         private const val TEMPORAL_KEY = "cy_temporal_key"
