@@ -8,8 +8,8 @@ import kotlin.test.assertTrue
  * A number compared, ordered and counted on Oracle by its keys, its double and what tells an integer past 2^53 apart beyond
  * it, where Oracle's JSON compares and sorts one through a decimal `NUMBER`, which holds no double nearer 0 than 1e-130 or
  * past 1e126 and rounds an integer beside a float near 2^53 (liberation-data/drivine-cypher-spec#309). A group and a
- * `DISTINCT` compare a number as JSON, as before; a `UNION`, in `CALL { … }` and `COUNT { … }` too, keys its rows by them, and
- * `collect(DISTINCT …)` its items (drivine-cypher-spec#315). Each key is read from the stored properties by
+ * `DISTINCT` of a value that may be a number compare it by them too (drivine-cypher-spec#547); a `UNION`, in `CALL { … }`
+ * and `COUNT { … }` too, keys its rows by them, and `collect(DISTINCT …)` its items (drivine-cypher-spec#315). Each key is read from the stored properties by
  * the property's path, never from the property read through its text, which each read would work out again; but a value a
  * group is keyed by has its keys read of it, after the `GROUP BY`, as no other read of it is a group's key (ORA-00979).
  */
@@ -197,19 +197,71 @@ class OracleNumberKeysTest {
         assertTrue("BINARY_DOUBLE NULL ON ERROR TYPE(STRICT)" !in text, text)
     }
 
+    /** The keys a group and a `DISTINCT` compare a number by, beside its JSON: its double, then its exact key past 2^53 alone. */
+    private fun groupKeys(d: String, n: String) = listOf(d, "CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(n, d)} END")
+
     @Test
-    fun aGroupAndADistinctReadNoNumberKey() {
-        // A group or a DISTINCT compares a number as JSON, as before: keyed too, an aggregate over a few walks took a third as long
-        // again and more (drivine-cypher-spec#547 keeps 1e200 and -1e200 one group).
+    fun aGroupOfAValueThatMayBeANumberIsKeyedByItsDoubleAndExactKey() {
+        // Grouped by its JSON alone, which Oracle compares through a decimal NUMBER, 1e200, -1e200 and 1e300 were one group, and
+        // 1e-200, 1e-140 and 0 another (drivine-cypher-spec#547): the keys are read from the properties by the path, in the
+        // GROUP BY alone, so the select list reads no key the groups are not keyed by (ORA-00979).
+        val d = double("n1.props", "$.k")
+        val keys = groupKeys(d, big("n1.props", "$.k")).joinToString(", ")
         for (cypher in listOf(
-            "MATCH (n:K) RETURN n.k AS k, count(*) AS c", "MATCH (n:K) RETURN DISTINCT n.k", "MATCH (n:K) WITH DISTINCT n.k AS k RETURN k",
-            "MATCH (n:K) WITH n.k AS k, count(*) AS c RETURN k, c",
+            "MATCH (n:K) RETURN n.k AS k, count(*) AS c", "MATCH (n:K) WITH n.k AS k, count(*) AS c RETURN k, c",
+            "MATCH (n:K) RETURN n.k AS k, count(*) AS c, sum(n.v) AS s, collect(n.i) AS l",
         )) {
             val sql = compiler.compile(cypher, emptyMap()).sql
-            assertTrue("RETURNING BINARY_DOUBLE NULL ON ERROR TYPE(STRICT)" !in sql && "RETURNING NUMBER NULL ON ERROR TYPE(STRICT)" !in sql, "$cypher: $sql")
+            val groupBy = sql.lines().single { it.trim().startsWith("GROUP BY ") }.trim()
+            // Its keys after its JSON; then, where the statement works out NaN, what keeps a NaN's row apart (drivine4j#688).
+            assertTrue(Regex("^GROUP BY JSON\\(JSON_QUERY\\(JSON_SERIALIZE\\(JSON_TRANSFORM\\(n1\\.props, KEEP '\\$\\.k'\\).*\\), ${Regex.escape(keys)}(, CASE WHEN .* IS NAN\\)\\) THEN .* END)?$").matches(groupBy), "$cypher: $sql")
+            val selected = sql.substring(sql.lastIndexOf("SELECT ", sql.indexOf("GROUP BY")), sql.lastIndexOf("FROM ", sql.indexOf("GROUP BY")))
+            assertTrue(d !in selected, "$cypher: $sql")
+            assertNoKeyOfARoutedValue(sql)
         }
-        val grouped = compiler.compile("MATCH (n:K) RETURN n.k AS k, count(*) AS c", emptyMap()).sql
-        assertTrue(Regex("GROUP BY JSON\\(JSON_QUERY\\(JSON_SERIALIZE\\(JSON_TRANSFORM\\(n1\\.props, KEEP '\\$\\.k'\\)[^\\n]*\\n\\) p2").containsMatchIn(grouped), grouped)
+        // A value a WITH carries with its keys is grouped by those columns: nothing is read again.
+        val carried = compiler.compile("MATCH (n:K) WITH n.k AS k RETURN k, count(*)", emptyMap()).sql
+        assertTrue(Regex("GROUP BY (w\\d+)\\.c1, \\1\\.c1k1, CASE WHEN ABS\\(\\1\\.c1k1\\) >= 9007199254740992").containsMatchIn(carried), carried)
+        assertTrue(Regex("GROUP BY (w\\d+)\\.c1, .*${Regex.escape(exactOf("w3.c1k2", "w3.c1k1"))} END\\n").containsMatchIn(carried), carried)
+    }
+
+    @Test
+    fun aDistinctOfAValueThatMayBeANumberCarriesItsKeysBesideIt() {
+        // As columns of the SELECT DISTINCT, which compares them, and which the query after it does not read.
+        val (d, n) = double("n1.props", "$.k") to big("n1.props", "$.k")
+        val (dKey, exact) = groupKeys(d, n)
+        for (cypher in listOf("MATCH (n:K) RETURN DISTINCT n.k", "MATCH (n:K) WITH DISTINCT n.k AS k RETURN k ORDER BY k")) {
+            val sql = compiler.compile(cypher, emptyMap()).sql
+            assertTrue(Regex("SELECT DISTINCT JSON\\(JSON_QUERY\\(JSON_SERIALIZE\\(JSON_TRANSFORM\\(n1\\.props, KEEP '\\$\\.k'\\)[^\\n]* AS c1,\\n *${Regex.escape(dKey)} AS c1g1,\\n *${Regex.escape(exact)} AS c1g2\\n").containsMatchIn(sql), "$cypher: $sql")
+            assertTrue(Regex("SELECT p2\\.c1( AS result)?\\n").containsMatchIn(sql) && !Regex("p2\\.c1g").containsMatchIn(sql), "$cypher: $sql")
+        }
+        // A value a WITH carries with its keys is kept distinct by those columns.
+        val carried = compiler.compile("MATCH (n:K) WITH n.k AS k RETURN DISTINCT k", emptyMap()).sql
+        assertTrue(Regex("SELECT DISTINCT w3\\.c1 AS c1,\\n *w3\\.c1k1 AS c1g1,\\n *${Regex.escape(groupKeys("w3.c1k1", "w3.c1k2")[1])} AS c1g2\\n").containsMatchIn(carried), carried)
+        // Numbered, where its order is seen, the distinct rows are grouped by the keys too.
+        val numbered = compiler.compile("MATCH (n:K) WITH n ORDER BY n.i RETURN DISTINCT n.k LIMIT 3", emptyMap()).sql
+        assertTrue(Regex("GROUP BY (q\\d+)\\.c1, \\1\\.c1g1, \\1\\.c1g2\\n").containsMatchIn(numbered), numbered)
+    }
+
+    @Test
+    fun aGroupAndADistinctOfAValueOfAKnownKindCompileAsBefore() {
+        // An integer, a text, a list, a truth value: no number past a decimal's range, compared as JSON alone, with no key.
+        for (cypher in listOf(
+            "MATCH (n:K) RETURN DISTINCT toString(n.k)", "UNWIND [1, 2] AS x RETURN DISTINCT x",
+            "MATCH (n:K) RETURN toString(n.k) AS k, count(*)", "MATCH (n:K) RETURN size(n.l) AS k, count(*)", "MATCH (n:K) RETURN DISTINCT [n.k]",
+            "MATCH (n:K) RETURN n.k > 1 AS k, count(*)", "MATCH (n:K) WITH DISTINCT 1 AS k RETURN k", "MATCH (n:K) RETURN n, count(*)",
+        )) {
+            val sql = compiler.compile(cypher, emptyMap()).sql
+            assertTrue(">= 9007199254740992" !in sql && " AS c1g1" !in sql, "$cypher: $sql")
+        }
+        // A long value worked out in the query, whose keys would write it out again for each, is compared alone too.
+        for (cypher in listOf("UNWIND [0.0, 1.0] AS z RETURN DISTINCT z / z AS v", "MATCH (n:K) RETURN DISTINCT max(n.a) + ': ' + max(n.b)")) {
+            val sql = compiler.compile(cypher, emptyMap()).sql
+            assertTrue(" AS c1g1" !in sql, "$cypher: $sql")
+        }
+        // A group of a text is keyed by it alone, as before: no key read beside it.
+        val grouped = compiler.compile("MATCH (n:K) RETURN toString(n.k) AS k, count(*)", emptyMap()).sql
+        assertTrue("RETURNING BINARY_DOUBLE NULL ON ERROR TYPE(STRICT)" !in grouped.substringAfter("GROUP BY"), grouped)
     }
 
     @Test
@@ -297,10 +349,10 @@ class OracleNumberKeysTest {
             assertEquals(Regex(Regex.escape(double("n1.props", "$.k"))).findAll(sql).count(), Regex(Regex.escape(double("n1.props", "$.k"))).findAll(within).count(), "$cypher: $sql")
             assertNoKeyOfARoutedValue(sql)
         }
-        // Grouped after the WITH as JSON, by the value alone; the carried keys are the double and the NUMBER, of which the exact key
-        // is worked out where it is compared.
+        // Grouped after the WITH by the value and the keys carried beside it, the double and the NUMBER, of which the exact key
+        // is worked out where it is compared (drivine-cypher-spec#547).
         val grouped = compiler.compile("MATCH (n:K) WITH n.k AS k RETURN k, count(*)", emptyMap()).sql
-        assertTrue(Regex("GROUP BY w\\d+\\.c1\\n").containsMatchIn(grouped), grouped)
+        assertTrue(Regex("GROUP BY w\\d+\\.c1, w\\d+\\.c1k1, ").containsMatchIn(grouped), grouped)
         val compared = compiler.compile("MATCH (n:K) WITH n.k AS k, n.j AS j RETURN k < j", emptyMap()).sql
         assertTrue("${big("n1.props", "$.k")} AS c1k2" in compared && exactOf("w3.c1k2", "w3.c1k1") in compared, compared)
     }

@@ -951,8 +951,8 @@ class OracleCypherCompiler(
      * integer ([numberRead]), of which, with the double, [exactKey] is worked out. A property is read by its own path, once for
      * each key, from the stored properties: never from its value read through its text ([itemProperty]), which each read would
      * work out again (an order by such keys read so took twice as long and more, where read from the property it took 11 to 18%
-     * longer than JSON's order). Where [json] is no number, both are null. Not grouped by, nor kept `DISTINCT` by: a group or
-     * `DISTINCT` compares a number as JSON, as before (drivine-cypher-spec#547); a `UNION`'s rows are keyed by them ([unionKeys]), and
+     * longer than JSON's order). Where [json] is no number, both are null. A group and a `DISTINCT` compare a value that may be a
+     * number by them too ([groupedValue], [distinctKeys]; drivine-cypher-spec#547), a `UNION`'s rows ([unionKeys]), and
      * `collect(DISTINCT …)`'s items ([distinctItems]).
      */
     override fun numberKeys(json: String): List<String> {
@@ -1004,6 +1004,30 @@ class OracleCypherCompiler(
      * which Oracle orders past every number, and the infinities are not among them, nor is a value that is no number.
      */
     private fun pastExactDoubles(d: String) = "ABS($d) >= $EXACT_DOUBLES AND ABS($d) <= $LONG_BOUND"
+
+    /**
+     * The keys that tell the numbers apart that the JSON [json] may be, written out, as nothing is bound under an aggregate or
+     * in a `GROUP BY` (ORA-22818): its double ([doubleKey]), then, only where that double is a whole one past 2^53
+     * ([pastExactDoubles]), its exact key ([exactOf]), so the `NUMBER` is read of no other value. Null, both, where [json] is
+     * no number. Equal for two numbers that are equal in Cypher: an integer and a float of one value, 1 and 1.0, the integer
+     * 2^53 and the float 2^53; apart for any two that are not, which Oracle's JSON, compared through a decimal `NUMBER`, found
+     * equal: 1e200 and -1e200, 1e-200 and 0, the integer 2^53 + 1 and the float 2^53 (drivine-cypher-spec#547).
+     */
+    private fun exactNumberKeys(json: String) =
+        groupedNumberKeys(json).let { (d, n) -> listOf(d, "CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(n, d)} END") }
+
+    /**
+     * A value that may be a number grouped by its JSON, which keeps the group's value as it is, and by its [exactNumberKeys]:
+     * grouped by its JSON alone, 1e200, -1e200 and 1e300 were one group, and so were 1e-200, 1e-140 and 0
+     * (drivine-cypher-spec#547). A value the statement knows to be no such number, an integer, a text, a list, is grouped by
+     * its JSON alone, as before; so is one whose keys are not read cheaply ([carriesNumberKeys]), a long value worked out in
+     * the query or one a subquery works out, which each key would write out again: keyed, `RETURN DISTINCT` of three texts
+     * added grew past 280,000 characters, and a group of `i % 2` beside a list of temporal values to twice its size.
+     */
+    override fun groupedValue(json: String) = if (!carriesNumberKeys(json)) null else listOf(json) + exactNumberKeys(json)
+
+    /** A `DISTINCT` compares a value that may be a number by its [exactNumberKeys] too, where a group does ([groupedValue]). */
+    override fun distinctKeys(json: String) = if (!carriesNumberKeys(json)) emptyList() else exactNumberKeys(json)
 
     /**
      * The result, where JSON compares a number through a decimal `NUMBER`, and so found 1e-200 equal to 0; and of each item that
@@ -1788,8 +1812,7 @@ class OracleCypherCompiler(
         // ([pastExactDoubles]), by its exact key ([exactOf]), so an integer past 2^53 and a float of its double are told apart
         // (drivine-cypher-spec#547); of those still equal, MIN or MAX of the JSON, as before. The NUMBER is read of no other
         // value: read for each, the property was named five times, and min() and max() took 17% longer.
-        val order = if (key == null) (listOf(sortRank(value)) + groupedNumberKeys(value).let { (d, n) -> listOf(d, "CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(n, d)} END") })
-            .joinToString(", ") { "$it $direction NULLS LAST" }
+        val order = if (key == null) (listOf(sortRank(value)) + exactNumberKeys(value)).joinToString(", ") { "$it $direction NULLS LAST" }
             else "${kindOrder(value)} $direction NULLS LAST, $key $direction NULLS LAST"
         return "${if (min) "MIN" else "MAX"}(${nullIfJsonNull(value)}) KEEP (DENSE_RANK FIRST ORDER BY $order)"
     }

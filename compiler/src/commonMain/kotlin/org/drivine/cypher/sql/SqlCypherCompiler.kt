@@ -1500,10 +1500,19 @@ abstract class SqlCypherCompiler(
      * The terms a group keys the JSON value [json], which may be a number, by in its place, where the store's comparison of it
      * as a value keeps two equal numbers apart: SQLite's, of their text, kept `1` from `1.0` and `0.0` from `0`. A `DISTINCT`
      * is kept by them too where the store keeps one so ([distinctByValue]), and a `UNION`'s rows ([unionKeys]).
-     * Null where the value keys it, as on a store that compares numbers by their values (Postgres's `jsonb`), or where the store
-     * groups a number as its JSON compares it, as Oracle does (drivine-cypher-spec#547).
+     * Null where the value keys it, as on a store that compares numbers by their values (Postgres's `jsonb`). Oracle's are the
+     * value and keys beside it, as its JSON compares a number through a decimal `NUMBER` (drivine-cypher-spec#547).
      */
     protected open fun groupedValue(json: String): List<String>? = null
+
+    /**
+     * The terms a `SELECT DISTINCT` compares the JSON value [json], which may be a number, by beside it, where the store's
+     * comparison of it as a value finds two numbers equal that are not: Oracle's JSON, compared through a decimal `NUMBER`,
+     * found 1e200 equal to -1e200 (drivine-cypher-spec#547). Each is carried as a column beside the item, which the query
+     * after it does not read. None by default, where the value compares itself, or the store keeps a `DISTINCT` by its value
+     * ([distinctByValue]).
+     */
+    protected open fun distinctKeys(json: String): List<String> = emptyList()
 
     /**
      * Whether a `DISTINCT` whose item may be a number keeps its rows distinct by the items' values ([groupedValue]), its rows
@@ -4666,7 +4675,7 @@ abstract class SqlCypherCompiler(
          * `RETURN`, or a `COUNT { … }`'s or an `EXISTS { … }`'s, whose columns nothing reads, carries none, nor one whose rows a write
          * gathers into [ROWS] as JSON ([carriedNext], a writing `CALL { … }`'s `RETURN`); nor does a query that compares its rows
          * (`DISTINCT`, `GROUP BY`), which compares an item by itself, as its JSON or as the store keys a number ([groupedValue],
-         * [distinctByValue]), not by keys carried beside it (drivine-cypher-spec#315).
+         * [distinctByValue], [distinctKeys]), not by keys carried beside it for the query after (drivine-cypher-spec#315).
          *
          * A `DISTINCT` of rows that come in an order keeps each row where the first of its kind came, as Neo4j does (#316), where
          * that order can be seen: by its own `SKIP` or `LIMIT`, or, with [orderSeen], by what reads its rows ([orderSeenAfter]).
@@ -4715,8 +4724,9 @@ abstract class SqlCypherCompiler(
             val compared = projection.distinct || aggregating
             // An item that may be a number carries the store's number keys beside it where a query after reads them (see
             // numberKeys): read once here, where the value is, as a property by its own path. Not where rows are compared (DISTINCT,
-            // GROUP BY), which compare an item as JSON, by itself alone, keys and all: grouped by them too, an aggregate over a few
-            // walks took a third as long again and more (drivine-cypher-spec#547 keeps the numbers JSON groups as one).
+            // GROUP BY), which compare an item by itself, or by the keys the store groups it by ([groupedValue], [distinctKeys]),
+            // no query after reading them: those are no carried keys, which grouped by too, an aggregate over a few walks took a
+            // third as long again and more (drivine-cypher-spec#547).
             val columns = compiled.mapIndexed { i, (_, value) ->
                 val column = if (compared) compared(value) else value
                 // Where no query after reads it, or in a query of a UNION in CALL { … }, whose columns are matched, a value carried
@@ -4728,6 +4738,25 @@ abstract class SqlCypherCompiler(
                 }
             }
             val selectList = columns.flatMap { (column, value) -> value.columns(column) }.toMutableList()
+            // A DISTINCT compares an item that may be a number by the store's keys of it too ([distinctKeys]), as columns beside
+            // it that no query after reads: Oracle's JSON, compared through a decimal NUMBER, found 1e200 equal to -1e200
+            // (drivine-cypher-spec#547). An item the statement knows to be no such number, an integer, a text, is compared alone.
+            // Where rows are compared, the number keys a query before carries beside an item are what compares it there too
+            // ([groupedValue], [distinctKeys]): read of their columns, not of the item's again (see carriedKeys).
+            if (compared) {
+                compiled.zip(columns).forEach { (item, column) ->
+                    val keys = (item.second as? Value.Json)?.keys
+                    val value = column.second as? Value.Json
+                    if (keys != null && value != null) carriedKeys[value.inflight ?: value.sql] = keys
+                }
+            }
+            if (projection.distinct && !aggregating) {
+                columns.forEach { (column, value) ->
+                    (value as? Value.Json)?.takeIf { it.keyedByValue() }?.let { json ->
+                        distinctKeys(json.inflight ?: json.sql).forEachIndexed { k, key -> selectList += "$key AS ${column}g${k + 1}" }
+                    }
+                }
+            }
             // A row of DISTINCT whose item is NaN, equal to nothing, is kept apart, as Neo4j keeps it (drivine4j#685): its own
             // number beside it, which no other row has. Only where an item may be NaN ([bareNaN]), so a statement given and working
             // out none compiles as it did. It binds no value in a subquery: so bound beside the DISTINCT of a CALL { … }'s query,
