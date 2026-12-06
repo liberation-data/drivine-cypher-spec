@@ -4780,7 +4780,16 @@ abstract class SqlCypherCompiler(
             // whose columns are read beside the least number of its kind (drivine-cypher-spec#315). Not a procedure's, whose rows
             // are labels and types, texts. On Oracle, where no order is seen, a GROUP BY of its items ([distinctGrouped]).
             val keptByValue = projection.distinct && !aggregating && distinctByValue && !procedural && keyedItems.any { it }
-            val groupedDistinct = keptByValue && distinctGrouped && !numbered
+            // Only where each item may be a key of a GROUP BY, holding no subquery (ORA-22818), and each order term is worked out of
+            // the items after it, or is one: a term that reads more of the row, as one over an aggregate worked out first does, is
+            // worked out where the rows are, which a GROUP BY reads no column of but its keys (ORA-00979). Else its rows are
+            // numbered and grouped, as on SQLite.
+            val groupable = columns.all { (_, value) -> value.groupKeys().none { it.contains("SELECT", ignoreCase = true) } } &&
+                projection.orderBy.all { sort ->
+                    items.any { it.expression == sort.expression } ||
+                        !contains(sort.expression) { isAggregate(it) || it is Expression.Variable && it.name.startsWith("#aggregate") }
+                }
+            val groupedDistinct = keptByValue && distinctGrouped && !numbered && groupable
             val byValue = keptByValue && !groupedDistinct
             // Whether the query groups its rows: where it aggregates, or keeps them distinct by a GROUP BY of its items.
             val grouping = aggregating || groupedDistinct
@@ -4857,6 +4866,8 @@ abstract class SqlCypherCompiler(
             if (numbered || byValue) selectList += "${if (orderSeenHere) "ROW_NUMBER() OVER (ORDER BY ${orderOf(select)})" else rowNumber} AS rn"
             // Where rows are grouped, a term's number keys are read of the values the groups are keyed by, not by their paths
             // (see groupedReads).
+            // An order term that is an item, by the item it is: see the query that groups a DISTINCT's rows by value.
+            val itemSorted = mutableMapOf<String, Int>()
             val sorts = groupedReads(grouping) { projection.orderBy.mapIndexed { i, sort ->
                 val column = "s${i + 1}"
                 // An order term that is an item, as written, is that item: so it may be ordered by where rows are compared.
@@ -4873,6 +4884,7 @@ abstract class SqlCypherCompiler(
                     // One that may be JSON's null, where rows are compared, as its column is grouped by: see [compared].
                     // Where rows are grouped, an item read of its group ([groupedItem]) is so read here too.
                     item >= 0 -> {
+                        itemSorted[column] = item
                         carried(column, {
                             if (read[item] !== columns[item]) read[item].second
                             else compiled[item].second.let { if (compared && mayBeJsonNull(it)) columns[item].second else it }
@@ -4957,27 +4969,36 @@ abstract class SqlCypherCompiler(
             // and by d1; any other column, an order term's, is read of the group's first row, as SQLite reads a column that is no key
             // beside a single min(), from the row that gives it (sqlite.org/lang_select.html, "Bare columns in an aggregate query").
             // On a store that reads only keys and aggregates where rows are grouped (Oracle), an item kept by value is read as a
-            // group reads it ([groupedItem]), of the keys read where it was ([distinctKeys]) and carried beside it. SQLite reads it
-            // as it is, of the group's first row.
+            // group reads it ([groupedItem]), of the keys read where it was ([distinctKeys]) and carried beside it; an order term
+            // that is an item compared as it is is a key too, as that item is; any other column that is no key is read of the
+            // group's first row, as a UNION's is ([unionResult]). SQLite reads each as it is, of the group's first row.
             val inner = if (!numbered && !byValue) rows else {
                 val q = alias("q")
                 val kept = selectList.map { it.substringAfterLast(" AS ") }.filter { it != "rn" }
                 val carriedBeside = { column: String -> kept.filter { Regex("${column}g\\d+").matches(it) } }
                 val keyedColumns = mutableSetOf<String>()
+                fun first(column: String) = unionResult("$q.$column", "$q.rn", listOf(true))
+                // Order terms that are items compared as they are, keys as those items are, where the store reads no other column.
+                val sortKeys = itemSorted.filter { (column, item) -> byValue && column in kept && !keyedItems[item] && first(column) != "$q.$column" }.keys
+                val keyNames = mutableSetOf<String>()
                 val keys = if (!byValue) kept.map { "$q.$it" } else {
                     columns.withIndex().flatMap { (i, column) ->
                         val names = column.second.columnKinds(column.first).map { it.first }
-                        if (!keyedItems[i]) names.map { "$q.$it" }
+                        if (!keyedItems[i]) names.also { keyNames += it }.map { "$q.$it" }
                         else {
                             keyedColumns += column.first
                             carriedBeside(column.first).takeIf { it.isNotEmpty() }?.let { beside -> carriedKeys["$q.${column.first}"] = beside.map { "$q.$it" } }
                             names.flatMap { groupedValue("$q.$it") ?: listOf("$q.$it") }
                         }
-                    } + listOfNotNull("$q.d1".takeIf { "d1" in kept })
+                    } + listOfNotNull("$q.d1".takeIf { "d1" in kept }) + sortKeys.map { "$q.$it" }
                 }
                 val besides = columns.flatMap { carriedBeside(it.first) }.toSet()
                 val keptRead = kept.filter { it !in besides }.map { column ->
-                    groupedItem("$q.$column").takeIf { column in keyedColumns && it != "$q.$column" }?.let { "$it AS $column" } ?: "$q.$column AS $column"
+                    when {
+                        !byValue || column in keyNames || column in sortKeys || column == "d1" -> "$q.$column AS $column"
+                        column in keyedColumns -> "${groupedItem("$q.$column")} AS $column"
+                        else -> "${first(column)} AS $column"
+                    }
                 }
                 "SELECT ${keptRead.joinToString(", ")}, MIN($q.rn) AS o1\n" +
                     "FROM (\n${indent(rows)}\n) $q\nGROUP BY ${keys.joinToString(", ")}"
