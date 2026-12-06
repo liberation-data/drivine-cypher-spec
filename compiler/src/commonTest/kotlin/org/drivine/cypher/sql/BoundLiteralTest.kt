@@ -210,6 +210,54 @@ class BoundLiteralTest {
         }
     }
 
+    /** Wherever the outermost literal stands, it is bound once, and the SQL reads the name the parameters give it. */
+    @Test
+    fun `a literal in a subquery a comprehension a CASE or a group is bound and read`() {
+        val l = ints(leaves)
+        listOf(
+            "CALL { UNWIND $l AS x RETURN x } RETURN x",
+            "MATCH (p:P) CALL (p) { WITH p WHERE p.born IN $l RETURN p.name AS n } RETURN n",
+            "RETURN [x IN $l WHERE x > 3 | x * 2] AS l",
+            "MATCH (p:P) RETURN CASE WHEN p.born > 3 THEN $l ELSE [] END AS l",
+            "MATCH (p:P) WHERE EXISTS { MATCH (p) WHERE p.born IN $l } RETURN p.name",
+            "MATCH (p:P) OPTIONAL MATCH (q:P) WHERE q.born IN $l RETURN p.name, q.name",
+            "MATCH (p:P) WITH count(p) AS c RETURN c, $l AS l",
+            "MATCH (p:P) RETURN $l AS l, count(p) AS c",
+            "MATCH (p:P) WITH collect(p.born) AS bs RETURN [x IN $l WHERE x IN bs] AS l",
+            "RETURN $l AS a UNION RETURN $l AS a",
+        ).forEach { cypher ->
+            stores.forEach { store ->
+                val compiled = compiled(store, cypher)
+                assertEquals(mapOf("_cyl_0" to l.replace(" ", "")), compiled.parameters, "$store: $cypher")
+                assertTrue(compiled.sql.contains("\$_cyl_0"), "$store: $cypher")
+            }
+        }
+    }
+
+    /** The literals a compiler binds are each statement's own: one compiled before leaves none to the next, nor its names. */
+    @Test
+    fun `a compiler binds each statement's literals afresh`() {
+        stores.forEach { store ->
+            val compiler = CypherCompiler.compiler(store, GraphOptions("g"))
+            assertEquals(setOf("_cyl_0"), compiler.compile("RETURN ${ints(leaves)} AS l").parameters.keys, "$store")
+            assertEquals(emptyMap(), compiler.compile("RETURN [${ints(leaves)}, null] AS l").parameters, "$store")
+            assertEquals(mapOf("_cyl_0" to ints(leaves, from = 2).replace(" ", "")), compiler.compile("RETURN ${ints(leaves, from = 2)} AS l").parameters, "$store")
+            val fragment = compiler.condition("n.born IN ${ints(leaves)}", mapOf("n" to FragmentVariable.Node("n_")))
+            assertEquals(emptyMap(), fragment.parameters, "$store")
+            assertEquals(setOf("_cyl_0"), compiler.compile("RETURN ${ints(leaves)} AS l").parameters.keys, "$store")
+        }
+    }
+
+    /** Through the JSON entry, a bound literal is one more of the answer's `parameters`: its name and its JSON text. */
+    @Test
+    fun `the JSON answer gives a bound literal as a parameter of its text`() {
+        stores.forEach { store ->
+            val answer = CypherJson.readTree(CompileJson.compile("{\"store\": \"${store.name.lowercase()}\", \"graph\": {\"name\": \"g\"}, \"cypher\": \"RETURN ${ints(leaves)} AS l\"}"))
+            assertEquals(ints(leaves).replace(" ", ""), answer["parameters"]!!["_cyl_0"]!!.textValue(), "$store")
+            assertTrue(answer["sql"]!!.textValue()!!.contains("\$_cyl_0"), "$store")
+        }
+    }
+
     @Test
     fun `a host may turn binding off`() {
         val cypher = "MATCH (p:P) WHERE p.born IN ${ints(leaves)} RETURN p.name"
