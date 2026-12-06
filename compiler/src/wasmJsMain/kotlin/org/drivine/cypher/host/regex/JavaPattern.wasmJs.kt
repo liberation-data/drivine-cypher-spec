@@ -9,10 +9,11 @@ internal actual class PatternLock actual constructor() {
 }
 
 /**
- * [run] called, and 1 where it overflowed the JavaScript stack (a `RangeError`), 0 where it returned: wasm's overflow unwinds
- * its frames as a JavaScript exception, which no Kotlin code catches, so it is caught here.
+ * [run] called, and 1 where it overflowed the JavaScript stack (a `RangeError` on V8 and JavaScriptCore, an `InternalError` on
+ * SpiderMonkey, Firefox's), 0 where it returned: wasm's overflow unwinds its frames as a JavaScript exception, which no
+ * Kotlin code catches, so it is caught here.
  */
-@JsFun("(run) => { try { run(); return 0; } catch (e) { if (e instanceof RangeError) return 1; throw e; } }")
+@JsFun("(run) => { try { run(); return 0; } catch (e) { if (e instanceof RangeError || e?.name === 'InternalError') return 1; throw e; } }")
 private external fun overflowed(run: () -> Unit): Int
 
 internal actual fun <T> withinStack(block: () -> T): T {

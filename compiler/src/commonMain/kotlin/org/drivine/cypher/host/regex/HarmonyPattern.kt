@@ -24,10 +24,11 @@ internal class HarmonyPattern(java: String) : JavaPattern {
     /**
      * Whether a match may take more of the stack than a host's is sure to have: where the pattern repeats a group, which
      * takes the stack again for each repetition, so for a longer text more ([HarmonyRewrite.Rewritten.deepens]), or where
-     * its path is long. Only such a match is run [withinStack], which costs a call about 0.9 µs on wasm: no pattern the
-     * compiler or a full-text search writes repeats a group.
+     * its path is long. Only such a match is run [withinStack], which costs a call about 0.9 µs on wasm: of the patterns
+     * the compiler and a full-text search write, only `Patterns.BACKREFERENCE` repeats a group, matched over a pattern
+     * worked out as a statement runs (DrivinePatternsTest).
      */
-    private val deep = rewritten.deepens || rewritten.path.toLong() * (rewritten.scans + 1) > SHALLOW_PATH
+    internal val deep = rewritten.deepens || rewritten.path.toLong() * (rewritten.scans + 1) > SHALLOW_PATH
 
     private inline fun <T> matching(crossinline block: () -> T): T = if (deep) withinStack { block() } else block()
 
@@ -162,8 +163,8 @@ internal class HarmonyPattern(java: String) : JavaPattern {
  * characters on a 1 MiB stack, 73,000 on 8 MiB); on Kotlin/Native an overflow is a crash that ends the host's process. So
  * on Kotlin/Native the engine compiles a pattern only where the thread has the stack left for the pattern's longest path
  * ([HarmonyRewrite.Rewritten.path]), and reads the text through [guarded], which checks the stack left as it reads; each
- * throws [StackRoomException] where there isn't. The JVM, where the tests run the rewrite, and wasm, whose overflow is an
- * error the host's JavaScript catches, check nothing.
+ * throws [StackRoomException] where there isn't. The JVM, where the tests run the rewrite, and wasm, whose stack can't be
+ * read, check nothing: on wasm a match that may overflow is run [withinStack], which refuses it by name.
  */
 internal object StackRoom {
 

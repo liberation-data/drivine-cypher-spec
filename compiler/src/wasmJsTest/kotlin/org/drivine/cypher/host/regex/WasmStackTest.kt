@@ -27,6 +27,23 @@ class WasmStackTest {
     }
 
     @Test
+    fun `groups nested past the stack are refused by name as they compile, and nothing is kept of them`() {
+        val nested = "(".repeat(100_000) + "a" + ")".repeat(100_000)
+        val kept = JavaPatterns.size
+        assertFailsWith<StackRoomException> { JavaPatterns.of(nested) }
+        assertEquals(kept, JavaPatterns.size)
+        assertEquals("a", JavaPatterns.of("(a)").find("a")!![1])
+    }
+
+    @Test
+    fun `a path past the stack, repeating no group, is refused by name as it matches`() {
+        // Compiled within the 4 MB (from some 70,000 it isn't), and matched past it.
+        val long = JavaPatterns.compile("a?".repeat(40_000))
+        assertFailsWith<StackRoomException> { long.find("a") }
+        assertEquals(listOf<String?>(""), JavaPatterns.of("a?".repeat(400)).find("b"))
+    }
+
+    @Test
     fun `a Kotlin failure within the match is thrown as itself`() {
         assertFailsWith<IndexOutOfBoundsException> { JavaPatterns.of("(a)").replaceAll("a", "$2") }
     }
