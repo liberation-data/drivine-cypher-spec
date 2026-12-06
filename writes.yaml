@@ -5714,6 +5714,30 @@ cases:
         note: "count(DISTINCT) of an unwound integer 2^53 + 2 and the float of it, exactly"
         rows: [2]
 
+  - name: "An integer and a float below -2^53 and near 2^63, compared exactly"
+    description: "The negative side of 2^53, and the edge of a Cypher integer, as they are ordered, and as min, max and count(DISTINCT) take them: the integer -(2^53 + 1) is below the float -2^53, which is the integer -2^53, and the largest integer, 2^63 - 1, is below the float 2^63 it rounds to, as the smallest but one is above the float -2^63 (drivine-cypher-spec#547)."
+    steps:
+      - cypher: "CREATE (:CyWrite {i: 1, k: -9007199254740993}), (:CyWrite {i: 2, k: -9007199254740992.0}), (:CyWrite {i: 3, k: -9007199254740992}), (:CyWrite {i: 4, k: 9223372036854775807}), (:CyWrite {i: 5, k: 9.223372036854775807e18}), (:CyWrite {i: 6, k: -9223372036854775807}), (:CyWrite {i: 7, k: -9.223372036854775808e18})"
+        rows: []
+      - cypher: "MATCH (n:CyWrite) RETURN n.i ORDER BY n.k, n.i"
+        note: "ordered exactly: the float -2^63, the integer above it, the integer -(2^53 + 1), the float and the integer -2^53 tied, then the integer 2^63 - 1 before the float 2^63"
+        rows: [7, 6, 1, 2, 3, 4, 5]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i ORDER BY n.k DESC, n.i"
+        note: "ordered exactly, descending"
+        rows: [5, 4, 2, 3, 1, 6, 7]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i IN [1, 2] RETURN min(n.k), max(n.k)"
+        note: "min and max of the integer -(2^53 + 1) and the float -2^53, exactly"
+        rows: [[-9007199254740993, -9.007199254740992e+15]]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i IN [4, 5] RETURN min(n.k), max(n.k)"
+        note: "min and max of the integer 2^63 - 1 and the float 2^63, exactly"
+        rows: [[9223372036854775807, 9.223372036854776e+18]]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i IN [6, 7] RETURN min(n.k), max(n.k)"
+        note: "min and max of the integer -(2^63 - 1) and the float -2^63, exactly"
+        rows: [[-9.223372036854776e+18, -9223372036854775807]]
+      - cypher: "MATCH (n:CyWrite) RETURN count(DISTINCT n.k)"
+        note: "the float and the integer -2^53 counted once, and the rest apart"
+        rows: [6]
+
   - name: "NaN compared, ordered and counted"
     description: "NaN is equal to nothing and is ordered against nothing; it sorts after every number, max() is NaN, and two are counted apart. Only where a write may store NaN: Postgres and SQLite refuse it (drivine-cypher-spec#309)."
     steps:
