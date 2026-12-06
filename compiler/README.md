@@ -1179,12 +1179,17 @@ and the JVM's answers on the exact JDK it pins (see [The pinned JDK](#the-pinned
 ./gradlew wasmJsCorpusCheck        # the corpus on wasmJs (node on the PATH, or -Pnode=<path>)
 ./gradlew nativeCorpusCheck        # the corpus on the host's native target (python3, or -Ppython=<path>)
 ./gradlew nativeExtensionCheck     # the SQLite extension, loaded by apsw (a python with apsw, -Ppython=<path>)
+./gradlew corpusDigestCheck        # the corpus's compiled SQL, as corpus/ pins it (check runs it; jvmTest doesn't)
+./gradlew corpusDigest             # corpus/ written again, from the corpus the JVM gives now
 ./gradlew metadataCompile          # common code compiled alone
 ./gradlew npmPackage               # the npm package, in build/npm
 ./gradlew pythonWheels             # the Python wheels, one a native target, in build/wheels (python3, or -Ppython=<path>)
 ```
 
 Run `./gradlew clean` before a build you check: the wasm optimize step can leave stale output behind.
+
+A change that changes the compiled SQL, or adds or edits spec statements, runs `./gradlew corpusDigest` and commits
+`compiler/corpus/` with it (see [The corpus's digest](#the-corpuss-digest)).
 
 `check/corpus-classify.sh [ref]` compiles this checkout's spec statements with the compiler at `ref` (`origin/main` by
 default, unpacked with `git archive` into a directory of its own, so the checkout is not touched) and with this checkout's,
@@ -1332,6 +1337,38 @@ differs from the JVM's answer. The double fuzz checks each target's text and rea
 each stand-in's answer, or the message it throws, against Java's on every target, the JVM included. Off the JVM it lets be
 the case mapping Kotlin's own tables give a final sigma and Unicode 14's new case pairs, which no name the compiler
 compares can hold.
+
+### The corpus's digest
+
+`compiler/corpus/` pins the corpus's answers: `postgres.tsv`, `oracle.tsv`, `sqlite.tsv`, and `other.tsv` for the graph
+engines' requests and those that are no request (`CorpusDigest`). Each holds a line for each distinct request of
+`corpus.jsonl` on its store, sorted by the request's hash:
+
+```text
+<sha256(request), 12 hex digits> TAB <sha256(answer), 16 hex digits> TAB <variant> TAB <statement>
+```
+
+The hashes are of the request's and the answer's JSON text exactly as `corpus.jsonl` writes it, the answer whole: its SQL,
+parameters, columns, typed tags, or its refusal. The variant is the request's options (`typed`, `oracleReadsAsText`,
+`search`, …), or `-`; the statement is its Cypher (or its search), its whitespace collapsed and cut to 100 code points. A
+change to a statement's compiled SQL changes only its answer's hash, so the digest's diff names each statement a change
+touches, with its store and variant; moving spec cases about changes nothing. A request the corpus holds twice with the
+same answer is one line, and one it holds twice with different answers fails, as the corpus is then not deterministic.
+The mutants aren't pinned: their sample is drawn from one seed across every statement, so a statement added replaces
+nearly all of it.
+
+`./gradlew corpusDigestCheck` (which `check` runs, and CI's JVM job, but not `jvmTest`, so changing the SQL with
+`jvmTest` stays green) fails where the corpus isn't as `compiler/corpus/` pins it:
+
+> The compiled SQL of N statements changed (A added, R removed). If you meant it, run `./gradlew corpusDigest` and commit
+> compiler/corpus/.
+
+and writes `build/oracle/corpus-digest.md`: the counts for each store, and each statement changed, added or removed, with
+its store and variant. CI puts its first 200 lines in the job's summary, and the whole of it in the `corpus-digest`
+artifact. `./gradlew corpusDigest` writes the four files again from a fresh `jvmOracle`. Where `compiler/corpus/`
+conflicts in a merge, don't edit it: run `git checkout --theirs compiler/corpus && ./gradlew corpusDigest`, and commit
+what it writes. `git diff <tag> -- compiler/corpus` lists each statement whose SQL changed since a release.
+`check/corpus-classify.sh` says why answers changed; the digest says which.
 
 ## Doubles
 
