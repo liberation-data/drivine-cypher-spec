@@ -72,7 +72,10 @@ object Regexes {
             add(pattern, "user", label)
             add(DrivinePatterns.matched(pattern), "user=~", label)
         }
+        // A text of host.yaml's past [LONGEST_TEXT] is matched by its own step alone (HostSpecTest, on every target): over every
+        // pattern, one repeating a group would ask more of the stack than a test's thread has, a platform's limit (#320).
         val hostTexts = host.mapNotNull { step -> (if (step["function"].textValue() == "regexp") step["args"][1] else step["args"][0]).textValue() }
+            .filter { it.length <= LONGEST_TEXT }
         val texts = (TEXTS + hostTexts).distinct()
         val cases = patterns.map { (pattern, source) -> case(pattern, source, texts) }
         val written = linkedMapOf(
@@ -195,6 +198,9 @@ object Regexes {
         "Ⅻ", "٢٠٢٤", "２０２４", "a.b", "cafe\u0301", "e\u0301\u0301", "Σίσυφος", "+kotlin graph -python", "pre*", "domain\\user",
         "https://example.com/docs", "a\u200Db", "𐐀𐐨", "👍🏽",
     )
+
+    /** The longest of host.yaml's texts every pattern is run over: see [write]. */
+    private const val LONGEST_TEXT = 1_000
 
     /** Texts every pattern is run over, beside host.yaml's. */
     val TEXTS: List<String> = buildList {

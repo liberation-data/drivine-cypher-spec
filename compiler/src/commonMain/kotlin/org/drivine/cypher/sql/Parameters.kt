@@ -33,12 +33,47 @@ class Parameters(
      * the store reads the parameter, then each key of it.
      */
     private val asPath: ((String, String?, List<String>, Any?) -> String)? = null,
+    /**
+     * The bound JSON text at a marker, read as a constant literal the statement writes is ([literal]): as [asJson] reads it,
+     * but of the type the literal compiles to where the store has two (Postgres's `json`, which keeps its keys' order).
+     */
+    private val asLiteral: (String, String?) -> String = asJson,
 ) {
     private val bound = linkedMapOf<String, Any?>()
 
+    /** The constant literals bound as parameters ([literal]), by their names, and those names by the literals' text. */
+    private val literals = linkedMapOf<String, Any?>()
+    private val literalNames = mutableMapOf<String, String>()
+
     /** What the SQL binds. */
     val values: Map<String, Any?>
-        get() = if (inObject) mapOf(OBJECT to text(given)) else bound
+        get() = if (inObject) mapOf(OBJECT to text(if (literals.isEmpty()) given else given + literals)) else bound
+
+    /** Whether a constant literal is bound ([literal]): a procedure's object then holds it too. */
+    val bindsLiterals: Boolean get() = literals.isNotEmpty()
+
+    /**
+     * The constant [value] of a list or a map literal the statement writes, bound as a parameter of its own and read as one, so
+     * that statements that differ only in such a literal are one SQL text (liberation-data/drivine4j#955). It is named
+     * `_cyl_<n>`, which no name a caller gives is: a parameter is bound as `_cy_<name>`, and with [inObject], where it is an
+     * entry of the one object by its own name, a caller's name is passed over. The same value is bound once.
+     */
+    fun literal(value: Any?): String {
+        val written = text(value)
+        val name = literalNames.getOrPut(written) {
+            generateSequence(literals.size) { it + 1 }.map { "_cyl_$it" }.first { it !in given && it !in literals }
+        }
+        literals[name] = value
+        if (inObject) {
+            // Written as an entry of the object on its own first, so that a store that reads some entries as it writes them
+            // (Oracle's, of doubles, as extended JSON) reads this one so.
+            text(mapOf(name to value))
+            return asJson(name, null)
+        }
+        bound[name] = written
+        unread += name
+        return asLiteral("\$$name", written)
+    }
 
     /** The parameter [name], as JSON. */
     fun json(name: String): String {
@@ -134,6 +169,21 @@ class Parameters(
     companion object {
         /** The marker every parameter is bound at, as one JSON object, [inObject]. */
         const val OBJECT = "_cy_params"
+
+        /**
+         * How many leaves (texts, truth values and numbers) a constant list or map literal holds at least to be bound as a
+         * parameter ([literal], [SqlCypherCompiler.bindLiterals]) rather than written into the SQL, where it is the outermost
+         * literal (liberation-data/drivine4j#955).
+         *
+         * Measured over the spec's corpus, binding from 1 leaf changed about 950 statements on each store, from 2 about 560,
+         * from 4 128, from 8 20, and from 16 one, a list of 17 texts. In 19 representative statements, binding changed no plan's
+         * shape on Postgres or Oracle: only the subquery that built the literal went. What it slowed came only from binding tiny
+         * literals: one Oracle statement of a long list of small items holding nulls went from 2.4 s to 29.7 s with hundreds of
+         * binds, and one failed with ORA-00979. What it is for is long: a replay's batches are 100 rows, each a map of several
+         * leaves, so far past 16, and bound they are one SQL text a batch shape, which Oracle parses once: a 7.9 MB export
+         * replayed in one session went from 4,270 hard parses and ORA-04036 after 34 s to 1,615 and a 65.1 s run, its PGA at 135 MB.
+         */
+        const val BOUND_LITERAL_LEAVES = 16
     }
 }
 

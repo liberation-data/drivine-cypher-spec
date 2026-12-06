@@ -1,6 +1,7 @@
 package org.drivine.cypher
 
 import org.junit.jupiter.api.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -240,11 +241,121 @@ class WriteOfKindTest {
     }
 
     @Test
+    fun `arithmetic or date() of a value the row tells is of a kind they take none of fails a write, gathered or as it runs`() {
+        // Null in a statement that only reads (drivine-cypher-spec#455), as ArithmeticOfOpenKindTest and TemporalOfMapTest have it;
+        // a write fails before it writes, by the test gathered of the row, or by name as it runs where nothing gathers it (#493).
+        for (cypher in listOf(
+            "MATCH (n:T) SET n.z = n.b + 1", "MATCH (n:T) SET n.z = 2 * n.b", "MATCH (n:T) SET n.z = date(n.l)", "MATCH (n:T) SET n.z = date(n.k)",
+            "MATCH (n:T) SET n.z = n.d - 1", "MATCH (n:T) SET n.z = n.d + n.d", "MATCH (n:T) SET n.z = n.d * n.k", "MATCH (n:T) SET n.z = n.k / n.d",
+            // A number read beside a temporal value read, whose kind no tag names, so a test of a duration's tag is null there.
+            "MATCH (n:T) SET n.z = n.d - n.k", "MATCH (n:T) SET n.z = n.d + n.k", "MATCH (n:T) SET n.z = n.k + n.d",
+        )) {
+            val (gave, left) = written(cypher)
+            assertTrue(gave.startsWith("fails: "), "$cypher: $gave")
+            assertEquals(kept, left, cypher)
+        }
+        for ((cypher, named) in listOf(
+            "MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | n.b + 1)" to "Arithmetic of a truth value and a number fails",
+            "MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | date(n.l))" to "date() of a list",
+            "MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | n.d - 1)" to org.drivine.cypher.sql.TemporalArithmeticFunction.UNDEFINED,
+        )) {
+            val (gave, left) = written(cypher)
+            assertTrue(gave.contains(named), "$cypher: $gave")
+            assertEquals(kept, left, cypher)
+        }
+    }
+
+    @Test
+    fun `arithmetic of a temporal value the row tells that Cypher works out, or of one beside null, writes as before`() {
+        SqliteStore().use { store ->
+            store.run("CREATE (:T {d: date('2024-01-31'), p: duration('P1D'), k: 2, b: true})")
+            for ((cypher, z) in listOf(
+                "MATCH (n:T) SET n.z = toString(n.d + n.p)" to "\"2024-02-01\"",
+                "MATCH (n:T) SET n.z = toString(n.p + n.d)" to "\"2024-02-01\"",
+                "MATCH (n:T) SET n.z = toString(n.d - n.p)" to "\"2024-01-30\"",
+                "MATCH (n:T) SET n.z = toString(n.p + n.p)" to "\"P2D\"",
+                "MATCH (n:T) SET n.z = toString(n.p - n.p)" to "\"PT0S\"",
+                "MATCH (n:T) SET n.z = toString(n.p * n.k)" to "\"P2D\"",
+                "MATCH (n:T) SET n.z = toString(n.k * n.p)" to "\"P2D\"",
+                "MATCH (n:T) SET n.z = toString(n.p / n.k)" to "\"PT12H\"",
+                // Beside null each is null, as in Neo4j, gathered or reached as it runs.
+                "MATCH (n:T) SET n.z = n.d - n.missing" to "null",
+                "MATCH (n:T) SET n.z = n.missing * n.p" to "null",
+                "MATCH (n:T) SET n.z = n.p / n.missing" to "null",
+                "MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | n.d - n.missing)" to "null",
+                "MATCH (n:T) SET n.z = n.b + toInteger(n.missing)" to "null",
+                "UNWIND [null] AS x MATCH (n:T) SET n.z = n.p * x" to "null",
+                "UNWIND [null] AS x MATCH (n:T) SET n.z = x * n.p" to "null",
+                "UNWIND [null] AS x MATCH (n:T) SET n.z = n.p / x" to "null",
+                "UNWIND [null] AS x MATCH (n:T) SET n.z = n.d - x" to "null",
+                "UNWIND [null] AS x MATCH (n:T) SET n.z = x + n.d" to "null",
+            )) {
+                assertEquals("[]", store.run(cypher), cypher)
+                assertEquals("[$z]", store.run("MATCH (n:T) RETURN n.z").replace(" ", ""), cypher)
+            }
+        }
+    }
+
+    @Test
+    fun `arithmetic or date() of a value of a kind they take none of, reached by no row, writes as before`() {
+        // A row a condition joined by AND leaves out, a CASE's branch not taken, a coalesce() an earlier argument decides, a
+        // comprehension's item its condition leaves out, a quantifier an earlier item decides, an OPTIONAL MATCH that finds nothing.
+        for ((cypher, z) in listOf(
+            "MATCH (n:T) WHERE n.s = 'q' AND n.b + 1 > 2 SET n.z = 1" to "\"kept\"",
+            "MATCH (n:T) WHERE n.s = 'q' AND date(n.l) IS NULL SET n.z = 1" to "\"kept\"",
+            "MATCH (n:T) WHERE n.s = 'q' AND n.d - 1 IS NULL SET n.z = 1" to "\"kept\"",
+            "MATCH (n:T) SET n.z = CASE WHEN n.s = 'q' THEN n.b + 1 ELSE 2 END" to "2",
+            "MATCH (n:T) SET n.z = CASE WHEN n.s = 'q' THEN date(n.l) ELSE 2 END" to "2",
+            "MATCH (n:T) SET n.z = CASE WHEN n.s = 'q' THEN n.d - 1 ELSE 2 END" to "2",
+            "MATCH (n:T) SET n.z = coalesce(n.s, n.b + 1)" to "\"a\"",
+            "MATCH (n:T) SET n.z = coalesce(n.s, date(n.k))" to "\"a\"",
+            "MATCH (n:T) SET n.z = coalesce(n.s, n.d * n.k)" to "\"a\"",
+            "MATCH (n:T) SET n.z = [x IN [1, 2] WHERE x = 3 | n.b + x]" to "[]",
+            "MATCH (n:T) SET n.z = [x IN [1, 2] WHERE x = 3 | date(n.l)]" to "[]",
+            "MATCH (n:T) SET n.z = any(x IN [1, n.b] WHERE x + 1 = 2)" to "true",
+            "MATCH (n:T) SET n.z = any(x IN [n.d, n.l] WHERE date(x) IS NOT NULL)" to "true",
+            "MATCH (n:T) OPTIONAL MATCH (n)-[:NONE]->(m) SET n.z = coalesce(m.b + 1, date(m.l), m.d - 1, 3)" to "3",
+        )) assertEquals("[[1,\"a\",$z,1,1,null]]", written(cypher).second, cypher)
+    }
+
+    @Test
     fun `a read of another kind that only the row tells is still null`() {
         SqliteStore().use { store ->
             store.run(seed)
             assertEquals("[null]", store.run("MATCH (n:T) RETURN NOT n.k"))
             assertEquals("[null]", store.run("MATCH (n:T) RETURN n.k[0]"))
+        }
+    }
+
+    @Test
+    fun `an aggregate of arithmetic or date() in a CALL of a statement that writes is worked out, or fails as it is reached`() {
+        // A test of a kind gathered where the compiler only looks at what an aggregate binds was guarded outside the CALL's query,
+        // over a column that is none there (#455; an index of an imported list failed so before it).
+        val write = "CREATE (x:CyCallWrite {v: 1}) WITH x UNWIND range(1, 2) AS o "
+        SqliteStore().use { store ->
+            listOf(false, true).forEach { typed ->
+                assertEquals(
+                    "[[1,5,[1,1],2], [2,7,[1,1],2]]",
+                    store.run("${write}CALL { WITH o, x UNWIND range(1, 2) AS i RETURN sum(i + o) AS s, collect(x.v) AS xs, count(o) AS n } RETURN o, s, xs, n ORDER BY o", typed = typed),
+                )
+                // An order of the CALL's rows by arithmetic over its aggregates, which the compiler looks at the same way.
+                assertEquals(
+                    "[[1,2], [2,2]]",
+                    store.run("${write}CALL { WITH o, x UNWIND range(1, 2) AS i RETURN count(*) AS c ORDER BY c + sum(x.v + i) } RETURN o, c ORDER BY o", typed = typed),
+                )
+            }
+            assertEquals("[[1,1], [2,2]]", store.run("CREATE (x:CyCallWrite {v: 1}) WITH x UNWIND [[1], [2]] AS o CALL { WITH o, x UNWIND [0, 0] AS i RETURN collect(o[i]) AS s } RETURN s"))
+            assertEquals("[[1,[\"2024-01-01\"]]]", store.run("CREATE (x:CyCallWrite {v: 1}) WITH x UNWIND [1] AS o CALL { WITH o UNWIND ['2024-01-01'] AS t RETURN collect(toString(date(t))) AS ds } RETURN o, ds"))
+        }
+        listOf(
+            "MATCH (n:T) CALL { WITH n UNWIND [1, 2] AS i RETURN sum(n.b + i) AS s } SET n.z = s",
+            "MATCH (n:T) CALL { WITH n UNWIND [1, 2] AS i RETURN collect(date(n.l)) AS s } SET n.z = size(s)",
+            "MATCH (n:T) CALL { WITH n UNWIND [1, 2] AS i RETURN collect(n.d - i) AS s } SET n.z = size(s)",
+            "MATCH (n:T) CALL { WITH n UNWIND [1, 2] AS i RETURN count(*) AS c ORDER BY c + sum(n.b + i) } SET n.z = c",
+        ).forEach { cypher ->
+            val (given, left) = written(cypher)
+            assertContains(given, "fails:", message = cypher)
+            assertEquals(kept, left, cypher)
         }
     }
 }

@@ -1886,6 +1886,19 @@ cases:
         cypher: "MATCH (a:CyWrite)-[r:KNOWS]->(b:CyWrite) RETURN [a.name, r.since, b.name] ORDER BY a.name"
         rows: [["Ada", 2020, "Bob"], ["Bob", null, "Cy"]]
 
+  - name: "A long constant batch"
+    description: "Batches as an export's replay writes them, each a constant list of 16 values or more, which the SQL stores bind as one parameter (drivine4j#955): each row makes its node or relationship."
+    steps:
+      - cypher: "UNWIND [{_id: 1, properties: {name: 'n1', rank: 10}}, {_id: 2, properties: {name: 'n2', rank: 20}}, {_id: 3, properties: {name: 'n3', rank: 30}}, {_id: 4, properties: {name: 'n4', rank: 40}}, {_id: 5, properties: {name: 'n5', rank: 50}}, {_id: 6, properties: {name: 'n6', rank: 60}}, {_id: 7, properties: {name: 'n7', rank: 70}}, {_id: 8, properties: {name: 'n8', rank: 80}}] AS row CREATE (n:CyWrite:`UNIQUE IMPORT LABEL` {`UNIQUE IMPORT ID`: row._id}) SET n += row.properties RETURN count(n)"
+        rows: [8]
+      - cypher: "UNWIND [{start: {_id: 1}, end: {_id: 2}, properties: {since: 2001}}, {start: {_id: 2}, end: {_id: 3}, properties: {since: 2002}}, {start: {_id: 3}, end: {_id: 4}, properties: {since: 2003}}, {start: {_id: 4}, end: {_id: 5}, properties: {since: 2004}}, {start: {_id: 5}, end: {_id: 6}, properties: {since: 2005}}, {start: {_id: 6}, end: {_id: 7}, properties: {since: 2006}}, {start: {_id: 7}, end: {_id: 8}, properties: {since: 2007}}] AS row MATCH (start:`UNIQUE IMPORT LABEL` {`UNIQUE IMPORT ID`: row.start._id}) MATCH (end:`UNIQUE IMPORT LABEL` {`UNIQUE IMPORT ID`: row.end._id}) CREATE (start)-[r:KNOWS]->(end) SET r += row.properties RETURN count(r)"
+        rows: [7]
+      - cypher: "MATCH (a:CyWrite)-[r:KNOWS]->(b:CyWrite) RETURN [a.name, a.rank, r.since, b.name] ORDER BY a.rank"
+        rows: [["n1", 10, 2001, "n2"], ["n2", 20, 2002, "n3"], ["n3", 30, 2003, "n4"], ["n4", 40, 2004, "n5"], ["n5", 50, 2005, "n6"], ["n6", 60, 2006, "n7"], ["n7", 70, 2007, "n8"]]
+      - note: "A constant map of 16 values or more set whole."
+        cypher: "MATCH (n:CyWrite {name: 'n1'}) SET n = {p1: 1, p2: 2, p3: 3, p4: 4, p5: 5, p6: 6, p7: 7, p8: 8, p9: 9, p10: 10, p11: 11, p12: 12, p13: 13, p14: 14, p15: 15, p16: 16} RETURN n.p1 + n.p16, size(keys(n))"
+        rows: [[17, 16]]
+
   - name: "Schema: a uniqueness constraint"
     description: "A uniqueness constraint made by Neo4j's DDL refuses a second node of its key; made again IF NOT EXISTS it gives no rows, and without it fails; dropped by its name, it refuses no more, and dropped again it fails unless IF EXISTS. The SQL stores apply the DDL through Drivine's schema machinery."
     steps:
@@ -4226,8 +4239,60 @@ cases:
         cypher: "MATCH (n:CyWrite) WHERE n.seen = 1 RETURN n.i"
         rows: [2]
 
+  - name: "Arithmetic and date() of a property that holds a number or a date on some nodes and a truth value, a text, a date or a list on others"
+    description: "A statement whose other conditions leave only nodes whose value arithmetic or date() takes runs, on Neo4j and on the SQL stores, whichever condition is written first, and in a statement that writes as in one that only reads: a SQL engine may work the value out for a node another condition excludes, and must not fail for it, as Oracle did (#455; #453 for a predicate). A node the statement keeps whose value they take none of fails a statement that writes, as on Neo4j, and is null in one that only reads."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {i: 1, kind: 'num', value: 5}), (:CyWrite {i: 2, kind: 'num', value: 1}), (:CyWrite {i: 3, kind: 'text', value: 'x'}), (:CyWrite {i: 4, kind: 'flag', value: true}), (:CyWrite {i: 5, kind: 'dt', value: date('2024-01-01')}), (:CyWrite {i: 6, kind: 'dt', value: date('1990-01-01')}), (:CyWrite {i: 7, kind: 'moment', value: datetime('2024-01-01T10:00:00Z')}), (:CyWrite {i: 8, kind: 'list', value: [1, 2]})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE toLower(n.kind) = 'num' AND n.value + 1 > 2 RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.value + 1 > 2 AND toLower(n.kind) = 'num' RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE toLower(n.kind) = 'num' AND n.value - 1 > 2 RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.value - 1 > 2 AND toLower(n.kind) = 'num' RETURN n.i"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE toLower(n.kind) = 'dt' AND date(n.value).year > 2000 RETURN n.i"
+        rows: [5]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE date(n.value).year > 2000 AND toLower(n.kind) = 'dt' RETURN n.i"
+        rows: [5]
+      - note: "In a statement that writes, the same: a node the other condition excludes doesn't fail it."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.value - 1 > 2 AND toLower(n.kind) = 'num' SET n.seen = 1"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE date(n.value).year > 2000 AND toLower(n.kind) = 'dt' SET n.seen = 2"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.seen IS NOT NULL RETURN [n.i, n.seen] ORDER BY n.i"
+        rows: [[1, 1], [5, 2]]
+      - note: "A node it keeps whose value arithmetic or date() takes none of fails it, as Neo4j fails it, and nothing is written."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE toLower(n.kind) = 'flag' SET n.seen = n.value + 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE toLower(n.kind) = 'list' SET n.seen = date(n.value)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE toLower(n.kind) = 'dt' SET n.seen = n.value - 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE toLower(n.kind) = 'dt' SET n.seen = n.value - n.i"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.seen IS NOT NULL RETURN [n.i, n.seen] ORDER BY n.i"
+        rows: [[1, 1], [5, 2]]
+      - note: "In a statement that only reads, a SQL store gives null for it, where Neo4j fails it."
+        only: [sql]
+        cypher: "MATCH (n:CyWrite) WHERE toLower(n.kind) IN ['flag', 'list', 'moment'] RETURN [n.i, n.value + 1 IS NULL, date(n.value) IS NULL, n.value - 1 IS NULL] ORDER BY n.i"
+        rows: [[4, true, true, true], [7, true, false, true], [8, false, true, true]]
+
   - name: "A stored truth value beside a number"
-    description: "Arithmetic of a truth value a node holds and a number fails the statement as it runs, on Neo4j 2026.10.2 (Cannot add `Boolean` and `Long`) and on the SQL stores, where it gave null (liberation-data/drivine-cypher-spec#345). A number stored beside it is added as before. The graph engines other than Neo4j are not pinned here."
+    description: "Arithmetic of a truth value a node holds and a number fails the statement as it runs, on Neo4j 2026.10.2 (Cannot add `Boolean` and `Long`), and on the SQL stores in a statement that writes, which writes nothing (liberation-data/drivine-cypher-spec#345). In a statement that only reads a SQL store gives null, as Neo4j fails it only for a row its other conditions leave, where a SQL engine orders conditions as it likes, so a failure failed statements Neo4j runs for rows they exclude (#455). A number stored beside it is added as before. The graph engines other than Neo4j are not pinned here."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE (n:CyWrite {flag: true}) WITH n RETURN n.flag + 1"
@@ -4237,10 +4302,13 @@ cases:
         rows: []
       - only: [sql]
         cypher: "MATCH (n:CyWrite {i: 1}) RETURN n.flag - 1"
+        rows: [null]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite {i: 1}) SET n.x = n.flag - 1"
         error: true
       - only: [sql]
-        cypher: "MATCH (n:CyWrite {i: 1}) RETURN n.i + 1, 2 * n.i"
-        rows: [[2, 2]]
+        cypher: "MATCH (n:CyWrite {i: 1}) RETURN n.i + 1, 2 * n.i, n.x IS NULL"
+        rows: [[2, 2, true]]
 
   - name: "Arithmetic of a stored value in the properties of a relationship matched"
     description: "A relationship's properties matched, in a MERGE or an OPTIONAL MATCH, worked out of a value a node holds, are worked out for each row, and fail only where the row's value does: on Postgres every such statement failed as a truth value beside a number, whatever the values, as its planner worked out the failure of constants in the CASE before any row (liberation-data/drivine-cypher-spec#399)."

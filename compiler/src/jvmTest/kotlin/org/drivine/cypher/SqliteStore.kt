@@ -25,12 +25,16 @@ internal class SqliteStore(vectorIndexes: List<org.drivine.schema.VectorIndexSpe
 
     private val compiler = SqliteCypherCompiler(GRAPH).also { it.vectorIndexes = vectorIndexes }
 
-    /** What [cypher] gives, given [parameters]: its rows' first values as JSON text, or `fails` and the message. */
-    fun run(cypher: String, parameters: Map<String, Any?> = emptyMap()): String = runCatching { rows(cypher, parameters).toString() }.getOrElse { e -> "fails: ${e.message}" }
+    /**
+     * What [cypher] gives, given [parameters]: its rows' first values as JSON text, or `fails` and the message; [typed] as a
+     * library compiles it for its typed results, nodes and relationships tagged.
+     */
+    fun run(cypher: String, parameters: Map<String, Any?> = emptyMap(), typed: Boolean = false): String =
+        runCatching { rows(cypher, parameters, typed).toString() }.getOrElse { e -> "fails: ${e.message}" }
 
     /** The rows [cypher] gives, given [parameters], each its first value as JSON text; it throws where the statement fails. */
-    fun rows(cypher: String, parameters: Map<String, Any?> = emptyMap()): List<String> {
-        val compiled = compiler.compile(cypher, parameters)
+    fun rows(cypher: String, parameters: Map<String, Any?> = emptyMap(), typed: Boolean = false): List<String> {
+        val compiled = compiler.compile(cypher, parameters, typed)
         return connection.prepareStatement(compiled.sql).use { statement ->
             names(compiled.sql).forEachIndexed { i, name -> statement.setObject(i + 1, compiled.parameters[name]) }
             statement.executeQuery().use { r -> generateSequence { if (r.next()) r.getString(1) ?: "null" else null }.toList() }
