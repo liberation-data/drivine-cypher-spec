@@ -1094,7 +1094,16 @@ stack than is left on this platform, …`). Measured on macOS arm64's release li
 over 29,694 characters on the main thread's 8 MiB, where it crashed from 29,772, and 818 on a Python thread of 512 KiB,
 where it crashed from 949; groups nested 12,200 deep crashed compiling on 8 MiB, and are refused from 7,800; 20,300 nodes
 in a row (`a?` …) crashed, and are refused from 8,200.
-Kotlin/Wasm's overflow is a `RangeError` its host's JavaScript catches, and isn't checked.
+On Kotlin/Wasm, whose stack can't be read, an overflow is a `RangeError` that unwinds the wasm's frames, which no Kotlin code
+catches, and so it failed the host's call with the engine's error (#320). So a match that may take more stack than a host
+surely has, of a pattern that repeats a group, or whose path passes more than 1,000 of Harmony's nodes, is run through a
+JavaScript function that catches the overflow (`withinStack`), and fails by name as on Kotlin/Native, at the stack the host
+gives: no pattern the compiler or a full-text search writes is such a one, and running one so costs a call about 0.9 µs.
+Node gives 984 KB, where Harmony takes up to about 210 bytes a node a character: `(a|b)*` answers over 1,826 characters
+there, `(aB)+` over 3,652. A host that matches a group repeated over longer texts runs Node with a larger stack,
+`node --stack-size=4000` (in KB) within the thread's own (8 MiB on macOS and Linux; 1 MiB on Windows, where it can't be
+raised so), as the module's wasm tests run, where `(aB)+` answers over 5,000 repetitions, as `host.yaml` pins; a browser's
+stack can't be raised. Past it the call fails by name, the stack's limit alone, never another answer.
 The compiler's own readings of the SQL it writes, or a store gives back, use no regex over a quoted text: each key,
 literal and label is read by a loop (`SqlText.scanQuoted`), so none overflows the stack however long it is, or however
 many quotes or backslashes it holds (drivine-cypher-spec#258).
