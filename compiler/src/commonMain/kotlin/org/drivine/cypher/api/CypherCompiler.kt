@@ -97,7 +97,9 @@ sealed interface CompileResult
  * A statement as SQL.
  *
  * @param sql the statement to run, binding [parameters].
- * @param parameters the values the statement binds, by name.
+ * @param parameters the values the statement binds, by name: the caller's under the compiler's names for them, and what the
+ *   compiler binds of its own, a long constant literal's `_cyl_<n>` among them ([GraphOptions.bindLiterals]). A host binds
+ *   each as given, and reads no meaning into a name.
  * @param setup statements to run first, in the same session, binding nothing: on Postgres, a statement that writes is a
  *   function of the session's own (`pg_temp`), which [sql] calls.
  * @param warnings what the compiler warns of, for the host to log.

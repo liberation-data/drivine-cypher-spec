@@ -155,7 +155,8 @@ relationships tagged and for the columns: see [Columns and typed rows](#columns-
 
 - `{"sql": …, "parameters": {…}, "setup": […], "warnings": […], "nonFinite": false}`, and on Oracle
   `"storedFunctions": {"nullsEqual": …, "era": …, "temporalArithmetic": …}`. Run `setup` first (on Postgres, the function a statement that
-  writes is), then `sql`, binding `parameters`. `nonFinite` says NaN or an infinity may come back in the rows as
+  writes is), then `sql`, binding `parameters`, each as given: the compiler names them, and binds some of its own, a long
+  constant literal's `_cyl_<n>` among them (see [Long constant literals](#long-constant-literals)). `nonFinite` says NaN or an infinity may come back in the rows as
   `{"$numberDouble": "NaN"}`. `storedFunctions` says which of the graph's stored functions the statement calls: a store
   without them is compiled for again with `nullsEqualStored`, `eraStored` or `temporalArithmeticStored` false.
   With `typed`, it has `"columns"` too: `[{"name": "p", "kind": "node"}, …]`.
