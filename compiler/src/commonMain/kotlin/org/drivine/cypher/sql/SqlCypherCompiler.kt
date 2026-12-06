@@ -122,7 +122,8 @@ abstract class SqlCypherCompiler(
      * The value of [expression], a literal whose every leaf is a text, a truth value, a whole number or a finite float, written
      * or negated, in lists and maps of such: null where it is anything else, a null among them, as a literal holding a null
      * that a statement compares has its items written out one by one, bound or not, so binding it makes no one SQL text. Nor
-     * where a leaf is the least whole number or a negative zero, which the store's literal writes apart from their JSON text.
+     * where a leaf is the least whole number or a negative zero, which the store's literal writes apart from their JSON text,
+     * nor for a map that gives a key twice, which its JSON text would hold once.
      */
     private fun constantValue(expression: Expression): Any? = when (expression) {
         is Expression.Literal -> expression.value.takeIf(::constantLeaf)

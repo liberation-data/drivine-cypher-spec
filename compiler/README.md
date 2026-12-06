@@ -78,6 +78,7 @@ These are written into the SQL as before:
   in a comparison needs, so binding it would not make it one SQL text.
 - One holding the least whole number, `-9223372036854775808`, or a negative zero, `-0.0`, which each store's literal writes
   apart from their JSON text.
+- A map literal that gives a key twice, which its JSON text would hold once.
 - A literal within another list or map literal: only the outermost is bound. Bound on its own within one that isn't
   constant, `{b: 1}` in `[{a: null}, {b: 1}]` failed on Oracle with ORA-00979 under a group by the item unwound, and the small
   items of a long list, each bound, made a statement twelve times as slow there.
