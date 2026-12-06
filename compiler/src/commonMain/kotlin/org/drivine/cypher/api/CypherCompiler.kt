@@ -71,6 +71,10 @@ enum class Store(val id: String) {
  * @param vectorIndexes the graph's vector indexes, as its catalog records them: what `db.index.vector.queryNodes` searches by
  *   name, its label, property, dimensions and similarity, as a SQL store keeps no index a statement can name
  *   (liberation-data/drivine-cypher-spec#160). An index not given is refused as Neo4j refuses one that does not exist.
+ * @param bindLiterals on every store, whether a constant list or map literal of 16 leaves or more, the outermost, is bound as a
+ *   parameter of the statement rather than written into its SQL (`SqlCypherCompiler.bindLiterals`, liberation-data/drivine4j#955):
+ *   true where left out. Statements that differ only in such a literal are then one SQL text, which a store parses once. False
+ *   writes every literal into the SQL, as before: a host's way out, should a store read a bound literal otherwise.
  */
 data class GraphOptions(
     val name: String,
@@ -83,6 +87,7 @@ data class GraphOptions(
     val vectorIndexes: List<VectorIndexSpec> = emptyList(),
     val temporalArithmeticStored: Boolean = true,
     val indexKinds: Set<Triple<String, String, IndexKind>> = emptySet(),
+    val bindLiterals: Boolean = true,
 )
 
 /** What compiling a statement gives: the SQL, or the compiler's refusal of the statement. */
@@ -92,7 +97,9 @@ sealed interface CompileResult
  * A statement as SQL.
  *
  * @param sql the statement to run, binding [parameters].
- * @param parameters the values the statement binds, by name.
+ * @param parameters the values the statement binds, by name: the caller's under the compiler's names for them, and what the
+ *   compiler binds of its own, a long constant literal's `_cyl_<n>` among them ([GraphOptions.bindLiterals]). A host binds
+ *   each as given, and reads no meaning into a name.
  * @param setup statements to run first, in the same session, binding nothing: on Postgres, a statement that writes is a
  *   function of the session's own (`pg_temp`), which [sql] calls.
  * @param warnings what the compiler warns of, for the host to log.
@@ -187,6 +194,7 @@ object CypherCompiler {
             Store.SQLITE -> SqliteCypherCompiler(graph.name)
         }
         compiler.vectorIndexes = graph.vectorIndexes
+        compiler.bindLiterals = graph.bindLiterals
         (compiler as? OracleCypherCompiler)?.indexKinds = graph.indexKinds
         return compiler
     }
