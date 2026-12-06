@@ -264,8 +264,12 @@ class OracleCypherCompiler(
      */
     override fun openSortKey(json: String) = shared(json) { (x) -> sortRank(x) }.let { rank -> listOf(rank, json) }
 
-    /** [openSortKey], a number ordered by its [numberKeys], [keys], after its kind and before its JSON, which orders it no further. */
-    override fun openSortKey(json: String, keys: List<String>) = openSortKey(json).let { (rank, value) -> listOf(rank) + numberOrder(keys) + value }
+    /**
+     * [openSortKey], a number ordered by its [numberKeys], [keys], after its kind, and by them alone: its JSON orders only a value
+     * that is no number ([notNumbered]).
+     */
+    override fun openSortKey(json: String, keys: List<String>) =
+        openSortKey(json).let { (rank, value) -> listOf(rank) + numberOrder(keys) + notNumbered(value, keys) }
 
     /**
      * [openSortKey]'s rank of the JSON [x], a text: `1` for a map, `2` for a list, `2` and the place of a temporal value's kind in
@@ -295,7 +299,18 @@ class OracleCypherCompiler(
     override fun jsonNullSortKey(json: String) = openSortKey(json).let { (rank) -> listOf(rank, groupedNull(json)) }
 
     /** [jsonNullSortKey], a number ordered by its [numberKeys], [keys], as [openSortKey] orders it. */
-    override fun jsonNullSortKey(json: String, keys: List<String>) = jsonNullSortKey(json).let { (rank, value) -> listOf(rank) + numberOrder(keys) + value }
+    override fun jsonNullSortKey(json: String, keys: List<String>) =
+        jsonNullSortKey(json).let { (rank, value) -> listOf(rank) + numberOrder(keys) + notNumbered(value, keys) }
+
+    /**
+     * The term [value] that orders a value after its [numberKeys], [keys], where it is no number, which its double, null for
+     * any value that is no number ([doubleKey]), tells: a number is ordered by its keys alone, so two numbers they find equal
+     * tie, as in Neo4j, and a term after them decides. Ordered by its JSON too, the integer 2^53 came before the float 2^53,
+     * which Oracle's JSON compares through a `NUMBER` it reads as 9007199254740993, and so before a later term was read
+     * (drivine-cypher-spec#547); -0.0 and 0, which a double finds equal, were ordered apart too. Of a column a query carries,
+     * the double is a column too, and nothing is read again.
+     */
+    private fun notNumbered(value: String, keys: List<String>) = if (keys.isEmpty()) value else "CASE WHEN ${keys[0]} IS NULL THEN $value END"
 
     /**
      * The terms a number is ordered by, of its [numberKeys], [keys], the double and the `NUMBER`: where they are columns a query

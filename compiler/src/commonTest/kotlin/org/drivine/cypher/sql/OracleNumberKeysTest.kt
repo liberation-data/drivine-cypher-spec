@@ -108,8 +108,8 @@ class OracleNumberKeysTest {
         assertTrue("${double("n1.props", "$.karma")} AS s1k1" in sql, sql)
         // The double and the NUMBER, each read once, and the exact key worked out of their columns in the order.
         assertTrue("${big("n1.props", "$.karma")} AS s1k2" in sql, sql)
-        // The order reads the keys' columns, after the kind and before the value.
-        assertTrue(Regex("ORDER BY DECODE\\(.*\\) DESC, p2\\.s1k1 DESC, ${Regex.escape(exactOf("p2.s1k2", "p2.s1k1"))} DESC, p2\\.s1 DESC").containsMatchIn(sql), sql)
+        // The order reads the keys' columns, after the kind and before the value, which orders only a value that is no number.
+        assertTrue(Regex("ORDER BY DECODE\\(.*\\) DESC, p2\\.s1k1 DESC, ${Regex.escape(exactOf("p2.s1k2", "p2.s1k1"))} DESC, CASE WHEN p2\\.s1k1 IS NULL THEN p2\\.s1 END DESC").containsMatchIn(sql), sql)
         // Each key once in the select list.
         assertEquals(1, Regex(Regex.escape("${double("n1.props", "$.karma")} AS")).findAll(sql).count(), sql)
         assertNoKeyOfARoutedValue(sql)
@@ -368,6 +368,30 @@ class OracleNumberKeysTest {
         val d = double("people_.props", "$.age")
         assertTrue(order.any { it == exactOf(n, d) }, "$order")
         assertTrue(order.none { it == n || it == "CASE WHEN ABS($n) > 9007199254740992 THEN $n END" }, "$order")
+        // The value's JSON last, only where it is no number, its double null: a number is ordered by its keys alone.
+        assertTrue(order.last().startsWith("CASE WHEN $d IS NULL THEN COALESCE(JSON_QUERY(people_.props, ") && order.last().endsWith(" END"), "$order")
+    }
+
+    @Test
+    fun twoNumbersTheirKeysFindEqualTieSoTheNextTermDecides() {
+        // The integer 2^53 and the float 2^53 are equal by their double and exact key; ordered by their JSON too, which Oracle
+        // compares through a NUMBER it reads the float as 9007199254740993, the integer came first, and n.i never decided
+        // (drivine-cypher-spec#547). The JSON orders only a value that is no number, the double null; the next item follows it.
+        val sql = compiler.compile("MATCH (n:CyWrite) RETURN n.i ORDER BY n.k, n.i", emptyMap()).sql
+        val k = Regex("ORDER BY DECODE\\(.*?\\), (p\\d+)\\.(s\\d+)k1, ").find(sql)
+        assertTrue(k != null, sql)
+        val (p, s) = k!!.destructured
+        assertTrue("$p.${s}k1, ${exactOf("$p.${s}k2", "$p.${s}k1")}, CASE WHEN $p.${s}k1 IS NULL THEN $p.$s END, " in sql, sql)
+        // Nowhere is the value's JSON a term of its own.
+        assertTrue(!Regex("ORDER BY .*, $p\\.$s(,|$)").containsMatchIn(sql.substringAfter("ORDER BY")), sql)
+        // A WITH's carried value alike, its double a column: nothing is read again.
+        val carried = compiler.compile("MATCH (n:K) WITH n.k AS k RETURN k ORDER BY k", emptyMap()).sql
+        assertTrue(Regex("ORDER BY .*, p4\\.s1k1, ${Regex.escape(exactOf("p4.s1k2", "p4.s1k1"))}, CASE WHEN p4\\.s1k1 IS NULL THEN p4\\.s1 END$").containsMatchIn(carried), carried)
+        // A value kept DISTINCT, its keys read of its grouped column, which is ordered only where its double is null.
+        for (cypher in listOf("MATCH (n:K) RETURN DISTINCT n.k ORDER BY n.k", "MATCH (n:K) RETURN n.k, count(*) ORDER BY n.k")) {
+            val ordered = compiler.compile(cypher, emptyMap()).sql
+            assertTrue(ordered.endsWith(", CASE WHEN ${double("p2.s1", "$")} IS NULL THEN p2.s1 END"), "$cypher: $ordered")
+        }
     }
 
     @Test
