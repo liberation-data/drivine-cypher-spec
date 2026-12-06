@@ -4213,6 +4213,9 @@ cases:
         cypher: "MATCH (n:CyWrite) WHERE toLower(n.kind) = 'dt' SET n.seen = n.value - 1"
         error: true
       - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE toLower(n.kind) = 'dt' SET n.seen = n.value - n.i"
+        error: true
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) WHERE n.seen IS NOT NULL RETURN [n.i, n.seen] ORDER BY n.i"
         rows: [[1, 1], [5, 2]]
       - note: "In a statement that only reads, a SQL store gives null for it, where Neo4j fails it."

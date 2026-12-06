@@ -247,6 +247,8 @@ class WriteOfKindTest {
         for (cypher in listOf(
             "MATCH (n:T) SET n.z = n.b + 1", "MATCH (n:T) SET n.z = 2 * n.b", "MATCH (n:T) SET n.z = date(n.l)", "MATCH (n:T) SET n.z = date(n.k)",
             "MATCH (n:T) SET n.z = n.d - 1", "MATCH (n:T) SET n.z = n.d + n.d", "MATCH (n:T) SET n.z = n.d * n.k", "MATCH (n:T) SET n.z = n.k / n.d",
+            // A number read beside a temporal value read, whose kind no tag names, so a test of a duration's tag is null there.
+            "MATCH (n:T) SET n.z = n.d - n.k", "MATCH (n:T) SET n.z = n.d + n.k", "MATCH (n:T) SET n.z = n.k + n.d",
         )) {
             val (gave, left) = written(cypher)
             assertTrue(gave.startsWith("fails: "), "$cypher: $gave")

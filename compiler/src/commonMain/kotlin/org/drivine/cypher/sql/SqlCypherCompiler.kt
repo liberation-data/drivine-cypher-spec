@@ -7321,9 +7321,10 @@ abstract class SqlCypherCompiler(
             }
             // Another pair, `n.d - 1` or two moments added, never reaches the store's function, which fails it: null in a statement
             // that only reads, and in one that writes it fails the statement, as Neo4j fails it, where the function fails it: beside
-            // null, which the function gives null for, as Neo4j does, nothing fails (`n.d * x` of a null item is no number).
+            // null, which the function gives null for, as Neo4j does, nothing fails (`n.d * x` of a null item is no number). [defined]
+            // is null, not false, where a side is no tag (`n.d - n.k`, whose tag kind is null), so it is read as [untrue].
             val undefined = if (!checking) "NULL" else rows.let { (p, q) ->
-                kindTested(truly("NOT ${isJsonNull(p)} AND NOT ${isJsonNull(q)} AND (${tagged(p, q)}) AND NOT (${defined(p, q)})"), "NULL") { worked }
+                kindTested(truly("NOT ${isJsonNull(p)} AND NOT ${isJsonNull(q)} AND (${tagged(p, q)}) AND ${untrue(defined(p, q))}"), "NULL") { worked }
             }
             return "CASE WHEN ${defined(x, y)} THEN $worked WHEN ${tagged(x, y)} THEN $undefined ${truth}ELSE ${arithmetic()} END"
         }
