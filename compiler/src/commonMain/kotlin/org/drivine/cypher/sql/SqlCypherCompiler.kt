@@ -4840,7 +4840,9 @@ abstract class SqlCypherCompiler(
             }
             // An order term that is an item, by the item it is ([itemSorted]): see the query that groups a DISTINCT's rows by value.
             val itemSorted = mutableMapOf<String, Int>()
-            if (numbered || byValue) selectList += "ROW_NUMBER() OVER (${if (orderSeenHere) "ORDER BY ${orderOf(select)}" else ""}) AS rn"
+            // In no order seen, as the store numbers rows as they come ([rowNumber]): Oracle refuses a window with no ORDER BY
+            // (ORA-30485).
+            if (numbered || byValue) selectList += "${if (orderSeenHere) "ROW_NUMBER() OVER (ORDER BY ${orderOf(select)})" else rowNumber} AS rn"
             // Where rows are grouped, a term's number keys are read of the values the groups are keyed by, not by their paths
             // (see groupedReads).
             val sorts = groupedReads(aggregating) { projection.orderBy.mapIndexed { i, sort ->

@@ -36,7 +36,7 @@ class DistinctKeepsOrderTest {
      */
     private fun distinctAsBefore(compiler: Any, sql: String) = "SELECT DISTINCT" in sql ||
         compiler is SqliteCypherCompiler && "ROW_NUMBER() OVER (" in sql && Regex("""GROUP BY CASE WHEN json_type\(q\d+\.c1\) IN \('integer', 'real'\)""").containsMatchIn(sql) ||
-        compiler is OracleCypherCompiler && "ROW_NUMBER() OVER (" in sql && Regex("""GROUP BY CASE WHEN (q\d+)\.c1g1 IS NULL THEN \1\.c1 END""").containsMatchIn(sql)
+        compiler is OracleCypherCompiler && "ROWNUM AS rn" in sql && Regex("""GROUP BY CASE WHEN (q\d+)\.c1g1 IS NULL THEN \1\.c1 END""").containsMatchIn(sql)
 
     /** Scrambled: 2,000 rows in an order no key sorts, so a store that hashes or sorts the distinct rows gives others. */
     private val ordered = "UNWIND range(1, 2000) AS i WITH i ORDER BY (i * 7919) % 2000"

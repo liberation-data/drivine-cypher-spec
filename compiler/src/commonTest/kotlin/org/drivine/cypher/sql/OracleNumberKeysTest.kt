@@ -242,13 +242,14 @@ class OracleNumberKeysTest {
 
     @Test
     fun aDistinctOfAValueThatMayBeANumberGroupsItsRowsByItsValue() {
-        // As a group: its rows numbered and grouped by its value, its double and NUMBER read where it is and carried beside it,
-        // the NUMBER only where the double is a whole one past 2^53; each distinct row is its first row, as in Neo4j.
+        // As a group: its rows numbered as they come, by ROWNUM (Oracle refuses ROW_NUMBER() with no order, ORA-30485), and
+        // grouped by its value, its double and NUMBER read where it is and carried beside it, the NUMBER only where the double is
+        // a whole one past 2^53; each distinct row is its first row, as in Neo4j.
         val (v, d, n) = Triple(kept("n1.props", "k"), double("n1.props", "$.k"), big("n1.props", "$.k"))
         for (cypher in listOf("MATCH (n:K) RETURN DISTINCT n.k", "MATCH (n:K) WITH DISTINCT n.k AS k RETURN k ORDER BY k")) {
             val sql = compiler.compile(cypher, emptyMap()).sql
             val q = Regex("\\) (q\\d+)\\n").find(sql)!!.groupValues[1]
-            assertTrue(Regex("SELECT ${Regex.escape(v)} AS c1,\\n *${Regex.escape(d)} AS c1g1,\\n *${Regex.escape("CASE WHEN ${pastExactDoubles(d)} THEN $n END")} AS c1g2,\\n *ROW_NUMBER\\(\\) OVER \\(\\) AS rn\\n").containsMatchIn(sql), "$cypher: $sql")
+            assertTrue(Regex("SELECT ${Regex.escape(v)} AS c1,\\n *${Regex.escape(d)} AS c1g1,\\n *${Regex.escape("CASE WHEN ${pastExactDoubles(d)} THEN $n END")} AS c1g2,\\n *ROWNUM AS rn\\n").containsMatchIn(sql), "$cypher: $sql")
             assertTrue("SELECT MIN($q.c1) KEEP (DENSE_RANK FIRST ORDER BY $q.rn) AS c1, MIN($q.rn) AS o1\n" in sql, "$cypher: $sql")
             assertTrue("GROUP BY ${groupKeys("$q.c1", "$q.c1g1", "$q.c1g2").joinToString(", ")}\n" in sql, "$cypher: $sql")
             assertTrue("SELECT DISTINCT" !in sql, "$cypher: $sql")
