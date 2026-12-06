@@ -9,13 +9,15 @@ import org.junit.jupiter.api.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 
 /**
  * drivine-cypher-spec#328: a temporal value made from a map the compiler doesn't see written, which Neo4j makes as the
  * statement runs, gave null. A map a parameter gives or an expression is known to make is refused (refusals.yaml); one only
  * read as the statement runs, as an item of a list, fails it by name. This runs the latter on SQLite, and checks the SQL each
- * SQL store is given. drivine-cypher-spec#331: so is a list, a number or a truth value, which Neo4j fails, refused or
- * failed by name as the statement compiles or runs, where it gave null too.
+ * SQL store is given. drivine-cypher-spec#331: a list, a number or a truth value, which Neo4j fails, is refused by name as
+ * the statement compiles, where it gave null too; one read as it runs is null, as a SQL engine may work it out for a row
+ * another condition excludes (#455).
  */
 class TemporalOfMapTest {
 
@@ -87,22 +89,19 @@ class TemporalOfMapTest {
     }
 
     @Test
-    fun `a list a number or a truth value read as the statement runs fails it by name and gives no null`() {
-        val prefix = "A temporal value is made of a text or a map of its fields, as in Neo4j:"
-        assertContains(sqlite("WITH collect([1]) AS l RETURN localtime(l[0]) AS r"), "$prefix localtime() of a list")
-        assertContains(sqlite("WITH [[1]] AS ls RETURN duration(ls[0]) AS r"), "$prefix duration() of a list")
-        assertContains(sqlite("UNWIND [[1], 2, true] AS l RETURN localtime(l) AS r"), "$prefix localtime() of a list")
-        assertContains(sqlite("UNWIND [[1], [2]] AS l RETURN localtime(l) AS r"), "$prefix localtime() of a list")
-        assertContains(sqlite("WITH 5 AS n RETURN date(n) AS r"), "$prefix date() of a number")
-        assertContains(sqlite("RETURN date(toFloat(2.5)) AS r"), "$prefix date() of a number")
-        assertContains(sqlite("RETURN date(CASE WHEN 1 = 1 THEN true END) AS r"), "$prefix date() of a truth value")
-        assertContains(sqlite("WITH collect(5) AS l RETURN date(l[0]) AS r"), "$prefix date() of a number")
-        assertContains(sqlite("WITH collect(2.5) AS l RETURN datetime(l[0]) AS r"), "$prefix datetime() of a number")
-        assertContains(sqlite("WITH collect(true) AS l RETURN date(l[0]) AS r"), "$prefix date() of a truth value")
-        assertContains(sqlite("WITH collect(false) AS l RETURN localdatetime(l[0]) AS r"), "$prefix localdatetime() of a truth value")
-        assertContains(sqlite("WITH collect(1) AS l RETURN time(l[0]) AS r"), "$prefix time() of a number")
-        assertContains(sqlite("UNWIND \$l AS m RETURN date(m) AS r", mapOf("l" to listOf(listOf(2024L)))), "$prefix date() of a list")
-        assertContains(sqlite("UNWIND \$l AS m RETURN date(m) AS r", mapOf("l" to listOf(5L))), "$prefix date() of a number")
+    fun `a list a number or a truth value read as the statement runs is null, though Neo4j fails it`() {
+        // A SQL engine may work it out for a row another condition excludes, so a failure failed statements Neo4j runs (#455).
+        listOf(
+            "WITH collect([1]) AS l RETURN localtime(l[0]) AS r", "WITH [[1]] AS ls RETURN duration(ls[0]) AS r",
+            "UNWIND [[1], [2]] AS l RETURN localtime(l) AS r", "WITH 5 AS n RETURN date(n) AS r", "RETURN date(toFloat(2.5)) AS r",
+            "RETURN date(CASE WHEN 1 = 1 THEN true END) AS r", "WITH collect(5) AS l RETURN date(l[0]) AS r",
+            "WITH collect(2.5) AS l RETURN datetime(l[0]) AS r", "WITH collect(true) AS l RETURN date(l[0]) AS r",
+            "WITH collect(false) AS l RETURN localdatetime(l[0]) AS r", "WITH collect(1) AS l RETURN time(l[0]) AS r",
+        ).forEach { assertEquals("null", sqlite(it), it) }
+        assertEquals("null", sqlite("UNWIND \$l AS m RETURN date(m) AS r", mapOf("l" to listOf(listOf(2024L)))))
+        assertEquals("null", sqlite("UNWIND \$l AS m RETURN date(m) AS r", mapOf("l" to listOf(5L))))
+        // Beside a text it reads, in one list.
+        assertEquals("[\"2024-03-15\"]", sqlite("UNWIND [[1], 2, true, '2024-03-15'] AS l RETURN collect(toString(date(l))) AS r"))
     }
 
     @Test
@@ -123,10 +122,11 @@ class TemporalOfMapTest {
     }
 
     @Test
-    fun `Postgres and Oracle fail by name where the item is a list a number or a truth value`() {
-        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g")).forEach { compiler ->
+    fun `no store fails where the item is a list a number or a truth value`() {
+        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
             val sql = compiler.compile("WITH collect([1]) AS l RETURN localtime(l[0]) AS r").sql
-            listOf("localtime() of a list", "localtime() of a number", "localtime() of a truth value").forEach { assertContains(sql, it) }
+            assertFalse("A temporal value is made of a text or a map of its fields" in sql, compiler::class.simpleName)
+            assertContains(sql, "A temporal value of a map read as the statement runs", message = compiler::class.simpleName)
         }
     }
 }

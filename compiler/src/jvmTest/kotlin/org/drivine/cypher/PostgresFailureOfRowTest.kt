@@ -23,7 +23,6 @@ class PostgresFailureOfRowTest {
         for (cypher in listOf(
             "MATCH (n:A) MERGE (n)-[r:R {w: 1 / n.i}]->(n) RETURN r.w",
             "MATCH (n:A) MERGE (n)-[r:R {w: n.i + 1, v: n.i * 3}]->(n) RETURN r.w",
-            "MATCH (n:A) OPTIONAL MATCH (n)-[r:R {w: 1 / n.i}]->(n) RETURN r.w",
             "MATCH (n:A) MERGE (n)-[r:R {d: date(n.s)}]->(n) RETURN r.d",
             "MATCH (n:A) RETURN toString([n.l])",
             "MATCH (n:A) RETURN sum(n.x)",
@@ -34,5 +33,8 @@ class PostgresFailureOfRowTest {
             assertTrue(sql.contains("left(CAST("), "$cypher\n$sql")
             assertFalse(constant.containsMatchIn(sql), "$cypher\n$sql")
         }
+        // In a statement that only reads, a truth value beside a number is null, not a failure (drivine-cypher-spec#455).
+        val read = sql("MATCH (n:A) OPTIONAL MATCH (n)-[r:R {w: 1 / n.i}]->(n) RETURN r.w")
+        assertFalse(read.contains("left(CAST(") || constant.containsMatchIn(read), read)
     }
 }
