@@ -113,6 +113,15 @@ class BoundLiteralTest {
         }
     }
 
+    /** A literal is the same one wherever it stands: the same value within one that isn't constant leaves it unbound, written before it or after. */
+    @Test
+    fun `a literal also within one that isn't constant is unbound wherever it stands`() {
+        stores.forEach { store ->
+            assertEquals(emptyMap(), bound(compiled(store, "RETURN ${ints(leaves)} AS b, [null, ${ints(leaves)}] AS a")), "$store")
+            assertEquals(emptyMap(), bound(compiled(store, "RETURN [null, ${ints(leaves)}] AS a, ${ints(leaves)} AS b")), "$store")
+        }
+    }
+
     /**
      * A long list of small items that hold nulls binds nothing: bound item by item, as every constant sub-literal was, one such
      * statement went from 2.4 s to 29.7 s on Oracle, with hundreds of binds.
@@ -201,6 +210,23 @@ class BoundLiteralTest {
             val entries = CypherJson.readTree(compiled.parameters[Parameters.OBJECT] as String)
             assertEquals(7L, entries["_cyl_0"]!!.longValue(), "$store")
             assertEquals(2, entries.size(), "$store")
+        }
+    }
+
+    /** Past a caller's `_cyl_0`, two literals are each bound under a name of their own, in a read and in a write. */
+    @Test
+    fun `two literals beside a caller's _cyl_0 are bound apart`() {
+        val one = ints(leaves)
+        val other = ints(leaves, from = 2)
+        stores.forEach { store ->
+            listOf(
+                "RETURN $one AS a, $other AS b, \$_cyl_0 AS c",
+                "CREATE (n:B) SET n.a = $one, n.b = $other, n.c = \$_cyl_0 RETURN count(n)",
+            ).forEach { cypher ->
+                val bound = bound(compiled(store, cypher, mapOf("_cyl_0" to 7L)))
+                // A write's object holds the caller's `_cyl_0` too, 7.
+                assertEquals(setOf(one.replace(" ", ""), other.replace(" ", "")), bound.values.toSet() - "7", "$store: $cypher")
+            }
         }
     }
 
