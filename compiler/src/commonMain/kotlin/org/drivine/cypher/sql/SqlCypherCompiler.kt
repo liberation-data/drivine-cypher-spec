@@ -5309,14 +5309,16 @@ abstract class SqlCypherCompiler(
 
         /**
          * Whether [shared] binds a value in what [work] compiles, the names it takes, the functions it declares and the nodes it notes
-         * as [anchored] given back: a name taken again later may be another node's, found by nothing but its key.
+         * as [anchored] given back: a name taken again later may be another node's, found by nothing but its key. No test of a kind
+         * it reads is gathered ([ungathered]): one read outside the query that names its rows, a guard's of a `CALL { … }`'s, failed
+         * the statement with a column that is none.
          */
         private fun binds(work: () -> Unit): Boolean {
             val (wasCounter, wasShares, wasBindings) = Triple(counter, shares, sharedBindings)
             val wasFunctions = functions.size
             val wasAnchored = anchored.toSet()
             try {
-                work()
+                ungathered(work)
                 return sharedBindings > wasBindings
             } finally {
                 counter = wasCounter

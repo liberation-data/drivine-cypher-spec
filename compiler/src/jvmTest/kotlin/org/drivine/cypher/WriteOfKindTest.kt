@@ -1,6 +1,7 @@
 package org.drivine.cypher
 
 import org.junit.jupiter.api.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -321,6 +322,32 @@ class WriteOfKindTest {
             store.run(seed)
             assertEquals("[null]", store.run("MATCH (n:T) RETURN NOT n.k"))
             assertEquals("[null]", store.run("MATCH (n:T) RETURN n.k[0]"))
+        }
+    }
+
+    @Test
+    fun `an aggregate of arithmetic or date() in a CALL of a statement that writes is worked out, or fails as it is reached`() {
+        // A test of a kind gathered where the compiler only looks at what an aggregate binds was guarded outside the CALL's query,
+        // over a column that is none there (#455; an index of an imported list failed so before it).
+        val write = "CREATE (x:CyCallWrite {v: 1}) WITH x UNWIND range(1, 2) AS o "
+        SqliteStore().use { store ->
+            listOf(false, true).forEach { typed ->
+                assertEquals(
+                    "[[1,5,[1,1],2], [2,7,[1,1],2]]",
+                    store.run("${write}CALL { WITH o, x UNWIND range(1, 2) AS i RETURN sum(i + o) AS s, collect(x.v) AS xs, count(o) AS n } RETURN o, s, xs, n ORDER BY o", typed = typed),
+                )
+            }
+            assertEquals("[[1,1], [2,2]]", store.run("CREATE (x:CyCallWrite {v: 1}) WITH x UNWIND [[1], [2]] AS o CALL { WITH o, x UNWIND [0, 0] AS i RETURN collect(o[i]) AS s } RETURN s"))
+            assertEquals("[[1,[\"2024-01-01\"]]]", store.run("CREATE (x:CyCallWrite {v: 1}) WITH x UNWIND [1] AS o CALL { WITH o UNWIND ['2024-01-01'] AS t RETURN collect(toString(date(t))) AS ds } RETURN o, ds"))
+        }
+        listOf(
+            "MATCH (n:T) CALL { WITH n UNWIND [1, 2] AS i RETURN sum(n.b + i) AS s } SET n.z = s",
+            "MATCH (n:T) CALL { WITH n UNWIND [1, 2] AS i RETURN collect(date(n.l)) AS s } SET n.z = size(s)",
+            "MATCH (n:T) CALL { WITH n UNWIND [1, 2] AS i RETURN collect(n.d - i) AS s } SET n.z = size(s)",
+        ).forEach { cypher ->
+            val (given, left) = written(cypher)
+            assertContains(given, "fails:", message = cypher)
+            assertEquals(kept, left, cypher)
         }
     }
 }
