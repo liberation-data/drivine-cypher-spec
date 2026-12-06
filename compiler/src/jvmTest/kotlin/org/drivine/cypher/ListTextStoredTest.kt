@@ -91,6 +91,15 @@ class ListTextStoredTest {
         // Given none, the same statement calls the function.
         assertContains(PostgresCypherCompiler("g").compile("RETURN toString(\$l)", mapOf("l" to listOf(1.0, 2.0))).sql, "g_list_text(")
         assertContains(PostgresCypherCompiler("g").compile("MATCH (n) RETURN toString(n.p)", mapOf("p" to Double.NaN)).sql, "'NaN'")
+        // One the statement works out, a float divided by zero, is written out too.
+        val workedOut = PostgresCypherCompiler("g").compile("UNWIND [[1.0 / 0.0], 2] AS x RETURN toString(x)")
+        assertTrue(workedOut.nonFinite)
+        assertFalse("g_list_text(" in workedOut.sql, workedOut.sql)
+        assertContains(workedOut.sql, "'Infinity'")
+        // A compiler reused calls the function again for the next statement given none (#540).
+        val reused = PostgresCypherCompiler("g")
+        reused.compile("RETURN toString(\$l)", mapOf("l" to listOf(Double.NaN)))
+        assertContains(reused.compile("RETURN toString(\$l)", mapOf("l" to listOf(1.0, 2.0))).sql, "g_list_text(")
     }
 
     @Test
