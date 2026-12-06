@@ -143,6 +143,9 @@ class BoundLiteralTest {
             ints(leaves - 1).dropLast(1) + ", null]",
             ints(leaves - 1).dropLast(1) + ", -9223372036854775808]",
             ints(leaves - 1).dropLast(1) + ", -0.0]",
+            ints(leaves - 1).dropLast(1) + ", -(-9223372036854775808)]",
+            // A test of a number is no negated number.
+            ints(leaves - 1).dropLast(1) + ", 5 IS NULL]",
         ).forEach { list ->
             stores.forEach { store -> assertEquals(emptyMap(), bound(compiled(store, "RETURN $list AS l")), "$store: $list") }
         }
@@ -150,6 +153,16 @@ class BoundLiteralTest {
         stores.forEach { store ->
             assertEquals(1, bound(compiled(store, "RETURN ${ints(leaves - 1).dropLast(1)}, -2.5] AS l")).size, "$store")
             assertEquals("[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,-3]", bound(compiled(store, "RETURN ${ints(leaves - 1).dropLast(1)}, -3] AS l")).values.single(), "$store")
+        }
+    }
+
+    /** A truth value is a leaf, and a map's leaves are those of its values, however few its keys. */
+    @Test
+    fun `truth values and a map's nested values are counted as leaves`() {
+        val truths = (1..leaves).joinToString(", ", "[", "]") { if (it % 2 == 0) "true" else "false" }
+        stores.forEach { store ->
+            assertEquals(truths.replace(" ", ""), bound(compiled(store, "RETURN $truths AS l")).values.single(), "$store")
+            assertEquals("{\"a\":${ints(leaves).replace(" ", "")}}", bound(compiled(store, "RETURN {a: ${ints(leaves)}} AS m")).values.single(), "$store")
         }
     }
 
