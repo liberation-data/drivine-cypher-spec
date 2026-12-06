@@ -148,7 +148,8 @@ internal object OracleLongReads {
             var before = start - 1
             while (before > 0 && sql[before].code >= 0x80) before--
             if (STORED.containsMatchIn(sql.substring(maxOf(0, before), minOf(sql.length, end + 2)))) return true
-            from = end
+            // Past the anchor at least: each starts with a [named] character, so the run holds it, but a scan that stayed put would never end.
+            from = maxOf(end, at + 1)
         }
     }
 

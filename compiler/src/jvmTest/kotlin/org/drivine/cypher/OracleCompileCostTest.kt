@@ -3,6 +3,8 @@ package org.drivine.cypher
 import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.OracleLongReads
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -19,7 +21,11 @@ import kotlin.time.measureTime
  * and the pass over the finished statement read and split every CASE's conditions, twice, where no read asks of most, and
  * searched the whole statement by regex, which off the JVM is slow. Each is done once now, or where it is asked, and finds
  * what it found before: the corpus compiles byte for byte as it did.
+ *
+ * Each test is stopped after a minute on a thread of its own: a scan that stops making progress fails here, not by holding
+ * the build.
  */
+@Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class OracleCompileCostTest {
 
     private fun toSee(statement: String, parameters: Map<String, Any?> = emptyMap()) =
@@ -40,6 +46,13 @@ class OracleCompileCostTest {
     }
 
     @Test
+    fun `a compiler used again counts only the statement it compiled last`() {
+        val compiler = OracleCypherCompiler("g")
+        repeat(2) { compiler.compile("$moved ORDER BY x RETURN collect(toString(x))", mapOf("d" to "PT30M")) }
+        assertEquals(3, compiler.compiledToSee)
+    }
+
+    @Test
     fun `an aggregate's argument is compiled to see once, not once for what it binds and again for whether it is costly`() {
         // 0.56.0: 7 and 11, and 6, 11, 16, 21 for one to four aggregates of moved moments.
         assertEquals(4, toSee("$moved RETURN toString(min(x))", mapOf("d" to "PT30M")))
@@ -48,6 +61,24 @@ class OracleCompileCostTest {
             toSee("$moved RETURN [${(1..i).joinToString { k -> "toString(min(x + duration('PT${k}M')))" }}]", mapOf("d" to "PT30M"))
         }
         assertEquals(listOf(4, 7, 10, 13), aggregates)
+    }
+
+    private fun oracle(cypher: String) = OracleCypherCompiler("g").compile(cypher, emptyMap()).sql
+
+    @Test
+    fun `a read whose CASE tested its kind in an earlier branch than the last stays off the CLOB route`() {
+        // The ELSE is passed two branches, 'string' then 'null': each passed branch is read, not only the last.
+        assertTrue(
+            "ELSE JSON_QUERY(n1.props, '\$.missing' RETURNING JSON) END" in oracle("MATCH (p:Person) RETURN DISTINCT coalesce(p.missing)"),
+        )
+    }
+
+    @Test
+    fun `a query hinted at its start is given more hints in the same comment`() {
+        // Oracle reads only the first hint comment of a query: a second, as a query hinted already would be given, is ignored.
+        val planned = oracle("MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) CALL (*) { FOREACH (m1 IN [] | CREATE (:Tmp)) RETURN 'f' AS y } RETURN m0.title AS title, y ORDER BY title, y")
+        assertTrue("SELECT /*+ CARDINALITY(r8 1) NO_JSON_TABLE_TRANSFORM */" in planned, planned)
+        for (sql in listOf(planned, oracle("MATCH (n:CyWrite) DELETE n RETURN n"))) assertFalse("*/ /*+" in sql, sql)
     }
 
     /** The regex [OracleCypherCompiler.selectsDistinct] replaces, which it must answer as. */
@@ -81,7 +112,7 @@ class OracleCompileCostTest {
     fun `whether a statement reads a stored value is found as the regex found it`() {
         val tokens = listOf(
             "n1", ".", "props", "_props", "a_props", "item", ".item", "cy_", "row", "context", "caller", "saved", "gathered", "12",
-            "x", "_", "1", " ", "(", "'", "é", "́", "𝐀", "\$", "n1.props", "s.item", "cy_row", "cy_caller3", "propsy",
+            "x", "_", "1", " ", "(", "'", "é", "́", "𝐀", "\$", "n1.props", "s.item", "cy_row", "cy_caller3", "propsy", "\uD834\uDD67",
         )
         val random = Random(561)
         repeat(50_000) {

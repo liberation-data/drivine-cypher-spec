@@ -3320,9 +3320,6 @@ class OracleCypherCompiler(
         /** The end of a hint comment, before `DISTINCT`, as [selectsDistinct] reads one. */
         private val HINT_CLOSED_DISTINCT = Regex(""" \*/ DISTINCT\b""")
 
-        /** What Java's `.` reads none of, as [selectsDistinct] reads a hint's line. */
-        private const val LINE_TERMINATORS = "\n\r\u0085\u2028\u2029"
-
         /**
          * Whether [query] holds a `SELECT DISTINCT` at any depth, hinted or not, as the regex this replaces found one: the words
          * `SELECT`, then a hint comment where there is one, its text read by `.*?`, then `DISTINCT`. The same are found: a
@@ -3340,7 +3337,7 @@ class OracleCypherCompiler(
                 val opened = HINT_OPENED.find(query, from) ?: return false
                 val after = opened.range.last + 1
                 var lineEnd = after
-                while (lineEnd < query.length && query[lineEnd] !in LINE_TERMINATORS) lineEnd++
+                while (lineEnd < query.length && query[lineEnd] !in LINE_BREAKS) lineEnd++
                 if (closed == null || closed.range.first < after) closed = HINT_CLOSED_DISTINCT.find(query, after) ?: return false
                 if (closed.range.first < lineEnd) return true
                 from = lineEnd
