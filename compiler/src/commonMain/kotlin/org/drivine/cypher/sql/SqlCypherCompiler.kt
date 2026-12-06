@@ -7270,18 +7270,22 @@ abstract class SqlCypherCompiler(
             val tested = open.zip(besideTextOrList).map { (maybe, beside) -> maybe && !beside }
             // The sides as the row gives them, which a test gathered in a statement that writes reads ([kindTested]): [x] and [y]
             // may be names only the SQL around this one gives.
-            val (p, q) = comparable(json(left)) to comparable(json(right))
+            // Made only where a statement writes: reading a side again may bind what it reads.
+            val rows by lazy { comparable(json(left)) to comparable(json(right)) }
             // A truth value read beside a number, tested at that side alone (see [truthRead]): null in a statement that only reads; in
             // one that writes it fails the statement, as Neo4j fails it (#493). Beside a number the statement makes rather than
             // gives, which may be null (`CASE WHEN c THEN 1 END`, `toFloat(n.x)`), only where that isn't null: a truth value beside
             // null is null, as in Neo4j.
             val others = listOf(binary.right, binary.left)
-            val truth = listOf(x to p, y to q).zip(truths).withIndex().filter { it.value.second }.joinToString("") { (i, sides) ->
-                val (side, row) = sides.first
+            val truth = listOf(x, y).zip(truths).withIndex().filter { it.value.second }.joinToString("") { (i, sides) ->
+                val side = sides.first
                 fun present(other: String) = if (givenNumber(others[i])) "" else " AND NOT ${isJsonNull(other)}"
-                val (other, rowOther) = if (i == 0) y to q else x to p
+                val other = if (i == 0) y else x
                 val failing = failed(failureOf(TRUTH_ARITHMETIC, literal(OPERATOR_WORDS.getValue(binary.operator)), side))
-                val outcome = if (!checking) "NULL" else kindTested(truly("${isTruth(row)}${present(rowOther)}"), "NULL") { failing }
+                val outcome = if (!checking) "NULL" else {
+                    val (row, rowOther) = if (i == 0) rows else rows.second to rows.first
+                    kindTested(truly("${isTruth(row)}${present(rowOther)}"), "NULL") { failing }
+                }
                 "WHEN ${isTruth(side)}${present(other)} THEN $outcome "
             }
             if (tested.none { it }) return if (truth.isEmpty()) arithmetic() else "CASE ${truth}ELSE ${arithmetic()} END"
@@ -7316,8 +7320,9 @@ abstract class SqlCypherCompiler(
             // Another pair, `n.d - 1` or two moments added, never reaches the store's function, which fails it: null in a statement
             // that only reads, and in one that writes it fails the statement, as Neo4j fails it, where the function fails it: beside
             // null, which the function gives null for, as Neo4j does, nothing fails (`n.d * x` of a null item is no number).
-            val present = "NOT ${isJsonNull(p)} AND NOT ${isJsonNull(q)}"
-            val undefined = if (!checking) "NULL" else kindTested(truly("$present AND (${tagged(p, q)}) AND NOT (${defined(p, q)})"), "NULL") { worked }
+            val undefined = if (!checking) "NULL" else rows.let { (p, q) ->
+                kindTested(truly("NOT ${isJsonNull(p)} AND NOT ${isJsonNull(q)} AND (${tagged(p, q)}) AND NOT (${defined(p, q)})"), "NULL") { worked }
+            }
             return "CASE WHEN ${defined(x, y)} THEN $worked WHEN ${tagged(x, y)} THEN $undefined ${truth}ELSE ${arithmetic()} END"
         }
 

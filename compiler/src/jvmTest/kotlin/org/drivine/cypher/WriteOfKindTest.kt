@@ -294,6 +294,28 @@ class WriteOfKindTest {
     }
 
     @Test
+    fun `arithmetic or date() of a value of a kind they take none of, reached by no row, writes as before`() {
+        // A row a condition joined by AND leaves out, a CASE's branch not taken, a coalesce() an earlier argument decides, a
+        // comprehension's item its condition leaves out, a quantifier an earlier item decides, an OPTIONAL MATCH that finds nothing.
+        for ((cypher, z) in listOf(
+            "MATCH (n:T) WHERE n.s = 'q' AND n.b + 1 > 2 SET n.z = 1" to "\"kept\"",
+            "MATCH (n:T) WHERE n.s = 'q' AND date(n.l) IS NULL SET n.z = 1" to "\"kept\"",
+            "MATCH (n:T) WHERE n.s = 'q' AND n.d - 1 IS NULL SET n.z = 1" to "\"kept\"",
+            "MATCH (n:T) SET n.z = CASE WHEN n.s = 'q' THEN n.b + 1 ELSE 2 END" to "2",
+            "MATCH (n:T) SET n.z = CASE WHEN n.s = 'q' THEN date(n.l) ELSE 2 END" to "2",
+            "MATCH (n:T) SET n.z = CASE WHEN n.s = 'q' THEN n.d - 1 ELSE 2 END" to "2",
+            "MATCH (n:T) SET n.z = coalesce(n.s, n.b + 1)" to "\"a\"",
+            "MATCH (n:T) SET n.z = coalesce(n.s, date(n.k))" to "\"a\"",
+            "MATCH (n:T) SET n.z = coalesce(n.s, n.d * n.k)" to "\"a\"",
+            "MATCH (n:T) SET n.z = [x IN [1, 2] WHERE x = 3 | n.b + x]" to "[]",
+            "MATCH (n:T) SET n.z = [x IN [1, 2] WHERE x = 3 | date(n.l)]" to "[]",
+            "MATCH (n:T) SET n.z = any(x IN [1, n.b] WHERE x + 1 = 2)" to "true",
+            "MATCH (n:T) SET n.z = any(x IN [n.d, n.l] WHERE date(x) IS NOT NULL)" to "true",
+            "MATCH (n:T) OPTIONAL MATCH (n)-[:NONE]->(m) SET n.z = coalesce(m.b + 1, date(m.l), m.d - 1, 3)" to "3",
+        )) assertEquals("[[1,\"a\",$z,1,1,null]]", written(cypher).second, cypher)
+    }
+
+    @Test
     fun `a read of another kind that only the row tells is still null`() {
         SqliteStore().use { store ->
             store.run(seed)

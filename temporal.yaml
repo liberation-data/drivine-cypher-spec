@@ -1286,7 +1286,7 @@ cases:
         rows: [{day: 3, year: 2020, hours: 4, timezone: "x"}]
 
   - name: "Arithmetic on temporal values read from the store"
-    description: "+, -, * and / of a temporal value read from the store, where the statement doesn't know its kind: Neo4j works it out, and so does each SQL store: Postgres and Oracle by the function of temporal arithmetic each keeps, whose body is its own arithmetic of values the statement knows to be temporal, and SQLite by the host function each library registers (drivine4j#418). Before, the SQL stores gave null."
+    description: "+, -, * and / of a temporal value read from the store, where the statement doesn't know its kind: Neo4j works it out, and so does each SQL store: Postgres and Oracle by the function of temporal arithmetic each keeps, whose body is its own arithmetic of values the statement knows to be temporal, and SQLite by the host function each library registers (drivine4j#418). Before, the SQL stores gave null. Arithmetic Cypher has none of, `n.d - 1` of a date or two moments added, which Neo4j fails as it runs, reaches no such function: a SQL store gives null in a statement that only reads, as it may work it out for a row another condition excludes, and fails one that writes (#455)."
     steps:
       - only: [neo4j, sql]
         cypher: |
@@ -1323,9 +1323,6 @@ cases:
         only: [neo4j]
         cypher: "MATCH (n:CyTemporal) RETURN n.at + n.at"
         error: true
-      - only: [sql]
-        cypher: "MATCH (n:CyTemporal) RETURN [n.at + n.at, n.newYear - 1, 1 + n.newYear, n.at * 2, n.newYear - n.at, toString(n.newYear + n.month)]"
-        rows: [[null, null, null, null, null, "2024-02-01"]]
       - note: "A duration divided by a float: Neo4j works it out in binary floating point (liberation-data/drivine-cypher-spec#254)."
         only: [neo4j]
         cypher: "MATCH (n:CyTemporal) RETURN toString(n.month / n.ratio)"
@@ -1334,6 +1331,10 @@ cases:
         only: [sql]
         cypher: "MATCH (n:CyTemporal) RETURN toString(n.month / n.ratio)"
         rows: ["P12DT4H11M38.4S"]
+      - note: "Arithmetic Cypher has none of, of values read from the store: Neo4j fails it as it runs (two moments added, above). A SQL store gives null in a statement that only reads, as it may work it out for a row another condition excludes (#455)."
+        only: [sql]
+        cypher: "MATCH (n:CyTemporal) RETURN [n.at + n.at, n.newYear - 1, 1 + n.newYear, n.at * 2, n.newYear - n.at, n.month * n.month]"
+        rows: [[null, null, null, null, null, null]]
 
   - name: "A year past 9999 or before -9999"
     description: "A date or a moment worked out as a statement runs whose year is past 9999, or before the first year the store holds, fails on the SQL stores, where Neo4j gives it (#263). Postgres holds years from -4712 (4713 BC), Oracle from -4711, SQLite from -9999, each up to 9999. A value made of fields of a year the store doesn't hold fails by name; so does one worked out on Postgres or SQLite whose year is past 9999, where their texts wrote it wrong (####, or unsigned), or on SQLite before -9999; Oracle fails on such a year as it works it out, and Postgres and Oracle on one before their first. Working such years out is #264. A text written in the statement is read as it is."
