@@ -16,7 +16,12 @@ class OracleEraFunctionTest {
 
     private fun stored(cypher: String) = OracleCypherCompiler("g").let { it.compile(cypher).sql to it.callsStoredEra }
 
-    private fun inline(cypher: String) = OracleCypherCompiler("g", eraStored = false).let { it.compile(cypher).sql to it.callsStoredEra }
+    /**
+     * Compiled for a store without the era functions, where the function of temporal arithmetic, which calls them, is there but
+     * not valid, so its probe fails too (drivine4j#811) and the list's text, which the same flag gates, is written out (#346).
+     */
+    private fun inline(cypher: String) =
+        OracleCypherCompiler("g", true, false, emptySet(), null, false, false, false, temporalArithmeticStored = false).let { it.compile(cypher).sql to it.callsStoredEra }
 
     @Test
     fun `a year that may be BC is read and written by the store's functions, with no test of its own`() {
@@ -49,6 +54,8 @@ class OracleEraFunctionTest {
             val expected = requireNotNull(javaClass.getResource("/oracle/era-inline/$file.sql")) { file }.readText()
             val (sql, calls) = inline(cypher)
             assertFalse(calls, file)
+            // It calls no function such a store may not have.
+            assertFalse(Regex("\\bg_[a-z_]+\\(").containsMatchIn(sql), file)
             assertEquals(expected, sql, file)
             assertTrue(stored(cypher).second, file)
         }
