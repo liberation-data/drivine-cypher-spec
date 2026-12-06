@@ -2609,6 +2609,8 @@ class OracleCypherCompiler(
         ).joinToString(" ")
         if (hints.isEmpty()) return estimated
         // SPIKE: MatchGroup.range is not in common Kotlin; group 1 of HINTED runs from after `SELECT /*+ ` to before ` */`.
+        // Only a query that starts so is hinted at 0, as HINTED's match is asked to be: searched for whole, a long query with no
+        // hint at its start took time off the JVM (drivine-cypher-spec#561).
         val given = if (estimated.startsWith("SELECT /*+ ")) HINTED.find(estimated)?.takeIf { it.range.first == 0 } else null
         return if (given != null) estimated.replaceRange("SELECT /*+ ".length, given.range.last + 1 - " */".length, "${given.groupValues[1]} $hints")
         else estimated.replaceFirst(Regex("^SELECT "), "SELECT /*+ $hints */ ")

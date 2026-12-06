@@ -423,28 +423,35 @@ internal object OracleLongReads {
 
     /**
      * The word in [sql] from [from] until [to] in upper case, as `uppercase()` writes it, or null where it is none of the
-     * words [unrouted] looks for: an ASCII word is told by its length and letters first, with no text made of it.
+     * words [unrouted] looks for: an ASCII word is told by its length and letters first, with no text made of it, as making
+     * one of each word of a long statement took time off the JVM (drivine-cypher-spec#561). A word with any other character is
+     * upper-cased as before, so `ß`, `ſ` or a dotless `ı` reads as it did.
      */
-    private fun upper(sql: String, from: Int, to: Int): String? {
+    internal fun upper(sql: String, from: Int, to: Int): String? {
         for (j in from until to) if (sql[j].code >= 0x80) return sql.substring(from, to).uppercase()
         for (word in SCANNED) if (word.length == to - from && sql.regionMatches(from, word, 0, word.length, ignoreCase = true)) return word
         return null
     }
 
     /** The words [unrouted] reads: see [upper]. */
-    private val SCANNED = listOf("CASE", "WHEN", "THEN", "ELSE", "END", "JSON_QUERY")
+    internal val SCANNED = listOf("CASE", "WHEN", "THEN", "ELSE", "END", "JSON_QUERY")
 
-    /** Whether the word [word], in upper case, is at [at] in [sql]. An ASCII character there is compared first, as most aren't its first. */
-    private fun word(sql: String, at: Int, word: String) =
+    /** Whether the word [word], in upper case, is at [at] in [sql]. An ASCII character there is compared first, as most aren't its first
+     * (drivine-cypher-spec#561): `c and 0xDF` is the upper case of an ASCII letter, and [word]'s first is one.
+     */
+    internal fun word(sql: String, at: Int, word: String) =
         (sql[at].code >= 0x80 || (sql[at].code and 0xDF) == word[0].code) && sql.regionMatches(at, word, 0, word.length, ignoreCase = true) &&
             (at == 0 || !(letterOrDigit(sql[at - 1]) || sql[at - 1] in "_$.")) &&
             (at + word.length == sql.length || !(letterOrDigit(sql[at + word.length]) || sql[at + word.length] in "_$"))
 
-    /** [Char.isLetter], an ASCII character told with no lookup of Unicode's tables, which off the JVM is a search of them. */
-    private fun letter(c: Char) = if (c.code < 0x80) c in 'a'..'z' || c in 'A'..'Z' else c.isLetter()
+    /**
+     * [Char.isLetter], an ASCII character told with no lookup of Unicode's tables, which off the JVM is a search of them and
+     * took time over a long statement (drivine-cypher-spec#561). Any other character is told by [Char.isLetter] itself.
+     */
+    internal fun letter(c: Char) = if (c.code < 0x80) c in 'a'..'z' || c in 'A'..'Z' else c.isLetter()
 
     /** [Char.isLetterOrDigit], as [letter] tells it. */
-    private fun letterOrDigit(c: Char) = if (c.code < 0x80) c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' else c.isLetterOrDigit()
+    internal fun letterOrDigit(c: Char) = if (c.code < 0x80) c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' else c.isLetterOrDigit()
 
     /** The index of the `)` that closes the `(` at [open] in [sql], or -1. */
     private fun closing(sql: String, open: Int): Int {

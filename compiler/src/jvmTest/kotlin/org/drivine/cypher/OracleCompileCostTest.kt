@@ -92,12 +92,38 @@ class OracleCompileCostTest {
 
     @Test
     fun `a condition's white space is made one space outside its literals as the regex made it`() {
-        val tokens = listOf("a", " ", "  ", "\t", "\n", "\u000B", "\u000C", "\r", " ", " ", "'", "''", "x y", "(", ")")
+        val tokens = listOf("a", " ", "  ", "\t", "\n", "\u000B", "\u000C", "\r", " ", " ", "\u2029", "\u0085", "\u001C", "\u001F", "\u3000", "'", "''", "x y", "(", ")")
         val random = Random(561)
         repeat(50_000) {
             val sql = (0 until random.nextInt(0, 12)).joinToString("") { tokens[random.nextInt(tokens.size)] }
             val regex = sql.split('\'').mapIndexed { i, part -> if (i % 2 == 0) part.replace(Regex("\\s+"), " ") else part }.joinToString("'").trim()
             assertEquals(regex, OracleLongReads.normal(sql), sql)
+        }
+    }
+
+    @Test
+    fun `the words a pass over the statement looks for are told as upper-casing them told them, non-ASCII letters too`() {
+        // Each character told a letter, or a letter or a digit, as Char tells it.
+        for (code in 0..0xFFFF) {
+            val c = code.toChar()
+            assertEquals(c.isLetter(), OracleLongReads.letter(c), "U+%04X".format(code))
+            assertEquals(c.isLetterOrDigit(), OracleLongReads.letterOrDigit(c), "U+%04X".format(code))
+        }
+        // Letters whose upper case is another's, or more than one: the long s is an S, the sharp s SS, the ligature FI.
+        val tokens = listOf(
+            "c", "C", "a", "s", "e", "E", "n", "d", "N", "D", "th", "WH", "el", "json", "_query", "ca", "se", "en", "case", "END", "then", "Else", "json_QUERY", "_", "\$", "1", ".", " ", "(",
+            "\u017F", "\u00DF", "\u0131", "\u0130", "\uFB01", "\u212A", "\u00E9", "\u0301", "\uFF23", "\u1E9E", "\uD835\uDC00",
+        )
+        val random = Random(561)
+        repeat(50_000) {
+            val sql = (0 until random.nextInt(1, 8)).joinToString("") { tokens[random.nextInt(tokens.size)] }
+            assertEquals(sql.uppercase().takeIf { it in OracleLongReads.SCANNED }, OracleLongReads.upper(sql, 0, sql.length)?.takeIf { it in OracleLongReads.SCANNED }, sql)
+            for (at in sql.indices) for (word in listOf("CASE", "END")) {
+                // The test this replaces, verbatim.
+                val was = sql.regionMatches(at, word, 0, word.length, ignoreCase = true) && (at == 0 || !(sql[at - 1].isLetterOrDigit() || sql[at - 1] in "_\$.")) &&
+                    (at + word.length == sql.length || !(sql[at + word.length].isLetterOrDigit() || sql[at + word.length] in "_\$"))
+                assertEquals(was, OracleLongReads.word(sql, at, word), "$sql at $at")
+            }
         }
     }
 
