@@ -69,4 +69,21 @@ class OracleGroupedDistinctTest {
         val word = compiler.compile("MATCH (n:K) RETURN DISTINCT n.selected").sql
         assertTrue("ROWNUM" !in word && "ROW_NUMBER" !in word && "SELECT DISTINCT" !in word, word)
     }
+
+    @Test
+    fun `an order term that repeats an item compared as it is is a key of the numbered rows' group, not read of the first row`() {
+        // Numbered for the parameter; `n.s > 1`, a truth value, is compared as it is, so its order term is a key as the item is.
+        val sql = compiler.compile("MATCH (n:K) RETURN DISTINCT n.k, n.s > 1, \$p AS x ORDER BY n.s > 1", mapOf("p" to 1)).sql
+        val q = Regex("""MIN\((q\d+)\.rn\) AS o1""").find(sql)!!.groupValues[1]
+        assertTrue(", $q.s1 AS s1, MIN($q.rn) AS o1" in sql && "MIN($q.s1)" !in sql, sql)
+        assertTrue(Regex("""GROUP BY .*, ${Regex.escape("$q.s1")}$""", RegexOption.MULTILINE).containsMatchIn(sql), sql)
+    }
+
+    @Test
+    fun `a variable an aggregating item reads beside its aggregates is a key as it is, beside its value's keys`() {
+        // `k + count(*)` reads k as it is, not as the item k is worked out of its group: so its column is a key too.
+        val sql = compiler.compile("MATCH (n:K) WITH n.k AS k RETURN k, k + count(*) AS t").sql
+        val groupBy = sql.lines().single { it.trim().startsWith("GROUP BY ") }.trim()
+        assertTrue(groupBy.startsWith("GROUP BY CASE WHEN w3.c1k1 IS NULL THEN w3.c1 END, w3.c1k1, ") && groupBy.endsWith(", w3.c1"), sql)
+    }
 }
