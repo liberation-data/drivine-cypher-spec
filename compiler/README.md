@@ -72,9 +72,20 @@ order; Oracle as `JSON(…)`, `EXTENDED` where it holds a float; SQLite as the t
 entry of `_cy_params` beside the caller's parameters, whose names it keeps clear of; on Postgres it is read from that
 `jsonb` there, which orders a map's keys its own way. The same literal is bound once.
 
-Only the outermost literal is bound: a constant literal within a list or a map that isn't constant, or within one bound, is
-written as before, as is one in the step of Oracle's `reduce()`, a function the query declares, and in a fragment, whose
-parameters a library names apart. A host turns it off with `bindLiterals: false` (`GraphOptions.bindLiterals`), and every
+These are written into the SQL as before:
+
+- A literal holding a null: compared (`IN`, `=`), its items are written out one by one whatever is bound, as Cypher's null
+  in a comparison needs, so binding it would not make it one SQL text.
+- One holding the least whole number, `-9223372036854775808`, or a negative zero, `-0.0`, which each store's literal writes
+  apart from their JSON text.
+- A literal within another list or map literal: only the outermost is bound. Bound on its own within one that isn't
+  constant, `{b: 1}` in `[{a: null}, {b: 1}]` failed on Oracle with ORA-00979 under a group by the item unwound, and the small
+  items of a long list, each bound, made a statement twelve times as slow there.
+- One in the step of Oracle's `reduce()`, a function the query declares, which is given its values as a map and reads no bind.
+- One in a fragment, whose parameters a library names apart from another fragment's, where a bound literal's name is the
+  compiler's own and two fragments of one statement would bind the same name.
+
+A host turns it off with `bindLiterals: false` (`GraphOptions.bindLiterals`), and every
 literal is written into the SQL.
 
 ### drivine4j's own calls

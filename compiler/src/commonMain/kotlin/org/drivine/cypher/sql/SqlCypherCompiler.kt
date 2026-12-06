@@ -92,7 +92,8 @@ abstract class SqlCypherCompiler(
      * anywhere in the statement. A constant literal within one that isn't constant is never bound on its own: bound so, `{b: 1}`
      * in `[{a: null}, {b: 1}]`, grouped by the item unwound, failed on Oracle with ORA-00979, and the small items of a long list
      * of them, each bound, made a statement twelve times as slow there. None where [bindLiterals] is false, nor for a fragment,
-     * whose parameters a library names apart from another fragment's.
+     * whose parameters a library names apart from another fragment's, where `_cyl_<n>` is the compiler's own name and two
+     * fragments of one statement would bind the same one.
      */
     private var boundLiterals: Set<Expression> = emptySet()
 
@@ -119,8 +120,9 @@ abstract class SqlCypherCompiler(
 
     /**
      * The value of [expression], a literal whose every leaf is a text, a truth value, a whole number or a finite float, written
-     * or negated, in lists and maps of such: null where it is anything else, a null among them. Nor where a leaf is the least
-     * whole number or a negative zero, which the store's literal writes apart from their JSON text.
+     * or negated, in lists and maps of such: null where it is anything else, a null among them, as a literal holding a null
+     * that a statement compares has its items written out one by one, bound or not, so binding it makes no one SQL text. Nor
+     * where a leaf is the least whole number or a negative zero, which the store's literal writes apart from their JSON text.
      */
     private fun constantValue(expression: Expression): Any? = when (expression) {
         is Expression.Literal -> expression.value.takeIf(::constantLeaf)
