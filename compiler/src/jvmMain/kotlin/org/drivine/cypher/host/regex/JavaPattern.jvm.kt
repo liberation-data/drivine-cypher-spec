@@ -31,3 +31,5 @@ internal actual fun stackLow(): Long = 0
 internal actual fun stackHere(): Long = 0
 
 internal actual fun stackBytesPerNode(): Long = 0
+
+internal actual fun <T> withinStack(block: () -> T): T = block()

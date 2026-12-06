@@ -278,6 +278,9 @@ tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest
 tasks.withType<org.jetbrains.kotlin.gradle.targets.js.testing.KotlinJsTest>().configureEach {
     dependsOn(jvmOracle)
     environment("DRIVINE_ORACLE", oracleDir.get().asFile.absolutePath)
+    // A JavaScript stack of 4 MB, as a host that matches a group repeated over a long text runs Node (README.md, "The
+    // stack"): host.yaml's group repeated 2,500 times overflows Node's 984 KB, and is refused by name there (#320).
+    nodeJsArgs += "--stack-size=4000"
 }
 
 /** The npm package's name, from gradle.properties: the one name the package, its check and the release use. */
@@ -362,6 +365,8 @@ tasks.register<Exec>("wasmJsCorpusCheck") {
     // The name the package must have: a package built under another than the release publishes fails the check.
     environment("DRIVINE_NPM_NAME", npmName)
     args(
+        // The stack the wasm tests give Node (above): host.yaml's group repeated 2,500 times overflows Node's 984 KB (#320).
+        "--stack-size=4000",
         layout.projectDirectory.file("check/corpus-node.cjs").asFile.absolutePath,
         layout.buildDirectory.dir("npm").get().asFile.absolutePath,
         oracleDir.get().file("corpus.jsonl").asFile.absolutePath,
