@@ -204,6 +204,27 @@ class BoundLiteralTest {
         }
     }
 
+    /** Oracle reads a write's bound literal that holds a float from its own entry of the object as extended JSON, so the float stays one. */
+    @Test
+    fun `Oracle reads a write's bound literal holding a float as extended JSON`() {
+        val floats = (1..leaves).joinToString(", ", "[", "]") { "$it.5" }
+        val compiled = compiled(Store.ORACLE, "UNWIND $floats AS x CREATE (n:B {v: x}) RETURN count(n)")
+        assertTrue(compiled.sql.contains("JSON(JSON_QUERY(cy_params, '\$._cyl_0' RETURNING CLOB) EXTENDED)"), compiled.sql)
+        assertEquals("1.5", CypherJson.readTree(bound(compiled).values.single())[0]!!["\$numberDouble"]!!.textValue())
+    }
+
+    /**
+     * On Postgres a write reads its bound literal from the `jsonb` of its parameters, not the `json` a read binds: beside a `json`
+     * value in a `UNION ALL` it is made `json` too, as the two can't be one column otherwise.
+     */
+    @Test
+    fun `a Postgres write's bound literal is jsonb and made json beside a json value in a UNION ALL`() {
+        val compiled = compiled(Store.POSTGRES, "CREATE (n:B) WITH n CALL (n) { RETURN ${map(leaves)} AS m UNION ALL RETURN {a: 1} AS m } RETURN m")
+        val setup = compiled.setup.single()
+        assertTrue(setup.contains("NULLIF((cy_params -> '_cyl_0'), 'null'::jsonb)"), setup)
+        assertTrue(setup.contains("SELECT CAST(q8.c1 AS json) AS c1"), setup)
+    }
+
     @Test
     fun `no literal is bound in the step of Oracle's reduce as it reads no bind`() {
         val compiled = compiled(Store.ORACLE, "RETURN reduce(s = 0, x IN \$l | s + x + size(${ints(leaves)})) AS r", mapOf("l" to listOf(1L, 2L)))
