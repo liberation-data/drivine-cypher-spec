@@ -311,6 +311,11 @@ class OracleNumberKeysTest {
         assertTrue("count(DISTINCT CASE WHEN ABS(" in unwound && double("u1.item", "$") in unwound, unwound)
         // No NaN given or worked out: a NaN an unwound item holds is counted once, as collect(DISTINCT …) keeps it.
         assertTrue("IS NAN THEN 1 END" !in unwound, unwound)
+        // Without NaN apart, a number whose double is a whole one past 2^53 is still counted by the NUMBER it is, not its double
+        // (drivine-cypher-spec#547).
+        val d = double("u1.item", "$")
+        assertTrue("count(DISTINCT CASE WHEN ${pastExactDoubles(d)} THEN NULL ELSE $d END)" in unwound, unwound)
+        assertTrue("count(DISTINCT CASE WHEN ${pastExactDoubles(d)} THEN COALESCE(${big("u1.item", "$")}, ${whole(d)}) END)" in unwound, unwound)
         val worked = compiler.compile("MATCH (n:K) RETURN max(n.k + 0)", emptyMap()).sql
         assertTrue(Regex("KEEP \\(DENSE_RANK FIRST ORDER BY .* DESC NULLS LAST, JSON_VALUE\\(.* RETURNING BINARY_DOUBLE NULL ON ERROR TYPE\\(STRICT\\)\\) DESC NULLS LAST, CASE WHEN ABS\\(JSON_VALUE\\(.* END DESC NULLS LAST\\)").containsMatchIn(worked), worked)
         // Under the aggregate, nothing is bound in a subquery.

@@ -982,7 +982,8 @@ class OracleCypherCompiler(
     /**
      * That the double [d] ([doubleKey]) is a whole number from 2^53 to 2^63, either sign: the doubles an integer past 2^53 may
      * be equal to, or round to, and so the only numbers whose `NUMBER` need be read to tell them apart. 2^53 is among them, as
-     * 2^53 + 1 rounds to it. Each such double is worked out exactly within a long's range ([OracleSql.wholeNumber]); NaN,
+     * 2^53 + 1 rounds to it, and so is 2^63, past a long's range, as 2^63 - 1 rounds to it. Each such double is worked out
+     * exactly ([OracleSql.wholeNumber]); NaN,
      * which Oracle orders past every number, and the infinities are not among them, nor is a value that is no number.
      */
     private fun pastExactDoubles(d: String) = "ABS($d) >= $EXACT_DOUBLES AND ABS($d) <= $LONG_BOUND"

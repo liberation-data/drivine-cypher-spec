@@ -5734,9 +5734,20 @@ cases:
       - cypher: "MATCH (n:CyWrite) WHERE n.i IN [6, 7] RETURN min(n.k), max(n.k)"
         note: "min and max of the integer -(2^63 - 1) and the float -2^63, exactly"
         rows: [[-9.223372036854776e+18, -9223372036854775807]]
-      - cypher: "MATCH (n:CyWrite) RETURN count(DISTINCT n.k)"
-        note: "the float and the integer -2^53 counted once, and the rest apart"
-        rows: [6]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i <= 3 RETURN count(DISTINCT n.k)"
+        note: "the float and the integer -2^53 counted once, and the integer below them apart"
+        rows: [2]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i IN [4, 5] RETURN count(DISTINCT n.k)"
+        note: "the integer 2^63 - 1 and the float 2^63 counted apart, as they are ordered apart"
+        only: [sql]
+        rows: [2]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i IN [4, 5] RETURN count(DISTINCT n.k)"
+        note: "Neo4j counts the integer 2^63 - 1 and the float 2^63 once, though it orders them apart: its equality of an integer and a float casts the float to an integer, which stops at 2^63 - 1"
+        only: [neo4j]
+        rows: [1]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i IN [6, 7] RETURN count(DISTINCT n.k)"
+        note: "the integer -(2^63 - 1) and the float -2^63 counted apart"
+        rows: [2]
 
   - name: "NaN compared, ordered and counted"
     description: "NaN is equal to nothing and is ordered against nothing; it sorts after every number, max() is NaN, and two are counted apart. Only where a write may store NaN: Postgres and SQLite refuse it (drivine-cypher-spec#309)."
