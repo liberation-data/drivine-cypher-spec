@@ -350,6 +350,13 @@ abstract class SqlCypherCompiler(
     /** Whether the store keeps a [costly] value apart: see [routesTemporalArithmetic] and [marksInlineTemporalArithmetic]. */
     private val keepsCostlyApart get() = routesTemporalArithmetic || marksInlineTemporalArithmetic
 
+    /**
+     * How many times the statement compiled last compiled a part of it only to see what it binds or whether it is [costly]
+     * (`Writer.binds`): each is a compile of that part, so a statement that compiles the same part to see more than once
+     * takes as long again for each (drivine-cypher-spec#561). Read by the tests.
+     */
+    internal var compiledToSee = 0
+
     /** [value], made by temporal arithmetic inline, known as [costly] where [marksInlineTemporalArithmetic]. */
     private fun <V : Value?> markedCostly(value: V): V {
         if (marksInlineTemporalArithmetic && value is Value.Json) costlyValues += value.sql
@@ -515,6 +522,7 @@ abstract class SqlCypherCompiler(
         taggedReturned.clear()
         costlyColumns.clear()
         costlyValues.clear()
+        compiledToSee = 0
         // The warnings are the statement's own: a compiler reused after one that warned carried its warning on, where a fresh
         // compiler gives only this statement's (drivine-cypher-spec#540). A fragment adds none, and surfaces none.
         warned.clear()
@@ -5183,7 +5191,7 @@ abstract class SqlCypherCompiler(
             val arguments = linkedSetOf<Expression>()
             terms.forEach { term ->
                 contains(term) { e ->
-                    if (isAggregate(e) && e is Expression.Function) e.arguments.filter { it !in arguments && (binds(it, select) || costly(it, select)) }.forEach { arguments += it }
+                    if (isAggregate(e) && e is Expression.Function) e.arguments.filter { it !in arguments && bindsOrCostly(it, select) }.forEach { arguments += it }
                     false
                 }
             }
@@ -5231,9 +5239,13 @@ abstract class SqlCypherCompiler(
         private fun sortsFirst(select: Select, projection: Projection, items: List<Projection.Item>): Pair<Select, Projection>? {
             if (!sharing || projection.distinct || items.any { contains(it.expression, ::isAggregate) }) return null
             val named = items.associate { it.name to it.expression }
+            // Each expression's [costly] asked once: it is compiled to see, and the same item or term was compiled again for each
+            // place below that asks, a third of a compile's time over a sort by a moved moment (drivine-cypher-spec#561).
+            val costlyTerms = mutableMapOf<Expression, Boolean>()
+            fun costlyTerm(expression: Expression) = costlyTerms.getOrPut(expression) { costly(expression, select) }
             // Beside no walk, only where a term is costly ([costly]): worked out in the query that sorts, the store's function was
             // called again in each place the sort key reads the value (drivine-cypher-spec#448).
-            if (!select.walks && projection.orderBy.none { sort -> costly(scoped(sort.expression) { v, _ -> named[v.name]?.takeIf { v.name !in select.scope } }, select) }) return null
+            if (!select.walks && projection.orderBy.none { sort -> costlyTerm(scoped(sort.expression) { v, _ -> named[v.name]?.takeIf { v.name !in select.scope } }) }) return null
             val terms = linkedMapOf<Expression, Expression>()
             // Each item made anew that a term reads, by its name, and the column it is made first in.
             val made = linkedMapOf<String, String>()
@@ -5277,20 +5289,20 @@ abstract class SqlCypherCompiler(
                 if (keepsCostlyApart) {
                     contains(marked) { e ->
                         val name = (e as? Expression.Variable)?.name?.takeIf { it.startsWith("#item ") }?.removePrefix("#item ")
-                        if (name != null && costly(named.getValue(name), select)) made.getOrPut(name) { "#sort${++counter}" }
+                        if (name != null && costlyTerm(named.getValue(name))) made.getOrPut(name) { "#sort${++counter}" }
                         false
                     }
-                    items.firstOrNull { it.expression == read && costly(read, select) }?.let {
+                    items.firstOrNull { it.expression == read && costlyTerm(read) }?.let {
                         made.getOrPut(it.name) { "#sort${++counter}" }
                         asItems[term] = it.name
                     }
-                    if (read is Expression.Variable && items.none { it.expression == read } && costly(read, select)) {
+                    if (read is Expression.Variable && items.none { it.expression == read } && costlyTerm(read)) {
                         keptApart = true
                         return@forEach
                     }
                 }
                 // A term that is an item, as written or by its name, is sorted by as `project` sorts it: by the item, bound as it is.
-                if (items.none { it.expression == read } && (binds(read, select) || costly(read, select))) {
+                if (items.none { it.expression == read } && (binds(read, select) || costlyTerm(read))) {
                     terms[term] = read
                     contains(marked) { e ->
                         val name = (e as? Expression.Variable)?.name?.takeIf { it.startsWith("#item ") }?.removePrefix("#item ")
@@ -5386,6 +5398,23 @@ abstract class SqlCypherCompiler(
         private fun binds(expression: Expression, select: Select): Boolean = binds { expression(expression, select.scope) }
 
         /**
+         * Whether [shared] binds a value in [expression] ([binds]), or else it is [costly], compiled once to see both: an aggregate's
+         * argument was compiled once for each, which over temporal arithmetic is most of a compile (drivine-cypher-spec#561).
+         */
+        private fun bindsOrCostly(expression: Expression, select: Select): Boolean {
+            var bound = false
+            var sql = ""
+            binds {
+                val was = sharedBindings
+                val value = expression(expression, select.scope)
+                bound = sharedBindings > was
+                // Its JSON only where [costly] is asked, as it was compiled for that alone.
+                if (!bound && keepsCostlyApart) sql = runCatching { json(value).sql }.getOrDefault("")
+            }
+            return bound || keepsCostlyApart && costly(sql)
+        }
+
+        /**
          * Whether [expression], compiled over the rows [select] reads, is [costly]: compiled only to see, as [binds] compiles it.
          * Not where it reads what [select] doesn't bind, an item's name.
          */
@@ -5428,6 +5457,7 @@ abstract class SqlCypherCompiler(
          * the statement with a column that is none.
          */
         private fun binds(work: () -> Unit): Boolean {
+            compiledToSee++
             val (wasCounter, wasShares, wasBindings) = Triple(counter, shares, sharedBindings)
             val wasFunctions = functions.size
             val wasAnchored = anchored.toSet()

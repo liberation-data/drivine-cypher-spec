@@ -125,8 +125,38 @@ internal object OracleLongReads {
         return "COALESCE(JSON_QUERY($json, $short RETURNING JSON), CASE WHEN JSON_EXISTS($json, $path) THEN ${OracleCypherCompiler.keptText(json, path)} END)"
     }
 
+    /**
+     * Whether [sql] holds a stored value a read may have as its source ([STORED]), found as [STORED] finds it, but searched for
+     * only around the words each match holds, `props`, `.item` or `cy_`: each match is in a run of the characters a name and a
+     * dot are written with around one, and is found by [STORED] in that run with the characters either side of it its `\b`
+     * reads. Searched for whole, a statement of 200,000 characters whose first stored value came near its end took most of
+     * its compile on native (drivine-cypher-spec#561).
+     */
+    internal fun storedIn(sql: String): Boolean {
+        val anchors = listOf("props", ".item", "cy_")
+        val next = IntArray(anchors.size) { -2 }
+        var from = 0
+        while (true) {
+            for (k in anchors.indices) if (next[k] != -1 && next[k] < from) next[k] = sql.indexOf(anchors[k], from)
+            val at = next.filter { it >= 0 }.minOrNull() ?: return false
+            var start = at
+            while (start > 0 && named(sql[start - 1])) start--
+            var end = at
+            while (end < sql.length && named(sql[end])) end++
+            // Before the run, the characters `\b` may read: the one before it, and where that is no ASCII, those up to one that is,
+            // as a mark is read with the letter it follows; after it, two, a pair of surrogates. None is in a match.
+            var before = start - 1
+            while (before > 0 && sql[before].code >= 0x80) before--
+            if (STORED.containsMatchIn(sql.substring(maxOf(0, before), minOf(sql.length, end + 2)))) return true
+            from = end
+        }
+    }
+
+    /** A character [STORED] matches a name or a dot by: `[A-Za-z0-9_.]`. */
+    private fun named(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_' || c == '.'
+
     /** A stored value a read may have as its source, or in it. */
-    private val STORED = Regex("""\b[A-Za-z_]\w*\.(?:\w+_)?props\b|\b[A-Za-z_]\w*\.item\b|\bcy_(?:row|context|caller\d+|saved\d+|gathered\d+)\b""")
+    internal val STORED = Regex("""\b[A-Za-z_]\w*\.(?:\w+_)?props\b|\b[A-Za-z_]\w*\.item\b|\bcy_(?:row|context|caller\d+|saved\d+|gathered\d+)\b""")
     private val BASE = Regex("""[A-Za-z_]\w*\.(?:(?:\w+_)?props|item)|cy_(?:row|context|caller\d+|saved\d+|gathered\d+)""")
 
     /** A base read as an item is: one that may hold a map with a key as extended JSON's are, as a parameter a `reduce()` step's context holds may. */
@@ -200,35 +230,82 @@ internal object OracleLongReads {
         return out.appendRange(path, done, path.length).toString()
     }
 
-    /** [sql] with each run of white space outside its literals one space: a key's own spaces are kept. */
-    private fun normal(sql: String) = sql.split('\'').mapIndexed { i, part -> if (i % 2 == 0) part.replace(SPACE, " ") else part }.joinToString("'").trim()
+    /**
+     * [sql] with each run of white space outside its literals one space: a key's own spaces are kept. White space is what the
+     * JVM's `\s` reads, a space, a tab, a line feed, a vertical tab, a form feed or a carriage return, as the regex this
+     * replaces read it, written out by hand: the stdlib's regex off the JVM took most of a compile's time where a statement
+     * holds many CASEs (drivine-cypher-spec#561).
+     */
+    internal fun normal(sql: String): String {
+        val out = StringBuilder(sql.length)
+        var quoted = false
+        var i = 0
+        while (i < sql.length) {
+            val c = sql[i]
+            if (c == '\'') quoted = !quoted
+            if (!quoted && c in SPACE) {
+                while (i < sql.length && sql[i] in SPACE) i++
+                out.append(' ')
+                continue
+            }
+            out.append(c)
+            i++
+        }
+        return out.toString().trim()
+    }
 
-    private val SPACE = Regex("\\s+")
+    /** What the JVM's regex reads as white space, `\s`: see [normal]. */
+    private const val SPACE = " \t\n\u000B\u000C\r"
+
+    /**
+     * The text of a CASE's subject or a branch's condition, in [sql] from [from] until [until], read only once it is asked
+     * for ([normal]), and its OR-ed and AND-ed terms likewise: most are never asked for, as only a read off the CLOB route
+     * asks of the CASEs it is in ([guarded]), and those that are are each split once.
+     */
+    private class Part(private val sql: String, private val from: Int, private val until: Int) {
+        val text by lazy { normal(sql.substring(from, until)) }
+        val ored by lazy { parts(text, " OR ") }
+
+        /** AND-ed terms only of a condition with no OR-ed ones: `a AND b OR c` holds where `a` doesn't. */
+        val anded: Set<String> by lazy { ored.singleOrNull()?.let { one -> parts(one, " AND ").toHashSet() } ?: emptySet() }
+    }
 
     /**
      * A CASE open at [depth]: its subject, if it is a simple CASE, the conditions of the branches before and their OR-ed terms,
-     * the condition of the branch the scan is in and its AND-ed terms, and where in it the scan is. Each is split once, so a
-     * CASE of many branches is read in one pass.
+     * the condition of the branch the scan is in and its AND-ed terms, and where in it the scan is. Each is read and split once,
+     * when a read asks ([Part]), so a CASE of many branches is read in one pass, and a CASE no read is in costs only its scan.
      */
     private class Open(val depth: Int, var mark: Int) {
         var state = "subject"
-        var subject: String? = null
-        val before = HashSet<String>()
-        val ored = HashSet<String>()
-        var condition: String? = null
-        var anded: Set<String> = emptySet()
+        var subjectPart: Part? = null
+        val subject: String? get() = subjectPart?.text?.ifEmpty { null }
+        var conditionPart: Part? = null
+        val condition: String? get() = conditionPart?.text
+        val anded: Set<String> get() = conditionPart?.anded ?: emptySet()
+
+        /** The conditions of the branches passed, and how many of them [before] and [ored] hold. */
+        private val passedParts = mutableListOf<Part>()
+        private var read = 0
+        private val beforeSet = HashSet<String>()
+        private val oredSet = HashSet<String>()
+
+        val before: Set<String> get() = caughtUp().let { beforeSet }
+        val ored: Set<String> get() = caughtUp().let { oredSet }
+
+        private fun caughtUp() {
+            while (read < passedParts.size) passedParts[read++].let { beforeSet += it.text; oredSet += it.ored }
+        }
 
         /** The branch the scan was in is passed. */
         fun passed() {
-            condition?.let { before += it; ored += parts(it, " OR ") }
-            condition = null
-            anded = emptySet()
+            conditionPart?.let { passedParts += it }
+            conditionPart = null
         }
     }
 
     /** The reads in [sql] off the CLOB route. */
     private fun unrouted(sql: String): List<Read> {
-        if (!sql.contains(" RETURNING JSON)") || !STORED.containsMatchIn(sql)) return emptyList()
+        if (!sql.contains(" RETURNING JSON)") || !storedIn(sql)) return emptyList()
         val found = mutableListOf<Read>()
         val stack = ArrayList<Open>()
         var depth = 0
@@ -246,21 +323,20 @@ internal object OracleLongReads {
             }
             if (c == '(') { depth++; i++; continue }
             if (c == ')') { depth--; while (stack.isNotEmpty() && stack.last().depth > depth) stack.removeAt(stack.size - 1); i++; continue }
-            if (!(c.isLetter() || c == '_') || (i > 0 && (sql[i - 1].isLetterOrDigit() || sql[i - 1] in "_$."))) { i++; continue }
+            if (!(letter(c) || c == '_') || (i > 0 && (letterOrDigit(sql[i - 1]) || sql[i - 1] in "_$."))) { i++; continue }
             var end = i + 1
-            while (end < sql.length && (sql[end].isLetterOrDigit() || sql[end] == '_' || sql[end] == '$')) end++
+            while (end < sql.length && (letterOrDigit(sql[end]) || sql[end] == '_' || sql[end] == '$')) end++
             val top = stack.lastOrNull()?.takeIf { it.depth == depth }
-            when (sql.substring(i, end).uppercase()) {
+            when (upper(sql, i, end)) {
                 "CASE" -> stack += Open(depth, end)
                 "WHEN" -> if (top != null) {
-                    if (top.state == "subject") top.subject = normal(sql.substring(top.mark, i)).ifEmpty { null }
+                    if (top.state == "subject") top.subjectPart = Part(sql, top.mark, i)
                     top.passed()
                     top.state = "when"
                     top.mark = end
                 }
                 "THEN" -> if (top != null && top.state == "when") {
-                    // AND-ed terms only of a condition with no OR-ed ones: `a AND b OR c` holds where `a` doesn't.
-                    top.condition = normal(sql.substring(top.mark, i)).also { top.anded = parts(it, " OR ").singleOrNull()?.let { one -> parts(one, " AND ").toHashSet() } ?: emptySet() }
+                    top.conditionPart = Part(sql, top.mark, i)
                     top.state = "then"
                 }
                 "ELSE" -> if (top != null) { top.passed(); top.state = "else" }
@@ -345,10 +421,30 @@ internal object OracleLongReads {
         return out
     }
 
-    /** Whether the word [word] is at [at] in [sql]. */
+    /**
+     * The word in [sql] from [from] until [to] in upper case, as `uppercase()` writes it, or null where it is none of the
+     * words [unrouted] looks for: an ASCII word is told by its length and letters first, with no text made of it.
+     */
+    private fun upper(sql: String, from: Int, to: Int): String? {
+        for (j in from until to) if (sql[j].code >= 0x80) return sql.substring(from, to).uppercase()
+        for (word in SCANNED) if (word.length == to - from && sql.regionMatches(from, word, 0, word.length, ignoreCase = true)) return word
+        return null
+    }
+
+    /** The words [unrouted] reads: see [upper]. */
+    private val SCANNED = listOf("CASE", "WHEN", "THEN", "ELSE", "END", "JSON_QUERY")
+
+    /** Whether the word [word], in upper case, is at [at] in [sql]. An ASCII character there is compared first, as most aren't its first. */
     private fun word(sql: String, at: Int, word: String) =
-        sql.regionMatches(at, word, 0, word.length, ignoreCase = true) && (at == 0 || !(sql[at - 1].isLetterOrDigit() || sql[at - 1] in "_$.")) &&
-            (at + word.length == sql.length || !(sql[at + word.length].isLetterOrDigit() || sql[at + word.length] in "_$"))
+        (sql[at].code >= 0x80 || (sql[at].code and 0xDF) == word[0].code) && sql.regionMatches(at, word, 0, word.length, ignoreCase = true) &&
+            (at == 0 || !(letterOrDigit(sql[at - 1]) || sql[at - 1] in "_$.")) &&
+            (at + word.length == sql.length || !(letterOrDigit(sql[at + word.length]) || sql[at + word.length] in "_$"))
+
+    /** [Char.isLetter], an ASCII character told with no lookup of Unicode's tables, which off the JVM is a search of them. */
+    private fun letter(c: Char) = if (c.code < 0x80) c in 'a'..'z' || c in 'A'..'Z' else c.isLetter()
+
+    /** [Char.isLetterOrDigit], as [letter] tells it. */
+    private fun letterOrDigit(c: Char) = if (c.code < 0x80) c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' else c.isLetterOrDigit()
 
     /** The index of the `)` that closes the `(` at [open] in [sql], or -1. */
     private fun closing(sql: String, open: Int): Int {
