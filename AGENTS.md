@@ -12,4 +12,4 @@ corpus's digest"). A pull request that changes the SQL the compiler writes, or a
 statement the change touches, for the reviewer. `./gradlew corpusDigestCheck`, which CI runs, fails where it wasn't run.
 
 Don't edit the digest by hand, and don't merge it line by line. Where `compiler/corpus/` conflicts in a merge or a
-rebase, take either side and write it again: `git checkout --theirs compiler/corpus && ./gradlew corpusDigest`.
+rebase, take either side and write it again, in `compiler/`: `git checkout --theirs corpus && ./gradlew corpusDigest`.

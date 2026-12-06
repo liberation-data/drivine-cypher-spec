@@ -94,7 +94,7 @@ class CorpusDigestTest {
         assertEquals(listOf("RETURN 2"), difference.removed.map { it.cypher })
         assertEquals(
             "The compiled SQL of 1 statements changed (1 added, 1 removed). If you meant it, run `./gradlew corpusDigest` and commit " +
-                "compiler/corpus/. Where compiler/corpus/ conflicts in a merge, run `git checkout --theirs compiler/corpus && ./gradlew corpusDigest`.",
+                "compiler/corpus/. Where compiler/corpus/ conflicts in a merge, run, in compiler/, `git checkout --theirs corpus && ./gradlew corpusDigest`.",
             difference.message,
         )
         val report = CorpusDigest.report(difference)
@@ -110,7 +110,7 @@ class CorpusDigestTest {
         CorpusDigest.write(digest(corpus(one to "{}")), dir)
         File(dir, "postgres.tsv").appendText("<<<<<<< HEAD\n")
         val failure = assertFailsWith<IllegalStateException> { CorpusDigest.read(dir) }
-        assertTrue("git checkout --theirs compiler/corpus && ./gradlew corpusDigest" in failure.message!!, failure.message)
+        assertTrue("git checkout --theirs corpus && ./gradlew corpusDigest" in failure.message!!, failure.message)
     }
 
     @Test

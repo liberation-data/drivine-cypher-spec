@@ -1366,7 +1366,7 @@ nearly all of it.
 and writes `build/oracle/corpus-digest.md`: the counts for each store, and each statement changed, added or removed, with
 its store and variant. CI puts its first 200 lines in the job's summary, and the whole of it in the `corpus-digest`
 artifact. `./gradlew corpusDigest` writes the four files again from a fresh `jvmOracle`. Where `compiler/corpus/`
-conflicts in a merge, don't edit it: run `git checkout --theirs compiler/corpus && ./gradlew corpusDigest`, and commit
+conflicts in a merge, don't edit it: run `git checkout --theirs corpus && ./gradlew corpusDigest` in `compiler/`, and commit
 what it writes. `git diff <tag> -- compiler/corpus` lists each statement whose SQL changed since a release.
 `check/corpus-classify.sh` says why answers changed; the digest says which.
 

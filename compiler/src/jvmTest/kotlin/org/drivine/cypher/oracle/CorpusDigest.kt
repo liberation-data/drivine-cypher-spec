@@ -51,8 +51,8 @@ object CorpusDigest {
         val none get() = changed.isEmpty() && added.isEmpty() && removed.isEmpty()
         val message get() =
             "The compiled SQL of ${changed.size} statements changed (${added.size} added, ${removed.size} removed). If you meant it, " +
-                "run `./gradlew corpusDigest` and commit compiler/corpus/. Where compiler/corpus/ conflicts in a merge, run " +
-                "`git checkout --theirs compiler/corpus && ./gradlew corpusDigest`."
+                "run `./gradlew corpusDigest` and commit compiler/corpus/. Where compiler/corpus/ conflicts in a merge, run, in compiler/, " +
+                "`git checkout --theirs corpus && ./gradlew corpusDigest`."
     }
 
     class NotDeterministic(message: String) : IllegalStateException(message)
@@ -97,8 +97,8 @@ object CorpusDigest {
         file.readText(Charsets.UTF_8).split('\n').dropLastWhile { it.isEmpty() }.mapIndexed { i, text ->
             val columns = text.split('\t')
             check(columns.size == 4 && HASH.matches(columns[0]) && ANSWER_HASH.matches(columns[1])) {
-                "Line ${i + 1} of $file isn't a line of the digest. Where it is a merge's conflict, run " +
-                    "`git checkout --theirs compiler/corpus && ./gradlew corpusDigest`."
+                "Line ${i + 1} of $file isn't a line of the digest. Where it is a merge's conflict, run, in compiler/, " +
+                    "`git checkout --theirs corpus && ./gradlew corpusDigest`."
             }
             Line(store, columns[0], columns[1], columns[2], columns[3])
         }
