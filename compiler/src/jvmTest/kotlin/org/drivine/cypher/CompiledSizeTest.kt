@@ -317,16 +317,20 @@ class CompiledSizeTest {
         val fallback = none.compile(write).sql
         assertTrue(!none.callsStoredNullsEqual && "nulls_equal" !in fallback && "THEN NULL ELSE FALSE END" in fallback, fallback)
         val read = OracleCypherCompiler("g", nullsEqualStored = false).compile("MATCH (c:Claim) WITH [c.a, null] AS l, [c.b] AS m RETURN l = m").sql
-        // Either may hold a double, which the query's own function compares as Cypher does (drivine-cypher-spec#315).
-        assertTrue(read.startsWith("WITH\nFUNCTION cy_nulls_equal(") && Regex("""THEN FALSE ELSE CASE WHEN [^\n]*? THEN \(cy_values_equal\([^\n]*? ELSE \(cy_nulls_equal\(""").containsMatchIn(read), read)
+        // The one function, which compares numbers as Cypher does (drivine-cypher-spec#315, #537).
+        assertTrue(read.startsWith("WITH\nFUNCTION cy_nulls_equal(") && "THEN FALSE ELSE (cy_nulls_equal(" in read && "cy_values_equal" !in read, read)
         // Two of different kinds are false before the walk, which parses each as a list or a map: a number, a text or a truth
         // value it fails on (drivine4j#518).
         val mixed = OracleCypherCompiler("g").compile("CALL { RETURN 1 AS v UNION ALL RETURN [1] AS v } RETURN v = [null] AS r").sql
         assertTrue(Regex("""WHEN JSON_VALUE\(([\w.]+), '\$\.type\(\)'\) <> JSON_VALUE\([^\n]*?'\$\.type\(\)'\) THEN FALSE ELSE (CASE WHEN [^\n]*? ELSE )?\(g_nulls_equal\(\1, """).containsMatchIn(mixed), mixed)
-        // A statement that compares no value that may hold a null calls no function.
+        // A statement that compares no value that may hold a null or a double calls no function; two that may hold a double are
+        // compared by the store's only where JSON finds them equal and either holds one (spec#537).
         val flat = OracleCypherCompiler("g")
-        flat.compile("MATCH (c:Claim) SET c.e = c.a = c.b, c.f = c.list = [1]")
+        flat.compile("MATCH (c:Claim) SET c.e = c.a = 1, c.f = c.b = 'x'")
         assertTrue(!flat.callsStoredNullsEqual)
+        val stored2 = OracleCypherCompiler("g")
+        val gated = stored2.compile("MATCH (c:Claim) SET c.e = c.a = c.b").sql
+        assertTrue(stored2.callsStoredNullsEqual && Regex("""WHEN INSTR\(JSON_SERIALIZE\([^\n]*?'"\${'$'}numberDouble"'\) > 0 THEN \(g_nulls_equal\(""").containsMatchIn(gated), gated)
     }
 
     @Test
@@ -532,7 +536,7 @@ class CompiledSizeTest {
                 assertTrue(size < reference * 1.2, "$name: $value IN the list: $size characters, the list alone $reference")
             }
             listOf("MATCH (n) WHERE n.v IN $list RETURN n", "UNWIND [-1, [5, null]] AS x RETURN x IN $list").forEach { statement ->
-                // The functions a statement declares once before it, whatever the list's length (Oracle's cy_values_equal), left out.
+                // The functions a statement declares once before it, whatever the list's length (Oracle's cy_nulls_equal, where the store keeps none), left out.
                 val sql = compiler.compile(statement, emptyMap()).sql
                 val size = if (sql.startsWith("WITH\nFUNCTION ")) sql.length - (sql.lastIndexOf("\nEND;\n") + "\nEND;\n".length) else sql.length
                 // And a few hundred characters of each comparison's own, however long the list: on Oracle, where two lists

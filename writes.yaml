@@ -5967,7 +5967,7 @@ cases:
         rows: [1]
 
   - name: "#309's remaining paths: a number past a decimal's range in a list or a map"
-    description: "A list or a map holding such a double is equal only to one holding that double, and a list is ordered and sorted by it, as Neo4j does: written, stored or given, in IN and beside a null (drivine-cypher-spec#315). On Oracle a statement that writes, and the step of a reduce(), call no function the query declares, and compare two such lists as JSON still, which finds them equal, and two that hold a null by the store's function, which reads their numbers as decimals (#537): those steps run on the other stores."
+    description: "A list or a map holding such a double is equal only to one holding that double, and a list is ordered and sorted by it, as Neo4j does: written, stored or given, in IN and beside a null (drivine-cypher-spec#315). On Oracle a statement that writes, and the step of a reduce(), call no function the query declares: there two such lists are compared by the store's function, which compares their numbers as Cypher does, where they were compared as JSON, which found them equal, or, holding a null, by the store's function reading their numbers as decimals (#537)."
     steps:
       - cypher: "RETURN [[1.0e-200] = [0], {a: 1.0e-200} = {a: 0}, [1.0e200] = [-1.0e200]]"
         rows: [[false, false, false]]
@@ -6006,19 +6006,23 @@ cases:
       - note: "Sorted after 0 and before a number a decimal holds"
         cypher: "UNWIND [[1.0e-100], [0], [1.0e-200]] AS l RETURN l ORDER BY l"
         rows: [[0], [1.0e-200], [1.0e-100]]
-      - except: [oracle]
-        note: "In a statement that writes, which on Oracle compares two lists as JSON alone (#537)"
+      - note: "In a statement that writes (#537)"
         cypher: "MATCH (n:CyWrite {i: 1}) SET n.e = (n.l = [0]) RETURN n.e"
         rows: [false]
-      - except: [oracle]
-        note: "In a reduce()'s step, which on Oracle compares two lists as JSON alone (#537)"
+      - note: "In a reduce()'s step (#537)"
         cypher: "RETURN reduce(s = true, x IN [[1.0e-200]] | x = [0])"
         rows: [false]
-      - except: [oracle]
-        note: "In a reduce()'s step, two that hold a null, which on Oracle the store's function compares, its numbers as decimals (#537)"
+      - note: "In a reduce()'s step, two that hold a null (#537)"
         cypher: "WITH $c AS c RETURN reduce(s = true, x IN [c] | x = [0, null])"
         parameters: {c: [1.0e-200, null]}
         rows: [false]
+      - note: "Beside a null, written, and past a decimal's greatest (#537)"
+        only: [neo4j, sql]
+        cypher: "RETURN [[1.0e-200, null] = [0, null], [1.0e200, null] = [-1.0e200, null]]"
+        rows: [[false, false]]
+      - note: "In a statement that writes, two that hold a null, and an empty text beside a null, which is null (#537)"
+        cypher: "MATCH (n:CyWrite {i: 1}) SET n.f = [[1.0e-200, null] = [0, null], ['', null] = ['', null] IS NULL] RETURN n.f"
+        rows: [[false, true]]
 
   - name: "#309's remaining paths: DISTINCT of float arithmetic"
     description: "RETURN DISTINCT keeps 2 and 2.0 once, as Neo4j does (drivine-cypher-spec#315)."
