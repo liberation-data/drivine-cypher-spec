@@ -137,8 +137,42 @@ class BoundLiteralTest {
         ).forEach { list ->
             stores.forEach { store -> assertEquals(emptyMap(), bound(compiled(store, "RETURN $list AS l")), "$store: $list") }
         }
-        // A negated number is a constant.
-        stores.forEach { store -> assertEquals(1, bound(compiled(store, "RETURN ${ints(leaves - 1).dropLast(1)}, -2.5] AS l")).size, "$store") }
+        // A negated number is a constant, a float or a whole number.
+        stores.forEach { store ->
+            assertEquals(1, bound(compiled(store, "RETURN ${ints(leaves - 1).dropLast(1)}, -2.5] AS l")).size, "$store")
+            assertEquals("[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,-3]", bound(compiled(store, "RETURN ${ints(leaves - 1).dropLast(1)}, -3] AS l")).values.single(), "$store")
+        }
+    }
+
+    @Test
+    fun `a map literal that gives a key twice is written`() {
+        val twice = (1..leaves).joinToString(", ", "{", ", k1: 0}") { "k$it: $it" }
+        stores.forEach { store -> assertEquals(emptyMap(), bound(compiled(store, "RETURN $twice AS m")), "$store") }
+    }
+
+    @Test
+    fun `the bound text holds texts as written and empty lists and maps within`() {
+        val texts = listOf("it's", "a\\b", "\"q\"", "é", "\u2603", "😀")
+        val written = texts.joinToString(", ") { "'" + it.replace("\\", "\\\\").replace("'", "\\'") + "'" }
+        stores.forEach { store ->
+            val bound = bound(compiled(store, "RETURN [[], {}, [[]], $written, ${ints(leaves).drop(1).dropLast(1)}] AS l")).values.single()
+            val read = CypherJson.readTree(bound)
+            assertEquals(listOf("[]", "{}", "[[]]"), (0..2).map { CypherJson.writeValueAsString(read[it]!!) }, "$store: $bound")
+            assertEquals(texts, (3 until 3 + texts.size).map { read[it]!!.textValue() }, "$store: $bound")
+        }
+    }
+
+    @Test
+    fun `a whole float stays a float in the bound text and Oracle reads it as extended JSON beside whole numbers`() {
+        val mixed = (1..leaves).joinToString(", ", "[", "]") { if (it % 2 == 0) "$it.0" else "$it" }
+        listOf(Store.POSTGRES, Store.SQLITE).forEach { store ->
+            assertEquals(mixed.replace(" ", ""), bound(compiled(store, "RETURN $mixed AS l")).values.single(), "$store")
+        }
+        val oracle = compiled(Store.ORACLE, "RETURN $mixed AS l")
+        assertTrue(oracle.sql.contains("JSON(\$_cyl_0 EXTENDED)"), oracle.sql)
+        val read = CypherJson.readTree(bound(oracle).values.single())
+        assertEquals(1L, read[0]!!.longValue())
+        assertEquals("2.0", read[1]!!["\$numberDouble"]!!.textValue())
     }
 
     @Test
