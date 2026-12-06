@@ -26,6 +26,7 @@ import org.drivine.cypher.json.CypherEncoder
 import org.drivine.cypher.json.CypherJson
 import org.drivine.cypher.store.ValueLayout
 import org.drivine.cypher.store.StoreValues
+import org.drivine.cypher.store.SqliteCypherValues
 import org.drivine.cypher.store.Stamps
 import org.drivine.schema.SimilarityFunction
 import org.drivine.schema.VectorIndexSpec
@@ -151,6 +152,26 @@ abstract class SqlCypherCompiler(
      * `duration.between` and its units, [operator] then [TemporalArithmeticFunction.BETWEEN], `months`, `days` or `seconds`.
      */
     protected open fun storedArithmetic(operator: String, x: String, y: String): String? = null
+
+    /**
+     * The call of the store's function that writes the JSON list [x] as `toString()` writes a list (drivine-cypher-spec#346), to
+     * a SQL text: on Postgres and Oracle the function the store keeps, whose body is the compiler's own text of a list read as
+     * the statement runs ([listTextBody]), and on SQLite the host function each library registers. Null where the store has
+     * none, as an Oracle store made by an earlier version, or by a user who may not make a function: the list's text is then
+     * written out where it is read, as the function's body writes it.
+     */
+    protected open fun storedListText(x: String): String? = null
+
+    /** Whether the JSON [json] is a list: its [typeOf], where a store has no shorter test of it. */
+    protected open fun isArray(json: String): String = "${typeOf(json)} = 'array'"
+
+    /**
+     * The SQL text of the JSON list [list], not null, as `toString()` writes it, read item by item as the statement runs: the
+     * body of the function the store keeps ([storedListText]), over its argument, so the function and the text written out
+     * where the store keeps none can't drift.
+     */
+    internal fun listTextBody(list: String): String =
+        Writer(Parameters(emptyMap(), ::parameterJson, ::parameterCount, text = ::parameterText, asPath = parameterPath)).writtenListText(list)
 
     /**
      * The duration text of the duration text [duration] times, with [operator] `*`, or divided by, with `/`, the SQL number
@@ -9372,10 +9393,17 @@ abstract class SqlCypherCompiler(
                     val taken = name == "head" || name == "last"
                     // A value known to be no temporal value, written or given, has no tag to read.
                     val readsTag = name == "tostring" && !untemporal(one(), function.arguments.singleOrNull())
-                    val open = name == "tostring" && function.arguments.singleOrNull()?.let { openKind(one()) && mayHoldList(it, scope) } == true
+                    // Of open kind, as a store's property or a variable is, a list is written as Neo4j writes one; a map too where one may be.
+                    val written = function.arguments.singleOrNull()
+                    val maps = name == "tostring" && written != null && openKind(one()) && mayHoldList(written, scope)
+                    val open = maps || name == "tostring" && written != null && openKind(one()) && !noList(written, scope) && passesValue(written)
                     val result = shared(argument) { (x) ->
                         val worked = if (readsTag) "CASE WHEN ${tagKind(x)} IS NOT NULL THEN ${scalar(tagText(x))} ELSE ${function(name, x)!!} END" else function(name, x)!!
-                        if (open) textOfOpen(x, worked) else worked
+                        when {
+                            maps -> textOfOpen(x, worked)
+                            open -> "CASE WHEN ${isArray(x)} THEN ${scalar(listTextOf(x))} ELSE $worked END"
+                            else -> worked
+                        }
                     }
                     Value.Json(
                         result,
@@ -9476,7 +9504,7 @@ abstract class SqlCypherCompiler(
                 },
                 json, scope,
             )
-            else -> listText(json, 1)
+            else -> listTextOf(json)
         }
 
         /**
@@ -9498,14 +9526,16 @@ abstract class SqlCypherCompiler(
             !value.text && !value.list && value.known == null
 
         /**
-         * Whether [written], of a kind the statement leaves open, may turn out a list that isn't a store's property as the statement
-         * runs: a member of a map given, written or bound ([holdsMap]), an item of such a map or of a list, `head()` or `last()`
-         * of such a list, or `coalesce()`, `head()`, `last()` or a CASE of one or of a list. A variable alone is none: what a WITH or a RETURN binds, an aggregate
-         * among it (`count(*) AS c`, read by name in an ORDER BY), keeps no kind to tell a list by. A property of a node or a
-         * relationship is none either: it keeps the store's JSON text, as Neo4j's text of a list read from the store
+         * Whether [written], of a kind the statement leaves open, may turn out a list or a map that isn't a store's property as the
+         * statement runs, so that `toString()` of it tests for a map too ([textOfOpen]): a member of a map given, written or bound
+         * ([holdsMap]), an item of such a map or of a list, `head()` or `last()` of such a list, or `coalesce()`, `head()`, `last()`
+         * or a CASE of one or of a list. A variable alone is none: what a WITH or a RETURN binds, an aggregate among it (`count(*) AS
+         * c`, read by name in an ORDER BY), keeps no kind to tell a list by. A property of a node or a relationship is none either,
+         * as the store holds no map in one. `toString()` of either, of open kind, still writes a list as Neo4j writes one, by the
+         * store's function ([listTextOf]), at the cost of one test of the value's kind, where the text written out where it is read
          * would cost every `toString()` of a property thousands of characters of SQL (liberation-data/drivine-cypher-spec#297,
-         * #346 for a property's list). None is where it is known to be no list ([noList]), nor an item, `head()` or `last()` of a
-         * list whose items are ([noListItems]), so `coalesce($m.n, 1)` of `{n: 1}` and `$l[0]` of `[1, 2]` keep their SQL.
+         * #346). None is where it is known to be no list ([noList]), nor an item, `head()` or `last()` of a list whose items are
+         * ([noListItems]), so `coalesce($m.n, 1)` of `{n: 1}` and `$l[0]` of `[1, 2]` keep their SQL.
          */
         private fun mayHoldList(written: Expression, scope: Map<String, Value>): Boolean = !noList(written, scope) && when (written) {
             is Expression.Property -> holdsMap(written.subject, scope)
@@ -9519,6 +9549,18 @@ abstract class SqlCypherCompiler(
             }
             is Expression.Case -> (written.alternatives.map { it.second } + listOfNotNull(written.otherwise))
                 .any { knownKind(it, scope) == Value.Known.LIST || mayHoldList(it, scope) }
+            else -> false
+        }
+
+        /**
+         * Whether [written] gives a value it reads, and so may give a list of open kind as the statement runs: a property, a variable,
+         * an item of a list or a map, or `coalesce()`, `head()`, `last()` or a CASE of such values. A function that works a value out,
+         * `size()` say, gives none, though the statement may not know its kind.
+         */
+        private fun passesValue(written: Expression): Boolean = when (written) {
+            is Expression.Property, is Expression.Variable, is Expression.Index -> true
+            is Expression.Function -> written.name.lowercase() in LIST_PASSING && written.arguments.any(::passesValue)
+            is Expression.Case -> (written.alternatives.map { it.second } + listOfNotNull(written.otherwise)).any(::passesValue)
             else -> false
         }
 
@@ -9548,14 +9590,14 @@ abstract class SqlCypherCompiler(
 
         /**
          * `toString` of the JSON [x], bound once, of a kind the statement leaves open ([openKind]), whose text is [worked] where
-         * it is no list or map: a list as Neo4j writes one, item by item as it runs ([listText]), where it gave the store's JSON
+         * it is no list or map: a list as Neo4j writes one, by the store's function ([listTextOf]), where it gave the store's JSON
          * text; a map, but for a temporal value's tag, a failure by name, as its keys aren't known here
          * (liberation-data/drivine-cypher-spec#297, #301 for the map's text). [x] is the one value [worked] reads, so a value an
          * item's name stands for is written once (#338's multiplier). The failure reads [x] as it runs, so a store that works out a
          * constant as it plans the statement, Postgres's cast of a failure's text, doesn't raise it where the value is no map.
          */
         private fun textOfOpen(x: String, worked: String): String =
-            "CASE WHEN ${typeOf(x)} = 'array' THEN ${scalar(listText(x, 1))} WHEN ${typeOf(x)} = 'object' AND ${tagKind(x)} IS NULL " +
+            "CASE WHEN ${isArray(x)} THEN ${scalar(listTextOf(x))} WHEN ${typeOf(x)} = 'object' AND ${tagKind(x)} IS NULL " +
                 "THEN ${scalar("('' || ${textFailure(TEXT_OF_MAP_HELD, "CASE WHEN ${typeOf(x)} = 'object' THEN ${literal("a map")} END")})")} ELSE $worked END"
 
         /**
@@ -9601,15 +9643,25 @@ abstract class SqlCypherCompiler(
 
         /**
          * The text of the item [json] of a list or a map read as the statement runs, [depth] lists deep: as `toString` writes a
-         * number or a truth value, a text as it is, null (JSON's or a missing key) as `null`, and a list as [listText] writes it.
-         * A map, or a temporal value, is a failure by name, as its text is not known here, and so is a list deeper than
-         * [TEXT_DEPTH].
+         * number or a truth value, a text as it is, null (JSON's or a missing key) as `null`, a temporal value's tag as its text,
+         * as Neo4j writes one in a list (drivine-cypher-spec#346), and a list as [listText] writes it. A map is a failure by name,
+         * as its keys are not known here (#301), and so is a list deeper than [TEXT_DEPTH].
          */
         private fun itemText(json: String, depth: Int): String = shared(json) { (x) ->
             val list = if (depth < TEXT_DEPTH) listText(x, depth + 1) else textFailing(TEXT_OF_HELD, "a list $TEXT_DEPTH deep", x)
             "CASE COALESCE(${typeOf(x)}, 'null') WHEN 'null' THEN 'null' WHEN 'string' THEN ${wholeText(x)} WHEN 'array' THEN $list " +
-                "WHEN 'object' THEN ${textFailing(TEXT_OF_HELD, "a map", x)} ELSE ${text(function("tostring", x)!!)} END"
+                "WHEN 'object' THEN CASE WHEN ${tagKind(x)} IS NOT NULL THEN ${tagText(x)} ELSE ${textFailing(TEXT_OF_HELD, "a map", x)} END " +
+                "ELSE ${text(function("tostring", x)!!)} END"
         }
+
+        /**
+         * The text of the JSON list [json], not null, as `toString()` writes it: by the store's function where it keeps one
+         * ([storedListText]), whose body is [listText]'s, and else written out here, item by item as it runs.
+         */
+        fun listTextOf(json: String): String = storedListText(json) ?: listText(json, 1)
+
+        /** [listText] of the JSON list [json], written out here: the body of the store's function ([listTextBody]). */
+        fun writtenListText(json: String): String = listText(json, 1)
 
         /** The text of the JSON list [json], not null, read item by item as the statement runs, as [itemText] writes each. */
         private fun listText(json: String, depth: Int): String {
@@ -10132,7 +10184,7 @@ abstract class SqlCypherCompiler(
          * What `toString()` of a list or a map fails with, as it runs, where it holds what its text is not known of here: see
          * `itemText`. What it holds follows.
          */
-        const val TEXT_OF_HELD = "toString() of a list or a map that holds a map read as the statement runs, a temporal value or a list nested deeper is not compiled to SQL yet: it holds"
+        const val TEXT_OF_HELD = SqliteCypherValues.LIST_TEXT_HELD
 
         /**
          * What a temporal function fails with, as it runs, of a map read as the statement runs, which it is not compiled to
@@ -10168,8 +10220,8 @@ abstract class SqlCypherCompiler(
             rank(a[at]).compareTo(rank(b[at]))
         }
 
-        /** How many lists deep `toString()` writes a list read as the statement runs: see `itemText`. */
-        const val TEXT_DEPTH = 3
+        /** How many lists deep `toString()` writes a list read as the statement runs: see `itemText`, and SQLite's host function. */
+        const val TEXT_DEPTH = SqliteCypherValues.LIST_TEXT_DEPTH
 
         /** What `toInteger()` of a list fails with as the statement runs, before the kind of JSON the list is, as Neo4j fails it (drivine4j#420). */
         const val INTEGER_OF_LIST = "toInteger() takes a truth value, an integer, a float or a text, not a list, as in Neo4j. Its JSON is an"

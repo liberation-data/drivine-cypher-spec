@@ -442,6 +442,16 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     /** The store's function [flatListKey] calls. */
     private val storedListKey = PostgresDdl.listKeyName(graph)
 
+    /**
+     * A list's text, as `toString()` writes it, by the store's function (`PostgresDdl.listText`), whose body is the compiler's
+     * own ([listTextBody]): written out where it is read, it cost every `toString()` of a property some 5,000 characters
+     * (drivine-cypher-spec#346).
+     */
+    override fun storedListText(x: String) = "$storedListText($x)"
+
+    /** The store's function [storedListText] calls. */
+    private val storedListText = PostgresDdl.listTextName(graph)
+
     /** The query [flatListKey]'s function gives, of the list [list]: its body, as `PostgresDdl.listKey` makes it. */
     internal fun flatListKeyBody(list: String) =
         "SELECT COALESCE(string_agg('[' || ${itemRank("fe.item")} || ', ' || CASE jsonb_typeof(fe.item) " +
