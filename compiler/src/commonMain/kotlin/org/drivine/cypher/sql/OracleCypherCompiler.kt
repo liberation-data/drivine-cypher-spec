@@ -307,8 +307,7 @@ class OracleCypherCompiler(
      * any value that is no number ([doubleKey]), tells: a number is ordered by its keys alone, so two numbers they find equal
      * tie, as in Neo4j, and a term after them decides. Ordered by its JSON too, the integer 2^53 came before the float 2^53,
      * which Oracle's JSON compares through a `NUMBER` it reads as 9007199254740993, and so before a later term was read
-     * (drivine-cypher-spec#547); -0.0 and 0, which a double finds equal, were ordered apart too. Of a column a query carries,
-     * the double is a column too, and nothing is read again.
+     * (drivine-cypher-spec#547). Of a column a query carries, the double is a column too, and nothing is read again.
      */
     private fun notNumbered(value: String, keys: List<String>) = if (keys.isEmpty()) value else "CASE WHEN ${keys[0]} IS NULL THEN $value END"
 
@@ -323,8 +322,7 @@ class OracleCypherCompiler(
     private fun numberOrder(keys: List<String>): List<String> {
         if (keys.isEmpty()) return keys
         val (d, n) = keys
-        return if (COLUMN_KEY.matches(d) && COLUMN_KEY.matches(n)) listOf(d, exactOf(n, d))
-            else listOf(d, exactOf(n, d))
+        return listOf(d, exactOf(n, d))
     }
 
     /** Oracle groups by no subquery, so the value is not bound in one, as [nullIfJsonNull] binds a long one: it is read twice. */
@@ -3165,9 +3163,6 @@ class OracleCypherCompiler(
 
         /** What a property as [propertyOf] reads it starts with, its path's start, and what it ends with, its path's closing quote: see [propertyRead]. */
         private const val READ_HEAD = "JSON_QUERY("
-
-        /** A column a query carries, `p2.s1k1`: see [numberOrder]. */
-        private val COLUMN_KEY = Regex("""[A-Za-z_]\w*\.\w+""")
 
         /** An id as `id()` and `elementId()` give it, `JSON_SCALAR` of a node's or a relationship's key column: see [idColumn]. */
         private val ID_COLUMN = Regex("""JSON_SCALAR\(([A-Za-z_]\w*\.(?:\w+_)?(?:nid|eid))\)""")
