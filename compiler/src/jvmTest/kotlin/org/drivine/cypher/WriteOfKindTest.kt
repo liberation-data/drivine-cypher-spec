@@ -336,6 +336,11 @@ class WriteOfKindTest {
                     "[[1,5,[1,1],2], [2,7,[1,1],2]]",
                     store.run("${write}CALL { WITH o, x UNWIND range(1, 2) AS i RETURN sum(i + o) AS s, collect(x.v) AS xs, count(o) AS n } RETURN o, s, xs, n ORDER BY o", typed = typed),
                 )
+                // An order of the CALL's rows by arithmetic over its aggregates, which the compiler looks at the same way.
+                assertEquals(
+                    "[[1,2], [2,2]]",
+                    store.run("${write}CALL { WITH o, x UNWIND range(1, 2) AS i RETURN count(*) AS c ORDER BY c + sum(x.v + i) } RETURN o, c ORDER BY o", typed = typed),
+                )
             }
             assertEquals("[[1,1], [2,2]]", store.run("CREATE (x:CyCallWrite {v: 1}) WITH x UNWIND [[1], [2]] AS o CALL { WITH o, x UNWIND [0, 0] AS i RETURN collect(o[i]) AS s } RETURN s"))
             assertEquals("[[1,[\"2024-01-01\"]]]", store.run("CREATE (x:CyCallWrite {v: 1}) WITH x UNWIND [1] AS o CALL { WITH o UNWIND ['2024-01-01'] AS t RETURN collect(toString(date(t))) AS ds } RETURN o, ds"))
@@ -344,6 +349,7 @@ class WriteOfKindTest {
             "MATCH (n:T) CALL { WITH n UNWIND [1, 2] AS i RETURN sum(n.b + i) AS s } SET n.z = s",
             "MATCH (n:T) CALL { WITH n UNWIND [1, 2] AS i RETURN collect(date(n.l)) AS s } SET n.z = size(s)",
             "MATCH (n:T) CALL { WITH n UNWIND [1, 2] AS i RETURN collect(n.d - i) AS s } SET n.z = size(s)",
+            "MATCH (n:T) CALL { WITH n UNWIND [1, 2] AS i RETURN count(*) AS c ORDER BY c + sum(n.b + i) } SET n.z = c",
         ).forEach { cypher ->
             val (given, left) = written(cypher)
             assertContains(given, "fails:", message = cypher)
