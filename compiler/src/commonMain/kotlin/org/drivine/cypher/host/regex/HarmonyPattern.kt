@@ -8,11 +8,31 @@ package org.drivine.cypher.host.regex
  */
 internal class HarmonyPattern(java: String) : JavaPattern {
 
+    private companion object {
+        /**
+         * The most of Harmony's nodes, each lookahead's counted again, that a match not repeating a group may pass and run
+         * outside [withinStack]: on wasm some 210 bytes of stack a node at most (measured, #320), so 210 KB of the 984 KB
+         * Node gives.
+         */
+        const val SHALLOW_PATH = 1_000L
+    }
+
     private val rewritten = HarmonyRewrite.rewritten(java)
 
-    private val regex = StackRoom.check(StackRoom.reserve(rewritten.path)).let { Regex(rewritten.text) }
+    private val regex = StackRoom.check(StackRoom.reserve(rewritten.path)).let { withinStack { Regex(rewritten.text) } }
 
-    override fun find(text: String): List<String?>? = find(text, 0)?.let { groups(it).map { group -> group?.value } }
+    /**
+     * Whether a match may take more of the stack than a host's is sure to have: where the pattern repeats a group, which
+     * takes the stack again for each repetition, so for a longer text more ([HarmonyRewrite.Rewritten.deepens]), or where
+     * its path is long. Only such a match is run [withinStack], which costs a call about 0.9 µs on wasm: of the patterns
+     * the compiler and a full-text search write, only `Patterns.BACKREFERENCE` repeats a group, matched over a pattern
+     * worked out as a statement runs (DrivinePatternsTest).
+     */
+    internal val deep = rewritten.deepens || rewritten.path.toLong() * (rewritten.scans + 1) > SHALLOW_PATH
+
+    private inline fun <T> matching(crossinline block: () -> T): T = if (deep) withinStack { block() } else block()
+
+    override fun find(text: String): List<String?>? = matching { find(text, 0)?.let { groups(it).map { group -> group?.value } } }
 
     /** The match's groups, Java's alone: without the groups the rewrite adds ([HarmonyRewrite.Rewritten.hidden]). */
     private fun groups(match: MatchResult): List<MatchGroup?> =
@@ -59,14 +79,16 @@ internal class HarmonyPattern(java: String) : JavaPattern {
         override fun toString(): String = text.toString().let { it.substring(0, at) + '\u0000' + it.substring(at + 1) }
     }
 
-    override fun count(text: String): Int = matches(text).count()
+    override fun count(text: String): Int = matching { matches(text).count() }
 
     /**
      * As Java's `Matcher.replaceAll`: each match's replacement read as `appendExpandedReplacement` reads it. Not Kotlin's
      * `Regex.replace`, which on Kotlin/Native and Kotlin/Wasm drops an empty match at the text's end after a match that ends
      * there (`x*` in "ux": Java's `<>u<><>`, theirs `<>u<>`) in Kotlin 2.2.20; and whose replacement is not Java's.
      */
-    override fun replaceAll(text: String, replacement: String): String {
+    override fun replaceAll(text: String, replacement: String): String = matching { replacedAll(text, replacement) }
+
+    private fun replacedAll(text: String, replacement: String): String {
         val out = StringBuilder()
         var at = 0
         var any = false
@@ -141,8 +163,8 @@ internal class HarmonyPattern(java: String) : JavaPattern {
  * characters on a 1 MiB stack, 73,000 on 8 MiB); on Kotlin/Native an overflow is a crash that ends the host's process. So
  * on Kotlin/Native the engine compiles a pattern only where the thread has the stack left for the pattern's longest path
  * ([HarmonyRewrite.Rewritten.path]), and reads the text through [guarded], which checks the stack left as it reads; each
- * throws [StackRoomException] where there isn't. The JVM, where the tests run the rewrite, and wasm, whose overflow is an
- * error the host's JavaScript catches, check nothing.
+ * throws [StackRoomException] where there isn't. The JVM, where the tests run the rewrite, and wasm, whose stack can't be
+ * read, check nothing: on wasm a match that may overflow is run [withinStack], which refuses it by name.
  */
 internal object StackRoom {
 
@@ -201,6 +223,13 @@ internal class StackRoomException : IllegalStateException(
     "the regular expression takes more of this thread's stack than is left on this platform, as Java's overflows its own: " +
         "repeat a group over fewer characters, or give the pattern fewer groups, nested less deeply.",
 )
+
+/**
+ * [block], which runs kotlin.text.Regex's engine: on Kotlin/Wasm, where the engine overflowing the JavaScript stack is a
+ * `RangeError` no Kotlin code catches, through JavaScript that catches it and throws [StackRoomException] instead, so the
+ * statement fails by name, as on Kotlin/Native, at the stack the host gives (drivine-cypher-spec#320). [block] itself elsewhere.
+ */
+internal expect fun <T> withinStack(block: () -> T): T
 
 /** The lowest address of this thread's stack: 0 where nothing is checked ([StackRoom]), on the JVM and wasm. */
 internal expect fun stackLow(): Long

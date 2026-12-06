@@ -8,7 +8,8 @@ import org.drivine.cypher.json.TemporalValue
  * from the store, a tag whose kind the statement doesn't know (drivine4j#418). A compiled statement calls it where a side may
  * be such a tag (`SqlCypherCompiler.temporalRefused`): `<function>(operator, x, y)`, the operator as `+`, `-`, `*` or `/`, and
  * x and y as the JSON they are. It gives the tag the arithmetic makes, and fails by name for a pair of kinds Cypher doesn't add
- * or take away, as Neo4j does (`date + date`).
+ * or take away, as Neo4j does (`date + date`). A statement calls it for such a pair only where it writes and no test of the
+ * row's kinds is gathered: one that only reads gives null for it, and one that writes fails it first (drivine-cypher-spec#455).
  *
  * Its body on Postgres and Oracle is the compiler's own temporal arithmetic: for each pair of kinds, the statement it compiles
  * for `$x <op> $y` where x and y are given as values of those kinds, read over the function's arguments. A statement whose

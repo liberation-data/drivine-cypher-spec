@@ -61,6 +61,34 @@ a host tells it from a text (liberation-data/drivine-cypher-spec#483). A path is
 comes back as its properties (#164). Each library decodes the rows itself. Untyped, a statement compiles byte for byte
 as it did before, and the corpus checks that.
 
+### Long constant literals
+
+A list or a map literal that is constant (texts, truth values and numbers, in lists and maps, and no null) and holds
+16 of them or more (`Parameters.BOUND_LITERAL_LEAVES`) is bound as a parameter of its own, `_cyl_<n>`, rather than
+written into the SQL (liberation-data/drivine4j#955). Statements that differ only in such a literal, as an export's
+batches do, are then one SQL text, which the store parses once: replaying a 7.9 MB export on Oracle in one session parsed
+each batch anew and ran out of the session's memory (ORA-04036) before. Postgres reads it as `json`, which keeps its keys'
+order; Oracle as `JSON(…)`, `EXTENDED` where it holds a float; SQLite as the text bound. In a statement that writes it is an
+entry of `_cy_params` beside the caller's parameters, whose names it keeps clear of; on Postgres it is read from that
+`jsonb` there, which orders a map's keys its own way. The same literal is bound once.
+
+These are written into the SQL as before:
+
+- A literal holding a null: compared (`IN`, `=`), its items are written out one by one whatever is bound, as Cypher's null
+  in a comparison needs, so binding it would not make it one SQL text.
+- One holding the least whole number, `-9223372036854775808`, or a negative zero, `-0.0`, which each store's literal writes
+  apart from their JSON text.
+- A map literal that gives a key twice, which its JSON text would hold once.
+- A literal within another list or map literal: only the outermost is bound. Bound on its own within one that isn't
+  constant, `{b: 1}` in `[{a: null}, {b: 1}]` failed on Oracle with ORA-00979 under a group by the item unwound, and the small
+  items of a long list, each bound, made a statement twelve times as slow there.
+- One in the step of Oracle's `reduce()`, a function the query declares, which is given its values as a map and reads no bind.
+- One in a fragment, whose parameters a library names apart from another fragment's, where a bound literal's name is the
+  compiler's own and two fragments of one statement would bind the same name.
+
+A host turns it off with `bindLiterals: false` (`GraphOptions.bindLiterals`), and every
+literal is written into the SQL.
+
 ### drivine4j's own calls
 
 drivine4j calls more of the module than the API above: the compiler classes themselves, the parts of its own SQL
@@ -112,7 +140,8 @@ JavaScript registers each as a call of the module's own, rather than keeping a c
 `store` is `postgres`, `oracle` or `sqlite`. `graph` has the graph's `name`; the rest of it is Oracle's, and may be left
 out: `nullsEqualStored`, `eraStored` and `temporalArithmeticStored` (true where left out), `indexedProperties`, `oracleRowsAsText`, `oracleReencodeJson` and
 `oracleReadsAsText` (false where left out, see [Oracle's rows as text](#oracles-rows-as-text),
-[Oracle's documents encoded again](#oracles-documents-encoded-again) and [Oracle's reads as text](#oracles-reads-as-text)).
+[Oracle's documents encoded again](#oracles-documents-encoded-again) and [Oracle's reads as text](#oracles-reads-as-text)). On every store, `bindLiterals`, true
+where left out, binds a long constant literal as a parameter: see [Long constant literals](#long-constant-literals).
 `indexedProperties` lists the graph's labelled indexes, a range index's or a uniqueness constraint's over one property, each
 as `[label, property]`, or `[label, property, kind]` with its kind, `"range"` or `"unique"`, as the store's catalog records it;
 a property with both is given twice, once with each (`GraphOptions.indexKinds`). On Oracle a lookup by the property then
@@ -127,7 +156,8 @@ relationships tagged and for the columns: see [Columns and typed rows](#columns-
 
 - `{"sql": …, "parameters": {…}, "setup": […], "warnings": […], "nonFinite": false}`, and on Oracle
   `"storedFunctions": {"nullsEqual": …, "era": …, "temporalArithmetic": …}`. Run `setup` first (on Postgres, the function a statement that
-  writes is), then `sql`, binding `parameters`. `nonFinite` says NaN or an infinity may come back in the rows as
+  writes is), then `sql`, binding `parameters`, each as given: the compiler names them, and binds some of its own, a long
+  constant literal's `_cyl_<n>` among them (see [Long constant literals](#long-constant-literals)). `nonFinite` says NaN or an infinity may come back in the rows as
   `{"$numberDouble": "NaN"}`. `storedFunctions` says which of the graph's stored functions the statement calls: a store
   without them is compiled for again with `nullsEqualStored`, `eraStored` or `temporalArithmeticStored` false.
   With `typed`, it has `"columns"` too: `[{"name": "p", "kind": "node"}, …]`.
@@ -1094,7 +1124,18 @@ stack than is left on this platform, …`). Measured on macOS arm64's release li
 over 29,694 characters on the main thread's 8 MiB, where it crashed from 29,772, and 818 on a Python thread of 512 KiB,
 where it crashed from 949; groups nested 12,200 deep crashed compiling on 8 MiB, and are refused from 7,800; 20,300 nodes
 in a row (`a?` …) crashed, and are refused from 8,200.
-Kotlin/Wasm's overflow is a `RangeError` its host's JavaScript catches, and isn't checked.
+On Kotlin/Wasm, whose stack can't be read, an overflow is a `RangeError` (an `InternalError` on Firefox) that unwinds
+the wasm's frames, which no Kotlin code catches, and so it failed the host's call with the engine's error (#320). So a
+match that may take more stack than a host surely has, of a pattern that repeats a group, or whose path passes more than
+1,000 of Harmony's nodes, is run through a JavaScript function that catches the overflow (`withinStack`), and fails by
+name as on Kotlin/Native, at the stack the host gives, which costs a call about 0.9 µs: of the patterns the compiler and
+a full-text search write, only the one that finds a backreference in a pattern worked out as a statement runs is such a
+one. Node gives 984 KB, where Harmony takes up to about 210 bytes a node a character: `(a|b)*` answers over about 1,800
+characters there, `(aB)+` over about 3,600 (each a little more or less as the host's own frames and the engine's tier of
+the wasm take). A host that matches a group repeated over longer texts runs Node with a larger stack, `node
+--stack-size=4000` (in KB) within the thread's own (8 MiB on macOS and Linux; 1 MiB on Windows, where it can't be raised
+so), as the module's wasm tests run, where `(aB)+` answers over `host.yaml`'s 5,000 characters (2,500 repetitions); a
+browser's stack can't be raised. Past it the call fails by name, the stack's limit alone, never another answer.
 The compiler's own readings of the SQL it writes, or a store gives back, use no regex over a quoted text: each key,
 literal and label is read by a loop (`SqlText.scanQuoted`), so none overflows the stack however long it is, or however
 many quotes or backslashes it holds (drivine-cypher-spec#258).

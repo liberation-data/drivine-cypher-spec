@@ -48,6 +48,18 @@ cases:
       - cypher: "MATCH (p:Person) WHERE p.name IN ['Carrie', 'Hugo'] RETURN p.name ORDER BY p.name"
         rows: ["Carrie", "Hugo"]
 
+  - name: "A long constant list"
+    description: "A constant list of 16 values or more, which the SQL stores bind as a parameter (drivine4j#955), is read as the list written: by IN, unwound, or compared whole."
+    steps:
+      - cypher: "MATCH (p:Person) WHERE p.born IN [1950, 1951, 1952, 1953, 1954, 1955, 1956, 1957, 1958, 1959, 1960, 1961, 1962, 1963, 1964, 1965, 1966, 1967, 1968, 1969] RETURN p.name ORDER BY p.name"
+        rows: ["Carrie", "Keanu", "Laurence"]
+      - cypher: "UNWIND [1950, 1951, 1952, 1953, 1954, 1955, 1956, 1957, 1958, 1959, 1960, 1961, 1962, 1963, 1964, 1965, 1966, 1967, 1968, 1969] AS y MATCH (p:Person {born: y}) RETURN p.name ORDER BY p.name"
+        rows: ["Carrie", "Keanu", "Laurence"]
+      - cypher: "MATCH (m:Movie) WHERE m.title IN ['The Matrix', 'Johnny Mnemonic', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n'] RETURN m.title ORDER BY m.title"
+        rows: ["Johnny Mnemonic", "The Matrix"]
+      - cypher: "RETURN [1950, 1951, 1952, 1953, 1954, 1955, 1956, 1957, 1958, 1959, 1960, 1961, 1962, 1963, 1964, 1965, 1966, 1967, 1968, 1969] = [1950, 1951, 1952, 1953, 1954, 1955, 1956, 1957, 1958, 1959, 1960, 1961, 1962, 1963, 1964, 1965, 1966, 1967, 1968, 1969] AS same, size([1950, 1951, 1952, 1953, 1954, 1955, 1956, 1957, 1958, 1959, 1960, 1961, 1962, 1963, 1964, 1965, 1966, 1967, 1968, 1969]) AS n"
+        rows: [[true, 20]]
+
   - name: "Whole number equals its float"
     description: "1964 equals 1964.0, in a pattern, a WHERE, an IN, a range or a RETURN, written or a parameter."
     steps:
@@ -248,6 +260,11 @@ cases:
       - cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN { zebra: p.name, apple: p.born, mango: 'm' }"
         keyOrder: true
         rows: [{zebra: "Keanu", apple: 1964, mango: "m"}]
+      - note: "A constant map of 16 values or more is bound as a parameter on Postgres and SQLite (drivine4j#955), and keeps its keys in order too. Neo4j (2026.10.1) and Oracle give a map of 16 keys in an order of their own, on Oracle bound or written into the SQL alike."
+        only: [postgres, sqlite]
+        cypher: "RETURN {zebra: 1, apple: 2, mango: 3, kiwi: 4, fig: 5, date: 6, banana: 7, cherry: 8, lime: 9, grape: 10, pear: 11, plum: 12, peach: 13, lemon: 14, melon: 15, olive: 16}"
+        keyOrder: true
+        rows: [{zebra: 1, apple: 2, mango: 3, kiwi: 4, fig: 5, date: 6, banana: 7, cherry: 8, lime: 9, grape: 10, pear: 11, plum: 12, peach: 13, lemon: 14, melon: 15, olive: 16}]
 
   - name: "Pattern comprehension view"
     description: "A pattern comprehension with a map projection reads a nested view in one statement."
@@ -6500,6 +6517,10 @@ cases:
       - cypher: "UNWIND [{a: null}, {b: 1}, {a: 1}] AS x RETURN x.a AS a, count(*) AS c ORDER BY a"
         only: [neo4j, sql]
         rows: [[1, 1], [null, 2]]
+      - note: "A constant map of 16 values within a list that isn't constant is written as the list is, not bound on its own as a long constant is (drivine4j#955): bound so, Oracle read the item's key in the group apart from the bound map's (ORA-00979)."
+        cypher: "UNWIND [{a: null}, {b: 1, c: 2, d: 3, e: 4, f: 5, g: 6, h: 7, i: 8, j: 9, k: 10, l: 11, m: 12, n: 13, o: 14, p: 15, q: 16}] AS x RETURN x.a, count(*)"
+        only: [neo4j, sql]
+        rows: [[null, 2]]
       - cypher: "UNWIND [{a: null}, {b: 1}] AS x WITH x.a AS a, count(*) AS c RETURN a, c"
         only: [neo4j, sql]
         rows: [[null, 2]]
@@ -8124,7 +8145,7 @@ cases:
         rows: [["NaN", "Infinity", "-Infinity"]]
 
   - name: "A truth value put together with a text or a list"
-    description: "+ puts a truth value together with a text, as its text, and with a list, as an item, as Neo4j 2026.10.2 gives each; with null it is null. The SQL stores gave null for a truth value beside a text (liberation-data/drivine-cypher-spec#341). Beside a number, a truth value or a map Neo4j refuses it as it plans the statement where it knows both kinds, as the SQL stores now do (refusals.yaml's \"Arithmetic of a value that isn't a number\"), and fails as it runs otherwise, as the SQL stores now do where a truth value is read beside a number the statement makes or gives (liberation-data/drivine-cypher-spec#345): they gave null. Read beside a value of a kind left open as well, a truth value still gives null on the SQL stores. The graph engines other than Neo4j are not pinned here."
+    description: "+ puts a truth value together with a text, as its text, and with a list, as an item, as Neo4j 2026.10.2 gives each; with null it is null. The SQL stores gave null for a truth value beside a text (liberation-data/drivine-cypher-spec#341). Beside a number, a truth value or a map Neo4j refuses it as it plans the statement where it knows both kinds, as the SQL stores now do (refusals.yaml's \"Arithmetic of a value that isn't a number\"), and fails as it runs otherwise. A truth value read beside a number the statement makes or gives is null on the SQL stores in a statement that only reads, as Neo4j fails it only for a row its other conditions leave, where a SQL engine orders conditions as it likes, so a failure failed statements Neo4j runs for rows they exclude (#455); in a statement that writes it fails the statement, as Neo4j fails it (writes.yaml, \"A stored truth value beside a number\"; #345). Read beside a value of a kind left open as well, a truth value gives null on the SQL stores. The graph engines other than Neo4j are not pinned here."
     steps:
       - only: [neo4j, sql]
         cypher: "RETURN 'a' + true"
@@ -8151,18 +8172,28 @@ cases:
         cypher: "UNWIND $l AS b RETURN 'a' + b"
         parameters: {l: [true]}
         rows: ["atrue"]
-      - note: "Read beside a number, a truth value fails the statement, on Neo4j as it plans it or as it runs, and on the SQL stores as it runs, where they gave null (liberation-data/drivine-cypher-spec#345). They test the side read alone: #341's test of each side's kind in every + made a sum of sums too long."
-        only: [neo4j, sql]
+      - note: "Read beside a number, a truth value fails the statement on Neo4j, as it plans it or as it runs. The SQL stores give null in a statement that only reads (#455). They test the side read alone: #341's test of each side's kind in every + made a sum of sums too long."
+        only: [neo4j]
         cypher: "UNWIND $l AS b RETURN b + 1"
         parameters: {l: [true]}
         error: true
-      - only: [neo4j, sql]
+      - only: [sql]
+        cypher: "UNWIND $l AS b RETURN b + 1"
+        parameters: {l: [true]}
+        rows: [null]
+      - only: [neo4j]
         cypher: "WITH collect(true) AS l RETURN l[0] - 1"
         error: true
+      - only: [sql]
+        cypher: "WITH collect(true) AS l RETURN l[0] - 1"
+        rows: [null]
       - note: "Of items of two kinds, Neo4j fails as it runs: Cannot add `Boolean` and `Long`."
-        only: [neo4j, sql]
+        only: [neo4j]
         cypher: "UNWIND [1, true] AS b RETURN b + 1"
         error: true
+      - only: [sql]
+        cypher: "UNWIND [1, true] AS b RETURN b + 1"
+        rows: [2, null]
       - only: [neo4j, sql]
         cypher: "UNWIND [null] AS b RETURN b + 1"
         rows: [null]
@@ -8170,19 +8201,19 @@ cases:
         only: [sql]
         cypher: "UNWIND $l AS b RETURN 1.5 + b"
         parameters: {l: [true]}
-        error: true
+        rows: [null]
       - only: [sql]
         cypher: "UNWIND $l AS b RETURN b * 2"
         parameters: {l: [false]}
-        error: true
+        rows: [null]
       - only: [sql]
         cypher: "UNWIND $l AS b RETURN 2 / b"
         parameters: {l: [true]}
-        error: true
+        rows: [null]
       - only: [sql]
         cypher: "RETURN $m.b + 1"
         parameters: {m: {b: true}}
-        error: true
+        rows: [null]
       - note: "A number or null read beside a number is added as before."
         only: [sql]
         cypher: "UNWIND $l AS b RETURN b + 1"

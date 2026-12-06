@@ -41,6 +41,15 @@ class DrivinePatternsTest {
     }
 
     @Test
+    fun `of the patterns the compiler and a full-text search give only BACKREFERENCE is matched through wasm's stack trampoline`() {
+        // HarmonyPattern.deep: a pattern that isn't deep is matched outside withinStack, which costs a call about 0.9 µs on wasm (#320).
+        val deep = (DrivinePatterns.compiler.toList() + DrivinePatterns.search.toList())
+            .filter { (_, pattern) -> HarmonyPattern(JavaPatterns.java(pattern)).deep }
+        assertEquals(listOf("BACKREFERENCE" to Patterns.BACKREFERENCE), deep)
+        assertTrue(HarmonyPattern("(a|b)*").deep && HarmonyPattern("a?".repeat(1_001)).deep && !HarmonyPattern("a?".repeat(400)).deep)
+    }
+
+    @Test
     fun `a full-text search's term looking ahead counts each occurrence`() {
         val term = TextQuery.lookingAhead(TextQuery.parse("kiwi").scored.single())
         assertEquals(3, JavaPatterns.of(term).count("kiwi kiwi,kiwi kiwis akiwi"))

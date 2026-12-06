@@ -20,4 +20,10 @@ answer is the SQL and how to read its rows, or why the statement is refused. The
 
 The Wasm module is read and started on the first `compile`, not on `require`.
 
+`regexp` and the other regular expression host functions (`hostCall`) match a pattern that repeats a group within Node's
+JavaScript stack: past it a call fails by name ("the regular expression takes more of this thread's stack than is left on
+this platform …"), never with another answer. Node's 984 KB holds `(aB)+` over some 3,600 characters; a host that matches
+such patterns over longer texts runs Node with more, `node --stack-size=4000`, within its thread's stack (8 MiB on macOS
+and Linux). See the module's README, "The stack".
+
 Apache License 2.0.

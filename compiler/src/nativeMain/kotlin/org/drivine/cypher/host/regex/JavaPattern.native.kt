@@ -40,3 +40,6 @@ internal actual fun stackHere(): Long = drivine_stack_here().toLong()
 /** Measured: see README.md, "Regular expressions". A debug binary's frames are about five times a release's. */
 @OptIn(ExperimentalNativeApi::class)
 internal actual fun stackBytesPerNode(): Long = if (Platform.isDebugBinary) 4096 else 1024
+
+/** [block] itself: [StackRoom] checks the stack left on Kotlin/Native. */
+internal actual fun <T> withinStack(block: () -> T): T = block()
