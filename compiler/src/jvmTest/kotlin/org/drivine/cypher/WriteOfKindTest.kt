@@ -240,6 +240,60 @@ class WriteOfKindTest {
     }
 
     @Test
+    fun `arithmetic or date() of a value the row tells is of a kind they take none of fails a write, gathered or as it runs`() {
+        // Null in a statement that only reads (drivine-cypher-spec#455), as ArithmeticOfOpenKindTest and TemporalOfMapTest have it;
+        // a write fails before it writes, by the test gathered of the row, or by name as it runs where nothing gathers it (#493).
+        for (cypher in listOf(
+            "MATCH (n:T) SET n.z = n.b + 1", "MATCH (n:T) SET n.z = 2 * n.b", "MATCH (n:T) SET n.z = date(n.l)", "MATCH (n:T) SET n.z = date(n.k)",
+            "MATCH (n:T) SET n.z = n.d - 1", "MATCH (n:T) SET n.z = n.d + n.d", "MATCH (n:T) SET n.z = n.d * n.k", "MATCH (n:T) SET n.z = n.k / n.d",
+        )) {
+            val (gave, left) = written(cypher)
+            assertTrue(gave.startsWith("fails: "), "$cypher: $gave")
+            assertEquals(kept, left, cypher)
+        }
+        for ((cypher, named) in listOf(
+            "MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | n.b + 1)" to "Arithmetic of a truth value and a number fails",
+            "MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | date(n.l))" to "date() of a list",
+            "MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | n.d - 1)" to org.drivine.cypher.sql.TemporalArithmeticFunction.UNDEFINED,
+        )) {
+            val (gave, left) = written(cypher)
+            assertTrue(gave.contains(named), "$cypher: $gave")
+            assertEquals(kept, left, cypher)
+        }
+    }
+
+    @Test
+    fun `arithmetic of a temporal value the row tells that Cypher works out, or of one beside null, writes as before`() {
+        SqliteStore().use { store ->
+            store.run("CREATE (:T {d: date('2024-01-31'), p: duration('P1D'), k: 2, b: true})")
+            for ((cypher, z) in listOf(
+                "MATCH (n:T) SET n.z = toString(n.d + n.p)" to "\"2024-02-01\"",
+                "MATCH (n:T) SET n.z = toString(n.p + n.d)" to "\"2024-02-01\"",
+                "MATCH (n:T) SET n.z = toString(n.d - n.p)" to "\"2024-01-30\"",
+                "MATCH (n:T) SET n.z = toString(n.p + n.p)" to "\"P2D\"",
+                "MATCH (n:T) SET n.z = toString(n.p - n.p)" to "\"PT0S\"",
+                "MATCH (n:T) SET n.z = toString(n.p * n.k)" to "\"P2D\"",
+                "MATCH (n:T) SET n.z = toString(n.k * n.p)" to "\"P2D\"",
+                "MATCH (n:T) SET n.z = toString(n.p / n.k)" to "\"PT12H\"",
+                // Beside null each is null, as in Neo4j, gathered or reached as it runs.
+                "MATCH (n:T) SET n.z = n.d - n.missing" to "null",
+                "MATCH (n:T) SET n.z = n.missing * n.p" to "null",
+                "MATCH (n:T) SET n.z = n.p / n.missing" to "null",
+                "MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | n.d - n.missing)" to "null",
+                "MATCH (n:T) SET n.z = n.b + toInteger(n.missing)" to "null",
+                "UNWIND [null] AS x MATCH (n:T) SET n.z = n.p * x" to "null",
+                "UNWIND [null] AS x MATCH (n:T) SET n.z = x * n.p" to "null",
+                "UNWIND [null] AS x MATCH (n:T) SET n.z = n.p / x" to "null",
+                "UNWIND [null] AS x MATCH (n:T) SET n.z = n.d - x" to "null",
+                "UNWIND [null] AS x MATCH (n:T) SET n.z = x + n.d" to "null",
+            )) {
+                assertEquals("[]", store.run(cypher), cypher)
+                assertEquals("[$z]", store.run("MATCH (n:T) RETURN n.z").replace(" ", ""), cypher)
+            }
+        }
+    }
+
+    @Test
     fun `a read of another kind that only the row tells is still null`() {
         SqliteStore().use { store ->
             store.run(seed)

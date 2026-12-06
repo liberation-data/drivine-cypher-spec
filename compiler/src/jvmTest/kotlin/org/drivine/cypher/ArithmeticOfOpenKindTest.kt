@@ -140,7 +140,8 @@ class ArithmeticOfOpenKindTest {
         for (cypher in listOf(
             "UNWIND \$l AS m RETURN m.d - 1", "UNWIND \$l AS m RETURN m.d + 1", "UNWIND \$l AS m RETURN 1 + m.at", "UNWIND \$l AS m RETURN m.at + m.at",
             "UNWIND \$l AS m RETURN m.d - m.d", "UNWIND \$l AS m RETURN m.p - m.at", "UNWIND \$l AS m RETURN m.d * 2", "UNWIND \$l AS m RETURN 2 / m.p",
-            "UNWIND \$l AS m RETURN m.d * m.n", "UNWIND \$l AS m RETURN m.p * m.p",
+            "UNWIND \$l AS m RETURN m.d * m.n", "UNWIND \$l AS m RETURN m.p * m.p", "UNWIND \$l AS m RETURN m.p / m.p", "UNWIND \$l AS m RETURN m.n - m.p",
+            "UNWIND \$l AS m RETURN m.p + m.n",
         )) {
             assertEquals("null", sqlite(cypher, l), cypher)
         }
@@ -151,6 +152,8 @@ class ArithmeticOfOpenKindTest {
         assertEquals("{\"\$t\":\"duration\",\"v\":\"PT48H\"}", sqlite("UNWIND \$l AS m RETURN m.n * m.p", l))
         assertEquals("{\"\$t\":\"duration\",\"v\":\"PT12H\"}", sqlite("UNWIND \$l AS m RETURN m.p / m.n", l))
         assertEquals("{\"\$t\":\"duration\",\"v\":\"PT48H\"}", sqlite("UNWIND \$l AS m RETURN m.p + m.p", l))
+        assertEquals("{\"\$t\":\"duration\",\"v\":\"PT0S\"}", sqlite("UNWIND \$l AS m RETURN m.p - m.p", l))
+        assertContains(sqlite("UNWIND \$l AS m RETURN m.at - m.p", l), "\"v\":\"2023-12-31T10:00")
         assertEquals("3", sqlite("UNWIND \$l AS m RETURN m.n + 1", l))
     }
 

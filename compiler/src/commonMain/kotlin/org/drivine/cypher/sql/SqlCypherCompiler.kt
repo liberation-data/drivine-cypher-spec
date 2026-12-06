@@ -7314,8 +7314,10 @@ abstract class SqlCypherCompiler(
                 scalar(textFailure(TEMPORAL_ARITHMETIC, kind))
             }
             // Another pair, `n.d - 1` or two moments added, never reaches the store's function, which fails it: null in a statement
-            // that only reads, and in one that writes it fails the statement, as Neo4j fails it, where the function fails it.
-            val undefined = if (!checking) "NULL" else kindTested(truly("(${tagged(p, q)}) AND NOT (${defined(p, q)})"), "NULL") { worked }
+            // that only reads, and in one that writes it fails the statement, as Neo4j fails it, where the function fails it: beside
+            // null, which the function gives null for, as Neo4j does, nothing fails (`n.d * x` of a null item is no number).
+            val present = "NOT ${isJsonNull(p)} AND NOT ${isJsonNull(q)}"
+            val undefined = if (!checking) "NULL" else kindTested(truly("$present AND (${tagged(p, q)}) AND NOT (${defined(p, q)})"), "NULL") { worked }
             return "CASE WHEN ${defined(x, y)} THEN $worked WHEN ${tagged(x, y)} THEN $undefined ${truth}ELSE ${arithmetic()} END"
         }
 
@@ -10108,7 +10110,8 @@ abstract class SqlCypherCompiler(
 
         /** What a statement that writes fails with where its guard finds a row whose value is of a kind Neo4j fails it for (#493): see guard. */
         const val KIND_ONLY_THE_ROW_TELLS = "A value is of a kind Neo4j fails the statement for, which only the row tells, so the statement writes nothing: " +
-            "a condition that is no truth value, an index or a key of another kind, or a value read as a list that is none (drivine-cypher-spec#493)."
+            "a condition that is no truth value, an index or a key of another kind, a value read as a list that is none, a truth value beside a number " +
+            "in arithmetic, a temporal value of a list, a number or a truth value, or temporal arithmetic Cypher has none of (drivine-cypher-spec#493, #455)."
 
         /** What a list read by a text fails with, before its kind: see mapEntry. */
         const val TEXT_INDEX_OF_LIST = "A list is indexed by an integer, as in Neo4j, not a"
