@@ -365,6 +365,8 @@ tasks.register<Exec>("wasmJsCorpusCheck") {
     // The name the package must have: a package built under another than the release publishes fails the check.
     environment("DRIVINE_NPM_NAME", npmName)
     args(
+        // The stack the wasm tests give Node (above): host.yaml's group repeated 2,500 times overflows Node's 984 KB (#320).
+        "--stack-size=4000",
         layout.projectDirectory.file("check/corpus-node.cjs").asFile.absolutePath,
         layout.buildDirectory.dir("npm").get().asFile.absolutePath,
         oracleDir.get().file("corpus.jsonl").asFile.absolutePath,
