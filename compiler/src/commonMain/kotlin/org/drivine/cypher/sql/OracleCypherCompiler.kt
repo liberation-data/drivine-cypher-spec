@@ -3347,7 +3347,7 @@ class OracleCypherCompiler(
 
         /**
          * A double as extended JSON writes it, `{"${'$'}numberDouble":1E-200}`, its member a JSON number (NaN and the infinities are
-         * texts), as an Oracle regular expression whose group 1 is the number's text: see [valuesEqualFunction].
+         * texts), as an Oracle regular expression whose group 1 is the number's text: see [nullsEqualFunction].
          */
         internal const val DOUBLE_MEMBER = "\\{\"\\\$numberDouble\":\\s*(-?[0-9][0-9.Ee+-]*)\\s*\\}"
 
@@ -3558,7 +3558,7 @@ class OracleCypherCompiler(
          * The lines of `ext`, a function nested in a declared one: the value as extended JSON writes it, a double
          * `{"${'$'}numberDouble": 1E-200}`, its member a JSON number, made a text, `{"${'$'}numberDouble": "1E-200"}`, as NaN's
          * "Nan" and the infinities' "Inf" and "-Inf" are. Parsed as a number, the member would be read through a NUMBER, where
-         * 1E-200 is 0 (#315). No text holds the pattern: its quotes are escaped. [valuesEqualFunction], [listOrderFunction] and
+         * 1E-200 is 0 (#315). No text holds the pattern: its quotes are escaped. [nullsEqualFunction], [listOrderFunction] and
          * [LIST_KEY] parse a value's text through it, never as `JSON_SERIALIZE` writes it.
          */
         private fun extendedText() = listOf(
@@ -3667,28 +3667,21 @@ class OracleCypherCompiler(
         )).joinToString("\n")
 
         /**
-         * The function [name], which compares two JSON values as Cypher compares values that may hold a null: 1 where
-         * they are equal, 0 where they differ, and null where a pair of their items holds a null and no pair differs. It is
-         * [valuesEqualFunction]'s, which reads the two as extended JSON and compares each pair of numbers by its double and
-         * exact key, where this read each as a decimal `NUMBER`, which holds no double nearer 0 than 1e-130 or past 1e126, so
-         * `[1.0e-200, null] = [0, null]` was null where Cypher's is false; and an empty text as one, which `VARCHAR2` reads as
-         * null (spec#537). A query declares it with `WITH FUNCTION` where the store has none; the store keeps it, made with the
-         * graph ([org.drivine.cypher.store.ddl.OracleDdl.functions]), which each library runs from the module, and which is made
+         * The function [name], which compares two JSON values as Cypher compares them, values that may hold a null too (#315):
+         * 1 where they are equal, 0 where they differ, and null where a pair of their items holds a null and no pair differs,
+         * walking the two together with `JSON_ELEMENT_T` at any depth. They are read as extended JSON, as [listOrderFunction]
+         * reads them, so a double is one: two numbers are compared by their doubles, NaN equal to none, and where the doubles are
+         * equal, an integer past 2^53, held as a `NUMBER`, by what tells it from its double, worked out exactly
+         * (`OracleSql.wholeNumber`), as [numbersEqual] compares two; two `NUMBER`s as they are, which is exact. An empty text
+         * is one, where `VARCHAR2` reads it as null. The store's read each number as a decimal `NUMBER`, which holds no double
+         * nearer 0 than 1e-130 or past 1e126, so `[1.0e-200, null] = [0, null]` was null where Cypher's is false (spec#537).
+         *
+         * A query declares it with `WITH FUNCTION` where the store has none; the store keeps it, made with the graph
+         * ([org.drivine.cypher.store.ddl.OracleDdl.functions]), which each library runs from the module, and which is made
          * again where its body has changed (its version, `-- drivine:<hash>`), so a store made before this compares so too.
          */
         @DrivineInternalApi
-        fun nullsEqualFunction(name: String): String = valuesEqualFunction(name)
-
-        /**
-         * The function [name], which compares two JSON values as Cypher compares them (#315): 1 where they are equal, 0 where
-         * they differ, and null where a pair of their items holds a null and no pair differs, walking the two together with
-         * `JSON_ELEMENT_T` at any depth. They are read as extended JSON, as [listOrderFunction]
-         * reads them, so a double is one: two numbers are compared by their doubles, NaN equal to none, and where the doubles are
-         * equal, an integer past 2^53, held as a `NUMBER`, by what tells it from its double, worked out exactly
-         * (`OracleSql.wholeNumber`), as [numbersEqual] compares two; two `NUMBER`s as they are, which is exact. It is the body of
-         * [nullsEqualFunction], which the store keeps and a query declares where the store has none (spec#537).
-         */
-        internal fun valuesEqualFunction(name: String): String = (listOf(
+        fun nullsEqualFunction(name: String): String = (listOf(
             "FUNCTION $name(cy_x JSON, cy_y JSON) RETURN NUMBER IS",
         ) + extendedText() + listOf(
             // The double, read from the text its member holds (see ext), NaN "Nan" and the infinities "Inf" and "-Inf"; null for any other value.

@@ -453,7 +453,7 @@ class OracleNumberKeysTest {
         // On Oracle, extended JSON writes a double as {"$numberDouble":1E-200}, its member a JSON number: parsed as one, the
         // member was read through a NUMBER, where 1E-200 is 0, and [1.0e-200] = [0] was true (#315). The function makes the
         // member a text before it parses the value, and reads the double from that text.
-        val function = OracleCypherCompiler.valuesEqualFunction("cy_values_equal")
+        val function = OracleCypherCompiler.nullsEqualFunction("cy_nulls_equal")
         val ext = "RETURN REGEXP_REPLACE(JSON_SERIALIZE(v RETURNING CLOB EXTENDED), " +
             "'\\{\"\\${'$'}numberDouble\":\\s*(-?[0-9][0-9.Ee+-]*)\\s*\\}', '{\"${'$'}numberDouble\":\"\\1\"}');"
         assertTrue(ext in function, function)
@@ -505,7 +505,7 @@ class OracleNumberKeysTest {
         // Every number in them a decimal, which JSON compares exactly: no test, no function.
         for (cypher in listOf("RETURN [1, 2] = [1, 3]", "RETURN {a: [1]} = {a: [1]}", "RETURN [1, 'a'] <> [1, 'b']")) {
             val sql = compiler.compile(cypher, emptyMap()).sql
-            assertTrue("cy_values_equal" !in sql && "\$numberDouble\"') > 0" !in sql, "$cypher: $sql")
+            assertTrue("nulls_equal" !in sql && "\$numberDouble\"') > 0" !in sql, "$cypher: $sql")
         }
     }
 
@@ -541,7 +541,7 @@ class OracleNumberKeysTest {
             "MATCH (n:N) RETURN toUpper(n.s) = n.t" to emptyMap(),
         )) {
             val sql = compiler.compile(cypher, parameters).sql
-            assertTrue("cy_values_equal" !in sql, "$cypher: $sql")
+            assertTrue("nulls_equal" !in sql, "$cypher: $sql")
         }
     }
 
