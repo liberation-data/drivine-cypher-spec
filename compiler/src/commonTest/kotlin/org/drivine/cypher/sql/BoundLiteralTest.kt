@@ -63,6 +63,10 @@ class BoundLiteralTest {
         assertTrue(compiled(Store.ORACLE, cypher).sql.contains("JSON(\$_cyl_0)"))
         assertTrue(compiled(Store.ORACLE, "RETURN ${(1..leaves).joinToString(", ", "[", "]") { "$it.5" }} AS l").sql.contains("JSON(\$_cyl_0 EXTENDED)"), "a float stays one")
         assertTrue(compiled(Store.SQLITE, cypher).sql.contains("\$_cyl_0"))
+        assertTrue(compiled(Store.POSTGRES, "$cypher UNION ALL RETURN {a: 1} AS m").sql.contains("CAST(\$_cyl_0 AS json)"), "and in a UNION")
+        // Compared, it is made jsonb, as json has no equality.
+        val compared = compiled(Store.POSTGRES, "WITH ${map(leaves)} AS m RETURN m = \$p AS e", mapOf("p" to mapOf("a" to 1L))).sql
+        assertTrue(Regex("CAST\\(\\w+\\.c1 AS jsonb\\) = CAST\\(\\\$_cy_p AS jsonb\\)").containsMatchIn(compared), compared)
     }
 
     @Test
@@ -119,6 +123,8 @@ class BoundLiteralTest {
         stores.forEach { store ->
             assertEquals(emptyMap(), bound(compiled(store, "RETURN ${ints(leaves)} AS b, [null, ${ints(leaves)}] AS a")), "$store")
             assertEquals(emptyMap(), bound(compiled(store, "RETURN [null, ${ints(leaves)}] AS a, ${ints(leaves)} AS b")), "$store")
+            // However deep within it.
+            assertEquals(emptyMap(), bound(compiled(store, "RETURN ${ints(leaves)} AS b, [null, [${ints(leaves)}]] AS a")), "$store")
         }
     }
 
@@ -268,6 +274,10 @@ class BoundLiteralTest {
     fun `no literal is bound in the step of Oracle's reduce as it reads no bind`() {
         val compiled = compiled(Store.ORACLE, "RETURN reduce(s = 0, x IN \$l | s + x + size(${ints(leaves)})) AS r", mapOf("l" to listOf(1L, 2L)))
         assertEquals(emptyMap(), bound(compiled))
+        // Nor one the step writes as a list.
+        val listed = compiled(Store.ORACLE, "RETURN reduce(s = [], x IN \$l | s + ${ints(leaves)}) AS r", mapOf("l" to listOf(1L, 2L)))
+        assertEquals(emptyMap(), bound(listed))
+        assertFalse(listed.sql.contains("_cyl_"), listed.sql)
         // Its list, outside the step, is bound.
         assertEquals(1, bound(compiled(Store.ORACLE, "RETURN reduce(s = 0, x IN ${ints(leaves)} | s + x) AS r")).size)
     }
@@ -311,6 +321,8 @@ class BoundLiteralTest {
         stores.forEach { store ->
             val compiler = CypherCompiler.compiler(store, GraphOptions("g"))
             assertEquals(setOf("_cyl_0"), compiler.compile("RETURN ${ints(leaves)} AS l").parameters.keys, "$store")
+            // A fragment of the same literal, compiled next, binds none.
+            assertEquals(emptyMap(), compiler.condition("n.born IN ${ints(leaves)}", mapOf("n" to FragmentVariable.Node("n_"))).parameters, "$store")
             assertEquals(emptyMap(), compiler.compile("RETURN [${ints(leaves)}, null] AS l").parameters, "$store")
             assertEquals(mapOf("_cyl_0" to ints(leaves, from = 2).replace(" ", "")), compiler.compile("RETURN ${ints(leaves, from = 2)} AS l").parameters, "$store")
             val fragment = compiler.condition("n.born IN ${ints(leaves)}", mapOf("n" to FragmentVariable.Node("n_")))
@@ -326,6 +338,14 @@ class BoundLiteralTest {
             val answer = CypherJson.readTree(CompileJson.compile("{\"store\": \"${store.name.lowercase()}\", \"graph\": {\"name\": \"g\"}, \"cypher\": \"RETURN ${ints(leaves)} AS l\"}"))
             assertEquals(ints(leaves).replace(" ", ""), answer["parameters"]!!["_cyl_0"]!!.textValue(), "$store")
             assertTrue(answer["sql"]!!.textValue()!!.contains("\$_cyl_0"), "$store")
+        }
+    }
+
+    /** A compiler made by its own constructor, as a library's may be, binds them too. */
+    @Test
+    fun `a compiler made by its constructor binds literals`() {
+        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
+            assertEquals(setOf("_cyl_0"), compiler.compile("RETURN ${ints(leaves)} AS l").parameters.keys, "$compiler")
         }
     }
 
