@@ -623,9 +623,11 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
   - `engine`, the store as a stamp names it, and `layout`, the layout a stamp of it records;
   - on a SQL store, `ddl`, the statements that make the graph's tables, indexes and functions, and `ensuring`, the block
     that makes them where the store's version is not the module's (null on SQLite);
-  - on Oracle, `functions` and `versions` (each function's `-- drivine:<hash>`), and `storedFunctions`, `{"probes": {…}, "noFunction": […]}`:
+  - on Oracle, `functions` and `versions` (each function's `-- drivine:<hash>`), and `storedFunctions`, `{"probes": {…}, "functions": {…}, "noFunction": […]}`:
     in `probes`, by each compiler flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`), the statement
-    that finds whether the session may call the functions the flag names, and in `noFunction`, the Oracle error numbers that
+    that finds whether the session may call the functions the flag names (`temporalArithmeticStored`'s calls the function of
+    temporal arithmetic and `<graph>_list_text`, which `toString()` of a list of open kind calls on the same flag, #346); in `functions`, by the same flag's name, each function it gates by its name and the
+    statement that calls that one alone, so a library whose flag's probe fails names the function the session may not call; and in `noFunction`, the Oracle error numbers that
     mean it may not (904, 942, 1031, 6575).
     A library compiles with every flag it may call (drivine4j#808, #811); and `session`, the statements a library runs once
     on each connection as it opens it, before any other, so text is compared and sorted by its code points whatever the
@@ -863,6 +865,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 | `drivine_value_key(json)` | a text two JSON values Cypher finds equal share and two it tells apart don't, for SQL that groups and compares a list or a map by it (`count(DISTINCT …)`, a grouping, `DISTINCT`, a `UNION`, `collect(DISTINCT …)`), never given back: `drivine_canonical`'s, with each number in it, at any depth, written one way for its value, so `[1]` and `[1.0]` are one, as in Neo4j. An integer is its digits; a float that is a whole number from -2^63 up to but not 2^63 is that whole number's digits (`-0.0` is `0`); any other float as Java writes a double (`1.0E-200`), alike on every target; an infinity (`9e999`, `-9e999`) and NaN's tag as they are; a text, a truth value and a temporal value's tag themselves. JSON's null as given, null of null. Deterministic. |
 | `drivine_sort_key(json)` | of a JSON list, a text that orders, as SQLite orders text, as Cypher orders lists; of any other value its JSON text as given, null of null. Deterministic. |
 | `drivine_list_order(a, b)` | -1, 0 or 1, where the JSON list `a` comes beside the list `b` in a comparison (`<`, `>=` …); null where either is no list or the pair that decides isn't ordered. Deterministic. |
+| `drivine_list_text(json)` | the text of the JSON list as `toString()` writes it, item by item, as Neo4j writes a list (`[1, a]`), where SQLite gave its JSON text: a text without quotes, null as `null`, an integer as its digits, a float as Java writes a double, NaN and an infinity by Java's names, a temporal value's tag as its text, a list within as this writes one; as the compiler's SQL writes it on Postgres and Oracle, in the function each keeps (`<graph>_list_text`, #346). A list that holds a map, or a list three deep, fails the statement by name, as that SQL does. Null of null, of JSON's null and of a value that is no list. Deterministic. |
 | `drivine_round(number, precision, mode)` | the number rounded to as many decimal places by the mode (`HALF_UP`, `HALF_EVEN` … as Java names them), in decimal as Neo4j rounds, so 2.345 to 2 places `HALF_UP` is 2.35; a float. An infinity is itself; null where the number or the precision is. Deterministic. |
 | `regexp(pattern, text)` | 1 where the regular expression matches somewhere in the text, 0 where it matches nowhere; null where either is null. SQLite calls it for `text REGEXP pattern`. The pattern is Java's: see [Regular expressions](#regular-expressions). Deterministic. |
 | `drivine_regex_group(text, pattern, group)` | the text the group of that number matches where the pattern first matches (0 the whole match), as Postgres's `regexp_match` gives it; null where it matches nowhere, the group takes no part or is past the pattern's, or the text or pattern is null. A null group is 0; a negative one fails the statement. Deterministic. |
@@ -881,7 +884,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 The compiled SQL calls the host functions in the forms the spec's `host.yaml` pins, which change now and then
 (`drivine_temporal`'s `add_time` took a float of seconds before version 1; version 2 adds `drivine_temporal_arithmetic`;
 version 3 adds `drivine_temporal`'s `duration`, and fails a duration past a 64-bit integer's length in both, #498; version 4
-adds `drivine_value_key`, #315).
+adds `drivine_value_key`, #315; version 5 adds `drivine_list_text`, #346).
 `SqliteFunctions.HOST_VERSION` is the version of the forms the compiler's SQL calls, bumped with each change to them, in the same change as their `host.yaml` steps;
 `drivine_host_version()` gives the version of the functions registered. A host that registers the functions itself
 (drivine4j on xerial, the TypeScript and Python libraries) checks the two agree once on each connection, right after
@@ -891,8 +894,8 @@ functions) is not the compiler's. A host with no Kotlin types reads the compiler
 in C or `hostVersion()` in wasm, and words the failure as `HostCheck` does:
 
 ```text
-SQLite's drivine_ functions are version 3, the compiler needs 4: register the module's host functions
-SQLite has no drivine_host_version(): its drivine_ functions are older than version 4, the compiler's: register the module's host functions
+SQLite's drivine_ functions are version 4, the compiler needs 5: register the module's host functions
+SQLite has no drivine_host_version(): its drivine_ functions are older than version 5, the compiler's: register the module's host functions
 ```
 
 The extension registers the module's own functions, so on a connection that loaded it the two always agree.

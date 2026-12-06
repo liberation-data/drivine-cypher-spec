@@ -112,6 +112,22 @@ object HostFunctions {
     }
 
     /**
+     * `drivine_list_text(json)`: the text of the JSON list as `toString()` writes it, item by item, as Neo4j writes a list,
+     * `[1, a]` ([SqliteCypherValues.listText]), where SQLite gave its JSON text (drivine-cypher-spec#346). A list that holds a
+     * map, or a list three deep, fails the statement by name, as the compiler's SQL fails on the other stores. Null where the
+     * value is null or no list.
+     */
+    val listText = HostFunction(SqliteFunctions.LIST_TEXT, 1, deterministic = true) { args, _, result ->
+        val node = SqliteCypherValues.read(args.text(0))
+        if (node !is ArrayNode) return@HostFunction result.nullValue()
+        try {
+            result.text(SqliteCypherValues.listText(node))
+        } catch (e: SqliteCypherValues.ListTextHeld) {
+            result.error(e.message!!)
+        }
+    }
+
+    /**
      * `drivine_round(number, precision, mode)`: the number rounded to as many decimal places by the mode, in decimal, as
      * Neo4j's `round(value, precision, mode)` does ([DecimalRound]): 2.345 is halfway between 2.34 and 2.35, where SQLite's
      * binary arithmetic finds it just below. A float, as a REAL. Null where the number or the precision is. An infinity,
@@ -214,6 +230,6 @@ object HostFunctions {
 
     /** Every host function the module implements, in the order each host registers them. */
     val all: List<HostFunction> = listOf(
-        floatText, equal, add, canonical, valueKey, sortKey, listOrder, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, hostVersion,
+        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, hostVersion,
     )
 }

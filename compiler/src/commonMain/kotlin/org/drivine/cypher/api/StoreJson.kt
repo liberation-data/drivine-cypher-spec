@@ -35,8 +35,9 @@ import org.drivine.schema.made
  *     `IF NOT EXISTS`); and on Oracle, `functions`, each function's own statement, and `versions`, each function's
  *     `-- drivine:<hash>` by name, which `ensuring` reads to make again a function of another version; and `storedFunctions`, `{"probes": {…}, "noFunction": […]}`:
  *     in `probes`, the statement that finds whether the session may call the functions each compiler flag names, by the
- *     flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`), and in `noFunction`, the error numbers a
- *     probe fails with where it finds none
+ *     flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`); in `functions`, for each flag, each function
+ *     it gates by its name and a statement that calls that one alone, so a library names the one a session may not call; and
+ *     in `noFunction`, the error numbers a probe fails with where it finds none
  *     ([OracleFunctionProbes]); and on Oracle, `session`, the statements each connection runs once as it opens, so text is
  *     compared by its code points whatever the session's NLS settings ([OracleSession]); and on Oracle, `labelled`, the
  *     query that lists the graph's labelled indexes, a row of `kind`, `label` and `properties` each, whose labels and first
@@ -108,7 +109,11 @@ internal object StoreJson {
             is PostgresDdl -> { answer["ddl"] = ddl.ddl; answer["ensuring"] = ddl.ensuring }
             is OracleDdl -> {
                 answer["ddl"] = ddl.ddl; answer["ensuring"] = ddl.ensuring; answer["functions"] = ddl.functions; answer["versions"] = ddl.versions
-                answer["storedFunctions"] = linkedMapOf("probes" to OracleFunctionProbes.probes(ddl.name), "noFunction" to OracleFunctionProbes.NO_FUNCTION)
+                answer["storedFunctions"] = linkedMapOf(
+                    "probes" to OracleFunctionProbes.probes(ddl.name),
+                    "functions" to OracleFunctionProbes.functions(ddl.name),
+                    "noFunction" to OracleFunctionProbes.NO_FUNCTION,
+                )
                 answer["session"] = OracleSession.STATEMENTS
                 answer["labelled"] = ddl.labelledIndexesQuery()
             }

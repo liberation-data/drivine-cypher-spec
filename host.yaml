@@ -338,6 +338,67 @@ cases:
         args: [null]
         result: null
 
+  - name: "drivine_list_text"
+    description: "drivine_list_text(json) is the text of a JSON list as toString() writes it, item by item, as Neo4j writes a list: each item after ', ', a text as it is, without quotes, null as null, an integer as its digits, however long, a float as Java writes a double, NaN and an infinity, as SQLite's JSON writes them, by Java's names, a truth value as true or false, a temporal value's tag as its text, and a list as this writes one. Compiled SQL calls it for toString() of a value of open kind, a node's or a relationship's property among them, where the value is a list as the statement runs, where SQLite gave its JSON text; Postgres and Oracle call a function of the store's whose body is the compiler's own SQL, and write alike. A list that holds a map, whose keys the other stores' SQL doesn't know, or a list nested three deep, fails by name, as the compiler's SQL fails. Null of null, of JSON's null and of a value that is no list."
+    pairs:
+      queries.yaml: ["toString() of a list of open kind"]
+    steps:
+      - function: "drivine_list_text"
+        args: ['[1,2]']
+        result: '[1, 2]'
+      - function: "drivine_list_text"
+        args: ['[1.5,2.0]']
+        result: '[1.5, 2.0]'
+      - function: "drivine_list_text"
+        args: ['["a","b"]']
+        result: '[a, b]'
+      - function: "drivine_list_text"
+        args: ['[true,false]']
+        result: '[true, false]'
+      - note: "A temporal value's tag is its text, as Neo4j writes a temporal value in a list."
+        function: "drivine_list_text"
+        args: ['[{"$t":"date","s":"10000020240229","v":"2024-02-29"},{"$t":"duration","v":"P1DT2H"}]']
+        result: '[2024-02-29, P1DT2H]'
+      - note: "A text is written as it is: no quotes, and its own quotes kept."
+        function: "drivine_list_text"
+        args: ['["a\"b","c''d",""," x "]']
+        result: '[a"b, c''d, ,  x ]'
+      - function: "drivine_list_text"
+        args: ['[]']
+        result: '[]'
+      - note: "A float as Java writes a double; an integer past 2^53 as its digits."
+        function: "drivine_list_text"
+        args: ['[-0.0,1e20,0.1,1.0E-4,9007199254740993]']
+        result: '[-0.0, 1.0E20, 0.1, 1.0E-4, 9007199254740993]'
+      - note: "NaN and the infinities, as SQLite's JSON writes them, by Java's names."
+        function: "drivine_list_text"
+        args: ['[9e999,-9e999,{"$numberDouble":"NaN"}]']
+        result: '[Infinity, -Infinity, NaN]'
+      - note: "A list within, and a null."
+        function: "drivine_list_text"
+        args: ['[1,"a",["x",[2,"y"]],[1.0,null]]']
+        result: '[1, a, [x, [2, y]], [1.0, null]]'
+      - note: "A map's keys the other stores' SQL doesn't know (drivine-cypher-spec#301): it fails by name."
+        function: "drivine_list_text"
+        args: ['[1,{"a":1}]']
+        error: "toString() of a list or a map that holds a map read as the statement runs or a list nested deeper is not compiled to SQL yet: it holds a map"
+      - note: "Three lists deep is written; a fourth fails by name, as the compiler's SQL writes three."
+        function: "drivine_list_text"
+        args: ['[[[1]]]']
+        result: '[[[1]]]'
+      - function: "drivine_list_text"
+        args: ['[[[[1]]]]']
+        error: "it holds a list 3 deep"
+      - function: "drivine_list_text"
+        args: ['"a"']
+        result: null
+      - function: "drivine_list_text"
+        args: ['null']
+        result: null
+      - function: "drivine_list_text"
+        args: [null]
+        result: null
+
   - name: "drivine_round"
     description: "drivine_round(number, precision, mode) rounds a SQL number to as many decimal places by the rounding mode, in decimal, as Neo4j's round(value, precision, mode) does; an infinity, which SQLite stores, is itself. Null where the number or the precision is."
     pairs:
@@ -1299,4 +1360,4 @@ cases:
     steps:
       - function: "drivine_host_version"
         args: []
-        result: 4
+        result: 5
