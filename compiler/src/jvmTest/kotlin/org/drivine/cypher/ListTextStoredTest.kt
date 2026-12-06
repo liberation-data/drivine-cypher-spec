@@ -81,6 +81,19 @@ class ListTextStoredTest {
     }
 
     @Test
+    fun `Postgres writes the text out where the statement is given NaN or an infinity, whose stand-ins the function can't read`() {
+        val compiler = PostgresCypherCompiler("g")
+        val given = compiler.compile("RETURN toString(\$l)", mapOf("l" to listOf(1.0, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)))
+        assertTrue(given.nonFinite)
+        assertFalse("g_list_text(" in given.sql, given.sql)
+        assertContains(given.sql, "'NaN'")
+        assertContains(given.sql, "'Infinity'")
+        // Given none, the same statement calls the function.
+        assertContains(PostgresCypherCompiler("g").compile("RETURN toString(\$l)", mapOf("l" to listOf(1.0, 2.0))).sql, "g_list_text(")
+        assertContains(PostgresCypherCompiler("g").compile("MATCH (n) RETURN toString(n.p)", mapOf("p" to Double.NaN)).sql, "'NaN'")
+    }
+
+    @Test
     fun `Oracle calls the function where the session may call the function of temporal arithmetic, and writes the text out where it may not`() {
         val stored = OracleCypherCompiler("g")
         assertContains(stored.compile("MATCH (n) RETURN toString(n.p)").sql, "g_list_text(")

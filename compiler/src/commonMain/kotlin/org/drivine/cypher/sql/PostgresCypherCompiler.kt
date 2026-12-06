@@ -445,9 +445,11 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     /**
      * A list's text, as `toString()` writes it, by the store's function (`PostgresDdl.listText`), whose body is the compiler's
      * own ([listTextBody]): written out where it is read, it cost every `toString()` of a property some 5,000 characters
-     * (drivine-cypher-spec#346).
+     * (drivine-cypher-spec#346). Not in a statement given NaN or an infinity ([nonFinite]): the numbers that stand for them
+     * there are the statement's, which the function, one for every statement, can't tell from numbers, so the text is written
+     * out where it is read, which writes them as Java does.
      */
-    override fun storedListText(x: String) = "$storedListText($x)"
+    override fun storedListText(x: String) = if (nonFinite) null else "$storedListText($x)"
 
     /** The store's function [storedListText] calls. */
     private val storedListText = PostgresDdl.listTextName(graph)
