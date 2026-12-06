@@ -74,7 +74,8 @@ class OracleCalledDistinctTest {
             "UNWIND [0.0, 1.0] AS z CALL (z) { UNWIND [z / z, z / z] AS y WITH DISTINCT y RETURN count(*) AS c } RETURN z, c",
         ).forEach { cypher ->
             val sql = OracleCypherCompiler("g").compile(cypher, nan).sql
-            assertTrue(" AS d1" in sql, cypher)
+            // Or, kept by its value in a GROUP BY of its items, by a key of its own (drivine-cypher-spec#547).
+            assertTrue(" AS d1" in sql || "RAWTOHEX(UUID())" in sql.substringAfter("GROUP BY"), cypher)
             assertEquals(listOf("NO_MERGE NO_DECORRELATE"), calledHints(sql), cypher)
             // Whether the row is NaN binds no value in a subquery: one so bound beside the DISTINCT read the outer row's
             // values as null on Oracle, hinted or not, as `RETURN DISTINCT z / z AS v` did.

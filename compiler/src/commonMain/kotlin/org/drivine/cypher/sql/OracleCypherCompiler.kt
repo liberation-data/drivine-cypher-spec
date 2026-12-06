@@ -1030,26 +1030,33 @@ class OracleCypherCompiler(
         if (!carriesNumberKeys(json)) null else exactNumberKeys(json).let { keys -> listOf("CASE WHEN ${keys[0]} IS NULL THEN $json END") + keys }
 
     /**
-     * An item grouped by its value ([groupedValue]), which is no key of its group, as the group's least, as a `UNION` reads its
-     * rows ([unionResult]): the rows of a group are equal numbers, or one value that is no number, so any of them is its value,
-     * though not always in the form the first row gave it: the integer 2^53 before the float 2^53.
+     * An item grouped by its value ([groupedValue]), which is no key of its group, worked out of its keys and of its group: a
+     * value that is no number is its JSON, the first key; a number is the least `NUMBER` of its group where any is one, an
+     * integer, and else its double, each as JSON, so each keeps the kind it is stored as. Read so, no JSON is aggregated:
+     * as the least JSON of its group, `MIN(…) KEEP (…)`, a group or a `DISTINCT` of 250,000 properties took 15 times as long,
+     * and this, a third as long as grouped by the JSON (drivine-cypher-spec#547). A group of the integer 2^53 and the float
+     * 2^53 is the integer; NaN and the infinities are the doubles they are; SQL's null is null.
      */
-    override fun groupedItem(json: String) =
-        if (groupedValue(json) == null) json else unionResult(json, exactNumberKeys(json)[0], listOf(true))
+    override fun groupedItem(json: String): String {
+        val keys = groupedValue(json) ?: return json
+        val (d, n) = groupedNumberKeys(json)
+        return "COALESCE(${keys[0]}, CASE WHEN $d$GROUPED_ITEM$n) IS NOT NULL THEN JSON_SCALAR(MIN($n)) ELSE JSON_SCALAR($d) END END)"
+    }
 
     /**
      * A `DISTINCT` of a value that may be a number keeps its rows distinct by its value ([groupedValue]), as a group does, not by
-     * its JSON ([distinctByValue]).
+     * its JSON ([distinctByValue]); where no order is seen, as a `GROUP BY` of its items ([distinctGrouped]).
      */
     override val distinctByValue = true
 
+    override val distinctGrouped = true
+
     /**
-     * The double of a value a `DISTINCT` keeps by its value, and its `NUMBER` only where the double is a whole one past 2^53
-     * ([pastExactDoubles]), read where the value is, by a property's path: the query that groups the rows reads them as the
-     * keys carried beside it ([carriedKeys]). Read so, the `NUMBER` of no other value is read.
+     * The double and the `NUMBER` of a value a `DISTINCT` keeps by its value in an order seen ([numberKeys]), read where the value
+     * is, by a property's path: the query that numbers and groups the rows reads them as the keys carried beside it
+     * ([carriedKeys]), and works the item out of them ([groupedItem]). The `NUMBER` is read only where the value is one.
      */
-    override fun distinctKeys(json: String) =
-        if (groupedValue(json) == null) emptyList() else groupedNumberKeys(json).let { (d, n) -> listOf(d, "CASE WHEN ${pastExactDoubles(d)} THEN $n END") }
+    override fun distinctKeys(json: String) = if (groupedValue(json) == null) emptyList() else groupedNumberKeys(json)
 
     /**
      * The result, where JSON compares a number through a decimal `NUMBER`, and so found 1e-200 equal to 0; and of each item that
@@ -2572,10 +2579,12 @@ class OracleCypherCompiler(
      * hinted too, though each read right without, and so are a query [once] keeps apart, a `WITH`'s query kept apart, as
      * one that passes a path on is, and one whose string holds those words: the hint changes a plan, not its rows. `count(DISTINCT …)` read right, and is not hinted.
      * A `DISTINCT` that keeps the order of its rows is written as no `SELECT DISTINCT`, but numbers its rows and groups them
-     * (#316): it is told by its text too, at any depth ([NUMBERED_DISTINCT]).
+     * (#316): it is told by its text too, at any depth ([NUMBERED_DISTINCT]); and so is one that groups its rows by an item's
+     * value, a `DISTINCT` written as a `GROUP BY` ([distinctGrouped]), or a group, by the item it works out of its group
+     * ([GROUPED_ITEM]; drivine-cypher-spec#547).
      */
     override fun called(query: String) =
-        "SELECT /*+ NO_MERGE${if (DISTINCT_SELECT.containsMatchIn(query) || NUMBERED_DISTINCT.containsMatchIn(query)) " NO_DECORRELATE" else ""} */ * FROM (\n${indent(query)}\n)"
+        "SELECT /*+ NO_MERGE${if (DISTINCT_SELECT.containsMatchIn(query) || NUMBERED_DISTINCT.containsMatchIn(query) || GROUPED_ITEM in query) " NO_DECORRELATE" else ""} */ * FROM (\n${indent(query)}\n)"
 
     /** A fragment's term [sql] with its reads routed as a statement's are: see [finished]. */
     override fun finishedTerm(sql: String) = OracleLongReads.routed(sql)
@@ -3360,6 +3369,9 @@ class OracleCypherCompiler(
 
         /** A query, or a subquery of one, that keeps its rows distinct in the order they came, by their least number: see [called]. */
         private val NUMBERED_DISTINCT = Regex("""\bMIN\(q\d+\.rn\) AS o1\b""")
+
+        /** What an item grouped by its value is worked out of its group by, and only it: see [groupedItem] and [called]. */
+        private const val GROUPED_ITEM = " IS NOT NULL THEN CASE WHEN MIN("
 
         /** A query that opens with hints, and those hints: Oracle reads the first hint comment of a query alone. */
         private val HINTED = Regex("""SELECT /\*\+ (.*?) \*/""")
