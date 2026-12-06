@@ -162,6 +162,17 @@ class BoundLiteralTest {
         }
     }
 
+    /** A key that begins with `$` is held with one more, as a parameter's is: the bound text holds it as the caller's map would. */
+    @Test
+    fun `a key that begins with a dollar is bound as a parameter's is`() {
+        val keyed = (1..leaves).associate { "k$it" to it.toLong() } + ("\$t" to 0L)
+        val written = keyed.entries.joinToString(", ", "{", "}") { (key, value) -> "`$key`: $value" }
+        stores.forEach { store ->
+            val given = compiled(store, "RETURN \$m AS m", mapOf("m" to keyed)).parameters.values.single()
+            assertEquals(given, bound(compiled(store, "RETURN $written AS m")).values.single(), "$store")
+        }
+    }
+
     @Test
     fun `a whole float stays a float in the bound text and Oracle reads it as extended JSON beside whole numbers`() {
         val mixed = (1..leaves).joinToString(", ", "[", "]") { if (it % 2 == 0) "$it.0" else "$it" }
