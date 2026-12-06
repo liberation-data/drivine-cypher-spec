@@ -78,7 +78,8 @@ class OracleCalledDistinctTest {
             assertEquals(listOf("NO_MERGE NO_DECORRELATE"), calledHints(sql), cypher)
             // Whether the row is NaN binds no value in a subquery: one so bound beside the DISTINCT read the outer row's
             // values as null on Oracle, hinted or not, as `RETURN DISTINCT z / z AS v` did.
-            assertFalse(Regex("""\) sh\d+\)""").containsMatchIn(sql.lines().single { " AS d1" in it }), cypher)
+            // Kept by its value, where it may be a number, the row's d1 is read again by the query that groups the rows.
+            sql.lines().filter { " AS d1" in it }.forEach { assertFalse(Regex("""\) sh\d+\)""").containsMatchIn(it), cypher) }
         }
     }
 

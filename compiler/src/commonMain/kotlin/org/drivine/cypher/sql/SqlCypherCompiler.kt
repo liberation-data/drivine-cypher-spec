@@ -1506,19 +1506,26 @@ abstract class SqlCypherCompiler(
     protected open fun groupedValue(json: String): List<String>? = null
 
     /**
-     * The terms a `SELECT DISTINCT` compares the JSON value [json], which may be a number, by beside it, where the store's
-     * comparison of it as a value finds two numbers equal that are not: Oracle's JSON, compared through a decimal `NUMBER`,
-     * found 1e200 equal to -1e200 (drivine-cypher-spec#547). Each is carried as a column beside the item, which the query
-     * after it does not read. None by default, where the value compares itself, or the store keeps a `DISTINCT` by its value
-     * ([distinctByValue]).
+     * The JSON value [json], an item a group is keyed by as [groupedValue] keys it, as the query that groups reads it: itself
+     * by default, where it is a key of the group, or the store reads a column that is no key (SQLite). Oracle reads only keys
+     * and aggregates (ORA-00979), and keys a number by its value alone, not its JSON: so it reads the item as an aggregate of
+     * its group, as a `UNION` reads its rows ([unionResult]; drivine-cypher-spec#547).
+     */
+    protected open fun groupedItem(json: String): String = json
+
+    /**
+     * The [numberKeys] of the JSON value [json], which may be a number, that a `DISTINCT` kept by its values ([distinctByValue])
+     * carries beside it out of the query that reads it, for the query that groups its rows to read in their place: so they are
+     * read where the value is, as a property's by its path, not of its column (drivine-cypher-spec#547). None by default,
+     * where [groupedValue] reads what it needs of the column itself.
      */
     protected open fun distinctKeys(json: String): List<String> = emptyList()
 
     /**
      * Whether a `DISTINCT` whose item may be a number keeps its rows distinct by the items' values ([groupedValue]), its rows
      * numbered and grouped, each the first of its kind, where a `SELECT DISTINCT` compares the store's JSON text: SQLite's
-     * kept `1` from `1.0` (drivine-cypher-spec#315). Not where the store's comparison of a value keys a number by its value
-     * (Postgres's `jsonb`), or where a `DISTINCT` compares a number as JSON, as Oracle's does.
+     * kept `1` from `1.0` (drivine-cypher-spec#315), and Oracle's, compared through a decimal `NUMBER`, 1e200 with -1e200
+     * (drivine-cypher-spec#547). Not where the store's comparison of a value keys a number by its value (Postgres's `jsonb`).
      */
     protected open val distinctByValue = false
 
@@ -4737,10 +4744,6 @@ abstract class SqlCypherCompiler(
                     else -> (column as? Value.Json)?.takeIf { it.keys != null }?.copy(keys = null) ?: column
                 }
             }
-            val selectList = columns.flatMap { (column, value) -> value.columns(column) }.toMutableList()
-            // A DISTINCT compares an item that may be a number by the store's keys of it too ([distinctKeys]), as columns beside
-            // it that no query after reads: Oracle's JSON, compared through a decimal NUMBER, found 1e200 equal to -1e200
-            // (drivine-cypher-spec#547). An item the statement knows to be no such number, an integer, a text, is compared alone.
             // Where rows are compared, the number keys a query before carries beside an item are what compares it there too
             // ([groupedValue], [distinctKeys]): read of their columns, not of the item's again (see carriedKeys).
             if (compared) {
@@ -4750,11 +4753,24 @@ abstract class SqlCypherCompiler(
                     if (keys != null && value != null) carriedKeys[value.inflight ?: value.sql] = keys
                 }
             }
-            if (projection.distinct && !aggregating) {
-                columns.forEach { (column, value) ->
-                    (value as? Value.Json)?.takeIf { it.keyedByValue() }?.let { json ->
-                        distinctKeys(json.inflight ?: json.sql).forEachIndexed { k, key -> selectList += "$key AS ${column}g${k + 1}" }
-                    }
+            // Whether rows compared are compared by an item's value as the store keys it ([groupedValue]), not as the item is: one
+            // that may be a number, an integer or a text the statement makes is compared as it is. Not a long value whose keys
+            // the store would write out again for each (Oracle's), which is compared as it is too.
+            val keyedItems = columns.map { (_, value) -> compared && value is Value.Json && value.keyedByValue() && groupedValue(value.inflight ?: value.sql) != null }
+            // Where rows are grouped, an item so keyed is read as the store reads it of its group ([groupedItem]): of its group's
+            // rows on Oracle, which keys a number by its value alone, not its JSON, so the integer 2^53 and the float 2^53 are one
+            // group, and 1e200 and -1e200 two (drivine-cypher-spec#547). As it is elsewhere.
+            val read = if (!aggregating) columns else columns.mapIndexed { i, pair ->
+                val value = pair.second
+                if (!keyedItems[i] || value !is Value.Json || contains(items[i].expression, ::isAggregate)) pair
+                else pair.first to (value.inflight?.let { value.copy(inflight = groupedItem(it)) } ?: value.copy(sql = groupedItem(value.sql)))
+            }
+            val selectList = read.flatMap { (column, value) -> value.columns(column) }.toMutableList()
+            // A DISTINCT over groups compares such an item by its group's keys too, which the select list may read: its value
+            // alone may be equal to another group's, as Oracle's JSON found 1e200 equal to -1e200.
+            if (projection.distinct && aggregating) {
+                columns.forEachIndexed { i, (column, value) ->
+                    if (read[i] !== columns[i] && value is Value.Json) groupedValue(value.inflight ?: value.sql)!!.forEachIndexed { k, key -> selectList += "$key AS ${column}g${k + 1}" }
                 }
             }
             // A row of DISTINCT whose item is NaN, equal to nothing, is kept apart, as Neo4j keeps it (drivine4j#685): its own
@@ -4815,8 +4831,15 @@ abstract class SqlCypherCompiler(
             // must, whose text kept `1` from `1.0`: its rows are numbered too, in their order where it is seen, and grouped by the
             // items' values ([groupedValue]); each distinct row is its first row, whose columns are read beside the least number
             // of its kind (drivine-cypher-spec#315). Not a procedure's, whose rows are labels and types, texts.
-            val byValue = projection.distinct && !aggregating && distinctByValue && !procedural &&
-                compiled.any { (_, value) -> (value as? Value.Json)?.keyedByValue() == true }
+            val byValue = projection.distinct && !aggregating && distinctByValue && !procedural && keyedItems.any { it }
+            // The keys each such item is grouped by after, read here where it is ([distinctKeys]), as columns of their own.
+            if (byValue) {
+                columns.forEachIndexed { i, (column, value) ->
+                    if (keyedItems[i] && value is Value.Json) distinctKeys(value.inflight ?: value.sql).forEachIndexed { k, key -> selectList += "$key AS ${column}g${k + 1}" }
+                }
+            }
+            // An order term that is an item, by the item it is ([itemSorted]): see the query that groups a DISTINCT's rows by value.
+            val itemSorted = mutableMapOf<String, Int>()
             if (numbered || byValue) selectList += "ROW_NUMBER() OVER (${if (orderSeenHere) "ORDER BY ${orderOf(select)}" else ""}) AS rn"
             // Where rows are grouped, a term's number keys are read of the values the groups are keyed by, not by their paths
             // (see groupedReads).
@@ -4834,7 +4857,14 @@ abstract class SqlCypherCompiler(
                         sortsAnew = true
                     }
                     // One that may be JSON's null, where rows are compared, as its column is grouped by: see [compared].
-                    item >= 0 -> carried(column, { compiled[item].second.let { if (compared && mayBeJsonNull(it)) columns[item].second else it } }, sort.expression)
+                    // Where rows are grouped, an item read of its group ([groupedItem]) is so read here too.
+                    item >= 0 -> {
+                        itemSorted[column] = item
+                        carried(column, {
+                            if (read[item] !== columns[item]) read[item].second
+                            else compiled[item].second.let { if (compared && mayBeJsonNull(it)) columns[item].second else it }
+                        }, sort.expression)
+                    }
                     compared && !contains(sort.expression) { isAggregate(it) || it is Expression.Variable && it.name.startsWith("#aggregate") } ->
                         after[column] = sortable(expression(sort.expression, itemColumns))
                     // Where rows are grouped, so is one whose every aggregate and key is an item, each such part read by its item's
@@ -4852,8 +4882,8 @@ abstract class SqlCypherCompiler(
                     // the GROUP BY does: Oracle refuses another read of the key (ORA-00979), as `me.age` read from the
                     // properties beside `me.age AS age` read through its text ([itemProperty]) was (#413).
                     else -> {
-                        val (read, keys) = if (aggregating) keysRead(sort.expression, items, columns) else sort.expression to emptyMap()
-                        val term = { carried(column, { tested { expression(read, select.scope + compiled.toMap() + keys) } }, sort.expression) }
+                        val (overKeys, keys) = if (aggregating) keysRead(sort.expression, items, read) else sort.expression to emptyMap()
+                        val term = { carried(column, { tested { expression(overKeys, select.scope + compiled.toMap() + keys) } }, sort.expression) }
                         if (select.walks) unshared(term) else term()
                     }
                 }
@@ -4870,7 +4900,14 @@ abstract class SqlCypherCompiler(
                 val keys = mutableListOf<String>()
                 items.zip(columns).forEach { (item, pair) ->
                     if (!contains(item.expression, ::isAggregate)) keys += pair.second.groupKeys()
-                    else variablesOutsideAggregates(item.expression).forEach { variable -> select.scope[variable]?.let { keys += it.groupKeys() } }
+                    // A variable an aggregating item reads beside its aggregates is read as it is, so it is a key as it is too, where
+                    // the store keys it otherwise ([groupedItem]).
+                    else variablesOutsideAggregates(item.expression).forEach { variable ->
+                        select.scope[variable]?.let { value ->
+                            keys += value.groupKeys()
+                            (value as? Value.Json)?.let { it.inflight ?: it.sql }?.takeIf { groupedItem(it) != it }?.let { keys += it }
+                        }
+                    }
                 }
                 // A key that is NaN, equal to nothing, makes a group of each row, as Neo4j groups it (drivine4j#688): by a value made
                 // for each row beside it. Only where a key may be NaN ([bareNaN]), so a statement given and working out none compiles
@@ -4906,16 +4943,33 @@ abstract class SqlCypherCompiler(
             // Kept distinct by value ([byValue]), the rows are grouped by each item's columns, one that may be a number by its value,
             // and by d1; any other column, an order term's, is read of the group's first row, as SQLite reads a column that is no key
             // beside a single min(), from the row that gives it (sqlite.org/lang_select.html, "Bare columns in an aggregate query").
+            // On a store that reads only keys and aggregates where rows are grouped (Oracle), a column that is no key is read of
+            // the group's first row as a UNION's is ([unionResult]): an item keyed by value, and an order term that is one; an
+            // order term that is an item compared as it is, a key, is a key too. SQLite reads such a column as it is.
             val inner = if (!numbered && !byValue) rows else {
                 val q = alias("q")
                 val kept = selectList.map { it.substringAfterLast(" AS ") }.filter { it != "rn" }
+                fun first(column: String) = unionResult("$q.$column", "$q.rn", listOf(true))
+                val carriedBeside = { column: String -> kept.filter { Regex("${column}g\\d+").matches(it) } }
+                val keyColumns = mutableListOf<String>()
                 val keys = if (!byValue) kept.map { "$q.$it" } else {
-                    columns.zip(compiled).flatMap { (column, item) ->
+                    columns.withIndex().flatMap { (i, column) ->
                         val names = column.second.columnKinds(column.first).map { it.first }
-                        if ((item.second as? Value.Json)?.keyedByValue() == true) names.flatMap { groupedValue("$q.$it") ?: listOf("$q.$it") } else names.map { "$q.$it" }
-                    } + listOfNotNull("$q.d1".takeIf { "d1" in kept })
+                        if (!keyedItems[i]) names.also { keyColumns += it }.map { "$q.$it" }
+                        else {
+                            // Its keys read where it was ([distinctKeys]), of their columns.
+                            carriedBeside(column.first).takeIf { it.isNotEmpty() }?.let { beside -> carriedKeys["$q.${column.first}"] = beside.map { "$q.$it" } }
+                            names.flatMap { groupedValue("$q.$it") ?: listOf("$q.$it") }
+                        }
+                    }.let { itemKeys ->
+                        if ("d1" in kept) keyColumns += "d1"
+                        keyColumns += itemSorted.filter { (column, item) -> column in kept && !keyedItems[item] && first(column) != "$q.$column" }.keys
+                        itemKeys + keyColumns.filter { it == "d1" || it in itemSorted }.map { "$q.$it" }
+                    }
                 }
-                "SELECT ${kept.joinToString(", ") { "$q.$it AS $it" }}, MIN($q.rn) AS o1\n" +
+                val besides = columns.flatMap { carriedBeside(it.first) }.toSet()
+                val keptRead = kept.filter { it !in besides }.map { column -> if (!byValue || column in keyColumns) "$q.$column AS $column" else "${first(column)} AS $column" }
+                "SELECT ${keptRead.joinToString(", ")}, MIN($q.rn) AS o1\n" +
                     "FROM (\n${indent(rows)}\n) $q\nGROUP BY ${keys.joinToString(", ")}"
             }
             // What sorts a term in the query that reads this one: worked out there, of the column carried out, or that column.

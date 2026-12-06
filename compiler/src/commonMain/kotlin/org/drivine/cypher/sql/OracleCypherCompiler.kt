@@ -1017,17 +1017,39 @@ class OracleCypherCompiler(
         groupedNumberKeys(json).let { (d, n) -> listOf(d, "CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(n, d)} END") }
 
     /**
-     * A value that may be a number grouped by its JSON, which keeps the group's value as it is, and by its [exactNumberKeys]:
-     * grouped by its JSON alone, 1e200, -1e200 and 1e300 were one group, and so were 1e-200, 1e-140 and 0
-     * (drivine-cypher-spec#547). A value the statement knows to be no such number, an integer, a text, a list, is grouped by
-     * its JSON alone, as before; so is one whose keys are not read cheaply ([carriesNumberKeys]), a long value worked out in
-     * the query or one a subquery works out, which each key would write out again: keyed, `RETURN DISTINCT` of three texts
-     * added grew past 280,000 characters, and a group of `i % 2` beside a list of temporal values to twice its size.
+     * A value that may be a number grouped by its value alone: a number by its [exactNumberKeys], any other value by its JSON,
+     * which is null for a number. Grouped by its JSON, which Oracle compares through a decimal `NUMBER`, 1e200, -1e200 and 1e300
+     * were one group, and so were 1e-200, 1e-140 and 0; and beside its keys, the JSON still kept the float 2^53, which Oracle
+     * writes as 9007199254740993, apart from the integer 2^53 (drivine-cypher-spec#547). So the value is no key of its group,
+     * and is read of it ([groupedItem]). A value the statement knows to be no such number, an integer, a text, a list, is
+     * grouped by its JSON alone, as before; so is one whose keys are not read cheaply ([carriesNumberKeys]), a long value
+     * worked out in the query or one a subquery works out, which each key would write out again: keyed, `RETURN DISTINCT` of
+     * three texts added grew past 280,000 characters, and a group of `i % 2` beside a list of temporal values to twice its size.
      */
-    override fun groupedValue(json: String) = if (!carriesNumberKeys(json)) null else listOf(json) + exactNumberKeys(json)
+    override fun groupedValue(json: String) =
+        if (!carriesNumberKeys(json)) null else exactNumberKeys(json).let { keys -> listOf("CASE WHEN ${keys[0]} IS NULL THEN $json END") + keys }
 
-    /** A `DISTINCT` compares a value that may be a number by its [exactNumberKeys] too, where a group does ([groupedValue]). */
-    override fun distinctKeys(json: String) = if (!carriesNumberKeys(json)) emptyList() else exactNumberKeys(json)
+    /**
+     * An item grouped by its value ([groupedValue]), which is no key of its group, as the group's least, as a `UNION` reads its
+     * rows ([unionResult]): the rows of a group are equal numbers, or one value that is no number, so any of them is its value,
+     * though not always in the form the first row gave it: the integer 2^53 before the float 2^53.
+     */
+    override fun groupedItem(json: String) =
+        if (groupedValue(json) == null) json else unionResult(json, exactNumberKeys(json)[0], listOf(true))
+
+    /**
+     * A `DISTINCT` of a value that may be a number keeps its rows distinct by its value ([groupedValue]), as a group does, not by
+     * its JSON ([distinctByValue]).
+     */
+    override val distinctByValue = true
+
+    /**
+     * The double of a value a `DISTINCT` keeps by its value, and its `NUMBER` only where the double is a whole one past 2^53
+     * ([pastExactDoubles]), read where the value is, by a property's path: the query that groups the rows reads them as the
+     * keys carried beside it ([carriedKeys]). Read so, the `NUMBER` of no other value is read.
+     */
+    override fun distinctKeys(json: String) =
+        if (groupedValue(json) == null) emptyList() else groupedNumberKeys(json).let { (d, n) -> listOf(d, "CASE WHEN ${pastExactDoubles(d)} THEN $n END") }
 
     /**
      * The result, where JSON compares a number through a decimal `NUMBER`, and so found 1e-200 equal to 0; and of each item that
