@@ -12,8 +12,8 @@ import kotlin.test.assertEquals
  * drivine-cypher-spec#345: what #341 left giving null on the SQL stores, where Neo4j 2026.10.2 refuses it as it plans the
  * statement or fails as it runs. A map beside a text or a temporal value in `+`, `*` or `/` of a temporal value other than a
  * duration, and `NOT` of a parameter given a text or of a text put together, are refused as the statement compiles
- * (refusals.yaml). A truth value read as the statement runs beside a number the statement makes or gives fails it there,
- * tested once at the side read, so a sum of sums grows by one test for each value it reads (queries.yaml's "A truth value
+ * (refusals.yaml). A truth value read as the statement runs beside a number the statement makes or gives is null there,
+ * though Neo4j fails it, as a SQL engine may work it out for a row another condition excludes (#455), tested once at the side read, so a sum of sums grows by one test for each value it reads (queries.yaml's "A truth value
  * put together with a text or a list"). This runs those on SQLite in memory, and checks the SQL each store is given.
  */
 class ArithmeticOfOpenKindTest {
@@ -36,7 +36,8 @@ class ArithmeticOfOpenKindTest {
         assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher, parameters) }.message!!
     }
 
-    private val failure = "Arithmetic of a truth value and a number fails, as in Neo4j:"
+    /** A side read tested for a truth value beside a number, which is null where it is one (drivine-cypher-spec#455). */
+    private val truthTested = Regex("""(= 'boolean'|IN \('true', 'false'\)) THEN NULL""")
 
     @Test
     fun `a map beside a text or a temporal value is refused on either side`() {
@@ -81,19 +82,20 @@ class ArithmeticOfOpenKindTest {
     }
 
     @Test
-    fun `a truth value read beside a number fails the statement as it runs`() {
+    fun `a truth value read beside a number is null as it runs, though Neo4j fails it`() {
+        // Neo4j fails it only for a row its other conditions leave, where a SQL engine orders conditions as it likes (#455).
         val l = mapOf("l" to listOf(true))
         for ((cypher, operator) in listOf(
             "UNWIND \$l AS b RETURN b + 1" to "+", "UNWIND \$l AS b RETURN 1 + b" to "+", "UNWIND \$l AS b RETURN b - 1" to "-",
             "UNWIND \$l AS b RETURN b * 2" to "*", "UNWIND \$l AS b RETURN 2 / b" to "/",
         )) {
-            assertContains(sqlite(cypher, l), "$failure $operator", message = cypher)
+            assertEquals("null", sqlite(cypher, l), cypher)
         }
-        assertContains(sqlite("WITH collect(true) AS l RETURN l[0] - 1"), "$failure -")
-        assertContains(sqlite("UNWIND [1, true] AS b RETURN b + 1"), "$failure +")
-        assertContains(sqlite("RETURN \$m.b + 1", mapOf("m" to mapOf("b" to true))), "$failure +")
+        assertEquals("null", sqlite("WITH collect(true) AS l RETURN l[0] - 1"))
+        assertEquals("2, null", sqlite("UNWIND [1, true] AS b RETURN b + 1"))
+        assertEquals("null", sqlite("RETURN \$m.b + 1", mapOf("m" to mapOf("b" to true))))
         // A parameter given a number and negated is a number the statement gives too.
-        assertContains(sqlite("WITH collect(true) AS l UNWIND l AS b RETURN b + -\$n", mapOf("n" to 1)), "$failure +")
+        assertEquals("null", sqlite("WITH collect(true) AS l UNWIND l AS b RETURN b + -\$n", mapOf("n" to 1)))
         assertEquals("1", sqlite("WITH collect(2) AS l UNWIND l AS b RETURN b + -\$n", mapOf("n" to 1)))
     }
 
@@ -106,7 +108,7 @@ class ArithmeticOfOpenKindTest {
         for (cypher in listOf("UNWIND \$l AS b RETURN b + CASE WHEN false THEN 1 END", "UNWIND \$l AS b RETURN b - toFloat(null)", "UNWIND \$l AS b RETURN 2 * (1 + round(null)) * b")) {
             assertEquals("null", sqlite(cypher, mapOf("l" to listOf(true))), cypher)
         }
-        assertContains(sqlite("UNWIND \$l AS b RETURN b + CASE WHEN true THEN 1 END", mapOf("l" to listOf(true))), "$failure +")
+        assertEquals("null", sqlite("UNWIND \$l AS b RETURN b + CASE WHEN true THEN 1 END", mapOf("l" to listOf(true))))
         // Put together with a text or a list, as #341 has it, and beside a value of open kind, null as before.
         assertEquals("[\"truea\",[true,1]]", sqlite("UNWIND \$l AS b RETURN [b + 'a', b + [1]]", mapOf("l" to listOf(true))))
         assertEquals("null", sqlite("UNWIND \$l AS b UNWIND \$l AS c RETURN b + c", mapOf("l" to listOf(true))))
@@ -121,17 +123,42 @@ class ArithmeticOfOpenKindTest {
             "UNWIND \$l AS m RETURN 2 * m.flag" to "*", "UNWIND \$l AS m RETURN m.flag / 2" to "/",
         )) {
             assertContains(SqliteCypherCompiler("g").compile(cypher, truth).sql, "\$t", message = cypher)
-            assertContains(sqlite(cypher, truth), "$failure $operator", message = cypher)
+            assertEquals("null", sqlite(cypher, truth), cypher)
         }
         assertEquals("2", sqlite("UNWIND \$l AS m RETURN m.flag + 1", mapOf("l" to listOf(mapOf("flag" to 1)))))
         assertEquals("{\"\$t\":\"duration\",\"v\":\"PT48H\"}", sqlite("UNWIND \$l AS m RETURN m.d * 2", mapOf("l" to listOf(mapOf("d" to java.time.Duration.ofDays(1))))))
     }
 
     @Test
+    fun `a temporal value read as the statement runs in arithmetic Cypher has none of is null, and in arithmetic it has is worked out`() {
+        // Neo4j fails `date - 1` and two moments added, but only for a row its other conditions leave, where a SQL engine orders
+        // conditions as it likes, so the store's function, which fails them, is called only for a pair it works out (#455).
+        val date = java.time.LocalDate.of(2024, 1, 31)
+        val at = java.time.ZonedDateTime.parse("2024-01-01T10:00Z")
+        val day = java.time.Duration.ofDays(1)
+        val l = mapOf("l" to listOf(mapOf("d" to date, "at" to at, "p" to day, "n" to 2)))
+        for (cypher in listOf(
+            "UNWIND \$l AS m RETURN m.d - 1", "UNWIND \$l AS m RETURN m.d + 1", "UNWIND \$l AS m RETURN 1 + m.at", "UNWIND \$l AS m RETURN m.at + m.at",
+            "UNWIND \$l AS m RETURN m.d - m.d", "UNWIND \$l AS m RETURN m.p - m.at", "UNWIND \$l AS m RETURN m.d * 2", "UNWIND \$l AS m RETURN 2 / m.p",
+            "UNWIND \$l AS m RETURN m.d * m.n", "UNWIND \$l AS m RETURN m.p * m.p",
+        )) {
+            assertEquals("null", sqlite(cypher, l), cypher)
+        }
+        assertContains(sqlite("UNWIND \$l AS m RETURN m.d + m.p", l), "\"v\":\"2024-02-01\"")
+        assertContains(sqlite("UNWIND \$l AS m RETURN m.p + m.d", l), "\"v\":\"2024-02-01\"")
+        assertContains(sqlite("UNWIND \$l AS m RETURN m.d - m.p", l), "\"v\":\"2024-01-30\"")
+        assertEquals("{\"\$t\":\"duration\",\"v\":\"PT48H\"}", sqlite("UNWIND \$l AS m RETURN m.p * m.n", l))
+        assertEquals("{\"\$t\":\"duration\",\"v\":\"PT48H\"}", sqlite("UNWIND \$l AS m RETURN m.n * m.p", l))
+        assertEquals("{\"\$t\":\"duration\",\"v\":\"PT12H\"}", sqlite("UNWIND \$l AS m RETURN m.p / m.n", l))
+        assertEquals("{\"\$t\":\"duration\",\"v\":\"PT48H\"}", sqlite("UNWIND \$l AS m RETURN m.p + m.p", l))
+        assertEquals("3", sqlite("UNWIND \$l AS m RETURN m.n + 1", l))
+    }
+
+    @Test
     fun `each store tests a side read once beside a number and nothing else`() {
         compilers.forEach { compiler ->
             fun tests(compiler: org.drivine.cypher.sql.SqlCypherCompiler, cypher: String, parameters: Map<String, Any?> = emptyMap()) =
-                compiler.compile(cypher, parameters).sql.split(failure).size - 1
+                truthTested.findAll(compiler.compile(cypher, parameters).sql).count()
             val name = compiler::class.simpleName
             assertEquals(1, tests(compiler, "MATCH (n) RETURN n.flag + 1"), name)
             assertEquals(1, tests(compiler, "MATCH (n) RETURN n.flag - 1"), name)

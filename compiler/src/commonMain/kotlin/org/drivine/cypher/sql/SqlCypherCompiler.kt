@@ -7248,12 +7248,14 @@ abstract class SqlCypherCompiler(
          * temporal value: as the statement runs, a side that is one, a tag a property holds (`n.d1 + n.d2`, `n.d * 2`), is worked
          * out by the store's function of temporal arithmetic ([storedArithmetic]), where the generic arithmetic gave null
          * (drivine4j#418), or on SQLite by the host function the library registers; on an Oracle store without it, it fails by
-         * name. Temporal
+         * name. A pair of kinds Cypher has no arithmetic of, `n.d - 1` or two moments added, is null, though Neo4j fails it: a
+         * SQL engine orders conditions as it likes, so a failure here failed statements for rows they exclude
+         * (drivine-cypher-spec#455). Temporal
          * arithmetic is written inline only where a side is known to be temporal. A `+` tests only a tag beside a tag or a
          * number: beside a text a temporal value is its text, and beside a list an item, as before, so beside a side known to be
          * a text or a list it is not tested. A side that can't be a tag ([tagFree]) is not tested. The kind a failure names is the
-         * tag's on either side: the other may be a number (`n.n * n.d`). A side [truths] marks ([truthRead]) fails by name where
-         * it is a truth value, tested after the tag, in the same `CASE`.
+         * tag's on either side: the other may be a number (`n.n * n.d`). A side [truths] marks ([truthRead]) is null where it is
+         * a truth value, tested after the tag, in the same `CASE`.
          */
         private fun temporalRefused(
             binary: Expression.Binary, left: Value, right: Value, x: String, y: String, truths: List<Boolean> = listOf(false, false), arithmetic: () -> String,
@@ -7266,37 +7268,64 @@ abstract class SqlCypherCompiler(
                 binary.operator == Operator.ADD && (isText(value) || isList(value) || given(written).let { it is String || it is List<*> })
             }
             val tested = open.zip(besideTextOrList).map { (maybe, beside) -> maybe && !beside }
-            // A truth value read beside a number fails the statement by name, tested at that side alone: see [truthRead]. Beside a
-            // number the statement makes rather than gives, which may be null (`CASE WHEN c THEN 1 END`, `toFloat(n.x)`), only where
-            // that isn't null: a truth value beside null is null, as in Neo4j.
-            val others = listOf(y to binary.right, x to binary.left)
-            val truth = listOf(x, y).zip(truths).withIndex().filter { it.value.second }.joinToString("") { (i, side) ->
-                val (other, written) = others[i]
-                val present = if (givenNumber(written)) "" else " AND NOT ${isJsonNull(other)}"
-                "WHEN ${isTruth(side.first)}$present THEN ${failed(failureOf(TRUTH_ARITHMETIC, literal(OPERATOR_WORDS.getValue(binary.operator)), side.first))} "
+            // The sides as the row gives them, which a test gathered in a statement that writes reads ([kindTested]): [x] and [y]
+            // may be names only the SQL around this one gives.
+            val (p, q) = comparable(json(left)) to comparable(json(right))
+            // A truth value read beside a number, tested at that side alone (see [truthRead]): null in a statement that only reads; in
+            // one that writes it fails the statement, as Neo4j fails it (#493). Beside a number the statement makes rather than
+            // gives, which may be null (`CASE WHEN c THEN 1 END`, `toFloat(n.x)`), only where that isn't null: a truth value beside
+            // null is null, as in Neo4j.
+            val others = listOf(binary.right, binary.left)
+            val truth = listOf(x to p, y to q).zip(truths).withIndex().filter { it.value.second }.joinToString("") { (i, sides) ->
+                val (side, row) = sides.first
+                fun present(other: String) = if (givenNumber(others[i])) "" else " AND NOT ${isJsonNull(other)}"
+                val (other, rowOther) = if (i == 0) y to q else x to p
+                val failing = failed(failureOf(TRUTH_ARITHMETIC, literal(OPERATOR_WORDS.getValue(binary.operator)), side))
+                val outcome = if (!checking) "NULL" else kindTested(truly("${isTruth(row)}${present(rowOther)}"), "NULL") { failing }
+                "WHEN ${isTruth(side)}${present(other)} THEN $outcome "
             }
             if (tested.none { it }) return if (truth.isEmpty()) arithmetic() else "CASE ${truth}ELSE ${arithmetic()} END"
-            val tag = listOf(x, y).zip(open).map { (json, maybe) -> if (maybe) "${tagKind(json)} IS NOT NULL" else "FALSE" }
-            val test = if (binary.operator == Operator.ADD) {
-                listOf(0 to 1, 1 to 0).filter { (i, _) -> tested[i] }.joinToString(" OR ") { (i, j) ->
-                    val other = listOf(x, y)[j]
-                    "(${tag[i]} AND (${tag[j]} OR ${typeOf(other)} = 'number'))"
+            // Where a side may be a tag: tagged, those [tagged] tests, and whether Cypher works out their kinds, those [defined] tests:
+            // a moment and a duration added or taken away, two durations, a duration times a number or divided by one.
+            fun tagged(u: String, v: String): String {
+                val tag = listOf(u, v).zip(open).map { (json, maybe) -> if (maybe) "${tagKind(json)} IS NOT NULL" else "FALSE" }
+                return if (binary.operator == Operator.ADD) {
+                    listOf(0 to 1, 1 to 0).filter { (i, _) -> tested[i] }.joinToString(" OR ") { (i, j) ->
+                        "(${tag[i]} AND (${tag[j]} OR ${typeOf(listOf(u, v)[j])} = 'number'))"
+                    }
+                } else {
+                    tag.filterIndexed { i, _ -> open[i] }.joinToString(" OR ")
                 }
-            } else {
-                tag.filterIndexed { i, _ -> open[i] }.joinToString(" OR ")
+            }
+            fun defined(u: String, v: String): String {
+                val (ku, kv) = listOf(u, v).zip(open).map { (json, maybe) -> if (maybe) tagKind(json) else null }
+                fun duration(kind: String?) = kind?.let { "$it = '${Temporal.DURATION.function}'" }
+                fun tag(kind: String?) = kind?.let { "$it IS NOT NULL" }
+                fun both(a: String?, b: String?) = if (a != null && b != null) "($a AND $b)" else null
+                return when (binary.operator) {
+                    Operator.ADD -> listOfNotNull(both(duration(kv), tag(ku)), both(duration(ku), tag(kv)))
+                    Operator.SUBTRACT -> listOfNotNull(both(duration(kv), tag(ku)))
+                    Operator.MULTIPLY -> listOfNotNull(both(duration(ku), "${typeOf(v)} = 'number'"), both(duration(kv), "${typeOf(u)} = 'number'"))
+                    else -> listOfNotNull(both(duration(ku), "${typeOf(v)} = 'number'"))
+                }.joinToString(" OR ").ifEmpty { "FALSE" }
             }
             val worked = storedArithmetic(OPERATOR_WORDS.getValue(binary.operator), x, y) ?: run {
                 val kind = if (open[0] && open[1]) "COALESCE(${tagKind(x)}, ${tagKind(y)})" else if (open[0]) tagKind(x) else tagKind(y)
                 scalar(textFailure(TEMPORAL_ARITHMETIC, kind))
             }
-            return "CASE WHEN $test THEN $worked ${truth}ELSE ${arithmetic()} END"
+            // Another pair, `n.d - 1` or two moments added, never reaches the store's function, which fails it: null in a statement
+            // that only reads, and in one that writes it fails the statement, as Neo4j fails it, where the function fails it.
+            val undefined = if (!checking) "NULL" else kindTested(truly("(${tagged(p, q)}) AND NOT (${defined(p, q)})"), "NULL") { worked }
+            return "CASE WHEN ${defined(x, y)} THEN $worked WHEN ${tagged(x, y)} THEN $undefined ${truth}ELSE ${arithmetic()} END"
         }
 
         /**
          * Of [binary], `+`, `-`, `*` or `/` of [left] and [right], whether each side is to be tested for a truth value as the
          * statement runs: where it is read there, a property, a variable or an item, of a kind left open, and the other side is a
-         * number the statement makes or gives. Neo4j fails `n.flag + 1` of a stored truth value as it runs, and refuses
-         * `UNWIND ${'$'}l AS b RETURN b + 1` of `[true]` as it plans; the SQL stores gave null (liberation-data/drivine-cypher-spec#345).
+         * number the statement makes or gives. Such a side is null where it is a truth value. Neo4j fails `n.flag + 1` of a stored
+         * truth value as it runs (liberation-data/drivine-cypher-spec#345), but only for a row its other conditions leave, where a
+         * SQL engine orders conditions as it likes, so a failure here failed statements for rows they exclude (#455). The test
+         * keeps a store's own arithmetic from reading a truth value as a number.
          * One test at the side read, never around arithmetic of arithmetic, so a sum of sums is tested once at each value it reads,
          * as #341's test of every `+` was not: the statement grew at every level.
          */
@@ -7429,17 +7458,22 @@ abstract class SqlCypherCompiler(
                 given.temporal != null && (kind == Temporal.DURATION || given.temporal == Temporal.DURATION) -> Value.Json(literalJson(null))
                 given.temporal != null -> of(temporals.convert(tagTextOf(given), given.temporal, kind))
                 // A value of a kind not known here: a text read as its shape tells, or a temporal value's tag by the kind it names.
-                else -> of(shared(comparable(inFlight(given))) { (x) ->
+                else -> of(comparable(inFlight(given)).let { row -> shared(row) { (x) ->
                     val fromText = if (kind == Temporal.DURATION) temporals.duration(text(x)) else temporals.convert(text(x), kind)
                     val fromTag = if (kind == Temporal.DURATION) "CASE WHEN ${tagKind(x)} = '${kind.function}' THEN ${tagText(x)} END"
                         else temporals.byTag(tagKind(x), tagText(x)) { from, t -> temporals.convert(t, from, kind) }
                     // A map read as the statement runs (`UNWIND $l AS m`, `l[0]`) fails it by name, as one the compiler sees is
-                    // refused above: it is no text and no tag, and gave null (drivine-cypher-spec#328). So does a list, a number or
-                    // a truth value, as Neo4j fails it (drivine-cypher-spec#331).
-                    fun failed(noun: String) = textFailing(TEMPORAL_OF_KIND, "${function.name}() of $noun", x)
+                    // refused above: it is no text and no tag, and gave null (drivine-cypher-spec#328). A list, a number or a truth
+                    // value, which Neo4j fails (drivine-cypher-spec#331), is null in a statement that only reads: Neo4j tests only
+                    // the rows its other conditions leave, where a SQL engine orders conditions as it likes, so a failure here failed
+                    // statements for rows they exclude (#455). In one that writes it fails the statement, as Neo4j fails it (#493),
+                    // tested once of the row ([kindTested]).
+                    val gathering = checking && kindErrors != null
+                    if (gathering) kindErrors!! += truly("${tagKind(row)} IS NULL AND ${typeOf(row)} IN ('array', 'number', 'boolean')")
+                    fun refused(noun: String) = if (!checking || gathering) "NULL" else textFailing(TEMPORAL_OF_KIND, "${function.name}() of $noun", x)
                     "CASE WHEN ${tagKind(x)} IS NOT NULL THEN $fromTag ELSE CASE ${typeOf(x)} WHEN 'object' THEN ${textFailing(TEMPORAL_OF_MAP, "${function.name}()", x)} " +
-                        "WHEN 'array' THEN ${failed("a list")} WHEN 'number' THEN ${failed("a number")} WHEN 'boolean' THEN ${failed("a truth value")} ELSE $fromText END END"
-                })
+                        "WHEN 'array' THEN ${refused("a list")} WHEN 'number' THEN ${refused("a number")} WHEN 'boolean' THEN ${refused("a truth value")} ELSE $fromText END END"
+                } })
             }
         }
 
@@ -9999,14 +10033,15 @@ abstract class SqlCypherCompiler(
         const val TEMPORAL_OF_MAP = "A temporal value of a map read as the statement runs is Cypher, and is not compiled to SQL yet:"
 
         /**
-         * What `+`, `-`, `*` or `/` fails with, as it runs, of a truth value read beside a number, as Neo4j fails it
-         * (drivine-cypher-spec#345): see `truthRead`. The operator follows.
+         * What `+`, `-`, `*` or `/` fails with, as it runs, of a truth value read beside a number in a statement that writes, as Neo4j
+         * fails it (drivine-cypher-spec#345): see `truthRead`. One that only reads gives null (#455). The operator follows.
          */
         const val TRUTH_ARITHMETIC = "Arithmetic of a truth value and a number fails, as in Neo4j:"
 
         /**
-         * What a temporal function fails with, as it runs, of a list, a number or a truth value read as the statement runs, as
-         * Neo4j fails it (drivine-cypher-spec#331): see `temporal`. The function's name and the value's kind follow.
+         * What a temporal function fails with, as it runs, of a list, a number or a truth value read as the statement runs in a
+         * statement that writes, as Neo4j fails it (drivine-cypher-spec#331): see `temporal`. One that only reads gives null (#455).
+         * The function's name and the value's kind follow.
          */
         const val TEMPORAL_OF_KIND = "A temporal value is made of a text or a map of its fields, as in Neo4j:"
 
