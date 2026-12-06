@@ -30,8 +30,9 @@ import org.drivine.cypher.store.schema.SqlText
  * starts from every node that meets what the node walked from meets of its own, and carries the node
  * it started from.
  *
- * @param nullsEqualStored whether two values that may hold a null are compared by the function the store keeps
- * beside the graph's tables, [nullsEqualName]: see [nullsEqual].
+ * @param nullsEqualStored whether two values that may hold a null, and two lists or maps JSON finds equal where either holds
+ * a double, are compared by the function the store keeps beside the graph's tables, [nullsEqualName]: see [nullsEqual] and
+ * [containersEqual].
  * @param eraStored whether a text or a timestamp whose year may be BC is renumbered by the functions the store keeps beside
  * the graph's tables, [eraName] and [eraDateName]: see [OracleTemporalSql.era].
  * @param temporalArithmeticStored whether `+`, `-`, `*` and `/` of a temporal value read from the store are worked out by the
@@ -2078,7 +2079,7 @@ class OracleCypherCompiler(
      * by item: `[null] = [1]` is false there, where Cypher's is null. Two of different kinds, a list beside a map or a
      * number, are false before either is walked: one that holds a null is a list or a map, and the function parses each
      * as one, which a number, a text or a truth value fails with ORA-40587 (drivine4j#518). The function compares their numbers
-     * as Cypher does, by their doubles and exact keys, where it read each as a decimal `NUMBER` (#315, spec#537).
+     * as Cypher does, by their doubles and exact keys, where the store's made before spec#537 read each as a decimal `NUMBER` (#315).
      */
     override fun nullsEqual(x: String, y: String, equals: (String, String) -> String): String {
         if (!nullsEqualStored && (procedural || folding)) return "CASE WHEN ${equals(x, y)} THEN NULL ELSE FALSE END"
@@ -3749,7 +3750,7 @@ class OracleCypherCompiler(
             "            END LOOP;",
             "            RETURN r;",
             "        END IF;",
-            // As VARCHAR2s, as CLOBs where one is past 32 KB, which to_String raises on (ORA-40478), as nullsEqualFunction's. The
+            // As VARCHAR2s, as CLOBs where one is past 32 KB, which to_String raises on (ORA-40478). The
             // empty text is null as a VARCHAR2, so two are equal where both are null, as listOrderFunction finds them.
             "        IF a.is_String AND b.is_String THEN",
             "            BEGIN",
