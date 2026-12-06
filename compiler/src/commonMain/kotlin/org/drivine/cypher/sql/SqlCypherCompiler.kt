@@ -4780,11 +4780,14 @@ abstract class SqlCypherCompiler(
             // whose columns are read beside the least number of its kind (drivine-cypher-spec#315). Not a procedure's, whose rows
             // are labels and types, texts. On Oracle, where no order is seen, a GROUP BY of its items ([distinctGrouped]).
             val keptByValue = projection.distinct && !aggregating && distinctByValue && !procedural && keyedItems.any { it }
-            // Only where each item may be a key of a GROUP BY, holding no subquery (ORA-22818), and each order term is worked out of
-            // the items after it, or is one: a term that reads more of the row, as one over an aggregate worked out first does, is
-            // worked out where the rows are, which a GROUP BY reads no column of but its keys (ORA-00979). Else its rows are
-            // numbered and grouped, as on SQLite.
-            val groupable = columns.all { (_, value) -> value.groupKeys().none { it.contains("SELECT", ignoreCase = true) } } &&
+            // Only where each item may be a key of a GROUP BY, holding no subquery (ORA-22818), told by the word, so a property
+            // `n.selected` read by its path is grouped by, nor a parameter, each mention of which the driver binds as a marker of
+            // its own, so the item read is not the one grouped by (ORA-00979, as heldFirst holds one); and each order term is
+            // worked out of the items after it, or is one: a term that reads more of the row, as one over an aggregate worked out
+            // first does, is worked out where the rows are, which a GROUP BY reads no column of but its keys (ORA-00979). Else its
+            // rows are numbered and grouped, as on SQLite.
+            val groupable = items.none { item -> contains(item.expression) { it is Expression.Parameter } } &&
+                columns.all { (_, value) -> value.groupKeys().none(SUBQUERY::containsMatchIn) } &&
                 projection.orderBy.all { sort ->
                     items.any { it.expression == sort.expression } ||
                         !contains(sort.expression) { isAggregate(it) || it is Expression.Variable && it.name.startsWith("#aggregate") }
@@ -10516,6 +10519,9 @@ abstract class SqlCypherCompiler(
 
         /** A column of a row, `n1.props`, as a pattern binds a node's or a relationship's: see [propertyOfRow]. */
         private val COLUMN = Regex("""\w+\.\w+""")
+
+        /** SQL that may hold a subquery, by its word: not a property's path, `'$.selected'`, whose name holds it. */
+        private val SUBQUERY = Regex("""\bSELECT\b""", RegexOption.IGNORE_CASE)
 
         /** The temporal kinds in Cypher's order of them, as it orders values of several kinds ([ValueLayout.ORDER]): see [tagRank]. */
         val TAG_ORDER = ValueLayout.ORDER

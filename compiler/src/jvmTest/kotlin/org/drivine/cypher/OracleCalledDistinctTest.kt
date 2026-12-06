@@ -85,6 +85,19 @@ class OracleCalledDistinctTest {
     }
 
     @Test
+    fun `a CALL that groups a value that may be a number by its value is not decorrelated either`() {
+        // Its item worked out of its group, a DISTINCT written as a GROUP BY or a group, is told by its text (drivine-cypher-spec#547).
+        listOf(
+            "MATCH (n:K) CALL (n) { MATCH (m:K) WHERE m.i = n.i RETURN DISTINCT m.k AS k } RETURN n.i, k",
+            "MATCH (n:K) CALL (n) { MATCH (m:K) WHERE m.i = n.i RETURN m.k AS k, count(*) AS c } RETURN n.i, k, c",
+        ).forEach { cypher ->
+            val sql = OracleCypherCompiler("g").compile(cypher).sql
+            assertTrue(" IS NOT NULL THEN CASE WHEN MIN(" in sql, cypher)
+            assertEquals(listOf("NO_MERGE NO_DECORRELATE"), calledHints(sql), cypher)
+        }
+    }
+
+    @Test
     fun `a CALL that keeps nothing distinct, or only what it counts, is decorrelated as before`() {
         listOf(
             "UNWIND [1, 1, 2] AS i CALL (i) { WITH i AS v RETURN v AS j } RETURN i, j",

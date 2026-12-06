@@ -58,4 +58,15 @@ class OracleGroupedDistinctTest {
         val numbered = compiler.compile("MATCH (me:Person)--(you:Person) RETURN DISTINCT me.born + you.born AS s ORDER BY me.born + you.born + count(*)").sql
         assertTrue(Regex("""MIN\((q\d+)\.s1\) KEEP \(DENSE_RANK FIRST ORDER BY \1\.rn\) AS s1""").containsMatchIn(numbered), numbered)
     }
+
+    @Test
+    fun `a DISTINCT that holds a parameter, which Oracle binds at each mention, numbers its rows, and a word that is no subquery does not`() {
+        // Each mention of a parameter is a bind of its own, so the item in the select list is not the one grouped by
+        // (ORA-00979): its rows are numbered and grouped, as a group's item holding one is worked out first (heldFirst).
+        val held = compiler.compile("MATCH (n:K) RETURN DISTINCT n.k, \$p AS x", mapOf("p" to 1)).sql
+        for ((_, groupBy) in grouped(held)) assertTrue("\$_cy_p" !in groupBy, held)
+        // A property whose name holds SELECT is read by its path, no subquery: a GROUP BY of its items, its rows numbered none.
+        val word = compiler.compile("MATCH (n:K) RETURN DISTINCT n.selected").sql
+        assertTrue("ROWNUM" !in word && "ROW_NUMBER" !in word && "SELECT DISTINCT" !in word, word)
+    }
 }
