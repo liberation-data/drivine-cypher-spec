@@ -486,13 +486,13 @@ class OracleNumberKeysTest {
     @Test
     fun aUnionKeysAnItemThatMayBeANumberByItsDoubleAndExactKey() {
         // writes.yaml, "#309's remaining paths: a UNION's rows": 1e-200 apart from 0, which JSON finds equal through a decimal
-        // NUMBER, and 1 and 1.0 one, the first row's of them given.
+        // NUMBER, and 1 and 1.0 one, the first row's of them given, worked out of its keys (drivine-cypher-spec#547).
         val sql = compiler.compile("RETURN 1.0e-200 AS k UNION RETURN 0 AS k UNION RETURN 1 AS k UNION RETURN 1.0 AS k", emptyMap()).sql
         val d = double("u.result", "$")
         val groupBy = sql.lines().single { it.trim().startsWith("GROUP BY ") }.trim()
-        assertTrue(groupBy.startsWith("GROUP BY u.result, $d, CASE WHEN ABS("), sql)
-        assertTrue(groupBy.endsWith(" - (CAST(FLOOR($d / 4294967296) AS NUMBER) * 4294967296 + CAST($d - FLOOR($d / 4294967296) * 4294967296 AS NUMBER)) ELSE 0 END"), sql)
-        assertTrue("SELECT MIN(u.result) KEEP (DENSE_RANK FIRST ORDER BY u.part, u.n) AS result, MIN(u.part * 1000000000.0 + u.n) AS k FROM (" in sql, sql)
+        assertTrue(groupBy.startsWith("GROUP BY CASE WHEN $d IS NULL THEN u.result END, $d, CASE WHEN ${pastExactDoubles(d)} THEN CASE WHEN ABS("), sql)
+        assertTrue(groupBy.endsWith(" - (CAST(FLOOR($d / 4294967296) AS NUMBER) * 4294967296 + CAST($d - FLOOR($d / 4294967296) * 4294967296 AS NUMBER)) ELSE 0 END END"), sql)
+        assertTrue("SELECT COALESCE(CASE WHEN $d IS NULL THEN u.result END, CASE WHEN $d IS NOT NULL THEN CASE WHEN MIN(${big("u.result", "$")}) KEEP (DENSE_RANK FIRST ORDER BY u.part, u.n) IS NOT NULL" in sql, sql)
         // Of a row of several, each item that may be a number at its place; one that is a text is no number, and has no keys.
         val row = compiler.compile("RETURN 1 AS a, 'x' AS b UNION RETURN 1.0 AS a, 'y' AS b", emptyMap()).sql
         assertTrue(double("u.result", "$[0]") in row && "'$[1]' RETURNING BINARY_DOUBLE" !in row, row)
@@ -509,14 +509,15 @@ class OracleNumberKeysTest {
         // by its keys beside it, the first row's value given; in COUNT { … }, the result grouped as a statement's UNION groups
         // it. No SQL UNION compares them.
         val called = compiler.compile("CALL { RETURN 1.0e-200 AS k UNION RETURN 0 AS k } RETURN k", emptyMap()).sql
-        val c = Regex("""MIN\(u\.(\w+)\) KEEP \(DENSE_RANK FIRST ORDER BY u\.part, u\.n\) AS (\w+), MIN\(u\.part \* 1000000000\.0 \+ u\.n\) AS first_row""").find(called)
+        val c = Regex("""SELECT COALESCE\(CASE WHEN JSON_VALUE\(u\.(\w+), .* AS (\w+), MIN\(u\.part \* 1000000000\.0 \+ u\.n\) AS first_row""").find(called)
         assertTrue(c != null && c.groupValues[1] == c.groupValues[2], called)
         val column = c!!.groupValues[1]
         val d = double("u.$column", "$")
         val union = Regex("\\n\\s*UNION\\n")
-        assertTrue("GROUP BY u.$column, $d, CASE WHEN ABS(" in called && !union.containsMatchIn(called), called)
+        assertTrue("GROUP BY CASE WHEN $d IS NULL THEN u.$column END, $d, CASE WHEN ${pastExactDoubles(d)} THEN" in called && !union.containsMatchIn(called), called)
         val counted = compiler.compile("RETURN COUNT { RETURN 1.0e-200 AS k UNION RETURN 0 AS k }", emptyMap()).sql
-        assertTrue("GROUP BY u.result, ${double("u.result", "$")}, CASE WHEN ABS(" in counted && !union.containsMatchIn(counted), counted)
+        val r = double("u.result", "$")
+        assertTrue("GROUP BY CASE WHEN $r IS NULL THEN u.result END, $r, CASE WHEN ${pastExactDoubles(r)} THEN" in counted && !union.containsMatchIn(counted), counted)
         // EXISTS { … }, and a UNION of values that are no numbers, as before: SQL's UNION.
         for (cypher in listOf("RETURN EXISTS { RETURN 1.0e-200 AS k UNION RETURN 0 AS k }", "CALL { RETURN 'a' AS k UNION RETURN 'b' AS k } RETURN k", "RETURN COUNT { RETURN 'a' AS k UNION RETURN 'b' AS k }")) {
             val plain = compiler.compile(cypher, emptyMap()).sql
@@ -529,7 +530,8 @@ class OracleNumberKeysTest {
         // queries.yaml, "collect(DISTINCT) keeps a number by its value": 1e-200 apart from 0, which JSON finds equal.
         val sql = compiler.compile("UNWIND [1.0e-200, 0, 1.0e-200] AS x RETURN collect(DISTINCT x)", emptyMap()).sql
         val d = double("e.item", "$")
-        assertTrue("ROW_NUMBER() OVER (PARTITION BY e.item, $d, ${exactOf(big("e.item", "$"), d)} ORDER BY e.item_no)" in sql, sql)
+        // An integer beside floats is of a kind left open, which may be a list: by its value key, a function declared (#547).
+        assertTrue(", $d, CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(big("e.item", "$"), d)} END ORDER BY e.item_no)" in sql && "cy_value_key(e.item)" in sql, sql)
         // Of texts, by the item alone, as before.
         val texts = compiler.compile("UNWIND ['a', 'b'] AS x RETURN collect(DISTINCT x)", emptyMap()).sql
         assertTrue("PARTITION BY e.item ORDER BY e.item_no" in texts, texts)

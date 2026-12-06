@@ -42,10 +42,11 @@ class UnionIdentityTest {
             ).forEach { cypher ->
                 val compiled = sql(cypher)
                 assertFalse("identity" in compiled, "$store: $compiled")
-                // Of values that may be numbers, by the result alone on Postgres; of a map, so on Oracle too. SQLite keys a map,
-                // which may hold a number, by drivine_value_key, so {name: 1} is one with {name: 1.0} (drivine-cypher-spec#315).
-                if (store == "PostgresCypherCompiler" || "{name:" in cypher && store == "OracleCypherCompiler") assertEquals("GROUP BY u.result", unionGroupBy(compiled), "$store: $compiled")
+                // Of values that may be numbers, by the result alone on Postgres. SQLite keys a map, which may hold a number, by
+                // drivine_value_key, so {name: 1} is one with {name: 1.0} (drivine-cypher-spec#315), and Oracle by cy_value_key (#547).
+                if (store == "PostgresCypherCompiler") assertEquals("GROUP BY u.result", unionGroupBy(compiled), "$store: $compiled")
                 if ("{name:" in cypher && store == "SqliteCypherCompiler") assertTrue("drivine_value_key(u.result)" in unionGroupBy(compiled), "$store: $compiled")
+                if ("{name:" in cypher && store == "OracleCypherCompiler") assertEquals("GROUP BY cy_value_key(u.result)", unionGroupBy(compiled), "$store: $compiled")
             }
         }
     }
@@ -72,8 +73,8 @@ class UnionIdentityTest {
                 val groupBy = unionGroupBy(compiled)
                 if ("c.x" !in cypher || store == "PostgresCypherCompiler") assertEquals("GROUP BY u.result, u.identity", groupBy, "$store: $compiled")
                 else assertTrue(groupBy.startsWith("GROUP BY ") && groupBy.endsWith(", u.identity"), "$store: $compiled")
-                // What the statement gives is the result alone, as before.
-                assertTrue(Regex("""^SELECT (/\*\+ [A-Z_ ]+ \*/ )?d\.result FROM \(\n""").containsMatchIn(compiled), "$store: $compiled")
+                // What the statement gives is the result alone, as before, after any function it declares (Oracle's cy_value_key).
+                assertTrue(Regex("""^SELECT (/\*\+ [A-Z_ ]+ \*/ )?d\.result FROM \(\n""", RegexOption.MULTILINE).containsMatchIn(compiled), "$store: $compiled")
             }
         }
     }
