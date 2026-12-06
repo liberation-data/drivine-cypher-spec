@@ -3800,7 +3800,7 @@ cases:
         rows: ["y"]
 
   - name: "A list or a map of open kind read as a condition"
-    description: "Neo4j reads a list whose kind the statement leaves open, a stored property, an item unwound from a list of values of any kind or a list parameter, as a condition as true where it holds an item and false where it is empty, and such a map as true, even an empty one. A SQL store gave null in a statement that only reads, and refused a list parameter in AND, OR, XOR and NOT; each reads them as Neo4j does (#445), as a statement that writes did (#493). Neo4j refuses a list or a map it types as one when it plans the statement (tail(), keys(), properties(), an UNWIND of a list of lists written), and so does each store, where it gave null, or in a statement that writes read it as a list (refusals.yaml holds the messages). Where one side of AND or OR is a list and the other a truth value written, Neo4j gives the list itself (n.l AND true of ['a'] is ['a']); a SQL store gives a truth value."
+    description: "Neo4j reads a list whose kind the statement leaves open, a stored property, an item unwound from a list of values of any kind or a list parameter, as a condition as true where it holds an item and false where it is empty, and such a map as true, even an empty one. A SQL store gave null in a statement that only reads, and refused a list parameter in AND, OR, XOR and NOT; each reads them as Neo4j does (#445), as a statement that writes did (#493). Neo4j refuses a list or a map it types as one when it plans the statement (tail(), keys(), properties(), an UNWIND of a list of lists written), and so does each store, where it gave null, or in a statement that writes read it as a list (refusals.yaml holds the messages). A list beside a truth value written in AND, OR or XOR is the list itself, as the next case holds."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {i: 1, l: ['a'], e: [], z: 'kept'}), (:CyWrite {i: 2, l: [], e: [], z: 'kept'})"
@@ -3860,13 +3860,68 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN n.i"
         rows: [1]
-      - note: "Not as Neo4j: a side of AND that is a list, beside a truth value written."
-        only: [neo4j]
+      - note: "A list beside a truth value written is the list itself (#555)."
+        only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN n.l AND true"
         rows: [["a"]]
-      - only: [sql]
-        cypher: "MATCH (n:CyWrite) RETURN n.l AND true"
-        rows: [true]
+
+  - name: "A value of any kind beside a truth value written in AND, OR or XOR"
+    description: "Neo4j plans x AND true, x OR false and x XOR false as x, unchanged, where it types x as any value (a property, a parameter given a float or null, an item of a list or an entry of a map of such values, a coalesce() or a CASE of one, head() of a list of them, a variable bound to one), and x AND false as false and x OR true as true. A SQL store read x as a condition: a list a truth value, a number, a text or a temporal value null in a statement that only reads and a failure in one that writes; each gives what Neo4j gives (#555). What it gives is typed as a truth value, so + 1 of it is refused; x XOR true is NOT x, and a WHERE reads x as a condition, which a number fails."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {i: 1, n: 1, t: 'x', l: ['a'], d: date('2024-01-01'), z: 0, b: false})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.n AND true, true AND n.t, n.l OR false, n.z XOR false, false XOR n.t, n.missing AND true, n.n AND NOT false, n.t OR (false AND n.b), n.b AND true]"
+        rows: [[1, "x", ["a"], 0, "x", null, 1, "x", false]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.n AND false, false AND n.t, n.l OR true, true OR n.d, n.missing AND false, n.missing OR true]"
+        rows: [[false, false, true, true, false, true]]
+      - note: "Of any kind still: an item, an entry, coalesce(), CASE, head(), a parameter given a float or null."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [[n.n, 1][0] AND true, {a: n.t}.a OR false, coalesce(n.n, 1) AND true, CASE WHEN n.z = 0 THEN n.t END AND true, head([n.n]) AND true, (n.d AND true) = date('2024-01-01'), $f AND true, $z OR false]"
+        parameters: {f: 1.5, z: null}
+        rows: [[1, "x", 1, "x", 1, true, 1.5, null]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1, 'x', 0, null] AS v RETURN v AND true"
+        rows: [1, "x", 0, null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n, n.n AND true AS v WHERE v = 1 RETURN [v, (n.t OR false) + 'y']"
+        rows: [[1, "xy"]]
+      - note: "A variable a WITH binds is typed as what it is bound to: one of any kind is folded, one Neo4j types as a number or a text is not."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n.n AS v, coalesce(n.t, 'y') AS c, collect(n.n) AS l RETURN [v AND true, c OR false, l[0] AND true]"
+        rows: [[1, "x", 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n, size(n.l) AS s SET n.w = s AND true"
+        error: true
+      - note: "Typed as a truth value when the statement is planned."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN (n.n AND true) + 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n, n.n AND true AS v RETURN v + 1"
+        error: true
+      - note: "Written: the value itself, or the truth value written."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.w = n.n AND true, n.v = n.t OR false, n.u = n.l AND true, n.s = n.n AND false"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) MERGE (m:CyWrite {i: 2, w: n.n AND true}) FOREACH (x IN [n.t OR false] | SET m.v = x) SET m.u = coalesce(n.missing AND true, n.l OR false)"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.i, n.w, n.v, n.u, n.s] ORDER BY n.i"
+        rows: [[1, 1, "x", ["a"], false], [2, 1, "x", ["a"], null]]
+      - note: "XOR true is NOT of the other side, and a WHERE reads it as a condition: a number fails, nothing written or deleted."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {i: 1}) SET n.x = n.n XOR true"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {i: 1}) WHERE n.n AND true DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n, n.n AND true AS v DETACH DELETE n RETURN collect(v)"
+        rows: [[1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN count(n)"
+        rows: [0]
 
   - name: "An index of its subject's kind writes and deletes"
     description: "The control of the cases before it."
@@ -4054,7 +4109,7 @@ cases:
         rows: [1]
 
   - name: "A value read as the statement runs, of another kind than a predicate or a property takes"
-    description: "A value whose kind the statement leaves open, a stored property or an item, read as a predicate (NOT, XOR, a WHERE) is null on a SQL store where it turns out no truth value. Neo4j fails where it is a number, a text or a temporal value (Don't know how to treat that as a predicate), but only for a row its other conditions leave, so a SQL store, which orders conditions as it likes, doesn't (#453; the next case pins it). A parameter given a value of another kind than AND, OR, IN or a property takes is refused as the statement compiles, as Neo4j refuses it when it plans the statement (drivine4j#420). Null stays null, and a truth value is read as it is. Three of Neo4j's answers aren't pinned (a list or a map read as a predicate is, by \"A list or a map of open kind read as a condition\", #445): a property of a value of open kind that turns out no map fails on Neo4j (Type mismatch: expected a map), where a SQL store gives null (#446); a side of AND or OR that turns out no truth value, null on a SQL store, which Neo4j reads as any other predicate unless the other side is a literal, or is false and joined by AND (an OR whose other side is true still fails) (#451); and its IN reads a value of open kind that is no list as a list of it alone, as each SQL store does ('x' IN n.s of 'x' is true; Postgres failed it before #457)."
+    description: "A value whose kind the statement leaves open, a stored property or an item, read as a predicate (NOT, XOR, a WHERE) is null on a SQL store where it turns out no truth value. Neo4j fails where it is a number, a text or a temporal value (Don't know how to treat that as a predicate), but only for a row its other conditions leave, so a SQL store, which orders conditions as it likes, doesn't (#453; the next case pins it). A parameter given a value of another kind than AND, OR, IN or a property takes is refused as the statement compiles, as Neo4j refuses it when it plans the statement (drivine4j#420). Null stays null, and a truth value is read as it is. Three of Neo4j's answers aren't pinned (a list or a map read as a predicate is, by \"A list or a map of open kind read as a condition\", #445): a property of a value of open kind that turns out no map fails on Neo4j (Type mismatch: expected a map), where a SQL store gives null (#446); a side of AND or OR that turns out no truth value, null on a SQL store, which Neo4j reads as any other predicate unless the other side is a truth value written, as each store now reads it too (\"A value of any kind beside a truth value written in AND, OR or XOR\", #555); and its IN reads a value of open kind that is no list as a list of it alone, as each SQL store does ('x' IN n.s of 'x' is true; Postgres failed it before #457)."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {i: 1, v: 123, s: 'x', flag: true, tags: ['a', 'b']})"

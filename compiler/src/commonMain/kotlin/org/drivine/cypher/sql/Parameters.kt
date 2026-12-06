@@ -81,10 +81,12 @@ class Parameters(
      * Marks the parameter [name]'s own marker, `_cy_<name>`, as one the SQL may not read: a comparison by the value's key
      * ([derived]) reads the key in its place (liberation-data/drivine-cypher-spec#287), and `replace` of the empty
      * text given, which its SQL needn't read (drivine4j#416). [valuesOf] binds it only where the SQL
-     * holds it, so no statement binds a name its SQL doesn't hold.
+     * holds it, so no statement binds a name its SQL doesn't hold. Its key ([derived]) and its count ([count]) are marked so
+     * too, as a value compiled where no row reads it binds them (`CASE WHEN n.k = ${'$'}k THEN n.n END AND false`,
+     * drivine-cypher-spec#555).
      */
     fun mayLeaveUnread(name: String) {
-        if (!inObject) unread += "_cy_$name"
+        if (!inObject) unread += listOf("_cy_$name", "_cyk_$name", "_cyn_$name")
     }
 
     private val unread = mutableSetOf<String>()

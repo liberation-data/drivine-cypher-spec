@@ -148,6 +148,12 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
     val temporalArithmetic: String = TemporalArithmeticFunction.name(name)
 
     /**
+     * The function a compiled Cypher statement writes a list's text by, as `toString()` writes it (see
+     * `OracleCypherCompiler.listTextFunction`, drivine-cypher-spec#346), called where [temporalArithmetic] may be.
+     */
+    val listText: String = OracleCypherCompiler.listTextName(name)
+
+    /**
      * Each function the store keeps beside the graph's tables, by name, and its text, as `CREATE OR REPLACE` makes it. Made
      * where it is first read, as what reads it is: [temporalArithmetic]'s takes some milliseconds to compile, and a search
      * makes the DDL for its names alone, on every call.
@@ -158,6 +164,7 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         eraDate to OracleCypherCompiler.eraDateFunction(eraDate),
         temporalKey to OracleCypherCompiler.temporalKeyFunction(temporalKey),
         temporalArithmetic to TemporalArithmeticFunction.oracle(name),
+        listText to OracleCypherCompiler.listTextFunction(name),
     ) }
 
     /**
@@ -175,7 +182,7 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         }
     }
 
-    /** What makes each function the store keeps, [nullsEqual], [era], [eraDate], [temporalKey] and [temporalArithmetic]: safe to run again. */
+    /** What makes each function the store keeps, [nullsEqual], [era], [eraDate], [temporalKey], [temporalArithmetic] and [listText]: safe to run again. */
     val functions: List<String> by lazy { made.values.toList() }
 
     /**

@@ -134,6 +134,27 @@ sealed interface Value {
          * taken from such a list, a sum with a duration), at any depth. Of a list, of each item taken from it.
          */
         val anyTyped: Boolean = false,
+        /**
+         * Whether Neo4j types it as a truth value though it holds a value of open kind: an `AND`, an `OR` or an `XOR` whose other
+         * side is a truth value written, which Neo4j plans as the value of this side, unchanged (liberation-data/drivine-cypher-spec#555).
+         * What takes no truth value refuses it, as Neo4j refuses it when it plans the statement; read as a condition, it is read
+         * as the row is, as a value of open kind is.
+         */
+        val truth: Boolean = false,
+        /**
+         * Whether Neo4j types it as any value when it plans the statement, where a variable holds it: a `WITH` or a `RETURN` binds
+         * it to such a value (a property, `coalesce()` of one, an item of a list read from the store), or an `UNWIND` to an item of a
+         * list whose items are of any kind (a parameter, a list read from the store, a list written of items of two kinds, an integer
+         * and a float both numbers, or with one of any kind). Beside a truth value written, only such a variable is folded, as Neo4j
+         * plans `v AND true` of `WITH n.n AS v` as v but refuses `s AND true` of `WITH size(n.l) AS s`, and `v AND true` of `UNWIND
+         * [1, 2] AS v` (liberation-data/drivine-cypher-spec#555). A variable bound otherwise is compiled as before.
+         */
+        val planned: Boolean = false,
+        /**
+         * As [planned], of each item of the list it holds: a `WITH` or a `RETURN` binds it to a list whose items Neo4j types as any
+         * value, as `collect(n.n)` or `[n.n]` is, and not `collect(s)` of `WITH size(n.l) AS s`, a list of integers.
+         */
+        val itemsPlanned: Boolean = false,
     ) : Value
 
     /** A kind of value the statement writes: see [Json.known]. [noun] names a value of it, as a message does. */

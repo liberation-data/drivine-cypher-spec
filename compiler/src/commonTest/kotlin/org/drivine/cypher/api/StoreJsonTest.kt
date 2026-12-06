@@ -84,7 +84,8 @@ class StoreJsonTest {
             mapOf(
                 "nullsEqualStored" to "SELECT g_nulls_equal(JSON('[1]'), JSON('[1]')) FROM DUAL",
                 "eraStored" to "SELECT g_era('0000-01-01'), g_era_date('-0001-01-01'), g_temporal_key('date', '2024-01-01') FROM DUAL",
-                "temporalArithmeticStored" to "SELECT JSON_SERIALIZE(g_temporal_arith('+', JSON('{\"\$t\":\"date\",\"v\":\"2024-01-01\"}'), JSON('{\"\$t\":\"duration\",\"v\":\"P1D\"}'))) FROM DUAL",
+                "temporalArithmeticStored" to "SELECT JSON_SERIALIZE(g_temporal_arith('+', JSON('{\"\$t\":\"date\",\"v\":\"2024-01-01\"}'), JSON('{\"\$t\":\"duration\",\"v\":\"P1D\"}'))), " +
+                    "g_list_text(JSON('[1]')) FROM DUAL",
             ),
             (got["probes"] as ObjectNode).properties().associate { (k, v) -> k to v.textValue()!! },
             "on $target",
@@ -92,6 +93,27 @@ class StoreJsonTest {
         assertEquals(listOf(904L, 942L, 1031L, 6575L), (got["noFunction"] as ArrayNode).map { it.longValue() }, "on $target")
         for (store in listOf("postgres", "sqlite", "neo4j")) {
             assertTrue(answer("{\"storeStatements\": {\"store\": \"$store\", \"graph\": \"g\"}}")["storedFunctions"] == null, "on $target, $store has no probes")
+        }
+    }
+
+    @Test
+    fun oraclesFunctionsAreEachFunctionAFlagGatesCalledAlone() {
+        val got = answer("{\"storeStatements\": {\"store\": \"oracle\", \"graph\": \"g\"}}")["storedFunctions"]!!
+        val probes = (got["probes"] as ObjectNode).properties().associate { (k, v) -> k to v.textValue()!! }
+        val functions = (got["functions"] as ObjectNode).properties().associate { (flag, each) ->
+            flag to (each as ObjectNode).properties().associate { (name, sql) -> name to sql.textValue()!! }
+        }
+        assertEquals(probes.keys, functions.keys, "on $target, a function list for each flag")
+        assertEquals(listOf("g_temporal_arith", "g_list_text"), functions.getValue("temporalArithmeticStored").keys.toList(), "on $target")
+        assertEquals(listOf("g_era", "g_era_date", "g_temporal_key"), functions.getValue("eraStored").keys.toList(), "on $target")
+        val called = Regex("\\b(g_[a-z_]+)\\(")
+        for ((flag, each) in functions) {
+            // The flag's probe calls every function it gates, and each function's statement calls that one alone.
+            assertEquals(each.keys, called.findAll(probes.getValue(flag)).map { it.groupValues[1] }.toSet(), "on $target, $flag's probe")
+            for ((name, sql) in each) {
+                assertEquals(setOf(name), called.findAll(sql).map { it.groupValues[1] }.toSet(), "on $target, $name's statement")
+                assertTrue(sql.startsWith("SELECT ") && sql.endsWith(" FROM DUAL"), "on $target, $name's statement: $sql")
+            }
         }
     }
 
