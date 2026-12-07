@@ -4,6 +4,7 @@ import org.drivine.cypher.json.CypherJson
 import org.drivine.cypher.json.JsonNode
 import org.drivine.cypher.number.oracleFile
 import org.drivine.cypher.number.target
+import org.drivine.cypher.store.StampClauses
 import org.drivine.cypher.store.Stamps
 import org.drivine.cypher.store.ddl.DdlStatement
 import org.drivine.cypher.store.ddl.FalkorDbDdl
@@ -334,6 +335,40 @@ class StoreMarkerTest {
     }
 
     @Test
+    fun nodeStampClausesAreWrittenAsDrivine4jWritesThem() {
+        val clauses = pinned["nodeStamps"]!!["clauses"]!!
+        for (case in clauses) {
+            val alias = case["alias"]?.textValue()
+            fun alias() = requireNotNull(alias) { "a ${case["clause"]!!.textValue()} clause without its alias" }
+            val written = when (val clause = case["clause"]!!.textValue()!!) {
+                "lock" -> StampClauses.lock(*case["aliases"]!!.map { it.textValue()!! }.toTypedArray())
+                "onCreate" -> StampClauses.onCreate(alias())
+                "unmark" -> StampClauses.unmark(alias())
+                "foundOf" -> StampClauses.foundOf(alias())
+                "nodeTokenOf" -> StampClauses.nodeTokenOf(alias())
+                "linksTokenOf" -> StampClauses.linksTokenOf(alias())
+                "twoTokensOf" -> StampClauses.twoTokensOf(alias())
+                "restamp" -> StampClauses.restamp(alias(), case["condition"]!!.textValue()!!, case["offered"]!!.textValue()!!)
+                "relink" -> StampClauses.relink(alias(), case["condition"]!!.textValue()!!, case["offered"]!!.textValue()!!)
+                "setClause" -> StampClauses.setClause(alias())
+                "linksClause" -> StampClauses.linksClause(alias())
+                else -> fail("marker.yaml pins a stamp clause the module doesn't write: $clause")
+            }
+            assertEquals(case["text"]!!.textValue(), written, "on $target: the stamp clause $case")
+        }
+        // Each clause is pinned, and restamp and relink both with a condition that always holds and with one that may not.
+        val pinnedClauses = clauses.map { it["clause"]!!.textValue() }.toSet()
+        assertEquals(
+            setOf("lock", "onCreate", "unmark", "foundOf", "nodeTokenOf", "linksTokenOf", "twoTokensOf", "restamp", "relink", "setClause", "linksClause"),
+            pinnedClauses,
+        )
+        for (clause in listOf("restamp", "relink")) {
+            val conditions = clauses.filter { it["clause"]!!.textValue() == clause }.map { it["condition"]!!.textValue() }
+            assertTrue(StampClauses.ALWAYS in conditions && conditions.any { it != StampClauses.ALWAYS }, "marker.yaml pins $clause with $conditions")
+        }
+    }
+
+    @Test
     fun nodeStampsAreWrittenAndReadAsDrivine4jDoes() {
         val stamps = pinned["nodeStamps"]!!
         assertEquals(stamps["property"]!!.textValue(), Stamps.PROPERTY)
@@ -355,6 +390,17 @@ class StoreMarkerTest {
             if (Stamps.SEPARATOR in stamp) assertEquals(stamp, Stamps.of(Stamps.nodeToken(stamp), Stamps.linksToken(stamp)), "\"$stamp\" written again")
         }
         assertTrue(stamps["stamps"]!!.size() > 0, "marker.yaml has no node stamps")
+        for (case in stamps["handedBack"]!!) {
+            val carried = case["carried"]!!.textValue()
+            val found = case["found"]!!.textValue()!!
+            val now = case["now"]!!.textValue()!!
+            assertEquals(
+                case["handedBack"]!!.textValue(),
+                Stamps.handedBack(carried, found, now),
+                "on $target: what a save hands back to an object that carried \"$carried\", of a node found with \"$found\" that now carries \"$now\"",
+            )
+        }
+        assertTrue(stamps["handedBack"]!!.size() > 0, "marker.yaml has no stamps handed back")
         // A fresh stamp is two tokens, each from the random source given.
         val random = Random(646)
         val fresh = Stamps.fresh(Random(646))

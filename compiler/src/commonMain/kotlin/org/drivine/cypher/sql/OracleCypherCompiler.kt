@@ -1076,15 +1076,31 @@ class OracleCypherCompiler(
     override fun distinctKeys(json: String) = if (groupedValue(json) == null) emptyList() else groupedNumberKeys(json)
 
     /**
-     * Of a row whose items may be numbers ([numbers]), each such item by its value ([numberItem]), of a row of several the item at
-     * its place, and any other item by its JSON: not by the result, whose JSON compares a number through a decimal `NUMBER`, and
-     * so found 1e-200 equal to 0 (drivine-cypher-spec#315) and the integer 2^53 apart from the float 2^53, which it reads as
-     * 9007199254740993 (drivine-cypher-spec#547). A list or a map is keyed by its JSON, as before (drivine-cypher-spec#582).
-     * Any other row by its result, as before.
+     * Of a row whose items may be numbers ([numbers]), or lists or maps that hold one ([containers]), each such item by its value
+     * ([unionItem]), of a row of several the item at its place, and any other item by its JSON: not by the result, whose JSON
+     * compares a number through a decimal `NUMBER`, and so found 1e-200 equal to 0 (drivine-cypher-spec#315) and the integer
+     * 2^53 apart from the float 2^53, which it reads as 9007199254740993 (drivine-cypher-spec#547), and kept `[1.0e-200]` once
+     * with `[0]` (drivine-cypher-spec#582). Any other row by its result, as before.
      */
-    override fun unionKeys(result: String, items: Int, numbers: List<Boolean>): List<String> =
-        if (numbers.none { it }) listOf(result)
-        else (0 until items).flatMap { i -> unionItem(if (items == 1) result else itemAt(result, i), numbers[i], null).first }
+    override fun unionKeys(result: String, items: Int, numbers: List<Boolean>, containers: List<Boolean>): List<String> {
+        val keyed = containersKeyed(containers, items)
+        if (numbers.none { it } && keyed.none { it }) return listOf(result)
+        return (0 until items).flatMap { i -> unionItem(if (items == 1) result else itemAt(result, i), numbers[i], keyed[i], null).first }
+    }
+
+    /**
+     * A `UNION` whose items may be lists or maps keyed by their numbers' values ([containerKeys]) numbers its rows, and keeps each
+     * group's first as it is: its keys leave the JSON out, and the first row's JSON read of each group, `MIN(…) KEEP (…)`, took
+     * five times as long over 250,000 lists as numbered, which took less than grouping by the JSON, as before (drivine-cypher-spec#582).
+     */
+    override fun unionNumbered(containers: List<Boolean>) = containersKeyed(containers, containers.size).any { it }
+
+    /**
+     * Of each of [items] items, whether it is keyed as a list or a map by its numbers' values ([containerKeys]): where [containers]
+     * says it may be one, but not in a statement that writes, nor in the step of a `reduce()` ([asJson]), which compare such
+     * values as JSON, as before.
+     */
+    private fun containersKeyed(containers: List<Boolean>, items: Int) = (0 until items).map { i -> !asJson && containers.getOrElse(i) { false } }
 
     /**
      * Of a group of rows its [unionKeys] find equal, the first row's, by its place [first], or any where none is seen: of one item,
@@ -1093,7 +1109,7 @@ class OracleCypherCompiler(
     override fun unionResult(result: String, first: String?, numbers: List<Boolean>) = when {
         numbers.none { it } -> result
         numbers.size > 1 -> firstOf(result, first)
-        else -> unionItem(result, true, first).second
+        else -> numberItem(result, first).second
     }
 
     /** The value [value] of the first row of a group by its place [first], or where none is seen, the least. */
@@ -1103,11 +1119,57 @@ class OracleCypherCompiler(
 
     /**
      * The keys a `UNION` or `collect(DISTINCT …)` keeps the JSON [item] once by, and what it gives of each group, by the place
-     * [first]: where it may be a number ([number]), its [numberItem], as a group keys and works one out; else its JSON, a key,
-     * given as it is.
+     * [first]: where it may be a number ([number]), its [numberItem], as a group keys and works one out; where it is a list or a
+     * map ([container]), its [containerKeys]; where it may be either, a value of a kind the statement does not know, each where
+     * it is one, a number's JSON key null where it is a list or a map; else its JSON, a key, given as it is. What is given of a
+     * group is read only where no item is a list or a map, whose rows are numbered ([unionNumbered]).
      */
-    private fun unionItem(item: String, number: Boolean, first: String?): Pair<List<String>, String> =
-        if (number) numberItem(item, first) else listOf(item) to item
+    private fun unionItem(item: String, number: Boolean, container: Boolean, first: String?): Pair<List<String>, String> = when {
+        container && number -> {
+            val d = groupedNumberKeys(item).first()
+            val isContainer = "${kind(item)} IN ('array', 'object')"
+            val (text, _) = containerKeys(item)
+            listOf("CASE WHEN $d IS NULL AND ${kind(item)} NOT IN ('array', 'object') THEN $item END") + exactNumberKeys(item) +
+                listOf("CASE WHEN $isContainer THEN $text END", "CASE WHEN $isContainer AND ${extendedText(item, LONG_TEXT)} IS NULL THEN $item END") to
+                numberItem(item, first).second
+        }
+        container -> containerKeys(item).toList() to item
+        number -> numberItem(item, first)
+        else -> listOf(item) to item
+    }
+
+    /**
+     * The keys a list or a map, the JSON [x], is kept once by in a `UNION` or `collect(DISTINCT …)`, each number in it by its
+     * value, as Neo4j compares them: its text as `JSON_SERIALIZE(… ORDERED EXTENDED)` writes it, a map's keys in order and each
+     * double as `{"${'$'}numberDouble":…}`, with each double whose text is exact written as the number it is
+     * ([exactDoublesUnwrapped]), so `[1.0]` is `[1]`, `[1.0e-200]` stays `[1E-200]` apart from `[0]`, and `{a: 1.0e200}` apart
+     * from `{a: -1.0e200}`. Its JSON, compared through a decimal `NUMBER`, found those equal (drivine-cypher-spec#582). Of a
+     * text up to 4,000 bytes, the text; past that, its SHA-256, `h` and its hex, which no text of a value begins with; past
+     * 32,767 bytes, where the text is null (`NULL ON ERROR`), the JSON, as before, the second key, null for any other value,
+     * which Oracle refuses to compare past about 32 KB (ORA-40180), as it did before:
+     * that length is the text's before its doubles are unwrapped, so a list of 2,000 floats, past it, is kept apart from the
+     * list of the integers equal to them, whose text is not (`writes.yaml`, its step `except: [oracle]`). A whole double from 2^53 (`1.0e18`, the float 2^53) stays written as a double, as Oracle writes some of those inexactly,
+     * the float 2^53 as 9007199254740993: so a list holding one is kept apart from one holding the integer equal to it, as
+     * NaN and the infinities, which plain text writes as texts (`"Nan"`), stay doubles. No function is declared: one that
+     * walked each value (`JSON_ELEMENT_T`) made a `UNION` of 250,000 lists 14 times as long, where this is as long as the
+     * JSON's comparison. A map's keys that begin with `$` are held escaped (`$$`), so no map is written as a double is.
+     */
+    private fun containerKeys(x: String): Pair<String, String> {
+        val text = exactDoublesUnwrapped(extendedText(x, LONG_TEXT))
+        return "CASE WHEN LENGTHB($text) <= $SHORT_TEXT THEN CAST($text AS VARCHAR2($SHORT_TEXT)) ELSE 'h' || RAWTOHEX(STANDARD_HASH($text, 'SHA256')) END" to
+            "CASE WHEN ${extendedText(x, LONG_TEXT)} IS NULL THEN $x END"
+    }
+
+    /** The JSON [x] as extended JSON's text of at most [bytes] bytes, a map's keys in order, or null where it is longer: see [containerKeys]. */
+    private fun extendedText(x: String, bytes: Int) = "JSON_SERIALIZE($x RETURNING VARCHAR2($bytes) ORDERED EXTENDED NULL ON ERROR)"
+
+    /**
+     * The extended JSON text [s] with each double that Oracle writes exactly written as the number it is, `{"${'$'}numberDouble":0.5}`
+     * as `0.5`: each below 2^53 in magnitude, a whole one of up to 16 digits ([BELOW_2P53_OF_16]), with a fraction or a negative
+     * exponent, its text as plain JSON writes it, and an integer's. Read only where [s] holds a double.
+     */
+    private fun exactDoublesUnwrapped(s: String) =
+        "CASE WHEN INSTR($s, '$EXTENDED_DOUBLE') = 0 THEN $s ELSE REGEXP_REPLACE($s, '$EXACT_DOUBLE_MEMBER', '\\1') END"
 
     /**
      * The value at the path [path] of [json] as the `NUMBER` it is, where it is a `NUMBER` (an integer, not a double); else null:
@@ -1876,10 +1938,11 @@ class OracleCypherCompiler(
      * that is a whole number, `2.0`, as the number 2. Each that is NaN, equal to nothing, is kept ([bareNaN]). Where an item
      * may be a number ([numbers]), by its value, as a `UNION` keys one ([unionItem]): JSON compares a number through a decimal
      * `NUMBER`, and so found 1e-200 equal to 0 (drivine-cypher-spec#315), and the integer 2^53 apart from the float 2^53
-     * (drivine-cypher-spec#547). A list or a map by its JSON, as before (drivine-cypher-spec#582).
+     * (drivine-cypher-spec#547). Where an item may be a list or a map ([containers]), by its numbers' values too ([containerKeys]),
+     * where its JSON kept `[1.0e-200]` once with `[0]` (drivine-cypher-spec#582).
      */
-    override fun distinctItems(list: String, temporal: Boolean, numbers: Boolean): String {
-        val keys = unionItem("e.item", numbers, null).first.joinToString(", ")
+    override fun distinctItems(list: String, temporal: Boolean, numbers: Boolean, containers: Boolean): String {
+        val keys = unionItem("e.item", numbers, containersKeyed(listOf(containers && !temporal), 1).single(), null).first.joinToString(", ")
         return "(SELECT COALESCE(JSON_ARRAYAGG(d.item ORDER BY d.item_no RETURNING JSON), JSON('[]')) " +
             "FROM (SELECT e.item_no, e.item, ROW_NUMBER() OVER (PARTITION BY $keys${bareNaN("e.item")?.let { ", CASE WHEN $it THEN e.item_no END" }.orEmpty()} " +
             "ORDER BY e.item_no) AS n FROM ${elements(list, "e", temporal)}) d WHERE d.n = 1)"
@@ -3509,6 +3572,30 @@ class OracleCypherCompiler(
 
         /** The function a query declares that compares two values that may hold a null, where the store keeps none: see [nullsEqual]. */
         private const val NULLS_EQUAL = "cy_nulls_equal"
+
+        /** The longest text `JSON_SERIALIZE` writes as a `VARCHAR2`, of a list or a map keyed by its text: see [containerKeys]. */
+        private const val LONG_TEXT = 32767
+
+        /**
+         * Whole numbers of 16 digits below 2^53, 9007199254740992, as an Oracle regular expression's alternatives by their
+         * leading digits: `[1-8][0-9]{15}|900[0-6][0-9]{12}|…|900719925474099[0-1]`. See [exactDoublesUnwrapped].
+         */
+        private val BELOW_2P53_OF_16: String = run {
+            val bound = EXACT_DOUBLES.toString()
+            (bound.indices).mapNotNull { i ->
+                val digit = bound[i] - '0'
+                val least = if (i == 0) 1 else 0
+                if (digit - 1 < least) null
+                else bound.substring(0, i) + "[$least-${digit - 1}]" + (if (bound.length - 1 - i > 0) "[0-9]{${bound.length - 1 - i}}" else "")
+            }.joinToString("|")
+        }
+
+        /**
+         * A double extended JSON writes, `{"${'$'}numberDouble":0.5}`, whose text Oracle writes exactly, as an Oracle regular
+         * expression whose group 1 is that text: below 2^53 in magnitude, up to 15 whole digits or 16 below 2^53, a fraction,
+         * a negative exponent. Not a whole double from 2^53, an exponent past `E+`, NaN or an infinity. See [exactDoublesUnwrapped].
+         */
+        private val EXACT_DOUBLE_MEMBER = "\\{\"\\\$numberDouble\":(-?([0-9]{1,15}|$BELOW_2P53_OF_16)(\\.[0-9]+)?(E-[0-9]+)?)\\}"
 
         /** 2^53: an integer past it may be no double's, and is compared with one exactly. */
         private const val EXACT_DOUBLES = 9_007_199_254_740_992L

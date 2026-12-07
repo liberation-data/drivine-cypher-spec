@@ -23,10 +23,13 @@ class UnionIdentityTest {
         compilers.forEach { compiler -> check(compiler::class.simpleName!!) { cypher -> compiler.compile(cypher).sql } }
 
     /**
-     * The terms the statement's `UNION` groups its rows by. Where an item may be a number, Oracle groups by its keys beside the
-     * result, and SQLite by its value in its place (drivine-cypher-spec#315).
+     * The terms the statement's `UNION` groups its rows by, as `GROUP BY …`. Where an item may be a number, Oracle groups by its keys
+     * beside the result, and SQLite by its value in its place (drivine-cypher-spec#315). Where one may be a list or a map, Oracle
+     * numbers its rows by its keys, each group's first kept (drivine-cypher-spec#582): those keys, written as a `GROUP BY`.
      */
-    private fun unionGroupBy(sql: String): String = sql.lines().last { it.trim().startsWith("GROUP BY ") && "u.result" in it }.trim()
+    private fun unionGroupBy(sql: String): String =
+        sql.lines().lastOrNull { it.trim().startsWith("GROUP BY ") && "u.result" in it }?.trim()
+            ?: "GROUP BY " + Regex("""ROW_NUMBER\(\) OVER \(PARTITION BY (.*) ORDER BY u\.part \* 1000000000\.0 \+ u\.n\) AS rn""").find(sql)!!.groupValues[1]
 
     /** The select list of each query of the statement's `UNION`, as the union reads it. */
     private fun partHeads(sql: String): List<String> =
@@ -42,10 +45,12 @@ class UnionIdentityTest {
             ).forEach { cypher ->
                 val compiled = sql(cypher)
                 assertFalse("identity" in compiled, "$store: $compiled")
-                // Of values that may be numbers, by the result alone on Postgres; of a map, so on Oracle too. SQLite keys a map,
-                // which may hold a number, by drivine_value_key, so {name: 1} is one with {name: 1.0} (drivine-cypher-spec#315).
-                if (store == "PostgresCypherCompiler" || "{name:" in cypher && store == "OracleCypherCompiler") assertEquals("GROUP BY u.result", unionGroupBy(compiled), "$store: $compiled")
+                // Of values that may be numbers, by the result alone on Postgres. SQLite keys a map, which may hold a number, by
+                // drivine_value_key, so {name: 1} is one with {name: 1.0} (drivine-cypher-spec#315); Oracle by its text, each double
+                // it writes exactly unwrapped (drivine-cypher-spec#582).
+                if (store == "PostgresCypherCompiler") assertEquals("GROUP BY u.result", unionGroupBy(compiled), "$store: $compiled")
                 if ("{name:" in cypher && store == "SqliteCypherCompiler") assertTrue("drivine_value_key(u.result)" in unionGroupBy(compiled), "$store: $compiled")
+                if ("{name:" in cypher && store == "OracleCypherCompiler") assertTrue("JSON_SERIALIZE(u.result RETURNING VARCHAR2(32767) ORDERED EXTENDED NULL ON ERROR)" in unionGroupBy(compiled), "$store: $compiled")
             }
         }
     }

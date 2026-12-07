@@ -96,7 +96,8 @@ helpers that the compiler calls too (`org.drivine.cypher.store`), the store layo
 each store's tables, the probe that finds them made, and its indexes, constraints and catalog statements, as the spec's
 `store.yaml` pins them), the schema marker and the stamps (`org.drivine.cypher.store.marker`, and
 `org.drivine.cypher.store.Stamps`: each store's statements for the marker and the store's stamp, the marker's inventory
-and version token, and the node stamp's form, as the spec's `marker.yaml` pins them), the schema plan
+and version token, the node stamp's form, and the stamp a save hands back, and `org.drivine.cypher.store.StampClauses`: the
+Cypher that marks a node's stamp on a graph engine, as the spec's `marker.yaml` pins them), the schema plan
 (`org.drivine.cypher.store.plan`: drivine4j's schema manager as a planner with no store, which gives a library each round
 of statements to run and decides from what the store gave back, as the spec's `plans.yaml` pins it), full-text search
 (`org.drivine.cypher.api.FullTextSearch`, see [Full-text search](#full-text-search)), vector search
@@ -1033,23 +1034,27 @@ and writes it as the store reads the same: a bound one is bound beside the param
 written over compiles as it is (drivine-cypher-spec#504, #506).
 
 - **Written over:** `\n`, `\t`, `\r`, `\f`, `\a`, `\e`, `\xhh`, `\x{h}`, `\uhhhh`, octal and `\cX`; `\Q…\E`; `\h`, `\v` and
-  `\R`; `\p{…}` by POSIX's names, of ASCII; an escape, a class and a quoted text in a class; a negated class over a line
-  break, `\b`, `\B`, `\Z` and `$` before the last line break on Postgres; and what `(?x)` skips.
+  `\R`; `\p{…}` by POSIX's names, of ASCII; an escape, a class and a quoted text in a class; `.` but under `(?s)`, as the
+  class of what is none of Java's line terminators (`\n`, `\r`, U+0085, U+2028 and U+2029), where the stores know `\n`
+  alone (#505); a negated class over a line break, `\b`, `\B`, and `\Z` and `$` but under `(?m)` before the last line
+  terminator, `\r\n` one, on Postgres; and what `(?x)` skips.
 - **Refused as the statement is compiled**, by name, where the store has nothing that reads it so:
   - on both, an intersection of classes (`&&`), a negated class within a class, a negated class that holds a negated one and
     more (`[^\P{Alpha}b]`, and on Oracle `[^\Wa]`), `\p{…}` by another name, `\G`, `\X`, `\N`, `\b{…}`, U+0000 and half
     of a surrogate pair, more than 100 classes within a class, and under `(?x)` a range with a space in it, a space after a class's `&`, between `(` and `?` or in an escape;
   - on Oracle, `\b` and `\B`, `^` under `(?m)` but as the first character and `$` but as the last, or either beside an
-    alternative, a possessive quantifier, and a class written as alternatives (`[\s\S]`) or `\R` beside a backreference, besides its groups (#242), and a repeated `\R`.
+    alternative, a possessive quantifier, and a class written as alternatives (`[\s\S]`) or `\R` beside a backreference, besides its groups (#242), a repeated `\R`,
+    and `$` but under `(?m)`, or `\Z`, that more of the pattern follows, past a group's close (`a$\n`, `(a$|b)\r`), which Java
+    matches before any line terminator that ends the text and Oracle, which has no lookahead, before `\n` alone (#505).
 - **Refused as the statement runs**, in a pattern it works out (`$a + $b`, a property), which can't be written over:
   - on Postgres, `\b`, `\B`, `\v`, `\H`, `\V`, `\xhh` before a third hexadecimal digit, `\0` before three octal ones, `\c` before
     what isn't `@` or a capital, half of a surrogate pair, `\Z` but at the end, and a class that holds another, but POSIX's, or an intersection;
   - on Oracle, `\b`, `\B`, `\n`, `\t`, `\r`, `\f`, `\a`, `\e`, `\x`, `\u`, `\0`, `\c`, `\p`, `\P`, `\h`, `\H`, `\v`, `\V`, `\R`,
     `\Q`, `\G`, `\X` and `\N`; an escape in a class but `\\`; a class that holds another or an intersection; and `^` under
     `(?m)` but as the first character, or `$` but as the last.
-- **Left as the stores read them:** `\w`, `\b` and `\d` over Unicode's letters and digits, POSIX's `[[:alpha:]]`, `.`, `^` and `$`
-  with `\n` the one line terminator (#505), and, in a pattern worked out, what `(?x)` skips, `$` before the last line break,
-  and on Oracle `(?m)^` over the empty text and a possessive quantifier.
+- **Left as the stores read them:** `\w`, `\b` and `\d` over Unicode's letters and digits, POSIX's `[[:alpha:]]`, `^` and `$`
+  under `(?m)` with `\n` the one line terminator (#505), and, in a pattern worked out, what `(?x)` skips, `.` and `$` with `\n`
+  the one line terminator, `$` before the last line break, and on Oracle `(?m)^` over the empty text and a possessive quantifier.
 
 ### Regular expressions
 
@@ -1292,7 +1297,8 @@ The JVM is the oracle. `./gradlew jvmOracle` writes, into `build/oracle`:
   captured from each SQL store.
 - `marker.json`: the spec's `marker.yaml` as JSON, which `StoreMarkerTest` reads on every target: each store's
   statements for the schema marker and the store's stamp that `org.drivine.cypher.store.marker` must give, the
-  inventories it must write and read back, the version tokens, and the node stamps `Stamps` must read and write.
+  inventories it must write and read back, the version tokens, the node stamps `Stamps` must read and write, and the
+  Cypher `StampClauses` must write.
 - `writevalues.json`: the spec's `writevalues.yaml` as JSON, which `WriteValuesTableTest` reads on every target: the
   verdict each SQL store's compiler gives each value a write makes, by position and form.
 - `nesting.json`: the spec's `nesting.yaml` as JSON, which `NestingTableTest` reads on every target: the verdict
@@ -1737,7 +1743,15 @@ the change that syncs the tag bringing it: the next is `host.yaml`, the host fun
   where the store keeps no `_nulls_equal` (a user who may not make a function made it), and in a fragment's terms always,
   two such values have their numbers compared as JSON compares them, through a decimal `NUMBER`, which holds no double
   nearer 0 than 1e-130 or past 1e126, so `[1.0e-200] = [0]` is true.
-- On Oracle, a `UNION` (in `CALL { … }` and `COUNT { … }` too), `collect(DISTINCT …)`, a group, `DISTINCT` and
-  `count(DISTINCT …)` compare a list or a map as JSON compares it, through a decimal `NUMBER`: `[1.0e-200]` is kept once
-  with `[0]`, and `{a: 1.0e200}` with `{a: -1.0e200}` (#582). A number alone is compared by its value (#547). `writes.yaml`
-  pins the gap ("#547's UNION and collect(DISTINCT)", its list and map steps `except: [oracle]`).
+- On Oracle, a group, `DISTINCT` and `count(DISTINCT …)` compare a list or a map as JSON compares it, through a decimal
+  `NUMBER`: `[1.0e-200]` is kept once with `[0]`, and `{a: 1.0e200}` with `{a: -1.0e200}`. A number alone is compared by
+  its value (#547). A `UNION` (in `CALL { … }` and `COUNT { … }` too) and `collect(DISTINCT …)` key a list or a map by its
+  numbers' values (#582), in SQL, no function declared: by its text as `JSON_SERIALIZE(… ORDERED EXTENDED)` writes it, a
+  map's keys in order, each double that Oracle writes exactly (every one below 2^53 in magnitude) written as the number it
+  is, its SHA-256 past 4,000 bytes. Gaps are left there: a list or a map whose text, each double still written as
+  `{"$numberDouble":…}`, is past 32,767 bytes is compared as JSON, as before: Oracle refuses that past about 32 KB
+  (ORA-40180), and a list of 2,000 floats is kept apart from the list of the integers equal to them, whose text is
+  shorter; a whole float from 2^53 stays written as a double, as
+  Oracle writes some of them inexactly (the float 2^53 as 9007199254740993), so `[9007199254740992]` is kept apart from
+  `[9007199254740992.0]`, where Neo4j keeps one (`writes.yaml`, "#547's UNION and collect(DISTINCT)", those steps
+  `except: [oracle]`); and a statement that writes, and the step of a `reduce()`, key such values by their JSON, as before.
