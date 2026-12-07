@@ -119,8 +119,9 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
 
     /**
      * The function a compiled Cypher statement compares two values that may hold a null by, list item by list item and
-     * map key by map key (see `OracleCypherCompiler.nullsEqual`): a statement that writes is a PL/SQL block, whose queries
-     * call no function of its own, so the store keeps it. Drivine for TypeScript and for Python make it byte for byte alike.
+     * map key by map key (see `OracleCypherCompiler.nullsEqual`), and two lists or maps JSON finds equal where either holds a
+     * double, their numbers by value (`OracleCypherCompiler.containersEqual`, spec#537): a statement that writes is a PL/SQL
+     * block, whose queries call no function of its own, so the store keeps it. Each library makes it from this module ([functions]).
      */
     val nullsEqual: String = OracleCypherCompiler.nullsEqualName(name)
 
