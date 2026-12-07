@@ -1553,7 +1553,7 @@ cases:
       - note: "A $ that ends the pattern, or an alternative, on every store: =~ reads the whole text, so the line terminator Java's $ matches before is left unread."
         only: [neo4j, sql]
         cypher: "RETURN [$a =~ $p, $n =~ $p, $r =~ $p, $a =~ $alt, $b =~ $alt]"
-        parameters: {a: "a", n: "a\n", r: "a\r", p: "a$", alt: "(a$)|b"}
+        parameters: {a: "a", b: "b", n: "a\n", r: "a\r", p: "a$", alt: "(a$)|b"}
         rows: [[true, false, false, true, true]]
       - note: "A class within a class is their union."
         only: [neo4j, sql]
