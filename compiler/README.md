@@ -223,12 +223,16 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
      expressions*): POSIX's `[[:alnum:]]`, read as Java's `\p{Alnum}` with Unicode's classes, `$` and a lookahead `(?=…)`,
      as drivine4j's `SqlitePatterns` reads them. `TextQueryCountTest` counts its terms so, by Java's expressions, on the JVM
      alone.
-   - On a graph engine, `cypher` is the search's head: the index's `CALL` given the query as it is, the hits that have every
+   - On a graph engine, `cypher` is the search's head: the index's `CALL` given the query, the hits that have every
      root label, the best of them, and each node and its score against the best, as `alias` and `scoreAlias` (`n` and
      `_score` where left out), best first. The index's name (FalkorDB's label) is a Cypher string, its quotes and
      backslashes escaped, and each label a backtick-quoted name, whatever they hold. The index is asked for `topK` hits, or with `filtered` (a caller's filter or a
      required relationship prunes them after the index; a threshold, which keeps a prefix of the ranking, does not) or a
-     root label beyond the first ten times as many (`indexLimit`), and Memgraph's no more than 1,000,000.
+     root label beyond the first ten times as many (`indexLimit`), and Memgraph's no more than 1,000,000. Neo4j's and
+     Memgraph's index is given the query as it is. FalkorDB's, RediSearch, is given it as the SQL stores read it, in its own
+     syntax (`TextQuery.redisearch`): the scoring terms ORed, each required one conjoined, each excluded one taken away, and
+     each quoted so it is matched whole and not stemmed, as Neo4j's analyzer matches it; a query with no word to look for is
+     refused there as on a SQL store (liberation-data/drivine4j#666).
    - `parameters` are named with the compiler's reserved prefix, `_cy_ft1`, `_cy_ft2`, …, which no library binds, so they
      never clash with the library's own; each is written `$_cy_ft<n>` in the statement, as the compiler writes its own.
 

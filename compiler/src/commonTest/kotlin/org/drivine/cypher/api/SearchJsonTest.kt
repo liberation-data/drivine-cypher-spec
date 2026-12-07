@@ -81,7 +81,8 @@ class SearchJsonTest {
         assertTrue(refused.has("refusal") && refused["refusal"]!!.textValue()!!.contains("9g"), "$refused")
         val head = CypherJson.readTree(search("falkordb", "{\"labels\": [\"A\"], \"properties\": [\"t\"], \"query\": \"x\", \"topK\": 3}", graph = null)) as ObjectNode
         assertTrue(head["cypher"]!!.textValue()!!.startsWith("CALL db.idx.fulltext.queryNodes('A', \$_cy_ft1)"), "$head")
-        assertEquals(mapOf("_cy_ft1" to "x", "_cy_ft2" to 3L), TypedJson.value(head["parameters"]!!))
+        // FalkorDB's RediSearch is given the query in its own syntax (liberation-data/drivine4j#666).
+        assertEquals(mapOf("_cy_ft1" to "(\"x\")", "_cy_ft2" to 3L), TypedJson.value(head["parameters"]!!))
         // A query with no word to score is the SQL stores' refusal; a graph engine is given it as it is.
         assertTrue(search("neo4j", "{\"labels\": [\"A\"], \"properties\": [\"t\"], \"query\": \"-only\", \"topK\": 3}", graph = null).startsWith("{\"cypher\":"))
     }
@@ -122,7 +123,8 @@ class SearchJsonTest {
     fun aRootLabelBeyondTheFirstAsksTheIndexForTenTimesAsManyHitsUnfiltered() {
         for (store in listOf(SearchStore.NEO4J, SearchStore.MEMGRAPH, SearchStore.FALKORDB)) {
             val plan = FullTextSearch.plan(store, GraphOptions("g"), SearchRequest(listOf("Chunk", "Doc"), listOf("text"), "x", topK = 25)) as SearchPlan
-            assertEquals(mapOf("_cy_ft1" to "x", "_cy_ft2" to 250), plan.parameters, store.id)
+            val query = if (store == SearchStore.FALKORDB) "(\"x\")" else "x"
+            assertEquals(mapOf("_cy_ft1" to query, "_cy_ft2" to 250), plan.parameters, store.id)
         }
     }
 }

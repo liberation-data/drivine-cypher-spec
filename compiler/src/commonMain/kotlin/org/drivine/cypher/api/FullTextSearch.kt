@@ -124,8 +124,9 @@ data class CatalogLookup(val sql: String, val parameters: Map<String, Any?>)
  * its own projection.
  *
  * On the SQL stores, each node is scored by BM25 (`org.drivine.cypher.search.Bm25`) as Lucene, and so Neo4j, scores it,
- * unless Oracle has an Oracle Text index, which scores by its own measure. On the graph engines, the query is given to the
- * engine's index as it is.
+ * unless Oracle has an Oracle Text index, which scores by its own measure. On Neo4j and Memgraph, the query is given to the
+ * engine's index as it is; on FalkorDB, it is read as the SQL stores read it and given to RediSearch in its own syntax
+ * (`TextQuery.redisearch`), so its words are ORed and matched whole, as Lucene's are.
  */
 @DrivineInternalApi
 object FullTextSearch {
@@ -303,7 +304,9 @@ object FullTextSearch {
     // ----- The graph engines: drivine4j's grammars' fullTextSearchHead -----
 
     /**
-     * The search's head on a graph engine: the query as it is, to the engine's full-text index. Neo4j's
+     * The search's head on a graph engine: the query to the engine's full-text index, as it is to Neo4j's and Memgraph's,
+     * and to FalkorDB's in RediSearch's syntax ([TextQuery.redisearch]), which a query with no word to look for has none
+     * of, so it is refused there as on a SQL store (liberation-data/drivine4j#666). Neo4j's
      * `db.index.fulltext.queryNodes` and Memgraph's `text_search.search_all` name the index; FalkorDB's
      * `db.idx.fulltext.queryNodes` names its label, as FalkorDB has no index names. Each name is a Cypher string, escaped
      * whatever it holds ([CypherNames.string]), and each label of the check an identifier ([CypherNames.quoted]).
@@ -314,7 +317,12 @@ object FullTextSearch {
         // A blank name is none, as drivine4j reads an index annotation that names none (`FullTextIndexResolver`).
         val indexName = request.index.name?.takeUnless { it.isBlank() } ?: "${label}_${request.properties.joinToString("_")}_fulltext"
         val scope = SearchParameters()
-        val query = scope.bound(request.query)
+        val given = if (store != SearchStore.FALKORDB) request.query else try {
+            TextQuery.parse(request.query).redisearch
+        } catch (e: IllegalArgumentException) {
+            return Refusal(e.message ?: e.toString())
+        }
+        val query = scope.bound(given)
         // A root label beyond the first prunes the hits as a filter does, as drivine4j's `prunedAfterIndex` counts it.
         val limit = scope.bound(indexLimit(topK, request.filtered || request.labels.size > 1))
         val call = when (store) {

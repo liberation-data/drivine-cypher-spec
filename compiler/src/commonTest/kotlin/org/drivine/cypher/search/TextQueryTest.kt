@@ -283,4 +283,30 @@ class TextQueryTest {
         assertEquals(null, TextQuery.counted(TextQuery.parse("\"la di la\"").scored.single()))
         assertEquals("(^|[^[:alnum:]_])of[^[:alnum:]_]+soup", TextQuery.counted(TextQuery.parse("\"of soup\"").scored.single())?.first)
     }
+    /** liberation-data/drivine4j#666: FalkorDB's RediSearch is given the query ORed and each term quoted, as Lucene reads it. */
+    @Test
+    fun forRediSearchTheScoringTermsAreORedEachRequiredOneConjoinedAndEachExcludedOneTakenAway() {
+        assertEquals("(\"soup\" | \"kiwi\")", TextQuery.parse("soup kiwi").redisearch)
+        assertEquals("(\"soup\" | \"kiwi\")", TextQuery.parse("soup OR kiwi").redisearch)
+        assertEquals("(\"short\" | \"graph\") \"short\"", TextQuery.parse("+short graph").redisearch)
+        assertEquals("(\"graph\" | \"short\") \"short\"", TextQuery.parse("graph AND short").redisearch)
+        assertEquals("(\"graph\") -\"data\"", TextQuery.parse("graph NOT data").redisearch)
+        assertEquals("(\"graph\") -\"data\" -kiw*", TextQuery.parse("graph -data -kiw*").redisearch)
+    }
+
+    @Test
+    fun forRediSearchATermIsAQuotedPhraseInLowerCaseAndAPrefixItsLastWordUnquoted() {
+        assertEquals("(\"graph data\")", TextQuery.parse("\"Graph Data\"").redisearch)
+        assertEquals("(\"pn 4471 b\")", TextQuery.parse("PN-4471-B").redisearch)
+        assertEquals("(\"short no\")", TextQuery.parse("\"short no*\"").redisearch)
+        assertEquals("(kiw*)", TextQuery.parse("kiw*").redisearch)
+        assertEquals("((\"soup\" bre*))", TextQuery.parse("soup-bre*").redisearch)
+        assertEquals("(\"kiwi\")", TextQuery.parse("body:kiwi").redisearch)
+        assertEquals("(\"école\" | \"snake_case\")", TextQuery.parse("ÉCOLE snake_case").redisearch)
+        // A sign, a star and a quote a backslash makes text are no syntax, nor any punctuation, which stands between words.
+        assertEquals("(\"soup\" | \"bread\")", TextQuery.parse("soup \\-bread").redisearch)
+        assertEquals("(\"kiw\")", TextQuery.parse("kiw\\*").redisearch)
+        assertEquals("(\"a b\" | \"c d\")", TextQuery.parse("a|b ~c@{d}").redisearch)
+    }
 }
+

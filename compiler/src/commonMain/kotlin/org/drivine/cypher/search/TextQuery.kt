@@ -37,6 +37,14 @@ internal class TextQuery private constructor(
      * of Oracle Text's operators.
      */
     val oracleText: String,
+    /**
+     * The same query for FalkorDB's full-text index, RediSearch: the scoring terms ORed, each required one conjoined and
+     * each excluded one taken away, as Lucene's parser reads them (liberation-data/drivine4j#666). RediSearch ANDs words
+     * and stems them where it is given them as they are, so each term is quoted, which matches it whole and as written:
+     * `"kiwi"` finds no `kiwis`. A term's words are a phrase; a prefix, which RediSearch takes only unquoted, is its last
+     * word, `bre*`, after the rest as a phrase, `("soup" bre*)`, which a node meets where it holds both.
+     */
+    val redisearch: String,
 ) {
 
     companion object {
@@ -144,6 +152,9 @@ internal class TextQuery private constructor(
             val scoredText = mutableListOf<String>()
             val requiredText = mutableListOf<String>()
             val excludedText = mutableListOf<String>()
+            val scoredSearch = mutableListOf<String>()
+            val requiredSearch = mutableListOf<String>()
+            val excludedSearch = mutableListOf<String>()
             var must = false
             var not = false
             Scanner(query).tokens().forEach { token ->
@@ -155,11 +166,12 @@ internal class TextQuery private constructor(
                 val term = Term.of(token)
                 if (term != null) {
                     when {
-                        token.sign == '-' || not -> { excluded += term.pattern; excludedText += term.oracleText }
+                        token.sign == '-' || not -> { excluded += term.pattern; excludedText += term.oracleText; excludedSearch += term.redisearch }
                         token.sign == '+' || must -> {
                             required += term.pattern; scored += term.pattern; scoredWords += term.words; requiredText += term.oracleText; scoredText += term.oracleText
+                            requiredSearch += term.redisearch; scoredSearch += term.redisearch
                         }
-                        else -> { scored += term.pattern; scoredWords += term.words; scoredText += term.oracleText }
+                        else -> { scored += term.pattern; scoredWords += term.words; scoredText += term.oracleText; scoredSearch += term.redisearch }
                     }
                 }
                 // An operator applies to the token after it and to no other, whether or not that token holds a word.
@@ -169,7 +181,8 @@ internal class TextQuery private constructor(
             require(scored.isNotEmpty()) { "A full-text query needs a word to look for: '$query' has none." }
             val text = (listOf("(" + scoredText.joinToString(" ACCUM ") + ")") + requiredText).joinToString(" AND ") +
                 excludedText.joinToString("") { " NOT $it" }
-            return TextQuery(scored, required, excluded, scoredWords, text)
+            val search = "(" + scoredSearch.joinToString(" | ") + ")" + requiredSearch.joinToString("") { " $it" } + excludedSearch.joinToString("") { " -$it" }
+            return TextQuery(scored, required, excluded, scoredWords, text, search)
         }
     }
 
@@ -278,6 +291,18 @@ internal class TextQuery private constructor(
             (words.dropLast(1).map { "{$it}" } + "${words.last()}%").joinToString(" ")
         } else {
             "{${words.joinToString(" ")}}"
+        }
+
+        /**
+         * The term for RediSearch ([TextQuery.redisearch]): its words as a quoted phrase, matched as written; when [prefix],
+         * the last unquoted with a `*`, after the rest as a phrase. A word holds letters, digits and underscores alone, none
+         * of which RediSearch reads as syntax, in quotes or out.
+         */
+        val redisearch: String = if (prefix) {
+            val start = words.dropLast(1).takeIf { it.isNotEmpty() }?.let { "\"${it.joinToString(" ")}\" " } ?: ""
+            if (start.isEmpty()) "${words.last()}*" else "($start${words.last()}*)"
+        } else {
+            "\"${words.joinToString(" ")}\""
         }
 
         /** The expression for the term as whole words; when [prefix], the last as the start of one. */
