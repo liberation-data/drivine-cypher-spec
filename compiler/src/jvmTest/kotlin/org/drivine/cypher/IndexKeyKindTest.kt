@@ -21,6 +21,7 @@ class IndexKeyKindTest {
     /** SqlCypherCompiler.NUMBER_KEY_OF_MAP and TEXT_INDEX_OF_LIST, which its protected companion holds. */
     private val numberKeyOfMap = "A map, a node or a relationship is read by a text key, as in Neo4j, not a"
     private val textIndexOfList = "A list is indexed by an integer, as in Neo4j, not a"
+    private val keyOfNoKind = "A list is indexed by an integer, and a map, a node or a relationship read by a text key, as in Neo4j, not a"
 
     private val compilers = listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g"))
 
@@ -115,5 +116,65 @@ class IndexKeyKindTest {
             assertTrue(sql.contains("TO_NUMBER('$numberKeyOfMap ' || DECODE("), sql)
             assertFalse(sql.contains("'$numberKeyOfMap ' || TO_CHAR("), sql)
         }
+    }
+
+    /** What [cypher] gives on SQLite in memory: its first row's value as JSON text, or `fails: <message>`. */
+    private fun sqlite(cypher: String, parameters: Map<String, Any?> = emptyMap()): String = SqliteHost.connection().use { c ->
+        runCatching {
+            val compiled = SqliteCypherCompiler("g").compile(cypher, parameters)
+            c.prepareStatement(compiled.sql).use { s ->
+                compiled.parameters.values.forEachIndexed { i, v -> s.setObject(i + 1, v) }
+                s.executeQuery().use { r -> r.next(); r.getString(1) ?: "null" }
+            }
+        }.getOrElse { e -> "fails: ${e.message}" }
+    }
+
+    @Test
+    fun `a key that is neither a number nor a text fails as it runs, where neither side is null`() {
+        val read = "WITH \$expr AS expr, \$idx AS idx RETURN expr[idx]"
+        mapOf<Any, String>(true to "truth value", listOf(0) to "list", mapOf("a" to 0) to "map").forEach { (key, noun) ->
+            listOf(mapOf("name" to "Apa"), listOf(10, 20)).forEach { subject ->
+                val parameters = mapOf("expr" to subject, "idx" to key)
+                each(read, parameters) { sql -> assertTrue(keyOfNoKind in sql) }
+                assertEquals("fails: [SQLITE_ERROR] SQL error or missing database ($keyOfNoKind $noun)", sqlite(read, parameters), "$subject[$key]")
+            }
+        }
+        assertTrue(sqlite("UNWIND ['name', true] AS k WITH {name: 'Apa'} AS m, k RETURN m[k]").endsWith("$keyOfNoKind truth value)"))
+        // A null subject or key is null, and a number or a text reads as before.
+        listOf(mapOf("expr" to null, "idx" to true) to "null", mapOf("expr" to mapOf("name" to "Apa"), "idx" to null) to "null",
+            mapOf("expr" to mapOf("name" to "Apa"), "idx" to "name") to "\"Apa\"", mapOf("expr" to listOf(7, 8), "idx" to 1) to "8",
+        ).forEach { (parameters, rows) -> assertEquals(rows, sqlite(read, parameters), "$parameters") }
+    }
+
+    @Test
+    fun `a key of a kind the statement knows is not tested for another`() {
+        each("MATCH (n) WITH n, 'a' AS k RETURN n[k]") { sql -> assertFalse(keyOfNoKind in sql) }
+        each("MATCH (n) WITH n.x AS l, 0 AS k RETURN l[k]") { sql -> assertFalse(keyOfNoKind in sql) }
+        // An item taken out of another value is read with no test of its kind, but its key's is tested: it reads the item once.
+        each("MATCH (n) UNWIND [0, true] AS k RETURN n.x[0..1][k]") { sql -> assertEquals(1, sql.split(keyOfNoKind).size - 1) }
+        assertTrue(sqlite("UNWIND [0, true] AS k WITH [[5, 6]] AS l, k RETURN l[0..1][k]").endsWith("$keyOfNoKind truth value)"))
+    }
+
+    @Test
+    fun `an item of a list of maps, nodes or lists is of that kind, and a key of the other kind is refused`() {
+        listOf(
+            "WITH [{a: 1}] AS l RETURN l[0][0]" to emptyMap(),
+            "WITH [{a: 1}, {b: 2}] AS l UNWIND [0, 1] AS i RETURN l[i][0]" to emptyMap(),
+            "MATCH (n:Person) WITH collect(n) AS l RETURN l[0][0]" to emptyMap(),
+            "WITH [[1], [2]] AS l RETURN l[0]['a']" to emptyMap(),
+            "RETURN \$l[0][\$k]" to mapOf("l" to listOf(mapOf("a" to 1)), "k" to 0),
+            "RETURN \$l[0]['a']" to mapOf("l" to listOf(listOf(1), listOf(2))),
+        ).forEach { (cypher, parameters) ->
+            compilers.forEach { compiler ->
+                val refused = assertThrows<CompilerException>(cypher) { compiler.compile(cypher, parameters) }.message!!
+                assertTrue(refused.contains(" is indexed by "), "$cypher: $refused")
+            }
+        }
+        // Of items of other kinds, only the row tells, and the item is read untested.
+        each("UNWIND [0, 1] AS i WITH [{a: 1}, [5, 6]] AS l, i RETURN l[i][0]") { sql -> assertFalse(numberKeyOfMap in sql) }
+        assertEquals("1", sqlite("WITH [{a: 1}] AS l RETURN l[0]['a']"))
+        assertEquals("6", sqlite("WITH [[5, 6]] AS l RETURN l[0][1]"))
+        // A temporal value given is no map, and a list given of items of other kinds leaves the item untested.
+        each("RETURN \$l[0][0]", mapOf("l" to listOf(mapOf("a" to 1), listOf(5)))) { sql -> assertFalse(numberKeyOfMap in sql) }
     }
 }

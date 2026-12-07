@@ -1133,7 +1133,7 @@ cases:
         rows: [[["a", "b", "c"], [""]]]
 
   - name: "A map, a node or a list read by a key of another kind"
-    description: "A map, a node or a relationship is read by a text key, and a list by an integer, as in Neo4j, which fails another, as it plans the statement where it knows both kinds and as it runs otherwise. The SQL stores read a map by a number as a list, so Oracle gave the whole map, and Postgres and SQLite null (drivine4j#698). A null map or key is still null."
+    description: "A map, a node or a relationship is read by a text key, and a list by an integer, as in Neo4j, which fails another, as it plans the statement where it knows both kinds and as it runs otherwise. The SQL stores read a map by a number as a list, so Oracle gave the whole map, and Postgres and SQLite null (drivine4j#698). A key that is neither a number nor a text fails too, where every SQL store gave null. A null map or key is still null."
     steps:
       - cypher: "WITH $expr AS expr, $idx AS idx RETURN expr[idx]"
         parameters: {expr: {name: "Apa"}, idx: 0}
@@ -1153,6 +1153,21 @@ cases:
         error: true
       - cypher: "UNWIND ['a', 1] AS k WITH [10, 20] AS l, k RETURN l[k]"
         error: true
+      - note: "A key that is neither a number nor a text, a truth value, a list or a map, fails, where every SQL store gave null."
+        cypher: "WITH $expr AS expr, $idx AS idx RETURN expr[idx]"
+        parameters: {expr: {name: "Apa"}, idx: true}
+        error: true
+      - cypher: "WITH $expr AS expr, $idx AS idx RETURN expr[idx]"
+        parameters: {expr: {name: "Apa"}, idx: [0]}
+        error: true
+      - cypher: "WITH $expr AS expr, $idx AS idx RETURN expr[idx]"
+        parameters: {expr: [10, 20], idx: {a: 0}}
+        error: true
+      - cypher: "UNWIND ['name', true] AS k WITH {name: 'Apa'} AS m, k RETURN m[k]"
+        error: true
+      - note: "An item of a list of maps read by a number fails, where Oracle gave the map itself and Postgres and SQLite null."
+        cypher: "WITH [{a: 1}] AS l RETURN l[0][0]"
+        error: true
       - cypher: "WITH $expr AS expr, $idx AS idx RETURN expr[idx]"
         parameters: {expr: {name: "Apa"}, idx: "name"}
         rows: ["Apa"]
@@ -1167,6 +1182,9 @@ cases:
         parameters: {expr: {name: "Apa"}, n: null}
         rows: [null]
       - cypher: "WITH null AS m, 0 AS k RETURN m[k]"
+        rows: [null]
+      - cypher: "WITH $expr AS expr, $idx AS idx RETURN expr[idx]"
+        parameters: {expr: null, idx: true}
         rows: [null]
       - note: "A null read by a key worked out at run time is null, whatever the key's kind."
         cypher: "OPTIONAL MATCH (x:Nobody) UNWIND [0, 'a'] AS k RETURN x[k]"
