@@ -3401,7 +3401,7 @@ class OracleCypherCompiler(
         /** A query, or a subquery of one, that keeps its rows distinct in the order they came, by their least number: see [called]. */
         private val NUMBERED_DISTINCT = Regex("""\bMIN\(q\d+\.rn\) AS o1\b""")
 
-        /** What an item grouped by its value is worked out of its group by, and only it: see [groupedItem] and [called]. */
+        /** What an item kept by its value is worked out of its group by, and only it: see [groupedItem], [unionResult] and [called]. */
         private const val GROUPED_ITEM = " IS NOT NULL THEN CASE WHEN MIN("
 
         /** A query that opens with hints, and those hints: Oracle reads the first hint comment of a query alone. */

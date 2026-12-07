@@ -66,6 +66,12 @@ class OracleUnionValueKeysTest {
         // No order is seen: worked out of its keys, the least NUMBER of its group, as a group's item is.
         val sql = compiler.compile("RETURN COUNT { RETURN 9007199254740992 AS k UNION RETURN 9007199254740992.0 AS k }", emptyMap()).sql
         assertTrue("THEN CASE WHEN MIN(${big("u.result")}) IS NOT NULL THEN JSON_SCALAR(MIN(${big("u.result")}))" in sql && !union.containsMatchIn(sql), sql)
+        // Of a row of several, keyed item by item, so the result, no key, is read as any row's of its group.
+        val row = compiler.compile("RETURN COUNT { RETURN 9007199254740992 AS a, 'x' AS b UNION RETURN 9007199254740992.0 AS a, 'x' AS b }", emptyMap()).sql
+        val d = double("u.result", "$[0]")
+        assertTrue("SELECT MIN(u.result) AS result FROM (" in row && !union.containsMatchIn(row), row)
+        assertTrue(groupBy(row).startsWith("GROUP BY CASE WHEN $d IS NULL THEN JSON_QUERY(u.result, '$[0]' RETURNING JSON) END, $d, ") &&
+            groupBy(row).endsWith(", JSON_QUERY(u.result, '$[1]' RETURNING JSON)"), row)
     }
 
     @Test

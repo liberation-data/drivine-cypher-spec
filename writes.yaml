@@ -6058,6 +6058,9 @@ cases:
         rows: [2]
       - cypher: "RETURN COUNT { RETURN 9007199254740992 AS k UNION RETURN 9007199254740992.0 AS k }"
         rows: [1]
+      - cypher: "RETURN COUNT { RETURN 9007199254740992 AS a, 'x' AS b UNION RETURN 9007199254740992.0 AS a, 'x' AS b }"
+        note: "a COUNT of a UNION of two columns: the integer and the float 2^53 beside one text are one row"
+        rows: [1]
       - cypher: "RETURN 1.0e200 AS k UNION RETURN -1.0e200 AS k"
         unordered: true
         rows: [1.0e+200, -1.0e+200]
