@@ -9,7 +9,8 @@ import kotlin.test.assertTrue
  * A `UNION`, in `CALL { … }` and `COUNT { … }` too, and `collect(DISTINCT …)` on Oracle keep an item that may be a number by its
  * double and exact key, not led by its JSON, which Oracle compares through a decimal `NUMBER` and so kept the integer 2^53 apart
  * from the float 2^53; the value given worked out of its group's first row, no JSON aggregated (liberation-data/drivine-cypher-spec#547).
- * A list or a map is compared by its JSON, as before (drivine-cypher-spec#582), and so is every item on Postgres and SQLite.
+ * A list or a map is keyed by its text with each double Oracle writes exactly unwrapped, its rows numbered and each group's
+ * first kept as it is, where its JSON kept `[1.0e-200]` once with `[0]` (drivine-cypher-spec#582). Postgres and SQLite as before.
  */
 class OracleUnionValueKeysTest {
 
@@ -23,6 +24,28 @@ class OracleUnionValueKeysTest {
     private fun groupBy(sql: String) = sql.lines().single { it.trim().startsWith("GROUP BY ") }.trim()
 
     private val union = Regex("\\n\\s*UNION\\n")
+
+    /** The probe's (drivine-cypher-spec#582) whole numbers of 16 digits below 2^53, written out. */
+    private val below2p53of16 = "[1-8][0-9]{15}|900[0-6][0-9]{12}|9007[0-0][0-9]{11}|90071[0-8][0-9]{10}|900719[0-8][0-9]{9}|9007199[0-1][0-9]{8}|" +
+        "90071992[0-4][0-9]{7}|900719925[0-3][0-9]{6}|9007199254[0-6][0-9]{5}|90071992547[0-3][0-9]{4}|9007199254740[0-8][0-9]{2}|" +
+        "90071992547409[0-8][0-9]{1}|900719925474099[0-1]"
+
+    private fun ext(x: String) = "JSON_SERIALIZE($x RETURNING VARCHAR2(32767) ORDERED EXTENDED NULL ON ERROR)"
+
+    private val pattern = "\\{\"\\\$numberDouble\":(-?([0-9]{1,15}|$below2p53of16)(\\.[0-9]+)?(E-[0-9]+)?)\\}"
+
+    /** The probe's key of the list or map [x], its text to 4,000 bytes or its SHA-256, and its JSON past 32,767 bytes. */
+    private fun containerKeys(x: String): List<String> {
+        val t = "CASE WHEN INSTR(${ext(x)}, '\"\$numberDouble\"') = 0 THEN ${ext(x)} ELSE REGEXP_REPLACE(${ext(x)}, '$pattern', '\\1') END"
+        return listOf(
+            "CASE WHEN LENGTHB($t) <= 4000 THEN CAST($t AS VARCHAR2(4000)) ELSE 'h' || RAWTOHEX(STANDARD_HASH($t, 'SHA256')) END",
+            "CASE WHEN ${ext(x)} IS NULL THEN $x END",
+        )
+    }
+
+    /** What a row is numbered by in a statement's UNION, as each group's first is kept. */
+    private fun partition(sql: String) = Regex("""ROW_NUMBER\(\) OVER \(PARTITION BY (.*) ORDER BY (u\.part \* 1000000000\.0 \+ u\.n|NULL|u\.part, u\.n|e\.item_no)\) AS (rn|n)""")
+        .find(sql)?.groupValues?.get(1) ?: error("No ROW_NUMBER in $sql")
 
     @Test
     fun aUnionKeysANumberByItsValueAloneAndWorksOutTheFirstRowsValue() {
@@ -41,12 +64,17 @@ class OracleUnionValueKeysTest {
     }
 
     @Test
-    fun aValueOfOpenKindIsKeyedAsANumberAndElseByItsJson() {
-        // A list or a map n.k holds is no number, its double null: keyed by its JSON, as before (drivine-cypher-spec#582).
+    fun aValueOfOpenKindIsKeyedAsANumberAsAListOrAMapAndElseByItsJson() {
+        // n.k may be a number, keyed by its value; a list or a map, keyed by its numbers' values (drivine-cypher-spec#582), its
+        // JSON key null; or any other value, keyed by its JSON, as before. Each group's first row kept as it is.
         val sql = compiler.compile("MATCH (n:K) RETURN n.k AS k UNION MATCH (m:K) RETURN m.k AS k", emptyMap()).sql
         val d = double("u.result")
-        assertTrue(groupBy(sql).startsWith("GROUP BY CASE WHEN $d IS NULL THEN u.result END, $d, "), sql)
-        assertTrue("SELECT COALESCE(CASE WHEN $d IS NULL THEN u.result END, CASE WHEN $d IS NOT NULL THEN CASE WHEN MIN(" in sql, sql)
+        val kind = "JSON_VALUE(u.result, '$.type()')"
+        val (text, json) = containerKeys("u.result")
+        val keys = partition(sql)
+        assertTrue(keys.startsWith("CASE WHEN $d IS NULL AND $kind NOT IN ('array', 'object') THEN u.result END, $d, CASE WHEN ABS($d) >= 9007199254740992 AND "), sql)
+        assertTrue(", CASE WHEN $kind IN ('array', 'object') THEN $text END, CASE WHEN $kind IN ('array', 'object') AND ${json.removePrefix("CASE WHEN ")}" in keys, sql)
+        assertTrue("WHERE d.rn = 1\nORDER BY d.k" in sql && "GROUP BY" !in sql && "KEEP (DENSE_RANK" !in sql && "FUNCTION" !in sql, sql)
     }
 
     @Test
@@ -91,30 +119,107 @@ class OracleUnionValueKeysTest {
     @Test
     fun collectDistinctKeepsANumberByItsValueAlone() {
         val d = double("e.item")
+        val sql = compiler.compile("UNWIND [1, 2] AS i RETURN collect(DISTINCT toFloat(i))", emptyMap()).sql
+        assertTrue("PARTITION BY CASE WHEN $d IS NULL THEN e.item END, $d, CASE WHEN ABS($d) >= 9007199254740992 AND " in sql, sql)
+        assertFalse("ORDERED EXTENDED" in sql, sql)
+        // A value of open kind, as an unwound item or a property, may be a list or a map too, keyed by its numbers' values
+        // (drivine-cypher-spec#582), its JSON key null.
+        val kind = "JSON_VALUE(e.item, '$.type()')"
         for (cypher in listOf("UNWIND [9007199254740992, 9007199254740992.0, 9007199254740993] AS x RETURN collect(DISTINCT x)", "MATCH (n:K) RETURN collect(DISTINCT n.k)")) {
-            val sql = compiler.compile(cypher, emptyMap()).sql
-            assertTrue("PARTITION BY CASE WHEN $d IS NULL THEN e.item END, $d, CASE WHEN ABS($d) >= 9007199254740992 AND " in sql, "$cypher: $sql")
+            val open = compiler.compile(cypher, emptyMap()).sql
+            assertTrue("PARTITION BY CASE WHEN $d IS NULL AND $kind NOT IN ('array', 'object') THEN e.item END, $d, CASE WHEN ABS($d) >= 9007199254740992 AND " in open, "$cypher: $open")
+            assertTrue(", CASE WHEN $kind IN ('array', 'object') THEN ${containerKeys("e.item")[0]} END, " in open, "$cypher: $open")
         }
     }
 
     @Test
-    fun aListOrAMapIsComparedByItsJsonAsBefore() {
-        // drivine-cypher-spec#582: a known list or map is grouped by the result, collect(DISTINCT …) of them partitioned by the
-        // item, and no function is declared.
+    fun aListOrAMapIsKeyedByItsNumbersValuesItsRowsNumbered() {
+        // drivine-cypher-spec#582: a known list or map keyed by its text, each double Oracle writes exactly unwrapped, and its JSON
+        // past 32 KB; each group's first row kept as it is, numbered: no GROUP BY, no JSON aggregated, no function declared.
         for (cypher in listOf(
             "RETURN [1.0e-200] AS k UNION RETURN [0] AS k",
             "RETURN {a: 1.0e200} AS k UNION RETURN {a: -1.0e200} AS k",
         )) {
             val sql = compiler.compile(cypher, emptyMap()).sql
-            assertEquals("GROUP BY u.result", groupBy(sql), sql)
-            assertTrue("SELECT u.result, MIN(" in sql && "KEEP" !in sql && "FUNCTION" !in sql, "$cypher: $sql")
+            assertEquals(containerKeys("u.result").joinToString(", "), partition(sql), sql)
+            assertTrue(sql.startsWith("SELECT d.result FROM (\n    SELECT u.result, u.part * 1000000000.0 + u.n AS k, ROW_NUMBER() OVER ("), sql)
+            assertTrue(sql.endsWith(") d\nWHERE d.rn = 1\nORDER BY d.k"), sql)
+            assertTrue("GROUP BY" !in sql && "KEEP" !in sql && "MIN(" !in sql && "FUNCTION" !in sql, "$cypher: $sql")
         }
-        for (cypher in listOf("RETURN COUNT { RETURN [1.0e-200] AS k UNION RETURN [0] AS k }", "CALL { RETURN [1.0e-200] AS k UNION RETURN [0] AS k } RETURN count(*)")) {
-            val sql = compiler.compile(cypher, emptyMap()).sql
-            assertTrue(union.containsMatchIn(sql) && "GROUP BY" !in sql && "FUNCTION" !in sql, "$cypher: $sql")
-        }
+        // In COUNT { … }, any row of each group; in CALL { … }, each column keyed, the first row's columns as they are.
+        val counted = compiler.compile("RETURN COUNT { RETURN [1.0e-200] AS k UNION RETURN [0] AS k }", emptyMap()).sql
+        assertEquals(containerKeys("u.result").joinToString(", "), partition(counted), counted)
+        assertTrue("WHERE d.rn = 1" in counted && !union.containsMatchIn(counted) && "GROUP BY" !in counted && "FUNCTION" !in counted, counted)
+        val called = compiler.compile("CALL { RETURN [1.0e-200] AS k UNION RETURN [0] AS k } RETURN count(*)", emptyMap()).sql
+        val column = Regex("""SELECT u\.(\w+), u\.part \* 1000000000\.0 \+ u\.n AS first_row FROM \(""").find(called)?.groupValues?.get(1)
+        assertTrue(column != null && "SELECT u.*, ROW_NUMBER() OVER (PARTITION BY ${containerKeys("u.$column").joinToString(", ")} ORDER BY u.part, u.n) AS rn" in called, called)
+        assertTrue("WHERE u.rn = 1" in called && !union.containsMatchIn(called) && "GROUP BY" !in called && "KEEP" !in called, called)
+        // collect(DISTINCT …) of lists numbers its items by the same keys.
         val lists = compiler.compile("UNWIND [[1.0e-200], [0], [1], [1.0]] AS l RETURN collect(DISTINCT l)", emptyMap()).sql
-        assertTrue("ROW_NUMBER() OVER (PARTITION BY e.item ORDER BY e.item_no)" in lists && "FUNCTION" !in lists, lists)
+        assertTrue("ROW_NUMBER() OVER (PARTITION BY ${containerKeys("e.item").joinToString(", ")} ORDER BY e.item_no)" in lists && "FUNCTION" !in lists, lists)
+        val maps = compiler.compile("UNWIND [{a: 1.0e200}, {a: -1.0e200}] AS m RETURN collect(DISTINCT m)", emptyMap()).sql
+        assertTrue("PARTITION BY ${containerKeys("e.item").joinToString(", ")} ORDER BY e.item_no" in maps, maps)
+    }
+
+    @Test
+    fun aRowOfSeveralKeysItsListByItsNumbersValuesAndItsOtherItemsAsBefore() {
+        val sql = compiler.compile("RETURN [1] AS a, 'x' AS b, 1.0 AS c UNION RETURN [1.0] AS a, 'x' AS b, 1 AS c", emptyMap()).sql
+        val a = "JSON_QUERY(u.result, '$[0]' RETURNING JSON)"
+        val b = "JSON_QUERY(u.result, '$[1]' RETURNING JSON)"
+        val c = "JSON_QUERY(u.result, '$[2]' RETURNING JSON)"
+        val d = double("u.result", "$[2]")
+        val keys = partition(sql)
+        assertTrue(keys.startsWith(containerKeys(a).joinToString(", ") + ", $b, CASE WHEN $d IS NULL THEN $c END, $d, "), sql)
+        assertTrue("WHERE d.rn = 1" in sql && "GROUP BY" !in sql && "KEEP" !in sql, sql)
+    }
+
+    @Test
+    fun theUnwrappedDoublesAreThoseOracleWritesExactly() {
+        // The pattern as the compiler writes it, read as Oracle's REGEXP_REPLACE reads it: each double below 2^53 in magnitude
+        // unwrapped, any other left a double (drivine-cypher-spec#582's probe).
+        val sql = compiler.compile("RETURN [1.0] AS k UNION RETURN [1] AS k", emptyMap()).sql
+        assertTrue("'$pattern', '\\1'" in sql, sql)
+        val regex = Regex(pattern)
+        fun unwrapped(text: String) = regex.replace(text, "$1")
+        fun wrapped(v: String) = "{\"\$numberDouble\":$v}"
+        for (v in listOf("1", "0", "-3", "0.5", "1E-200", "-1.5E-7", "9007199254740991", "-9007199254740991", "8999999999999999", "4503599627370497", "1000000000000000.5")) {
+            assertEquals("[$v]", unwrapped("[${wrapped(v)}]"), v)
+        }
+        for (v in listOf("9007199254740992", "9007199254740993", "-9007199254740993", "9223372036854775808", "1000000000000000000", "1E+200", "-1E+200", "\"Nan\"", "\"Inf\"", "\"-Inf\"", "99999999999999999")) {
+            assertEquals("[${wrapped(v)}]", unwrapped("[${wrapped(v)}]"), v)
+        }
+        // A text holding the form, escaped in its JSON, and a map's key held escaped (`$$`), are left as they are.
+        for (text in listOf("[\"{\\\"\$numberDouble\\\":1}\"]", "{\"\$\$numberDouble\":1}")) assertEquals(text, unwrapped(text))
+    }
+
+    @Test
+    fun aMapsKeyThatBeginsWithADollarIsHeldEscapedSoNoMapIsKeyedAsADouble() {
+        // A map literal's key, and one a map is made with of a value, are written as the layout holds them (`$$`, StoreValues).
+        for (cypher in listOf("RETURN {`\$numberDouble`: 1} AS m", "WITH 1 AS one RETURN {`\$numberDouble`: one} AS m")) {
+            val sql = compiler.compile(cypher, emptyMap()).sql
+            assertTrue("'\$\$numberDouble'" in sql && "'\$numberDouble'" !in sql, "$cypher: $sql")
+        }
+    }
+
+    @Test
+    fun aStatementThatWritesComparesAListOrAMapAsJsonAsBefore() {
+        // Its block compares such values as JSON, as it does elsewhere ([asJson]).
+        val sql = compiler.compile("CREATE (n:X) WITH n UNWIND [[1.0e-200], [0]] AS l RETURN collect(DISTINCT l)", emptyMap()).sql
+        assertTrue("ROW_NUMBER() OVER (PARTITION BY e.item ORDER BY e.item_no)" in sql && "ORDERED EXTENDED" !in sql, sql)
+    }
+
+    @Test
+    fun aListOfTextsAndANumberAloneAreKeyedAsBefore() {
+        // Known scalars, texts and lists of texts take no container key.
+        for (cypher in listOf(
+            "RETURN 1.0e200 AS k UNION RETURN -1.0e200 AS k",
+            "RETURN 'a' AS k UNION RETURN 'b' AS k",
+            "RETURN ['a'] AS k UNION RETURN ['b'] AS k",
+            "UNWIND [1, 2] AS i RETURN collect(DISTINCT toFloat(i))",
+        )) {
+            val sql = compiler.compile(cypher, emptyMap()).sql
+            assertTrue("ORDERED EXTENDED" !in sql && "d.rn = 1" !in sql, "$cypher: $sql")
+        }
     }
 
     @Test
@@ -137,9 +242,15 @@ class OracleUnionValueKeysTest {
     @Test
     fun postgresAndSqliteCompareAsBefore() {
         assertEquals("GROUP BY u.result", groupBy(PostgresCypherCompiler("g").compile("RETURN 9007199254740992 AS k UNION RETURN 9007199254740992.0 AS k", emptyMap()).sql))
-        for (cypher in listOf("RETURN [1.0e-200] AS k UNION RETURN [0] AS k", "MATCH (n:K) RETURN n.k AS k UNION MATCH (m:K) RETURN m.k AS k")) {
+        for (cypher in listOf(
+            "RETURN [1.0e-200] AS k UNION RETURN [0] AS k",
+            "MATCH (n:K) RETURN n.k AS k UNION MATCH (m:K) RETURN m.k AS k",
+            "RETURN COUNT { RETURN [1.0e-200] AS k UNION RETURN [0] AS k }",
+            "CALL { RETURN [1.0e-200] AS k UNION RETURN [0] AS k } RETURN count(*)",
+            "UNWIND [[1.0e-200], [0], [1], [1.0]] AS l RETURN collect(DISTINCT l)",
+        )) {
             for (sql in listOf(PostgresCypherCompiler("g").compile(cypher, emptyMap()).sql, SqliteCypherCompiler("g").compile(cypher, emptyMap()).sql)) {
-                assertTrue("KEEP (DENSE_RANK" !in sql && "BINARY_DOUBLE" !in sql, "$cypher: $sql")
+                assertTrue("KEEP (DENSE_RANK" !in sql && "BINARY_DOUBLE" !in sql && "rn = 1" !in sql && "ORDERED EXTENDED" !in sql, "$cypher: $sql")
             }
         }
     }

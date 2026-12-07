@@ -530,7 +530,8 @@ class OracleNumberKeysTest {
         // queries.yaml, "collect(DISTINCT) keeps a number by its value": 1e-200 apart from 0, which JSON finds equal.
         val sql = compiler.compile("UNWIND [1.0e-200, 0, 1.0e-200] AS x RETURN collect(DISTINCT x)", emptyMap()).sql
         val d = double("e.item", "$")
-        assertTrue("ROW_NUMBER() OVER (PARTITION BY CASE WHEN $d IS NULL THEN e.item END, $d, CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(big("e.item", "$"), d)} END ORDER BY e.item_no)" in sql, sql)
+        // An unwound item is of no kind the statement knows: a list or a map is keyed apart, by its numbers' values (drivine-cypher-spec#582).
+        assertTrue("ROW_NUMBER() OVER (PARTITION BY CASE WHEN $d IS NULL AND JSON_VALUE(e.item, '$.type()') NOT IN ('array', 'object') THEN e.item END, $d, CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(big("e.item", "$"), d)} END, CASE WHEN JSON_VALUE(e.item, '$.type()') IN ('array', 'object') THEN " in sql, sql)
         // Of texts, by the item alone, as before.
         val texts = compiler.compile("UNWIND ['a', 'b'] AS x RETURN collect(DISTINCT x)", emptyMap()).sql
         assertTrue("PARTITION BY e.item ORDER BY e.item_no" in texts, texts)
