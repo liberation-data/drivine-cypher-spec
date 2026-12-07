@@ -582,7 +582,9 @@ class Temporals(
 
     /**
      * A field of the text [text] of [kind], by Cypher's name for it: a number, or for `timezone` and `offset` a
-     * text; null for a name the kind has no field of. A zoned value's fields are those of its wall clock.
+     * text; null for a name the kind has no field of, as Neo4j has it: a date's fields of a kind with a date, a time's of one
+     * with a time, the zone's of a zoned one, and the epoch's of a datetime alone (drivine4j#968). A zoned value's fields are
+     * those of its wall clock.
      */
     fun field(text: String, kind: Temporal, name: String): Field? {
         if (kind == Temporal.DURATION) {
@@ -597,7 +599,7 @@ class Temporals(
         // java.time's `toEpochMilli` floors them, and the seconds are those milliseconds over 1000, counted toward zero: so
         // 1969-12-31T23:59:59.5Z is -500 milliseconds and 0 seconds, and 23:59:59.000000001Z -1000 and -1 (#442).
         val epoch = sql.epoch
-        if (name == "epochSeconds" || name == "epochMillis") return shared(listOf(text)) { (t) ->
+        if (name == "epochSeconds" || name == "epochMillis") return if (kind != Temporal.DATE_TIME) null else shared(listOf(text)) { (t) ->
             val moment = sql.utc(cutForField(t), kind)
             val past = if (sql.readsAd(t)) "0" else pastOf(t)
             if (sql.exactTime) exactEpoch(moment, name, past)
@@ -606,6 +608,7 @@ class Temporals(
             }
         }.let { Field(it, text = false) }
         if (name !in INSTANT_FIELDS) return null
+        if (name in DATE_FIELDS && kind !in DATED || name !in DATE_FIELDS && kind == Temporal.DATE) return null
         textField(text, kind, name)?.let { return Field(it, text = false) }
         if (name == "year") sql.textYear(text, kind)?.let { return Field(it, text = false) }
         // A field read from the timestamp once is read where it is: bound, a stored date's year was a subquery for each row.
@@ -1639,6 +1642,12 @@ class Temporals(
             "year", "quarter", "month", "week", "weekYear", "day", "ordinalDay", "dayOfQuarter", "dayOfWeek", "weekDay",
             "hour", "minute", "second", "millisecond", "microsecond", "nanosecond",
         )
+
+        /** The [INSTANT_FIELDS] of a date, which a kind with a date has ([DATED]); the others are a time's, which a date has none of. */
+        private val DATE_FIELDS = setOf("year", "quarter", "month", "week", "weekYear", "day", "ordinalDay", "dayOfQuarter", "dayOfWeek", "weekDay")
+
+        /** The kinds with a date. */
+        private val DATED = setOf(Temporal.DATE, Temporal.LOCAL_DATE_TIME, Temporal.DATE_TIME)
 
         /** The fields that give a date by the calendar's other fields, beside the year, in place of a month and a day: see [ofCalendar]. */
         val CALENDAR_FIELDS = setOf("week", "dayOfWeek", "ordinalDay", "quarter", "dayOfQuarter")

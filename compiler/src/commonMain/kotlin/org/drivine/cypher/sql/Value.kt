@@ -196,9 +196,12 @@ sealed interface Value {
     /**
      * A relationship: the columns of its row. With [deletable], as a [Node]'s: [eid] is the id the row holds, and [type]
      * the type it holds beside it where the statement reads `type()` or returns, so `type()` of one deleted is still its
-     * type (drivine4j#427).
+     * type (drivine4j#427). [made], where the row tells it, is a SQL truth value of whether the statement made it: Neo4j
+     * fails `type()` and `properties()` of one it made and deleted, where it gives those of one it found (drivine4j#968).
      */
-    data class Relationship(val eid: String, val src: String, val dst: String, val type: String, val props: String, val deletable: Boolean = false) : Value
+    data class Relationship(
+        val eid: String, val src: String, val dst: String, val type: String, val props: String, val deletable: Boolean = false, val made: String? = null,
+    ) : Value
 
     /**
      * A list of nodes, or with [relationships] of relationships: [ids], the JSON list of their ids, in order. It is
