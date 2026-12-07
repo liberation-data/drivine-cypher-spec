@@ -45,6 +45,69 @@ class IndexKeyKindTest {
         }
     }
 
+    /**
+     * spec#487: Neo4j types a parameter by its value when it plans the statement, and keeps that type through a `WITH` and a
+     * `CALL`'s `RETURN`, so it refuses an index of the other kind of one carried so, over no rows too. Postgres and SQLite gave
+     * null in a statement that reads, where a `CALL` or a `reduce()` carried it.
+     */
+    @Test
+    fun `a parameter a WITH or a CALL carries is indexed as its value's kind, as when it is read itself`() {
+        val l = mapOf("l" to listOf(1, 2))
+        listOf(
+            "WITH \$l AS l RETURN l['a']" to l,
+            "CALL { RETURN \$l AS l } RETURN l['a']" to l,
+            "CALL () { RETURN \$l AS l } RETURN l['a']" to l,
+            "WITH \$l AS l WITH l AS m RETURN m['a']" to l,
+            "WITH \$l AS l RETURN l['a'] LIMIT 0" to l,
+            "MATCH (n) WITH n, \$l AS l RETURN l['a']" to l,
+            "WITH \$l AS l RETURN reduce(s = 0, x IN [1] | l['a'])" to l,
+            "WITH \$l AS l RETURN [x IN [1] | l['a']]" to l,
+            "WITH \$k AS k RETURN [1][k]" to mapOf("k" to "a"),
+            "WITH \$f AS f RETURN [1, 2][f]" to mapOf("f" to 1.5),
+            "WITH \$m AS m RETURN m[0]" to mapOf("m" to mapOf("a" to 1)),
+            "WITH \$s AS s RETURN s[0]" to mapOf("s" to "abc"),
+            "WITH \$k AS k MATCH (n) RETURN n[k]" to mapOf("k" to 0),
+            // In a statement that writes, refused before it writes, where it failed as it ran.
+            "CALL { RETURN \$l AS l } WITH l CREATE (:Z {v: l['a']})" to l,
+            "WITH \$l AS l MATCH (n) SET n.z = l['a']" to l,
+        ).forEach { (cypher, parameters) ->
+            compilers.forEach { compiler ->
+                val refused = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher, parameters) }.message!!
+                assertTrue(refused.contains(" is indexed ") || refused.contains(" is not a list or a map"), "$cypher: $refused")
+            }
+        }
+        // Of the kind it is indexed by, or a list's item unwound from one, it is read as before.
+        listOf(
+            "WITH \$l AS l RETURN l[0]" to l,
+            "WITH \$m AS m RETURN m['a']" to mapOf("m" to mapOf("a" to 1)),
+            "UNWIND \$ls AS l RETURN l['a']" to mapOf("ls" to listOf(listOf(1))),
+            "WITH \$k AS k MATCH (n) RETURN n[k]" to mapOf("k" to "a"),
+            "WITH null AS k, \$l AS l RETURN l[k]" to l,
+        ).forEach { (cypher, parameters) -> compilers.forEach { it.compile(cypher, parameters) } }
+    }
+
+    /**
+     * spec#487: a list of nodes read by a key in the step of a `reduce()` is refused on Oracle too, as Postgres and SQLite
+     * refuse it, where Oracle's function, given the list as JSON, read it as a map.
+     */
+    @Test
+    fun `a list of nodes read by a key in a reduce()'s step is refused on each store`() {
+        listOf(
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | l.v)",
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1, 2] | l['a'].v)",
+        ).forEach { cypher ->
+            compilers.forEach { compiler ->
+                val refused = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message!!
+                assertEquals("A list has no properties.", refused, cypher)
+            }
+        }
+        // An item of it, and a variable of the step's own of that name, are read as before.
+        listOf(
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | l[0].v)",
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, l IN [{v: 1}] | l.v)",
+        ).forEach { cypher -> compilers.forEach { it.compile(cypher) } }
+    }
+
     @Test
     fun `a value of a kind left open is tested as it runs, for either key`() {
         each("MATCH (n) UNWIND [0, 'a'] AS k RETURN n.x[k]") { sql ->

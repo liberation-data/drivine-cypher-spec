@@ -808,6 +808,8 @@ cases:
         error: "A quantified relationship that has a range of its own is Cypher, and is not compiled to SQL yet."
       - cypher: "MATCH (n) WITH collect(n) AS ns RETURN ns.name"
         error: "A list has no properties."
+      - cypher: "MATCH (n) WITH collect(n) AS ns RETURN reduce(s = 0, x IN [1] | ns.name)"
+        error: "A list has no properties."
       - cypher: "RETURN split('a,b')"
         error: "split() takes a text and a separator."
 
@@ -1047,7 +1049,7 @@ cases:
         error: "An integer has no properties."
 
   - name: "Index of another kind"
-    description: "An item of a value the statement writes as no list or map, or a list's item or a map's entry by an index of a kind it isn't indexed by, is refused, as Neo4j refuses it. An index given as a parameter is of its value's kind, where Neo4j fails when a row reaches it."
+    description: "An item of a value the statement writes as no list or map, or a list's item or a map's entry by an index of a kind it isn't indexed by, is refused, as Neo4j refuses it. An index given as a parameter is of its value's kind, where Neo4j fails when a row reaches it. A subject or an index given as a parameter is of its value's kind where a WITH or a CALL's RETURN carries it too, as Neo4j types it when it plans the statement, over no rows too, where the SQL stores gave null in a CALL or the step of a reduce() and failed as a row reached it elsewhere (#487)."
     steps:
       - cypher: "WITH true AS list, 0 AS idx RETURN list[idx]"
         error: "A truth value is not a list or a map, and is indexed as one, as in Neo4j."
@@ -1061,6 +1063,30 @@ cases:
         error: "A map is indexed by a text, not an integer, as in Neo4j."
       - cypher: "WITH [1] AS l RETURN l[$k]"
         parameters: {k: "a"}
+        error: "A list is indexed by an integer, not a text, as in Neo4j."
+      - cypher: "WITH $l AS l RETURN l['a']"
+        parameters: {l: [1, 2]}
+        error: "A list is indexed by an integer, not a text, as in Neo4j."
+      - cypher: "CALL { RETURN $l AS l } RETURN l['a']"
+        parameters: {l: [1, 2]}
+        error: "A list is indexed by an integer, not a text, as in Neo4j."
+      - cypher: "WITH $l AS l RETURN reduce(s = 0, x IN [1] | l['a'])"
+        parameters: {l: [1]}
+        error: "A list is indexed by an integer, not a text, as in Neo4j."
+      - cypher: "WITH $l AS l RETURN l['a'] LIMIT 0"
+        parameters: {l: [1, 2]}
+        error: "A list is indexed by an integer, not a text, as in Neo4j."
+      - cypher: "WITH $k AS k RETURN [1][k]"
+        parameters: {k: "a"}
+        error: "A list is indexed by an integer, not a text, as in Neo4j."
+      - cypher: "WITH $m AS m RETURN m[0]"
+        parameters: {m: {a: 1}}
+        error: "A map is indexed by a text, not an integer, as in Neo4j."
+      - cypher: "WITH $s AS s RETURN s[0]"
+        parameters: {s: "abc"}
+        error: "A text is not a list or a map, and is indexed as one, as in Neo4j."
+      - cypher: "CALL { RETURN $l AS l } WITH l CREATE (:Z {v: l['a']})"
+        parameters: {l: [1, 2]}
         error: "A list is indexed by an integer, not a text, as in Neo4j."
 
   - name: "A text key of a property or of a temporal value"
