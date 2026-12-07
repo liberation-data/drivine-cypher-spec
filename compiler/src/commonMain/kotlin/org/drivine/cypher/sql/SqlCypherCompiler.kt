@@ -3922,7 +3922,7 @@ abstract class SqlCypherCompiler(
         /** Whether the relationship of id [eid] is one the statement made, in a statement that keeps them ([marksMade]), as a SQL truth value. */
         private fun madeIn(eid: String): String = shared(eid) { (id) ->
             val m = alias("m")
-            "EXISTS (SELECT 1 FROM ${elements(MADE, m)} WHERE ${idOf(item(m), null)} = $id)"
+            "EXISTS (${predicateQuery("SELECT 1 FROM ${elements(MADE, m)} WHERE ${idOf(item(m), null)} = $id")})"
         }
 
         /** [holdsTypes] of [query]: whether it deletes anywhere, and reads `type()` or returns. */
