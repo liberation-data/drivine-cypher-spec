@@ -1042,16 +1042,18 @@ class OracleCypherCompiler(
      * The keys of the JSON [item], which may be a number, as [groupedValue] has them, and the item worked out of its group, as
      * [groupedItem] has it: a number the `NUMBER` of the first row of its group by the place [first] where it is one, or else the
      * double, and where none is seen, the least `NUMBER` of the group ([GROUPED_ITEM]). Where [held] is a list's or a map's key
-     * ([valueKey]), a list or a map is keyed by it, not by its JSON, and is the first row's of its group (see [unionItem]).
+     * ([valueKey]), a list or a map is keyed by it, not by its JSON, and the item is the first row's JSON, whatever its kind, as
+     * before (see [unionItem]): Oracle refuses a `COALESCE` or a `CASE` of the JSON of a column or `JSON_SCALAR` beside the JSON
+     * of an aggregate (ORA-00932, JSON incompatible with JSON), so the two are never put together.
      */
     private fun numberItem(item: String, held: String?, first: String?): Pair<List<String>, String> {
         val (d, n) = groupedNumberKeys(item)
         val keyed = held?.let { "CASE WHEN ${kind(item)} IN ('array', 'object') THEN $it END" }
         val other = "CASE WHEN $d IS NULL${if (keyed == null) "" else " AND ${kind(item)} NOT IN ('array', 'object')"} THEN $item END"
         val keys = listOf(other) + listOfNotNull(keyed) + exactNumberKeys(item)
+        if (keyed != null) return keys to firstOf(item, first)
         val number = firstOf(n, first)
-        val shown = "COALESCE($other, ${keyed?.let { "CASE WHEN $it IS NOT NULL THEN ${firstOf(item, first)} END, " }.orEmpty()}" +
-            "CASE WHEN $d IS NOT NULL THEN CASE WHEN $number IS NOT NULL THEN JSON_SCALAR($number) ELSE JSON_SCALAR($d) END END)"
+        val shown = "COALESCE($other, CASE WHEN $d IS NOT NULL THEN CASE WHEN $number IS NOT NULL THEN JSON_SCALAR($number) ELSE JSON_SCALAR($d) END END)"
         return keys to shown
     }
 
@@ -1102,8 +1104,8 @@ class OracleCypherCompiler(
      * map that may hold one ([container]), and what it gives of each group, by the place [first]. A number by its
      * [exactNumberKeys], as [groupedValue] keys one, and given as [groupedItem] works one out, the first row's `NUMBER` or else its
      * double, so no JSON is aggregated (as a group's, the least JSON of a group took 15 times as long); a list or a map by its
-     * [valueKey], each number in it by its value, and given as the first row's; any other value by its JSON, a key, and given
-     * as it is. Where the statement can declare no function ([valueKey]), a list or a map by its JSON, as before.
+     * [valueKey], each number in it by its value, and given as the first row's, as is a value of open kind, which may be one
+     * ([numberItem]); any other value by its JSON, a key, and given as it is. Where the statement can declare no function ([valueKey]), a list or a map by its JSON, as before.
      */
     private fun unionItem(item: String, number: Boolean, container: Boolean, first: String?): Pair<List<String>, String> {
         val held = if (container) valueKey(item) else null

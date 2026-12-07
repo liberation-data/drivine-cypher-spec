@@ -83,13 +83,27 @@ class OracleUnionValueKeysTest {
             ),
             sql,
         )
-        // A list or a map given as its group's first row's, a number worked out of its keys.
-        assertTrue(
-            "SELECT COALESCE(CASE WHEN $d IS NULL AND $kind NOT IN ('array', 'object') THEN u.result END, " +
-                "CASE WHEN CASE WHEN $kind IN ('array', 'object') THEN cy_value_key(u.result) END IS NOT NULL THEN MIN(u.result) KEEP (DENSE_RANK FIRST ORDER BY u.part, u.n) END, " +
-                "CASE WHEN $d IS NOT NULL THEN CASE WHEN MIN(" in sql,
-            sql,
-        )
+        // Given as its group's first row's JSON, whatever its kind: Oracle refuses a COALESCE of a column's or JSON_SCALAR's JSON
+        // beside an aggregate's (ORA-00932, JSON incompatible with JSON).
+        assertTrue("SELECT MIN(u.result) KEEP (DENSE_RANK FIRST ORDER BY u.part, u.n) AS result, MIN(u.part * 1000000000.0 + u.n) AS k" in sql, sql)
+    }
+
+    @Test
+    fun noValueGivenPutsAnAggregatesJsonBesideAColumnsOrJsonScalars() {
+        listOf(
+            "MATCH (n:K) RETURN n.k AS k UNION MATCH (m:K) RETURN m.k AS k",
+            "RETURN COUNT { MATCH (n:K) RETURN n.k AS k UNION MATCH (m:K) RETURN m.k AS k }",
+            "CALL { MATCH (n:K) RETURN n.k AS k UNION MATCH (m:K) RETURN m.k AS k } RETURN k",
+            "RETURN 9007199254740992 AS k UNION RETURN 9007199254740992.0 AS k",
+            "RETURN [1.0e-200] AS k UNION RETURN [0] AS k",
+            "UNWIND [{a: null}] AS x RETURN x.a AS v UNION RETURN null AS v",
+        ).forEach { cypher ->
+            val sql = compiler.compile(cypher, emptyMap()).sql
+            // A COALESCE or CASE that gives JSON reads no aggregate of JSON: MIN or MAX of the row's value, kept or not.
+            Regex("""COALESCE\(.*""").findAll(sql).forEach { m ->
+                assertFalse(Regex("""M(IN|AX)\(u\.\w+\)""").containsMatchIn(m.value), "$cypher: $sql")
+            }
+        }
     }
 
     @Test
