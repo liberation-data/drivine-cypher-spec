@@ -39,33 +39,37 @@ class TemporalFieldFastReadTest {
         return sql
     }
 
-    /** Each kind of a fraction is cut where no ordinary `WHEN` takes it: a real nanosecond would be rounded by the store's cast. */
-    private fun cutsTheOthers(where: String, sql: String) {
+    /**
+     * Each kind of a fraction is cut where no ordinary `WHEN` takes it: a real nanosecond would be rounded by the store's cast.
+     * [kinds] are those the field is of: the epoch's is of a datetime alone, as in Neo4j (drivine4j#968).
+     */
+    private fun cutsTheOthers(where: String, sql: String, kinds: List<String>) {
         val others = sql.substringAfterLast(ordinary)
-        for (kind in listOf("localdatetime", "datetime")) {
+        for (kind in kinds) {
             val test = "= '$kind' THEN "
             assertTrue(test in others, "$where has no branch of a $kind: $sql")
             assertTrue(cut in given(others.substringAfter(test)), "$where reads a $kind uncut: $sql")
         }
     }
 
-    private fun check(where: String, sql: String, kinds: Int) {
+    private fun check(where: String, sql: String, kinds: Int, fractioned: List<String>) {
         val branches = branches(sql)
         assertEquals(kinds, branches.size, "$where: $sql")
         for (branch in branches) {
             assertFalse(cut in branch, "$where cuts an ordinary value: $branch")
             assertFalse("g_era(" in branch || "g_held(" in branch, "$where reads an ordinary value as one that may be BC: $branch")
         }
-        cutsTheOthers(where, sql)
+        cutsTheOthers(where, sql, fractioned)
     }
 
     @Test
     fun `a field of a stored value reads an ordinary one as it is, as a fragment and in a statement`() {
-        val fields = mapOf("dayOfWeek" to 3, "week" to 3, "quarter" to 3, "ordinalDay" to 3, "weekYear" to 3, "dayOfQuarter" to 3, "weekDay" to 3, "epochSeconds" to 3, "epochMillis" to 3)
+        val fields = mapOf("dayOfWeek" to 3, "week" to 3, "quarter" to 3, "ordinalDay" to 3, "weekYear" to 3, "dayOfQuarter" to 3, "weekDay" to 3, "epochSeconds" to 1, "epochMillis" to 1)
         for (compiler in compilers) for ((field, kinds) in fields) {
             val where = "${compiler::class.simpleName}, $field"
-            check(where, compiler.value("n.at.$field", mapOf("n" to FragmentVariable.Node("n_"))).terms.single(), kinds)
-            check(where, compiler.compile("MATCH (n:N) RETURN n.at.$field").sql, kinds)
+            val fractioned = if (field.startsWith("epoch")) listOf("datetime") else listOf("localdatetime", "datetime")
+            check(where, compiler.value("n.at.$field", mapOf("n" to FragmentVariable.Node("n_"))).terms.single(), kinds, fractioned)
+            check(where, compiler.compile("MATCH (n:N) RETURN n.at.$field").sql, kinds, fractioned)
         }
     }
 
@@ -83,7 +87,7 @@ class TemporalFieldFastReadTest {
                 assertFalse("g_held(" in branch, "$cypher reads an ordinary value as one that may be BC: $branch")
                 assertFalse("{1,3}" in branch, "$cypher reads the nanoseconds past an ordinary value's microsecond: $branch")
             }
-            cutsTheOthers(cypher, sql)
+            cutsTheOthers(cypher, sql, listOf("localdatetime", "datetime"))
             assertFalse("regexp_match(CAST('" in sql, "$cypher parses the duration it was given as it runs: $sql")
         }
     }

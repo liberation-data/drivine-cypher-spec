@@ -828,8 +828,8 @@ class CompilerRefusalTest {
                     )
                 }
             }
-            // By whatever name a WITH gives it, and in a write.
-            listOf("WITH time('12:31Z') AS t RETURN t.year", "CREATE (:T {q: time('12:31Z').dayOfQuarter})").forEach { cypher ->
+            // By whatever name a WITH gives it, in a write, and a name no temporal value has a field of.
+            listOf("WITH time('12:31Z') AS t RETURN t.year", "CREATE (:T {q: time('12:31Z').dayOfQuarter})", "RETURN date('1984-10-11').foo").forEach { cypher ->
                 assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }
             }
             // A kind the row tells, read or written.

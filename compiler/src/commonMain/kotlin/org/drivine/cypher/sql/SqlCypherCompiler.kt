@@ -3795,9 +3795,9 @@ abstract class SqlCypherCompiler(
 
         /**
          * Whether a row holds the type of each relationship beside its id, at [typeKey]: in a statement that deletes, and reads
-         * `type()` or `properties()` or returns, so the type of one deleted is still read after its row is gone, by whatever name
-         * a `WITH` gives it after, and given where it is returned (drivine4j#427); and whether the statement made it, at
-         * [madeKey] (drivine4j#968). No other row holds them.
+         * `type()` or returns, so the type of one deleted is still read after its row is gone, by whatever name a `WITH` gives it
+         * after, and given where it is returned (drivine4j#427); and whether the statement made it, at [madeKey] (drivine4j#968).
+         * No other row holds them.
          */
         private var holdsTypes = false
 
@@ -3886,7 +3886,7 @@ abstract class SqlCypherCompiler(
          */
         private fun madeKey(variable: String) = "${key(variable)}m"
 
-        /** [holdsTypes] of [query]: whether it deletes anywhere, and reads `type()` or `properties()` or returns (drivine4j#968). */
+        /** [holdsTypes] of [query]: whether it deletes anywhere, and reads `type()` or returns. */
         private fun typesRead(query: Query): Boolean {
             fun deletes(clauses: List<Clause>): Boolean = clauses.any { clause ->
                 clause is Clause.Delete || clause is Clause.Foreach && deletes(clause.clauses) ||
@@ -3896,7 +3896,7 @@ abstract class SqlCypherCompiler(
             if (!deletes(clauses)) return false
             if (clauses.any { it is Clause.Return }) return true
             var read = false
-            Texts(mutableSetOf()) { expression -> if (expression is Expression.Function && expression.name.lowercase() in setOf("type", "properties")) read = true }.query(query)
+            Texts(mutableSetOf()) { expression -> if (expression is Expression.Function && expression.name.lowercase() == "type") read = true }.query(query)
             return read
         }
 
@@ -3912,13 +3912,13 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * Refuses `type()` or `properties()` in [query] where it deletes a relationship a `MATCH` or an `UNWIND` binds after it
-         * makes one, by whatever name a `WITH` gives it: Neo4j fails them of one it made, and gives those of one it found
+         * Refuses `type()` in [query] where it deletes a relationship a `MATCH` or an `UNWIND` binds after it makes one, by
+         * whatever name a `WITH` gives it: Neo4j fails it of one it made, and gives that of one it found
          * (drivine4j#968), and the row can't tell which this is, as a `CREATE` or a `MERGE` marks only what it binds itself.
          */
         private fun refuseFoundAfterMade(query: Query) {
             var reads = false
-            Texts(mutableSetOf()) { expression -> if (expression is Expression.Function && expression.name.lowercase() in setOf("type", "properties")) reads = true }.query(query)
+            Texts(mutableSetOf()) { expression -> if (expression is Expression.Function && expression.name.lowercase() == "type") reads = true }.query(query)
             if (!reads) return
             (listOf(query.clauses) + query.unions.map { it.clauses }).forEach { clauses ->
                 var made = false
@@ -3929,7 +3929,7 @@ abstract class SqlCypherCompiler(
                         is Clause.Unwind -> if (made) found += clause.variable
                         is Clause.With -> clause.projection.items.forEach { item -> if ((item.expression as? Expression.Variable)?.name in found) found += item.name }
                         is Clause.Delete -> if (clause.expressions.any { (it as? Expression.Variable)?.name in found }) {
-                            unsupported("type() or properties() of a relationship a MATCH or an UNWIND binds after the statement makes one, and that it deletes,")
+                            unsupported("type() of a relationship a MATCH or an UNWIND binds after the statement makes one, and that it deletes,")
                         }
                         else -> {}
                     }
@@ -7253,8 +7253,8 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * [read], JSON of [relationship]'s type or properties, as it is; or, where the statement made it and deleted it, a failure,
-         * as Neo4j fails `type()` and `properties()` of one made in its transaction, which it gives of one it found (drivine4j#968).
+         * [read], JSON of [relationship]'s type, as it is; or, where the statement made it and deleted it, a failure, as Neo4j fails
+         * `type()` of one made in its transaction, which it gives of one it found (drivine4j#968).
          */
         private fun madeAndDeleted(relationship: Value.Relationship, read: String): String {
             val made = relationship.made?.takeIf { relationship.deletable } ?: return read
@@ -7419,7 +7419,11 @@ abstract class SqlCypherCompiler(
          * writes fails ([keyTested]).
          */
         private fun temporalField(subject: Value.Json, key: String, maps: Boolean = false): Value? {
-            if (key !in temporals.fieldNames) return null
+            if (key !in temporals.fieldNames) {
+                // A name no temporal value has a field of: Neo4j fails it of one, as it does a field of another kind (drivine4j#968).
+                subject.temporal?.let { kind -> throw CompilerException("A ${kind.function} has no field $key, as in Neo4j.") }
+                return null
+            }
             subject.temporal?.let { kind ->
                 val field = temporals.field(tagTextOf(subject), kind, key) ?: throw CompilerException("A ${kind.function} has no field $key, as in Neo4j.")
                 return Value.Json(scalar(field.sql))
@@ -9576,7 +9580,9 @@ abstract class SqlCypherCompiler(
             return when (val name = function.name.lowercase()) {
                 "properties" -> when (val subject = one()) {
                     is Value.Node -> json(subject)
-                    is Value.Relationship -> json(subject).let { it.copy(sql = madeAndDeleted(subject, it.sql)) }
+                    // Neo4j fails properties() of a relationship deleted in its transaction, found or made, where it gives {} of a
+                    // node (drivine4j#968).
+                    is Value.Relationship -> json(subject).let { it.copy(sql = readOfDeleted(subject, it.sql)) }
                     else -> subject.also { requireKind(it, Value.Known.MAP) { kind -> "properties() takes a node, a relationship or a map, not $kind, as in Neo4j." } }
                 }
                 "labels" -> (one() as? Value.Node)?.let { Value.Json(readOfDeleted(it, it.labels)) } ?: throw CompilerException("labels() takes a node.")
@@ -9815,6 +9821,10 @@ abstract class SqlCypherCompiler(
                     // A temporal value's text is its tag's.
                     if (name == "tostring") (one() as? Value.Json)?.takeIf { it.temporal != null }?.let { return Value.Json(scalar(tagTextOf(it)), text = true) }
                     // A function that gives a number, a text or a truth value of its argument, never the argument, reads it in flight.
+                    // keys() of a relationship the statement deleted fails, as properties() does (drivine4j#968).
+                    if (name == "keys") (one() as? Value.Relationship)?.takeIf { it.deletable }?.let { relationship ->
+                        return Value.Json(readOfDeleted(relationship, shared(comparable(json(relationship))) { (x) -> function(name, x)!! }))
+                    }
                     val argument = comparable(json(one()).let { if (name in READS_IN_FLIGHT) inFlight(it) else it })
                     // An item taken from a list is of the kind its items are.
                     val taken = name == "head" || name == "last"
@@ -10605,8 +10615,8 @@ abstract class SqlCypherCompiler(
         /** What a read of a property of a relationship the statement deleted fails with, before its id, as Neo4j fails it (drivine4j#420). */
         const val DELETED_RELATIONSHIP = "A relationship the statement deleted has no properties to read, as in Neo4j: its id is"
 
-        /** What `type()` or `properties()` of a relationship the statement made and deleted fails with, before its id, as Neo4j fails it (drivine4j#968). */
-        const val MADE_AND_DELETED = "A relationship the statement made and deleted has no type or properties to read, as in Neo4j: its id is"
+        /** What `type()` of a relationship the statement made and deleted fails with, before its id, as Neo4j fails it (drivine4j#968). */
+        const val MADE_AND_DELETED = "A relationship the statement made and deleted has no type to read, as in Neo4j: its id is"
 
         /** The functions that give one of their arguments, so may give a list where one is ([mayHoldList]). */
         val LIST_PASSING = setOf("coalesce", "head", "last")
