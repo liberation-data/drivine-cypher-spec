@@ -1139,8 +1139,9 @@ class OracleCypherCompiler(
      * ([exactDoublesUnwrapped]), so `[1.0]` is `[1]`, `[1.0e-200]` stays `[1E-200]` apart from `[0]`, and `{a: 1.0e200}` apart
      * from `{a: -1.0e200}`. Its JSON, compared through a decimal `NUMBER`, found those equal (drivine-cypher-spec#582). Of a
      * text up to 4,000 bytes, the text; past that, its SHA-256, `h` and its hex, which no text of a value begins with; past
-     * 32,767 bytes, where the text is null (`NULL ON ERROR`), the JSON, as before, the second key, null for any other value.
-     * A whole double from 2^53 (`1.0e18`, the float 2^53) stays written as a double, as Oracle writes some of those inexactly,
+     * 32,767 bytes, where the text is null (`NULL ON ERROR`), the JSON, as before, the second key, null for any other value:
+     * that length is the text's before its doubles are unwrapped, so a list of 2,000 floats, past it, is kept apart from the
+     * list of the integers equal to them, whose text is not (`writes.yaml`, its step `except: [oracle]`). A whole double from 2^53 (`1.0e18`, the float 2^53) stays written as a double, as Oracle writes some of those inexactly,
      * the float 2^53 as 9007199254740993: so a list holding one is kept apart from one holding the integer equal to it, as
      * NaN and the infinities, which plain text writes as texts (`"Nan"`), stay doubles. No function is declared: one that
      * walked each value (`JSON_ELEMENT_T`) made a `UNION` of 250,000 lists 14 times as long, where this is as long as the
