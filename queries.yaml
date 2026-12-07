@@ -1171,6 +1171,9 @@ cases:
       - note: "An item of a list of maps read by a number fails, where Oracle gave the map itself and Postgres and SQLite null."
         cypher: "WITH [{a: 1}] AS l RETURN l[0][0]"
         error: true
+      - note: "Neo4j refuses it as it plans the statement, by the list's kind, so an item that isn't there fails too."
+        cypher: "WITH [{a: 1}] AS l RETURN l[5][0]"
+        error: true
       - cypher: "WITH $expr AS expr, $idx AS idx RETURN expr[idx]"
         parameters: {expr: {name: "Apa"}, idx: "name"}
         rows: ["Apa"]
