@@ -7210,7 +7210,9 @@ abstract class SqlCypherCompiler(
         private fun itemKind(subject: Expression, scope: Map<String, Value>): Value.Known? {
             val list = (subject as? Expression.Index)?.subject ?: return null
             (known(list) as? List<*>)?.let { items ->
-                val at = (known(subject.index) as? Number)?.takeIf { it is Long || it is Int }?.toLong()?.let { if (it < 0) it + items.size else it } ?: return null
+                // `known` of `-1` is its operand's value, 1: the sign is read here.
+                val at = (known(subject.index) as? Number)?.takeIf { it is Long || it is Int }?.toLong()
+                    ?.let { if (subject.index is Expression.Unary) -it else it }?.let { if (it < 0) it + items.size else it } ?: return null
                 return when (val item = if (at in items.indices.first.toLong()..items.indices.last.toLong()) items[at.toInt()] else null) {
                     is Map<*, *> -> Value.Known.MAP.takeIf { item.keys.none { it == TAG } }
                     is List<*> -> Value.Known.LIST

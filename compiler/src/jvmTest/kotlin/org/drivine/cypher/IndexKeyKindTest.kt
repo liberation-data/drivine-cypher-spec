@@ -201,4 +201,13 @@ class IndexKeyKindTest {
         // A temporal value given is no map.
         each("RETURN \$l[0][0]", mapOf("l" to listOf(mapOf("\$t" to "date", "v" to "2024-01-02")))) { sql -> assertFalse(numberKeyOfMap in sql) }
     }
+
+    @Test
+    fun `a negative index of a list given reads the item from the end`() {
+        // `-1` is a negated literal: the item at -1 is the last, not the second.
+        val mixed = mapOf("l" to listOf(mapOf("a" to 1), listOf(5), listOf(6)))
+        assertEquals("6", sqlite("RETURN \$l[-1][0]", mixed))
+        assertEquals("5", sqlite("RETURN \$l[-2][0]", mixed))
+        compilers.forEach { compiler -> assertThrows<CompilerException> { compiler.compile("RETURN \$l[-3][0]", mixed) } }
+    }
 }
