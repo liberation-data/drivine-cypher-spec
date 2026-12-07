@@ -270,6 +270,13 @@ class SetBasedDeleteTest {
                 "MATCH (a) CREATE (a)-[r:N]->(a) WITH r, collect(a) AS ns WITH r, ns[0] AS n DETACH DELETE n RETURN type(r)",
             ).forEach { compiler.compile(it) }
         }
+        // Whether a relationship was made is read only of one read after the DELETE, which alone type() may fail: a WITH before
+        // it carries no test of the list.
+        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g")).forEach { compiler ->
+            val sql = compiler.compile("MATCH (a) CREATE (a)-[r:N]->(a) WITH a, r WHERE a.k = 1 SET a.x = 1 WITH a, r DELETE r RETURN type(r)").sql
+            val tests = Regex("""EXISTS \(SELECT (/\*\+ NO_COALESCE_SQ \*/ )?1 FROM \w+\(cy_made""").findAll(sql).map { it.range.first }.toList()
+            assertTrue(tests.isNotEmpty() && tests.all { it > sql.indexOf("DELETE FROM g_edge") }, "${compiler::class.simpleName}: $sql")
+        }
     }
 
     @Test

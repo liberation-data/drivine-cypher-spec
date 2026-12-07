@@ -4043,7 +4043,8 @@ abstract class SqlCypherCompiler(
                         val type = if (deleted && holdsTypes) "COALESCE($e.type, ${text(propertyOf(row, typeKey(variable)))})" else "$e.type"
                         val eid = if (deleted) idOf(row, key) else "$e.eid"
                         if (marksMade && deleted && variable in listedAfterMade) unsupported(UNWOUND_AFTER_MADE)
-                        select.bind(variable, Value.Relationship(eid, "$e.src", "$e.dst", type, "$e.props", deletable = deleted, made = if (marksMade) madeIn(eid) else null))
+                        // Whether it was made is read only of one that may be deleted ([madeAndDeleted]), so it is worked out of no other.
+                        select.bind(variable, Value.Relationship(eid, "$e.src", "$e.dst", type, "$e.props", deletable = deleted, made = if (marksMade && deleted) madeIn(eid) else null))
                     }
                     Kind.VALUE -> select.bind(
                         variable,
