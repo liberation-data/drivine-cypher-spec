@@ -6814,10 +6814,10 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * [givenKind] of [expression], or where it is a variable a `WITH`, a `CALL`'s `RETURN` or an `UNWIND` binds to a parameter,
-         * that parameter's ([Value.Json.given]): Neo4j types a parameter by its value when it plans the statement, and keeps its
-         * type through each, so it refuses an index or a key of the other kind of it as it plans, over no rows too
-         * (liberation-data/drivine-cypher-spec#487). Read for an index or a key alone.
+         * [givenKind] of [expression], or where it is a variable a `WITH` or a `CALL`'s `RETURN` binds to a parameter, that
+         * parameter's ([Value.Json.given]; an `UNWIND`'s item has none): Neo4j types a parameter by its value when it plans the
+         * statement, and keeps its type through each, so it refuses an index or a key of the other kind of it as it plans, over no
+         * rows too (liberation-data/drivine-cypher-spec#487). Read for an index or a key alone.
          */
         private fun carriedKind(expression: Expression, scope: Map<String, Value>): Value.Known? = givenKind(expression, scope)
             ?: (expression as? Expression.Variable)?.let { (scope[it.name] as? Value.Json)?.given }

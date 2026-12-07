@@ -67,9 +67,15 @@ class IndexKeyKindTest {
             "WITH \$m AS m RETURN m[0]" to mapOf("m" to mapOf("a" to 1)),
             "WITH \$s AS s RETURN s[0]" to mapOf("s" to "abc"),
             "WITH \$k AS k MATCH (n) RETURN n[k]" to mapOf("k" to 0),
+            // A text key of a property, as `n.x[\$k]` is (#484).
+            "WITH \$k AS k MATCH (n) RETURN n.x[k]" to mapOf("k" to "a"),
             // In a statement that writes, refused before it writes, where it failed as it ran.
             "CALL { RETURN \$l AS l } WITH l CREATE (:Z {v: l['a']})" to l,
             "WITH \$l AS l MATCH (n) SET n.z = l['a']" to l,
+            "WITH \$l AS l MERGE (:Z {v: l['a']})" to l,
+            "WITH \$l AS l MATCH (n) FOREACH (x IN [1] | SET n.z = l['a'])" to l,
+            "WITH \$l AS l MATCH (n) WHERE l['a'] IS NULL DELETE n" to l,
+            "MATCH (n) CREATE (:Z) WITH \$l AS l RETURN l['a']" to l,
         ).forEach { (cypher, parameters) ->
             compilers.forEach { compiler ->
                 val refused = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher, parameters) }.message!!
@@ -84,6 +90,16 @@ class IndexKeyKindTest {
             "WITH \$k AS k MATCH (n) RETURN n[k]" to mapOf("k" to "a"),
             "WITH null AS k, \$l AS l RETURN l[k]" to l,
         ).forEach { (cypher, parameters) -> compilers.forEach { it.compile(cypher, parameters) } }
+        // A list carried so is read as a list, with no test of its kind as it runs: from the end, past it, and null among its items.
+        SqliteStore().use { store ->
+            listOf(
+                "WITH \$l AS l RETURN [l[-1], l[5], l[-5], l[0]]" to mapOf("l" to listOf(null, 2, 3)),
+                "CALL { RETURN \$l AS l } RETURN [l[-1], l[1][0]]" to mapOf("l" to listOf(1, listOf(4))),
+                "WITH \$l AS l RETURN l[0]" to mapOf("l" to null),
+            ).zip(listOf("[[3,null,null,null]]", "[[[4],4]]", "[null]")).forEach { (case, expected) ->
+                assertEquals(expected, store.run(case.first, case.second).replace(" ", ""), case.first)
+            }
+        }
     }
 
     /**
