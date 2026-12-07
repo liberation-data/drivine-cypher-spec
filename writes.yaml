@@ -6087,6 +6087,14 @@ cases:
       - note: "In a statement that writes (#537)"
         cypher: "MATCH (n:CyWrite {i: 1}) SET n.e = (n.l = [0]) RETURN n.e"
         rows: [false]
+      - note: "In a statement that writes, beside a list given (#537)"
+        cypher: "MATCH (n:CyWrite {i: 1}) SET n.e = (n.l = $p) RETURN n.e"
+        parameters: {p: [0]}
+        rows: [false]
+      - note: "In a statement that writes, a property that isn't there beside a list given, = and IN, which is null (#537)"
+        cypher: "MATCH (n:CyWrite {i: 1}) SET n.e = [(n.none = $p) IS NULL, (n.none IN $q) IS NULL] RETURN n.e"
+        parameters: {p: [0], q: [[0]]}
+        rows: [[true, true]]
       - note: "In a reduce()'s step (#537)"
         cypher: "RETURN reduce(s = true, x IN [[1.0e-200]] | x = [0])"
         rows: [false]

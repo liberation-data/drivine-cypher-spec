@@ -687,6 +687,17 @@ class OracleNumberKeysTest {
         assertTrue(OracleCypherCompiler.nullsEqualFunction("cy_nulls_equal") in declared, declared)
     }
 
+    /** A stored list compared with one that holds no double, in each place a write compares a value. */
+    private val writes = listOf(
+        "MATCH (n:N) WHERE n.l = [0] DELETE n",
+        "MATCH (n:N) WHERE n.l = [0, null] DELETE n",
+        "MERGE (n:N {i: 1}) ON MATCH SET n.e = (n.l = [0])",
+        "MATCH (n:N) FOREACH (x IN [n.l] | SET n.e = (x = [0]))",
+        "MATCH (n:N) SET n.e = CASE WHEN n.l = [0] THEN 1 ELSE 2 END",
+        "MATCH (n:N) SET n.e = CASE n.l WHEN [0] THEN 1 ELSE 2 END",
+        "MATCH (n:N) SET n.e = coalesce(n.l = [0], 3)",
+    )
+
     @Test
     fun aWriteAndAReducesStepCompareTwoListsByTheStoresFunction() {
         // A procedure's queries call no function the query declares, nor do a reduce()'s step's: there two lists that hold a
@@ -697,15 +708,54 @@ class OracleNumberKeysTest {
             "MATCH (n:N) SET n.e = n.l = [0]",
             "RETURN reduce(s = true, x IN [[1.0e-200]] | x = [0])",
             "UNWIND [[1.0e-200, null]] AS l RETURN reduce(s = true, x IN [l] | x = [0, null])",
-        )) {
+        ) + writes) {
             // A compiler of its own for each: one that compiled a write compiles the next as a write's block.
-            val sql = OracleCypherCompiler("g", true, true, emptySet()).compile(cypher, emptyMap()).sql
-            assertTrue("cy_values_equal" !in sql && "g_nulls_equal(" in sql, "$cypher: $sql")
+            val compiler = OracleCypherCompiler("g", true, true, emptySet())
+            val sql = compiler.compile(cypher, emptyMap()).sql
+            // Called, and the query's own not declared, which a write's block and a reduce()'s function can't call.
+            assertTrue(compiler.callsStoredNullsEqual && "g_nulls_equal(" in sql && "cy_nulls_equal" !in sql, "$cypher: $sql")
         }
         // Where the store keeps none, two such lists are compared as JSON there, as before: the one way left to a write.
-        for (cypher in listOf("CREATE (n:N {l: [1.0e-200]}) RETURN n.l = [0]", "RETURN reduce(s = true, x IN [[1.0e-200]] | x = [0])")) {
+        for (cypher in listOf("CREATE (n:N {l: [1.0e-200]}) RETURN n.l = [0]", "RETURN reduce(s = true, x IN [[1.0e-200]] | x = [0])") + writes) {
             val sql = OracleCypherCompiler("g", false, true, emptySet()).compile(cypher, emptyMap()).sql
-            assertTrue("cy_values_equal" !in sql && "nulls_equal" !in sql, "$cypher: $sql")
+            assertTrue("nulls_equal" !in sql, "$cypher: $sql")
+        }
+    }
+
+    @Test
+    fun aWriteAndAReducesStepCompareAListOrAMapGivenByTheStoresFunction() {
+        // A list or a map the statement is given, as one it writes: `WHERE n.l = $p DELETE n` deleted a node whose l is
+        // [1.0e-200] where $p is [0], as JSON compared them.
+        for ((cypher, given) in listOf(
+            "MATCH (n:N) WHERE n.l = \$p DELETE n" to listOf(0L),
+            "MATCH (n:N) WHERE n.l = \$p DELETE n" to listOf(1.0e-200),
+            "MATCH (n:N) SET n.e = (n.m = \$p)" to mapOf("a" to 0L),
+            "RETURN reduce(s = true, x IN [[1.0e-200]] | x = \$p)" to listOf(0L),
+        )) {
+            val parameters = mapOf("p" to given)
+            val compiler = OracleCypherCompiler("g", true, true, emptySet())
+            val sql = compiler.compile(cypher, parameters).sql
+            assertTrue(compiler.callsStoredNullsEqual && "g_nulls_equal(" in sql && "cy_nulls_equal" !in sql, "$cypher: $sql")
+            // Where the store keeps none, as JSON, as before.
+            val json = OracleCypherCompiler("g", false, true, emptySet()).compile(cypher, parameters).sql
+            assertTrue("nulls_equal" !in json, "$cypher: $json")
+        }
+    }
+
+    @Test
+    fun aWriteComparesAPropertyThatIsntThereWithAListAsNull() {
+        // No caller tests a stored property for SQL's null first in a write: the test for a double, null too, fell through to
+        // TRUE, so `WHERE n.none IN $p DELETE n` deleted every node without the property.
+        for ((cypher, given) in listOf(
+            "MATCH (n:N) WHERE n.none = \$p DELETE n" to listOf(0L),
+            "MATCH (n:N) WHERE n.none IN \$p DELETE n" to listOf(listOf(0L)),
+            "MATCH (n:N) SET n.e = (n.none = \$p)" to listOf(1.5),
+        )) {
+            val sql = OracleCypherCompiler("g", true, true, emptySet()).compile(cypher, mapOf("p" to given)).sql
+            // In the comparison that walks the two, before the walk: null where the property isn't there.
+            val walk = sql.indexOf("g_nulls_equal(")
+            val comparison = sql.substring(sql.lastIndexOf("CASE WHEN NOT (", walk).coerceAtLeast(0), walk.coerceAtLeast(0))
+            assertTrue(walk > 0 && Regex("\\.none.* IS NULL THEN NULL WHEN").containsMatchIn(comparison), "$cypher: $sql")
         }
     }
 }

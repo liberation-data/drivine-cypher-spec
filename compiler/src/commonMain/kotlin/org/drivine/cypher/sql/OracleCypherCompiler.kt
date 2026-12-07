@@ -714,7 +714,8 @@ class OracleCypherCompiler(
      * [jsonEquals], but where [given] is a number, a truth value, or a text of 1 to 4,000 bytes, which is read as a `VARCHAR2`:
      * then only the other side is tested (see [oneSided]), and beside a value the statement writes (see [written]), neither. A
      * property read from the store is not null as JSON, and so needs no test of its own. Where [given] is or holds NaN, as
-     * [jsonEquals] (#409). A number given is compared by its keys ([numbersEqual]), a text or a truth value as JSON.
+     * [jsonEquals] (#409). A number given is compared by its keys ([numbersEqual]), a text or a truth value as JSON, and a list
+     * or a map as [containersEqual] compares it, in a statement that writes and a `reduce()`'s step too.
      */
     override fun givenEquals(x: String, y: String, given: Any): String {
         if (holdsNonFinite(given, encoder, Double::isNaN)) return jsonEquals(x, y)
@@ -727,12 +728,16 @@ class OracleCypherCompiler(
         // A number by its keys (see numbersEqual), and a text or a truth value as JSON, which compares them as Cypher does.
         val equal = if (given is Number) { a: String, b: String -> if (decimalExact(a) && decimalExact(b)) "$a = $b" else numbersEqual(a, b, small(given), containers = false) }
             else { a: String, b: String -> "$a = $b" }
-        if (asJson) return equal(x, y)
+        val container = given is List<*> || given is Map<*, *>
+        if (asJson && !container) return equal(x, y)
         if (!readShort(given)) {
             // A list or a map given whose numbers are all integers holds no double: it is not tested for one ([containersEqual]).
             if (integral(given)) givenIntegral += y
             try {
-                return jsonEquals(x, y, oneNaNFree = false, numbers = false, containers = given is List<*> || given is Map<*, *>)
+                // In a statement that writes and a reduce()'s step, as JSON, or by the store's function where JSON finds the two
+                // equal and either holds a double, as beside a list or a map the statement writes (spec#537).
+                return if (asJson) containersEqual(x, y, scalars = false)
+                else jsonEquals(x, y, oneNaNFree = false, numbers = false, containers = container)
             } finally {
                 givenIntegral -= y
             }
@@ -1141,39 +1146,44 @@ class OracleCypherCompiler(
      * where Cypher does: a number it finds unequal to another differs from it in its decimal, so in its double too, and two of
      * one kind are otherwise compared as Cypher compares them (`1` and `1.0`, `-0.0` and `0` are equal). Where JSON finds them
      * equal and neither holds a double, its answer is exact, as every number in them is a decimal; where one does (extended
-     * JSON writes it as `{"${'$'}numberDouble": …}`), by the function the store keeps ([storedValuesEqual]), or where it keeps
-     * none by the same, [NULLS_EQUAL], the query declares ([nullsEqualFunction]): it walks the two and compares each pair of
+     * JSON writes it as `{"${'$'}numberDouble": …}`), by the function the store keeps, or where it keeps none by the same,
+     * [NULLS_EQUAL], the query declares ([walkedEqual]): it walks the two and compares each pair of
      * numbers by its double and exact key, as [numbersEqual] does, and is null where a pair holds a null and none differs. So
      * the function runs only for two values JSON finds equal that hold a double. A value the statement writes of literals
      * alone, with no float, holds none, and is not tested for it.
      *
      * In a statement that writes, and in the step of a `reduce()` ([asJson]), whose queries call no function the query
-     * declares, by the store's alone (spec#537); where the store has none there, and in a fragment, whose SQL the library writes
-     * and declares none in, as JSON alone, as before.
+     * declares, by the store's alone (spec#537), and null where a side that may hold a double is SQL's null, which no caller
+     * there tests for first; where the store has none there, and in a fragment, whose SQL the library writes and declares none
+     * in, as JSON alone, as before.
      */
     private fun containersEqual(x: String, y: String, scalars: Boolean): String {
-        if (fragmentary) return "$x = $y"
-        val tests = listOf(x, y).filter { !doubleFree(it) }.map(::holdsDouble)
-        if (tests.isEmpty()) return "$x = $y"
-        val walked = storedValuesEqual(x, y) ?: if (asJson) return "$x = $y" else {
-            // The function the store keeps, declared where it has none (see nullsEqual): one function for both.
-            declare(nullsEqualFunction(NULLS_EQUAL))
-            "($NULLS_EQUAL($x, $y) = 1)"
-        }
+        if (fragmentary || asJson && !nullsEqualStored) return "$x = $y"
+        val tested = listOf(x, y).filter { !doubleFree(it) }
+        if (tested.isEmpty()) return "$x = $y"
+        val walked = walkedEqual(x, y)
+        // In a write and a reduce()'s step no caller tests a side for SQL's null first, as a property that isn't there is: null,
+        // as JSON gives, where the test for a double, null too, fell through to TRUE (`n.none IN $p`, `n.none = $p`).
+        val unknown = if (asJson) "WHEN ${tested.joinToString(" OR ") { "$it IS NULL" }} THEN NULL " else ""
         // Two equal values of one kind, as no list or map is, hold no double where JSON compares them (see numbersEqual).
         val scalar = if (scalars) "WHEN ${kind(x)} NOT IN ('array', 'object') THEN TRUE " else ""
-        return "CASE WHEN NOT ($x = $y) THEN FALSE ${scalar}WHEN ${tests.joinToString(" OR ")} THEN $walked ELSE TRUE END"
+        return "CASE WHEN NOT ($x = $y) THEN FALSE $unknown${scalar}WHEN ${tested.joinToString(" OR ") { holdsDouble(it) }} THEN $walked ELSE TRUE END"
     }
 
     /**
-     * [x] and [y] compared by the store's function ([nullsEqualName], [nullsEqualFunction]), which compares their numbers as
-     * Cypher does, where the store has it: in a statement that writes and the step of a `reduce()` ([asJson]), whose queries
-     * call no function the query declares, the one way to (spec#537). Null where the store has none.
+     * [x] and [y] walked by [nullsEqualFunction], which compares their numbers as Cypher does: the store's ([nullsEqualName])
+     * where it has it, the one a statement that writes and the step of a `reduce()` ([asJson]) can call, as their queries call
+     * no function the query declares (spec#537); where it has none, the same, [NULLS_EQUAL], the query declares, once however
+     * often it is called, and again where a compile only to see gave its declaration back. 1 where they are equal, 0 where
+     * they differ, null where a pair holds a null and none differs, compared with 1.
      */
-    private fun storedValuesEqual(x: String, y: String): String? {
-        if (!nullsEqualStored) return null
-        callsStoredNullsEqual = true
-        return "($storedNullsEqual($x, $y) = 1)"
+    private fun walkedEqual(x: String, y: String): String {
+        if (nullsEqualStored) {
+            callsStoredNullsEqual = true
+            return "($storedNullsEqual($x, $y) = 1)"
+        }
+        declare(nullsEqualFunction(NULLS_EQUAL))
+        return "($NULLS_EQUAL($x, $y) = 1)"
     }
 
     /** Whether the JSON [json] is or holds a double, by its text as extended JSON writes it: see [containersEqual]. */
@@ -2161,12 +2171,8 @@ class OracleCypherCompiler(
      * as Cypher does, by their doubles and exact keys, where the store's made before spec#537 read each as a decimal `NUMBER` (#315).
      */
     override fun nullsEqual(x: String, y: String, equals: (String, String) -> String): String {
-        if (!nullsEqualStored && (procedural || folding)) return "CASE WHEN ${equals(x, y)} THEN NULL ELSE FALSE END"
-        val walked = storedValuesEqual(x, y) ?: run {
-            // Declared once, however often it is called; and again where a compile only to see gave its declaration back.
-            declare(nullsEqualFunction(NULLS_EQUAL))
-            "($NULLS_EQUAL($x, $y) = 1)"
-        }
+        if (!nullsEqualStored && asJson) return "CASE WHEN ${equals(x, y)} THEN NULL ELSE FALSE END"
+        val walked = walkedEqual(x, y)
         fun text(json: String) = "JSON_SERIALIZE($json RETURNING VARCHAR2(4000) NULL ON ERROR)"
         // Two of one text that hold NaN are not equal where it is: the pair it is in is not (#409).
         return "CASE WHEN ${text(x)} = ${text(y)} AND ${holdsNaN(x)} THEN FALSE WHEN ${text(x)} = ${text(y)} THEN NULL WHEN ${kind(x)} <> ${kind(y)} THEN FALSE ELSE $walked END"
