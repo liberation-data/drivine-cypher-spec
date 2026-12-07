@@ -1700,3 +1700,7 @@ the change that syncs the tag bringing it: the next is `host.yaml`, the host fun
   where the store keeps no `_nulls_equal` (a user who may not make a function made it), and in a fragment's terms always,
   two such values have their numbers compared as JSON compares them, through a decimal `NUMBER`, which holds no double
   nearer 0 than 1e-130 or past 1e126, so `[1.0e-200] = [0]` is true.
+- On Oracle, a `UNION` (in `CALL { … }` and `COUNT { … }` too), `collect(DISTINCT …)`, a group, `DISTINCT` and
+  `count(DISTINCT …)` compare a list or a map as JSON compares it, through a decimal `NUMBER`: `[1.0e-200]` is kept once
+  with `[0]`, and `{a: 1.0e200}` with `{a: -1.0e200}` (#582). A number alone is compared by its value (#547). `writes.yaml`
+  pins the gap ("#547's UNION and collect(DISTINCT)", its list and map steps `except: [oracle]`).

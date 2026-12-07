@@ -1643,10 +1643,18 @@ abstract class SqlCypherCompiler(
 
     /**
      * The `result` a `UNION` without `ALL` gives of each group of its rows: the first row's, of those its [unionKeys] find equal,
-     * by its place [first], where [numbers] says an item may be a number. As the group's key where it is one, as on a store that
-     * groups by the result alone, or a store that reads a column that is no key of the row a single min() reads.
+     * by its place [first], or where no order is seen, null, any; where [numbers] says an item may be a number. As the group's
+     * key where it is one, as on a store that groups by the result alone, or a store that reads a column that is no key of the
+     * row a single min() reads.
      */
-    protected open fun unionResult(result: String, first: String, numbers: List<Boolean>): String = result
+    protected open fun unionResult(result: String, first: String?, numbers: List<Boolean>): String = result
+
+    /**
+     * The column [value] of a group's rows that is no key of the group, read of its first row by the place [first]: as it is, on a
+     * store that reads a column that is no key of the row a single min() reads (SQLite), or of the first row's, where the store
+     * reads only keys and aggregates (Oracle).
+     */
+    protected open fun firstRow(value: String, first: String): String = value
 
     /**
      * Whether a query carries the [numberKeys] of the JSON value [json] beside it to the query after, where that reads it: where
@@ -2813,8 +2821,9 @@ abstract class SqlCypherCompiler(
                             val identity = if (!identities) "" else ", ${if (part.identity) "q.identity" else result} AS identity"
                             "SELECT $result AS result$identity FROM (\n${indent(part.sql)}\n) q"
                         }
+                        // A store whose keys leave the result out reads it of its group ([unionResult]); no order is seen.
                         if (!byValue) parts
-                        else "SELECT u.result FROM (\n${indent(parts)}\n) u\nGROUP BY ${(keys + listOfNotNull("u.identity".takeIf { identities })).joinToString(", ")}"
+                        else "SELECT ${unionResult("u.result", null, numbers).let { if (it == "u.result") it else "$it AS result" }} FROM (\n${indent(parts)}\n) u\nGROUP BY ${(keys + listOfNotNull("u.identity".takeIf { identities })).joinToString(", ")}"
                     }
                 } finally {
                     rowOrder = order
@@ -5059,13 +5068,13 @@ abstract class SqlCypherCompiler(
             // On a store that reads only keys and aggregates where rows are grouped (Oracle), an item kept by value is read as a
             // group reads it ([groupedItem]), of the keys read where it was ([distinctKeys]) and carried beside it; an order term
             // that is an item compared as it is is a key too, as that item is; any other column that is no key is read of the
-            // group's first row, as a UNION's is ([unionResult]). SQLite reads each as it is, of the group's first row.
+            // group's first row ([firstRow]). SQLite reads each as it is, of the group's first row.
             val inner = if (!numbered && !byValue) rows else {
                 val q = alias("q")
                 val kept = selectList.map { it.substringAfterLast(" AS ") }.filter { it != "rn" }
                 val carriedBeside = { column: String -> kept.filter { Regex("${column}g\\d+").matches(it) } }
                 val keyedColumns = mutableSetOf<String>()
-                fun first(column: String) = unionResult("$q.$column", "$q.rn", listOf(true))
+                fun first(column: String) = firstRow("$q.$column", "$q.rn")
                 // Order terms that are items compared as they are, keys as those items are, where the store reads no other column.
                 val sortKeys = itemSorted.filter { (column, item) -> byValue && column in kept && !keyedItems[item] && first(column) != "$q.$column" }.keys
                 val keyNames = mutableSetOf<String>()
