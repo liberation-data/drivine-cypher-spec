@@ -350,6 +350,13 @@ abstract class SqlCypherCompiler(
     /** Whether the store keeps a [costly] value apart: see [routesTemporalArithmetic] and [marksInlineTemporalArithmetic]. */
     private val keepsCostlyApart get() = routesTemporalArithmetic || marksInlineTemporalArithmetic
 
+    /**
+     * How many times the statement compiled last compiled a part of it only to see what it binds or whether it is [costly]
+     * (`Writer.binds`): each is a compile of that part, so a statement that compiles the same part to see more than once
+     * takes as long again for each (drivine-cypher-spec#561). Read by the tests.
+     */
+    internal var compiledToSee = 0
+
     /** [value], made by temporal arithmetic inline, known as [costly] where [marksInlineTemporalArithmetic]. */
     private fun <V : Value?> markedCostly(value: V): V {
         if (marksInlineTemporalArithmetic && value is Value.Json) costlyValues += value.sql
@@ -515,6 +522,7 @@ abstract class SqlCypherCompiler(
         taggedReturned.clear()
         costlyColumns.clear()
         costlyValues.clear()
+        compiledToSee = 0
         // The warnings are the statement's own: a compiler reused after one that warned carried its warning on, where a fresh
         // compiler gives only this statement's (drivine-cypher-spec#540). A fragment adds none, and surfaces none.
         warned.clear()
@@ -1643,10 +1651,18 @@ abstract class SqlCypherCompiler(
 
     /**
      * The `result` a `UNION` without `ALL` gives of each group of its rows: the first row's, of those its [unionKeys] find equal,
-     * by its place [first], where [numbers] says an item may be a number. As the group's key where it is one, as on a store that
-     * groups by the result alone, or a store that reads a column that is no key of the row a single min() reads.
+     * by its place [first], or where no order is seen, null, any; where [numbers] says an item may be a number. As the group's
+     * key where it is one, as on a store that groups by the result alone, or a store that reads a column that is no key of the
+     * row a single min() reads.
      */
-    protected open fun unionResult(result: String, first: String, numbers: List<Boolean>): String = result
+    protected open fun unionResult(result: String, first: String?, numbers: List<Boolean>): String = result
+
+    /**
+     * The column [value] of a group's rows that is no key of the group, read of its first row by the place [first]: as it is, on a
+     * store that reads a column that is no key of the row a single min() reads (SQLite), or of the first row's, where the store
+     * reads only keys and aggregates (Oracle).
+     */
+    protected open fun firstRow(value: String, first: String): String = value
 
     /**
      * Whether a query carries the [numberKeys] of the JSON value [json] beside it to the query after, where that reads it: where
@@ -2813,8 +2829,9 @@ abstract class SqlCypherCompiler(
                             val identity = if (!identities) "" else ", ${if (part.identity) "q.identity" else result} AS identity"
                             "SELECT $result AS result$identity FROM (\n${indent(part.sql)}\n) q"
                         }
+                        // A store whose keys leave the result out reads it of its group ([unionResult]); no order is seen.
                         if (!byValue) parts
-                        else "SELECT u.result FROM (\n${indent(parts)}\n) u\nGROUP BY ${(keys + listOfNotNull("u.identity".takeIf { identities })).joinToString(", ")}"
+                        else "SELECT ${unionResult("u.result", null, numbers).let { if (it == "u.result") it else "$it AS result" }} FROM (\n${indent(parts)}\n) u\nGROUP BY ${(keys + listOfNotNull("u.identity".takeIf { identities })).joinToString(", ")}"
                     }
                 } finally {
                     rowOrder = order
@@ -5059,13 +5076,13 @@ abstract class SqlCypherCompiler(
             // On a store that reads only keys and aggregates where rows are grouped (Oracle), an item kept by value is read as a
             // group reads it ([groupedItem]), of the keys read where it was ([distinctKeys]) and carried beside it; an order term
             // that is an item compared as it is is a key too, as that item is; any other column that is no key is read of the
-            // group's first row, as a UNION's is ([unionResult]). SQLite reads each as it is, of the group's first row.
+            // group's first row ([firstRow]). SQLite reads each as it is, of the group's first row.
             val inner = if (!numbered && !byValue) rows else {
                 val q = alias("q")
                 val kept = selectList.map { it.substringAfterLast(" AS ") }.filter { it != "rn" }
                 val carriedBeside = { column: String -> kept.filter { Regex("${column}g\\d+").matches(it) } }
                 val keyedColumns = mutableSetOf<String>()
-                fun first(column: String) = unionResult("$q.$column", "$q.rn", listOf(true))
+                fun first(column: String) = firstRow("$q.$column", "$q.rn")
                 // Order terms that are items compared as they are, keys as those items are, where the store reads no other column.
                 val sortKeys = itemSorted.filter { (column, item) -> byValue && column in kept && !keyedItems[item] && first(column) != "$q.$column" }.keys
                 val keyNames = mutableSetOf<String>()
@@ -5300,7 +5317,7 @@ abstract class SqlCypherCompiler(
             val arguments = linkedSetOf<Expression>()
             terms.forEach { term ->
                 contains(term) { e ->
-                    if (isAggregate(e) && e is Expression.Function) e.arguments.filter { it !in arguments && (binds(it, select) || costly(it, select)) }.forEach { arguments += it }
+                    if (isAggregate(e) && e is Expression.Function) e.arguments.filter { it !in arguments && bindsOrCostly(it, select) }.forEach { arguments += it }
                     false
                 }
             }
@@ -5348,9 +5365,13 @@ abstract class SqlCypherCompiler(
         private fun sortsFirst(select: Select, projection: Projection, items: List<Projection.Item>): Pair<Select, Projection>? {
             if (!sharing || projection.distinct || items.any { contains(it.expression, ::isAggregate) }) return null
             val named = items.associate { it.name to it.expression }
+            // Each expression's [costly] asked once: it is compiled to see, and the same item or term was compiled again for each
+            // place below that asks, a third of a compile's time over a sort by a moved moment (drivine-cypher-spec#561).
+            val costlyTerms = mutableMapOf<Expression, Boolean>()
+            fun costlyTerm(expression: Expression) = costlyTerms.getOrPut(expression) { costly(expression, select) }
             // Beside no walk, only where a term is costly ([costly]): worked out in the query that sorts, the store's function was
             // called again in each place the sort key reads the value (drivine-cypher-spec#448).
-            if (!select.walks && projection.orderBy.none { sort -> costly(scoped(sort.expression) { v, _ -> named[v.name]?.takeIf { v.name !in select.scope } }, select) }) return null
+            if (!select.walks && projection.orderBy.none { sort -> costlyTerm(scoped(sort.expression) { v, _ -> named[v.name]?.takeIf { v.name !in select.scope } }) }) return null
             val terms = linkedMapOf<Expression, Expression>()
             // Each item made anew that a term reads, by its name, and the column it is made first in.
             val made = linkedMapOf<String, String>()
@@ -5394,20 +5415,20 @@ abstract class SqlCypherCompiler(
                 if (keepsCostlyApart) {
                     contains(marked) { e ->
                         val name = (e as? Expression.Variable)?.name?.takeIf { it.startsWith("#item ") }?.removePrefix("#item ")
-                        if (name != null && costly(named.getValue(name), select)) made.getOrPut(name) { "#sort${++counter}" }
+                        if (name != null && costlyTerm(named.getValue(name))) made.getOrPut(name) { "#sort${++counter}" }
                         false
                     }
-                    items.firstOrNull { it.expression == read && costly(read, select) }?.let {
+                    items.firstOrNull { it.expression == read && costlyTerm(read) }?.let {
                         made.getOrPut(it.name) { "#sort${++counter}" }
                         asItems[term] = it.name
                     }
-                    if (read is Expression.Variable && items.none { it.expression == read } && costly(read, select)) {
+                    if (read is Expression.Variable && items.none { it.expression == read } && costlyTerm(read)) {
                         keptApart = true
                         return@forEach
                     }
                 }
                 // A term that is an item, as written or by its name, is sorted by as `project` sorts it: by the item, bound as it is.
-                if (items.none { it.expression == read } && (binds(read, select) || costly(read, select))) {
+                if (items.none { it.expression == read } && (binds(read, select) || costlyTerm(read))) {
                     terms[term] = read
                     contains(marked) { e ->
                         val name = (e as? Expression.Variable)?.name?.takeIf { it.startsWith("#item ") }?.removePrefix("#item ")
@@ -5503,6 +5524,23 @@ abstract class SqlCypherCompiler(
         private fun binds(expression: Expression, select: Select): Boolean = binds { expression(expression, select.scope) }
 
         /**
+         * Whether [shared] binds a value in [expression] ([binds]), or else it is [costly], compiled once to see both: an aggregate's
+         * argument was compiled once for each, which over temporal arithmetic is most of a compile (drivine-cypher-spec#561).
+         */
+        private fun bindsOrCostly(expression: Expression, select: Select): Boolean {
+            var bound = false
+            var sql = ""
+            binds {
+                val was = sharedBindings
+                val value = expression(expression, select.scope)
+                bound = sharedBindings > was
+                // Its JSON only where [costly] is asked, as it was compiled for that alone.
+                if (!bound && keepsCostlyApart) sql = runCatching { json(value).sql }.getOrDefault("")
+            }
+            return bound || keepsCostlyApart && costly(sql)
+        }
+
+        /**
          * Whether [expression], compiled over the rows [select] reads, is [costly]: compiled only to see, as [binds] compiles it.
          * Not where it reads what [select] doesn't bind, an item's name.
          */
@@ -5545,6 +5583,7 @@ abstract class SqlCypherCompiler(
          * the statement with a column that is none.
          */
         private fun binds(work: () -> Unit): Boolean {
+            compiledToSee++
             val (wasCounter, wasShares, wasBindings) = Triple(counter, shares, sharedBindings)
             val wasFunctions = functions.size
             val wasAnchored = anchored.toSet()

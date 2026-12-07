@@ -78,7 +78,7 @@ class OracleCompareTextTest {
         val (l, r) = "JSON_QUERY(n1.props, '\$.t' RETURNING JSON)" to "JSON_QUERY(n2.props, '\$.t' RETURNING JSON)"
         fun holdsDouble(x: String) = "INSTR(JSON_SERIALIZE($x RETURNING CLOB EXTENDED), '\"\$numberDouble\"') > 0"
         val containers = json.replace("$l = $r)", "CASE WHEN NOT ($l = $r) THEN FALSE WHEN JSON_VALUE(n1.props, '\$.t.type()') NOT IN ('array', 'object') THEN TRUE " +
-            "WHEN ${holdsDouble(l)} OR ${holdsDouble(r)} THEN (cy_values_equal($l, $r) = 1) ELSE TRUE END)")
+            "WHEN ${holdsDouble(l)} OR ${holdsDouble(r)} THEN (g_nulls_equal($l, $r) = 1) ELSE TRUE END)")
         val compared = "CASE WHEN ${n[0]} IS NOT NULL AND ${n[1]} IS NOT NULL THEN $json WHEN ${kinds.format("AND")} THEN ${clobs(n[2], n[3], "=")} " +
             "WHEN JSON_VALUE(n1.props, '\$.t.type()') IS NULL OR JSON_VALUE(n2.props, '\$.t.type()') IS NULL THEN NULL WHEN ${kinds.format("OR")} THEN FALSE ELSE $containers END"
         assertEquals(2, Regex(Regex.escape(compared).replace("SH", "\\E(sh\\d+)\\Q")).findAll(equal).count(), equal)
@@ -167,7 +167,7 @@ class OracleCompareTextTest {
         val stored = sql("MATCH (n:Doc) RETURN n.t = [1, null]")
         // A list written with no float holds no double: only the other side is tested for one (drivine-cypher-spec#315).
         val (t, list) = "JSON_QUERY(n1.props, '\$.t' RETURNING JSON)" to "JSON_ARRAY(JSON('1'), JSON('null') NULL ON NULL RETURNING JSON)"
-        val containers = "CASE WHEN NOT ($t = $list) THEN FALSE WHEN INSTR(JSON_SERIALIZE($t RETURNING CLOB EXTENDED), '\"\$numberDouble\"') > 0 THEN (cy_values_equal($t, $list) = 1) ELSE TRUE END"
+        val containers = "CASE WHEN NOT ($t = $list) THEN FALSE WHEN INSTR(JSON_SERIALIZE($t RETURNING CLOB EXTENDED), '\"\$numberDouble\"') > 0 THEN (g_nulls_equal($t, $list) = 1) ELSE TRUE END"
         assertTrue(stored.contains("CASE WHEN ${property("n1")} IS NOT NULL OR NVL(JSON_VALUE(n1.props, '\$.t.type()'), 'null') <> 'string' THEN $containers ELSE FALSE END"), stored)
         // Beside a written value of one kind, a list or a map is not equal, and isn't compared as JSON.
         val tags = sql("MATCH (n:Doc) WHERE 'a' IN n.tags RETURN n")
