@@ -37,8 +37,10 @@ jobs:
       # v5.0.2 is the last v5, and security fixes now ship only on v6; we don't use dependency-submission.
       # Re-check on each GitHub advisory for gradle/actions.
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
-      # Clean, as the wasm optimize step leaves stale output behind.
-      - run: ./gradlew --no-daemon clean jvmTest metadataCompile
+      # Clean, as the wasm optimize step leaves stale output behind. The corpus's digest is checked in the same run as the
+      # tests, as jvmOracle is never up to date and a second run would write the corpus again; --continue, so a failure
+      # of one still runs the others.
+      - run: ./gradlew --no-daemon --continue clean jvmTest corpusDigestCheck metadataCompile
       - name: The sync from drivine4j, over a made-up drivine4j
         run: scripts/test-sync.sh
       # As drivine4j publishes it from a pinned commit, into a repository of its own: the POMs and module metadata build.
@@ -47,6 +49,19 @@ jobs:
       - name: Summary
         if: always()
         run: ../.github/scripts/compiler-summary.sh build/test-results/jvmTest >> "$GITHUB_STEP_SUMMARY"
+      # The statements whose compiled SQL isn't as compiler/corpus/ pins it, where corpusDigestCheck failed: the first 200
+      # lines of its report in the summary, and the whole report as the corpus-digest artifact.
+      - name: The corpus's digest
+        if: always()
+        run: |
+          report=build/oracle/corpus-digest.md
+          [ -f "$report" ] || exit 0
+          head -n 200 "$report" >> "$GITHUB_STEP_SUMMARY"
+          lines="$(wc -l < "$report")"
+          if [ "$lines" -gt 200 ]; then echo "- … and $((lines - 200)) lines more, in the corpus-digest artifact." >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: corpus-digest, path: compiler/build/oracle/corpus-digest.md, if-no-files-found: ignore }
 
   wasmjs:
     name: wasmJs (Node 22) double fuzz and corpus

@@ -259,6 +259,33 @@ val jvmOracle = tasks.register<Exec>("jvmOracle") {
 }
 
 /*
+ * The corpus's digest, corpus/<store>.tsv: a line for each distinct request of build/oracle/corpus.jsonl, its hash, its
+ * answer's, its options and its statement, so a change to the compiled SQL shows in the diff, statement by statement. See
+ * org.drivine.cypher.oracle.CorpusDigest. corpusDigest writes it from a fresh jvmOracle; corpusDigestCheck, which check
+ * runs and jvmTest doesn't, fails where it isn't the corpus's, and lists each statement in build/oracle/corpus-digest.md.
+ */
+val corpusDigestDir = layout.projectDirectory.dir("corpus")
+fun corpusDigestTask(name: String, mode: String, text: String) = tasks.register<Exec>(name) {
+    description = text
+    group = "verification"
+    val compilation = kotlin.jvm().compilations.getByName("test")
+    dependsOn(jvmOracle)
+    val classpath = files(compilation.output.allOutputs, compilation.runtimeDependencyFiles)
+    // On the pinned JDK, as jvmOracle: one JDK reads and hashes the corpus wherever it runs.
+    doFirst {
+        executable(pinnedJava().absolutePath)
+        args(
+            "-Xmx1g", "-cp", classpath.asPath, "org.drivine.cypher.oracle.CorpusDigest", mode,
+            oracleDir.get().file("corpus.jsonl").asFile.absolutePath, corpusDigestDir.asFile.absolutePath,
+            oracleDir.get().file("corpus-digest.md").asFile.absolutePath,
+        )
+    }
+}
+corpusDigestTask("corpusDigest", "write", "Writes the corpus's digest, corpus/<store>.tsv, from the JVM's answers.")
+val corpusDigestCheck = corpusDigestTask("corpusDigestCheck", "check", "Checks the corpus's digest, corpus/<store>.tsv, against the JVM's answers.")
+tasks.named("check") { dependsOn(corpusDigestCheck) }
+
+/*
  * A test that hangs fails its task within the hour, rather than stalling the run: a host function given a stored value
  * must answer at once, and HostDecimalTimeTest's ceilings catch one that is slow but returns, not one that never does.
  */
