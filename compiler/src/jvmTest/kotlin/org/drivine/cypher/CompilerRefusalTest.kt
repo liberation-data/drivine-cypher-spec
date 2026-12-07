@@ -832,6 +832,11 @@ class CompilerRefusalTest {
             listOf("WITH time('12:31Z') AS t RETURN t.year", "CREATE (:T {q: time('12:31Z').dayOfQuarter})", "RETURN date('1984-10-11').foo").forEach { cypher ->
                 assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }
             }
+            // A parameter's kind is given, as a written value's is (#331).
+            assertEquals(
+                "A date has no field hour, as in Neo4j.",
+                assertThrows<CompilerException> { compiler.compile("RETURN \$d.hour", mapOf("d" to java.time.LocalDate.of(1984, 10, 11))) }.message,
+            )
             // A kind the row tells, read or written.
             listOf("MATCH (n) RETURN n.t.year", "MATCH (n) SET n.q = n.t.dayOfQuarter", "UNWIND [time('12:31Z'), date('1984-10-11')] AS x RETURN x.dayOfQuarter")
                 .forEach { compiler.compile(it) }

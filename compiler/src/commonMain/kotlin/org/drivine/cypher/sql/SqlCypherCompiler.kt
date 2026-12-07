@@ -3803,7 +3803,9 @@ abstract class SqlCypherCompiler(
 
         /**
          * Whether a row holds, beside each relationship's id, whether the statement made it ([madeKey]): in one that holds types
-         * ([holdsTypes]) and makes a relationship (drivine4j#968). No other row holds it.
+         * ([holdsTypes]), reads `type()` and makes a relationship (drivine4j#968). No other row holds it: the mark is of a row, so a
+         * `MERGE` that finds on a later row what it made on an earlier one holds it unmarked there, and a `DISTINCT` or a grouping
+         * by the relationship would keep the two apart, where only `type()` reads the mark.
          */
         private var marksMade = false
 
@@ -3811,7 +3813,7 @@ abstract class SqlCypherCompiler(
         fun procedure(query: Query): List<ProcedureStep> {
             give(query)
             holdsTypes = typesRead(query)
-            marksMade = holdsTypes && makesRelationships(query.clauses + query.unions.flatMap { it.clauses })
+            marksMade = holdsTypes && readsType(query) && makesRelationships(query.clauses + query.unions.flatMap { it.clauses })
             if (marksMade) refuseFoundAfterMade(query)
             checking = true
             var select = Select(emptyMap())
@@ -3908,7 +3910,11 @@ abstract class SqlCypherCompiler(
             }
             val clauses = query.clauses + query.unions.flatMap { it.clauses }
             if (!deletes(clauses)) return false
-            if (clauses.any { it is Clause.Return }) return true
+            return clauses.any { it is Clause.Return } || readsType(query)
+        }
+
+        /** Whether [query] reads `type()` anywhere. */
+        private fun readsType(query: Query): Boolean {
             var read = false
             Texts(mutableSetOf()) { expression -> if (expression is Expression.Function && expression.name.lowercase() == "type") read = true }.query(query)
             return read
@@ -3933,9 +3939,6 @@ abstract class SqlCypherCompiler(
          * In a `CALL` or a `FOREACH` too, after a make before it or in it.
          */
         private fun refuseFoundAfterMade(query: Query) {
-            var reads = false
-            Texts(mutableSetOf()) { expression -> if (expression is Expression.Function && expression.name.lowercase() == "type") reads = true }.query(query)
-            if (!reads) return
             val found = mutableSetOf<String>()
             var patterned = false
             fun renamed(projection: Projection) = projection.items.forEach { item -> if ((item.expression as? Expression.Variable)?.name in found) found += item.name }

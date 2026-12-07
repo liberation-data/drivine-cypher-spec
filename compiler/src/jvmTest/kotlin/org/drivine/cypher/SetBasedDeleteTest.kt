@@ -213,6 +213,10 @@ class SetBasedDeleteTest {
             ).forEach { cypher ->
                 assertFalse(made in compiler.compile(cypher).sql, "${compiler::class.simpleName}: $cypher")
             }
+            // A statement that reads no type() holds no mark: only type() reads it.
+            listOf("MATCH (a) CREATE (a)-[r:N]->(a) DELETE r RETURN count(r)", "MATCH (a) MERGE (a)-[r:N]->(a) WITH DISTINCT r DELETE r RETURN count(*)").forEach { cypher ->
+                assertFalse(madeKey.containsMatchIn(compiler.compile(cypher).sql), "${compiler::class.simpleName}: $cypher")
+            }
             listOf(
                 "MATCH ()-[r]->() DELETE r RETURN properties(r)", "MATCH ()-[r]->() DELETE r RETURN keys(r)",
                 "MATCH (a) CREATE (a)-[r:N]->(a) DELETE r SET a.p = properties(r)", "MATCH (a) MERGE (a)-[r:N]->(a) DELETE r WITH r AS x RETURN keys(x)",
@@ -268,6 +272,10 @@ class SetBasedDeleteTest {
                 assertTrue(store.run(cypher).startsWith("fails: ") && "has no type to read" in store.run(cypher), cypher)
             }
             assertEquals("[0]", store.run("MATCH ()-[r:N]->() RETURN count(r)"))
+            // A MERGE finds on its second row what it made on its first: the mark, of a row, would keep the two apart where the
+            // statement keeps them distinct or groups by the relationship, as Neo4j does not. A statement that reads no type() holds none.
+            assertEquals("[1]", store.run("MATCH (a:A) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH DISTINCT r DELETE r RETURN count(*)"))
+            assertEquals("[2]", store.run("MATCH (a:A) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH r, count(*) AS c DELETE r RETURN c"))
         }
     }
 }
