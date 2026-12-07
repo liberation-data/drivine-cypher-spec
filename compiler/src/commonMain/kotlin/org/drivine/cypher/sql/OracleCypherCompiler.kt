@@ -1026,7 +1026,7 @@ class OracleCypherCompiler(
      * worked out in the query or one a subquery works out, which each key would write out again: keyed, `RETURN DISTINCT` of
      * three texts added grew past 280,000 characters, and a group of `i % 2` beside a list of temporal values to twice its size.
      */
-    override fun groupedValue(json: String) = if (!carriesNumberKeys(json)) null else numberItem(json, null, null).first
+    override fun groupedValue(json: String) = if (!carriesNumberKeys(json)) null else numberItem(json, null).first
 
     /**
      * An item grouped by its value ([groupedValue]), which is no key of its group, worked out of its keys and of its group: a
@@ -1036,22 +1036,19 @@ class OracleCypherCompiler(
      * and this, a third as long as grouped by the JSON (drivine-cypher-spec#547). A group of the integer 2^53 and the float
      * 2^53 is the integer; NaN and the infinities are the doubles they are; SQL's null is null.
      */
-    override fun groupedItem(json: String) = if (!carriesNumberKeys(json)) json else numberItem(json, null, null).second
+    override fun groupedItem(json: String) = if (!carriesNumberKeys(json)) json else numberItem(json, null).second
 
     /**
      * The keys of the JSON [item], which may be a number, as [groupedValue] has them, and the item worked out of its group, as
      * [groupedItem] has it: a number the `NUMBER` of the first row of its group by the place [first] where it is one, or else the
-     * double, and where none is seen, the least `NUMBER` of the group ([GROUPED_ITEM]). Where [held] is a list's or a map's key
-     * ([valueKey]), a list or a map is keyed by it, not by its JSON, and the item is the first row's JSON, whatever its kind, as
-     * before (see [unionItem]): Oracle refuses a `COALESCE` or a `CASE` of the JSON of a column or `JSON_SCALAR` beside the JSON
-     * of an aggregate (ORA-00932, JSON incompatible with JSON), so the two are never put together.
+     * double, and where none is seen, the least `NUMBER` of the group ([GROUPED_ITEM]). A value that is no number, a list or a
+     * map among them, is keyed by its JSON, as before, and is that key. The JSON of an aggregate is never put beside the key or
+     * `JSON_SCALAR`'s: Oracle refuses such a `COALESCE` (ORA-00932, JSON incompatible with JSON).
      */
-    private fun numberItem(item: String, held: String?, first: String?): Pair<List<String>, String> {
+    private fun numberItem(item: String, first: String?): Pair<List<String>, String> {
         val (d, n) = groupedNumberKeys(item)
-        val keyed = held?.let { "CASE WHEN ${kind(item)} IN ('array', 'object') THEN $it END" }
-        val other = "CASE WHEN $d IS NULL${if (keyed == null) "" else " AND ${kind(item)} NOT IN ('array', 'object')"} THEN $item END"
-        val keys = listOf(other) + listOfNotNull(keyed) + exactNumberKeys(item)
-        if (keyed != null) return keys to firstOf(item, first)
+        val other = "CASE WHEN $d IS NULL THEN $item END"
+        val keys = listOf(other) + exactNumberKeys(item)
         val number = firstOf(n, first)
         val shown = "COALESCE($other, CASE WHEN $d IS NOT NULL THEN CASE WHEN $number IS NOT NULL THEN JSON_SCALAR($number) ELSE JSON_SCALAR($d) END END)"
         return keys to shown
@@ -1073,25 +1070,24 @@ class OracleCypherCompiler(
     override fun distinctKeys(json: String) = if (groupedValue(json) == null) emptyList() else groupedNumberKeys(json)
 
     /**
-     * Of a row whose items may be numbers ([numbers]) or lists or maps that may hold one ([containers]), each item by its value
-     * ([unionItem]), of a row of several the item at its place: not by the result, whose JSON compares a number through a
-     * decimal `NUMBER`, and so found 1e-200 equal to 0 (drivine-cypher-spec#315) and the integer 2^53 apart from the float 2^53,
-     * and `[1.0e-200]` equal to `[0]` (drivine-cypher-spec#547). Any other row by its result, as before.
+     * Of a row whose items may be numbers ([numbers]), each such item by its value ([numberItem]), of a row of several the item at
+     * its place, and any other item by its JSON: not by the result, whose JSON compares a number through a decimal `NUMBER`, and
+     * so found 1e-200 equal to 0 (drivine-cypher-spec#315) and the integer 2^53 apart from the float 2^53, which it reads as
+     * 9007199254740993 (drivine-cypher-spec#547). A list or a map is keyed by its JSON, as before (drivine-cypher-spec#582).
+     * Any other row by its result, as before.
      */
-    override fun unionKeys(result: String, items: Int, numbers: List<Boolean>, containers: List<Boolean>): List<String> =
-        if (numbers.none { it } && containers.none { it }) listOf(result)
-        else (0 until items).flatMap { i ->
-            unionItem(if (items == 1) result else itemAt(result, i), numbers.getOrElse(i) { false }, containers.getOrElse(i) { false }, null).first
-        }
+    override fun unionKeys(result: String, items: Int, numbers: List<Boolean>): List<String> =
+        if (numbers.none { it }) listOf(result)
+        else (0 until items).flatMap { i -> unionItem(if (items == 1) result else itemAt(result, i), numbers[i], null).first }
 
     /**
      * Of a group of rows its [unionKeys] find equal, the first row's, by its place [first], or any where none is seen: of one item,
-     * worked out of its keys ([unionItem]), so no JSON is aggregated but a list's or a map's; of several, the result of the first.
+     * worked out of its keys ([numberItem]), so no JSON is aggregated; of several, the result of the first, as before.
      */
-    override fun unionResult(result: String, first: String?, numbers: List<Boolean>, containers: List<Boolean>) = when {
-        numbers.none { it } && containers.none { it } -> result
+    override fun unionResult(result: String, first: String?, numbers: List<Boolean>) = when {
+        numbers.none { it } -> result
         numbers.size > 1 -> firstOf(result, first)
-        else -> unionItem(result, numbers[0], containers.getOrElse(0) { false }, first).second
+        else -> unionItem(result, true, first).second
     }
 
     /** The value [value] of the first row of a group by its place [first], or where none is seen, the least. */
@@ -1100,36 +1096,12 @@ class OracleCypherCompiler(
     override fun firstRow(value: String, first: String) = "MIN($value) KEEP (DENSE_RANK FIRST ORDER BY $first)"
 
     /**
-     * The keys a `UNION` or `collect(DISTINCT …)` keeps the JSON [item] once by, where it may be a number ([number]) or a list or a
-     * map that may hold one ([container]), and what it gives of each group, by the place [first]. A number by its
-     * [exactNumberKeys], as [groupedValue] keys one, and given as [groupedItem] works one out, the first row's `NUMBER` or else its
-     * double, so no JSON is aggregated (as a group's, the least JSON of a group took 15 times as long); a list or a map by its
-     * [valueKey], each number in it by its value, and given as the first row's, as is a value of open kind, which may be one
-     * ([numberItem]); any other value by its JSON, a key, and given as it is. Where the statement can declare no function ([valueKey]), a list or a map by its JSON, as before.
+     * The keys a `UNION` or `collect(DISTINCT …)` keeps the JSON [item] once by, and what it gives of each group, by the place
+     * [first]: where it may be a number ([number]), its [numberItem], as a group keys and works one out; else its JSON, a key,
+     * given as it is.
      */
-    private fun unionItem(item: String, number: Boolean, container: Boolean, first: String?): Pair<List<String>, String> {
-        val held = if (container) valueKey(item) else null
-        if (number) return numberItem(item, held, first)
-        return if (held == null) listOf(item) to item else listOf(held) to firstOf(item, first)
-    }
-
-    /**
-     * Lists and maps are kept once by [valueKey] in a `UNION` and in `collect(DISTINCT …)`, though a group and a `DISTINCT` still
-     * compare them as JSON (drivine-cypher-spec#547).
-     */
-    override val unionKeysContainers = true
-
-    /**
-     * The key of the JSON [json] that two values Cypher finds equal share and two it tells apart don't, by [VALUE_KEY], a function
-     * the query declares: each number in a list or a map by its value, where JSON compares one through a decimal `NUMBER`, and so
-     * found `[1.0e-200]` equal to `[0]` and `{a: 1.0e200}` to `{a: -1.0e200}` (drivine-cypher-spec#547). Null in a statement that
-     * writes, in a `reduce()`'s step ([asJson]) and in a fragment, which call no function the query declares.
-     */
-    private fun valueKey(json: String): String? {
-        if (asJson || fragmentary) return null
-        declare(VALUE_KEY_FUNCTION)
-        return "$VALUE_KEY($json)"
-    }
+    private fun unionItem(item: String, number: Boolean, first: String?): Pair<List<String>, String> =
+        if (number) numberItem(item, first) else listOf(item) to item
 
     /**
      * The value at the path [path] of [json] as the `NUMBER` it is, where it is a `NUMBER` (an integer, not a double); else null:
@@ -1875,12 +1847,12 @@ class OracleCypherCompiler(
      * Each item where it is first among those equal to it as `JSON` compares them, kept as it is: not by its text, which is
      * at most 4,000 bytes and keeps a map's keys in the order written, and not read back from it, which would read a float
      * that is a whole number, `2.0`, as the number 2. Each that is NaN, equal to nothing, is kept ([bareNaN]). Where an item
-     * may be a number ([numbers]), or a list or a map that may hold one ([containers]), by its value, as a `UNION` keys one
-     * ([unionItem]): JSON compares a number through a decimal `NUMBER`, and so found 1e-200 equal to 0 (drivine-cypher-spec#315),
-     * `[1.0e-200]` equal to `[0]`, and the integer 2^53 apart from the float 2^53 (drivine-cypher-spec#547).
+     * may be a number ([numbers]), by its value, as a `UNION` keys one ([unionItem]): JSON compares a number through a decimal
+     * `NUMBER`, and so found 1e-200 equal to 0 (drivine-cypher-spec#315), and the integer 2^53 apart from the float 2^53
+     * (drivine-cypher-spec#547). A list or a map by its JSON, as before (drivine-cypher-spec#582).
      */
-    override fun distinctItems(list: String, temporal: Boolean, numbers: Boolean, containers: Boolean): String {
-        val keys = unionItem("e.item", numbers, containers, null).first.joinToString(", ")
+    override fun distinctItems(list: String, temporal: Boolean, numbers: Boolean): String {
+        val keys = unionItem("e.item", numbers, null).first.joinToString(", ")
         return "(SELECT COALESCE(JSON_ARRAYAGG(d.item ORDER BY d.item_no RETURNING JSON), JSON('[]')) " +
             "FROM (SELECT e.item_no, e.item, ROW_NUMBER() OVER (PARTITION BY $keys${bareNaN("e.item")?.let { ", CASE WHEN $it THEN e.item_no END" }.orEmpty()} " +
             "ORDER BY e.item_no) AS n FROM ${elements(list, "e", temporal)}) d WHERE d.n = 1)"
@@ -3496,9 +3468,6 @@ class OracleCypherCompiler(
          */
         internal const val DOUBLE_MEMBER = "\\{\"\\\$numberDouble\":\\s*(-?[0-9][0-9.Ee+-]*)\\s*\\}"
 
-        /** The function a query declares that keys a list or a map by the numbers it holds, by their values: see [valueKey]. */
-        private const val VALUE_KEY = "cy_value_key"
-
         /** The function a query declares that compares two lists as Cypher orders them: see [listOrder]. */
         private const val LIST_ORDER = "cy_list_order"
 
@@ -3811,144 +3780,6 @@ class OracleCypherCompiler(
             "    IF e.is_Null THEN RETURN NULL; END IF;",
             "    k(e);",
             "    RETURN UTL_RAW.SUBSTR(r, 1, LEAST(UTL_RAW.LENGTH(r), 2000));",
-            "END;",
-        )).joinToString("\n")
-
-        /**
-         * The function a query declares that keys a JSON value by the numbers it holds, by their values ([valueKey]): a text two values
-         * Cypher finds equal share, and two it tells apart don't, as SQLite's `drivine_value_key` is (`host.yaml`), not that text.
-         * The value is read as extended JSON ([extendedText]), so a double is one, never read through a `NUMBER`. An integer, and a
-         * float that is a whole number from -2^63 up to but not 2^63, are their digits, worked out exactly (`OracleSql.wholeNumber`),
-         * so 1 and 1.0, the integer 2^53 and the float 2^53, and -0.0 and 0 are one, and 2^53 + 1 apart from the float 2^53; any other
-         * float, a `NUMBER` with a fraction made a double first, is `d` and its eight bytes, so 1e-200 is not 0, nor 1e200 -1e200;
-         * NaN and the infinities are `NaN`, `Inf` and `-Inf`. A text is its JSON, a truth value `true` or `false`, JSON's null
-         * `null`; a list its items' keys in `[` `]`, after `,`; a map its keys in the order of their bytes, each as its length, `:`,
-         * itself and `=` before its value's key, in `{` `}`, so a temporal value's tag is itself. A key past 3,900 bytes is cut:
-         * `#`, the length of its text, and two hashes of it, `DBMS_UTILITY.GET_HASH_VALUE` of it 3,900 bytes at a time chained,
-         * so a `VARCHAR2` holds it; two values that differ past 3,900 bytes of their text are kept apart unless both hashes
-         * collide. A scalar is keyed as it is in a list, and JSON's null is `null`; SQL's null is null. A map's null is kept,
-         * `{a: null}` apart from `{}`, as SQLite's `drivine_value_key` keeps it.
-         */
-        internal val VALUE_KEY_FUNCTION = (listOf(
-            "FUNCTION $VALUE_KEY(cy_x JSON) RETURN VARCHAR2 IS",
-            "    b VARCHAR2(4000);",
-            "    h1 NUMBER := 0;",
-            "    h2 NUMBER := 0;",
-            "    m NUMBER := 0;",
-            "    cut BOOLEAN := FALSE;",
-            "    too_long EXCEPTION;",
-            "    PRAGMA EXCEPTION_INIT(too_long, -40478);",
-        ) + extendedText() + listOf(
-            // The text so far, past 3,900 bytes hashed: each part is at most 900 characters, so the text kept is a VARCHAR2's.
-            "    PROCEDURE flush IS",
-            "    BEGIN",
-            "        h1 := DBMS_UTILITY.GET_HASH_VALUE(h1 || ':' || b, 0, 1073741824);",
-            "        h2 := DBMS_UTILITY.GET_HASH_VALUE(b || ':' || h2, 0, 1073741824);",
-            "        b := NULL;",
-            "        cut := TRUE;",
-            "    END;",
-            "    PROCEDURE put(p VARCHAR2) IS",
-            "    BEGIN",
-            "        IF NVL(LENGTHB(b), 0) + LENGTHB(p) > 3900 THEN flush; END IF;",
-            "        b := b || p;",
-            "        m := m + LENGTH(p);",
-            "    END;",
-            "    PROCEDURE add(s VARCHAR2) IS",
-            "        i PLS_INTEGER := 1;",
-            "    BEGIN",
-            "        WHILE i <= NVL(LENGTH(s), 0) LOOP",
-            "            put(SUBSTR(s, i, 900));",
-            "            i := i + 900;",
-            "        END LOOP;",
-            "    END;",
-            // A text past 32 KB, which to_String refuses (ORA-40478), from its CLOB.
-            "    PROCEDURE addc(c CLOB) IS",
-            "        i PLS_INTEGER := 1;",
-            "        n PLS_INTEGER := DBMS_LOB.GETLENGTH(c);",
-            "    BEGIN",
-            "        WHILE i <= n LOOP",
-            "            put(DBMS_LOB.SUBSTR(c, 900, i));",
-            "            i := i + 900;",
-            "        END LOOP;",
-            "    END;",
-            "    PROCEDURE num(f BINARY_DOUBLE) IS",
-            "    BEGIN",
-            "        IF f IS NAN THEN add('NaN');",
-            "        ELSIF f = BINARY_DOUBLE_INFINITY THEN add('Inf');",
-            "        ELSIF f = -BINARY_DOUBLE_INFINITY THEN add('-Inf');",
-            "        ELSIF f = FLOOR(f) AND f >= -$LONG_BOUND AND f < $LONG_BOUND THEN add(${org.drivine.cypher.store.OracleSql.wholeNumber("f")});",
-            "        ELSE add('d' || RAWTOHEX(UTL_RAW.CAST_FROM_BINARY_DOUBLE(f)));",
-            "        END IF;",
-            "    END;",
-            "    PROCEDURE k(v JSON_ELEMENT_T) IS",
-            "        a JSON_ARRAY_T;",
-            "        o JSON_OBJECT_T;",
-            "        ks JSON_KEY_LIST;",
-            "        t VARCHAR2(4000);",
-            "        j PLS_INTEGER;",
-            "        c PLS_INTEGER;",
-            "        d VARCHAR2(64);",
-            "        n NUMBER;",
-            "    BEGIN",
-            "        IF v.is_Null THEN add('null');",
-            "        ELSIF v.is_Array THEN",
-            "            a := TREAT(v AS JSON_ARRAY_T);",
-            "            add('[');",
-            "            FOR i IN 0 .. a.get_Size - 1 LOOP",
-            "                IF i > 0 THEN add(','); END IF;",
-            "                k(a.get(i));",
-            "            END LOOP;",
-            "            add(']');",
-            "        ELSIF v.is_Object THEN",
-            "            o := TREAT(v AS JSON_OBJECT_T);",
-            // A double, the text its member holds (see ext), NaN "Nan" and the infinities "Inf" and "-Inf".
-            "            IF o.get_Size = 1 AND o.has('\$numberDouble') THEN",
-            "                d := o.get_String('\$numberDouble');",
-            "                num(TO_BINARY_DOUBLE(CASE WHEN d = 'Nan' THEN 'NaN' ELSE d END DEFAULT NULL ON CONVERSION ERROR));",
-            "                RETURN;",
-            "            END IF;",
-            // Its keys in the order of their bytes, by their hexadecimal text, which no language's order of texts reorders.
-            "            ks := o.get_Keys;",
-            "            c := CASE WHEN ks IS NULL THEN 0 ELSE ks.COUNT END;",
-            "            FOR i IN 2 .. c LOOP",
-            "                t := ks(i);",
-            "                j := i - 1;",
-            "                WHILE j >= 1 AND RAWTOHEX(UTL_RAW.CAST_TO_RAW(ks(j))) > RAWTOHEX(UTL_RAW.CAST_TO_RAW(t)) LOOP",
-            "                    ks(j + 1) := ks(j);",
-            "                    j := j - 1;",
-            "                END LOOP;",
-            "                ks(j + 1) := t;",
-            "            END LOOP;",
-            "            add('{');",
-            "            FOR i IN 1 .. c LOOP",
-            "                IF i > 1 THEN add(','); END IF;",
-            "                add(LENGTH(ks(i)) || ':' || ks(i) || '=');",
-            "                k(o.get(ks(i)));",
-            "            END LOOP;",
-            "            add('}');",
-            "        ELSIF v.is_String THEN",
-            "            BEGIN",
-            "                add(v.to_String);",
-            "            EXCEPTION WHEN too_long OR VALUE_ERROR THEN",
-            "                addc(v.to_Clob);",
-            "            END;",
-            "        ELSIF v.is_Boolean THEN",
-            "            add(CASE WHEN v.to_Boolean THEN 'true' ELSE 'false' END);",
-            "        ELSIF v.is_Number THEN",
-            "            n := v.to_Number;",
-            "            IF n = TRUNC(n) THEN add(n); ELSE num(TO_BINARY_DOUBLE(n)); END IF;",
-            "        ELSE",
-            "            add(v.to_String);",
-            "        END IF;",
-            "    END;",
-            "BEGIN",
-            "    IF cy_x IS NULL THEN RETURN NULL; END IF;",
-            // Parsed as the one item of a list: JSON_ELEMENT_T.parse takes no scalar, nor JSON's null (ORA-40587), and a UNION's
-            // column may hold a number in one query and a map in another.
-            "    k(JSON_ARRAY_T.parse('[' || ext(cy_x) || ']').get(0));",
-            "    IF NOT cut THEN RETURN b; END IF;",
-            "    flush;",
-            "    RETURN '#' || m || '.' || h1 || '.' || h2;",
             "END;",
         )).joinToString("\n")
 

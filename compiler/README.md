@@ -1701,9 +1701,7 @@ the change that syncs the tag bringing it: the next is `host.yaml`, the host fun
   procedure's block and a `reduce()`'s function call no function the query declares, nor does a library's SQL that holds
   a fragment's terms, which compare such values as JSON too. `writes.yaml` pins the gap
   ("#309's remaining paths: a number past a decimal's range in a list or a map", its steps `except: [oracle]`).
-- On Oracle, a `UNION` (in `CALL { … }` and `COUNT { … }` too) and `collect(DISTINCT …)` keep a list or a map by
-  `cy_value_key`, a function the query declares, whose text writes each number in it by its value, so `[1.0e-200]` stays
-  apart from `[0]` and `[1]` is one with `[1.0]` (#547); a key past 3,900 bytes is two hashes of its text, so two such
-  values that differ only past that are kept apart unless both hashes collide. A statement that writes and a `reduce()`'s
-  step declare no function, and keep such values as JSON compares them, as before; so do a group, `DISTINCT` and
-  `count(DISTINCT …)` of lists and maps, everywhere.
+- On Oracle, a `UNION` (in `CALL { … }` and `COUNT { … }` too), `collect(DISTINCT …)`, a group, `DISTINCT` and
+  `count(DISTINCT …)` compare a list or a map as JSON compares it, through a decimal `NUMBER`: `[1.0e-200]` is kept once
+  with `[0]`, and `{a: 1.0e200}` with `{a: -1.0e200}` (#582). A number alone is compared by its value (#547). `writes.yaml`
+  pins the gap ("#547's UNION and collect(DISTINCT)", its list and map steps `except: [oracle]`).

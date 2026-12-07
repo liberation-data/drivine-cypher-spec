@@ -530,8 +530,7 @@ class OracleNumberKeysTest {
         // queries.yaml, "collect(DISTINCT) keeps a number by its value": 1e-200 apart from 0, which JSON finds equal.
         val sql = compiler.compile("UNWIND [1.0e-200, 0, 1.0e-200] AS x RETURN collect(DISTINCT x)", emptyMap()).sql
         val d = double("e.item", "$")
-        // An integer beside floats is of a kind left open, which may be a list: by its value key, a function declared (#547).
-        assertTrue(", $d, CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(big("e.item", "$"), d)} END ORDER BY e.item_no)" in sql && "cy_value_key(e.item)" in sql, sql)
+        assertTrue("ROW_NUMBER() OVER (PARTITION BY CASE WHEN $d IS NULL THEN e.item END, $d, CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(big("e.item", "$"), d)} END ORDER BY e.item_no)" in sql, sql)
         // Of texts, by the item alone, as before.
         val texts = compiler.compile("UNWIND ['a', 'b'] AS x RETURN collect(DISTINCT x)", emptyMap()).sql
         assertTrue("PARTITION BY e.item ORDER BY e.item_no" in texts, texts)

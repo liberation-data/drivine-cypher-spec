@@ -110,7 +110,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * The result, then no key, is the group's first row's: SQLite reads a column that is no key beside the query's single min(),
      * the least place, from the row that gives it (sqlite.org/lang_select.html, "Bare columns in an aggregate query").
      */
-    override fun unionKeys(result: String, items: Int, numbers: List<Boolean>, containers: List<Boolean>): List<String> = when {
+    override fun unionKeys(result: String, items: Int, numbers: List<Boolean>): List<String> = when {
         numbers.none { it } -> listOf(result)
         items == 1 -> groupedValue(result)
         else -> numbers.withIndex().flatMap { (i, number) -> (result + " -> '\$[$i]'").let { if (number) groupedValue(it) else listOf(it) } }
@@ -471,7 +471,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * the group's first, read beside its single min(), as SQLite reads a column that is no key (sqlite.org/lang_select.html,
      * "Bare columns in an aggregate query").
      */
-    override fun distinctItems(list: String, temporal: Boolean, numbers: Boolean, containers: Boolean): String {
+    override fun distinctItems(list: String, temporal: Boolean, numbers: Boolean): String {
         val number = "e.type IN ('integer', 'real')"
         val keys = if (!numbers) "${SqliteFunctions.CANONICAL}(${item("e")})"
         else "CASE WHEN $number THEN NULL ${keyedContainer("e.value", "e.type")} ELSE ${SqliteFunctions.CANONICAL}(${item("e")}) END, CASE WHEN $number THEN e.value END"
