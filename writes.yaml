@@ -6145,7 +6145,8 @@ cases:
       - cypher: "UNWIND [[1], 1, [1.0], 1.0, [1.0e-200], [0], 'a', {a: 1}, {a: 1.0}] AS x RETURN collect(DISTINCT x)"
         rows: [[[1], 1, [1.0e-200], [0], 'a', {a: 1}]]
       - cypher: "CALL { RETURN range(1, 7000) AS k UNION RETURN range(1, 7000) AS k UNION RETURN range(2, 7001) AS k } RETURN count(*)"
-        note: "Lists whose text is past 32,767 bytes"
+        note: "Lists whose text is past 32,767 bytes. Oracle refuses to compare JSON that long (ORA-40180), in a UNION as before #582"
+        except: [oracle]
         rows: [2]
       - cypher: "RETURN COUNT { RETURN range(1, 2000) AS k UNION RETURN [x IN range(1, 2000) | toFloat(x)] AS k }"
         note: "A list of integers, and the same of floats, one row. On Oracle the floats' text, each written as a double, is past 32,767 bytes, where the integers' is not, and they are kept apart (drivine-cypher-spec#582)"
