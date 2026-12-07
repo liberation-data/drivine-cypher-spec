@@ -156,6 +156,26 @@ class IndexKeyKindTest {
     }
 
     @Test
+    fun `a key written as a truth value, a list or a map fails a value of a kind left open as it runs`() {
+        val read = "WITH \$expr AS expr RETURN expr[%s]"
+        mapOf("true" to "truth value", "[0]" to "list", "{a: 0}" to "map").forEach { (key, noun) ->
+            listOf(mapOf("name" to "Apa"), listOf(10, 20)).forEach { subject ->
+                assertTrue(sqlite(read.format(key), mapOf("expr" to subject)).endsWith("$keyOfNoKind $noun)"), "$subject[$key]")
+            }
+            assertEquals("null", sqlite(read.format(key), mapOf("expr" to null)), "null[$key]")
+        }
+    }
+
+    @Test
+    fun `an item of a list given that may not be there is not refused`() {
+        // Neo4j types a parameter as any value, so only a map that is there fails: an item past the end, or at a null, is null.
+        val given = mapOf("l" to listOf(mapOf("a" to 1)), "i" to null)
+        listOf("RETURN \$l[5][0]", "RETURN \$l[-2][0]", "RETURN \$l[\$i][0]").forEach { cypher ->
+            assertEquals("null", sqlite(cypher, given), cypher)
+        }
+    }
+
+    @Test
     fun `an item of a list of maps, nodes or lists is of that kind, and a key of the other kind is refused`() {
         listOf(
             "WITH [{a: 1}] AS l RETURN l[0][0]" to emptyMap(),
@@ -174,7 +194,11 @@ class IndexKeyKindTest {
         each("UNWIND [0, 1] AS i WITH [{a: 1}, [5, 6]] AS l, i RETURN l[i][0]") { sql -> assertFalse(numberKeyOfMap in sql) }
         assertEquals("1", sqlite("WITH [{a: 1}] AS l RETURN l[0]['a']"))
         assertEquals("6", sqlite("WITH [[5, 6]] AS l RETURN l[0][1]"))
-        // A temporal value given is no map, and a list given of items of other kinds leaves the item untested.
-        each("RETURN \$l[0][0]", mapOf("l" to listOf(mapOf("a" to 1), listOf(5)))) { sql -> assertFalse(numberKeyOfMap in sql) }
+        // Of a list given, the item at the index given is of its own kind, whatever the others are.
+        val mixed = mapOf("l" to listOf(mapOf("a" to 1), listOf(5)))
+        compilers.forEach { compiler -> assertThrows<CompilerException> { compiler.compile("RETURN \$l[0][0]", mixed) } }
+        assertEquals("5", sqlite("RETURN \$l[1][0]", mixed))
+        // A temporal value given is no map.
+        each("RETURN \$l[0][0]", mapOf("l" to listOf(mapOf("\$t" to "date", "v" to "2024-01-02")))) { sql -> assertFalse(numberKeyOfMap in sql) }
     }
 }

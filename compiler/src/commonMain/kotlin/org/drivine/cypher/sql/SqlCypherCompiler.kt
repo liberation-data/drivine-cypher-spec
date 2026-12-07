@@ -6860,9 +6860,10 @@ abstract class SqlCypherCompiler(
                                 else -> mapEntry(map, key)
                             }
                             // A key that is neither, a truth value, a list or a map, fails where neither side is null, as in
-                            // Neo4j, where it was null on every SQL store (drivine4j#698). A key of a kind the statement knows is
-                            // a number or a text, or refused as it compiles (indexOfKind).
-                            val byOther = if (!tested || keyKind != null) "" else
+                            // Neo4j, where it was null on every SQL store (drivine4j#698). One the statement knows is a number or a
+                            // text needs no test; one it knows is of another kind is refused as it compiles where the subject's kind
+                            // is known (indexOfKind), and tested here where it is left open, as `expr[true]`.
+                            val byOther = if (!tested || keyKind == Value.Known.INTEGER || keyKind == Value.Known.FLOAT || keyKind == Value.Known.TEXT) "" else
                                 " ELSE CASE WHEN NOT ${isJsonNull(map)} AND NOT ${isJsonNull(key)} THEN ${failed(failureOf(KEY_OF_NO_KIND, kindNoun(key), map))} END"
                             "CASE ${typeOf(key)} WHEN 'number' THEN $byNumber WHEN 'string' THEN $byText$byOther END"
                         }
@@ -7200,16 +7201,19 @@ abstract class SqlCypherCompiler(
 
         /**
          * The kind of [subject] where it is an item taken out of a list whose items Neo4j types as maps, nodes or relationships, or
-         * as lists ([listItems]), or out of a list given whose every item is a map or every item a list: `l[0]` of `[{a: 1}] AS l`
-         * is a map, so `l[0][0]` is refused as Neo4j refuses it when it plans the statement, where it was null on Postgres and
-         * SQLite and the map itself on Oracle (drivine4j#698). Null otherwise.
+         * as lists ([listItems]), or the item of a list given at an index given: `l[0]` of `[{a: 1}] AS l` is a map, so `l[0][0]`
+         * is refused as Neo4j refuses it when it plans the statement, where it was null on Postgres and SQLite and the map itself
+         * on Oracle (drivine4j#698). Neo4j types a parameter as any value and fails only an item that is there, so of a list
+         * given the item is read by its index, and one past either end, at a null or at an index left open is of no kind here:
+         * `$l[5][0]` is null. A temporal value given is no map. Null otherwise.
          */
         private fun itemKind(subject: Expression, scope: Map<String, Value>): Value.Known? {
             val list = (subject as? Expression.Index)?.subject ?: return null
-            (known(list) as? List<*>)?.takeIf { it.isNotEmpty() }?.let { items ->
-                return when {
-                    items.all { it is Map<*, *> && it.keys.none { k -> k == TAG } } -> Value.Known.MAP
-                    items.all { it is List<*> } -> Value.Known.LIST
+            (known(list) as? List<*>)?.let { items ->
+                val at = (known(subject.index) as? Number)?.takeIf { it is Long || it is Int }?.toLong()?.let { if (it < 0) it + items.size else it } ?: return null
+                return when (val item = if (at in items.indices.first.toLong()..items.indices.last.toLong()) items[at.toInt()] else null) {
+                    is Map<*, *> -> Value.Known.MAP.takeIf { item.keys.none { it == TAG } }
+                    is List<*> -> Value.Known.LIST
                     else -> null
                 }
             }
