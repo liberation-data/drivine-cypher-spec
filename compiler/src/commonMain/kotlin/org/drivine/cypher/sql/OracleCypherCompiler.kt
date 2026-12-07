@@ -3162,6 +3162,7 @@ class OracleCypherCompiler(
         "    $ID NUMBER;",
         "    $COUNT NUMBER;",
         "    $FOUND BOOLEAN;",
+    ) + listOfNotNull("    $MADE JSON;".takeIf { MADE_USED.containsMatchIn(statements(program).joinToString("\n")) }) + listOf(
         "    $CURSOR SYS_REFCURSOR;",
         "    ${OracleTemporalSql.NOW} TIMESTAMP;",
     ) + (1..NESTING).flatMap { listOf("    $SAVED$it JSON;", "    $GATHERED$it JSON;", "    $CALLER$it JSON;") } +

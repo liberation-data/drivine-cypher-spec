@@ -391,7 +391,7 @@ cases:
         rows: [0]
 
   - name: "A relationship the statement made, read after it deletes it"
-    description: "Neo4j fails type() of a relationship made in its transaction once it is deleted, where it gives the type of one it found (\"A relationship read after the statement deletes it\"), and fails properties() and keys() of either: Relationship with id N has been deleted in this transaction (25N13). The SQL stores gave null, or the type a WITH had held before the DELETE, and {} and [], and wrote what they gave (liberation-data/drivine4j#968). A row marks a relationship the statement's CREATE or MERGE made, by whatever name a WITH gives it; a MERGE marks only one it makes. A node's properties() and keys() of one deleted are {} and [], as in Neo4j, and r {.*} of either is {}. Neo4j 2026.10.2."
+    description: "Neo4j fails type() of a relationship made in its transaction once it is deleted, where it gives the type of one it found (\"A relationship read after the statement deletes it\"), and fails properties() and keys() of either: Relationship with id N has been deleted in this transaction (25N13). The SQL stores gave null, or the type a WITH had held before the DELETE, and {} and [], and wrote what they gave (liberation-data/drivine4j#968). The statement keeps the id of each relationship it makes, so one it made is told by its id however a row binds it: by its CREATE or MERGE, a MERGE on a later row, a MATCH after, by whatever name a WITH gives it; read from a list an UNWIND binds, Neo4j gives null of it, which is refused (refusals.yaml). A node's properties() and keys() of one deleted are {} and [], as in Neo4j, and r {.*} of either is {}. Neo4j 2026.10.2."
     steps:
       - cypher: "CREATE (:CyWrite {num: 1})"
       - note: "A SQL store gave null."
@@ -478,6 +478,36 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (a:CyNone) CREATE (a)-[r:T]->(a) DELETE r RETURN type(r)"
         rows: []
+      - note: "One bound again after the statement makes it is told by its id: by a MATCH, renamed by a WITH, a MERGE, a MATCH in a CALL, and deleted by a DETACH DELETE of its node."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite) CREATE (a)-[r:T]->(a) WITH a MATCH (a)-[s:T]->(a) DELETE s RETURN type(s)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite) CREATE (a)-[r:T]->(a) WITH a MATCH (a)-[s]->() WITH a, s AS t DELETE t SET a.t = type(t)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite) CREATE (a)-[:T]->(a) MERGE (a)-[s:T]->(a) DELETE s RETURN type(s)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite) CREATE (a)-[:T]->(a) WITH a CALL (a) { MATCH (a)-[s:T]->(a) DELETE s RETURN s } RETURN type(s)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite) CREATE (a)-[:T]->(a) WITH a MATCH (a)-[s:T]->(a) DETACH DELETE a RETURN type(s)"
+        error: true
+      - note: "A MERGE that makes it on one row and finds it on the next: the second row's is made, as in Neo4j."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH r, i WHERE i = 2 DELETE r RETURN type(r)"
+        error: true
+      - note: "Kept once by DISTINCT and grouped once, as it is one relationship."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH DISTINCT r DELETE r RETURN count(*)"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH r, count(*) AS c DELETE r RETURN c"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r]->() RETURN count(r)"
+        rows: [0]
       - note: "One an earlier statement made is found, and keeps its type, as before: by a MATCH, renamed by a WITH, and after a make in the same statement."
         cypher: "MATCH (a:CyWrite) CREATE (a)-[:T {num: 1}]->(a)"
       - only: [neo4j, sql]

@@ -932,7 +932,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         const val PROGRAM = "_cy_program"
 
         /** The variables of a procedure: see [SqlCypherCompiler.ROWS] and the rest. */
-        val VARIABLES = setOf(PARAMS, ROWS, OUT, ROW, VALUE, ID, COUNT, FOUND) + (1..NESTING).flatMap { listOf("$SAVED$it", "$GATHERED$it", "$CALLER$it", "$RETURNED$it") }
+        val VARIABLES = setOf(PARAMS, ROWS, OUT, ROW, VALUE, ID, COUNT, FOUND, MADE) + (1..NESTING).flatMap { listOf("$SAVED$it", "$GATHERED$it", "$CALLER$it", "$RETURNED$it") }
 
         /** The records of a procedure's loops, whose `item` a step reads. */
         val RECORDS = setOf(RECORD, MATCHED)

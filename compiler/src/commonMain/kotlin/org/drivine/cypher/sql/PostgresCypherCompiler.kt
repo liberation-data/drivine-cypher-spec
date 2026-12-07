@@ -876,7 +876,7 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
             "    $FOUND boolean;",
             "    $RECORD record;",
             "    $MATCHED record;",
-        ) + (1..NESTING).flatMap { listOf("    $SAVED$it jsonb;", "    $GATHERED$it jsonb;", "    $CALLER$it jsonb;") } +
+        ) + listOfNotNull("    $MADE jsonb;".takeIf { MADE_USED.containsMatchIn(body.joinToString("\n")) }) + (1..NESTING).flatMap { listOf("    $SAVED$it jsonb;", "    $GATHERED$it jsonb;", "    $CALLER$it jsonb;") } +
             kept.filter { it != OUT }.map { "    $it jsonb[];" } + listOfNotNull("    $PLANNER text[];".takeIf { nestedLoops }) + listOf(
             "BEGIN",
             indent(body.joinToString("\n")),

@@ -191,12 +191,12 @@ class SetBasedDeleteTest {
     @Test
     fun `type() of a relationship the statement made and deleted fails, where one it found keeps its type`() {
         // drivine4j#968: Neo4j fails type() of a relationship made in its transaction once it is deleted, where it gives the type of
-        // one it found. The SQL stores gave null, or the type a WITH had held. The row marks a relationship the statement made, by
-        // whatever name a WITH gives it, and a MERGE marks only one it makes. properties() and keys() of one deleted fail, found or
-        // made, as Neo4j fails them, where they gave {} and [].
+        // one it found. The SQL stores gave null, or the type a WITH had held. The statement keeps the id of each relationship it
+        // makes (cy_made), so one is known as made by its id however a row binds it. properties() and keys() of one deleted fail,
+        // found or made, as Neo4j fails them, where they gave {} and [].
         val made = "A relationship the statement made and deleted has no type to read"
         val deleted = "A relationship the statement deleted has no properties to read"
-        val madeKey = Regex("""\bv\d+m\b""")
+        val madeKey = Regex("""\bcy_made\b""")
         compilers.forEach { compiler ->
             listOf(
                 "MATCH (a) CREATE (a)-[r:N]->(a) DELETE r RETURN type(r)", "MATCH (a) CREATE (a)-[r:N]->(a) WITH r DELETE r RETURN type(r)",
@@ -213,7 +213,7 @@ class SetBasedDeleteTest {
             ).forEach { cypher ->
                 assertFalse(made in compiler.compile(cypher).sql, "${compiler::class.simpleName}: $cypher")
             }
-            // A statement that reads no type() holds no mark: only type() reads it.
+            // A statement that reads no type() keeps no ids: only type() reads them.
             listOf("MATCH (a) CREATE (a)-[r:N]->(a) DELETE r RETURN count(r)", "MATCH (a) MERGE (a)-[r:N]->(a) WITH DISTINCT r DELETE r RETURN count(*)").forEach { cypher ->
                 assertFalse(madeKey.containsMatchIn(compiler.compile(cypher).sql), "${compiler::class.simpleName}: $cypher")
             }
@@ -225,20 +225,25 @@ class SetBasedDeleteTest {
             listOf("MATCH (n) DETACH DELETE n RETURN properties(n), keys(n)", "MATCH ()-[r]->() RETURN properties(r), keys(r)").forEach { cypher ->
                 assertFalse(deleted in compiler.compile(cypher).sql, "${compiler::class.simpleName}: $cypher")
             }
-            // One a MATCH, a MERGE or an UNWIND binds after the statement makes one may be one it made, which the row can't tell:
-            // refused, in a CALL or a FOREACH too, and where a DETACH DELETE of a node deletes it.
+            // One a MATCH, a MERGE or an UNWIND binds after the statement makes one is told by its id: compiled, in a CALL or a
+            // FOREACH too, and where a DETACH DELETE of a node deletes it.
             listOf(
                 "MATCH (a) CREATE (a)-[r:N]->(a) WITH a MATCH (a)-[s:N]->(a) DELETE s RETURN type(s)",
-                "MATCH (a) CREATE (a)-[r:N]->(a) WITH a, collect(r) AS rs UNWIND rs AS x DELETE x RETURN type(x)",
                 "MATCH (a) CREATE (a)-[r:N]->(a) WITH a MATCH (a)-[s]->() WITH a, s AS t DELETE t SET a.t = type(t)",
                 "MATCH (a) CREATE (a)-[:N]->(a) MERGE (a)-[s:N]->(a) DELETE s RETURN type(s)",
                 "MATCH (a) CREATE (a)-[:N]->(a) WITH a MATCH (a)-[s:N]->(a) DETACH DELETE a RETURN type(s)",
                 "MATCH (a) CREATE (a)-[:N]->(a) WITH a CALL (a) { MATCH (a)-[s:N]->(a) DELETE s RETURN s } RETURN type(s)",
                 "MATCH (a) CALL (a) { CREATE (a)-[:N]->(a) WITH a MATCH (a)-[s:N]->(a) RETURN s } DELETE s RETURN type(s)",
                 "MATCH (a) CREATE (a)-[:N]->(a) WITH a MATCH (a)-[s:N]->(a) FOREACH (i IN [1] | DELETE s) RETURN type(s)",
+            ).forEach { cypher -> compiler.compile(cypher) }
+            // One an UNWIND binds after the statement makes one, read from a list, is null in Neo4j, where its id would fail it: refused.
+            listOf(
+                "MATCH (a) CREATE (a)-[r:N]->(a) WITH a, collect(r) AS rs UNWIND rs AS x DELETE x RETURN type(x)",
+                "MATCH (a) CREATE (a)-[r:N]->(a) WITH a, collect(r) AS rs UNWIND rs AS x WITH x AS y DELETE y RETURN type(y)",
+                "MATCH (a) CALL (a) { CREATE (a)-[r:N]->(a) RETURN collect(r) AS rs } UNWIND rs AS x DELETE x RETURN type(x)",
             ).forEach { cypher ->
                 assertEquals(
-                    "type() of a relationship a MATCH, a MERGE or an UNWIND binds after the statement makes one, and that it deletes, is Cypher, and is not compiled to SQL yet.",
+                    "type() of a relationship an UNWIND binds after the statement makes one, and that it deletes, is Cypher, and is not compiled to SQL yet.",
                     assertFailsWith<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message, cypher,
                 )
             }
@@ -259,9 +264,9 @@ class SetBasedDeleteTest {
     }
 
     @Test
-    fun `a relationship's type and its mark pass through a CALL that writes and returns, as run on SQLite`() {
-        // drivine4j#968: the rows a CALL that writes and returns gives held each variable's id alone, so a relationship the
-        // statement made lost its mark, and type() of it deleted was no row at all, as was one found.
+    fun `a relationship the statement made is told by its id, through a CALL and on any row, as run on SQLite`() {
+        // drivine4j#968: the rows a CALL that writes and returns gives held each variable's id alone, so type() of a relationship
+        // deleted after it was no row at all, made or found. A relationship the statement made is told by its id, as Neo4j tells it.
         SqliteStore().use { store ->
             store.run("CREATE (:A)-[:F]->(:B)")
             assertEquals("[\"F\"]", store.run("MATCH (a:A)-[r:F]->() CALL (a) { SET a.z = 1 RETURN 1 AS one } DELETE r RETURN type(r)"))
@@ -272,10 +277,21 @@ class SetBasedDeleteTest {
                 assertTrue(store.run(cypher).startsWith("fails: ") && "has no type to read" in store.run(cypher), cypher)
             }
             assertEquals("[0]", store.run("MATCH ()-[r:N]->() RETURN count(r)"))
-            // A MERGE finds on its second row what it made on its first: the mark, of a row, would keep the two apart where the
-            // statement keeps them distinct or groups by the relationship, as Neo4j does not. A statement that reads no type() holds none.
+            store.run("MATCH (a:A) CREATE (a)-[:F]->(a)")
+            // A MERGE finds on its second row what it made on its first: one relationship, kept once by DISTINCT and grouped once,
+            // and made on either row, as in Neo4j. Neither statement reads type(); the last two do.
             assertEquals("[1]", store.run("MATCH (a:A) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH DISTINCT r DELETE r RETURN count(*)"))
             assertEquals("[2]", store.run("MATCH (a:A) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH r, count(*) AS c DELETE r RETURN c"))
+            assertEquals("[\"F\"]", store.run("MATCH (a:A)-[f:F]->() UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH DISTINCT r, f DELETE r RETURN type(f)"))
+            assertTrue("has no type to read" in store.run("MATCH (a:A) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH r, i WHERE i = 2 DELETE r RETURN type(r)"))
+            // One a MATCH binds after the statement makes it is made, and one found before is not; in a CALL too.
+            assertTrue("has no type to read" in store.run("MATCH (a:A) CREATE (a)-[:N]->(a) WITH a MATCH (a)-[s:N]->(a) DELETE s RETURN type(s)"))
+            assertTrue("has no type to read" in store.run("MATCH (a:A) CREATE (a)-[:N]->(a) MERGE (a)-[s:N]->(a) DELETE s RETURN type(s)"))
+            assertTrue("has no type to read" in store.run("MATCH (a:A) CALL (a) { CREATE (a)-[:N]->(a) WITH a MATCH (a)-[s:N]->(a) RETURN s } DELETE s RETURN type(s)"))
+            assertEquals("[\"F\"]", store.run("MATCH (a:A)-[f:F]->() CREATE (a)-[s:N]->(a) WITH a, f, s MATCH (a)-[g:F]->() DELETE g, s RETURN type(g)"))
+            assertEquals("[0]", store.run("MATCH ()-[r:N|T]->() RETURN count(r)"))
+            // A statement that reads no type() keeps no ids, and declares no list of them.
+            assertFalse("cy_made" in PostgresCypherCompiler("g").compile("MATCH (a:A) CREATE (a)-[r:N]->(a) DELETE r RETURN count(r)").sql)
         }
     }
 }
