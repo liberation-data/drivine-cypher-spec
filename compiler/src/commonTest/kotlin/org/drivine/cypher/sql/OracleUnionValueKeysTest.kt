@@ -62,6 +62,20 @@ class OracleUnionValueKeysTest {
     }
 
     @Test
+    fun aCalledUnionOfSeveralColumnsKeysEachNumberColumnByItsValue() {
+        // In CALL { … }, each column its own: the number's keyed by its value and worked out of its group's first row, the text's
+        // a key as it is.
+        val sql = compiler.compile("CALL { RETURN 9007199254740992 AS a, 'x' AS b UNION RETURN 9007199254740992.0 AS a, 'x' AS b } RETURN a, b", emptyMap()).sql
+        val read = Regex("""SELECT COALESCE\(CASE WHEN JSON_VALUE\(u\.(\w+), .*\) AS (\w+), u\.(\w+), MIN\(u\.part \* 1000000000\.0 \+ u\.n\) AS first_row""").find(sql)
+        assertTrue(read != null && read.groupValues[1] == read.groupValues[2], sql)
+        val (a, b) = read!!.groupValues[1] to read.groupValues[3]
+        val d = double("u.$a")
+        val groupBy = sql.lines().single { it.trim().startsWith("GROUP BY CASE WHEN $d ") }.trim()
+        assertTrue(groupBy.startsWith("GROUP BY CASE WHEN $d IS NULL THEN u.$a END, $d, CASE WHEN ABS($d) >= 9007199254740992 AND ") && groupBy.endsWith(", u.$b"), sql)
+        assertTrue("MIN(${big("u.$a")}) KEEP (DENSE_RANK FIRST ORDER BY u.part, u.n)" in read.value && !union.containsMatchIn(sql), sql)
+    }
+
+    @Test
     fun aUnionInACountGivesTheGroupsLeastNumber() {
         // No order is seen: worked out of its keys, the least NUMBER of its group, as a group's item is.
         val sql = compiler.compile("RETURN COUNT { RETURN 9007199254740992 AS k UNION RETURN 9007199254740992.0 AS k }", emptyMap()).sql
