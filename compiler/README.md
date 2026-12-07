@@ -1704,7 +1704,15 @@ the change that syncs the tag bringing it: the next is `host.yaml`, the host fun
   where the store keeps no `_nulls_equal` (a user who may not make a function made it), and in a fragment's terms always,
   two such values have their numbers compared as JSON compares them, through a decimal `NUMBER`, which holds no double
   nearer 0 than 1e-130 or past 1e126, so `[1.0e-200] = [0]` is true.
-- On Oracle, a `UNION` (in `CALL { … }` and `COUNT { … }` too), `collect(DISTINCT …)`, a group, `DISTINCT` and
-  `count(DISTINCT …)` compare a list or a map as JSON compares it, through a decimal `NUMBER`: `[1.0e-200]` is kept once
-  with `[0]`, and `{a: 1.0e200}` with `{a: -1.0e200}` (#582). A number alone is compared by its value (#547). `writes.yaml`
-  pins the gap ("#547's UNION and collect(DISTINCT)", its list and map steps `except: [oracle]`).
+- On Oracle, a group, `DISTINCT` and `count(DISTINCT …)` compare a list or a map as JSON compares it, through a decimal
+  `NUMBER`: `[1.0e-200]` is kept once with `[0]`, and `{a: 1.0e200}` with `{a: -1.0e200}`. A number alone is compared by
+  its value (#547). A `UNION` (in `CALL { … }` and `COUNT { … }` too) and `collect(DISTINCT …)` key a list or a map by its
+  numbers' values (#582), in SQL, no function declared: by its text as `JSON_SERIALIZE(… ORDERED EXTENDED)` writes it, a
+  map's keys in order, each double that Oracle writes exactly (every one below 2^53 in magnitude) written as the number it
+  is, its SHA-256 past 4,000 bytes. Gaps are left there: a list or a map whose text, each double still written as
+  `{"$numberDouble":…}`, is past 32,767 bytes is compared as JSON, as before: Oracle refuses that past about 32 KB
+  (ORA-40180), and a list of 2,000 floats is kept apart from the list of the integers equal to them, whose text is
+  shorter; a whole float from 2^53 stays written as a double, as
+  Oracle writes some of them inexactly (the float 2^53 as 9007199254740993), so `[9007199254740992]` is kept apart from
+  `[9007199254740992.0]`, where Neo4j keeps one (`writes.yaml`, "#547's UNION and collect(DISTINCT)", those steps
+  `except: [oracle]`); and a statement that writes, and the step of a `reduce()`, key such values by their JSON, as before.

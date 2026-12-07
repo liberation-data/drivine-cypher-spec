@@ -46,7 +46,9 @@ class OracleRowNumberOrderTest {
         ).forEach { cypher ->
             val sql = compiler.compile(cypher).sql
             assertTrue(" IS NOT NULL THEN CASE WHEN MIN(" in sql, "$cypher\n$sql")
-            assertTrue("ROW_NUMBER()" !in sql && "ROWNUM AS rn" !in sql, "$cypher\n$sql")
+            // A CALLed UNION whose item may be a list or a map numbers its own rows by their keys (drivine-cypher-spec#582); the
+            // DISTINCT after it, none.
+            assertTrue(!Regex("""ROW_NUMBER\(\) OVER \((?!PARTITION BY .* ORDER BY u\.part, u\.n\) AS rn)""").containsMatchIn(sql) && "ROWNUM AS rn" !in sql, "$cypher\n$sql")
         }
         listOf(
             "MATCH (n:K) WITH n ORDER BY n.i WITH DISTINCT n.k AS k SKIP 1 LIMIT 2 RETURN k",
