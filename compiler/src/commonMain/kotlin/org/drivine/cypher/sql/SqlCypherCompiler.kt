@@ -3795,15 +3795,24 @@ abstract class SqlCypherCompiler(
 
         /**
          * Whether a row holds the type of each relationship beside its id, at [typeKey]: in a statement that deletes, and reads
-         * `type()` or returns, so the type of one deleted is still read after its row is gone, by whatever name a `WITH` gives
-         * it after, and given where it is returned (drivine4j#427). No other row holds it.
+         * `type()` or `properties()` or returns, so the type of one deleted is still read after its row is gone, by whatever name
+         * a `WITH` gives it after, and given where it is returned (drivine4j#427); and whether the statement made it, at
+         * [madeKey] (drivine4j#968). No other row holds them.
          */
         private var holdsTypes = false
+
+        /**
+         * Whether a row holds, beside each relationship's id, whether the statement made it ([madeKey]): in one that holds types
+         * ([holdsTypes]) and makes a relationship (drivine4j#968). No other row holds it.
+         */
+        private var marksMade = false
 
         /** The steps of the procedure [query] is: its reads, a loop over its rows for each write, and what it returns. */
         fun procedure(query: Query): List<ProcedureStep> {
             give(query)
             holdsTypes = typesRead(query)
+            marksMade = holdsTypes && makesRelationships(query.clauses + query.unions.flatMap { it.clauses })
+            if (marksMade) refuseFoundAfterMade(query)
             checking = true
             var select = Select(emptyMap())
             val clauses = creates(query.clauses)
@@ -3872,12 +3881,12 @@ abstract class SqlCypherCompiler(
         private fun typeKey(variable: String) = "${key(variable)}t"
 
         /**
-         * The key a row holds true at, beside a relationship's id, where the statement made it, in a statement that holds types
-         * ([holdsTypes]): read back as [Value.Relationship.made], so a `type()` of one it made and deleted fails (drivine4j#968).
+         * The key a row holds true at, beside a relationship's id, where the statement made it, in a statement that marks them
+         * ([marksMade]): read back as [Value.Relationship.made], so a `type()` of one it made and deleted fails (drivine4j#968).
          */
         private fun madeKey(variable: String) = "${key(variable)}m"
 
-        /** [holdsTypes] of [query]: whether it deletes anywhere, and reads `type()` or returns. */
+        /** [holdsTypes] of [query]: whether it deletes anywhere, and reads `type()` or `properties()` or returns (drivine4j#968). */
         private fun typesRead(query: Query): Boolean {
             fun deletes(clauses: List<Clause>): Boolean = clauses.any { clause ->
                 clause is Clause.Delete || clause is Clause.Foreach && deletes(clause.clauses) ||
@@ -3887,8 +3896,46 @@ abstract class SqlCypherCompiler(
             if (!deletes(clauses)) return false
             if (clauses.any { it is Clause.Return }) return true
             var read = false
-            Texts(mutableSetOf()) { expression -> if (expression is Expression.Function && expression.name.lowercase() == "type") read = true }.query(query)
+            Texts(mutableSetOf()) { expression -> if (expression is Expression.Function && expression.name.lowercase() in setOf("type", "properties")) read = true }.query(query)
             return read
+        }
+
+        /** Whether [clauses] make a relationship: a `CREATE` or a `MERGE` of one, in a `FOREACH` or a `CALL` too. */
+        private fun makesRelationships(clauses: List<Clause>): Boolean = clauses.any { clause ->
+            when (clause) {
+                is Clause.Create -> clause.patterns.any { it.relationships.isNotEmpty() }
+                is Clause.Merge -> clause.pattern.relationships.isNotEmpty()
+                is Clause.Foreach -> makesRelationships(clause.clauses)
+                is Clause.Call -> makesRelationships(clause.query.clauses + clause.query.unions.flatMap { it.clauses })
+                else -> false
+            }
+        }
+
+        /**
+         * Refuses `type()` or `properties()` in [query] where it deletes a relationship a `MATCH` or an `UNWIND` binds after it
+         * makes one, by whatever name a `WITH` gives it: Neo4j fails them of one it made, and gives those of one it found
+         * (drivine4j#968), and the row can't tell which this is, as a `CREATE` or a `MERGE` marks only what it binds itself.
+         */
+        private fun refuseFoundAfterMade(query: Query) {
+            var reads = false
+            Texts(mutableSetOf()) { expression -> if (expression is Expression.Function && expression.name.lowercase() in setOf("type", "properties")) reads = true }.query(query)
+            if (!reads) return
+            (listOf(query.clauses) + query.unions.map { it.clauses }).forEach { clauses ->
+                var made = false
+                val found = mutableSetOf<String>()
+                clauses.forEach { clause ->
+                    when (clause) {
+                        is Clause.Match -> if (made) clause.patterns.forEach { pattern -> pattern.relationships.mapNotNullTo(found) { it.variable } }
+                        is Clause.Unwind -> if (made) found += clause.variable
+                        is Clause.With -> clause.projection.items.forEach { item -> if ((item.expression as? Expression.Variable)?.name in found) found += item.name }
+                        is Clause.Delete -> if (clause.expressions.any { (it as? Expression.Variable)?.name in found }) {
+                            unsupported("type() or properties() of a relationship a MATCH or an UNWIND binds after the statement makes one, and that it deletes,")
+                        }
+                        else -> {}
+                    }
+                    if (makesRelationships(listOf(clause))) made = true
+                }
+            }
         }
 
         /** The rows [select] reads, each a JSON map of the variables it binds, into [ROWS]. */
@@ -3973,7 +4020,7 @@ abstract class SqlCypherCompiler(
                         val e = alias("e")
                         select.join(keyJoin(edges, e, "eid", idOf(row, key)))
                         val type = if (deleted && holdsTypes) "COALESCE($e.type, ${text(propertyOf(row, typeKey(variable)))})" else "$e.type"
-                        val made = if (holdsTypes) "NOT ${isJsonNull(propertyOf(row, madeKey(variable)))}" else null
+                        val made = if (marksMade) truly("NOT ${isJsonNull(propertyOf(row, madeKey(variable)))}") else null
                         select.bind(variable, Value.Relationship(if (deleted) idOf(row, key) else "$e.eid", "$e.src", "$e.dst", type, "$e.props", deletable = deleted, made = made))
                     }
                     Kind.VALUE -> select.bind(
@@ -4604,7 +4651,7 @@ abstract class SqlCypherCompiler(
         private fun made(variable: String?, kind: Kind): String {
             val key = variable?.let(::key) ?: "a${++counter}"
             // A relationship the statement makes is marked so in the row where it holds types, as Neo4j reads one it made otherwise (drivine4j#968).
-            val mark = variable?.takeIf { holdsTypes && kind == Kind.RELATIONSHIP }?.let { listOf(madeKey(it) to literalJson(true)) }.orEmpty()
+            val mark = variable?.takeIf { marksMade && kind == Kind.RELATIONSHIP }?.let { listOf(madeKey(it) to literalJson(true)) }.orEmpty()
             assign(ROW, withEntries(ROW, listOf(key to scalar(ID)) + mark))
             variable?.let { kinds[it] = kind }
             return idOf(ROW, key)
@@ -11531,7 +11578,8 @@ abstract class SqlCypherCompiler(
         is Value.Entities -> listOf("$ids AS $name")
         is Value.Bool -> listOf("$sql AS $name")
         is Value.Node -> listOf("$nid AS ${name}_nid", "$labels AS ${name}_labels", "$props AS ${name}_props", "$stamp AS ${name}_stamp")
-        is Value.Relationship -> listOf("$eid AS ${name}_eid", "$src AS ${name}_src", "$dst AS ${name}_dst", "$type AS ${name}_type", "$props AS ${name}_props")
+        is Value.Relationship -> listOf("$eid AS ${name}_eid", "$src AS ${name}_src", "$dst AS ${name}_dst", "$type AS ${name}_type", "$props AS ${name}_props") +
+            listOfNotNull(made?.let { "$it AS ${name}_made" })
         is Value.Path -> listOf("$nids AS ${name}_nids", "$eids AS ${name}_eids")
     }
 
@@ -11554,7 +11602,10 @@ abstract class SqlCypherCompiler(
             is Value.Entities -> Value.Entities("$prefix$base", relationships, flat = flat)
             is Value.Bool -> Value.Bool("$prefix$base")
             is Value.Node -> copy(nid = "$prefix${base}_nid", labels = "$prefix${base}_labels", props = "$prefix${base}_props", stamp = "$prefix${base}_stamp")
-            is Value.Relationship -> copy(eid = "$prefix${base}_eid", src = "$prefix${base}_src", dst = "$prefix${base}_dst", type = "$prefix${base}_type", props = "$prefix${base}_props")
+            is Value.Relationship -> copy(
+                eid = "$prefix${base}_eid", src = "$prefix${base}_src", dst = "$prefix${base}_dst", type = "$prefix${base}_type", props = "$prefix${base}_props",
+                made = made?.let { "$prefix${base}_made" },
+            )
             is Value.Path -> Value.Path("$prefix${base}_nids", "$prefix${base}_eids")
         }
     }
@@ -11577,7 +11628,7 @@ abstract class SqlCypherCompiler(
         is Value.Entities -> copy(ids = transform(ids), gathered = gathered?.let(transform))
         is Value.Bool -> copy(sql = transform(sql))
         is Value.Node -> copy(nid = transform(nid), labels = transform(labels), props = transform(props), stamp = transform(stamp))
-        is Value.Relationship -> copy(eid = transform(eid), src = transform(src), dst = transform(dst), type = transform(type), props = transform(props))
+        is Value.Relationship -> copy(eid = transform(eid), src = transform(src), dst = transform(dst), type = transform(type), props = transform(props), made = made?.let(transform))
         is Value.Path -> Value.Path(transform(nids), transform(eids))
     }
 
@@ -11587,7 +11638,8 @@ abstract class SqlCypherCompiler(
         is Value.Entities -> listOf(name to true)
         is Value.Bool -> listOf(name to false)
         is Value.Node -> listOf("${name}_nid" to false, "${name}_labels" to true, "${name}_props" to true, "${name}_stamp" to false)
-        is Value.Relationship -> listOf("${name}_eid" to false, "${name}_src" to false, "${name}_dst" to false, "${name}_type" to false, "${name}_props" to true)
+        is Value.Relationship -> listOf("${name}_eid" to false, "${name}_src" to false, "${name}_dst" to false, "${name}_type" to false, "${name}_props" to true) +
+            listOfNotNull(made?.let { "${name}_made" to false })
         is Value.Path -> listOf("${name}_nids" to false, "${name}_eids" to false)
     }
 
@@ -11641,7 +11693,7 @@ abstract class SqlCypherCompiler(
         is Value.Entities -> listOf(ids)
         is Value.Bool -> listOf(sql)
         is Value.Node -> listOf(nid, labels, props, stamp)
-        is Value.Relationship -> listOf(eid, src, dst, type, props)
+        is Value.Relationship -> listOf(eid, src, dst, type, props) + listOfNotNull(made)
         is Value.Path -> listOf(nids, eids)
     }
 }

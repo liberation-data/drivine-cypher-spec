@@ -797,6 +797,48 @@ class CompilerRefusalTest {
     }
 
     @Test
+    fun `a field of a temporal value the statement makes of a kind that has none of it is refused, where one the row tells is read`() {
+        // drivine4j#968: Neo4j fails a field a kind has none of as it runs. The SQL stores read a date's field of a time off the
+        // clock, time('12:31Z').year as 1970, a time's of a date as 0 and a datetime's epoch of the other kinds, and gave null for
+        // the rest. A kind the row tells is the store's: null in a statement that only reads, and a failure in one that writes.
+        val kinds = mapOf(
+            "date" to "date('1984-10-11')", "time" to "time('12:31Z')", "localtime" to "localtime('12:31')",
+            "datetime" to "datetime('1984-10-11T12:31Z')", "localdatetime" to "localdatetime('1984-10-11T12:31')", "duration" to "duration('P1DT1H')",
+        )
+        val dates = listOf("year", "quarter", "month", "week", "weekYear", "day", "ordinalDay", "dayOfQuarter", "dayOfWeek", "weekDay")
+        val times = listOf("hour", "minute", "second", "millisecond", "microsecond", "nanosecond")
+        val zones = listOf("timezone", "offset", "offsetMinutes", "offsetSeconds")
+        val durations = listOf("years", "quarters", "months", "weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds",
+            "nanoseconds", "quartersOfYear", "monthsOfQuarter", "monthsOfYear", "daysOfWeek", "minutesOfHour", "secondsOfMinute",
+            "millisecondsOfSecond", "microsecondsOfSecond", "nanosecondsOfSecond")
+        // Each kind's fields, as Neo4j 2026.10.2 reads them: any other fails.
+        val fields = mapOf(
+            "date" to dates, "time" to times + zones, "localtime" to times, "datetime" to dates + times + zones + listOf("epochSeconds", "epochMillis"),
+            "localdatetime" to dates + times, "duration" to durations,
+        )
+        val every = dates + times + zones + durations + listOf("epochSeconds", "epochMillis")
+        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
+            kinds.forEach { (kind, value) ->
+                every.forEach { field ->
+                    val cypher = "RETURN $value.$field"
+                    if (field in fields.getValue(kind)) compiler.compile(cypher)
+                    else assertEquals(
+                        "A $kind has no field $field, as in Neo4j.",
+                        assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message, cypher,
+                    )
+                }
+            }
+            // By whatever name a WITH gives it, and in a write.
+            listOf("WITH time('12:31Z') AS t RETURN t.year", "CREATE (:T {q: time('12:31Z').dayOfQuarter})").forEach { cypher ->
+                assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }
+            }
+            // A kind the row tells, read or written.
+            listOf("MATCH (n) RETURN n.t.year", "MATCH (n) SET n.q = n.t.dayOfQuarter", "UNWIND [time('12:31Z'), date('1984-10-11')] AS x RETURN x.dayOfQuarter")
+                .forEach { compiler.compile(it) }
+        }
+    }
+
+    @Test
     fun `a truncation's map of fields Neo4j fails on, or that the stores have no SQL for yet, is refused`() {
         // #422: a truncation took no third argument before. The spec's refusals hold the rest.
         listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->

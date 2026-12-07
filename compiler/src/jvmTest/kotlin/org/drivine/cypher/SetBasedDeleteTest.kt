@@ -187,4 +187,46 @@ class SetBasedDeleteTest {
             }
         }
     }
+
+    @Test
+    fun `type() or properties() of a relationship the statement made and deleted fails, where one it found keeps its type`() {
+        // drivine4j#968: Neo4j fails type() and properties() of a relationship made in its transaction once it is deleted, where it
+        // gives the type of one it found. The SQL stores gave null, or the type a WITH had held, or {}. The row marks a relationship
+        // the statement made, by whatever name a WITH gives it, and a MERGE marks only one it makes.
+        val made = "A relationship the statement made and deleted has no type or properties to read"
+        val madeKey = Regex("""\bv\d+m\b""")
+        compilers.forEach { compiler ->
+            listOf(
+                "MATCH (a) CREATE (a)-[r:N]->(a) DELETE r RETURN type(r)", "MATCH (a) CREATE (a)-[r:N]->(a) WITH r DELETE r RETURN type(r)",
+                "MATCH (a) CREATE (a)-[r:N]->(a) WITH r AS x DELETE x WITH x AS y RETURN type(y)",
+                "MATCH (a) CREATE (a)-[r:N]->(a) DELETE r SET a.t = type(r)", "MATCH (a) CREATE (a)-[r:N]->(a) DELETE r SET a.p = properties(r)",
+                "MATCH (a) MERGE (a)-[r:N]->(a) DELETE r RETURN type(r)", "MATCH (a) CREATE (a)-[r:N]->(a) DETACH DELETE a RETURN type(r)",
+            ).forEach { cypher ->
+                val sql = compiler.compile(cypher).sql
+                assertTrue(made in sql && madeKey.containsMatchIn(sql), "${compiler::class.simpleName}: $cypher")
+            }
+            listOf(
+                "MATCH ()-[r]->() DELETE r RETURN type(r)", "MATCH ()-[r]->() DELETE r RETURN properties(r)",
+                "MATCH (a) CREATE (a)-[r:N]->(a) RETURN type(r)", "MATCH (a) CREATE (a)-[r:N]->(a) DELETE r RETURN count(r)",
+            ).forEach { cypher ->
+                assertFalse(made in compiler.compile(cypher).sql, "${compiler::class.simpleName}: $cypher")
+            }
+            // One a MATCH or an UNWIND binds after the statement makes one may be one it made, which the row can't tell: refused.
+            listOf(
+                "MATCH (a) CREATE (a)-[r:N]->(a) WITH a MATCH (a)-[s:N]->(a) DELETE s RETURN type(s)",
+                "MATCH (a) CREATE (a)-[r:N]->(a) WITH a, collect(r) AS rs UNWIND rs AS x DELETE x RETURN type(x)",
+                "MATCH (a) CREATE (a)-[r:N]->(a) WITH a MATCH (a)-[s]->() WITH s AS t DELETE t SET a.p = properties(t)",
+            ).forEach { cypher ->
+                assertEquals(
+                    "type() or properties() of a relationship a MATCH or an UNWIND binds after the statement makes one, and that it deletes, is Cypher, and is not compiled to SQL yet.",
+                    assertFailsWith<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message, cypher,
+                )
+            }
+            // One found before the statement makes any, or one that reads neither, is compiled.
+            listOf(
+                "MATCH ()-[r]->() MATCH (a) CREATE (a)-[s:N]->(a) DELETE r, s RETURN type(r)",
+                "MATCH (a) CREATE (a)-[r:N]->(a) WITH a MATCH (a)-[s:N]->(a) DELETE s RETURN count(s)",
+            ).forEach { compiler.compile(it) }
+        }
+    }
 }
