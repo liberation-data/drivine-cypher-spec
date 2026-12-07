@@ -156,7 +156,10 @@ internal object OracleLongReads {
     /** A character [STORED] matches a name or a dot by: `[A-Za-z0-9_.]`. */
     private fun named(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_' || c == '.'
 
-    /** A stored value a read may have as its source, or in it. */
+    /**
+     * A stored value a read may have as its source, or in it. Each match holds `props`, `.item` or `cy_`, the words [storedIn]
+     * looks for: an alternative added here holds one of them, or its own word is added there.
+     */
     internal val STORED = Regex("""\b[A-Za-z_]\w*\.(?:\w+_)?props\b|\b[A-Za-z_]\w*\.item\b|\bcy_(?:row|context|caller\d+|saved\d+|gathered\d+)\b""")
     private val BASE = Regex("""[A-Za-z_]\w*\.(?:(?:\w+_)?props|item)|cy_(?:row|context|caller\d+|saved\d+|gathered\d+)""")
 
@@ -434,7 +437,7 @@ internal object OracleLongReads {
         return null
     }
 
-    /** The words [unrouted] reads: see [upper]. */
+    /** The words [unrouted] reads: see [upper]. A word added to its `when` is added here, or an ASCII one is never told. */
     internal val SCANNED = listOf("CASE", "WHEN", "THEN", "ELSE", "END", "JSON_QUERY")
 
     /** Whether the word [word], in upper case, is at [at] in [sql]. An ASCII character there is compared first, as most aren't its first
