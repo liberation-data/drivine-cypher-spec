@@ -454,6 +454,10 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (a:CyWrite) CREATE (a)-[r:T]->(a) DETACH DELETE a RETURN type(r)"
         error: true
+      - note: "One a CALL that writes makes and returns: a SQL store gave no row, its rows after the CALL holding its id alone."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite) CALL (a) { CREATE (a)-[r:T]->(a) RETURN r } DELETE r RETURN type(r)"
+        error: true
       - only: [neo4j, sql]
         cypher: "MATCH (a:CyWrite) RETURN count(a)"
         rows: [1]
@@ -499,6 +503,11 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (a:CyWrite) MERGE (a)-[r:T]->(a) DELETE r RETURN properties(r)"
         error: true
+      - note: "One found, past a CALL that writes and returns, keeps its type: a SQL store gave no row."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite)-[r:T]->() CALL (a) { SET a.z = 1 RETURN 1 AS one } DELETE r RETURN type(r)"
+        rows: ["T"]
+      - cypher: "MATCH (a:CyWrite) CREATE (a)-[:T {num: 1}]->(a)"
       - note: "A MERGE that finds one for a row and makes one for another: it fails for the one it makes."
         only: [neo4j, sql]
         cypher: "MATCH (a:CyWrite) UNWIND [1, 2] AS i MERGE (a)-[r:T {num: i}]->(a) DELETE r RETURN [i, type(r)]"

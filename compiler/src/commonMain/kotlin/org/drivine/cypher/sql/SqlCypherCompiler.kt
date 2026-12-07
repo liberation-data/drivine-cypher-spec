@@ -3886,6 +3886,20 @@ abstract class SqlCypherCompiler(
          */
         private fun madeKey(variable: String) = "${key(variable)}m"
 
+        /**
+         * The entries a row holds of [variable], bound to [value]: its value at its key, and a relationship's type ([typeKey]) and
+         * whether the statement made it ([madeKey]) beside it, where the statement holds them.
+         */
+        private fun heldEntries(variable: String, value: Value): List<Pair<String, String>> =
+            listOf(key(variable) to held(value)) + ((value as? Value.Relationship)?.takeIf { holdsTypes }?.let { relationship ->
+                listOf(typeKey(variable) to scalar(relationship.type)) +
+                    listOfNotNull(relationship.made?.let { made -> madeKey(variable) to "CASE WHEN $made THEN ${literalJson(true)} END" })
+            } ?: emptyList())
+
+        /** The keys a row holds [variable] at, of the [kind] it holds: a relationship's type and its mark beside its id, as [heldEntries] writes them. */
+        private fun heldKeys(variable: String, kind: Kind?): List<String> = listOf(key(variable)) +
+            (if (kind == Kind.RELATIONSHIP && holdsTypes) listOfNotNull(typeKey(variable), madeKey(variable).takeIf { marksMade }) else emptyList())
+
         /** [holdsTypes] of [query]: whether it deletes anywhere, and reads `type()` or returns. */
         private fun typesRead(query: Query): Boolean {
             fun deletes(clauses: List<Clause>): Boolean = clauses.any { clause ->
@@ -3912,29 +3926,43 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * Refuses `type()` in [query] where it deletes a relationship a `MATCH` or an `UNWIND` binds after it makes one, by
-         * whatever name a `WITH` gives it: Neo4j fails it of one it made, and gives that of one it found
-         * (drivine4j#968), and the row can't tell which this is, as a `CREATE` or a `MERGE` marks only what it binds itself.
+         * Refuses `type()` in [query] where it deletes a relationship a `MATCH`, a `MERGE` or an `UNWIND` binds after it makes one,
+         * by whatever name a `WITH` or a `CALL`'s `RETURN` gives it, or by a `DETACH DELETE` of a node after a pattern binds one:
+         * Neo4j fails it of one it made, and gives that of one it found (drivine4j#968), and the row can't tell which this is, as
+         * a `CREATE` or a `MERGE` marks only what it makes itself, and a `MERGE` after a make may find what the statement made.
+         * In a `CALL` or a `FOREACH` too, after a make before it or in it.
          */
         private fun refuseFoundAfterMade(query: Query) {
             var reads = false
             Texts(mutableSetOf()) { expression -> if (expression is Expression.Function && expression.name.lowercase() == "type") reads = true }.query(query)
             if (!reads) return
-            (listOf(query.clauses) + query.unions.map { it.clauses }).forEach { clauses ->
-                var made = false
-                val found = mutableSetOf<String>()
+            val found = mutableSetOf<String>()
+            var patterned = false
+            fun renamed(projection: Projection) = projection.items.forEach { item -> if ((item.expression as? Expression.Variable)?.name in found) found += item.name }
+            // [clauses], read after a relationship is made before them where [madeBefore].
+            fun scan(clauses: List<Clause>, madeBefore: Boolean) {
+                var made = madeBefore
                 clauses.forEach { clause ->
                     when (clause) {
-                        is Clause.Match -> if (made) clause.patterns.forEach { pattern -> pattern.relationships.mapNotNullTo(found) { it.variable } }
+                        is Clause.Match -> if (made) clause.patterns.forEach { pattern -> pattern.relationships.mapNotNullTo(found) { it.variable }.also { if (it.isNotEmpty()) patterned = true } }
+                        is Clause.Merge -> if (made) clause.pattern.relationships.mapNotNullTo(found) { it.variable }.also { if (it.isNotEmpty()) patterned = true }
                         is Clause.Unwind -> if (made) found += clause.variable
-                        is Clause.With -> clause.projection.items.forEach { item -> if ((item.expression as? Expression.Variable)?.name in found) found += item.name }
-                        is Clause.Delete -> if (clause.expressions.any { (it as? Expression.Variable)?.name in found }) {
-                            unsupported("type() of a relationship a MATCH or an UNWIND binds after the statement makes one, and that it deletes,")
+                        is Clause.With -> renamed(clause.projection)
+                        is Clause.Return -> renamed(clause.projection)
+                        is Clause.Delete -> if (clause.detach && patterned || clause.expressions.any { (it as? Expression.Variable)?.name in found }) {
+                            unsupported("type() of a relationship a MATCH, a MERGE or an UNWIND binds after the statement makes one, and that it deletes,")
                         }
+                        is Clause.Call -> (listOf(clause.query.clauses) + clause.query.unions.map { it.clauses }).forEach { scan(it, made) }
+                        is Clause.Foreach -> scan(clause.clauses, made)
                         else -> {}
                     }
                     if (makesRelationships(listOf(clause))) made = true
                 }
+            }
+            (listOf(query.clauses) + query.unions.map { it.clauses }).forEach { clauses ->
+                found.clear()
+                patterned = false
+                scan(clauses, false)
             }
         }
 
@@ -3953,10 +3981,7 @@ abstract class SqlCypherCompiler(
                     is Value.Entities -> if (value.relationships) Kind.RELATIONSHIPS else Kind.NODES
                     is Value.Path -> Kind.PATH
                 }
-                listOf(key(variable) to held(value)) + ((value as? Value.Relationship)?.takeIf { holdsTypes }?.let { relationship ->
-                    listOf(typeKey(variable) to scalar(relationship.type)) +
-                        listOfNotNull(relationship.made?.let { made -> madeKey(variable) to "CASE WHEN $made THEN ${literalJson(true)} END" })
-                } ?: emptyList())
+                heldEntries(variable, value)
             }.flatten()
             val list = comparable(Value.Json(aggregateList(jsonObject(entries), orderOf(select)), ordered = true))
             // Its hints ([Select.head]) stand before the list: the step is written `SELECT <list> INTO …`.
@@ -4148,7 +4173,14 @@ abstract class SqlCypherCompiler(
                     returnedCarried.putAll(carried.filterKeys { it in returned })
                     val b = alias("g")
                     val row = comparable(
-                        Value.Json(jsonObject(before.keys.map { key(it) to propertyOf(caller, key(it)) } + returned.keys.map { key(it) to propertyOf(item(b), key(it)) }), ordered = true)
+                        // A relationship's type and its mark ride beside its id, as the rows before held them (drivine4j#968).
+                        Value.Json(
+                            jsonObject(
+                                before.flatMap { (v, kind) -> heldKeys(v, kind).map { it to propertyOf(caller, it) } } +
+                                    returned.flatMap { (v, kind) -> heldKeys(v, kind).map { it to propertyOf(item(b), it) } },
+                            ),
+                            ordered = true,
+                        )
                     )
                     // Each kept in turn, as a write keeps its rows: gathered again with those before, each row copied them all (#588).
                     loop(RECORD, "SELECT $row AS item FROM ${elements(ROWS, b)} ORDER BY ${itemNo(b)}") { step(ProcedureStep.Keep(gathered, "$RECORD.item")) }
@@ -4669,9 +4701,7 @@ abstract class SqlCypherCompiler(
             val before = LinkedHashMap(kinds)
             // A relationship it finds holds its type beside its id where the statement holds types, as a row a MATCH reads does, so
             // type() of one it finds and deletes is still its type (drivine4j#968).
-            val entries = found.flatMap { (variable, value) ->
-                listOf(key(variable) to held(value)) + listOfNotNull((value as? Value.Relationship)?.takeIf { holdsTypes }?.let { typeKey(variable) to scalar(it.type) })
-            }
+            val entries = found.flatMap { (variable, value) -> heldEntries(variable, value) }
             val match = listOf("SELECT ${withEntries(ROW, entries)} AS item") +
                 from(select) + listOfNotNull(select.whereClause())
             let(FOUND, "FALSE")

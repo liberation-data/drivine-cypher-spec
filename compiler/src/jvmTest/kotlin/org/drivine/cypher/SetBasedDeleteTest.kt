@@ -221,14 +221,20 @@ class SetBasedDeleteTest {
             listOf("MATCH (n) DETACH DELETE n RETURN properties(n), keys(n)", "MATCH ()-[r]->() RETURN properties(r), keys(r)").forEach { cypher ->
                 assertFalse(deleted in compiler.compile(cypher).sql, "${compiler::class.simpleName}: $cypher")
             }
-            // One a MATCH or an UNWIND binds after the statement makes one may be one it made, which the row can't tell: refused.
+            // One a MATCH, a MERGE or an UNWIND binds after the statement makes one may be one it made, which the row can't tell:
+            // refused, in a CALL or a FOREACH too, and where a DETACH DELETE of a node deletes it.
             listOf(
                 "MATCH (a) CREATE (a)-[r:N]->(a) WITH a MATCH (a)-[s:N]->(a) DELETE s RETURN type(s)",
                 "MATCH (a) CREATE (a)-[r:N]->(a) WITH a, collect(r) AS rs UNWIND rs AS x DELETE x RETURN type(x)",
                 "MATCH (a) CREATE (a)-[r:N]->(a) WITH a MATCH (a)-[s]->() WITH a, s AS t DELETE t SET a.t = type(t)",
+                "MATCH (a) CREATE (a)-[:N]->(a) MERGE (a)-[s:N]->(a) DELETE s RETURN type(s)",
+                "MATCH (a) CREATE (a)-[:N]->(a) WITH a MATCH (a)-[s:N]->(a) DETACH DELETE a RETURN type(s)",
+                "MATCH (a) CREATE (a)-[:N]->(a) WITH a CALL (a) { MATCH (a)-[s:N]->(a) DELETE s RETURN s } RETURN type(s)",
+                "MATCH (a) CALL (a) { CREATE (a)-[:N]->(a) WITH a MATCH (a)-[s:N]->(a) RETURN s } DELETE s RETURN type(s)",
+                "MATCH (a) CREATE (a)-[:N]->(a) WITH a MATCH (a)-[s:N]->(a) FOREACH (i IN [1] | DELETE s) RETURN type(s)",
             ).forEach { cypher ->
                 assertEquals(
-                    "type() of a relationship a MATCH or an UNWIND binds after the statement makes one, and that it deletes, is Cypher, and is not compiled to SQL yet.",
+                    "type() of a relationship a MATCH, a MERGE or an UNWIND binds after the statement makes one, and that it deletes, is Cypher, and is not compiled to SQL yet.",
                     assertFailsWith<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message, cypher,
                 )
             }
@@ -236,12 +242,32 @@ class SetBasedDeleteTest {
             // type, where it gave null: the rows its match reads were of ids alone.
             val found = compiler.compile("MATCH (a) MERGE (a)-[r:T]->(a) DELETE r RETURN type(r)").sql.lines().filter { "AS item" in it }
             assertTrue(found.any { Regex("""\bv\d+t\b""").containsMatchIn(it) }, "${compiler::class.simpleName}: $found")
-            // One found before the statement makes any, or one that reads neither, is compiled.
+            // One found before the statement makes any, or one that reads neither, is compiled; and a DETACH DELETE where no
+            // pattern binds a relationship after the make.
             listOf(
                 "MATCH ()-[r]->() MATCH (a) CREATE (a)-[s:N]->(a) DELETE r, s RETURN type(r)",
+                "MATCH (a) CREATE (a)-[r:N]->(a) WITH a, r MATCH (b) DETACH DELETE a RETURN type(r)",
+                "MATCH (a)-[r]->() MERGE (a)-[s:N]->(a) DELETE r RETURN type(r)",
                 "MATCH (a) CREATE (a)-[r:N]->(a) WITH a MATCH (a)-[s:N]->(a) DELETE s RETURN count(s)",
                 "MATCH (a) CREATE (a)-[r:N]->(a) WITH a MATCH (a)-[s:N]->(a) DELETE s RETURN properties(s)",
             ).forEach { compiler.compile(it) }
+        }
+    }
+
+    @Test
+    fun `a relationship's type and its mark pass through a CALL that writes and returns, as run on SQLite`() {
+        // drivine4j#968: the rows a CALL that writes and returns gives held each variable's id alone, so a relationship the
+        // statement made lost its mark, and type() of it deleted was no row at all, as was one found.
+        SqliteStore().use { store ->
+            store.run("CREATE (:A)-[:F]->(:B)")
+            assertEquals("[\"F\"]", store.run("MATCH (a:A)-[r:F]->() CALL (a) { SET a.z = 1 RETURN 1 AS one } DELETE r RETURN type(r)"))
+            for (cypher in listOf(
+                "MATCH (a:A) CREATE (a)-[r:N]->(a) WITH a, r CALL (a) { SET a.x = 1 RETURN 1 AS one } DELETE r RETURN type(r)",
+                "MATCH (a:A) CALL (a) { CREATE (a)-[r:N]->(a) RETURN r } DELETE r RETURN type(r)",
+            )) {
+                assertTrue(store.run(cypher).startsWith("fails: ") && "has no type to read" in store.run(cypher), cypher)
+            }
+            assertEquals("[0]", store.run("MATCH ()-[r:N]->() RETURN count(r)"))
         }
     }
 }
