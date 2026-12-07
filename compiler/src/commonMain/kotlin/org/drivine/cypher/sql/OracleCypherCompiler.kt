@@ -1026,8 +1026,7 @@ class OracleCypherCompiler(
      * worked out in the query or one a subquery works out, which each key would write out again: keyed, `RETURN DISTINCT` of
      * three texts added grew past 280,000 characters, and a group of `i % 2` beside a list of temporal values to twice its size.
      */
-    override fun groupedValue(json: String) =
-        if (!carriesNumberKeys(json)) null else exactNumberKeys(json).let { keys -> listOf("CASE WHEN ${keys[0]} IS NULL THEN $json END") + keys }
+    override fun groupedValue(json: String) = if (!carriesNumberKeys(json)) null else numberItem(json, null).first
 
     /**
      * An item grouped by its value ([groupedValue]), which is no key of its group, worked out of its keys and of its group: a
@@ -1037,10 +1036,22 @@ class OracleCypherCompiler(
      * and this, a third as long as grouped by the JSON (drivine-cypher-spec#547). A group of the integer 2^53 and the float
      * 2^53 is the integer; NaN and the infinities are the doubles they are; SQL's null is null.
      */
-    override fun groupedItem(json: String): String {
-        val keys = groupedValue(json) ?: return json
-        val (d, n) = groupedNumberKeys(json)
-        return "COALESCE(${keys[0]}, CASE WHEN $d$GROUPED_ITEM$n) IS NOT NULL THEN JSON_SCALAR(MIN($n)) ELSE JSON_SCALAR($d) END END)"
+    override fun groupedItem(json: String) = if (!carriesNumberKeys(json)) json else numberItem(json, null).second
+
+    /**
+     * The keys of the JSON [item], which may be a number, as [groupedValue] has them, and the item worked out of its group, as
+     * [groupedItem] has it: a number the `NUMBER` of the first row of its group by the place [first] where it is one, or else the
+     * double, and where none is seen, the least `NUMBER` of the group ([GROUPED_ITEM]). A value that is no number, a list or a
+     * map among them, is keyed by its JSON, as before, and is that key. The JSON of an aggregate is never put beside the key or
+     * `JSON_SCALAR`'s: Oracle refuses such a `COALESCE` (ORA-00932, JSON incompatible with JSON).
+     */
+    private fun numberItem(item: String, first: String?): Pair<List<String>, String> {
+        val (d, n) = groupedNumberKeys(item)
+        val other = "CASE WHEN $d IS NULL THEN $item END"
+        val keys = listOf(other) + exactNumberKeys(item)
+        val number = firstOf(n, first)
+        val shown = "COALESCE($other, CASE WHEN $d IS NOT NULL THEN CASE WHEN $number IS NOT NULL THEN JSON_SCALAR($number) ELSE JSON_SCALAR($d) END END)"
+        return keys to shown
     }
 
     /**
@@ -1059,19 +1070,38 @@ class OracleCypherCompiler(
     override fun distinctKeys(json: String) = if (groupedValue(json) == null) emptyList() else groupedNumberKeys(json)
 
     /**
-     * The result, where JSON compares a number through a decimal `NUMBER`, and so found 1e-200 equal to 0; and of each item that
-     * may be a number, of a row of several the item at its place, its double and its exact key ([exactOf]), as [numberKeys]
-     * reads them: so 1e-200 stays apart from 0, and 1 and 1.0 are one, as in Neo4j (drivine-cypher-spec#315).
+     * Of a row whose items may be numbers ([numbers]), each such item by its value ([numberItem]), of a row of several the item at
+     * its place, and any other item by its JSON: not by the result, whose JSON compares a number through a decimal `NUMBER`, and
+     * so found 1e-200 equal to 0 (drivine-cypher-spec#315) and the integer 2^53 apart from the float 2^53, which it reads as
+     * 9007199254740993 (drivine-cypher-spec#547). A list or a map is keyed by its JSON, as before (drivine-cypher-spec#582).
+     * Any other row by its result, as before.
      */
     override fun unionKeys(result: String, items: Int, numbers: List<Boolean>): List<String> =
-        listOf(result) + numbers.withIndex().filter { it.value }.flatMap { (i, _) ->
-            val (d, n) = groupedNumberKeys(if (items == 1) result else itemAt(result, i))
-            listOf(d, exactOf(n, d))
-        }
+        if (numbers.none { it }) listOf(result)
+        else (0 until items).flatMap { i -> unionItem(if (items == 1) result else itemAt(result, i), numbers[i], null).first }
 
-    /** The first row's, of the rows of a group, which JSON may find equal but for its form, `1` and `1.0`. */
-    override fun unionResult(result: String, first: String, numbers: List<Boolean>) =
-        if (numbers.none { it }) result else "MIN($result) KEEP (DENSE_RANK FIRST ORDER BY $first)"
+    /**
+     * Of a group of rows its [unionKeys] find equal, the first row's, by its place [first], or any where none is seen: of one item,
+     * worked out of its keys ([numberItem]), so no JSON is aggregated; of several, the result of the first, as before.
+     */
+    override fun unionResult(result: String, first: String?, numbers: List<Boolean>) = when {
+        numbers.none { it } -> result
+        numbers.size > 1 -> firstOf(result, first)
+        else -> unionItem(result, true, first).second
+    }
+
+    /** The value [value] of the first row of a group by its place [first], or where none is seen, the least. */
+    private fun firstOf(value: String, first: String?) = if (first == null) "MIN($value)" else firstRow(value, first)
+
+    override fun firstRow(value: String, first: String) = "MIN($value) KEEP (DENSE_RANK FIRST ORDER BY $first)"
+
+    /**
+     * The keys a `UNION` or `collect(DISTINCT …)` keeps the JSON [item] once by, and what it gives of each group, by the place
+     * [first]: where it may be a number ([number]), its [numberItem], as a group keys and works one out; else its JSON, a key,
+     * given as it is.
+     */
+    private fun unionItem(item: String, number: Boolean, first: String?): Pair<List<String>, String> =
+        if (number) numberItem(item, first) else listOf(item) to item
 
     /**
      * The value at the path [path] of [json] as the `NUMBER` it is, where it is a `NUMBER` (an integer, not a double); else null:
@@ -1817,13 +1847,14 @@ class OracleCypherCompiler(
      * Each item where it is first among those equal to it as `JSON` compares them, kept as it is: not by its text, which is
      * at most 4,000 bytes and keeps a map's keys in the order written, and not read back from it, which would read a float
      * that is a whole number, `2.0`, as the number 2. Each that is NaN, equal to nothing, is kept ([bareNaN]). Where an item
-     * may be a number ([numbers]), by its double and exact key too, as a `UNION` keys one ([unionKeys]): JSON compares a number
-     * through a decimal `NUMBER`, and so found 1e-200 equal to 0 (drivine-cypher-spec#315).
+     * may be a number ([numbers]), by its value, as a `UNION` keys one ([unionItem]): JSON compares a number through a decimal
+     * `NUMBER`, and so found 1e-200 equal to 0 (drivine-cypher-spec#315), and the integer 2^53 apart from the float 2^53
+     * (drivine-cypher-spec#547). A list or a map by its JSON, as before (drivine-cypher-spec#582).
      */
     override fun distinctItems(list: String, temporal: Boolean, numbers: Boolean): String {
-        val keys = if (!numbers) "" else groupedNumberKeys("e.item").let { (d, n) -> ", $d, ${exactOf(n, d)}" }
+        val keys = unionItem("e.item", numbers, null).first.joinToString(", ")
         return "(SELECT COALESCE(JSON_ARRAYAGG(d.item ORDER BY d.item_no RETURNING JSON), JSON('[]')) " +
-            "FROM (SELECT e.item_no, e.item, ROW_NUMBER() OVER (PARTITION BY e.item$keys${bareNaN("e.item")?.let { ", CASE WHEN $it THEN e.item_no END" }.orEmpty()} " +
+            "FROM (SELECT e.item_no, e.item, ROW_NUMBER() OVER (PARTITION BY $keys${bareNaN("e.item")?.let { ", CASE WHEN $it THEN e.item_no END" }.orEmpty()} " +
             "ORDER BY e.item_no) AS n FROM ${elements(list, "e", temporal)}) d WHERE d.n = 1)"
     }
 
@@ -3370,7 +3401,7 @@ class OracleCypherCompiler(
         /** A query, or a subquery of one, that keeps its rows distinct in the order they came, by their least number: see [called]. */
         private val NUMBERED_DISTINCT = Regex("""\bMIN\(q\d+\.rn\) AS o1\b""")
 
-        /** What an item grouped by its value is worked out of its group by, and only it: see [groupedItem] and [called]. */
+        /** What an item kept by its value is worked out of its group by, and only it: see [groupedItem], [unionResult] and [called]. */
         private const val GROUPED_ITEM = " IS NOT NULL THEN CASE WHEN MIN("
 
         /** A query that opens with hints, and those hints: Oracle reads the first hint comment of a query alone. */
