@@ -480,14 +480,13 @@ cases:
         cypher: "MATCH (:CyWrite)-[r:T]->() DELETE r WITH r AS x RETURN [type(x), x {.*}]"
         rows: [["T", {}]]
       - cypher: "MATCH (a:CyWrite) CREATE (a)-[:T {num: 1}]->(a)"
-      - note: "Its properties() and keys() fail, as Neo4j fails them: a SQL store gave {} and []."
+      - note: "Its properties() and keys() fail, as Neo4j fails them: a SQL store gave {} and []. A statement that fails writes nothing, so the relationship is there still for the next."
         only: [neo4j, sql]
         cypher: "MATCH (:CyWrite)-[r:T]->() DELETE r RETURN properties(r)"
         error: true
       - only: [neo4j, sql]
         cypher: "MATCH (:CyWrite)-[r:T]->() DELETE r RETURN keys(r)"
         error: true
-      - cypher: "MATCH (a:CyWrite) CREATE (a)-[:T {num: 1}]->(a)"
       - only: [neo4j, sql]
         cypher: "MATCH (a:CyWrite)-[r:T]->() CREATE (a)-[s:U]->(a) DELETE r, s RETURN type(r)"
         rows: ["T"]
@@ -500,7 +499,6 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (a:CyWrite) MERGE (a)-[r:T]->(a) DELETE r RETURN properties(r)"
         error: true
-      - cypher: "MATCH (a:CyWrite) CREATE (a)-[:T {num: 1}]->(a)"
       - note: "A MERGE that finds one for a row and makes one for another: it fails for the one it makes."
         only: [neo4j, sql]
         cypher: "MATCH (a:CyWrite) UNWIND [1, 2] AS i MERGE (a)-[r:T {num: i}]->(a) DELETE r RETURN [i, type(r)]"
