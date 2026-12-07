@@ -6157,6 +6157,60 @@ cases:
         except: [oracle]
         rows: [2]
 
+  - name: "#587: groups, DISTINCT and count(DISTINCT) of lists and maps by their numbers' values"
+    description: "A group, DISTINCT and count(DISTINCT …) keep a list or a map holding a double past a decimal's range apart from one holding 0 or the double's negation, and one holding 1 once with one holding 1.0, as Neo4j does: made in the statement, stored, of a kind the statement doesn't know, and a list past 4,000 bytes of text. A DISTINCT in an order seen keeps the first of each. Oracle's JSON, compared through a decimal NUMBER, kept [1.0e-200] once with [0], and {a: 1.0e200} with {a: -1.0e200} (drivine-cypher-spec#587). On Oracle a list holding a whole float from 2^53 is still kept apart from one holding the integer equal to it, as in a UNION (drivine-cypher-spec#582), and a statement that writes keys such values by their JSON, as before: those steps run on the other stores."
+    steps:
+      - cypher: "UNWIND [[1.0e-200], [0], [1], [1.0], [1.0e200], [-1.0e200]] AS l WITH l, count(*) AS c RETURN count(*)"
+        note: "Lists made in the statement, grouped"
+        rows: [5]
+      - cypher: "UNWIND [[1.0e-200], [0], [1.0e-200]] AS l RETURN l, count(*) AS c ORDER BY c"
+        rows: [[[0], 1], [[1.0e-200], 2]]
+      - cypher: "UNWIND [[1.0e-200], [0], [1], [1.0]] AS l RETURN DISTINCT l"
+        note: "DISTINCT in the order of its rows keeps the first of each, [1] before [1.0]"
+        rows: [[1.0e-200], [0], [1]]
+      - cypher: "UNWIND [[1.0e-200], [0], [1], [1.0]] AS l WITH DISTINCT l RETURN count(*)"
+        rows: [3]
+      - cypher: "UNWIND [[1.0e-200], [0], [1], [1.0]] AS l RETURN count(DISTINCT l)"
+        rows: [3]
+      - cypher: "UNWIND [{a: 1.0e200}, {a: -1.0e200}, {a: 1}, {a: 1.0}] AS m RETURN count(DISTINCT m)"
+        note: "Maps"
+        rows: [3]
+      - cypher: "UNWIND [range(1, 1000), [x IN range(1, 1000) | toFloat(x)], [x IN range(1, 1000) | x * 1.0e-200], [x IN range(1, 1000) | 0]] AS l WITH l, count(*) AS c RETURN count(*)"
+        note: "Lists past 4,000 bytes of text: the integers once with their floats, and the doubles past a decimal's range apart from the zeros"
+        rows: [3]
+      - cypher: "UNWIND [range(1, 1000), [x IN range(1, 1000) | toFloat(x)], [x IN range(1, 1000) | x * 1.0e-200], [x IN range(1, 1000) | 0]] AS l RETURN count(DISTINCT l)"
+        rows: [3]
+      - cypher: "UNWIND [[9007199254740993], [9007199254740992.0]] AS l RETURN count(DISTINCT l)"
+        note: "A list holding 2^53 + 1 apart from one holding the float 2^53, which Oracle writes as 9007199254740993"
+        rows: [2]
+      - cypher: "UNWIND [[9007199254740992], [9007199254740992.0]] AS l RETURN count(DISTINCT l)"
+        note: "A list holding 2^53 once with one holding its float. On Oracle a list holding a whole float from 2^53 is kept apart from one holding the integer equal to it (drivine-cypher-spec#582)"
+        except: [oracle]
+        rows: [1]
+      - cypher: "CREATE (:CyWrite {i: 1, k: 1.0e-200, l: [1.0e-200]}), (:CyWrite {i: 2, k: 0, l: [0]}), (:CyWrite {i: 3, k: 1.0e200, l: [1.0e200]}), (:CyWrite {i: 4, k: -1.0e200, l: [-1.0e200]}), (:CyWrite {i: 5, k: 1.0e-200, l: [1.0e-200]}), (:CyWrite {i: 6, k: 1, l: [1], m: {a: 1}}), (:CyWrite {i: 7, k: 1.0, l: [1.0], m: {a: 1.0}})"
+        rows: []
+      - cypher: "MATCH (n:CyWrite) WHERE n.i <= 5 RETURN [n.k] AS l, count(*) AS c ORDER BY l"
+        note: "A list made of stored values, grouped"
+        rows: [[[-1.0e200], 1], [[0], 1], [[1.0e-200], 2], [[1.0e200], 1]]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i <= 5 RETURN n.l AS l, count(*) AS c ORDER BY l"
+        note: "A stored list, of a kind the statement doesn't know, grouped"
+        rows: [[[-1.0e200], 1], [[0], 1], [[1.0e-200], 2], [[1.0e200], 1]]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i <= 5 RETURN DISTINCT {a: n.k} AS m ORDER BY m.a"
+        note: "A map made of stored values, DISTINCT"
+        rows: [{a: -1.0e200}, {a: 0}, {a: 1.0e-200}, {a: 1.0e200}]
+      - cypher: "MATCH (n:CyWrite) RETURN count(DISTINCT n.l), count(DISTINCT [n.k]), count(DISTINCT n.m)"
+        note: "count(DISTINCT …) of stored lists and maps, and of lists made"
+        rows: [[5, 5, 1]]
+      - cypher: "MATCH (n:CyWrite) WITH n.l AS l, count(*) AS c RETURN count(*)"
+        rows: [5]
+      - cypher: "CALL { UNWIND [[1.0e-200], [0], [1.0e-200]] AS l RETURN l UNION RETURN [1] AS l } RETURN count(*)"
+        note: "A part of a UNION in CALL { … } keeps its lists apart by their numbers' values"
+        rows: [3]
+      - cypher: "UNWIND [[1.0e-200], [0]] AS l WITH DISTINCT l CREATE (:CyKept {l: l}) RETURN count(*)"
+        note: "In a statement that writes. On Oracle, it keys such values by their JSON, as before"
+        except: [oracle]
+        rows: [2]
+
   - name: "#309's remaining paths: a number past a decimal's range in a list or a map"
     description: "A list or a map holding such a double is equal only to one holding that double, and a list is ordered and sorted by it, as Neo4j does: written, stored or given, in IN and beside a null (drivine-cypher-spec#315). On Oracle a statement that writes, and the step of a reduce(), call no function the query declares: there two such lists are compared by the store's function, which compares their numbers as Cypher does (#537)."
     steps:

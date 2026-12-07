@@ -622,8 +622,9 @@ class CompiledSizeTest {
                 assertTrue(size < 60_000 && size < reference * 1.2, "${compiler::class.simpleName}: $sorting: $size characters, $reference with a WITH first")
             }
             val size = compiler.compile(distinct, emptyMap()).sql.length
-            // On SQLite, its items, which may be numbers, are kept distinct by value in a query of their own (drivine-cypher-spec#315).
-            assertTrue(size < 62_000, "${compiler::class.simpleName}: $distinct: $size characters")
+            // On SQLite, its items, which may be numbers, are kept distinct by value in a query of their own (drivine-cypher-spec#315);
+            // on Oracle, each is keyed as a list or a map by its numbers' values too (drivine-cypher-spec#587).
+            assertTrue(size < 66_000, "${compiler::class.simpleName}: $distinct: $size characters")
         }
     }
 
