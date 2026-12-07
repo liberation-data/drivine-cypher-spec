@@ -1165,6 +1165,9 @@ cases:
         error: true
       - cypher: "UNWIND ['name', true] AS k WITH {name: 'Apa'} AS m, k RETURN m[k]"
         error: true
+      - cypher: "WITH $expr AS expr RETURN expr[true]"
+        parameters: {expr: {name: "Apa"}}
+        error: true
       - note: "An item of a list of maps read by a number fails, where Oracle gave the map itself and Postgres and SQLite null."
         cypher: "WITH [{a: 1}] AS l RETURN l[0][0]"
         error: true
