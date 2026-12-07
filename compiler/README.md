@@ -96,8 +96,8 @@ helpers that the compiler calls too (`org.drivine.cypher.store`), the store layo
 each store's tables, the probe that finds them made, and its indexes, constraints and catalog statements, as the spec's
 `store.yaml` pins them), the schema marker and the stamps (`org.drivine.cypher.store.marker`, and
 `org.drivine.cypher.store.Stamps`: each store's statements for the marker and the store's stamp, the marker's inventory
-and version token, and the node stamp's form, and `org.drivine.cypher.store.StampClauses`: the Cypher that marks a node's
-stamp on a graph engine, as the spec's `marker.yaml` pins them), the schema plan
+and version token, the node stamp's form, and the stamp a save hands back, and `org.drivine.cypher.store.StampClauses`: the
+Cypher that marks a node's stamp on a graph engine, as the spec's `marker.yaml` pins them), the schema plan
 (`org.drivine.cypher.store.plan`: drivine4j's schema manager as a planner with no store, which gives a library each round
 of statements to run and decides from what the store gave back, as the spec's `plans.yaml` pins it), full-text search
 (`org.drivine.cypher.api.FullTextSearch`, see [Full-text search](#full-text-search)), vector search

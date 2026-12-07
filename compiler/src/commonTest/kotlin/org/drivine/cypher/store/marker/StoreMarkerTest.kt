@@ -390,6 +390,17 @@ class StoreMarkerTest {
             if (Stamps.SEPARATOR in stamp) assertEquals(stamp, Stamps.of(Stamps.nodeToken(stamp), Stamps.linksToken(stamp)), "\"$stamp\" written again")
         }
         assertTrue(stamps["stamps"]!!.size() > 0, "marker.yaml has no node stamps")
+        for (case in stamps["handedBack"]!!) {
+            val carried = case["carried"]!!.textValue()
+            val found = case["found"]!!.textValue()!!
+            val now = case["now"]!!.textValue()!!
+            assertEquals(
+                case["handedBack"]!!.textValue(),
+                Stamps.handedBack(carried, found, now),
+                "on $target: what a save hands back to an object that carried \"$carried\", of a node found with \"$found\" that now carries \"$now\"",
+            )
+        }
+        assertTrue(stamps["handedBack"]!!.size() > 0, "marker.yaml has no stamps handed back")
         // A fresh stamp is two tokens, each from the random source given.
         val random = Random(646)
         val fresh = Stamps.fresh(Random(646))
