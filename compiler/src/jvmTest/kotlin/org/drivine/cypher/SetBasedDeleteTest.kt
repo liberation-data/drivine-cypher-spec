@@ -240,10 +240,16 @@ class SetBasedDeleteTest {
             listOf(
                 "MATCH (a) CREATE (a)-[r:N]->(a) WITH a, collect(r) AS rs UNWIND rs AS x DELETE x RETURN type(x)",
                 "MATCH (a) CREATE (a)-[r:N]->(a) WITH a, collect(r) AS rs UNWIND rs AS x WITH x AS y DELETE y RETURN type(y)",
-                "MATCH (a) CALL (a) { CREATE (a)-[r:N]->(a) RETURN collect(r) AS rs } UNWIND rs AS x DELETE x RETURN type(x)",
+                "MATCH (a) CALL (a) { CREATE (a)-[r:N]->(a) RETURN r } WITH a, collect(r) AS rs UNWIND rs AS x DELETE x RETURN type(x)",
+                // Deleted by a DETACH DELETE of its node, or by the name it was made by: read after, it may be one deleted.
+                "MATCH (a) CREATE (a)-[r:N]->(a) WITH a, collect(r) AS rs UNWIND rs AS x DETACH DELETE a RETURN type(x)",
+                "MATCH (a) CREATE (a)-[r:N]->(a) WITH a, r, collect(r) AS rs UNWIND rs AS x DELETE r RETURN type(x)",
+                // An item of a list a WITH or a CALL's RETURN binds, renamed.
+                "MATCH (a) CREATE (a)-[r:N]->(a) WITH a, collect(r) AS rs WITH a, rs[0] AS x DELETE x RETURN type(x)",
+                "MATCH (a) CREATE (a)-[r:N]->(a) WITH a, collect(r) AS rs CALL (rs) { UNWIND rs AS x RETURN x AS y } DELETE y RETURN type(y)",
             ).forEach { cypher ->
                 assertEquals(
-                    "type() of a relationship an UNWIND binds after the statement makes one, and that it deletes, is Cypher, and is not compiled to SQL yet.",
+                    "type() of a relationship read from a list after the statement makes one, and read after a DELETE, is Cypher, and is not compiled to SQL yet.",
                     assertFailsWith<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message, cypher,
                 )
             }
@@ -259,6 +265,9 @@ class SetBasedDeleteTest {
                 "MATCH (a)-[r]->() MERGE (a)-[s:N]->(a) DELETE r RETURN type(r)",
                 "MATCH (a) CREATE (a)-[r:N]->(a) WITH a MATCH (a)-[s:N]->(a) DELETE s RETURN count(s)",
                 "MATCH (a) CREATE (a)-[r:N]->(a) WITH a MATCH (a)-[s:N]->(a) DELETE s RETURN properties(s)",
+                // An UNWIND or an item after the make that binds no relationship.
+                "MATCH (a) CREATE (a)-[r:N]->(a) WITH a, r UNWIND [1, 2] AS i DELETE r RETURN type(r), i",
+                "MATCH (a) CREATE (a)-[r:N]->(a) WITH r, collect(a) AS ns WITH r, ns[0] AS n DETACH DELETE n RETURN type(r)",
             ).forEach { compiler.compile(it) }
         }
     }
@@ -284,6 +293,10 @@ class SetBasedDeleteTest {
             assertEquals("[2]", store.run("MATCH (a:A) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH r, count(*) AS c DELETE r RETURN c"))
             assertEquals("[\"F\"]", store.run("MATCH (a:A)-[f:F]->() UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH DISTINCT r, f DELETE r RETURN type(f)"))
             assertTrue("has no type to read" in store.run("MATCH (a:A) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH r, i WHERE i = 2 DELETE r RETURN type(r)"))
+            // One read from a list by a FOREACH fails, as in Neo4j. One read by the name it was made under, after its item an UNWIND
+            // binds is deleted, Neo4j fails too: refused, as the item is bound after the DELETE.
+            assertTrue("has no type to read" in store.run("MATCH (a:A) CREATE (a)-[r:N]->(a) WITH a, r, [r] AS rs FOREACH (x IN rs | DELETE x SET a.t = type(x)) RETURN a.t"))
+            assertTrue("is not compiled to SQL yet" in store.run("MATCH (a:A) CREATE (a)-[r:N]->(a) WITH a, r, collect(r) AS rs UNWIND rs AS x DELETE x RETURN type(r)"))
             // One a MATCH binds after the statement makes it is made, and one found before is not; in a CALL too.
             assertTrue("has no type to read" in store.run("MATCH (a:A) CREATE (a)-[:N]->(a) WITH a MATCH (a)-[s:N]->(a) DELETE s RETURN type(s)"))
             assertTrue("has no type to read" in store.run("MATCH (a:A) CREATE (a)-[:N]->(a) MERGE (a)-[s:N]->(a) DELETE s RETURN type(s)"))

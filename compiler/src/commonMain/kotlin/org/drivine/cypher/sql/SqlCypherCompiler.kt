@@ -3815,7 +3815,7 @@ abstract class SqlCypherCompiler(
             holdsTypes = typesRead(query)
             marksMade = holdsTypes && readsType(query) && makesRelationships(query.clauses + query.unions.flatMap { it.clauses })
             if (marksMade) {
-                refuseUnwoundAfterMade(query)
+                findListedAfterMade(query)
                 assign(MADE, literalJson(emptyList<Any>()))
             }
             checking = true
@@ -3894,29 +3894,37 @@ abstract class SqlCypherCompiler(
             listOfNotNull(typeKey(variable).takeIf { kind == Kind.RELATIONSHIP && holdsTypes })
 
         /**
-         * Refuses `type()` in [query] where it deletes what an `UNWIND` binds after it makes a relationship, by whatever name a
-         * `WITH` gives it, in a `CALL` or a `FOREACH` too: Neo4j gives null of a relationship it made, read from a list so, where
-         * it fails `type()` of one bound otherwise, which [MADE] tells by its id (drivine4j#968).
+         * The variables bound to an item of a list after the statement makes a relationship, where it [marksMade]: by an `UNWIND`,
+         * or by a `WITH` or a `CALL`'s `RETURN` of an item indexed (`rs[0]`), and by whatever name one gives them after, in a
+         * `CALL` or a `FOREACH` too. Neo4j gives null of `type()` of a relationship it made, read from a list so, where it fails
+         * that of one bound otherwise, which [MADE] tells by its id (drivine4j#968). So a relationship among them, read from the
+         * rows after a `DELETE`, is refused ([bindRow]): whether that `DELETE` named it, a `DETACH DELETE` of its node or a
+         * `DELETE` by another name deleted it, or none did, as the statement compiles.
          */
-        private fun refuseUnwoundAfterMade(query: Query) {
-            val unwound = mutableSetOf<String>()
+        private val listedAfterMade = mutableSetOf<String>()
+
+        /** [listedAfterMade] of [query]. */
+        private fun findListedAfterMade(query: Query) {
             fun scan(clauses: List<Clause>, madeBefore: Boolean) {
                 var made = madeBefore
+                fun project(projection: Projection) = projection.items.forEach { item ->
+                    val expression = item.expression
+                    if ((expression as? Expression.Variable)?.name in listedAfterMade || made && expression is Expression.Index) listedAfterMade += item.name
+                }
                 clauses.forEach { clause ->
                     when (clause) {
-                        is Clause.Unwind -> if (made) unwound += clause.variable
-                        is Clause.With -> clause.projection.items.forEach { if ((it.expression as? Expression.Variable)?.name in unwound) unwound += it.name }
-                        is Clause.Delete -> if (clause.expressions.any { (it as? Expression.Variable)?.name in unwound }) {
-                            unsupported("type() of a relationship an UNWIND binds after the statement makes one, and that it deletes,")
-                        }
+                        is Clause.Unwind -> if (made) listedAfterMade += clause.variable
+                        is Clause.With -> project(clause.projection)
+                        is Clause.Return -> project(clause.projection)
                         is Clause.Call -> (listOf(clause.query.clauses) + clause.query.unions.map { it.clauses }).forEach { scan(it, made) }
+                        // A FOREACH's variable is not among them: Neo4j fails type() of one it made, read so.
                         is Clause.Foreach -> scan(clause.clauses, made)
                         else -> {}
                     }
                     if (makesRelationships(listOf(clause))) made = true
                 }
             }
-            (listOf(query.clauses) + query.unions.map { it.clauses }).forEach { unwound.clear(); scan(it, false) }
+            (listOf(query.clauses) + query.unions.map { it.clauses }).forEach { scan(it, false) }
         }
 
         /** Whether the relationship of id [eid] is one the statement made, in a statement that keeps them ([marksMade]), as a SQL truth value. */
@@ -4034,6 +4042,7 @@ abstract class SqlCypherCompiler(
                         select.join(keyJoin(edges, e, "eid", idOf(row, key)))
                         val type = if (deleted && holdsTypes) "COALESCE($e.type, ${text(propertyOf(row, typeKey(variable)))})" else "$e.type"
                         val eid = if (deleted) idOf(row, key) else "$e.eid"
+                        if (marksMade && deleted && variable in listedAfterMade) unsupported(UNWOUND_AFTER_MADE)
                         select.bind(variable, Value.Relationship(eid, "$e.src", "$e.dst", type, "$e.props", deletable = deleted, made = if (marksMade) madeIn(eid) else null))
                     }
                     Kind.VALUE -> select.bind(
@@ -4161,7 +4170,7 @@ abstract class SqlCypherCompiler(
                     returnedCarried.putAll(carried.filterKeys { it in returned })
                     val b = alias("g")
                     val row = comparable(
-                        // A relationship's type and its mark ride beside its id, as the rows before held them (drivine4j#968).
+                        // A relationship's type rides beside its id, as the rows before held it (drivine4j#968).
                         Value.Json(
                             jsonObject(
                                 before.flatMap { (v, kind) -> heldKeys(v, kind).map { it to propertyOf(caller, it) } } +
@@ -10632,6 +10641,9 @@ abstract class SqlCypherCompiler(
 
         /** What a read of a property of a relationship the statement deleted fails with, before its id, as Neo4j fails it (drivine4j#420). */
         const val DELETED_RELATIONSHIP = "A relationship the statement deleted has no properties to read, as in Neo4j: its id is"
+
+        /** What is refused of `type()` of a relationship read from a list after the statement makes one: see [Writer.listedAfterMade]. */
+        private const val UNWOUND_AFTER_MADE = "type() of a relationship read from a list after the statement makes one, and read after a DELETE,"
 
         /** What `type()` of a relationship the statement made and deleted fails with, before its id, as Neo4j fails it (drivine4j#968). */
         const val MADE_AND_DELETED = "A relationship the statement made and deleted has no type to read, as in Neo4j: its id is"
