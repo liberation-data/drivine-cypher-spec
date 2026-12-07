@@ -245,7 +245,8 @@ object OracleSql {
      * `NO_OR_EXPAND`, `NO_UNNEST` or `NO_JSON_TABLE_TRANSFORM`. A query already hinted so is given back as it is.
      */
     fun uncoalesced(query: String): String {
-        val hinted = HINTS.find(query)
+        // Only a query that starts so holds one: searched for whole, a long one took time off the JVM (drivine-cypher-spec#561).
+        val hinted = if (query.startsWith("SELECT /*+ ")) HINTS.find(query) else null
         return when {
             hinted != null && NO_COALESCE_SQ in hinted.groupValues[1].split(' ') -> query
             hinted != null -> "SELECT /*+ ${hinted.groupValues[1]} $NO_COALESCE_SQ */" + query.substring(hinted.value.length)

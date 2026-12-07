@@ -2614,7 +2614,7 @@ class OracleCypherCompiler(
      * (drivine4j#502). `UNWIND [1, 1, 2] AS i CALL (i) { WITH DISTINCT i RETURN i AS j } RETURN i, j` gave j null on each row,
      * and the `WHERE` of a `WITH DISTINCT i WHERE i > 1` kept none; a node or a property of the row was read right. Seen on
      * Oracle 23.26 (gvenzl/oracle-free 23). Any other query is decorrelated as before. Such a query is told by its text, a
-     * `SELECT DISTINCT` at any depth ([DISTINCT_SELECT]), so the parts of a `UNION` in a `CALL` and `db.labels()`'s query are
+     * `SELECT DISTINCT` at any depth ([selectsDistinct]), so the parts of a `UNION` in a `CALL` and `db.labels()`'s query are
      * hinted too, though each read right without, and so are a query [once] keeps apart, a `WITH`'s query kept apart, as
      * one that passes a path on is, and one whose string holds those words: the hint changes a plan, not its rows. `count(DISTINCT …)` read right, and is not hinted.
      * A `DISTINCT` that keeps the order of its rows is written as no `SELECT DISTINCT`, but numbers its rows and groups them
@@ -2623,7 +2623,7 @@ class OracleCypherCompiler(
      * ([GROUPED_ITEM]; drivine-cypher-spec#547).
      */
     override fun called(query: String) =
-        "SELECT /*+ NO_MERGE${if (DISTINCT_SELECT.containsMatchIn(query) || NUMBERED_DISTINCT.containsMatchIn(query) || GROUPED_ITEM in query) " NO_DECORRELATE" else ""} */ * FROM (\n${indent(query)}\n)"
+        "SELECT /*+ NO_MERGE${if (selectsDistinct(query) || NUMBERED_DISTINCT.containsMatchIn(query) || GROUPED_ITEM in query) " NO_DECORRELATE" else ""} */ * FROM (\n${indent(query)}\n)"
 
     /** A fragment's term [sql] with its reads routed as a statement's are: see [finished]. */
     override fun finishedTerm(sql: String) = OracleLongReads.routed(sql)
@@ -2724,12 +2724,14 @@ class OracleCypherCompiler(
     override fun planned(query: String): String {
         val estimated = oneRowPlanned(query)
         val hints = listOfNotNull(
-            NO_JSON_TABLE_TRANSFORM.takeIf { readsCompared || graphTable.findAll(estimated).count().let { it >= 2 || readsByPlace && it == 1 } },
+            NO_JSON_TABLE_TRANSFORM.takeIf { readsCompared || graphTables(estimated).let { it >= 2 || readsByPlace && it == 1 } },
             NO_FEEDBACK.takeIf { keyed.any { it in estimated } },
         ).joinToString(" ")
         if (hints.isEmpty()) return estimated
         // SPIKE: MatchGroup.range is not in common Kotlin; group 1 of HINTED runs from after `SELECT /*+ ` to before ` */`.
-        val given = HINTED.find(estimated)?.takeIf { it.range.first == 0 }
+        // Only a query that starts so is hinted at 0, as HINTED's match is asked to be: searched for whole, a long query with no
+        // hint at its start took time off the JVM (drivine-cypher-spec#561).
+        val given = if (estimated.startsWith("SELECT /*+ ")) HINTED.find(estimated)?.takeIf { it.range.first == 0 } else null
         return if (given != null) estimated.replaceRange("SELECT /*+ ".length, given.range.last + 1 - " */".length, "${given.groupValues[1]} $hints")
         else estimated.replaceFirst(Regex("^SELECT "), "SELECT /*+ $hints */ ")
     }
@@ -2812,6 +2814,29 @@ class OracleCypherCompiler(
 
     /** A read of the graph's node or relationship table: see [planned]. */
     private val graphTable = Regex("\\b(?:${Regex.escape(nodes)}|${Regex.escape(edges)}) \\w")
+
+    /**
+     * How many reads of the graph's tables [query] holds, as [graphTable]'s `findAll` counts them, but no more than 2, which is
+     * all [planned] asks: each is looked for where the table's name is ([graphTable] in a window of it and the characters its
+     * `\b` reads), not by the regex over the whole query, which off the JVM took a third of a compile's time over a statement
+     * that writes (drivine-cypher-spec#561).
+     */
+    internal fun graphTables(query: String): Int {
+        var count = 0
+        var from = 0
+        while (count < 2) {
+            val at = listOf(query.indexOf(nodes, from), query.indexOf(edges, from)).filter { it >= 0 }.minOrNull() ?: break
+            val name = if (query.startsWith(nodes, at)) nodes else edges
+            var before = at - 1
+            while (before > 0 && query[before].code >= 0x80) before--
+            val end = at + name.length + 2
+            if (end <= query.length && graphTable.find(query.substring(maxOf(0, before), end))?.let { it.range.last + 1 == end - maxOf(0, before) } == true) {
+                count++
+                from = end
+            } else from = at + 1
+        }
+        return count
+    }
 
     /**
      * An optional join is on `1 = 1`, not `ON TRUE`: in a scalar subquery, as a `COUNT { … }` is, Oracle refuses a join on
@@ -3403,8 +3428,38 @@ class OracleCypherCompiler(
          */
         private val INDEXED_LABEL = Regex("""JSON_EXISTS\(([\w.]+\.labels), '\$\[\*\]\?\(@ == """")
 
-        /** A query, or a subquery of one, that keeps its rows distinct, hinted or not: see [called]. */
-        private val DISTINCT_SELECT = Regex("""\bSELECT (?:/\*\+ .*? \*/ )?DISTINCT\b""")
+        /** A query, or a subquery of one, that keeps its rows distinct, with no hint: see [selectsDistinct]. */
+        private val PLAIN_DISTINCT = Regex("""\bSELECT DISTINCT\b""")
+
+        /** The opening of a hint comment of a query, as [selectsDistinct] reads one. */
+        private val HINT_OPENED = Regex("""\bSELECT /\*\+ """)
+
+        /** The end of a hint comment, before `DISTINCT`, as [selectsDistinct] reads one. */
+        private val HINT_CLOSED_DISTINCT = Regex(""" \*/ DISTINCT\b""")
+
+        /**
+         * Whether [query] holds a `SELECT DISTINCT` at any depth, hinted or not, as the regex this replaces found one: the words
+         * `SELECT`, then a hint comment where there is one, its text read by `.*?`, then `DISTINCT`. The same are found: a
+         * `SELECT DISTINCT`, or a hint's opening and, later on its line (`.` reads none of Java's line terminators), the end of a
+         * hint before `DISTINCT`; but in time linear in the query's length. The regex tried each hint's `.*?` to the end of its
+         * line, and a query's values are written on one: over a sort by a moved moment kept apart (drivine-cypher-spec#514), 56
+         * hints on a line of 233,000 characters took 40 ms of a 56 ms compile on the JVM, and more on native (#561).
+         */
+        internal fun selectsDistinct(query: String): Boolean {
+            if (PLAIN_DISTINCT.containsMatchIn(query)) return true
+            var from = 0
+            // The first end of a hint before DISTINCT from where the last opening ended: an opening after it, before that end, ends there too.
+            var closed: MatchResult? = null
+            while (true) {
+                val opened = HINT_OPENED.find(query, from) ?: return false
+                val after = opened.range.last + 1
+                var lineEnd = after
+                while (lineEnd < query.length && query[lineEnd] !in LINE_BREAKS) lineEnd++
+                if (closed == null || closed.range.first < after) closed = HINT_CLOSED_DISTINCT.find(query, after) ?: return false
+                if (closed.range.first < lineEnd) return true
+                from = lineEnd
+            }
+        }
 
         /** A query, or a subquery of one, that keeps its rows distinct in the order they came, by their least number: see [called]. */
         private val NUMBERED_DISTINCT = Regex("""\bMIN\(q\d+\.rn\) AS o1\b""")
