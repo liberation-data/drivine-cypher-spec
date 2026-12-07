@@ -11,8 +11,12 @@ package org.drivine.cypher.sql
  *
  * What is written, refused and left is listed in the module's README, "`=~`'s patterns".
  *
+ * Java's line terminators are `\n`, `\r`, `\r\n`, U+0085, U+2028 and U+2029, where the stores know `\n` alone: `.` is written as
+ * the class of what isn't one, and on Postgres `$` and `\Z` as matching before one that ends the text too; Oracle, which has
+ * no lookahead, refuses a `$` or `\Z` that more of the pattern follows (#505).
+ *
  * Left as the stores read them, alike on every SQL store: `\w`, `\b` and `\d` over Unicode's letters, POSIX's `[[:alpha:]]`,
- * and `\n` as the one line terminator `.`, `^` and `$` know (#505).
+ * and `\n` as the one line terminator `^` and `$` know under the flag `m`.
  */
 internal class PatternWriter private constructor(private val given: String, private val store: Dialect) {
 
@@ -88,6 +92,10 @@ internal class PatternWriter private constructor(private val given: String, priv
             // Java's matches before a line break that ends the text too, as Oracle's does: at a pattern's end, nothing is left to read it.
             (c == '^' || c == '$') && multiline && store == Dialect.ORACLE -> lineAnchor(c)
             c == '$' && store == Dialect.POSTGRES && !multiline && i < pattern.length - 1 -> { over(BEFORE_END); i++ }
+            // Java's matches before a line terminator that ends the text too, which what follows it may read: Oracle has no lookahead.
+            c == '$' && store == Dialect.ORACLE && !multiline && followed(i + 1) -> refuse("$ with more of the pattern after it", "which Java matches before a line terminator that ends the text")
+            // Java's matches no line terminator, where the stores' match all but \n.
+            c == '.' && !dotAll -> { over(bracket(true, LINE_TERMINATORS, emptyList())); counted = -1; i++ }
             else -> {
                 // Two pieces x set apart that would be read as one without it.
                 if (comments && c == '?' && out.length == opened && pattern[i - 1] != '(') refuse("a space between ( and ? under the flag x", "which is read its own way")
@@ -118,6 +126,47 @@ internal class PatternWriter private constructor(private val given: String, priv
         i++
     }
 
+    /**
+     * Whether more of the pattern than a group's close follows the anchor that ends before [from]: an alternative after it is
+     * passed over to its group's close, as what follows that group follows the anchor too (`((a$)|b)\r`).
+     */
+    private fun followed(from: Int): Boolean {
+        var at = from
+        // How deep in an alternative passed over, or -1.
+        var passing = -1
+        while (at < pattern.length) {
+            val c = pattern[at]
+            when {
+                comments && c in SPACES -> at++
+                comments && c == '#' -> while (at < pattern.length && pattern[at] !in LINE_ENDS) at++
+                c == ')' -> { passing = if (passing > 0) passing - 1 else -1; at++ }
+                c == '|' -> { if (passing < 0) passing = 0; at++ }
+                passing < 0 -> return true
+                c == '\\' -> at += 2
+                c == '[' -> at = classEnd(at)
+                else -> { if (c == '(') passing++; at++ }
+            }
+        }
+        return false
+    }
+
+    /** Past the `]` that closes the class whose `[` is at [from], a class within it held, as [classBody] reads one. */
+    private fun classEnd(from: Int): Int {
+        var at = from + if (pattern.startsWith("^", from + 1)) 2 else 1
+        // A `]` first is itself.
+        if (pattern.getOrNull(at) == ']') at++
+        var depth = 1
+        while (at < pattern.length && depth > 0) {
+            when (pattern[at]) {
+                '\\' -> at++
+                '[' -> depth++
+                ']' -> depth--
+            }
+            at++
+        }
+        return at
+    }
+
     private fun comment() {
         needed = true
         while (i < pattern.length && pattern[i] !in LINE_ENDS) i++
@@ -137,7 +186,12 @@ internal class PatternWriter private constructor(private val given: String, priv
                 i += 2
             }
             'G', 'X', 'N' -> refuse("\\$next", "an escape of Java's own")
-            'Z' -> if (store == Dialect.POSTGRES) { over(BEFORE_END); i += 2 } else raw(2)
+            'Z' -> when {
+                store == Dialect.POSTGRES -> { over(BEFORE_END); i += 2 }
+                // As `$` is, above: Oracle's \Z matches before a \n that ends the text alone.
+                followed(i + 2) -> refuse("\\Z with more of the pattern after it", "which Java matches before a line terminator that ends the text")
+                else -> raw(2)
+            }
             'R' -> {
                 grouped = true
                 i += 2
@@ -430,7 +484,11 @@ internal class PatternWriter private constructor(private val given: String, priv
         private val NAMED = Regex("""\[:[a-z]+:\]""")
         private const val SPACES = " \t\n\u000B\u000C\r"
         private const val LINE_ENDS = "\n\r\u0085  "
-        private const val BEFORE_END = "(?=\\n?\\Z)"
+        /**
+         * Where Java's `$` without the flag `m`, and its `\Z`, match on Postgres: the text's end, or before a line terminator that
+         * ends it, `\r\n` one of them, so never between its `\r` and `\n`. Postgres's own `\Z` is the end alone.
+         */
+        private const val BEFORE_END = "(?:(?=(?:\r\n|[\r\u0085\u2028\u2029])?\\Z)|(?<!\r)(?=\n\\Z))"
         private const val META = "\\.[]{}()*+?^$|"
         private const val POSTGRES_CLASS = "\\[]^-"
         private val ORACLE_PLACED = "\\[]^-".map { it.code }.toSet()
@@ -438,6 +496,8 @@ internal class PatternWriter private constructor(private val given: String, priv
         private val OPPOSITE = mapOf("\\D" to "\\d", "\\W" to "\\w", "\\S" to "\\s")
 
         private fun ranges(text: String): List<IntRange> = text.chunked(2).map { it[0].code..it[1].code }
+        /** Java's line terminators but `\r\n`, which is two of them: what `.` matches none of, but under the flag `s`. */
+        private val LINE_TERMINATORS = ranges("\n\n\r\r\u0085\u0085\u2028\u2029")
         private val VERTICAL = ranges("\n\r\u0085\u0085  ")
         private val HORIZONTAL = ranges("  \t\t    ᠎᠎      　　")
 

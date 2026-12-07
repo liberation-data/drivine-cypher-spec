@@ -22,12 +22,12 @@ class PatternWriterTest {
 
     @Test
     fun aPatternBothReadAsJavaDoesIsLeft() {
-        for (pattern in listOf("", "a", ".*", "a.*?b", "(?i)ab", "(a)\\1", "^a$", "\\d+\\.\\d*", "\\w\\s\\S", "[a-z]+", "[[:alpha:]_]", "(?:a|b)+", "a{2}", "\\\\", "\\[a\\]", "(?x)a", "[]a]", "a\\z", "\\Aa", "\n", "x$")) {
+        for (pattern in listOf("", "a", "(?s).*", "(?s)a.*?b", "(?i)ab", "(a)\\1", "^a$", "\\d+\\.\\d*", "\\w\\s\\S", "[a-z]+", "[[:alpha:]_]", "(?:a|b)+", "a{2}", "\\\\", "\\[a\\]", "(?x)a", "[]a]", "a\\z", "\\Aa", "\n", "x$")) {
             assertNull(postgres(pattern), pattern)
             assertNull(oracle(pattern), pattern)
         }
         for (pattern in listOf("[\\w.-]+", "[\\d]", "\\n\\t", "[\\]^]", "(?s)[^a]", "[^\\n]", "[^\\s]", "[^a\n]", "(?m)a\\n^b", "\\p")) assertNull(postgres(pattern), pattern)
-        for (pattern in listOf("[^a]", "a$\\\\", "a\\Z", "(?m)^a", "a\\?+", "(\\(?)+", "(?:a)+", "a}+", "a??b", "[*+]+", "\\\\+", "\\{2}")) assertNull(oracle(pattern), pattern)
+        for (pattern in listOf("[^a]", "a$", "(a$)|b", "a\\Z", "(?m)^a", "a\\?+", "(\\(?)+", "(?:a)+", "a}+", "a??b", "[*+]+", "\\\\+", "\\{2}")) assertNull(oracle(pattern), pattern)
     }
 
     @Test
@@ -38,11 +38,39 @@ class PatternWriterTest {
         }
     }
 
+    /** What Java's `$` without the flag `m` and its `\\Z` are written as on Postgres: the end, or before a line terminator that ends it (#505). */
+    private val END = "(?:(?=(?:\r\n|[\r\u0085\u2028\u2029])?\\Z)|(?<!\r)(?=\n\\Z))"
+
+    @Test
+    fun aDotMatchesNoLineTerminatorOfJavasButUnderS() {
+        // Java's line terminators are \n, \r, \r\n, U+0085, U+2028 and U+2029; the stores' . matches all but \n (#505).
+        assertEquals("[^\n\r\u0085\u2028-\u2029]*", postgres(".*"))
+        assertEquals("a[^\n\r\u0085\u2028-\u2029]*?b", postgres("a.*?b"))
+        assertEquals("[^\u2028-\u2029\n\r\u0085]*", oracle(".*"))
+        assertEquals("(?m)^[^\n\r\u0085\u2028-\u2029]$", postgres("(?m)^.$"))
+        // An escaped dot, and one in a class, are themselves.
+        assertNull(postgres("\\."))
+        assertNull(postgres("[a.]"))
+        assertNull(oracle("[a.]"))
+    }
+
+    @Test
+    fun oracleRefusesADollarThatMoreOfAnAlternativeFollows() {
+        // Java's matches before a line terminator that ends the text too, which what follows may read: Oracle has no lookahead (#505).
+        // What follows a group that an alternative of ends with it follows it too; and \Z, which Oracle's matches before a \n alone, is as $ is.
+        for (pattern in listOf("a$\\n", "a$\\\\", "(a$)b", "a$(?:\\n)?", "((a$)|b)\\r", "(?:a$|[)|](b))\r", "(?x)a$ # c\n\\r", "a\\Z\\n", "(a\\Z|b)\\r", "((a$|b)|c)\\n", "(a$)*\\r", "(a$|b\\|c)d", "(a$|\\Q)\\E)\\r")) {
+            val written = PatternWriter.written(pattern, PatternWriter.Dialect.ORACLE)
+            assertNull(written.pattern, pattern)
+            assertTrue(written.refusal.orEmpty().contains("with more of the pattern after it"), pattern)
+        }
+        for (pattern in listOf("a$", "(a$)", "a$|b", "(?m)a$", "(a$|b)", "((a$)|b(c))", "(a$|[)\\]](b))", "(?x)a$ # c", "a\\Z", "a\\Z|b", "(a$|b\\|c)", "(a$|[^)])", "(a$|\\Q)\\E)", "(?x)(a$ # ) x\n)")) assertNull(PatternWriter.written(pattern, PatternWriter.Dialect.ORACLE).refusal, pattern)
+    }
+
     @Test
     fun postgres() {
         mapOf(
             "[^a]" to "(?:[^a]|\\n)", "(?i)[^a]+" to "(?i)(?:[^a]|\\n)+", "(?m)[^a]" to "(?m)(?:[^a]|\\n)", "\\bab\\b" to "\\yab\\y", "\\B" to "\\Y",
-            "a$\\n" to "a(?=\\n?\\Z)\\n", "a\\Z\\n" to "a(?=\\n?\\Z)\\n", "\\x61b" to "ab", "\\x{1F600}" to "😀", "\\uD83D\\uDE00" to "😀", "\\x2e" to "\\.",
+            "a$\\n" to "a$END\\n", "a\\Z\\n" to "a$END\\n", "\\x61b" to "ab", "\\x{1F600}" to "😀", "\\uD83D\\uDE00" to "😀", "\\x2e" to "\\.",
             "\\0141" to "a", "\\cI" to "\t", "\\e" to "\u001b", "\\v" to "[\n-\r\u0085 - ]", "\\P{Digit}" to "(?:[^0-9]|\\n)", "(?s)\\P{Digit}" to "(?s)[^0-9]",
             "\\p{Alpha}" to "[a-zA-Z]", "\\R" to "(?:\r\n|[\n-\r\u0085 - ])", "\\Qa.\\E" to "a\\.", "\\Qa." to "a\\.", "\\Q\\E" to "()",
             "[a[bc]]" to "[abc]", "[\\Q]^\\E]" to "[\\]\\^]", "[\\x61-c]" to "[a-c]", "[\\P{Alpha}.]" to "(?:(?:[^a-zA-Z]|\\n)|[.])", "[0-9-z]" to "[0-9\\-z]", "[\\v-]" to "[\u000b\\-]",
