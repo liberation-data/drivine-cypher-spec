@@ -6,7 +6,8 @@ import kotlin.random.Random
 /**
  * The stamp Drivine keeps on a node, so a later save can tell whether the node is as it was when the object was loaded:
  * the property the compiler reads, and the stamp's form, which drivine4j's `org.drivine.model.Stamps` gives and the spec's
- * `marker.yaml` pins. Each library reads a stamp another wrote, so the form is written once, here.
+ * `marker.yaml` pins. Each library reads a stamp another wrote, so the form, and the stamp a save hands back, are written
+ * once, here.
  *
  * A stamp is two tokens of [TOKEN] lower-case hexadecimal digits joined by a colon, as `3fa9c1d27b40e8a6:91d0f4b2c7ee5a13`:
  *
@@ -63,6 +64,31 @@ object Stamps {
      * shape is compared whole.
      */
     fun hasNodeToken(stamp: String): Boolean = stamp.length > TOKEN && stamp[TOKEN] == SEPARATOR
+
+    /**
+     * The stamp a save hands back for a node that now carries [now], to an object that [carried] a stamp when the node was
+     * [found] with one, before the save wrote anything: empty for a node the save made, [NEVER_STAMPED] for one that was
+     * there without a stamp. Each token of [now] is handed back only if what it speaks for was as the object's stamp says:
+     * the node's own data for the node token, its relationships for the links token. Otherwise the object keeps its own
+     * token, so a later save of it that would overwrite what another writer changed is refused as stale.
+     *
+     * An object that carried no stamp is handed the whole stamp of a node the save made. Of a node that was already there
+     * it is handed the node token alone: its lists did not come from the store, so its stamp does not vouch for the node's
+     * relationships, and a save of it that replaces a relationship list is refused until it is loaded.
+     *
+     * This decides when a later save is refused, so a wrong answer is a lost update, or a save refused that isn't stale.
+     * It is drivine4j's, the reference, written here so the libraries decide it alike; `marker.yaml`'s
+     * `nodeStamps.handedBack` pins it.
+     */
+    fun handedBack(carried: String?, found: String, now: String): String {
+        if (carried == null) return if (found.isEmpty()) now else withoutLinks(now)
+        // Found exactly as loaded, whatever shape the stamp had: a stored stamp that is not two tokens is replaced whole,
+        // and the object is handed what replaced it.
+        if (carried == found) return now
+        val node = if (nodeToken(carried) == nodeToken(found)) nodeToken(now) else nodeToken(carried)
+        val links = if (linksToken(carried) == linksToken(found)) linksToken(now) else linksToken(carried)
+        return of(node, links)
+    }
 }
 
 /** The lower-case copies' property names, which the schema specs use and drivine4j's `org.drivine.model.LowerCopies` calls. */
