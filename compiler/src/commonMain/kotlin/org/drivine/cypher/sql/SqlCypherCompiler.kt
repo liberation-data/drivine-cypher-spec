@@ -4667,7 +4667,12 @@ abstract class SqlCypherCompiler(
             patterns(select, listOf(merge.pattern), probingEnds = true)
             val found = select.bound.filterKeys { it !in kinds }
             val before = LinkedHashMap(kinds)
-            val match = listOf("SELECT ${withEntries(ROW, found.map { (variable, value) -> key(variable) to held(value) })} AS item") +
+            // A relationship it finds holds its type beside its id where the statement holds types, as a row a MATCH reads does, so
+            // type() of one it finds and deletes is still its type (drivine4j#968).
+            val entries = found.flatMap { (variable, value) ->
+                listOf(key(variable) to held(value)) + listOfNotNull((value as? Value.Relationship)?.takeIf { holdsTypes }?.let { typeKey(variable) to scalar(it.type) })
+            }
+            val match = listOf("SELECT ${withEntries(ROW, entries)} AS item") +
                 from(select) + listOfNotNull(select.whereClause())
             let(FOUND, "FALSE")
             loop(MATCHED, match.joinToString("\n"), multiline = true) {

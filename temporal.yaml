@@ -2288,6 +2288,76 @@ cases:
         parameters: {l: [{days: 1}]}
         error: true
 
+  - name: "A field a temporal value's kind has none of"
+    description: "A date's fields are those of a date, a localdatetime and a datetime; a time's those of all but a date; the zone's those of a time and a datetime; the epoch's those of a datetime alone; a duration has its own and no other. Neo4j 2026.10.2 fails any other as the statement runs (22N11, 22N15), for a row that reaches it, and gives null of a null. The SQL stores read a date's field of a time off the clock, time('12:31Z').year as 1970, a time's of a date as 0 and the epoch's of a localdatetime, a date and a time, and gave null for the rest (liberation-data/drivine4j#968). One the statement makes of a kind is refused (refusals.yaml, \"A field a temporal value's kind has none of\"). One of a kind only the row tells, read from the store, gives null in a statement that only reads, as a SQL engine may work it out for a row another condition excludes (#455), and fails one that writes, before it writes, as Neo4j fails it."
+    steps:
+      - note: "Neo4j fails it as it runs, and plans it: the SQL stores refuse it."
+        only: [neo4j]
+        cypher: "RETURN time('12:31Z').dayOfQuarter"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN [date('1984-10-11').hour IS NULL, localdatetime('1984-10-11T12:31').epochSeconds IS NULL, duration('P1D').year IS NULL]"
+        error: true
+      - note: "Over no rows, behind a CASE no row takes, and of a null, Neo4j fails none: the SQL stores refuse these too."
+        only: [neo4j]
+        cypher: "MATCH (n:CyNone) RETURN time('12:31Z').dayOfQuarter"
+        rows: []
+      - only: [neo4j]
+        cypher: "UNWIND [1, 2] AS i RETURN CASE WHEN i > 5 THEN date('1984-10-11').hour END"
+        rows: [null, null]
+      - only: [neo4j]
+        cypher: "RETURN [date(null).hour, time(null).year, duration(null).year]"
+        rows: [[null, null, null]]
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyTemporal {id: 'f', d: date('1984-10-11'), t: time('12:31Z'), lt: localtime('12:31'), dt: datetime('1984-10-11T12:31Z'), ldt: localdatetime('1984-10-11T12:31'), du: duration('P1DT1H')})"
+      - note: "Each kind's own fields, read from the store, as before."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'f'}) RETURN [n.d.dayOfQuarter, n.t.hour, n.t.offsetMinutes, n.lt.minute, n.dt.epochSeconds, n.ldt.week, n.du.hours]"
+        rows: [[11, 12, 0, 31, 466345860, 41, 1]]
+      - note: "One of a kind only the row tells: Neo4j fails it."
+        only: [neo4j]
+        cypher: "MATCH (n:CyTemporal {id: 'f'}) RETURN n.t.year"
+        error: true
+      - note: "A SQL store gives null in a statement that only reads (#455). Before, it read 1970, 1, 0, 466345860 and 45060000 off the clock."
+        only: [sql]
+        cypher: "MATCH (n:CyTemporal {id: 'f'}) RETURN [n.t.year, n.t.dayOfQuarter, n.d.hour, n.ldt.epochSeconds, n.lt.epochMillis, n.du.year, n.d.timezone]"
+        rows: [[null, null, null, null, null, null, null]]
+      - note: "In a statement that writes, it fails, as in Neo4j, and writes nothing: a SQL store wrote 1, 0 and 1970."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'f'}) SET n.q = n.t.dayOfQuarter"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'f'}) SET n.q = n.d.hour"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'f'}) SET n.q = n.ldt.epochSeconds"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'f'}) CREATE (:CyTemporal {id: 'g', q: n.lt.year})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'f'}) MERGE (:CyTemporal {id: 'g', q: n.du.year})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'f'}) FOREACH (x IN [n.t.month] | SET n.q = x)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'f'}) WITH n, n.t.year AS y SET n.q = coalesce(y, -1)"
+        error: true
+      - note: "A SQL store deleted the node: the year it gave was null."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'f'}) WHERE n.t.year IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal) WHERE n.id IN ['f', 'g'] RETURN [n.id, n.q]"
+        rows: [["f", null]]
+      - note: "A field it has, written."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'f'}) SET n.q = n.t.hour, n.e = n.dt.epochSeconds RETURN [n.q, n.e]"
+        rows: [[12, 466345860]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'f'}) DETACH DELETE n"
+
   - name: "A temporal value of a list, a number or a truth value"
     description: "Neo4j fails a temporal function of a list, a number or a truth value as the statement runs, as no text and no map of its fields. The SQL stores gave null (drivine-cypher-spec#331); they refuse one the compiler knows by name (refusals.yaml, \"A temporal value of a list, a number or a truth value\"). One only read as the statement runs gives null in a statement that only reads, as Neo4j fails it only for a row its other conditions leave, where a SQL engine orders conditions as it likes, so a failure failed statements Neo4j runs for rows they exclude (#455); in a statement that writes it fails the statement, as Neo4j fails it. Captured from Neo4j 2026.10.2."
     steps:
