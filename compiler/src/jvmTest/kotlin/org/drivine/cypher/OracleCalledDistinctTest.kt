@@ -74,11 +74,26 @@ class OracleCalledDistinctTest {
             "UNWIND [0.0, 1.0] AS z CALL (z) { UNWIND [z / z, z / z] AS y WITH DISTINCT y RETURN count(*) AS c } RETURN z, c",
         ).forEach { cypher ->
             val sql = OracleCypherCompiler("g").compile(cypher, nan).sql
-            assertTrue(" AS d1" in sql, cypher)
+            // Or, kept by its value in a GROUP BY of its items, by a key of its own (drivine-cypher-spec#547).
+            assertTrue(" AS d1" in sql || "RAWTOHEX(UUID())" in sql.substringAfter("GROUP BY"), cypher)
             assertEquals(listOf("NO_MERGE NO_DECORRELATE"), calledHints(sql), cypher)
             // Whether the row is NaN binds no value in a subquery: one so bound beside the DISTINCT read the outer row's
             // values as null on Oracle, hinted or not, as `RETURN DISTINCT z / z AS v` did.
-            assertFalse(Regex("""\) sh\d+\)""").containsMatchIn(sql.lines().single { " AS d1" in it }), cypher)
+            // Kept by its value, where it may be a number, the row's d1 is read again by the query that groups the rows.
+            sql.lines().filter { " AS d1" in it }.forEach { assertFalse(Regex("""\) sh\d+\)""").containsMatchIn(it), cypher) }
+        }
+    }
+
+    @Test
+    fun `a CALL that groups a value that may be a number by its value is not decorrelated either`() {
+        // Its item worked out of its group, a DISTINCT written as a GROUP BY or a group, is told by its text (drivine-cypher-spec#547).
+        listOf(
+            "MATCH (n:K) CALL (n) { MATCH (m:K) WHERE m.i = n.i RETURN DISTINCT m.k AS k } RETURN n.i, k",
+            "MATCH (n:K) CALL (n) { MATCH (m:K) WHERE m.i = n.i RETURN m.k AS k, count(*) AS c } RETURN n.i, k, c",
+        ).forEach { cypher ->
+            val sql = OracleCypherCompiler("g").compile(cypher).sql
+            assertTrue(" IS NOT NULL THEN CASE WHEN MIN(" in sql, cypher)
+            assertEquals(listOf("NO_MERGE NO_DECORRELATE"), calledHints(sql), cypher)
         }
     }
 

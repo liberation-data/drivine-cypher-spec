@@ -46,11 +46,12 @@ class OracleListSortKeyTest {
         val sql = oracle("MATCH (n:A) RETURN n.l AS l ORDER BY l")
         assertEquals(0, declarations(sql), sql)
         // A number by its keys, carried beside it, between its kind and its JSON: its double, and the exact key worked out of its
-        // double's and its NUMBER's columns (drivine-cypher-spec#309).
-        assertTrue(Regex("""ORDER BY DECODE\(JSON_VALUE\((\S+), '\$\.type\(\)'\), .*\), \1k1, CASE WHEN ABS\(\1k2\) .*? ELSE 0 END, \1$""").containsMatchIn(sql), sql)
+        // double's and its NUMBER's columns (drivine-cypher-spec#309); its JSON orders only a value that is no number, its double
+        // null (drivine-cypher-spec#547).
+        assertTrue(Regex("""ORDER BY DECODE\(JSON_VALUE\((\S+), '\$\.type\(\)'\), .*\), \1k1, CASE WHEN ABS\(\1k2\) .*? ELSE 0 END, CASE WHEN \1k1 IS NULL THEN \1 END$""").containsMatchIn(sql), sql)
         val nullable = OracleCypherCompiler("g").compile("UNWIND \$ms AS m RETURN m.l AS l ORDER BY l", mapOf("ms" to listOf(mapOf("l" to listOf(1)), mapOf("l" to null)))).sql
         assertEquals(0, declarations(nullable), nullable)
-        assertTrue(Regex("""ORDER BY DECODE\(JSON_VALUE\((\S+), '\$\.type\(\)'\), .*\), \1k1, CASE WHEN ABS\(\1k2\) .*? ELSE 0 END, NVL\(\1, JSON\('null'\)\)$""").containsMatchIn(nullable), nullable)
+        assertTrue(Regex("""ORDER BY DECODE\(JSON_VALUE\((\S+), '\$\.type\(\)'\), .*\), \1k1, CASE WHEN ABS\(\1k2\) .*? ELSE 0 END, CASE WHEN \1k1 IS NULL THEN NVL\(\1, JSON\('null'\)\) END$""").containsMatchIn(nullable), nullable)
     }
 
     @Test
