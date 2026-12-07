@@ -7172,7 +7172,8 @@ abstract class SqlCypherCompiler(
          * Neo4j refuses it; where the subject's kind is left open, it is compiled as before. An index given as a parameter is of
          * its value's kind ([givenKind]): the statement is compiled for each call, and its SQL is already made by that value, a
          * text read as a property and a number as an item, so one of the other kind would be read as neither. A subject given as
-         * a parameter is of its value's kind too, and a node or a relationship is read as a map (drivine4j#698). The subject's
+         * a parameter is of its value's kind too, a node or a relationship is read as a map, and an item of a list of maps or of
+         * lists is of that kind ([itemKind]) (drivine4j#698). The subject's
          * kind, where it is known, for the read to test no kind as it runs; null where it is left open.
          *
          * A text key of a property of a node or a relationship is refused, as Neo4j refuses it when it plans the statement,

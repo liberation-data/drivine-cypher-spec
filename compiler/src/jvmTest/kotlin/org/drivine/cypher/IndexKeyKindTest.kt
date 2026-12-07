@@ -123,7 +123,9 @@ class IndexKeyKindTest {
         runCatching {
             val compiled = SqliteCypherCompiler("g").compile(cypher, parameters)
             c.prepareStatement(compiled.sql).use { s ->
-                compiled.parameters.values.forEachIndexed { i, v -> s.setObject(i + 1, v) }
+                // SQLite numbers a parameter by where the SQL first names it, not by the order the compiler lists them in.
+                compiled.parameters.entries.sortedBy { Regex("\\$${Regex.escape(it.key)}\\b").find(compiled.sql)?.range?.first ?: Int.MAX_VALUE }
+                    .forEachIndexed { i, (_, v) -> s.setObject(i + 1, v) }
                 s.executeQuery().use { r -> r.next(); r.getString(1) ?: "null" }
             }
         }.getOrElse { e -> "fails: ${e.message}" }
@@ -173,6 +175,10 @@ class IndexKeyKindTest {
         listOf("RETURN \$l[5][0]", "RETURN \$l[-2][0]", "RETURN \$l[\$i][0]").forEach { cypher ->
             assertEquals("null", sqlite(cypher, given), cypher)
         }
+        // An index given reads the item at it, as an index written does.
+        val mixed = mapOf("l" to listOf(mapOf("a" to 1), listOf(5)), "i" to 1)
+        assertEquals("5", sqlite("RETURN \$l[\$i][0]", mixed))
+        compilers.forEach { compiler -> assertThrows<CompilerException> { compiler.compile("RETURN \$l[\$i][0]", mixed + ("i" to 0)) } }
     }
 
     @Test
