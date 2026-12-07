@@ -28,6 +28,41 @@ class TextQueryTest {
         assertEquals(listOf(word("python"), word("rust")), query.excluded)
     }
 
+    // ----- RediSearch, for FalkorDB (liberation-data/drivine4j#666) -----
+
+    @Test
+    fun forRediSearchTheWordsAreQuotedSoUnstemmedAndORedAsLuceneORsThem() {
+        assertEquals("(\"how\" | \"do\" | \"i\" | \"define\" | \"an\" | \"action\")", TextQuery.parse("How do I define an action").redisearch)
+        assertEquals("(\"soup\" | \"kiwi\")", TextQuery.parse("soup OR kiwi").redisearch)
+        assertEquals("(\"soup\" | \"kiwi\")", TextQuery.parse("soup || kiwi").redisearch)
+        assertEquals("(\"kiwi\")", TextQuery.parse("kiwi").redisearch)
+    }
+
+    @Test
+    fun forRediSearchARequiredTermIsANDedAndTheOthersOptionalAndAnExcludedOneFollowsTheRestInParentheses() {
+        assertEquals("(\"kotlin\" \"store\" ~\"graph\") -\"python\" -\"rust\"", TextQuery.parse("+kotlin graph AND store -python NOT rust").redisearch)
+        assertEquals("(\"short\" ~\"graph\")", TextQuery.parse("+short graph").redisearch)
+        assertEquals("(\"graph\") -\"data\"", TextQuery.parse("graph NOT data").redisearch)
+        assertEquals("(\"graph\") -\"data\"", TextQuery.parse("-data graph").redisearch)
+    }
+
+    @Test
+    fun forRediSearchAPhraseIsQuotedWholeAndAPrefixIsTheStartOfAWordAfterTheOthersInOrder() {
+        assertEquals("(\"graph data\" | data* | \"ada\")", TextQuery.parse("\"graph data\" data* name:Ada").redisearch)
+        assertEquals("(\"pn 4471 b\")", TextQuery.parse("PN-4471-B").redisearch)
+        assertEquals("(\"short no\")", TextQuery.parse("\"short no*\"").redisearch)
+        assertEquals("(((\"bowl\" \"of\" sou*) => { \$slop: 0; \$inorder: true; }))", TextQuery.parse("bowl-of-sou*").redisearch)
+        assertEquals("(\"soup\") -kiw*", TextQuery.parse("soup -kiw*").redisearch)
+    }
+
+    @Test
+    fun forRediSearchAnEscapedSignOrQuoteIsTextAndRediSearchsOwnSyntaxIsNeverPassedOn() {
+        assertEquals("(\"soup\" | \"bread\")", TextQuery.parse("soup \\-bread").redisearch)
+        assertEquals("(\"graph\" | \"data\")", TextQuery.parse("\\\"graph data\\\"").redisearch)
+        // RediSearch's operators are punctuation, which is never part of a word: they reach it as gaps between words.
+        assertEquals("(\"a b\" | \"c\" | \"e\")", TextQuery.parse("a|b ~c @d:e").redisearch)
+    }
+
     @Test
     fun aQuotedPhraseIsItsWordsInTurnAStarTheStartOfAWordAndAFieldsWordTheWord() {
         val query = TextQuery.parse("\"graph data\" data* name:Ada")

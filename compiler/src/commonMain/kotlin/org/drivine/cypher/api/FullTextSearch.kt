@@ -124,8 +124,10 @@ data class CatalogLookup(val sql: String, val parameters: Map<String, Any?>)
  * its own projection.
  *
  * On the SQL stores, each node is scored by BM25 (`org.drivine.cypher.search.Bm25`) as Lucene, and so Neo4j, scores it,
- * unless Oracle has an Oracle Text index, which scores by its own measure. On the graph engines, the query is given to the
- * engine's index as it is.
+ * unless Oracle has an Oracle Text index, which scores by its own measure. On Neo4j and Memgraph, the query is given to the
+ * engine's index as it is. On FalkorDB it is read as on the SQL stores and given to its index in RediSearch's syntax
+ * ([TextQuery.redisearch]), so that it finds what Neo4j's does (liberation-data/drivine4j#666), and a query with no word to
+ * look for is refused there too.
  */
 @DrivineInternalApi
 object FullTextSearch {
@@ -134,7 +136,18 @@ object FullTextSearch {
     fun plan(store: SearchStore, graph: GraphOptions, request: SearchRequest): SearchResult {
         require(request.labels.isNotEmpty()) { "A full-text search names the root's labels." }
         require(request.properties.isNotEmpty()) { "A full-text search names the properties its index covers." }
-        if (store.graphEngine) return head(store, request)
+        if (store.graphEngine) {
+            val query = if (store == SearchStore.FALKORDB) {
+                try {
+                    TextQuery.parse(request.query).redisearch
+                } catch (e: IllegalArgumentException) {
+                    return Refusal(e.message ?: e.toString())
+                }
+            } else {
+                request.query
+            }
+            return head(store, request, query)
+        }
         return try {
             val query = TextQuery.parse(request.query)
             val scope = SearchParameters()
@@ -303,25 +316,25 @@ object FullTextSearch {
     // ----- The graph engines: drivine4j's grammars' fullTextSearchHead -----
 
     /**
-     * The search's head on a graph engine: the query as it is, to the engine's full-text index. Neo4j's
+     * The search's head on a graph engine: [query], to the engine's full-text index. Neo4j's
      * `db.index.fulltext.queryNodes` and Memgraph's `text_search.search_all` name the index; FalkorDB's
      * `db.idx.fulltext.queryNodes` names its label, as FalkorDB has no index names. Each name is a Cypher string, escaped
      * whatever it holds ([CypherNames.string]), and each label of the check an identifier ([CypherNames.quoted]).
      */
-    private fun head(store: SearchStore, request: SearchRequest): SearchResult {
+    private fun head(store: SearchStore, request: SearchRequest, query: String): SearchResult {
         val topK = requireNotNull(request.topK) { "A full-text search on ${store.id} gives its topK." }
         val label = request.labels.first()
         // A blank name is none, as drivine4j reads an index annotation that names none (`FullTextIndexResolver`).
         val indexName = request.index.name?.takeUnless { it.isBlank() } ?: "${label}_${request.properties.joinToString("_")}_fulltext"
         val scope = SearchParameters()
-        val query = scope.bound(request.query)
+        val bound = scope.bound(query)
         // A root label beyond the first prunes the hits as a filter does, as drivine4j's `prunedAfterIndex` counts it.
         val limit = scope.bound(indexLimit(topK, request.filtered || request.labels.size > 1))
         val call = when (store) {
-            SearchStore.NEO4J -> "CALL db.index.fulltext.queryNodes(${CypherNames.string(indexName)}, $query, {limit: $limit})"
+            SearchStore.NEO4J -> "CALL db.index.fulltext.queryNodes(${CypherNames.string(indexName)}, $bound, {limit: $limit})"
             // Without a limit, text_search yields its best 1,000 hits and no more; one near Int.MAX_VALUE takes the server down.
-            SearchStore.MEMGRAPH -> "CALL text_search.search_all(${CypherNames.string(indexName)}, $query, {limit: CASE WHEN $limit < $TEXT_SEARCH_LIMIT_CAP THEN $limit ELSE $TEXT_SEARCH_LIMIT_CAP END})"
-            else -> "CALL db.idx.fulltext.queryNodes(${CypherNames.string(label)}, $query)"
+            SearchStore.MEMGRAPH -> "CALL text_search.search_all(${CypherNames.string(indexName)}, $bound, {limit: CASE WHEN $limit < $TEXT_SEARCH_LIMIT_CAP THEN $limit ELSE $TEXT_SEARCH_LIMIT_CAP END})"
+            else -> "CALL db.idx.fulltext.queryNodes(${CypherNames.string(label)}, $bound)"
         }
         return SearchPlan(sql = null, cypher = normalizedHead(call, request.alias, request.scoreAlias, limit, request.labels, label), parameters = scope.bindings())
     }
