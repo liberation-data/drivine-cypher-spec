@@ -170,6 +170,18 @@ class OracleUnionValueKeysTest {
         assertTrue("ELSIF f = FLOOR(f) AND f >= -9223372036854775808 AND f < 9223372036854775808 THEN add(CAST(FLOOR(f / 4294967296) AS NUMBER)" in function, function)
         assertTrue("add('d' || RAWTOHEX(UTL_RAW.CAST_FROM_BINARY_DOUBLE(f)))" in function && "IF n = TRUNC(n) THEN add(n); ELSE num(TO_BINARY_DOUBLE(n)); END IF;" in function, function)
         // Read as extended JSON, never through a NUMBER, and a key past 3,900 bytes hashed.
-        assertTrue("k(JSON_ELEMENT_T.parse(ext(cy_x)));" in function && "DBMS_UTILITY.GET_HASH_VALUE" in function, function)
+        assertTrue("DBMS_UTILITY.GET_HASH_VALUE" in function, function)
+        // Parsed as a list's one item, so a scalar or JSON's null, which JSON_ELEMENT_T.parse refuses (ORA-40587), is keyed too:
+        // a UNION's column may be a map in one query and a number in another. SQL's null is null; an empty map's keys none.
+        assertTrue("k(JSON_ARRAY_T.parse('[' || ext(cy_x) || ']').get(0));" in function && "JSON_ELEMENT_T.parse" !in function, function)
+        assertTrue("IF cy_x IS NULL THEN RETURN NULL; END IF;" in function && "IF v.is_Null THEN add('null');" in function, function)
+        assertTrue("c := CASE WHEN ks IS NULL THEN 0 ELSE ks.COUNT END;" in function, function)
+    }
+
+    @Test
+    fun aUnionOfAMapBesideANumberKeysEachByItsValueKey() {
+        // queries.yaml, "A null in a map and a missing key are one null": the column is a map in one query, a number in the other.
+        val sql = compiler.compile("RETURN {a: 1} AS v UNION RETURN 10 AS v", emptyMap()).sql
+        assertEquals("GROUP BY cy_value_key(u.result)", groupBy(sql), sql)
     }
 }

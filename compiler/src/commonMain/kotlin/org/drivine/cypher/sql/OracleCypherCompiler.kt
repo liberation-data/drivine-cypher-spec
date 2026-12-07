@@ -3826,7 +3826,8 @@ class OracleCypherCompiler(
          * itself and `=` before its value's key, in `{` `}`, so a temporal value's tag is itself. A key past 3,900 bytes is cut:
          * `#`, the length of its text, and two hashes of it, `DBMS_UTILITY.GET_HASH_VALUE` of it 3,900 bytes at a time chained,
          * so a `VARCHAR2` holds it; two values that differ past 3,900 bytes of their text are kept apart unless both hashes
-         * collide. SQL's null is null.
+         * collide. A scalar is keyed as it is in a list, and JSON's null is `null`; SQL's null is null. A map's null is kept,
+         * `{a: null}` apart from `{}`, as SQLite's `drivine_value_key` keeps it.
          */
         internal val VALUE_KEY_FUNCTION = (listOf(
             "FUNCTION $VALUE_KEY(cy_x JSON) RETURN VARCHAR2 IS",
@@ -3942,7 +3943,9 @@ class OracleCypherCompiler(
             "    END;",
             "BEGIN",
             "    IF cy_x IS NULL THEN RETURN NULL; END IF;",
-            "    k(JSON_ELEMENT_T.parse(ext(cy_x)));",
+            // Parsed as the one item of a list: JSON_ELEMENT_T.parse takes no scalar, nor JSON's null (ORA-40587), and a UNION's
+            // column may hold a number in one query and a map in another.
+            "    k(JSON_ARRAY_T.parse('[' || ext(cy_x) || ']').get(0));",
             "    IF NOT cut THEN RETURN b; END IF;",
             "    flush;",
             "    RETURN '#' || m || '.' || h1 || '.' || h2;",
