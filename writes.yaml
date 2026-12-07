@@ -6045,7 +6045,7 @@ cases:
         rows: [1]
 
   - name: "#547's UNION and collect(DISTINCT): numbers by their values"
-    description: "A UNION, in CALL { … } and COUNT { … } too, and collect(DISTINCT …) keep the integer 2^53 once with the float 2^53, but the integer 2^53 + 1 apart from it, and 1.0e200 apart from -1.0e200, as Neo4j does: the first of them is kept. Oracle's JSON, compared through a decimal NUMBER, kept the integer 2^53 apart from the float 2^53, which it reads as 9007199254740993 (drivine-cypher-spec#547). A list or a map holding a double past a decimal's range is kept apart from one holding 0 or the double's negation, and one holding 1 once with one holding 1.0, as Neo4j does; on Oracle such a list or map is still compared as JSON, which keeps [1.0e-200] once with [0] (drivine-cypher-spec#582), and those steps run on the other stores."
+    description: "A UNION, in CALL { … } and COUNT { … } too, and collect(DISTINCT …) keep the integer 2^53 once with the float 2^53, but the integer 2^53 + 1 apart from it, and 1.0e200 apart from -1.0e200, as Neo4j does: the first of them is kept, a float as a float. NaN is kept each time, as it is equal to nothing, and each infinity once. A list or a map holding a double past a decimal's range is kept apart from one holding 0 or the double's negation, and one holding 1 once with one holding 1.0, at any depth, a map's keys in any order, and a list past 4,000 bytes of text too, as Neo4j does. Oracle's JSON, compared through a decimal NUMBER, kept the integer 2^53 apart from the float 2^53, which it reads as 9007199254740993 (drivine-cypher-spec#547), and [1.0e-200] once with [0] (drivine-cypher-spec#582). On Oracle a list or a map holding a whole float from 2^53 is still kept apart from one holding the integer equal to it, as Oracle writes some such floats inexactly (drivine-cypher-spec#582): that step runs on the other stores."
     steps:
       - cypher: "RETURN 9007199254740992 AS k UNION RETURN 9007199254740992.0 AS k"
         note: "The integer 2^53 and the float 2^53, one row"
@@ -6068,46 +6068,75 @@ cases:
         note: "collect(DISTINCT …) of 2^53, its float, and 2^53 + 1"
         rows: [2]
       - cypher: "RETURN [1.0e-200] AS k UNION RETURN [0] AS k"
-        note: "Lists. On Oracle a list or a map is compared as JSON still, through a decimal NUMBER (drivine-cypher-spec#582)"
-        except: [oracle]
+        note: "Lists"
         unordered: true
         rows: [[1.0e-200], [0]]
       - cypher: "RETURN {a: 1.0e200} AS k UNION RETURN {a: -1.0e200} AS k"
-        note: "Maps. On Oracle a list or a map is compared as JSON still, through a decimal NUMBER (drivine-cypher-spec#582)"
-        except: [oracle]
+        note: "Maps"
         unordered: true
         rows: [{a: 1.0e+200}, {a: -1.0e+200}]
       - cypher: "RETURN {a: [1.0e-200]} AS k UNION RETURN {a: [0]} AS k UNION RETURN {a: [0.0]} AS k"
-        note: "Nested, and 0.0 one with 0. On Oracle a list or a map is compared as JSON still, through a decimal NUMBER (drivine-cypher-spec#582)"
-        except: [oracle]
+        note: "Nested, and 0.0 one with 0"
         unordered: true
         rows: [{a: [1.0e-200]}, {a: [0]}]
       - cypher: "CALL { RETURN [1.0e-200] AS k UNION RETURN [0] AS k UNION RETURN [1] AS k UNION RETURN [1.0] AS k } RETURN count(*)"
-        note: "In CALL { … }. On Oracle a list or a map is compared as JSON still, through a decimal NUMBER (drivine-cypher-spec#582)"
-        except: [oracle]
+        note: "In CALL { … }"
         rows: [3]
       - cypher: "CALL { RETURN {a: 1.0e200} AS k UNION RETURN {a: -1.0e200} AS k UNION RETURN {a: 1.0e200} AS k } RETURN count(*)"
-        note: "On Oracle a list or a map is compared as JSON still, through a decimal NUMBER (drivine-cypher-spec#582)"
-        except: [oracle]
         rows: [2]
       - cypher: "RETURN COUNT { RETURN [1.0e-200] AS k UNION RETURN [0] AS k }"
-        note: "In COUNT { … }. On Oracle a list or a map is compared as JSON still, through a decimal NUMBER (drivine-cypher-spec#582)"
-        except: [oracle]
+        note: "In COUNT { … }"
         rows: [2]
       - cypher: "UNWIND [[1.0e-200], [0], [1], [1.0]] AS l RETURN size(collect(DISTINCT l))"
-        note: "collect(DISTINCT …) of lists. On Oracle a list or a map is compared as JSON still, through a decimal NUMBER (drivine-cypher-spec#582)"
-        except: [oracle]
+        note: "collect(DISTINCT …) of lists"
         rows: [3]
       - cypher: "UNWIND [[1.0e-200], [0], [1], [1.0]] AS l RETURN collect(DISTINCT l)"
-        note: "On Oracle a list or a map is compared as JSON still, through a decimal NUMBER (drivine-cypher-spec#582)"
-        except: [oracle]
         rows: [[[1.0e-200], [0], [1]]]
       - cypher: "UNWIND [{a: 1.0e200}, {a: -1.0e200}, {a: 1.0e200}] AS m RETURN size(collect(DISTINCT m))"
-        note: "collect(DISTINCT …) of maps. On Oracle a list or a map is compared as JSON still, through a decimal NUMBER (drivine-cypher-spec#582)"
-        except: [oracle]
+        note: "collect(DISTINCT …) of maps"
         rows: [2]
+      - cypher: "RETURN 1.0 AS k UNION RETURN 3 AS k"
+        note: "A float that is a whole number, alone, stays a float"
+        unordered: true
+        rows: [1.0, 3]
+      - cypher: "RETURN 1.0 AS k UNION RETURN 1 AS k"
+        note: "The float first, the float kept"
+        rows: [1.0]
+      - cypher: "RETURN -9007199254740992 AS k UNION RETURN -9007199254740992.0 AS k"
+        note: "-2^53 and its float, one row"
+        rows: [-9007199254740992]
+      - cypher: "CALL { RETURN -9007199254740993 AS k UNION RETURN -9007199254740992.0 AS k } RETURN count(*)"
+        note: "-(2^53 + 1), whose double is -2^53, apart from the float -2^53"
+        rows: [2]
+      - cypher: "RETURN 0.0 / 0.0 AS k UNION RETURN 1.0 / 0.0 AS k UNION RETURN -1.0 / 0.0 AS k UNION RETURN 0.0 / 0.0 AS k UNION RETURN 1.0 / 0.0 AS k UNION RETURN -1.0 / 0.0 AS k"
+        note: "NaN each time, each infinity once (drivine4j#688)"
+        only: [neo4j, sql]
+        unordered: true
+        rows: [{$float: "NaN"}, {$float: "Infinity"}, {$float: "-Infinity"}, {$float: "NaN"}]
+      - cypher: "UNWIND [0.0 / 0.0, 1.0 / 0.0, -1.0 / 0.0] AS x RETURN x AS k UNION UNWIND [0.0 / 0.0, 1.0 / 0.0, -1.0 / 0.0, 1.0] AS y RETURN y AS k"
+        note: "So of a value of a kind the statement doesn't know"
+        only: [neo4j, sql]
+        unordered: true
+        rows: [{$float: "NaN"}, {$float: "Infinity"}, {$float: "-Infinity"}, {$float: "NaN"}, 1.0]
+      - cypher: "RETURN [[1], {a: [0]}] AS k UNION RETURN [[1.0], {a: [0.0]}] AS k UNION RETURN [[1], {a: [1.0e-200]}] AS k"
+        note: "Lists and maps nested in a list"
+        unordered: true
+        rows: [[[1], {a: [0]}], [[1], {a: [1.0e-200]}]]
+      - cypher: "RETURN {a: 1, b: [2]} AS k UNION RETURN {b: [2.0], a: 1.0} AS k UNION RETURN {b: [-2], a: 1} AS k"
+        note: "A map's keys in another order"
+        unordered: true
+        rows: [{a: 1, b: [2]}, {a: 1, b: [-2]}]
+      - cypher: "UNWIND [{a: 1, b: 2}, {b: 2.0, a: 1.0}, {a: 1, b: -2}] AS m RETURN collect(DISTINCT m)"
+        rows: [[{a: 1, b: 2}, {a: 1, b: -2}]]
+      - cypher: "RETURN COUNT { RETURN range(1, 1200) AS k UNION RETURN [x IN range(1, 1200) | toFloat(x)] AS k }"
+        note: "A list whose text is past 4,000 bytes, and the same of floats, one row"
+        rows: [1]
+      - cypher: "CALL { RETURN range(1, 1200) AS k UNION RETURN [x IN range(1, 1200) | toFloat(x)] AS k UNION RETURN range(2, 1201) AS k } RETURN count(*)"
+        rows: [2]
+      - cypher: "UNWIND [range(1, 1200), [x IN range(1, 1200) | toFloat(x)], range(2, 1201), [x IN range(1, 1200) | x * 1.0e-200]] AS l RETURN size(collect(DISTINCT l))"
+        rows: [3]
       - cypher: "CALL { RETURN [9007199254740992] AS k UNION RETURN [9007199254740992.0] AS k UNION RETURN [9007199254740993] AS k } RETURN count(*)"
-        note: "A list holding 2^53, its float, and 2^53 + 1. On Oracle a list or a map is compared as JSON still, through a decimal NUMBER (drivine-cypher-spec#582)"
+        note: "A list holding 2^53, its float, and 2^53 + 1. On Oracle a list holding a whole float from 2^53 is kept apart from one holding the integer equal to it, as Oracle writes the float 2^53 as 9007199254740993 (drivine-cypher-spec#582)"
         except: [oracle]
         rows: [2]
 
