@@ -5732,12 +5732,32 @@ cases:
         note: "count of distinct doubles"
         rows: [6]
       - cypher: "MATCH (n:CyWrite) WHERE n.i IN [1, 2, 6, 7] RETURN n.k AS k, count(*) AS c ORDER BY k"
-        note: "grouped by a double. Oracle groups a number as JSON, through a decimal NUMBER, so 1e200 with -1e200 and 1e-200 with 1e-140 (drivine-cypher-spec#547)."
-        except: [oracle]
+        note: "grouped by a double, which Oracle's JSON, compared through a decimal NUMBER, grouped 1e200 with -1e200 and 1e-200 with 1e-140 (drivine-cypher-spec#547)"
         rows: [[-1.0e+200, 1], [1.0e-200, 1], [1.0e-140, 1], [1.0e+200, 1]]
 
+  - name: "Numbers past a decimal number's range, kept distinct and grouped"
+    description: "DISTINCT and grouping keep 1e200, -1e200 and 1e300 apart, and 1e-200, 1e-140 and 0, which Oracle's JSON, compared through a decimal NUMBER, found equal (drivine-cypher-spec#547)."
+    steps:
+      - cypher: "CREATE (:CyWrite {i: 1, k: 1.0e200}), (:CyWrite {i: 2, k: -1.0e200}), (:CyWrite {i: 3, k: 1.0e300}), (:CyWrite {i: 4, k: 1.0e-200}), (:CyWrite {i: 5, k: 1.0e-140}), (:CyWrite {i: 6, k: 0}), (:CyWrite {i: 7, k: 1.0e200})"
+        rows: []
+      - cypher: "MATCH (n:CyWrite) RETURN DISTINCT n.k AS k ORDER BY k"
+        note: "RETURN DISTINCT, the second 1e200 kept once"
+        rows: [-1.0e+200, 0, 1.0e-200, 1.0e-140, 1.0e+200, 1.0e+300]
+      - cypher: "MATCH (n:CyWrite) WITH DISTINCT n.k AS k RETURN k ORDER BY k"
+        note: "WITH DISTINCT"
+        rows: [-1.0e+200, 0, 1.0e-200, 1.0e-140, 1.0e+200, 1.0e+300]
+      - cypher: "MATCH (n:CyWrite) WITH DISTINCT n.k AS k RETURN count(*)"
+        note: "WITH DISTINCT, counted"
+        rows: [6]
+      - cypher: "UNWIND [1.0e200, -1.0e200, 1.0e300, 1.0e-200, 1.0e-140, 0, 1.0e200] AS x RETURN DISTINCT x ORDER BY x"
+        note: "RETURN DISTINCT of an unwound list"
+        rows: [-1.0e+200, 0, 1.0e-200, 1.0e-140, 1.0e+200, 1.0e+300]
+      - cypher: "MATCH (n:CyWrite) RETURN n.k AS k, count(*) AS c ORDER BY k"
+        note: "grouped, each counted"
+        rows: [[-1.0e+200, 1], [0, 1], [1.0e-200, 1], [1.0e-140, 1], [1.0e+200, 2], [1.0e+300, 1]]
+
   - name: "An integer and a float near 2^53, compared exactly"
-    description: "A whole number and a float compare by their exact values, not as doubles: the integer 2^53 + 1 is not the float 2^53, and the float 2^53 is the integer 2^53 (drivine-cypher-spec#309)."
+    description: "A whole number and a float compare by their exact values, not as doubles: the integer 2^53 + 1 is not the float 2^53, and the float 2^53 is the integer 2^53, as they are ordered, grouped and kept distinct, and as min, max and count(DISTINCT) take them (drivine-cypher-spec#309, #547)."
     steps:
       - cypher: "CREATE (:CyWrite {i: 1, k: 9007199254740993}), (:CyWrite {i: 2, k: 9007199254740992.0}), (:CyWrite {i: 3, k: 9007199254740992}), (:CyWrite {i: 4, k: 9007199254740994.0})"
         rows: []
@@ -5819,6 +5839,64 @@ cases:
         note: "IN a given list of the integer 2^53 + 1, exactly"
         parameters: {l: [9007199254740993]}
         rows: [1]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i IN [1, 2] RETURN min(n.k), max(n.k)"
+        note: "min and max of the integer 2^53 + 1 and the float 2^53 it rounds to, exactly (drivine-cypher-spec#547)"
+        rows: [[9.007199254740992e+15, 9007199254740993]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i ORDER BY n.k, n.i"
+        note: "ordered exactly, the float 2^53 before the integer 2^53 + 1, and tied with the integer 2^53"
+        rows: [2, 3, 1, 4]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i ORDER BY n.k DESC, n.i"
+        note: "ordered exactly, descending"
+        rows: [4, 1, 2, 3]
+      - cypher: "CREATE (:CyWrite {i: 5, k: 9007199254740994})"
+        rows: []
+      - cypher: "MATCH (n:CyWrite) RETURN count(DISTINCT n.k)"
+        note: "the integer 2^53 + 2 and the float of it counted once, as are the integer and the float 2^53 (drivine-cypher-spec#547)"
+        rows: [3]
+      - cypher: "UNWIND [9007199254740994, 9007199254740994.0, 9007199254740993] AS x RETURN count(DISTINCT x)"
+        note: "count(DISTINCT) of an unwound integer 2^53 + 2 and the float of it, exactly"
+        rows: [2]
+      - cypher: "MATCH (n:CyWrite) WITH n.k AS k, min(n.i) AS i, count(*) AS c RETURN i, c ORDER BY i"
+        note: "grouped exactly: the integer 2^53 + 1 alone, the float and the integer 2^53 one group, and the float and the integer 2^53 + 2 another (drivine-cypher-spec#547)"
+        rows: [[1, 1], [2, 2], [4, 2]]
+      - cypher: "MATCH (n:CyWrite) WITH DISTINCT n.k AS k RETURN count(*)"
+        note: "kept DISTINCT exactly, as grouped"
+        rows: [3]
+
+  - name: "An integer and a float below -2^53 and near 2^63, compared exactly"
+    description: "The negative side of 2^53, and the edge of a Cypher integer, as they are ordered, and as min, max and count(DISTINCT) take them: the integer -(2^53 + 1) is below the float -2^53, which is the integer -2^53, and the largest integer, 2^63 - 1, is below the float 2^63 it rounds to, as the smallest but one is above the float -2^63 (drivine-cypher-spec#547)."
+    steps:
+      - cypher: "CREATE (:CyWrite {i: 1, k: -9007199254740993}), (:CyWrite {i: 2, k: -9007199254740992.0}), (:CyWrite {i: 3, k: -9007199254740992}), (:CyWrite {i: 4, k: 9223372036854775807}), (:CyWrite {i: 5, k: 9.223372036854775807e18}), (:CyWrite {i: 6, k: -9223372036854775807}), (:CyWrite {i: 7, k: -9.223372036854775808e18})"
+        rows: []
+      - cypher: "MATCH (n:CyWrite) RETURN n.i ORDER BY n.k, n.i"
+        note: "ordered exactly: the float -2^63, the integer above it, the integer -(2^53 + 1), the float and the integer -2^53 tied, then the integer 2^63 - 1 before the float 2^63"
+        rows: [7, 6, 1, 2, 3, 4, 5]
+      - cypher: "MATCH (n:CyWrite) RETURN n.i ORDER BY n.k DESC, n.i"
+        note: "ordered exactly, descending"
+        rows: [5, 4, 2, 3, 1, 6, 7]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i IN [1, 2] RETURN min(n.k), max(n.k)"
+        note: "min and max of the integer -(2^53 + 1) and the float -2^53, exactly"
+        rows: [[-9007199254740993, -9.007199254740992e+15]]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i IN [4, 5] RETURN min(n.k), max(n.k)"
+        note: "min and max of the integer 2^63 - 1 and the float 2^63, exactly"
+        rows: [[9223372036854775807, 9.223372036854776e+18]]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i IN [6, 7] RETURN min(n.k), max(n.k)"
+        note: "min and max of the integer -(2^63 - 1) and the float -2^63, exactly"
+        rows: [[-9.223372036854776e+18, -9223372036854775807]]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i <= 3 RETURN count(DISTINCT n.k)"
+        note: "the float and the integer -2^53 counted once, and the integer below them apart"
+        rows: [2]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i IN [4, 5] RETURN count(DISTINCT n.k)"
+        note: "the integer 2^63 - 1 and the float 2^63 counted apart, as they are ordered apart"
+        only: [sql]
+        rows: [2]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i IN [4, 5] RETURN count(DISTINCT n.k)"
+        note: "Neo4j counts the integer 2^63 - 1 and the float 2^63 once, though it orders them apart: its equality of an integer and a float casts the float to an integer, which stops at 2^63 - 1"
+        only: [neo4j]
+        rows: [1]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i IN [6, 7] RETURN count(DISTINCT n.k)"
+        note: "the integer -(2^63 - 1) and the float -2^63 counted apart"
+        rows: [2]
 
   - name: "NaN compared, ordered and counted"
     description: "NaN is equal to nothing and is ordered against nothing; it sorts after every number, max() is NaN, and two are counted apart. Only where a write may store NaN: Postgres and SQLite refuse it (drivine-cypher-spec#309)."
