@@ -30,8 +30,9 @@ import org.drivine.cypher.store.schema.SqlText
  * starts from every node that meets what the node walked from meets of its own, and carries the node
  * it started from.
  *
- * @param nullsEqualStored whether two values that may hold a null are compared by the function the store keeps
- * beside the graph's tables, [nullsEqualName]: see [nullsEqual].
+ * @param nullsEqualStored whether two values that may hold a null, and two lists or maps JSON finds equal where either holds
+ * a double, are compared by the function the store keeps beside the graph's tables, [nullsEqualName]: see [nullsEqual] and
+ * [containersEqual].
  * @param eraStored whether a text or a timestamp whose year may be BC is renumbered by the functions the store keeps beside
  * the graph's tables, [eraName] and [eraDateName]: see [OracleTemporalSql.era].
  * @param temporalArithmeticStored whether `+`, `-`, `*` and `/` of a temporal value read from the store are worked out by the
@@ -713,7 +714,8 @@ class OracleCypherCompiler(
      * [jsonEquals], but where [given] is a number, a truth value, or a text of 1 to 4,000 bytes, which is read as a `VARCHAR2`:
      * then only the other side is tested (see [oneSided]), and beside a value the statement writes (see [written]), neither. A
      * property read from the store is not null as JSON, and so needs no test of its own. Where [given] is or holds NaN, as
-     * [jsonEquals] (#409). A number given is compared by its keys ([numbersEqual]), a text or a truth value as JSON.
+     * [jsonEquals] (#409). A number given is compared by its keys ([numbersEqual]), a text or a truth value as JSON, and a list
+     * or a map as [containersEqual] compares it, in a statement that writes and a `reduce()`'s step too.
      */
     override fun givenEquals(x: String, y: String, given: Any): String {
         if (holdsNonFinite(given, encoder, Double::isNaN)) return jsonEquals(x, y)
@@ -726,12 +728,16 @@ class OracleCypherCompiler(
         // A number by its keys (see numbersEqual), and a text or a truth value as JSON, which compares them as Cypher does.
         val equal = if (given is Number) { a: String, b: String -> if (decimalExact(a) && decimalExact(b)) "$a = $b" else numbersEqual(a, b, small(given), containers = false) }
             else { a: String, b: String -> "$a = $b" }
-        if (asJson) return equal(x, y)
+        val container = given is List<*> || given is Map<*, *>
+        if (asJson && !container) return equal(x, y)
         if (!readShort(given)) {
             // A list or a map given whose numbers are all integers holds no double: it is not tested for one ([containersEqual]).
             if (integral(given)) givenIntegral += y
             try {
-                return jsonEquals(x, y, oneNaNFree = false, numbers = false, containers = given is List<*> || given is Map<*, *>)
+                // In a statement that writes and a reduce()'s step, as JSON, or by the store's function where JSON finds the two
+                // equal and either holds a double, as beside a list or a map the statement writes (spec#537).
+                return if (asJson) containersEqual(x, y, scalars = false)
+                else jsonEquals(x, y, oneNaNFree = false, numbers = false, containers = container)
             } finally {
                 givenIntegral -= y
             }
@@ -1232,23 +1238,44 @@ class OracleCypherCompiler(
      * where Cypher does: a number it finds unequal to another differs from it in its decimal, so in its double too, and two of
      * one kind are otherwise compared as Cypher compares them (`1` and `1.0`, `-0.0` and `0` are equal). Where JSON finds them
      * equal and neither holds a double, its answer is exact, as every number in them is a decimal; where one does (extended
-     * JSON writes it as `{"${'$'}numberDouble": …}`), by [VALUES_EQUAL], a function the query declares, which walks the two and
-     * compares each pair of numbers by its double and exact key, as [numbersEqual] does, and is null where a pair holds a null
-     * and none differs. So the function runs only for two values JSON finds equal that hold a double. A value the statement
-     * writes of literals alone, with no float, holds none, and is not tested for it.
+     * JSON writes it as `{"${'$'}numberDouble": …}`), by the function the store keeps, or where it keeps none by the same,
+     * [NULLS_EQUAL], the query declares ([walkedEqual]): it walks the two and compares each pair of
+     * numbers by its double and exact key, as [numbersEqual] does, and is null where a pair holds a null and none differs. So
+     * the function runs only for two values JSON finds equal that hold a double. A value the statement writes of literals
+     * alone, with no float, holds none, and is not tested for it.
      *
-     * Not in a statement that writes, nor in the step of a `reduce()` ([asJson]), whose queries call no function the query
-     * declares, nor in a fragment, whose SQL the library writes and declares none in: there two such values are compared as
-     * JSON alone, as before.
+     * In a statement that writes, and in the step of a `reduce()` ([asJson]), whose queries call no function the query
+     * declares, by the store's alone (spec#537), and null where a side that may hold a double is SQL's null, which no caller
+     * there tests for first; where the store has none there, and in a fragment, whose SQL the library writes and declares none
+     * in, as JSON alone, as before.
      */
     private fun containersEqual(x: String, y: String, scalars: Boolean): String {
-        if (asJson || fragmentary) return "$x = $y"
-        val tests = listOf(x, y).filter { !doubleFree(it) }.map(::holdsDouble)
-        if (tests.isEmpty()) return "$x = $y"
-        declare(valuesEqualFunction(VALUES_EQUAL))
+        if (fragmentary || asJson && !nullsEqualStored) return "$x = $y"
+        val tested = listOf(x, y).filter { !doubleFree(it) }
+        if (tested.isEmpty()) return "$x = $y"
+        val walked = walkedEqual(x, y)
+        // In a write and a reduce()'s step no caller tests a side for SQL's null first, as a property that isn't there is: null,
+        // as JSON gives, where the test for a double, null too, fell through to TRUE (`n.none IN $p`, `n.none = $p`).
+        val unknown = if (asJson) "WHEN ${tested.joinToString(" OR ") { "$it IS NULL" }} THEN NULL " else ""
         // Two equal values of one kind, as no list or map is, hold no double where JSON compares them (see numbersEqual).
         val scalar = if (scalars) "WHEN ${kind(x)} NOT IN ('array', 'object') THEN TRUE " else ""
-        return "CASE WHEN NOT ($x = $y) THEN FALSE ${scalar}WHEN ${tests.joinToString(" OR ")} THEN ($VALUES_EQUAL($x, $y) = 1) ELSE TRUE END"
+        return "CASE WHEN NOT ($x = $y) THEN FALSE $unknown${scalar}WHEN ${tested.joinToString(" OR ") { holdsDouble(it) }} THEN $walked ELSE TRUE END"
+    }
+
+    /**
+     * [x] and [y] walked by [nullsEqualFunction], which compares their numbers as Cypher does: the store's ([nullsEqualName])
+     * where it has it, the one a statement that writes and the step of a `reduce()` ([asJson]) can call, as their queries call
+     * no function the query declares (spec#537); where it has none, the same, [NULLS_EQUAL], the query declares, once however
+     * often it is called, and again where a compile only to see gave its declaration back. 1 where they are equal, 0 where
+     * they differ, null where a pair holds a null and none differs, compared with 1.
+     */
+    private fun walkedEqual(x: String, y: String): String {
+        if (nullsEqualStored) {
+            callsStoredNullsEqual = true
+            return "($storedNullsEqual($x, $y) = 1)"
+        }
+        declare(nullsEqualFunction(NULLS_EQUAL))
+        return "($NULLS_EQUAL($x, $y) = 1)"
     }
 
     /** Whether the JSON [json] is or holds a double, by its text as extended JSON writes it: see [containersEqual]. */
@@ -2234,31 +2261,12 @@ class OracleCypherCompiler(
      * do a `reduce`'s step's, so there two equal as JSON are null and any other two false, as before null was compared item
      * by item: `[null] = [1]` is false there, where Cypher's is null. Two of different kinds, a list beside a map or a
      * number, are false before either is walked: one that holds a null is a list or a map, and the function parses each
-     * as one, which a number, a text or a truth value fails with ORA-40587 (drivine4j#518). Where either holds a double, outside
-     * a write and a `reduce`'s step, the two are walked by [VALUES_EQUAL] instead, which compares their numbers as Cypher does:
-     * the store's function reads each number as a decimal `NUMBER` (#315, and spec#537 for the store's own).
+     * as one, which a number, a text or a truth value fails with ORA-40587 (drivine4j#518). The function compares their numbers
+     * as Cypher does, by their doubles and exact keys, where the store's made before spec#537 read each as a decimal `NUMBER` (#315).
      */
     override fun nullsEqual(x: String, y: String, equals: (String, String) -> String): String {
-        if (!nullsEqualStored && (procedural || folding)) return "CASE WHEN ${equals(x, y)} THEN NULL ELSE FALSE END"
-        val walked = if (nullsEqualStored) {
-            callsStoredNullsEqual = true
-            "($storedNullsEqual($x, $y) = 1)"
-        } else {
-            // Declared once, however often it is called; and again where a compile only to see gave its declaration back.
-            declare(nullsEqualFunction(NULLS_EQUAL))
-            "($NULLS_EQUAL($x, $y) = 1)"
-        }.let { walked ->
-            // Either holding a double, by the query's own function, which compares numbers as Cypher does (#315): the store's
-            // reads each as a decimal NUMBER, so `[1.0e-200, null] = [0, null]` was null, where Cypher's is false. Not in a
-            // statement that writes, nor in a reduce()'s step, whose queries call no function the query declares: there the
-            // store's (spec#537).
-            val tests = listOf(x, y).filter { !doubleFree(it) }.map(::holdsDouble)
-            if (asJson || fragmentary || tests.isEmpty()) walked
-            else {
-                declare(valuesEqualFunction(VALUES_EQUAL))
-                "CASE WHEN ${tests.joinToString(" OR ")} THEN ($VALUES_EQUAL($x, $y) = 1) ELSE $walked END"
-            }
-        }
+        if (!nullsEqualStored && asJson) return "CASE WHEN ${equals(x, y)} THEN NULL ELSE FALSE END"
+        val walked = walkedEqual(x, y)
         fun text(json: String) = "JSON_SERIALIZE($json RETURNING VARCHAR2(4000) NULL ON ERROR)"
         // Two of one text that hold NaN are not equal where it is: the pair it is in is not (#409).
         return "CASE WHEN ${text(x)} = ${text(y)} AND ${holdsNaN(x)} THEN FALSE WHEN ${text(x)} = ${text(y)} THEN NULL WHEN ${kind(x)} <> ${kind(y)} THEN FALSE ELSE $walked END"
@@ -3543,15 +3551,12 @@ class OracleCypherCompiler(
         /** The name a query that works out a temporal value's sort key, on a store that keeps no function for it, declares its own by. */
         private const val TEMPORAL_KEY = "cy_temporal_key"
 
-        /** The function a query declares that compares two lists or maps, their numbers as Cypher compares them: see [containersEqual]. */
-        private const val VALUES_EQUAL = "cy_values_equal"
-
         /** The key extended JSON writes a double under, `{"${'$'}numberDouble": …}`, as a text: see [holdsDouble]. */
         private const val EXTENDED_DOUBLE = "\"\$numberDouble\""
 
         /**
          * A double as extended JSON writes it, `{"${'$'}numberDouble":1E-200}`, its member a JSON number (NaN and the infinities are
-         * texts), as an Oracle regular expression whose group 1 is the number's text: see [valuesEqualFunction].
+         * texts), as an Oracle regular expression whose group 1 is the number's text: see [nullsEqualFunction].
          */
         internal const val DOUBLE_MEMBER = "\\{\"\\\$numberDouble\":\\s*(-?[0-9][0-9.Ee+-]*)\\s*\\}"
 
@@ -3762,7 +3767,7 @@ class OracleCypherCompiler(
          * The lines of `ext`, a function nested in a declared one: the value as extended JSON writes it, a double
          * `{"${'$'}numberDouble": 1E-200}`, its member a JSON number, made a text, `{"${'$'}numberDouble": "1E-200"}`, as NaN's
          * "Nan" and the infinities' "Inf" and "-Inf" are. Parsed as a number, the member would be read through a NUMBER, where
-         * 1E-200 is 0 (#315). No text holds the pattern: its quotes are escaped. [valuesEqualFunction], [listOrderFunction] and
+         * 1E-200 is 0 (#315). No text holds the pattern: its quotes are escaped. [nullsEqualFunction], [listOrderFunction] and
          * [LIST_KEY] parse a value's text through it, never as `JSON_SERIALIZE` writes it.
          */
         private fun extendedText() = listOf(
@@ -3871,84 +3876,21 @@ class OracleCypherCompiler(
         )).joinToString("\n")
 
         /**
-         * The function [name], which compares two JSON values as Cypher compares values that may hold a null: 1 where
-         * they are equal, 0 where they differ, and null where a pair of their items holds a null and no pair differs. It
-         * walks the two together with `JSON_ELEMENT_T`, list item by list item and map key by map key, at any depth. A
-         * query declares it with `WITH FUNCTION`; the store keeps it, made with the graph, as `CREATE OR REPLACE` of the same
-         * text (see `OracleGraph`), which Drivine for TypeScript and for Python make byte for byte alike.
-         *
-         * The store's copy is part of the store layout the three libraries share (see AGENTS.md): it is
-         * `CREATE OR REPLACE ` and this text with [name] as [nullsEqualName] gives it, the graph's name as written and then
-         * `_nulls_equal`, its lines joined by `\n` with no newline after the last (the `//` comment below is not in it).
-         * Changing a byte of it changes the layout for all three, so it changes in all three together.
-         */
-        @DrivineInternalApi
-        fun nullsEqualFunction(name: String): String = listOf(
-            "FUNCTION $name(cy_x JSON, cy_y JSON) RETURN NUMBER IS",
-            "    FUNCTION eq(a JSON_ELEMENT_T, b JSON_ELEMENT_T) RETURN NUMBER IS",
-            "        r NUMBER := 1;",
-            "        e NUMBER;",
-            "        la JSON_ARRAY_T;",
-            "        lb JSON_ARRAY_T;",
-            "        oa JSON_OBJECT_T;",
-            "        ob JSON_OBJECT_T;",
-            "        ks JSON_KEY_LIST;",
-            "        too_long EXCEPTION;",
-            "        PRAGMA EXCEPTION_INIT(too_long, -40478);",
-            "    BEGIN",
-            "        IF a.is_Null OR b.is_Null THEN RETURN NULL; END IF;",
-            "        IF a.is_Array AND b.is_Array THEN",
-            "            la := TREAT(a AS JSON_ARRAY_T);",
-            "            lb := TREAT(b AS JSON_ARRAY_T);",
-            "            IF la.get_Size <> lb.get_Size THEN RETURN 0; END IF;",
-            "            FOR i IN 0 .. la.get_Size - 1 LOOP",
-            "                e := eq(la.get(i), lb.get(i));",
-            "                IF e = 0 THEN RETURN 0; END IF;",
-            "                IF e IS NULL THEN r := NULL; END IF;",
-            "            END LOOP;",
-            "            RETURN r;",
-            "        END IF;",
-            "        IF a.is_Object AND b.is_Object THEN",
-            "            oa := TREAT(a AS JSON_OBJECT_T);",
-            "            ob := TREAT(b AS JSON_OBJECT_T);",
-            "            IF oa.get_Size <> ob.get_Size THEN RETURN 0; END IF;",
-            "            ks := oa.get_Keys;",
-            "            FOR i IN 1 .. ks.COUNT LOOP",
-            "                IF NOT ob.has(ks(i)) THEN RETURN 0; END IF;",
-            "                e := eq(oa.get(ks(i)), ob.get(ks(i)));",
-            "                IF e = 0 THEN RETURN 0; END IF;",
-            "                IF e IS NULL THEN r := NULL; END IF;",
-            "            END LOOP;",
-            "            RETURN r;",
-            "        END IF;",
-            "        IF a.is_Number AND b.is_Number THEN RETURN CASE WHEN a.to_Number = b.to_Number THEN 1 ELSE 0 END; END IF;",
-            // As VARCHAR2s, about 3.5 times as fast as CLOBs; as CLOBs where one is past 32 KB, which to_String
-            // raises on (ORA-40478).
-            "        IF a.is_String AND b.is_String THEN",
-            "            BEGIN",
-            "                RETURN CASE WHEN a.to_String = b.to_String THEN 1 ELSE 0 END;",
-            "            EXCEPTION WHEN too_long THEN",
-            "                RETURN CASE WHEN DBMS_LOB.COMPARE(a.to_Clob, b.to_Clob) = 0 THEN 1 ELSE 0 END;",
-            "            END;",
-            "        END IF;",
-            "        IF a.is_Boolean AND b.is_Boolean THEN RETURN CASE WHEN a.to_Boolean = b.to_Boolean THEN 1 ELSE 0 END; END IF;",
-            "        RETURN 0;",
-            "    END;",
-            "BEGIN",
-            "    RETURN eq(JSON_ELEMENT_T.parse(JSON_SERIALIZE(cy_x RETURNING CLOB)), JSON_ELEMENT_T.parse(JSON_SERIALIZE(cy_y RETURNING CLOB)));",
-            "END;",
-        ).joinToString("\n")
-
-        /**
-         * The function [name], which compares two JSON values as Cypher compares them (#315): 1 where they are equal, 0 where
-         * they differ, and null where a pair of their items holds a null and no pair differs, as [nullsEqualFunction]'s does,
+         * The function [name], which compares two JSON values as Cypher compares them, values that may hold a null too (#315):
+         * 1 where they are equal, 0 where they differ, and null where a pair of their items holds a null and no pair differs,
          * walking the two together with `JSON_ELEMENT_T` at any depth. They are read as extended JSON, as [listOrderFunction]
          * reads them, so a double is one: two numbers are compared by their doubles, NaN equal to none, and where the doubles are
          * equal, an integer past 2^53, held as a `NUMBER`, by what tells it from its double, worked out exactly
-         * (`OracleSql.wholeNumber`), as [numbersEqual] compares two; two `NUMBER`s as they are, which is exact. A query declares
-         * it with `WITH FUNCTION`; the store keeps none.
+         * (`OracleSql.wholeNumber`), as [numbersEqual] compares two; two `NUMBER`s as they are, which is exact. An empty text
+         * is one, where `VARCHAR2` reads it as null. The store's read each number as a decimal `NUMBER`, which holds no double
+         * nearer 0 than 1e-130 or past 1e126, so `[1.0e-200, null] = [0, null]` was null where Cypher's is false (spec#537).
+         *
+         * A query declares it with `WITH FUNCTION` where the store has none; the store keeps it, made with the graph
+         * ([org.drivine.cypher.store.ddl.OracleDdl.functions]), which each library runs from the module, and which is made
+         * again where its body has changed (its version, `-- drivine:<hash>`), so a store made before this compares so too.
          */
-        internal fun valuesEqualFunction(name: String): String = (listOf(
+        @DrivineInternalApi
+        fun nullsEqualFunction(name: String): String = (listOf(
             "FUNCTION $name(cy_x JSON, cy_y JSON) RETURN NUMBER IS",
         ) + extendedText() + listOf(
             // The double, read from the text its member holds (see ext), NaN "Nan" and the infinities "Inf" and "-Inf"; null for any other value.
@@ -4016,7 +3958,7 @@ class OracleCypherCompiler(
             "            END LOOP;",
             "            RETURN r;",
             "        END IF;",
-            // As VARCHAR2s, as CLOBs where one is past 32 KB, which to_String raises on (ORA-40478), as nullsEqualFunction's. The
+            // As VARCHAR2s, as CLOBs where one is past 32 KB, which to_String raises on (ORA-40478). The
             // empty text is null as a VARCHAR2, so two are equal where both are null, as listOrderFunction finds them.
             "        IF a.is_String AND b.is_String THEN",
             "            BEGIN",
