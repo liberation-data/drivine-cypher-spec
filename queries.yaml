@@ -1038,8 +1038,12 @@ cases:
         cypher: "RETURN ['ab\\n' =~ 'ab', 'ab\\n' =~ 'ab\\n', 'ab\\n' =~ 'ab$']"
         rows: [[false, true, false]]
       - note: (?m) lets ^ and $ in the pattern match at a line break, and the whole text must still match.
-        cypher: "RETURN ['x\\nab' =~ '(?m)ab', 'ab\\nx' =~ '(?m)ab', 'x\\nab' =~ 'x$\\n^ab', 'x\\nab' =~ '(?m).*ab']"
-        rows: [[false, false, false, false]]
+        cypher: "RETURN ['x\\nab' =~ '(?m)ab', 'ab\\nx' =~ '(?m)ab', 'x\\nab' =~ '(?m).*ab']"
+        rows: [[false, false, false]]
+      - note: Nor ^ and $ without it. Oracle, which has no lookahead, refuses a $ that more of the pattern follows (#505).
+        except: [oracle]
+        cypher: "RETURN 'x\\nab' =~ 'x$\\n^ab'"
+        rows: [false]
       - note: Oracle's ^ and $ match at a line break only where nothing in the pattern reads past it, so a pattern that does is left out there.
         except: [oracle]
         cypher: "RETURN 'x\\nab' =~ '(?m)x$\\n^ab'"
@@ -1342,7 +1346,7 @@ cases:
         parameters: {b: "x"}
         rows: [[true, true]]
   - name: "A regular expression's escapes and classes"
-    description: "The escapes and classes of a pattern are Java's. Postgres and Oracle read many of them as something else, with no error: the compiler writes a pattern the statement gives as each reads the same, and refuses by name what one has nothing for (liberation-data/drivine-cypher-spec#504, #506). A pattern worked out as the statement runs isn't written over, so one that holds what a store misreads fails there. Words, \\w and \\b, are Unicode's on the SQL stores and ASCII's on Neo4j, and \\n the one line break . and $ know (#505), so neither is asked here."
+    description: "The escapes and classes of a pattern are Java's. Postgres and Oracle read many of them as something else, with no error: the compiler writes a pattern the statement gives as each reads the same, and refuses by name what one has nothing for (liberation-data/drivine-cypher-spec#504, #506). A pattern worked out as the statement runs isn't written over, so one that holds what a store misreads fails there. Words, \\w and \\b, are Unicode's on the SQL stores and ASCII's on Neo4j, so they aren't asked here; Java's line terminators are their own case (#505)."
     steps:
       - note: "Class escapes in a class, which Oracle has none of."
         only: [neo4j, sql]
@@ -1379,11 +1383,16 @@ cases:
         cypher: "RETURN [$v0 =~ $v1, $v0 =~ $v2, $v3 =~ $v4, $v0 =~ $v5, $v0 =~ $v6, $v0 =~ $v7, $v0 =~ $v8, $v0 =~ $v9, $v0 =~ $v10, $v0 =~ $v11, $v0 =~ $v12]"
         parameters: {v0: "\n", v1: "[^a]", v2: "[^a]*", v3: "a\nb", v4: "a[^b]*b", v5: "[^\\n]", v6: "[^\\s]", v7: "(?s)[^a]", v8: "(?m)[^a]", v9: "[^\n]", v10: ".", v11: "(?s).", v12: "\\P{Alpha}"}
         rows: [[true, true, true, false, false, true, true, false, false, true, true]]
-      - note: "$ before a line break that ends the text, where the pattern goes on to read it, and \\Z (#505)."
+      - note: "$ before a line break that ends the text, where the pattern goes on to read it, and \\Z (#505). Oracle, which has no lookahead, refuses either that more of the pattern follows."
+        only: [neo4j, postgres, sqlite]
+        cypher: "RETURN [$v0 =~ $v1, $v0 =~ $v3, $v0 =~ $v6]"
+        parameters: {v0: "a\n", v1: "a$\\n", v3: "(a$|b)\\n", v6: "a\\Z\\n"}
+        rows: [[true, true, true]]
+      - note: "$ and \\Z that end the pattern, or an alternative."
         only: [neo4j, sql]
-        cypher: "RETURN [$v0 =~ $v1, $v0 =~ $v2, $v0 =~ $v3, $v4 =~ $v5, $v0 =~ $v6, $v4 =~ $v7]"
-        parameters: {v0: "a\n", v1: "a$\\n", v2: "a$", v3: "(a$|b)\\n", v4: "a", v5: "^a$|^b$", v6: "a\\Z\\n", v7: "a\\Z"}
-        rows: [[true, false, true, true, true, true]]
+        cypher: "RETURN [$v0 =~ $v2, $v4 =~ $v5, $v4 =~ $v7]"
+        parameters: {v0: "a\n", v2: "a$", v4: "a", v5: "^a$|^b$", v7: "a\\Z"}
+        rows: [[false, true, true]]
       - note: "What (?x) skips: spaces and comments, in a class too."
         only: [neo4j, sql]
         cypher: "RETURN [$v0 =~ $v1, $v2 =~ $v3, $v4 =~ $v3, $v5 =~ $v6]"
@@ -1529,14 +1538,14 @@ cases:
         parameters: {a: "[^", b: "a]", n: "\n"}
         rows: [[true, true, false]]
   - name: "=~ and Java's line terminators, $ before the last of them, and a class within a class"
-    description: "Java's line terminators are \\n, \\r, \\r\\n, U+0085, U+2028 and U+2029: . matches none of them without (?s), and $ without (?m) matches before one that ends the text, as well as at its end. A class within a class is their union, and && their intersection. Postgres and Oracle read \\n alone as a line terminator: the compiler writes . and $ as Java reads them, and Oracle, which has no lookahead, refuses a $ that more of an alternative follows (liberation-data/drivine-cypher-spec#505)."
+    description: "Java's line terminators are \\n, \\r, \\r\\n, U+0085, U+2028 and U+2029: . matches none of them without (?s), and $ without (?m) matches before one that ends the text, as well as at its end. A class within a class is their union, and && their intersection. Postgres and Oracle read \\n alone as a line terminator: the compiler writes . and $ as Java reads them, and Oracle, which has no lookahead, refuses a $ or \\Z that more of the pattern follows (liberation-data/drivine-cypher-spec#505)."
     steps:
       - note: ". matches no line terminator but under (?s)."
         only: [neo4j, sql]
         cypher: "RETURN [$r =~ $all, $r =~ $line, $nel =~ $all, $ls =~ $all, $ps =~ $all, $crlf =~ $all, $r =~ $s]"
         parameters: {r: "a\rb", nel: "a\u0085b", ls: "a\u2028b", ps: "a\u2029b", crlf: "a\r\nb", all: ".*", line: "^.*$", s: "(?s).*"}
         rows: [[false, false, false, false, false, false, true]]
-      - note: "$ matches before a line terminator that ends the text, of each kind, and before no other. Oracle, which has no lookahead, refuses a $ that more of an alternative follows (the compiler's PatternWriterTest)."
+      - note: "$ matches before a line terminator that ends the text, of each kind, and before no other. Oracle, which has no lookahead, refuses a $ or \\Z that more of the pattern follows (the compiler's PatternWriterTest)."
         only: [neo4j, postgres, sqlite]
         cypher: "RETURN [$n =~ $pn, $nn =~ $pnn, $r =~ $pr, $crlf =~ $pcrlf, $nel =~ $pnel, $ls =~ $pls, $nb =~ $pnb, $crlf =~ $pn]"
         parameters: {n: "a\n", pn: "a$\n", nn: "a\n\n", pnn: "a\n$\n", r: "a\r", pr: "a$\r", crlf: "a\r\n", pcrlf: "a$\r\n", nel: "a\u0085", pnel: "a$\u0085", ls: "a\u2028", pls: "a$\u2028", nb: "a\nb", pnb: "a$\nb"}

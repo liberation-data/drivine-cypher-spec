@@ -13,7 +13,7 @@ package org.drivine.cypher.sql
  *
  * Java's line terminators are `\n`, `\r`, `\r\n`, U+0085, U+2028 and U+2029, where the stores know `\n` alone: `.` is written as
  * the class of what isn't one, and on Postgres `$` and `\Z` as matching before one that ends the text too; Oracle, which has
- * no lookahead, refuses a `$` that more of an alternative follows (#505).
+ * no lookahead, refuses a `$` or `\Z` that more of the pattern follows (#505).
  *
  * Left as the stores read them, alike on every SQL store: `\w`, `\b` and `\d` over Unicode's letters, POSIX's `[[:alpha:]]`,
  * and `\n` as the one line terminator `^` and `$` know under the flag `m`.
@@ -93,7 +93,7 @@ internal class PatternWriter private constructor(private val given: String, priv
             (c == '^' || c == '$') && multiline && store == Dialect.ORACLE -> lineAnchor(c)
             c == '$' && store == Dialect.POSTGRES && !multiline && i < pattern.length - 1 -> { over(BEFORE_END); i++ }
             // Java's matches before a line terminator that ends the text too, which what follows it may read: Oracle has no lookahead.
-            c == '$' && store == Dialect.ORACLE && !multiline && followed() -> refuse("$ with more of the pattern after it", "which Java matches before a line terminator that ends the text")
+            c == '$' && store == Dialect.ORACLE && !multiline && followed(i + 1) -> refuse("$ with more of the pattern after it", "which Java matches before a line terminator that ends the text")
             // Java's matches no line terminator, where the stores' match all but \n.
             c == '.' && !dotAll -> { over(bracket(true, LINE_TERMINATORS, emptyList())); counted = -1; i++ }
             else -> {
@@ -126,11 +126,45 @@ internal class PatternWriter private constructor(private val given: String, priv
         i++
     }
 
-    /** Whether more of the pattern than a group's close follows the `$` at [i] before its alternative ends. */
-    private fun followed(): Boolean {
-        var at = i + 1
-        while (at < pattern.length && (pattern[at] == ')' || comments && pattern[at] in SPACES)) at++
-        return at < pattern.length && pattern[at] != '|'
+    /**
+     * Whether more of the pattern than a group's close follows the anchor that ends before [from]: an alternative after it is
+     * passed over to its group's close, as what follows that group follows the anchor too (`((a$)|b)\r`).
+     */
+    private fun followed(from: Int): Boolean {
+        var at = from
+        // How deep in an alternative passed over, or -1.
+        var passing = -1
+        while (at < pattern.length) {
+            val c = pattern[at]
+            when {
+                comments && c in SPACES -> at++
+                comments && c == '#' -> while (at < pattern.length && pattern[at] !in LINE_ENDS) at++
+                c == ')' -> { passing = if (passing > 0) passing - 1 else -1; at++ }
+                c == '|' -> { if (passing < 0) passing = 0; at++ }
+                passing < 0 -> return true
+                c == '\\' -> at += 2
+                c == '[' -> at = classEnd(at)
+                else -> { if (c == '(') passing++; at++ }
+            }
+        }
+        return false
+    }
+
+    /** Past the `]` that closes the class whose `[` is at [from], a class within it held, as [classBody] reads one. */
+    private fun classEnd(from: Int): Int {
+        var at = from + if (pattern.startsWith("^", from + 1)) 2 else 1
+        // A `]` first is itself.
+        if (pattern.getOrNull(at) == ']') at++
+        var depth = 1
+        while (at < pattern.length && depth > 0) {
+            when (pattern[at]) {
+                '\\' -> at++
+                '[' -> depth++
+                ']' -> depth--
+            }
+            at++
+        }
+        return at
     }
 
     private fun comment() {
@@ -152,7 +186,12 @@ internal class PatternWriter private constructor(private val given: String, priv
                 i += 2
             }
             'G', 'X', 'N' -> refuse("\\$next", "an escape of Java's own")
-            'Z' -> if (store == Dialect.POSTGRES) { over(BEFORE_END); i += 2 } else raw(2)
+            'Z' -> when {
+                store == Dialect.POSTGRES -> { over(BEFORE_END); i += 2 }
+                // As `$` is, above: Oracle's \Z matches before a \n that ends the text alone.
+                followed(i + 2) -> refuse("\\Z with more of the pattern after it", "which Java matches before a line terminator that ends the text")
+                else -> raw(2)
+            }
             'R' -> {
                 grouped = true
                 i += 2

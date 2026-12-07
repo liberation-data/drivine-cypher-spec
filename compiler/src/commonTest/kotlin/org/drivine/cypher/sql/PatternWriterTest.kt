@@ -57,12 +57,13 @@ class PatternWriterTest {
     @Test
     fun oracleRefusesADollarThatMoreOfAnAlternativeFollows() {
         // Java's matches before a line terminator that ends the text too, which what follows may read: Oracle has no lookahead (#505).
-        for (pattern in listOf("a$\\n", "a$\\\\", "(a$)b", "a$(?:\\n)?")) {
+        // What follows a group that an alternative of ends with it follows it too; and \Z, which Oracle's matches before a \n alone, is as $ is.
+        for (pattern in listOf("a$\\n", "a$\\\\", "(a$)b", "a$(?:\\n)?", "((a$)|b)\\r", "(?:a$|[)|](b))\r", "(?x)a$ # c\n\\r", "a\\Z\\n", "(a\\Z|b)\\r")) {
             val written = PatternWriter.written(pattern, PatternWriter.Dialect.ORACLE)
             assertNull(written.pattern, pattern)
-            assertTrue(written.refusal.orEmpty().contains("$ with more of the pattern after it"), pattern)
+            assertTrue(written.refusal.orEmpty().contains("with more of the pattern after it"), pattern)
         }
-        for (pattern in listOf("a$", "(a$)", "a$|b", "(?m)a$")) assertNull(PatternWriter.written(pattern, PatternWriter.Dialect.ORACLE).refusal, pattern)
+        for (pattern in listOf("a$", "(a$)", "a$|b", "(?m)a$", "(a$|b)", "((a$)|b(c))", "(a$|[)\\]](b))", "(?x)a$ # c", "a\\Z", "a\\Z|b")) assertNull(PatternWriter.written(pattern, PatternWriter.Dialect.ORACLE).refusal, pattern)
     }
 
     @Test
