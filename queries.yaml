@@ -1547,9 +1547,9 @@ cases:
         rows: [[false, false, false, false, false, false, true]]
       - note: "$ matches before a line terminator that ends the text, of each kind, and before no other. Oracle, which has no lookahead, refuses a $ or \\Z that more of the pattern follows (the compiler's PatternWriterTest)."
         only: [neo4j, postgres, sqlite]
-        cypher: "RETURN [$n =~ $pn, $nn =~ $pnn, $r =~ $pr, $crlf =~ $pcrlf, $nel =~ $pnel, $ls =~ $pls, $nb =~ $pnb, $crlf =~ $pn]"
-        parameters: {n: "a\n", pn: "a$\n", nn: "a\n\n", pnn: "a\n$\n", r: "a\r", pr: "a$\r", crlf: "a\r\n", pcrlf: "a$\r\n", nel: "a\u0085", pnel: "a$\u0085", ls: "a\u2028", pls: "a$\u2028", nb: "a\nb", pnb: "a$\nb"}
-        rows: [[true, true, true, true, true, true, false, false]]
+        cypher: "RETURN [$n =~ $pn, $nn =~ $pnn, $r =~ $pr, $crlf =~ $pcrlf, $nel =~ $pnel, $ls =~ $pls, $nb =~ $pnb, $crlf =~ $pn, $crlf =~ $pmid]"
+        parameters: {n: "a\n", pn: "a$\n", nn: "a\n\n", pnn: "a\n$\n", r: "a\r", pr: "a$\r", crlf: "a\r\n", pcrlf: "a$\r\n", nel: "a\u0085", pnel: "a$\u0085", ls: "a\u2028", pls: "a$\u2028", nb: "a\nb", pnb: "a$\nb", pmid: "a\r$\n"}
+        rows: [[true, true, true, true, true, true, false, false, false]]
       - note: "A $ that ends the pattern, or an alternative, on every store: =~ reads the whole text, so the line terminator Java's $ matches before is left unread."
         only: [neo4j, sql]
         cypher: "RETURN [$a =~ $p, $n =~ $p, $r =~ $p, $a =~ $alt, $b =~ $alt]"

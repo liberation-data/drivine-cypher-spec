@@ -1034,7 +1034,7 @@ written over compiles as it is (drivine-cypher-spec#504, #506).
 
 - **Written over:** `\n`, `\t`, `\r`, `\f`, `\a`, `\e`, `\xhh`, `\x{h}`, `\uhhhh`, octal and `\cX`; `\Q…\E`; `\h`, `\v` and
   `\R`; `\p{…}` by POSIX's names, of ASCII; an escape, a class and a quoted text in a class; `.` but under `(?s)`, as the
-  class of what is none of Java's line terminators (`\n`, `\r`, U+0085, U+2028 and U+2029), where the stores' know `\n`
+  class of what is none of Java's line terminators (`\n`, `\r`, U+0085, U+2028 and U+2029), where the stores know `\n`
   alone (#505); a negated class over a line break, `\b`, `\B`, and `\Z` and `$` but under `(?m)` before the last line
   terminator, `\r\n` one, on Postgres; and what `(?x)` skips.
 - **Refused as the statement is compiled**, by name, where the store has nothing that reads it so:
