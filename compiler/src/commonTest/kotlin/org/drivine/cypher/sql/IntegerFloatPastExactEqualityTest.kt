@@ -96,6 +96,25 @@ class IntegerFloatPastExactEqualityTest {
         }
     }
 
+    /**
+     * Where a label's property is indexed, a statement that finds a node by it (a MATCH, and a MERGE, which finds one before it
+     * makes one) tests the index's key beside the comparison: not for Long max, whose key is not the float 2^63's, which Neo4j
+     * finds equal to it, so a MERGE of the one would make a node beside the other's.
+     */
+    @Test
+    fun oracleTestsNoIndexKeyOfLongMax() {
+        val indexed = GraphOptions("g", indexedProperties = setOf("T" to "k"))
+        fun compiled(cypher: String, g: Any) = (CypherCompiler.compile(Store.ORACLE, indexed, cypher, mapOf("g" to g)) as Compiled).sql
+        for (cypher in listOf("MATCH (n:T {k: \$g}) RETURN n", "MERGE (n:T {k: \$g})", "MATCH (n:T) WHERE n.k = \$g RETURN n")) {
+            val max = compiled(cypher, Long.MAX_VALUE)
+            assertFalse(max.contains("_cyk_g"), max)
+            // A write compares the two by their exact keys, which key the float 2^63 as Long max (exactOf).
+            assertTrue(max.contains(", 'd' || TO_CHAR(9223372036854775808D)") || max.contains("THEN -1 ELSE 0 END"), max)
+        }
+        // Any other integer past 2^53 is the same key as the float of its value, where it has one, and keeps the index's test.
+        assertTrue(compiled("MATCH (n:T {k: \$g}) RETURN n", twoTo60).contains("= \$_cyk_g"))
+    }
+
     /** Oracle keys the float 2^63 as Long max is, -1, for `=` alone: Neo4j orders Long max first, though `=` finds the two equal. */
     @Test
     fun oracleKeysTheFloat2To63AsLongMaxForEqualityAlone() {

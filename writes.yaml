@@ -5870,6 +5870,33 @@ cases:
       - cypher: "MATCH (a:CyWrite {i: 5}), (b:CyWrite {i: 6}) RETURN a.k < b.k, a.k > b.k"
         note: "ordered, Long max is before the float 2^63, as Neo4j orders them, though it finds them equal"
         rows: [[true, false]]
+      - only: [neo4j, sql]
+        cypher: "CREATE INDEX cy_write_k595 IF NOT EXISTS FOR (n:CyWrite) ON (n.k)"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "CALL db.awaitIndexes(300)"
+        rows: []
+      - cypher: "MATCH (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, Long max given, whose index key is not the float's"
+        except: [sqlite]
+        parameters: {g: 9223372036854775807}
+        rows: [5, 6]
+      - cypher: "MERGE (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MERGE of Long max finds both, and makes none"
+        except: [sqlite]
+        parameters: {g: 9223372036854775807}
+        rows: [5, 6]
+      - cypher: "MERGE (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MERGE of the float 2^63 finds both, and makes none"
+        except: [sqlite]
+        parameters: {g: 9223372036854775808.0}
+        rows: [5, 6]
+      - only: [neo4j, sql]
+        cypher: "DROP INDEX cy_write_k595"
+        rows: []
+      - except: [sqlite]
+        cypher: "MATCH (n:CyWrite) RETURN count(n)"
+        rows: [3]
 
   - name: "An integer and a float near 2^53, compared exactly"
     description: "A whole number and a float compare by their exact values, not as doubles: the integer 2^53 + 1 is not the float 2^53, and the float 2^53 is the integer 2^53, as they are ordered, grouped and kept distinct, and as min, max and count(DISTINCT) take them (drivine-cypher-spec#309, #547)."
