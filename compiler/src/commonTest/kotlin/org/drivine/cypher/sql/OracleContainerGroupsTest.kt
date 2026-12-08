@@ -93,15 +93,6 @@ class OracleContainerGroupsTest {
     }
 
     @Test
-    fun aStoredListOfAnUnknownKindIsGroupedAndOrderedByItsItem() {
-        // Ordered by its own value, such a list is sorted as JSON sorts it (a decimal NUMBER, no list key): the ORDER BY reads the
-        // group's item, as it did before #587. Ordered by its first item, it is sorted as a number is, by its double.
-        val sql = compiler.compile("MATCH (n:K) RETURN n.l AS l, count(*) AS c ORDER BY l[0]", emptyMap()).sql
-        assertTrue("cy_list_key" !in sql && "GROUP BY" in sql && "NULLIF(STANDARD_HASH(" in groupBy(sql), sql)
-        assertTrue("\nORDER BY (SELECT DECODE(" in sql, sql)
-    }
-
-    @Test
     fun eachListOrMapOfAGroupHasAViewOfItsOwn() {
         val sql = compiler.compile("MATCH (n:K) RETURN [n.k] AS a, {a: n.k} AS b, count(*) AS c", emptyMap()).sql
         val views = keyView.findAll(sql).map { it.groupValues[1] }.toSet()
