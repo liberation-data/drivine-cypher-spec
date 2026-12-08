@@ -53,7 +53,9 @@ internal class TextQuery private constructor(
      *   holds some, as BM25 tends to rank it. It finds no other node. Measured over search.yaml's ranking corpus on FalkorDB
      *   6.0.3: Neo4j's top hit for 12 of 21 queries, where the ORed terms alone gave it for 7;
      * - each excluded term follows the rest, which are in parentheses: `("graph") -"data"`. RediSearch reads a `-` after
-     *   an optional term as part of it, and a query that starts with one as no query at all.
+     *   an optional term as part of it, and a query that starts with one as no query at all. An excluded prefix is in
+     *   parentheses too, `-(kiw*)`: RediSearch reads a `-` before digits as a number's sign, `-44*` the start of -44, and
+     *   before `inf` as minus infinity.
      *
      * A word holds letters, digits and underscores alone, none of which is RediSearch's syntax, so nothing is escaped.
      */
@@ -207,7 +209,8 @@ internal class TextQuery private constructor(
             } else {
                 (requiredSearch + optionalSearch.map { "~$it" }).joinToString(" ")
             }
-            val search = "($sought)" + excludedSearch.joinToString("") { " -$it" }
+            // An excluded prefix in parentheses, or RediSearch reads `-44*` as the start of the number -44.
+            val search = "($sought)" + excludedSearch.joinToString("") { if (it.endsWith("*")) " -($it)" else " -$it" }
             return TextQuery(scored, required, excluded, scoredWords, text, search)
         }
     }
