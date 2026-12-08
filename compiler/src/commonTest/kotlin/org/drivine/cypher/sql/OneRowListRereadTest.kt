@@ -99,11 +99,39 @@ class OneRowListRereadTest {
             "MATCH (n:T) SET n.z = 1 WITH collect(n.k) AS ks MATCH (m:T) WHERE m.k IN ks RETURN m.k",
             // A list that is the row's, not a WITH's column: a property, and one passed on by a WITH of many rows.
             "MATCH (n:T) WITH collect(n.k) AS ks MATCH (m:T) WITH m, ks MATCH (o:T) WHERE o.k IN ks RETURN o.k",
-        )) assertFalse(reread(sql(cypher)), "$cypher\n${sql(cypher)}")
+        )) {
+            assertFalse(reread(sql(cypher)), "$cypher\n${sql(cypher)}")
+            assertFalse(keyed(sql(cypher, Store.ORACLE)), "$cypher\n${sql(cypher, Store.ORACLE)}")
+        }
+    }
+
+    /** Whether [sql], Oracle's, compares the value with the items read again by their keys, as a hashed semi-join. */
+    private fun keyed(sql: String) = sql.contains("EXISTS (SELECT /*+ HASH_SJ */ 1 FROM (SELECT ")
+
+    /**
+     * On Oracle, the items read again are compared with the value by keys, each with `=` alone, so Oracle joins them once,
+     * hashed: a list, a map or NaN passes that by the one item of its kind, and is compared by the EXISTS of the row's own
+     * list, as before; a number, a text or a truth value never is. queries.yaml's "x IN a list a WITH of one row collects,
+     * compared exactly" pins Neo4j's answers for the values whose keys could be mistaken.
+     */
+    @Test
+    fun oracleComparesTheItemsReadAgainByKeys() {
+        val sql = sql(collected, Store.ORACLE)
+        assertTrue(keyed(sql), sql)
+        val keyed = sql.substring(sql.indexOf("EXISTS (SELECT /*+ HASH_SJ */"))
+        // The one item every list, map and NaN matches, and the row's own list read for them alone.
+        assertTrue(keyed.contains("UNION ALL SELECT 'h', 0D, 0, JSON('0') FROM DUAL) rk WHERE rk.k = "), sql)
+        assertTrue(Regex("<> 'h' OR EXISTS \\(.*JSON_TABLE\\(w3\\.c1, ").containsMatchIn(keyed), sql)
+        // The keys alone join the items to the row, each read of one side: no subquery the row's keys are read from, and not
+        // the row's list, which the EXISTS beside it alone reads.
+        val join = keyed.substring(keyed.indexOf(") rk WHERE "), keyed.indexOf(" AND (CASE WHEN"))
+        assertFalse(join.contains("SELECT") || join.contains("w3."), join)
+        assertEquals(4, Regex("rk\\.[kdet] = ").findAll(join).count(), join)
     }
 
     @Test
-    fun oracleAndSqliteReadTheListBesideTheRowAsBefore() {
-        for (store in listOf(Store.ORACLE, Store.SQLITE)) assertFalse(reread(sql(collected, store)), "$store")
+    fun sqliteReadsTheListBesideTheRowAsBefore() {
+        assertFalse(reread(sql(collected, Store.SQLITE)))
+        assertFalse(keyed(sql(collected, Store.SQLITE)))
     }
 }
