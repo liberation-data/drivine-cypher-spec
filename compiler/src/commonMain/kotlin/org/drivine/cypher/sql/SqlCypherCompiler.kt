@@ -1511,6 +1511,12 @@ abstract class SqlCypherCompiler(
     protected open fun givenEquals(x: String, y: String, given: Any) = "$x = $y"
 
     /**
+     * Whether an [item] of a list the statement reads is equal to [value], the JSON of [given], a value the statement gives
+     * that is not null, as `x IN list` compares them: as [jsonEquals], unless the store compares a value it knows otherwise.
+     */
+    protected open fun givenMemberEquals(item: String, value: String, given: Any) = jsonEquals(item, value)
+
+    /**
      * Whether the store compares the JSON value [x] with [given], a value the statement gives that is not null, by [keyEquals]:
      * by its class and key worked out as the statement compiles (`IndexKey.of`), bound once (liberation-data/drivine-cypher-spec#287).
      * Where it does, the key is bound only where it's compared, so no statement binds a name its SQL doesn't hold.
@@ -8897,7 +8903,7 @@ abstract class SqlCypherCompiler(
                 // A temporal value the statement works out, by its kind and its key.
                 given == null && (right as? Value.Json)?.temporal?.takeIf { it != Temporal.DURATION } != null ->
                     (right as Value.Json).let { tag -> indexedTagEquality(a, tag.temporal!!, tagKeyOf(tag), of) }
-                        ?: if (written != null && !givenAsWritten(written)) indexedEqualityOfAny(a, b, of, true) else null
+                        ?: if (written != null && !givenAsWritten(written)) indexedEqualityOfAny(a, b, of, true, numbers = false) else null
                 given == null && written != null && !givenAsWritten(written) -> indexedEqualityOfAny(a, b, of, of?.scalar == true || scalarRows || heldCase(written), !numberless)
                 else -> null
             }
@@ -9351,7 +9357,7 @@ abstract class SqlCypherCompiler(
                 test != null -> givenItemMatches(item, value, items!!)
                 items != null -> givenItemEquals(item, value, items)
                 written != null -> writtenItemEquals(item, value, written)
-                givenValue != null && value == x -> givenEquals(item, value, givenValue)
+                givenValue != null && value == x -> givenMemberEquals(item, value, givenValue)
                 else -> equals(item, value)
             }
             /** Whether an item of the list [l], read as [i], is equal to the value [v], and [v] meets the store's test where it has one. */

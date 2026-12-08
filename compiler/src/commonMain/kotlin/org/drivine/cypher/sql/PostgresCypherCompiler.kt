@@ -147,6 +147,9 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         else -> plainEquals(x, y)
     }
 
+    /** As [givenEquals]: JSON's equality, unless [given] is a whole number past 2^53. */
+    override fun givenMemberEquals(item: String, value: String, given: Any) = givenEquals(item, value, given)
+
     /** Two integers the statement makes are equal as JSON, which compares them exactly: neither is a float ([exactJson]). */
     override fun integerEquals(x: String, y: String, otherwise: () -> String) = "$x = $y"
 
