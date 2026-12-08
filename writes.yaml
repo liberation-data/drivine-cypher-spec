@@ -2449,7 +2449,7 @@ cases:
         rows: []
 
   - name: "Unique over numbers"
-    description: "A uniqueness constraint keys a number by its value, as Neo4j's does (#161): 1 and 1.0 collide, 0 and 0.0, 2^53 and 2^53.0, and a float written and one given; 2^53 + 1 and 2^53.0 do not, nor 2^63 - 1 and the float 2^63, 1.5 and -1.5, or '1' and 1. Neo4j, probed (2026.10 and 5.26), keeps 2^62 and -2^63 apart from their floats, though = says they are equal and its index finds each by the other; 2^53, 2^53 + 2, 2^54 and -2^53 collide with theirs."
+    description: "A uniqueness constraint keys a number by its value, as Neo4j's does (#161): 1 and 1.0 collide, 0 and 0.0, 2^53 and 2^53.0, and a float written and one given; 2^53 + 1 and 2^53.0 do not, nor 2^63 - 1 and the float 2^63, 1.5 and -1.5, or '1' and 1. Neo4j, probed (2026.10 and 5.26), keeps 2^62 and -2^63 apart from their floats, though = says they are equal and its index finds each by the other; 2^53, 2^53 + 2, 2^54 and -2^53 collide with theirs. Every store's = finds 2^62 and -2^63 equal to their floats, as Neo4j's does, and 2^63 - 1 to the float 2^63 on Neo4j, Postgres and Oracle (#595): only the constraints differ."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE CONSTRAINT cy_unique_n IF NOT EXISTS FOR (n:CyUnique) REQUIRE n.n IS UNIQUE"
@@ -2463,7 +2463,7 @@ cases:
       - {only: [neo4j, sql], cypher: "CREATE (:CyUnique {n: 9007199254740992.0})", error: true}
       - {only: [neo4j, sql], cypher: "CREATE (:CyUnique {n: 9007199254740993})"}
       - {only: [neo4j, sql], cypher: "CREATE (:CyUnique {n: 4611686018427387904})"}
-      - note: "Postgres holds a float as its shortest text, 4.611686018427388E18, which is another number than 2^62; Oracle and SQLite key it exactly, and it collides there, where Neo4j's doesn't."
+      - note: "Postgres holds a float as its shortest text, 4.611686018427388E18, which is another number than 2^62, though its = finds the two equal, as Neo4j's does (#595); Oracle and SQLite key it exactly, and it collides there, where Neo4j's doesn't."
         only: [neo4j, postgres]
         cypher: "CREATE (:CyUnique {n: 4611686018427387904.0})"
       - {only: [oracle, sqlite], cypher: "CREATE (:CyUnique {n: 4611686018427387904.0})", error: true}
@@ -6288,6 +6288,138 @@ cases:
         note: "grouped, each counted"
         rows: [[-1.0e+200, 1], [0, 1], [1.0e-200, 1], [1.0e-140, 1], [1.0e+200, 2], [1.0e+300, 1]]
 
+  - name: "An integer and a whole float past 2^53, equal as Neo4j finds them"
+    description: "An integer and a float past 2^53 are equal where the float, cast to a long, is the integer, as Neo4j compares them: 2^60 is the float 2^60, but 2^60 + 1 is not, nor is 1152921504606847000, which is the float 2^60's shortest decimal; Long min is the float -2^63, and 1e19 is no integer. Postgres holds the float as its shortest decimal, and compared it so (drivine-cypher-spec#595). With =, IN, a value given or written, a list a WITH collects, rows unwound, and a MERGE."
+    steps:
+      - cypher: "CREATE (:CyWrite {i: 1, k: $a}), (:CyWrite {i: 2, k: $af}), (:CyWrite {i: 3, k: $a1}), (:CyWrite {i: 4, k: $ad}), (:CyWrite {i: 5, k: $max}), (:CyWrite {i: 7, k: $min}), (:CyWrite {i: 8, k: $minf}), (:CyWrite {i: 9, k: $e19})"
+        parameters: {a: 1152921504606846976, af: 1152921504606846976.0, a1: 1152921504606846977, ad: 1152921504606847000, max: 9223372036854775807, min: -9223372036854775808, minf: -9223372036854775808.0, e19: 1.0e19}
+      - cypher: "MATCH (a:CyWrite), (b:CyWrite) WHERE a.i < b.i AND a.k = b.k RETURN a.i, b.i ORDER BY a.i, b.i"
+        note: "= of two stored values"
+        rows: [[1, 2], [7, 8]]
+      - cypher: "MATCH (a:CyWrite), (b:CyWrite) WHERE a.i < b.i AND a.k IN [b.k] RETURN a.i, b.i ORDER BY a.i, b.i"
+        note: "IN a list of a stored value"
+        rows: [[1, 2], [7, 8]]
+      - cypher: "MATCH (a:CyWrite), (b:CyWrite) WHERE a.i < b.i AND a.i < 5 RETURN a.i, b.i, a.k = b.k ORDER BY a.i, b.i"
+        note: "= returned, true or false"
+        rows: [[1, 2, true], [1, 3, false], [1, 4, false], [1, 5, false], [1, 7, false], [1, 8, false], [1, 9, false], [2, 3, false], [2, 4, false], [2, 5, false], [2, 7, false], [2, 8, false], [2, 9, false], [3, 4, false], [3, 5, false], [3, 7, false], [3, 8, false], [3, 9, false], [4, 5, false], [4, 7, false], [4, 8, false], [4, 9, false]]
+      - cypher: "MATCH (n:CyWrite) WHERE n.k = $g RETURN n.i ORDER BY n.i"
+        note: "= the integer 2^60 given"
+        parameters: {g: 1152921504606846976}
+        rows: [1, 2]
+      - cypher: "MATCH (n:CyWrite) WHERE n.k = $g RETURN n.i ORDER BY n.i"
+        note: "= the float 2^60 given"
+        parameters: {g: 1152921504606846976.0}
+        rows: [1, 2]
+      - cypher: "MATCH (n:CyWrite) WHERE n.k = $g RETURN n.i ORDER BY n.i"
+        note: "= the float 2^60's shortest decimal, an integer, given"
+        parameters: {g: 1152921504606847000}
+        rows: [4]
+      - cypher: "MATCH (n:CyWrite) WHERE n.k = $g RETURN n.i ORDER BY n.i"
+        note: "= the float -2^63 given"
+        parameters: {g: -9223372036854775808.0}
+        rows: [7, 8]
+      - cypher: "MATCH (n:CyWrite) WHERE n.k IN [1152921504606846976, -9223372036854775808] RETURN n.i ORDER BY n.i"
+        note: "IN a list written"
+        rows: [1, 2, 7, 8]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i IN [2, 8] WITH collect(n.k) AS ks MATCH (m:CyWrite) WHERE m.k IN ks RETURN m.i ORDER BY m.i"
+        note: "IN a list a WITH of one row collects"
+        rows: [1, 2, 7, 8]
+      - cypher: "UNWIND $ks AS k MATCH (n:CyWrite) WHERE n.k = k RETURN k, n.i ORDER BY n.i"
+        note: "= a row unwound"
+        parameters: {ks: [1152921504606846976.0, -9223372036854775808]}
+        rows: [[1.152921504606847e+18, 1], [1.152921504606847e+18, 2], [-9223372036854775808, 7], [-9223372036854775808, 8]]
+      - cypher: "MERGE (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
+        note: "MERGE finds both, and makes none"
+        parameters: {g: 1152921504606846976.0}
+        rows: [1, 2]
+      - cypher: "MATCH (n:CyWrite) RETURN count(n)"
+        rows: [8]
+
+  - name: "Long max and the float 2^63, equal as Neo4j finds them"
+    description: "Neo4j casts a float to a long to compare it with an integer past 2^53, and the cast saturates: Long max is equal to the float 2^63, though no long is 2^63 (drivine-cypher-spec#595). Not on SQLite, whose host comparison finds the two unequal (drivine-cypher-spec#601). Under a range index Neo4j compares the two exactly, unlike its =, and finds only the one; Postgres and Oracle give the answer = gives, index or not."
+    steps:
+      - cypher: "CREATE (:CyWrite {i: 5, k: $max}), (:CyWrite {i: 6, k: $maxf}), (:CyWrite {i: 9, k: $e19})"
+        parameters: {max: 9223372036854775807, maxf: 9223372036854775808.0, e19: 1.0e19}
+      - cypher: "MATCH (a:CyWrite), (b:CyWrite) WHERE a.i < b.i RETURN a.i, b.i, a.k = b.k, a.k IN [b.k] ORDER BY a.i, b.i"
+        except: [sqlite]
+        rows: [[5, 6, true, true], [5, 9, false, false], [6, 9, false, false]]
+      - cypher: "MATCH (n:CyWrite) WHERE n.k = $g RETURN n.i ORDER BY n.i"
+        note: "= Long max given"
+        except: [sqlite]
+        parameters: {g: 9223372036854775807}
+        rows: [5, 6]
+      - cypher: "MATCH (n:CyWrite) WHERE n.k = $g RETURN n.i ORDER BY n.i"
+        note: "= the float 2^63 given"
+        except: [sqlite]
+        parameters: {g: 9223372036854775808.0}
+        rows: [5, 6]
+      - cypher: "MATCH (n:CyWrite) WHERE n.k IN [9223372036854775807] RETURN n.i ORDER BY n.i"
+        note: "IN a list written"
+        except: [sqlite]
+        rows: [5, 6]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i = 6 WITH collect(n.k) AS ks MATCH (m:CyWrite) WHERE m.k IN ks RETURN m.i ORDER BY m.i"
+        note: "IN a list a WITH of one row collects"
+        except: [sqlite]
+        rows: [5, 6]
+      - cypher: "UNWIND [9223372036854775807] AS k MATCH (n:CyWrite) WHERE n.k = k RETURN n.i ORDER BY n.i"
+        note: "= a row unwound"
+        except: [sqlite]
+        rows: [5, 6]
+      - cypher: "MATCH (a:CyWrite {i: 5}), (b:CyWrite {i: 6}) RETURN a.k < b.k, a.k > b.k"
+        note: "ordered, Long max is before the float 2^63, as Neo4j orders them, though it finds them equal"
+        rows: [[true, false]]
+      - only: [neo4j, sql]
+        cypher: "CREATE INDEX cy_write_k595 IF NOT EXISTS FOR (n:CyWrite) ON (n.k)"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "CALL db.awaitIndexes(300)"
+        rows: []
+      - cypher: "MATCH (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, Long max given: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
+        only: [neo4j, sqlite]
+        parameters: {g: 9223372036854775807}
+        rows: [5]
+      - cypher: "MATCH (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, Long max given: as = finds them, both, though their index keys differ, so a store's answer is not its index's"
+        only: [postgres, oracle]
+        parameters: {g: 9223372036854775807}
+        rows: [5, 6]
+      - cypher: "MERGE (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MERGE of Long max: Neo4j's index compares the two exactly, unlike its =, and finds the one alone, and makes none; SQLite finds them unequal (#601)"
+        only: [neo4j, sqlite]
+        parameters: {g: 9223372036854775807}
+        rows: [5]
+      - cypher: "MERGE (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MERGE of Long max: as = finds them, both, though their index keys differ, so a store's answer is not its index's"
+        only: [postgres, oracle]
+        parameters: {g: 9223372036854775807}
+        rows: [5, 6]
+      - cypher: "MATCH (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, the float 2^63 given: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
+        only: [neo4j, sqlite]
+        parameters: {g: 9223372036854775808.0}
+        rows: [6]
+      - cypher: "MATCH (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, the float 2^63 given: as = finds them, both, though their index keys differ, so a store's answer is not its index's"
+        only: [postgres, oracle]
+        parameters: {g: 9223372036854775808.0}
+        rows: [5, 6]
+      - cypher: "MERGE (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MERGE of the float 2^63: Neo4j's index compares the two exactly, unlike its =, and finds the one alone, and makes none; SQLite finds them unequal (#601)"
+        only: [neo4j, sqlite]
+        parameters: {g: 9223372036854775808.0}
+        rows: [6]
+      - cypher: "MERGE (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MERGE of the float 2^63: as = finds them, both, though their index keys differ, so a store's answer is not its index's"
+        only: [postgres, oracle]
+        parameters: {g: 9223372036854775808.0}
+        rows: [5, 6]
+      - only: [neo4j, sql]
+        cypher: "DROP INDEX cy_write_k595"
+        rows: []
+      - cypher: "MATCH (n:CyWrite) RETURN count(n)"
+        rows: [3]
+
   - name: "An integer and a float near 2^53, compared exactly"
     description: "A whole number and a float compare by their exact values, not as doubles: the integer 2^53 + 1 is not the float 2^53, and the float 2^53 is the integer 2^53, as they are ordered, grouped and kept distinct, and as min, max and count(DISTINCT) take them (drivine-cypher-spec#309, #547)."
     steps:
@@ -6744,6 +6876,31 @@ cases:
         note: "In a statement that writes. On Oracle, it keys such values by their JSON, as before"
         except: [oracle]
         rows: [2]
+
+  - name: "#597: an order of a value worked out after a group or DISTINCT, by its numbers' values"
+    description: "An order term worked out of a group's or a DISTINCT's items, of a kind the statement doesn't know, sorts a number past a decimal's range by its value, as Neo4j does: an item of a stored list after count(*), a key of a map after DISTINCT, and arithmetic over an item after count(*). Oracle sorted such a value by its JSON alone, compared through a decimal NUMBER, and put [1.0e200] before [1.0e-200] and [0] (drivine-cypher-spec#597)."
+    steps:
+      - cypher: "CREATE (:CyWrite {i: 1, k: 1.0e-200, l: [1.0e-200]}), (:CyWrite {i: 2, k: 0, l: [0]}), (:CyWrite {i: 3, k: 1.0e200, l: [1.0e200]}), (:CyWrite {i: 4, k: -1.0e200, l: [-1.0e200]}), (:CyWrite {i: 5, k: 1.0e-200, l: [1.0e-200]})"
+        rows: []
+      - cypher: "MATCH (n:CyWrite) RETURN n.l AS l, count(*) AS c ORDER BY l[0]"
+        note: "An item of a stored list, after a group"
+        rows: [[[-1.0e200], 1], [[0], 1], [[1.0e-200], 2], [[1.0e200], 1]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.l AS l, count(*) AS c ORDER BY l[0] DESC"
+        rows: [[[1.0e200], 1], [[1.0e-200], 2], [[0], 1], [[-1.0e200], 1]]
+      - cypher: "MATCH (n:CyWrite) RETURN DISTINCT {a: n.k} AS m ORDER BY m.a"
+        note: "A key of a map, after DISTINCT"
+        rows: [{a: -1.0e200}, {a: 0}, {a: 1.0e-200}, {a: 1.0e200}]
+      - cypher: "MATCH (n:CyWrite) RETURN DISTINCT {a: n.k} AS m ORDER BY m.a DESC"
+        rows: [{a: 1.0e200}, {a: 1.0e-200}, {a: 0}, {a: -1.0e200}]
+      - cypher: "MATCH (n:CyWrite) RETURN n.k AS k, count(*) AS c ORDER BY k * 2"
+        note: "Arithmetic over an item, after a group"
+        rows: [[-1.0e200, 1], [0, 1], [1.0e-200, 2], [1.0e200, 1]]
+      - cypher: "MATCH (n:CyWrite) WITH n.l AS l, count(*) AS c ORDER BY l[0] RETURN collect(l[0]) AS ks"
+        note: "In a WITH, its order kept by collect()"
+        rows: [[-1.0e200, 0, 1.0e-200, 1.0e200]]
+      - cypher: "MATCH (a:CyWrite)-[*0..1]-(b) WHERE a.i = 1 CALL (a) { MATCH (n:CyWrite) WHERE n.i >= a.i RETURN n.l AS l, count(*) AS c ORDER BY l[0] LIMIT 1 } RETURN l, c"
+        note: "In a CALL beside a walk of a variable length"
+        rows: [[[-1.0e200], 1]]
 
   - name: "#309's remaining paths: a number past a decimal's range in a list or a map"
     description: "A list or a map holding such a double is equal only to one holding that double, and a list is ordered and sorted by it, as Neo4j does: written, stored or given, in IN and beside a null (drivine-cypher-spec#315). On Oracle a statement that writes, and the step of a reduce(), call no function the query declares: there two such lists are compared by the store's function, which compares their numbers as Cypher does (#537)."

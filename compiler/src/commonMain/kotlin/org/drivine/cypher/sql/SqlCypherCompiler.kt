@@ -1273,9 +1273,10 @@ abstract class SqlCypherCompiler(
     /**
      * As [indexedEquality], for a [value] whose kind isn't known as the statement compiles, as an unwound row's: a test an
      * index answers that holds wherever the comparison could, so it leaves out no row the comparison keeps. A number's text
-     * differs where its JSON doesn't (`1` and `1.0`). Null where the store has none (#617).
+     * differs where its JSON doesn't (`1` and `1.0`). Null where the store has none (#617). [numbers] is false where the
+     * value is known to be no number: a text, a truth value, a list or a map.
      */
-    protected open fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty? = null, scalar: Boolean = false): String? = null
+    protected open fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty? = null, scalar: Boolean = false, numbers: Boolean = true): String? = null
 
     /**
      * As [indexedEquality], for a temporal value of [kind] the statement works out, whose sort key the SQL [key] gives: the
@@ -1510,6 +1511,12 @@ abstract class SqlCypherCompiler(
     protected open fun givenEquals(x: String, y: String, given: Any) = "$x = $y"
 
     /**
+     * Whether an [item] of a list the statement reads is equal to [value], the JSON of [given], a value the statement gives
+     * that is not null, as `x IN list` compares them: as [jsonEquals], unless the store compares a value it knows otherwise.
+     */
+    protected open fun givenMemberEquals(item: String, value: String, given: Any) = jsonEquals(item, value)
+
+    /**
      * Whether the store compares the JSON value [x] with [given], a value the statement gives that is not null, by [keyEquals]:
      * by its class and key worked out as the statement compiles (`IndexKey.of`), bound once (liberation-data/drivine-cypher-spec#287).
      * Where it does, the key is bound only where it's compared, so no statement binds a name its SQL doesn't hold.
@@ -1701,6 +1708,17 @@ abstract class SqlCypherCompiler(
 
     /** Whether a group reads a list's or a map's keys from a view of its own beside its rows ([containerKeyView]). */
     protected open val viewsContainerKeys = false
+
+    /**
+     * A source the query that sorts by [json] joins beside the rows it reads, named [alias], that works [json] out once for each
+     * row, as `alias.v` reads it: a value an order term works out of the columns of a query that groups or keeps its rows
+     * distinct, which the store would write out again for each of its [numberKeys] ([carriesNumberKeys]). Null where the store
+     * has none, and sorts such a value with no keys.
+     */
+    protected open fun sortValueView(json: String, alias: String): String? = null
+
+    /** Whether a query sorts a value worked out after a group by a source of its own beside its rows ([sortValueView]). */
+    protected open val viewsSortValues = false
 
     /**
      * `count(DISTINCT …)` of the JSON value [json], whose count reads [counted] (JSON's null as SQL's), where the statement makes
@@ -5076,6 +5094,19 @@ abstract class SqlCypherCompiler(
             // a group is keyed by an item, and by no part of one.
             val itemColumns = items.zip(columns).associate { (item, pair) -> item.name to pair.second.columnsOf(name, pair.first) }
             val after = mutableMapOf<String, List<String>>()
+            // The sources such a term is worked out once in, beside the rows of the query that sorts ([sortValueView]), so its
+            // number keys are read of its column: else Oracle sorted it by its JSON alone, through a decimal `NUMBER`, and 1e-200
+            // came after 1e200 (drivine-cypher-spec#597). Not beside a variable-length walk, where a term binds nothing it needn't;
+            // nor for a term that reads a pattern or a subquery (`COUNT { … }`, `EXISTS { CALL … }`, a pattern comprehension), whose
+            // walks and calls Oracle (23.26) is known to close the session over in a source of their own (ORA-03113), and which
+            // give integers or lists, sorted by their JSON as before.
+            val sortViews = mutableListOf<String>()
+            val sortView = if (!viewsSortValues || select.walks) null else { json: String ->
+                alias("sk").let { view -> sortValueView(json, view)?.let { sortViews += it; "$view.v" } }
+            }
+            fun sortViewOf(term: Expression) = sortView.takeUnless {
+                holdsSubquery(term) || contains(term) { it is Expression.Subquery || it is Expression.PatternComprehension || it is Expression.PatternPredicate || it is Expression.Exists }
+            }
             // A term worked out in the query is sorted by in the query that reads it: the value carried out as a column, and
             // what sorts it (JSON's null as SQL's) worked out of that column. Oracle (23.26), sorting by a value that reads
             // the row more than once beside a variable-length walk, closes the session.
@@ -5121,7 +5152,7 @@ abstract class SqlCypherCompiler(
                 }
                 when {
                     contains(sort.expression) { it is Expression.Variable && it.name in anew } && variablesIn(sort.expression).all { it in itemColumns } -> {
-                        after[column] = sortable(expression(sort.expression, itemColumns))
+                        after[column] = sortable(expression(sort.expression, itemColumns), sortViewOf(sort.expression))
                         sortsAnew = true
                     }
                     // One that may be JSON's null, where rows are compared, as its column is grouped by: see [compared].
@@ -5134,13 +5165,13 @@ abstract class SqlCypherCompiler(
                         }, sort.expression)
                     }
                     compared && !contains(sort.expression) { isAggregate(it) || it is Expression.Variable && it.name.startsWith("#aggregate") } ->
-                        after[column] = sortable(expression(sort.expression, itemColumns))
+                        after[column] = sortable(expression(sort.expression, itemColumns), sortViewOf(sort.expression))
                     // Where rows are grouped, so is one whose every aggregate and key is an item, each such part read by its item's
                     // name, as aggregatesFirst reads it: worked out in the query, each key is read again as the GROUP BY reads it
                     // ([keysRead]), on Oracle through its text ([itemProperty]), at each level of an operation over it, and
                     // `me.age + count(you.age)` compiled to twice what it did in 0.3.0 (#413).
                     overItems != null && !holdsSubquery(overItems) && !contains(overItems, ::isAggregate) && variablesIn(overItems).all { it in itemColumns } ->
-                        after[column] = sortable(expression(overItems, itemColumns))
+                        after[column] = sortable(expression(overItems, itemColumns), sortViewOf(overItems))
                     // One that aggregates reads the rows it aggregates, as an item does; so does one that reads an aggregate
                     // aggregatesFirst worked out first, which no item is. Beside a variable-length walk it binds no value in a
                     // subquery: carried out of a WITH's query, one so bound closes Oracle's (23.26) session (ORA-03113), as
@@ -5282,6 +5313,7 @@ abstract class SqlCypherCompiler(
             val outer = buildList {
                 add("SELECT $outerColumns")
                 add("FROM (\n${indent(if (sortsAnew) once(inner) else inner)}\n) $name")
+                sortViews.forEach { add(crossJoin(it)) }
                 if (sorts.isNotEmpty()) {
                     add("ORDER BY ${sorts.flatMap { (column, descending) -> sortedBy(column).map { (_, term) -> orderTerm(term, descending) } }.joinToString(", ")}")
                 }
@@ -9035,8 +9067,8 @@ abstract class SqlCypherCompiler(
                 // A temporal value the statement works out, by its kind and its key.
                 given == null && (right as? Value.Json)?.temporal?.takeIf { it != Temporal.DURATION } != null ->
                     (right as Value.Json).let { tag -> indexedTagEquality(a, tag.temporal!!, tagKeyOf(tag), of) }
-                        ?: if (written != null && !givenAsWritten(written)) indexedEqualityOfAny(a, b, of, true) else null
-                given == null && written != null && !givenAsWritten(written) -> indexedEqualityOfAny(a, b, of, of?.scalar == true || scalarRows || heldCase(written))
+                        ?: if (written != null && !givenAsWritten(written)) indexedEqualityOfAny(a, b, of, true, numbers = false) else null
+                given == null && written != null && !givenAsWritten(written) -> indexedEqualityOfAny(a, b, of, of?.scalar == true || scalarRows || heldCase(written), !numberless)
                 else -> null
             }
             // Null is equal to nothing, itself included: the comparison is null, as in Cypher. A value the statement
@@ -9482,11 +9514,14 @@ abstract class SqlCypherCompiler(
             val written = (binary.right as? Expression.ListLiteral)?.items?.takeIf { id == null && !identities }
                 ?.map { item -> if (item is Expression.Literal) item.value else if (item is Expression.ListLiteral || item is Expression.MapLiteral) emptyList<Any?>() else null }
                 ?.takeIf { (binary.right as Expression.ListLiteral).items.all { it is Expression.Literal || it is Expression.ListLiteral || it is Expression.MapLiteral } }
+            // The value the statement gives, not null, where it is the list's items that are read: compared as givenEquals compares it.
+            val givenValue = if (id == null && !identities) (binary.left as? Expression.Parameter)?.let(::given) else null
             fun matches(item: String, value: String) = when {
                 id != null -> "$item = $value"
                 test != null -> givenItemMatches(item, value, items!!)
                 items != null -> givenItemEquals(item, value, items)
                 written != null -> writtenItemEquals(item, value, written)
+                givenValue != null && value == x -> givenMemberEquals(item, value, givenValue)
                 else -> equals(item, value)
             }
             /** Whether an item of the list [l], read as [i], is equal to the value [v], and [v] meets the store's test where it has one. */
@@ -10553,10 +10588,18 @@ abstract class SqlCypherCompiler(
          * What an order sorts a value by: JSON's order for a value, a node by its properties. JSON's null, as a map
          * or a list the statement builds holds it, is SQL's null, which comes last, as a graph engine orders null.
          */
-        private fun sortable(value: Value): List<String> =
+        private fun sortable(value: Value, view: ((String) -> String?)? = null): List<String> =
             sortTerm(value).let { (carried, numbered, sorts) ->
-                // A long value worked out is sorted as the store sorts it, with no keys, which would write it out again for each.
-                sorts(carried, if (!numbered) emptyList() else keyedColumns[carried] ?: if (carriesNumberKeys(carried)) numberKeys(carried) else emptyList())
+                when {
+                    !numbered -> sorts(carried, emptyList())
+                    else -> keyedColumns[carried]?.let { sorts(carried, it) }
+                        ?: if (carriesNumberKeys(carried)) sorts(carried, numberKeys(carried))
+                        // A long value worked out, or one a subquery works out, is worked out once in a source beside the rows
+                        // where [view] gives one, and sorted by its column and the keys read of that column, as an item's are.
+                        else view?.invoke(carried)?.let { at -> sorts(at, numberKeys(at)) }
+                            // Else it is sorted as the store sorts it, with no keys, which would write it out again for each.
+                            ?: sorts(carried, emptyList())
+                }
             }
 
         /**
