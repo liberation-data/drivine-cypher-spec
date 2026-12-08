@@ -866,6 +866,15 @@ abstract class SqlCypherCompiler(
     protected open fun predicateQuery(query: String) = query
 
     /**
+     * Whether `x IN list` in a `WHERE`, of a list a `WITH` of one row binds ([Writer.oneRowColumns]), reads the list again
+     * from that `WITH`'s own query, apart from the row, so the store's planner may join it as a semi-join once (see
+     * `reread` in `membership`). Read beside the row, the store unnested the list again for each row: over 10,000 nodes,
+     * `MATCH (n:T) WITH collect(n.k) AS ks MATCH (m:T) WHERE m.k IN ks` took 14.8 s on Postgres, and 0.02 s read apart
+     * (drivine-cypher-spec#528). Off where the store's planner can't so join the comparison it writes: Oracle's.
+     */
+    protected open val rereadsOneRowLists: Boolean get() = false
+
+    /**
      * A `UNION`: each query's rows, in the order of the queries and each query's own order, as a graph engine
      * gives them; without `ALL`, each row once, where it is first given, but one whose item is NaN each time ([bareNaN]).
      */
@@ -2372,6 +2381,15 @@ abstract class SqlCypherCompiler(
 
         private fun alias(prefix: String) = "$prefix${++counter}"
 
+        /**
+         * Each column of a `WITH` that gives one row, by its name as the query after reads it (`w3.c1`), and that `WITH`'s query:
+         * one whose items are each an aggregate or a value written or given, so it groups nothing, in a statement that only reads, and whose query
+         * may be read again as it is, as it makes nothing anew, passes on no path, and reads the same rows each time it is read: it
+         * keeps no first rows of an order that may tie, nor calls the store for a value made anew ([MAY_READ_OTHER_ROWS]). Every row read after it is read from its
+         * one row, so a list in such a column is that row's whether read beside the row or again ([rereadsOneRowLists]).
+         */
+        private val oneRowColumns = mutableMapOf<String, String>()
+
         /** The variables made here for a randomUUID() made first, for each row: no variable of the statement's, though one may be quoted as named alike. */
         private val madeAnew = mutableSetOf<String>()
 
@@ -2743,6 +2761,12 @@ abstract class SqlCypherCompiler(
             // Rows an `UNWIND` read last are still read before what comes after a `WITH` of them: SQLite merges its query in.
             next.afterRows = select.afterRows?.let { name }
             projected.scope.forEach { (variable, value) -> next.bind(variable, value.columnsOf(name)) }
+            val items = with.projection.items
+            val oneRow = rereadsOneRowLists && !procedural && !with.projection.star && !anew && !passesPath && !apart && kept == sql && !MAY_READ_OTHER_ROWS.containsMatchIn(kept) &&
+                // Each item an aggregate itself, or a value the statement writes or is given: an aggregate within an item may be a
+                // subquery's own, and that item, like one a subquery's query reads the row in, a key the rows are grouped by.
+                items.any { isAggregate(it.expression) } && items.all { isAggregate(it.expression) || isWritten(it.expression) }
+            if (oneRow) projected.scope.keys.forEach { variable -> (next.scope[variable] as? Value.Json)?.let { oneRowColumns[it.sql] = kept } }
             // Kept apart, its columns hold the values worked out, which cost nothing more to read.
             if (!fence) projected.costly.forEach { item -> (next.scope[item] as? Value.Json)?.let { costlyColumns += it.sql } }
             passedGiven(select, with.projection, next)
@@ -8525,7 +8549,7 @@ abstract class SqlCypherCompiler(
                     val within = overItems(
                         // A node or a relationship is read as its properties to be compared, and is no list for that.
                         (binary.right as? Expression.Variable)?.let { scope[it.name] }?.takeIf { it is Value.Node || it is Value.Relationship } ?: list,
-                        membership(binary, value, list, scope, filter).let { within -> keyIn?.let { keyedIn(it, right, within, binary.right) } ?: within }, truth = true, binary.right, scope,
+                        membership(binary, value, list, scope, filter, conjunct).let { within -> keyIn?.let { keyedIn(it, right, within, binary.right) } ?: within }, truth = true, binary.right, scope,
                     )
                     // In a statement that writes, of a list that is null, null, as in Neo4j: Oracle's JSON_TABLE read JSON's null as a list
                     // that holds it, equal to a null value, so a WHERE kept the row and a DELETE took it (#460).
@@ -9206,9 +9230,11 @@ abstract class SqlCypherCompiler(
          * `x IN list`, of [left] and [right], the sides of [binary], as Cypher has it: null where the list is null; else true where an item is
          * equal to the value, else null where a comparison with one is null (the value is null, an item is, or holds a null where the value
          * holds another), else false. A value that holds no null, in a list that holds none, is in it where an item is equal to it;
-         * read by a `WHERE` for its truth alone ([filter]), it is not in it where it is null, as before.
+         * read by a `WHERE` for its truth alone ([filter]), it is not in it where it is null, as before. Where it is moreover one of
+         * the conditions joined by `AND` that a row must pass ([conjunct]), a list a `WITH` of one row binds is read again from that
+         * `WITH` ([rereadsOneRowLists]).
          */
-        private fun membership(binary: Expression.Binary, left: Value, right: Value, scope: Map<String, Value>, filter: Boolean): String {
+        private fun membership(binary: Expression.Binary, left: Value, right: Value, scope: Map<String, Value>, filter: Boolean, conjunct: Boolean = false): String {
             // A node or a relationship is in a list of them where its id is.
             val id = when {
                 right !is Value.Entities -> null
@@ -9271,6 +9297,18 @@ abstract class SqlCypherCompiler(
                 // list of one null, equal to a null value, and kept the row; Postgres refused it as a scalar (drivine-cypher-spec#460).
                 val nullList = elementsOfJsonNull && !present(binary.right) && !stored(binary.right, scope)
                 fun guarded(l: String, sql: String) = if (nullList) "CASE WHEN ${isJsonNull(l)} THEN NULL ELSE $sql END" else sql
+                // A list a WITH of one row binds, read again from that WITH's query apart from the row: the store joins its items to the
+                // rows once, where read beside each row it unnested them again for each (see rereadsOneRowLists). The row's own list is
+                // still tested for null, and the value, beside the EXISTS, not around it: a CASE around it kept Postgres from joining it.
+                val stage = (right as? Value.Json)?.sql?.takeIf { conjunct && test == null && items == null && written == null && id == null && !identities && it == list }
+                    ?.takeIf { binary.right is Expression.Variable && isList(right) }?.let { oneRowColumns[it] }
+                if (stage != null) {
+                    val w = alias("w")
+                    val reread = "$w.${list.substringAfter('.')}"
+                    val exists = "EXISTS (${predicateQuery("SELECT 1 FROM (\n${indent(stage)}\n) $w, ${elementsOf(right, reread, i)} WHERE ${matches(item(i), x)}")})"
+                    val guards = listOfNotNull("NOT (${isJsonNull(list)})".takeIf { nullList }, "NOT (${isJsonNull(x)})".takeIf { nullable })
+                    return (guards + exists).joinToString(" AND ").let { if (guards.isEmpty()) it else "($it)" }
+                }
                 if (!nullable) return if (test == null && !nullList) found(list, x, i) else sharedCompared(list, x) { (l, v) -> guarded(l, found(l, v, i)) }
                 return sharedCompared(list, x) { (l, v) -> guarded(l, "(${found(l, v, i)} AND NOT ${isJsonNull(v)})") }
             }
@@ -10344,6 +10382,14 @@ abstract class SqlCypherCompiler(
     protected open fun rowsJoin(source: String) = crossJoin(source)
 
     /** The rows a part of a statement reads: its sources and joins, its conditions, and the variables it binds. */
+    /** Whether [expression] is a literal or a parameter, or a list or a map of them: the same value on every row. */
+    private fun isWritten(expression: Expression): Boolean = when (expression) {
+        is Expression.Literal, is Expression.Parameter -> true
+        is Expression.ListLiteral -> expression.items.all(::isWritten)
+        is Expression.MapLiteral -> expression.entries.all { (_, value) -> isWritten(value) }
+        else -> false
+    }
+
     private inner class Select(private val outer: Map<String, Value>) {
         val sources = mutableListOf<String>()
         val where = mutableListOf<String>()
@@ -10914,6 +10960,14 @@ abstract class SqlCypherCompiler(
 
         /** What the name of a variable begins with that holds a randomUUID() made first, for each row: see `anewFirst`. Named as no variable is, unless quoted so. */
         const val ANEW = "#anew"
+
+        /**
+         * What, in a query, may read other rows or values each time the query is read: a `SKIP` or a `LIMIT` of rows ordered
+         * where they may tie, or not at all, and the store's values made anew. A `WITH` of one row whose query holds any is not
+         * read again ([Writer.oneRowColumns]). Read from the SQL as a word wherever it is, so one in a label or a text keeps
+         * a list from being read again too, as it may.
+         */
+        val MAY_READ_OTHER_ROWS = Regex("\\b(LIMIT|OFFSET|FETCH|TABLESAMPLE|ROWNUM|SAMPLE|random\\w*|gen_random_uuid|SYS_GUID|clock_timestamp|timeofday|nextval|setval)\\b", RegexOption.IGNORE_CASE)
 
         /**
          * Whether [expression] holds a call of randomUUID() anywhere: in a comprehension's, a quantifier's, a reduce's or a

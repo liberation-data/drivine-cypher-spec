@@ -206,6 +206,16 @@ cases:
       - cypher: "MATCH (n:CyWrite) RETURN count(n)"
         rows: [3]
 
+  - name: "A write guarded by x IN a list a WITH of one row collects"
+    description: "A SET and a DELETE after a WHERE that tests a list a WITH that groups nothing gathers act on the rows it keeps, as a read of it finds them (drivine-cypher-spec#528)."
+    steps:
+      - cypher: "UNWIND [1, 2, 3, 4] AS i CREATE (:CyWrite {i: i})"
+      - cypher: "MATCH (n:CyWrite) WHERE n.i > 2 WITH collect(n.i) AS big MATCH (m:CyWrite) WHERE m.i IN big SET m.big = true RETURN m.i ORDER BY m.i"
+        rows: [3, 4]
+      - cypher: "MATCH (n:CyWrite) WHERE n.big WITH collect(n.i) AS big MATCH (m:CyWrite) WHERE m.i IN big DELETE m"
+      - cypher: "MATCH (n:CyWrite) RETURN n.i ORDER BY n.i"
+        rows: [1, 2]
+
   - name: "DELETE and DETACH DELETE"
     description: "DELETE takes relationships and unconnected nodes; DETACH DELETE takes a node with its relationships."
     steps:

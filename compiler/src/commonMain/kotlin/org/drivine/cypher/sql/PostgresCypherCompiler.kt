@@ -104,6 +104,9 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     override fun bareNaN(json: String) = if (nonFinite) isNaN(json) else null
 
     /** Equal as JSON, where the statement is given NaN or an infinity, and holding no NaN, which is equal to nothing. */
+    /** Postgres joins `x IN list` of a list read again as a semi-join, by its equality of JSON, which hashes alike what is equal. */
+    override val rereadsOneRowLists get() = true
+
     override fun jsonEquals(x: String, y: String) =
         if (!nonFinite) super.jsonEquals(x, y) else shared(x, y) { (a, b) -> "($a = $b AND NOT ${holdsNaN(a)})" }
 

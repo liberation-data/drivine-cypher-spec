@@ -560,6 +560,38 @@ cases:
         unorderedLists: true
         rows: [[[{role: "Johnny"}, {role: "Neo"}], [["Johnny"], ["Neo"]]]]
 
+  - name: "x IN a list a WITH of one row collects"
+    description: "A list a WITH that groups nothing gathers, read by a WHERE: in where an item is equal, as everywhere (drivine-cypher-spec#528). Where the store joins such a list once, these pin that it still answers so: text is no number, a whole number equals its float, null is in nothing, a WHERE of the WITH that keeps no row keeps none after it, and a NOT, an OR, a grouped WITH and a SKIP before it answer as they did."
+    steps:
+      - cypher: "MATCH (c:Code) WITH collect(c.code) AS cs MATCH (x:Code) WHERE x.code IN cs RETURN count(x)"
+        rows: [2]
+      - cypher: "MATCH (c:Code) WHERE c.code = 7 WITH collect(c.code) AS cs MATCH (x:Code) WHERE x.code IN cs RETURN x.code"
+        rows: [7]
+      - cypher: "UNWIND [1964.0, 1961, '1967'] AS y WITH collect(y) AS ys MATCH (p:Person) WHERE p.born IN ys RETURN p.name ORDER BY p.name"
+        rows: ["Keanu", "Laurence"]
+      - cypher: "MATCH (p:Person) WITH collect(p.born) AS bs, count(*) AS n MATCH (q:Person) WHERE q.born IN bs AND n > 3 RETURN q.name ORDER BY q.name"
+        rows: ["Carrie", "Keanu", "Laurence"]
+      - cypher: "MATCH (p:Person) WITH 1 AS one, collect(p.name) AS ns MATCH (m:Movie)<-[:ACTED_IN]-(q:Person) WHERE q.name IN ns RETURN DISTINCT q.name ORDER BY q.name"
+        rows: ["Carrie", "Keanu", "Laurence"]
+      - cypher: "MATCH (p:Nobody) WITH collect(p.name) AS ns MATCH (q:Person) WHERE q.name IN ns RETURN q.name"
+        rows: []
+      - cypher: "MATCH (p:Nobody) WITH max(p.names) AS ns MATCH (q:Person) WHERE q.name IN ns RETURN q.name"
+        rows: []
+      - cypher: "MATCH (p:Person) WITH collect(p.name) AS ns WHERE size(ns) > 10 MATCH (q:Person) WHERE q.name IN ns RETURN q.name"
+        rows: []
+      - cypher: "MATCH (p:Person) WITH collect(p.name) AS ns WHERE size(ns) > 2 MATCH (q:Person) WHERE q.name IN ns RETURN q.name ORDER BY q.name"
+        rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
+      - cypher: "MATCH (m:Movie) WITH collect([m.released]) AS rs MATCH (n:Movie) WHERE [n.released] IN rs RETURN n.title ORDER BY n.title"
+        rows: ["Johnny Mnemonic", "The Matrix", "The Matrix Reloaded"]
+      - cypher: "MATCH (p:Person) WHERE p.born > 1962 WITH collect(p.name) AS ns MATCH (q:Person) WHERE NOT q.name IN ns RETURN q.name ORDER BY q.name"
+        rows: ["Hugo", "Laurence"]
+      - cypher: "MATCH (p:Person) WHERE p.born > 1962 WITH collect(p.name) AS ns MATCH (q:Person) WHERE q.name IN ns OR q.born < 1962 RETURN q.name ORDER BY q.name"
+        rows: ["Carrie", "Keanu", "Laurence"]
+      - cypher: "MATCH (p:Person) WITH p.born > 1962 AS late, collect(p.name) AS ns MATCH (q:Person) WHERE q.name IN ns AND late RETURN q.name ORDER BY q.name"
+        rows: ["Carrie", "Keanu"]
+      - cypher: "MATCH (p:Person) WITH p ORDER BY p.name SKIP 2 WITH collect(p.name) AS ns MATCH (q:Person) WHERE q.name IN ns RETURN q.name ORDER BY q.name"
+        rows: ["Keanu", "Laurence"]
+
   - name: "collect skips nulls"
     description: "collect() leaves out nulls, including null nodes."
     steps:
