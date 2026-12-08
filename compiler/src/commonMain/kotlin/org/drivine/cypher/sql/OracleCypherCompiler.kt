@@ -1008,6 +1008,55 @@ class OracleCypherCompiler(
         return shared(json) { (x) -> exactOf(numberRead(x, path), doubleKey(x, path), equality) }
     }
 
+    override val rereadsOneRowLists get() = true
+
+    /**
+     * `x IN list` of a list a `WITH` of one row binds, read again ([rereadsOneRowLists]), as two conditions, so Oracle joins
+     * the list's items to the rows once, as a hashed semi-join: Oracle joins a subquery so only where each condition between
+     * it and the row is a plain comparison, and [jsonEquals]'s comparison is not one. `MATCH (n:T) WITH collect(n.k) AS ks
+     * MATCH (m:T) WHERE m.k IN ks` took 979 s over 10,000 nodes read so with that comparison, and takes 0.22 s; 1.1 s over
+     * 50,000 (drivine-cypher-spec#528).
+     *
+     * The first is an `EXISTS` of the items' [rereadKeys] equal to the value's, each key with `=`. The keys of a number, a
+     * text of 1 to 4,000 bytes and a truth value are equal where Cypher finds the two equal, and only there: measured against Neo4j, pair by pair,
+     * for 1 and 1.0, -0.0 and 0.0, integers past 2^53 beside the floats near them, texts past 4,000 bytes and texts that differ
+     * only in how an accented letter is written. A list, a map, a temporal value, a text past 4,000 bytes or empty, and NaN
+     * are of the kind `h`, and of the items only one, written beside them, is: so every such value but NaN passes the first,
+     * and the second, today's `EXISTS` of the row's own list ([beside]), compares it, as before; a number, a short text or a
+     * truth value is never read by it. NaN, whose double is equal to none of the items', fails the first, as it is in no list;
+     * JSON's null is of the kind `z`, which no item is.
+     */
+    override fun rereadMembership(items: String, item: String, value: String, beside: () -> String): String {
+        val (x, path) = propertyRead(value) ?: (value to "'\$'")
+        val (kind, double, exact, text) = rereadKeys(x, path)
+        val keyed = rereadKeys(item, "'\$'").let { (k, d, e, t) ->
+            "SELECT $k AS k, $d AS d, $e AS e, $t AS t FROM $items WHERE $k IN ('n', 's', 'b') UNION ALL SELECT 'h', 0D, 0, '0' FROM DUAL"
+        }
+        // HASH_SJ: without it Oracle joined the rows to the items' keys made distinct, each row with each key, and the
+        // statement above took 74 s over 10,000 nodes; with it, a hashed semi-join, 0.22 s. Not to be taken away as noise.
+        return "(EXISTS (${predicateQuery("SELECT /*+ HASH_SJ */ 1 FROM ($keyed) rk WHERE rk.k = $kind AND rk.d = $double AND rk.e = $exact AND rk.t = $text")})" +
+            " AND ($kind <> 'h' OR ${beside()}))"
+    }
+
+    /**
+     * The keys of the JSON value at the path [path] of [json] that [rereadMembership] compares with `=` alone, each read of the
+     * value itself, as a join compares no key a subquery reads ([shared]): its kind, `n` a number, `s` a text, `b` a truth
+     * value, `z` null and `h` any other value and NaN; its double ([doubleKey]), plus `0D`, so -0.0 is 0.0, and 0 where it is
+     * none; its [exactOf] for `=`, which tells an integer past 2^53 from the double nearest it, 0 where it is none; and a text or a
+     * truth value as a `VARCHAR2`, which compares them exactly, by their bytes, and `'0'` for any other value. Not as JSON,
+     * which `=` refuses past about 32 KB (ORA-40180, #389): a text past 4,000 bytes, or empty, which no `VARCHAR2` holds, is of
+     * the kind `h`, and compared by [rereadMembership]'s `EXISTS` of the row's own list, as before.
+     */
+    private fun rereadKeys(json: String, path: String): List<String> {
+        val type = "JSON_VALUE($json, ${path.dropLast(1)}.type()')"
+        val double = doubleKey(json, path)
+        val short = "JSON_VALUE($json, $path)"
+        val kind = "CASE WHEN $type = 'number' THEN 'n' WHEN $type IN ('double', 'float') THEN CASE WHEN $double IS NAN THEN 'h' ELSE 'n' END " +
+            "WHEN $type = 'string' THEN CASE WHEN $short IS NULL THEN 'h' ELSE 's' END WHEN $type = 'boolean' THEN 'b' WHEN $type = 'null' OR $type IS NULL THEN 'z' ELSE 'h' END"
+        val text = "NVL(CASE WHEN $type IN ('string', 'boolean') THEN $short END, '0')"
+        return listOf(kind, "NVL($double + 0D, 0D)", exactOf(numberRead(json, path), double, equality = true), text)
+    }
+
     /**
      * [exactKey] of the `NUMBER` [n] ([numberRead]) and the double [d] ([doubleKey]) of one value, read already. Where
      * [equality], for `=` alone, the float 2^63 is keyed as Long max is, -1 (Long max less its double, 2^63): Neo4j finds the
@@ -1061,6 +1110,77 @@ class OracleCypherCompiler(
      * 2^53 is the integer; NaN and the infinities are the doubles they are; SQL's null is null.
      */
     override fun groupedItem(json: String) = if (!carriesNumberKeys(json)) json else numberItem(json, null).second
+
+    /**
+     * A group, a `DISTINCT` and `count(DISTINCT …)` key a list or a map that may hold a number by its numbers' values, as a `UNION`
+     * and `collect(DISTINCT …)` do ([containerKeys]): grouped by its JSON, which Oracle compares through a decimal `NUMBER`,
+     * `[1.0e-200]` was one group with `[0]`, and `{a: 1.0e200}` with `{a: -1.0e200}` (drivine-cypher-spec#587). Not in a
+     * statement that writes, nor in the step of a `reduce()` ([asJson]), which key such values by their JSON, as before.
+     */
+    override val groupsContainers get() = !asJson
+
+    /** The names of the sources [containerKeyView] made, whose `v` a group of a list or a map reads ([groupedContainer]). */
+    override val viewsContainerKeys get() = groupsContainers
+
+    private val keyViews = mutableSetOf<String>()
+
+    /**
+     * The list or the map [json] worked out once for each row, `v`, beside its text as [containerKeys] reads it, `e`, and that
+     * text with each double Oracle writes exactly unwrapped, `t`, each in a query of its own that Oracle merges into none
+     * (`NO_MERGE`): each mention of the value's text worked it out again, and written out over the value, the nine of the key
+     * made a `DISTINCT` of 250,000 lists three times as long as of their JSON, a `count(…)` of it six times; read of this source,
+     * a fifth less and a quarter more (drivine-cypher-spec#587).
+     */
+    override fun containerKeyView(json: String, alias: String): String {
+        keyViews += alias
+        val text = "${alias}t"
+        val value = "${alias}v"
+        return "LATERAL (SELECT /*+ NO_MERGE */ $text.v, $text.e, ${exactDoublesUnwrapped("$text.e")} AS t FROM (" +
+            "SELECT /*+ NO_MERGE */ $value.v, ${extendedText("$value.v", LONG_TEXT)} AS e FROM (" +
+            "SELECT /*+ NO_MERGE */ $json AS v FROM DUAL) $value) $text) $alias"
+    }
+
+    /**
+     * The keys of a list or a map, [json], that a group, a `DISTINCT` and `count(DISTINCT …)` keep apart as Neo4j does: read of
+     * the source [containerKeyView] made, as [containerKeys] has them; else, a column worked out already, its text's SHA-256
+     * ([containerHash]), and past 32,767 bytes its JSON, as before.
+     */
+    override fun groupedContainer(json: String): List<String> {
+        val view = json.removeSuffix(".v").takeIf { json.endsWith(".v") && it in keyViews }
+            ?: return listOf(containerHash(json), "CASE WHEN ${extendedText(json, LONG_TEXT)} IS NULL THEN $json END")
+        return listOf(shortOrHashed("$view.t"), "CASE WHEN $view.e IS NULL THEN $view.v END")
+    }
+
+    /** A list or a map of its group: the least JSON of the group, each of which its keys find equal ([groupedContainer]). */
+    override fun groupedContainerItem(json: String) = "MIN($json)"
+
+    /**
+     * A value that may be a number, and, where [container], a list or a map, as a value of a kind the statement doesn't know may
+     * be: as [groupedValue] keys it, and a list or a map by its text's SHA-256 too ([containerHash]), beside the JSON a value that
+     * is no number is keyed by. So `[1.0e-200]` is apart from `[0]` (drivine-cypher-spec#587); a scalar's kind alone is asked
+     * again, which took a group of 250,000 properties a tenth as long again.
+     */
+    override fun groupedValue(json: String, container: Boolean): List<String>? {
+        val keys = groupedValue(json) ?: return null
+        return if (!container) keys else keys + "CASE WHEN ${kind(json)} IN ('array', 'object') THEN ${containerHash(json)} END"
+    }
+
+    /**
+     * The SHA-256 of the list or the map [x]'s text as [containerKeys] reads it, each double Oracle writes exactly unwrapped: null
+     * past 32,767 bytes, where [x] is compared as JSON, as before. Its text mentioned once, as each mention worked it out again;
+     * hashed whatever its length, not kept as it is up to 4,000 bytes, as that mentions it three times (drivine-cypher-spec#587).
+     * Oracle's `STANDARD_HASH` of null is the empty text's, no null, which no list's or map's text is: so that hash is null here,
+     * or `count(DISTINCT …)` counted one more where any value was no list or map, or was past 32,767 bytes.
+     */
+    private fun containerHash(x: String) =
+        "NULLIF(STANDARD_HASH(REGEXP_REPLACE(${extendedText(x, LONG_TEXT)}, '$EXACT_DOUBLE_MEMBER', '\\1'), 'SHA256'), HEXTORAW('$EMPTY_SHA256'))"
+
+    /**
+     * `count(DISTINCT …)` of a list or a map that may hold a number, each counted once by its numbers' values ([containerHash]),
+     * and past 32,767 bytes by its JSON, as before: counted by its JSON, `[1.0e-200]` and `[0]` were one (drivine-cypher-spec#587).
+     */
+    override fun containerCount(json: String, counted: String) =
+        "(count(DISTINCT ${containerHash(counted)}) + count(DISTINCT CASE WHEN ${extendedText(counted, LONG_TEXT)} IS NULL THEN $counted END))"
 
     /**
      * The keys of the JSON [item], which may be a number, as [groupedValue] has them, and the item worked out of its group, as
@@ -1173,10 +1293,12 @@ class OracleCypherCompiler(
      * JSON's comparison. A map's keys that begin with `$` are held escaped (`$$`), so no map is written as a double is.
      */
     private fun containerKeys(x: String): Pair<String, String> {
-        val text = exactDoublesUnwrapped(extendedText(x, LONG_TEXT))
-        return "CASE WHEN LENGTHB($text) <= $SHORT_TEXT THEN CAST($text AS VARCHAR2($SHORT_TEXT)) ELSE 'h' || RAWTOHEX(STANDARD_HASH($text, 'SHA256')) END" to
-            "CASE WHEN ${extendedText(x, LONG_TEXT)} IS NULL THEN $x END"
+        return shortOrHashed(exactDoublesUnwrapped(extendedText(x, LONG_TEXT))) to "CASE WHEN ${extendedText(x, LONG_TEXT)} IS NULL THEN $x END"
     }
+
+    /** The text [text] of a list or a map as a key: as it is up to 4,000 bytes, and past that its SHA-256, `h` and its hex ([containerKeys]). */
+    private fun shortOrHashed(text: String) =
+        "CASE WHEN LENGTHB($text) <= $SHORT_TEXT THEN CAST($text AS VARCHAR2($SHORT_TEXT)) ELSE 'h' || RAWTOHEX(STANDARD_HASH($text, 'SHA256')) END"
 
     /** The JSON [x] as extended JSON's text of at most [bytes] bytes, a map's keys in order, or null where it is longer: see [containerKeys]. */
     private fun extendedText(x: String, bytes: Int) = "JSON_SERIALIZE($x RETURNING VARCHAR2($bytes) ORDERED EXTENDED NULL ON ERROR)"
@@ -1406,13 +1528,23 @@ class OracleCypherCompiler(
      * statement is given or works out NaN ([bareNaN]). Else, as of an item of a stored list, a NaN is counted once, as
      * `collect(DISTINCT …)` keeps it, as before (writes.yaml, "MERGE of a null or NaN property").
      */
-    override fun distinctCount(json: String, counted: String): String {
+    override fun distinctCount(json: String, counted: String) = distinctCount(json, counted, container = false)
+
+    /**
+     * As [distinctCount], and where [container], of a value of a kind the statement doesn't know, a list or a map counted by its
+     * numbers' values ([containerCount]), not by its JSON, which counted `[1.0e-200]` and `[0]` once (drivine-cypher-spec#587).
+     */
+    override fun distinctCount(json: String, counted: String, container: Boolean): String {
         val (d, n) = groupedNumberKeys(json)
+        val isContainer = "${kind(json)} IN ('array', 'object')"
+        val others = if (!container) "count(DISTINCT CASE WHEN $d IS NULL THEN $counted END)"
+            else "count(DISTINCT CASE WHEN $d IS NULL AND NVL(${kind(json)}, 'null') NOT IN ('array', 'object') THEN $counted END) + " +
+                containerCount(json, "CASE WHEN $isContainer THEN $counted END").removeSurrounding("(", ")")
         // A NaN apart where it is a property's, or the statement is given or works out NaN ([bareNaN]); else once.
         val apart = (propertyRead(json) ?: keptRead(json)) != null || bareNaN(counted) != null
         val big = pastExactDoubles(d)
         val doubles = if (apart) "CASE WHEN $d IS NAN OR $big THEN NULL ELSE $d END" else "CASE WHEN $big THEN NULL ELSE $d END"
-        return "(count(DISTINCT CASE WHEN $d IS NULL THEN $counted END) + count(DISTINCT $doubles) + " +
+        return "($others + count(DISTINCT $doubles) + " +
             "count(DISTINCT CASE WHEN $big THEN COALESCE($n, ${OracleSql.wholeNumber(d)}) END)" +
             "${if (apart) " + count(CASE WHEN $d IS NAN THEN 1 END)" else ""})"
     }
@@ -2701,10 +2833,11 @@ class OracleCypherCompiler(
      * A `DISTINCT` that keeps the order of its rows is written as no `SELECT DISTINCT`, but numbers its rows and groups them
      * (#316): it is told by its text too, at any depth ([NUMBERED_DISTINCT]); and so is one that groups its rows by an item's
      * value, a `DISTINCT` written as a `GROUP BY` ([distinctGrouped]), or a group, by the item it works out of its group
-     * ([GROUPED_ITEM]; drivine-cypher-spec#547).
+     * ([GROUPED_ITEM]; drivine-cypher-spec#547), or by a list's or a map's keys ([CONTAINER_GROUPED]; drivine-cypher-spec#587).
      */
     override fun called(query: String) =
-        "SELECT /*+ NO_MERGE${if (selectsDistinct(query) || NUMBERED_DISTINCT.containsMatchIn(query) || GROUPED_ITEM in query) " NO_DECORRELATE" else ""} */ * FROM (\n${indent(query)}\n)"
+        "SELECT /*+ NO_MERGE${if (selectsDistinct(query) || NUMBERED_DISTINCT.containsMatchIn(query) || GROUPED_ITEM in query ||
+            CONTAINER_GROUPED.containsMatchIn(query)) " NO_DECORRELATE" else ""} */ * FROM (\n${indent(query)}\n)"
 
     /** A fragment's term [sql] with its reads routed as a statement's are: see [finished]. */
     override fun finishedTerm(sql: String) = OracleLongReads.routed(sql)
@@ -3548,6 +3681,13 @@ class OracleCypherCompiler(
         /** What an item kept by its value is worked out of its group by, and only it: see [groupedItem], [unionResult] and [called]. */
         private const val GROUPED_ITEM = " IS NOT NULL THEN CASE WHEN MIN("
 
+        /**
+         * A query that groups its rows by a list's or a map's keys ([groupedContainer], [groupedValue]): see [called]. Its item is
+         * `MIN(…)` of its group, which no other marker tells, and a `WITH DISTINCT r` of an imported map, decorrelated, read `r`
+         * as null (drivine-cypher-spec#587).
+         */
+        private val CONTAINER_GROUPED = Regex("""\bGROUP BY .*(NULLIF\(STANDARD_HASH\(|LENGTHB\(gk\d+\.t\))""")
+
         /** A query that opens with hints, and those hints: Oracle reads the first hint comment of a query alone. */
         private val HINTED = Regex("""SELECT /\*\+ (.*?) \*/""")
 
@@ -3593,6 +3733,9 @@ class OracleCypherCompiler(
 
         /** The longest text `JSON_SERIALIZE` writes as a `VARCHAR2`, of a list or a map keyed by its text: see [containerKeys]. */
         private const val LONG_TEXT = 32767
+
+        /** The SHA-256 of the empty text, which Oracle's `STANDARD_HASH` gives of null: see [containerHash]. */
+        private const val EMPTY_SHA256 = "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
 
         /**
          * Whole numbers of 16 digits below 2^53, 9007199254740992, as an Oracle regular expression's alternatives by their
