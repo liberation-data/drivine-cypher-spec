@@ -106,7 +106,7 @@ class OneRowListRereadTest {
     }
 
     /** Whether [sql], Oracle's, compares the value with the items read again by their keys, as a hashed semi-join. */
-    private fun keyed(sql: String) = sql.contains("EXISTS (SELECT /*+ HASH_SJ */ 1 FROM (SELECT ")
+    private fun keyed(sql: String) = sql.contains("EXISTS (SELECT /*+ HASH_SJ NO_COALESCE_SQ */ 1 FROM (SELECT ")
 
     /**
      * On Oracle, the items read again are compared with the value by keys, each with `=` alone, so Oracle joins them once,
@@ -118,7 +118,7 @@ class OneRowListRereadTest {
     fun oracleComparesTheItemsReadAgainByKeys() {
         val sql = sql(collected, Store.ORACLE)
         assertTrue(keyed(sql), sql)
-        val keyed = sql.substring(sql.indexOf("EXISTS (SELECT /*+ HASH_SJ */"))
+        val keyed = sql.substring(sql.indexOf("EXISTS (SELECT /*+ HASH_SJ NO_COALESCE_SQ */"))
         // The one item every list, map and NaN matches, and the row's own list read for them alone.
         assertTrue(keyed.contains("UNION ALL SELECT 'h', 0D, 0, '0' FROM DUAL) rk WHERE rk.k = "), sql)
         assertTrue(Regex("<> 'h' OR EXISTS \\(.*JSON_TABLE\\(w3\\.c1, ").containsMatchIn(keyed), sql)

@@ -1005,7 +1005,7 @@ class OracleCypherCompiler(
      * `x IN list` of a list a `WITH` of one row binds, read again ([rereadsOneRowLists]), as two conditions, so Oracle joins
      * the list's items to the rows once, as a hashed semi-join: Oracle joins a subquery so only where each condition between
      * it and the row is a plain comparison, and [jsonEquals]'s comparison is not one. `MATCH (n:T) WITH collect(n.k) AS ks
-     * MATCH (m:T) WHERE m.k IN ks` took 979 s over 10,000 nodes read so with that comparison, and takes 0.3 s; 1.3 s over
+     * MATCH (m:T) WHERE m.k IN ks` took 979 s over 10,000 nodes read so with that comparison, and takes 0.22 s; 1.1 s over
      * 50,000 (drivine-cypher-spec#528).
      *
      * The first is an `EXISTS` of the items' [rereadKeys] equal to the value's, each key with `=`. The keys of a number, a
@@ -1024,8 +1024,8 @@ class OracleCypherCompiler(
             "SELECT $k AS k, $d AS d, $e AS e, $t AS t FROM $items WHERE $k IN ('n', 's', 'b') UNION ALL SELECT 'h', 0D, 0, '0' FROM DUAL"
         }
         // HASH_SJ: without it Oracle joined the rows to the items' keys made distinct, each row with each key, and the
-        // statement above took 74 s over 10,000 nodes; with it, a hashed semi-join, 0.3 s. Not to be taken away as noise.
-        return "(EXISTS (SELECT /*+ HASH_SJ */ 1 FROM ($keyed) rk WHERE rk.k = $kind AND rk.d = $double AND rk.e = $exact AND rk.t = $text)" +
+        // statement above took 74 s over 10,000 nodes; with it, a hashed semi-join, 0.22 s. Not to be taken away as noise.
+        return "(EXISTS (${predicateQuery("SELECT /*+ HASH_SJ */ 1 FROM ($keyed) rk WHERE rk.k = $kind AND rk.d = $double AND rk.e = $exact AND rk.t = $text")})" +
             " AND ($kind <> 'h' OR ${beside()}))"
     }
 
