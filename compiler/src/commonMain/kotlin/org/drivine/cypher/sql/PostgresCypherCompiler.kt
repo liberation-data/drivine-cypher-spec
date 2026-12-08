@@ -5,6 +5,7 @@ import org.drivine.DrivineInternalApi
 import org.drivine.cypher.CompilerException
 import org.drivine.cypher.ast.RelationshipPattern
 import org.drivine.cypher.json.CypherEncoder
+import org.drivine.cypher.json.CypherJson
 import org.drivine.cypher.store.PostgresSql
 import org.drivine.cypher.store.StoreValues
 import org.drivine.cypher.api.Store
@@ -106,12 +107,99 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     /** Postgres joins `x IN list` of a list read again as a semi-join, by its equality of JSON, which hashes alike what is equal. */
     override val rereadsOneRowLists get() = true
 
-    /** Equal as JSON, where the statement is given NaN or an infinity, and holding no NaN, which is equal to nothing. */
-    override fun jsonEquals(x: String, y: String) =
-        if (!nonFinite) super.jsonEquals(x, y) else shared(x, y) { (a, b) -> "($a = $b AND NOT ${holdsNaN(a)})" }
+    /**
+     * Equal as Cypher compares them: each as its [exactJson], equal as JSON, which compares the `numeric`s exactly; and where
+     * the statement is given NaN or an infinity, holding no NaN, which is equal to nothing.
+     */
+    override fun jsonEquals(x: String, y: String): String {
+        // Beside a literal that is no whole number past 2^53, JSON's equality is Cypher's: no float is stored beside it as another number.
+        if (!pastExactLiteral(x) || !pastExactLiteral(y)) return plainEquals(x, y)
+        return shared(x, y) { (a, b) ->
+            val exact = plainEquals(exactJson(a), exactJson(b), a)
+            // A property's JSON is one of the other's two spellings wherever the two are equal: the index of it answers that, where
+            // it answers no comparison of the property's exactJson.
+            val (property, other) = (if (SqlText.arrowRead(a) != null) a to b else b to a).takeIf { SqlText.arrowRead(it.first) != null } ?: return@shared exact
+            "($property IN ($other, ${otherSpelling(other)}) AND $exact)"
+        }
+    }
 
-    /** As [jsonEquals] where the value given is or holds NaN or an infinity: no other is equal to NaN as JSON. */
-    override fun givenEquals(x: String, y: String, given: Any) = if (!nonFinite || !holdsNonFinite(given, encoder)) super.givenEquals(x, y, given) else jsonEquals(x, y)
+    /**
+     * Whether [json] may be a whole number past 2^53 ([exactJson]): any value but a literal ([literalJson]) that isn't one.
+     */
+    private fun pastExactLiteral(json: String): Boolean {
+        val text = LITERAL_JSON.matchEntire(json)?.groupValues?.get(1)?.replace("''", "'") ?: return true
+        val value = runCatching { CypherJson.readTree(text) }.getOrNull() ?: return true
+        val d = value.doubleValue()
+        return value.isNumber && (value.isIntegralNumber || d == kotlin.math.floor(d)) && kotlin.math.abs(d) >= EXACT_DOUBLES
+    }
+
+    /** Equal as JSON, and where the statement is given NaN or an infinity, [nan] holding none: see [jsonEquals]. */
+    private fun plainEquals(x: String, y: String, nan: String = x) = if (!nonFinite) "$x = $y" else "($x = $y AND NOT ${holdsNaN(nan)})"
+
+    /**
+     * As [jsonEquals] where the value given is a whole number past 2^53, which a float may be stored beside as another
+     * `numeric` ([exactJson]); as JSON beside any other, which is equal to such a float only where JSON finds it so. Where the
+     * value given is or holds NaN or an infinity, no other is equal to NaN as JSON.
+     */
+    override fun givenEquals(x: String, y: String, given: Any) = when {
+        pastExactDoubles(given) -> jsonEquals(x, y)
+        !nonFinite || !holdsNonFinite(given, encoder) -> super.givenEquals(x, y, given)
+        else -> plainEquals(x, y)
+    }
+
+    /** As [givenEquals]: JSON's equality, unless [given] is a whole number past 2^53. */
+    override fun givenMemberEquals(item: String, value: String, given: Any) = givenEquals(item, value, given)
+
+    /** Two integers the statement makes are equal as JSON, which compares them exactly: neither is a float ([exactJson]). */
+    override fun integerEquals(x: String, y: String, otherwise: () -> String) = "$x = $y"
+
+    /** Beside a text or a truth value the statement makes or is given, as JSON: neither is a number ([exactJson]). */
+    override fun numberlessEquals(x: String, y: String) = plainEquals(x, y)
+
+    /** As JSON, unless an item is a whole number past 2^53: see [givenEquals]. */
+    override fun givenItemEquals(item: String, value: String, items: List<Any?>) =
+        if (items.any(::pastExactDoubles)) jsonEquals(item, value) else plainEquals(item, value)
+
+    /** As JSON, unless an item is a whole number past 2^53: see [givenEquals]. */
+    override fun writtenItemEquals(item: String, value: String, items: List<Any?>) =
+        if (items.any(::pastExactDoubles)) jsonEquals(item, value) else plainEquals(item, value)
+
+    /**
+     * The JSON [json] as Cypher compares it with `=`: a float that is a whole number past 2^53 as the integer it is, any other
+     * value as it is. Postgres holds a float as its double's shortest decimal, `1152921504606847000.0` for 2^60, which is
+     * 1152921504606846976: so the integer 2^60 was not equal to it, and the integer 1152921504606847000 was, where Neo4j finds
+     * the first equal and the second not (drivine-cypher-spec#595). Neo4j compares an integer with a float past 2^53 as the
+     * long it casts the float to, exactly, and the cast saturates at 2^63: the float 2^63, whose shortest decimal is
+     * 9223372036854776000, is Long max, and -2^63 Long min; a float past them is equal to no integer, and stays itself. Below
+     * 2^53 every whole float's decimal is the integer it is, and no other float is equal to an integer. A float is a number
+     * with a point ([integral]); each test is a `CASE` of its own, as SQL takes an `AND`'s sides in no order, and a text cast
+     * to a number fails.
+     */
+    private fun exactJson(json: String) = shared(json) { (x) ->
+        val n = "CAST($x #>> '{}' AS numeric)"
+        "CASE WHEN jsonb_typeof($x) = 'number' AND ($x #>> '{}') !~ '^-?[0-9]+$' THEN CASE WHEN abs($n) < $EXACT_DOUBLES THEN $x " +
+            "WHEN $n = $FLOAT_2_63 THEN '$LONG_MAX'::jsonb WHEN $n = -$FLOAT_2_63 THEN '$LONG_MIN'::jsonb " +
+            "WHEN abs($n) >= $TWO_TO_63 THEN $x ELSE to_jsonb(CAST(CAST($n AS float8) AS bigint)) END ELSE $x END"
+    }
+
+    /**
+     * The other way the JSON [json] may be held beside an integer or a float Cypher finds equal to it: an integer past 2^53 as
+     * the float it rounds to is written ([exactJson]), a float as [exactJson] gives it; any other value as it is. So an index
+     * of the JSON finds both, `IN` the two.
+     */
+    private fun otherSpelling(json: String) = shared(json) { (x) ->
+        val n = "CAST($x #>> '{}' AS numeric)"
+        "CASE WHEN jsonb_typeof($x) = 'number' AND ($x #>> '{}') ~ '^-?[0-9]+$' THEN CASE WHEN abs($n) >= $EXACT_DOUBLES AND abs($n) <= $TWO_TO_63 " +
+            "THEN to_jsonb(CAST(CAST(CAST($n AS float8) AS text) AS numeric)) ELSE $x END ELSE ${exactJson(x)} END"
+    }
+
+    /** Whether [given] is a whole number from 2^53 on, either sign, an integer or a float: see [exactJson]. */
+    private fun pastExactDoubles(given: Any?): Boolean = when (given) {
+        is Long -> given >= EXACT_DOUBLES || given <= -EXACT_DOUBLES
+        is Int, is Short, is Byte -> false
+        is Double -> given.isFinite() && given == kotlin.math.floor(given) && kotlin.math.abs(given) >= EXACT_DOUBLES
+        else -> false
+    }
 
     override fun integral(json: String) = shared(json) { (x) -> "(jsonb_typeof($x) = 'number' AND ($x #>> '{}') ~ '^-?[0-9]+$')" }
 
@@ -231,12 +319,21 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     override fun indexedEquality(property: String, value: String, of: IndexedProperty?): String? = null
 
     /**
-     * The property's JSON, as its index holds it, equal to the [value]'s, `(props -> 'k') = x`, which the index answers for each
-     * row where a `CASE` around the comparison is not (#617): it holds wherever the comparison does, as `jsonb`'s equality is
-     * the comparison's, `1` equal to `1.0` and `[1]` to `[1.0]`, and leaves the comparison to say where either is null.
+     * The property's JSON, as its index holds it, equal to the [value]'s or, where it may be a number ([numbers]), to its [otherSpelling], `(props -> 'k') IN (x, …)`,
+     * which the index answers for each row where a `CASE` around the comparison is not (#617): it holds wherever the comparison
+     * does, as `jsonb`'s equality is the comparison's but for a whole number past 2^53 beside a float ([exactJson]), `1` equal
+     * to `1.0` and `[1]` to `[1.0]`, and leaves the comparison to say where either is null.
+     *
+     * Where it may be a number, beside the `IN` the two [exactJson]s equal, which Postgres hashes or sorts to join two tables
+     * by, as it did `=` of the two: of the `IN`, whose second side is worked out of the other row's value, it can do neither,
+     * and `MATCH (a:T), (b:U) WHERE a.k = b.k` over 10,000 nodes each took 174 s in a nested loop, where it took 0.014 s
+     * merged (drivine-cypher-spec#595). Not to be taken away as redundant: the `IN` is for the index, this for the join.
      */
-    override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean): String? =
-        SqlText.arrowRead(property)?.let { "$property = $value" }
+    override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean, numbers: Boolean): String? =
+        SqlText.arrowRead(property)?.let {
+            if (!numbers) "$property = $value"
+            else shared(value) { (v) -> "($property IN ($v, ${otherSpelling(v)}) AND ${exactJson(property)} = ${exactJson(v)})" }
+        }
 
     /** The JSON [json]'s text, where it is a text: a property's read with `->>`, which costs less than `#>>`. */
     private fun textOf(json: String) = SqlText.arrowRead(json)?.let { (props, key) -> PostgresSql.propertyText(props, key) } ?: "($json #>> '{}')"
@@ -1094,6 +1191,24 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
          * -745.13321910194120…, and this is the least double Java's `exp` gives more than 0.0 for.
          */
         private const val EXP_UNDERFLOW = "-745.1332191019411"
+
+        /** A literal as [literalJson] writes it, its text's quotes doubled. */
+        private val LITERAL_JSON = Regex("CAST\\('((?:[^']|'')*)' AS jsonb\\)")
+
+        /** 2^53, from which a whole float may be stored as another number than it is ([exactJson]). */
+        private const val EXACT_DOUBLES = 9_007_199_254_740_992L
+
+        /** 2^63, past a long's range. */
+        private const val TWO_TO_63 = "9223372036854775808"
+
+        /** The float 2^63 as Postgres holds it, its shortest decimal. */
+        private const val FLOAT_2_63 = "9223372036854776000"
+
+        /** Long max, the integer [exactJson] makes of the float 2^63. */
+        private const val LONG_MAX = "9223372036854775807"
+
+        /** Long min, the integer [exactJson] makes of the float -2^63. */
+        private const val LONG_MIN = "-9223372036854775808"
 
         /** Where the numbers that stand for the infinities begin, past any double's, which is under 1.8e308: see the class. */
         private const val INFINITE = "1e309"
