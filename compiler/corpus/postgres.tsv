@@ -2944,7 +2944,6 @@
 688ab10bc1d5	505dc59ab4194948	-	MATCH (n:Person) RETURN [(n)-[:KNOWS]->()] AS p
 689d38142dad	1dc46553f7f15ba6	-	RETURN 'a' =~ $p
 68c1d683bd03	389e3031e17960ae	-	MATCH (p:Person) WITH p AS q RETURN q.name AS name ORDER BY COUNT { MATCH (n0:Person {name: name})--
-68d63e3ca1e9	e6d1daaf9121898f	-	MATCH (n:CyWrite) WHERE n.i <= 5 RETURN DISTINCT {a: n.k} AS m ORDER BY m.a
 68d75552b670	51b7922b84032984	search	search: {"labels":["Chunk"],"properties":["text"],"query":"graph NOT \\! python","index":{"trigram":
 68dbc072f7e8	84fe1a05cb221284	-	MATCH (n:Chunk {id: 'f'}) CALL db.create.setNodeVectorProperty(n, 'embedding', [0.0, 0.0, 1.0]) RETU
 68e19bffde54	4ff45cbb9092cda6	-	MATCH (n:CyWrite {id: 'b'}) RETURN {n: coalesce(n.missing, n.name), c: CASE WHEN size(n.tags) = 0 TH
@@ -6693,6 +6692,7 @@ ed013945bf67	f39276c971fb12ec	-	MATCH (n:CyWrite {id: 1}) SET n.x = $p
 ed06254f52f5	6f7ffa2bb6789328	-	UNWIND [6, 7] AS i CALL (i) { WITH * CREATE (x:CyWrite {id: i}) RETURN x.id AS made } RETURN made
 ed0629cda644	9d382101f6342d5b	-	MATCH (p:Person) WITH p, p.born + 1 RETURN p.name
 ed0966979b9a	a5660508b7cc9023	-	MATCH (n:CyWrite) SET n.x = n.d[$k]
+ed0988cafd98	79a40fb812ba7a67	-	MATCH (n:CyWrite) WHERE n.i <= 5 RETURN DISTINCT {a: n.k} AS m
 ed0dee4a86a6	72d8f3237e1b5267	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY EXISTS { MATCH (q)-->(m1) WITH m1 ORDER BY p.na
 ed121af71169	e1704102a4df5612	-	UNWIND [[datetime('2024-03-15T10:00:00+02:00')], [datetime('2024-03-15T09:00:00Z')]] AS ts RETURN ts
 ed18625b28a4	ad8d8e2547cb92bf	-	MATCH (a:CyTemporal {id: 'a'}), (b:CyTemporal {id: 'b'}) RETURN [a.t < b.t, a.t = b.t, a.t > b.t]

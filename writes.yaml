@@ -6196,8 +6196,9 @@ cases:
         note: "A stored list, of a kind the statement doesn't know, grouped. Unordered: how Oracle sorts such a list, or its item, is not this case's"
         unordered: true
         rows: [[[-1.0e200], 1], [[0], 1], [[1.0e-200], 2], [[1.0e200], 1]]
-      - cypher: "MATCH (n:CyWrite) WHERE n.i <= 5 RETURN DISTINCT {a: n.k} AS m ORDER BY m.a"
-        note: "A map made of stored values, DISTINCT"
+      - cypher: "MATCH (n:CyWrite) WHERE n.i <= 5 RETURN DISTINCT {a: n.k} AS m"
+        note: "A map made of stored values, DISTINCT. Unordered: how Oracle sorts a stored value of unknown kind read from it after DISTINCT is not this case's"
+        unordered: true
         rows: [{a: -1.0e200}, {a: 0}, {a: 1.0e-200}, {a: 1.0e200}]
       - cypher: "MATCH (n:CyWrite) RETURN count(DISTINCT n.l), count(DISTINCT [n.k]), count(DISTINCT {a: n.k})"
         note: "count(DISTINCT …) of stored lists, and of lists and maps made"
