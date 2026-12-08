@@ -5483,7 +5483,6 @@ c394f99f1354	2d5494c209b40cf6	-	MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(
 c39c2c078adf	72d8f3237e1b5267	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY EXISTS { MATCH (q)-->(m1) WHERE COUNT { MATCH (
 c3a7de0df20d	54d1c8fcf41ef457	-	MATCH (p:Person) WITH p WHERE EXISTS { (p) ((p)-->(b))+ () } RETURN p.name
 c3b6632bf256	e7ea3ea1ba341a3c	-	MATCH (p:Person) WITH p AS q ORDER BY size([(q)-->(m1) WHERE EXISTS { MATCH (m1) ((a)-->(b))+ () RET
-c3b74a23c0d7	2f587150944b4b92	-	MATCH (n:CyWrite) WHERE n.i <= 5 RETURN n.l AS l, count(*) AS c ORDER BY l
 c3bf8a4e4ad1	6971f7df2eca1e56	-	WITH [{t: datetime('2024-03-15T10:00:00+02:00')}, {t: datetime('2024-03-15T09:00:00Z')}] AS ms UNWIN
 c3cc1af97ce4	e9a95fcd33b9c3ee	-	MATCH (p:Person) WITH DISTINCT p AS q WHERE COUNT { MATCH (q)-->(m1) CALL (m1) { RETURN m1 AS x2 UNI
 c3d56cb9e527	1c94300cec51d7ba	-	CREATE CONSTRAINT cy_unique_at IF NOT EXISTS FOR (n:CyUnique) REQUIRE n.at IS UNIQUE
@@ -6891,6 +6890,7 @@ f3be85fac270	ebb756cc6fb7109f	-	UNWIND [{a: null}, {b: 1}] AS r CREATE (:CyWrite
 f3c25be94267	1c94300cec51d7ba	-	DROP CONSTRAINT cy_unique_dollar
 f3c41b2357ad	9c46f2d9479e7a4f	typed	CALL db.relationshipTypes()
 f3c6632acf8c	58c822e088ad621f	-	MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, EXISTS { RETURN EXISTS
+f3ca90e73c12	ff140bec5295218f	-	MATCH (n:CyWrite) WHERE n.i <= 5 RETURN n.l AS l, count(*) AS c ORDER BY l[0]
 f3cb57da8f73	fb5c184a8126b01f	-	RETURN [any(m IN [{a: 1}, {}] WHERE m.a = 2), all(m IN [{a: 1}, {}] WHERE m.a = 1), none(m IN [{a: 1
 f3e0aa5de106	3e0cfe14c9dff526	-	RETURN [date('2024-01-01') = '2024-01-01', '2024-01-01' IN [date('2024-01-01')], date('2024-01-01')
 f3ed3eee045d	4b39267025404eb2	-	MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, COUNT { CALL () { FORE

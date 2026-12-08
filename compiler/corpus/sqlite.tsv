@@ -4729,6 +4729,7 @@ ac5bfcf57153	066f16c584a1c654	-	UNWIND [1, 1, 2] AS i WITH i, count(*) AS c WHER
 ac7b1c75e655	36aba7e43764e548	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS c2 ORD
 ac81891ad5a7	72d8f3237e1b5267	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS c2
 ac83f86f0a37	6ac391730b88a6d0	-	WITH 0 AS z RETURN 5.0 % z
+ac996a1489dc	3ca4b1cfd0efd4e9	-	MATCH (n:CyWrite) WHERE n.i <= 5 RETURN n.l AS l, count(*) AS c ORDER BY l[0]
 ac9d623e998b	72d8f3237e1b5267	-	MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY p.name IS NOT
 acc3809a8484	902e76260de40531	-	MATCH (n:CyWrite) RETURN [min(n.b), max(n.b), sum(n.b), avg(n.b)]
 acc56aa8fd40	e24aea745720f976	-	MATCH (n:CyWrite) RETURN n.i, n.k = $g ORDER BY n.i
@@ -4910,7 +4911,6 @@ b3224666397d	2711060880e49811	-	MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-
 b328adcef59d	335e9591e65b56f2	-	MATCH (n:CyWrite {id: 9}) SET n.x = [null]
 b3397328150a	5b2637c0f085ca1c	-	FOREACH (a IN [1] | FOREACH (b IN [1] | FOREACH (c IN [1] | FOREACH (d IN [1] | CREATE (n)))))
 b3484cd35faf	07c727f76eb09d3e	-	MATCH (n:CyWrite) WHERE n.l IN [[0], [1.0e200]] RETURN n.i ORDER BY n.i
-b36463b826f1	ef99e40f3f196f54	-	MATCH (n:CyWrite) WHERE n.i <= 5 RETURN n.l AS l, count(*) AS c ORDER BY l
 b37152a87173	24207502a0c048cd	-	MATCH (a:CyWrite {name: 'a'})-[r:R]->(b) DELETE r, a
 b37733bea307	252f7d7a44c2122c	-	RETURN EXISTS { UNWIND [] AS j RETURN j }
 b377b524e4ab	2bb79fa4cc936985	-	MATCH (n:CyWrite) WHERE n.s AND n.kind = 'l' SET n.y = 1

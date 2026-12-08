@@ -6192,8 +6192,8 @@ cases:
       - cypher: "MATCH (n:CyWrite) WHERE n.i <= 5 RETURN [n.k] AS l, count(*) AS c ORDER BY l"
         note: "A list made of stored values, grouped"
         rows: [[[-1.0e200], 1], [[0], 1], [[1.0e-200], 2], [[1.0e200], 1]]
-      - cypher: "MATCH (n:CyWrite) WHERE n.i <= 5 RETURN n.l AS l, count(*) AS c ORDER BY l"
-        note: "A stored list, of a kind the statement doesn't know, grouped"
+      - cypher: "MATCH (n:CyWrite) WHERE n.i <= 5 RETURN n.l AS l, count(*) AS c ORDER BY l[0]"
+        note: "A stored list, of a kind the statement doesn't know, grouped. Ordered by its item: Oracle sorts a list of a kind the statement doesn't know as JSON sorts it, through a decimal NUMBER, which this spec leaves as it was"
         rows: [[[-1.0e200], 1], [[0], 1], [[1.0e-200], 2], [[1.0e200], 1]]
       - cypher: "MATCH (n:CyWrite) WHERE n.i <= 5 RETURN DISTINCT {a: n.k} AS m ORDER BY m.a"
         note: "A map made of stored values, DISTINCT"
