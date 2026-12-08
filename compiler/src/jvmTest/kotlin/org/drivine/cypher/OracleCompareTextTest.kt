@@ -32,9 +32,13 @@ class OracleCompareTextTest {
     private fun exact(json: String, path: String = "\$") =
         exactOf("CASE WHEN JSON_VALUE($json, '$path.type()') = 'number' THEN JSON_VALUE($json, '$path' RETURNING NUMBER NULL ON ERROR TYPE(STRICT)) END", double(json, path))
 
-    /** [exact], of the number [n] and the double [d] read already. */
-    private fun exactOf(n: String, d: String) =
-        "CASE WHEN ABS($n) > 9007199254740992 THEN $n - (CAST(FLOOR($d / 4294967296) AS NUMBER) * 4294967296 + CAST($d - FLOOR($d / 4294967296) * 4294967296 AS NUMBER)) ELSE 0 END"
+    /**
+     * [exact], of the number [n] and the double [d] read already; where [equality], for `=`, the float 2^63 keyed as Long max
+     * is, which Neo4j finds equal to it (drivine-cypher-spec#595).
+     */
+    private fun exactOf(n: String, d: String, equality: Boolean = false) =
+        "CASE WHEN ABS($n) > 9007199254740992 THEN $n - (CAST(FLOOR($d / 4294967296) AS NUMBER) * 4294967296 + CAST($d - FLOOR($d / 4294967296) * 4294967296 AS NUMBER)) " +
+            (if (equality) "WHEN $n IS NULL AND $d = 9223372036854775808 THEN -1 " else "") + "ELSE 0 END"
 
     /**
      * Two numbers [x] and [y] by their doubles [dx] and [dy], then [ex] and [ey], what tells an integer past 2^53 apart; NaN
@@ -70,7 +74,7 @@ class OracleCompareTextTest {
         // texts, null where either isn't there, and not equal where one is a text.
         val equal = sql("MATCH (n:Doc), (m:Doc) RETURN n.t = m.t, n.t <> m.t")
         // Each comparison's keys bound once, in its own subquery, `SH` here, as a pattern of any of them.
-        val json = "COALESCE(SH.v1 = SH.v3 AND ${exactOf("SH.v2", "SH.v1")} = ${exactOf("SH.v4", "SH.v3")}, " +
+        val json = "COALESCE(SH.v1 = SH.v3 AND ${exactOf("SH.v2", "SH.v1", equality = true)} = ${exactOf("SH.v4", "SH.v3", equality = true)}, " +
             "JSON_QUERY(n1.props, '\$.t' RETURNING JSON) = JSON_QUERY(n2.props, '\$.t' RETURNING JSON))"
         val kinds = "JSON_VALUE(n1.props, '\$.t.type()') = 'string' %s JSON_VALUE(n2.props, '\$.t.type()') = 'string'"
         // Where neither is a number, text or short, two lists or maps JSON finds equal are compared by their numbers where either

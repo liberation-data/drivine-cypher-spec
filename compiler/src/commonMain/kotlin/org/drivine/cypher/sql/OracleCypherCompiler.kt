@@ -728,7 +728,16 @@ class OracleCypherCompiler(
         // with a binary double as a double, so 2^53 + 1 was equal to the float 2^53 (#161). Below it, every integer is a double's.
         val past = (given as? Double)?.let { it == kotlin.math.floor(it) && kotlin.math.abs(it) >= EXACT_DOUBLES } ?: (given is Long && (given >= EXACT_DOUBLES || given <= -EXACT_DOUBLES))
         if (!asJson && past) {
-            return sharedCompared(x, y) { (a, b) -> "(${OracleSql.valueClass(a)} = ${OracleSql.valueClass(b)} AND ${OracleSql.valueKey(a)} = ${OracleSql.valueKey(b)})" }
+            // Long max and the float 2^63, which Neo4j finds equal (see exactOf), have keys of their own: each is equal to the other's too.
+            val other = when (given) {
+                Long.MAX_VALUE -> "'d' || TO_CHAR(${LONG_BOUND}D)"
+                is Double -> "'$LONG_MAX_TEXT'".takeIf { given == LONG_BOUND.toDouble() }
+                else -> null
+            }
+            return sharedCompared(x, y) { (a, b) ->
+                val key = if (other == null) "= ${OracleSql.valueKey(b)}" else "IN (${OracleSql.valueKey(b)}, $other)"
+                "(${OracleSql.valueClass(a)} = ${OracleSql.valueClass(b)} AND ${OracleSql.valueKey(a)} $key)"
+            }
         }
         // A number by its keys (see numbersEqual), and a text or a truth value as JSON, which compares them as Cypher does.
         val equal = if (given is Number) { a: String, b: String -> if (decimalExact(a) && decimalExact(b)) "$a = $b" else numbersEqual(a, b, small(given), containers = false) }
@@ -998,10 +1007,10 @@ class OracleCypherCompiler(
      * read as a `NUMBER`, which Oracle does not make exactly: it reads the double 2^53 as 9007199254740993 (see [OracleSql.indexKey]).
      * The number is read as a `NUMBER` where it is one ([numberRead]); its double is [doubleKey]'s, which a `NUMBER` read so is.
      */
-    private fun exactKey(json: String, path: String = "'\$'"): String {
-        carried(json, path, 1)?.let { n -> return exactOf(n, carried(json, path, 0)!!) }
+    private fun exactKey(json: String, path: String = "'\$'", equality: Boolean = false): String {
+        carried(json, path, 1)?.let { n -> return exactOf(n, carried(json, path, 0)!!, equality) }
         // The value bound where it is long, not its number's read, which a property's path would bind for each row.
-        return shared(json) { (x) -> exactOf(numberRead(x, path), doubleKey(x, path)) }
+        return shared(json) { (x) -> exactOf(numberRead(x, path), doubleKey(x, path), equality) }
     }
 
     override val rereadsOneRowLists get() = true
@@ -1038,7 +1047,7 @@ class OracleCypherCompiler(
      * The keys of the JSON value at the path [path] of [json] that [rereadMembership] compares with `=` alone, each read of the
      * value itself, as a join compares no key a subquery reads ([shared]): its kind, `n` a number, `s` a text, `b` a truth
      * value, `z` null and `h` any other value and NaN; its double ([doubleKey]), plus `0D`, so -0.0 is 0.0, and 0 where it is
-     * none; its [exactOf], which tells an integer past 2^53 from the double nearest it, 0 where it is none; and a text or a
+     * none; its [exactOf] for `=`, which tells an integer past 2^53 from the double nearest it, 0 where it is none; and a text or a
      * truth value as a `VARCHAR2`, which compares them exactly, by their bytes, and `'0'` for any other value. Not as JSON,
      * which `=` refuses past about 32 KB (ORA-40180, #389): a text past 4,000 bytes, or empty, which no `VARCHAR2` holds, is of
      * the kind `h`, and compared by [rereadMembership]'s `EXISTS` of the row's own list, as before.
@@ -1050,11 +1059,20 @@ class OracleCypherCompiler(
         val kind = "CASE WHEN $type = 'number' THEN 'n' WHEN $type IN ('double', 'float') THEN CASE WHEN $double IS NAN THEN 'h' ELSE 'n' END " +
             "WHEN $type = 'string' THEN CASE WHEN $short IS NULL THEN 'h' ELSE 's' END WHEN $type = 'boolean' THEN 'b' WHEN $type = 'null' OR $type IS NULL THEN 'z' ELSE 'h' END"
         val text = "NVL(CASE WHEN $type IN ('string', 'boolean') THEN $short END, '0')"
-        return listOf(kind, "NVL($double + 0D, 0D)", exactOf(numberRead(json, path), double), text)
+        return listOf(kind, "NVL($double + 0D, 0D)", exactOf(numberRead(json, path), double, equality = true), text)
     }
 
-    /** [exactKey] of the `NUMBER` [n] ([numberRead]) and the double [d] ([doubleKey]) of one value, read already. */
-    private fun exactOf(n: String, d: String) = "CASE WHEN ABS($n) > $EXACT_DOUBLES THEN $n - (${OracleSql.wholeNumber(d)}) ELSE 0 END"
+    /**
+     * [exactKey] of the `NUMBER` [n] ([numberRead]) and the double [d] ([doubleKey]) of one value, read already. Where
+     * [equality], for `=` alone, the float 2^63 is keyed as Long max is, -1 (Long max less its double, 2^63): Neo4j finds the
+     * two equal, as it casts the float to a long to compare it with one past 2^53, and the cast saturates there; a float past
+     * 2^63, `1e19`, it finds equal to no integer, and keyed 0 it is equal to none (drivine-cypher-spec#595). Not where the two
+     * are ordered: Neo4j orders Long max before the float 2^63, as this key without it does, though it finds them equal.
+     */
+    private fun exactOf(n: String, d: String, equality: Boolean = false): String {
+        val saturated = if (equality) "WHEN $n IS NULL AND $d = $LONG_BOUND THEN -1 " else ""
+        return "CASE WHEN ABS($n) > $EXACT_DOUBLES THEN $n - (${OracleSql.wholeNumber(d)}) ${saturated}ELSE 0 END"
+    }
 
     /**
      * That the double [d] ([doubleKey]) is a whole number from 2^53 to 2^63, either sign: the doubles an integer past 2^53 may
@@ -1110,6 +1128,18 @@ class OracleCypherCompiler(
 
     /** The names of the sources [containerKeyView] made, whose `v` a group of a list or a map reads ([groupedContainer]). */
     override val viewsContainerKeys get() = groupsContainers
+
+    /**
+     * A value an order term works out after a group or a `DISTINCT` that may be a number, long or worked out by a subquery, is
+     * worked out once for each row in a query of its own that Oracle merges into none (`NO_MERGE`), and sorted by that column
+     * and the number keys read of it ([numberKeys]), as an item carried out is: sorted by its JSON alone, which Oracle compares
+     * through a decimal `NUMBER`, `ORDER BY l[0]` after `count(*)` put 1e200 before 1e-200 and 0, where its keys, read of the
+     * value itself, would write it out again for each (drivine-cypher-spec#597). In a statement that writes too, whose number
+     * keys sort such a value as they sort an item.
+     */
+    override fun sortValueView(json: String, alias: String) = "LATERAL (SELECT /*+ NO_MERGE */ $json AS v FROM DUAL) $alias"
+
+    override val viewsSortValues get() = true
 
     private val keyViews = mutableSetOf<String>()
 
@@ -1340,7 +1370,7 @@ class OracleCypherCompiler(
     private fun numbersEqual(a: String, b: String, small: Boolean = false, containers: Boolean = true): String = shared(a, b) { (x, y) ->
         val (dx, dy) = doubleKey(x) to doubleKey(y)
         // Null where either is no number, a double read of no other value (TYPE(STRICT)): the two are then compared as JSON.
-        val equal = if (small) "$dx = $dy" else "$dx = $dy AND ${exactKey(x)} = ${exactKey(y)}"
+        val equal = if (small) "$dx = $dy" else "$dx = $dy AND ${exactKey(x, equality = true)} = ${exactKey(y, equality = true)}"
         "COALESCE($equal, ${if (containers) containersEqual(x, y, scalars = true) else "$x = $y"})"
     }
 
@@ -1622,9 +1652,12 @@ class OracleCypherCompiler(
 
     /**
      * Not an empty text, nor one past [SHORT_TEXT] bytes, which the index's `JSON_VALUE` reads as null: see [readShort]. A
-     * temporal value is held, by its tag's kind and key.
+     * temporal value is held, by its tag's kind and key. Nor Long max or the float 2^63, which Neo4j finds equal ([exactOf]), whose
+     * index keys are another's (the one's digits, the other's `d` and its digits): the index's test of the one key would leave the
+     * other out of the answer (drivine-cypher-spec#595); the comparison finds both ([givenEquals]).
      */
-    override fun indexHolds(given: Any) = Temporal.ofValue(given) != null || readShort(given)
+    override fun indexHolds(given: Any) = Temporal.ofValue(given) != null ||
+        readShort(given) && given != Long.MAX_VALUE && !(given is Double && given == LONG_BOUND.toDouble())
 
     /**
      * As [indexedEquality], for a value of any kind: `JSON_VALUE` gives a number's text as Oracle holds the number, so `1` and
@@ -1632,7 +1665,7 @@ class OracleCypherCompiler(
      * none: it is let through, to be compared as JSON, so no list a node holds is left out (#617). Oracle reads no index
      * beside that `OR`, so where the value is known to be no list or map ([scalar]) it is left out.
      */
-    override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean): String? {
+    override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean, numbers: Boolean): String? {
         val labelled = labelledEquals(of, value) ?: return null
         if (scalar) return labelled
         // The value let through by its key's null is let through only for a node of each label the index is read for, as the
@@ -3752,6 +3785,9 @@ class OracleCypherCompiler(
 
         /** 2^63, past a long's range, written as a literal: see [pastExactDoubles]. */
         private const val LONG_BOUND = "9223372036854775808"
+
+        /** Long max, as [OracleSql.valueKey] writes it. */
+        private const val LONG_MAX_TEXT = "9223372036854775807"
 
         /** The name a query that works out a temporal value's sort key, on a store that keeps no function for it, declares its own by. */
         private const val TEMPORAL_KEY = "cy_temporal_key"

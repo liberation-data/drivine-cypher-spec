@@ -705,7 +705,8 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
 - **`idSql`** names a store (`postgres`, `oracle` or `sqlite`) and a `helper`, and gives `{"sql": "…"}`, the SQL a library's
   object manager writes to find a node by its id, and to read it, as the store's range index and uniqueness constraint are
   made over the property (`store/IndexKey`), so the index answers it, and a temporal id's tag is equal only to the same
-  value's (`IdSql`):
+  value's (`IdSql`). An id is the node's identity, found by its index key, not compared by Cypher's `=`: Long max and the
+  float 2^63 are two ids, though `=` finds them equal (drivine-cypher-spec#595), as Neo4j's own index finds only the one:
   - `hasId` (`alias`, `key`, `json`, the SQL of the id's JSON as the host binds it);
   - `hasIdIn` (`alias`, `key`, `parameter`, the SQL of a JSON array of each id's JSON text, `["\"a\"", "1"]`, which Oracle
     reads as extended JSON, as a float is written, and on SQLite `nodes`, the node table, and `labels`);
