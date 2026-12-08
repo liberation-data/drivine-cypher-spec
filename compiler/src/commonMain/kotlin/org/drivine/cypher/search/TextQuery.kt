@@ -20,7 +20,9 @@ import org.drivine.cypher.text.SearchText
  * as any punctuation is: `DOMAIN\user` is the phrase `domain user`.
  *
  * A term of several words is those words in turn, however it came to hold them: `soup-graph` and
- * `soup\ graph` are each the phrase `soup graph`, where a graph engine may look for either word.
+ * `soup\ graph` are each the phrase `soup graph`, where Neo4j and Memgraph may look for either word.
+ *
+ * FalkorDB's full-text index, RediSearch, is asked it as [redisearch].
  */
 internal class TextQuery private constructor(
     val scored: List<String>,
@@ -37,6 +39,27 @@ internal class TextQuery private constructor(
      * of Oracle Text's operators.
      */
     val oracleText: String,
+    /**
+     * The same query in RediSearch's syntax, for FalkorDB's full-text index, so that it finds what Neo4j's index finds
+     * (liberation-data/drivine4j#666). RediSearch ANDs the words of a query and stems each one, where Lucene ORs them and
+     * matches a word as it is. So:
+     * - each term is quoted, `"kiwi"` or `"soup graph"`, which RediSearch matches word for word, unstemmed; a prefix is
+     *   `kiw*`, and a phrase that ends in one its words in order with nothing between them,
+     *   `(("of" sou*) => { $slop: 0; $inorder: true; })`;
+     * - the scoring terms are ORed, `"soup" | "kiwi"`; where some are required, those are ANDed and the rest are
+     *   optional, `"short" ~"graph"`, as Lucene's `+short graph`;
+     * - where several terms are ORed, all of them together are ORed too, weighted [ALL_TERMS_WEIGHT] times,
+     *   `("soup" "kiwi") => { $weight: 10.0; } | "soup" | "kiwi"`, so a node that holds every term ranks above one that
+     *   holds some, as BM25 tends to rank it. It finds no other node. Measured over search.yaml's ranking corpus on FalkorDB
+     *   6.0.3: Neo4j's top hit for 12 of 21 queries, where the ORed terms alone gave it for 7;
+     * - each excluded term follows the rest, which are in parentheses: `("graph") -"data"`. RediSearch reads a `-` after
+     *   an optional term as part of it, and a query that starts with one as no query at all. An excluded prefix is in
+     *   parentheses too, `-(kiw*)`: RediSearch reads a `-` before digits as a number's sign, `-44*` the start of -44, and
+     *   before `inf` as minus infinity.
+     *
+     * A word holds letters, digits and underscores alone, none of which is RediSearch's syntax, so nothing is escaped.
+     */
+    val redisearch: String,
 ) {
 
     companion object {
@@ -71,6 +94,13 @@ internal class TextQuery private constructor(
             if (word.isNotEmpty()) words += word.toString()
             return words
         }
+
+        /**
+         * How much more a node that holds every ORed term scores, for RediSearch ([redisearch]). Over search.yaml's ranking
+         * corpus a weight of 5 or more gave Neo4j's top hit for 12 of 21 queries, against 9 at 2 and 7 with none; 10 is well
+         * into that.
+         */
+        private const val ALL_TERMS_WEIGHT = "10.0"
 
         /** The characters that end a term. */
         private const val SPACES = " \t\n\u000B\u000C\r"
@@ -144,6 +174,9 @@ internal class TextQuery private constructor(
             val scoredText = mutableListOf<String>()
             val requiredText = mutableListOf<String>()
             val excludedText = mutableListOf<String>()
+            val requiredSearch = mutableListOf<String>()
+            val optionalSearch = mutableListOf<String>()
+            val excludedSearch = mutableListOf<String>()
             var must = false
             var not = false
             Scanner(query).tokens().forEach { token ->
@@ -155,11 +188,12 @@ internal class TextQuery private constructor(
                 val term = Term.of(token)
                 if (term != null) {
                     when {
-                        token.sign == '-' || not -> { excluded += term.pattern; excludedText += term.oracleText }
+                        token.sign == '-' || not -> { excluded += term.pattern; excludedText += term.oracleText; excludedSearch += term.redisearch }
                         token.sign == '+' || must -> {
                             required += term.pattern; scored += term.pattern; scoredWords += term.words; requiredText += term.oracleText; scoredText += term.oracleText
+                            requiredSearch += term.redisearch
                         }
-                        else -> { scored += term.pattern; scoredWords += term.words; scoredText += term.oracleText }
+                        else -> { scored += term.pattern; scoredWords += term.words; scoredText += term.oracleText; optionalSearch += term.redisearch }
                     }
                 }
                 // An operator applies to the token after it and to no other, whether or not that token holds a word.
@@ -169,7 +203,15 @@ internal class TextQuery private constructor(
             require(scored.isNotEmpty()) { "A full-text query needs a word to look for: '$query' has none." }
             val text = (listOf("(" + scoredText.joinToString(" ACCUM ") + ")") + requiredText).joinToString(" AND ") +
                 excludedText.joinToString("") { " NOT $it" }
-            return TextQuery(scored, required, excluded, scoredWords, text)
+            val sought = if (requiredSearch.isEmpty()) {
+                val all = if (optionalSearch.size > 1) listOf("(${optionalSearch.joinToString(" ")}) => { \$weight: $ALL_TERMS_WEIGHT; }") else emptyList()
+                (all + optionalSearch).joinToString(" | ")
+            } else {
+                (requiredSearch + optionalSearch.map { "~$it" }).joinToString(" ")
+            }
+            // An excluded prefix in parentheses, or RediSearch reads `-44*` as the start of the number -44.
+            val search = "($sought)" + excludedSearch.joinToString("") { if (it.endsWith("*")) " -($it)" else " -$it" }
+            return TextQuery(scored, required, excluded, scoredWords, text, search)
         }
     }
 
@@ -278,6 +320,16 @@ internal class TextQuery private constructor(
             (words.dropLast(1).map { "{$it}" } + "${words.last()}%").joinToString(" ")
         } else {
             "{${words.joinToString(" ")}}"
+        }
+
+        /**
+         * The term for RediSearch ([TextQuery.redisearch]): its words quoted, as a phrase matched word for word; when
+         * [prefix], the last the start of a word, after the others in order and with nothing between them.
+         */
+        val redisearch: String = when {
+            !prefix -> "\"${words.joinToString(" ")}\""
+            words.size == 1 -> "${words.single()}*"
+            else -> "((${words.dropLast(1).joinToString(" ") { "\"$it\"" }} ${words.last()}*) => { \$slop: 0; \$inorder: true; })"
         }
 
         /** The expression for the term as whole words; when [prefix], the last as the start of one. */

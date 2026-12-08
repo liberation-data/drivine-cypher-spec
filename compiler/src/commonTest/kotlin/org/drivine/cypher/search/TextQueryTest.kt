@@ -28,6 +28,62 @@ class TextQueryTest {
         assertEquals(listOf(word("python"), word("rust")), query.excluded)
     }
 
+    // ----- RediSearch, for FalkorDB (liberation-data/drivine4j#666) -----
+
+    @Test
+    fun forRediSearchTheWordsAreQuotedSoUnstemmedAndORedAsLuceneORsThem() {
+        assertEquals("(\"kiwi\")", TextQuery.parse("kiwi").redisearch)
+        // Each term ORed, and all of them together too, weighted, so a node that holds them all ranks first.
+        assertEquals("((\"soup\" \"kiwi\") => { \$weight: 10.0; } | \"soup\" | \"kiwi\")", TextQuery.parse("soup OR kiwi").redisearch)
+        assertEquals("((\"soup\" \"kiwi\") => { \$weight: 10.0; } | \"soup\" | \"kiwi\")", TextQuery.parse("soup || kiwi").redisearch)
+        assertEquals(
+            "((\"how\" \"do\" \"i\" \"define\" \"an\" \"action\") => { \$weight: 10.0; } | \"how\" | \"do\" | \"i\" | \"define\" | \"an\" | \"action\")",
+            TextQuery.parse("How do I define an action").redisearch,
+        )
+    }
+
+    @Test
+    fun forRediSearchARequiredTermIsANDedAndTheOthersOptionalAndAnExcludedOneFollowsTheRestInParentheses() {
+        assertEquals("(\"kotlin\" \"store\" ~\"graph\") -\"python\" -\"rust\"", TextQuery.parse("+kotlin graph AND store -python NOT rust").redisearch)
+        assertEquals("(\"short\" ~\"graph\")", TextQuery.parse("+short graph").redisearch)
+        assertEquals("(\"graph\") -\"data\"", TextQuery.parse("graph NOT data").redisearch)
+        assertEquals("(\"graph\") -\"data\"", TextQuery.parse("-data graph").redisearch)
+    }
+
+    @Test
+    fun forRediSearchAPhraseIsQuotedWholeAndAPrefixIsTheStartOfAWordAfterTheOthersInOrder() {
+        assertEquals("((\"graph data\" data* \"ada\") => { \$weight: 10.0; } | \"graph data\" | data* | \"ada\")", TextQuery.parse("\"graph data\" data* name:Ada").redisearch)
+        assertEquals("(\"pn 4471 b\")", TextQuery.parse("PN-4471-B").redisearch)
+        assertEquals("(\"short no\")", TextQuery.parse("\"short no*\"").redisearch)
+        assertEquals("(((\"bowl\" \"of\" sou*) => { \$slop: 0; \$inorder: true; }))", TextQuery.parse("bowl-of-sou*").redisearch)
+        assertEquals("(\"soup\") -(kiw*)", TextQuery.parse("soup -kiw*").redisearch)
+    }
+
+    @Test
+    fun forRediSearchAnExcludedPrefixIsInParenthesesSoItsMinusIsNeverANumbersSign() {
+        // Bare, RediSearch's lexer reads `-44*` as the start of the number -44, and `-info*` as -inf then `o*`.
+        assertEquals("(\"graph\") -(44*)", TextQuery.parse("graph -44*").redisearch)
+        assertEquals("(\"graph\") -(info*)", TextQuery.parse("graph NOT info*").redisearch)
+        assertEquals("(\"graph\") -((\"bowl\" \"of\" sou*) => { \$slop: 0; \$inorder: true; })", TextQuery.parse("graph -bowl-of-sou*").redisearch)
+    }
+
+    @Test
+    fun forRediSearchAPrefixPhraseIsRequiredOptionalOrExcludedAsAnyOtherTermAndATermWrittenTwiceIsKept() {
+        val phrase = "((\"bowl\" \"of\" sou*) => { \$slop: 0; \$inorder: true; })"
+        assertEquals("($phrase ~\"kiwi\") -\"data\"", TextQuery.parse("+bowl-of-sou* kiwi -data").redisearch)
+        assertEquals("(\"kiwi\" ~$phrase ~44*) -(kiw*)", TextQuery.parse("+kiwi bowl-of-sou* 44* -kiw*").redisearch)
+        assertEquals("(\"kiwi\" \"kiwi\")", TextQuery.parse("+kiwi AND kiwi").redisearch)
+        assertEquals("((\"kiwi\" \"kiwi\") => { \$weight: 10.0; } | \"kiwi\" | \"kiwi\")", TextQuery.parse("kiwi kiwi").redisearch)
+    }
+
+    @Test
+    fun forRediSearchAnEscapedSignOrQuoteIsTextAndRediSearchsOwnSyntaxIsNeverPassedOn() {
+        assertEquals("((\"soup\" \"bread\") => { \$weight: 10.0; } | \"soup\" | \"bread\")", TextQuery.parse("soup \\-bread").redisearch)
+        assertEquals("((\"graph\" \"data\") => { \$weight: 10.0; } | \"graph\" | \"data\")", TextQuery.parse("\\\"graph data\\\"").redisearch)
+        // RediSearch's operators are punctuation, which is never part of a word: they reach it as gaps between words.
+        assertEquals("((\"a b\" \"c\" \"e\") => { \$weight: 10.0; } | \"a b\" | \"c\" | \"e\")", TextQuery.parse("a|b ~c @d:e").redisearch)
+    }
+
     @Test
     fun aQuotedPhraseIsItsWordsInTurnAStarTheStartOfAWordAndAFieldsWordTheWord() {
         val query = TextQuery.parse("\"graph data\" data* name:Ada")
