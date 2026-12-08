@@ -27,6 +27,7 @@ class OracleWorkedOutSortKeysTest {
             "MATCH (n:K) RETURN n.l AS l, count(*) AS c ORDER BY l[0] DESC",
             "MATCH (n:K) RETURN DISTINCT {a: n.k} AS m ORDER BY m.a",
             "MATCH (n:K) RETURN n.k AS k, count(*) AS c ORDER BY k * 2",
+            "MATCH (n:K) RETURN n.k AS k, count(*) AS c ORDER BY k + count(*)",
             "MATCH (n:K) SET n.x = 1 RETURN n.l AS l, count(*) AS c ORDER BY l[0]",
         )) {
             val sql = compiler.compile(cypher, emptyMap()).sql
