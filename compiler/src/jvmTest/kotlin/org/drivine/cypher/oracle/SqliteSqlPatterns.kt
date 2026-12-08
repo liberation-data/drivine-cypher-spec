@@ -14,7 +14,11 @@ internal object SqliteSqlPatterns {
         return texts.flatMap { text ->
             OPERAND.findAll(text).map { it.groupValues[1] } + MATCHES.findAll(text).flatMap { listOf(it.groupValues[1], it.groupValues[2]) } +
                 FUNCTION.findAll(text).mapNotNull { secondArgument(text, it.range.last + 1) }
-        }.map { it.replace("''", "'") }.filter { it.isNotEmpty() }.toSet()
+        }.map { it.replace("''", "'") }.filter { it.isNotEmpty() }.toSet().let { found ->
+            // A pattern in a procedure's step, JSON in a SQL text, is read at a depth whose quotes are undone and whose backslashes
+            // aren't too, its escapes doubled: that reading is left out where the pattern is found with its backslashes undone.
+            found.filterNot { it.contains("\\\\") && it.replace("\\\\", "\\") in found }.toSet()
+        }
     }
 
     /** The SQL text that is the second argument of the call whose arguments open at [from] in [sql]: null where it is no SQL text. */
