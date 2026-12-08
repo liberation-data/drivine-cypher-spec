@@ -1764,6 +1764,7 @@ the change that syncs the tag bringing it: the next is `host.yaml`, the host fun
     by its numbers' values would need a view beside every row, scalars included (#587).
 - On Oracle, an order by a list or a map of a kind the statement doesn't know, as a property may hold, sorts it as
   `JSON` sorts it, not as Cypher sorts lists: a null item first, a number before a text, a number past a decimal's
-  range out of its place. A list the statement makes, and an item read out of one (#597), sort as Neo4j sorts them.
+  range out of its place. A list the statement makes, outside a statement that writes (its block sorts a list as `JSON` does), and an item
+  read out of a list or a map of either kind (#597), sort as Neo4j sorts them.
   Keying such a value as a list cost every order by a value of an open kind 30% to 45% more on Oracle, scalars
   included, so it is left so (#600).
