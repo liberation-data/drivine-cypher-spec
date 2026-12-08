@@ -20,7 +20,7 @@ import org.drivine.cypher.text.SearchText
  * as any punctuation is: `DOMAIN\user` is the phrase `domain user`.
  *
  * A term of several words is those words in turn, however it came to hold them: `soup-graph` and
- * `soup\ graph` are each the phrase `soup graph`, where a graph engine may look for either word.
+ * `soup\ graph` are each the phrase `soup graph`, where Neo4j and Memgraph may look for either word.
  *
  * FalkorDB's full-text index, RediSearch, is asked it as [redisearch].
  */
