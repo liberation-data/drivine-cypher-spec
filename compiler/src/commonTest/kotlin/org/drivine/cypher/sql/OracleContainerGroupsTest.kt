@@ -102,6 +102,21 @@ class OracleContainerGroupsTest {
     }
 
     @Test
+    fun eachListOrMapOfAGroupHasAViewOfItsOwn() {
+        val sql = compiler.compile("MATCH (n:K) RETURN [n.k] AS a, {a: n.k} AS b, count(*) AS c", emptyMap()).sql
+        val views = keyView.findAll(sql).map { it.groupValues[1] }.toSet()
+        assertEquals(2, views.size, sql)
+        for (gk in views) assertTrue("CASE WHEN $gk.e IS NULL THEN $gk.v END" in groupBy(sql), sql)
+    }
+
+    @Test
+    fun aListWithNoRowsToJoinAViewBesideIsKeyedByItsTextsHash() {
+        val sql = compiler.compile("RETURN [1.0e-200] AS l, count(*) AS c", emptyMap()).sql
+        assertFalse(keyView.containsMatchIn(sql), sql)
+        assertTrue("GROUP BY NULLIF(STANDARD_HASH(REGEXP_REPLACE(JSON_SERIALIZE(" in groupBy(sql), sql)
+    }
+
+    @Test
     fun aDistinctWhoseOrderIsSeenKeepsEachGroupsFirstListAsItIs() {
         val sql = compiler.compile("UNWIND [[1.0e-200], [0], [1], [1.0]] AS l RETURN DISTINCT l", emptyMap()).sql
         assertTrue(Regex("""MIN\(q\d+\.c1\) KEEP \(DENSE_RANK FIRST ORDER BY q\d+\.rn\)""").containsMatchIn(sql), sql)
