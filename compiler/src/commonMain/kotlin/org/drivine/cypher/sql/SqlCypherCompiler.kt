@@ -1279,6 +1279,14 @@ abstract class SqlCypherCompiler(
     protected open fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty? = null, scalar: Boolean = false, numbers: Boolean = true): String? = null
 
     /**
+     * Where the [property] of one source is compared equal to the [value], a property of another, in the condition a `SELECT`
+     * keeps its rows by, and no index answers it ([indexedEqualityOfAny] wrote no test): a test the store's planner can join
+     * the two by a hash of, beside the comparison, which no row the comparison keeps fails, and the hint for that `SELECT`
+     * that has it join them so. Null where the store's planner needs neither.
+     */
+    protected open fun hashJoin(property: String, value: String, of: IndexedProperty?): Pair<String, String>? = null
+
+    /**
      * As [indexedEquality], for a temporal value of [kind] the statement works out, whose sort key the SQL [key] gives: the
      * index's class of the property is the kind's word and its key that key, each tested on its own, so a value worked out of
      * values written and given alone is worked out once and the index read for it (#161). Null where the store has none.
@@ -2631,7 +2639,7 @@ abstract class SqlCypherCompiler(
 
         /** The condition [where] among those [select]'s rows meet, and each node it sets equal to another read by its key: see [readByKey]. */
         private fun filter(select: Select, where: Expression) {
-            val (conditioned, tests) = if (guardable(select)) gathered { conditioned(where, select.scope) } else conditioned(where, select.scope) to emptyList()
+            val (conditioned, tests) = joined(select) { if (guardable(select)) gathered { conditioned(where, select.scope) } else conditioned(where, select.scope) to emptyList() }
             val (sql, compared) = conditioned
             if (tests.isNotEmpty()) {
                 // Each condition joined by `AND` keeps the row where it holds, or tests a kind that fails: a row one of them is false
@@ -3447,7 +3455,7 @@ abstract class SqlCypherCompiler(
                     indexedEmitted = false
                     // Not after a WITH that groups: Oracle's index expression tests the labels as the index over them does,
                     // which crashed the session there (#601, see groupedLabels).
-                    val matched = patternCondition(select) { propertiesMatch(value.props, properties, select.scope, if (select.afterGrouping) emptyList() else node.labels) }
+                    val matched = joined(select) { patternCondition(select) { propertiesMatch(value.props, properties, select.scope, if (select.afterGrouping) emptyList() else node.labels) } }
                     select.where += matched
                     if (indexedEmitted && node.labels.isNotEmpty() && select.labelled(value.nid) != null) {
                         select.relabel(value.nid, ::keyedLabels)
@@ -9069,6 +9077,7 @@ abstract class SqlCypherCompiler(
                     (right as Value.Json).let { tag -> indexedTagEquality(a, tag.temporal!!, tagKeyOf(tag), of) }
                         ?: if (written != null && !givenAsWritten(written)) indexedEqualityOfAny(a, b, of, true, numbers = false) else null
                 given == null && written != null && !givenAsWritten(written) -> indexedEqualityOfAny(a, b, of, of?.scalar == true || scalarRows || heldCase(written), !numberless)
+                    ?: (if (joining) hashJoin(a, b, of) else null)?.let { (test, hint) -> hashJoins += hint; test }
                 else -> null
             }
             // Null is equal to nothing, itself included: the comparison is null, as in Cypher. A value the statement
@@ -9098,6 +9107,28 @@ abstract class SqlCypherCompiler(
          * label, and the property only as a filter on each, even where the property's index was there (#617).
          */
         private var indexedEmitted = false
+
+        /**
+         * Whether an [equality] is compiled for the condition a `SELECT` keeps its rows by, [filter]'s or a pattern's
+         * properties', which a join of two sources by a hash ([hashJoin]) can answer: not one a `RETURN` gives as a value.
+         */
+        private var joining = false
+
+        /** The hints ([hashJoin]) each [equality] since these were last taken wrote for the `SELECT` it is a condition of. */
+        private val hashJoins = linkedSetOf<String>()
+
+        /** [compile], [joining], and the [hashJoins] it writes given to [select]. */
+        private fun <T> joined(select: Select, compile: () -> T): T {
+            val was = joining
+            joining = true
+            try {
+                return compile()
+            } finally {
+                joining = was
+                select.hints += hashJoins
+                hashJoins.clear()
+            }
+        }
 
         /**
          * Whether [expression], a value the statement works out from what it is given, is a text, a number or a truth value the

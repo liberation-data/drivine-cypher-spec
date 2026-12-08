@@ -1670,6 +1670,37 @@ class OracleCypherCompiler(
     }
 
     /**
+     * Where no index answers the [property], the [rereadKeys] of it equal to the [value]'s, each with `=` alone, so that Oracle
+     * joins the two by them, hashed: the comparison beside it, a `CASE` around a subquery, is no plain comparison, and Oracle
+     * joined each row of the one with each of the other, `MATCH (a:T), (b:U) WHERE a.k = b.k` taking 190 s over 10,000 nodes
+     * each (drivine-cypher-spec#602). Each pair of values the comparison finds equal has equal keys, and a list, a map, a
+     * temporal value, a long or empty text and NaN are of one kind, `h`, with one key, so the test leaves out no row the
+     * comparison keeps; and where either is null, which the comparison finds neither equal nor unequal, every key is null, so
+     * the test is too, and `NOT` of the two together is null as the comparison's is. Only for two nodes' properties
+     * ([joinedNodes]), which [hashJoin] has Oracle join by a hash: null for any other.
+     */
+    private fun joinedKeys(property: String, value: String): String {
+        val (px, pp) = propertyRead(property)!!
+        val (vx, vp) = propertyRead(value)!!
+        fun keys(json: String, path: String) = rereadKeys(json, path).let { keys -> keys.map { "CASE WHEN ${keys[0]} <> 'z' THEN $it END" } }
+        return keys(px, pp).zip(keys(vx, vp)).joinToString(" AND ", "(", ")") { (a, b) -> "$a = $b" }
+    }
+
+    /**
+     * `USE_HASH` of the two nodes whose properties [joinedKeys] joins: Oracle estimates the rows of each as few and joined each
+     * with each of the other, though their keys are each one side's (104 s over 10,000 nodes each, 0.14 s hashed;
+     * drivine-cypher-spec#602). None where an index answers the property, which finds each row's by its key.
+     */
+    override fun hashJoin(property: String, value: String, of: IndexedProperty?): Pair<String, String>? =
+        joinedNodes(property, value)?.let { (a, b) -> joinedKeys(property, value) to "USE_HASH($a $b)" }
+
+    /** The aliases of two nodes, `n1` and `n2`, where [property] and [value] are a property of each ([propertyRead]); null else. */
+    private fun joinedNodes(property: String, value: String): Pair<String, String>? {
+        val (a, b) = listOf(property, value).map { json -> propertyRead(json)?.first?.let(NODE_PROPS::matchEntire)?.groupValues?.get(1) ?: return null }
+        return if (a == b) null else a to b
+    }
+
+    /**
      * The labels of [of]'s node each of whose index over the property [labelledHeld] compares, so that each term it writes is
      * true only of a node with every one of them; null where there are none, as [labelledHeld] writes none.
      */
@@ -2021,6 +2052,9 @@ class OracleCypherCompiler(
      * key, which takes time linear in the ids.
      */
     override fun fewRows(alias: String) = "CARDINALITY($alias $FEW_ROWS)"
+
+    /** A node's properties as a statement reads them, `n1.props`, its alias the group: see [hashJoin]. */
+    private val NODE_PROPS = Regex("""(\w+)\.props""")
 
     /**
      * Each label by the labels' text ([OracleSql.holdsLabel]), which the index over labels can't answer, for a node a `MATCH`
