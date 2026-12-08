@@ -111,8 +111,8 @@ class OneRowListRereadTest {
     /**
      * On Oracle, the items read again are compared with the value by keys, each with `=` alone, so Oracle joins them once,
      * hashed: a list, a map or NaN passes that by the one item of its kind, and is compared by the EXISTS of the row's own
-     * list, as before; a number, a text or a truth value never is. queries.yaml's "x IN a list a WITH of one row collects,
-     * compared exactly" pins Neo4j's answers for the values whose keys could be mistaken.
+     * list, as before; a number, a short text or a truth value never is. writes.yaml's "x IN a list a WITH of one row
+     * collects, compared exactly" pins Neo4j's answers for the values whose keys could be mistaken.
      */
     @Test
     fun oracleComparesTheItemsReadAgainByKeys() {
@@ -120,13 +120,18 @@ class OneRowListRereadTest {
         assertTrue(keyed(sql), sql)
         val keyed = sql.substring(sql.indexOf("EXISTS (SELECT /*+ HASH_SJ */"))
         // The one item every list, map and NaN matches, and the row's own list read for them alone.
-        assertTrue(keyed.contains("UNION ALL SELECT 'h', 0D, 0, JSON('0') FROM DUAL) rk WHERE rk.k = "), sql)
+        assertTrue(keyed.contains("UNION ALL SELECT 'h', 0D, 0, '0' FROM DUAL) rk WHERE rk.k = "), sql)
         assertTrue(Regex("<> 'h' OR EXISTS \\(.*JSON_TABLE\\(w3\\.c1, ").containsMatchIn(keyed), sql)
         // The keys alone join the items to the row, each read of one side: no subquery the row's keys are read from, and not
         // the row's list, which the EXISTS beside it alone reads.
         val join = keyed.substring(keyed.indexOf(") rk WHERE "), keyed.indexOf(" AND (CASE WHEN"))
         assertFalse(join.contains("SELECT") || join.contains("w3."), join)
         assertEquals(4, Regex("rk\\.[kdet] = ").findAll(join).count(), join)
+        // A text is compared as a VARCHAR2, never as JSON, which `=` refuses past about 32 KB (ORA-40180): one past 4,000
+        // bytes, or empty, which none holds, is of the kind every list and map is, and compared by the EXISTS beside it.
+        assertFalse(join.contains("RETURNING JSON") || join.contains("JSON('0')"), join)
+        val items = keyed.substring(0, keyed.indexOf(") rk WHERE "))
+        for (side in listOf(items, join)) assertTrue(Regex("= 'string' THEN CASE WHEN JSON_VALUE\\([^()]+\\) IS NULL THEN 'h' ELSE 's' END").containsMatchIn(side), side)
     }
 
     @Test

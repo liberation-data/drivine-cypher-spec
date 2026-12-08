@@ -1009,18 +1009,19 @@ class OracleCypherCompiler(
      * 50,000 (drivine-cypher-spec#528).
      *
      * The first is an `EXISTS` of the items' [rereadKeys] equal to the value's, each key with `=`. The keys of a number, a
-     * text and a truth value are equal where Cypher finds the two equal, and only there: measured against Neo4j, pair by pair,
+     * text of 1 to 4,000 bytes and a truth value are equal where Cypher finds the two equal, and only there: measured against Neo4j, pair by pair,
      * for 1 and 1.0, -0.0 and 0.0, integers past 2^53 beside the floats near them, texts past 4,000 bytes and texts that differ
-     * only in how an accented letter is written. A list, a map, NaN and a temporal value are of the kind `h`, and of the items
-     * only one, written beside them, is: so every such value passes the first, and the second, today's `EXISTS` of the row's
-     * own list ([beside]), compares it, as before; a number, a text or a truth value is never read by it. NaN is equal to
-     * nothing there, and JSON's null is of the kind `z`, which no item is.
+     * only in how an accented letter is written. A list, a map, a temporal value, a text past 4,000 bytes or empty, and NaN
+     * are of the kind `h`, and of the items only one, written beside them, is: so every such value but NaN passes the first,
+     * and the second, today's `EXISTS` of the row's own list ([beside]), compares it, as before; a number, a short text or a
+     * truth value is never read by it. NaN, whose double is equal to none of the items', fails the first, as it is in no list;
+     * JSON's null is of the kind `z`, which no item is.
      */
     override fun rereadMembership(items: String, item: String, value: String, beside: () -> String): String {
         val (x, path) = propertyRead(value) ?: (value to "'\$'")
         val (kind, double, exact, text) = rereadKeys(x, path)
         val keyed = rereadKeys(item, "'\$'").let { (k, d, e, t) ->
-            "SELECT $k AS k, $d AS d, $e AS e, $t AS t FROM $items WHERE $k IN ('n', 's', 'b') UNION ALL SELECT 'h', 0D, 0, JSON('0') FROM DUAL"
+            "SELECT $k AS k, $d AS d, $e AS e, $t AS t FROM $items WHERE $k IN ('n', 's', 'b') UNION ALL SELECT 'h', 0D, 0, '0' FROM DUAL"
         }
         // HASH_SJ: without it Oracle joined the rows to the items' keys made distinct, each row with each key, and the
         // statement above took 74 s over 10,000 nodes; with it, a hashed semi-join, 0.3 s. Not to be taken away as noise.
@@ -1033,14 +1034,17 @@ class OracleCypherCompiler(
      * value itself, as a join compares no key a subquery reads ([shared]): its kind, `n` a number, `s` a text, `b` a truth
      * value, `z` null and `h` any other value and NaN; its double ([doubleKey]), plus `0D`, so -0.0 is 0.0, and 0 where it is
      * none; its [exactOf], which tells an integer past 2^53 from the double nearest it, 0 where it is none; and a text or a
-     * truth value as JSON, which compares them exactly, at any length, and `JSON('0')` for any other value.
+     * truth value as a `VARCHAR2`, which compares them exactly, by their bytes, and `'0'` for any other value. Not as JSON,
+     * which `=` refuses past about 32 KB (ORA-40180, #389): a text past 4,000 bytes, or empty, which no `VARCHAR2` holds, is of
+     * the kind `h`, and compared by [rereadMembership]'s `EXISTS` of the row's own list, as before.
      */
     private fun rereadKeys(json: String, path: String): List<String> {
         val type = "JSON_VALUE($json, ${path.dropLast(1)}.type()')"
         val double = doubleKey(json, path)
+        val short = "JSON_VALUE($json, $path)"
         val kind = "CASE WHEN $type = 'number' THEN 'n' WHEN $type IN ('double', 'float') THEN CASE WHEN $double IS NAN THEN 'h' ELSE 'n' END " +
-            "WHEN $type = 'string' THEN 's' WHEN $type = 'boolean' THEN 'b' WHEN $type = 'null' OR $type IS NULL THEN 'z' ELSE 'h' END"
-        val text = "CASE WHEN $type IN ('string', 'boolean') THEN JSON_QUERY($json, $path RETURNING JSON) ELSE JSON('0') END"
+            "WHEN $type = 'string' THEN CASE WHEN $short IS NULL THEN 'h' ELSE 's' END WHEN $type = 'boolean' THEN 'b' WHEN $type = 'null' OR $type IS NULL THEN 'z' ELSE 'h' END"
+        val text = "NVL(CASE WHEN $type IN ('string', 'boolean') THEN $short END, '0')"
         return listOf(kind, "NVL($double + 0D, 0D)", exactOf(numberRead(json, path), double), text)
     }
 
