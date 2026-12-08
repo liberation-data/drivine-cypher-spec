@@ -329,8 +329,7 @@ ranking:
   # note says so. Neo4j's own bar is full agreement with its lists, so an image that has drifted from the recording
   # fails. `measured` is what each store gave then, and is not read, nor is a bar's `note`. `target` is the bar
   # a store is to reach: the BM25 stores' once liberation-data/drivine4j#665 and the norms land. Memgraph, Oracle Text
-  # (its own measure, liberation-data/drivine-cypher-spec#102) and FalkorDB (liberation-data/drivine4j#666) have none
-  # yet.
+  # (its own measure, liberation-data/drivine-cypher-spec#102) and FalkorDB (RediSearch's own measure) have none yet.
   bars:
     - stores: ["postgres", "oracle", "sqlite"]
       sameTop: 17
@@ -353,10 +352,10 @@ ranking:
       note: "Oracle Text scores by its own measure, not BM25 (liberation-data/drivine-cypher-spec#102). Its scores are whole numbers, so many hits tie: for 4 queries at the top and 10 at the fifth. Its bar is the worst those ties can give, 5 and 2.571, not what it gave."
       measured: {oracle-text: {sameTop: 6, overlap: 2.81}}
     - stores: ["falkordb"]
-      sameTop: 9
-      overlap: 2.04
-      note: "RediSearch ANDs the words and stems them (liberation-data/drivine4j#666). Its hits tie at the fifth for 3 queries, and it broke one of them differently at topK 5 and 10, so its bar is the worst those ties can give, 2.048, not what it gave."
-      measured: {falkordb: {sameTop: 9, overlap: 2.095}}
+      sameTop: 11
+      overlap: 3.23
+      note: "RediSearch scores by its own measure. It is given the words ORed, with a node that holds them all weighted above one that holds some (liberation-data/drivine4j#666); before, it was given them as written, and ANDed them and stemmed them, for 9 and 2.048. Its hits tie at the top for 3 queries and at the fifth for 4: its bar is the worst those ties can give, 11 and 3.238, where it gave 12."
+      measured: {falkordb: {sameTop: 12, overlap: 3.238}}
   queries:
     - query: "GraphObjectManager"
       neo4j: ["legacy-graph-object-manager#1", "0.1.0-stateless-object-manager#8", "vector-search#1", "13-java-query-dsl#1", "oracle-sql-pgq-plan#4"]

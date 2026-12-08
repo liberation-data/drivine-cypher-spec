@@ -286,12 +286,15 @@ class TextQueryTest {
     /** liberation-data/drivine4j#666: FalkorDB's RediSearch is given the query ORed and each term quoted, as Lucene reads it. */
     @Test
     fun forRediSearchTheScoringTermsAreORedEachRequiredOneConjoinedAndEachExcludedOneTakenAway() {
-        assertEquals("(\"soup\" | \"kiwi\")", TextQuery.parse("soup kiwi").redisearch)
-        assertEquals("(\"soup\" | \"kiwi\")", TextQuery.parse("soup OR kiwi").redisearch)
-        assertEquals("(\"short\" | \"graph\") \"short\"", TextQuery.parse("+short graph").redisearch)
-        assertEquals("(\"graph\" | \"short\") \"short\"", TextQuery.parse("graph AND short").redisearch)
+        fun all(vararg terms: String) = "((${terms.joinToString(" ")}) => { \$weight: 10.0; })"
+        assertEquals("(${all("\"soup\"", "\"kiwi\"")} | \"soup\" | \"kiwi\")", TextQuery.parse("soup kiwi").redisearch)
+        assertEquals("(${all("\"soup\"", "\"kiwi\"")} | \"soup\" | \"kiwi\")", TextQuery.parse("soup OR kiwi").redisearch)
+        assertEquals("(${all("\"short\"", "\"graph\"")} | \"short\" | \"graph\") \"short\"", TextQuery.parse("+short graph").redisearch)
+        assertEquals("(${all("\"graph\"", "\"short\"")} | \"graph\" | \"short\") \"short\"", TextQuery.parse("graph AND short").redisearch)
         assertEquals("(\"graph\") -\"data\"", TextQuery.parse("graph NOT data").redisearch)
         assertEquals("(\"graph\") -\"data\" -kiw*", TextQuery.parse("graph -data -kiw*").redisearch)
+        // An excluded term is no scoring one, so it is not among those a node that holds them all holds.
+        assertEquals("(${all("\"graph\"", "kiw*")} | \"graph\" | kiw*) -\"data\"", TextQuery.parse("graph kiw* -data").redisearch)
     }
 
     @Test
@@ -302,11 +305,11 @@ class TextQueryTest {
         assertEquals("(kiw*)", TextQuery.parse("kiw*").redisearch)
         assertEquals("((\"soup\" bre*))", TextQuery.parse("soup-bre*").redisearch)
         assertEquals("(\"kiwi\")", TextQuery.parse("body:kiwi").redisearch)
-        assertEquals("(\"école\" | \"snake_case\")", TextQuery.parse("ÉCOLE snake_case").redisearch)
+        assertEquals("(((\"école\" \"snake_case\") => { \$weight: 10.0; }) | \"école\" | \"snake_case\")", TextQuery.parse("ÉCOLE snake_case").redisearch)
         // A sign, a star and a quote a backslash makes text are no syntax, nor any punctuation, which stands between words.
-        assertEquals("(\"soup\" | \"bread\")", TextQuery.parse("soup \\-bread").redisearch)
+        assertEquals("(((\"soup\" \"bread\") => { \$weight: 10.0; }) | \"soup\" | \"bread\")", TextQuery.parse("soup \\-bread").redisearch)
         assertEquals("(\"kiw\")", TextQuery.parse("kiw\\*").redisearch)
-        assertEquals("(\"a b\" | \"c d\")", TextQuery.parse("a|b ~c@{d}").redisearch)
+        assertEquals("(((\"a b\" \"c d\") => { \$weight: 10.0; }) | \"a b\" | \"c d\")", TextQuery.parse("a|b ~c@{d}").redisearch)
     }
 }
 

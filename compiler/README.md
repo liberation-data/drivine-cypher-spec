@@ -230,9 +230,10 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
      required relationship prunes them after the index; a threshold, which keeps a prefix of the ranking, does not) or a
      root label beyond the first ten times as many (`indexLimit`), and Memgraph's no more than 1,000,000. Neo4j's and
      Memgraph's index is given the query as it is. FalkorDB's, RediSearch, is given it as the SQL stores read it, in its own
-     syntax (`TextQuery.redisearch`): the scoring terms ORed, each required one conjoined, each excluded one taken away, and
-     each quoted so it is matched whole and not stemmed, as Neo4j's analyzer matches it; a query with no word to look for is
-     refused there as on a SQL store (liberation-data/drivine4j#666).
+     syntax (`TextQuery.redisearch`): the scoring terms ORed, with a node that holds them all weighted above one that holds
+     some, each required one conjoined, each excluded one taken away, and each quoted so it is matched whole and not
+     stemmed, as Neo4j's analyzer matches it; a query with no word to look for is refused there as on a SQL store
+     (liberation-data/drivine4j#666).
    - `parameters` are named with the compiler's reserved prefix, `_cy_ft1`, `_cy_ft2`, …, which no library binds, so they
      never clash with the library's own; each is written `$_cy_ft<n>` in the statement, as the compiler writes its own.
 

@@ -177,7 +177,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"graph\" | \"databases\")",
+        "_cy_ft1" : "(((\"graph\" \"databases\") => { $weight: 10.0; }) | \"graph\" | \"databases\")",
         "_cy_ft2" : 10
       }
     }
@@ -255,7 +255,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS chunk, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _s",
       "parameters" : {
-        "_cy_ft1" : "(\"graph\" | \"databases\")",
+        "_cy_ft1" : "(((\"graph\" \"databases\") => { $weight: 10.0; }) | \"graph\" | \"databases\")",
         "_cy_ft2" : 100
       }
     }
@@ -466,7 +466,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"kotlin\" | \"graph\" | \"store\") \"kotlin\" \"store\" -\"python\" -\"rust\"",
+        "_cy_ft1" : "(((\"kotlin\" \"graph\" \"store\") => { $weight: 10.0; }) | \"kotlin\" | \"graph\" | \"store\") \"kotlin\" \"store\" -\"python\" -\"rust\"",
         "_cy_ft2" : 10
       }
     }
@@ -657,7 +657,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"graph data\" | data* | \"ada\")",
+        "_cy_ft1" : "(((\"graph data\" data* \"ada\") => { $weight: 10.0; }) | \"graph data\" | data* | \"ada\")",
         "_cy_ft2" : 10
       }
     }
@@ -863,7 +863,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"graph data\" | \"snake_case\" | data*) \"snake_case\" -\"python\" -\"rust\"",
+        "_cy_ft1" : "(((\"graph data\" \"snake_case\" data*) => { $weight: 10.0; }) | \"graph data\" | \"snake_case\" | data*) \"snake_case\" -\"python\" -\"rust\"",
         "_cy_ft2" : 10
       }
     }
@@ -1387,7 +1387,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"near\" | \"about\")",
+        "_cy_ft1" : "(((\"near\" \"about\") => { $weight: 10.0; }) | \"near\" | \"about\")",
         "_cy_ft2" : 10
       }
     }
@@ -1880,7 +1880,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"graph\" | \"store\" | \"index\") \"store\" -\"python\"",
+        "_cy_ft1" : "(((\"graph\" \"store\" \"index\") => { $weight: 10.0; }) | \"graph\" | \"store\" | \"index\") \"store\" -\"python\"",
         "_cy_ft2" : 10
       }
     }
@@ -4070,7 +4070,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"graph\" | \"kotlin\" | \"python\")",
+        "_cy_ft1" : "(((\"graph\" \"kotlin\" \"python\") => { $weight: 10.0; }) | \"graph\" | \"kotlin\" | \"python\")",
         "_cy_ft2" : 10
       }
     }
@@ -4949,7 +4949,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"say\" | \"hello\" | \"world\")",
+        "_cy_ft1" : "(((\"say\" \"hello\" \"world\") => { $weight: 10.0; }) | \"say\" | \"hello\" | \"world\")",
         "_cy_ft2" : 10
       }
     }
@@ -5485,7 +5485,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"graph\" | \"store\" | \"python\")",
+        "_cy_ft1" : "(((\"graph\" \"store\" \"python\") => { $weight: 10.0; }) | \"graph\" | \"store\" | \"python\")",
         "_cy_ft2" : 10
       }
     }
@@ -6360,7 +6360,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"pn 4471 b\" | \"order\") \"pn 4471 b\"",
+        "_cy_ft1" : "(((\"pn 4471 b\" \"order\") => { $weight: 10.0; }) | \"pn 4471 b\" | \"order\") \"pn 4471 b\"",
         "_cy_ft2" : 10
       }
     }
@@ -6541,7 +6541,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"c\" | \"foo\")",
+        "_cy_ft1" : "(((\"c\" \"foo\") => { $weight: 10.0; }) | \"c\" | \"foo\")",
         "_cy_ft2" : 10
       }
     }
@@ -6722,7 +6722,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"pre\" | \"foo\")",
+        "_cy_ft1" : "(((\"pre\" \"foo\") => { $weight: 10.0; }) | \"pre\" | \"foo\")",
         "_cy_ft2" : 10
       }
     }
@@ -7419,7 +7419,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"graph\" | \"python\")",
+        "_cy_ft1" : "(((\"graph\" \"python\") => { $weight: 10.0; }) | \"graph\" | \"python\")",
         "_cy_ft2" : 10
       }
     }
@@ -7600,7 +7600,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"graph\" | \"store\")",
+        "_cy_ft1" : "(((\"graph\" \"store\") => { $weight: 10.0; }) | \"graph\" | \"store\")",
         "_cy_ft2" : 10
       }
     }
@@ -12765,7 +12765,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"graph\" | \"data\") \"data\" -\"noise\"",
+        "_cy_ft1" : "(((\"graph\" \"data\") => { $weight: 10.0; }) | \"graph\" | \"data\") \"data\" -\"noise\"",
         "_cy_ft2" : 10
       }
     }
@@ -13118,7 +13118,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"\u03BF\u03B4\u03C5\u03C3\u03C3\u03B5\u03C5\u03C2\" | \"\u03B1\u03C3 \u03B2\")",
+        "_cy_ft1" : "(((\"\u03BF\u03B4\u03C5\u03C3\u03C3\u03B5\u03C5\u03C2\" \"\u03B1\u03C3 \u03B2\") => { $weight: 10.0; }) | \"\u03BF\u03B4\u03C5\u03C3\u03C3\u03B5\u03C5\u03C2\" | \"\u03B1\u03C3 \u03B2\")",
         "_cy_ft2" : 10
       }
     }
@@ -13310,7 +13310,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"i stanbul\" | \"strasse\" | \"\u01C6emal\")",
+        "_cy_ft1" : "(((\"i stanbul\" \"strasse\" \"\u01C6emal\") => { $weight: 10.0; }) | \"i stanbul\" | \"strasse\" | \"\u01C6emal\")",
         "_cy_ft2" : 10
       }
     }
@@ -13501,7 +13501,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"100\" | \"of_it\" | \"_x\")",
+        "_cy_ft1" : "(((\"100\" \"of_it\" \"_x\") => { $weight: 10.0; }) | \"100\" | \"of_it\" | \"_x\")",
         "_cy_ft2" : 10
       }
     }
@@ -13684,7 +13684,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"it s\" | \"o brien\")",
+        "_cy_ft1" : "(((\"it s\" \"o brien\") => { $weight: 10.0; }) | \"it s\" | \"o brien\")",
         "_cy_ft2" : 10
       }
     }
@@ -14036,7 +14036,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"emoji\" | \"x\")",
+        "_cy_ft1" : "(((\"emoji\" \"x\") => { $weight: 10.0; }) | \"emoji\" | \"x\")",
         "_cy_ft2" : 10
       }
     }
@@ -14217,7 +14217,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"\uFB01ne\" | \"\u0149\")",
+        "_cy_ft1" : "(((\"\uFB01ne\" \"\u0149\") => { $weight: 10.0; }) | \"\uFB01ne\" | \"\u0149\")",
         "_cy_ft2" : 10
       }
     }
@@ -14398,7 +14398,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"a1\u03C2\" | \"x\")",
+        "_cy_ft1" : "(((\"a1\u03C2\" \"x\") => { $weight: 10.0; }) | \"a1\u03C2\" | \"x\")",
         "_cy_ft2" : 10
       }
     }
@@ -14760,7 +14760,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"agent\" | \"process\" | \"persistence\")",
+        "_cy_ft1" : "(((\"agent\" \"process\" \"persistence\") => { $weight: 10.0; }) | \"agent\" | \"process\" | \"persistence\")",
         "_cy_ft2" : 10
       }
     }
@@ -15113,7 +15113,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"full text\" | \"search\")",
+        "_cy_ft1" : "(((\"full text\" \"search\") => { $weight: 10.0; }) | \"full text\" | \"search\")",
         "_cy_ft2" : 10
       }
     }
@@ -15294,7 +15294,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"vector\" | \"index\")",
+        "_cy_ft1" : "(((\"vector\" \"index\") => { $weight: 10.0; }) | \"vector\" | \"index\")",
         "_cy_ft2" : 10
       }
     }
@@ -15475,7 +15475,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"transaction\" | \"rollback\")",
+        "_cy_ft1" : "(((\"transaction\" \"rollback\") => { $weight: 10.0; }) | \"transaction\" | \"rollback\")",
         "_cy_ft2" : 10
       }
     }
@@ -15666,7 +15666,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"optimistic\" | \"locking\" | \"stamp\")",
+        "_cy_ft1" : "(((\"optimistic\" \"locking\" \"stamp\") => { $weight: 10.0; }) | \"optimistic\" | \"locking\" | \"stamp\")",
         "_cy_ft2" : 10
       }
     }
@@ -15847,7 +15847,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"schema\" | \"marker\")",
+        "_cy_ft1" : "(((\"schema\" \"marker\") => { $weight: 10.0; }) | \"schema\" | \"marker\")",
         "_cy_ft2" : 10
       }
     }
@@ -16028,7 +16028,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"cascade\" | \"delete\")",
+        "_cy_ft1" : "(((\"cascade\" \"delete\") => { $weight: 10.0; }) | \"cascade\" | \"delete\")",
         "_cy_ft2" : 10
       }
     }
@@ -16239,7 +16239,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"cypher\" | \"on\" | \"a\" | \"relational\" | \"database\")",
+        "_cy_ft1" : "(((\"cypher\" \"on\" \"a\" \"relational\" \"database\") => { $weight: 10.0; }) | \"cypher\" | \"on\" | \"a\" | \"relational\" | \"database\")",
         "_cy_ft2" : 10
       }
     }
@@ -16420,7 +16420,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"polymorphic\" | \"subtype\")",
+        "_cy_ft1" : "(((\"polymorphic\" \"subtype\") => { $weight: 10.0; }) | \"polymorphic\" | \"subtype\")",
         "_cy_ft2" : 10
       }
     }
@@ -16601,7 +16601,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"connection\" | \"provider\")",
+        "_cy_ft1" : "(((\"connection\" \"provider\") => { $weight: 10.0; }) | \"connection\" | \"provider\")",
         "_cy_ft2" : 10
       }
     }
@@ -16792,7 +16792,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"spring\" | \"boot\" | \"configuration\")",
+        "_cy_ft1" : "(((\"spring\" \"boot\" \"configuration\") => { $weight: 10.0; }) | \"spring\" | \"boot\" | \"configuration\")",
         "_cy_ft2" : 10
       }
     }
@@ -16973,7 +16973,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"query\" | \"dsl\")",
+        "_cy_ft1" : "(((\"query\" \"dsl\") => { $weight: 10.0; }) | \"query\" | \"dsl\")",
         "_cy_ft2" : 10
       }
     }
@@ -17496,7 +17496,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"keyset\" | \"pagination\")",
+        "_cy_ft1" : "(((\"keyset\" \"pagination\") => { $weight: 10.0; }) | \"keyset\" | \"pagination\")",
         "_cy_ft2" : 10
       }
     }
@@ -17677,7 +17677,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"property\" | \"bag\")",
+        "_cy_ft1" : "(((\"property\" \"bag\") => { $weight: 10.0; }) | \"property\" | \"bag\")",
         "_cy_ft2" : 10
       }
     }
@@ -17858,7 +17858,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"relationship\" | \"direction\")",
+        "_cy_ft1" : "(((\"relationship\" \"direction\") => { $weight: 10.0; }) | \"relationship\" | \"direction\")",
         "_cy_ft2" : 10
       }
     }
@@ -18039,7 +18039,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"oracle\" | \"text\")",
+        "_cy_ft1" : "(((\"oracle\" \"text\") => { $weight: 10.0; }) | \"oracle\" | \"text\")",
         "_cy_ft2" : 10
       }
     }
@@ -18220,7 +18220,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"test\" | \"containers\")",
+        "_cy_ft1" : "(((\"test\" \"containers\") => { $weight: 10.0; }) | \"test\" | \"containers\")",
         "_cy_ft2" : 10
       }
     }
@@ -18411,7 +18411,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"save\" | \"all\" | \"atomically\")",
+        "_cy_ft1" : "(((\"save\" \"all\" \"atomically\") => { $weight: 10.0; }) | \"save\" | \"all\" | \"atomically\")",
         "_cy_ft2" : 10
       }
     }
@@ -18592,7 +18592,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"graph\" | \"databases\")",
+        "_cy_ft1" : "(((\"graph\" \"databases\") => { $weight: 10.0; }) | \"graph\" | \"databases\")",
         "_cy_ft2" : 25
       }
     }
@@ -18670,7 +18670,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS chunk, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _s",
       "parameters" : {
-        "_cy_ft1" : "(\"graph\" | \"databases\")",
+        "_cy_ft1" : "(((\"graph\" \"databases\") => { $weight: 10.0; }) | \"graph\" | \"databases\")",
         "_cy_ft2" : 250
       }
     }
@@ -18861,7 +18861,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"graph\" | \"data\") \"data\" -\"noise\"",
+        "_cy_ft1" : "(((\"graph\" \"data\") => { $weight: 10.0; }) | \"graph\" | \"data\") \"data\" -\"noise\"",
         "_cy_ft2" : 25
       }
     }
@@ -19052,7 +19052,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"graph data\" | data* | \"ada\")",
+        "_cy_ft1" : "(((\"graph data\" data* \"ada\") => { $weight: 10.0; }) | \"graph data\" | data* | \"ada\")",
         "_cy_ft2" : 25
       }
     }
@@ -19232,7 +19232,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(kiw* | \"melon\")",
+        "_cy_ft1" : "(((kiw* \"melon\") => { $weight: 10.0; }) | kiw* | \"melon\")",
         "_cy_ft2" : 25
       }
     }
@@ -19732,7 +19732,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"it s\" | \"o brien\")",
+        "_cy_ft1" : "(((\"it s\" \"o brien\") => { $weight: 10.0; }) | \"it s\" | \"o brien\")",
         "_cy_ft2" : 25
       }
     }
@@ -19913,7 +19913,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score WHERE node:`Chunk`:`Doc`\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"graph\" | \"databases\")",
+        "_cy_ft1" : "(((\"graph\" \"databases\") => { $weight: 10.0; }) | \"graph\" | \"databases\")",
         "_cy_ft2" : 250
       }
     }
@@ -19991,7 +19991,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score WHERE node:`Chunk`:`Doc`\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS chunk, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _s",
       "parameters" : {
-        "_cy_ft1" : "(\"graph\" | \"databases\")",
+        "_cy_ft1" : "(((\"graph\" \"databases\") => { $weight: 10.0; }) | \"graph\" | \"databases\")",
         "_cy_ft2" : 250
       }
     }
@@ -20182,7 +20182,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score WHERE node:`Chunk`:`Doc`\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"graph\" | \"data\") \"data\" -\"noise\"",
+        "_cy_ft1" : "(((\"graph\" \"data\") => { $weight: 10.0; }) | \"graph\" | \"data\") \"data\" -\"noise\"",
         "_cy_ft2" : 250
       }
     }
@@ -20373,7 +20373,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score WHERE node:`Chunk`:`Doc`\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"graph data\" | data* | \"ada\")",
+        "_cy_ft1" : "(((\"graph data\" data* \"ada\") => { $weight: 10.0; }) | \"graph data\" | data* | \"ada\")",
         "_cy_ft2" : 250
       }
     }
@@ -20553,7 +20553,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score WHERE node:`Chunk`:`Doc`\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(kiw* | \"melon\")",
+        "_cy_ft1" : "(((kiw* \"melon\") => { $weight: 10.0; }) | kiw* | \"melon\")",
         "_cy_ft2" : 250
       }
     }
@@ -21053,7 +21053,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Chunk', $_cy_ft1)\nYIELD node, score\nWITH node, score WHERE node:`Chunk`:`Doc`\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"it s\" | \"o brien\")",
+        "_cy_ft1" : "(((\"it s\" \"o brien\") => { $weight: 10.0; }) | \"it s\" | \"o brien\")",
         "_cy_ft2" : 250
       }
     }
@@ -21234,7 +21234,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Odd Label', $_cy_ft1)\nYIELD node, score\nWITH node, score WHERE node:`Odd Label`:`Q'uote\"d```\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"graph\" | \"databases\")",
+        "_cy_ft1" : "(((\"graph\" \"databases\") => { $weight: 10.0; }) | \"graph\" | \"databases\")",
         "_cy_ft2" : 250
       }
     }
@@ -21312,7 +21312,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Odd Label', $_cy_ft1)\nYIELD node, score\nWITH node, score WHERE node:`Odd Label`:`Q'uote\"d```\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS chunk, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _s",
       "parameters" : {
-        "_cy_ft1" : "(\"graph\" | \"databases\")",
+        "_cy_ft1" : "(((\"graph\" \"databases\") => { $weight: 10.0; }) | \"graph\" | \"databases\")",
         "_cy_ft2" : 250
       }
     }
@@ -21503,7 +21503,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Odd Label', $_cy_ft1)\nYIELD node, score\nWITH node, score WHERE node:`Odd Label`:`Q'uote\"d```\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"graph\" | \"data\") \"data\" -\"noise\"",
+        "_cy_ft1" : "(((\"graph\" \"data\") => { $weight: 10.0; }) | \"graph\" | \"data\") \"data\" -\"noise\"",
         "_cy_ft2" : 250
       }
     }
@@ -21694,7 +21694,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Odd Label', $_cy_ft1)\nYIELD node, score\nWITH node, score WHERE node:`Odd Label`:`Q'uote\"d```\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"graph data\" | data* | \"ada\")",
+        "_cy_ft1" : "(((\"graph data\" data* \"ada\") => { $weight: 10.0; }) | \"graph data\" | data* | \"ada\")",
         "_cy_ft2" : 250
       }
     }
@@ -21874,7 +21874,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Odd Label', $_cy_ft1)\nYIELD node, score\nWITH node, score WHERE node:`Odd Label`:`Q'uote\"d```\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(kiw* | \"melon\")",
+        "_cy_ft1" : "(((kiw* \"melon\") => { $weight: 10.0; }) | kiw* | \"melon\")",
         "_cy_ft2" : 250
       }
     }
@@ -22374,7 +22374,7 @@
     "answer" : {
       "cypher" : "CALL db.idx.fulltext.queryNodes('Odd Label', $_cy_ft1)\nYIELD node, score\nWITH node, score WHERE node:`Odd Label`:`Q'uote\"d```\nWITH node, score\nORDER BY score DESC\nLIMIT $_cy_ft2\nWITH collect({node: node, score: score}) AS _ftResults, max(score) AS _ftMax\nUNWIND _ftResults AS _ftRow\nWITH _ftRow.node AS n, (CASE WHEN _ftMax > 0 THEN _ftRow.score / _ftMax ELSE 1.0 END) AS _score",
       "parameters" : {
-        "_cy_ft1" : "(\"it s\" | \"o brien\")",
+        "_cy_ft1" : "(((\"it s\" \"o brien\") => { $weight: 10.0; }) | \"it s\" | \"o brien\")",
         "_cy_ft2" : 250
       }
     }

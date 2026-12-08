@@ -43,6 +43,11 @@ internal class TextQuery private constructor(
      * and stems them where it is given them as they are, so each term is quoted, which matches it whole and as written:
      * `"kiwi"` finds no `kiwis`. A term's words are a phrase; a prefix, which RediSearch takes only unquoted, is its last
      * word, `bre*`, after the rest as a phrase, `("soup" bre*)`, which a node meets where it holds both.
+     *
+     * Of several scoring terms, a node that holds them all is one more alternative, weighted [ALL_TERMS_WEIGHT]: RediSearch
+     * scores the terms ORed by its own measure, which put a node that holds one term often above one that holds them all,
+     * where Neo4j's BM25 puts that one first. So weighted, its ranking of search.yaml's corpus has Neo4j's top hit for 11
+     * of 21 queries, however its ties break, where the terms ORed alone had 7 and ANDed 9.
      */
     val redisearch: String,
 ) {
@@ -81,6 +86,9 @@ internal class TextQuery private constructor(
         }
 
         /** The characters that end a term. */
+        /** How much more a node that holds every scoring term counts on FalkorDB ([TextQuery.redisearch]): 5 did as well on the corpus, 3 less. */
+        private const val ALL_TERMS_WEIGHT = "10.0"
+
         private const val SPACES = " \t\n\u000B\u000C\r"
 
         private const val BOUNDARY_BEFORE = "(^|[^[:alnum:]_])"
@@ -181,7 +189,8 @@ internal class TextQuery private constructor(
             require(scored.isNotEmpty()) { "A full-text query needs a word to look for: '$query' has none." }
             val text = (listOf("(" + scoredText.joinToString(" ACCUM ") + ")") + requiredText).joinToString(" AND ") +
                 excludedText.joinToString("") { " NOT $it" }
-            val search = "(" + scoredSearch.joinToString(" | ") + ")" + requiredSearch.joinToString("") { " $it" } + excludedSearch.joinToString("") { " -$it" }
+            val all = scoredSearch.takeIf { it.size > 1 }?.let { listOf("((${it.joinToString(" ")}) => { \$weight: $ALL_TERMS_WEIGHT; })") }.orEmpty()
+            val search = "(" + (all + scoredSearch).joinToString(" | ") + ")" + requiredSearch.joinToString("") { " $it" } + excludedSearch.joinToString("") { " -$it" }
             return TextQuery(scored, required, excluded, scoredWords, text, search)
         }
     }
