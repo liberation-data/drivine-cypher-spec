@@ -49,7 +49,16 @@ class OneRowListRereadTest {
             "MATCH (n:T) WITH collect(n.k) AS ks, count(*) AS c MATCH (m:T) WHERE m.k IN ks AND c > 1 RETURN m.k",
             "MATCH (n:T) WITH 1 AS one, 'x' AS p, collect(n.k) AS ks MATCH (m:T) WHERE m.k IN ks RETURN m.k",
             "UNWIND [1, 2.0, 'x'] AS v WITH collect(v) AS ks MATCH (m:T) WHERE m.k IN ks RETURN m.k",
+            "MATCH (n:T) WITH collect(n.k) AS ks OPTIONAL MATCH (m:T) WHERE m.k IN ks RETURN m.k",
         )) assertTrue(reread(sql(cypher)), cypher)
+    }
+
+    /** A `WITH` of one row for each row a subquery is read for reads that row again where its list is read again: so does its query. */
+    @Test
+    fun aWithInASubqueryIsReadAgainForTheRowItIsReadFor() {
+        val sql = sql("MATCH (p:P) RETURN COUNT { MATCH (p)-[:R]->(m:M) WITH collect(m.t) AS ts MATCH (n:M) WHERE n.t IN ts RETURN n } AS c")
+        assertTrue(reread(sql), sql)
+        assertEquals(2, Regex("e\\d+\\.src = n1\\.nid").findAll(sql).count(), sql)
     }
 
     /**
@@ -71,6 +80,8 @@ class OneRowListRereadTest {
             "MATCH (n:T) WITH n ORDER BY n.k LIMIT 5 WITH collect(n.k) AS ks MATCH (m:T) WHERE m.k IN ks RETURN m.k",
             "MATCH (n:T) WITH n SKIP 5 WITH collect(n.k) AS ks MATCH (m:T) WHERE m.k IN ks RETURN m.k",
             "UNWIND range(1, 9) AS i WITH collect(randomUUID()) AS ks MATCH (m:T) WHERE m.k IN ks RETURN m.k",
+            // One of a shortestPath's shortest paths, which may be another each time it is read.
+            "MATCH p = shortestPath((a:T)-[*]-(b:U)) WITH collect(nodes(p)[1].k) AS ks MATCH (m:T) WHERE m.k IN ks RETURN m.k",
             // A statement that writes.
             "MATCH (n:T) WITH collect(n.k) AS ks MATCH (m:T) WHERE m.k IN ks SET m.hit = true",
             // A list that is the row's, not a WITH's column: a property, and one passed on by a WITH of many rows.

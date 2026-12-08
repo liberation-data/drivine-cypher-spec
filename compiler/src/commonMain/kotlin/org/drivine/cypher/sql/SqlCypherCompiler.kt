@@ -5646,7 +5646,7 @@ abstract class SqlCypherCompiler(
 
         /**
          * Whether [shared] binds a value in what [work] compiles, the names it takes, the functions it declares and the nodes it notes
-         * as [anchored] given back: a name taken again later may be another node's, found by nothing but its key. No test of a kind
+         * as [anchored], and the columns of one row it notes ([oneRowColumns]), given back: a name taken again later may be another node's, found by nothing but its key. No test of a kind
          * it reads is gathered ([ungathered]): one read outside the query that names its rows, a guard's of a `CALL { … }`'s, failed
          * the statement with a column that is none.
          */
@@ -5655,6 +5655,7 @@ abstract class SqlCypherCompiler(
             val (wasCounter, wasShares, wasBindings) = Triple(counter, shares, sharedBindings)
             val wasFunctions = functions.size
             val wasAnchored = anchored.toSet()
+            val wasOneRow = oneRowColumns.toMap()
             try {
                 ungathered(work)
                 return sharedBindings > wasBindings
@@ -5664,6 +5665,8 @@ abstract class SqlCypherCompiler(
                 sharedBindings = wasBindings
                 functions.subList(wasFunctions, functions.size).clear()
                 anchored.retainAll(wasAnchored)
+                // A name taken again later is another WITH's, which may give many rows.
+                oneRowColumns.keys.retainAll(wasOneRow.keys)
             }
         }
 
@@ -10381,7 +10384,6 @@ abstract class SqlCypherCompiler(
      */
     protected open fun rowsJoin(source: String) = crossJoin(source)
 
-    /** The rows a part of a statement reads: its sources and joins, its conditions, and the variables it binds. */
     /** Whether [expression] is a literal or a parameter, or a list or a map of them: the same value on every row. */
     private fun isWritten(expression: Expression): Boolean = when (expression) {
         is Expression.Literal, is Expression.Parameter -> true
@@ -10390,6 +10392,7 @@ abstract class SqlCypherCompiler(
         else -> false
     }
 
+    /** The rows a part of a statement reads: its sources and joins, its conditions, and the variables it binds. */
     private inner class Select(private val outer: Map<String, Value>) {
         val sources = mutableListOf<String>()
         val where = mutableListOf<String>()
@@ -10963,11 +10966,12 @@ abstract class SqlCypherCompiler(
 
         /**
          * What, in a query, may read other rows or values each time the query is read: a `SKIP` or a `LIMIT` of rows ordered
-         * where they may tie, or not at all, and the store's values made anew. A `WITH` of one row whose query holds any is not
+         * where they may tie, or not at all, the first of rows numbered where they may tie (one of a `shortestPath`'s shortest
+         * paths), and the store's values made anew. A `WITH` of one row whose query holds any is not
          * read again ([Writer.oneRowColumns]). Read from the SQL as a word wherever it is, so one in a label or a text keeps
          * a list from being read again too, as it may.
          */
-        val MAY_READ_OTHER_ROWS = Regex("\\b(LIMIT|OFFSET|FETCH|TABLESAMPLE|ROWNUM|SAMPLE|random\\w*|gen_random_uuid|SYS_GUID|clock_timestamp|timeofday|nextval|setval)\\b", RegexOption.IGNORE_CASE)
+        val MAY_READ_OTHER_ROWS = Regex("\\b(LIMIT|OFFSET|FETCH|TABLESAMPLE|ROWNUM|ROW_NUMBER|SAMPLE|random\\w*|gen_random_uuid|SYS_GUID|clock_timestamp|timeofday|nextval|setval)\\b", RegexOption.IGNORE_CASE)
 
         /**
          * Whether [expression] holds a call of randomUUID() anywhere: in a comprehension's, a quantifier's, a reduce's or a
