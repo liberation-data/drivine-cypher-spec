@@ -133,7 +133,7 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         return value.isNumber && (value.isIntegralNumber || d == kotlin.math.floor(d)) && kotlin.math.abs(d) >= EXACT_DOUBLES
     }
 
-    /** Equal as JSON, and where the statement is given NaN or an infinity, [nanOf] holding none: see [jsonEquals]. */
+    /** Equal as JSON, and where the statement is given NaN or an infinity, [nan] holding none: see [jsonEquals]. */
     private fun plainEquals(x: String, y: String, nan: String = x) = if (!nonFinite) "$x = $y" else "($x = $y AND NOT ${holdsNaN(nan)})"
 
     /**
@@ -1184,7 +1184,6 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
          */
         private const val EXP_UNDERFLOW = "-745.1332191019411"
 
-        /** Where the numbers that stand for the infinities begin, past any double's, which is under 1.8e308: see the class. */
         /** A literal as [literalJson] writes it, its text's quotes doubled. */
         private val LITERAL_JSON = Regex("CAST\\('((?:[^']|'')*)' AS jsonb\\)")
 
@@ -1197,10 +1196,13 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         /** The float 2^63 as Postgres holds it, its shortest decimal. */
         private const val FLOAT_2_63 = "9223372036854776000"
 
+        /** Long max, the integer [exactJson] makes of the float 2^63. */
         private const val LONG_MAX = "9223372036854775807"
 
+        /** Long min, the integer [exactJson] makes of the float -2^63. */
         private const val LONG_MIN = "-9223372036854775808"
 
+        /** Where the numbers that stand for the infinities begin, past any double's, which is under 1.8e308: see the class. */
         private const val INFINITE = "1e309"
 
         /** The numbers that stand for NaN and the infinities, written as JSON: see the class. */
