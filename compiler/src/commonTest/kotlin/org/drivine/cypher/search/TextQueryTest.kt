@@ -283,6 +283,7 @@ class TextQueryTest {
         assertEquals(null, TextQuery.counted(TextQuery.parse("\"la di la\"").scored.single()))
         assertEquals("(^|[^[:alnum:]_])of[^[:alnum:]_]+soup", TextQuery.counted(TextQuery.parse("\"of soup\"").scored.single())?.first)
     }
+
     /** liberation-data/drivine4j#666: FalkorDB's RediSearch is given the query ORed and each term quoted, as Lucene reads it. */
     @Test
     fun forRediSearchTheScoringTermsAreORedEachRequiredOneConjoinedAndEachExcludedOneTakenAway() {
@@ -334,4 +335,3 @@ class TextQueryTest {
         assertEquals("(\"kiwi — soup\")", TextQuery.parse("\"kiwi — soup\"").redisearch)
     }
 }
-

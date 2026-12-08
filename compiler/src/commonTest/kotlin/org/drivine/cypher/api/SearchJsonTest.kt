@@ -83,8 +83,10 @@ class SearchJsonTest {
         assertTrue(head["cypher"]!!.textValue()!!.startsWith("CALL db.idx.fulltext.queryNodes('A', \$_cy_ft1)"), "$head")
         // FalkorDB's RediSearch is given the query in its own syntax (liberation-data/drivine4j#666).
         assertEquals(mapOf("_cy_ft1" to "(\"x\")", "_cy_ft2" to 3L), TypedJson.value(head["parameters"]!!))
-        // A query with no word to score is the SQL stores' refusal; a graph engine is given it as it is.
+        // A query with no word to score is the SQL stores' refusal, and FalkorDB's (RediSearch has no query to be given); Neo4j is given it as it is.
         assertTrue(search("neo4j", "{\"labels\": [\"A\"], \"properties\": [\"t\"], \"query\": \"-only\", \"topK\": 3}", graph = null).startsWith("{\"cypher\":"))
+        val none = CypherJson.readTree(search("falkordb", "{\"labels\": [\"A\"], \"properties\": [\"t\"], \"query\": \"-only\", \"topK\": 3}", graph = null)) as ObjectNode
+        assertTrue(none["refusal"]!!.textValue()!!.contains("needs a word to look for"), "$none")
     }
 
     @Test
