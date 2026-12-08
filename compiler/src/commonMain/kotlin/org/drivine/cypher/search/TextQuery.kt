@@ -41,7 +41,7 @@ internal class TextQuery private constructor(
      * The same query for FalkorDB's full-text index, RediSearch: the scoring terms ORed, each required one conjoined and
      * each excluded one taken away, as Lucene's parser reads them (liberation-data/drivine4j#666). RediSearch ANDs words
      * and stems them where it is given them as they are, so each term is quoted, which matches it whole and as written:
-     * `"kiwi"` finds no `kiwis`. A term's words are a phrase; a prefix, which RediSearch takes only unquoted, is its last
+     * `"kiwi"` finds no `kiwis`. A term is given as the user wrote it, split where RediSearch splits text (see `Term`). A term's words are a phrase; a prefix, which RediSearch takes only unquoted, is its last
      * word, `bre*`, after the rest as a phrase, `("soup" bre*)`, which a node meets where it holds both.
      *
      * Of several scoring terms, a node that holds them all is one more alternative, weighted [ALL_TERMS_WEIGHT]: RediSearch
@@ -85,10 +85,10 @@ internal class TextQuery private constructor(
             return words
         }
 
-        /** The characters that end a term. */
         /** How much more a node that holds every scoring term counts on FalkorDB ([TextQuery.redisearch]): 5 did as well on the corpus, 3 less. */
         private const val ALL_TERMS_WEIGHT = "10.0"
 
+        /** The characters that end a term. */
         private const val SPACES = " \t\n\u000B\u000C\r"
 
         private const val BOUNDARY_BEFORE = "(^|[^[:alnum:]_])"
@@ -293,7 +293,7 @@ internal class TextQuery private constructor(
     }
 
     /** One term of a query: its [words] in turn, the last of them the start of a word when [prefix]. */
-    private class Term(val words: List<String>, prefix: Boolean) {
+    private class Term(val words: List<String>, prefix: Boolean, written: String) {
 
         /** The term for Oracle Text: its words as a phrase, or when [prefix] the last as the start of a word. */
         val oracleText: String = if (prefix) {
@@ -303,15 +303,19 @@ internal class TextQuery private constructor(
         }
 
         /**
-         * The term for RediSearch ([TextQuery.redisearch]): its words as a quoted phrase, matched as written; when [prefix],
-         * the last unquoted with a `*`, after the rest as a phrase. A word holds letters, digits and underscores alone, none
-         * of which RediSearch reads as syntax, in quotes or out.
+         * The term for RediSearch ([TextQuery.redisearch]): its tokens ([searchTokens] of the term as [written]) as a quoted
+         * phrase; when [prefix], the last unquoted with a `*`, after the rest as a phrase. They are split where RediSearch
+         * splits the text it indexes, and keep their case, which RediSearch folds as it folds that text: so `ΟΔΥΣΣΕΥΣ` and
+         * `İstanbul` find what they name, where the words lower-cased here did not (Java gives a final `ς`, and `i̇`), and
+         * `it’s` and `em—dash` find the token RediSearch made of them, where the words `it s` and `em dash` found none.
          */
-        val redisearch: String = if (prefix) {
-            val start = words.dropLast(1).takeIf { it.isNotEmpty() }?.let { "\"${it.joinToString(" ")}\" " } ?: ""
-            if (start.isEmpty()) "${words.last()}*" else "($start${words.last()}*)"
-        } else {
-            "\"${words.joinToString(" ")}\""
+        val redisearch: String = searchTokens(written).let { tokens ->
+            if (!prefix) {
+                "\"${tokens.joinToString(" ")}\""
+            } else {
+                val start = tokens.dropLast(1).takeIf { it.isNotEmpty() }?.let { "\"${it.joinToString(" ")}\" " } ?: ""
+                if (start.isEmpty()) "${tokens.last()}*" else "($start${tokens.last()}*)"
+            }
         }
 
         /** The expression for the term as whole words; when [prefix], the last as the start of one. */
@@ -329,7 +333,33 @@ internal class TextQuery private constructor(
                 val text = if (token.quoted) token.symbols else token.symbols.drop(token.symbols.indexOfFirst { it.isBare(':') } + 1)
                 val words = words(SearchText.lowercase(CharArray(text.size) { text[it].char }.concatToString()))
                 // A `*` inside quotes is text, as Lucene's parser reads it: "of sou*" is the phrase "of sou" (drivine4j#622).
-                return if (words.isEmpty()) null else Term(words, prefix = !token.quoted && text.last().isBare('*'))
+                val prefix = !token.quoted && text.last().isBare('*')
+                val written = CharArray(text.size - if (prefix) 1 else 0) { text[it].char }.concatToString()
+                return if (words.isEmpty()) null else Term(words, prefix, written)
+            }
+
+            /**
+             * The tokens RediSearch makes of [text], as it splits what FalkorDB's full-text index holds (measured on FalkorDB,
+             * liberation-data/drivine4j#666): at a space and at every ASCII mark but `/`, which it keeps in a token, as it keeps
+             * every mark beyond ASCII (`it’s`, `em—dash`). Those marks are its syntax, and none is left in a token: `|` in quotes,
+             * or `?` before a `*`, was a syntax error. A token of `/` alone is left out, as RediSearch indexes none (`kiwi / soup`
+             * holds the phrase `kiwi soup`); one of marks beyond ASCII is kept, as it indexes one (`kiwi — soup` holds no phrase
+             * `kiwi soup`). The term holds a word, so at least one token is left.
+             */
+            private fun searchTokens(text: String): List<String> {
+                val tokens = mutableListOf<String>()
+                val token = StringBuilder()
+                fun end() {
+                    val held = token.toString()
+                    if (held.any { it != '/' }) tokens += held
+                    token.clear()
+                }
+                for (c in text) {
+                    val splits = c.code < 0x80 && !(c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_' || c == '/')
+                    if (splits) end() else token.append(c)
+                }
+                end()
+                return tokens
             }
         }
     }

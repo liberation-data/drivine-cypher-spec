@@ -298,18 +298,40 @@ class TextQueryTest {
     }
 
     @Test
-    fun forRediSearchATermIsAQuotedPhraseInLowerCaseAndAPrefixItsLastWordUnquoted() {
-        assertEquals("(\"graph data\")", TextQuery.parse("\"Graph Data\"").redisearch)
-        assertEquals("(\"pn 4471 b\")", TextQuery.parse("PN-4471-B").redisearch)
+    fun forRediSearchATermIsAQuotedPhraseOfItsTokensAsWrittenAndAPrefixItsLastTokenUnquoted() {
+        assertEquals("(\"Graph Data\")", TextQuery.parse("\"Graph Data\"").redisearch)
+        assertEquals("(\"PN 4471 B\")", TextQuery.parse("PN-4471-B").redisearch)
         assertEquals("(\"short no\")", TextQuery.parse("\"short no*\"").redisearch)
         assertEquals("(kiw*)", TextQuery.parse("kiw*").redisearch)
+        assertEquals("(Zeb*)", TextQuery.parse("Zeb*").redisearch)
         assertEquals("((\"soup\" bre*))", TextQuery.parse("soup-bre*").redisearch)
         assertEquals("(\"kiwi\")", TextQuery.parse("body:kiwi").redisearch)
-        assertEquals("(((\"école\" \"snake_case\") => { \$weight: 10.0; }) | \"école\" | \"snake_case\")", TextQuery.parse("ÉCOLE snake_case").redisearch)
+        assertEquals("(((\"ÉCOLE\" \"snake_case\") => { \$weight: 10.0; }) | \"ÉCOLE\" | \"snake_case\")", TextQuery.parse("ÉCOLE snake_case").redisearch)
         // A sign, a star and a quote a backslash makes text are no syntax, nor any punctuation, which stands between words.
         assertEquals("(((\"soup\" \"bread\") => { \$weight: 10.0; }) | \"soup\" | \"bread\")", TextQuery.parse("soup \\-bread").redisearch)
         assertEquals("(\"kiw\")", TextQuery.parse("kiw\\*").redisearch)
         assertEquals("(((\"a b\" \"c d\") => { \$weight: 10.0; }) | \"a b\" | \"c d\")", TextQuery.parse("a|b ~c@{d}").redisearch)
+        assertEquals("(what*)", TextQuery.parse("what?*").redisearch)
+    }
+
+    /**
+     * RediSearch folds a term's case as it folds the text it indexes, and keeps a mark beyond ASCII, and `/`, in a token: so
+     * each is given as written, where lower-cased here `ΟΔΥΣΣΕΥΣ` ends in `ς` and `İstanbul` is `i̇stanbul`, and `it’s` split
+     * into `it s` finds none of them (measured on FalkorDB, liberation-data/drivine4j#666).
+     */
+    @Test
+    fun forRediSearchATermKeepsItsCaseAndTheMarksRediSearchKeepsInAToken() {
+        assertEquals("(\"ΟΔΥΣΣΕΥΣ\")", TextQuery.parse("ΟΔΥΣΣΕΥΣ").redisearch)
+        assertEquals("(\"İstanbul\")", TextQuery.parse("İstanbul").redisearch)
+        assertEquals("(\"it’s\")", TextQuery.parse("it’s").redisearch)
+        assertEquals("(\"it s\")", TextQuery.parse("it's").redisearch)
+        assertEquals("(\"em—dash\")", TextQuery.parse("em—dash").redisearch)
+        assertEquals("(\"ellipsis…\")", TextQuery.parse("ellipsis…").redisearch)
+        assertEquals("(\"example com/docs\")", TextQuery.parse("example.com/docs").redisearch)
+        assertEquals("(com/do*)", TextQuery.parse("com/do*").redisearch)
+        // A token of `/` alone is left out, as RediSearch indexes none; one of a mark beyond ASCII is kept, as it indexes one.
+        assertEquals("(\"kiwi soup\")", TextQuery.parse("\"kiwi / soup\"").redisearch)
+        assertEquals("(\"kiwi — soup\")", TextQuery.parse("\"kiwi — soup\"").redisearch)
     }
 }
 

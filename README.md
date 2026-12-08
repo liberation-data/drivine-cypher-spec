@@ -657,7 +657,6 @@ cases:
     steps:
       - search: {label: "Doc", properties: ["body"], query: "soup kiwi", topK: 50}
         ids: ["kiwi", "soup"]
-        today: [{stores: ["falkordb"], ids: [], issue: "liberation-data/drivine4j#666"}]
 ranking:
   corpus: "search/docs-corpus.json"
   write: "UNWIND $rows AS r CREATE (:Article {id: r.id, title: r.title, body: r.body})"
@@ -670,7 +669,7 @@ ranking:
     - {stores: ["neo4j"], sameTop: 21, overlap: 4.95, note: "...", measured: {...}}
     - {stores: ["memgraph"], sameTop: 16, overlap: 4.09, note: "...", measured: {...}}
     - {stores: ["oracle-text"], sameTop: 5, overlap: 2.57, note: "...", measured: {...}}
-    - {stores: ["falkordb"], sameTop: 9, overlap: 2.04, note: "...", measured: {...}}
+    - {stores: ["falkordb"], sameTop: 11, overlap: 3.23, note: "...", measured: {...}}
   queries:
     - {query: "GraphObjectManager", neo4j: ["legacy-graph-object-manager#1", ...]}
 ```

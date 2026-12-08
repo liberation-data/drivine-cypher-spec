@@ -232,7 +232,8 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
      Memgraph's index is given the query as it is. FalkorDB's, RediSearch, is given it as the SQL stores read it, in its own
      syntax (`TextQuery.redisearch`): the scoring terms ORed, with a node that holds them all weighted above one that holds
      some, each required one conjoined, each excluded one taken away, and each quoted so it is matched whole and not
-     stemmed, as Neo4j's analyzer matches it; a query with no word to look for is refused there as on a SQL store
+     stemmed, as Neo4j's analyzer matches it, and written as the user wrote it, split where RediSearch splits the text it
+     indexes, so it folds the term's case as it folded the text's; a query with no word to look for is refused there as on a SQL store
      (liberation-data/drivine4j#666).
    - `parameters` are named with the compiler's reserved prefix, `_cy_ft1`, `_cy_ft2`, …, which no library binds, so they
      never clash with the library's own; each is written `$_cy_ft<n>` in the statement, as the compiler writes its own.
@@ -271,7 +272,8 @@ its lower case is Java's `String.toLowerCase(Locale.ROOT)`, a final sigma among 
 `BreakIterator` finds the word. The JVM asks Java; the other targets read tables of the pinned JDK's answers
 (`org.drivine.cypher.text.CommonUnicode`, see [Building](#building)), which the stand-in fuzz checks on every target and the
 JVM's tests check against Java on every code point. Lengths are in characters (drivine4j#665 measures them in words), and the
-graph engines are given the query as it is (FalkorDB's own syntax is drivine4j#666).
+graph engines are given the query as it is, but FalkorDB, which is given it as read here, in RediSearch's syntax
+(drivine4j#666).
 
 ### Vector search in the module
 
