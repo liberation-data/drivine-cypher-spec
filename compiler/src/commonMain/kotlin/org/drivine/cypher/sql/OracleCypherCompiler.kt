@@ -1184,15 +1184,40 @@ class OracleCypherCompiler(
      * Oracle's `STANDARD_HASH` of null is the empty text's, no null, which no list's or map's text is: so that hash is null here,
      * or `count(DISTINCT …)` counted one more where any value was no list or map, or was past 32,767 bytes.
      */
-    private fun containerHash(x: String) =
-        "NULLIF(STANDARD_HASH(REGEXP_REPLACE(${extendedText(x, LONG_TEXT)}, '$EXACT_DOUBLE_MEMBER', '\\1'), 'SHA256'), HEXTORAW('$EMPTY_SHA256'))"
+    private fun containerHash(x: String) = hashOfText(extendedText(x, LONG_TEXT))
+
+    /** [containerHash] of a list's or a map's [text], as [extendedText] writes it. */
+    private fun hashOfText(text: String) =
+        "NULLIF(STANDARD_HASH(REGEXP_REPLACE($text, '$EXACT_DOUBLE_MEMBER', '\\1'), 'SHA256'), HEXTORAW('$EMPTY_SHA256'))"
 
     /**
      * `count(DISTINCT …)` of a list or a map that may hold a number, each counted once by its numbers' values ([containerHash]),
      * and past 32,767 bytes by its JSON, as before: counted by its JSON, `[1.0e-200]` and `[0]` were one (drivine-cypher-spec#587).
+     * Read of the source [containerCountView] made, where [counted] is its `v`: its hash `h` and its text `e`, worked out there.
      */
-    override fun containerCount(json: String, counted: String) =
-        "(count(DISTINCT ${containerHash(counted)}) + count(DISTINCT CASE WHEN ${extendedText(counted, LONG_TEXT)} IS NULL THEN $counted END))"
+    override fun containerCount(json: String, counted: String): String {
+        val view = counted.removeSuffix(".v").takeIf { counted.endsWith(".v") && it in countViews }
+            ?: return "(count(DISTINCT ${containerHash(counted)}) + count(DISTINCT CASE WHEN ${extendedText(counted, LONG_TEXT)} IS NULL THEN $counted END))"
+        return "(count(DISTINCT $view.h) + count(DISTINCT CASE WHEN $view.e IS NULL THEN $view.v END))"
+    }
+
+    private val countViews = mutableSetOf<String>()
+
+    /**
+     * The list or the map [json] that `count(DISTINCT …)` counts ([containerCount]) worked out once for each row, `v`, beside its
+     * text as [containerKeys] reads it, `e`, and the SHA-256 of that text with each double Oracle writes exactly unwrapped, `h`,
+     * as [containerHash] has it, each in a query of its own that Oracle merges into none (`NO_MERGE`), as [containerKeyView]
+     * works a group's out: so the aggregate reads columns, where Oracle allows no subquery (ORA-22818), which such a key may
+     * come to hold (drivine-cypher-spec#587).
+     */
+    override fun containerCountView(json: String, alias: String): String {
+        countViews += alias
+        val text = "${alias}t"
+        val value = "${alias}v"
+        return "LATERAL (SELECT /*+ NO_MERGE */ $text.v, $text.e, ${hashOfText("$text.e")} AS h FROM (" +
+            "SELECT /*+ NO_MERGE */ $value.v, ${extendedText("$value.v", LONG_TEXT)} AS e FROM (" +
+            "SELECT /*+ NO_MERGE */ $json AS v FROM DUAL) $value) $text) $alias"
+    }
 
     /**
      * The keys of the JSON [item], which may be a number, as [groupedValue] has them, and the item worked out of its group, as
@@ -2104,13 +2129,21 @@ class OracleCypherCompiler(
      * may be a number ([numbers]), by its value, as a `UNION` keys one ([unionItem]): JSON compares a number through a decimal
      * `NUMBER`, and so found 1e-200 equal to 0 (drivine-cypher-spec#315), and the integer 2^53 apart from the float 2^53
      * (drivine-cypher-spec#547). Where an item may be a list or a map ([containers]), by its numbers' values too ([containerKeys]),
-     * where its JSON kept `[1.0e-200]` once with `[0]` (drivine-cypher-spec#582).
+     * where its JSON kept `[1.0e-200]` once with `[0]` (drivine-cypher-spec#582). Those keys are worked out once for each item, as
+     * columns of a query of their own that Oracle merges into none (`NO_MERGE`), which the numbering reads: Oracle allows no
+     * subquery in a `PARTITION BY` (ORA-22818), which such a key may come to hold (drivine-cypher-spec#587).
      */
     override fun distinctItems(list: String, temporal: Boolean, numbers: Boolean, containers: Boolean): String {
-        val keys = unionItem("e.item", numbers, containersKeyed(listOf(containers && !temporal), 1).single(), null).first.joinToString(", ")
+        val container = containersKeyed(listOf(containers && !temporal), 1).single()
+        val items = if (container) "k" else "e"
+        val keys = unionItem("e.item", numbers, container, null).first
+        val partition = if (!container) keys.joinToString(", ") else keys.indices.joinToString(", ") { "k.k${it + 1}" }
+        val elements = elements(list, "e", temporal).let { e ->
+            if (!container) e else "(SELECT /*+ NO_MERGE */ e.item_no, e.item, ${keys.withIndex().joinToString(", ") { (i, key) -> "$key AS k${i + 1}" }} FROM $e) k"
+        }
         return "(SELECT COALESCE(JSON_ARRAYAGG(d.item ORDER BY d.item_no RETURNING JSON), JSON('[]')) " +
-            "FROM (SELECT e.item_no, e.item, ROW_NUMBER() OVER (PARTITION BY $keys${bareNaN("e.item")?.let { ", CASE WHEN $it THEN e.item_no END" }.orEmpty()} " +
-            "ORDER BY e.item_no) AS n FROM ${elements(list, "e", temporal)}) d WHERE d.n = 1)"
+            "FROM (SELECT $items.item_no, $items.item, ROW_NUMBER() OVER (PARTITION BY $partition${bareNaN("$items.item")?.let { ", CASE WHEN $it THEN $items.item_no END" }.orEmpty()} " +
+            "ORDER BY $items.item_no) AS n FROM $elements) d WHERE d.n = 1)"
     }
 
     override fun firstOfEach(list: String, identities: String) =

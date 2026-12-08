@@ -27,13 +27,37 @@ class UnionIdentityTest {
      * beside the result, and SQLite by its value in its place (drivine-cypher-spec#315). Where one may be a list or a map, Oracle
      * numbers its rows by its keys, each group's first kept (drivine-cypher-spec#582): those keys, written as a `GROUP BY`.
      */
-    private fun unionGroupBy(sql: String): String =
-        sql.lines().lastOrNull { it.trim().startsWith("GROUP BY ") && "u.result" in it }?.trim()
-            ?: "GROUP BY " + Regex("""ROW_NUMBER\(\) OVER \(PARTITION BY (.*) ORDER BY u\.part \* 1000000000\.0 \+ u\.n\) AS rn""").find(sql)!!.groupValues[1]
+    private fun unionGroupBy(sql: String): String {
+        sql.lines().lastOrNull { it.trim().startsWith("GROUP BY ") && "u.result" in it }?.let { return it.trim() }
+        val keys = Regex("""ROW_NUMBER\(\) OVER \(PARTITION BY (.*) ORDER BY u\.part \* 1000000000\.0 \+ u\.n\) AS rn""").find(sql)!!.groupValues[1]
+        // Oracle's keys are worked out in each query, `k1`, …, which the numbering reads (drivine-cypher-spec#587): read back over
+        // the result, as the numbering wrote them before.
+        val head = Regex("""SELECT (1 AS part, .*?) FROM \(\n""").find(sql)?.groupValues?.get(1) ?: return "GROUP BY $keys"
+        val worked = keyColumns(head).mapValues { it.value.replace("q.result", "u.result") }
+        return "GROUP BY " + Regex("""\bu\.(k\d+)\b""").replace(keys) { worked[it.groupValues[1]] ?: it.value }
+    }
 
-    /** The select list of each query of the statement's `UNION`, as the union reads it. */
+    /** Of a query's select list [head], the keys it works out, `k1`, …, each named: none where it works out none. */
+    private fun keyColumns(head: String): Map<String, String> {
+        val keys = linkedMapOf<String, String>()
+        var at = keysStart(head) ?: return keys
+        while (true) {
+            val name = (if (at > head.length) null else Regex(""" AS (k${keys.size + 1})(?=, |$)""").find(head, at)) ?: return keys
+            keys[name.groupValues[1]] = head.substring(at, name.range.first)
+            at = name.range.last + 3
+        }
+    }
+
+    /** Where in a query's select list [head] the keys it works out begin, after its result and its identity: null where it has none. */
+    private fun keysStart(head: String): Int? {
+        if (!Regex(""" AS k1(, |$)""").containsMatchIn(head)) return null
+        val after = if (" AS identity, " in head) " AS identity, " else " AS result, "
+        return head.indexOf(after) + after.length
+    }
+
+    /** The select list of each query of the statement's `UNION`, as the union reads it, without the keys it works out. */
     private fun partHeads(sql: String): List<String> =
-        Regex("""SELECT (\d+ AS part, .*?) FROM \(\n""").findAll(sql).map { it.groupValues[1] }.toList()
+        Regex("""SELECT (\d+ AS part, .*?) FROM \(\n""").findAll(sql).map { it.groupValues[1] }.map { head -> keysStart(head)?.let { head.substring(0, it - 2) } ?: head }.toList()
 
     @Test
     fun `a UNION of values holds no identity, and groups its rows by their result alone`() {
