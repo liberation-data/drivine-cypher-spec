@@ -870,9 +870,18 @@ abstract class SqlCypherCompiler(
      * from that `WITH`'s own query, apart from the row, so the store's planner may join it as a semi-join once (see
      * `reread` in `membership`). Read beside the row, the store unnested the list again for each row: over 10,000 nodes,
      * `MATCH (n:T) WITH collect(n.k) AS ks MATCH (m:T) WHERE m.k IN ks` took 14.8 s on Postgres, and 0.02 s read apart
-     * (drivine-cypher-spec#528). Off where the store's planner can't so join the comparison it writes: Oracle's.
+     * (drivine-cypher-spec#528). A store whose planner can't so join the comparison it writes gives a form of its own
+     * ([rereadMembership]).
      */
     protected open val rereadsOneRowLists: Boolean get() = false
+
+    /**
+     * `x IN list` of such a list read again ([rereadsOneRowLists]), as the store writes it, where it writes it otherwise than
+     * as an `EXISTS` of each item compared with the value: [items] is the `FROM` of the list's items read again, each as
+     * [item]; [value] is the value; [beside] gives the `EXISTS` that compares it with each item of the row's own list. Null for
+     * that `EXISTS`, with each item read again.
+     */
+    protected open fun rereadMembership(items: String, item: String, value: String, beside: () -> String): String? = null
 
     /**
      * A `UNION`: each query's rows, in the order of the queries and each query's own order, as a graph engine
@@ -9376,7 +9385,9 @@ abstract class SqlCypherCompiler(
                 if (stage != null) {
                     val w = alias("w")
                     val reread = "$w.${list.substringAfter('.')}"
-                    val exists = "EXISTS (${predicateQuery("SELECT 1 FROM (\n${indent(stage)}\n) $w, ${elementsOf(right, reread, i)} WHERE ${matches(item(i), x)}")})"
+                    val read = "(\n${indent(stage)}\n) $w, ${elementsOf(right, reread, i)}"
+                    val exists = rereadMembership(read, item(i), x) { found(list, x, alias("i")) }
+                        ?: "EXISTS (${predicateQuery("SELECT 1 FROM $read WHERE ${matches(item(i), x)}")})"
                     val guards = listOfNotNull("NOT (${isJsonNull(list)})".takeIf { nullList }, "NOT (${isJsonNull(x)})".takeIf { nullable })
                     return (guards + exists).joinToString(" AND ").let { if (guards.isEmpty()) it else "($it)" }
                 }

@@ -11,8 +11,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * On Postgres, `x IN list` in a `WHERE`, of a list a `WITH` of one row binds, reads the list again from that `WITH`'s own
- * query, apart from the row, so Postgres joins its items to the rows once, as a hashed semi-join: read beside the row, it
+ * On Postgres, and on Oracle by keys ([oracleComparesTheItemsReadAgainByKeys]), `x IN list` in a `WHERE`, of a list a
+ * `WITH` of one row binds, reads the list again from that `WITH`'s own query, apart from the row, so Postgres joins its items to the rows once, as a hashed semi-join: read beside the row, it
  * unnested the list again for each row, and `MATCH (n:T) WITH collect(n.k) AS ks MATCH (m:T) WHERE m.k IN ks` took 14.8 s
  * over 10,000 nodes, and 0.02 s read again (drivine-cypher-spec#528). The comparison is the one it was; only where the list is
  * read from changes, and only where the `WITH`'s query gives the same one row each time it is read: queries.yaml's
@@ -99,11 +99,60 @@ class OneRowListRereadTest {
             "MATCH (n:T) SET n.z = 1 WITH collect(n.k) AS ks MATCH (m:T) WHERE m.k IN ks RETURN m.k",
             // A list that is the row's, not a WITH's column: a property, and one passed on by a WITH of many rows.
             "MATCH (n:T) WITH collect(n.k) AS ks MATCH (m:T) WITH m, ks MATCH (o:T) WHERE o.k IN ks RETURN o.k",
-        )) assertFalse(reread(sql(cypher)), "$cypher\n${sql(cypher)}")
+        )) {
+            assertFalse(reread(sql(cypher)), "$cypher\n${sql(cypher)}")
+            assertFalse(keyed(sql(cypher, Store.ORACLE)), "$cypher\n${sql(cypher, Store.ORACLE)}")
+        }
+    }
+
+    /** Whether [sql], Oracle's, compares the value with the items read again by their keys, as a hashed semi-join. */
+    private fun keyed(sql: String) = sql.contains("EXISTS (SELECT /*+ HASH_SJ NO_COALESCE_SQ */ 1 FROM (SELECT ")
+
+    /**
+     * On Oracle, the items read again are compared with the value by keys, each with `=` alone, so Oracle joins them once,
+     * hashed: a list, a map or NaN passes that by the one item of its kind, and is compared by the EXISTS of the row's own
+     * list, as before; a number, a short text or a truth value never is. writes.yaml's "x IN a list a WITH of one row
+     * collects, compared exactly" pins Neo4j's answers for the values whose keys could be mistaken.
+     */
+    @Test
+    fun oracleComparesTheItemsReadAgainByKeys() {
+        val sql = sql(collected, Store.ORACLE)
+        assertTrue(keyed(sql), sql)
+        val keyed = sql.substring(sql.indexOf("EXISTS (SELECT /*+ HASH_SJ NO_COALESCE_SQ */"))
+        // The one item every list, map and NaN matches, and the row's own list read for them alone.
+        assertTrue(keyed.contains("UNION ALL SELECT 'h', 0D, 0, '0' FROM DUAL) rk WHERE rk.k = "), sql)
+        assertTrue(Regex("<> 'h' OR EXISTS \\(.*JSON_TABLE\\(w3\\.c1, ").containsMatchIn(keyed), sql)
+        // The EXISTS beside it reads the row's own list as an alias of its own, and compares only that alias's items.
+        val beside = keyed.substring(keyed.indexOf("<> 'h' OR EXISTS"))
+        val itemAlias = Regex("JSON_TABLE\\(w3\\.c1, [^)]*\\)\\) (i\\d+) WHERE").find(beside)?.groupValues?.get(1)
+        assertTrue(itemAlias != null, beside)
+        assertFalse(keyed.substring(0, keyed.indexOf("<> 'h' OR EXISTS")).contains("$itemAlias."), keyed)
+        assertFalse(Regex("\\brk\\.|\\bw[0-9]+\\.").findAll(beside).any { !it.value.startsWith("w3") }, beside)
+        // The keys alone join the items to the row, each read of one side: no subquery the row's keys are read from, and not
+        // the row's list, which the EXISTS beside it alone reads.
+        val join = keyed.substring(keyed.indexOf(") rk WHERE "), keyed.indexOf(" AND (CASE WHEN"))
+        assertFalse(join.contains("SELECT") || join.contains("w3."), join)
+        assertEquals(4, Regex("rk\\.[kdet] = ").findAll(join).count(), join)
+        // A text is compared as a VARCHAR2, never as JSON, which `=` refuses past about 32 KB (ORA-40180): one past 4,000
+        // bytes, or empty, which none holds, is of the kind every list and map is, and compared by the EXISTS beside it.
+        assertFalse(join.contains("RETURNING JSON") || join.contains("JSON('0')"), join)
+        val items = keyed.substring(0, keyed.indexOf(") rk WHERE "))
+        for (side in listOf(items, join)) assertTrue(Regex("= 'string' THEN CASE WHEN JSON_VALUE\\([^()]+\\) IS NULL THEN 'h' ELSE 's' END").containsMatchIn(side), side)
+    }
+
+    /** A value that is no property, a function's or a parameter, is compared by keys too. */
+    @Test
+    fun oracleComparesAValueThatIsNoPropertyByKeysToo() {
+        for (value in listOf("toString(m.k)", "\$p")) {
+            val cypher = "MATCH (n:T) WITH collect(n.k) AS ks MATCH (m:T) WHERE $value IN ks RETURN count(m)"
+            val compiled = CypherCompiler.compile(Store.ORACLE, GraphOptions("g"), cypher, mapOf("p" to 1)) as Compiled
+            assertTrue(keyed(compiled.sql), compiled.sql)
+        }
     }
 
     @Test
-    fun oracleAndSqliteReadTheListBesideTheRowAsBefore() {
-        for (store in listOf(Store.ORACLE, Store.SQLITE)) assertFalse(reread(sql(collected, store)), "$store")
+    fun sqliteReadsTheListBesideTheRowAsBefore() {
+        assertFalse(reread(sql(collected, Store.SQLITE)))
+        assertFalse(keyed(sql(collected, Store.SQLITE)))
     }
 }

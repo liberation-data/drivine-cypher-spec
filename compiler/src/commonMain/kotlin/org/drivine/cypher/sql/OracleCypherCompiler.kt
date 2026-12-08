@@ -999,6 +999,55 @@ class OracleCypherCompiler(
         return shared(json) { (x) -> exactOf(numberRead(x, path), doubleKey(x, path)) }
     }
 
+    override val rereadsOneRowLists get() = true
+
+    /**
+     * `x IN list` of a list a `WITH` of one row binds, read again ([rereadsOneRowLists]), as two conditions, so Oracle joins
+     * the list's items to the rows once, as a hashed semi-join: Oracle joins a subquery so only where each condition between
+     * it and the row is a plain comparison, and [jsonEquals]'s comparison is not one. `MATCH (n:T) WITH collect(n.k) AS ks
+     * MATCH (m:T) WHERE m.k IN ks` took 979 s over 10,000 nodes read so with that comparison, and takes 0.22 s; 1.1 s over
+     * 50,000 (drivine-cypher-spec#528).
+     *
+     * The first is an `EXISTS` of the items' [rereadKeys] equal to the value's, each key with `=`. The keys of a number, a
+     * text of 1 to 4,000 bytes and a truth value are equal where Cypher finds the two equal, and only there: measured against Neo4j, pair by pair,
+     * for 1 and 1.0, -0.0 and 0.0, integers past 2^53 beside the floats near them, texts past 4,000 bytes and texts that differ
+     * only in how an accented letter is written. A list, a map, a temporal value, a text past 4,000 bytes or empty, and NaN
+     * are of the kind `h`, and of the items only one, written beside them, is: so every such value but NaN passes the first,
+     * and the second, today's `EXISTS` of the row's own list ([beside]), compares it, as before; a number, a short text or a
+     * truth value is never read by it. NaN, whose double is equal to none of the items', fails the first, as it is in no list;
+     * JSON's null is of the kind `z`, which no item is.
+     */
+    override fun rereadMembership(items: String, item: String, value: String, beside: () -> String): String {
+        val (x, path) = propertyRead(value) ?: (value to "'\$'")
+        val (kind, double, exact, text) = rereadKeys(x, path)
+        val keyed = rereadKeys(item, "'\$'").let { (k, d, e, t) ->
+            "SELECT $k AS k, $d AS d, $e AS e, $t AS t FROM $items WHERE $k IN ('n', 's', 'b') UNION ALL SELECT 'h', 0D, 0, '0' FROM DUAL"
+        }
+        // HASH_SJ: without it Oracle joined the rows to the items' keys made distinct, each row with each key, and the
+        // statement above took 74 s over 10,000 nodes; with it, a hashed semi-join, 0.22 s. Not to be taken away as noise.
+        return "(EXISTS (${predicateQuery("SELECT /*+ HASH_SJ */ 1 FROM ($keyed) rk WHERE rk.k = $kind AND rk.d = $double AND rk.e = $exact AND rk.t = $text")})" +
+            " AND ($kind <> 'h' OR ${beside()}))"
+    }
+
+    /**
+     * The keys of the JSON value at the path [path] of [json] that [rereadMembership] compares with `=` alone, each read of the
+     * value itself, as a join compares no key a subquery reads ([shared]): its kind, `n` a number, `s` a text, `b` a truth
+     * value, `z` null and `h` any other value and NaN; its double ([doubleKey]), plus `0D`, so -0.0 is 0.0, and 0 where it is
+     * none; its [exactOf], which tells an integer past 2^53 from the double nearest it, 0 where it is none; and a text or a
+     * truth value as a `VARCHAR2`, which compares them exactly, by their bytes, and `'0'` for any other value. Not as JSON,
+     * which `=` refuses past about 32 KB (ORA-40180, #389): a text past 4,000 bytes, or empty, which no `VARCHAR2` holds, is of
+     * the kind `h`, and compared by [rereadMembership]'s `EXISTS` of the row's own list, as before.
+     */
+    private fun rereadKeys(json: String, path: String): List<String> {
+        val type = "JSON_VALUE($json, ${path.dropLast(1)}.type()')"
+        val double = doubleKey(json, path)
+        val short = "JSON_VALUE($json, $path)"
+        val kind = "CASE WHEN $type = 'number' THEN 'n' WHEN $type IN ('double', 'float') THEN CASE WHEN $double IS NAN THEN 'h' ELSE 'n' END " +
+            "WHEN $type = 'string' THEN CASE WHEN $short IS NULL THEN 'h' ELSE 's' END WHEN $type = 'boolean' THEN 'b' WHEN $type = 'null' OR $type IS NULL THEN 'z' ELSE 'h' END"
+        val text = "NVL(CASE WHEN $type IN ('string', 'boolean') THEN $short END, '0')"
+        return listOf(kind, "NVL($double + 0D, 0D)", exactOf(numberRead(json, path), double), text)
+    }
+
     /** [exactKey] of the `NUMBER` [n] ([numberRead]) and the double [d] ([doubleKey]) of one value, read already. */
     private fun exactOf(n: String, d: String) = "CASE WHEN ABS($n) > $EXACT_DOUBLES THEN $n - (${OracleSql.wholeNumber(d)}) ELSE 0 END"
 
