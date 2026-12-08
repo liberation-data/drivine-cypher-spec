@@ -1,6 +1,7 @@
 package org.drivine.cypher.sql
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -47,7 +48,7 @@ class OracleContainerGroupsTest {
     fun aListOrAMapOfAKindTheStatementDoesNotKnowIsKeyedByItsTextsHashBesideItsNumberKeys() {
         val sql = compiler.compile("MATCH (n:K) RETURN n.l AS l, count(*) AS c", emptyMap()).sql
         val keys = groupBy(sql)
-        assertTrue(Regex("""CASE WHEN JSON_VALUE\(.*, '\$\.type\(\)'\) IN \('array', 'object'\) THEN STANDARD_HASH\(REGEXP_REPLACE\(JSON_SERIALIZE\(""").containsMatchIn(keys), sql)
+        assertTrue(Regex("""CASE WHEN JSON_VALUE\(.*, '\$\.type\(\)'\) IN \('array', 'object'\) THEN NULLIF\(STANDARD_HASH\(REGEXP_REPLACE\(JSON_SERIALIZE\(""").containsMatchIn(keys), sql)
         assertFalse(keyView.containsMatchIn(sql), sql)
     }
 
@@ -55,9 +56,39 @@ class OracleContainerGroupsTest {
     fun countDistinctCountsAListOrAMapByItsTextsHashAndAnyPast32KbByItsJson() {
         for (cypher in listOf("MATCH (n:K) RETURN count(DISTINCT [n.k])", "MATCH (n:K) RETURN count(DISTINCT {a: n.k})")) {
             val sql = compiler.compile(cypher, emptyMap()).sql
-            assertTrue("(count(DISTINCT STANDARD_HASH(REGEXP_REPLACE(JSON_SERIALIZE(" in sql, "$cypher: $sql")
+            assertTrue("(count(DISTINCT NULLIF(STANDARD_HASH(REGEXP_REPLACE(JSON_SERIALIZE(" in sql, "$cypher: $sql")
             assertTrue(Regex("""\+ count\(DISTINCT CASE WHEN JSON_SERIALIZE\(.* RETURNING VARCHAR2\(32767\) ORDERED EXTENDED NULL ON ERROR\) IS NULL THEN """).containsMatchIn(sql), "$cypher: $sql")
             assertFalse(keyView.containsMatchIn(sql), "$cypher: $sql")
+        }
+    }
+
+    @Test
+    fun noValueThatIsNoListOrMapIsCountedByTheHashOracleGivesOfNull() {
+        // Oracle's STANDARD_HASH of null is the empty text's: unguarded, a value that is no list or map, or one past 32 KB, was
+        // counted once more by it.
+        for (cypher in listOf(
+            "MATCH (n:K) RETURN count(DISTINCT n.k)",
+            "MATCH (n:K) RETURN count(DISTINCT [n.k])",
+            "UNWIND [\$p, \$p, 1.0] AS x RETURN count(DISTINCT x)",
+        )) {
+            val sql = compiler.compile(cypher, mapOf("p" to listOf(1))).sql
+            val hashes = Regex("""STANDARD_HASH\(REGEXP_REPLACE\(""").findAll(sql).count()
+            val guarded = Regex("""NULLIF\(STANDARD_HASH\(REGEXP_REPLACE\(""").findAll(sql).count()
+            assertTrue(hashes > 0 && hashes == guarded, "$cypher: $sql")
+            assertEquals(hashes, Regex("""'SHA256'\), HEXTORAW\('E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855'\)\)""").findAll(sql).count(), "$cypher: $sql")
+        }
+    }
+
+    @Test
+    fun aDistinctOfAnImportedMapInACallIsNotDecorrelated() {
+        // Decorrelated, Oracle read the imported value of its group as null, as it read a SELECT DISTINCT's (drivine4j#502).
+        for (cypher in listOf(
+            "UNWIND [{a: 1}, {a: 1}] AS r CALL (r) { WITH DISTINCT r RETURN r.a AS j } RETURN j",
+            "UNWIND [[1], [1]] AS r CALL (r) { WITH DISTINCT r RETURN r[0] AS j } RETURN j",
+            "UNWIND [{a: 1}, {a: 1}] AS r CALL (r) { WITH r, count(*) AS c RETURN r.a AS j } RETURN j",
+        )) {
+            val sql = compiler.compile(cypher, emptyMap()).sql
+            assertTrue("SELECT /*+ NO_MERGE NO_DECORRELATE */ * FROM (" in sql, "$cypher: $sql")
         }
     }
 

@@ -1102,9 +1102,11 @@ class OracleCypherCompiler(
      * The SHA-256 of the list or the map [x]'s text as [containerKeys] reads it, each double Oracle writes exactly unwrapped: null
      * past 32,767 bytes, where [x] is compared as JSON, as before. Its text mentioned once, as each mention worked it out again;
      * hashed whatever its length, not kept as it is up to 4,000 bytes, as that mentions it three times (drivine-cypher-spec#587).
+     * Oracle's `STANDARD_HASH` of null is the empty text's, no null, which no list's or map's text is: so that hash is null here,
+     * or `count(DISTINCT …)` counted one more where any value was no list or map, or was past 32,767 bytes.
      */
     private fun containerHash(x: String) =
-        "STANDARD_HASH(REGEXP_REPLACE(${extendedText(x, LONG_TEXT)}, '$EXACT_DOUBLE_MEMBER', '\\1'), 'SHA256')"
+        "NULLIF(STANDARD_HASH(REGEXP_REPLACE(${extendedText(x, LONG_TEXT)}, '$EXACT_DOUBLE_MEMBER', '\\1'), 'SHA256'), HEXTORAW('$EMPTY_SHA256'))"
 
     /**
      * `count(DISTINCT …)` of a list or a map that may hold a number, each counted once by its numbers' values ([containerHash]),
@@ -2764,10 +2766,11 @@ class OracleCypherCompiler(
      * A `DISTINCT` that keeps the order of its rows is written as no `SELECT DISTINCT`, but numbers its rows and groups them
      * (#316): it is told by its text too, at any depth ([NUMBERED_DISTINCT]); and so is one that groups its rows by an item's
      * value, a `DISTINCT` written as a `GROUP BY` ([distinctGrouped]), or a group, by the item it works out of its group
-     * ([GROUPED_ITEM]; drivine-cypher-spec#547).
+     * ([GROUPED_ITEM]; drivine-cypher-spec#547), or by a list's or a map's keys ([CONTAINER_GROUPED]; drivine-cypher-spec#587).
      */
     override fun called(query: String) =
-        "SELECT /*+ NO_MERGE${if (selectsDistinct(query) || NUMBERED_DISTINCT.containsMatchIn(query) || GROUPED_ITEM in query) " NO_DECORRELATE" else ""} */ * FROM (\n${indent(query)}\n)"
+        "SELECT /*+ NO_MERGE${if (selectsDistinct(query) || NUMBERED_DISTINCT.containsMatchIn(query) || GROUPED_ITEM in query ||
+            CONTAINER_GROUPED.containsMatchIn(query)) " NO_DECORRELATE" else ""} */ * FROM (\n${indent(query)}\n)"
 
     /** A fragment's term [sql] with its reads routed as a statement's are: see [finished]. */
     override fun finishedTerm(sql: String) = OracleLongReads.routed(sql)
@@ -3611,6 +3614,13 @@ class OracleCypherCompiler(
         /** What an item kept by its value is worked out of its group by, and only it: see [groupedItem], [unionResult] and [called]. */
         private const val GROUPED_ITEM = " IS NOT NULL THEN CASE WHEN MIN("
 
+        /**
+         * A query that groups its rows by a list's or a map's keys ([groupedContainer], [groupedValue]): see [called]. Its item is
+         * `MIN(…)` of its group, which no other marker tells, and a `WITH DISTINCT r` of an imported map, decorrelated, read `r`
+         * as null (drivine-cypher-spec#587).
+         */
+        private val CONTAINER_GROUPED = Regex("""\bGROUP BY .*(NULLIF\(STANDARD_HASH\(|LENGTHB\(gk\d+\.t\))""")
+
         /** A query that opens with hints, and those hints: Oracle reads the first hint comment of a query alone. */
         private val HINTED = Regex("""SELECT /\*\+ (.*?) \*/""")
 
@@ -3656,6 +3666,9 @@ class OracleCypherCompiler(
 
         /** The longest text `JSON_SERIALIZE` writes as a `VARCHAR2`, of a list or a map keyed by its text: see [containerKeys]. */
         private const val LONG_TEXT = 32767
+
+        /** The SHA-256 of the empty text, which Oracle's `STANDARD_HASH` gives of null: see [containerHash]. */
+        private const val EMPTY_SHA256 = "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
 
         /**
          * Whole numbers of 16 digits below 2^53, 9007199254740992, as an Oracle regular expression's alternatives by their
