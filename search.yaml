@@ -287,7 +287,7 @@ cases:
 
   - name: "An empty query"
     description: "An empty query, or one of spaces alone, is refused."
-    note: "Neo4j fails it with Lucene's parse error, Memgraph with Tantivy's, and FalkorDB gives no hits."
+    note: "Neo4j fails it with Lucene's parse error, Memgraph with Tantivy's, and FalkorDB, given it as it is, gave no hits; it is read as the SQL stores read it now (liberation-data/drivine4j#666), and refused as theirs is."
     steps:
       - search: {label: "Doc", properties: ["body"], query: "", topK: 50}
         error: "A full-text query needs a word to look for: '' has none."
