@@ -6889,6 +6889,9 @@ cases:
       - cypher: "RETURN reduce(s = 0, x IN [1] | s + COUNT { UNWIND [[1.0e-200], [0], [1], [1.0]] AS l WITH DISTINCT l RETURN l })"
         note: "A DISTINCT in the step of a reduce(), a query of the step's own"
         rows: [3]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i <= 5 SET n.z = 1 RETURN count(DISTINCT n.l)"
+        note: "count(DISTINCT …) of a stored list, of a kind the statement doesn't know, in a statement that writes"
+        rows: [4]
 
   - name: "#597: an order of a value worked out after a group or DISTINCT, by its numbers' values"
     description: "An order term worked out of a group's or a DISTINCT's items, of a kind the statement doesn't know, sorts a number past a decimal's range by its value, as Neo4j does: an item of a stored list after count(*), a key of a map after DISTINCT, and arithmetic over an item after count(*). Oracle sorted such a value by its JSON alone, compared through a decimal NUMBER, and put [1.0e200] before [1.0e-200] and [0] (drivine-cypher-spec#597)."

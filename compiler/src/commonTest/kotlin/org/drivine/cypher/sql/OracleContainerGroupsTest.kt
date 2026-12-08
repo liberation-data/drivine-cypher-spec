@@ -152,6 +152,17 @@ class OracleContainerGroupsTest {
     }
 
     @Test
+    fun aStatementThatWritesKeysAListOrAMapOfAKindItDoesNotKnowByItsTextsHash() {
+        // A stored value, which may be a number or a list: grouped and counted by its text's SHA-256 beside its number keys.
+        val grouped = compiler.compile("MATCH (n:K) SET n.z = 1 RETURN n.l AS l, count(*) AS c", emptyMap()).sql
+        assertTrue("IN ('array', 'object') THEN NULLIF(STANDARD_HASH(REGEXP_REPLACE(JSON_SERIALIZE(" in grouped, grouped)
+        assertNoDeclaredKey(grouped)
+        val counted = compiler.compile("MATCH (n:K) SET n.z = 1 RETURN count(DISTINCT n.l)", emptyMap()).sql
+        assertTrue("count(DISTINCT NULLIF(STANDARD_HASH(REGEXP_REPLACE(JSON_SERIALIZE(CASE WHEN JSON_VALUE(" in counted, counted)
+        assertNoDeclaredKey(counted)
+    }
+
+    @Test
     fun theStepOfAReduceKeepsItsListsDistinctByTheirKeys() {
         // A COUNT { … } in the step is a query of the reduce()'s own function (folding), whose DISTINCT kept [1.0e-200] once
         // with [0] by its JSON.
