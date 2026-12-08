@@ -47,6 +47,31 @@ class OracleWorkedOutSortKeysTest {
     }
 
     @Test
+    fun eachTermHasAViewOfItsOwnJoinedBeforeTheOrderAndItsPage() {
+        val sql = compiler.compile("MATCH (n:K) RETURN n.l AS l, count(*) AS c ORDER BY l[0], l[1] DESC SKIP 1 LIMIT 2", emptyMap()).sql
+        val views = sortView.findAll(sql).map { it.groupValues[1] }.toList()
+        assertTrue(views.size == 2 && views.distinct().size == 2, sql)
+        val order = orderBy(sql)
+        views.forEach { assertTrue("JSON_VALUE(${it}.v, '\$' RETURNING BINARY_DOUBLE NULL ON ERROR TYPE(STRICT))" in order, "$it: $sql") }
+        assertTrue(sql.lastIndexOf("CROSS JOIN LATERAL") < sql.lastIndexOf("ORDER BY ") && sql.lastIndexOf("ORDER BY ") < sql.indexOf("OFFSET 1 ROWS"), sql)
+    }
+
+    @Test
+    fun inACallOrAUnionPartTheViewIsJoinedBesideThatPartsRows() {
+        for (cypher in listOf(
+            "UNWIND [1, 2] AS x CALL (x) { MATCH (n:K) RETURN n.l AS l, count(*) AS c ORDER BY l[0] LIMIT 1 } RETURN x, l, c",
+            "MATCH (n:K) RETURN n.l AS l, count(*) AS c ORDER BY l[0] UNION ALL MATCH (n:K) RETURN n.l AS l, 1 AS c",
+        )) {
+            val sql = compiler.compile(cypher, emptyMap()).sql
+            val view = sortView.find(sql) ?: error("No sort view in $cypher: $sql")
+            // It reads the columns of the query just before it, and is sorted by in the ORDER BY just after it.
+            val rows = Regex("""\) (p\d+)\s*$""").find(sql.substring(0, view.range.first))?.groupValues?.get(1) ?: error("$cypher: $sql")
+            assertTrue("$rows.c1" in view.value, "$cypher: $sql")
+            assertTrue(sql.substring(view.range.last + 1).trimStart().startsWith("ORDER BY DECODE(JSON_VALUE(${view.groupValues[1]}.v"), "$cypher: $sql")
+        }
+    }
+
+    @Test
     fun besideAVariableLengthWalkTheTermIsSortedAsBefore() {
         val sql = compiler.compile("MATCH (a:K)-[*1..3]->(b) RETURN b.l AS l, count(*) AS c ORDER BY l[0]", emptyMap()).sql
         assertFalse(sortView.containsMatchIn(sql), sql)
