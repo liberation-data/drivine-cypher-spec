@@ -4096,9 +4096,12 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = [x IN n.li | x * 2] RETURN n.z"
         rows: [[2, 4, 6]]
-      - only: [neo4j, sql]
+      - only: [neo4j, postgres, sqlite]
         cypher: "MATCH (n:CyWrite) SET n.z = reduce(s = 0, x IN n.li | s + x * 2) RETURN n.z"
         rows: [12]
+      - only: [oracle]
+        cypher: "MATCH (n:CyWrite) SET n.z = reduce(s = 0, x IN n.li | s + x * 2) RETURN n.z"
+        error: "reduce() does not run on Oracle in a statement that writes: its block calls no function of its own from SQL."
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = size([x IN n.li WHERE x % 2 = 1]) RETURN n.z"
         rows: [2]
