@@ -11,7 +11,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * On Postgres, `x IN list` in a `WHERE`, of a list a `WITH` of one row binds, reads the list again from that `WITH`'s own
+ * On Postgres, and on Oracle by keys ([oracleComparesTheItemsReadAgainByKeys]), `x IN list` in a `WHERE`, of a list a `WITH` of one row binds, reads the list again from that `WITH`'s own
  * query, apart from the row, so Postgres joins its items to the rows once, as a hashed semi-join: read beside the row, it
  * unnested the list again for each row, and `MATCH (n:T) WITH collect(n.k) AS ks MATCH (m:T) WHERE m.k IN ks` took 14.8 s
  * over 10,000 nodes, and 0.02 s read again (drivine-cypher-spec#528). The comparison is the one it was; only where the list is
@@ -132,6 +132,16 @@ class OneRowListRereadTest {
         assertFalse(join.contains("RETURNING JSON") || join.contains("JSON('0')"), join)
         val items = keyed.substring(0, keyed.indexOf(") rk WHERE "))
         for (side in listOf(items, join)) assertTrue(Regex("= 'string' THEN CASE WHEN JSON_VALUE\\([^()]+\\) IS NULL THEN 'h' ELSE 's' END").containsMatchIn(side), side)
+    }
+
+    /** A value that is no property, a function's or a parameter, is compared by keys too. */
+    @Test
+    fun oracleComparesAValueThatIsNoPropertyByKeysToo() {
+        for (value in listOf("toString(m.k)", "\$p")) {
+            val cypher = "MATCH (n:T) WITH collect(n.k) AS ks MATCH (m:T) WHERE $value IN ks RETURN count(m)"
+            val compiled = CypherCompiler.compile(Store.ORACLE, GraphOptions("g"), cypher, mapOf("p" to 1)) as Compiled
+            assertTrue(keyed(compiled.sql), compiled.sql)
+        }
     }
 
     @Test
