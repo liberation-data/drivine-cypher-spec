@@ -1714,7 +1714,10 @@ abstract class SqlCypherCompiler(
      */
     protected open fun containerKeyView(json: String, alias: String): String? = null
 
-    /** Whether a group reads a list's or a map's keys from a view of its own beside its rows ([containerKeyView]). */
+    /**
+     * Whether a group reads a list's or a map's keys from a view of its own beside its rows ([containerKeyView]), as
+     * `count(DISTINCT …)` does of one ([containerCountView]), and an ordered `DISTINCT` from columns its rows work out.
+     */
     protected open val viewsContainerKeys = false
 
     /**

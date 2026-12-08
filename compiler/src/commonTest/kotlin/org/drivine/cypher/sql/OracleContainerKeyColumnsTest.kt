@@ -1,6 +1,7 @@
 package org.drivine.cypher.sql
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -58,6 +59,22 @@ class OracleContainerKeyColumnsTest {
             val gk = countView.find(sql)?.groupValues?.get(1)
             assertTrue(gk != null && counts(sql).single().contains("(count(DISTINCT $gk.h) + count(DISTINCT CASE WHEN $gk.e IS NULL THEN $gk.v END))"), "$cypher: $sql")
             assertFalse(keyed(counts(sql).single()), "$cypher: $sql")
+        }
+    }
+
+    @Test
+    fun aCompilerReusedReadsTheViewsOfTheStatementItCompilesAlone() {
+        // The views a compiler keeps the names of are another statement's, after it: a count's, a group's, both.
+        val statements = listOf(
+            "MATCH (n:K) RETURN count(DISTINCT [n.k]) AS c",
+            "MATCH (n:K) RETURN [n.k] AS l, count(*) AS c",
+            "MATCH (n:K) RETURN [n.s] AS l, count(DISTINCT [n.k]) AS c",
+            "MATCH (n:K) OPTIONAL MATCH (n)-->(m:K) RETURN [n.k] AS l, count(DISTINCT [m.k]) AS c",
+        )
+        for (first in statements) for (next in statements) {
+            val reused = OracleCypherCompiler("g", true, true, emptySet())
+            reused.compile(first, emptyMap())
+            assertEquals(OracleCypherCompiler("g", true, true, emptySet()).compile(next, emptyMap()).sql, reused.compile(next, emptyMap()).sql, "$first, then $next")
         }
     }
 
