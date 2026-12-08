@@ -153,7 +153,10 @@ class OracleUnionValueKeysTest {
         val called = compiler.compile("CALL { RETURN [1.0e-200] AS k UNION RETURN [0] AS k } RETURN count(*)", emptyMap()).sql
         val column = Regex("""SELECT u\.(\w+), u\.part \* 1000000000\.0 \+ u\.n AS first_row FROM \(""").find(called)?.groupValues?.get(1)
         assertTrue(column != null && "SELECT u.*, ROW_NUMBER() OVER (PARTITION BY ${containerKeys("u.$column").joinToString(", ")} ORDER BY u.part, u.n) AS rn" in called, called)
-        assertTrue("WHERE u.rn = 1" in called && !union.containsMatchIn(called) && "GROUP BY" !in called && "KEEP" !in called, called)
+        assertTrue("WHERE u.rn = 1" in called && !union.containsMatchIn(called) && "KEEP" !in called, called)
+        // Each part keeps its lists apart by their numbers' values too, not by SELECT DISTINCT, which compared their JSON
+        // (drivine-cypher-spec#587).
+        assertTrue("SELECT DISTINCT" !in called, called)
         // collect(DISTINCT …) of lists numbers its items by the same keys.
         val lists = compiler.compile("UNWIND [[1.0e-200], [0], [1], [1.0]] AS l RETURN collect(DISTINCT l)", emptyMap()).sql
         assertTrue("ROW_NUMBER() OVER (PARTITION BY ${containerKeys("e.item").joinToString(", ")} ORDER BY e.item_no)" in lists && "FUNCTION" !in lists, lists)

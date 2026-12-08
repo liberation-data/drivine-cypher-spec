@@ -1653,9 +1653,55 @@ abstract class SqlCypherCompiler(
      * once and are counted once, as in Neo4j: so a value the statement makes a list or a map that may hold a number is grouped,
      * kept distinct and compared in a `UNION` by it too ([keyedByValue]), and `collect(DISTINCT …)` keys such items
      * ([distinctItems]). SQLite's, whose JSON text kept them apart (drivine-cypher-spec#315); Postgres's `jsonb` compares them
-     * by value, and Oracle's grouping of them is as it was.
+     * by value, and Oracle groups them by them as [groupsContainers] says.
      */
     protected open val keysContainers = false
+
+    /**
+     * Whether a group, a `DISTINCT` and `count(DISTINCT …)` key a list or a map the statement makes that may hold a number by its
+     * numbers' values ([groupedContainer], [containerCount]), as [keysContainers] says of a store whose own comparison keeps
+     * `[1]` apart from `[1.0]`; also on a store whose comparison found two such values equal that are not, Oracle's, through a
+     * decimal `NUMBER`, `[1.0e-200]` and `[0]` (drivine-cypher-spec#587). Its `collect(DISTINCT …)` and `UNION` key them as
+     * [unionKeys] says.
+     */
+    protected open val groupsContainers get() = keysContainers
+
+    /**
+     * The terms a group keys the JSON value [json] by where the statement makes it a list or a map that may hold a number
+     * ([groupsContainers]), each number in it by its value. As [groupedValue] keys it by default.
+     */
+    protected open fun groupedContainer(json: String): List<String>? = groupedValue(json)
+
+    /** Such a list or a map, [json], as the query that groups by its [groupedContainer] reads it: as [groupedItem] reads it by default. */
+    protected open fun groupedContainerItem(json: String): String = groupedItem(json)
+
+    /**
+     * The terms a group keys the JSON value [json] by where it may be a number, and, where [container], a list or a map too, as a
+     * value of a kind the statement doesn't know may be: as [groupedValue] keys it by default.
+     */
+    protected open fun groupedValue(json: String, container: Boolean): List<String>? = groupedValue(json)
+
+    /**
+     * A source the query that groups by the list or the map [json] joins beside its rows, named [alias], that works out once for
+     * each row what [groupedContainer] keys it by, as `alias.v` reads it: null where the store reads its keys of the value
+     * itself. Oracle's, which works out the value's text again at each mention of it, and the key mentions it nine times: so
+     * keyed, a `DISTINCT` of 250,000 lists took three times as long as of their JSON, and over this source a fifth less
+     * (drivine-cypher-spec#587).
+     */
+    protected open fun containerKeyView(json: String, alias: String): String? = null
+
+    /** Whether a group reads a list's or a map's keys from a view of its own beside its rows ([containerKeyView]). */
+    protected open val viewsContainerKeys = false
+
+    /**
+     * `count(DISTINCT …)` of the JSON value [json], whose count reads [counted] (JSON's null as SQL's), where the statement makes
+     * it a list or a map that may hold a number ([groupsContainers]): each counted once by its numbers' values. As [distinctCount]
+     * counts it by default.
+     */
+    protected open fun containerCount(json: String, counted: String): String? = distinctCount(json, counted)
+
+    /** [distinctCount] of a value that, where [container], may be a list or a map too, of a kind the statement doesn't know. */
+    protected open fun distinctCount(json: String, counted: String, container: Boolean): String? = distinctCount(json, counted)
 
     /**
      * What a `UNION` without `ALL` groups its rows by, of each row's `result`, [result], whose [items] are its columns (more than one,
@@ -4910,7 +4956,7 @@ abstract class SqlCypherCompiler(
             // GROUP BY), which compare an item by itself, or by the keys the store groups it by ([groupedValue], [distinctKeys]),
             // no query after reading them: those are no carried keys, which grouped by too, an aggregate over a few walks took a
             // third as long again and more (drivine-cypher-spec#547).
-            val columns = compiled.mapIndexed { i, (_, value) ->
+            var columns = compiled.mapIndexed { i, (_, value) ->
                 val column = if (compared) compared(value) else value
                 // Where no query after reads it, or in a query of a UNION in CALL { … }, whose columns are matched, a value carried
                 // with keys is carried without them.
@@ -4932,7 +4978,7 @@ abstract class SqlCypherCompiler(
             // Whether rows compared are compared by an item's value as the store keys it ([groupedValue]), not as the item is: one
             // that may be a number, an integer or a text the statement makes is compared as it is. Not a long value whose keys
             // the store would write out again for each (Oracle's), which is compared as it is too.
-            val keyedItems = columns.map { (_, value) -> compared && value is Value.Json && value.keyedByValue() && groupedValue(value.inflight ?: value.sql) != null }
+            val keyedItems = columns.map { (_, value) -> compared && value is Value.Json && value.groupedByValue() && value.groupedBy(value.inflight ?: value.sql) != null }
             // A DISTINCT of rows that come in an order, and that orders them no way of its own, keeps each row where the first of
             // its kind came, as Neo4j keeps it (#316): each row is numbered in that order, and the distinct rows are ordered by the
             // least number of each. A SELECT DISTINCT keeps no order: Oracle hashes or sorts its rows, and Postgres may, by its plan.
@@ -4964,20 +5010,37 @@ abstract class SqlCypherCompiler(
             val byValue = keptByValue && !groupedDistinct
             // Whether the query groups its rows: where it aggregates, or keeps them distinct by a GROUP BY of its items.
             val grouping = aggregating || groupedDistinct
+            // A list or a map the rows are grouped by, keyed by its numbers' values ([groupedContainer]), is worked out once for each
+            // row, in a source joined beside them where the store keys it so ([containerKeyView]), and read of it: on Oracle, its
+            // key written out over the value worked the value's text out again at each mention, and a DISTINCT of 250,000 lists took
+            // three times as long as of their JSON; read of the source, a fifth less (drivine-cypher-spec#587). Not an item that
+            // aggregates, nor one carried in flight, nor where the rows have no source to join it beside.
+            if (grouping && viewsContainerKeys && select.sources.isNotEmpty()) {
+                columns = columns.mapIndexed { i, pair ->
+                    val value = pair.second
+                    if (!keyedItems[i] || value !is Value.Json || value.inflight != null || value.mayBeNumber() || !value.mayHoldNumberWithin() ||
+                        contains(items[i].expression, ::isAggregate)
+                    ) return@mapIndexed pair
+                    val view = alias("gk")
+                    val source = containerKeyView(value.sql, view) ?: return@mapIndexed pair
+                    select.source(source)
+                    pair.first to value.copy(sql = "$view.v")
+                }
+            }
             // Where rows are grouped, an item so keyed is read as the store reads it of its group ([groupedItem]): worked out of
             // its keys on Oracle, which keys a number by its value alone, not its JSON, so the integer 2^53 and the float 2^53 are
             // one group, and 1e200 and -1e200 two (drivine-cypher-spec#547). As it is elsewhere.
             val read = if (!grouping) columns else columns.mapIndexed { i, pair ->
                 val value = pair.second
                 if (!keyedItems[i] || value !is Value.Json || contains(items[i].expression, ::isAggregate)) pair
-                else pair.first to (value.inflight?.let { value.copy(inflight = groupedItem(it)) } ?: value.copy(sql = groupedItem(value.sql)))
+                else pair.first to (value.inflight?.let { value.copy(inflight = value.groupedRead(it)) } ?: value.copy(sql = value.groupedRead(value.sql)))
             }
             val selectList = read.flatMap { (column, value) -> value.columns(column) }.toMutableList()
             // A DISTINCT over groups compares such an item by its group's keys too, which the select list may read: its value
             // alone may be equal to another group's, as Oracle's JSON found 1e200 equal to -1e200.
             if (projection.distinct && aggregating) {
                 columns.forEachIndexed { i, (column, value) ->
-                    if (read[i] !== columns[i] && value is Value.Json) groupedValue(value.inflight ?: value.sql)!!.forEachIndexed { k, key -> selectList += "$key AS ${column}g${k + 1}" }
+                    if (read[i] !== columns[i] && value is Value.Json) value.groupedBy(value.inflight ?: value.sql)!!.forEachIndexed { k, key -> selectList += "$key AS ${column}g${k + 1}" }
                 }
             }
             // A row of DISTINCT whose item is NaN, equal to nothing, is kept apart, as Neo4j keeps it (drivine4j#685): its own
@@ -5101,7 +5164,7 @@ abstract class SqlCypherCompiler(
                     else variablesOutsideAggregates(item.expression).forEach { variable ->
                         select.scope[variable]?.let { value ->
                             keys += value.groupKeys()
-                            (value as? Value.Json)?.let { it.inflight ?: it.sql }?.takeIf { groupedItem(it) != it }?.let { keys += it }
+                            (value as? Value.Json)?.let { json -> (json.inflight ?: json.sql).takeIf { json.groupedRead(it) != it } }?.let { keys += it }
                         }
                     }
                 }
@@ -5159,7 +5222,7 @@ abstract class SqlCypherCompiler(
                         else {
                             keyedColumns += column.first
                             carriedBeside(column.first).takeIf { it.isNotEmpty() }?.let { beside -> carriedKeys["$q.${column.first}"] = beside.map { "$q.$it" } }
-                            names.flatMap { groupedValue("$q.$it") ?: listOf("$q.$it") }
+                            names.flatMap { name -> (if (name == column.first) (column.second as Value.Json).groupedBy("$q.$name") else groupedValue("$q.$name")) ?: listOf("$q.$name") }
                         }
                     } + listOfNotNull("$q.d1".takeIf { "d1" in kept }) + sortKeys.map { "$q.$it" }
                 }
@@ -5167,7 +5230,12 @@ abstract class SqlCypherCompiler(
                 val keptRead = kept.filter { it !in besides }.map { column ->
                     when {
                         !byValue || column in keyNames || column in sortKeys || column == "d1" -> "$q.$column AS $column"
-                        column in keyedColumns -> "${groupedItem("$q.$column")} AS $column"
+                        // A list or a map keyed by its numbers' values is no key, and is read of the first row of its kind, as
+                        // Neo4j keeps it: `[1]` before `[1.0]` is `[1]` (drivine-cypher-spec#587).
+                        column in keyedColumns -> (columns.first { it.first == column }.second as Value.Json).let { value ->
+                            if (!value.mayBeNumber() && groupsContainers && value.mayHoldNumberWithin()) "${first(column)} AS $column"
+                            else "${value.groupedRead("$q.$column")} AS $column"
+                        }
                         else -> "${first(column)} AS $column"
                     }
                 }
@@ -10175,7 +10243,10 @@ abstract class SqlCypherCompiler(
             // Not asked of a value the statement makes of a kind that is no float, nor of a temporal value, which is none.
             // Where the store counts a number by keys of its own, as Oracle does, NaN among them.
             // A list or a map that may hold a number too, where the store keys one by them ([keysContainers]).
-            if (distinct && (value as? Value.Json)?.let { mayBeFloat(it) || keysContainers && it.mayHoldNumberWithin() } == true) distinctCount(identified(value), counted)?.let { return it }
+            if (distinct && value is Value.Json) {
+                if (mayBeFloat(value)) distinctCount(identified(value), counted, container = value.known == null && groupsContainers)?.let { return it }
+                else if (groupsContainers && value.mayHoldNumberWithin()) containerCount(identified(value), counted)?.let { return it }
+            }
             val nan = (value as? Value.Json)?.takeIf { distinct && mayBeFloat(it) }?.let { bareNaN(counted) }
                 ?: return "count(${if (distinct) "DISTINCT " else ""}$counted)"
             // Asked as WHEN, not NOT: a store's test may be null where a value holds no NaN (SQLite's of a map without its key),
@@ -11632,6 +11703,27 @@ abstract class SqlCypherCompiler(
     private fun Value.Json.keyedByValue() = mayBeNumber() || (keysContainers && mayHoldNumberWithin())
 
     /**
+     * Whether a group or a `DISTINCT` keys this value by [groupedBy]: where it is [keyedByValue], or, where the store
+     * [groupsContainers], a list or a map the statement makes that may hold a number ([mayHoldNumberWithin]).
+     */
+    private fun Value.Json.groupedByValue() = keyedByValue() || (groupsContainers && mayHoldNumberWithin())
+
+    /**
+     * The terms a group keys this value by, read as [json], where it is [groupedByValue]: a value that may be a number by
+     * [groupedValue], which keys it as a list or a map too where the statement doesn't know its kind; a list or a map the statement
+     * makes by [groupedContainer].
+     */
+    private fun Value.Json.groupedBy(json: String): List<String>? = when {
+        mayBeNumber() -> groupedValue(json, container = known == null)
+        groupsContainers && mayHoldNumberWithin() -> groupedContainer(json)
+        else -> groupedValue(json)
+    }
+
+    /** This value, read as [json], as the query that groups by its [groupedBy] reads it: [groupedItem], or [groupedContainerItem]. */
+    private fun Value.Json.groupedRead(json: String): String =
+        if (!mayBeNumber() && groupsContainers && mayHoldNumberWithin()) groupedContainerItem(json) else groupedItem(json)
+
+    /**
      * Whether this value is a list or a map the statement makes that may hold a number, at any depth: not one of texts, truth
      * values or temporal values ([Value.Json.itemsKnown], [Value.Json.items]), nor one that holds a node or a relationship,
      * which is compared by its identity too.
@@ -11665,7 +11757,7 @@ abstract class SqlCypherCompiler(
      * its value ([groupedValue]), where it groups its JSON otherwise.
      */
     private fun Value.groupKeys(): List<String> = when (this) {
-        is Value.Json -> (inflight ?: sql).let { value -> (if (keyedByValue()) groupedValue(value) else null) ?: listOf(value) } + listOfNotNull(identity)
+        is Value.Json -> (inflight ?: sql).let { value -> (if (groupedByValue()) groupedBy(value) else null) ?: listOf(value) } + listOfNotNull(identity)
         is Value.Entities -> listOf(ids)
         is Value.Bool -> listOf(sql)
         is Value.Node -> listOf(nid, labels, props, stamp)

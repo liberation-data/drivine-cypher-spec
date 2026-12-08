@@ -203,7 +203,25 @@ class OracleNumberKeysTest {
      * [n]: its JSON only where it is no number, its double, then its exact key past 2^53 alone.
      */
     private fun groupKeys(v: String, d: String, n: String) =
-        listOf("CASE WHEN $d IS NULL THEN $v END", d, "CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(n, d)} END")
+        listOf("CASE WHEN $d IS NULL THEN $v END", d, "CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(n, d)} END", containerKey(v))
+
+    /** Oracle's whole numbers of 16 digits below 2^53, written out (drivine-cypher-spec#582). */
+    private val below2p53of16 = "[1-8][0-9]{15}|900[0-6][0-9]{12}|9007[0-0][0-9]{11}|90071[0-8][0-9]{10}|900719[0-8][0-9]{9}|9007199[0-1][0-9]{8}|" +
+        "90071992[0-4][0-9]{7}|900719925[0-3][0-9]{6}|9007199254[0-6][0-9]{5}|90071992547[0-3][0-9]{4}|9007199254740[0-8][0-9]{2}|" +
+        "90071992547409[0-8][0-9]{1}|900719925474099[0-1]"
+
+    /** A double Oracle writes exactly, in a list's or a map's extended text, as it is unwrapped. */
+    private val exactDouble = "\\{\"\\\$numberDouble\":(-?([0-9]{1,15}|$below2p53of16)(\\.[0-9]+)?(E-[0-9]+)?)\\}"
+
+    /** The SHA-256 of [x]'s extended text, each double Oracle writes exactly unwrapped: a list's or a map's key (drivine-cypher-spec#587). */
+    private fun containerHash(x: String) =
+        "NULLIF(STANDARD_HASH(REGEXP_REPLACE(JSON_SERIALIZE($x RETURNING VARCHAR2(32767) ORDERED EXTENDED NULL ON ERROR), '$exactDouble', '\\1'), 'SHA256'), HEXTORAW('E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855'))"
+
+    /**
+     * The key that keeps apart lists or maps of a kind the statement doesn't know, by their numbers' values, which their JSON
+     * compares through a decimal `NUMBER` (drivine-cypher-spec#587); null for any other value.
+     */
+    private fun containerKey(v: String) = "CASE WHEN JSON_VALUE($v, '$.type()') IN ('array', 'object') THEN ${containerHash(v)} END"
 
     /**
      * An item grouped by its value, of its JSON [v], double [d] and `NUMBER` [n], worked out of its group: its JSON where it is
@@ -299,8 +317,13 @@ class OracleNumberKeysTest {
     @Test
     fun countDistinctCountsANumberByItsKeysAndEachNaNApart() {
         val sql = compiler.compile("MATCH (n:K) RETURN count(DISTINCT n.k)", emptyMap()).sql
-        assertTrue("count(DISTINCT CASE WHEN ${double("n1.props", "$.k")} IS NULL THEN CASE WHEN" in sql, sql)
         val d = double("n1.props", "$.k")
+        // Any value but a number, a list or a map by its JSON; a list or a map by its numbers' values, its SHA-256 or, past 32 KB,
+        // its JSON (drivine-cypher-spec#587).
+        val kind = "JSON_VALUE(n1.props, '$.k.type()')"
+        assertTrue("count(DISTINCT CASE WHEN $d IS NULL AND NVL($kind, 'null') NOT IN ('array', 'object') THEN CASE WHEN" in sql, sql)
+        assertTrue(Regex("\\+ count\\(DISTINCT NULLIF\\(STANDARD_HASH\\(REGEXP_REPLACE\\(JSON_SERIALIZE\\(CASE WHEN ${Regex.escape(kind)} IN \\('array', 'object'\\) THEN ").containsMatchIn(sql), sql)
+        assertTrue(Regex("\\+ count\\(DISTINCT CASE WHEN JSON_SERIALIZE\\(CASE WHEN ${Regex.escape(kind)} IN \\('array', 'object'\\) THEN .* RETURNING VARCHAR2\\(32767\\) ORDERED EXTENDED NULL ON ERROR\\) IS NULL THEN ").containsMatchIn(sql), sql)
         // A number whose double is a whole one past 2^53 by the NUMBER it is, an integer's read and a double's worked out of it,
         // so 2^53 + 2 and 9007199254740994.0 are counted once (drivine-cypher-spec#547); any other by its double.
         assertTrue("count(DISTINCT CASE WHEN $d IS NAN OR ${pastExactDoubles(d)} THEN NULL ELSE $d END)" in sql, sql)

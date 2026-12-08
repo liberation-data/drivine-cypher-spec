@@ -1747,10 +1747,9 @@ the change that syncs the tag bringing it: the next is `host.yaml`, the host fun
   where the store keeps no `_nulls_equal` (a user who may not make a function made it), and in a fragment's terms always,
   two such values have their numbers compared as JSON compares them, through a decimal `NUMBER`, which holds no double
   nearer 0 than 1e-130 or past 1e126, so `[1.0e-200] = [0]` is true.
-- On Oracle, a group, `DISTINCT` and `count(DISTINCT …)` compare a list or a map as JSON compares it, through a decimal
-  `NUMBER`: `[1.0e-200]` is kept once with `[0]`, and `{a: 1.0e200}` with `{a: -1.0e200}`. A number alone is compared by
-  its value (#547). A `UNION` (in `CALL { … }` and `COUNT { … }` too) and `collect(DISTINCT …)` key a list or a map by its
-  numbers' values (#582), in SQL, no function declared: by its text as `JSON_SERIALIZE(… ORDERED EXTENDED)` writes it, a
+- On Oracle, a number alone is compared by its value (#547). A `UNION` (in `CALL { … }` and `COUNT { … }` too) and
+  `collect(DISTINCT …)` (#582), and a group, `DISTINCT` and `count(DISTINCT …)` (#587), key a list or a map by its
+  numbers' values, in SQL, no function declared: by its text as `JSON_SERIALIZE(… ORDERED EXTENDED)` writes it, a
   map's keys in order, each double that Oracle writes exactly (every one below 2^53 in magnitude) written as the number it
   is, its SHA-256 past 4,000 bytes. Gaps are left there: a list or a map whose text, each double still written as
   `{"$numberDouble":…}`, is past 32,767 bytes is compared as JSON, as before: Oracle refuses that past about 32 KB

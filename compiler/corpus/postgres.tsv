@@ -206,6 +206,7 @@
 079fa6005b57	ba3435bee33078c4	-	MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) CALL { WITH m1 MATCH (m1) ((a)-->(b))+ (
 07a7053e3e76	6b0b2639b9d7db30	-	UNWIND [[1, 'b'], [1, 'a'], [2, 'c'], [1, 'd'], [3, 'a'], [3, 'b']] AS r WITH r[0] AS k, r[1] AS v R
 07aafce338ea	aeea1e8aebf721f8	-	UNWIND [{a: 1, b: 2}] AS x RETURN x.a, [y IN collect(x) | y.a + x.b] AS l
+07b2c62fcf5e	f1a9250045bf353c	-	UNWIND [[1.0e-200], [0], [1], [1.0]] AS l RETURN count(DISTINCT l)
 07b50c5f0b38	54d1c8fcf41ef457	-	MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE COUNT { (m1) ((p)-->(b))+ () } > 0 } > 0
 07c0d787068c	88bad6998470d738	-	MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE size([w2 IN [w1] WHERE EXISTS { (w2) ((a)--
 07cdcd8658bb	0040a07f0a7823f9	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY COUNT { (q)-->(m1) WHERE size([w2 IN [m1] WHERE EXIST
@@ -581,6 +582,7 @@
 14a9315519e9	33f4ab787b331852	-	MATCH (n:CyWrite) RETURN [n.d.days]
 14ad599844b6	c656d589fd48787f	search	search: {"labels":["Chunk"],"properties":["text"],"query":" ","index":{"trigram":true}}
 14bf3f678c6a	4732d41c9529a8f4	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY EXISTS { MATCH (q)-->(m
+14c01a027cc8	3a4eb84b28b883f1	-	UNWIND [[1.0e-200], [0], [1], [1.0]] AS l WITH DISTINCT l RETURN count(*)
 14cd897c1ff6	c69438518fb3d561	-	MATCH (n:CyWrite) RETURN [labels(n)[0], labels(n)[-1], head(labels(n)), labels(n)[5]]
 14cd980d13b1	72d8f3237e1b5267	-	CALL () { MATCH (p:Person) WITH p AS q RETURN q, count(*) AS c ORDER BY EXISTS { CALL (p) { MATCH (p
 14d1e149529f	51cdcc0a5521646f	-	MATCH (n:CyWrite) RETURN n.i, n.k >= $g ORDER BY n.i
@@ -1240,6 +1242,7 @@
 2b1f0cbbef2d	cd5d143c45f95e76	-	UNWIND [{a: null}, {b: 1}] AS x RETURN x.a = $p AS e, x.a AS a, count(*) AS c
 2b2aaf457360	4095d49037ed3688	-	MATCH (n:CyWrite {onPath: true}) WITH count(n) AS nodes MATCH ()-[r:NEXT {onPath: true}]->() WITH no
 2b47d9614b15	e3547603b7462b78	-	UNWIND tail([1, 2, 3]) AS x RETURN x
+2b578620b1f3	12c8841d1d888aab	-	UNWIND [[1.0e-200], [0], [1], [1.0], [1.0e200], [-1.0e200]] AS l WITH l, count(*) AS c RETURN count(
 2b61c8c65d41	866006fb5da55b84	-	RETURN 0.0 / 0
 2b6efc533a7e	80f4656861f75aeb	-	RETURN [round(2.555, 1.7), round(2.55, 1.7, 'UP'), round(2.5, -0.5)]
 2ba48ca1785e	b8d5b5433f478e93	-	RETURN date({date: date('2024-03-15'), month: 2, week: 3})
@@ -1307,6 +1310,7 @@
 2e033167fbce	e491adee1a37e8af	-	MATCH (a) ((x)-[:R*1..2]->(y)){2} (b) RETURN a
 2e0d31c1e4bb	27f94a21152de9b0	-	WITH 1.0 / 0.0 AS y RETURN datetime({year: y})
 2e11f4141fb1	8c3d32fa962b4da7	search	search: {"labels":["Chunk"],"properties":["text"],"query":"m\\²x","index":{"trigram":true}}
+2e1752ebab11	716592985ea3788d	-	MATCH (n:CyWrite) WITH n.l AS l, count(*) AS c RETURN count(*)
 2e23312ca123	23be04ab9078a31a	-	MATCH (n:CyWrite) CREATE (a:CyNew {name: 'x'})-[r:CyR]->(m:CyMade {f: type(r)}) RETURN m.f
 2e2d8fcaf5a3	d67252864f7c82fd	typed	MATCH (c:C) RETURN c AS n UNION MATCH (c:C) RETURN c AS n
 2e303bef3ac7	8246c47156422122	-	MATCH (m1:Movie) CALL (m1) { WITH m1 MATCH (m1) UNWIND ['u'] AS m1 RETURN m1 AS y } RETURN y
@@ -1661,6 +1665,7 @@
 3a4bfe780636	f2eccd5499112d69	-	MATCH (p:Person)-[:ACTED_IN]->(m) RETURN p.name AS n, collect(m.title) AS ts ORDER BY size(collect(m
 3a500d937604	19b1334b305f9675	-	MATCH (n:CyWrite) SET n.x = 1 RETURN keys(n.num)
 3a60a7bcf5a3	a59bce3d6f951ef3	-	MATCH (n) WHERE NOT n:Code WITH n, EXISTS { MATCH (n:Movie) RETURN n.title AS y } AS y RETURN coales
+3a6f27ed0025	26c42b7dfdccdcc4	-	CREATE (:CyWrite {i: 1, k: 1.0e-200, l: [1.0e-200]}), (:CyWrite {i: 2, k: 0, l: [0]}), (:CyWrite {i:
 3a760e5f8e30	2dac8eddc3958e0e	-	MATCH (:Movie {title: $title}) ((m)<-[r:ACTED_IN {role: $role}]-(p:Person)){1} (b) RETURN [b.name, [
 3a7be32438c6	ae883a206d023891	vectorIndexes	CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score WITH node, score
 3a80569afb3c	5726a0baa081db78	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY size([(q)-->(m1) WHERE size([(m1) ((a)-->(b))+ () | 1
@@ -2793,6 +2798,7 @@
 6382e5a90af2	4e7dce70fdbf6e8d	-	MATCH (n:Person) MERGE (m:Q {k: 1}) ON CREATE SET m.f = NOT ()-->()
 63868377a442	6f56d72a737ca9e2	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND size([w1 IN [q] WHERE COUNT { MATCH (w1)-->() WHER
 638c33f3003c	40b547aee2a814b2	-	CREATE (:CyWrite {id: 1, a: 1}), (:CyWrite {id: 2})
+63a5942ac093	5d597b285f5c87fc	-	MATCH (n:CyWrite) RETURN count(DISTINCT n.l), count(DISTINCT [n.k]), count(DISTINCT {a: n.k})
 63af2916cb66	f55680adf24c07d5	-	RETURN [toString($l), toString($k)]
 63cdfbafaa7e	72d8f3237e1b5267	-	MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH s = shortestPath((q)-[*]-(p)) } RETURN q.name
 63e2fca7040a	e78eeea983f720a6	-	UNWIND [{a: {b: null}}, {a: {}}] AS x RETURN x.a.b AS v, count(*) AS c
@@ -3023,6 +3029,7 @@
 6b996a776c78	b5680763ddb835e4	-	CREATE (:CyTemporal {id: 'a', at: '2024-06-01T00:00:00Z'}), (:CyTemporal {id: 'b', at: '2023-12-31T2
 6baee144e10d	ddc99e69ad682a99	-	RETURN {a: 1, b: [2]} AS k UNION RETURN {b: [2.0], a: 1.0} AS k UNION RETURN {b: [-2], a: 1} AS k
 6bb263a3458f	98b0936a2f40be02	-	MATCH (p:Person) RETURN [(p)-->() | p.name] AS names, count(*) AS c ORDER BY c, size(names), names[0
+6bc0239a141f	23d839e7b0dc7e7c	-	UNWIND [[9007199254740992], [9007199254740992.0]] AS l RETURN count(DISTINCT l)
 6bc3c94be481	000f4fe2342575df	-	MATCH ()-[r]->() CREATE (r)
 6bc8037edbf1	00a19ec9d174aa51	-	MATCH (n:CyWrite {id: 'a'}) CALL () { RETURN {a: 1} AS m } SET n.p = m RETURN n.id
 6bcded82c664	448590407f1650c8	-	MATCH (n:Person) CREATE (m {f: NOT (m)-->()})
@@ -3197,6 +3204,7 @@
 720a858a4017	e176bdb29bf08e1a	-	RETURN [[1] = ['1'], [null] = [1], [[1]] = [1], [null, 'a'] = [1, 'b'], [1] = [1.0], [null] = [[1]],
 721d8645ad66	aac5f8a6ac855e11	-	MATCH (p:Person) WITH p AS q ORDER BY EXISTS { MATCH (q)-->(m1) CALL (m1) { MATCH (m1) ((p)-->(b))+
 721ec7ffb3c8	94e2c19842e5e3d8	-	WITH [localdatetime('2024-03-15T10:00:00')] AS l RETURN toString(l)
+72302511a8c5	6822a161b6a161f2	-	UNWIND [[1.0e-200], [0]] AS l WITH DISTINCT l CREATE (:CyKept {l: l}) RETURN count(*)
 72368840249d	457bdfcab8782d3f	-	RETURN [$e =~ $x, $e =~ $xs, 'ab' =~ $xs]
 7238f515a847	29d0a94c8d1cb4de	-	UNWIND [[{a: 1}, {a: 3}], {a: 2}] AS x RETURN x['a']
 723be5a01860	e9a95fcd33b9c3ee	-	MATCH (p:Person) WITH p AS q RETURN q.name AS name, count(*) AS c ORDER BY EXISTS { MATCH (n0:Person
@@ -3217,6 +3225,7 @@
 72b0b32682d6	a5660508b7cc9023	-	MATCH (n:CyWrite) SET n.x = coalesce(n.d['nope'], 0)
 72b2ea9a5d55	efee9e5dd0c4eda5	-	MATCH (:Person {name: 'Laurence'}) ((x)-[:KNOWS]->(y) WHERE any(k IN [2] WHERE COUNT { (y)-[:ACTED_I
 72c2f45ea8a0	ec6bf84e7260cda6	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY COUNT { (q)-->(m1) WHERE EXISTS { MATCH (m1) ((
+72ca404c702c	ef8fe5dfff572aeb	-	CALL { UNWIND [[1.0e-200], [0], [1.0e-200]] AS l RETURN l UNION RETURN [1] AS l } RETURN count(*)
 72d1e82164ac	db13442b760b8b9b	typed	MATCH (me:Person)--(you:Person) RETURN me, count(*) AS cnt ORDER BY me.born + count(*)
 72da415f2e48	5c56c230edde534b	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY EXISTS { (q)-->(m1) WHE
 72ed98880d19	e3e1bbd2b97b6e01	-	RETURN range(2, 8, 0)
@@ -3765,6 +3774,7 @@
 8687e3cf8f9b	72d8f3237e1b5267	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY EXISTS { (q)-->(m1) WHERE COUNT { (m1)-->() WHE
 868fa2a3650f	617bbff8fdee5e0d	search	search: {"labels":["Chunk"],"properties":["text"],"query":"\"la la\"","index":{"trigram":true}}
 868fe44463fa	6a3d39fe0ed9e7a7	-	MATCH (n)-[rs:R*]->(:CyWrite {id: 'a'}) RETURN [n.id, size(rs)] ORDER BY size(rs)
+86924dd3e601	968046aac7f870a2	-	UNWIND [range(1, 1000), [x IN range(1, 1000) | toFloat(x)], [x IN range(1, 1000) | x * 1.0e-200], [x
 869732df0d62	b2fcc8e40991332f	-	UNWIND [3.0, $p, $i, $n, 1.0] AS x RETURN x ORDER BY x DESC
 869cef8bd33d	f3163277504cb098	-	OPTIONAL MATCH (z:Zed) RETURN z AS n, 1 AS k UNION RETURN null AS n, 1 AS k
 86a3dedc7b75	7b0e538690db0deb	-	MATCH (a:A) RETURN a AS n UNION ALL MATCH (a:A) RETURN a AS n
@@ -4324,6 +4334,7 @@
 9c0b0b5cf001	1e83cde10c662b4f	-	UNWIND [0.0, 1.0] AS z CALL (z) { UNWIND [z / z, z / z] AS y WITH DISTINCT y RETURN count(*) AS c }
 9c1465205ab1	a1c06c5b316cf821	-	MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) CALL (m1) { MATCH (m1) ((a)-->(b))+ ()
 9c1f7453f04e	5e902042970a2e2e	-	MATCH (n:CyWrite) FOREACH (i IN [1] | CREATE (a:CyNew)-[:CyR]->(m:CyMade {f: NOT ()-[:CyR]->()})) WI
+9c2953cc65a7	c56bc9793178b562	-	MATCH (n:CyWrite) WHERE n.i <= 5 RETURN [n.k] AS l, count(*) AS c ORDER BY l
 9c3130d6541f	e398437ab0c93b19	-	MATCH (m:Movie {released: $r}) RETURN m.title
 9c3a3b64a9f7	54d1c8fcf41ef457	-	MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY EXISTS { (m1)
 9c3f40239b75	77eaac30980bbb04	-	UNWIND [datetime('2023-12-31T10:00Z')] AS d RETURN datetime({date: d, ordinalDay: 366, hour: 1})
@@ -5539,6 +5550,7 @@ c5e4adfb0d90	9095402bde85a9af	-	RETURN true + 1
 c5f0a0c3ec8a	a21b4637f0addcec	-	MATCH (n:CyWrite) CREATE (a:CyNew {name: 'x'}), (m:CyMade {f: (z)-[:NEXT]->() AND (size([(n)-[:NEXT]
 c5f82eec4289	191e77b625f18954	-	WITH '+01:00' AS z RETURN date.statement(z)
 c5ffe5caaed8	45279b4cf570d2d0	-	MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, [(n:Movie)<-[:ACTED_IN]-(a) | a.na
+c615fecfda38	bbbc1eb201fc17c8	-	UNWIND [[9007199254740993], [9007199254740992.0]] AS l RETURN count(DISTINCT l)
 c6196adfc193	6e3920b08ca8cd20	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY COUNT { MATCH (q)-->(m1
 c621c0d0eb23	94ed4d115b03523d	-	MATCH (p:Person) WITH DISTINCT p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1 WHERE EXISTS { (m1) ((
 c622acc6a129	1c94300cec51d7ba	-	CREATE VECTOR INDEX chunk_embedding IF NOT EXISTS FOR (c:Chunk) ON c.embedding OPTIONS {indexConfig:
@@ -5594,6 +5606,7 @@ c7c1a70477a0	b434b380cd7adb9e	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AN
 c7d27b7e96f6	94e2c19842e5e3d8	-	MATCH (p:Person {name: 'Keanu'}) RETURN toString([CASE WHEN p.born > 1960 THEN 'a' ELSE 'b' END, 'c'
 c7d550cad83f	8d328595c991f969	-	WITH $expr AS expr, $idx AS idx RETURN expr[toString(idx)]
 c7d8e790fa4a	d06d4404fde1a750	-	RETURN localtime.truncate('second', localtime('12:00'), {microsecond: 1000000})
+c7e36b6d08a2	d6864a83984a2d79	-	UNWIND [[1.0e-200], [0], [1.0e-200]] AS l RETURN l, count(*) AS c ORDER BY c
 c7ee5b2b047f	6f3fa8342c445d81	-	WITH 'x' AS d RETURN duration({days: null, hours: d})
 c7f5cf76c7ea	f487b0bf226b601d	-	WITH 1.0 AS d RETURN date({date: date('2024-03-05'), day: d})
 c7f94a5fd2da	54d1c8fcf41ef457	-	MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE EXISTS { MATCH (m1) ((p)-->(b))+ () RETURN
@@ -6112,6 +6125,7 @@ da8be2f37eb6	fe7608221274fc76	-	MATCH (p:Person) WITH DISTINCT p AS q WHERE COUN
 da8d0fdc70a7	54d1c8fcf41ef457	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY size([(q)-->(m1) WHERE
 da95643ebd68	4ff975b46ed97753	-	RETURN [left('hello', -$m), substring('hello', -$m, -$l)]
 da9aef4b762d	462e7defc79cbd76	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY size([(q)-->(m1) WHERE EXISTS { MATCH (m1) ((p)
+da9ebec4d290	650bf73e4df72203	-	UNWIND [[1.0e-200], [0], [1], [1.0]] AS l RETURN DISTINCT l
 daa0eac70c65	587d3490d9dad189	-	MATCH (n:CyWrite) RETURN [toInteger(n.t), toInteger(n.f), toInteger(n.none), toInteger(n.s)]
 dab3139f23da	f154a83da613a0d0	-	UNWIND $rows AS r RETURN [r.`$t`, r.a] ORDER BY r.a
 dab885bdf004	d04132bad7674de7	-	UNWIND [''] AS x RETURN left(x, -1)
@@ -6561,6 +6575,7 @@ e855315d9a9e	117060f88dc821b8	-	MATCH (n:Person) FOREACH (x IN [1] | CREATE (a:A
 e8600ecda94d	26a0915309efdc0f	-	UNWIND $rows AS row MATCH (n:CyWrite) WHERE row.ok SET n += row.p
 e8629794db71	54d1c8fcf41ef457	-	MATCH (p:Person) WITH p AS q ORDER BY COUNT { MATCH (q)-->(m1) WHERE COUNT { MATCH (m1) ((p)-->(b))+
 e865c0cde033	1447a63fd8c018a8	-	RETURN [$l = $l, $l <> $l, [$p] = [$p], $m = $m, {x: $p} = {x: $p}, $m.x = $m.x, [$p, 1] = [$p, 2],
+e870a729443b	3c28bb6bac29f2ec	-	UNWIND [range(1, 1000), [x IN range(1, 1000) | toFloat(x)], [x IN range(1, 1000) | x * 1.0e-200], [x
 e8930ac89ac9	94e2c19842e5e3d8	-	RETURN toString(tail([1, 2]))
 e89cc759fbac	393408688c10326c	-	RETURN [('' + '') =~ '', toUpper('') =~ '^$', substring('ab', 2) =~ '']
 e8af5fe9c8e2	dac12dc13c4ed37f	-	RETURN duration({months: 0.5, days: 106751991167300})
@@ -6683,6 +6698,7 @@ ed013945bf67	f39276c971fb12ec	-	MATCH (n:CyWrite {id: 1}) SET n.x = $p
 ed06254f52f5	6f7ffa2bb6789328	-	UNWIND [6, 7] AS i CALL (i) { WITH * CREATE (x:CyWrite {id: i}) RETURN x.id AS made } RETURN made
 ed0629cda644	9d382101f6342d5b	-	MATCH (p:Person) WITH p, p.born + 1 RETURN p.name
 ed0966979b9a	a5660508b7cc9023	-	MATCH (n:CyWrite) SET n.x = n.d[$k]
+ed0988cafd98	79a40fb812ba7a67	-	MATCH (n:CyWrite) WHERE n.i <= 5 RETURN DISTINCT {a: n.k} AS m
 ed0dee4a86a6	72d8f3237e1b5267	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY EXISTS { MATCH (q)-->(m1) WITH m1 ORDER BY p.na
 ed121af71169	e1704102a4df5612	-	UNWIND [[datetime('2024-03-15T10:00:00+02:00')], [datetime('2024-03-15T09:00:00Z')]] AS ts RETURN ts
 ed18625b28a4	ad8d8e2547cb92bf	-	MATCH (a:CyTemporal {id: 'a'}), (b:CyTemporal {id: 'b'}) RETURN [a.t < b.t, a.t = b.t, a.t > b.t]
@@ -6946,6 +6962,7 @@ f590d77d5988	4e7dce70fdbf6e8d	-	MATCH (n:Person) FOREACH (x IN [1] | MERGE (m:Q 
 f59345b3895d	484ef3ef03f88605	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY size([w1 IN [q] WHERE size([(w1) ((a)-->(b))+ (
 f596c242cf90	6b94954bc6b52ae6	-	WITH time('10:00:00+02:00') AS a, time('08:00:00Z') AS b RETURN [a = b, a > b, a < b]
 f59c6611b0c0	c1f275bbaf9488f4	-	UNWIND [2147483648, 1.0E10] AS p RETURN [round(null, p), round(null, p, 'UP')]
+f5a0b5734e4b	e68d95b905dab562	-	MATCH (n:CyWrite) WHERE n.i <= 5 RETURN n.l AS l, count(*) AS c
 f5b65d2ee687	eb889482314c2202	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY COUNT { MATCH (q)-->(m1) WHERE COUNT { MATCH (m1) ((a
 f5c37f4d345b	258aa28e757f4df8	-	MATCH (n:CyWrite) WITH n ORDER BY n[n.k] LIMIT 1 DETACH DELETE n
 f5ce1bc96e75	54d1c8fcf41ef457	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY COUNT { MATCH (q)-->(m1
@@ -7063,6 +7080,7 @@ f9589d37c221	04b0210f8ae341bb	-	CYPHER 5 RETURN toString({a: 1})
 f95a23e275cd	97798a7ab8127879	-	RETURN [$v0 =~ $v1, $v2 =~ $v1, $v0 =~ $v3, $v0 =~ $v4, $v0 =~ $v5]
 f9615cc565ce	505dc59ab4194948	-	MATCH (n:Person) SET n.f = (n)-->()
 f9681f0433eb	5e902042970a2e2e	-	MATCH (n:CyWrite) CREATE (n)-[r:CyR {f: NOT (n)-->()}]->(:CyMade) RETURN [n.id, r.f] ORDER BY n.id
+f96e01f446df	a3fc1d694c68c585	-	UNWIND [{a: 1.0e200}, {a: -1.0e200}, {a: 1}, {a: 1.0}] AS m RETURN count(DISTINCT m)
 f970099f8d05	54d1c8fcf41ef457	-	MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 WHERE EXISTS { (m1) ((p)-->(b))+
 f974172ffa0b	87d7e9f7cdb7793e	-	RETURN [$big, $big * 2, toString($big), $seven, toString($seven)]
 f97572a3f625	4e4139c29dd66c87	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND EXISTS { MATCH (q)-->(m1) WHERE COUNT { MATCH (m1)
