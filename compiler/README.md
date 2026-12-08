@@ -1749,12 +1749,12 @@ the change that syncs the tag bringing it: the next is `host.yaml`, the host fun
   nearer 0 than 1e-130 or past 1e126, so `[1.0e-200] = [0]` is true.
 - On Oracle, a number alone is compared by its value (#547). A `UNION` (in `CALL { … }` and `COUNT { … }` too) and
   `collect(DISTINCT …)` (#582), and a group, `DISTINCT` and `count(DISTINCT …)` (#587), key a list or a map by its
-  numbers' values, in SQL, no function declared: by its text as `JSON_SERIALIZE(… ORDERED EXTENDED)` writes it, a
-  map's keys in order, each double that Oracle writes exactly (every one below 2^53 in magnitude) written as the number it
+  numbers' values, in SQL, no function declared, in a statement that writes and the step of a `reduce()` too: by its
+  text as `JSON_SERIALIZE(… ORDERED EXTENDED)` writes it, a map's keys in order, each double that Oracle writes exactly (every one below 2^53 in magnitude) written as the number it
   is, its SHA-256 past 4,000 bytes. Gaps are left there: a list or a map whose text, each double still written as
   `{"$numberDouble":…}`, is past 32,767 bytes is compared as JSON, as before: Oracle refuses that past about 32 KB
   (ORA-40180), and a list of 2,000 floats is kept apart from the list of the integers equal to them, whose text is
   shorter; a whole float from 2^53 stays written as a double, as
   Oracle writes some of them inexactly (the float 2^53 as 9007199254740993), so `[9007199254740992]` is kept apart from
   `[9007199254740992.0]`, where Neo4j keeps one (`writes.yaml`, "#547's UNION and collect(DISTINCT)", those steps
-  `except: [oracle]`); and a statement that writes, and the step of a `reduce()`, key such values by their JSON, as before.
+  `except: [oracle]`).

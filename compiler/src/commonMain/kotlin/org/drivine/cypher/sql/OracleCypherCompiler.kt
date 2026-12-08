@@ -653,6 +653,11 @@ class OracleCypherCompiler(
      * session (ORA-03113), where the JSON was refused (ORA-40180) and the session stayed open: `UNWIND $items AS t MERGE (n {a:
      * t.a})` with a text past 32 KB, `CypherWriteContract`'s "a text past 32 KB from an unwound parameter…". So a text past
      * 32 KB is refused there, as before.
+     *
+     * Not the keys a group, a `DISTINCT`, `count(DISTINCT …)`, a `UNION` and `collect(DISTINCT …)` give a list or a map
+     * ([groupsContainers], [containersKeyed]): those are plain SQL, its text as a `VARCHAR2` and the SHA-256 of it, which read no
+     * CLOB and call no function the query declares, and so run in a block's queries and a `reduce()`'s function as elsewhere.
+     * Keyed by its JSON there, `[1.0e-200]` was kept once with `[0]` (drivine-cypher-spec#587).
      */
     private val asJson get() = procedural || folding
 
@@ -1096,10 +1101,12 @@ class OracleCypherCompiler(
     /**
      * A group, a `DISTINCT` and `count(DISTINCT …)` key a list or a map that may hold a number by its numbers' values, as a `UNION`
      * and `collect(DISTINCT …)` do ([containerKeys]): grouped by its JSON, which Oracle compares through a decimal `NUMBER`,
-     * `[1.0e-200]` was one group with `[0]`, and `{a: 1.0e200}` with `{a: -1.0e200}` (drivine-cypher-spec#587). Not in a
-     * statement that writes, nor in the step of a `reduce()` ([asJson]), which key such values by their JSON, as before.
+     * `[1.0e-200]` was one group with `[0]`, and `{a: 1.0e200}` with `{a: -1.0e200}` (drivine-cypher-spec#587). In a statement
+     * that writes and in the step of a `reduce()` too, which compare values as JSON ([asJson]): the keys are plain SQL, which a
+     * block's queries and a `reduce()`'s function run, and read no CLOB. Keyed by their JSON there, as they were, `[1.0e-200]`
+     * was still kept once with `[0]` (drivine-cypher-spec#587).
      */
-    override val groupsContainers get() = !asJson
+    override val groupsContainers get() = true
 
     /** The names of the sources [containerKeyView] made, whose `v` a group of a list or a map reads ([groupedContainer]). */
     override val viewsContainerKeys get() = groupsContainers
@@ -1217,10 +1224,10 @@ class OracleCypherCompiler(
 
     /**
      * Of each of [items] items, whether it is keyed as a list or a map by its numbers' values ([containerKeys]): where [containers]
-     * says it may be one, but not in a statement that writes, nor in the step of a `reduce()` ([asJson]), which compare such
-     * values as JSON, as before.
+     * says it may be one: in a statement that writes and in the step of a `reduce()` too, as a group keys one there
+     * ([groupsContainers]; drivine-cypher-spec#587).
      */
-    private fun containersKeyed(containers: List<Boolean>, items: Int) = (0 until items).map { i -> !asJson && containers.getOrElse(i) { false } }
+    private fun containersKeyed(containers: List<Boolean>, items: Int) = (0 until items).map { i -> containers.getOrElse(i) { false } }
 
     /**
      * Of a group of rows its [unionKeys] find equal, the first row's, by its place [first], or any where none is seen: of one item,

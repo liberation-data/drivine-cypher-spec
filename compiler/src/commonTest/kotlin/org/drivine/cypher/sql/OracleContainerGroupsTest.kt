@@ -9,8 +9,8 @@ import kotlin.test.assertTrue
  * A group, a `DISTINCT` and `count(DISTINCT …)` on Oracle key a list or a map by its numbers' values, where its JSON, which
  * Oracle compares through a decimal `NUMBER`, kept `[1.0e-200]` once with `[0]` (liberation-data/drivine-cypher-spec#587). One
  * the statement makes is read through its text once, in a view of its own beside the rows; one of a kind it doesn't know is
- * keyed by its text's SHA-256 beside its number keys. A statement that writes and a `reduce()`'s step, and Postgres and SQLite,
- * as before.
+ * keyed by its text's SHA-256 beside its number keys. So too in a statement that writes and in a `reduce()`'s step, whose
+ * keys are plain SQL. Postgres and SQLite as before.
  */
 class OracleContainerGroupsTest {
 
@@ -114,10 +114,55 @@ class OracleContainerGroupsTest {
     }
 
     @Test
-    fun aStatementThatWritesComparesItsListsAsBefore() {
+    fun aStatementThatWritesKeepsItsListsDistinctByTheirTextsHash() {
+        // Keyed by their JSON in a write's block, [1.0e-200] was kept once with [0] (drivine-cypher-spec#587, item 4). A write
+        // keeps its rows' order, so the DISTINCT numbers them and groups a column worked out already: by its text's SHA-256,
+        // and past 32 KB its JSON, with no view.
         val sql = compiler.compile("UNWIND [[1.0e-200], [0]] AS l WITH DISTINCT l CREATE (:X {l: l}) RETURN count(*)", emptyMap()).sql
-        assertFalse(keyView.containsMatchIn(sql) || "STANDARD_HASH" in sql, sql)
+        val keys = groupBy(sql)
+        assertTrue(keys.startsWith("GROUP BY NULLIF(STANDARD_HASH(REGEXP_REPLACE(JSON_SERIALIZE(") && Regex("""ORDERED EXTENDED NULL ON ERROR\) IS NULL THEN q\d+\.c1 END$""").containsMatchIn(keys), sql)
+        assertNoDeclaredKey(sql)
     }
+
+    @Test
+    fun aStatementThatWritesCountsDistinctListsByTheirTextsHash() {
+        val sql = compiler.compile("UNWIND [[1.0e-200], [0], [1], [1.0]] AS l CREATE (:X) RETURN count(DISTINCT l)", emptyMap()).sql
+        assertTrue("count(DISTINCT NULLIF(STANDARD_HASH(REGEXP_REPLACE(JSON_SERIALIZE(" in sql, sql)
+        assertNoDeclaredKey(sql)
+    }
+
+    @Test
+    fun aStatementThatWritesGroupsMapsByTheirKeys() {
+        val sql = compiler.compile("UNWIND [1.0e200, -1.0e200, 1, 1.0] AS x CREATE (:X) WITH {a: x} AS m, count(*) AS c RETURN c ORDER BY c", emptyMap()).sql
+        val gk = view(sql)
+        assertTrue(sql.lines().any { it.trim().startsWith("GROUP BY CASE WHEN LENGTHB($gk.t) <= 4000") }, sql)
+        assertNoDeclaredKey(sql)
+    }
+
+    @Test
+    fun aStatementThatWritesKeysItsListsInAUnionAndCollectDistinct() {
+        for (cypher in listOf(
+            "CREATE (:X) WITH 1 AS one CALL { UNWIND [[1.0e-200], [0]] AS l RETURN l UNION RETURN [0] AS l } RETURN count(*)",
+            "UNWIND [[1.0e-200], [0]] AS l CREATE (:X) RETURN collect(DISTINCT l) AS ls",
+        )) {
+            val sql = compiler.compile(cypher, emptyMap()).sql
+            assertTrue("ORDERED EXTENDED" in sql && "'SHA256'" in sql, "$cypher: $sql")
+            assertNoDeclaredKey(sql)
+        }
+    }
+
+    @Test
+    fun theStepOfAReduceKeepsItsListsDistinctByTheirKeys() {
+        // A COUNT { … } in the step is a query of the reduce()'s own function (folding), whose DISTINCT kept [1.0e-200] once
+        // with [0] by its JSON.
+        val sql = compiler.compile("RETURN reduce(s = 0, x IN [1] | s + COUNT { UNWIND [[1.0e-200], [0]] AS l WITH DISTINCT l RETURN l }) AS r", emptyMap()).sql
+        val function = sql.substringAfter("FUNCTION cy_f").substringBefore("\nEND;")
+        val gk = view(function)
+        assertTrue("CASE WHEN LENGTHB($gk.t) <= 4000" in function && "SELECT DISTINCT" !in function, sql)
+    }
+
+    /** No key of a declared function: a write's block calls none of the query's from its SQL. */
+    private fun assertNoDeclaredKey(sql: String) = assertFalse("cy_list_key(" in sql || "FUNCTION " in sql, sql)
 
     @Test
     fun postgresAndSqliteGroupAListAsBefore() {
