@@ -68,6 +68,17 @@ class IntegerFloatPastExactEqualityTest {
         assertFalse(exact(text), text)
     }
 
+    /**
+     * Beside the index's `IN`, the two exact integers equal, which Postgres joins two tables by, hashed or merged: of the `IN`
+     * alone it could do neither, and `MATCH (a:T), (b:U) WHERE a.k = b.k` took 174 s over 10,000 nodes each, in a nested loop.
+     */
+    @Test
+    fun postgresJoinsTwoPropertiesByTheirExactIntegers() {
+        val sql = postgres("MATCH (a:T), (b:U) WHERE a.k = b.k RETURN count(*)")
+        val conjunct = Regex("\\(\\(n1\\.props -> 'k'\\) IN \\(\\(n2\\.props -> 'k'\\), .*?\\) AND (CASE WHEN jsonb_typeof\\(\\(n1\\.props -> 'k'\\)\\) = 'number' .*?) = (CASE WHEN jsonb_typeof\\(\\(n2\\.props -> 'k'\\)\\) = 'number' .*?)\\) AND ", RegexOption.DOT_MATCHES_ALL)
+        assertTrue(conjunct.containsMatchIn(sql), sql)
+    }
+
     /** Where neither side can be a whole number past 2^53, `jsonb`'s own `=` is Cypher's, and is kept. */
     @Test
     fun postgresKeepsJsonEqualityWhereNoNumberPast2To53IsCompared() {

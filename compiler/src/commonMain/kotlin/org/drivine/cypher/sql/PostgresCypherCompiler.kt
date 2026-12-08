@@ -323,9 +323,17 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
      * which the index answers for each row where a `CASE` around the comparison is not (#617): it holds wherever the comparison
      * does, as `jsonb`'s equality is the comparison's but for a whole number past 2^53 beside a float ([exactJson]), `1` equal
      * to `1.0` and `[1]` to `[1.0]`, and leaves the comparison to say where either is null.
+     *
+     * Where it may be a number, beside the `IN` the two [exactJson]s equal, which Postgres hashes or sorts to join two tables
+     * by, as it did `=` of the two: of the `IN`, whose second side is worked out of the other row's value, it can do neither,
+     * and `MATCH (a:T), (b:U) WHERE a.k = b.k` over 10,000 nodes each took 174 s in a nested loop, where it took 0.014 s
+     * merged (drivine-cypher-spec#595). Not to be taken away as redundant: the `IN` is for the index, this for the join.
      */
     override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean, numbers: Boolean): String? =
-        SqlText.arrowRead(property)?.let { if (!numbers) "$property = $value" else shared(value) { (v) -> "$property IN ($v, ${otherSpelling(v)})" } }
+        SqlText.arrowRead(property)?.let {
+            if (!numbers) "$property = $value"
+            else shared(value) { (v) -> "($property IN ($v, ${otherSpelling(v)}) AND ${exactJson(property)} = ${exactJson(v)})" }
+        }
 
     /** The JSON [json]'s text, where it is a text: a property's read with `->>`, which costs less than `#>>`. */
     private fun textOf(json: String) = SqlText.arrowRead(json)?.let { (props, key) -> PostgresSql.propertyText(props, key) } ?: "($json #>> '{}')"
