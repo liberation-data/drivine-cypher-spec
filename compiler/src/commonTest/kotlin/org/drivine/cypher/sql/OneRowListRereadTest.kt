@@ -11,8 +11,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * On Postgres, and on Oracle by keys ([oracleComparesTheItemsReadAgainByKeys]), `x IN list` in a `WHERE`, of a list a `WITH` of one row binds, reads the list again from that `WITH`'s own
- * query, apart from the row, so Postgres joins its items to the rows once, as a hashed semi-join: read beside the row, it
+ * On Postgres, and on Oracle by keys ([oracleComparesTheItemsReadAgainByKeys]), `x IN list` in a `WHERE`, of a list a
+ * `WITH` of one row binds, reads the list again from that `WITH`'s own query, apart from the row, so Postgres joins its items to the rows once, as a hashed semi-join: read beside the row, it
  * unnested the list again for each row, and `MATCH (n:T) WITH collect(n.k) AS ks MATCH (m:T) WHERE m.k IN ks` took 14.8 s
  * over 10,000 nodes, and 0.02 s read again (drivine-cypher-spec#528). The comparison is the one it was; only where the list is
  * read from changes, and only where the `WITH`'s query gives the same one row each time it is read: queries.yaml's
@@ -122,6 +122,12 @@ class OneRowListRereadTest {
         // The one item every list, map and NaN matches, and the row's own list read for them alone.
         assertTrue(keyed.contains("UNION ALL SELECT 'h', 0D, 0, '0' FROM DUAL) rk WHERE rk.k = "), sql)
         assertTrue(Regex("<> 'h' OR EXISTS \\(.*JSON_TABLE\\(w3\\.c1, ").containsMatchIn(keyed), sql)
+        // The EXISTS beside it reads the row's own list as an alias of its own, and compares only that alias's items.
+        val beside = keyed.substring(keyed.indexOf("<> 'h' OR EXISTS"))
+        val itemAlias = Regex("JSON_TABLE\\(w3\\.c1, [^)]*\\)\\) (i\\d+) WHERE").find(beside)?.groupValues?.get(1)
+        assertTrue(itemAlias != null, beside)
+        assertFalse(keyed.substring(0, keyed.indexOf("<> 'h' OR EXISTS")).contains("$itemAlias."), keyed)
+        assertFalse(Regex("\\brk\\.|\\bw[0-9]+\\.").findAll(beside).any { !it.value.startsWith("w3") }, beside)
         // The keys alone join the items to the row, each read of one side: no subquery the row's keys are read from, and not
         // the row's list, which the EXISTS beside it alone reads.
         val join = keyed.substring(keyed.indexOf(") rk WHERE "), keyed.indexOf(" AND (CASE WHEN"))
