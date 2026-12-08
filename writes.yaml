@@ -6268,6 +6268,9 @@ cases:
       - cypher: "MATCH (n:CyWrite) WITH n.l AS l, count(*) AS c ORDER BY l[0] RETURN collect(l[0]) AS ks"
         note: "In a WITH, its order kept by collect()"
         rows: [[-1.0e200, 0, 1.0e-200, 1.0e200]]
+      - cypher: "MATCH (a:CyWrite)-[*0..1]-(b) WHERE a.i = 1 CALL (a) { MATCH (n:CyWrite) WHERE n.i >= a.i RETURN n.l AS l, count(*) AS c ORDER BY l[0] LIMIT 1 } RETURN l, c"
+        note: "In a CALL beside a walk of a variable length"
+        rows: [[[-1.0e200], 1]]
 
   - name: "#309's remaining paths: a number past a decimal's range in a list or a map"
     description: "A list or a map holding such a double is equal only to one holding that double, and a list is ordered and sorted by it, as Neo4j does: written, stored or given, in IN and beside a null (drivine-cypher-spec#315). On Oracle a statement that writes, and the step of a reduce(), call no function the query declares: there two such lists are compared by the store's function, which compares their numbers as Cypher does (#537)."
