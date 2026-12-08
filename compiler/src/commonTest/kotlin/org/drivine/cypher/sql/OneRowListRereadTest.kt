@@ -94,6 +94,9 @@ class OneRowListRereadTest {
             "MATCH p = shortestPath((a:T)-[*]-(b:U)) WITH collect(nodes(p)[1].k) AS ks MATCH (m:T) WHERE m.k IN ks RETURN m.k",
             // A statement that writes.
             "MATCH (n:T) WITH collect(n.k) AS ks MATCH (m:T) WHERE m.k IN ks SET m.hit = true",
+            // A write before the WITH: its query is not read again, as it would make again what it made.
+            "CREATE (x:T {k: 1}) WITH collect(x.k) AS ks MATCH (m:T) WHERE m.k IN ks RETURN m.k",
+            "MATCH (n:T) SET n.z = 1 WITH collect(n.k) AS ks MATCH (m:T) WHERE m.k IN ks RETURN m.k",
             // A list that is the row's, not a WITH's column: a property, and one passed on by a WITH of many rows.
             "MATCH (n:T) WITH collect(n.k) AS ks MATCH (m:T) WITH m, ks MATCH (o:T) WHERE o.k IN ks RETURN o.k",
         )) assertFalse(reread(sql(cypher)), "$cypher\n${sql(cypher)}")
