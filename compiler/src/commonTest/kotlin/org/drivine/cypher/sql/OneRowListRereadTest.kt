@@ -53,6 +53,16 @@ class OneRowListRereadTest {
         )) assertTrue(reread(sql(cypher)), cypher)
     }
 
+    /** A parameter the `WITH`'s query reads is read twice by name, bound once, and a `WITH DISTINCT` of its one row is still one. */
+    @Test
+    fun aParameterTheWithReadsIsBoundOnceWhereItsQueryIsReadTwice() {
+        val cypher = "MATCH (n:T) WHERE n.g = \$g WITH DISTINCT collect(n.k) AS ks MATCH (m:T) WHERE m.k IN ks RETURN m.k"
+        val compiled = CypherCompiler.compile(Store.POSTGRES, GraphOptions("g"), cypher, mapOf("g" to 1)) as Compiled
+        assertTrue(reread(compiled.sql), compiled.sql)
+        assertEquals(2, Regex("\\\$\\w*g\\b").findAll(compiled.sql).count(), compiled.sql)
+        assertEquals(1, compiled.parameters.size, compiled.parameters.toString())
+    }
+
     /** A `WITH` of one row for each row a subquery is read for reads that row again where its list is read again: so does its query. */
     @Test
     fun aWithInASubqueryIsReadAgainForTheRowItIsReadFor() {
