@@ -6247,6 +6247,28 @@ cases:
         except: [oracle]
         rows: [2]
 
+  - name: "#597: an order of a value worked out after a group or DISTINCT, by its numbers' values"
+    description: "An order term worked out of a group's or a DISTINCT's items, of a kind the statement doesn't know, sorts a number past a decimal's range by its value, as Neo4j does: an item of a stored list after count(*), a key of a map after DISTINCT, and arithmetic over an item after count(*). Oracle sorted such a value by its JSON alone, compared through a decimal NUMBER, and put [1.0e200] before [1.0e-200] and [0] (drivine-cypher-spec#597)."
+    steps:
+      - cypher: "CREATE (:CyWrite {i: 1, k: 1.0e-200, l: [1.0e-200]}), (:CyWrite {i: 2, k: 0, l: [0]}), (:CyWrite {i: 3, k: 1.0e200, l: [1.0e200]}), (:CyWrite {i: 4, k: -1.0e200, l: [-1.0e200]}), (:CyWrite {i: 5, k: 1.0e-200, l: [1.0e-200]})"
+        rows: []
+      - cypher: "MATCH (n:CyWrite) RETURN n.l AS l, count(*) AS c ORDER BY l[0]"
+        note: "An item of a stored list, after a group"
+        rows: [[[-1.0e200], 1], [[0], 1], [[1.0e-200], 2], [[1.0e200], 1]]
+      - cypher: "MATCH (n:CyWrite) RETURN n.l AS l, count(*) AS c ORDER BY l[0] DESC"
+        rows: [[[1.0e200], 1], [[1.0e-200], 2], [[0], 1], [[-1.0e200], 1]]
+      - cypher: "MATCH (n:CyWrite) RETURN DISTINCT {a: n.k} AS m ORDER BY m.a"
+        note: "A key of a map, after DISTINCT"
+        rows: [{a: -1.0e200}, {a: 0}, {a: 1.0e-200}, {a: 1.0e200}]
+      - cypher: "MATCH (n:CyWrite) RETURN DISTINCT {a: n.k} AS m ORDER BY m.a DESC"
+        rows: [{a: 1.0e200}, {a: 1.0e-200}, {a: 0}, {a: -1.0e200}]
+      - cypher: "MATCH (n:CyWrite) RETURN n.k AS k, count(*) AS c ORDER BY k * 2"
+        note: "Arithmetic over an item, after a group"
+        rows: [[-1.0e200, 1], [0, 1], [1.0e-200, 2], [1.0e200, 1]]
+      - cypher: "MATCH (n:CyWrite) WITH n.l AS l, count(*) AS c ORDER BY l[0] RETURN collect(l[0]) AS ks"
+        note: "In a WITH, its order kept by collect()"
+        rows: [[-1.0e200, 0, 1.0e-200, 1.0e200]]
+
   - name: "#309's remaining paths: a number past a decimal's range in a list or a map"
     description: "A list or a map holding such a double is equal only to one holding that double, and a list is ordered and sorted by it, as Neo4j does: written, stored or given, in IN and beside a null (drivine-cypher-spec#315). On Oracle a statement that writes, and the step of a reduce(), call no function the query declares: there two such lists are compared by the store's function, which compares their numbers as Cypher does (#537)."
     steps:

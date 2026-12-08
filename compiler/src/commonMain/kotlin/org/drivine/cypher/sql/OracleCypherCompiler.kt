@@ -1104,6 +1104,18 @@ class OracleCypherCompiler(
     /** The names of the sources [containerKeyView] made, whose `v` a group of a list or a map reads ([groupedContainer]). */
     override val viewsContainerKeys get() = groupsContainers
 
+    /**
+     * A value an order term works out after a group or a `DISTINCT` that may be a number, long or worked out by a subquery, is
+     * worked out once for each row in a query of its own that Oracle merges into none (`NO_MERGE`), and sorted by that column
+     * and the number keys read of it ([numberKeys]), as an item carried out is: sorted by its JSON alone, which Oracle compares
+     * through a decimal `NUMBER`, `ORDER BY l[0]` after `count(*)` put 1e200 before 1e-200 and 0, where its keys, read of the
+     * value itself, would write it out again for each (drivine-cypher-spec#597). In a statement that writes too, whose number
+     * keys sort such a value as they sort an item.
+     */
+    override fun sortValueView(json: String, alias: String) = "LATERAL (SELECT /*+ NO_MERGE */ $json AS v FROM DUAL) $alias"
+
+    override val viewsSortValues get() = true
+
     private val keyViews = mutableSetOf<String>()
 
     /**
