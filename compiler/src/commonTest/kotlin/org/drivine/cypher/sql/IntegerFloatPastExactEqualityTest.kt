@@ -111,6 +111,10 @@ class IntegerFloatPastExactEqualityTest {
             // A write compares the two by their exact keys, which key the float 2^63 as Long max (exactOf).
             assertTrue(max.contains(", 'd' || TO_CHAR(9223372036854775808D)") || max.contains("THEN -1 ELSE 0 END"), max)
         }
+        // Nor the float 2^63, which an index holds beside Long max by another key: the statement then reads no index (its hint).
+        val float = compiled("MATCH (n:T {k: \$g}) RETURN n", 9223372036854775808.0)
+        assertFalse(float.contains("OPT_PARAM"), float)
+        assertTrue(compiled("MATCH (n:T {k: \$g}) RETURN n", twoTo60.toDouble()).contains("OPT_PARAM"))
         // Any other integer past 2^53 is the same key as the float of its value, where it has one, and keeps the index's test.
         assertTrue(compiled("MATCH (n:T {k: \$g}) RETURN n", twoTo60).contains("= \$_cyk_g"))
     }
