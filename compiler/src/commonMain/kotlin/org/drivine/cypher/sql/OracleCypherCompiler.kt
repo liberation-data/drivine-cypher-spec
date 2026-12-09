@@ -1246,8 +1246,10 @@ class OracleCypherCompiler(
     private fun containerHash(x: String) = hashOfText(extendedText(x, LONG_TEXT))
 
     /** [containerHash] of a list's or a map's [text], as [extendedText] writes it. */
-    private fun hashOfText(text: String) =
-        "NULLIF(STANDARD_HASH(REGEXP_REPLACE($text, '$EXACT_DOUBLE_MEMBER', '\\1'), 'SHA256'), HEXTORAW('$EMPTY_SHA256'))"
+    private fun hashOfText(text: String) = keyHash("REGEXP_REPLACE($text, '$EXACT_DOUBLE_MEMBER', '\\1')")
+
+    /** The SHA-256 of a list's or a map's key's [text], null where that is null, not the empty text's ([containerHash]). */
+    private fun keyHash(text: String) = "NULLIF(STANDARD_HASH($text, 'SHA256'), HEXTORAW('$EMPTY_SHA256'))"
 
     /**
      * `count(DISTINCT …)` of a list or a map that may hold a number, each counted once by its numbers' values ([containerHash]),
@@ -1271,7 +1273,7 @@ class OracleCypherCompiler(
     override fun containerCountView(json: String, alias: String): String {
         countViews += alias
         val keyed = "${alias}k"
-        return "LATERAL (SELECT /*+ NO_MERGE */ $keyed.v, $keyed.t, NULLIF(STANDARD_HASH($keyed.t, 'SHA256'), HEXTORAW('$EMPTY_SHA256')) AS h " +
+        return "LATERAL (SELECT /*+ NO_MERGE */ $keyed.v, $keyed.t, ${keyHash("$keyed.t")} AS h " +
             "FROM (${keyTexts(json, alias)}) $keyed) $alias"
     }
 
