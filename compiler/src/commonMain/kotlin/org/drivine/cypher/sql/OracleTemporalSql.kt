@@ -33,6 +33,10 @@ class OracleTemporalSql(
 
     /** Oracle holds no date before 4712 BC, as its timestamp is read. */
     override val firstYear = -4711
+
+    /** Oracle counts the days before 15 October 1582 by the Julian calendar: 1582-10-04 is the day before 1582-10-15. */
+    override val julianBefore1583 = true
+
     override fun local(text: String, kind: Temporal) = when (kind) {
         Temporal.DATE -> "TO_TIMESTAMP(${eraOf(text)}, 'SYYYY-MM-DD')"
         Temporal.LOCAL_DATE_TIME -> iso(eraOf(text), "TIMESTAMP")

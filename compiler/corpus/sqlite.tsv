@@ -2534,6 +2534,7 @@
 59030cc5e6fa	b39ea6f4cda42ab2	-	CREATE (:CyTemporal {id: 'a', to: date('2024-03-15')})
 5909e65f05d4	d338524aa30b92c7	-	MATCH (p:Person {name: 'Keanu'})-[r:ACTED_IN]->(:Movie {title: 'The Matrix'}) WITH p, r, collect({x:
 591039200c2d	72d8f3237e1b5267	-	MATCH (p:Person) WITH p AS q, count(*) AS c WHERE size([(q)-->(m1) WHERE size([w2 IN [m1] WHERE p.na
+591a85b8752b	3f8f6a8c0dc38d85	-	UNWIND [[0, 2, 1], [-44, 11, 5], [100, 1, 1], [1500, 10, 3], [1582, 43, 1]] AS p RETURN toString(dat
 591c22c6d46a	88f79c9f61334d93	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS c2 MAT
 593324c3eb7c	541340bed72cf441	-	RETURN [5.0 % 0, 0.0 % 0]
 5948c1943804	7c574fca69b05633	-	WITH [1, 2, 3] AS xs RETURN { whole: 2.0, last: xs[-1], byParam: xs[$i], head: head(xs), joined: xs
@@ -6855,6 +6856,7 @@ f2fee31d9344	f39999d1a578b594	-	MATCH (p:Person) WITH p AS q RETURN q.name AS na
 f301341bd776	2b40930e2a412f2b	-	MATCH (:Person {name: 'Laurence'})-[*]->(b) RETURN coalesce(b.name, b.title) AS n ORDER BY n
 f306c4f20842	75e75291965da967	-	MATCH (a:CyWrite {id: 'a'}) WITH [(a)-[:NEXT]->(m) | m] AS ms FOREACH (m IN ms | SET m.next = true)
 f314de6e067b	a93ea4848608a62e	-	WITH [3.0] AS l RETURN l[0] / 0
+f315d5988709	c1a2007aad31e43a	-	UNWIND [[1500, 60], [1582, 300], [-4, 60]] AS p WITH p, [0, 1000] AS q RETURN [toString(date({year:
 f3176c0c24af	bb7a7edab6fb917e	-	MATCH (p:Person) RETURN p.name, COUNT { MATCH (p)-[:ACTED_IN]->(m) WITH m, count(*) AS k WHERE count
 f31c3cbfc48f	1b0dfa4c6d8eecae	-	MATCH (n:CyWrite) WHERE n.kind <> 'flag' OR NOT n.v RETURN n.i ORDER BY n.i
 f3310e6fb6d8	faee35c3c3ad1394	-	RETURN datetime({year: 2024, week: 3, time: localtime('10:00')})
