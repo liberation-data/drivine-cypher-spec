@@ -2655,6 +2655,14 @@ cases:
       - only: [neo4j]
         cypher: "RETURN CASE WHEN false THEN date('2024-01-01').hour END"
         rows: [null]
+      - note: "A field of null is null, of whatever kind it is made: the SQL stores refuse it, as they know the kind."
+        only: [neo4j]
+        cypher: "RETURN date(null).hour"
+        rows: [null]
+      - only: [neo4j]
+        cypher: "RETURN localtime($p).year"
+        parameters: {p: null}
+        rows: [null]
       - note: "Each field of its own kind is still read, on every store."
         cypher: "RETURN [time('12:31:14.5+01:00').hour, time('12:31:14.5+01:00').offsetMinutes, date('1984-10-11').dayOfQuarter, localdatetime('1984-10-11T12:31:14.5').hour, datetime('1984-10-11T12:31:14.5+01:00').epochSeconds, duration('P1Y2M3DT4H5M6.5S').days]"
         rows: [[12, 60, 11, 12, 466342274, 3]]
