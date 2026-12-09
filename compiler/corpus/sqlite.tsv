@@ -3046,6 +3046,7 @@
 6ba6e00dba88	d8e2bc2749e4c7cb	-	MATCH (n:CyWrite) CREATE (a:CyNew {name: 'x'})-[:CyR]->(m:CyMade {f: n.id}) RETURN [n.id, m.f] ORDER
 6bbc6fb012fc	cf436a55c23b6906	-	WITH {days: 1} AS m RETURN duration(m)
 6bbe17da17c1	28d84a3f73108290	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND COUNT { MATCH (q)-->(m1) CALL (*) { RETURN m1 AS x
+6bc29a869ff9	ec34380f58a80800	-	RETURN [toString(date({year: $y, week: 2})), toString(date({year: $y, ordinalDay: 60})), toString(da
 6bc94094e5fe	54d1c8fcf41ef457	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY COUNT { MATCH (q)-->(m1
 6bd7fbdce582	7d0cb364d60a33cd	-	MATCH (p:Person) WHERE NOT any(x IN [1] WHERE p.born > 1966) RETURN p.name ORDER BY p.name
 6bddaae145aa	28b2bb94b851ba76	-	RETURN COUNT { RETURN [1] AS k UNION RETURN [1.0] AS k }
@@ -5221,6 +5222,7 @@ b92bbeaaff9a	1d781dfcdb1b5b5d	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDE
 b93010b6e476	96c07e78800fa14e	-	CREATE VECTOR INDEX FOR (c:Chunk) ON (c.a, c.b) OPTIONS {indexConfig: {`vector.dimensions`: 3}}
 b9345307b90d	f7efd2b349ba27bb	-	MATCH (m:Movie) WITH m, 'name' AS k WHERE m[k] IS NULL RETURN count(*)
 b93cb3df19b6	5c79938682c847b5	-	MATCH (n:CyWrite) WHERE n.k = 0 RETURN n.i ORDER BY n.i
+b943a3150db6	b86d5532920611ab	-	UNWIND [[0, 2, 1, 12], [5000, 10, 3, 13]] AS p RETURN [toString(localdatetime({year: p[0], week: p[1
 b9481ed0b9bc	d338b637b6907162	-	UNWIND [1, 1, 2] AS i WITH DISTINCT * WHERE count(*) > 1 RETURN i
 b957bdb316cb	aecca16751c14166	-	CREATE (:CyUnique {n: '1'})
 b959ef5ea92c	e6aa4f9a4187fb83	-	MATCH (n:CyWrite {id: 1}) WITH n, [x IN [1, 2] | CASE WHEN x = 2 THEN null ELSE x END] AS l SET n.x
@@ -6866,6 +6868,7 @@ f3310e6fb6d8	faee35c3c3ad1394	-	RETURN datetime({year: 2024, week: 3, time: loca
 f335f8427098	df5199aa756e45fd	-	MATCH (p:Person)-[r:ACTED_IN {role: $role}]->(:Movie {title: 'The Matrix'}) RETURN p.name
 f34387c5e65e	9e181c6144303821	-	MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (m1) { MATCH (z:Movie) WHERE z = m1 RETURN
 f34f0d7e61d5	54d1c8fcf41ef457	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND COUNT { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY
+f35c0604584c	554e48c7b54cd3b0	-	UNWIND [[-43, 1, 60], [1000, 3, 92], [9999, 4, 92]] AS p RETURN [toString(date({year: p[0], quarter:
 f35c8167e027	b6fb55f7a5ad6862	-	MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 MATCH (m1)-->(m2) RETURN EXISTS
 f363c80dea0b	5e902042970a2e2e	-	MATCH (n:CyWrite) FOREACH (i IN [1] | MERGE (a:CyNew {name: 'x'})-[:CyR]->(m:CyMade {f: size([(n)-[:
 f36e6de3a541	0bb356c11788ecf6	-	MATCH (n:CyTemporal) RETURN [n.id, n.d + duration('P1D') IN [n.next], n.next IN [n.d + duration('P1D
