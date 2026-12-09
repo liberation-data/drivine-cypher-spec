@@ -7027,3 +7027,41 @@ cases:
       - only: [neo4j, oracle]
         cypher: "MATCH (a:CyWrite {s: 'a'}), (b:CyWrite {s: 'b'}) WHERE a.k = b.k RETURN a.i, b.i ORDER BY a.i"
         rows: [[1, 21], [2, 22], [3, 23], [4, 24], [6, 26], [7, 27], [9, 29], [11, 31], [12, 32]]
+
+  - name: "A field a stored temporal value's kind has no field of"
+    description: "Where only the row tells a value's temporal kind, as of a stored property, Neo4j fails a field its kind has none of as the statement runs (temporal.yaml, \"A field a temporal value's kind has no field of\"). The SQL stores gave a value, a time's year 1970 and a date's hour 0, and wrote it (liberation-data/drivine4j#968): a statement that writes now fails, and leaves the node as it was. A statement that only reads gives null there, as for a key of another kind the row tells (README.md, \"Known differences\")."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {t: time('12:31Z'), lt: localtime('12:31'), d: date('2024-05-20'), dt: datetime('2024-05-20T10:00Z'), ldt: localdatetime('2024-05-20T10:00'), z: 'kept'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.t.year"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.d.hour"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.ldt.epochSeconds"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.lt.offsetMinutes"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n, n.t AS t SET n.z = t.dayOfQuarter"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - note: "A field of its own kind is written."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = [n.t.hour, n.d.dayOfQuarter, n.dt.epochSeconds] RETURN n.z"
+        rows: [[12, 50, 1716199200]]
+      - note: "A statement that only reads fails on Neo4j, and gives null on the SQL stores."
+        only: [neo4j]
+        cypher: "MATCH (n:CyWrite) RETURN n.t.year"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.t.year, n.d.hour, n.d.epochSeconds, n.lt.offset]"
+        rows: [[null, null, null, null]]
