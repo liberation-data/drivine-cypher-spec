@@ -6446,7 +6446,7 @@ abstract class SqlCypherCompiler(
          */
         private fun numbersTested(
             symbol: String, sides: List<Triple<Value, Expression, String>>, scope: Map<String, Value>, sql: String,
-            truths: List<Boolean> = sides.map { false }, temporals: Boolean = false,
+            truths: List<Boolean> = sides.map { false }, temporals: Boolean = false, message: String = ARITHMETIC_OF_KIND,
         ): String {
             if (!checking) return sql
             // A temporal value the statement makes or is given is tested too where the operator takes none (`-${'$'}d` of a duration).
@@ -6469,7 +6469,7 @@ abstract class SqlCypherCompiler(
                     val first = open.indexOf(true)
                     val last = open.lastIndexOf(true)
                     val named = if (first == last) kindNoun(reads[first]) else "CASE WHEN ${wrong(reads[first], truths[first])} THEN ${kindNoun(reads[first])} ELSE ${kindNoun(reads[last])} END"
-                    "CASE WHEN $test THEN ${failed(failureOf(ARITHMETIC_OF_KIND, "'$symbol of a ' || $named", reads[first]))} ELSE $sql END"
+                    "CASE WHEN $test THEN ${failed(failureOf(message, "'$symbol of a ' || $named", reads[first]))} ELSE $sql END"
                 }
             }
         }
@@ -6491,6 +6491,26 @@ abstract class SqlCypherCompiler(
             NUMERIC_SYMBOLS.getValue(binary.operator), listOf(Triple(left, binary.left, a), Triple(right, binary.right, b)), scope, arithmetic(),
             truths, temporals = binary.operator in TRUTH_TESTED,
         )
+
+        /**
+         * [made], the numeric function [function] (`abs()`, `sign()`, `round()`, `ceil()`, `floor()`, `sqrt()`, `exp()`, `log()`,
+         * `log10()`, the trigonometric functions, `degrees()`, `radians()` or `haversin()`) of [arguments], those at [tested]
+         * tested: in a statement that writes, tested that none whose kind only the row tells is a text, a list, a map, a truth
+         * value or a temporal value while none is null, as Neo4j fails it as it runs, where a SQL store gave null, and a SET
+         * removed the property or a WHERE that asked for null deleted the node (liberation-data/drivine-cypher-spec#607). A
+         * temporal value the statement makes or a parameter gives is tested too, as none of them takes one. Where the statement
+         * only reads, [made] as it was (#453).
+         */
+        private fun numericTested(
+            function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>, made: Value.Json,
+            tested: List<Int> = arguments.indices.toList(),
+        ): Value.Json {
+            if (!checking) return made
+            val sides = tested.filter { it < arguments.size && it < function.arguments.size }
+                .map { Triple(arguments[it], function.arguments[it], comparable(json(arguments[it]))) }
+            if (sides.isEmpty()) return made
+            return made.copy(sql = numbersTested("${function.name}()", sides, scope, made.sql, message = NUMERIC_FUNCTION_OF_KIND))
+        }
 
         /**
          * [sql], `toInteger()`, `toFloat()` or `toBoolean()` ([name]) of [value], written [written] and read [x]: in a statement that
@@ -10101,7 +10121,8 @@ abstract class SqlCypherCompiler(
                 })
                 // A float, as Cypher gives these; round as Java rounds, half up.
                 // The precision is read as a whole number toward zero, as Neo4j reads it: 1.7 places is 1.
-                "round" -> (arguments.firstOrNull() ?: one()).let { rounding -> infinitiesKept(rounding, { comparable(json(rounding)) }) { value ->
+                // In a statement that writes, a value only the row tells is no number fails these, as in Neo4j (drivine-cypher-spec#607).
+                "round" -> numericTested(function, arguments, scope, (arguments.firstOrNull() ?: one()).let { rounding -> infinitiesKept(rounding, { comparable(json(rounding)) }) { value ->
                     when (arguments.size) {
                         3 -> roundingMode(function.arguments[2])?.let { mode ->
                             Value.Json(scalar(float(rounded(value, arguments[1], function.arguments[1]) { n, p -> roundTo(n, p, mode) })))
@@ -10111,15 +10132,15 @@ abstract class SqlCypherCompiler(
                         // one() fails a round() of more than three arguments, as it did before the value was bound.
                         else -> one().let { Value.Json(scalar(float(roundWhole(number(comparable(json(value))))))) }
                     }
-                } }
-                "floor", "ceil" -> Value.Json(scalar(float("${name.uppercase()}(${number(comparable(json(one())))})")))
-                in MATH_FUNCTIONS -> Value.Json(scalar(math(name, listOf(number(comparable(json(one())))))))
-                "atan2" -> if (arguments.size == 2) Value.Json(scalar(math(name, arguments.map { number(comparable(json(it))) })))
+                } }, tested = ROUND_TESTED)
+                "floor", "ceil" -> numericTested(function, arguments, scope, Value.Json(scalar(float("${name.uppercase()}(${number(comparable(json(one())))})"))))
+                in MATH_FUNCTIONS -> numericTested(function, arguments, scope, Value.Json(scalar(math(name, listOf(number(comparable(json(one()))))))))
+                "atan2" -> if (arguments.size == 2) numericTested(function, arguments, scope, Value.Json(scalar(math(name, arguments.map { number(comparable(json(it))) }))))
                     else throw CompilerException("atan2() takes two numbers.")
                 // Java's constants, which Neo4j gives, written as the floats they are.
                 "e", "pi" -> if (arguments.isEmpty()) Value.Json(literalJson(if (name == "e") kotlin.math.E else kotlin.math.PI))
                     else throw CompilerException("${function.name}() takes no argument.")
-                "sign" -> Value.Json(scalar(signOf(number(comparable(json(one()))))))
+                "sign" -> numericTested(function, arguments, scope, Value.Json(scalar(signOf(number(comparable(json(one())))))))
                 "ltrim", "rtrim" -> Value.Json(madeText(comparable(json(one()))) { (t) -> scalar("${name.uppercase()}($t)") }, text = true)
                 "randomuuid" -> if (arguments.isEmpty()) Value.Json(scalar(uuid())) else throw CompilerException("randomUUID() takes no argument.")
                 // A position is counted from 0, as Cypher counts it, and SQL from 1.
@@ -10229,6 +10250,8 @@ abstract class SqlCypherCompiler(
                     }
                     // In a statement that writes, a value only the row tells is of a kind the conversion doesn't take fails it, as in Neo4j (drivine4j#420).
                     val result = written?.let { conversionTested(name, one(), it, argument, scope, made) } ?: made
+                    // abs() of a value only the row tells is no number fails a statement that writes, as in Neo4j (drivine-cypher-spec#607).
+                    if (name == "abs") return numericTested(function, arguments, scope, Value.Json(result))
                     Value.Json(
                         result,
                         temporal = if (taken) itemsOf(one()) else null, anyTyped = taken && (itemAnyTyped(one()) || itemEntriesOf(one()) != null),
@@ -11130,6 +11153,12 @@ abstract class SqlCypherCompiler(
         const val LIST_OF_KIND = "A list is read for its items, as in Neo4j, not a"
 
         /** What `-`, `*`, `/`, `%`, `^` or a negation of a value of another kind than a number fails with as it runs in a statement that writes, before the operator and the kind (drivine4j#420): see numbersTested. */
+        /** What a numeric function, `abs()`, `round()`, `sqrt()` and the rest, of a value of another kind than a number fails with as it runs in a statement that writes, before the function and the kind (liberation-data/drivine-cypher-spec#607): see numericTested. */
+        const val NUMERIC_FUNCTION_OF_KIND = "abs(), sign(), round(), ceil(), floor(), sqrt(), exp(), log(), log10(), the trigonometric functions, degrees(), radians() and haversin() take numbers, as in Neo4j, not"
+
+        /** The arguments of `round()` tested for their kinds in a statement that writes: the value and its precision ([numericTested]). */
+        val ROUND_TESTED = listOf(0, 1)
+
         const val ARITHMETIC_OF_KIND = "Arithmetic takes numbers, and a temporal value where Cypher has arithmetic of it, as in Neo4j, not"
 
         /** What `toInteger()`, `toFloat()` or `toBoolean()` of a value of a kind it doesn't take fails with as it runs in a statement that writes, before the function and the kind (drivine4j#420): see conversionTested. */
@@ -11154,7 +11183,8 @@ abstract class SqlCypherCompiler(
         const val KIND_ONLY_THE_ROW_TELLS = "A value is of a kind Neo4j fails the statement for, which only the row tells, so the statement writes nothing: " +
             "a condition that is no truth value, an index or a key of another kind, a value read as a list that is none, a truth value beside a number " +
             "in arithmetic, a temporal value of a list, a number or a truth value, temporal arithmetic Cypher has none of, arithmetic of a value that is no number, " +
-            "or toInteger(), toFloat() or toBoolean() of a kind it doesn't take (drivine-cypher-spec#493, #455, drivine4j#420)."
+            "toInteger(), toFloat() or toBoolean() of a kind it doesn't take, or a numeric function, abs(), round(), sqrt() and the rest, of a value that is no number " +
+            "(drivine-cypher-spec#493, #455, #607, drivine4j#420)."
 
         /** What a list read by a text fails with, before its kind: see mapEntry. */
         const val TEXT_INDEX_OF_LIST = "A list is indexed by an integer, as in Neo4j, not a"
