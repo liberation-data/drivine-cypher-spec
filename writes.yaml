@@ -6825,7 +6825,7 @@ cases:
         rows: [2]
 
   - name: "#587: groups, DISTINCT and count(DISTINCT) of lists and maps by their numbers' values"
-    description: "A group, DISTINCT and count(DISTINCT …) keep a list or a map holding a double past a decimal's range apart from one holding 0 or the double's negation, and one holding 1 once with one holding 1.0, as Neo4j does: made in the statement, stored, of a kind the statement doesn't know, and a list past 4,000 bytes of text. A DISTINCT in an order seen keeps the first of each. Oracle's JSON, compared through a decimal NUMBER, kept [1.0e-200] once with [0], and {a: 1.0e200} with {a: -1.0e200} (drivine-cypher-spec#587). On Oracle a list holding a whole float from 2^53 is still kept apart from one holding the integer equal to it, as in a UNION (drivine-cypher-spec#582), and a statement that writes keys such values by their JSON, as before: those steps run on the other stores."
+    description: "A group, DISTINCT and count(DISTINCT …) keep a list or a map holding a double past a decimal's range apart from one holding 0 or the double's negation, and one holding 1 once with one holding 1.0, as Neo4j does: made in the statement, stored, of a kind the statement doesn't know, and a list past 4,000 bytes of text. A DISTINCT in an order seen keeps the first of each. Oracle's JSON, compared through a decimal NUMBER, kept [1.0e-200] once with [0], and {a: 1.0e200} with {a: -1.0e200} (drivine-cypher-spec#587). On Oracle a list holding a whole float from 2^53 is still kept apart from one holding the integer equal to it, as in a UNION (drivine-cypher-spec#582): that step runs on the other stores. A statement that writes, and the step of a reduce(), key them so too, and a group beside a variable-length walk."
     steps:
       - cypher: "UNWIND [[1.0e-200], [0], [1], [1.0], [1.0e200], [-1.0e200]] AS l WITH l, count(*) AS c RETURN count(*)"
         note: "Lists made in the statement, grouped"
@@ -6875,10 +6875,26 @@ cases:
       - cypher: "CALL { UNWIND [[1.0e-200], [0], [1.0e-200]] AS l RETURN l UNION RETURN [1] AS l } RETURN count(*)"
         note: "A part of a UNION in CALL { … } keeps its lists apart by their numbers' values"
         rows: [3]
+      - cypher: "MATCH (a:CyWrite {i: 1}), (b:CyWrite {i: 2}) CREATE (a)-[:CyNext]->(b)"
+        rows: []
+      - cypher: "MATCH (a:CyWrite)-[*0..1]-(b) WHERE a.i <= 5 RETURN [b.k] AS l, count(*) AS c ORDER BY l"
+        note: "A list made of stored values, grouped beside a variable-length walk: each node alone, and the two the relationship joins each beside the other"
+        rows: [[[-1.0e200], 1], [[0], 2], [[1.0e-200], 3], [[1.0e200], 1]]
       - cypher: "UNWIND [[1.0e-200], [0]] AS l WITH DISTINCT l CREATE (:CyKept {l: l}) RETURN count(*)"
-        note: "In a statement that writes. On Oracle, it keys such values by their JSON, as before"
-        except: [oracle]
+        note: "In a statement that writes, which Oracle had kept by their JSON, as one (drivine-cypher-spec#587)"
         rows: [2]
+      - cypher: "UNWIND [[1.0e-200], [0], [1], [1.0]] AS l CREATE (:CyCounted) RETURN count(DISTINCT l)"
+        note: "count(DISTINCT …) in a statement that writes"
+        rows: [3]
+      - cypher: "UNWIND [1.0e200, -1.0e200, 1, 1.0] AS x CREATE (:CyGrouped) WITH {a: x} AS m, count(*) AS c RETURN c ORDER BY c"
+        note: "Maps grouped in a statement that writes"
+        rows: [1, 1, 2]
+      - cypher: "RETURN reduce(s = 0, x IN [1] | s + COUNT { UNWIND [[1.0e-200], [0], [1], [1.0]] AS l WITH DISTINCT l RETURN l })"
+        note: "A DISTINCT in the step of a reduce(), a query of the step's own"
+        rows: [3]
+      - cypher: "MATCH (n:CyWrite) WHERE n.i <= 5 SET n.z = 1 RETURN count(DISTINCT n.l)"
+        note: "count(DISTINCT …) of a stored list, of a kind the statement doesn't know, in a statement that writes"
+        rows: [4]
 
   - name: "#597: an order of a value worked out after a group or DISTINCT, by its numbers' values"
     description: "An order term worked out of a group's or a DISTINCT's items, of a kind the statement doesn't know, sorts a number past a decimal's range by its value, as Neo4j does: an item of a stored list after count(*), a key of a map after DISTINCT, and arithmetic over an item after count(*). Oracle sorted such a value by its JSON alone, compared through a decimal NUMBER, and put [1.0e200] before [1.0e-200] and [0] (drivine-cypher-spec#597)."

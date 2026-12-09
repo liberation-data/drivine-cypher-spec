@@ -1750,12 +1750,21 @@ the change that syncs the tag bringing it: the next is `host.yaml`, the host fun
   nearer 0 than 1e-130 or past 1e126, so `[1.0e-200] = [0]` is true.
 - On Oracle, a number alone is compared by its value (#547). A `UNION` (in `CALL { … }` and `COUNT { … }` too) and
   `collect(DISTINCT …)` (#582), and a group, `DISTINCT` and `count(DISTINCT …)` (#587), key a list or a map by its
-  numbers' values, in SQL, no function declared: by its text as `JSON_SERIALIZE(… ORDERED EXTENDED)` writes it, a
-  map's keys in order, each double that Oracle writes exactly (every one below 2^53 in magnitude) written as the number it
-  is, its SHA-256 past 4,000 bytes. Gaps are left there: a list or a map whose text, each double still written as
-  `{"$numberDouble":…}`, is past 32,767 bytes is compared as JSON, as before: Oracle refuses that past about 32 KB
-  (ORA-40180), and a list of 2,000 floats is kept apart from the list of the integers equal to them, whose text is
-  shorter; a whole float from 2^53 stays written as a double, as
-  Oracle writes some of them inexactly (the float 2^53 as 9007199254740993), so `[9007199254740992]` is kept apart from
-  `[9007199254740992.0]`, where Neo4j keeps one (`writes.yaml`, "#547's UNION and collect(DISTINCT)", those steps
-  `except: [oracle]`); and a statement that writes, and the step of a `reduce()`, key such values by their JSON, as before.
+  numbers' values, in SQL, no function declared, in a statement that writes and the step of a `reduce()` too: by its
+  text as `JSON_SERIALIZE(… ORDERED EXTENDED)` writes it, a map's keys in order, each double that Oracle writes exactly (every one below 2^53 in magnitude) written as the number it
+  is, its SHA-256 past 4,000 bytes. Gaps are left there:
+  - A list or a map whose text, each double still written as `{"$numberDouble":…}`, is past 32,767 bytes is compared
+    as JSON, as before. Two such values together fail the statement: Oracle refuses to group or sort JSON past about
+    32 KB (ORA-40180). One beside an equal value whose text is shorter is kept apart from it with no error, a wrong
+    answer: a list of 2,000 floats is kept apart from the list of the integers equal to them.
+  - A whole float from 2^53 stays written as a double, as Oracle writes some of them inexactly (the float 2^53 as
+    9007199254740993), so `[9007199254740992]` is kept apart from `[9007199254740992.0]`, where Neo4j keeps one
+    (`writes.yaml`, "#547's UNION and collect(DISTINCT)", those steps `except: [oracle]`). A list or a map of a kind
+    the statement doesn't know, as a property may hold, will stay so: its key is worked out inline, where keying it
+    by its numbers' values would need a view beside every row, scalars included (#587).
+- On Oracle, an order by a list or a map of a kind the statement doesn't know, as a property may hold, sorts it as
+  `JSON` sorts it, not as Cypher sorts lists: a null item first, a number before a text, a number past a decimal's
+  range out of its place. A list the statement makes, outside a statement that writes (its block sorts a list as `JSON` does), and an item
+  read out of a list or a map of either kind (#597), sort as Neo4j sorts them.
+  Keying such a value as a list cost every order by a value of an open kind 30% to 45% more on Oracle, scalars
+  included, so it is left so (#600).

@@ -10,7 +10,8 @@ import kotlin.test.assertTrue
  * double and exact key, not led by its JSON, which Oracle compares through a decimal `NUMBER` and so kept the integer 2^53 apart
  * from the float 2^53; the value given worked out of its group's first row, no JSON aggregated (liberation-data/drivine-cypher-spec#547).
  * A list or a map is keyed by its text with each double Oracle writes exactly unwrapped, its rows numbered and each group's
- * first kept as it is, where its JSON kept `[1.0e-200]` once with `[0]` (drivine-cypher-spec#582). Postgres and SQLite as before.
+ * first kept as it is, where its JSON kept `[1.0e-200]` once with `[0]` (drivine-cypher-spec#582), in a statement that writes too
+ * (drivine-cypher-spec#587). Postgres and SQLite as before.
  */
 class OracleUnionValueKeysTest {
 
@@ -239,10 +240,12 @@ class OracleUnionValueKeysTest {
     }
 
     @Test
-    fun aStatementThatWritesComparesAListOrAMapAsJsonAsBefore() {
-        // Its block compares such values as JSON, as it does elsewhere ([asJson]).
+    fun aStatementThatWritesKeysAListOrAMapByItsTextAsElsewhere() {
+        // Moved by drivine-cypher-spec#587 (item 4): its block's queries key such values by their text too, plain SQL, where
+        // by their JSON they kept [1.0e-200] once with [0]. No function the query declares, which the block can't call.
         val sql = compiler.compile("CREATE (n:X) WITH n UNWIND [[1.0e-200], [0]] AS l RETURN collect(DISTINCT l)", emptyMap()).sql
-        assertTrue("ROW_NUMBER() OVER (PARTITION BY e.item ORDER BY e.item_no)" in sql && "ORDERED EXTENDED" !in sql, sql)
+        assertTrue("ROW_NUMBER() OVER (PARTITION BY e.item ORDER BY e.item_no)" !in sql && "ORDERED EXTENDED" in sql, sql)
+        assertFalse("cy_list_key(" in sql || "FUNCTION " in sql, sql)
     }
 
     @Test
