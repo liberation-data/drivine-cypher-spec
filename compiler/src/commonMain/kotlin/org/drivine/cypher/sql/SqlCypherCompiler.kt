@@ -4079,7 +4079,7 @@ abstract class SqlCypherCompiler(
                         // One the statement made fails a read of its type once deleted, as Neo4j fails it (drivine4j#970).
                         val made = if (holdsTypes) propertyOf(row, madeKey(variable)) else null
                         val type = if (deleted && holdsTypes) {
-                            "CASE WHEN $e.eid IS NULL AND $made IS NOT NULL THEN ${scalar(failure(DELETED_RELATIONSHIP, idOf(row, key)))} ELSE COALESCE($e.type, ${text(propertyOf(row, typeKey(variable)))}) END"
+                            "CASE WHEN $e.eid IS NULL AND $made IS NOT NULL THEN ${text(failed(failure(DELETED_RELATIONSHIP, idOf(row, key))))} ELSE COALESCE($e.type, ${text(propertyOf(row, typeKey(variable)))}) END"
                         } else "$e.type"
                         select.bind(variable, Value.Relationship(if (deleted) idOf(row, key) else "$e.eid", "$e.src", "$e.dst", type, "$e.props", deletable = deleted, made = made))
                     }
@@ -4727,7 +4727,12 @@ abstract class SqlCypherCompiler(
             patterns(select, listOf(merge.pattern), probingEnds = true)
             val found = select.bound.filterKeys { it !in kinds }
             val before = LinkedHashMap(kinds)
-            val match = listOf("SELECT ${withEntries(ROW, found.map { (variable, value) -> key(variable) to held(value) })} AS item") +
+            // A relationship found holds its type beside it where the statement holds types, as a carried one does, so type() of it
+            // is still its type once deleted (drivine4j#970).
+            val foundEntries = found.flatMap { (variable, value) ->
+                listOf(key(variable) to held(value)) + listOfNotNull((value as? Value.Relationship)?.takeIf { holdsTypes }?.let { typeKey(variable) to scalar(it.type) })
+            }
+            val match = listOf("SELECT ${withEntries(ROW, foundEntries)} AS item") +
                 from(select) + listOfNotNull(select.whereClause())
             let(FOUND, "FALSE")
             loop(MATCHED, match.joinToString("\n"), multiline = true) {
