@@ -132,6 +132,9 @@ class OracleContainerKeyColumnsTest {
             "RETURN COUNT { MATCH (n:K) RETURN [n.k] AS l UNION MATCH (m:K) RETURN [m.k] AS l }",
             "CALL { MATCH (n:K) RETURN [n.k] AS l UNION MATCH (m:K) RETURN [m.k] AS l } RETURN count(*)",
             "CALL { MATCH (n:K) RETURN [n.k] AS l, n.s AS s UNION MATCH (m:K) RETURN [m.k] AS l, m.s AS s } RETURN l, s",
+            // Each query reads a variable of the rows before, through the query its rows are put in.
+            "MATCH (a:K) CALL (a) { MATCH (n:K) WHERE n.s = a.s RETURN [n.k] AS l UNION MATCH (m:K) WHERE m.s = a.s RETURN [m.k] AS l } RETURN l",
+            "MATCH (a:K) RETURN COUNT { MATCH (n:K) WHERE n.s = a.s RETURN [n.k] AS l UNION MATCH (m:K) WHERE m.s = a.s RETURN [m.k] AS l } AS c",
         )) {
             val sql = compiler.compile(cypher, emptyMap()).sql
             val read = partitions(sql)
@@ -165,6 +168,21 @@ class OracleContainerKeyColumnsTest {
         val open = compiler.compile("MATCH (n:K) RETURN n.k AS k UNION MATCH (m:K) RETURN m.k AS k", emptyMap()).sql
         assertFalse(keyView.containsMatchIn(open), open)
         assertTrue(Regex("""JSON_SERIALIZE\(uk\d+\.result RETURNING""").containsMatchIn(open), open)
+    }
+
+    @Test
+    fun aUnionKeysEachItemAsItsKindHasIt() {
+        // A node beside a list: the node by its identity, the list by the view's columns.
+        val node = compiler.compile("MATCH (n:K) RETURN [n.k] AS l, n AS x UNION MATCH (m:K) RETURN [m.k] AS l, m AS x", emptyMap()).sql
+        assertEquals(listOf("u.k1, u.k2, u.k3, u.identity"), partitions(node), node)
+        assertEquals(2, keyView.findAll(node).count(), node)
+        // A list in one query, a value of a kind the statement doesn't know in the other: keyed over the column, with no view.
+        val mixed = compiler.compile("MATCH (n:K) RETURN [n.k] AS l UNION MATCH (m:K) RETURN m.l AS l", emptyMap()).sql
+        assertTrue(partitions(mixed).single().startsWith("u.k1, u.k2") && !keyView.containsMatchIn(mixed), mixed)
+        assertEquals(2, Regex("""JSON_SERIALIZE\((uk\d+)\.result RETURNING""").findAll(mixed).map { it.groupValues[1] }.toSet().size, mixed)
+        // UNION ALL keeps each row, keyed by nothing.
+        val all = compiler.compile("MATCH (n:K) RETURN [n.k] AS l UNION ALL MATCH (m:K) RETURN [m.k] AS l", emptyMap()).sql
+        assertFalse(Regex("""\b(uk|gk)\d+\b""").containsMatchIn(all) || "NO_MERGE" in all, all)
     }
 
     @Test

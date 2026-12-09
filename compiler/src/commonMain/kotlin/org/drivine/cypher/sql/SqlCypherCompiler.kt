@@ -2490,8 +2490,8 @@ abstract class SqlCypherCompiler(
          * text out once for each row ([containerKeyView]). Worked out inside the rows, over the item's value, which Oracle merged
          * into each key, a key built the list's JSON again at each mention, and a `UNION` of 250,000 lists took three and a half
          * times as long as with its keys written out over its column (drivine-cypher-spec#587). Where the rows' query reads no
-         * source, or reads a variable-length walk, the keys are written out over the result where the rows are numbered, as
-         * before ([Projected.viewable]).
+         * source, or reads a variable-length walk, or an item holds a subquery, the keys are written out over the result where
+         * the rows are numbered, as before ([Projected.viewable]).
          */
         fun keyedRows(columns: String, sql: String, q: String, keys: (x: String, view: (String) -> String?) -> List<Pair<String, String>>): String {
             val x = alias("uk")
@@ -4950,9 +4950,10 @@ abstract class SqlCypherCompiler(
             /** Of a statement's own `RETURN`, whether each item may be a list or a map that holds a number ([mayHoldNumberInside]): see [unionKeys]. */
             val containers: List<Boolean> = emptyList(),
             /**
-             * Whether a `UNION` may work the keys of its rows out of a source of their own joined beside them ([keyedRows]): where
-             * the rows have a source, no variable-length walk among them, and no item holds a subquery, as a sort's view and the
-             * count's are joined ([sortValueView], [countingBeside]).
+             * Whether a `UNION` may work the keys of its rows out of a source of their own joined beside them ([keyedRows]): on a
+             * store that reads a group's keys of a view ([viewsContainerKeys]), where the rows have a source, no variable-length walk
+             * among them, and no item holds a subquery, as a sort's view and the count's are joined ([sortValueView],
+             * [countingBeside]), and not while probing.
              */
             val viewable: Boolean = false,
         )
