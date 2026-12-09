@@ -2007,7 +2007,9 @@ class OracleCypherCompiler(
         readsByPlace = true
         val at = "JSON_VALUE($i, '$' RETURNING NUMBER)"
         val passing = " PASSING CASE WHEN $at < 0 THEN JSON_VALUE($list, '\$.size()' RETURNING NUMBER) + $at ELSE $at END AS \"i\""
-        if (items != null) "JSON_QUERY($list, '\$[\$i]'$passing RETURNING JSON)" else listItem(list, "'\$[\$i]'", passing)
+        // Strict: a lax `$[0]` of a map, or of any value no list, is that value, where Postgres and SQLite read none; in strict
+        // mode it is an error, and null by the default NULL ON ERROR (drivine4j#698). A number past the list's end is null in both.
+        if (items != null) "JSON_QUERY($list, 'strict \$[\$i]'$passing RETURNING JSON)" else listItem(list, "'strict \$[\$i]'", passing)
     }
 
     /**

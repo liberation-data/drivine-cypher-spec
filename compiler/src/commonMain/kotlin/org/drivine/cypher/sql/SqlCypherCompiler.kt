@@ -6858,7 +6858,19 @@ abstract class SqlCypherCompiler(
                                 subjectKind == Value.Known.LIST -> unlessNull(TEXT_INDEX_OF_LIST)
                                 else -> mapEntry(map, key)
                             }
-                            "CASE ${typeOf(key)} WHEN 'number' THEN $byNumber WHEN 'string' THEN $byText END"
+                            // A key of another kind, a truth value, a list or a map, fails where neither it nor its subject is
+                            // null, as Neo4j refuses it: by the subject's kind as it runs, where the statement leaves that open
+                            // (drivine4j#698). Of a value no list or map, as before, null; of an item taken out of another value,
+                            // whose kind is left untested (see untested), null too.
+                            val byOther = when {
+                                !tested || untested -> null
+                                subjectKind == Value.Known.MAP -> scalar(failureOf(NUMBER_KEY_OF_MAP, typeOf(key), map))
+                                subjectKind == Value.Known.LIST -> scalar(failureOf(TEXT_INDEX_OF_LIST, typeOf(key), map))
+                                else -> "CASE ${typeOf(map)} WHEN 'object' THEN ${scalar(failureOf(NUMBER_KEY_OF_MAP, typeOf(key), map))} " +
+                                    "WHEN 'array' THEN ${scalar(failureOf(TEXT_INDEX_OF_LIST, typeOf(key), map))} END"
+                            }
+                            val otherwise = byOther?.let { " ELSE CASE WHEN NOT ${isJsonNull(key)} AND NOT ${isJsonNull(map)} THEN $it END" }.orEmpty()
+                            "CASE ${typeOf(key)} WHEN 'number' THEN $byNumber WHEN 'string' THEN $byText$otherwise END"
                         }
                         // In a statement that writes, an index or a key of another kind than its subject takes fails it, as in Neo4j (#493):
                         // read as one of no tested kind, beside the test.
