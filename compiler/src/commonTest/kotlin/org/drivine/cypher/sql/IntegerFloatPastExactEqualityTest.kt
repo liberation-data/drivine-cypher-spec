@@ -102,6 +102,23 @@ class IntegerFloatPastExactEqualityTest {
      * finds equal to it, so a MERGE of the one would make a node beside the other's.
      */
     @Test
+    fun oracleTestsEitherIndexKeyOfLongMaxAndTheFloat2To63ForARowsValue() {
+        val indexed = GraphOptions("g", indexedProperties = setOf("T" to "k"))
+        fun compiled(cypher: String) = when (val it = CypherCompiler.compile(Store.ORACLE, indexed, cypher, mapOf("ks" to listOf(1L)))) {
+            is Compiled -> it.sql
+            else -> error("$cypher: $it")
+        }
+        // A row's value is known only as the statement runs: its index test takes the other key too (#603).
+        val other = "WHEN '9223372036854775807' THEN 'd' || TO_CHAR(9223372036854775808D) WHEN 'd' || TO_CHAR(9223372036854775808D) THEN '9223372036854775807' END"
+        // A pattern's properties are what an index is read for: a MERGE's lookup, in PL/SQL, and a WHERE read none, and
+        // their comparison alone finds the two.
+        val sql = compiled("UNWIND \$ks AS k MATCH (n:T {k: k}) RETURN n")
+        assertTrue(sql.contains(other), sql)
+        // A text the row holds is no number, and its index test takes its key alone.
+        assertFalse(compiled("UNWIND ['a'] AS k WITH toString(k) AS k MATCH (n:T {k: k}) RETURN n").contains(other))
+    }
+
+    @Test
     fun oracleTestsNoIndexKeyOfLongMax() {
         val indexed = GraphOptions("g", indexedProperties = setOf("T" to "k"))
         fun compiled(cypher: String, g: Any) = (CypherCompiler.compile(Store.ORACLE, indexed, cypher, mapOf("g" to g)) as Compiled).sql
