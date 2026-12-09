@@ -17,7 +17,7 @@ class OracleContainerGroupsTest {
     private val compiler = OracleCypherCompiler("g", true, true, emptySet())
 
     /** The view a group reads a list's or a map's keys from, and its name. */
-    private val keyView = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)u\.v, CASE WHEN REGEXP_LIKE\(\1u\.u, """)
+    private val keyView = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)u\.v, CASE WHEN LENGTHB\(\1u\.u\) >= 16 AND """)
 
     private fun view(sql: String) = keyView.find(sql)?.groupValues?.get(1) ?: error("No key view in $sql")
 

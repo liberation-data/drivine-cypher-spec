@@ -1182,8 +1182,8 @@ class OracleCypherCompiler(
      * it is exactly a double is worked out exactly: the double `TO_BINARY_DOUBLE` makes of it, by halves at 2^32
      * ([OracleSql.wholeNumber]), equal to the integer, a `NUMBER`; not by `CAST` or `TO_CHAR` of the double, which round to 17
      * digits. Each token is read with `CONNECT BY` and `REGEXP_SUBSTR`, and the text put back by `LISTAGG`, so it costs only
-     * a text with 16 digits in a row that are no fraction's ([LONG_DIGITS]), which one regular expression's test tells; any
-     * other is as it was. Where a token is written so and the text would be past the 4,000 bytes `LISTAGG` gives
+     * a text with 16 digits in a row that are no fraction's ([LONG_DIGITS]), which one regular expression's test tells, after
+     * its length and a `TRANSLATE` of its digits, which cost less, have found it may hold such a run; any other is as it was. Where a token is written so and the text would be past the 4,000 bytes `LISTAGG` gives
      * ([SHORT_TEXT], `MAX_STRING_SIZE = STANDARD`), null: the value is then keyed by its JSON, as one past 32,767 bytes is
      * ([containerKeys]), never by a text cut short; a text with none to write is given as it is, whatever its length.
      */
@@ -1196,13 +1196,16 @@ class OracleCypherCompiler(
         val readQuery = "SELECT /*+ NO_MERGE */ $tokens.lv, $tokens.tk, CASE WHEN REGEXP_LIKE($tokens.tk, '$LONG_INTEGER') THEN TO_NUMBER($tokens.tk) END AS n, " +
             "CASE WHEN REGEXP_LIKE($tokens.tk, '$LONG_INTEGER') THEN TO_BINARY_DOUBLE($tokens.tk) END AS d FROM ($tokenQuery) $tokens"
         // Written as its double where it is that double exactly, from 2^53 up to 2^63 in magnitude.
-        val double = "CASE WHEN ABS($read.n) >= $EXACT_DOUBLES AND ABS($read.n) <= $LONG_BOUND AND ${OracleSql.wholeNumber("$read.d")} = $read.n " +
+        val double = "CASE WHEN ${pastExactDoubles("$read.n")} AND ${OracleSql.wholeNumber("$read.d")} = $read.n " +
             "THEN JSON_SERIALIZE(JSON_SCALAR($read.d) EXTENDED) END"
         val token = "COALESCE($written.w, $written.tk)"
         val put = "SELECT CASE WHEN COUNT($written.w) = 0 THEN $s WHEN SUM(LENGTHB($token)) <= $SHORT_TEXT " +
             "THEN LISTAGG($token ON OVERFLOW TRUNCATE '' WITHOUT COUNT) WITHIN GROUP (ORDER BY $written.lv) END " +
             "FROM (SELECT /*+ NO_MERGE */ $read.lv, $read.tk, $double AS w FROM ($readQuery) $read) $written"
-        return "CASE WHEN REGEXP_LIKE($s, '$LONG_DIGITS') THEN ($put) ELSE $s END"
+        // A text shorter than 16 bytes, or with no 16 digits in a row, skips the regular expression: tested of every row, it alone
+        // made a group of 250,000 lists 42% slower than main, these first tests 2.5% (8% where each text is past 16 bytes).
+        val longDigits = "LENGTHB($s) >= 16 AND INSTR(TRANSLATE($s, '0123456789', '##########'), '################') > 0 AND REGEXP_LIKE($s, '$LONG_DIGITS')"
+        return "CASE WHEN $longDigits THEN ($put) ELSE $s END"
     }
 
     /**
@@ -1247,7 +1250,7 @@ class OracleCypherCompiler(
     /**
      * `count(DISTINCT …)` of a list or a map that may hold a number, each counted once by its numbers' values ([containerHash]),
      * and past 32,767 bytes by its JSON, as before: counted by its JSON, `[1.0e-200]` and `[0]` were one (drivine-cypher-spec#587).
-     * Read of the source [containerCountView] made, where [counted] is its `v`: its hash `h` and its text `e`, worked out there.
+     * Read of the source [containerCountView] made, where [counted] is its `v`: its hash `h` and its key's text `t`, worked out there.
      */
     override fun containerCount(json: String, counted: String): String {
         val view = counted.removeSuffix(".v").takeIf { counted.endsWith(".v") && it in countViews }

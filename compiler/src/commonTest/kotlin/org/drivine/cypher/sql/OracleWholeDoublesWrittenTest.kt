@@ -20,9 +20,13 @@ class OracleWholeDoublesWrittenTest {
 
     private fun oracle(cypher: String) = OracleCypherCompiler("g", true, true, emptySet()).compile(cypher, emptyMap()).sql
 
-    /** The texts [sql] writes integers in as doubles, each by the column it reads: `gk1u.u`, `ku.u`. */
+    /**
+     * The texts [sql] writes integers in as doubles, each by the column it reads: `gk1u.u`, `ku.u`. Each is tested first by its
+     * length and a `TRANSLATE` of its digits, which cost less than the regular expression after them.
+     */
     private fun rewritten(sql: String) =
-        Regex("""CASE WHEN REGEXP_LIKE\((\w+\.u), '\(\^\|\[\^\.0-9\]\)\[0-9\]\{16\}'\) THEN \(SELECT CASE WHEN COUNT\(""").findAll(sql).map { it.groupValues[1] }.toList()
+        Regex("""CASE WHEN LENGTHB\((\w+\.u)\) >= 16 AND INSTR\(TRANSLATE\(\1, '0123456789', '##########'\), '################'\) > 0 """ +
+            """AND REGEXP_LIKE\(\1, '\(\^\|\[\^\.0-9\]\)\[0-9\]\{16\}'\) THEN \(SELECT CASE WHEN COUNT\(""").findAll(sql).map { it.groupValues[1] }.toList()
 
     /** Whether [sql] writes any integer as a double. */
     private fun rewrites(sql: String) = "[0-9]{16}'" in sql || "CONNECT BY LEVEL <= REGEXP_COUNT(" in sql
@@ -39,7 +43,7 @@ class OracleWholeDoublesWrittenTest {
             "UNWIND [[9007199254740992], [9007199254740992.0]] AS l RETURN DISTINCT l",
         )) {
             val sql = oracle(cypher)
-            val view = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)u\.v, CASE WHEN REGEXP_LIKE\(\1u\.u, """).find(sql)?.groupValues?.get(1)
+            val view = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)u\.v, CASE WHEN LENGTHB\(\1u\.u\) >= 16 AND """).find(sql)?.groupValues?.get(1)
             assertTrue(view != null && rewritten(sql) == listOf("${view}u.u"), "$cypher: $sql")
             // Its keys read the text so written, and the JSON where that is null.
             assertTrue("THEN CAST($view.t AS VARCHAR2(4000)) ELSE 'h' || RAWTOHEX(STANDARD_HASH($view.t, 'SHA256')) END" in sql, "$cypher: $sql")
@@ -135,7 +139,7 @@ class OracleWholeDoublesWrittenTest {
         )
         assertTrue("CONNECT BY LEVEL <= REGEXP_COUNT(gk1u.u, '" in sql && ") ELSE gk1u.u END AS t" in sql, sql)
         // Only a text with 16 digits in a row that are no fraction's runs it.
-        val gate = Regex(Regex("""CASE WHEN REGEXP_LIKE\(gk1u\.u, '([^']*)'\) THEN \(SELECT""").find(sql)!!.groupValues[1])
+        val gate = Regex(Regex("""AND REGEXP_LIKE\(gk1u\.u, '([^']*)'\) THEN \(SELECT""").find(sql)!!.groupValues[1])
         assertEquals(
             listOf(true, true, true, true, false, false),
             listOf("[9007199254740992]", "{\"a\":-9007199254740992}", "[\"1234567890123456\"]", "{\"${'$'}numberDouble\":9007199254740993}", "[0.33333333333333331]", "[123456789012345]")
