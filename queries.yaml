@@ -8294,6 +8294,26 @@ cases:
         parameters: {l: [1, 1.5, null]}
         rows: [2, 2.5, null]
 
+  - name: "Sorted by a list of a kind the statement doesn't know"
+    description: "A list the statement doesn't make, as a parameter or a map's value gives it, sorts as Cypher sorts lists: null last within a list, a text before a number. Oracle sorts such a list as its JSON sorts it, null first and a number before a text, by decision: keying it as a list cost every order by a value of an open kind 30% to 45% more (#600)."
+    steps:
+      - cypher: "UNWIND $ls AS l RETURN l ORDER BY l"
+        parameters: {ls: [[1, 2], [1, null], [1], [null], [0]]}
+        except: [oracle]
+        rows: [[0], [1], [1, 2], [1, null], [null]]
+      - cypher: "UNWIND $ls AS l RETURN l ORDER BY l"
+        parameters: {ls: [[1, "a"], [1, 2], ["a"], [1.5]]}
+        except: [oracle]
+        rows: [["a"], [1, "a"], [1, 2], [1.5]]
+      - cypher: "UNWIND $ms AS m RETURN m.l AS l ORDER BY l"
+        parameters: {ms: [{l: [1, 2]}, {l: [1, null]}, {l: [1]}, {l: [null]}, {l: [0]}]}
+        except: [oracle]
+        rows: [[0], [1], [1, 2], [1, null], [null]]
+      - note: "A list the statement makes of such a list sorts as Cypher sorts it on every store."
+        cypher: "UNWIND $ls AS l RETURN [x IN l | x] AS l ORDER BY l"
+        parameters: {ls: [[1, 2], [1, null], [1], [null], [0]]}
+        rows: [[0], [1], [1, 2], [1, null], [null]]
+
   - name: "Sorted by a list"
     description: "A sort by a list compares two lists item by item, the shorter first where one begins the other, items of different kinds as Cypher orders kinds and null last, as by what collect gathered."
     steps:
