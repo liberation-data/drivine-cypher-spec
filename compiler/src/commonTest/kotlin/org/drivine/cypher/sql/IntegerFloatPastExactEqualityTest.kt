@@ -96,11 +96,6 @@ class IntegerFloatPastExactEqualityTest {
         }
     }
 
-    /**
-     * Where a label's property is indexed, a statement that finds a node by it (a MATCH, and a MERGE, which finds one before it
-     * makes one) tests the index's key beside the comparison: not for Long max, whose key is not the float 2^63's, which Neo4j
-     * finds equal to it, so a MERGE of the one would make a node beside the other's.
-     */
     @Test
     fun oracleTestsEitherIndexKeyOfLongMaxAndTheFloat2To63ForARowsValue() {
         val indexed = GraphOptions("g", indexedProperties = setOf("T" to "k"))
@@ -114,10 +109,20 @@ class IntegerFloatPastExactEqualityTest {
         // their comparison alone finds the two.
         val sql = compiled("UNWIND \$ks AS k MATCH (n:T {k: k}) RETURN n")
         assertTrue(sql.contains(other), sql)
+        assertTrue(sql.contains("== \"T\")') THEN CASE"), sql)
+        for (none in listOf("UNWIND \$ks AS k MERGE (n:T {k: k})", "UNWIND \$ks AS k MATCH (n:T) WHERE n.k = k RETURN n")) {
+            val read = compiled(none)
+            assertFalse(read.contains("== \"T\")') THEN CASE"), read)
+        }
         // A text the row holds is no number, and its index test takes its key alone.
         assertFalse(compiled("UNWIND ['a'] AS k WITH toString(k) AS k MATCH (n:T {k: k}) RETURN n").contains(other))
     }
 
+    /**
+     * Where a label's property is indexed, a statement that finds a node by it (a MATCH, and a MERGE, which finds one before it
+     * makes one) tests the index's key beside the comparison: not for Long max, whose key is not the float 2^63's, which Neo4j
+     * finds equal to it, so a MERGE of the one would make a node beside the other's.
+     */
     @Test
     fun oracleTestsNoIndexKeyOfLongMax() {
         val indexed = GraphOptions("g", indexedProperties = setOf("T" to "k"))

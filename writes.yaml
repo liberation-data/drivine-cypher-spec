@@ -6430,7 +6430,7 @@ cases:
         only: [neo4j, sqlite]
         rows: [5]
       - cypher: "UNWIND [9223372036854775807] AS k MERGE (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
-        note: "under a range index, MERGE of Long max a row holds: as = finds them, both, the index's test taking either key (#603)"
+        note: "under a range index, MERGE of Long max a row holds: as = finds them, both (#603); MERGE reads no index key"
         only: [postgres, oracle]
         rows: [5, 6]
       - cypher: "UNWIND [9223372036854775808.0] AS k MATCH (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
@@ -6446,7 +6446,7 @@ cases:
         only: [neo4j, sqlite]
         rows: [6]
       - cypher: "UNWIND [9223372036854775808.0] AS k MERGE (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
-        note: "under a range index, MERGE of the float 2^63 a row holds: as = finds them, both, the index's test taking either key (#603)"
+        note: "under a range index, MERGE of the float 2^63 a row holds: as = finds them, both (#603); MERGE reads no index key"
         only: [postgres, oracle]
         rows: [5, 6]
       - only: [neo4j, sql]
