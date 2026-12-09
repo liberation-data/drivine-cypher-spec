@@ -7622,11 +7622,14 @@ abstract class SqlCypherCompiler(
          * A field of a temporal value, `d.year` or `dur.days`: of the kind the statement makes it, or of the kind a
          * text's shape tells, where a map's is its entry of that name; null for a name no temporal value has. A map's entry
          * may hold what the map holds, as `{minute: l}.minute` does: see [Value.Json.temporals]. [maps] as [ofMap] takes it.
+         * A field the kind the statement makes has none of is refused, as Neo4j fails it (drivine4j#968); of a kind only the
+         * row tells, it is null, and fails a statement that writes ([keyTested]).
          */
         private fun temporalField(subject: Value.Json, key: String, maps: Boolean = false): Value? {
             if (key !in temporals.fieldNames) return null
             subject.temporal?.let { kind ->
-                val field = temporals.field(tagTextOf(subject), kind, key) ?: return Value.Json(literalJson(null))
+                val field = temporals.field(tagTextOf(subject), kind, key)
+                    ?: throw CompilerException("${TEMPORAL_NOUNS.getValue(kind)} has no field $key, as in Neo4j.")
                 return Value.Json(scalar(field.sql))
             }
             // A temporal value's tag by the kind it names; any other map by its entry.
@@ -10986,6 +10989,12 @@ abstract class SqlCypherCompiler(
 
         /** What an index or a key of another kind than its subject takes fails with as it runs in a statement that writes, before the subject's kind and the key's (#493): see indexFailing. */
         const val INDEX_OF_KIND = "A list is read by a whole number and a map, a node or a relationship by a text, as in Neo4j, not a"
+
+        /** How a message names a value of each temporal kind, at the start of a sentence. */
+        val TEMPORAL_NOUNS = mapOf(
+            Temporal.DATE to "A date", Temporal.LOCAL_TIME to "A local time", Temporal.TIME to "A time",
+            Temporal.LOCAL_DATE_TIME to "A local datetime", Temporal.DATE_TIME to "A datetime", Temporal.DURATION to "A duration",
+        )
 
         /** What a text key of a value that is no map, or of a temporal value but for a field of its kind, fails with as it runs in a statement that writes, before the value's kind (#493, #484): see keyTested. */
         const val KEY_OF_KIND = "A text key reads a map, a node, a relationship or a field of a temporal value of its kind, as in Neo4j, not a key of a"
