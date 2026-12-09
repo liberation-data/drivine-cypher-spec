@@ -448,8 +448,11 @@ class OracleNumberKeysTest {
             "MATCH (n:K) WITH n.k AS k CALL (k) { RETURN k AS a UNION ALL RETURN 1.5 AS a } RETURN a ORDER BY a",
         )) {
             val sql = compiler.compile(cypher, emptyMap()).sql
-            val parts = Regex("SELECT (?:\\d+ AS part, ROWNUM AS n, )?(q\\d+\\.c1.*) FROM \\(").findAll(sql).map { it.groupValues[1].replace(Regex("q\\d+\\."), "") }.toList()
+            val parts = Regex("SELECT (?:/\\*\\+ NO_MERGE \\*/ )?(?:\\d+ AS part, ROWNUM AS n, )?(q\\d+\\.c1.*) FROM \\(").findAll(sql).map { it.groupValues[1].replace(Regex("q\\d+\\."), "") }.toList()
             assertEquals(listOf("c1", "c1"), parts, "$cypher: $sql")
+            // Where the rows are numbered by their keys, each query works the same keys out of its columns (drivine-cypher-spec#587).
+            val keyed = Regex("SELECT uk\\d+\\.\\*, (.*)").findAll(sql).map { line -> Regex(" AS c1_k\\d+").findAll(line.groupValues[1]).count() }.toList()
+            assertTrue(keyed.isEmpty() || keyed.size == 2 && keyed.distinct().size == 1, "$cypher: $sql")
         }
     }
 
@@ -554,7 +557,9 @@ class OracleNumberKeysTest {
         val sql = compiler.compile("UNWIND [1.0e-200, 0, 1.0e-200] AS x RETURN collect(DISTINCT x)", emptyMap()).sql
         val d = double("e.item", "$")
         // An unwound item is of no kind the statement knows: a list or a map is keyed apart, by its numbers' values (drivine-cypher-spec#582).
-        assertTrue("ROW_NUMBER() OVER (PARTITION BY CASE WHEN $d IS NULL AND JSON_VALUE(e.item, '$.type()') NOT IN ('array', 'object') THEN e.item END, $d, CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(big("e.item", "$"), d)} END, CASE WHEN JSON_VALUE(e.item, '$.type()') IN ('array', 'object') THEN " in sql, sql)
+        // Its keys worked out once for each item, in a query of its own, which the numbering reads (drivine-cypher-spec#587).
+        assertTrue("(SELECT /*+ NO_MERGE */ e.item_no, e.item, CASE WHEN $d IS NULL AND JSON_VALUE(e.item, '$.type()') NOT IN ('array', 'object') THEN e.item END AS k1, $d AS k2, CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(big("e.item", "$"), d)} END AS k3, CASE WHEN JSON_VALUE(e.item, '$.type()') IN ('array', 'object') THEN " in sql, sql)
+        assertTrue("ROW_NUMBER() OVER (PARTITION BY k.k1, k.k2, k.k3, k.k4, k.k5 ORDER BY k.item_no)" in sql, sql)
         // Of texts, by the item alone, as before.
         val texts = compiler.compile("UNWIND ['a', 'b'] AS x RETURN collect(DISTINCT x)", emptyMap()).sql
         assertTrue("PARTITION BY e.item ORDER BY e.item_no" in texts, texts)
