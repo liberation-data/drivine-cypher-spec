@@ -1126,7 +1126,10 @@ class OracleCypherCompiler(
      */
     override val groupsContainers get() = true
 
-    /** The names of the sources [containerKeyView] made, whose `v` a group of a list or a map reads ([groupedContainer]). */
+    /**
+     * Whether a group of a list or a map reads its keys of the source [containerKeyView] makes ([groupedContainer]): wherever it
+     * keys them, in a statement that writes and the step of a `reduce()` too, as the source is plain SQL (drivine-cypher-spec#587).
+     */
     override val viewsContainerKeys get() = groupsContainers
 
     /**
