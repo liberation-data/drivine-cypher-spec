@@ -413,7 +413,7 @@ class Temporals(
         /** [made] of the year [y] as the store's calendar counts its days, and how many years to move the date it gives. */
         fun cycled(y: String, made: (String, String?) -> String): String =
             if (!sql.julianBefore1583) made(y, null)
-            else shared(listOf("(2000 + MOD(MOD($y, 400) + 400, 400))")) { (stand) -> made(stand, "($y - $stand)") }
+            else shared(listOf("(2000 + ${sql.mod("(${sql.mod(y, "400")} + 400)", "400")})")) { (stand) -> made(stand, "($y - $stand)") }
         val year = given("year", 0)
         return when {
             "week" in fields -> shared(listOf(year, given("week", 1), given("dayOfWeek", 1))) { (y, w, d) ->

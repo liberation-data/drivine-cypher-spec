@@ -549,6 +549,7 @@
 12073af0bd67	a228d649e6a34eb3	-	MATCH (s:CyWrite {id: 1}) MERGE (n:CyWrite {x: s.none})
 121fa3b2a4b1	ebbf8a723887e9b2	-	MATCH (n:CyWrite)-[r:CY_HAS]->() WHERE r[r.w] IS NULL REMOVE r.z
 122596044a4e	4e7dce70fdbf6e8d	-	MATCH (n:CyWrite) MERGE (a:CyNew {name: 'x'})-[r:CyR {f: (n)-[:NEXT]->() AND (EXISTS { MATCH (a)-[:N
+1232f0f0d96f	49e2ef173f1c334a	-	UNWIND [[1582, 53, 1], [-1, 53, 7], [-4711, 1, 1], [1500, 1, 1]] AS p WITH p, [-4711, 1500] AS q RET
 1237a3da5ba8	e300c6510cd5407b	-	CALL () { MATCH (p:Person) WITH p AS q RETURN q, count(*) AS c ORDER BY EXISTS { MATCH (q)-->(m1) WH
 123eea844896	0f3b0f45522c432b	-	RETURN date({date: date('2024-03-15'), week: 54})
 124365431774	2dd76434356e7fea	-	UNWIND $l AS m RETURN duration(m)
@@ -3030,6 +3031,7 @@
 6b2d225f4229	4874a27ec66095c5	-	RETURN toString([1, date('2024-03-15')])
 6b2eda9bc12d	7b76607d84f201c0	-	MATCH (p:Person) WITH collect(p.name) AS ns WHERE size(ns) > 2 MATCH (q:Person) WHERE q.name IN ns R
 6b3c1b324432	72d8f3237e1b5267	-	MATCH (p:Person) WITH DISTINCT p AS q WHERE COUNT { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY p.name
+6b4167e0ca01	0193b50df7519263	-	UNWIND [-4, 0, -44] AS y RETURN [toString(date({year: y, ordinalDay: 60})), toString(date({year: y,
 6b4591cddf42	a5660508b7cc9023	-	MATCH (n:CyWrite) SET n.x = n.d[$k]
 6b5419b5dfdc	968d17553efbab4b	-	MATCH (a) CALL { WITH a SKIP 0 RETURN 1 AS x } RETURN x
 6b57d8e05500	8d82bcb07f267f83	-	RETURN date({year: 2023, ordinalDay: 5, quarter: 1})
@@ -3037,6 +3039,7 @@
 6b5d5f486cbc	0f865cfda6c2aa84	-	MATCH (n:CyWrite {id: 'other'}) FOREACH (x IN null | SET n.flag = false)
 6b6dede52255	159d1bb275bb1fed	vector	vector: {"labels":["Do'c\\x","Ch\"un`k"],"property":"emb'e\\d \"x\"","similarity":"EUCLIDEAN","size"
 6b703117efe7	5e902042970a2e2e	-	MATCH (n:CyWrite) FOREACH (i IN [1] | CREATE (a:CyNew {name: 'x'})-[:CyR]->(m:CyMade {f: NOT (n)-[:N
+6b74e5e0dc5a	b1ed1d755f329c3d	-	UNWIND [[1500, 60], [1582, 300]] AS p WITH p, [1000] AS q RETURN [toString(date({year: p[0], ordinal
 6b751215abe5	b0fa54a2aa5aafdd	-	UNWIND [1, 1, 2] AS i WITH DISTINCT i AS j WHERE i > 1 RETURN j
 6b87df7c962f	b0a63752d15181ec	-	RETURN "😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx
 6b8f77b6c038	e484b16d674f166c	-	MATCH (:Person)-[r:ACTED_IN]->(m) RETURN r.role AS role, any(t IN collect(m.title) WHERE t = r.role)
@@ -6804,6 +6807,7 @@ f1342dd70468	eb97f8d4cf462cd5	-	MATCH (:Person {name: 'Laurence'})-[:KNOWS]->(k)
 f13828743dc4	ef7df039b86386e8	-	UNWIND [1, 2, 3] AS i WITH i, COUNT { (:CyMade) } AS c CREATE (m:CyMade {c: c}) RETURN m.c ORDER BY
 f13b6af3833c	2d69a97dd13f3442	-	RETURN [x IN [1, 2] WHERE 'a']
 f14c6fce9eb3	7cc6000fad37116b	-	MATCH (n:CyWrite {i: 1}) RETURN [n.flag AND true, n.missing AND true, n.missing OR true, NOT n.flag,
+f150351c7f95	8e47f8d51864c5b6	-	UNWIND [1500] AS y RETURN date({year: y, ordinalDay: 366})
 f15b5ef5ffb6	270c2852abe36a4c	-	MATCH (n:CyWrite) CREATE (:CyWriteT {z: n[n.k]})
 f15b9dd4e697	1c52933e84f49ad3	vector	vector: {"labels":["Do'c\\x","Ch\"un`k"],"property":"emb'e\\d \"x\"","similarity":"COSINE","size":3,
 f17199a284ac	ba69f9c03a889a10	-	MATCH (p:Person) WITH p AS q, count(*) AS c WHERE EXISTS { (q)-->(m1) WHERE size([(m1) ((p)-->(b))+
@@ -6856,7 +6860,6 @@ f2fee31d9344	f39999d1a578b594	-	MATCH (p:Person) WITH p AS q RETURN q.name AS na
 f301341bd776	2b40930e2a412f2b	-	MATCH (:Person {name: 'Laurence'})-[*]->(b) RETURN coalesce(b.name, b.title) AS n ORDER BY n
 f306c4f20842	75e75291965da967	-	MATCH (a:CyWrite {id: 'a'}) WITH [(a)-[:NEXT]->(m) | m] AS ms FOREACH (m IN ms | SET m.next = true)
 f314de6e067b	a93ea4848608a62e	-	WITH [3.0] AS l RETURN l[0] / 0
-f315d5988709	c1a2007aad31e43a	-	UNWIND [[1500, 60], [1582, 300], [-4, 60]] AS p WITH p, [0, 1000] AS q RETURN [toString(date({year:
 f3176c0c24af	bb7a7edab6fb917e	-	MATCH (p:Person) RETURN p.name, COUNT { MATCH (p)-[:ACTED_IN]->(m) WITH m, count(*) AS k WHERE count
 f31c3cbfc48f	1b0dfa4c6d8eecae	-	MATCH (n:CyWrite) WHERE n.kind <> 'flag' OR NOT n.v RETURN n.i ORDER BY n.i
 f3310e6fb6d8	faee35c3c3ad1394	-	RETURN datetime({year: 2024, week: 3, time: localtime('10:00')})

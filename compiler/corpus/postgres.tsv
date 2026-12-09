@@ -681,6 +681,7 @@
 174b13493ac7	d643ea79e3b0b597	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY EXISTS { MATCH (q)-->(m
 174ef401e98c	b0e906ecf9d2bfcf	-	UNWIND $l AS m RETURN duration(m)
 175377490e14	72d8f3237e1b5267	-	MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE EXISTS { MATCH (w1)-->() WHERE p.name IS NO
+1758f39735d5	b2f531735174ccb6	-	UNWIND [[1500, 60], [1582, 300]] AS p WITH p, [1000] AS q RETURN [toString(date({year: p[0], ordinal
 176274c5afa1	910c4bf5f1f83361	-	WITH [x IN range(1, 300) | 9007199254740992] AS t UNWIND [[1.0e-200] + t, [0] + t] AS l RETURN count
 176e0e28f6bf	40b77bcd424b344e	-	RETURN date({year: 2023, quarter: 2, day: 5})
 176ea2ce05c7	06da51eb47bffd82	-	RETURN split('', ','), split($e, ',')
@@ -2620,6 +2621,7 @@
 5b0129749409	dfeb32a87596aabd	-	UNWIND [date('2024-01-31')] AS d RETURN date({date: d, month: 2})
 5b119d827542	a927dc8029ee4ad0	-	MATCH (n:CyWrite) WITH n, 0 AS i RETURN labels(n)[i]
 5b18991040b5	664c28cb21828a61	-	WITH '1' AS m RETURN date({year: 2024, month: m})
+5b1ce4fe05c9	1e578914d31c3532	-	UNWIND [-4, 0, -44] AS y RETURN [toString(date({year: y, ordinalDay: 60})), toString(date({year: y,
 5b22c13c6ff8	0954b77f3ea7919f	-	MATCH (n:CyWrite) WITH collect(n) AS l, 'a' AS k RETURN l[k]
 5b26775728ee	72d8f3237e1b5267	-	MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE COUNT { (w1)-->() WHERE p.name IS NOT NULL
 5b2b25268a80	2560f1ef9f0054e3	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { MATCH (q) ((a)-->(b))+ () RETURN q AS x1 },
@@ -3787,6 +3789,7 @@
 830e55f4a596	383d94ec061c8cf0	-	RETURN date({date: date('2024-03-15'), day: '3'})
 83139fa41b6f	39e36edfb6972294	-	MATCH (p:Person {name: 'Keanu'}) RETURN [p.name, reduce(t = p.born, x IN [3, 4] | t + x * $k)]
 83180719f894	5e902042970a2e2e	-	MATCH (n:CyWrite) CREATE (n)-[r:CyR {c: COUNT { ()-[:CyR]->() }}]->(:CyMade) RETURN [n.id, r.c] ORDE
+831a9fd3e239	0e3c34d055217e31	-	UNWIND [1500] AS y RETURN date({year: y, ordinalDay: 366})
 831dcd7bdc64	ba034a79dd5f7781	-	UNWIND [9223372036854775807, 1] AS x RETURN sum(x)
 8323b1f92d8c	5e902042970a2e2e	-	MATCH (n:CyWrite) MERGE (a:CyNew {name: 'x'})-[r:CyR {f: size([(n)-[:NEXT]->(x) | x])}]->(m:CyMade)
 8344a260a073	7eccb78f0ae8c7ea	-	MATCH (n:CyWrite) SET n.z = toBoolean([1.5, 'q'][0])
@@ -4447,6 +4450,7 @@
 9bb1eb636715	f802ac94e5218fbf	-	MATCH (:Person {name: 'Keanu'})-[r1:KNOWS]->(), (:Person {name: 'Laurence'})-[r2:KNOWS]->() WITH {x:
 9bb46b5fb5a8	d7b5f127ff66b652	-	CREATE (a:CyWrite {id: 'a'})-[:R]->(b:CyWrite {id: 'b'})-[:R]->(c:CyWrite {id: 'c'})-[:R]->(a), (s:C
 9bbddbb583e9	7aeb2693ee843811	-	MATCH (a:Person {name: 'Keanu'}), (b:Movie {title: 'The Matrix'}) CALL (a) { MATCH (a)-[b]->() RETUR
+9bc548a07620	3c5751dc296b181f	-	UNWIND [[1582, 53, 1], [-1, 53, 7], [-4711, 1, 1], [1500, 1, 1]] AS p WITH p, [-4711, 1500] AS q RET
 9bc8dcf6ec48	71fb31a1e577719e	-	MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, EXISTS { OPTIONAL MATC
 9bcbeff1dede	7333b0e7891fd716	-	WITH 'a' AS x, null AS s WHERE NOT x IN s RETURN 1
 9bd6b9869eb2	b8474e538c36a146	-	UNWIND [{start: {_id: 1}, end: {_id: 2}, properties: {since: 2001}}, {start: {_id: 2}, end: {_id: 3}
@@ -7227,7 +7231,6 @@ f81326dd2b6f	dd0dc72932419539	-	MATCH (:CyWrite)-[r:CY_HAS]->() SET r = 'text'
 f8133f2a4c92	bfe0cd8497a71255	-	MATCH (n:CyWrite) RETURN n.i, n.k > $g ORDER BY n.i
 f8166743c859	d0bacc25c3692748	-	MATCH (n:CyWrite) WHERE (single(x IN (n.ls + n.li) WHERE x % 2 = 1)) IS NULL DETACH DELETE n
 f81c412d87e7	942d5114d17b3d14	-	RETURN [$long STARTS WITH $e, $long ENDS WITH $e, $long CONTAINS $e, $e CONTAINS $long, $e STARTS WI
-f82136ce30ec	1b52ddbb3968fecf	-	UNWIND [[1500, 60], [1582, 300], [-4, 60]] AS p WITH p, [0, 1000] AS q RETURN [toString(date({year:
 f827429cfeed	505dc59ab4194948	-	MATCH (n:Person) UNWIND [(n)-[:KNOWS]->()] AS x RETURN x
 f829bad7fe17	1c84a2412e73f6b3	-	MATCH (c:C) RETURN c AS n UNION MATCH (d:D) RETURN d AS n
 f829d495064a	54d1c8fcf41ef457	-	MATCH (p:Person) WITH p AS q ORDER BY size([w1 IN [q] WHERE size([w2 IN [w1] WHERE EXISTS { (w2) ((p
