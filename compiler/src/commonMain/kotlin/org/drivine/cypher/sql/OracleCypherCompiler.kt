@@ -2053,9 +2053,6 @@ class OracleCypherCompiler(
      */
     override fun fewRows(alias: String) = "CARDINALITY($alias $FEW_ROWS)"
 
-    /** A node's properties as a statement reads them, `n1.props`, its alias the group: see [hashJoin]. */
-    private val NODE_PROPS = Regex("""(\w+)\.props""")
-
     /**
      * Each label by the labels' text ([OracleSql.holdsLabel]), which the index over labels can't answer, for a node a `MATCH`
      * finds after a `WITH` that groups its rows. Answered by that index, Oracle (23.26) sometimes crashed the session building
@@ -3690,6 +3687,9 @@ class OracleCypherCompiler(
          * [deletedIds].
          */
         private val INDEXED_LABEL = Regex("""JSON_EXISTS\(([\w.]+\.labels), '\$\[\*\]\?\(@ == """")
+
+        /** A node's properties as a statement reads them, `n1.props`, its alias the group: see [hashJoin]. */
+        private val NODE_PROPS = Regex("""(\w+)\.props""")
 
         /** A query, or a subquery of one, that keeps its rows distinct, with no hint: see [selectsDistinct]. */
         private val PLAIN_DISTINCT = Regex("""\bSELECT DISTINCT\b""")
