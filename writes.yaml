@@ -4096,9 +4096,12 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = [x IN n.li | x * 2] RETURN n.z"
         rows: [[2, 4, 6]]
-      - only: [neo4j, sql]
+      - only: [neo4j, postgres, sqlite]
         cypher: "MATCH (n:CyWrite) SET n.z = reduce(s = 0, x IN n.li | s + x * 2) RETURN n.z"
         rows: [12]
+      - only: [oracle]
+        cypher: "MATCH (n:CyWrite) SET n.z = reduce(s = 0, x IN n.li | s + x * 2) RETURN n.z"
+        error: "reduce() does not run on Oracle in a statement that writes: its block calls no function of its own from SQL."
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = size([x IN n.li WHERE x % 2 = 1]) RETURN n.z"
         rows: [2]
@@ -7017,3 +7020,26 @@ cases:
         rows: []
       - cypher: "MATCH (n:CyWrite) RETURN [min(n.k), max(n.k)]"
         rows: [[36.0, 36.0]]
+
+  - name: "Two nodes' properties found equal, of every kind"
+    description: "A condition that a property of one node is equal to another node's keeps each pair Cypher's = finds equal, of every kind, where Oracle joins the two nodes by a hash of their keys (drivine-cypher-spec#602): a whole number and an equal float, 2^60 and the float 2^60 but not 2^60 + 1, a text, the empty text, a text past 4,000 bytes, a truth value, a list and a date; a missing property, and NaN, are equal to nothing. The same where the one's property is in a pattern's properties."
+    steps:
+      - cypher: "CREATE (:CyWrite {s: 'a', i: 1, k: 1}), (:CyWrite {s: 'a', i: 2, k: 2.0}), (:CyWrite {s: 'a', i: 3, k: 'x'}), (:CyWrite {s: 'a', i: 4, k: true}), (:CyWrite {s: 'a', i: 5}), (:CyWrite {s: 'a', i: 6, k: [1, 2]}), (:CyWrite {s: 'a', i: 7, k: date('2024-01-01')}), (:CyWrite {s: 'a', i: 9, k: 1152921504606846976}), (:CyWrite {s: 'a', i: 10, k: 1152921504606846977}), (:CyWrite {s: 'a', i: 11, k: $long}), (:CyWrite {s: 'a', i: 12, k: ''})"
+        parameters: {long: {$repeat: "x", times: 5000}}
+      - cypher: "CREATE (:CyWrite {s: 'b', i: 21, k: 1.0}), (:CyWrite {s: 'b', i: 22, k: 2}), (:CyWrite {s: 'b', i: 23, k: 'x'}), (:CyWrite {s: 'b', i: 24, k: true}), (:CyWrite {s: 'b', i: 25}), (:CyWrite {s: 'b', i: 26, k: [1.0, 2]}), (:CyWrite {s: 'b', i: 27, k: date('2024-01-01')}), (:CyWrite {s: 'b', i: 29, k: 1152921504606846976.0}), (:CyWrite {s: 'b', i: 30, k: 'y'}), (:CyWrite {s: 'b', i: 31, k: $long}), (:CyWrite {s: 'b', i: 32, k: ''})"
+        parameters: {long: {$repeat: "x", times: 5000}}
+      - cypher: "MATCH (a:CyWrite {s: 'a'}), (b:CyWrite {s: 'b'}) WHERE a.k = b.k RETURN a.i, b.i ORDER BY a.i"
+        rows: [[1, 21], [2, 22], [3, 23], [4, 24], [6, 26], [7, 27], [9, 29], [11, 31], [12, 32]]
+      - cypher: "MATCH (a:CyWrite {s: 'a'}) MATCH (b:CyWrite {s: 'b', k: a.k}) RETURN a.i, b.i ORDER BY a.i"
+        note: "in a pattern's properties"
+        rows: [[1, 21], [2, 22], [3, 23], [4, 24], [6, 26], [7, 27], [9, 29], [11, 31], [12, 32]]
+      - cypher: "MATCH (a:CyWrite {s: 'a'}), (b:CyWrite {s: 'b'}) WHERE NOT (a.k = b.k) RETURN count(*)"
+        note: "NOT of it: each pair of values neither missing, unequal"
+        rows: [91]
+      - note: "NaN, which Neo4j and Oracle store, and Postgres and SQLite refuse to: equal to nothing, itself included."
+        only: [neo4j, oracle]
+        cypher: "CREATE (:CyWrite {s: 'a', i: 8, k: $nan}), (:CyWrite {s: 'b', i: 28, k: $nan})"
+        parameters: {nan: {$float: "NaN"}}
+      - only: [neo4j, oracle]
+        cypher: "MATCH (a:CyWrite {s: 'a'}), (b:CyWrite {s: 'b'}) WHERE a.k = b.k RETURN a.i, b.i ORDER BY a.i"
+        rows: [[1, 21], [2, 22], [3, 23], [4, 24], [6, 26], [7, 27], [9, 29], [11, 31], [12, 32]]

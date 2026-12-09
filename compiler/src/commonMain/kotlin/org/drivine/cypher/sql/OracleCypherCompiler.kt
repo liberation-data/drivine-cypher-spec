@@ -1164,11 +1164,12 @@ class OracleCypherCompiler(
      * the source [containerKeyView] made, as [containerKeys] has them; else, a column worked out already, its text's SHA-256
      * ([containerHash]), and past 32,767 bytes its JSON, as before.
      */
-    override fun groupedContainer(json: String): List<String> {
-        val view = json.removeSuffix(".v").takeIf { json.endsWith(".v") && it in keyViews }
-            ?: return listOf(containerHash(json), "CASE WHEN ${extendedText(json, LONG_TEXT)} IS NULL THEN $json END")
-        return listOf(shortOrHashed("$view.t"), "CASE WHEN $view.e IS NULL THEN $view.v END")
-    }
+    override fun groupedContainer(json: String): List<String> =
+        if (keyView(json) != null) containerKeys(json).toList()
+        else listOf(containerHash(json), "CASE WHEN ${extendedText(json, LONG_TEXT)} IS NULL THEN $json END")
+
+    /** The source [containerKeyView] made whose `v` [json] reads, or null where it reads none. */
+    private fun keyView(json: String) = json.removeSuffix(".v").takeIf { json.endsWith(".v") && it in keyViews }
 
     /** A list or a map of its group: the least JSON of the group, each of which its keys find equal ([groupedContainer]). */
     override fun groupedContainerItem(json: String) = "MIN($json)"
@@ -1191,15 +1192,40 @@ class OracleCypherCompiler(
      * Oracle's `STANDARD_HASH` of null is the empty text's, no null, which no list's or map's text is: so that hash is null here,
      * or `count(DISTINCT …)` counted one more where any value was no list or map, or was past 32,767 bytes.
      */
-    private fun containerHash(x: String) =
-        "NULLIF(STANDARD_HASH(REGEXP_REPLACE(${extendedText(x, LONG_TEXT)}, '$EXACT_DOUBLE_MEMBER', '\\1'), 'SHA256'), HEXTORAW('$EMPTY_SHA256'))"
+    private fun containerHash(x: String) = hashOfText(extendedText(x, LONG_TEXT))
+
+    /** [containerHash] of a list's or a map's [text], as [extendedText] writes it. */
+    private fun hashOfText(text: String) =
+        "NULLIF(STANDARD_HASH(REGEXP_REPLACE($text, '$EXACT_DOUBLE_MEMBER', '\\1'), 'SHA256'), HEXTORAW('$EMPTY_SHA256'))"
 
     /**
      * `count(DISTINCT …)` of a list or a map that may hold a number, each counted once by its numbers' values ([containerHash]),
      * and past 32,767 bytes by its JSON, as before: counted by its JSON, `[1.0e-200]` and `[0]` were one (drivine-cypher-spec#587).
+     * Read of the source [containerCountView] made, where [counted] is its `v`: its hash `h` and its text `e`, worked out there.
      */
-    override fun containerCount(json: String, counted: String) =
-        "(count(DISTINCT ${containerHash(counted)}) + count(DISTINCT CASE WHEN ${extendedText(counted, LONG_TEXT)} IS NULL THEN $counted END))"
+    override fun containerCount(json: String, counted: String): String {
+        val view = counted.removeSuffix(".v").takeIf { counted.endsWith(".v") && it in countViews }
+            ?: return "(count(DISTINCT ${containerHash(counted)}) + count(DISTINCT CASE WHEN ${extendedText(counted, LONG_TEXT)} IS NULL THEN $counted END))"
+        return "(count(DISTINCT $view.h) + count(DISTINCT CASE WHEN $view.e IS NULL THEN $view.v END))"
+    }
+
+    private val countViews = mutableSetOf<String>()
+
+    /**
+     * The list or the map [json] that `count(DISTINCT …)` counts ([containerCount]) worked out once for each row, `v`, beside its
+     * text as [containerKeys] reads it, `e`, and the SHA-256 of that text with each double Oracle writes exactly unwrapped, `h`,
+     * as [containerHash] has it, each in a query of its own that Oracle merges into none (`NO_MERGE`), as [containerKeyView]
+     * works a group's out: so the aggregate reads columns, where Oracle allows no subquery (ORA-22818), which such a key may
+     * come to hold (drivine-cypher-spec#587).
+     */
+    override fun containerCountView(json: String, alias: String): String {
+        countViews += alias
+        val text = "${alias}t"
+        val value = "${alias}v"
+        return "LATERAL (SELECT /*+ NO_MERGE */ $text.v, $text.e, ${hashOfText("$text.e")} AS h FROM (" +
+            "SELECT /*+ NO_MERGE */ $value.v, ${extendedText("$value.v", LONG_TEXT)} AS e FROM (" +
+            "SELECT /*+ NO_MERGE */ $json AS v FROM DUAL) $value) $text) $alias"
+    }
 
     /**
      * The keys of the JSON [item], which may be a number, as [groupedValue] has them, and the item worked out of its group, as
@@ -1239,10 +1265,21 @@ class OracleCypherCompiler(
      * 2^53 apart from the float 2^53, which it reads as 9007199254740993 (drivine-cypher-spec#547), and kept `[1.0e-200]` once
      * with `[0]` (drivine-cypher-spec#582). Any other row by its result, as before.
      */
-    override fun unionKeys(result: String, items: Int, numbers: List<Boolean>, containers: List<Boolean>): List<String> {
+    override fun unionKeys(result: String, items: Int, numbers: List<Boolean>, containers: List<Boolean>): List<String> =
+        unionKeys(result, items, numbers, containers) { null }
+
+    /**
+     * [unionKeys], each item that is a list or a map ([containerKeys]) read of the source [view] makes of it, which works its text
+     * out once for each row ([containerKeyView]): not an item that may be a number too, a value of a kind the statement doesn't
+     * know, mostly no list, whose source of its own took a group of 250,000 scalars twice as long (drivine-cypher-spec#598).
+     */
+    override fun unionKeys(result: String, items: Int, numbers: List<Boolean>, containers: List<Boolean>, view: (String) -> String?): List<String> {
         val keyed = containersKeyed(containers, items)
         if (numbers.none { it } && keyed.none { it }) return listOf(result)
-        return (0 until items).flatMap { i -> unionItem(if (items == 1) result else itemAt(result, i), numbers[i], keyed[i], null).first }
+        return (0 until items).flatMap { i ->
+            val item = if (items == 1) result else itemAt(result, i)
+            unionItem((if (keyed[i] && !numbers[i]) view(item) else null) ?: item, numbers[i], keyed[i], null).first
+        }
     }
 
     /**
@@ -1312,6 +1349,8 @@ class OracleCypherCompiler(
      * JSON's comparison. A map's keys that begin with `$` are held escaped (`$$`), so no map is written as a double is.
      */
     private fun containerKeys(x: String): Pair<String, String> {
+        // Read of the source [containerKeyView] made, which worked its text out once for the row.
+        keyView(x)?.let { view -> return shortOrHashed("$view.t") to "CASE WHEN $view.e IS NULL THEN $view.v END" }
         return shortOrHashed(exactDoublesUnwrapped(extendedText(x, LONG_TEXT))) to "CASE WHEN ${extendedText(x, LONG_TEXT)} IS NULL THEN $x END"
     }
 
@@ -1674,6 +1713,37 @@ class OracleCypherCompiler(
         val alias = of!!.props.removeSuffix(".props")
         val labels = indexedLabels(of)!!.joinToString(" AND ") { OracleSql.carriesLabel(alias, it) }
         return shared(value) { (x) -> "(${labelledEquals(of, x)} OR (${OracleSql.valueKey(x)} IS NULL AND $labels))" }
+    }
+
+    /**
+     * Where no index answers the [property], the [rereadKeys] of it equal to the [value]'s, each with `=` alone, so that Oracle
+     * joins the two by them, hashed: the comparison beside it, a `CASE` around a subquery, is no plain comparison, and Oracle
+     * joined each row of the one with each of the other, `MATCH (a:T), (b:U) WHERE a.k = b.k` taking 104 s over 10,000 nodes
+     * each (drivine-cypher-spec#602). Each pair of values the comparison finds equal has equal keys, and a list, a map, a
+     * temporal value, a long or empty text and NaN are of one kind, `h`, with one key, so the test leaves out no row the
+     * comparison keeps; and where either is null, which the comparison finds neither equal nor unequal, every key is null, so
+     * the test is too, and `NOT` of the two together is null as the comparison's is. Only for two nodes' properties
+     * ([joinedNodes]), which [hashJoin] has Oracle join by a hash: null for any other.
+     */
+    private fun joinedKeys(property: String, value: String): String {
+        val (px, pp) = propertyRead(property)!!
+        val (vx, vp) = propertyRead(value)!!
+        fun keys(json: String, path: String) = rereadKeys(json, path).let { keys -> keys.map { "CASE WHEN ${keys[0]} <> 'z' THEN $it END" } }
+        return keys(px, pp).zip(keys(vx, vp)).joinToString(" AND ", "(", ")") { (a, b) -> "$a = $b" }
+    }
+
+    /**
+     * `USE_HASH` of the two nodes whose properties [joinedKeys] joins: Oracle estimates the rows of each as few and joined each
+     * with each of the other, though their keys are each one side's (104 s over 10,000 nodes each, 0.14 s hashed;
+     * drivine-cypher-spec#602). None where an index answers the property, which finds each row's by its key.
+     */
+    override fun hashJoin(property: String, value: String, of: IndexedProperty?): Pair<String, String>? =
+        joinedNodes(property, value)?.let { (a, b) -> joinedKeys(property, value) to "USE_HASH($a $b)" }
+
+    /** The aliases of two nodes, `n1` and `n2`, where [property] and [value] are a property of each ([propertyRead]); null else. */
+    private fun joinedNodes(property: String, value: String): Pair<String, String>? {
+        val (a, b) = listOf(property, value).map { json -> propertyRead(json)?.first?.let(NODE_PROPS::matchEntire)?.groupValues?.get(1) ?: return null }
+        return if (a == b) null else a to b
     }
 
     /**
@@ -2111,13 +2181,21 @@ class OracleCypherCompiler(
      * may be a number ([numbers]), by its value, as a `UNION` keys one ([unionItem]): JSON compares a number through a decimal
      * `NUMBER`, and so found 1e-200 equal to 0 (drivine-cypher-spec#315), and the integer 2^53 apart from the float 2^53
      * (drivine-cypher-spec#547). Where an item may be a list or a map ([containers]), by its numbers' values too ([containerKeys]),
-     * where its JSON kept `[1.0e-200]` once with `[0]` (drivine-cypher-spec#582).
+     * where its JSON kept `[1.0e-200]` once with `[0]` (drivine-cypher-spec#582). Those keys are worked out once for each item, as
+     * columns of a query of their own that Oracle merges into none (`NO_MERGE`), which the numbering reads: Oracle allows no
+     * subquery in a `PARTITION BY` (ORA-22818), which such a key may come to hold (drivine-cypher-spec#587).
      */
     override fun distinctItems(list: String, temporal: Boolean, numbers: Boolean, containers: Boolean): String {
-        val keys = unionItem("e.item", numbers, containersKeyed(listOf(containers && !temporal), 1).single(), null).first.joinToString(", ")
+        val container = containersKeyed(listOf(containers && !temporal), 1).single()
+        val items = if (container) "k" else "e"
+        val keys = unionItem("e.item", numbers, container, null).first
+        val partition = if (!container) keys.joinToString(", ") else keys.indices.joinToString(", ") { "k.k${it + 1}" }
+        val elements = elements(list, "e", temporal).let { e ->
+            if (!container) e else "(SELECT /*+ NO_MERGE */ e.item_no, e.item, ${keys.withIndex().joinToString(", ") { (i, key) -> "$key AS k${i + 1}" }} FROM $e) k"
+        }
         return "(SELECT COALESCE(JSON_ARRAYAGG(d.item ORDER BY d.item_no RETURNING JSON), JSON('[]')) " +
-            "FROM (SELECT e.item_no, e.item, ROW_NUMBER() OVER (PARTITION BY $keys${bareNaN("e.item")?.let { ", CASE WHEN $it THEN e.item_no END" }.orEmpty()} " +
-            "ORDER BY e.item_no) AS n FROM ${elements(list, "e", temporal)}) d WHERE d.n = 1)"
+            "FROM (SELECT $items.item_no, $items.item, ROW_NUMBER() OVER (PARTITION BY $partition${bareNaN("$items.item")?.let { ", CASE WHEN $it THEN $items.item_no END" }.orEmpty()} " +
+            "ORDER BY $items.item_no) AS n FROM $elements) d WHERE d.n = 1)"
     }
 
     override fun firstOfEach(list: String, identities: String) =
@@ -3663,6 +3741,9 @@ class OracleCypherCompiler(
          * [deletedIds].
          */
         private val INDEXED_LABEL = Regex("""JSON_EXISTS\(([\w.]+\.labels), '\$\[\*\]\?\(@ == """")
+
+        /** A node's properties as a statement reads them, `n1.props`, its alias the group: see [hashJoin]. */
+        private val NODE_PROPS = Regex("""(\w+)\.props""")
 
         /** A query, or a subquery of one, that keeps its rows distinct, with no hint: see [selectsDistinct]. */
         private val PLAIN_DISTINCT = Regex("""\bSELECT DISTINCT\b""")

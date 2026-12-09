@@ -17,7 +17,7 @@ class OracleContainerGroupsTest {
     private val compiler = OracleCypherCompiler("g", true, true, emptySet())
 
     /** The view a group reads a list's or a map's keys from, and its name. */
-    private val keyView = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)t\.v, \1t\.e, """)
+    private val keyView = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)t\.v, \1t\.e, CASE WHEN INSTR\(""")
 
     private fun view(sql: String) = keyView.find(sql)?.groupValues?.get(1) ?: error("No key view in $sql")
 
@@ -54,10 +54,13 @@ class OracleContainerGroupsTest {
 
     @Test
     fun countDistinctCountsAListOrAMapByItsTextsHashAndAnyPast32KbByItsJson() {
+        // Each worked out once for each row, in a view of its own beside the rows: the hash, `h`, and the text, `e`
+        // (drivine-cypher-spec#587).
         for (cypher in listOf("MATCH (n:K) RETURN count(DISTINCT [n.k])", "MATCH (n:K) RETURN count(DISTINCT {a: n.k})")) {
             val sql = compiler.compile(cypher, emptyMap()).sql
-            assertTrue("(count(DISTINCT NULLIF(STANDARD_HASH(REGEXP_REPLACE(JSON_SERIALIZE(" in sql, "$cypher: $sql")
-            assertTrue(Regex("""\+ count\(DISTINCT CASE WHEN JSON_SERIALIZE\(.* RETURNING VARCHAR2\(32767\) ORDERED EXTENDED NULL ON ERROR\) IS NULL THEN """).containsMatchIn(sql), "$cypher: $sql")
+            val gk = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)t\.v, \1t\.e, NULLIF\(STANDARD_HASH\(REGEXP_REPLACE\(\1t\.e, """).find(sql)?.groupValues?.get(1)
+            assertTrue(gk != null && "(count(DISTINCT $gk.h) + count(DISTINCT CASE WHEN $gk.e IS NULL THEN $gk.v END))" in sql, "$cypher: $sql")
+            assertTrue(Regex("""SELECT /\*\+ NO_MERGE \*/ ${gk}v\.v, JSON_SERIALIZE\(${gk}v\.v RETURNING VARCHAR2\(32767\) ORDERED EXTENDED NULL ON ERROR\) AS e FROM """).containsMatchIn(sql), "$cypher: $sql")
             assertFalse(keyView.containsMatchIn(sql), "$cypher: $sql")
         }
     }

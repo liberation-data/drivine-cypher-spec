@@ -925,9 +925,21 @@ abstract class SqlCypherCompiler(
         // hold none its value, which is its identity (drivine4j#213): see [Writer.rowIdentity]. Where none does, there is none, nor
         // where one may hold a node without its identity, as `head(collect(n))` does: then each compares by its value.
         val identities = projected.any { it.identity } && writer.comparedByProperties(parts.map { (it.last() as Clause.Return).projection }, projected).isEmpty()
+        // Where the rows are numbered by their keys ([unionNumbered]), each query works its rows' keys out as columns of its own,
+        // `k1`, …, which the numbering reads: Oracle allows no subquery in a `PARTITION BY` (ORA-22818), which such a key may come
+        // to hold (drivine-cypher-spec#587). The same keys, of the same result, worked out of its column ([Writer.keyedRows]); not
+        // where a query may join no source beside its rows ([Projected.viewable]), whose keys are written out as before.
+        val numbers = names.first().indices.map { i -> projected.any { it.numbers.getOrElse(i) { false } } }
+        val containers = names.first().indices.map { i -> projected.any { it.containers.getOrElse(i) { false } } }
+        val numbered = !query.unions.first().all && unionNumbered(containers)
+        val keyColumns = numbered && projected.all { it.viewable }
         val rows = projected.mapIndexed { i, part ->
             val identity = if (!identities) "" else ", ${if (part.identity) "q.identity" else result} AS identity"
-            "SELECT ${i + 1} AS part, $rowNumber AS n, $result AS result$identity FROM (\n${indent(part.sql)}\n) q"
+            val columns = "${i + 1} AS part, $rowNumber AS n, $result AS result$identity"
+            if (!keyColumns) "SELECT $columns FROM (\n${indent(part.sql)}\n) q"
+            else writer.keyedRows(columns, part.sql, "q") { x, view ->
+                unionKeys("$x.result", names.first().size, numbers, containers, view).mapIndexed { k, key -> key to "k${k + 1}" }
+            }
         }.joinToString("\nUNION ALL\n")
         val sql = if (query.unions.first().all) {
             "SELECT u.result FROM (\n${indent(rows)}\n) u\nORDER BY u.part, u.n"
@@ -938,11 +950,11 @@ abstract class SqlCypherCompiler(
             val nan = (if (names.first().size == 1) listOf("u.result") else names.first().indices.map { itemAt("u.result", it) }).mapNotNull(::bareNaN)
             val apart = if (nan.isEmpty()) "" else ", CASE WHEN ${nan.joinToString(" OR ") { "($it)" }} THEN u.part * 1000000000.0 + u.n END"
             // Where an item may be a number, as the store tells such numbers apart ([unionKeys]): each group gives its first row.
-            val numbers = names.first().indices.map { i -> projected.any { it.numbers.getOrElse(i) { false } } }
-            // Where an item may be a list or a map that holds one, as the store keys its numbers ([unionKeys], [unionNumbered]).
-            val containers = names.first().indices.map { i -> projected.any { it.containers.getOrElse(i) { false } } }
-            val keys = (unionKeys("u.result", names.first().size, numbers, containers) + listOfNotNull("u.identity".takeIf { identities })).joinToString(", ") + apart
-            if (unionNumbered(containers)) {
+            // Where an item may be a list or a map that holds one, as the store keys its numbers ([unionKeys], [unionNumbered]),
+            // read of the columns each query worked them out in.
+            val rowKeys = unionKeys("u.result", names.first().size, numbers, containers).let { keys -> if (keyColumns) keys.indices.map { "u.k${it + 1}" } else keys }
+            val keys = (rowKeys + listOfNotNull("u.identity".takeIf { identities })).joinToString(", ") + apart
+            if (numbered) {
                 // Each group's first row, as it is: numbered by its place, no JSON aggregated.
                 val place = "u.part * 1000000000.0 + u.n"
                 val numbered = "SELECT u.result, $place AS k, ROW_NUMBER() OVER (PARTITION BY $keys ORDER BY $place) AS rn FROM (\n${indent(rows)}\n) u"
@@ -1277,6 +1289,15 @@ abstract class SqlCypherCompiler(
      * value is known to be no number: a text, a truth value, a list or a map.
      */
     protected open fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty? = null, scalar: Boolean = false, numbers: Boolean = true): String? = null
+
+    /**
+     * Where the [property] of one source is compared equal to the [value], a property of another, in the condition a `SELECT`
+     * keeps its rows by, and no index answers it ([indexedEqualityOfAny] wrote no test): a test the store's planner can join
+     * the two by a hash of, beside the comparison, which no row the comparison keeps fails, and the hint for that `SELECT`
+     * that has it join them so. Null where the store's planner needs neither. The hint is left out of a `SELECT` a relationship
+     * of whose pattern may join the two already, and the test then stands as it is, beside the comparison.
+     */
+    protected open fun hashJoin(property: String, value: String, of: IndexedProperty?): Pair<String, String>? = null
 
     /**
      * As [indexedEquality], for a temporal value of [kind] the statement works out, whose sort key the SQL [key] gives: the
@@ -1706,7 +1727,10 @@ abstract class SqlCypherCompiler(
      */
     protected open fun containerKeyView(json: String, alias: String): String? = null
 
-    /** Whether a group reads a list's or a map's keys from a view of its own beside its rows ([containerKeyView]). */
+    /**
+     * Whether a group reads a list's or a map's keys from a view of its own beside its rows ([containerKeyView]), as
+     * `count(DISTINCT …)` does of one ([containerCountView]), and an ordered `DISTINCT` from columns its rows work out.
+     */
     protected open val viewsContainerKeys = false
 
     /**
@@ -1727,6 +1751,13 @@ abstract class SqlCypherCompiler(
      */
     protected open fun containerCount(json: String, counted: String): String? = distinctCount(json, counted)
 
+    /**
+     * A source the query that counts the list or the map [json] once each ([containerCount]) joins beside its rows, named [alias],
+     * that works out once for each row what it is counted by, as `alias.v` reads it: null where the store counts it by keys read of
+     * the value itself, as [containerKeyView] has it of a group.
+     */
+    protected open fun containerCountView(json: String, alias: String): String? = null
+
     /** [distinctCount] of a value that, where [container], may be a list or a map too, of a kind the statement doesn't know. */
     protected open fun distinctCount(json: String, counted: String, container: Boolean): String? = distinctCount(json, counted)
 
@@ -1741,6 +1772,13 @@ abstract class SqlCypherCompiler(
      * it by the numbers' values (Oracle's, drivine-cypher-spec#582); where it does, the rows are numbered ([unionNumbered]).
      */
     protected open fun unionKeys(result: String, items: Int, numbers: List<Boolean>, containers: List<Boolean> = emptyList()): List<String> = listOf(result)
+
+    /**
+     * [unionKeys], where [view] gives a list or a map the keys read of a source of its own, worked out once for each row, as its
+     * `v` ([containerKeyView]), or null where it gives none: a store whose keys read such a source reads them of it.
+     */
+    protected open fun unionKeys(result: String, items: Int, numbers: List<Boolean>, containers: List<Boolean>, view: (String) -> String?): List<String> =
+        unionKeys(result, items, numbers, containers)
 
     /**
      * Whether a `UNION` without `ALL` whose items [containers] says may be lists or maps that hold a number numbers its rows
@@ -2455,6 +2493,24 @@ abstract class SqlCypherCompiler(
         private fun alias(prefix: String) = "$prefix${++counter}"
 
         /**
+         * A query of a `UNION`'s rows, its columns [columns] of the rows [sql], named [q], in a query of its own that Oracle merges
+         * into none (`NO_MERGE`), and one level up the keys [keys] works out of those columns, `<x>.<column>`, each named as it
+         * names it: where it gives a list or a map to [view], read of a source of its own joined beside them, which works its
+         * text out once for each row ([containerKeyView]). Worked out inside the rows, over the item's value, which Oracle merged
+         * into each key, a key built the list's JSON again at each mention, and a `UNION` of 250,000 lists took three and a half
+         * times as long as with its keys written out over its column (drivine-cypher-spec#587). Where the rows' query reads no
+         * source, or reads a variable-length walk, or an item holds a subquery, the keys are written out over the result where
+         * the rows are numbered, as before ([Projected.viewable]).
+         */
+        fun keyedRows(columns: String, sql: String, q: String, keys: (x: String, view: (String) -> String?) -> List<Pair<String, String>>): String {
+            val x = alias("uk")
+            val views = mutableListOf<String>()
+            val keyed = keys(x) { json -> alias("gk").let { view -> containerKeyView(json, view)?.let { views += it; "$view.v" } } }
+            val rows = "SELECT /*+ NO_MERGE */ $columns FROM (\n${indent(sql)}\n) $q"
+            return (listOf("SELECT $x.*${keyed.joinToString("") { (key, name) -> ", $key AS $name" }}", "FROM (\n${indent(rows)}\n) $x") + views.map(::crossJoin)).joinToString("\n")
+        }
+
+        /**
          * Each column of a `WITH` that gives one row, by its name as the query after reads it (`w3.c1`), and that `WITH`'s query:
          * one whose items are each an aggregate or a value written or given, so it groups nothing, in a statement that only reads, and whose query
          * may be read again as it is, as it makes nothing anew, passes on no path, and reads the same rows each time it is read: it
@@ -2631,7 +2687,7 @@ abstract class SqlCypherCompiler(
 
         /** The condition [where] among those [select]'s rows meet, and each node it sets equal to another read by its key: see [readByKey]. */
         private fun filter(select: Select, where: Expression) {
-            val (conditioned, tests) = if (guardable(select)) gathered { conditioned(where, select.scope) } else conditioned(where, select.scope) to emptyList()
+            val (conditioned, tests) = joined(select) { if (guardable(select)) gathered { conditioned(where, select.scope) } else conditioned(where, select.scope) to emptyList() }
             val (sql, compared) = conditioned
             if (tests.isNotEmpty()) {
                 // Each condition joined by `AND` keeps the row where it holds, or tests a kind that fails: a row one of them is false
@@ -2944,15 +3000,22 @@ abstract class SqlCypherCompiler(
                         val containers = (0 until items).map { i -> projected.any { it.containers.getOrElse(i) { false } } }
                         val keys = unionKeys("u.result", items, numbers, containers)
                         val byValue = distinct && identified && keys != listOf("u.result")
+                        // Numbered by their keys ([unionNumbered]), the rows' keys are worked out of each query's columns, as
+                        // columns of their own the numbering reads, as a statement's UNION's are ([Writer.keyedRows]).
+                        val numbered = byValue && unionNumbered(containers)
+                        val keyColumns = numbered && projected.all { it.viewable }
                         val parts = projected.joinToString(if (distinct && !byValue) "\nUNION\n" else "\nUNION ALL\n") { part ->
                             val identity = if (!identities) "" else ", ${if (part.identity) "q.identity" else result} AS identity"
-                            "SELECT $result AS result$identity FROM (\n${indent(part.sql)}\n) q"
+                            if (!keyColumns) "SELECT $result AS result$identity FROM (\n${indent(part.sql)}\n) q"
+                            else keyedRows("$result AS result$identity", part.sql, "q") { x, view ->
+                                unionKeys("$x.result", items, numbers, containers, view).mapIndexed { k, key -> key to "k${k + 1}" }
+                            }
                         }
                         // A store whose keys leave the result out reads it of its group ([unionResult]), or keeps any row of
                         // each group as it is ([unionNumbered]); no order is seen.
                         if (!byValue) parts
-                        else if (unionNumbered(containers)) {
-                            val all = (keys + listOfNotNull("u.identity".takeIf { identities })).joinToString(", ")
+                        else if (numbered) {
+                            val all = ((if (keyColumns) keys.indices.map { "u.k${it + 1}" } else keys) + listOfNotNull("u.identity".takeIf { identities })).joinToString(", ")
                             "SELECT d.result FROM (\n${indent("SELECT u.result, ROW_NUMBER() OVER (PARTITION BY $all ORDER BY NULL) AS rn FROM (\n${indent(parts)}\n) u")}\n) d\nWHERE d.rn = 1"
                         }
                         else "SELECT ${unionResult("u.result", null, numbers).let { if (it == "u.result") it else "$it AS result" }} FROM (\n${indent(parts)}\n) u\nGROUP BY ${(keys + listOfNotNull("u.identity".takeIf { identities })).joinToString(", ")}"
@@ -3248,10 +3311,16 @@ abstract class SqlCypherCompiler(
             // A column that may be a list or a map that holds a number, where the store keys its numbers so ([unionKeys]): the rows
             // are then numbered by their keys, each group's first kept as it is ([unionNumbered]).
             val containerColumns = columnsWhere { it.mayHoldNumberInside() }
-            fun columnKeys(column: String) =
-                if (column in containerColumns) unionKeys("u.$column", 1, listOf(column in numberColumns), listOf(true))
-                else if (column in numberColumns) unionKeys("u.$column", 1, listOf(true)) else listOf("u.$column")
+            fun columnKeys(column: String, at: String = "u.$column", view: (String) -> String? = { null }) =
+                if (column in containerColumns) unionKeys(at, 1, listOf(column in numberColumns), listOf(true), view)
+                else if (column in numberColumns) unionKeys(at, 1, listOf(true)) else listOf(at)
             val numbered = distinct && unionNumbered(containerColumns.filter { columnKeys(it) != listOf("u.$it") }.map { true })
+            // Numbered so, the keys of each column keyed by value are worked out of each query's columns, as columns of their own,
+            // `<column>_k1`, …, which the numbering reads: Oracle allows no subquery in a `PARTITION BY` (ORA-22818), which such a
+            // key may come to hold (drivine-cypher-spec#587). The same keys, of the same value ([keyedRows]); not where a query may
+            // join no source beside its rows ([Projected.viewable]), whose keys are written out as before.
+            val keyedColumns = if (!numbered || !projected.all { it.viewable }) emptySet()
+                else projected.first().let { first -> returned(first).map { it.first } }.filter { columnKeys(it) != listOf("u.$it") }.toSet()
             val byValue = distinct && (numbered || numberColumns.any { unionKeys("u.$it", 1, listOf(true)) != listOf("u.$it") })
             val sql = projected.withIndex().joinToString(if (distinct && !byValue) "\nUNION\n" else "\nUNION ALL\n") { (i, part) ->
                 val q = alias("q")
@@ -3273,7 +3342,13 @@ abstract class SqlCypherCompiler(
                     listOf(valuedAs ?: whole ?: if (column in unordered) "${orderedJson("$q.$column")} AS $column" else "$q.$column") +
                         listOfNotNull(plain[column]?.let { "${comparable(Value.Json("$q.$column", ordered = it.ordered))} AS ${column}_identity" })
                 }.joinToString(", ")
-                "SELECT ${if (byValue) "${i + 1} AS part, $rowNumber AS n, " else ""}$columns FROM (\n${indent(part.sql)}\n) $q"
+                val rows = "${if (byValue) "${i + 1} AS part, $rowNumber AS n, " else ""}$columns"
+                if (keyedColumns.isEmpty()) "SELECT $rows FROM (\n${indent(part.sql)}\n) $q"
+                else keyedRows(rows, part.sql, q) { x, view ->
+                    returned(part).map { it.first }.filter { it in keyedColumns }.flatMap { column ->
+                        columnKeys(column, "$x.$column", view).mapIndexed { k, key -> key to "${column}_k${k + 1}" }
+                    }
+                }
             }.let { parts ->
                 if (!byValue) parts else {
                     val first = unidentified(projected.first()).values.map { it.first }.toSet()
@@ -3282,7 +3357,7 @@ abstract class SqlCypherCompiler(
                         if (column !in numberColumns) "u.$column"
                         else unionResult("u.$column", "u.part, u.n", listOf(true)).let { if (it == "u.$column") it else "$it AS $column" }
                     }
-                    val keys = named.flatMap(::columnKeys)
+                    val keys = named.flatMap { column -> if (column in keyedColumns) columnKeys(column).indices.map { "u.${column}_k${it + 1}" } else columnKeys(column) }
                     if (numbered) {
                         // Each group's first row, its columns as they are, numbered by its place: no JSON aggregated.
                         val rows = "SELECT u.*, ROW_NUMBER() OVER (PARTITION BY ${keys.joinToString(", ")} ORDER BY u.part, u.n) AS rn FROM (\n${indent(parts)}\n) u"
@@ -3414,6 +3489,7 @@ abstract class SqlCypherCompiler(
         }
 
         private fun pattern(select: Select, pattern: Pattern, hops: MutableList<Hop>, shortestWhere: Expression? = null, probingEnds: Boolean = false) {
+            if (pattern.relationships.isNotEmpty()) select.related = true
             if (pattern.shortest != null) return shortest(select, pattern, shortestWhere)
             // A node bound before the pattern, or given properties, is where a walk starts best.
             val pinned = pattern.nodes.map { node -> node.properties != null || node.variable?.let { select.scope[it] } != null }
@@ -3447,7 +3523,7 @@ abstract class SqlCypherCompiler(
                     indexedEmitted = false
                     // Not after a WITH that groups: Oracle's index expression tests the labels as the index over them does,
                     // which crashed the session there (#601, see groupedLabels).
-                    val matched = patternCondition(select) { propertiesMatch(value.props, properties, select.scope, if (select.afterGrouping) emptyList() else node.labels) }
+                    val matched = joined(select) { patternCondition(select) { propertiesMatch(value.props, properties, select.scope, if (select.afterGrouping) emptyList() else node.labels) } }
                     select.where += matched
                     if (indexedEmitted && node.labels.isNotEmpty() && select.labelled(value.nid) != null) {
                         select.relabel(value.nid, ::keyedLabels)
@@ -3858,6 +3934,7 @@ abstract class SqlCypherCompiler(
                     // Not [scalar]: a text the statement works out may be one the index doesn't hold ([indexHolds]). Not for a
                     // fragment's row, whose pattern is within a subquery, which may stand under a `NOT` ([indexedOf]).
                     of = if (props in labelsOf) null else IndexedProperty(props, key, labels, givenRowsScalar(value, scope)),
+                    joins = props !in labelsOf,
                 )
             }
             is Expression.Parameter -> throw CompilerException(
@@ -4883,6 +4960,13 @@ abstract class SqlCypherCompiler(
             val numbers: List<Boolean> = emptyList(),
             /** Of a statement's own `RETURN`, whether each item may be a list or a map that holds a number ([mayHoldNumberInside]): see [unionKeys]. */
             val containers: List<Boolean> = emptyList(),
+            /**
+             * Whether a `UNION` may work the keys of its rows out of a source of their own joined beside them ([keyedRows]): on a
+             * store that reads a group's keys of a view ([viewsContainerKeys]), where the rows have a source, no variable-length walk
+             * among them, and no item holds a subquery, as a sort's view and the count's are joined ([sortValueView],
+             * [countingBeside]), and not while probing.
+             */
+            val viewable: Boolean = false,
         )
 
         /**
@@ -4968,13 +5052,13 @@ abstract class SqlCypherCompiler(
             // In a statement that writes, the tests of kinds only the row tells that its items read, of the rows it reads (#493).
             val kindTests = mutableListOf<String>()
             fun <T> tested(body: () -> T): T = if (!guardable(select)) body() else gathered(body).let { (value, tests) -> kindTests += tests; value }
-            val compiled = items.map { item ->
+            val compiled = countingBeside(select) { items.map { item ->
                 item.name to tested { aggregating(item.expression) { item(item.expression, select) } }.let { value ->
                     // Typed as Neo4j types what it is bound to, for a truth value written beside it ([plannedAsAny]).
                     if (value !is Value.Json) value
                     else value.copy(planned = plannedAsAny(item.expression, select.scope), itemsPlanned = itemsPlannedAsAny(item.expression, select.scope))
                 }
-            }
+            } }
             val aggregating = groupsRows(projection, items)
             // Where rows are compared (DISTINCT, GROUP BY), each item is compared as [compared] has it.
             val compared = projection.distinct || aggregating
@@ -5041,16 +5125,22 @@ abstract class SqlCypherCompiler(
             // row, in a source joined beside them where the store keys it so ([containerKeyView]), and read of it: on Oracle, its
             // key written out over the value worked the value's text out again at each mention, and a DISTINCT of 250,000 lists took
             // three times as long as of their JSON; read of the source, a fifth less (drivine-cypher-spec#587). Not an item that
-            // aggregates, nor one carried in flight, nor where the rows have no source to join it beside.
-            if (grouping && viewsContainerKeys && select.sources.isNotEmpty()) {
+            // aggregates, nor one carried in flight, nor where the rows have no source to join it beside. A DISTINCT kept in an
+            // order seen ([byValue]) works its keys out so too, as columns its rows give the query that groups them: written out
+            // over the item there, each built the list's JSON again, and such a DISTINCT of 250,000 lists took half as long again.
+            // Not beside a variable-length walk, nor of an item that holds a subquery, as a sort's view is joined to none
+            // ([sortValueView]): its keys are written out over its column in the query that groups the rows, as before.
+            val keyViewed = mutableSetOf<String>()
+            if ((grouping || byValue && !select.walks && !probing) && viewsContainerKeys && select.sources.isNotEmpty()) {
                 columns = columns.mapIndexed { i, pair ->
                     val value = pair.second
                     if (!keyedItems[i] || value !is Value.Json || value.inflight != null || value.mayBeNumber() || !value.mayHoldNumberWithin() ||
-                        contains(items[i].expression, ::isAggregate)
+                        contains(items[i].expression, ::isAggregate) || byValue && SUBQUERY.containsMatchIn(value.sql)
                     ) return@mapIndexed pair
                     val view = alias("gk")
                     val source = containerKeyView(value.sql, view) ?: return@mapIndexed pair
                     select.source(source)
+                    keyViewed += pair.first
                     pair.first to value.copy(sql = "$view.v")
                 }
             }
@@ -5133,6 +5223,20 @@ abstract class SqlCypherCompiler(
             if (byValue) {
                 columns.forEachIndexed { i, (column, value) ->
                     if (keyedItems[i] && value is Value.Json) distinctKeys(value.inflight ?: value.sql).forEachIndexed { k, key -> selectList += "$key AS ${column}g${k + 1}" }
+                }
+            }
+            // A list or a map so kept, keyed by its numbers' values ([groupedContainer]), has those keys worked out here too, as
+            // columns of their own, where the store reads a group's keys of a view ([viewsContainerKeys]): the query that groups by
+            // them reads their columns, as Oracle groups by no subquery (ORA-22818), which such a key may come to hold
+            // (drivine-cypher-spec#587). Each is read of the source the item was worked out in, beside the rows, as a group's is
+            // ([containerKeyView]); an item worked out in none is keyed over its column by the query that groups, as before.
+            val containerKeyColumns = mutableMapOf<String, List<String>>()
+            if (byValue && viewsContainerKeys) {
+                columns.forEachIndexed { i, (column, value) ->
+                    if (column !in keyViewed || !keyedItems[i] || value !is Value.Json || value.mayBeNumber() || !value.mayHoldNumberWithin()) return@forEachIndexed
+                    groupedContainer(value.inflight ?: value.sql)?.let { keys ->
+                        containerKeyColumns[column] = keys.mapIndexed { k, key -> "${column}h${k + 1}".also { selectList += "$key AS $it" } }
+                    }
                 }
             }
             // In no order seen, as the store numbers rows as they come ([rowNumber]): Oracle refuses a window with no ORDER BY
@@ -5262,11 +5366,14 @@ abstract class SqlCypherCompiler(
                         else {
                             keyedColumns += column.first
                             carriedBeside(column.first).takeIf { it.isNotEmpty() }?.let { beside -> carriedKeys["$q.${column.first}"] = beside.map { "$q.$it" } }
-                            names.flatMap { name -> (if (name == column.first) (column.second as Value.Json).groupedBy("$q.$name") else groupedValue("$q.$name")) ?: listOf("$q.$name") }
+                            names.flatMap { name ->
+                                val worked = containerKeyColumns[name]?.takeIf { name == column.first }?.map { "$q.$it" }
+                                worked ?: (if (name == column.first) (column.second as Value.Json).groupedBy("$q.$name") else groupedValue("$q.$name")) ?: listOf("$q.$name")
+                            }
                         }
                     } + listOfNotNull("$q.d1".takeIf { "d1" in kept }) + sortKeys.map { "$q.$it" }
                 }
-                val besides = columns.flatMap { carriedBeside(it.first) }.toSet()
+                val besides = columns.flatMap { carriedBeside(it.first) }.toSet() + containerKeyColumns.values.flatten()
                 val keptRead = kept.filter { it !in besides }.map { column ->
                     when {
                         !byValue || column in keyNames || column in sortKeys || column == "d1" -> "$q.$column AS $column"
@@ -5325,7 +5432,9 @@ abstract class SqlCypherCompiler(
             // An item that aggregates is one value of its group, read as any other.
             val costlyItems = items.zip(columns).filter { (item, pair) -> !contains(item.expression, ::isAggregate) && (pair.second as? Value.Json)?.sql?.let(::costly) == true }
                 .map { it.first.name }.toSet()
-            return Projected(outer, scope, order, kinds, identity = identity != null, costly = costlyItems, numbers = numbers, containers = containers)
+            val viewable = viewsContainerKeys && !probing && select.sources.isNotEmpty() && !select.walks &&
+                compiled.none { (_, value) -> (value as? Value.Json)?.let { SUBQUERY.containsMatchIn(it.inflight ?: it.sql) } == true }
+            return Projected(outer, scope, order, kinds, identity = identity != null, costly = costlyItems, numbers = numbers, containers = containers, viewable = viewable)
         }
 
         /**
@@ -5954,6 +6063,29 @@ abstract class SqlCypherCompiler(
          * gathers them: a group's rows are not read in the order of the query they come from.
          */
         private var rowOrder: String? = null
+
+        /**
+         * The rows the items of the projection being compiled are read of, where `count(DISTINCT …)` of a list or a map the
+         * statement makes reads its keys of a view joined beside them ([containerCountView]): see [countingBeside]. Null elsewhere.
+         */
+        private var countViewsBeside: Select? = null
+
+        /**
+         * [work], the items of a projection over [select] compiled, where `count(DISTINCT …)` of a list or a map the statement
+         * makes, keyed by its numbers' values, reads its keys of a view of its own beside the rows ([containerCountView]), worked
+         * out once for each row: so its aggregate reads a column, as Oracle allows no subquery in one (ORA-22818), which such a
+         * key may come to hold (drivine-cypher-spec#587). Not where the rows have no source to join it beside, nor beside a
+         * variable-length walk, where a sort's view is joined to none either ([sortValueView]).
+         */
+        private fun <T> countingBeside(select: Select, work: () -> T): T {
+            val was = countViewsBeside
+            countViewsBeside = select.takeIf { viewsContainerKeys && it.sources.isNotEmpty() && !it.walks }
+            try {
+                return work()
+            } finally {
+                countViewsBeside = was
+            }
+        }
 
         /** [work], with no value bound in a subquery where [expression] aggregates: see [sharing]. */
         private fun <T> aggregating(expression: Expression, work: () -> T): T =
@@ -8727,6 +8859,7 @@ abstract class SqlCypherCompiler(
                         ?: equality(
                             left, right, binary.right, plain, stored(binary.left, scope), of = if (conjunct && binary.operator == Operator.EQUALS) indexedOf(binary.left, binary.right, scope) else null,
                             scalarRows = givenRowsScalar(binary.right, scope), leftWritten = binary.left,
+                            joins = conjunct && binary.operator == Operator.EQUALS,
                         )
                     val keyed = if (conjunct && binary.operator == Operator.EQUALS) idEquality(binary, left, right, scope) else null
                     // A node equal to a node, where the row must pass that, may be read by its key: see [readByKey].
@@ -9033,6 +9166,7 @@ abstract class SqlCypherCompiler(
             scalarRows: Boolean = false,
             leftWritten: Expression? = null,
             rightWritten: Expression? = written,
+            joins: Boolean = false,
         ): String {
             (temporalBinary(Operator.EQUALS, left, right, leftWritten, rightWritten) as? Value.Bool)?.let { return it.sql }
             // A list of temporal values beside a list of values of no temporal kind: each of its items as a map of its kind.
@@ -9060,6 +9194,8 @@ abstract class SqlCypherCompiler(
             val given = written?.let(::given)
             // A value the statement is given is known as it compiles; one it isn't, as an unwound row's, may be of any kind,
             // and is compared with the index's text as each of its kinds can be: else the join reads every node for each row (#617).
+            // Whether [indexed] is [hashJoin]'s test, which no index answers: the node's labels are then left to the index over them.
+            var hashedJoin = false
             val indexed = when {
                 // A number and a temporal value too, where the index holds a value's class and key (see ValueLayout).
                 given != null && (given is String || given is Boolean || given is Number || Temporal.ofValue(given) != null) && indexHolds(given) ->
@@ -9069,6 +9205,7 @@ abstract class SqlCypherCompiler(
                     (right as Value.Json).let { tag -> indexedTagEquality(a, tag.temporal!!, tagKeyOf(tag), of) }
                         ?: if (written != null && !givenAsWritten(written)) indexedEqualityOfAny(a, b, of, true, numbers = false) else null
                 given == null && written != null && !givenAsWritten(written) -> indexedEqualityOfAny(a, b, of, of?.scalar == true || scalarRows || heldCase(written), !numberless)
+                    ?: (if (joins && joining) hashJoin(a, b, of) else null)?.let { (test, hint) -> hashJoins += hint; hashedJoin = true; test }
                 else -> null
             }
             // Null is equal to nothing, itself included: the comparison is null, as in Cypher. A value the statement
@@ -9086,7 +9223,7 @@ abstract class SqlCypherCompiler(
             val equal = if (given != null) (keyed ?: if (integers) integerEquals(a, b) { givenEquals(a, b, given) } else givenEquals(a, b, given))
                 .let { if (stored || keyed != null) it else "CASE WHEN NOT ${isJsonNull(a)} THEN $it END" }
             else sharedCompared(a, b) { (x, y) -> "CASE WHEN NOT ${isJsonNull(x)} AND NOT ${isJsonNull(y)} THEN ${equals(x, y)} END" }
-            if (indexed != null) indexedEmitted = true
+            if (indexed != null && !hashedJoin) indexedEmitted = true
             if (indexed != null && of != null && of.props in labelsOf) implied.getOrPut(of.props) { mutableSetOf() } += impliedLabels(of)
             return if (indexed != null) "($indexed AND $equal)" else equal
         }
@@ -9098,6 +9235,37 @@ abstract class SqlCypherCompiler(
          * label, and the property only as a filter on each, even where the property's index was there (#617).
          */
         private var indexedEmitted = false
+
+        /**
+         * Whether an [equality] is compiled for the condition a `SELECT` keeps its rows by, [filter]'s or a pattern's
+         * properties', which a join of two sources by a hash ([hashJoin]) can answer: not one a `RETURN` gives as a value. Only
+         * an equality the row must pass ([conjoined]'s, or a pattern's own), not one under a `NOT`, an `OR` or a `CASE`, is
+         * joined so (its `joins`).
+         */
+        private var joining = false
+
+        /** The hints ([hashJoin]) each [equality] since these were last taken wrote for the `SELECT` it is a condition of. */
+        private val hashJoins = linkedSetOf<String>()
+
+        /**
+         * [compile], [joining], and the [hashJoins] it writes given to [select] ([Select.hashed]). Those an enclosing condition
+         * wrote before it are set aside and kept for that condition's own `SELECT`: a subquery within it, an `EXISTS`, took them
+         * and left the statement's `SELECT` without its hint.
+         */
+        private fun <T> joined(select: Select, compile: () -> T): T {
+            val was = joining
+            val outer = hashJoins.toList()
+            hashJoins.clear()
+            joining = true
+            try {
+                return compile()
+            } finally {
+                joining = was
+                select.hashed += hashJoins
+                hashJoins.clear()
+                hashJoins += outer
+            }
+        }
 
         /**
          * Whether [expression], a value the statement works out from what it is given, is a text, a number or a truth value the
@@ -10444,13 +10612,28 @@ abstract class SqlCypherCompiler(
             // A list or a map that may hold a number too, where the store keys one by them ([keysContainers]).
             if (distinct && value is Value.Json) {
                 if (mayBeFloat(value)) distinctCount(identified(value), counted, container = value.known == null && groupsContainers)?.let { return it }
-                else if (groupsContainers && value.mayHoldNumberWithin()) containerCount(identified(value), counted)?.let { return it }
+                else if (groupsContainers && value.mayHoldNumberWithin()) containerCount(identified(value), countViewed(counted))?.let { return it }
             }
             val nan = (value as? Value.Json)?.takeIf { distinct && mayBeFloat(it) }?.let { bareNaN(counted) }
                 ?: return "count(${if (distinct) "DISTINCT " else ""}$counted)"
             // Asked as WHEN, not NOT: a store's test may be null where a value holds no NaN (SQLite's of a map without its key),
             // and such a value is counted among the others, not left out.
             return "(count(DISTINCT CASE WHEN $nan THEN NULL ELSE $counted END) + count(CASE WHEN $nan THEN 1 END))"
+        }
+
+        /**
+         * A list or a map [counted] that `count(DISTINCT …)` counts by its numbers' values ([containerCount]), as `alias.v` reads it
+         * of a view of its own joined beside the rows ([containerCountView]), which works its keys out once for each row; where
+         * there are such rows ([countingBeside]), and it holds no subquery, as a pattern comprehension's, whose walks Oracle
+         * (23.26) is known to close the session over in a source of their own (ORA-03113), as a sort's view keeps none
+         * ([sortValueView]). Else [counted] as it is, its keys written out over it.
+         */
+        private fun countViewed(counted: String): String {
+            val rows = countViewsBeside?.takeIf { !probing && !SUBQUERY.containsMatchIn(counted) } ?: return counted
+            val view = alias("gk")
+            val source = containerCountView(counted, view) ?: return counted
+            rows.source(source)
+            return "$view.v"
         }
 
         /**
@@ -10792,8 +10975,21 @@ abstract class SqlCypherCompiler(
         /** The alias of each list an `UNWIND` reads here, by the item its rows hold: see [unwind]. */
         val unwound = linkedMapOf<String, String>()
 
-        /** This part's `SELECT` of [columns], with its [hints]. */
-        fun head(columns: String): String = if (hints.isEmpty()) "SELECT $columns" else "SELECT /*+ ${hints.joinToString(" ")} */ $columns"
+        /**
+         * The hints [hashJoin] wrote for a join of two of its sources by their properties ([joined]): given only where no
+         * relationship is among its sources ([related]), which may join the two already, one node found through it by its key
+         * where a hash of the two would read every node of the other's label.
+         */
+        val hashed = linkedSetOf<String>()
+
+        /** Whether a pattern of this part has a relationship: see [hashed]. */
+        var related = false
+
+        /** This part's `SELECT` of [columns], with its [hints], and its [hashed] ones where it may take them. */
+        fun head(columns: String): String {
+            val all = if (related) hints else hashed + hints
+            return if (all.isEmpty()) "SELECT $columns" else "SELECT /*+ ${all.joinToString(" ")} */ $columns"
+        }
 
         fun whereClause(): String? = where.takeIf { it.isNotEmpty() }?.joinToString("\n  AND ", "WHERE ")
 
