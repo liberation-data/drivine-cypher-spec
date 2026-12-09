@@ -491,6 +491,11 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (:CyWrite)-[r:K]->() DELETE r RETURN r {.*}"
         rows: [{}]
+      - note: "One a MATCH found, carried by a WITH through writes before its DELETE, keeps its type too."
+        cypher: "MATCH (a:CyWrite {k: 'a'}) CREATE (a)-[:K]->(a)"
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'})-[r:K]->() SET a.x = 1 WITH a, r REMOVE a.x WITH r DELETE r RETURN type(r)"
+        rows: ["K"]
       - only: [neo4j, sql]
         cypher: "MATCH (a:CyWrite {k: 'a'}) CREATE (b:CyWrite {x: 1}) DELETE b RETURN [properties(b), keys(b)]"
         rows: [[{}, []]]

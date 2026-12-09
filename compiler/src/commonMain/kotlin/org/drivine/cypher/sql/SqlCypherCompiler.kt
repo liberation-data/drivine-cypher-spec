@@ -4012,7 +4012,7 @@ abstract class SqlCypherCompiler(
                     is Value.Path -> Kind.PATH
                 }
                 listOf(key(variable) to held(value)) + ((value as? Value.Relationship)?.takeIf { holdsTypes }?.let { relationship ->
-                    listOfNotNull(typeKey(variable) to scalar(relationship.type), relationship.made?.let { madeKey(variable) to it })
+                    listOfNotNull(typeKey(variable) to scalar(relationship.type), relationship.made?.let { madeKey(variable) to scalar(it) })
                 } ?: emptyList())
             }.flatten()
             val list = comparable(Value.Json(aggregateList(jsonObject(entries), orderOf(select)), ordered = true))
@@ -4076,10 +4076,12 @@ abstract class SqlCypherCompiler(
                     Kind.RELATIONSHIP -> {
                         val e = alias("e")
                         select.join(keyJoin(edges, e, "eid", idOf(row, key)))
-                        // One the statement made fails a read of its type once deleted, as Neo4j fails it (drivine4j#970).
-                        val made = if (holdsTypes) propertyOf(row, madeKey(variable)) else null
+                        // One the statement made fails a read of its type once deleted, as Neo4j fails it (drivine4j#970). A row a
+                        // write carried on holds JSON's null at the key for one it didn't make, which is no mark.
+                        val marked = if (holdsTypes) "${nullIfJsonNull(propertyOf(row, madeKey(variable)))} IS NOT NULL" else null
+                        val made = marked?.let { "CASE WHEN $it THEN 1 END" }
                         val type = if (deleted && holdsTypes) {
-                            "CASE WHEN $e.eid IS NULL AND $made IS NOT NULL THEN ${text(failed(failure(DELETED_RELATIONSHIP, idOf(row, key))))} ELSE COALESCE($e.type, ${text(propertyOf(row, typeKey(variable)))}) END"
+                            "CASE WHEN $e.eid IS NULL AND $marked THEN ${text(failed(failure(DELETED_RELATIONSHIP, idOf(row, key))))} ELSE COALESCE($e.type, ${text(propertyOf(row, typeKey(variable)))}) END"
                         } else "$e.type"
                         select.bind(variable, Value.Relationship(if (deleted) idOf(row, key) else "$e.eid", "$e.src", "$e.dst", type, "$e.props", deletable = deleted, made = made))
                     }
@@ -4207,8 +4209,17 @@ abstract class SqlCypherCompiler(
                     returnedKinds.putAll(returned)
                     returnedCarried.putAll(carried.filterKeys { it in returned })
                     val b = alias("g")
+                    // A relationship's held type and mark go with it ([carry]), so a read of it once deleted is as before the call (drivine4j#970).
+                    fun keysOf(variable: String, kind: Kind) =
+                        listOf(key(variable)) + if (kind == Kind.RELATIONSHIP && holdsTypes) listOf(typeKey(variable), madeKey(variable)) else emptyList()
                     val row = comparable(
-                        Value.Json(jsonObject(before.keys.map { key(it) to propertyOf(caller, key(it)) } + returned.keys.map { key(it) to propertyOf(item(b), key(it)) }), ordered = true)
+                        Value.Json(
+                            jsonObject(
+                                before.flatMap { (variable, kind) -> keysOf(variable, kind).map { it to propertyOf(caller, it) } } +
+                                    returned.flatMap { (variable, kind) -> keysOf(variable, kind).map { it to propertyOf(item(b), it) } },
+                            ),
+                            ordered = true,
+                        ),
                     )
                     // Each kept in turn, as a write keeps its rows: gathered again with those before, each row copied them all (#588).
                     loop(RECORD, "SELECT $row AS item FROM ${elements(ROWS, b)} ORDER BY ${itemNo(b)}") { step(ProcedureStep.Keep(gathered, "$RECORD.item")) }
@@ -11924,7 +11935,8 @@ abstract class SqlCypherCompiler(
         is Value.Entities -> listOf("$ids AS $name")
         is Value.Bool -> listOf("$sql AS $name")
         is Value.Node -> listOf("$nid AS ${name}_nid", "$labels AS ${name}_labels", "$props AS ${name}_props", "$stamp AS ${name}_stamp")
-        is Value.Relationship -> listOf("$eid AS ${name}_eid", "$src AS ${name}_src", "$dst AS ${name}_dst", "$type AS ${name}_type", "$props AS ${name}_props")
+        is Value.Relationship -> listOf("$eid AS ${name}_eid", "$src AS ${name}_src", "$dst AS ${name}_dst", "$type AS ${name}_type", "$props AS ${name}_props") +
+            listOfNotNull(made?.let { "$it AS ${name}_made" })
         is Value.Path -> listOf("$nids AS ${name}_nids", "$eids AS ${name}_eids")
     }
 
@@ -11947,7 +11959,10 @@ abstract class SqlCypherCompiler(
             is Value.Entities -> Value.Entities("$prefix$base", relationships, flat = flat)
             is Value.Bool -> Value.Bool("$prefix$base")
             is Value.Node -> copy(nid = "$prefix${base}_nid", labels = "$prefix${base}_labels", props = "$prefix${base}_props", stamp = "$prefix${base}_stamp")
-            is Value.Relationship -> copy(eid = "$prefix${base}_eid", src = "$prefix${base}_src", dst = "$prefix${base}_dst", type = "$prefix${base}_type", props = "$prefix${base}_props")
+            is Value.Relationship -> copy(
+                eid = "$prefix${base}_eid", src = "$prefix${base}_src", dst = "$prefix${base}_dst", type = "$prefix${base}_type", props = "$prefix${base}_props",
+                made = made?.let { "$prefix${base}_made" },
+            )
             is Value.Path -> Value.Path("$prefix${base}_nids", "$prefix${base}_eids")
         }
     }
@@ -11970,7 +11985,7 @@ abstract class SqlCypherCompiler(
         is Value.Entities -> copy(ids = transform(ids), gathered = gathered?.let(transform))
         is Value.Bool -> copy(sql = transform(sql))
         is Value.Node -> copy(nid = transform(nid), labels = transform(labels), props = transform(props), stamp = transform(stamp))
-        is Value.Relationship -> copy(eid = transform(eid), src = transform(src), dst = transform(dst), type = transform(type), props = transform(props))
+        is Value.Relationship -> copy(eid = transform(eid), src = transform(src), dst = transform(dst), type = transform(type), props = transform(props), made = made?.let(transform))
         is Value.Path -> Value.Path(transform(nids), transform(eids))
     }
 
@@ -11980,7 +11995,8 @@ abstract class SqlCypherCompiler(
         is Value.Entities -> listOf(name to true)
         is Value.Bool -> listOf(name to false)
         is Value.Node -> listOf("${name}_nid" to false, "${name}_labels" to true, "${name}_props" to true, "${name}_stamp" to false)
-        is Value.Relationship -> listOf("${name}_eid" to false, "${name}_src" to false, "${name}_dst" to false, "${name}_type" to false, "${name}_props" to true)
+        is Value.Relationship -> listOf("${name}_eid" to false, "${name}_src" to false, "${name}_dst" to false, "${name}_type" to false, "${name}_props" to true) +
+            listOfNotNull(made?.let { "${name}_made" to false })
         is Value.Path -> listOf("${name}_nids" to false, "${name}_eids" to false)
     }
 
