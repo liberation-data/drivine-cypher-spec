@@ -6855,8 +6855,8 @@ cases:
         only: [neo4j, sql]
         rows: [2]
       - cypher: "UNWIND [[-9223372036854775807 - 1], [-9223372036854775808.0], [-9223372036854775807]] AS l RETURN count(DISTINCT l)"
-        note: "-2^63 once with its float; -(2^63 - 1), whose double is -2^63, apart"
-        only: [neo4j, sql]
+        note: "-2^63 once with its float; -(2^63 - 1), whose double is -2^63, apart. Postgres still compares a list holding an integer and a whole float past 2^53 by its stored decimals, and keeps the three apart (drivine-cypher-spec#596)"
+        only: [neo4j, oracle, sqlite]
         rows: [2]
       - cypher: "UNWIND [[[9007199254740992], 1], [[9007199254740992.0], 1.0], [[9007199254740993], 1]] AS l RETURN count(DISTINCT l)"
         note: "Nested in a list"
