@@ -53,8 +53,8 @@ class OracleUnionValueKeysTest {
     /** The [n] key columns named [name]1, … the numbering reads. */
     private fun keyReads(n: Int, name: String = "u.k") = (1..n).joinToString(", ") { "$name$it" }
 
-    /** The select list of the first query of a statement's UNION. */
-    private fun firstPart(sql: String) = sql.lines().first { it.trim().startsWith("SELECT 1 AS part, ") }.trim()
+    /** The select list that works the keys of the first query of a statement's UNION out of its columns. */
+    private fun keyedPart(sql: String) = sql.lines().first { Regex("""^SELECT uk\d+\.\*, """).containsMatchIn(it.trim()) }.trim()
 
     @Test
     fun aUnionKeysANumberByItsValueAloneAndWorksOutTheFirstRowsValue() {
@@ -78,12 +78,15 @@ class OracleUnionValueKeysTest {
         // JSON key null; or any other value, keyed by its JSON, as before. Each group's first row kept as it is.
         // Its keys worked out in each query, as columns the numbering reads (drivine-cypher-spec#587).
         val sql = compiler.compile("MATCH (n:K) RETURN n.k AS k UNION MATCH (m:K) RETURN m.k AS k", emptyMap()).sql
-        val d = double("q.result")
-        val kind = "JSON_VALUE(q.result, '$.type()')"
-        val (text, json) = containerKeys("q.result")
-        val keys = firstPart(sql)
-        assertTrue(keys.startsWith("SELECT 1 AS part, ROWNUM AS n, q.result AS result, CASE WHEN $d IS NULL AND $kind NOT IN ('array', 'object') THEN q.result END AS k1, $d AS k2, CASE WHEN ABS($d) >= 9007199254740992 AND "), sql)
-        assertTrue(" AS k3, CASE WHEN $kind IN ('array', 'object') THEN $text END AS k4, CASE WHEN $kind IN ('array', 'object') AND ${json.removePrefix("CASE WHEN ")} AS k5 FROM (" in keys, sql)
+        val uk = Regex("""SELECT (uk\d+)\.\*, """).find(sql)?.groupValues?.get(1) ?: error(sql)
+        val d = double("$uk.result")
+        val kind = "JSON_VALUE($uk.result, '$.type()')"
+        val (text, json) = containerKeys("$uk.result")
+        val keys = keyedPart(sql)
+        assertTrue(keys.startsWith("SELECT $uk.*, CASE WHEN $d IS NULL AND $kind NOT IN ('array', 'object') THEN $uk.result END AS k1, $d AS k2, CASE WHEN ABS($d) >= 9007199254740992 AND "), sql)
+        // Of the columns of a query Oracle merges into none, the item worked out once for each row.
+        assertTrue("SELECT /*+ NO_MERGE */ 1 AS part, ROWNUM AS n, q.result AS result FROM (" in sql, sql)
+        assertTrue(keys.endsWith(" AS k3, CASE WHEN $kind IN ('array', 'object') THEN $text END AS k4, CASE WHEN $kind IN ('array', 'object') AND ${json.removePrefix("CASE WHEN ")} AS k5"), sql)
         assertEquals(keyReads(5), partition(sql), sql)
         assertTrue("WHERE d.rn = 1\nORDER BY d.k" in sql && "GROUP BY" !in sql && "KEEP (DENSE_RANK" !in sql && "FUNCTION" !in sql, sql)
     }
@@ -148,33 +151,30 @@ class OracleUnionValueKeysTest {
     @Test
     fun aListOrAMapIsKeyedByItsNumbersValuesItsRowsNumbered() {
         // drivine-cypher-spec#582: a known list or map keyed by its text, each double Oracle writes exactly unwrapped, and its JSON
-        // past 32 KB; each group's first row kept as it is, numbered: no GROUP BY, no JSON aggregated, no function declared.
+        // past 32 KB; each group's first row kept as it is, numbered: no GROUP BY, no JSON aggregated, no function declared. With
+        // no source to join a view of its keys beside, a query's keys are written out over the result where it is numbered, as
+        // before (drivine-cypher-spec#587).
         for (cypher in listOf(
             "RETURN [1.0e-200] AS k UNION RETURN [0] AS k",
             "RETURN {a: 1.0e200} AS k UNION RETURN {a: -1.0e200} AS k",
         )) {
             val sql = compiler.compile(cypher, emptyMap()).sql
-            assertTrue(firstPart(sql).endsWith(", ${keyColumns(containerKeys("q.result"))} FROM ("), sql)
-            assertEquals(keyReads(2), partition(sql), sql)
+            assertEquals(containerKeys("u.result").joinToString(", "), partition(sql), sql)
             assertTrue(sql.startsWith("SELECT d.result FROM (\n    SELECT u.result, u.part * 1000000000.0 + u.n AS k, ROW_NUMBER() OVER ("), sql)
             assertTrue(sql.endsWith(") d\nWHERE d.rn = 1\nORDER BY d.k"), sql)
             assertTrue("GROUP BY" !in sql && "KEEP" !in sql && "MIN(" !in sql && "FUNCTION" !in sql, "$cypher: $sql")
         }
         // In COUNT { … }, any row of each group; in CALL { … }, each column keyed, the first row's columns as they are.
         val counted = compiler.compile("RETURN COUNT { RETURN [1.0e-200] AS k UNION RETURN [0] AS k }", emptyMap()).sql
-        assertTrue("SELECT q.result AS result, ${keyColumns(containerKeys("q.result"))} FROM (" in counted, counted)
-        assertEquals(keyReads(2), partition(counted), counted)
+        assertEquals(containerKeys("u.result").joinToString(", "), partition(counted), counted)
         assertTrue("WHERE d.rn = 1" in counted && !union.containsMatchIn(counted) && "GROUP BY" !in counted && "FUNCTION" !in counted, counted)
         val called = compiler.compile("CALL { RETURN [1.0e-200] AS k UNION RETURN [0] AS k } RETURN count(*)", emptyMap()).sql
         val column = Regex("""SELECT u\.(\w+), u\.part \* 1000000000\.0 \+ u\.n AS first_row FROM \(""").find(called)?.groupValues?.get(1)
-        assertTrue(column != null && "SELECT u.*, ROW_NUMBER() OVER (PARTITION BY ${keyReads(2, "u.${column}_k")} ORDER BY u.part, u.n) AS rn" in called, called)
-        val q = Regex("""SELECT 1 AS part, ROWNUM AS n, (q\d+)\.$column, """).find(called)?.groupValues?.get(1)
-        assertTrue(q != null && "SELECT 1 AS part, ROWNUM AS n, $q.$column, ${keyColumns(containerKeys("$q.$column"), "${column}_k")} FROM (" in called, called)
+        assertTrue(column != null && "SELECT u.*, ROW_NUMBER() OVER (PARTITION BY ${containerKeys("u.$column").joinToString(", ")} ORDER BY u.part, u.n) AS rn" in called, called)
         assertTrue("WHERE u.rn = 1" in called && !union.containsMatchIn(called) && "KEEP" !in called, called)
         // Each part keeps its lists apart by their numbers' values too, not by SELECT DISTINCT, which compared their JSON
         // (drivine-cypher-spec#587).
         assertTrue("SELECT DISTINCT" !in called, called)
-        // collect(DISTINCT …) of lists numbers its items by the same keys.
         // collect(DISTINCT …) of lists numbers its items by the same keys, worked out once for each item in a query of its own.
         for (cypher in listOf("UNWIND [[1.0e-200], [0], [1], [1.0]] AS l RETURN collect(DISTINCT l)", "UNWIND [{a: 1.0e200}, {a: -1.0e200}] AS m RETURN collect(DISTINCT m)")) {
             val items = compiler.compile(cypher, emptyMap()).sql
@@ -185,14 +185,29 @@ class OracleUnionValueKeysTest {
 
     @Test
     fun aRowOfSeveralKeysItsListByItsNumbersValuesAndItsOtherItemsAsBefore() {
+        // With no source beside its rows, each key written out over the result where it is numbered.
         val sql = compiler.compile("RETURN [1] AS a, 'x' AS b, 1.0 AS c UNION RETURN [1.0] AS a, 'x' AS b, 1 AS c", emptyMap()).sql
-        val a = "JSON_QUERY(q.result, '$[0]' RETURNING JSON)"
-        val b = "JSON_QUERY(q.result, '$[1]' RETURNING JSON)"
-        val c = "JSON_QUERY(q.result, '$[2]' RETURNING JSON)"
-        val d = double("q.result", "$[2]")
-        assertTrue(", ${keyColumns(containerKeys(a) + listOf(b, "CASE WHEN $d IS NULL THEN $c END", d))}, " in firstPart(sql), sql)
-        assertEquals(keyReads(6), partition(sql), sql)
+        val a = "JSON_QUERY(u.result, '$[0]' RETURNING JSON)"
+        val b = "JSON_QUERY(u.result, '$[1]' RETURNING JSON)"
+        val c = "JSON_QUERY(u.result, '$[2]' RETURNING JSON)"
+        val d = double("u.result", "$[2]")
+        val keys = partition(sql)
+        assertTrue(keys.startsWith(containerKeys(a).joinToString(", ") + ", $b, CASE WHEN $d IS NULL THEN $c END, $d, "), sql)
         assertTrue("WHERE d.rn = 1" in sql && "GROUP BY" !in sql && "KEEP" !in sql, sql)
+    }
+
+    @Test
+    fun aRowOfSeveralReadsItsListsKeysOfAViewAndItsOtherItemsKeysOfItsColumn() {
+        // Each query's rows have a source: the list item's keys read of a view that works its text out once for each row, the
+        // others' over the result's column, one level up from where it is worked out (drivine-cypher-spec#587).
+        val sql = compiler.compile("MATCH (n:K) RETURN [n.k] AS a, n.s AS b UNION MATCH (m:K) RETURN [m.k] AS a, m.s AS b", emptyMap()).sql
+        val uk = Regex("""SELECT (uk\d+)\.\*, """).find(sql)?.groupValues?.get(1) ?: error(sql)
+        val gk = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)t\.v, """).find(sql)?.groupValues?.get(1) ?: error(sql)
+        assertTrue("(SELECT /*+ NO_MERGE */ JSON_QUERY($uk.result, '$[0]' RETURNING JSON) AS v FROM DUAL) ${gk}v" in sql, sql)
+        val keys = keyedPart(sql)
+        assertTrue(keys.startsWith("SELECT $uk.*, CASE WHEN LENGTHB($gk.t) <= 4000 THEN CAST($gk.t AS VARCHAR2(4000)) ELSE 'h' || RAWTOHEX(STANDARD_HASH($gk.t, 'SHA256')) END AS k1, CASE WHEN $gk.e IS NULL THEN $gk.v END AS k2, "), sql)
+        assertTrue("JSON_QUERY($uk.result, '$[1]' RETURNING JSON)" in keys, sql)
+        assertTrue(partition(sql).startsWith("u.k1, u.k2, u.k3"), sql)
     }
 
     @Test

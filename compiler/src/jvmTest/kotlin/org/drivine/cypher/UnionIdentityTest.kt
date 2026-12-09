@@ -30,34 +30,39 @@ class UnionIdentityTest {
     private fun unionGroupBy(sql: String): String {
         sql.lines().lastOrNull { it.trim().startsWith("GROUP BY ") && "u.result" in it }?.let { return it.trim() }
         val keys = Regex("""ROW_NUMBER\(\) OVER \(PARTITION BY (.*) ORDER BY u\.part \* 1000000000\.0 \+ u\.n\) AS rn""").find(sql)!!.groupValues[1]
-        // Oracle's keys are worked out in each query, `k1`, …, which the numbering reads (drivine-cypher-spec#587): read back over
-        // the result, as the numbering wrote them before.
-        val head = Regex("""SELECT (1 AS part, .*?) FROM \(\n""").find(sql)?.groupValues?.get(1) ?: return "GROUP BY $keys"
-        val worked = keyColumns(head).mapValues { it.value.replace("q.result", "u.result") }
+        // Oracle's keys are worked out of each query's columns, `k1`, …, some read of a view that works a list's text out once
+        // for each row (drivine-cypher-spec#587): read back over the result, as the numbering wrote them before.
+        val head = Regex("""SELECT (uk\d+)\.\*, (.*)\n""").find(sql) ?: return "GROUP BY $keys"
+        val worked = keyColumns(head.groupValues[2]).mapValues { (_, key) -> overResult(sql, key).replace("${head.groupValues[1]}.", "u.") }
         return "GROUP BY " + Regex("""\bu\.(k\d+)\b""").replace(keys) { worked[it.groupValues[1]] ?: it.value }
     }
 
-    /** Of a query's select list [head], the keys it works out, `k1`, …, each named: none where it works out none. */
-    private fun keyColumns(head: String): Map<String, String> {
-        val keys = linkedMapOf<String, String>()
-        var at = keysStart(head) ?: return keys
+    /** The key [key], each read of a view's `v`, `e` or `t` written out over the value the view works out, as before. */
+    private fun overResult(sql: String, key: String): String = Regex("""\b(gk\d+)\.([vet])\b""").replace(key) { read ->
+        val gk = read.groupValues[1]
+        val value = Regex("""\(SELECT /\*\+ NO_MERGE \*/ ((?:(?!SELECT).)*?) AS v FROM DUAL\) ${gk}v\)""").find(sql)!!.groupValues[1]
+        val text = "JSON_SERIALIZE($value RETURNING VARCHAR2(32767) ORDERED EXTENDED NULL ON ERROR)"
+        when (read.groupValues[2]) {
+            "v" -> value
+            "e" -> text
+            else -> Regex("""${gk}t\.e, (.*?) AS t FROM \(SELECT""").find(sql)!!.groupValues[1].replace("${gk}t.e", text)
+        }
+    }
+
+    /** Of the keys [keys] a query works out, `… AS k1, … AS k2`, each named. */
+    private fun keyColumns(keys: String): Map<String, String> {
+        val named = linkedMapOf<String, String>()
+        var at = 0
         while (true) {
-            val name = (if (at > head.length) null else Regex(""" AS (k${keys.size + 1})(?=, |$)""").find(head, at)) ?: return keys
-            keys[name.groupValues[1]] = head.substring(at, name.range.first)
+            val name = (if (at > keys.length) null else Regex(""" AS (k${named.size + 1})(?=, |$)""").find(keys, at)) ?: return named
+            named[name.groupValues[1]] = keys.substring(at, name.range.first)
             at = name.range.last + 3
         }
     }
 
-    /** Where in a query's select list [head] the keys it works out begin, after its result and its identity: null where it has none. */
-    private fun keysStart(head: String): Int? {
-        if (!Regex(""" AS k1(, |$)""").containsMatchIn(head)) return null
-        val after = if (" AS identity, " in head) " AS identity, " else " AS result, "
-        return head.indexOf(after) + after.length
-    }
-
-    /** The select list of each query of the statement's `UNION`, as the union reads it, without the keys it works out. */
+    /** The select list of each query of the statement's `UNION`, as the union reads it. */
     private fun partHeads(sql: String): List<String> =
-        Regex("""SELECT (\d+ AS part, .*?) FROM \(\n""").findAll(sql).map { it.groupValues[1] }.map { head -> keysStart(head)?.let { head.substring(0, it - 2) } ?: head }.toList()
+        Regex("""SELECT (?:/\*\+ NO_MERGE \*/ )?(\d+ AS part, .*?) FROM \(\n""").findAll(sql).map { it.groupValues[1] }.toList()
 
     @Test
     fun `a UNION of values holds no identity, and groups its rows by their result alone`() {

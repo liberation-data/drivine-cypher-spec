@@ -448,11 +448,11 @@ class OracleNumberKeysTest {
             "MATCH (n:K) WITH n.k AS k CALL (k) { RETURN k AS a UNION ALL RETURN 1.5 AS a } RETURN a ORDER BY a",
         )) {
             val sql = compiler.compile(cypher, emptyMap()).sql
-            // Beside it, where the rows are numbered by their keys, each query works the same keys out (drivine-cypher-spec#587).
-            val heads = Regex("SELECT (?:\\d+ AS part, ROWNUM AS n, )?(q\\d+\\.c1.*) FROM \\(").findAll(sql).map { it.groupValues[1].replace(Regex("q\\d+\\."), "") }.toList()
-            val parts = heads.map { it.replace(Regex(", .*? AS c1_k1\\b.*$"), "") }
+            val parts = Regex("SELECT (?:/\\*\\+ NO_MERGE \\*/ )?(?:\\d+ AS part, ROWNUM AS n, )?(q\\d+\\.c1.*) FROM \\(").findAll(sql).map { it.groupValues[1].replace(Regex("q\\d+\\."), "") }.toList()
             assertEquals(listOf("c1", "c1"), parts, "$cypher: $sql")
-            assertEquals(1, heads.map { Regex(" AS c1_k\\d+").findAll(it).count() }.distinct().size, "$cypher: $sql")
+            // Where the rows are numbered by their keys, each query works the same keys out of its columns (drivine-cypher-spec#587).
+            val keyed = Regex("SELECT uk\\d+\\.\\*, (.*)").findAll(sql).map { line -> Regex(" AS c1_k\\d+").findAll(line.groupValues[1]).count() }.toList()
+            assertTrue(keyed.isEmpty() || keyed.size == 2 && keyed.distinct().size == 1, "$cypher: $sql")
         }
     }
 

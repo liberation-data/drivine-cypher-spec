@@ -29,22 +29,48 @@ class OracleContainerKeyColumnsTest {
     /** The view a `count(DISTINCT …)` of a list or a map reads its keys of. */
     private val countView = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)t\.v, \1t\.e, NULLIF\(STANDARD_HASH\(""")
 
+    /** How many times [sql] builds the list `[n.k]` of a node's property, as each query of these statements makes it. */
+    private fun listsBuilt(sql: String) = Regex("""JSON_ARRAY\(JSON\(JSON_QUERY\(""").findAll(sql).count()
+
+    /** How many times [sql] writes a value's text out as a list's or a map's key reads it. */
+    private fun textsWritten(sql: String) = Regex("""RETURNING VARCHAR2\(32767\) ORDERED EXTENDED NULL ON ERROR\)""").findAll(sql).count()
+
+    /** The view a list's or a map's keys are read of, its text worked out once for each row, as a group's is. */
+    private val keyView = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)t\.v, \1t\.e, """)
+
     @Test
-    fun aDistinctWhoseOrderIsSeenIsGroupedByKeyColumnsOfItsRows() {
+    fun aDistinctWhoseOrderIsSeenIsGroupedByKeyColumnsReadOfAViewBesideItsRows() {
         for (cypher in listOf(
             "MATCH (n:K) WITH n ORDER BY n.s RETURN DISTINCT [n.k] AS l",
             "UNWIND [[1.0e-200], [0], [1], [1.0]] AS l RETURN DISTINCT l",
-            // Not grouped where its rows are, as its item holds a subquery.
-            "UNWIND [1, 1, 2] AS k RETURN DISTINCT [x IN [k, 0.0/0.0] | x] AS l ORDER BY l[0]",
         )) {
             val sql = compiler.compile(cypher, emptyMap()).sql
             val keys = groupBy(sql)
             assertTrue(Regex("""^GROUP BY (q\d+)\.c1h1, \1\.c1h2\b""").containsMatchIn(keys) && !keyed(keys), "$cypher: $sql")
-            // Worked out where the rows are, as the group wrote them out over the item's column before.
-            assertTrue(Regex("""NULLIF\(STANDARD_HASH\(REGEXP_REPLACE\(JSON_SERIALIZE\(.* AS c1h1,""").containsMatchIn(sql), "$cypher: $sql")
-            assertTrue(Regex("""CASE WHEN JSON_SERIALIZE\(.* RETURNING VARCHAR2\(32767\) ORDERED EXTENDED NULL ON ERROR\) IS NULL THEN .* END AS c1h2""").containsMatchIn(sql), "$cypher: $sql")
+            // Read of the view, which works the item's text out once for each row; the item is the view's too.
+            val gk = keyView.find(sql)?.groupValues?.get(1)
+            assertTrue(gk != null && "THEN CAST($gk.t AS VARCHAR2(4000)) ELSE 'h' || RAWTOHEX(STANDARD_HASH($gk.t, 'SHA256')) END AS c1h1," in sql, "$cypher: $sql")
+            assertTrue("CASE WHEN $gk.e IS NULL THEN $gk.v END AS c1h2" in sql && "SELECT $gk.v AS c1," in sql, "$cypher: $sql")
+            assertEquals(1, textsWritten(sql), "$cypher: $sql")
             // Read by the group alone, not carried out of it.
             assertFalse(Regex("""MIN\(q\d+\.c1h""").containsMatchIn(sql), "$cypher: $sql")
+        }
+        // The list built once for each row, where each key built it again (drivine-cypher-spec#587).
+        assertEquals(1, listsBuilt(compiler.compile("MATCH (n:K) WITH n ORDER BY n.s RETURN DISTINCT [n.k] AS l", emptyMap()).sql))
+    }
+
+    @Test
+    fun aDistinctWhoseOrderIsSeenIsKeyedAsBeforeWhereNoViewIsJoined() {
+        for (cypher in listOf(
+            // Beside a variable-length walk, where a sort's view is joined to none either.
+            "MATCH (a:K)-[*1..2]->(n:K) WITH n ORDER BY n.s RETURN DISTINCT [n.k] AS l",
+            // Its item holds a subquery.
+            "UNWIND [1, 1, 2] AS k RETURN DISTINCT [x IN [k, 0.0/0.0] | x] AS l ORDER BY l[0]",
+        )) {
+            val sql = compiler.compile(cypher, emptyMap()).sql
+            // Keyed over the item's column by the query that groups the rows, as before.
+            assertTrue(Regex("""^GROUP BY NULLIF\(STANDARD_HASH\(REGEXP_REPLACE\(JSON_SERIALIZE\((q\d+)\.c1 """).containsMatchIn(groupBy(sql)), "$cypher: $sql")
+            assertFalse(keyView.containsMatchIn(sql) || "c1h1" in sql, "$cypher: $sql")
         }
     }
 
@@ -98,7 +124,7 @@ class OracleContainerKeyColumnsTest {
     }
 
     @Test
-    fun aUnionNumbersItsRowsByKeyColumnsEachQueryWorksOut() {
+    fun aUnionNumbersItsRowsByKeyColumnsWorkedOutOfEachQuerysColumns() {
         for (cypher in listOf(
             "MATCH (n:K) RETURN [n.k] AS l UNION MATCH (m:K) RETURN [m.k] AS l",
             "MATCH (n:K) RETURN n.k AS k UNION MATCH (m:K) RETURN m.k AS k",
@@ -110,7 +136,53 @@ class OracleContainerKeyColumnsTest {
             val sql = compiler.compile(cypher, emptyMap()).sql
             val read = partitions(sql)
             assertTrue(read.isNotEmpty() && read.all { keys -> keys.split(", ").all { Regex("""u\.\w+""").matches(it) } }, "$cypher: $sql")
-            assertTrue(Regex(""" AS \w*k1\b""").containsMatchIn(sql), "$cypher: $sql")
+            // Of the columns of each query's rows, which Oracle merges into none.
+            val queries = Regex("""SELECT (uk\d+)\.\*, .* AS \w*k1\b""").findAll(sql).map { it.groupValues[1] }.toList()
+            assertEquals(2, queries.size, "$cypher: $sql")
+            assertTrue(queries.all { ") $it" in sql } && Regex("""SELECT /\*\+ NO_MERGE \*/ (\d AS part, ROWNUM AS n, )?q\d*\.""").findAll(sql).count() == 2, "$cypher: $sql")
+        }
+    }
+
+    @Test
+    fun aUnionReadsAListsKeysOfAViewThatWorksItsTextOutOnceForEachRow() {
+        for (cypher in listOf(
+            "MATCH (n:K) RETURN [n.k] AS l UNION MATCH (m:K) RETURN [m.k] AS l",
+            "CALL { MATCH (n:K) RETURN [n.k] AS l UNION MATCH (m:K) RETURN [m.k] AS l } RETURN count(*)",
+            "RETURN COUNT { MATCH (n:K) RETURN [n.k] AS l UNION MATCH (m:K) RETURN [m.k] AS l }",
+        )) {
+            val sql = compiler.compile(cypher, emptyMap()).sql
+            // In CALL { … }, each query keeps its rows distinct too, by a view of its own.
+            val views = keyView.findAll(sql).map { it.groupValues[1] }.toList()
+            val read = views.filter { gk ->
+                Regex("""THEN CAST\($gk\.t AS VARCHAR2\(4000\)\) ELSE 'h' \|\| RAWTOHEX\(STANDARD_HASH\($gk\.t, 'SHA256'\)\) END AS \w*k1, CASE WHEN $gk\.e IS NULL THEN $gk\.v END AS \w*k2""").containsMatchIn(sql)
+            }
+            assertEquals(2, read.size, "$cypher: $sql")
+            // Each query builds its list once, and each view writes its text out once.
+            assertEquals(2, listsBuilt(sql), "$cypher: $sql")
+            assertEquals(views.size, textsWritten(sql), "$cypher: $sql")
+        }
+        // A value of a kind the statement doesn't know is keyed over its column, with no view (drivine-cypher-spec#598).
+        val open = compiler.compile("MATCH (n:K) RETURN n.k AS k UNION MATCH (m:K) RETURN m.k AS k", emptyMap()).sql
+        assertFalse(keyView.containsMatchIn(open), open)
+        assertTrue(Regex("""JSON_SERIALIZE\(uk\d+\.result RETURNING""").containsMatchIn(open), open)
+    }
+
+    @Test
+    fun aUnionIsKeyedAsBeforeWhereAQueryMayJoinNoViewBesideItsRows() {
+        for (cypher in listOf(
+            // With no rows to join it beside.
+            "RETURN [1.0] AS l UNION MATCH (m:K) RETURN [m.k] AS l",
+            // Beside a variable-length walk.
+            "MATCH (a:K)-[*1..2]->(n:K) RETURN [n.k] AS l UNION MATCH (m:K) RETURN [m.k] AS l",
+            // An item that holds a subquery.
+            "MATCH (n:K) RETURN [(n)-->(o) | o.k] AS l UNION MATCH (m:K) RETURN [m.k] AS l",
+            "CALL { RETURN [1.0] AS l UNION MATCH (m:K) RETURN [m.k] AS l } RETURN count(*)",
+        )) {
+            val sql = compiler.compile(cypher, emptyMap()).sql
+            // Numbered by the keys written out over each row's result, as before.
+            val read = partitions(sql)
+            assertTrue(read.isNotEmpty() && read.all { keys -> "JSON_SERIALIZE(u." in keys }, "$cypher: $sql")
+            assertFalse(Regex("""\buk\d+\b""").containsMatchIn(sql), "$cypher: $sql")
         }
     }
 

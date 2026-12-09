@@ -1157,11 +1157,12 @@ class OracleCypherCompiler(
      * the source [containerKeyView] made, as [containerKeys] has them; else, a column worked out already, its text's SHA-256
      * ([containerHash]), and past 32,767 bytes its JSON, as before.
      */
-    override fun groupedContainer(json: String): List<String> {
-        val view = json.removeSuffix(".v").takeIf { json.endsWith(".v") && it in keyViews }
-            ?: return listOf(containerHash(json), "CASE WHEN ${extendedText(json, LONG_TEXT)} IS NULL THEN $json END")
-        return listOf(shortOrHashed("$view.t"), "CASE WHEN $view.e IS NULL THEN $view.v END")
-    }
+    override fun groupedContainer(json: String): List<String> =
+        if (keyView(json) != null) containerKeys(json).toList()
+        else listOf(containerHash(json), "CASE WHEN ${extendedText(json, LONG_TEXT)} IS NULL THEN $json END")
+
+    /** The source [containerKeyView] made whose `v` [json] reads, or null where it reads none. */
+    private fun keyView(json: String) = json.removeSuffix(".v").takeIf { json.endsWith(".v") && it in keyViews }
 
     /** A list or a map of its group: the least JSON of the group, each of which its keys find equal ([groupedContainer]). */
     override fun groupedContainerItem(json: String) = "MIN($json)"
@@ -1257,10 +1258,21 @@ class OracleCypherCompiler(
      * 2^53 apart from the float 2^53, which it reads as 9007199254740993 (drivine-cypher-spec#547), and kept `[1.0e-200]` once
      * with `[0]` (drivine-cypher-spec#582). Any other row by its result, as before.
      */
-    override fun unionKeys(result: String, items: Int, numbers: List<Boolean>, containers: List<Boolean>): List<String> {
+    override fun unionKeys(result: String, items: Int, numbers: List<Boolean>, containers: List<Boolean>): List<String> =
+        unionKeys(result, items, numbers, containers) { null }
+
+    /**
+     * [unionKeys], each item that is a list or a map ([containerKeys]) read of the source [view] makes of it, which works its text
+     * out once for each row ([containerKeyView]): not an item that may be a number too, a value of a kind the statement doesn't
+     * know, mostly no list, whose source of its own took a group of 250,000 scalars twice as long (drivine-cypher-spec#598).
+     */
+    override fun unionKeys(result: String, items: Int, numbers: List<Boolean>, containers: List<Boolean>, view: (String) -> String?): List<String> {
         val keyed = containersKeyed(containers, items)
         if (numbers.none { it } && keyed.none { it }) return listOf(result)
-        return (0 until items).flatMap { i -> unionItem(if (items == 1) result else itemAt(result, i), numbers[i], keyed[i], null).first }
+        return (0 until items).flatMap { i ->
+            val item = if (items == 1) result else itemAt(result, i)
+            unionItem((if (keyed[i] && !numbers[i]) view(item) else null) ?: item, numbers[i], keyed[i], null).first
+        }
     }
 
     /**
@@ -1330,6 +1342,8 @@ class OracleCypherCompiler(
      * JSON's comparison. A map's keys that begin with `$` are held escaped (`$$`), so no map is written as a double is.
      */
     private fun containerKeys(x: String): Pair<String, String> {
+        // Read of the source [containerKeyView] made, which worked its text out once for the row.
+        keyView(x)?.let { view -> return shortOrHashed("$view.t") to "CASE WHEN $view.e IS NULL THEN $view.v END" }
         return shortOrHashed(exactDoublesUnwrapped(extendedText(x, LONG_TEXT))) to "CASE WHEN ${extendedText(x, LONG_TEXT)} IS NULL THEN $x END"
     }
 
