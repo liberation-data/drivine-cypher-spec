@@ -168,6 +168,23 @@ class FragmentsTest {
     }
 
     @Test
+    fun aFragmentSaysItComparesTwoListsByTheStoresFunctionAsAStatementDoes() {
+        // drivine-cypher-spec#574: a value or an order that compares a stored list with one given walks the two by the store's
+        // function where the graph keeps it, and says so; where it keeps none, compares them as JSON and calls none.
+        fun ask(stored: Boolean, fragment: String) = CypherJson.readTree(CompileJson.compile(
+            "{\"store\": \"oracle\", \"graph\": {\"name\": \"g\", \"nullsEqualStored\": $stored}, " +
+                "\"fragment\": {$fragment, \"variables\": {\"n\": {\"node\": \"people_\"}}}, \"parameters\": {\"p\": [0]}}",
+        ))
+        for (fragment in listOf("\"value\": \"n.l = \$p\"", "\"order\": \"n.l = \$p\"")) {
+            for (stored in listOf(true, false)) {
+                val answer = ask(stored, fragment)
+                assertEquals(stored, (answer["terms"] as? ArrayNode)?.any { "g_nulls_equal(" in it.textValue()!! }, "$fragment: $answer")
+                assertEquals(stored, answer["storedFunctions"]?.get("nullsEqual")?.booleanValue(), "$fragment: $answer")
+            }
+        }
+    }
+
+    @Test
     fun aFragmentIsWrittenAsTheWhereOfAStatementThatReadsWouldBe() {
         // A float divided by zero works out an infinity, which Postgres's and SQLite's statements that read compile for.
         for (compiler in listOf(PostgresCypherCompiler("g"), SqliteCypherCompiler("g"))) {
