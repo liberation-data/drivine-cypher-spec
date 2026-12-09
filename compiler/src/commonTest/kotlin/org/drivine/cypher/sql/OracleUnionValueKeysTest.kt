@@ -179,7 +179,10 @@ class OracleUnionValueKeysTest {
         // collect(DISTINCT …) of lists numbers its items by the same keys, worked out once for each item in a query of its own.
         for (cypher in listOf("UNWIND [[1.0e-200], [0], [1], [1.0]] AS l RETURN collect(DISTINCT l)", "UNWIND [{a: 1.0e200}, {a: -1.0e200}] AS m RETURN collect(DISTINCT m)")) {
             val items = compiler.compile(cypher, emptyMap()).sql
-            assertTrue("(SELECT /*+ NO_MERGE */ e.item_no, e.item, ${keyColumns(containerKeys("e.item"))} FROM " in items, "$cypher: $items")
+            // Of the item's key's text, worked out item by item as a group's view works it out, its integers from 2^53 that are
+            // doubles written as those doubles.
+            assertTrue("(SELECT /*+ NO_MERGE */ kt.item_no, kt.v AS item, CASE WHEN LENGTHB(kt.t) <= 4000 THEN CAST(kt.t AS VARCHAR2(4000)) ELSE 'h' || RAWTOHEX(STANDARD_HASH(kt.t, 'SHA256')) END AS k1, CASE WHEN kt.t IS NULL THEN kt.v END AS k2 FROM " in items, "$cypher: $items")
+            assertTrue("(SELECT /*+ NO_MERGE */ e.item AS v, e.item_no AS item_no FROM JSON_TABLE(" in items, "$cypher: $items")
             assertTrue("ROW_NUMBER() OVER (PARTITION BY k.k1, k.k2 ORDER BY k.item_no)" in items && "FUNCTION" !in items, "$cypher: $items")
         }
     }
@@ -203,10 +206,10 @@ class OracleUnionValueKeysTest {
         // others' over the result's column, one level up from where it is worked out (drivine-cypher-spec#587).
         val sql = compiler.compile("MATCH (n:K) RETURN [n.k] AS a, n.s AS b UNION MATCH (m:K) RETURN [m.k] AS a, m.s AS b", emptyMap()).sql
         val uk = Regex("""SELECT (uk\d+)\.\*, """).find(sql)?.groupValues?.get(1) ?: error(sql)
-        val gk = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)t\.v, """).find(sql)?.groupValues?.get(1) ?: error(sql)
+        val gk = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)u\.v, """).find(sql)?.groupValues?.get(1) ?: error(sql)
         assertTrue("(SELECT /*+ NO_MERGE */ JSON_QUERY($uk.result, '$[0]' RETURNING JSON) AS v FROM DUAL) ${gk}v" in sql, sql)
         val keys = keyedPart(sql)
-        assertTrue(keys.startsWith("SELECT $uk.*, CASE WHEN LENGTHB($gk.t) <= 4000 THEN CAST($gk.t AS VARCHAR2(4000)) ELSE 'h' || RAWTOHEX(STANDARD_HASH($gk.t, 'SHA256')) END AS k1, CASE WHEN $gk.e IS NULL THEN $gk.v END AS k2, "), sql)
+        assertTrue(keys.startsWith("SELECT $uk.*, CASE WHEN LENGTHB($gk.t) <= 4000 THEN CAST($gk.t AS VARCHAR2(4000)) ELSE 'h' || RAWTOHEX(STANDARD_HASH($gk.t, 'SHA256')) END AS k1, CASE WHEN $gk.t IS NULL THEN $gk.v END AS k2, "), sql)
         assertTrue("JSON_QUERY($uk.result, '$[1]' RETURNING JSON)" in keys, sql)
         assertTrue(partition(sql).startsWith("u.k1, u.k2, u.k3"), sql)
     }

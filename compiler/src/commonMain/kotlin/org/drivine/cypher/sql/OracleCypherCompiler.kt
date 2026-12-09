@@ -1147,19 +1147,77 @@ class OracleCypherCompiler(
     private val keyViews = mutableSetOf<String>()
 
     /**
-     * The list or the map [json] worked out once for each row, `v`, beside its text as [containerKeys] reads it, `e`, and that
-     * text with each double Oracle writes exactly unwrapped, `t`, each in a query of its own that Oracle merges into none
-     * (`NO_MERGE`): each mention of the value's text worked it out again, and written out over the value, the nine of the key
-     * made a `DISTINCT` of 250,000 lists three times as long as of their JSON, a `count(…)` of it six times; read of this source,
-     * a fifth less and a quarter more (drivine-cypher-spec#587).
+     * The list or the map [json] worked out once for each row, `v`, beside its key's text, `t`, as [keyTexts] works them out, in
+     * queries of their own that Oracle merges into none (`NO_MERGE`): each mention of the value's text worked it out again, and
+     * written out over the value, the nine of the key made a `DISTINCT` of 250,000 lists three times as long as of their JSON,
+     * a `count(…)` of it six times; read of this source, a fifth less and a quarter more (drivine-cypher-spec#587).
      */
     override fun containerKeyView(json: String, alias: String): String {
         keyViews += alias
-        val text = "${alias}t"
+        return "LATERAL (${keyTexts(json, alias)}) $alias"
+    }
+
+    /**
+     * A query of the list or the map [json], read of [from] with [carried] beside it (each an expression and its name), that
+     * gives it, `v`, each of [carried] by its name, and the text a list's or a map's key reads, `t`: its text as
+     * `JSON_SERIALIZE(… ORDERED EXTENDED)` writes it ([extendedText]), each double Oracle writes exactly unwrapped
+     * ([exactDoublesUnwrapped]), and each integer from 2^53 that is a double written as that double ([wholeDoublesWritten]).
+     * Null past 32,767 bytes, where the value is keyed by its JSON, as before; where the integers so written would take the
+     * text past what `LISTAGG` gives, the text with none of them so written. Each step in a query of its own that Oracle merges into none (`NO_MERGE`), so each
+     * reads the text before it as a column, worked out once.
+     */
+    private fun keyTexts(json: String, alias: String, from: String = "DUAL", carried: List<Pair<String, String>> = emptyList()): String {
         val value = "${alias}v"
-        return "LATERAL (SELECT /*+ NO_MERGE */ $text.v, $text.e, ${exactDoublesUnwrapped("$text.e")} AS t FROM (" +
-            "SELECT /*+ NO_MERGE */ $value.v, ${extendedText("$value.v", LONG_TEXT)} AS e FROM (" +
-            "SELECT /*+ NO_MERGE */ $json AS v FROM DUAL) $value) $text) $alias"
+        val text = "${alias}e"
+        val unwrapped = "${alias}u"
+        fun carry(at: String) = carried.joinToString("") { ", $at.${it.second}" }
+        val values = "SELECT /*+ NO_MERGE */ $json AS v${carried.joinToString("") { (x, name) -> ", $x AS $name" }} FROM $from"
+        val texts = "SELECT /*+ NO_MERGE */ $value.v${carry(value)}, ${extendedText("$value.v", LONG_TEXT)} AS e FROM ($values) $value"
+        val unwrappedTexts = "SELECT /*+ NO_MERGE */ $text.v${carry(text)}, ${exactDoublesUnwrapped("$text.e")} AS u FROM ($texts) $text"
+        return "SELECT /*+ NO_MERGE */ $unwrapped.v${carry(unwrapped)}, ${wholeDoublesWritten("$unwrapped.u")} AS t FROM ($unwrappedTexts) $unwrapped"
+    }
+
+    /**
+     * The extended JSON text [s], a column, with each integer that is exactly a double, from 2^53 in magnitude, written as
+     * Oracle writes that double, `9007199254740992` as `{"${'$'}numberDouble":9007199254740993}`: so a list or a map holding the
+     * integer 2^53 is keyed as one holding the float 2^53, as Neo4j finds them equal, where its text kept them apart
+     * (drivine-cypher-spec#587). A whole double from 2^53 stays written as a double, as Oracle writes some of them inexactly,
+     * the float 2^53 as 9007199254740993 ([exactDoublesUnwrapped]); the integer is written as the double instead, so the two
+     * texts meet, while the integer 2^53 + 1, which no double is, stays the plain `9007199254740993`, apart from it. Oracle's
+     * text of such a double is one text for each double, the same in a list, a map, alone and stored, and under any NLS
+     * setting; an integer of 16 to 19 digits is written plain, never as `${'$'}numberLong` or with an exponent (#587's checks).
+     *
+     * Only a plain integer of 16 to 19 digits is read, whole, as the text's own token: not inside a text, an escaped quote
+     * read as part of it, nor a map's key, nor a double already written so, nor a fraction's digits or an exponent's. Whether
+     * it is exactly a double is worked out exactly: the double `TO_BINARY_DOUBLE` makes of it, by halves at 2^32
+     * ([OracleSql.wholeNumber]), equal to the integer, a `NUMBER`; not by `CAST` or `TO_CHAR` of the double, which round to 17
+     * digits. Each token is read with `CONNECT BY` and `REGEXP_SUBSTR`, and the text put back by `LISTAGG`, so it costs only
+     * a text with 16 digits in a row that are no fraction's ([LONG_DIGITS]), which one regular expression's test tells, after
+     * its length and a `TRANSLATE` of its digits, which cost less, have found it may hold such a run; any other is as it was. Where a token is written so and the text would be past the 4,000 bytes `LISTAGG` gives
+     * ([SHORT_TEXT], `MAX_STRING_SIZE = STANDARD`), the text as it was, none of its integers written as doubles: never a
+     * text cut short, nor null, which would key the value by its JSON, where `[1.0e-200]` is one with `[0]` (#582); such an
+     * integer is then kept apart from the float equal to it, as before. A text with none to write is given as it is, whatever
+     * its length.
+     */
+    private fun wholeDoublesWritten(s: String): String {
+        // The queries' names, of the column's query's: `gk1u.u` reads its tokens as `gk1uy`, …
+        val (tokens, read, written) = listOf("y", "x", "w").map { "${s.substringBefore('.')}$it" }
+        val tokenQuery = "SELECT /*+ NO_MERGE */ LEVEL AS lv, REGEXP_SUBSTR($s, '$KEY_TOKEN', 1, LEVEL, 'n') AS tk FROM DUAL " +
+            "CONNECT BY LEVEL <= REGEXP_COUNT($s, '$KEY_TOKEN', 1, 'n')"
+        // Each integer of 16 to 19 digits read as the NUMBER it is and the double it makes; any other token as it is.
+        val readQuery = "SELECT /*+ NO_MERGE */ $tokens.lv, $tokens.tk, CASE WHEN REGEXP_LIKE($tokens.tk, '$LONG_INTEGER') THEN TO_NUMBER($tokens.tk) END AS n, " +
+            "CASE WHEN REGEXP_LIKE($tokens.tk, '$LONG_INTEGER') THEN TO_BINARY_DOUBLE($tokens.tk) END AS d FROM ($tokenQuery) $tokens"
+        // Written as its double where it is that double exactly, from 2^53 up to 2^63 in magnitude.
+        val double = "CASE WHEN ${pastExactDoubles("$read.n")} AND ${OracleSql.wholeNumber("$read.d")} = $read.n " +
+            "THEN JSON_SERIALIZE(JSON_SCALAR($read.d) EXTENDED) END"
+        val token = "COALESCE($written.w, $written.tk)"
+        val put = "SELECT CASE WHEN COUNT($written.w) = 0 THEN $s WHEN SUM(LENGTHB($token)) <= $SHORT_TEXT " +
+            "THEN LISTAGG($token ON OVERFLOW TRUNCATE '' WITHOUT COUNT) WITHIN GROUP (ORDER BY $written.lv) ELSE $s END " +
+            "FROM (SELECT /*+ NO_MERGE */ $read.lv, $read.tk, $double AS w FROM ($readQuery) $read) $written"
+        // A text shorter than 16 bytes, or with no 16 digits in a row, skips the regular expression: tested of every row, it alone
+        // made a group of 250,000 lists 42% slower than main, these first tests 2.5% (8% where each text is past 16 bytes).
+        val longDigits = "LENGTHB($s) >= 16 AND INSTR(TRANSLATE($s, '0123456789', '##########'), '################') > 0 AND REGEXP_LIKE($s, '$LONG_DIGITS')"
+        return "CASE WHEN $longDigits THEN ($put) ELSE $s END"
     }
 
     /**
@@ -1198,36 +1256,35 @@ class OracleCypherCompiler(
     private fun containerHash(x: String) = hashOfText(extendedText(x, LONG_TEXT))
 
     /** [containerHash] of a list's or a map's [text], as [extendedText] writes it. */
-    private fun hashOfText(text: String) =
-        "NULLIF(STANDARD_HASH(REGEXP_REPLACE($text, '$EXACT_DOUBLE_MEMBER', '\\1'), 'SHA256'), HEXTORAW('$EMPTY_SHA256'))"
+    private fun hashOfText(text: String) = keyHash("REGEXP_REPLACE($text, '$EXACT_DOUBLE_MEMBER', '\\1')")
+
+    /** The SHA-256 of a list's or a map's key's [text], null where that is null, not the empty text's ([containerHash]). */
+    private fun keyHash(text: String) = "NULLIF(STANDARD_HASH($text, 'SHA256'), HEXTORAW('$EMPTY_SHA256'))"
 
     /**
      * `count(DISTINCT …)` of a list or a map that may hold a number, each counted once by its numbers' values ([containerHash]),
      * and past 32,767 bytes by its JSON, as before: counted by its JSON, `[1.0e-200]` and `[0]` were one (drivine-cypher-spec#587).
-     * Read of the source [containerCountView] made, where [counted] is its `v`: its hash `h` and its text `e`, worked out there.
+     * Read of the source [containerCountView] made, where [counted] is its `v`: its hash `h` and its key's text `t`, worked out there.
      */
     override fun containerCount(json: String, counted: String): String {
         val view = counted.removeSuffix(".v").takeIf { counted.endsWith(".v") && it in countViews }
             ?: return "(count(DISTINCT ${containerHash(counted)}) + count(DISTINCT CASE WHEN ${extendedText(counted, LONG_TEXT)} IS NULL THEN $counted END))"
-        return "(count(DISTINCT $view.h) + count(DISTINCT CASE WHEN $view.e IS NULL THEN $view.v END))"
+        return "(count(DISTINCT $view.h) + count(DISTINCT CASE WHEN $view.t IS NULL THEN $view.v END))"
     }
 
     private val countViews = mutableSetOf<String>()
 
     /**
      * The list or the map [json] that `count(DISTINCT …)` counts ([containerCount]) worked out once for each row, `v`, beside its
-     * text as [containerKeys] reads it, `e`, and the SHA-256 of that text with each double Oracle writes exactly unwrapped, `h`,
-     * as [containerHash] has it, each in a query of its own that Oracle merges into none (`NO_MERGE`), as [containerKeyView]
-     * works a group's out: so the aggregate reads columns, where Oracle allows no subquery (ORA-22818), which such a key may
-     * come to hold (drivine-cypher-spec#587).
+     * key's text, `t`, as [keyTexts] works it out for a group's ([containerKeyView]), and the SHA-256 of that text, `h`, each in
+     * a query of its own that Oracle merges into none (`NO_MERGE`): so the aggregate reads columns, where Oracle allows no
+     * subquery (ORA-22818), which the text's integers written as doubles are ([wholeDoublesWritten], drivine-cypher-spec#587).
      */
     override fun containerCountView(json: String, alias: String): String {
         countViews += alias
-        val text = "${alias}t"
-        val value = "${alias}v"
-        return "LATERAL (SELECT /*+ NO_MERGE */ $text.v, $text.e, ${hashOfText("$text.e")} AS h FROM (" +
-            "SELECT /*+ NO_MERGE */ $value.v, ${extendedText("$value.v", LONG_TEXT)} AS e FROM (" +
-            "SELECT /*+ NO_MERGE */ $json AS v FROM DUAL) $value) $text) $alias"
+        val keyed = "${alias}k"
+        return "LATERAL (SELECT /*+ NO_MERGE */ $keyed.v, $keyed.t, ${keyHash("$keyed.t")} AS h " +
+            "FROM (${keyTexts(json, alias)}) $keyed) $alias"
     }
 
     /**
@@ -1346,16 +1403,25 @@ class OracleCypherCompiler(
      * which Oracle refuses to compare past about 32 KB (ORA-40180), as it did before:
      * that length is the text's before its doubles are unwrapped, so a list of 2,000 floats, past it, is kept apart from the
      * list of the integers equal to them, whose text is not (`writes.yaml`, its step `except: [oracle]`). A whole double from 2^53 (`1.0e18`, the float 2^53) stays written as a double, as Oracle writes some of those inexactly,
-     * the float 2^53 as 9007199254740993: so a list holding one is kept apart from one holding the integer equal to it, as
-     * NaN and the infinities, which plain text writes as texts (`"Nan"`), stay doubles. No function is declared: one that
+     * the float 2^53 as 9007199254740993, as NaN and the infinities, which plain text writes as texts (`"Nan"`), stay doubles.
+     * Read of the source [containerKeyView] made, an integer equal to such a double is written as that double
+     * ([wholeDoublesWritten]), so a list holding the integer 2^53 is one with a list holding the float 2^53
+     * (drivine-cypher-spec#587), as in `collect(DISTINCT …)`'s items ([distinctItems]); written out here, where Oracle allows
+     * no subquery, it is not, and the two are kept apart. No function is declared: one that
      * walked each value (`JSON_ELEMENT_T`) made a `UNION` of 250,000 lists 14 times as long, where this is as long as the
      * JSON's comparison. A map's keys that begin with `$` are held escaped (`$$`), so no map is written as a double is.
      */
     private fun containerKeys(x: String): Pair<String, String> {
         // Read of the source [containerKeyView] made, which worked its text out once for the row.
-        keyView(x)?.let { view -> return shortOrHashed("$view.t") to "CASE WHEN $view.e IS NULL THEN $view.v END" }
+        keyView(x)?.let { view -> return textKeys("$view.t", "$view.v") }
         return shortOrHashed(exactDoublesUnwrapped(extendedText(x, LONG_TEXT))) to "CASE WHEN ${extendedText(x, LONG_TEXT)} IS NULL THEN $x END"
     }
+
+    /**
+     * The keys of the list or the map [value] whose key's text [keyTexts] worked out as [text]: the text ([shortOrHashed]), and
+     * where it is null, past 32,767 bytes, the JSON.
+     */
+    private fun textKeys(text: String, value: String) = shortOrHashed(text) to "CASE WHEN $text IS NULL THEN $value END"
 
     /** The text [text] of a list or a map as a key: as it is up to 4,000 bytes, and past that its SHA-256, `h` and its hex ([containerKeys]). */
     private fun shortOrHashed(text: String) =
@@ -2194,7 +2260,15 @@ class OracleCypherCompiler(
         val keys = unionItem("e.item", numbers, container, null).first
         val partition = if (!container) keys.joinToString(", ") else keys.indices.joinToString(", ") { "k.k${it + 1}" }
         val elements = elements(list, "e", temporal).let { e ->
-            if (!container) e else "(SELECT /*+ NO_MERGE */ e.item_no, e.item, ${keys.withIndex().joinToString(", ") { (i, key) -> "$key AS k${i + 1}" }} FROM $e) k"
+            if (!container) e
+            // A list or a map, its key's text worked out item by item as a group's is ([keyTexts]), its integers from 2^53 that
+            // are doubles written as those doubles (drivine-cypher-spec#587). Not an item of a kind the statement doesn't know,
+            // keyed as before, as a group's and count(DISTINCT …)'s are.
+            else if (!numbers) {
+                val (text, json) = textKeys("kt.t", "kt.v")
+                "(SELECT /*+ NO_MERGE */ kt.item_no, kt.v AS item, $text AS k1, $json AS k2 FROM (${keyTexts("e.item", "k", e, listOf("e.item_no" to "item_no"))}) kt) k"
+            }
+            else "(SELECT /*+ NO_MERGE */ e.item_no, e.item, ${keys.withIndex().joinToString(", ") { (i, key) -> "$key AS k${i + 1}" }} FROM $e) k"
         }
         return "(SELECT COALESCE(JSON_ARRAYAGG(d.item ORDER BY d.item_no RETURNING JSON), JSON('[]')) " +
             "FROM (SELECT $items.item_no, $items.item, ROW_NUMBER() OVER (PARTITION BY $partition${bareNaN("$items.item")?.let { ", CASE WHEN $it THEN $items.item_no END" }.orEmpty()} " +
@@ -3863,6 +3937,23 @@ class OracleCypherCompiler(
          * a negative exponent. Not a whole double from 2^53, an exponent past `E+`, NaN or an infinity. See [exactDoublesUnwrapped].
          */
         private val EXACT_DOUBLE_MEMBER = "\\{\"\\\$numberDouble\":(-?([0-9]{1,15}|$BELOW_2P53_OF_16)(\\.[0-9]+)?(E-[0-9]+)?)\\}"
+
+        /**
+         * A token of a list's or a map's extended JSON text, as [wholeDoublesWritten] reads it, as an Oracle regular expression: a
+         * double written so, `{"${'$'}numberDouble":…}`; a text, its escaped characters within it; a number, whole, its fraction
+         * and exponent with it; a run of anything else that begins none of those; and any one character. Each begins with
+         * another character, so which matches doesn't hang on the order of the alternatives.
+         */
+        private val KEY_TOKEN = "\\{\"\\\$numberDouble\":[^}]*\\}|\"([^\"\\\\]|\\\\.)*\"|-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?|[^\"{0-9-]+|."
+
+        /**
+         * 16 digits in a row, not a fraction's: what a text holds where it holds an integer [wholeDoublesWritten] may write as a
+         * double, and what only a few others hold, a text of such digits among them.
+         */
+        private const val LONG_DIGITS = "(^|[^.0-9])[0-9]{16}"
+
+        /** An integer of 16 to 19 digits, its sign with it: the tokens [wholeDoublesWritten] may write as a double. */
+        private const val LONG_INTEGER = "^-?[0-9]{16,19}\$"
 
         /** 2^53: an integer past it may be no double's, and is compared with one exactly. */
         private const val EXACT_DOUBLES = 9_007_199_254_740_992L

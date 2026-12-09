@@ -6712,7 +6712,7 @@ cases:
         rows: [1]
 
   - name: "#547's UNION and collect(DISTINCT): numbers by their values"
-    description: "A UNION, in CALL { … } and COUNT { … } too, and collect(DISTINCT …) keep the integer 2^53 once with the float 2^53, but the integer 2^53 + 1 apart from it, and 1.0e200 apart from -1.0e200, as Neo4j does: the first of them is kept, a float as a float. NaN is kept each time, as it is equal to nothing, and each infinity once. A list or a map holding a double past a decimal's range is kept apart from one holding 0 or the double's negation, and one holding 1 once with one holding 1.0, at any depth, a map's keys in any order, and a list past 4,000 bytes of text too, as Neo4j does. Oracle's JSON, compared through a decimal NUMBER, kept the integer 2^53 apart from the float 2^53, which it reads as 9007199254740993 (drivine-cypher-spec#547), and [1.0e-200] once with [0] (drivine-cypher-spec#582). On Oracle a list or a map holding a whole float from 2^53 is still kept apart from one holding the integer equal to it, as Oracle writes some such floats inexactly, and a list whose text, each float written as a double, is past 32,767 bytes is compared as JSON, so 2,000 floats are kept apart from the integers equal to them (drivine-cypher-spec#582): those steps run on the other stores."
+    description: "A UNION, in CALL { … } and COUNT { … } too, and collect(DISTINCT …) keep the integer 2^53 once with the float 2^53, but the integer 2^53 + 1 apart from it, and 1.0e200 apart from -1.0e200, as Neo4j does: the first of them is kept, a float as a float. NaN is kept each time, as it is equal to nothing, and each infinity once. A list or a map holding a double past a decimal's range is kept apart from one holding 0 or the double's negation, and one holding 1 once with one holding 1.0, at any depth, a map's keys in any order, and a list past 4,000 bytes of text too, as Neo4j does. Oracle's JSON, compared through a decimal NUMBER, kept the integer 2^53 apart from the float 2^53, which it reads as 9007199254740993 (drivine-cypher-spec#547), and [1.0e-200] once with [0] (drivine-cypher-spec#582). A list or a map holding the integer 2^53 is kept once with one holding the float 2^53, and the integer 2^53 + 1 apart, as Neo4j does, in a UNION, a group, DISTINCT, count(DISTINCT …) and collect(DISTINCT …): Oracle writes some whole floats from 2^53 inexactly, the float 2^53 as 9007199254740993, and kept them apart (drivine-cypher-spec#582); it now writes each such integer that is a double as that double (drivine-cypher-spec#587). On Oracle that is done where the key is worked out in a column of its own: a UNION part with no source keys its list where it is written out, and keeps them apart; and a list whose text, each float written as a double, is past 32,767 bytes is compared as JSON, so 2,000 floats are kept apart from the integers equal to them (drivine-cypher-spec#582): those steps run on the other stores."
     steps:
       - cypher: "RETURN 9007199254740992 AS k UNION RETURN 9007199254740992.0 AS k"
         note: "The integer 2^53 and the float 2^53, one row"
@@ -6820,12 +6820,87 @@ cases:
         except: [oracle]
         rows: [1]
       - cypher: "CALL { RETURN [9007199254740992] AS k UNION RETURN [9007199254740992.0] AS k UNION RETURN [9007199254740993] AS k } RETURN count(*)"
-        note: "A list holding 2^53, its float, and 2^53 + 1. On Oracle a list holding a whole float from 2^53 is kept apart from one holding the integer equal to it, as Oracle writes the float 2^53 as 9007199254740993 (drivine-cypher-spec#582)"
+        note: "A list holding 2^53, its float, and 2^53 + 1. On Oracle parts with no source key their lists where they are written out, where no integer is written as a double, and a list holding a whole float from 2^53 is kept apart from one holding the integer equal to it, as Oracle writes the float 2^53 as 9007199254740993 (drivine-cypher-spec#582, #587)"
         except: [oracle]
+        rows: [2]
+      - cypher: "CALL { UNWIND [[9007199254740992]] AS l RETURN l AS k UNION UNWIND [[9007199254740992.0], [9007199254740993]] AS l RETURN l AS k } RETURN count(*)"
+        note: "The same, each part reading rows: the integer 2^53 once with the float 2^53, which Oracle writes as 9007199254740993, and 2^53 + 1 apart (drivine-cypher-spec#587)"
+        only: [neo4j, sql]
+        rows: [2]
+      - cypher: "UNWIND [[9007199254740992]] AS l RETURN l AS k UNION UNWIND [[9007199254740992.0], [9007199254740993]] AS l RETURN l AS k"
+        note: "The first kept, the integer"
+        only: [neo4j, sql]
+        unordered: true
+        rows: [[9007199254740992], [9007199254740993]]
+      - cypher: "UNWIND [[9007199254740992], [9007199254740992.0], [9007199254740993]] AS l RETURN size(collect(DISTINCT l))"
+        note: "collect(DISTINCT …)"
+        only: [neo4j, sql]
+        rows: [2]
+      - cypher: "UNWIND [[9007199254740992], [9007199254740992.0], [9007199254740993]] AS l RETURN collect(DISTINCT l)"
+        only: [neo4j, sql]
+        rows: [[[9007199254740992], [9007199254740993]]]
+      - cypher: "UNWIND [[9007199254740992], [9007199254740992.0], [9007199254740993]] AS l WITH l, count(*) AS c RETURN c ORDER BY c"
+        note: "A group"
+        only: [neo4j, sql]
+        rows: [1, 2]
+      - cypher: "UNWIND [[9007199254740992], [9007199254740992.0], [9007199254740993]] AS l RETURN DISTINCT l"
+        note: "DISTINCT, in the order of its rows, the first of each"
+        only: [neo4j, sql]
+        rows: [[9007199254740992], [9007199254740993]]
+      - cypher: "UNWIND [[9007199254740992], [9007199254740992.0], [9007199254740993]] AS l WITH DISTINCT l RETURN count(*)"
+        only: [neo4j, sql]
+        rows: [2]
+      - cypher: "UNWIND [[9007199254740992], [9007199254740992.0], [9007199254740993]] AS l RETURN count(DISTINCT l)"
+        note: "count(DISTINCT …)"
+        only: [neo4j, sql]
+        rows: [2]
+      - cypher: "UNWIND [[-9223372036854775807 - 1], [-9223372036854775808.0], [-9223372036854775807]] AS l RETURN count(DISTINCT l)"
+        note: "-2^63 once with its float; -(2^63 - 1), whose double is -2^63, apart. Postgres still compares a list holding an integer and a whole float past 2^53 by its stored decimals, and keeps the three apart (drivine-cypher-spec#596)"
+        only: [neo4j, oracle, sqlite]
+        rows: [2]
+      - cypher: "UNWIND [[9007199254740992], [9007199254740992.0], [9007199254740993]] AS l CREATE (:CyWrite587 {l: l}) WITH DISTINCT l RETURN count(*)"
+        note: "In a statement that writes, which keys them so too (drivine-cypher-spec#587)"
+        only: [neo4j, sql]
+        rows: [2]
+      - cypher: "RETURN reduce(s = 0, x IN [1] | s + COUNT { UNWIND [[9007199254740992], [9007199254740992.0], [9007199254740993]] AS l WITH DISTINCT l RETURN l })"
+        note: "In the step of a reduce(), a query of the step's own, which keys them so too (drivine-cypher-spec#587)"
+        only: [neo4j, sql]
+        rows: [2]
+      - cypher: "WITH [x IN range(1, 300) | 9007199254740992] AS t UNWIND [[1.0e-200] + t, [0] + t] AS l RETURN count(DISTINCT l)"
+        note: "A list whose text, its integers written as doubles, would be past the 4,000 bytes Oracle's LISTAGG gives: keyed by its text as it is, so [1.0e-200] stays apart from [0], never by its JSON, which Oracle compares through a decimal NUMBER (drivine-cypher-spec#587)"
+        only: [neo4j, sql]
+        rows: [2]
+      - cypher: "UNWIND [[[9007199254740992], 1], [[9007199254740992.0], 1.0], [[9007199254740993], 1]] AS l RETURN count(DISTINCT l)"
+        note: "Nested in a list"
+        only: [neo4j, sql]
+        rows: [2]
+      - cypher: "UNWIND [{a: 9007199254740992, b: 'x'}, {b: 'x', a: 9007199254740992.0}, {a: 9007199254740993, b: 'x'}] AS m RETURN count(DISTINCT m)"
+        note: "A map's value"
+        only: [neo4j, sql]
+        rows: [2]
+      - cypher: "UNWIND [['9007199254740992'], [9007199254740992], [9007199254740992.0], ['9007199254740992.0']] AS l RETURN count(DISTINCT l)"
+        note: "A text of the same digits is a text, apart from the number and from the other text"
+        only: [neo4j, sql]
+        rows: [3]
+      - cypher: "UNWIND [{`9007199254740992`: 1}, {`9007199254740992`: 1.0}, {`9007199254740992`: 9007199254740992}, {`9007199254740992`: 9007199254740992.0}] AS m RETURN count(DISTINCT m)"
+        note: "A map's key of digits is a text, kept as it is"
+        only: [neo4j, sql]
+        rows: [2]
+      - cypher: "CREATE (:CyWrite {i: 1, k: 9007199254740992}), (:CyWrite {i: 2, k: 9007199254740992.0}), (:CyWrite {i: 3, k: 9007199254740993})"
+        rows: []
+      - cypher: "MATCH (n:CyWrite) RETURN count(DISTINCT [n.k])"
+        note: "Lists of stored values"
+        only: [neo4j, sql]
+        rows: [2]
+      - cypher: "CALL { MATCH (n:CyWrite) RETURN [n.k] AS l UNION MATCH (m:CyWrite) RETURN [m.k] AS l } RETURN count(*)"
+        only: [neo4j, sql]
+        rows: [2]
+      - cypher: "MATCH (n:CyWrite) WITH DISTINCT {a: n.k} AS m RETURN count(*)"
+        only: [neo4j, sql]
         rows: [2]
 
   - name: "#587: groups, DISTINCT and count(DISTINCT) of lists and maps by their numbers' values"
-    description: "A group, DISTINCT and count(DISTINCT …) keep a list or a map holding a double past a decimal's range apart from one holding 0 or the double's negation, and one holding 1 once with one holding 1.0, as Neo4j does: made in the statement, stored, of a kind the statement doesn't know, and a list past 4,000 bytes of text. A DISTINCT in an order seen keeps the first of each. Oracle's JSON, compared through a decimal NUMBER, kept [1.0e-200] once with [0], and {a: 1.0e200} with {a: -1.0e200} (drivine-cypher-spec#587). On Oracle a list holding a whole float from 2^53 is still kept apart from one holding the integer equal to it, as in a UNION (drivine-cypher-spec#582): that step runs on the other stores. A statement that writes, and the step of a reduce(), key them so too, and a group beside a variable-length walk."
+    description: "A group, DISTINCT and count(DISTINCT …) keep a list or a map holding a double past a decimal's range apart from one holding 0 or the double's negation, and one holding 1 once with one holding 1.0, as Neo4j does: made in the statement, stored, of a kind the statement doesn't know, and a list past 4,000 bytes of text. A DISTINCT in an order seen keeps the first of each. Oracle's JSON, compared through a decimal NUMBER, kept [1.0e-200] once with [0], and {a: 1.0e200} with {a: -1.0e200} (drivine-cypher-spec#587). A statement that writes, and the step of a reduce(), key them so too, and a group beside a variable-length walk."
     steps:
       - cypher: "UNWIND [[1.0e-200], [0], [1], [1.0], [1.0e200], [-1.0e200]] AS l WITH l, count(*) AS c RETURN count(*)"
         note: "Lists made in the statement, grouped"
@@ -6851,8 +6926,7 @@ cases:
         note: "A list holding 2^53 + 1 apart from one holding the float 2^53, which Oracle writes as 9007199254740993"
         rows: [2]
       - cypher: "UNWIND [[9007199254740992], [9007199254740992.0]] AS l RETURN count(DISTINCT l)"
-        note: "A list holding 2^53 once with one holding its float. On Oracle a list holding a whole float from 2^53 is kept apart from one holding the integer equal to it (drivine-cypher-spec#582)"
-        except: [oracle]
+        note: "A list holding 2^53 once with one holding its float, which Oracle writes as 9007199254740993: it writes the integer as that double too (drivine-cypher-spec#587)"
         rows: [1]
       - cypher: "CREATE (:CyWrite {i: 1, k: 1.0e-200, l: [1.0e-200]}), (:CyWrite {i: 2, k: 0, l: [0]}), (:CyWrite {i: 3, k: 1.0e200, l: [1.0e200]}), (:CyWrite {i: 4, k: -1.0e200, l: [-1.0e200]}), (:CyWrite {i: 5, k: 1.0e-200, l: [1.0e-200]}), (:CyWrite {i: 6, k: 1, l: [1]}), (:CyWrite {i: 7, k: 1.0, l: [1.0]})"
         rows: []

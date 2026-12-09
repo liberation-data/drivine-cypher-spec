@@ -302,7 +302,9 @@ class OracleNumberKeysTest {
             "MATCH (n:K) RETURN n.k > 1 AS k, count(*)", "MATCH (n:K) WITH DISTINCT 1 AS k RETURN k", "MATCH (n:K) RETURN n, count(*)",
         )) {
             val sql = compiler.compile(cypher, emptyMap()).sql
-            assertTrue(">= 9007199254740992" !in sql && " AS c1g1" !in sql, "$cypher: $sql")
+            // Not a list's key's integers written as doubles, from 2^53 (drivine-cypher-spec#587).
+            val keys = sql.replace(Regex("""ABS\(\w+x\.n\) >= 9007199254740992"""), "")
+            assertTrue(">= 9007199254740992" !in keys && " AS c1g1" !in sql, "$cypher: $sql")
         }
         // A long value worked out in the query, whose keys would write it out again for each, is compared alone too.
         for (cypher in listOf("UNWIND [0.0, 1.0] AS z RETURN DISTINCT z / z AS v", "MATCH (n:K) RETURN DISTINCT max(n.a) + ': ' + max(n.b)")) {

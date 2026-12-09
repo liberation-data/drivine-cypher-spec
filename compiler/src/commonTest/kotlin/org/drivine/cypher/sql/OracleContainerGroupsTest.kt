@@ -17,7 +17,7 @@ class OracleContainerGroupsTest {
     private val compiler = OracleCypherCompiler("g", true, true, emptySet())
 
     /** The view a group reads a list's or a map's keys from, and its name. */
-    private val keyView = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)t\.v, \1t\.e, CASE WHEN INSTR\(""")
+    private val keyView = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)u\.v, CASE WHEN LENGTHB\(\1u\.u\) >= 16 AND """)
 
     private fun view(sql: String) = keyView.find(sql)?.groupValues?.get(1) ?: error("No key view in $sql")
 
@@ -37,7 +37,7 @@ class OracleContainerGroupsTest {
             // Its text to 4,000 bytes, else its SHA-256; its JSON where its text is past 32 KB; the item, any of its group's.
             val keys = groupBy(sql)
             assertTrue("CASE WHEN LENGTHB($gk.t) <= 4000 THEN CAST($gk.t AS VARCHAR2(4000)) ELSE 'h' || RAWTOHEX(STANDARD_HASH($gk.t, 'SHA256')) END" in keys, "$cypher: $sql")
-            assertTrue("CASE WHEN $gk.e IS NULL THEN $gk.v END" in keys, "$cypher: $sql")
+            assertTrue("CASE WHEN $gk.t IS NULL THEN $gk.v END" in keys, "$cypher: $sql")
             assertTrue("MIN($gk.v)" in sql && "SELECT DISTINCT" !in sql, "$cypher: $sql")
             // Its text written once, in the view: no key reads it again.
             assertTrue(Regex("ORDERED EXTENDED").findAll(sql).count() == 1, "$cypher: $sql")
@@ -54,12 +54,12 @@ class OracleContainerGroupsTest {
 
     @Test
     fun countDistinctCountsAListOrAMapByItsTextsHashAndAnyPast32KbByItsJson() {
-        // Each worked out once for each row, in a view of its own beside the rows: the hash, `h`, and the text, `e`
+        // Each worked out once for each row, in a view of its own beside the rows: the hash, `h`, and the text, `t`
         // (drivine-cypher-spec#587).
         for (cypher in listOf("MATCH (n:K) RETURN count(DISTINCT [n.k])", "MATCH (n:K) RETURN count(DISTINCT {a: n.k})")) {
             val sql = compiler.compile(cypher, emptyMap()).sql
-            val gk = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)t\.v, \1t\.e, NULLIF\(STANDARD_HASH\(REGEXP_REPLACE\(\1t\.e, """).find(sql)?.groupValues?.get(1)
-            assertTrue(gk != null && "(count(DISTINCT $gk.h) + count(DISTINCT CASE WHEN $gk.e IS NULL THEN $gk.v END))" in sql, "$cypher: $sql")
+            val gk = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)k\.v, \1k\.t, NULLIF\(STANDARD_HASH\(\1k\.t, 'SHA256'\)""").find(sql)?.groupValues?.get(1)
+            assertTrue(gk != null && "(count(DISTINCT $gk.h) + count(DISTINCT CASE WHEN $gk.t IS NULL THEN $gk.v END))" in sql, "$cypher: $sql")
             assertTrue(Regex("""SELECT /\*\+ NO_MERGE \*/ ${gk}v\.v, JSON_SERIALIZE\(${gk}v\.v RETURNING VARCHAR2\(32767\) ORDERED EXTENDED NULL ON ERROR\) AS e FROM """).containsMatchIn(sql), "$cypher: $sql")
             assertFalse(keyView.containsMatchIn(sql), "$cypher: $sql")
         }
@@ -75,8 +75,9 @@ class OracleContainerGroupsTest {
             "UNWIND [\$p, \$p, 1.0] AS x RETURN count(DISTINCT x)",
         )) {
             val sql = compiler.compile(cypher, mapOf("p" to listOf(1))).sql
-            val hashes = Regex("""STANDARD_HASH\(REGEXP_REPLACE\(""").findAll(sql).count()
-            val guarded = Regex("""NULLIF\(STANDARD_HASH\(REGEXP_REPLACE\(""").findAll(sql).count()
+            // A text's hash written out, or a count's view's of its column (drivine-cypher-spec#587).
+            val hashes = Regex("""STANDARD_HASH\((REGEXP_REPLACE\(|gk\d+k\.t, )""").findAll(sql).count()
+            val guarded = Regex("""NULLIF\(STANDARD_HASH\((REGEXP_REPLACE\(|gk\d+k\.t, )""").findAll(sql).count()
             assertTrue(hashes > 0 && hashes == guarded, "$cypher: $sql")
             assertEquals(hashes, Regex("""'SHA256'\), HEXTORAW\('E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855'\)\)""").findAll(sql).count(), "$cypher: $sql")
         }
@@ -100,7 +101,7 @@ class OracleContainerGroupsTest {
         val sql = compiler.compile("MATCH (n:K) RETURN [n.k] AS a, {a: n.k} AS b, count(*) AS c", emptyMap()).sql
         val views = keyView.findAll(sql).map { it.groupValues[1] }.toSet()
         assertEquals(2, views.size, sql)
-        for (gk in views) assertTrue("CASE WHEN $gk.e IS NULL THEN $gk.v END" in groupBy(sql), sql)
+        for (gk in views) assertTrue("CASE WHEN $gk.t IS NULL THEN $gk.v END" in groupBy(sql), sql)
     }
 
     @Test

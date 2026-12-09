@@ -1758,10 +1758,16 @@ the change that syncs the tag bringing it: the next is `host.yaml`, the host fun
     32 KB (ORA-40180). One beside an equal value whose text is shorter is kept apart from it with no error, a wrong
     answer: a list of 2,000 floats is kept apart from the list of the integers equal to them.
   - A whole float from 2^53 stays written as a double, as Oracle writes some of them inexactly (the float 2^53 as
-    9007199254740993), so `[9007199254740992]` is kept apart from `[9007199254740992.0]`, where Neo4j keeps one
-    (`writes.yaml`, "#547's UNION and collect(DISTINCT)", those steps `except: [oracle]`). A list or a map of a kind
-    the statement doesn't know, as a property may hold, will stay so: its key is worked out inline, where keying it
-    by its numbers' values would need a view beside every row, scalars included (#587).
+    9007199254740993). Where the key is worked out once for each row, in a column of its own, each integer of 16 to 19
+    digits from 2^53 that is exactly a double is written as that double too, so `[9007199254740992]` is one with
+    `[9007199254740992.0]`, as Neo4j keeps them, and `[9007199254740993]` apart (#587). Where it can't be, the two are
+    kept apart: a `UNION` part or rows with no source (`RETURN [9007199254740992] AS k UNION …`), beside a walk of a
+    variable length, an item that holds a subquery, a value of a kind the statement doesn't know (`RETURN DISTINCT n.l`
+    of a stored list), and a text whose integers so written would be past 4,000 bytes, which is keyed with none of them
+    so written (`writes.yaml`, "#547's UNION and collect(DISTINCT)": its step of `UNION` parts with no source runs
+    `except: [oracle]`; the others have no step of their own). A list or a map of a kind the statement doesn't know, as
+    a property may hold, will stay so: its key is worked out inline, where keying it by its numbers' values would need a
+    view beside every row, scalars included (#587).
 - On Oracle, an order by a list or a map of a kind the statement doesn't know, as a property may hold, sorts it as
   `JSON` sorts it, not as Cypher sorts lists: a null item first, a number before a text, a number past a decimal's
   range out of its place. A list the statement makes, outside a statement that writes (its block sorts a list as `JSON` does), and an item
