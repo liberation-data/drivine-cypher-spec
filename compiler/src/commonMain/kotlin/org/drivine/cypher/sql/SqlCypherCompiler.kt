@@ -3866,6 +3866,7 @@ abstract class SqlCypherCompiler(
                     // Not [scalar]: a text the statement works out may be one the index doesn't hold ([indexHolds]). Not for a
                     // fragment's row, whose pattern is within a subquery, which may stand under a `NOT` ([indexedOf]).
                     of = if (props in labelsOf) null else IndexedProperty(props, key, labels, givenRowsScalar(value, scope)),
+                    joins = props !in labelsOf,
                 )
             }
             is Expression.Parameter -> throw CompilerException(
@@ -8735,6 +8736,7 @@ abstract class SqlCypherCompiler(
                         ?: equality(
                             left, right, binary.right, plain, stored(binary.left, scope), of = if (conjunct && binary.operator == Operator.EQUALS) indexedOf(binary.left, binary.right, scope) else null,
                             scalarRows = givenRowsScalar(binary.right, scope), leftWritten = binary.left,
+                            joins = conjunct && binary.operator == Operator.EQUALS,
                         )
                     val keyed = if (conjunct && binary.operator == Operator.EQUALS) idEquality(binary, left, right, scope) else null
                     // A node equal to a node, where the row must pass that, may be read by its key: see [readByKey].
@@ -9041,6 +9043,7 @@ abstract class SqlCypherCompiler(
             scalarRows: Boolean = false,
             leftWritten: Expression? = null,
             rightWritten: Expression? = written,
+            joins: Boolean = false,
         ): String {
             (temporalBinary(Operator.EQUALS, left, right, leftWritten, rightWritten) as? Value.Bool)?.let { return it.sql }
             // A list of temporal values beside a list of values of no temporal kind: each of its items as a map of its kind.
@@ -9077,7 +9080,7 @@ abstract class SqlCypherCompiler(
                     (right as Value.Json).let { tag -> indexedTagEquality(a, tag.temporal!!, tagKeyOf(tag), of) }
                         ?: if (written != null && !givenAsWritten(written)) indexedEqualityOfAny(a, b, of, true, numbers = false) else null
                 given == null && written != null && !givenAsWritten(written) -> indexedEqualityOfAny(a, b, of, of?.scalar == true || scalarRows || heldCase(written), !numberless)
-                    ?: (if (joining) hashJoin(a, b, of) else null)?.let { (test, hint) -> hashJoins += hint; test }
+                    ?: (if (joins && joining) hashJoin(a, b, of) else null)?.let { (test, hint) -> hashJoins += hint; test }
                 else -> null
             }
             // Null is equal to nothing, itself included: the comparison is null, as in Cypher. A value the statement
@@ -9110,7 +9113,9 @@ abstract class SqlCypherCompiler(
 
         /**
          * Whether an [equality] is compiled for the condition a `SELECT` keeps its rows by, [filter]'s or a pattern's
-         * properties', which a join of two sources by a hash ([hashJoin]) can answer: not one a `RETURN` gives as a value.
+         * properties', which a join of two sources by a hash ([hashJoin]) can answer: not one a `RETURN` gives as a value. Only
+         * an equality the row must pass ([conjoined]'s, or a pattern's own), not one under a `NOT`, an `OR` or a `CASE`, is
+         * joined so (its `joins`).
          */
         private var joining = false
 

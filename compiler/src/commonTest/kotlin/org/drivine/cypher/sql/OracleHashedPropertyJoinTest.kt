@@ -41,6 +41,10 @@ class OracleHashedPropertyJoinTest {
         for (cypher in listOf(
             // A value the statement returns, which keeps no row.
             "MATCH (a:T), (b:U) RETURN a.k = b.k",
+            // One the row need not pass: under a NOT, an OR or a CASE.
+            "MATCH (a:T), (b:U) WHERE NOT (a.k = b.k) RETURN count(*)",
+            "MATCH (a:T), (b:U) WHERE a.k = b.k OR a.x = 1 RETURN count(*)",
+            "MATCH (a:T), (b:U) WHERE CASE WHEN a.k = b.k THEN true ELSE false END RETURN count(*)",
             // One node's two properties, and a property and an unwound row's item.
             "MATCH (a:T) WHERE a.k = a.j RETURN a",
             "UNWIND [1, 2] AS k MATCH (a:T) WHERE a.k = k RETURN a",
