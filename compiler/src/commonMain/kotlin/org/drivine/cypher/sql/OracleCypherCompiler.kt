@@ -1447,11 +1447,13 @@ class OracleCypherCompiler(
      *
      * In a statement that writes, and in the step of a `reduce()` ([asJson]), whose queries call no function the query
      * declares, by the store's alone (spec#537), and null where a side that may hold a double is SQL's null, which no caller
-     * there tests for first; where the store has none there, and in a fragment, whose SQL the library writes and declares none
-     * in, as JSON alone, as before.
+     * there tests for first. In a fragment, whose SQL the library writes and declares no function in, by the store's too, as
+     * [nullsEqual] calls it there, and the answer says so ([callsStoredNullsEqual]): compared as JSON, a filter `n.l = $p` kept
+     * a stored `[1.0e-200]` given `[0]` (drivine-cypher-spec#574). Where the store has none, in a write, a `reduce()`'s step
+     * and a fragment, as JSON alone, as before.
      */
     private fun containersEqual(x: String, y: String, scalars: Boolean): String {
-        if (fragmentary || asJson && !nullsEqualStored) return "$x = $y"
+        if (!nullsEqualStored && (fragmentary || asJson)) return "$x = $y"
         val tested = listOf(x, y).filter { !doubleFree(it) }
         if (tested.isEmpty()) return "$x = $y"
         val walked = walkedEqual(x, y)
