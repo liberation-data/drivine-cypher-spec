@@ -118,9 +118,9 @@ class OracleContainerKeyColumnsTest {
             assertFalse(countView.containsMatchIn(sql), "$cypher: $sql")
             assertTrue("(count(DISTINCT NULLIF(STANDARD_HASH(REGEXP_REPLACE(JSON_SERIALIZE(" in sql, "$cypher: $sql")
         }
-        // In a statement that writes, which keys such values by their JSON.
+        // In a statement that writes, which reads its keys of the same view, in plain SQL its block runs.
         val written = compiler.compile("MATCH (n:K) CREATE (:X) RETURN count(DISTINCT [n.k]) AS c", emptyMap()).sql
-        assertFalse(countView.containsMatchIn(written) || "STANDARD_HASH" in written, written)
+        assertTrue(countView.containsMatchIn(written) && !("cy_list_key(" in written || "FUNCTION " in written), written)
     }
 
     @Test

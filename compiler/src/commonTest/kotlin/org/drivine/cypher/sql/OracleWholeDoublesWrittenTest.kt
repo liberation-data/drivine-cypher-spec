@@ -112,11 +112,23 @@ class OracleWholeDoublesWrittenTest {
             "MATCH (n:K) RETURN DISTINCT n.l AS l",
             "MATCH (n:K) RETURN count(DISTINCT n.l) AS c",
             "MATCH (n:K) RETURN n.k AS k UNION MATCH (m:K) RETURN m.k AS k",
-            // A statement that writes, which keys such values by their JSON.
-            "MATCH (n:K) CREATE (:X) RETURN count(DISTINCT [n.k]) AS c",
         )) {
             val sql = oracle(cypher)
             assertFalse(rewrites(sql), "$cypher: $sql")
+        }
+    }
+
+    @Test
+    fun aStatementThatWritesWritesTheIntegersOfItsKeysTextAsDoubles() {
+        // A write's block reads its keys of the same views, in plain SQL (drivine-cypher-spec#587, item 4), so its integers are
+        // written as doubles there too.
+        for (cypher in listOf(
+            "MATCH (n:K) CREATE (:X) RETURN count(DISTINCT [n.k]) AS c",
+            "MATCH (n:K) CREATE (:X) WITH [n.k] AS l, count(*) AS c RETURN c",
+            "UNWIND [[9007199254740992], [9007199254740992.0]] AS l WITH DISTINCT l CREATE (:X {l: l}) RETURN count(*)",
+        )) {
+            val sql = oracle(cypher)
+            assertTrue(rewritten(sql).isNotEmpty(), "$cypher: $sql")
         }
     }
 
