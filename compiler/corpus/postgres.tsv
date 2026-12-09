@@ -680,6 +680,7 @@
 174b13493ac7	d643ea79e3b0b597	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY EXISTS { MATCH (q)-->(m
 174ef401e98c	b0e906ecf9d2bfcf	-	UNWIND $l AS m RETURN duration(m)
 175377490e14	72d8f3237e1b5267	-	MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE EXISTS { MATCH (w1)-->() WHERE p.name IS NO
+176274c5afa1	910c4bf5f1f83361	-	WITH [x IN range(1, 300) | 9007199254740992] AS t UNWIND [[1.0e-200] + t, [0] + t] AS l RETURN count
 176e0e28f6bf	40b77bcd424b344e	-	RETURN date({year: 2023, quarter: 2, day: 5})
 176ea2ce05c7	06da51eb47bffd82	-	RETURN split('', ','), split($e, ',')
 1772f0f353ee	8aa5703937934ceb	-	UNWIND ['NaN', '-Infinity', '1.5'] AS s RETURN [toFloat(s), toFloat(s) = toFloat(s), toFloat(s) < 2.

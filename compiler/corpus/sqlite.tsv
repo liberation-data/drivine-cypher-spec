@@ -5885,6 +5885,7 @@ d107a5646e8c	8c7efe70f507f55b	-	CREATE (x:CyMade {p: [[1, 2]]}) RETURN count(x)
 d107f4ac89b2	abfe97938d9b7d4a	-	MATCH (n:CyWrite) CREATE (a:CyNew {name: 'x'}), (m:CyMade {f: size([(n)-[:NEXT]->(x) | x])}) RETURN
 d108d333a82e	b432f7c870936ae1	-	UNWIND [datetime('2024-03-15T09:00:00Z'), datetime('2024-03-15T10:00:00+02:00'), datetime('2024-03-1
 d10ffeba9e41	4be06a92cfd6dd6a	-	CALL { RETURN range(1, 1200) AS k UNION RETURN [x IN range(1, 1200) | toFloat(x)] AS k UNION RETURN
+d110ada84cd6	e4f1ab0f57f0ac79	-	WITH [x IN range(1, 300) | 9007199254740992] AS t UNWIND [[1.0e-200] + t, [0] + t] AS l RETURN count
 d110b75c2605	94e2c19842e5e3d8	-	RETURN toString([1] + [2])
 d113ced6eaf1	ecd436c2faf2181a	-	MATCH (n:CyWrite {id: 'a'}), (b:CyWrite {id: 'b'}) MERGE (m:CyMade {id: 1}) ON CREATE SET m += {p: b
 d12f64d24f18	f57a17dae2547d22	-	MATCH (n:Person $props) RETURN n

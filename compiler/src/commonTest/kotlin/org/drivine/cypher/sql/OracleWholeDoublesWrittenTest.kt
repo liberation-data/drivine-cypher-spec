@@ -132,10 +132,11 @@ class OracleWholeDoublesWrittenTest {
             "CASE WHEN ABS(gk1ux.n) >= 9007199254740992 AND ABS(gk1ux.n) <= 9223372036854775808 AND ${OracleSql.wholeNumber("gk1ux.d")} = gk1ux.n " +
                 "THEN JSON_SERIALIZE(JSON_SCALAR(gk1ux.d) EXTENDED) END AS w" in sql, sql,
         )
-        // No text cut short: as it was where nothing is written, null past what LISTAGG gives.
+        // No text cut short: as it was where nothing is written, and past what LISTAGG gives, not null, which would key it by
+        // its JSON, where [1.0e-200] is one with [0] (drivine-cypher-spec#582).
         assertTrue(
             "SELECT CASE WHEN COUNT(gk1uw.w) = 0 THEN gk1u.u WHEN SUM(LENGTHB(COALESCE(gk1uw.w, gk1uw.tk))) <= 4000 " +
-                "THEN LISTAGG(COALESCE(gk1uw.w, gk1uw.tk) ON OVERFLOW TRUNCATE '' WITHOUT COUNT) WITHIN GROUP (ORDER BY gk1uw.lv) END" in sql, sql,
+                "THEN LISTAGG(COALESCE(gk1uw.w, gk1uw.tk) ON OVERFLOW TRUNCATE '' WITHOUT COUNT) WITHIN GROUP (ORDER BY gk1uw.lv) ELSE gk1u.u END" in sql, sql,
         )
         assertTrue("CONNECT BY LEVEL <= REGEXP_COUNT(gk1u.u, '" in sql && ") ELSE gk1u.u END AS t" in sql, sql)
         // Only a text with 16 digits in a row that are no fraction's runs it.
@@ -145,6 +146,17 @@ class OracleWholeDoublesWrittenTest {
             listOf("[9007199254740992]", "{\"a\":-9007199254740992}", "[\"1234567890123456\"]", "{\"${'$'}numberDouble\":9007199254740993}", "[0.33333333333333331]", "[123456789012345]")
                 .map { gate.containsMatchIn(it) },
         )
+        // Its length and its digits translated to '#' are tested first, as Oracle reads them: they let through each text the
+        // regular expression does, at 16 bytes and with '#' in it too, and stop one shorter or with no 16 digits in a row.
+        assertTrue("LENGTHB(gk1u.u) >= 16 AND INSTR(TRANSLATE(gk1u.u, '0123456789', '##########'), '################') > 0 AND REGEXP_LIKE(" in sql, sql)
+        fun cheap(t: String) = t.encodeToByteArray().size >= 16 && "################" in t.map { if (it in '0'..'9') '#' else it }.joinToString("")
+        val texts = listOf(
+            "[9007199254740992]", "[1234567890123456]", "1234567890123456", "[\"#######\",12345678901234567]", "[\"12345678########\"]",
+            "[\"################\"]", "[0.33333333333333331]", "[123456789012345]", "[\"ключ\",123456789012345]", "[\"#\",1,2]",
+        )
+        assertEquals(listOf(true, true, true, true, false, false, false, false, false, false), texts.map { cheap(it) && gate.containsMatchIn(it) })
+        assertTrue(texts.filter { gate.containsMatchIn(it) }.all { cheap(it) })
+        assertEquals(listOf(true, true, false), listOf("[\"12345678########\"]", "[\"################\"]", "[123456789012345]").map { cheap(it) })
     }
 
     @Test

@@ -1152,8 +1152,8 @@ class OracleCypherCompiler(
      * gives it, `v`, each of [carried] by its name, and the text a list's or a map's key reads, `t`: its text as
      * `JSON_SERIALIZE(… ORDERED EXTENDED)` writes it ([extendedText]), each double Oracle writes exactly unwrapped
      * ([exactDoublesUnwrapped]), and each integer from 2^53 that is a double written as that double ([wholeDoublesWritten]).
-     * Null past 32,767 bytes, where the value is keyed by its JSON, as before, and where the integers so written would take the
-     * text past what `LISTAGG` gives. Each step in a query of its own that Oracle merges into none (`NO_MERGE`), so each
+     * Null past 32,767 bytes, where the value is keyed by its JSON, as before; where the integers so written would take the
+     * text past what `LISTAGG` gives, the text with none of them so written. Each step in a query of its own that Oracle merges into none (`NO_MERGE`), so each
      * reads the text before it as a column, worked out once.
      */
     private fun keyTexts(json: String, alias: String, from: String = "DUAL", carried: List<Pair<String, String>> = emptyList()): String {
@@ -1184,8 +1184,10 @@ class OracleCypherCompiler(
      * digits. Each token is read with `CONNECT BY` and `REGEXP_SUBSTR`, and the text put back by `LISTAGG`, so it costs only
      * a text with 16 digits in a row that are no fraction's ([LONG_DIGITS]), which one regular expression's test tells, after
      * its length and a `TRANSLATE` of its digits, which cost less, have found it may hold such a run; any other is as it was. Where a token is written so and the text would be past the 4,000 bytes `LISTAGG` gives
-     * ([SHORT_TEXT], `MAX_STRING_SIZE = STANDARD`), null: the value is then keyed by its JSON, as one past 32,767 bytes is
-     * ([containerKeys]), never by a text cut short; a text with none to write is given as it is, whatever its length.
+     * ([SHORT_TEXT], `MAX_STRING_SIZE = STANDARD`), the text as it was, none of its integers written as doubles: never a
+     * text cut short, nor null, which would key the value by its JSON, where `[1.0e-200]` is one with `[0]` (#582); such an
+     * integer is then kept apart from the float equal to it, as before. A text with none to write is given as it is, whatever
+     * its length.
      */
     private fun wholeDoublesWritten(s: String): String {
         // The queries' names, of the column's query's: `gk1u.u` reads its tokens as `gk1uy`, …
@@ -1200,7 +1202,7 @@ class OracleCypherCompiler(
             "THEN JSON_SERIALIZE(JSON_SCALAR($read.d) EXTENDED) END"
         val token = "COALESCE($written.w, $written.tk)"
         val put = "SELECT CASE WHEN COUNT($written.w) = 0 THEN $s WHEN SUM(LENGTHB($token)) <= $SHORT_TEXT " +
-            "THEN LISTAGG($token ON OVERFLOW TRUNCATE '' WITHOUT COUNT) WITHIN GROUP (ORDER BY $written.lv) END " +
+            "THEN LISTAGG($token ON OVERFLOW TRUNCATE '' WITHOUT COUNT) WITHIN GROUP (ORDER BY $written.lv) ELSE $s END " +
             "FROM (SELECT /*+ NO_MERGE */ $read.lv, $read.tk, $double AS w FROM ($readQuery) $read) $written"
         // A text shorter than 16 bytes, or with no 16 digits in a row, skips the regular expression: tested of every row, it alone
         // made a group of 250,000 lists 42% slower than main, these first tests 2.5% (8% where each text is past 16 bytes).
@@ -1405,7 +1407,7 @@ class OracleCypherCompiler(
 
     /**
      * The keys of the list or the map [value] whose key's text [keyTexts] worked out as [text]: the text ([shortOrHashed]), and
-     * where it is null, past 32,767 bytes or past what `LISTAGG` gives once its integers are written as doubles, the JSON.
+     * where it is null, past 32,767 bytes, the JSON.
      */
     private fun textKeys(text: String, value: String) = shortOrHashed(text) to "CASE WHEN $text IS NULL THEN $value END"
 

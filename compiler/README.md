@@ -1761,6 +1761,6 @@ the change that syncs the tag bringing it: the next is `host.yaml`, the host fun
   `[9007199254740992.0]`, as Neo4j keeps them, and `[9007199254740993]` apart (#587). Where it can't be, the two are kept
   apart: a `UNION` part or rows with no source (`RETURN [9007199254740992] AS k UNION …`), beside a walk of a variable
   length, an item that holds a subquery, a value of a kind the statement doesn't know (`RETURN DISTINCT n.l` of a stored
-  list), and a text whose integers so written would be past 4,000 bytes, which is compared as JSON (`writes.yaml`, "#547's
-  UNION and collect(DISTINCT)", those steps `except: [oracle]`). A statement that writes, and the step of a `reduce()`,
-  key such values by their JSON, as before.
+  list), and a text whose integers so written would be past 4,000 bytes, which is keyed with none of them so written
+  (`writes.yaml`, "#547's UNION and collect(DISTINCT)", those steps `except: [oracle]`). A statement that writes, and the
+  step of a `reduce()`, key such values by their JSON, as before.
