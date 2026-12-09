@@ -1257,6 +1257,13 @@ abstract class SqlCypherCompiler(
      */
     protected open fun element(json: String, index: String, items: Temporal?): String = element(json, index)
 
+    /**
+     * [element] of an item taken out of another value, read with no test of its kind (see the subscript's `untested`): null
+     * where [json] is no list, as a store whose read of a map by a number is null gives. Oracle's lax JSON path reads a map
+     * as a list of one, and gave the map itself (drivine4j#698).
+     */
+    protected open fun untestedElement(json: String, index: String, items: Temporal?): String = element(json, index, items)
+
     /** The value of the JSON map [json] at the key the JSON [key] holds, a text an expression gives (`m[k]`). */
     protected abstract fun keyed(json: String, key: String): String
 
@@ -6833,7 +6840,7 @@ abstract class SqlCypherCompiler(
                         if (subjectKind == Value.Known.LIST) element(subject(), at, itemsOf(listed))
                         // In a statement that writes, an index of a value of another kind, or not a whole number, fails it, as in Neo4j (#493).
                         else if (checking) subject().let { list -> element(list, at, itemsOf(listed)).let { read -> kindTested(indexTest(list, at), read) { indexFailing(list, at, read) } } }
-                        else if (untested) element(subject(), at, itemsOf(listed)) else listItem(subject(), at)
+                        else if (untested) untestedElement(subject(), at, itemsOf(listed)) else listItem(subject(), at)
                     ).let { item ->
                         Value.Json(
                             item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed) || itemEntriesOf(listed) != null, items = itemItemsOf(listed), entries = itemEntriesOf(listed),
@@ -6849,6 +6856,7 @@ abstract class SqlCypherCompiler(
                             // any key is null, as in Neo4j.
                             fun unlessNull(message: String) = "CASE WHEN NOT ${isJsonNull(map)} THEN ${scalar(failureOf(message, typeOf(key), map))} END"
                             val byNumber = when {
+                                tested && untested && subjectKind != Value.Known.LIST -> untestedElement(map, key, itemsOf(listed))
                                 !tested || subjectKind == Value.Known.LIST || untested -> element(map, key, itemsOf(listed))
                                 subjectKind == Value.Known.MAP -> unlessNull(NUMBER_KEY_OF_MAP)
                                 else -> listItem(map, key)
