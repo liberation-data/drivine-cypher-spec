@@ -1282,7 +1282,8 @@ abstract class SqlCypherCompiler(
      * Where the [property] of one source is compared equal to the [value], a property of another, in the condition a `SELECT`
      * keeps its rows by, and no index answers it ([indexedEqualityOfAny] wrote no test): a test the store's planner can join
      * the two by a hash of, beside the comparison, which no row the comparison keeps fails, and the hint for that `SELECT`
-     * that has it join them so. Null where the store's planner needs neither.
+     * that has it join them so. Null where the store's planner needs neither. The hint is left out of a `SELECT` a relationship
+     * of whose pattern may join the two already, and the test then stands as it is, beside the comparison.
      */
     protected open fun hashJoin(property: String, value: String, of: IndexedProperty?): Pair<String, String>? = null
 
@@ -3422,6 +3423,7 @@ abstract class SqlCypherCompiler(
         }
 
         private fun pattern(select: Select, pattern: Pattern, hops: MutableList<Hop>, shortestWhere: Expression? = null, probingEnds: Boolean = false) {
+            if (pattern.relationships.isNotEmpty()) select.related = true
             if (pattern.shortest != null) return shortest(select, pattern, shortestWhere)
             // A node bound before the pattern, or given properties, is where a walk starts best.
             val pinned = pattern.nodes.map { node -> node.properties != null || node.variable?.let { select.scope[it] } != null }
@@ -9071,6 +9073,8 @@ abstract class SqlCypherCompiler(
             val given = written?.let(::given)
             // A value the statement is given is known as it compiles; one it isn't, as an unwound row's, may be of any kind,
             // and is compared with the index's text as each of its kinds can be: else the join reads every node for each row (#617).
+            // Whether [indexed] is [hashJoin]'s test, which no index answers: the node's labels are then left to the index over them.
+            var hashedJoin = false
             val indexed = when {
                 // A number and a temporal value too, where the index holds a value's class and key (see ValueLayout).
                 given != null && (given is String || given is Boolean || given is Number || Temporal.ofValue(given) != null) && indexHolds(given) ->
@@ -9080,7 +9084,7 @@ abstract class SqlCypherCompiler(
                     (right as Value.Json).let { tag -> indexedTagEquality(a, tag.temporal!!, tagKeyOf(tag), of) }
                         ?: if (written != null && !givenAsWritten(written)) indexedEqualityOfAny(a, b, of, true, numbers = false) else null
                 given == null && written != null && !givenAsWritten(written) -> indexedEqualityOfAny(a, b, of, of?.scalar == true || scalarRows || heldCase(written), !numberless)
-                    ?: (if (joins && joining) hashJoin(a, b, of) else null)?.let { (test, hint) -> hashJoins += hint; test }
+                    ?: (if (joins && joining) hashJoin(a, b, of) else null)?.let { (test, hint) -> hashJoins += hint; hashedJoin = true; test }
                 else -> null
             }
             // Null is equal to nothing, itself included: the comparison is null, as in Cypher. A value the statement
@@ -9098,7 +9102,7 @@ abstract class SqlCypherCompiler(
             val equal = if (given != null) (keyed ?: if (integers) integerEquals(a, b) { givenEquals(a, b, given) } else givenEquals(a, b, given))
                 .let { if (stored || keyed != null) it else "CASE WHEN NOT ${isJsonNull(a)} THEN $it END" }
             else sharedCompared(a, b) { (x, y) -> "CASE WHEN NOT ${isJsonNull(x)} AND NOT ${isJsonNull(y)} THEN ${equals(x, y)} END" }
-            if (indexed != null) indexedEmitted = true
+            if (indexed != null && !hashedJoin) indexedEmitted = true
             if (indexed != null && of != null && of.props in labelsOf) implied.getOrPut(of.props) { mutableSetOf() } += impliedLabels(of)
             return if (indexed != null) "($indexed AND $equal)" else equal
         }
@@ -9122,16 +9126,23 @@ abstract class SqlCypherCompiler(
         /** The hints ([hashJoin]) each [equality] since these were last taken wrote for the `SELECT` it is a condition of. */
         private val hashJoins = linkedSetOf<String>()
 
-        /** [compile], [joining], and the [hashJoins] it writes given to [select]. */
+        /**
+         * [compile], [joining], and the [hashJoins] it writes given to [select] ([Select.hashed]). Those an enclosing condition
+         * wrote before it are set aside and kept for that condition's own `SELECT`: a subquery within it, an `EXISTS`, took them
+         * and left the statement's `SELECT` without its hint.
+         */
         private fun <T> joined(select: Select, compile: () -> T): T {
             val was = joining
+            val outer = hashJoins.toList()
+            hashJoins.clear()
             joining = true
             try {
                 return compile()
             } finally {
                 joining = was
-                select.hints += hashJoins
+                select.hashed += hashJoins
                 hashJoins.clear()
+                hashJoins += outer
             }
         }
 
@@ -10828,8 +10839,21 @@ abstract class SqlCypherCompiler(
         /** The alias of each list an `UNWIND` reads here, by the item its rows hold: see [unwind]. */
         val unwound = linkedMapOf<String, String>()
 
-        /** This part's `SELECT` of [columns], with its [hints]. */
-        fun head(columns: String): String = if (hints.isEmpty()) "SELECT $columns" else "SELECT /*+ ${hints.joinToString(" ")} */ $columns"
+        /**
+         * The hints [hashJoin] wrote for a join of two of its sources by their properties ([joined]): given only where no
+         * relationship is among its sources ([related]), which may join the two already, one node found through it by its key
+         * where a hash of the two would read every node of the other's label.
+         */
+        val hashed = linkedSetOf<String>()
+
+        /** Whether a pattern of this part has a relationship: see [hashed]. */
+        var related = false
+
+        /** This part's `SELECT` of [columns], with its [hints], and its [hashed] ones where it may take them. */
+        fun head(columns: String): String {
+            val all = if (related) hints else hashed + hints
+            return if (all.isEmpty()) "SELECT $columns" else "SELECT /*+ ${all.joinToString(" ")} */ $columns"
+        }
 
         fun whereClause(): String? = where.takeIf { it.isNotEmpty() }?.joinToString("\n  AND ", "WHERE ")
 

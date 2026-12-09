@@ -1672,7 +1672,7 @@ class OracleCypherCompiler(
     /**
      * Where no index answers the [property], the [rereadKeys] of it equal to the [value]'s, each with `=` alone, so that Oracle
      * joins the two by them, hashed: the comparison beside it, a `CASE` around a subquery, is no plain comparison, and Oracle
-     * joined each row of the one with each of the other, `MATCH (a:T), (b:U) WHERE a.k = b.k` taking 190 s over 10,000 nodes
+     * joined each row of the one with each of the other, `MATCH (a:T), (b:U) WHERE a.k = b.k` taking 104 s over 10,000 nodes
      * each (drivine-cypher-spec#602). Each pair of values the comparison finds equal has equal keys, and a list, a map, a
      * temporal value, a long or empty text and NaN are of one kind, `h`, with one key, so the test leaves out no row the
      * comparison keeps; and where either is null, which the comparison finds neither equal nor unequal, every key is null, so

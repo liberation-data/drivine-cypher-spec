@@ -56,6 +56,38 @@ class OracleHashedPropertyJoinTest {
     }
 
     @Test
+    fun aSubqueryWithinTheConditionLeavesTheHintWithTheSelectItJoins() {
+        // The EXISTS's own SELECT, compiled after the join's comparison, took its hint and left the statement's without one.
+        for (cypher in listOf(
+            "MATCH (a:T), (b:U) WHERE a.k = b.k AND EXISTS { MATCH (c:V) WHERE c.x = 1 } RETURN count(*)",
+            "MATCH (a:T), (b:U) WHERE a.k = b.k AND EXISTS { MATCH (c:V {x: 1}) } RETURN count(*)",
+        )) {
+            val sql = oracle(cypher)
+            assertTrue(sql.contains("SELECT /*+ USE_HASH(n1 n2) */ JSON_SCALAR(count(*))"), sql)
+            assertFalse(Regex("""USE_HASH\(n1 n2\) \*/ 1""").containsMatchIn(sql), sql)
+        }
+    }
+
+    @Test
+    fun nodesARelationshipJoinsAreNotHashed() {
+        // The relationship finds the one node of the other by its key; hashed, every node of its label would be read.
+        for (cypher in listOf(
+            "MATCH (a:T {id: 1})-[:R]->(b:U) WHERE a.k = b.k RETURN count(*)",
+            "MATCH (a:T {id: 1})-[:R]->(b:U {k: a.k}) RETURN count(*)",
+            "MATCH (a:T {id: 1})-[:R]->(c)-[:R]->(b:U) WHERE a.k = b.k RETURN count(*)",
+            "MATCH (a:T)-[r:R]->(b:U) WHERE r.k = b.k RETURN count(*)",
+        )) assertFalse(hashed(oracle(cypher)), cypher)
+    }
+
+    @Test
+    fun aPatternsHashedPropertyLeavesItsLabelsToTheIndexOverThem() {
+        // As the condition's form does: the keys are no test an index answers, which would have the labels tested by their text.
+        val sql = oracle("MATCH (a:T) MATCH (b:U {k: a.k}) RETURN count(*)")
+        assertTrue(hashed(sql), sql)
+        assertTrue(sql.contains("JSON_EXISTS(n2.labels, '\$[*]?(@ == \"U\")')"), sql)
+    }
+
+    @Test
     fun aPropertyAnIndexAnswersIsFoundByItsKeyNotHashed() {
         val sql = oracle("MATCH (a:T) MATCH (b:U {k: a.k}) RETURN count(*)", GraphOptions("g", indexedProperties = setOf("U" to "k")))
         assertFalse(hashed(sql), sql)
