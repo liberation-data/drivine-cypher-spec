@@ -4277,6 +4277,7 @@
 958972c0eb86	0bb58905b60d866f	-	MATCH (n:CyWrite) WHERE n:C OR n:D RETURN DISTINCT n
 95a415ace9d8	06fbe9dcd035e2b8	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND COUNT { MATCH (q)-->(m1) WHERE size([(m1) ((p)-->(
 95b481a683d0	5f36b1555317f8bb	-	UNWIND [5.0] AS x RETURN x % 0
+95c36402e6cc	0a6e22bda584356b	-	RETURN reduce(s = 0, x IN [1] | s + COUNT { UNWIND [[9007199254740992], [9007199254740992.0], [90071
 95c43aac9dfb	0d78806100467ef1	-	MATCH (in:Person {name: 'Hugo'}) WITH in AS as, [x IN [1, 2] | x] AS is RETURN as.name, is, size(is)
 95f87038d4ed	a81ec75242dc0904	-	MATCH (n:CyTemporal) WHERE n.id =~ 'localtime[0-9]' RETURN n.id ORDER BY n.at
 95fd11ce9640	560f52909cc376fd	-	CALL { MATCH (n:CyWrite) RETURN [n.k] AS l UNION MATCH (m:CyWrite) RETURN [m.k] AS l } RETURN count(

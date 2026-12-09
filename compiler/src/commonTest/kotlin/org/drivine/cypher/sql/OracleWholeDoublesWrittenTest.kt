@@ -126,6 +126,8 @@ class OracleWholeDoublesWrittenTest {
             "MATCH (n:K) CREATE (:X) RETURN count(DISTINCT [n.k]) AS c",
             "MATCH (n:K) CREATE (:X) WITH [n.k] AS l, count(*) AS c RETURN c",
             "UNWIND [[9007199254740992], [9007199254740992.0]] AS l WITH DISTINCT l CREATE (:X {l: l}) RETURN count(*)",
+            // The step of a reduce(), a query of the function's own.
+            "RETURN reduce(s = 0, x IN [1] | s + COUNT { UNWIND [[9007199254740992], [9007199254740992.0]] AS l WITH DISTINCT l RETURN l }) AS r",
         )) {
             val sql = oracle(cypher)
             assertTrue(rewritten(sql).isNotEmpty(), "$cypher: $sql")

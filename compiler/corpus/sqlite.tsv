@@ -1347,6 +1347,7 @@
 2e771fb76189	0f70c75a7c7e6762	-	MATCH (n:CyTemporal {id: 'frac'}) WITH n, n.w AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinal
 2e7ec2cb661f	e9a95fcd33b9c3ee	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { MATCH (q)-->(m1) CALL (*) { RETURN EXISTS {
 2e857ad87749	a943ceac606aeda7	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY COUNT { (q)-->(m1) WHER
+2e9edf3713db	b7f4e9074f9b7cb5	-	RETURN reduce(s = 0, x IN [1] | s + COUNT { UNWIND [[9007199254740992], [9007199254740992.0], [90071
 2eb9a9233c57	4e7dce70fdbf6e8d	-	MATCH (n:CyWrite) MERGE (m:CyMade {f: EXISTS { (m)-[:NEXT]->() }}) RETURN [n.id, m.f] ORDER BY n.id
 2ebce685acaf	5f4c729cb1d32b89	-	MATCH (p:Person) WITH DISTINCT p.name RETURN 1
 2ebe09e4236d	d7cf98f75ddf25cc	-	MATCH (:Person {name: 'Laurence'})-[:KNOWS]->{2,2} (b) RETURN b.name

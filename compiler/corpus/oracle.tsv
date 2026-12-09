@@ -1346,6 +1346,7 @@
 154fe26d14d0	4096030c8e508ca8	-	MATCH (p:Person) WITH DISTINCT p AS q WHERE COUNT { (q)-->(m1) WHERE COUNT { MATCH (m1) ((p)-->(b))+
 1554f5f8962c	3bae28ea7def99e5	oracleReadsAsText	WITH 0 AS z RETURN 1.0 / z
 155ba3cc5aa7	24e95156d6ceae38	-	UNWIND [true] AS b RETURN b * 2
+155ef52c1db5	a81c0d5a2b6a555a	oracleReencodeJson	RETURN reduce(s = 0, x IN [1] | s + COUNT { UNWIND [[9007199254740992], [9007199254740992.0], [90071
 156fc6c22a40	d95b8150538f0de9	oracleReadsAsText	UNWIND [1, 2] AS i WITH count(*) AS c WHERE c > 1 RETURN c
 157236efd22e	cdb67404c586b2a3	oracleReencodeJson	MATCH (a:CyWrite), (b:CyWrite) WHERE a.i < b.i AND a.k = b.k RETURN a.i, b.i ORDER BY a.i, b.i
 1578d32715b1	ae1240dc80ad66e4	-	UNWIND [1.0e-200, 0, 1.0e-200] AS x RETURN collect(DISTINCT x)
@@ -2393,6 +2394,7 @@
 262fc2456f6c	2db6159da9199755	-	MATCH (n) CALL apoc.nodes.get(n) YIELD node RETURN node
 2631dbbff667	f0715099c7213005	-	MERGE (n:CyWrite {id: 3, a: $p})
 2634a7769fee	542d0b762084d489	-	MATCH (n:CyWrite {id: 1}) SET n.p = $l RETURN $l
+2636913f200a	c154c247b575b019	-	RETURN reduce(s = 0, x IN [1] | s + COUNT { UNWIND [[9007199254740992], [9007199254740992.0], [90071
 2637f56b9e8f	476c71ce19abe5c6	-	MATCH (c:C) RETURN {x: c} AS m UNION ALL MATCH (c:C) RETURN {x: c} AS m
 263c7602a36e	cd50275a92358d4f	oracleReadsAsText	MATCH (m:Movie) WITH CASE WHEN m.released < 1996 THEN toLower(m.title) ELSE m.title END AS t RETURN
 263cf9a0df65	7785c1732268add1	-	MATCH (n:CyWrite) WHERE ([x IN n.ls | x % 2]) IS NULL DETACH DELETE n
@@ -4098,6 +4100,7 @@
 423c2f431f50	0d6c77cdcdbf52be	oracleReencodeJson	MATCH p = (:Person {name: 'Laurence'}) ((x)-[:KNOWS]->(y)){2} (b) RETURN [length(p), [n IN nodes(p)
 424ab8facdea	52930b9392a63ee1	-	CREATE (:CyUnique {n: 9007199254740993})
 424fb6d743ab	afc2fc7794b61719	oracleReadsAsText	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND EXISTS { MATCH (q)-->(m1) CALL (m1) { RETURN m1 AS
+4257a833d08b	850c0d318b8f6581	oracleReadsAsText	RETURN reduce(s = 0, x IN [1] | s + COUNT { UNWIND [[9007199254740992], [9007199254740992.0], [90071
 425b65af7856	1df6acbba0f81fe6	-	MATCH (c:Chunk) SEARCH c IN (VECTOR INDEX chunk_cos FOR [1.0, 0.0, 0.0] LIMIT 3) RETURN c.id ORDER B
 425d191b17b8	9cabf5f85ac07d97	-	UNWIND [[1, 2]] AS l RETURN all(x IN l WHERE sum(x) > 1) AS a
 425d2be9bdc9	7e87a8e61594e8e0	-	WITH toFloat('Infinity') AS i RETURN [7 % i, 7 % -i]

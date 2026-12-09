@@ -6862,6 +6862,10 @@ cases:
         note: "In a statement that writes, which keys them so too (drivine-cypher-spec#587)"
         only: [neo4j, sql]
         rows: [2]
+      - cypher: "RETURN reduce(s = 0, x IN [1] | s + COUNT { UNWIND [[9007199254740992], [9007199254740992.0], [9007199254740993]] AS l WITH DISTINCT l RETURN l })"
+        note: "In the step of a reduce(), a query of the step's own, which keys them so too (drivine-cypher-spec#587)"
+        only: [neo4j, sql]
+        rows: [2]
       - cypher: "WITH [x IN range(1, 300) | 9007199254740992] AS t UNWIND [[1.0e-200] + t, [0] + t] AS l RETURN count(DISTINCT l)"
         note: "A list whose text, its integers written as doubles, would be past the 4,000 bytes Oracle's LISTAGG gives: keyed by its text as it is, so [1.0e-200] stays apart from [0], never by its JSON, which Oracle compares through a decimal NUMBER (drivine-cypher-spec#587)"
         only: [neo4j, sql]
