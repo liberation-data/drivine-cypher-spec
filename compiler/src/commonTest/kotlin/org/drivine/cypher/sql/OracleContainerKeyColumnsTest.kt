@@ -27,7 +27,7 @@ class OracleContainerKeyColumnsTest {
     private fun counts(sql: String) = sql.lines().filter { "count(DISTINCT" in it }
 
     /** The view a `count(DISTINCT …)` of a list or a map reads its keys of. */
-    private val countView = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)t\.v, \1t\.e, NULLIF\(STANDARD_HASH\(""")
+    private val countView = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)k\.v, \1k\.t, NULLIF\(STANDARD_HASH\(""")
 
     /** How many times [sql] builds the list `[n.k]` of a node's property, as each query of these statements makes it. */
     private fun listsBuilt(sql: String) = Regex("""JSON_ARRAY\(JSON\(JSON_QUERY\(""").findAll(sql).count()
@@ -36,7 +36,7 @@ class OracleContainerKeyColumnsTest {
     private fun textsWritten(sql: String) = Regex("""RETURNING VARCHAR2\(32767\) ORDERED EXTENDED NULL ON ERROR\)""").findAll(sql).count()
 
     /** The view a list's or a map's keys are read of, its text worked out once for each row, as a group's is. */
-    private val keyView = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)t\.v, \1t\.e, """)
+    private val keyView = Regex("""CROSS JOIN LATERAL \(SELECT /\*\+ NO_MERGE \*/ (gk\d+)u\.v, """)
 
     @Test
     fun aDistinctWhoseOrderIsSeenIsGroupedByKeyColumnsReadOfAViewBesideItsRows() {
@@ -50,7 +50,7 @@ class OracleContainerKeyColumnsTest {
             // Read of the view, which works the item's text out once for each row; the item is the view's too.
             val gk = keyView.find(sql)?.groupValues?.get(1)
             assertTrue(gk != null && "THEN CAST($gk.t AS VARCHAR2(4000)) ELSE 'h' || RAWTOHEX(STANDARD_HASH($gk.t, 'SHA256')) END AS c1h1," in sql, "$cypher: $sql")
-            assertTrue("CASE WHEN $gk.e IS NULL THEN $gk.v END AS c1h2" in sql && "SELECT $gk.v AS c1," in sql, "$cypher: $sql")
+            assertTrue("CASE WHEN $gk.t IS NULL THEN $gk.v END AS c1h2" in sql && "SELECT $gk.v AS c1," in sql, "$cypher: $sql")
             assertEquals(1, textsWritten(sql), "$cypher: $sql")
             // Read by the group alone, not carried out of it.
             assertFalse(Regex("""MIN\(q\d+\.c1h""").containsMatchIn(sql), "$cypher: $sql")
@@ -83,7 +83,7 @@ class OracleContainerKeyColumnsTest {
         )) {
             val sql = compiler.compile(cypher, emptyMap()).sql
             val gk = countView.find(sql)?.groupValues?.get(1)
-            assertTrue(gk != null && counts(sql).single().contains("(count(DISTINCT $gk.h) + count(DISTINCT CASE WHEN $gk.e IS NULL THEN $gk.v END))"), "$cypher: $sql")
+            assertTrue(gk != null && counts(sql).single().contains("(count(DISTINCT $gk.h) + count(DISTINCT CASE WHEN $gk.t IS NULL THEN $gk.v END))"), "$cypher: $sql")
             assertFalse(keyed(counts(sql).single()), "$cypher: $sql")
         }
     }
@@ -157,7 +157,7 @@ class OracleContainerKeyColumnsTest {
             // In CALL { … }, each query keeps its rows distinct too, by a view of its own.
             val views = keyView.findAll(sql).map { it.groupValues[1] }.toList()
             val read = views.filter { gk ->
-                Regex("""THEN CAST\($gk\.t AS VARCHAR2\(4000\)\) ELSE 'h' \|\| RAWTOHEX\(STANDARD_HASH\($gk\.t, 'SHA256'\)\) END AS \w*k1, CASE WHEN $gk\.e IS NULL THEN $gk\.v END AS \w*k2""").containsMatchIn(sql)
+                Regex("""THEN CAST\($gk\.t AS VARCHAR2\(4000\)\) ELSE 'h' \|\| RAWTOHEX\(STANDARD_HASH\($gk\.t, 'SHA256'\)\) END AS \w*k1, CASE WHEN $gk\.t IS NULL THEN $gk\.v END AS \w*k2""").containsMatchIn(sql)
             }
             assertEquals(2, read.size, "$cypher: $sql")
             // Each query builds its list once, and each view writes its text out once.
@@ -212,7 +212,9 @@ class OracleContainerKeyColumnsTest {
             "UNWIND [{a: 1.0e200}, {a: -1.0e200}] AS m RETURN collect(DISTINCT m)",
         )) {
             val sql = compiler.compile(cypher, emptyMap()).sql
-            assertTrue("FROM (SELECT /*+ NO_MERGE */ e.item_no, e.item, " in sql, "$cypher: $sql")
+            // A list's or a map's keys of a layer that works its text out item by item, as a group's view does; an item of a
+            // kind the statement doesn't know, of its own column.
+            assertTrue("FROM (SELECT /*+ NO_MERGE */ e.item_no, e.item, " in sql || "FROM (SELECT /*+ NO_MERGE */ kt.item_no, kt.v AS item, " in sql, "$cypher: $sql")
             val read = partitions(sql)
             assertTrue(read.isNotEmpty() && read.all { keys -> keys.split(", ").all { Regex("""k\.k\d+""").matches(it) } }, "$cypher: $sql")
         }

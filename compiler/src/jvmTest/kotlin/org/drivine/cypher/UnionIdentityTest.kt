@@ -45,7 +45,11 @@ class UnionIdentityTest {
         when (read.groupValues[2]) {
             "v" -> value
             "e" -> text
-            else -> Regex("""${gk}t\.e, (.*?) AS t FROM \(SELECT""").find(sql)!!.groupValues[1].replace("${gk}t.e", text)
+            // Its doubles unwrapped, then its integers written as doubles (drivine-cypher-spec#587).
+            else -> {
+                val unwrapped = Regex("""${gk}e\.v, (.*?) AS u FROM \(SELECT""").find(sql)!!.groupValues[1].replace("${gk}e.e", text)
+                Regex("""${gk}u\.v, (.*?) AS t FROM \(SELECT""").find(sql)!!.groupValues[1].replace("${gk}u.u", unwrapped)
+            }
         }
     }
 

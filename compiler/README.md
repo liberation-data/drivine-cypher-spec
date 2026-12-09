@@ -1755,7 +1755,12 @@ the change that syncs the tag bringing it: the next is `host.yaml`, the host fun
   is, its SHA-256 past 4,000 bytes. Gaps are left there: a list or a map whose text, each double still written as
   `{"$numberDouble":…}`, is past 32,767 bytes is compared as JSON, as before: Oracle refuses that past about 32 KB
   (ORA-40180), and a list of 2,000 floats is kept apart from the list of the integers equal to them, whose text is
-  shorter; a whole float from 2^53 stays written as a double, as
-  Oracle writes some of them inexactly (the float 2^53 as 9007199254740993), so `[9007199254740992]` is kept apart from
-  `[9007199254740992.0]`, where Neo4j keeps one (`writes.yaml`, "#547's UNION and collect(DISTINCT)", those steps
-  `except: [oracle]`); and a statement that writes, and the step of a `reduce()`, key such values by their JSON, as before.
+  shorter. A whole float from 2^53 stays written as a double, as Oracle writes some of them inexactly (the float 2^53 as
+  9007199254740993), and where the key is worked out once for each row, in a column of its own, each integer of 16 to 19
+  digits from 2^53 that is exactly a double is written as that double too, so `[9007199254740992]` is one with
+  `[9007199254740992.0]`, as Neo4j keeps them, and `[9007199254740993]` apart (#587). Where it can't be, the two are kept
+  apart: a `UNION` part or rows with no source (`RETURN [9007199254740992] AS k UNION …`), beside a walk of a variable
+  length, an item that holds a subquery, a value of a kind the statement doesn't know (`RETURN DISTINCT n.l` of a stored
+  list), and a text whose integers so written would be past 4,000 bytes, which is compared as JSON (`writes.yaml`, "#547's
+  UNION and collect(DISTINCT)", those steps `except: [oracle]`). A statement that writes, and the step of a `reduce()`,
+  key such values by their JSON, as before.
