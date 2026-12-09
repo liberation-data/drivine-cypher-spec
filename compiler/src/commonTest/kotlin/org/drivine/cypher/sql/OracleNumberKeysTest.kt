@@ -775,6 +775,28 @@ class OracleNumberKeysTest {
     }
 
     @Test
+    fun aFragmentComparesAListOrAMapGivenByTheStoresFunction() {
+        // A library's filter `n.l = $p` kept a stored [1.0e-200] given [0], as its terms compared the two as JSON
+        // (drivine-cypher-spec#574). By the store's function, as a statement's are, and the answer says it calls it.
+        val node = mapOf("n" to FragmentVariable.Node("n_", listOf("N")))
+        for ((cypher, given) in listOf(
+            "n.l = \$p" to listOf(0L),
+            "n.l <> \$p" to listOf(0L),
+            "n.l IN \$p" to listOf(listOf(0L)),
+            "n.m = \$p" to mapOf("a" to 0L),
+        )) {
+            val parameters = mapOf("p" to given)
+            val compiler = OracleCypherCompiler("g", true, true, emptySet())
+            val terms = compiler.condition(cypher, node, parameters).terms.joinToString("\n")
+            assertTrue(compiler.callsStoredNullsEqual && "g_nulls_equal(" in terms && "cy_nulls_equal" !in terms, "$cypher: $terms")
+            // Where the store keeps none, as JSON, as before: a library's SQL declares no function.
+            val stored = OracleCypherCompiler("g", false, true, emptySet())
+            val json = stored.condition(cypher, node, parameters).terms.joinToString("\n")
+            assertTrue("nulls_equal" !in json && !stored.callsStoredNullsEqual, "$cypher: $json")
+        }
+    }
+
+    @Test
     fun aWriteComparesAPropertyThatIsntThereWithAListAsNull() {
         // No caller tests a stored property for SQL's null first in a write: the test for a double, null too, fell through to
         // TRUE, so `WHERE n.none IN $p DELETE n` deleted every node without the property.
