@@ -119,18 +119,18 @@ class OracleContainerGroupsTest {
     @Test
     fun aStatementThatWritesKeepsItsListsDistinctByTheirTextsHash() {
         // Keyed by their JSON in a write's block, [1.0e-200] was kept once with [0] (drivine-cypher-spec#587, item 4). A write
-        // keeps its rows' order, so the DISTINCT numbers them and groups a column worked out already: by its text's SHA-256,
-        // and past 32 KB its JSON, with no view.
+        // keeps its rows' order, so the DISTINCT numbers them and groups columns worked out already, which a key view beside
+        // the rows gives: the text's SHA-256, and past 32 KB its JSON.
         val sql = compiler.compile("UNWIND [[1.0e-200], [0]] AS l WITH DISTINCT l CREATE (:X {l: l}) RETURN count(*)", emptyMap()).sql
-        val keys = groupBy(sql)
-        assertTrue(keys.startsWith("GROUP BY NULLIF(STANDARD_HASH(REGEXP_REPLACE(JSON_SERIALIZE(") && Regex("""ORDERED EXTENDED NULL ON ERROR\) IS NULL THEN q\d+\.c1 END$""").containsMatchIn(keys), sql)
+        view(sql)
+        assertTrue(Regex("""^GROUP BY q\d+\.c1h1, q\d+\.c1h2$""").matches(groupBy(sql)), sql)
         assertNoDeclaredKey(sql)
     }
 
     @Test
     fun aStatementThatWritesCountsDistinctListsByTheirTextsHash() {
         val sql = compiler.compile("UNWIND [[1.0e-200], [0], [1], [1.0]] AS l CREATE (:X) RETURN count(DISTINCT l)", emptyMap()).sql
-        assertTrue("count(DISTINCT NULLIF(STANDARD_HASH(REGEXP_REPLACE(JSON_SERIALIZE(" in sql, sql)
+        assertTrue(Regex("""count\(DISTINCT gk\d+\.h\)""").containsMatchIn(sql), sql)
         assertNoDeclaredKey(sql)
     }
 
