@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 /**
  * liberation-data/drivine-cypher-spec#607: in a statement that writes, a numeric function (`abs()`, `sign()`, `round()` by its
  * value or its precision, `ceil()`, `floor()`, `sqrt()`, `exp()`, `log()`, `log10()`, the trigonometric functions,
- * `degrees()`, `radians()`, `haversin()`) of a text (a number's text too), a list, a map, a truth value or a temporal value
+ * `degrees()`, `radians()`, `haversin()`, `isNaN()` (#625)) of a text (a number's text too), a list, a map, a truth value or a temporal value
  * whose kind only the row tells fails the statement before it writes anything, as Neo4j fails it as it runs (22N01), where a
  * SQL store gave null and a SET removed the property or a WHERE that asked for null deleted the node. Null is null. A read is
  * as it was (#453), and so is a value whose kind is known as the statement compiles: a number written, a parameter given a
@@ -78,6 +78,23 @@ class NumericFunctionOfKindWriteTest {
         }
         val (guarded, _) = written("MATCH (n:T) SET n.z = sqrt(n.vb)")
         assertTrue("which only the row tells" in guarded && "a numeric function" in guarded, guarded)
+    }
+
+    @Test
+    fun `isNaN() of a kind it doesn't take, which the row tells, fails a write in each form, and of a number or null writes (#625)`() {
+        // A map parameter is refused as the statement compiles, by isNaN()'s own refusal.
+        for (x in wrongKinds - "\$m") for (cypher in listOf(
+            "MATCH (n:T) SET n.z = isNaN($x)", "MATCH (n:T) WHERE isNaN($x) IS NULL DETACH DELETE n", "MATCH (n:T) CREATE (:U {x: isNaN($x)})",
+            "MATCH (n:T) MERGE (u:U {k: 1}) ON CREATE SET u.x = isNaN($x)", "MATCH (n:T) FOREACH (i IN [1] | SET n.z = isNaN($x))",
+            "MATCH (n:T) CALL { WITH n SET n.z = isNaN($x) }", "MATCH (n:T) SET n.z = 'x' RETURN count(*) AS c, isNaN($x) AS v",
+            "MATCH (n:T) SET n.z = reduce(s = false, y IN [$x] | isNaN(y))",
+        )) {
+            val (gave, left) = written(cypher)
+            assertTrue(failsForKind(gave) || "isNaN() of a" in gave, "$cypher: $gave")
+            assertEquals(kept, left, cypher)
+        }
+        val (gave, _) = written("MATCH (n:T) SET n.z = [isNaN(n.i), isNaN(n.f), isNaN(n.li[0])] RETURN [n.z]")
+        assertEquals("[[[false,false,false]]]", gave.replace(" ", ""))
     }
 
     @Test

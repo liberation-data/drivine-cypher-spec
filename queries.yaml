@@ -31,6 +31,23 @@ cases:
       - cypher: "MATCH (p:Person) RETURN p.name ORDER BY p.name"
         rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
 
+  - name: "isNaN() of a number or null"
+    description: "isNaN() is true for NaN alone, false for an integer and for any other float, and null for null, as in Neo4j, from a literal, a property or a parameter. The SQL stores refused isNaN() before (#625)."
+    steps:
+      - cypher: "RETURN [isNaN(1), isNaN(1.5), isNaN(0.0 / 0.0), isNaN(null)]"
+        rows: [[false, false, true, null]]
+      - cypher: "MATCH (p:Person) RETURN [p.name, isNaN(p.born)] ORDER BY p.name"
+        rows: [["Carrie", false], ["Hugo", null], ["Keanu", false], ["Laurence", false]]
+      - cypher: "RETURN isNaN($x)"
+        parameters: {x: 2.5}
+        rows: [false]
+      - cypher: "MATCH (p:Person) WHERE NOT isNaN(p.born / 2.0) RETURN count(p)"
+        rows: [3]
+      - note: "NaN a parameter gives, alone or as a list's item, or toFloat() makes of a text, and an infinity, which isn't NaN."
+        cypher: "RETURN [isNaN($p), isNaN($l[1]), isNaN(toFloat('NaN')), isNaN(1.0 / 0.0), [x IN $l | isNaN(x)]]"
+        parameters: {p: {$float: "NaN"}, l: [1.0, {$float: "NaN"}]}
+        rows: [[true, true, true, false, [false, true]]]
+
   - name: "Text is not a number"
     description: "Values compare by type: the text '7' is not the number 7."
     steps:

@@ -6543,7 +6543,7 @@ abstract class SqlCypherCompiler(
 
         /**
          * [made], the numeric function [function] (`abs()`, `sign()`, `round()`, `ceil()`, `floor()`, `sqrt()`, `exp()`, `log()`,
-         * `log10()`, the trigonometric functions, `degrees()`, `radians()` or `haversin()`) of [arguments], those at [tested]
+         * `log10()`, the trigonometric functions, `degrees()`, `radians()`, `haversin()` or `isNaN()`) of [arguments], those at [tested]
          * tested: in a statement that writes, tested that none whose kind only the row tells is a text, a list, a map, a truth
          * value or a temporal value while none is null, as Neo4j fails it as it runs, where a SQL store gave null, and a SET
          * removed the property or a WHERE that asked for null deleted the node (liberation-data/drivine-cypher-spec#607). A
@@ -10256,6 +10256,18 @@ abstract class SqlCypherCompiler(
                     // In a statement that writes, a value only the row tells is a float, a list or a map fails it, as in Neo4j (drivine4j#420).
                     Value.Json(function.arguments.singleOrNull()?.let { conversionTested(name, one(), it, read, scope, made) } ?: made)
                 }
+                // NaN only for a float that is NaN, as the store holds one ([nanOf]); false for any other number, an integer too;
+                // null for null, as Neo4j gives (#625).
+                "isnan" -> {
+                    // A text, a truth value, a list or a map the statement writes fails in Neo4j (22N01).
+                    function.arguments.singleOrNull()?.let { givenKind(it, scope) }?.takeIf { it != Value.Known.INTEGER && it != Value.Known.FLOAT }?.let { kind ->
+                        throw CompilerException("isNaN() takes a number, not ${kind.noun}, as in Neo4j.")
+                    }
+                    // In a statement that writes, a value only the row tells is of another kind fails it, as abs() and the rest do (#607).
+                    numericTested(function, arguments, scope, Value.Json(shared(comparable(json(one()))) { (x) ->
+                        boolJson("CASE WHEN ${typeOf(x)} = 'number' THEN ${nanOf(x) ?: "1 = 0"} END")
+                    }))
+                }
                 "isempty" -> Value.Json(shared(comparable(json(one()))) { (x) ->
                     val size = function("size", x)!!
                     boolJson("CASE WHEN ${typeOf(x)} = 'object' THEN ${jsonEquals(x, literalJson(emptyMap<String, Any>()))} WHEN ${typeOf(x)} IN ('array', 'string') THEN ${number(size)} = 0 END")
@@ -11302,7 +11314,7 @@ abstract class SqlCypherCompiler(
         const val LIST_OF_KIND = "A list is read for its items, as in Neo4j, not a"
 
         /** What a numeric function, `abs()`, `round()`, `sqrt()` and the rest, of a value of another kind than a number fails with as it runs in a statement that writes, before the function and the kind (liberation-data/drivine-cypher-spec#607): see numericTested. */
-        const val NUMERIC_FUNCTION_OF_KIND = "abs(), sign(), round(), ceil(), floor(), sqrt(), exp(), log(), log10(), the trigonometric functions, degrees(), radians() and haversin() take numbers, as in Neo4j, not"
+        const val NUMERIC_FUNCTION_OF_KIND = "abs(), sign(), round(), ceil(), floor(), sqrt(), exp(), log(), log10(), the trigonometric functions, degrees(), radians(), haversin() and isNaN() take numbers, as in Neo4j, not"
 
         /** The arguments of `round()` tested for their kinds in a statement that writes: the value and its precision ([numericTested]). */
         val ROUND_TESTED = listOf(0, 1)
