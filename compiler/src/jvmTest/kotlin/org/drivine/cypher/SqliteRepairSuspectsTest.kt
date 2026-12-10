@@ -80,4 +80,16 @@ class SqliteRepairSuspectsTest {
         )
         assertEquals((1..9).toSet(), suspects(rows, declarations))
     }
+
+    @Test
+    fun aDeclaredPropertyOfOneDollarIsReadUnderTheNameLayout2HoldsItBy() {
+        // The user's `$at`, held `$$at`: a text in it is layout 1's, which the repair re-encodes.
+        val declarations = listOf(Declaration("Person", "\$at", Kind.DATE))
+        val rows = listOf(
+            listOf("Person") to """{"${'$'}${'$'}at":"1815-12-10"}""",
+            listOf("Person") to """{"${'$'}${'$'}at":{"${'$'}t":"date","v":"1815-12-10","s":"k"}}""",
+        )
+        assertTrue(LayoutRepair.repair(rows[0].second, Store.SQLITE, rows[0].first, declarations).changed)
+        assertEquals(setOf(0), suspects(rows, declarations))
+    }
 }
