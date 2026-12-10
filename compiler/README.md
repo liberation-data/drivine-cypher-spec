@@ -646,6 +646,7 @@ of its own, so the three libraries read rows, key a temporal value and judge a g
   own beside `migrate`: it changes no layout, keeps no checkpoint and takes no lock, so it runs while the graph is in use,
   and writes a row only where it still holds what was read. `LayoutRepairer` on the JVM. The spec's README, "The repair's
   run", says how it runs, and `migrate.yaml`'s `repairStatements` pins its statements.
+
 - **`bulkStatements`** gives the statements of a bulk import into a Postgres graph (#435), by the names `bulk.yaml` pins:
   `{"bulkStatements": {"store": "postgres", "graph": "g", "nodes": [{"label", "key"}, …], "relationships": [{"from":
   {"label", "key"}, "to": {"label", "key"}}, …], "maintenanceMegabytes": 1024}}` (`nodes` and `relationships` may be left

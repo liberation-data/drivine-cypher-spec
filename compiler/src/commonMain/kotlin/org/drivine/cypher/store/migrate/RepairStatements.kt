@@ -4,6 +4,7 @@ import org.drivine.DrivineInternalApi
 import org.drivine.cypher.store.OracleSql
 import org.drivine.cypher.store.PostgresSql
 import org.drivine.cypher.store.SqliteSql
+import org.drivine.cypher.store.ValueLayout
 import org.drivine.cypher.store.migrate.LayoutMigration.Declaration
 import org.drivine.cypher.store.migrate.LayoutMigration.Kind
 import org.drivine.cypher.store.migrate.MigrationStatements.Table
@@ -82,12 +83,16 @@ object RepairStatements {
                 " AND EXISTS (SELECT 1 FROM json_tree($alias.props) v WHERE v.parent = t.parent AND v.key = 'v' AND v.type = 'text')))"
     }
 
-    /** Where a row of [declaration]'s label holds its property as layout 1 wrote it. */
+    /**
+     * Where a row of [declaration]'s label holds its property as layout 1 wrote it, under the name layout 2 holds it by: a
+     * user's `$x` as `$$x`, which the repair reads as `$x`. Layout 1's own `$x` is read by [keys].
+     */
     private fun declared(statements: MigrationStatements, table: Table, alias: String, declaration: Declaration): String {
-        val path = "$.${member(declaration.property)}"
+        val name = ValueLayout.escape(declaration.property)
+        val path = "$.${member(name)}"
         val held = when (statements) {
             is MigrationStatements.Postgres -> {
-                val p = "$alias.props -> ${literal(declaration.property)}"
+                val p = "$alias.props -> ${literal(name)}"
                 when {
                     declaration.kind.temporal != null -> "jsonb_path_exists($alias.props, ${literal("lax $path ? (@.type() == \"string\")")})"
                     declaration.kind == Kind.FLOAT -> "($p)::text ~ '(^|[\\[ ])-?[0-9]+([,\\]]|$)'"
