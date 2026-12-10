@@ -116,6 +116,10 @@ class IndexOfParameterKindTest {
             }
         }
         assertEquals("2", sqlite("WITH \$l AS l, \$i AS i RETURN l[i]", mapOf("l" to list, "i" to 1L)))
+        // A float carried as the index of a list the statement makes, which no kind refuses as it compiles: SQLite gave the item below it.
+        listOf("WITH [1, 2, 3] AS l, \$i AS i RETURN l[i]", "WITH \$i AS i RETURN [1, 2, 3][i]").forEach { cypher ->
+            listOf(1.7, 1.0).forEach { i -> sqlite(cypher, mapOf("i" to i)).let { assertTrue(it.startsWith("fails: "), "$cypher, i: $i gave $it") } }
+        }
         assertEquals("null", sqlite("WITH \$l AS l, \$i AS i RETURN l[i]", mapOf("l" to null, "i" to 1.7)))
     }
 }

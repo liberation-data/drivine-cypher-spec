@@ -1047,7 +1047,7 @@ cases:
         error: "An integer has no properties."
 
   - name: "Index of another kind"
-    description: "An item of a value the statement writes as no list or map, or a list's item or a map's entry by an index of a kind it isn't indexed by, is refused, as Neo4j refuses it. An index given as a parameter is of its value's kind, a list or a map among them, and so is a list given as one, as Neo4j refuses each when it plans the statement (#54)."
+    description: "An item of a value the statement writes as no list or map, or a list's item or a map's entry by an index of a kind it isn't indexed by, is refused, as Neo4j refuses it. An index given as a parameter is of its value's kind, a list or a map among them, and so is a list given as one, as Neo4j refuses each when it plans the statement (#54). So is a property of a node or a relationship, never a map, read by a truth value, a list, a map or a float the statement writes, and a list sliced by a bound that is a text, a truth value, a list or a map (drivine4j#566)."
     steps:
       - cypher: "WITH true AS list, 0 AS idx RETURN list[idx]"
         error: "A truth value is not a list or a map, and is indexed as one, as in Neo4j."
