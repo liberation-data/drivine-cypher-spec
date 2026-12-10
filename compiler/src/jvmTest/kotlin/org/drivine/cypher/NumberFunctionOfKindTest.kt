@@ -131,10 +131,9 @@ class NumberFunctionOfKindTest {
         statements("abs(\$p)").forEach { compiles(it, mapOf("p" to 2.5)) }
         statements("abs(\$p)").forEach { compiles(it, mapOf("p" to null)) }
         statements("abs(coalesce(date('2020-01-01'), 1))").forEach { compiles(it) }
-        // Neo4j refuses a CASE of texts as it plans the statement; the compiler leaves its kind open, so it still compiles here.
+        // A CASE of texts is refused as Neo4j types it (#632, NumberFunctionOfPlannedTypeTest).
         listOf(
-            "MATCH (n) RETURN abs(n.x)", "MATCH (n) SET n.v = abs(n.x)", "MATCH (n) RETURN abs(CASE WHEN n.x THEN 'a' END)",
-            "MATCH (n) SET n.v = abs(CASE WHEN n.x THEN 'a' END)", "UNWIND \$l AS x RETURN abs(x)", "MATCH (n) RETURN round(n.x, 0, 'UP')",
+            "MATCH (n) RETURN abs(n.x)", "MATCH (n) SET n.v = abs(n.x)", "UNWIND \$l AS x RETURN abs(x)", "MATCH (n) RETURN round(n.x, 0, 'UP')",
         ).forEach { compiles(it, mapOf("l" to listOf(1L))) }
     }
 }

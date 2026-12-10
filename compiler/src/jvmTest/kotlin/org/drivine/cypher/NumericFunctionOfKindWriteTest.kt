@@ -123,19 +123,20 @@ class NumericFunctionOfKindWriteTest {
     fun `a parameter given a value of another kind fails a write as it runs or is refused as it compiles, and one given a number writes`() {
         for ((cypher, parameters) in listOf(
             "MATCH (n:T) SET n.z = round(\$m.a, 1)" to mapOf("m" to mapOf("a" to "x")),
-            "MATCH (n:T) SET n.z = floor(\$p)" to mapOf("p" to java.time.LocalDate.of(2024, 1, 1)),
             "UNWIND \$l AS x MATCH (n:T) SET n.z = abs(x)" to mapOf("l" to listOf(1, "x")),
         )) {
             val (gave, left) = written(cypher, parameters)
             assertTrue(failsForKind(gave), "$cypher $parameters: $gave")
             assertEquals(kept, left, cypher)
         }
-        // A whole parameter given a text, a truth value, a list or a map, which Neo4j refuses as it plans the statement (22N27).
+        // A whole parameter given a text, a truth value, a list, a map or a temporal value, which Neo4j refuses as it plans the statement (22N27).
         for ((cypher, parameters, refused) in listOf(
             Triple("MATCH (n:T) SET n.z = abs(\$p)", mapOf("p" to "1"), "abs() takes a number, not a text, as in Neo4j."),
             Triple("MATCH (n:T) SET n.z = round(2.5, \$p)", mapOf("p" to true), "round() takes numbers, not a truth value, as in Neo4j."),
             Triple("MATCH (n:T) SET n.z = sqrt(\$p)", mapOf("p" to listOf(1)), "sqrt() takes a number, not a list, as in Neo4j."),
             Triple("MATCH (n:T) SET n.z = sqrt(\$m)", mapOf("m" to mapOf("a" to 1)), "sqrt() takes a number, not a map, as in Neo4j."),
+            // A temporal value given, which Neo4j refuses as it plans the statement too (22N27, measured; #632).
+            Triple("MATCH (n:T) SET n.z = floor(\$p)", mapOf("p" to java.time.LocalDate.of(2024, 1, 1)), "floor() takes a number, not a date, as in Neo4j."),
         )) {
             val (gave, left) = written(cypher, parameters)
             assertEquals("fails: $refused", gave, "$cypher $parameters")
