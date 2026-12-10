@@ -506,6 +506,17 @@ repairs:
         invalid:
           - {property: "born", kind: "date", value: 'true', message: "true is no text, so no date."}
           - {property: "seen", kind: "date", value: '"yesterday"', message: "'yesterday' is no date."}
+  - name: "A value a store refuses, in a row written for another change"
+    description: "A text in a property declared a float that is NaN or an infinity, which Postgres's jsonb holds as no number, is kept as it was and named, and none of its change is written; the row's other changes are."
+    labels: ["Reading"]
+    declarations: [{label: "Reading", property: "f", kind: "float"}]
+    stores:
+      postgres:
+        props: '{"f": "Infinity", "$y": 1}'
+        result: '{"f":"Infinity","$$y":1}'
+        changes: [{property: "$y", change: "escapedKey"}]
+        invalid:
+          - {property: "f", kind: "float", value: '"Infinity"', message: "A statement that writes is given NaN or an infinity, which Postgres's `jsonb` holds as no number: it would store another value in its place."}
   - name: "A user's own key $$x (L1)"
     description: "Written by layout 1, it reads as layout 2's escape of $x, so it is kept: no row tells the two apart."
     labels: ["Person"]

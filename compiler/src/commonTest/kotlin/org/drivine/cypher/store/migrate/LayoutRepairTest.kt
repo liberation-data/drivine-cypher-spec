@@ -104,4 +104,16 @@ class LayoutRepairTest {
         }
         assertEquals(keeps, unlike, "on $target: the rewrites a repair keeps, as repairKeeps names them")
     }
+
+    @Test
+    fun aPropertyDeclaredTwoKindsIsKeptAsItWasAndNamed() {
+        val declarations = listOf(Declaration("N", "d", Kind.of("date")!!), Declaration("N", "d", Kind.of("float")!!))
+        for (store in listOf(Store.POSTGRES, Store.ORACLE, Store.SQLITE)) {
+            val done = LayoutRepair.repair("""{"d":"2024-03-15"}""", store, listOf("N"), declarations)
+            assertEquals("""{"d":"2024-03-15"}""", done.props, "on $target, $store")
+            assertFalse(done.changed, "on $target, $store")
+            assertEquals(listOf("d"), done.invalid.map { it.property }, "on $target, $store")
+            assertEquals("A node of the labels N has d declared date and float: it is kept as it was.", done.invalid.single().message, "on $target, $store")
+        }
+    }
 }
