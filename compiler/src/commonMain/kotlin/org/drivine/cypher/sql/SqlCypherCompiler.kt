@@ -11152,13 +11152,13 @@ abstract class SqlCypherCompiler(
         /** What a value read as a list that is none fails with as it runs in a statement that writes, before its kind (#493): see overItems. */
         const val LIST_OF_KIND = "A list is read for its items, as in Neo4j, not a"
 
-        /** What `-`, `*`, `/`, `%`, `^` or a negation of a value of another kind than a number fails with as it runs in a statement that writes, before the operator and the kind (drivine4j#420): see numbersTested. */
         /** What a numeric function, `abs()`, `round()`, `sqrt()` and the rest, of a value of another kind than a number fails with as it runs in a statement that writes, before the function and the kind (liberation-data/drivine-cypher-spec#607): see numericTested. */
         const val NUMERIC_FUNCTION_OF_KIND = "abs(), sign(), round(), ceil(), floor(), sqrt(), exp(), log(), log10(), the trigonometric functions, degrees(), radians() and haversin() take numbers, as in Neo4j, not"
 
         /** The arguments of `round()` tested for their kinds in a statement that writes: the value and its precision ([numericTested]). */
         val ROUND_TESTED = listOf(0, 1)
 
+        /** What `-`, `*`, `/`, `%`, `^` or a negation of a value of another kind than a number fails with as it runs in a statement that writes, before the operator and the kind (drivine4j#420): see numbersTested. */
         const val ARITHMETIC_OF_KIND = "Arithmetic takes numbers, and a temporal value where Cypher has arithmetic of it, as in Neo4j, not"
 
         /** What `toInteger()`, `toFloat()` or `toBoolean()` of a value of a kind it doesn't take fails with as it runs in a statement that writes, before the function and the kind (drivine4j#420): see conversionTested. */
