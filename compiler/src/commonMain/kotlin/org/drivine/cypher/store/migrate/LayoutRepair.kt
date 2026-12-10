@@ -1,22 +1,15 @@
 package org.drivine.cypher.store.migrate
 
 import com.ionspin.kotlin.bignum.decimal.BigDecimal
-import com.ionspin.kotlin.bignum.integer.BigInteger
 import org.drivine.DrivineInternalApi
 import org.drivine.cypher.api.Store
 import org.drivine.cypher.json.ArrayNode
-import org.drivine.cypher.json.BigIntegerNode
-import org.drivine.cypher.json.BooleanNode
 import org.drivine.cypher.json.CypherJson
-import org.drivine.cypher.json.DecimalNode
 import org.drivine.cypher.json.DoubleNode
 import org.drivine.cypher.json.FastJson
 import org.drivine.cypher.json.JsonNode
-import org.drivine.cypher.json.LongNode
-import org.drivine.cypher.json.NullNode
 import org.drivine.cypher.json.ObjectNode
 import org.drivine.cypher.json.TemporalValue
-import org.drivine.cypher.json.TextNode
 import org.drivine.cypher.json.jvmDoubleText
 import org.drivine.cypher.store.StoreValues
 import org.drivine.cypher.store.ValueLayout
@@ -157,16 +150,9 @@ object LayoutRepair {
             }
             // An Oracle NUMBER: whole, the integer; with a fraction, a decimal layout 2 wrote or a float layout 1 did, kept as it is.
             node is DoubleNode && store == Store.ORACLE ->
-                if (node.value == kotlin.math.floor(node.value)) BigInteger.parseString(org.drivine.cypher.time.CommonTime.exactWhole(node.value)).let { if (it.bitLength() < 64) it.longValue(exactRequired = true) else it }
+                if (node.value == kotlin.math.floor(node.value)) LayoutMigration.oracleWhole(node.value)
                 else BigDecimal.parseString(jvmDoubleText(node.value))
-            node is DoubleNode -> node.value
-            node is LongNode -> node.value
-            node is BigIntegerNode -> node.value
-            node is DecimalNode -> node.value
-            node is BooleanNode -> node.value
-            node is TextNode -> node.value
-            node is NullNode -> null
-            else -> throw IllegalArgumentException("A row holds ${CypherJson.writeValueAsString(node)}, which is no value.")
+            else -> LayoutMigration.scalar(node)
         }
     }
 }

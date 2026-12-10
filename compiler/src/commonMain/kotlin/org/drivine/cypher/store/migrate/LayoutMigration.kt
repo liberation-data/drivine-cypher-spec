@@ -343,17 +343,26 @@ object LayoutMigration {
             node is DoubleNode && store == Store.ORACLE -> {
                 // Oracle's JSON_SERIALIZE writes a NUMBER as JSON's number: one with a fraction is a float, as no integer has one.
                 if (node.value != kotlin.math.floor(node.value) && changes.none { it.property == name && it.change == Change.DOUBLE }) changes += Changed(name, Change.DOUBLE)
-                if (node.value == kotlin.math.floor(node.value)) BigInteger.parseString(org.drivine.cypher.time.CommonTime.exactWhole(node.value)).let { if (it.bitLength() < 64) it.longValue(exactRequired = true) else it } else node.value
+                if (node.value == kotlin.math.floor(node.value)) oracleWhole(node.value) else node.value
             }
-            node is DoubleNode -> node.value
-            node is LongNode -> node.value
-            node is BigIntegerNode -> node.value
-            node is DecimalNode -> node.value
-            node is BooleanNode -> node.value
-            node is TextNode -> node.value
-            node is NullNode -> null
-            else -> throw IllegalArgumentException("A row holds ${CypherJson.writeValueAsString(node)}, which is no value.")
+            else -> scalar(node)
         }
+    }
+
+    /** An Oracle `NUMBER` [value] that is whole, as the integer it is: a [Long], or past one a [BigInteger]. */
+    internal fun oracleWhole(value: Double): Any =
+        BigInteger.parseString(org.drivine.cypher.time.CommonTime.exactWhole(value)).let { if (it.bitLength() < 64) it.longValue(exactRequired = true) else it }
+
+    /** [node], a row's value that is no list or map, as the value it is; one that is no value, refused. */
+    internal fun scalar(node: JsonNode): Any? = when {
+        node is DoubleNode -> node.value
+        node is LongNode -> node.value
+        node is BigIntegerNode -> node.value
+        node is DecimalNode -> node.value
+        node is BooleanNode -> node.value
+        node is TextNode -> node.value
+        node is NullNode -> null
+        else -> throw IllegalArgumentException("A row holds ${CypherJson.writeValueAsString(node)}, which is no value.")
     }
 
     /**

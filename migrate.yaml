@@ -2,6 +2,9 @@
 # store's layout". Each of `rewrites` is a row of layout 1, the JSON text a store gives of a node's or a relationship's
 # properties, rewritten as layout 2 holds it, for a node of `labels` (a relationship's type, for one) under
 # `declarations`: what the module's LayoutMigration.rewrite, or the JSON request {"rewrite": …}, gives, compared exactly.
+# Each of `repairs` is a row of a graph already of layout 2 that a client of layout 1 may have written to, repaired
+# (#623): what LayoutRepair.repair, or the JSON request {"repairRow": …}, gives, compared exactly. See README.md,
+# "Repairing a graph of this layout".
 from: 1
 to: 2
 statements:
@@ -398,6 +401,15 @@ repairs:
         changes: [{property: "$x", change: "escapedKey"}, {property: "$x", change: "temporal"}]
       postgres:
         props: '{"$x": "2024-03-15", "$$x": "2024-03-16"}'
+        result: '{"$$x":{"$t":"date","v":"2024-03-15","s":"10000020240315"}}'
+        changes: [{property: "$x", change: "escapedKey"}, {property: "$x", change: "temporal"}]
+  - name: "A name written both ways, the two-$ one to be re-encoded"
+    description: "The $$x dropped for the $x after it changes nothing of its own: only the $x's changes are reported."
+    labels: ["Person"]
+    declarations: [{label: "Person", property: "$x", kind: "date"}]
+    stores:
+      sqlite:
+        props: '{"$$x":"2024-03-16","$x":"2024-03-15"}'
         result: '{"$$x":{"$t":"date","v":"2024-03-15","s":"10000020240315"}}'
         changes: [{property: "$x", change: "escapedKey"}, {property: "$x", change: "temporal"}]
   - name: "A text in a property declared temporal"
