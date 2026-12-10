@@ -125,4 +125,13 @@ class IndexOfParameterKindTest {
         assertTrue(sqlite("WITH [{a: 1}] AS l, \$i AS i RETURN l[0][i]", mapOf("i" to 0.0)).startsWith("fails: "))
         assertEquals("null", sqlite("WITH [{a: 1}, null] AS l, \$i AS i RETURN l[1][i]", mapOf("i" to 0.0)))
     }
+
+    @Test
+    fun `a key of a value of open kind compiles its subject once, at any depth`() {
+        // The test of a float index read the subject before it read the key, and then again: each level of keys twice as
+        // long as the one below it to compile (drivine4j#566).
+        val cypher = "WITH \$m AS m RETURN m" + "['a']".repeat(24)
+        val took = kotlin.time.measureTime { compilers.forEach { it.compile(cypher, mapOf("m" to emptyMap<String, Any>())) } }
+        assertTrue(took.inWholeSeconds < 10, "$cypher took $took")
+    }
 }
