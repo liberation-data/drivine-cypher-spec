@@ -59,6 +59,19 @@ class SqliteNaNMathTest {
     }
 
     @Test
+    fun `in a statement that writes, NaN worked out from stored infinities is a number, which abs(), sign() and round() take`() {
+        // #607's test of a kind only the row tells, which a write runs, reads NaN, an object in SQLite's JSON, as the number it is.
+        SqliteStore().use { store ->
+            store.run("CREATE (:W {b: \$i, c: [\$n]})", mapOf("i" to Double.POSITIVE_INFINITY, "n" to Double.NEGATIVE_INFINITY))
+            assertEquals(
+                "[[\"NaN\",\"NaN\",0,0]]",
+                store.run("MATCH (n:W) WITH n, n.b + n.c[0] AS x SET n.za = toString(abs(x)), n.zr = toString(round(x, 1, 'UP')), n.zs = sign(x) RETURN [n.za, n.zr, n.zs, sign(x)]"),
+            )
+            assertEquals("[[\"NaN\",\"NaN\",0]]", store.run("MATCH (n:W) RETURN [n.za, n.zr, n.zs]"))
+        }
+    }
+
+    @Test
     fun `a statement that works out no NaN compiles no test for one, and the other stores compile none`() {
         val sqlite = SqliteCypherCompiler("g").compile("MATCH (n:A) RETURN [abs(n.x), sign(n.x), round(n.x, 2)]").sql
         assertFalse("numberDouble" in sqlite, sqlite)
