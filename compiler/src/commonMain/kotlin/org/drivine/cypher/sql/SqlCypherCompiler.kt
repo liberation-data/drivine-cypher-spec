@@ -6998,9 +6998,13 @@ abstract class SqlCypherCompiler(
                     // the list itself: the function is given it as JSON, which a key reads (liberation-data/drivine-cypher-spec#487).
                     // A comprehension's or a quantifier's own variable, as the step's, is no list of the row's.
                     fun keyed(e: Expression, own: Set<String>): Boolean {
-                        fun entities(e: Expression) = (e as? Expression.Variable)?.name?.takeIf { it !in own }?.let { scope[it] } is Value.Entities
-                        // An index of it a WITH carries of another kind is refused as it is outside the step ([indexOfKind]).
-                        if (e is Expression.Index && entities(e.subject) && (e.index as? Expression.Variable)?.name?.let { it !in own } == true) indexOfKind(e, scope)
+                        fun bound(e: Expression) = (e as? Expression.Variable)?.name?.takeIf { it !in own }?.let { scope[it] }
+                        fun entities(e: Expression) = bound(e) is Value.Entities
+                        // An index of it, or of a node or a relationship or its property, which the function reads as JSON of no kind,
+                        // is refused as it is outside the step ([indexOfKind]), where the index reads no variable of the step's own.
+                        if (e is Expression.Index && variablesIn(e.index).none { it in own } &&
+                            bound((e.subject as? Expression.Property)?.subject ?: e.subject).let { it is Value.Entities || it is Value.Node || it is Value.Relationship }
+                        ) indexOfKind(e, scope)
                         val subject = when (e) {
                             is Expression.Property -> e.subject
                             is Expression.Index -> e.subject.takeIf { known(e.index) is String }

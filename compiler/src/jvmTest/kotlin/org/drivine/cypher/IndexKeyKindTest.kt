@@ -82,6 +82,12 @@ class IndexKeyKindTest {
             "MATCH (n) WITH collect(n) AS l, \$k AS k RETURN l[k]" to mapOf("k" to "a"),
             "MATCH (n) WITH collect(n) AS l, \$k AS k RETURN l[k]" to mapOf("k" to true),
             "MATCH (n) WITH collect(n) AS l, \$k AS k RETURN reduce(s = 0, x IN [1] | l[k])" to mapOf("k" to "a"),
+            // A node, or its property, in the step of a reduce(), which Oracle's function was given as JSON of no kind.
+            "WITH \$k AS k MATCH (n) RETURN reduce(s = 0, x IN [1] | n.x[k])" to mapOf("k" to true),
+            "WITH \$k AS k MATCH (n) RETURN reduce(s = 0, x IN [1] | n.x[k])" to mapOf("k" to "a"),
+            "WITH \$k AS k MATCH (n) RETURN reduce(s = 0, x IN [1] | n[k])" to mapOf("k" to 0),
+            "MATCH (n) RETURN reduce(s = 0, x IN [1] | n.x[\$k])" to mapOf("k" to true),
+            "MATCH (n) WITH n, 0 AS k RETURN reduce(s = 0, x IN [1] | [y IN [1] | n[k]])" to emptyMap(),
         ).forEach { (cypher, parameters) ->
             compilers.forEach { compiler ->
                 val refused = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher, parameters) }.message!!
@@ -108,6 +114,8 @@ class IndexKeyKindTest {
             "MATCH (n) WITH collect(n) AS l, \$k AS k RETURN l[k], reduce(s = 0, x IN [1] | l[k])" to mapOf("k" to 0),
             "MATCH (n) WITH collect(n) AS l, \$k AS k RETURN l[k]" to mapOf("k" to 1.5),
             "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, k IN [0] | l[k])" to emptyMap(),
+            "WITH \$k AS k MATCH (n) RETURN reduce(s = 0, x IN [1] | n.x[k] + size(n['a']))" to mapOf("k" to 1.5),
+            "MATCH (n) WITH n, 0 AS k RETURN reduce(s = 0, k IN ['a'] | n[k]), reduce(s = 0, x IN [1] | [k IN ['a'] | n[k]])" to emptyMap(),
         ).forEach { (cypher, parameters) -> compilers.forEach { it.compile(cypher, parameters) } }
         // A list carried so is read as a list, with no test of its kind as it runs: from the end, past it, and null among its items.
         SqliteStore().use { store ->
