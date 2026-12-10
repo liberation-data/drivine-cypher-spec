@@ -7,7 +7,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * On Postgres, `toFloat()` of a text reads it as Neo4j does or gives null, and fails on none (drivine4j#692): `CAST` skips
+ * On Postgres, `toFloat()` of a text reads it as Neo4j does or gives null, and fails on none (drivine4j#692, drivine4j#696): a
+ * plain decimal and Java's names by patterns, and any other text by the store's function, `_to_float`. `CAST` skips
  * ASCII's spaces alone, and Postgres's `\s` takes Unicode's, so each pattern names its spaces; and `numeric` overflows past
  * an exponent near 131072, so a larger one is held to 10000. The patterns are matched here as Java reads them, which reads
  * these as Postgres's ARE does: classes written out with `\xNN` and `\uNNNN` escapes, and `$`, which is the text's end where
@@ -30,8 +31,9 @@ class PostgresTextFloatTest {
     @Test
     fun `each pattern names its spaces, and no escape runs into a digit after it`() {
         val patterns = patterns(sql(stored))
-        // Java's three names, then a decimal and a number Cypher writes, then a decimal again where the value is no text.
-        assertEquals(6, patterns.size, patterns.toString())
+        // Java's three names, then a decimal, then a decimal again where the value is no text: any other text is the store
+        // function's to read (drivine4j#696).
+        assertEquals(5, patterns.size, patterns.toString())
         for (pattern in patterns) {
             assertFalse("\\s" in pattern, pattern)
             // ARE reads `\x` with every hex digit after it: an escape followed by one would name another character.
@@ -41,22 +43,17 @@ class PostgresTextFloatTest {
     }
 
     @Test
-    fun `a decimal is read by CAST only with ASCII's spaces around it, and a number Cypher writes once btrim takes Cypher's off`() {
+    fun `a decimal is read by CAST only with ASCII's spaces around it, and any other text by the store's function`() {
         val patterns = patterns(sql(stored))
         for (decimal in listOf("1.5", " 1.5 ", "\t1.5\n", "\u000B1.5\u000C", "\r3\r", "5.", "+.5", "-.5e1", "1e400", "1e5000000000")) {
             assertEquals(3, first(patterns, decimal), decimal.codes())
         }
-        for (cypher in listOf("\u00A01.5", "1.5\u00A0", "\u20031.5", "\u30001.5", "\u00851.5", "\u20281.5", "\u16801.5", "\u001C1.5",
-            "\u00A01e400", "\u00A0-0", "\u00A0.5", "\u00A0123456789012345678", "\u00A0 1.5")) {
-            assertEquals(4, first(patterns, cypher), cypher.codes())
+        // Any other text is read by the store's function, which reads it as Neo4j does (drivine4j#696).
+        for (other in listOf("\u00A01.5", "1.5\u00A0", "\u20031.5", "\u00A01e400", "\u00A01_000", "0x10", "1.5F", "0x1p3", "\u00A0+1.5", "1.5\n\n1")) {
+            assertEquals(-1, first(patterns, other), other.codes())
         }
-        for (none in listOf("\u00A0+1.5", "\u00A05.", "\uFEFF1.5", "\u200B1.5", "\u00011.5", "-\u00A01.5", "\u00A01_000", "\u00A09223372036854775808", "1.5\n\n1")) {
-            assertEquals(-1, first(patterns, none), none.codes())
-        }
-        val spaces = "(chr(9) || chr(10) || chr(11) || chr(12) || chr(13) || chr(28) || chr(29) || chr(30) || chr(31) || chr(32) || chr(133) || " +
-            "chr(160) || chr(5760) || chr(8192) || chr(8193) || chr(8194) || chr(8195) || chr(8196) || chr(8197) || chr(8198) || chr(8199) || " +
-            "chr(8200) || chr(8201) || chr(8202) || chr(8232) || chr(8233) || chr(8239) || chr(8287) || chr(12288))"
-        assertTrue(sql(stored).contains("btrim((n1.props -> 's') #>> '{}', $spaces)"), sql(stored))
+        assertTrue(sql(stored).contains("WHEN jsonb_typeof((n1.props -> 's')) = 'string' THEN "), sql(stored))
+        assertTrue(sql(stored).contains("g_to_float((n1.props -> 's') #>> '{}')"), sql(stored))
     }
 
     @Test
@@ -94,9 +91,11 @@ class PostgresTextFloatTest {
     }
 
     @Test
-    fun `toFloat of a text the statement names no NaN in reads a number Cypher writes too`() {
-        val patterns = patterns(sql("RETURN toFloat(\$s)", mapOf("s" to "\u00A01.5")))
-        assertEquals(2, patterns.size, patterns.toString())
-        assertEquals(1, first(patterns, "\u00A01.5"))
+    fun `toFloat of a text the statement names no NaN in reads any but a decimal by the store's function too`() {
+        val given = sql("RETURN toFloat(\$s)", mapOf("s" to "\u00A01.5"))
+        val patterns = patterns(given)
+        assertEquals(1, patterns.size, patterns.toString())
+        assertEquals(-1, first(patterns, "\u00A01.5"))
+        assertTrue(given.contains("g_to_float("), given)
     }
 }
