@@ -27,8 +27,8 @@ class LayoutRepairerTest {
     private val stamps = StoreStampStatements.of(ddl)
     private val declarations = listOf(Declaration("Person", "born", Kind.DATE), Declaration("KNOWS", "since", Kind.DATE))
 
-    /** A store's rows, stamped [stampLayout] (none where null), with a checkpoint table where [migrating]. */
-    private inner class Store(val stampLayout: Int? = 2, val migrating: Boolean = false) {
+    /** A store's rows, stamped [stampLayout] (none where null), with a checkpoint table where [migrating], and this layout's tables where [prepared]. */
+    private inner class Store(val stampLayout: Int? = 2, val migrating: Boolean = false, val prepared: Boolean = true) {
         val rows = mapOf(
             Table.NODES to mutableMapOf(
                 1L to (listOf("DrivineStore") to """{"key":"store","layout":2}"""),
@@ -56,7 +56,7 @@ class LayoutRepairerTest {
             stamps.readStamps -> listOfNotNull(stampLayout?.let { mapOf("id" to "s", "assignedAt" to "2026-12-11T00:00:00Z", "layout" to it.toLong()) })
             stamps.foreignNodes -> if (rows[Table.NODES]!!.size > 1) listOf(1L) else emptyList()
             stamps.layoutObjects -> listOfNotNull(
-                mapOf("name" to ddl.lock, "type" to "TABLE"),
+                if (prepared) mapOf("name" to ddl.lock, "type" to "TABLE") else null,
                 if (migrating) mapOf("name" to ddl.migrate, "type" to "TABLE") else null,
             )
             else -> {
@@ -142,8 +142,12 @@ class LayoutRepairerTest {
         val stampGone = ended(Store(stampLayout = null))
         assertEquals(Status.REFUSED to "The graph 'drivine' holds values of store layout 2, its stamp gone: connect to it once, which stamps it again, then repair it.", stampGone)
         assertEquals(Status.REFUSED, ended(Store(migrating = true)).first, "on $target: part way through a migration")
-        val empty = Store(stampLayout = null).also { it.rows[Table.NODES]!!.clear(); it.rows[Table.EDGES]!!.clear() }
+        // A graph of no values, stamped by an earlier Drivine, which a first connection stamps again.
+        val empty = Store(stampLayout = 1).also { it.rows[Table.NODES]!!.clear(); it.rows[Table.EDGES]!!.clear() }
         assertEquals(Status.EMPTY to "The graph 'drivine' holds no values: there is nothing to repair.", ended(empty))
+        // A graph of no values and no stamp is current: a repair of it reads nothing.
+        val fresh = Store(stampLayout = null, prepared = false).also { it.rows[Table.NODES]!!.clear(); it.rows[Table.EDGES]!!.clear() }
+        assertEquals(Status.REPAIRED, ended(fresh).first)
     }
 
     @Test
