@@ -59,6 +59,8 @@ class NumericFunctionOfKindWriteTest {
                 "MATCH (n:T) SET n.z = $e", "MATCH (n:T) WHERE ($e) IS NULL DETACH DELETE n", "MATCH (n:T) CREATE (:U {x: $e})",
                 "MATCH (n:T) MERGE (u:U {k: 1}) ON CREATE SET u.x = $e", "MATCH (n:T) FOREACH (i IN [1] | SET n.z = $e)",
                 "MATCH (n:T) UNWIND [n.vs] AS u SET n.z = ${f.replace("X", "u")}",
+                "MATCH (n:T) CALL { WITH n SET n.z = $e }", "MATCH (n:T) MERGE (u:T {z: 'kept'}) ON MATCH SET u.z = $e",
+                "MATCH (n:T) SET n.z = 'x' RETURN count(*) AS c, $e AS v",
             )) {
                 val (gave, left) = written(cypher, mapOf("m" to mapOf("a" to 1)))
                 assertTrue(failsForKind(gave), "$cypher: $gave")
