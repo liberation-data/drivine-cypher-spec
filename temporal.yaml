@@ -2437,3 +2437,283 @@ cases:
       - cypher: "MATCH (n:CyTemporal) RETURN toString(n.later) ORDER BY n.later"
         only: [neo4j, sql]
         rows: ["2024-02-01T23:00:00", "2024-03-01T12:00:00", "2024-03-06T10:11:12.123456"]
+
+  - name: "A field a temporal value's kind has no field of"
+    description: "Neo4j fails a field a temporal value's kind has none of as the statement runs, and so only where it reads it: a statement that reaches no row, or a CASE whose branch it is not, gives what it gives. The SQL stores gave a value or null (liberation-data/drivine4j#968); they refuse one the statement makes of its kind as it compiles (refusals.yaml, \"A field a temporal value's kind has no field of\"), so the steps that run here are Neo4j's."
+    steps:
+      - only: [neo4j]
+        cypher: "RETURN time('12:31:14.5+01:00').year"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN time('12:31:14.5+01:00').quarter"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN time('12:31:14.5+01:00').month"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN time('12:31:14.5+01:00').week"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN time('12:31:14.5+01:00').weekYear"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN time('12:31:14.5+01:00').day"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN time('12:31:14.5+01:00').ordinalDay"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN time('12:31:14.5+01:00').dayOfQuarter"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN time('12:31:14.5+01:00').dayOfWeek"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN time('12:31:14.5+01:00').weekDay"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN time('12:31:14.5+01:00').epochSeconds"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN time('12:31:14.5+01:00').epochMillis"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN time('12:31:14.5+01:00').years"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN time('12:31:14.5+01:00').days"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN time('12:31:14.5+01:00').quartersOfYear"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localtime('12:31:14.5').year"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localtime('12:31:14.5').quarter"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localtime('12:31:14.5').month"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localtime('12:31:14.5').week"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localtime('12:31:14.5').weekYear"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localtime('12:31:14.5').day"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localtime('12:31:14.5').ordinalDay"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localtime('12:31:14.5').dayOfQuarter"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localtime('12:31:14.5').dayOfWeek"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localtime('12:31:14.5').weekDay"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localtime('12:31:14.5').epochSeconds"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localtime('12:31:14.5').epochMillis"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localtime('12:31:14.5').timezone"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localtime('12:31:14.5').offset"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localtime('12:31:14.5').offsetMinutes"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localtime('12:31:14.5').offsetSeconds"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localtime('12:31:14.5').years"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localtime('12:31:14.5').days"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localtime('12:31:14.5').quartersOfYear"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN date('1984-10-11').hour"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN date('1984-10-11').minute"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN date('1984-10-11').second"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN date('1984-10-11').millisecond"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN date('1984-10-11').microsecond"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN date('1984-10-11').nanosecond"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN date('1984-10-11').epochSeconds"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN date('1984-10-11').epochMillis"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN date('1984-10-11').timezone"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN date('1984-10-11').offset"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN date('1984-10-11').offsetMinutes"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN date('1984-10-11').offsetSeconds"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN date('1984-10-11').years"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN date('1984-10-11').days"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN date('1984-10-11').quartersOfYear"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localdatetime('1984-10-11T12:31:14.5').epochSeconds"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localdatetime('1984-10-11T12:31:14.5').epochMillis"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localdatetime('1984-10-11T12:31:14.5').timezone"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localdatetime('1984-10-11T12:31:14.5').offset"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localdatetime('1984-10-11T12:31:14.5').offsetMinutes"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localdatetime('1984-10-11T12:31:14.5').offsetSeconds"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localdatetime('1984-10-11T12:31:14.5').years"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localdatetime('1984-10-11T12:31:14.5').days"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN localdatetime('1984-10-11T12:31:14.5').quartersOfYear"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN datetime('1984-10-11T12:31:14.5+01:00').years"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN datetime('1984-10-11T12:31:14.5+01:00').days"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN datetime('1984-10-11T12:31:14.5+01:00').quartersOfYear"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').year"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').quarter"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').month"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').week"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').weekYear"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').day"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').ordinalDay"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').dayOfQuarter"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').dayOfWeek"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').weekDay"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').hour"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').minute"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').second"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').millisecond"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').microsecond"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').nanosecond"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').epochSeconds"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').epochMillis"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').timezone"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').offset"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').offsetMinutes"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1Y2M3DT4H5M6.5S').offsetSeconds"
+        error: true
+      - only: [neo4j]
+        cypher: "WITH time('12:00Z') AS t RETURN t.dayOfQuarter"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN time($s).year"
+        parameters: {s: "12:00Z"}
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN [x IN [localtime('12:00')] | x.ordinalDay]"
+        error: true
+      - only: [neo4j]
+        cypher: "UNWIND [] AS x RETURN time('12:00Z').year"
+        rows: []
+      - only: [neo4j]
+        cypher: "RETURN CASE WHEN false THEN date('2024-01-01').hour END"
+        rows: [null]
+      - note: "A field of null is null, of whatever kind it is made: the SQL stores refuse it, as they know the kind."
+        only: [neo4j]
+        cypher: "RETURN date(null).hour"
+        rows: [null]
+      - only: [neo4j]
+        cypher: "RETURN localtime($p).year"
+        parameters: {p: null}
+        rows: [null]
+      - note: "Each field of its own kind is still read, on every store."
+        cypher: "RETURN [time('12:31:14.5+01:00').hour, time('12:31:14.5+01:00').offsetMinutes, date('1984-10-11').dayOfQuarter, localdatetime('1984-10-11T12:31:14.5').hour, datetime('1984-10-11T12:31:14.5+01:00').epochSeconds, duration('P1Y2M3DT4H5M6.5S').days]"
+        rows: [[12, 60, 11, 12, 466342274, 3]]

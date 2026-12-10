@@ -27,8 +27,9 @@ enum class Store(val id: String) {
  *
  * @param name the graph's name: its tables are `<name>_node` and `<name>_edge`.
  * @param nullsEqualStored on Oracle, whether the store keeps the graph's function that compares two values that may hold
- *   a null. A store made by an earlier version, or by a user who may not make a function, has none: compile again with
- *   false where [Compiled.storedFunctions] says the statement calls it and the store hasn't it.
+ *   a null, and the one that reads a text as `toFloat` does (drivine4j#696). A store made by an earlier version, or by a
+ *   user who may not make a function, has none: compile again with false where [Compiled.storedFunctions] says the
+ *   statement calls them and the store hasn't them.
  * @param eraStored on Oracle, whether the store keeps the graph's functions that renumber a year BC, likewise.
  * @param temporalArithmeticStored on Oracle, whether the store keeps the graph's function of temporal arithmetic, likewise: where
  *   it doesn't, `+`, `-`, `*` and `/` of a temporal value read from the store fail by name as the statement runs (drivine4j#418).

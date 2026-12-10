@@ -602,9 +602,12 @@ class Temporals(
 
     /**
      * A field of the text [text] of [kind], by Cypher's name for it: a number, or for `timezone` and `offset` a
-     * text; null for a name the kind has no field of. A zoned value's fields are those of its wall clock.
+     * text; null for a name the kind has no field of, as Neo4j has none (drivine4j#968): a date's field of a time of day,
+     * a time's of a date, the epoch's of any but a datetime, and an offset of a value with none. A zoned value's fields
+     * are those of its wall clock.
      */
     fun field(text: String, kind: Temporal, name: String): Field? {
+        if (!hasField(kind, name)) return null
         if (kind == Temporal.DURATION) {
             if (durationField(parts("NULL"), name) == null) return null
             if (sql.exactTime && name in SECONDS_FIELDS) return Field(shared(listOf(text)) { (t) -> exactDurationField(t, name) }, text = false)
@@ -1650,6 +1653,24 @@ class Temporals(
 
         /** The kinds of a time of day, which no months are between. */
         private val TIMES = setOf(Temporal.TIME, Temporal.LOCAL_TIME)
+
+        /** The fields of a moment's date, which a time of day has none of. */
+        private val DATE_FIELDS = setOf("year", "quarter", "month", "week", "weekYear", "day", "ordinalDay", "dayOfQuarter", "dayOfWeek", "weekDay")
+
+        /** The fields of a moment's time of day, which a date has none of. */
+        private val CLOCK_FIELDS = setOf("hour", "minute", "second", "millisecond", "microsecond", "nanosecond")
+
+        /**
+         * Whether a value of [kind] has the moment's field [name], as Neo4j reads it: a time of day no [DATE_FIELDS], a date no
+         * [CLOCK_FIELDS], and only a datetime the epoch's. A field of no moment, a duration's or an offset's, is for [field].
+         */
+        fun hasField(kind: Temporal, name: String): Boolean = when {
+            kind == Temporal.DURATION -> true
+            name in DATE_FIELDS -> kind !in TIMES
+            name in CLOCK_FIELDS -> kind != Temporal.DATE
+            name == "epochSeconds" || name == "epochMillis" -> kind == Temporal.DATE_TIME
+            else -> true
+        }
 
         /** The [INSTANT_FIELDS] that read the timestamp once, on every store: see [TemporalSql.year]. */
         private val READ_ONCE = setOf("year", "quarter", "month", "week", "day", "ordinalDay", "hour", "minute")
