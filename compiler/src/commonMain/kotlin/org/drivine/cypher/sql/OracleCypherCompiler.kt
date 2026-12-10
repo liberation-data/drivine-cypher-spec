@@ -145,9 +145,13 @@ class OracleCypherCompiler(
     /** The function the store keeps that compares two values that may hold a null: see [nullsEqual]. */
     private val storedNullsEqual = nullsEqualName(graph)
 
+    /** The function the store keeps that reads a text as Neo4j's `toFloat` does, beside [storedNullsEqual]: see [textFloatFunction]. */
+    private val storedTextFloat = textFloatName(graph)
+
     /**
-     * Whether the statement compiled calls [nullsEqualName]'s function, which a store made by an earlier version, or by a
-     * user who may not make a function, does not have: compiled again with `nullsEqualStored = false`, it calls none.
+     * Whether the statement compiled calls [nullsEqualName]'s function or [textFloatName]'s, which a store made by an earlier
+     * version, or by a user who may not make a function, does not have: compiled again with `nullsEqualStored = false`, it
+     * calls neither.
      */
     var callsStoredNullsEqual = false
         private set
@@ -2773,18 +2777,27 @@ class OracleCypherCompiler(
         // space taken off its ends (drivine4j#551): a name is read so trimmed, as TO_BINARY_DOUBLE takes ASCII's spaces alone
         // off. A text with no N in it, a decimal, is read as before; so is any but a text.
         //
-        // Where the query may call a function it declares, any other text is read by [TEXT_FLOAT] as Neo4j reads it
-        // (drivine4j#696): a plain decimal, nearly every text read, without the call.
+        // Any other text is read as Neo4j reads it (drivine4j#696) by the store's function ([textFloatName]), which a statement
+        // that writes calls too, or where the store has none (see [callsStoredNullsEqual]) by the same, [TEXT_FLOAT], that a
+        // query declares: a plain decimal, nearly every text read, without the call, and a text with no digit and no n, which
+        // is no number, as null. Declared, its compile took Oracle some 150 ms more to hard-parse each statement, so a store
+        // keeps it, as it keeps [nullsEqualName]'s, on the same flag. A statement that writes on a store with none, or a
+        // `reduce()`'s step there, reads the text as before.
         "tofloat" -> shared(json) { (x) ->
             val text = "JSON_VALUE($x, '\$')"
             val trimmed = "LTRIM(RTRIM($text, $JAVA_SPACES), $JAVA_SPACES)"
             val read = "TO_BINARY_DOUBLE($text DEFAULT NULL ON CONVERSION ERROR)"
-            if (fragmentary || asJson) {
+            val function = when {
+                nullsEqualStored -> storedTextFloat.also { callsStoredNullsEqual = true }
+                fragmentary || asJson -> null
+                else -> TEXT_FLOAT.also { declare(textFloatFunction(it)) }
+            }
+            if (function == null) {
                 "JSON_SCALAR(CASE WHEN ${kind(x)} = 'string' AND INSTR(UPPER($text), 'N') > 0 THEN " +
                     "CASE WHEN REGEXP_LIKE($trimmed, '$JAVA_NAMES', 'c') THEN TO_BINARY_DOUBLE($trimmed) END ELSE $read END)"
             } else {
-                declare(textFloatFunction(TEXT_FLOAT))
-                "JSON_SCALAR(CASE WHEN ${kind(x)} = 'string' AND NOT REGEXP_LIKE($text, '$PLAIN_DECIMAL', 'c') THEN $TEXT_FLOAT($text) ELSE $read END)"
+                "JSON_SCALAR(CASE WHEN ${kind(x)} = 'string' AND NOT REGEXP_LIKE($text, '$PLAIN_DECIMAL', 'c') THEN " +
+                    "CASE WHEN REGEXP_LIKE($text, '[0-9Nn]', 'c') THEN $function($text) END ELSE $read END)"
             }
         }
         // An item read so where it is a text past 32 KB crashed the session: see [listItem].
@@ -3731,7 +3744,7 @@ class OracleCypherCompiler(
          */
         private const val PLAIN_DECIMAL = "^[+-]?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\z"
 
-        /** The function a query declares that reads a text as Neo4j's `toFloat` does: see [textFloatFunction]. */
+        /** The function a query declares that reads a text as Neo4j's `toFloat` does, where the store keeps none: see [textFloatFunction]. */
         private const val TEXT_FLOAT = "cy_text_float"
 
         /** The characters Cypher reads as spaces, which Neo4j takes off a number written as Cypher writes one: see [textFloatFunction]. */
@@ -3739,7 +3752,8 @@ class OracleCypherCompiler(
             .joinToString("") { "\\" + it.toString(16).padStart(4, '0') }}')"
 
         /**
-         * The function [name], declared by a query that reads a text with `toFloat` (drivine4j#696), which reads the text as a
+         * The function [name], which the store keeps ([textFloatName]), or a query that reads a text with `toFloat` declares
+         * where it keeps none (drivine4j#696), and which reads the text as a
          * `BINARY_DOUBLE` as Neo4j does: first as Java's `Double.parseDouble` reads it, on the text with the characters up to a
          * space taken off its ends ([JAVA_SPACES]): NaN and the infinities by Java's names alone, a decimal with a type's
          * letter after it, `1.5f`, and a hexadecimal float, `0x1.8p1`. Else as a number Cypher writes, with Cypher's spaces
@@ -3753,6 +3767,7 @@ class OracleCypherCompiler(
         @DrivineInternalApi
         fun textFloatFunction(name: String): String = listOf(
             "FUNCTION $name(cy_t VARCHAR2) RETURN BINARY_DOUBLE IS",
+            "    PRAGMA UDF;",
             "    j VARCHAR2(32767);",
             "    c VARCHAR2(32767);",
             "    sgn NUMBER;",
@@ -4096,6 +4111,9 @@ class OracleCypherCompiler(
         /** The function the store keeps beside the graph [graph]'s tables that compares two values that may hold a null: see [nullsEqual]. */
         @DrivineInternalApi
         fun nullsEqualName(graph: String) = "${graph}_nulls_equal"
+
+        /** The name of the function the store keeps that reads a text as Neo4j's `toFloat` does: see [textFloatFunction]. */
+        fun textFloatName(graph: String) = "${graph}_text_float"
 
         /** The function the store keeps beside the graph [graph]'s tables that renumbers the year of an ISO text as Oracle does: see [eraFunction]. */
         @DrivineInternalApi

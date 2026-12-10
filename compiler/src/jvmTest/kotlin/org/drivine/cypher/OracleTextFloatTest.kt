@@ -7,32 +7,48 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * On Oracle, `toFloat()` of a text reads it as Neo4j does, by the function the query declares,
- * [OracleCypherCompiler.textFloatFunction]: as Java's `Double.parseDouble` reads it, and else as a number Cypher writes
- * (drivine4j#696). A plain decimal is read without the call. A statement that writes declares no function its queries may
- * call, so there a text gives NaN or an infinity only by Java's names, matched with case on the text with U+0000 to the
- * space taken off its ends, and is otherwise read as `TO_BINARY_DOUBLE` reads it (drivine4j#551). What each spelling gives
- * is the spec's, in `queries.yaml`.
+ * On Oracle, `toFloat()` of a text reads it as Neo4j does, by [OracleCypherCompiler.textFloatFunction]: as Java's
+ * `Double.parseDouble` reads it, and else as a number Cypher writes (drivine4j#696). The store keeps the function beside
+ * the one that compares values that may hold a null, on the same flag; where it keeps neither, a query declares it, and a
+ * statement that writes, which can't call one it declares, gives NaN or an infinity only by Java's names, matched with case
+ * on the text with U+0000 to the space taken off its ends, and otherwise reads the text as `TO_BINARY_DOUBLE` reads it
+ * (drivine4j#551). A plain decimal is read without the call. What each spelling gives is the spec's, in `queries.yaml`.
  */
 class OracleTextFloatTest {
 
     private fun sql(cypher: String, parameters: Map<String, Any?> = emptyMap()) = OracleCypherCompiler("g").compile(cypher, parameters).sql
 
+    /** Compiled for a store that keeps none of the graph's functions. */
+    private fun unstored(cypher: String, parameters: Map<String, Any?> = emptyMap()) =
+        OracleCypherCompiler("g", nullsEqualStored = false).compile(cypher, parameters).sql
+
+    @Test
+    fun `a text that is no plain decimal is read by the store's function, in a read and in a write, and the store is told`() {
+        val compiler = OracleCypherCompiler("g")
+        val read = compiler.compile("RETURN toFloat(\$s)", mapOf("s" to "1_000")).sql
+        assertFalse(read.contains("FUNCTION"), read)
+        assertTrue(read.contains("THEN CASE WHEN REGEXP_LIKE(JSON_VALUE(JSON(\$_cy_s), '\$'), '[0-9Nn]', 'c') THEN g_text_float(JSON_VALUE(JSON(\$_cy_s), '\$')) END"), read)
+        assertTrue(compiler.callsStoredNullsEqual)
+        val written = sql("CREATE (n:A {f: toFloat(\$s)}) RETURN n.f", mapOf("s" to "1_000"))
+        assertTrue(written.contains("g_text_float("), written)
+    }
+
     private val spaces = "UNISTR('${(0..0x20).joinToString("") { "\\" + it.toString(16).padStart(4, '0') }}')"
 
     @Test
-    fun `a text that is no plain decimal is read by the function the query declares, once`() {
-        val sql = sql("UNWIND \$ss AS s RETURN toFloat(s), toFloat(s + 'x')", mapOf("ss" to listOf("1_000")))
+    fun `where the store keeps no function, a text that is no plain decimal is read by the one the query declares, once`() {
+        val sql = unstored("UNWIND \$ss AS s RETURN toFloat(s), toFloat(s + 'x')", mapOf("ss" to listOf("1_000")))
         assertTrue(sql.startsWith("WITH\nFUNCTION cy_text_float(cy_t VARCHAR2) RETURN BINARY_DOUBLE IS"), sql)
         assertEquals(1, Regex("FUNCTION cy_text_float").findAll(sql).count(), sql)
         assertEquals(2, Regex("THEN cy_text_float\\(").findAll(sql).count(), sql)
         // A plain decimal first, as TO_BINARY_DOUBLE reads it.
-        assertTrue(sql.contains("'^[+-]?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\z', 'c') THEN cy_text_float("), sql)
+        assertTrue(sql.contains("'^[+-]?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\z', 'c') THEN CASE WHEN REGEXP_LIKE("), sql)
     }
 
     @Test
     fun `the function reads Java's names and forms, then Cypher's`() {
         val function = OracleCypherCompiler.textFloatFunction("f")
+        assertTrue(function.startsWith("FUNCTION f(cy_t VARCHAR2) RETURN BINARY_DOUBLE IS\n    PRAGMA UDF;\n"), function)
         assertTrue(function.contains("j := LTRIM(RTRIM(cy_t, $spaces), $spaces);"), function)
         assertTrue(function.contains("'^[+-]?NaN\$', 'c') THEN RETURN BINARY_DOUBLE_NAN"), function)
         assertTrue(function.contains("'^\\+?Infinity\$', 'c') THEN RETURN BINARY_DOUBLE_INFINITY"), function)
@@ -46,7 +62,7 @@ class OracleTextFloatTest {
 
     @Test
     fun `a number, and a stored text, are read as before where they are plain decimals`() {
-        val stored = sql("MATCH (n:A) RETURN toFloat(n.s)")
+        val stored = unstored("MATCH (n:A) RETURN toFloat(n.s)")
         assertTrue(stored.contains("= 'string' AND NOT REGEXP_LIKE(JSON_VALUE(n1.props, '\$.s')"), stored)
         assertTrue(stored.contains("ELSE TO_BINARY_DOUBLE(JSON_VALUE(n1.props, '\$.s') DEFAULT NULL ON CONVERSION ERROR) END)"), stored)
     }
@@ -54,13 +70,15 @@ class OracleTextFloatTest {
     @Test
     fun `toFloat of toFloat compiles to a statement that grows with each, not exponentially`() {
         fun nested(times: Int) = "MATCH (n:A) RETURN " + "toFloat(".repeat(times) + "n.s" + ")".repeat(times)
-        val (two, four) = listOf(2, 4).map { OracleCypherCompiler("g").compile(nested(it)).sql.length }
-        assertTrue(four < 3 * two, "$two, then $four characters")
+        listOf(true, false).forEach { stored ->
+            val (two, four) = listOf(2, 4).map { OracleCypherCompiler("g", nullsEqualStored = stored).compile(nested(it)).sql.length }
+            assertTrue(four < 3 * two, "$two, then $four characters")
+        }
     }
 
     @Test
-    fun `in a statement that writes, a text with an N in it is NaN or an infinity only by Java's names, matched with case`() {
-        val sql = sql("CREATE (n:A {f: toFloat(\$s)}) RETURN n.f", mapOf("s" to "nan"))
+    fun `in a statement that writes, on a store with no function, a text with an N in it is NaN or an infinity only by Java's names`() {
+        val sql = unstored("CREATE (n:A {f: toFloat(\$s)}) RETURN n.f", mapOf("s" to "nan"))
         assertFalse(sql.contains("cy_text_float"), sql)
         val names = Regex("""'(\^\(\[\+-]\?NaN[^']*)', 'c'\) THEN """).find(sql)?.groupValues?.get(1)
         assertEquals("^([+-]?NaN|[+]?Infinity|-Infinity)\$", names, sql)
