@@ -131,9 +131,10 @@ class LayoutRepairer(private val ddl: SqlStoreDdl) {
         val kept = if (invalid == 0) "" else ", and kept $invalid value${if (invalid == 1) "" else "s"} not of ${if (invalid == 1) "its" else "their"} declared kind as ${if (invalid == 1) "it was" else "they were"}, listed"
         return if (state.request.dryRun) state.report.ended(Status.DRY_RUN,
             "A repair of the graph '${ddl.name}' would change $changed of the $read row${if (read == 1L) "" else "s"} it read$kept. Nothing was written.")
+        // A row's write is made only where it still holds what was read, and whether it was isn't counted: the report says so.
         else state.report.ended(Status.REPAIRED,
-            "The graph '${ddl.name}' is repaired: $changed of the $read row${if (read == 1L) "" else "s"} read were written as layout ${LayoutMigration.TO} holds them$kept. " +
-                "A row written meanwhile is left as it was, for the next repair.")
+            "The graph '${ddl.name}' is repaired: $changed of the $read row${if (read == 1L) "" else "s"} read ${if (changed == 1L) "was" else "were"} re-encoded as layout ${LayoutMigration.TO} holds them$kept, " +
+                "each written only where it still held what was read: a row written meanwhile is left as it was, for the next repair.")
     }
 }
 
