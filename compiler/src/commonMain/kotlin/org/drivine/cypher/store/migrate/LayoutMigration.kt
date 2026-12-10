@@ -267,7 +267,7 @@ object LayoutMigration {
     }
 
     /** The texts a layout-1 save wrote NaN and the infinities as. */
-    private val NON_FINITE = mapOf("NaN" to Double.NaN, "Infinity" to Double.POSITIVE_INFINITY, "-Infinity" to Double.NEGATIVE_INFINITY)
+    internal val NON_FINITE = mapOf("NaN" to Double.NaN, "Infinity" to Double.POSITIVE_INFINITY, "-Infinity" to Double.NEGATIVE_INFINITY)
 
     /**
      * A named zone after an offset (`…+01:00[Europe/Paris]`, or java.time's fixed-offset `[GMT+01:00]`), the text before it

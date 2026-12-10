@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
 
 /**
  * SQLite's read of the rows a repair pass may change ([RepairStatements.readSuspects], liberation-data/drivine-cypher-spec#623),
- * on a real SQLite: of `migrate.yaml`'s rows of layout 1 and of layout 2, each it reads is read, and every row
+ * on a real SQLite: of `migrate.yaml`'s rows, its rewrites' of layout 1 and of layout 2 and its repairs', every row
  * [LayoutRepair.repair] changes is among them.
  */
 class SqliteRepairSuspectsTest {
@@ -44,7 +44,7 @@ class SqliteRepairSuspectsTest {
         val spec = CypherJson.readTree(org.drivine.cypher.number.oracleFile("migrate.json"))
         var changed = 0
         var extra = 0
-        for (case in spec["rewrites"]!!) {
+        for (case in spec["rewrites"]!! + spec["repairs"]!!) {
             val pinned = (case["stores"] as ObjectNode)["sqlite"] ?: continue
             if (pinned["invalid"]?.size() ?: 0 > 0) continue
             val labels = case["labels"]!!.map { it.textValue()!! }
@@ -79,6 +79,19 @@ class SqliteRepairSuspectsTest {
             listOf("Robot") to """{"born":"1815-12-10","height":2}""",
         )
         assertEquals((1..9).toSet(), suspects(rows, declarations))
+    }
+
+    @Test
+    fun anInfinityLayout1WroteAsTextInAPropertyDeclaredAFloatIsRead() {
+        // Layout 1 saved the infinities as texts; layout 2 holds one as the number SQLite writes for it.
+        val declarations = listOf(Declaration("Reading", "h", Kind.FLOAT))
+        val rows = listOf(
+            listOf("Reading") to """{"h":"Infinity"}""",
+            listOf("Reading") to """{"h":[1.5,"-Infinity"]}""",
+            listOf("Reading") to """{"h":1.5}""",
+        )
+        rows.take(2).forEach { assertTrue(LayoutRepair.repair(it.second, Store.SQLITE, it.first, declarations).changed, it.second) }
+        assertEquals(setOf(0, 1), suspects(rows, declarations))
     }
 
     @Test

@@ -17,7 +17,8 @@ import org.drivine.cypher.store.migrate.MigrationStatements.Table
  * A row is read where:
  * - it holds a name, or a map's key at any depth, that begins with one `$`, but a tag's `$t`;
  * - a property declared temporal, for its label or type, holds a text, or a list with one;
- * - a property declared a float holds a whole number, or a list with one: on Oracle a `NUMBER`, whole or not;
+ * - a property declared a float holds a whole number, or a list with one: on Oracle a `NUMBER`, whole or not; or the
+ *   text layout 1 saved NaN or an infinity as;
  * - a property declared bytes holds a text, or a list with a number past 127.
  */
 @DrivineInternalApi
@@ -25,6 +26,9 @@ object RepairStatements {
 
     /** The kinds' words a tag's `$t` holds, as a regular expression's alternatives. */
     private val TAG_KINDS = Kind.entries.filter { it.temporal != null }.joinToString("|") { it.word }
+
+    /** The texts layout 1 saved NaN and the infinities as, which a float's repair makes the float. */
+    private val NON_FINITE = LayoutMigration.NON_FINITE.keys
 
     /**
      * Reads the rows of [table] after the id `$after` that may hold what layout 1 wrote, at most `$limit`, as
@@ -101,13 +105,13 @@ object RepairStatements {
             }
             is MigrationStatements.Oracle -> when {
                 declaration.kind.temporal != null -> "JSON_EXISTS($alias.props, ${literal("$path?(@.type() == \"string\")")})"
-                declaration.kind == Kind.FLOAT -> "JSON_EXISTS($alias.props, ${literal("$path?(@.type() == \"number\")")})"
+                declaration.kind == Kind.FLOAT -> "JSON_EXISTS($alias.props, ${literal("$path?(@.type() == \"number\"${NON_FINITE.joinToString("") { " || @ == \"$it\"" }})")})"
                 else -> "JSON_EXISTS($alias.props, ${literal("$path?(@.type() == \"string\" || @ > 127)")})"
             }
             is MigrationStatements.Sqlite -> {
                 val type = when {
                     declaration.kind.temporal != null -> "e.type = 'text'"
-                    declaration.kind == Kind.FLOAT -> "e.type = 'integer'"
+                    declaration.kind == Kind.FLOAT -> "(e.type = 'integer' OR (e.type = 'text' AND e.atom IN (${NON_FINITE.joinToString { literal(it) }})))"
                     else -> "(e.type = 'text' OR (e.type = 'integer' AND e.value > 127))"
                 }
                 // A scalar, or a list's items: a tag's members are no items.
