@@ -6994,6 +6994,18 @@ abstract class SqlCypherCompiler(
                 val context = {
                     // A path is no JSON a function may be given.
                     if (read.any { scope.getValue(it) is Value.Path }) throw CompilerException("A path read in the step of reduce() does not run on Oracle: its function is given the row as JSON.")
+                    // A list of nodes or relationships the step reads by a key is refused, as each other store refuses it where it reads
+                    // the list itself: the function is given it as JSON, which a key reads (liberation-data/drivine-cypher-spec#487).
+                    fun keyed(e: Expression): Boolean {
+                        val subject = when (e) {
+                            is Expression.Property -> e.subject
+                            is Expression.Index -> e.subject.takeIf { known(e.index) is String }
+                            else -> null
+                        }
+                        val name = (subject as? Expression.Variable)?.name
+                        return name != null && name !in own && scope[name] is Value.Entities || children(e).any(::keyed)
+                    }
+                    if (keyed(expression.expression)) throw CompilerException("A list has no properties.")
                     comparable(Value.Json(jsonObject(read.map { it to json(scope.getValue(it)).sql } + given.map { "$$it" to parameters.json(it) }), ordered = true))
                 }
                 Value.Json(
@@ -7274,13 +7286,13 @@ abstract class SqlCypherCompiler(
          * (liberation-data/drivine-cypher-spec#484).
          */
         private fun indexOfKind(index: Expression.Index, scope: Map<String, Value>): Value.Known? {
-            if (givenKind(index.index, scope) == Value.Known.TEXT) {
+            if (carriedKind(index.index, scope) == Value.Known.TEXT) {
                 val owner = ((index.subject as? Expression.Property)?.subject as? Expression.Variable)?.let { scope[it.name] }
                 if (owner is Value.Node || owner is Value.Relationship) throw CompilerException(TEXT_KEY_OF_PROPERTY)
             }
             // A node or a relationship is read by a text, as a map is.
             val read = (index.subject as? Expression.Variable)?.let { scope[it.name] }
-            val subject = (if (read is Value.Node || read is Value.Relationship) Value.Known.MAP else givenKind(index.subject, scope) ?: itemKind(index.subject, scope)) ?: run {
+            val subject = (if (read is Value.Node || read is Value.Relationship) Value.Known.MAP else carriedKind(index.subject, scope) ?: itemKind(index.subject, scope)) ?: run {
                 // A node's or a relationship's property, a list or a single value but never a map, is refused an index that is
                 // neither an integer nor a text, as Neo4j refuses it when it plans the statement: a truth value, a list or a map,
                 // given or written, and a float the statement writes. A float given it fails as it runs ([floatGiven]), and so
@@ -7297,7 +7309,9 @@ abstract class SqlCypherCompiler(
                 Value.Known.MAP -> Value.Known.TEXT
                 else -> throw CompilerException("${subject.noun.replaceFirstChar(Char::uppercase)} is not a list or a map, and is indexed as one, as in Neo4j.")
             }
-            val kind = givenKind(index.index, scope) ?: return subject
+            // A float a WITH carries is no refusal: Neo4j fails it as it runs ([floatGiven]), over no rows not at all, where it
+            // refuses an index of any other kind so carried when it plans the statement (#487).
+            val kind = givenKind(index.index, scope) ?: carriedKind(index.index, scope)?.takeIf { it != Value.Known.FLOAT } ?: return subject
             if (kind != by) throw CompilerException("${subject.noun.replaceFirstChar(Char::uppercase)} is indexed by ${by.noun}, not ${kind.noun}, as in Neo4j.")
             return subject
         }
