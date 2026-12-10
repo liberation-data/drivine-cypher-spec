@@ -6158,6 +6158,7 @@ d3b10f9c1d97	22f086a0fb0b366b	-	RETURN left('hello', CASE WHEN true THEN 2.5 ELS
 d3b35588ba5d	8c602240f2ec2b75	-	MATCH (p:Person)-[:ACTED_IN]->(m) WITH [(p)-[:KNOWS]->(f) | f.name] AS knows, count(*) AS c WHERE c
 d3b40d1ecc81	1df6acbba0f81fe6	-	MATCH (c:Chunk) SEARCH c IN (VECTOR INDEX chunk_cos FOR [1.0, 0.0, 0.0] LIMIT 3) SCORE AS s MATCH (c
 d3b42964ef80	f5a3d78101b202e6	-	MATCH (n:CyTemporal) RETURN n.id ORDER BY datetime(n.at)
+d3bf29e97fa0	64ae3e82dbc80a1b	-	RETURN [isNaN($p), isNaN($l[1]), isNaN(toFloat('NaN')), isNaN(1.0 / 0.0), [x IN $l | isNaN(x)]]
 d3c14acb691e	4e7dce70fdbf6e8d	-	MATCH (n:CyWrite) MERGE (a:CyNew {id: n.id}) ON CREATE SET a.f = size([(a)-[:NEXT]->(q) WHERE any(v
 d3ca899ccbde	b51e3f3ae94c576e	-	MATCH (n:CyWrite) WHERE n.value - 1 > 2 AND toLower(n.kind) = 'num' RETURN n.i
 d3ce07b94cc5	fa1b30992febf2b4	-	RETURN [$n =~ $pn, $nn =~ $pnn, $r =~ $pr, $crlf =~ $pcrlf, $nel =~ $pnel, $ls =~ $pls, $nb =~ $pnb,

@@ -43,6 +43,10 @@ cases:
         rows: [false]
       - cypher: "MATCH (p:Person) WHERE NOT isNaN(p.born / 2.0) RETURN count(p)"
         rows: [3]
+      - note: "NaN a parameter gives, alone or as a list's item, or toFloat() makes of a text, and an infinity, which isn't NaN."
+        cypher: "RETURN [isNaN($p), isNaN($l[1]), isNaN(toFloat('NaN')), isNaN(1.0 / 0.0), [x IN $l | isNaN(x)]]"
+        parameters: {p: {$float: "NaN"}, l: [1.0, {$float: "NaN"}]}
+        rows: [[true, true, true, false, [false, true]]]
 
   - name: "Text is not a number"
     description: "Values compare by type: the text '7' is not the number 7."
