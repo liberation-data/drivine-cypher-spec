@@ -2353,6 +2353,7 @@ abstract class SqlCypherCompiler(
      * One of openCypher's functions of numbers, [name], one of [MATH_FUNCTIONS] or `atan2`, of [numbers], the store's
      * SQL numbers, as a SQL float: null where one is null. Neo4j works these out as Java's doubles, and gives NaN or
      * an infinity for some (`log(0)`, `sqrt(-1)`, `exp(1000)`, `cot(0)`), which JSON holds neither of: there, the store fails.
+     * Of NaN or an infinity, what Java gives is written in its place ([nonFiniteKept], [atan2Kept]), so this is never read of one.
      */
     protected abstract fun math(name: String, numbers: List<String>): String
 
@@ -11658,9 +11659,14 @@ abstract class SqlCypherCompiler(
 
         /**
          * The functions whose value, null aside, is no infinity, whatever they are given: no float, or a float [math] works out, which
-         * fails where it is not finite, as SQLite's does. See [worksOutNaN].
+         * fails where it is not finite, as SQLite's does, of a number that is not one it keeps an infinity of ([NonFiniteResults]).
+         * See [worksOutNaN].
          */
-        val FINITE_FUNCTIONS = FLAT_FUNCTIONS - setOf("sum", "avg", "tofloat", "round", "floor", "ceil") + "collect"
+        val FINITE_FUNCTIONS = FLAT_FUNCTIONS - setOf("sum", "avg", "tofloat", "round") -
+            NonFiniteResults.OF.filterValues { it.infinity.isInfinite() || it.negativeInfinity.isInfinite() }.keys + "collect"
+
+        /** The functions of one number that make NaN of an infinity, as `sqrt(-Infinity)` and `sin(Infinity)` do: see [worksOutNaN]. */
+        val NAN_OF_INFINITY = NonFiniteResults.OF.filterValues { it.infinity.isNaN() || it.negativeInfinity.isNaN() }.keys
 
         /** The functions whose value, null aside, is no number: a text, a list or a temporal value. See [worksOutNaN]. */
         val NO_NUMBER_FUNCTIONS = TEXT_FUNCTIONS + setOf("collect", "keys", "labels", "nodes", "relationships", "range", "split")
@@ -11987,7 +11993,8 @@ abstract class SqlCypherCompiler(
          * Whether [query], with its parameters' values [parameters], given no NaN or infinity, may work NaN out of an infinity it
          * reads, where the store holds infinities (drivine4j#668), as [worksOutNonFinite] does not find: it adds or subtracts two
          * values that may be infinities, as `∞ - ∞` is; multiplies one by a value not given as a finite number other than 0, as
-         * `∞ * 0` is; takes `%` of one, as `∞ % 2` is; or sums or averages them, as a group that holds both infinities is.
+         * `∞ * 0` is; takes `%` of one, as `∞ % 2` is; sums or averages them, as a group that holds both infinities is; or takes a
+         * function of one that makes NaN of it ([NAN_OF_INFINITY]), as `sqrt(-∞)` and `sin(∞)` do (#628).
          *
          * A value may be an infinity unless its form says it is none: a literal or a parameter given finite, a value that is no
          * number, a function whose value is none ([FINITE_FUNCTIONS]), or a variable bound only to such values, as the statement
@@ -12058,7 +12065,8 @@ abstract class SqlCypherCompiler(
             var found = false
             Texts(mutableSetOf()) { expression ->
                 found = found || when {
-                    expression is Expression.Function -> expression.name.lowercase() in setOf("sum", "avg") && expression.arguments.any(::infinite)
+                    expression is Expression.Function ->
+                        expression.name.lowercase().let { it in setOf("sum", "avg") || it in NAN_OF_INFINITY } && expression.arguments.any(::infinite)
                     expression !is Expression.Binary -> false
                     expression.operator == Operator.ADD || expression.operator == Operator.SUBTRACT -> infinite(expression.left) && infinite(expression.right)
                     expression.operator == Operator.MULTIPLY ->

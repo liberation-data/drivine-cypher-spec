@@ -75,10 +75,15 @@ class NonFiniteMathTest {
 
     @Test
     fun `SQLite tests for NaN only where the statement is given or works out one, and for an infinity, which it stores, always`() {
-        val sqlite = SqliteCypherCompiler("g").compile("MATCH (n:A) RETURN [floor(n.x), sqrt(n.x)]").sql
+        val sqlite = SqliteCypherCompiler("g").compile("MATCH (n:A) RETURN [floor(n.x), exp(n.x), atan(n.x)]").sql
         // The test of NaN reads the key it is held by; the float it is made is written only where that test is.
         assertFalse("'\$.\"\$numberDouble\"'" in sqlite, sqlite)
         assertTrue("'Infinity'" in sqlite, sqlite)
+        // sqrt(-Infinity) and sin(Infinity) are NaN, so a statement that takes one of a stored value works NaN out.
+        for (cypher in listOf("MATCH (n:A) RETURN sqrt(n.x)", "MATCH (n:A) RETURN sin(n.x) = sin(n.x)")) {
+            val compiled = SqliteCypherCompiler("g").compile(cypher)
+            assertTrue(compiled.nonFinite && "'\$.\"\$numberDouble\"'" in compiled.sql, compiled.sql)
+        }
     }
 
     @Test
