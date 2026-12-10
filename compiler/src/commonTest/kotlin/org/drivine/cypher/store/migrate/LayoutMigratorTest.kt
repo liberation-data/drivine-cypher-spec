@@ -418,7 +418,11 @@ class LayoutMigratorTest {
     @Test
     fun aGraphOfThisLayoutOrOfNoValuesHasNothingToMigrate() {
         val current = Store(store().rows[Table.NODES]!!, emptyMap(), stampLayout = 2)
-        assertEquals(Status.CURRENT, migrate(current, MigrationRequest(declarations))!!.status)
+        val currentReport = migrate(current, MigrationRequest(declarations))!!
+        assertEquals(Status.CURRENT, currentReport.status)
+        // What a client of layout 1 wrote since is the repair's, which the report names (#623).
+        assertEquals("The graph 'drivine' is in store layout 2: there is nothing to migrate. " +
+            "Values a client of layout 1 wrote to it since, where no version gate refused it, are re-encoded by a repair, which is safe to run at any time.", currentReport.message)
         val empty = Store(mapOf(1L to (listOf("DrivineStore") to "{}")), emptyMap())
         assertEquals(Status.EMPTY, migrate(empty, MigrationRequest(declarations))!!.status)
         // Layout 2's graph whose stamp a clear deleted, loaded again (the verdict's row 12): it holds values, of this layout.

@@ -100,7 +100,7 @@ object CompileJson {
         // A full-text search, asked of the same entry: a request with "search" or "searchIndex" in place of "cypher", and a
         // vector search, with "vector". A request asks one thing: one that gives two would have the other read past as though
         // it were not there.
-        val kinds = listOf("cypher", "search", "searchIndex", "vector", "settings", "fragment") + LayoutJson.KINDS + StoreJson.KIND + SchemaPlanJson.KIND + IdSqlJson.KIND + MigrateJson.KIND + BulkJson.KIND
+        val kinds = listOf("cypher", "search", "searchIndex", "vector", "settings", "fragment") + LayoutJson.KINDS + StoreJson.KIND + SchemaPlanJson.KIND + IdSqlJson.KIND + MigrateJson.KIND + RepairJson.KIND + BulkJson.KIND
         if (kinds.count { tree.has(it) } > 1) {
             return error("A request gives one of ${kinds.dropLast(1).joinToString()} and ${kinds.last()}.")
         }
@@ -116,6 +116,8 @@ object CompileJson {
         if (tree.has(IdSqlJson.KIND)) return IdSqlJson.answer(tree)
         // A store's layout migrated, a round at a time: see MigrateJson.
         if (tree.has(MigrateJson.KIND)) return MigrateJson.answer(tree)
+        // A graph of this layout repaired, a round at a time: see RepairJson.
+        if (tree.has(RepairJson.KIND)) return RepairJson.answer(tree)
         // The statements of a bulk import: see BulkJson.
         if (tree.has(BulkJson.KIND)) return BulkJson.answer(tree)
         if (tree.has("settings")) return settings(tree["settings"])

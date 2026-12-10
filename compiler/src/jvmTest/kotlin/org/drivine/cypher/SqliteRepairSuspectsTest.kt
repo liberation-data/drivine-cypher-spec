@@ -1,0 +1,83 @@
+package org.drivine.cypher
+
+import org.drivine.cypher.api.Store
+import org.drivine.cypher.json.CypherJson
+import org.drivine.cypher.json.JsonNode
+import org.drivine.cypher.json.ObjectNode
+import org.drivine.cypher.store.ddl.SqliteDdl
+import org.drivine.cypher.store.marker.SqliteStoreStampStatements
+import org.drivine.cypher.store.migrate.LayoutMigration.Declaration
+import org.drivine.cypher.store.migrate.LayoutMigration.Kind
+import org.drivine.cypher.store.migrate.LayoutRepair
+import org.drivine.cypher.store.migrate.MigrationStatements
+import org.drivine.cypher.store.migrate.RepairStatements
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * SQLite's read of the rows a repair pass may change ([RepairStatements.readSuspects], liberation-data/drivine-cypher-spec#623),
+ * on a real SQLite: of `migrate.yaml`'s rows of layout 1 and of layout 2, each it reads is read, and every row
+ * [LayoutRepair.repair] changes is among them.
+ */
+class SqliteRepairSuspectsTest {
+
+    private val ddl = SqliteDdl("drivine")
+    private val statements = MigrationStatements.of(ddl)
+
+    private fun suspects(rows: List<Pair<List<String>, String>>, declarations: List<Declaration>): Set<Int> = SqliteHost.connection().use { c ->
+        c.createStatement().use { it.execute(SqliteStoreStampStatements(ddl).prepare) }
+        rows.forEach { (labels, props) ->
+            c.prepareStatement("INSERT INTO drivine_node (labels, props) VALUES (?, ?)").use {
+                it.setString(1, CypherJson.writeValueAsString(labels)); it.setString(2, props); it.executeUpdate()
+            }
+        }
+        val sql = RepairStatements.readSuspects(statements, MigrationStatements.Table.NODES, declarations)
+            .replace("\$after", "0").replace("\$limit", "100000")
+        c.createStatement().use { s ->
+            s.executeQuery(sql).use { r -> generateSequence { if (r.next()) CypherJson.readTree(r.getString(1))["id"]!!.longValue().toInt() - 1 else null }.toSet() }
+        }
+    }
+
+    @Test
+    fun everyRowARepairChangesIsRead() {
+        val spec = CypherJson.readTree(org.drivine.cypher.number.oracleFile("migrate.json"))
+        var changed = 0
+        var extra = 0
+        for (case in spec["rewrites"]!!) {
+            val pinned = (case["stores"] as ObjectNode)["sqlite"] ?: continue
+            if (pinned["invalid"]?.size() ?: 0 > 0) continue
+            val labels = case["labels"]!!.map { it.textValue()!! }
+            val declarations = case["declarations"]!!.map { Declaration(it["label"]!!.textValue()!!, it["property"]!!.textValue()!!, Kind.of(it["kind"]!!.textValue()!!)!!) }
+            val rows = listOf(labels to pinned["props"]!!.textValue()!!, labels to pinned["result"]!!.textValue()!!)
+            val read = suspects(rows, declarations)
+            rows.forEachIndexed { i, (_, props) ->
+                val repaired = LayoutRepair.repair(props, Store.SQLITE, labels, declarations).changed
+                if (repaired) { changed++; assertTrue(i in read, "${case["name"]!!.textValue()}: $props is changed by a repair but not read") }
+                else if (i in read) extra++
+            }
+        }
+        println("SQLite: $changed rows a repair changes, each read; $extra read and not changed")
+        assertTrue(changed >= 5, "$changed rows changed")
+    }
+
+    @Test
+    fun aGraphOfLayout2IsReadAsNothingAndItsRowsOfLayout1Are() {
+        val declarations = listOf(Declaration("Person", "born", Kind.DATE), Declaration("Person", "height", Kind.FLOAT), Declaration("Doc", "blob", Kind.BYTES))
+        val rows = listOf(
+            listOf("Person") to """{"name":"Ada","born":{"${'$'}t":"date","v":"1815-12-10","s":"k"},"height":1.65,"${'$'}${'$'}x":{"${'$'}${'$'}y":1,"d":[{"${'$'}t":"date","v":"2024-01-01","s":"k"}]}}""",
+            listOf("Person") to """{"name":"Bo","born":"1815-12-10"}""",
+            listOf("Person") to """{"name":"Cy","height":2}""",
+            listOf("Person") to """{"name":"Di","height":[1.5,2]}""",
+            listOf("Person") to """{"name":"Ed","${'$'}x":1}""",
+            listOf("Person") to """{"name":"Fa","m":{"${'$'}y":1}}""",
+            listOf("Person") to """{"name":"Gu","${'$'}t":1}""",
+            listOf("Person") to """{"name":"Ha","m":{"${'$'}t":1}}""",
+            listOf("Doc") to """{"blob":"AQL/"}""",
+            listOf("Doc") to """{"blob":[1,2,255]}""",
+            listOf("Doc") to """{"blob":[1,2,-1]}""",
+            listOf("Robot") to """{"born":"1815-12-10","height":2}""",
+        )
+        assertEquals((1..9).toSet(), suspects(rows, declarations))
+    }
+}
