@@ -387,6 +387,19 @@ repairs:
         props: '{"$$x":1,"$x":2}'
         result: '{"$$x":2}'
         changes: [{property: "$x", change: "escapedKey"}]
+  - name: "A name written both ways, the two-$ one not of its kind"
+    description: "The $$x layout 2 wrote is dropped for the $x layout 1 wrote after it, and with it what it would have changed or named: only the $x's changes are reported."
+    labels: ["Person"]
+    declarations: [{label: "Person", property: "$x", kind: "date"}]
+    stores:
+      sqlite:
+        props: '{"$$x":"yesterday","$x":"2024-03-15"}'
+        result: '{"$$x":{"$t":"date","v":"2024-03-15","s":"10000020240315"}}'
+        changes: [{property: "$x", change: "escapedKey"}, {property: "$x", change: "temporal"}]
+      postgres:
+        props: '{"$x": "2024-03-15", "$$x": "2024-03-16"}'
+        result: '{"$$x":{"$t":"date","v":"2024-03-15","s":"10000020240315"}}'
+        changes: [{property: "$x", change: "escapedKey"}, {property: "$x", change: "temporal"}]
   - name: "A text in a property declared temporal"
     description: "Layout 2 holds a temporal value as its tag, so a text there was written by layout 1: it is made its tag. A tag, of the kind declared or another, is kept; in a list, item by item."
     labels: ["Person"]
@@ -504,6 +517,19 @@ repairs:
         props: '{"price":12.345678901234567890,"prices":[0.1,12.345678901234567891],"f":1.5}'
         result: '{"price":12.34567890123456789,"prices":[0.1,12.345678901234567891],"f":{"$numberDouble":"1.5"}}'
         changes: [{property: "f", change: "float"}]
+  - name: "A host's decimal declared nothing, on any store"
+    description: "Layout 2 writes a host's decimal with every digit on each store: in a row written for another change it is kept so, not made the double nearest it. A float declared, layout 2's, is changed in nothing."
+    labels: ["Item"]
+    declarations: [{label: "Item", property: "f", kind: "float"}]
+    stores:
+      postgres:
+        props: '{"f": 1.5, "$y": 1, "price": 12.345678901234567891}'
+        result: '{"f":1.5,"$$y":1,"price":12.345678901234567891}'
+        changes: [{property: "$y", change: "escapedKey"}]
+      sqlite:
+        props: '{"price":12.345678901234567891,"f":1.5,"$y":1}'
+        result: '{"price":12.345678901234567891,"f":1.5,"$$y":1}'
+        changes: [{property: "$y", change: "escapedKey"}]
   - name: "A value in an undeclared property (L3)"
     description: "Date-shaped text stays text, and a whole float stays whole, as they read the same in both layouts: declare the property to have it re-encoded."
     labels: ["Person"]

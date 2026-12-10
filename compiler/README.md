@@ -623,7 +623,7 @@ of its own, so the three libraries read rows, key a temporal value and judge a g
   with why. A kind is a temporal kind's word, `float` or `bytes`; declarations of one label's property as two kinds are an
   error. `LayoutMigration.rewrite` on the JVM. The spec's README, "Migrating a store's layout", says what is rewritten, and
   `migrate.yaml` pins it.
-- **`repair`** takes a row of a store already of layout 2, asked as `rewrite` is, `{"repair": "…", "store": …, "labels":
+- **`repairRow`** takes a row of a store already of layout 2, asked as `rewrite` is, `{"repairRow": "…", "store": …, "labels":
   […], "declarations": […]}`, and answers as `rewrite` does: what layout 2 wrote is kept, and only what a client of layout 1
   wrote after the stamp is re-encoded (#623), so a row of layout 2 is answered unchanged, `changed` false, and a repair is
   safe to run again. `LayoutRepair.repair` on the JVM. The spec's README, "Repairing a graph of this layout", says what

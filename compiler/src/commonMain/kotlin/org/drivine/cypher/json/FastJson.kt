@@ -20,8 +20,8 @@ internal class FastJson private constructor(private val text: String, private va
     companion object {
         /**
          * [text] read, or null where it is not plainly JSON, for the full read to decide. With [decimals], a number with a
-         * fraction is a [DecimalNode] of every digit the text gives, not the double nearest it: an Oracle `NUMBER`'s text, as a
-         * repair keeps it ([org.drivine.cypher.store.migrate.LayoutRepair]). A whole number written with a point or an
+         * fraction is a [DecimalNode] of every digit the text gives, not the double nearest it: an Oracle `NUMBER`'s text, or a
+         * host's decimal layout 2 wrote on any store, as a repair keeps it ([org.drivine.cypher.store.migrate.LayoutRepair]). A whole number written with a point or an
          * exponent is still a double.
          */
         fun read(text: String, decimals: Boolean = false): JsonNode? {

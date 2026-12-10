@@ -65,7 +65,7 @@ import org.drivine.cypher.store.migrate.LayoutRepair
  *   "born", "change": "temporal"}, …], "invalid": [{"property": …, "kind": …, "value": <its JSON text>, "message": …}, …]}`;
  *   a row to write where `changed`. Declarations that give one label's property two kinds are an error, with
  *   [LayoutMigration.refusal]'s message. See `migrate.yaml`.
- * - `{"repair": "<a row's JSON text>", "store": …, "labels": […], "declarations": […]}`: [LayoutRepair.repair] of a node's or
+ * - `{"repairRow": "<a row's JSON text>", "store": …, "labels": […], "declarations": […]}`: [LayoutRepair.repair] of a node's or
  *   relationship's properties in a graph already of layout 2, which a client of layout 1 may have written to after its stamp
  *   (liberation-data/drivine-cypher-spec#623): what layout 2 wrote kept, what layout 1 wrote re-encoded as the migration
  *   would. Asked and answered as `rewrite` is; a row layout 2 wrote is answered unchanged, `changed` false. See
@@ -78,7 +78,7 @@ import org.drivine.cypher.store.migrate.LayoutRepair
 internal object LayoutJson {
 
     /** The request kinds this answers, each the key a request gives in place of `cypher`. */
-    val KINDS = listOf("read", "temporalKey", "layout", "expand", "write", "rewrite", "repair")
+    val KINDS = listOf("read", "temporalKey", "layout", "expand", "write", "rewrite", "repairRow")
 
     /** The answer to [tree], a request that gives one of [KINDS]. */
     fun answer(tree: ObjectNode): String = try {
@@ -88,7 +88,7 @@ internal object LayoutJson {
             tree.has("expand") -> expand(tree["expand"])
             tree.has("write") -> write(tree["write"], tree["store"])
             tree.has("rewrite") -> row(tree, "rewrite", LayoutMigration::rewrite)
-            tree.has("repair") -> row(tree, "repair", LayoutRepair::repair)
+            tree.has("repairRow") -> row(tree, "repairRow", LayoutRepair::repair)
             else -> layout(tree["layout"])
         }
     } catch (e: Exception) {
@@ -122,7 +122,7 @@ internal object LayoutJson {
         return "{\"value\":${StoreValues.text(value, of)}}"
     }
 
-    /** A `rewrite` or `repair` request, [request], answered by [answer] of its row, store, labels and declarations. */
+    /** A `rewrite` or `repairRow` request, [request], answered by [answer] of its row, store, labels and declarations. */
     private fun row(
         tree: ObjectNode,
         request: String,

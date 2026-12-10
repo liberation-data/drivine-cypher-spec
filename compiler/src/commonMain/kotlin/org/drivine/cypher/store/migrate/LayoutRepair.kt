@@ -51,7 +51,8 @@ import org.drivine.cypher.store.migrate.LayoutMigration.Rewrite
  *   ([Change.DOUBLE]), as layout 1 wrote no decimal; layout 2 writes a host's decimal (a `BigDecimal`) as one, so here it
  *   may be either, and is kept, every digit, in a row written for another change too. Declare the property a float to
  *   have it re-encoded.
- * - **A value in a property declared nothing**: a date's text stays a text, and a whole float stays whole.
+ * - **A value in a property declared nothing**: a date's text stays a text, and a whole float stays whole. A number with a
+ *   fraction there, on any store, is kept every digit, as layout 2 writes a host's decimal so, not the double nearest it.
  *
  * A row written by a client of layout 1 that holds a name both ways, `$x` and `$$x`, the second written by layout 2, the
  * first after it: the first is kept, as the later write.
@@ -67,8 +68,9 @@ object LayoutRepair {
     fun repair(props: String, store: Store, labels: List<String>, declarations: List<Declaration>): Rewrite {
         val tree = CypherJson.readTree(props) as? ObjectNode
             ?: throw IllegalArgumentException("A row's properties are a JSON object, not $props.")
-        // On Oracle a NUMBER with a fraction, kept as it is, is kept every digit, as read off the text, not as the double nearest it.
-        val exact = (if (store == Store.ORACLE) FastJson.read(props, decimals = true) as? ObjectNode else null) ?: tree
+        // A number with a fraction kept as it is, an Oracle NUMBER or a host's decimal layout 2 wrote on any store, is kept
+        // every digit, as read off the text, not as the double nearest it.
+        val exact = FastJson.read(props, decimals = true) as? ObjectNode ?: tree
         val changes = mutableListOf<Changed>()
         val invalid = mutableListOf<Invalid>()
         val values = LinkedHashMap<String, Any?>()
@@ -79,6 +81,9 @@ object LayoutRepair {
             // Layout 2's `$$x` and layout 1's `$x`, both the user's `$x`: the second is the later write.
             if (name in later) continue
             if (oneDollar) {
+                // What a `$$x` before it gave is dropped with its value: none of it is written or named.
+                changes.removeAll { it.property == name }
+                invalid.removeAll { it.property == name }
                 changes += Changed(name, Change.ESCAPED_KEY)
                 later += name
             }
@@ -100,7 +105,8 @@ object LayoutRepair {
                 values[name] = was
                 continue
             }
-            if (!LayoutMigration.same(was, made)) changes += Changed(name, change(kind))
+            // Compared as the store reads it: a float stored with a fraction is the double it reads as, on Oracle a NUMBER's decimal.
+            if (!LayoutMigration.same(held(node, store, name, changes), made)) changes += Changed(name, change(kind))
             values[name] = made
             StoreValues.refusal(made, store)?.let { message ->
                 changes.removeAll { it.property == name && it.change != Change.ESCAPED_KEY }

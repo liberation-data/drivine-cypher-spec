@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
 /**
  * The repair of a graph already of layout 2 ([LayoutRepair], liberation-data/drivine-cypher-spec#623), on each target, as
  * `migrate.yaml` pins it:
- * - each of `repairs`, store by store, through [LayoutRepair.repair] and through the JSON request `{"repair": …}`, gives the
+ * - each of `repairs`, store by store, through [LayoutRepair.repair] and through the JSON request `{"repairRow": …}`, gives the
  *   text, the changes and the invalid values the case pins, exactly, and its result is repaired again to no change;
  * - each of `rewrites`' layout-2 results is repaired to no change, so a graph layout 2 wrote is never written;
  * - each of `rewrites`' layout-1 rows is repaired to the migration's result, but those `repairKeeps` names, which read the
@@ -65,7 +65,7 @@ class LayoutRepairTest {
     fun theJsonRequestAnswersEachRowAlike() {
         for ((case, store, pinned) in cases("repairs")) {
             val request = ObjectNode().apply {
-                set<JsonNode>("repair", pinned["props"]!!)
+                set<JsonNode>("repairRow", pinned["props"]!!)
                 put("store", store)
                 set<JsonNode>("labels", case["labels"]!!)
                 set<JsonNode>("declarations", case["declarations"]!!)
