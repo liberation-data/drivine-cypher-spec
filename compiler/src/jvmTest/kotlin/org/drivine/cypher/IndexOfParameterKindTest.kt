@@ -112,7 +112,10 @@ class IndexOfParameterKindTest {
         others.keys.forEach { index ->
             listOf("WITH \$l AS l RETURN l[\$i]", "WITH \$l AS l, \$i AS i RETURN l[i]").forEach { cypher ->
                 val given = sqlite(cypher, mapOf("l" to list, "i" to index))
-                assertTrue(given.startsWith("fails: "), "$cypher, i: $index gave $given")
+                // A text given as the key of a list in a statement that only reads is null on the SQL stores, as the spec says
+                // (liberation-data/drivine-cypher-spec#488); carried by a WITH, it is a key of open kind, and fails (drivine4j#698).
+                if (index is String && "\$i]" in cypher) assertEquals("null", given, cypher)
+                else assertTrue(given.startsWith("fails: "), "$cypher, i: $index gave $given")
             }
         }
         assertEquals("2", sqlite("WITH \$l AS l, \$i AS i RETURN l[i]", mapOf("l" to list, "i" to 1L)))
@@ -136,7 +139,7 @@ class IndexOfParameterKindTest {
     }
 
     @Test
-    fun `a text given as the key of a key of a value of open kind writes the value out once at each level, as does a float carried as an index`() {
+    fun `a key of a key of a value of open kind tested as it runs writes the value out once at each level`() {
         // The test of its kind wrote the subject out eight times, each level eight times the one below it: 180 MB at seven
         // levels, and none at eight (drivine4j#566). It is bound once where it is long.
         val cypher = "WITH \$m AS m RETURN m" + "[\$k]".repeat(12)
@@ -149,10 +152,21 @@ class IndexOfParameterKindTest {
         }
         assertTrue(sqlite("WITH \$l AS l, \$i AS i RETURN l[i][i][i]", mapOf("l" to list, "i" to 1.5)).startsWith("fails: "))
         assertEquals("null", sqlite("WITH \$l AS l, \$i AS i RETURN l[i][i][i]", mapOf("l" to null, "i" to 1.5)))
+        // A write tests each key as it runs, so it writes each level's value out once too.
+        val write = "WITH \$m AS m MATCH (n:T) SET n.v = m" + "[\$k]".repeat(12)
+        compilers.forEach { compiler ->
+            val sql = compiler.compile(write, mapOf("m" to emptyMap<String, Any>(), "k" to "a")).sql
+            assertTrue(sql.length < 200_000, "${compiler::class.simpleName}: ${sql.length}")
+        }
         val parameters = { m: Any? -> mapOf("m" to mapOf("a" to m), "k" to "a") }
-        assertEquals("1", sqlite("WITH \$m AS m RETURN m[\$k][\$k][\$k]", parameters(mapOf("a" to mapOf("a" to 1L)))))
-        assertEquals("null", sqlite("WITH \$m AS m RETURN m[\$k][\$k][\$k]", parameters(mapOf("a" to null))))
-        assertTrue(sqlite("WITH \$m AS m RETURN m[\$k][\$k][\$k]", parameters(mapOf("a" to listOf(1L)))).startsWith("fails: "))
+        val three = "WITH \$m AS m MATCH (n:T) SET n.v = m[\$k][\$k][\$k]"
+        SqliteStore().use { store ->
+            store.run("CREATE (:T {v: 0})")
+            store.run(three, parameters(mapOf("a" to mapOf("a" to 1L))))
+            assertEquals("[1]", store.run("MATCH (n:T) RETURN n.v").replace(" ", ""))
+            assertTrue(store.run(three, parameters(mapOf("a" to listOf(1L)))).startsWith("fails: "))
+            assertEquals("[1]", store.run("MATCH (n:T) RETURN n.v").replace(" ", ""))
+        }
     }
 
     @Test

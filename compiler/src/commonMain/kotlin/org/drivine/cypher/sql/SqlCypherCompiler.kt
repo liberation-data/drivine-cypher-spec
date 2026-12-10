@@ -6830,11 +6830,9 @@ abstract class SqlCypherCompiler(
                     known is String -> inParameter(expression)?.let { Value.Json(it, jsonNull = true) }
                         ?: expression(expression.subject, scope).let { subjectValue ->
                             property(subjectValue, ValueLayout.escape(known), mapsGiven(expression.subject, scope)).let { read ->
-                                // In a statement that writes, a text key of a value that turns out no map fails it, as in Neo4j (#493);
-                                // and in one that reads, a text a parameter gives as the key of a value of open kind, as a list a WITH
-                                // carries, where the SQL stores gave null (drivine4j#566).
-                                val tested = checking || (given == null && index is Expression.Parameter)
-                                if (!tested || subjectValue !is Value.Json || subjectValue.temporal != null || read !is Value.Json) read
+                                // In a statement that writes, a text key of a value that turns out no map fails it, as in Neo4j (#493).
+                                // In one that only reads, it is null, a key given among them (see README.md, liberation-data/drivine-cypher-spec#488).
+                                if (!checking || subjectValue !is Value.Json || subjectValue.temporal != null || read !is Value.Json) read
                                 else keyTested(comparable(json(subjectValue)), known, read) { m ->
                                     json(property(subjectValue.copy(sql = m, ordered = false), ValueLayout.escape(known), mapsGiven(expression.subject, scope))).sql
                                 }
