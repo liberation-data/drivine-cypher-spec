@@ -3983,6 +3983,60 @@ cases:
         cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.li, n.z]"
         rows: [["a", ["a", "b"], [1, 2, 3], "kept"]]
 
+  - name: "isNaN() of a number, null or a value of another kind in a statement that writes"
+    description: "isNaN() is false for an integer and for a float but NaN, true for NaN and null for null, and a SET of null removes the property, as in Neo4j. Of a text, a list, a map, a truth value or a temporal value that the row holds, Neo4j fails the statement as it runs (22N01), and the node is left as it was, which is read back for. The SQL stores refused isNaN() before (#625)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {i: 3, f: 1.5, vs: 'a', ls: ['a'], vb: true, d: date('2024-05-06'), z: 'kept'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.a = isNaN(n.i), n.b = isNaN(n.f), n.c = isNaN(0.0 / 0.0), n.p = isNaN($p)"
+        parameters: {p: 7}
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.a, n.b, n.c, n.p]"
+        rows: [[false, false, true, false]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.a = isNaN(n.missing)"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.a IS NULL"
+        rows: [true]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) FOREACH (x IN [1, 2.5] | SET n.y = isNaN(x)) SET n.w = CASE WHEN isNaN(n.f) THEN 'nan' ELSE 'number' END"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.y, n.w]"
+        rows: [[false, "number"]]
+      - only: [neo4j, sql]
+        cypher: "MERGE (m:CyWrite {k: isNaN(1)}) RETURN m.k"
+        rows: [false]
+      - only: [neo4j, sql]
+        cypher: "MATCH (m:CyWrite) WHERE m.k = false DELETE m"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = isNaN(n.vs)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE isNaN(n.ls) IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = isNaN(n.vb)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = isNaN(n.d)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"
+        rows: [["a", ["a"], "kept"]]
+
+  - name: "isNaN() of a NaN worked out of a stored infinity"
+    description: "A NaN the statement works out as it runs, of an infinity the store holds, is NaN to isNaN(), and an infinity isn't, as in Neo4j. Postgres holds no infinity (#625)."
+    steps:
+      - only: [neo4j, oracle, sqlite]
+        cypher: "CREATE (:CyWrite {a: 1.0 / 0.0})"
+      - only: [neo4j, oracle, sqlite]
+        cypher: "MATCH (n:CyWrite) RETURN [isNaN(n.a), isNaN(n.a - n.a), isNaN(n.a * 0)]"
+        rows: [[false, true, true]]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "MATCH (n:CyWrite) SET n.b = isNaN(n.a - n.a) RETURN n.b"
+        rows: [true]
+
   - name: "A temporal value under %, ^, a negation or a conversion writes nothing"
     description: "Neo4j fails % and ^ of a temporal value and a negation of one, a duration's too, and toInteger(), toFloat() and toBoolean() of one, stored as the statement runs (Cannot calculate modulus of `Date` and `Long`; Invalid input for function 'toInteger()': Expected a String, Float, Integer or Boolean), and made by the statement as it plans it (Type mismatch: expected Float or Integer but was Duration). A statement that fails leaves the node as it was, which is read back for. Compiler 0.58.0 and before gave null there in a statement that writes too, and a SET removed the property (drivine4j#420). A temporal value's field is a number, and toString() takes a temporal value, so each of those writes, as in Neo4j."
     steps:

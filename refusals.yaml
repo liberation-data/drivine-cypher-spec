@@ -133,6 +133,19 @@ cases:
       - cypher: "RETURN localtime('12:00') / 2"
         error: "/ takes numbers or a duration, not a localtime, as in Neo4j."
 
+  - name: "isNaN() of a value that is no number"
+    description: "isNaN() takes a number, and Neo4j fails a text, a truth value, a list or a map the statement writes or a parameter gives (22N01) (#625)."
+    steps:
+      - cypher: "RETURN isNaN('a')"
+        error: "isNaN() takes a number, not a text, as in Neo4j."
+      - cypher: "RETURN isNaN(true)"
+        error: "isNaN() takes a number, not a truth value, as in Neo4j."
+      - cypher: "RETURN isNaN([1])"
+        error: "isNaN() takes a number, not a list, as in Neo4j."
+      - cypher: "RETURN isNaN($m)"
+        parameters: {m: {a: 1}}
+        error: "isNaN() takes a number, not a map, as in Neo4j."
+
   - name: "toBoolean() of a list, a map or a float"
     description: "toBoolean() takes a truth value, an integer or a text, and Neo4j refuses another kind it knows: of a list or a map it gave null, and of a float a truth value (liberation-data/drivine4j#420). Neo4j 2026.10.1 refuses each of these."
     steps:
