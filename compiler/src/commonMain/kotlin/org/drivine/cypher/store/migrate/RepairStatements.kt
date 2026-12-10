@@ -76,10 +76,13 @@ object RepairStatements {
         is MigrationStatements.Postgres ->
             "EXISTS (SELECT 1 FROM jsonb_object_keys($alias.props) k WHERE k LIKE '$%' AND k NOT LIKE '$$%')" +
                 " OR jsonb_path_exists($alias.props, 'lax $.*.** ? (@.type() == \"object\").keyvalue() ? (@.key starts with \"$\" && !(@.key starts with \"$$\") && @.key != \"\$t\")')" +
-                " OR jsonb_path_exists($alias.props, 'lax $.*.** ? (@.type() == \"object\" && exists(@.\"\$t\") && !(@.\"\$t\" like_regex \"^($TAG_KINDS)$\" && @.v.type() == \"string\"))')"
-        // Oracle's JSON path names no key: its text is searched. A key of one `$` but `$t`, a `$t` of no text, and a top-level `$t`.
+                " OR jsonb_path_exists($alias.props, 'lax $.*.** ? (@.type() == \"object\" && exists(@.\"\$t\") && !(@.\"\$t\".type() == \"string\" && @.\"\$t\" like_regex \"^($TAG_KINDS)$\" && @.v.type() == \"string\"))')"
+        // Oracle's JSON path names no key but by its name: a key of one `$` but `$t` is searched for in the row's text. A `$t`
+        // at any depth whose object is no tag (its `$t` a kind's word, its `v` a text), found by the descendant path `$..*`,
+        // and a top-level `$t`, which no tag is, are each read too (checked on Oracle 23: neither reads a tag, at any depth).
         is MigrationStatements.Oracle ->
-            "REGEXP_LIKE(JSON_SERIALIZE($alias.props RETURNING CLOB), '\"\\$([^$\"t]|t[^\"]|\")|\"\\\$t\":[^\"]')" +
+            "REGEXP_LIKE(JSON_SERIALIZE($alias.props RETURNING CLOB), '\"\\$([^$\"t]|t[^\"]|\")')" +
+                " OR JSON_EXISTS($alias.props, '$..*?(exists(@.\"\$t\") && !(@.\"\$t\".type() == \"string\" && (${TAG_KINDS.split("|").joinToString(" || ") { "@.\"\$t\" == \"$it\"" }}) && @.v.type() == \"string\"))')" +
                 " OR JSON_EXISTS($alias.props, '$.\"\$t\"')"
         is MigrationStatements.Sqlite ->
             "EXISTS (SELECT 1 FROM json_tree($alias.props) t WHERE t.key LIKE '$%' AND t.key NOT LIKE '$$%'" +

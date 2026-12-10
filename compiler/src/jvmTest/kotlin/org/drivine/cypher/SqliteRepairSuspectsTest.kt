@@ -105,4 +105,25 @@ class SqliteRepairSuspectsTest {
         assertTrue(LayoutRepair.repair(rows[0].second, Store.SQLITE, rows[0].first, declarations).changed)
         assertEquals(setOf(0), suspects(rows, declarations))
     }
+
+    @Test
+    fun aKeyDollarTAtAnyDepthIsReadWhereItsObjectIsNoTag() {
+        val d = "${'$'}"
+        val rows = listOf(
+            listOf("P") to """{"b":{"${d}t":"date","v":"2024-01-01","s":"k"}}""",
+            listOf("P") to """{"d":[{"${d}t":"date","v":"2024-01-01","s":"k"},{"${d}t":"datetime","v":"2024-01-01T00:00:00Z","s":"k"}]}""",
+            listOf("P") to """{"m":{"${d}t":"foo"}}""",
+            listOf("P") to """{"m":{"${d}t":"date"}}""",
+            listOf("P") to """{"m":[{"${d}t":"date","v":1}]}""",
+            listOf("P") to """{"m":{"${d}${d}t":1}}""",
+            listOf("P") to """{"x":1,"m":{"v":"2024-01-01","s":"k","${d}t":"date"}}""",
+            listOf("P") to """{"m":{"a":{"${d}t":"nope","v":"x"}}}""",
+            listOf("P") to """{"m":{"${d}t":["date"],"v":"x"}}""",
+        )
+        // The same rows Oracle's and Postgres's reads are checked on, in each library's store tests: a tag is never read.
+        assertEquals(setOf(2, 3, 4, 7, 8), suspects(rows, emptyList()))
+        rows.forEachIndexed { i, (labels, props) ->
+            assertEquals(i in setOf(2, 3, 4, 7, 8), LayoutRepair.repair(props, Store.SQLITE, labels, emptyList()).changed, props)
+        }
+    }
 }
