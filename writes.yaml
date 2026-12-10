@@ -4137,9 +4137,13 @@ cases:
         rows: [3.0]
       - note: "A text a statement that writes reads with toFloat() is read as Neo4j reads it where it is a plain decimal. On Oracle, only that and a name of Java's: its block calls no function the query declares, which reads the others (drivine4j#696)."
         only: [neo4j, sql]
-        cypher: "MATCH (n:CyWrite) SET n.z = [toFloat($a), toFloat($b), toFloat($c)] RETURN n.z"
-        parameters: {a: " 1.5 ", b: "-1e3", c: "x"}
-        rows: [[1.5, -1000.0, null]]
+        cypher: "MATCH (n:CyWrite) SET n.z = [toFloat($a), toFloat($b)] RETURN n.z"
+        parameters: {a: " 1.5 ", b: "-1e3"}
+        rows: [[1.5, -1000.0]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = toFloat($s) RETURN n.z"
+        parameters: {s: "x"}
+        rows: [null]
       - only: [neo4j, postgres, sqlite]
         cypher: "MATCH (n:CyWrite) SET n.z = toFloat($s) RETURN n.z"
         parameters: {s: "\u00A01.5"}
