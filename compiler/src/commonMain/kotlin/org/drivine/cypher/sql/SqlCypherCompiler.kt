@@ -6819,8 +6819,9 @@ abstract class SqlCypherCompiler(
                     // value is there, as in Neo4j, which takes it for a number when it plans the statement: a SQL store read it
                     // as null, the item below it, or failed by its own cast (drivine4j#566). So does one a WITH carries as the
                     // index of a list the statement makes, which [indexOfKind] can't refuse. A list of nodes or relationships tests
-                    // its index as it runs already, and a map, a node or a relationship fails a number.
-                    given != Value.Known.MAP && listed !is Value.Entities && carriedKind(index, scope) == Value.Known.FLOAT -> floatGiven(subject())
+                    // its index as it runs already, and a map, a node or a relationship fails a number, but for an item of a list
+                    // of maps, which is read untested.
+                    (given != Value.Known.MAP || untested) && listed !is Value.Entities && carriedKind(index, scope) == Value.Known.FLOAT -> floatGiven(subject())
                     known is String -> inParameter(expression)?.let { Value.Json(it, jsonNull = true) }
                         ?: expression(expression.subject, scope).let { subjectValue ->
                             property(subjectValue, ValueLayout.escape(known), mapsGiven(expression.subject, scope)).let { read ->

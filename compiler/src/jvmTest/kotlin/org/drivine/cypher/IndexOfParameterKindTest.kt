@@ -121,5 +121,8 @@ class IndexOfParameterKindTest {
             listOf(1.7, 1.0).forEach { i -> sqlite(cypher, mapOf("i" to i)).let { assertTrue(it.startsWith("fails: "), "$cypher, i: $i gave $it") } }
         }
         assertEquals("null", sqlite("WITH \$l AS l, \$i AS i RETURN l[i]", mapOf("l" to null, "i" to 1.7)))
+        // An item of a list of maps, a map read with no test of its kind: SQLite gave null.
+        assertTrue(sqlite("WITH [{a: 1}] AS l, \$i AS i RETURN l[0][i]", mapOf("i" to 0.0)).startsWith("fails: "))
+        assertEquals("null", sqlite("WITH [{a: 1}, null] AS l, \$i AS i RETURN l[1][i]", mapOf("i" to 0.0)))
     }
 }
