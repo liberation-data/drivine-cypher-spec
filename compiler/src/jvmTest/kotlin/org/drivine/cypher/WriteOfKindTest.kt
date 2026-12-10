@@ -182,8 +182,12 @@ class WriteOfKindTest {
             "MATCH (n:T) SET n.z = reduce(a = false, x IN [1] | a OR n.s)" to "not a text",
             "MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | a + n.k[0])" to "not a number by a number",
             "MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | a + n.l[n.f])" to "not a list by a number with a fraction",
-            "WITH 1.0 AS f MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | a + n.l[f])" to "not a list by a number with a fraction",
         )) written(cypher).first.let { assertTrue(it.contains("as in Neo4j, $named)"), "$cypher: $it") }
+        // A float the statement writes, as a property's index, is refused as it compiles, as Neo4j refuses it when it plans the
+        // statement (drivine4j#566).
+        written("WITH 1.0 AS f MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | a + n.l[f])").first.let {
+            assertTrue(it.contains("A property is indexed by an integer, not a float, as in Neo4j."), it)
+        }
     }
 
     @Test

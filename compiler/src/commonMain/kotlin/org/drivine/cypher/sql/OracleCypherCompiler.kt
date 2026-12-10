@@ -2803,7 +2803,8 @@ class OracleCypherCompiler(
         // An item read so where it is a text past 32 KB crashed the session: see [listItem].
         "head" -> listItem(json, "'\$[0]'")
         "last" -> listItem(json, "'\$[last]'")
-        "abs" -> "CASE WHEN ${kind(json)} = 'double' THEN JSON_SCALAR(ABS(TO_BINARY_DOUBLE(${number(json)}))) ELSE JSON_SCALAR(ABS(${number(json)})) END"
+        // A double is read as one, NaN and the infinities as they are, which its NUMBER, null for them, holds not (liberation-data/drivine-cypher-spec#627).
+        "abs" -> "CASE WHEN ${kind(json)} = 'double' THEN JSON_SCALAR(ABS(JSON_VALUE($json, '\$' RETURNING BINARY_DOUBLE))) ELSE JSON_SCALAR(ABS(${number(json)})) END"
         "keys" -> keys(json)
         else -> null
     }
@@ -3589,6 +3590,20 @@ class OracleCypherCompiler(
      */
     override fun signOf(number: String) = "SIGN(GREATEST(LEAST($number, 1), -1) * 1000)"
 
+    /**
+     * The sign of the JSON value [json], read as a `BINARY_DOUBLE` where it is a number of any kind: an infinity 1 or
+     * -1 and NaN 0, as Neo4j gives them, where a double's NUMBER is null for them (liberation-data/drivine-cypher-spec#627).
+     * NaN is made 0 (`NANVL`), and the rest scaled past the smallest double and held to between -1 and 1, the infinities
+     * too, a NUMBER then holds, as [signOf] holds its number, and signs. `SIGN` of the `BINARY_DOUBLE` itself is 1 for 0
+     * and NaN. The kind is told first, not by a filter in the path, which a lax path applies to each item of a list, so
+     * `[5]` would be signed as 5. The value is written out twice, once fewer than [number] writes it, so a sign of a sign
+     * grows no faster than a `ceil()` of a `ceil()` (#294).
+     */
+    override fun signOfJson(json: String) = shared(json) { (x) ->
+        "CASE WHEN ${kind(x)} IN ('number', 'double', 'float') " +
+            "THEN SIGN(CAST(GREATEST(LEAST(NANVL(JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE), 0) * 1e300d, 1), -1) AS NUMBER)) END"
+    }
+
     override fun roundPlaces(number: String, precision: String) = pastItsDigits(number, precision) { n, p -> super.roundPlaces(n, p) }
 
     override fun roundTo(number: String, precision: String, mode: RoundingMode) = pastItsDigits(number, precision) { n, p -> super.roundTo(n, p, mode) }
@@ -3612,17 +3627,13 @@ class OracleCypherCompiler(
     }
 
     /**
-     * NUMBER holds no infinity, so `JSON_VALUE(… RETURNING NUMBER)` of a stored one is null: round() gives an infinity
-     * back, as Neo4j does, from the `BINARY_DOUBLE` it is (drivine4j#669). Its precision and mode are still read, by a
+     * NUMBER holds no infinity or NaN, so `JSON_VALUE(… RETURNING NUMBER)` of one is null: round() gives an infinity or NaN
+     * back, as Neo4j does, from the `BINARY_DOUBLE` it is (drivine4j#669, liberation-data/drivine-cypher-spec#627). Its precision and mode are still read, by a
      * round of 0 by them, as Postgres and SQLite read them for an infinity: a null one gives null, and a precision out of
      * range fails.
      */
     override fun infinitiesKept(value: Value, json: () -> String, round: (Value) -> Value.Json): Value.Json =
-        Value.Json(shared(json()) { (x) ->
-            val zero = round(Value.Json(literalJson(0))).sql
-            "CASE WHEN ${kind(x)} = 'double' AND JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) IS INFINITE " +
-                "THEN CASE WHEN NOT (${isJsonNull(zero)}) THEN $x END ELSE ${round(Value.Json(x)).sql} END"
-        })
+        keptUnrounded(json(), round) { x -> "${kind(x)} = 'double' AND (JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) IS INFINITE OR JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) IS NAN)" }
 
     /**
      * The vector as `TO_VECTOR` reads it, its JSON text, as a CLOB: `JSON_SERIALIZE` gives a `VARCHAR2(4000)` by default,

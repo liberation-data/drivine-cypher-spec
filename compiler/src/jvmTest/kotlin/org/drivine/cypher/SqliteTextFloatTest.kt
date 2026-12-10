@@ -9,7 +9,8 @@ import kotlin.test.assertTrue
 /**
  * On SQLite, `toFloat()` of a text reads it as Neo4j does or gives null (drivine4j#693): `CAST` skips ASCII's spaces alone,
  * and read a text with a Unicode space before its number as 0.0. Each pattern names its spaces, as `\s` is each host's
- * `REGEXP`'s: drivine4j's matches Unicode's spaces with it. What each spelling gives on SQLite is the spec's.
+ * `REGEXP`'s: drivine4j's matches Unicode's spaces with it. A text that is no plain decimal or Java's name of NaN or an
+ * infinity is read by the host's `drivine_to_float` (drivine4j#696). What each spelling gives on SQLite is the spec's.
  */
 class SqliteTextFloatTest {
 
@@ -32,7 +33,8 @@ class SqliteTextFloatTest {
     fun `a decimal is read by CAST only with ASCII's spaces around it`() {
         val sql = sql("MATCH (n:A) RETURN toFloat(n.s)")
         val patterns = patterns(sql)
-        assertEquals(5, patterns.size, sql)
+        // A decimal and Java's three names: any other text is the host's to read (drivine4j#696).
+        assertEquals(4, patterns.size, sql)
         for (decimal in listOf("1.5", " 1.5 ", "\t1.5\n", "\u000B1.5\u000C", "\r3\r", "5.", "+.5", "-.5e1", "1e400", "9223372036854775808")) {
             assertEquals(0, first(patterns, decimal), decimal.codes())
         }
@@ -50,27 +52,13 @@ class SqliteTextFloatTest {
     }
 
     @Test
-    fun `a number Cypher writes is read with Cypher's spaces around it, and other texts are null`() {
-        val patterns = patterns(sql("MATCH (n:A) RETURN toFloat(n.s)"))
-        for (cypher in listOf(
-            "\u00A01.5", "1.5\u00A0", "\u20031.5", "\u30001.5", "\u00851.5", "\u20281.5", "\u16801.5", "\u20001.5", "\u200A1.5", "\u20291.5",
-            "\u202F1.5", "\u205F1.5", "\u001C1.5", "\u00A01E3", "\u00A01e-3", "\u00A01e+3", "\u00A01e400", "\u00A0-1e400", "\u00A0-0",
-            "\u00A0.5", "\u00A00", "\u00A0-.5e1", "\u00A0123456789012345678", "\u00A0-8999999999999999999", "\u00A00.5", "\u00A012.5e00003",
-        )) assertEquals(4, first(patterns, cypher), cypher.codes())
-        for (none in listOf(
-            "\u00A0+1.5", "\u00A05.", "\u00A0", "\uFEFF1.5", "\u200B1.5", "\u180E1.5", "\u007F1.5", "\u00801.5", "\u009F1.5", "\u00A001",
-            "\u00A01.5\u000E", "\u0001\u00A01.5", "\u00A09223372036854775808", "\u00A09000000000000000000", "\u00A0-9223372036854775808",
-            "\u00A001.5", "\u00A01.", "\u00A01e", "\u00A0.", "\u00A0-", "\u00A01.5.5",
-            "-\u00A01.5", "\u00A01_000", "\u00A00x10", "\u00A01d", "\u00A0NaN", "1+1", "1.5 F", "\u00011.5",
-        )) assertEquals(-1, first(patterns, none), none.codes())
-    }
-
-    @Test
-    fun `a number Cypher writes is read by CAST once the spaces before it are taken off`() {
+    fun `any other text is read by the host's drivine_to_float, as Neo4j reads it`() {
         val sql = sql("MATCH (n:A) RETURN toFloat(n.s)")
-        val spaces = "char(9, 10, 11, 12, 13, 28, 29, 30, 31, 32, 133, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, " +
-            "8232, 8233, 8239, 8287, 12288)"
-        assertTrue(sql.contains("THEN json_quote(CAST(ltrim(((n1.props -> '\$.\"s\"') ->> '\$'), $spaces) AS REAL)) END END"), sql)
+        val patterns = patterns(sql)
+        for (other in listOf("\u00A01.5", "1.5\u00A0", "\u00A01e400", "\u00A0-0", "\u00A01_000", "0x10", "1d", "0x1p3", "- 1.5", "1+1", "\u00A0NaN")) {
+            assertEquals(-1, first(patterns, other), other.codes())
+        }
+        assertTrue(sql.contains("ELSE json(drivine_to_float(((n1.props -> '\$.\"s\"') ->> '\$'))) END END"), sql)
     }
 
     @Test
@@ -118,8 +106,8 @@ class SqliteTextFloatTest {
     @Test
     fun `a statement given no NaN or infinity names none`() {
         val patterns = patterns(sql("RETURN toFloat(\$s)", mapOf("s" to "1.5")))
-        assertEquals(2, patterns.size)
-        assertEquals(1, first(patterns, "\u00A01.5"))
+        assertEquals(1, patterns.size)
+        assertEquals(-1, first(patterns, "\u00A01.5"))
     }
 
     @Test

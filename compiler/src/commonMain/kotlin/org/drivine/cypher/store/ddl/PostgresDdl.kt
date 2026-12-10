@@ -106,7 +106,7 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         "CREATE INDEX IF NOT EXISTS $countDeltasIndex ON $countDeltas (kind, name)",
         lockTable,
         lockSeed,
-    ).map { it.trimIndent() } + writes.ddl + temporalKeyFunction() + heldFunction() + TemporalArithmeticFunction.postgres(name) + listKeyFunction() + listTextFunction() + "COMMENT ON TABLE $nodes IS '$VERSION'" }
+    ).map { it.trimIndent() } + writes.ddl + temporalKeyFunction() + heldFunction() + TemporalArithmeticFunction.postgres(name) + listKeyFunction() + listTextFunction() + toFloatFunction() + "COMMENT ON TABLE $nodes IS '$VERSION'" }
 
     /**
      * The edge table's two indexes, over each end and the type, as [ddl] makes them: what a traversal from either end reads,
@@ -186,6 +186,103 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
     private fun listTextFunction(): String =
         "CREATE OR REPLACE FUNCTION $listText(cy_list jsonb) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS '" +
             "SELECT ${PostgresCypherCompiler(name).listTextBody("cy_list")}".replace("'", "''") + "'"
+
+    /** The function compiled Cypher reads a text by in `toFloat()`, as Neo4j reads it: see [toFloatFunction]. */
+    val toFloat: String = toFloatName(name)
+
+    /**
+     * Makes [toFloat]: the text `t` read as Neo4j's `toFloat()` reads it (`org.drivine.cypher.number.TextFloat`, drivine4j#696),
+     * as the text of the double it reads, `Infinity` or `-Infinity` past a double's range; null where it reads no number.
+     *
+     * 1. As Java's `Double.parseDouble`, on `t` with U+0001 to the space taken off its ends: a decimal, which may end in a
+     *    type's letter (`1.5F`), or a hexadecimal float with its power of 2 (`0x1p3`). Java's names of NaN and the infinities
+     *    are null here: the compiled SQL reads those itself, where the statement may work one out.
+     * 2. Else as a number Cypher writes, with Cypher's spaces and comments around it and between a `-` and it
+     *    ([CYPHER_NUMBER]): a decimal with a `_` between digits, or a whole number in hexadecimal or octal, a whole number up
+     *    to a long's ends.
+     *
+     * The number is worked out exactly, as a `numeric`, a hexadecimal float as its digits times a power of 5 and of 10 (its
+     * leading 29 digits, and a 1 where any digit past them isn't 0, which rounds as they do), and cast to a double once,
+     * which Postgres rounds as Java does; from 2^1024 - 2^970, half an ulp past the greatest double, it is an infinity, and
+     * at or below 2^-1075, half the least, it is 0, both bounds exact, as `CAST` fails on a number it rounds to either. A double is written as its shortest text, which `extra_float_digits` set to 1 for the call
+     * makes it, whatever the session's is. PL/pgSQL, for its steps; the compiled SQL calls it only for a text that is no
+     * plain decimal, so a decimal is read as cheaply as before.
+     */
+    private fun toFloatFunction(): String = quotedBody("""
+        CREATE OR REPLACE FUNCTION $toFloat(t text) RETURNS text LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE SET extra_float_digits = 1 AS '
+        DECLARE
+            s text := regexp_replace(t, '$JAVA_ENDS', '', 'g');
+            m text[];
+            n text;
+            d text;
+            negative boolean;
+            v numeric := 0;
+            e bigint;
+            lead bigint;
+        BEGIN
+            m := regexp_match(s, '$JAVA_DECIMAL');
+            IF m IS NOT NULL THEN
+                d := m[1] || m[2] || coalesce(m[3], '');
+            ELSE
+                m := regexp_match(s, '$JAVA_HEXADECIMAL');
+                IF m IS NOT NULL AND coalesce(m[2], '') || coalesce(m[3], '') <> '' THEN
+                    negative := m[1] = '-';
+                    n := ltrim(coalesce(m[2], '') || coalesce(m[3], ''), '0');
+                    e := CAST(greatest(least(CAST(m[4] AS numeric), 100000000), -100000000) AS bigint) - 4 * length(coalesce(m[3], ''));
+                    lead := 4 * length(n) + e;
+                    IF n = '' OR lead < -1200 THEN
+                        RETURN '0';
+                    ELSIF lead > 1100 THEN
+                        RETURN CASE WHEN negative THEN '-Infinity' ELSE 'Infinity' END;
+                    END IF;
+                    -- Its leading 29 digits, 113 bits or more, then 1 where any digit past them isn't 0, which rounds as they do.
+                    IF length(n) > 30 THEN
+                        e := e + 4 * (length(n) - 30);
+                        n := substr(n, 1, 29) || CASE WHEN rtrim(substr(n, 30), '0') = '' THEN '0' ELSE '1' END;
+                    END IF;
+                    FOR i IN 1 .. length(n) LOOP
+                        v := v * 16 + (strpos('0123456789abcdef', lower(substr(n, i, 1))) - 1);
+                    END LOOP;
+                    d := CASE WHEN negative THEN '-' ELSE '' END || CASE WHEN e >= 0 THEN CAST(v * power(2::numeric, e) AS text)
+                        ELSE CAST(v * power(5::numeric, -e) AS text) || 'e-' || CAST(-e AS text) END;
+                ELSIF s ~ '$JAVA_NAMES' THEN
+                    RETURN NULL;
+                ELSE
+                    m := regexp_match(t, '$CYPHER_NUMBER');
+                    IF m IS NULL THEN
+                        RETURN NULL;
+                    END IF;
+                    negative := m[1] = '-';
+                    n := replace(m[2], '_', '');
+                    IF n ~ '^0[xo]' OR n ~ '^[0-9]+${'$'}' THEN
+                        -- A whole number, to a long's ends: a decimal one's first digit 0 is the whole number.
+                        IF n ~ '^0[0-9]' THEN
+                            RETURN NULL;
+                        END IF;
+                        FOR i IN (CASE WHEN n ~ '^0[xo]' THEN 3 ELSE 1 END) .. length(n) LOOP
+                            v := v * (CASE WHEN n LIKE '0x%' THEN 16 WHEN n LIKE '0o%' THEN 8 ELSE 10 END) + (strpos('0123456789abcdef', lower(substr(n, i, 1))) - 1);
+                        END LOOP;
+                        IF v > 9223372036854775807::numeric + (CASE WHEN negative THEN 1 ELSE 0 END) THEN
+                            RETURN NULL;
+                        END IF;
+                        d := CAST(v AS text);
+                    ELSE
+                        d := n;
+                    END IF;
+                    d := CASE WHEN negative THEN '-' ELSE '' END || d;
+                END IF;
+            END IF;
+            -- numeric holds an exponent to about 10^-16383 and 10^131072, far past a double's range.
+            v := CAST(regexp_replace(d, '${PostgresCypherCompiler.LARGE_EXPONENT}', '\1${PostgresCypherCompiler.EXPONENT_BOUND}') AS numeric);
+            IF abs(v) >= power(2::numeric, 1024) - power(2::numeric, 970) THEN
+                RETURN CASE WHEN v < 0 THEN '-Infinity' ELSE 'Infinity' END;
+            ELSIF abs(v) * power(2::numeric, 1075) <= 1 THEN
+                RETURN '0';
+            END IF;
+            RETURN CAST(CAST(v AS double precision) AS text);
+        END
+        '
+    """.trimIndent())
 
     /** The function compiled Cypher works out a temporal value's sort key by: see [temporalKeyFunction]. */
     val temporalKey: String = temporalKeyName(name)
@@ -676,9 +773,10 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
          * double (drivine-cypher-spec#498); 16 names the lowercased copy of a property held under a `$` escape for the user's
          * name, `__drivine.lower.$mail` for `$$mail`, as each lookup and the ignore-case index read it (drivine-cypher-spec#355);
          * 17 makes the `_list_text` function `toString()` of a list of open kind calls, a property's among them, and writes a
-         * temporal value in a list as its text (drivine-cypher-spec#346).
+         * temporal value in a list as its text (drivine-cypher-spec#346); 18 makes the `_to_float` function `toFloat()` of a text
+         * that is no plain decimal calls, which reads it as Neo4j does (drivine4j#696).
          */
-        const val VERSION = "drivine:17"
+        const val VERSION = "drivine:18"
 
         /** The function the store of the graph [graph] keeps that works out a temporal value's sort key: see [temporalKey]. */
         fun temporalKeyName(graph: String) = "${graph}_temporal_key"
@@ -691,6 +789,37 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
 
         /** [listText]'s name, for the graph [graph]: what it adds to the name is at most 16 long, as each name the store gives is. */
         fun listTextName(graph: String) = "${graph}_list_text"
+
+        /** [toFloat]'s name, for the graph [graph]: what it adds to the name is at most 16 long, as each name the store gives is. */
+        fun toFloatName(graph: String) = "${graph}_to_float"
+
+        /** What Java takes off a text's ends before it reads a number: U+0001 to the space (Postgres's text holds no U+0000). */
+        private const val JAVA_ENDS = """^[\x01-\x20]+|[\x01-\x20]+${'$'}"""
+
+        /** A decimal as Java reads one: its sign, its digits and point, and its exponent, which a type's letter may end. */
+        private const val JAVA_DECIMAL = """^([+-]?)([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?[fFdD]?${'$'}"""
+
+        /** A hexadecimal float as Java reads one: its sign, its whole and fractional digits, and its power of 2. */
+        private const val JAVA_HEXADECIMAL = """^([+-]?)0[xX]([0-9a-fA-F]*)(?:\.([0-9a-fA-F]*))?[pP]([+-]?[0-9]+)[fFdD]?${'$'}"""
+
+        /** Java's names of NaN and the infinities, which the compiled SQL reads itself. */
+        private const val JAVA_NAMES = """^([+-]?NaN|[+-]?Infinity)${'$'}"""
+
+        /** Cypher's spaces, as Neo4j's lexer reads them (`org.drivine.cypher.number.TextFloat.space`). */
+        private const val CYPHER_SPACE = """[\t-\r\x1c-\x1f \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"""
+
+        /** Cypher's spaces and comments, `//…` to a line's end and `/*…*/`. */
+        private const val CYPHER_GAP = """(?:$CYPHER_SPACE|//[^\n\r]*|/\*(?:[^*]|\*+[^*/])*\*+/)*"""
+
+        /** A digit and those after it, one `_` before each at most. */
+        private const val DIGITS = """[0-9](?:_?[0-9])*"""
+
+        /**
+         * A number Cypher writes, with its spaces and comments around it and between a `-` and it: group 1 the `-`, group 2
+         * the number, a whole number in hexadecimal or octal, or a decimal, each with a `_` between its digits.
+         */
+        private const val CYPHER_NUMBER = "^$CYPHER_GAP(-?)$CYPHER_GAP(0x(?:_?[0-9a-fA-F])+|0o(?:_?[0-7])+|" +
+            "$DIGITS(?:\\.$DIGITS)?(?:[eE][+-]?$DIGITS)?|\\.$DIGITS(?:[eE][+-]?$DIGITS)?)$CYPHER_GAP${'$'}"
 
         /** Why [name] cannot name a graph here; null where it can (see [SqlStoreDdl.refusal]). */
         fun refusal(name: String): String? = SqlStoreDdl.refusal(name, ENGINE, MAX_OBJECT_NAME)

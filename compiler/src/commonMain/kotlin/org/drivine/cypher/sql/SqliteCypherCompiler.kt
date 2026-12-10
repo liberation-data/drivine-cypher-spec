@@ -542,7 +542,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         }
         "head" -> "($json -> 0)"
         "last" -> "($json -> -1)"
-        "abs" -> scalar("abs(${number(json)})")
+        // NaN, which SQLite's JSON holds apart from its numbers, is itself, as Neo4j gives it (liberation-data/drivine-cypher-spec#626).
+        "abs" -> if (!nonFinite) scalar("abs(${number(json)})") else shared(json) { (x) -> "CASE WHEN ${isNaN(x)} THEN $x ELSE ${scalar("abs(${number(x)})")} END" }
         else -> null
     }
 
@@ -554,23 +555,22 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      *   with any other space before it `CAST` reads as 0.0 (drivine4j#693), so it is no decimal here.
      * - **A name of NaN or an infinity**, as Java writes it, is that float, where the statement may work one out (#545),
      *   with what Java takes off a text's ends around it ([JAVA_SPACE]), but no Unicode space, which leaves it no name.
-     * - **A number Cypher writes**, with Cypher's spaces around it ([CYPHER_SPACE]), Unicode's among them, is read by `CAST`
-     *   once those before it are taken off, which reads as far as the number goes: a float, past a double's range an
-     *   infinity, or a whole number in a long's range ([CYPHER_NUMBER_TEXT]).
+     * - **Any other text** is read by the host's [SqliteFunctions.TO_FLOAT], which reads it as Neo4j does, a decimal with a
+     *   type's letter, a hexadecimal float, and a number Cypher writes with a `_`, in hexadecimal or octal, or with Cypher's
+     *   spaces and comments around it among them, and gives null for one it reads no number in (drivine4j#696).
      *
-     * Any other text is null, though Neo4j reads some of them (drivine4j#696). The decimal is matched first, so a text that
-     * is one is read as cheaply as before.
+     * The decimal is matched first, so a text that is one is read as cheaply as before, with no call to the host.
      */
     private fun textFloat(text: String) =
         "CASE WHEN $text REGEXP ${literal(DECIMAL_TEXT)} THEN json_quote(CAST(trim($text) AS REAL)) " +
             (if (nonFinite) "WHEN $text REGEXP ${literal(NAN_TEXT)} THEN $NAN_JSON WHEN $text REGEXP ${literal(INFINITY_TEXT)} THEN json_quote($INFINITY) " +
                 "WHEN $text REGEXP ${literal(NEGATIVE_INFINITY_TEXT)} THEN json_quote(-$INFINITY) " else "") +
-            "WHEN $text REGEXP ${literal(CYPHER_NUMBER_TEXT)} THEN json_quote(CAST(ltrim($text, $CYPHER_SPACE_CHARS) AS REAL)) END"
+            "ELSE json(${SqliteFunctions.TO_FLOAT}($text)) END"
 
     /**
      * `toInteger` of the text [text], a number Cypher writes with Cypher's spaces around it ([CYPHER_NUMBER_TEXT]), as SQL:
      * a whole number as itself, and a float cut to a whole number, as a decimal is, once the spaces before it, which `CAST`
-     * reads as 0, are taken off, as [textFloat] takes them (drivine4j#693).
+     * reads as 0, are taken off (drivine4j#693).
      */
     private fun cypherInteger(text: String) =
         "CASE WHEN $text GLOB '*[.eE]*' THEN CAST(CAST(ltrim($text, $CYPHER_SPACE_CHARS) AS REAL) AS INTEGER) ELSE CAST(ltrim($text, $CYPHER_SPACE_CHARS) AS INTEGER) END"
@@ -749,6 +749,17 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * than 15 places of a fraction, so 1.0E-100 to 120 places would be 0.
      */
     override fun roundPlaces(number: String, precision: String) = roundTo(number, precision, RoundingMode.HALF_UP)
+
+    /** NaN is 0, as Neo4j gives it (liberation-data/drivine-cypher-spec#626): SQLite's JSON holds it apart from its numbers. */
+    override fun signOfJson(json: String) =
+        if (!nonFinite) super.signOfJson(json) else shared(json) { (x) -> "CASE WHEN ${isNaN(x)} THEN 0 ELSE ${super.signOfJson(x)} END" }
+
+    /**
+     * NaN rounded is NaN, as Neo4j gives it (liberation-data/drivine-cypher-spec#626), where a round of 0 by the same
+     * precision and mode is no null: a null precision or mode gives null, and one out of range fails, as for any number.
+     */
+    override fun infinitiesKept(value: Value, json: () -> String, round: (Value) -> Value.Json): Value.Json =
+        if (!nonFinite) round(value) else keptUnrounded(json(), round) { x -> isNaN(x) }
 
     /** Half toward +infinity, by Drivine's function as a mode rounds: half up above 0, half down below. */
     override fun roundWhole(number: String) = shared(number) { (n) ->

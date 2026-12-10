@@ -133,6 +133,19 @@ cases:
       - cypher: "RETURN localtime('12:00') / 2"
         error: "/ takes numbers or a duration, not a localtime, as in Neo4j."
 
+  - name: "isNaN() of a value that is no number"
+    description: "isNaN() takes a number, and Neo4j fails a text, a truth value, a list or a map the statement writes or a parameter gives (22N01) (#625)."
+    steps:
+      - cypher: "RETURN isNaN('a')"
+        error: "isNaN() takes a number, not a text, as in Neo4j."
+      - cypher: "RETURN isNaN(true)"
+        error: "isNaN() takes a number, not a truth value, as in Neo4j."
+      - cypher: "RETURN isNaN([1])"
+        error: "isNaN() takes a number, not a list, as in Neo4j."
+      - cypher: "RETURN isNaN($m)"
+        parameters: {m: {a: 1}}
+        error: "isNaN() takes a number, not a map, as in Neo4j."
+
   - name: "toBoolean() of a list, a map or a float"
     description: "toBoolean() takes a truth value, an integer or a text, and Neo4j refuses another kind it knows: of a list or a map it gave null, and of a float a truth value (liberation-data/drivine4j#420). Neo4j 2026.10.1 refuses each of these."
     steps:
@@ -1078,7 +1091,7 @@ cases:
         error: "An integer has no properties."
 
   - name: "Index of another kind"
-    description: "An item of a value the statement writes as no list or map, or a list's item or a map's entry by an index of a kind it isn't indexed by, is refused, as Neo4j refuses it. An index given as a parameter is of its value's kind, a list or a map among them, and so is a list given as one, as Neo4j refuses each when it plans the statement (#54)."
+    description: "An item of a value the statement writes as no list or map, or a list's item or a map's entry by an index of a kind it isn't indexed by, is refused, as Neo4j refuses it. An index given as a parameter is of its value's kind, a list or a map among them, and so is a list given as one, as Neo4j refuses each when it plans the statement (#54). So is a property of a node or a relationship, never a map, read by a truth value, a list, a map or a float the statement writes, and a list sliced by a bound that is a text, a truth value, a list or a map (drivine4j#566)."
     steps:
       - cypher: "WITH true AS list, 0 AS idx RETURN list[idx]"
         error: "A truth value is not a list or a map, and is indexed as one, as in Neo4j."
@@ -1117,6 +1130,39 @@ cases:
       - cypher: "RETURN $l[$i]"
         parameters: {l: [1, 2, 3], i: {a: 1}}
         error: "A list is indexed by an integer, not a map, as in Neo4j."
+      # The same of a node's property, a list or a single value but never a map, and of a slice's bound (drivine4j#566):
+      # Neo4j refuses each when it plans the statement, where the SQL stores gave null, an item or an empty list.
+      - cypher: "MATCH (n) RETURN n.tags[$i]"
+        parameters: {i: true}
+        error: "A property is indexed by an integer, not a truth value, as in Neo4j."
+      - cypher: "MATCH (n) RETURN n.tags[$i]"
+        parameters: {i: [1]}
+        error: "A property is indexed by an integer, not a list, as in Neo4j."
+      - cypher: "MATCH (n) RETURN n.tags[$i]"
+        parameters: {i: {a: 1}}
+        error: "A property is indexed by an integer, not a map, as in Neo4j."
+      - cypher: "MATCH (n) UNWIND [1.7] AS k RETURN n.tags[k]"
+        error: "A property is indexed by an integer, not a float, as in Neo4j."
+      - cypher: "MATCH (n) UNWIND [1.0] AS k RETURN n.tags[k]"
+        error: "A property is indexed by an integer, not a float, as in Neo4j."
+      - cypher: "MATCH (n) UNWIND [true] AS k RETURN n.tags[k]"
+        error: "A property is indexed by an integer, not a truth value, as in Neo4j."
+      - cypher: "MATCH (n) UNWIND [[1]] AS k RETURN n.tags[k]"
+        error: "A property is indexed by an integer, not a list, as in Neo4j."
+      - cypher: "MATCH (n) UNWIND [{a: 1}] AS k RETURN n.tags[k]"
+        error: "A property is indexed by an integer, not a map, as in Neo4j."
+      - cypher: "RETURN [1, 2, 3][$i..]"
+        parameters: {i: "1"}
+        error: "A list is sliced by integers, not a text, as in Neo4j."
+      - cypher: "RETURN [1, 2, 3][$i..]"
+        parameters: {i: true}
+        error: "A list is sliced by integers, not a truth value, as in Neo4j."
+      - cypher: "RETURN [1, 2, 3][$i..]"
+        parameters: {i: [1]}
+        error: "A list is sliced by integers, not a list, as in Neo4j."
+      - cypher: "RETURN [1, 2, 3][$i..]"
+        parameters: {i: {a: 1}}
+        error: "A list is sliced by integers, not a map, as in Neo4j."
 
   - name: "A text key of a property or of a temporal value"
     description: "A property of a node or a relationship is a list or a single value, never a map, and a temporal value is no map, node or relationship: Neo4j refuses a text key of either when it plans the statement, whatever the store holds and over no rows, where the SQL stores read the value's stored layout (#484). A key is a text where it is written, given as a parameter, or a variable a WITH binds to one or an UNWIND gives of a list written of them. Only a temporal value the statement makes is refused: of a coalesce() or an item unwound beside other kinds, only the row tells. A map's entry, a node's or a relationship's property read by a key, and properties() read by one, are read as before (writes.yaml, \"A key of a node, a relationship or a map is read, beside a property's text key refused\")."
