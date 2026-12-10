@@ -46,12 +46,19 @@ class NumberFunctionOfKindTest {
     }
 
     @Test
-    fun `a value a parameter or its key gives is refused by its kind`() {
+    fun `a value a parameter gives is refused by its kind`() {
         assertRefused("abs(\$p)", "abs() takes a number, not a text, as in Neo4j.", mapOf("p" to "a"))
         assertRefused("sqrt(\$p)", "sqrt() takes a number, not a list, as in Neo4j.", mapOf("p" to listOf(1L)))
         assertRefused("sign(\$p)", "sign() takes a number, not a truth value, as in Neo4j.", mapOf("p" to true))
         assertRefused("floor(\$p)", "floor() takes a number, not a map, as in Neo4j.", mapOf("p" to mapOf("a" to 1L)))
-        assertRefused("ceil(\$m.k)", "ceil() takes a number, not a text, as in Neo4j.", mapOf("m" to mapOf("k" to "a")))
+    }
+
+    /** Neo4j types a parameter's key only as a row reads it: over no rows it gives none, and fails a row as it runs. */
+    @Test
+    fun `a value a parameter's key gives still compiles`() {
+        statements("ceil(\$m.k)").forEach { compiles(it, mapOf("m" to mapOf("k" to "a"))) }
+        compiles("MATCH (n:Nothing) RETURN abs(\$m.k)", mapOf("m" to mapOf("k" to "a")))
+        statements("round(2.5, \$m.k)").forEach { compiles(it, mapOf("m" to mapOf("k" to listOf(1L)))) }
     }
 
     @Test
@@ -95,6 +102,8 @@ class NumberFunctionOfKindTest {
         statements("abs(\$p)").forEach { compiles(it, mapOf("p" to 3L)) }
         statements("abs(\$p)").forEach { compiles(it, mapOf("p" to 2.5)) }
         statements("abs(\$p)").forEach { compiles(it, mapOf("p" to null)) }
+        statements("abs(coalesce(date('2020-01-01'), 1))").forEach { compiles(it) }
+        // Neo4j refuses a CASE of texts as it plans the statement; the compiler leaves its kind open, so it still compiles here.
         listOf(
             "MATCH (n) RETURN abs(n.x)", "MATCH (n) SET n.v = abs(n.x)", "MATCH (n) RETURN abs(CASE WHEN n.x THEN 'a' END)",
             "MATCH (n) SET n.v = abs(CASE WHEN n.x THEN 'a' END)", "UNWIND \$l AS x RETURN abs(x)", "MATCH (n) RETURN round(n.x, 0, 'UP')",
