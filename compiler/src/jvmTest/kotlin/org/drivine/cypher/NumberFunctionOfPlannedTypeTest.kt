@@ -120,6 +120,12 @@ class NumberFunctionOfPlannedTypeTest {
         assertRefused("abs() takes a number, not a local time, as in Neo4j.", "RETURN abs(localtime())")
         assertRefused("abs() takes a number, not a duration, as in Neo4j.", "RETURN abs(duration.inDays(date(), date()))")
         assertRefused("abs() takes a number, not a date, as in Neo4j.", "RETURN abs(\$d)")
+        // collect() keeps its value's type, a map's entries too, as a CASE of maps of one type does.
+        assertRefused(
+            "abs() takes a number, not a text, as in Neo4j.",
+            "RETURN abs(collect({a: 'a'})[0].a)", "RETURN abs(CASE WHEN n.x THEN {a: 'a'} ELSE {a: 'a'} END.a)",
+            "WITH {a: 'a'} AS m, count(*) AS c RETURN abs(m.a)", "WITH {a: 'a'} AS m RETURN abs(m['a'])",
+        )
     }
 
     @Test
@@ -133,6 +139,33 @@ class NumberFunctionOfPlannedTypeTest {
             "CALL { RETURN 'a' AS s UNION RETURN 1 AS s } RETURN abs(s)", "RETURN abs(['a', 1][0])", "RETURN abs(date().year)",
             "RETURN abs(reverse(n.x))", "RETURN abs(range(1, 2)[0])", "RETURN abs(\$lm[0])", "RETURN abs(\$m.k)",
             "RETURN abs(COUNT { MATCH (m) })", "WITH 'a' AS s RETURN toInteger(s)", "WITH 'a' AS s RETURN toFloat(s)",
+            // An item of a list written is a map of no type of its entries, and of no type where they are of several.
+            "UNWIND [{a: 'x'}] AS r RETURN abs(r.a)", "RETURN abs([{a: 'x'}][0].a)", "WITH [{a: 'a'}] AS l RETURN abs(l[0].a)",
+            "UNWIND ['a', true] AS x RETURN abs(x)", "RETURN abs(['a', true][0])",
         )
+        // A list given is of texts where each item is one, and else of items of any type.
+        mapOf(
+            "ld" to listOf(java.time.LocalDate.of(2020, 1, 1)), "lb" to listOf(true), "lmix" to listOf("a", true), "lnull" to listOf("a", null),
+        ).forEach { (name, value) -> compilers.forEach { it.compile("UNWIND \$$name AS x RETURN abs(x)", mapOf(name to value)) } }
+    }
+
+    /**
+     * Each measured on Neo4j 2026.10 as the others are. A variable bound again, by a comprehension, a
+     * `reduce()`, an `UNWIND` or a `WITH`, is of what binds it now, not of the type it had; one a `CALL`'s brackets import keeps
+     * its type after a `WITH` within; `NOT` and `IS NULL` give a truth value; and a text or a list added to a number stays one.
+     */
+    @Test
+    fun `a variable bound again is of what binds it now, and one a CALL imports keeps its type past a WITH within`() {
+        compiles(
+            "WITH n, 'a' AS x RETURN [x IN n.l | abs(x)]", "WITH n, 'a' AS x RETURN any(x IN n.l WHERE abs(x) > 0)",
+            "WITH n, 'a' AS x RETURN reduce(a = 0, x IN n.l | a + abs(x))", "WITH n, 'a' AS s WITH n UNWIND n.l AS s RETURN abs(s)",
+            "WITH n, 'a' AS s WITH n, n.x AS s RETURN abs(s)",
+        )
+        assertRefused(
+            "abs() takes a number, not a text, as in Neo4j.",
+            "WITH 'a' AS s CALL (s) { WITH 1 AS x RETURN abs(s) AS v } RETURN v", "WITH n, 1 AS s WITH n, 'a' AS s RETURN abs(s)",
+        )
+        assertRefused("abs() takes a number, not a truth value, as in Neo4j.", "RETURN abs(NOT n.x)", "RETURN abs(n.x IS NULL)")
+        assertRefused("abs() takes a number, not a text or a list, as in Neo4j.", "RETURN abs('a' + n.x + 1)")
     }
 }

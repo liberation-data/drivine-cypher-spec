@@ -1257,8 +1257,8 @@ internal class VariableKinds(
     /**
      * The [Planned] type of [expression] over [scope], as Neo4j 2026.10 types it when it plans the statement (each form measured,
      * liberation-data/drivine-cypher-spec#632); null where Neo4j types it as any value, as a property, a parameter's key, a
-     * null written, arithmetic with any of them, a `CASE` or a `coalesce()` of values of two types, and a function not named
-     * here. A parameter is of its value's type, as the statement is compiled for each call ([given]).
+     * null written, arithmetic with any of them, a `CASE` or a `coalesce()` of a number and a value of another type, and a
+     * function not named here. A parameter is of its value's type, as the statement is compiled for each call ([given]).
      */
     private fun planned(expression: Expression, scope: Scope): Planned? = when (expression) {
         is Expression.Literal -> when (expression.value) {
@@ -1275,7 +1275,7 @@ internal class VariableKinds(
             Kind.PATH -> Planned(Type.PATH)
             else -> null
         }
-        is Expression.ListLiteral -> Planned(Type.LIST, joined(expression.items.map { planned(it, scope) }))
+        is Expression.ListLiteral -> Planned(Type.LIST, items(expression.items.map { planned(it, scope) }))
         is Expression.MapLiteral -> Planned(Type.MAP, entries = expression.entries.associate { (key, value) -> key to planned(value, scope) })
         is Expression.MapProjection -> Planned(Type.MAP)
         is Expression.ListComprehension -> Planned(
@@ -1326,6 +1326,14 @@ internal class VariableKinds(
             else -> union(all)
         }
     }
+
+    /**
+     * The type of the items of a list written of values of [types], as Neo4j types it: the one type they share, but a map of no
+     * type of its entries, and none where they are of several (`['a', true][0]` is any value), as `abs([{a: 'x'}][0].a)` and
+     * `abs(['a', true][0])` run on Neo4j, where `abs(collect({a: 'x'})[0].a)` is refused (measured).
+     */
+    private fun items(types: List<Planned?>): Planned? =
+        joined(types.map { type -> type?.takeIf { it.type == Type.MAP }?.let { Planned(Type.MAP) } ?: type })?.takeIf { it.type != Type.UNION }
 
     /** A [Type.UNION] of [types], none a number. */
     private fun union(types: Set<Type>) = Planned(Type.UNION, union = types)
@@ -1415,15 +1423,15 @@ internal class VariableKinds(
     }
 
     /**
-     * The [Planned] type of a parameter given [value], null of null: a list's with the type of its items where they share one,
-     * a number, a text, a truth value or a temporal value, as Neo4j types `$l[0]` of a list of texts, but any value of a map
-     * or a list (`$l[0]` of `[{k: 1}]`, measured).
+     * The [Planned] type of a parameter given [value], null of null. A list's items are texts where each is one, and else of any
+     * type: Neo4j refuses `UNWIND $l AS x RETURN abs(x)` of `['a']`, but runs it of a list of temporal values, of truth values,
+     * of maps, or of texts beside another value or a null (measured).
      */
     private fun givenType(value: Any?): Planned? = Temporal.ofValue(value)?.let { Planned(Type.of(it)) } ?: when (value) {
         is String -> Planned(Type.TEXT)
         is Boolean -> Planned(Type.BOOLEAN)
         is Number -> Planned(Type.NUMBER)
-        is List<*> -> Planned(Type.LIST, joined(value.map { item -> givenType(item)?.takeIf { it.type != Type.LIST && it.type != Type.MAP } }))
+        is List<*> -> Planned(Type.LIST, Planned(Type.TEXT).takeIf { value.isNotEmpty() && value.all { it is String } })
         is Map<*, *> -> Planned(Type.MAP)
         else -> null
     }
