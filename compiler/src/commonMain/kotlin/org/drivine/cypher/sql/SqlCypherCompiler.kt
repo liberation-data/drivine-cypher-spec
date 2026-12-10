@@ -9904,8 +9904,8 @@ abstract class SqlCypherCompiler(
          * another kind the statement knows, as Neo4j refuses it when it plans the statement, in a read as in a write, where the
          * SQL stores gave null (drivine-cypher-spec#607): a node, a relationship, a path or a list of them, a truth value a
          * condition makes, a temporal value a temporal function makes, or a text, a truth value, a list or a map that is never
-         * null ([neverNull]), but for a parameter's key. One a CASE, a variable, a property or a parameter's key gives is compiled
-         * as before, as is null written.
+         * null ([neverNull]), but for a parameter's key. One whose kind is left open, as a CASE's, a variable's or a property's, and
+         * one a parameter's key gives, are compiled as before, as is null written.
          */
         private fun numberArguments(function: Expression.Function, arguments: List<Value>) {
             val name = function.name.lowercase()
