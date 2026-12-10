@@ -1233,8 +1233,8 @@ cases:
         only: [sql]
         cypher: "UNWIND [0, 1] AS i WITH [{a: 1}, [5, 6]] AS l, i RETURN l[i][i]"
         rows: [null, 6]
-      - note: "So is a text so taken, where Oracle's lax JSON path gave the text itself."
-        only: [sql]
+      - note: "So is a text so taken, where Oracle's lax JSON path gave the text itself. Postgres still gives the text (liberation-data/drivine-cypher-spec#644)."
+        only: [oracle, sqlite]
         cypher: "UNWIND [0, 1] AS i WITH ['ab', [5, 6]] AS l, i RETURN l[i][0]"
         rows: [null, 5]
 
