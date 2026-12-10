@@ -82,7 +82,7 @@ class StoreJsonTest {
         val got = answer("{\"storeStatements\": {\"store\": \"oracle\", \"graph\": \"g\"}}")["storedFunctions"]!!
         assertEquals(
             mapOf(
-                "nullsEqualStored" to "SELECT g_nulls_equal(JSON('[1]'), JSON('[1]')) FROM DUAL",
+                "nullsEqualStored" to "SELECT g_nulls_equal(JSON('[1]'), JSON('[1]')), g_text_float('1') FROM DUAL",
                 "eraStored" to "SELECT g_era('0000-01-01'), g_era_date('-0001-01-01'), g_temporal_key('date', '2024-01-01') FROM DUAL",
                 "temporalArithmeticStored" to "SELECT JSON_SERIALIZE(g_temporal_arith('+', JSON('{\"\$t\":\"date\",\"v\":\"2024-01-01\"}'), JSON('{\"\$t\":\"duration\",\"v\":\"P1D\"}'))), " +
                     "g_list_text(JSON('[1]')) FROM DUAL",
