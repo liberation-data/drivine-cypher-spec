@@ -390,14 +390,14 @@ repairStatements:
         SELECT JSON_OBJECT('id' VALUE nid, 'labels' VALUE labels, 'props' VALUE TO_CLOB(JSON_SERIALIZE(props RETURNING CLOB EXTENDED)) RETURNING JSON) FROM drivine_node n
         WHERE (REGEXP_LIKE(JSON_SERIALIZE(n.props RETURNING CLOB), '"\$([^$"t]|t[^"]|")|"\$t":[^"]') OR JSON_EXISTS(n.props, '$."$t"')
             OR (JSON_EXISTS(n.labels, '$[*]?(@ == "Person")') AND JSON_EXISTS(n.props, '$."born"?(@.type() == "string")'))
-            OR (JSON_EXISTS(n.labels, '$[*]?(@ == "Reading")') AND JSON_EXISTS(n.props, '$."h"?(@.type() == "number")'))
+            OR (JSON_EXISTS(n.labels, '$[*]?(@ == "Reading")') AND JSON_EXISTS(n.props, '$."h"?(@.type() == "number" || @ == "NaN" || @ == "Infinity" || @ == "-Infinity")'))
             OR (JSON_EXISTS(n.labels, '$[*]?(@ == "File")') AND JSON_EXISTS(n.props, '$."a"?(@.type() == "string" || @ > 127)')))
           AND n.nid > $after ORDER BY nid FETCH FIRST $limit ROWS ONLY
       edges: |-
         SELECT JSON_OBJECT('id' VALUE eid, 'labels' VALUE JSON_ARRAY(type), 'props' VALUE TO_CLOB(JSON_SERIALIZE(props RETURNING CLOB EXTENDED)) RETURNING JSON) FROM drivine_edge n
         WHERE (REGEXP_LIKE(JSON_SERIALIZE(n.props RETURNING CLOB), '"\$([^$"t]|t[^"]|")|"\$t":[^"]') OR JSON_EXISTS(n.props, '$."$t"')
             OR (n.type = 'Person' AND JSON_EXISTS(n.props, '$."born"?(@.type() == "string")'))
-            OR (n.type = 'Reading' AND JSON_EXISTS(n.props, '$."h"?(@.type() == "number")'))
+            OR (n.type = 'Reading' AND JSON_EXISTS(n.props, '$."h"?(@.type() == "number" || @ == "NaN" || @ == "Infinity" || @ == "-Infinity")'))
             OR (n.type = 'File' AND JSON_EXISTS(n.props, '$."a"?(@.type() == "string" || @ > 127)')))
           AND n.eid > $after ORDER BY eid FETCH FIRST $limit ROWS ONLY
     update:
@@ -412,7 +412,7 @@ repairStatements:
         SELECT json_object('id', nid, 'labels', json(labels), 'props', props) FROM drivine_node n
         WHERE (EXISTS (SELECT 1 FROM json_tree(n.props) t WHERE t.key LIKE '$%' AND t.key NOT LIKE '$$%' AND NOT (t.key = '$t' AND t.parent <> 0 AND t.type = 'text' AND t.atom IN ('date', 'localtime', 'time', 'localdatetime', 'datetime', 'duration') AND EXISTS (SELECT 1 FROM json_tree(n.props) v WHERE v.parent = t.parent AND v.key = 'v' AND v.type = 'text')))
             OR (instr(n.labels, '"Person"') > 0 AND CASE json_type(n.props, '$."born"') WHEN 'array' THEN EXISTS (SELECT 1 FROM json_each(n.props, '$."born"') e WHERE e.type = 'text') WHEN 'object' THEN 0 ELSE EXISTS (SELECT 1 FROM json_each(n.props, '$."born"') e WHERE e.type = 'text') END)
-            OR (instr(n.labels, '"Reading"') > 0 AND CASE json_type(n.props, '$."h"') WHEN 'array' THEN EXISTS (SELECT 1 FROM json_each(n.props, '$."h"') e WHERE e.type = 'integer') WHEN 'object' THEN 0 ELSE EXISTS (SELECT 1 FROM json_each(n.props, '$."h"') e WHERE e.type = 'integer') END)
+            OR (instr(n.labels, '"Reading"') > 0 AND CASE json_type(n.props, '$."h"') WHEN 'array' THEN EXISTS (SELECT 1 FROM json_each(n.props, '$."h"') e WHERE (e.type = 'integer' OR (e.type = 'text' AND e.atom IN ('NaN', 'Infinity', '-Infinity')))) WHEN 'object' THEN 0 ELSE EXISTS (SELECT 1 FROM json_each(n.props, '$."h"') e WHERE (e.type = 'integer' OR (e.type = 'text' AND e.atom IN ('NaN', 'Infinity', '-Infinity')))) END)
             OR (instr(n.labels, '"File"') > 0 AND CASE json_type(n.props, '$."a"') WHEN 'array' THEN EXISTS (SELECT 1 FROM json_each(n.props, '$."a"') e WHERE (e.type = 'text' OR (e.type = 'integer' AND e.value > 127))) WHEN 'object' THEN 0 ELSE EXISTS (SELECT 1 FROM json_each(n.props, '$."a"') e WHERE (e.type = 'text' OR (e.type = 'integer' AND e.value > 127))) END))
           AND n.nid > $after ORDER BY nid LIMIT $limit
       edges: |-
@@ -420,7 +420,7 @@ repairStatements:
         SELECT json_object('id', eid, 'labels', json_array(type), 'props', props) FROM drivine_edge n
         WHERE (EXISTS (SELECT 1 FROM json_tree(n.props) t WHERE t.key LIKE '$%' AND t.key NOT LIKE '$$%' AND NOT (t.key = '$t' AND t.parent <> 0 AND t.type = 'text' AND t.atom IN ('date', 'localtime', 'time', 'localdatetime', 'datetime', 'duration') AND EXISTS (SELECT 1 FROM json_tree(n.props) v WHERE v.parent = t.parent AND v.key = 'v' AND v.type = 'text')))
             OR (n.type = 'Person' AND CASE json_type(n.props, '$."born"') WHEN 'array' THEN EXISTS (SELECT 1 FROM json_each(n.props, '$."born"') e WHERE e.type = 'text') WHEN 'object' THEN 0 ELSE EXISTS (SELECT 1 FROM json_each(n.props, '$."born"') e WHERE e.type = 'text') END)
-            OR (n.type = 'Reading' AND CASE json_type(n.props, '$."h"') WHEN 'array' THEN EXISTS (SELECT 1 FROM json_each(n.props, '$."h"') e WHERE e.type = 'integer') WHEN 'object' THEN 0 ELSE EXISTS (SELECT 1 FROM json_each(n.props, '$."h"') e WHERE e.type = 'integer') END)
+            OR (n.type = 'Reading' AND CASE json_type(n.props, '$."h"') WHEN 'array' THEN EXISTS (SELECT 1 FROM json_each(n.props, '$."h"') e WHERE (e.type = 'integer' OR (e.type = 'text' AND e.atom IN ('NaN', 'Infinity', '-Infinity')))) WHEN 'object' THEN 0 ELSE EXISTS (SELECT 1 FROM json_each(n.props, '$."h"') e WHERE (e.type = 'integer' OR (e.type = 'text' AND e.atom IN ('NaN', 'Infinity', '-Infinity')))) END)
             OR (n.type = 'File' AND CASE json_type(n.props, '$."a"') WHEN 'array' THEN EXISTS (SELECT 1 FROM json_each(n.props, '$."a"') e WHERE (e.type = 'text' OR (e.type = 'integer' AND e.value > 127))) WHEN 'object' THEN 0 ELSE EXISTS (SELECT 1 FROM json_each(n.props, '$."a"') e WHERE (e.type = 'text' OR (e.type = 'integer' AND e.value > 127))) END))
           AND n.eid > $after ORDER BY eid LIMIT $limit
     update:
