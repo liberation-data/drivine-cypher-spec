@@ -67,6 +67,14 @@ class NonFiniteMathTest {
     }
 
     @Test
+    fun `the angles atan2() gives where one number is an infinity are Java's Math's`() {
+        val sql = OracleCypherCompiler("g").compile("MATCH (n:A) RETURN atan2(n.x, n.y)").sql
+        val infinities = listOf(Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)
+        val pairs = infinities.flatMap { a -> listOf(a to 1.0, a to -1.0, 1.0 to a, -1.0 to a, a to Double.POSITIVE_INFINITY, a to Double.NEGATIVE_INFINITY) }
+        for ((y, x) in pairs) assertTrue("TO_BINARY_DOUBLE('${Math.atan2(y, x)}')" in sql, "atan2($y, $x) = ${Math.atan2(y, x)}")
+    }
+
+    @Test
     fun `Postgres compiles no test of NaN or an infinity where the statement is given and works out none`() {
         val postgres = PostgresCypherCompiler("g")
         assertFalse("'Infinity'" in postgres.compile("MATCH (n:A) RETURN [floor(n.x), sqrt(n.x), atan2(n.x, n.y)]").sql)
