@@ -83,6 +83,10 @@ class NumberFunctionOfKindTest {
         assertRefused("abs(date('2020-01-01'))", "abs() takes a number, not a date, as in Neo4j.")
         assertRefused("sign(duration('P1D'))", "sign() takes a number, not a duration, as in Neo4j.")
         assertRefused("floor(datetime.truncate('day', datetime('2020-01-01T10:00Z')))", "floor() takes a number, not a datetime, as in Neo4j.")
+        assertRefused("ceil(localtime('12:00'))", "ceil() takes a number, not a local time, as in Neo4j.")
+        assertRefused("sqrt(localdatetime.truncate('day', localdatetime('2020-01-01T10:00')))", "sqrt() takes a number, not a local datetime, as in Neo4j.")
+        assertRefused("exp(time('12:00Z'))", "exp() takes a number, not a time, as in Neo4j.")
+        assertRefused("log(duration.between(date('2020-01-01'), date('2020-02-01')))", "log() takes a number, not a duration, as in Neo4j.")
     }
 
     @Test
@@ -94,6 +98,28 @@ class NumberFunctionOfKindTest {
             val name = cypher.substringAfter("RETURN ").substringAfter("= ").substringBefore('(')
             refused(cypher).forEach { assertEquals("$name() takes a number, not $noun, as in Neo4j.", it, cypher) }
         }
+    }
+
+    /** Neo4j refuses it as it plans the statement wherever it is written: in a clause, a comprehension, a subquery or a branch. */
+    @Test
+    fun `a value of another kind is refused in each clause and subquery`() {
+        listOf(
+            "MATCH (n) WHERE abs('a') > 1 RETURN n", "OPTIONAL MATCH (n) WHERE abs('a') > 1 RETURN n", "MATCH (n) RETURN n ORDER BY abs('a')",
+            "MATCH (n) RETURN [(n)-->(m) | abs('a')]", "RETURN [x IN [1] | abs('a')]", "RETURN all(x IN [1] WHERE abs('a') > 0)",
+            "MATCH (n) WHERE EXISTS { MATCH (n)-->(m) WHERE abs('a') > 1 } RETURN n", "MATCH (n) RETURN COUNT { MATCH (n)-->(m) WHERE abs('a') > 1 }",
+            "CALL { RETURN abs('a') AS v } RETURN v", "RETURN 1 AS v UNION RETURN abs('a') AS v", "MERGE (:T {v: abs('a')})",
+        ).forEach { cypher -> refused(cypher).forEach { assertEquals("abs() takes a number, not a text, as in Neo4j.", it, cypher) } }
+    }
+
+    @Test
+    fun `a function of numbers given another refuses the inner one first`() {
+        assertRefused("round(sqrt('a'))", "sqrt() takes a number, not a text, as in Neo4j.")
+        assertRefused("abs(abs([1]))", "abs() takes a number, not a list, as in Neo4j.")
+    }
+
+    @Test
+    fun `an aggregate of numbers still compiles`() {
+        listOf("abs(sum(n.x))", "abs(count(*))", "sqrt(avg(n.x))", "round(max(n.x), 1)").forEach { compiles("MATCH (n) RETURN $it") }
     }
 
     @Test

@@ -9920,8 +9920,8 @@ abstract class SqlCypherCompiler(
                     is Value.Bool -> "a truth value"
                     is Value.Json -> when {
                         truthTyped(value) -> "a truth value"
-                        value.temporal != null && written is Expression.Function && written.name.substringBefore('.').lowercase() in TEMPORAL_KINDS ->
-                            "a ${value.temporal.function}"
+                        value.temporal != null && written is Expression.Function && Temporal.ofFunction(written.name.lowercase().substringBefore('.')) != null ->
+                            TEMPORAL_NOUNS.getValue(value.temporal).replaceFirstChar(Char::lowercase)
                         // Neo4j types a parameter's key only as a row reads it, and fails it as it runs, not as it plans: compiled as before.
                         written is Expression.Property -> null
                         else -> givenKindOf(written, value)?.takeIf { it != Value.Known.INTEGER && it != Value.Known.FLOAT && neverNull(written) }?.noun
@@ -11498,9 +11498,6 @@ abstract class SqlCypherCompiler(
          * ([numberArguments]): `round()`'s first two arguments, its mode aside, and each of the others'.
          */
         val NUMBER_ARGUMENTS = MATH_FUNCTIONS + setOf("abs", "sign", "round", "floor", "ceil", "atan2")
-
-        /** The temporal kinds as their functions name them, `date` of `date.truncate()`: a function of one makes a value of it, as Neo4j types it. */
-        val TEMPORAL_KINDS = Temporal.entries.map { it.function }.toSet()
 
         /** The functions whose value is a number, or null: no temporal value, which `temporalRefused` need not test for. */
         val NUMBER_FUNCTIONS = FLOAT_FUNCTIONS + setOf("count", "size", "length", "tointeger", "tointegerornull", "abs", "sign", "timestamp")
