@@ -3,6 +3,7 @@ package org.drivine.cypher.sql
 import org.drivine.cypher.CompilerException
 import org.drivine.cypher.ast.Clause
 import org.drivine.cypher.ast.Expression
+import org.drivine.cypher.ast.Expression.Binary.Operator
 import org.drivine.cypher.ast.Pattern
 import org.drivine.cypher.ast.Projection
 import org.drivine.cypher.ast.Query
@@ -28,11 +29,19 @@ import org.drivine.cypher.ast.SetItem
  * that does not. [textGiven] is whether the statement's parameter of a name is given a text, so a key given as one is
  * known to be a text ([textKey]). [noMapGiven] is what the parameter of a name is given as, in words, where that is no map and
  * not null, so that `SET n = $p` of it is refused ([noMap]).
+ *
+ * Apart from the kinds, each value's [Planned] type is worked out as Neo4j types it when it plans the statement, for one test
+ * alone: a function of numbers ([takesNumbers]) of a value Neo4j types as no number is refused, as Neo4j refuses it, where the
+ * SQL stores gave null (liberation-data/drivine-cypher-spec#632; see [numbers]). [given] is the value the statement's parameter
+ * of a name is given, typed by it as the statement is compiled for each call, and [temporalNoun] names a temporal value of a kind.
  */
 internal class VariableKinds(
     private val aggregates: (Expression) -> Boolean,
     private val textGiven: (String) -> Boolean = { false },
     private val noMapGiven: (String) -> String? = { null },
+    private val given: (String) -> Any? = { null },
+    private val takesNumbers: (Expression.Function) -> Boolean = { false },
+    private val temporalNoun: (Temporal) -> String = { "a temporal value" },
 ) {
 
     /** A kind of variable: see [VariableKinds]. [noun] names a variable of it, as a message does; a value's kind is named as in [Value.Known]. */
@@ -91,14 +100,20 @@ internal class VariableKinds(
         var horizon: Set<String>? = null,
         val hidden: MutableSet<String> = LinkedHashSet(),
         val outer: MutableSet<String> = LinkedHashSet(),
+        /** The [Planned] type of each variable Neo4j types as narrower than any value, by name; a variable not here is of any. */
+        val planned: MutableMap<String, Planned> = LinkedHashMap(),
     ) {
-        fun copy() = Scope(LinkedHashMap(kinds), LinkedHashSet(dropped), LinkedHashSet(shadowing), horizon, LinkedHashSet(hidden), LinkedHashSet(outer))
+        fun copy() = Scope(LinkedHashMap(kinds), LinkedHashSet(dropped), LinkedHashSet(shadowing), horizon, LinkedHashSet(hidden), LinkedHashSet(outer), LinkedHashMap(planned))
+
+        /** A copy, with [name] bound within an expression, as a comprehension's variable, of any kind, and of the [Planned] type [type]. */
+        fun binding(name: String, type: Planned?) = binding(name).also { scope -> type?.let { scope.planned[name] = it } }
 
         /** A copy, with [names] bound within an expression, as a comprehension's variable, of any kind. */
         fun binding(vararg names: String) = copy().also { scope -> names.forEach { scope[it] = Kind.ANY } }
         operator fun get(name: String) = kinds[name]
         operator fun set(name: String, kind: Kind) {
             kinds[name] = kind
+            planned -= name
             dropped -= name
             shadowing -= name
             hidden -= name
@@ -127,7 +142,7 @@ internal class VariableKinds(
     private var inaccessible: CompilerException? = null
 
     /** [query]'s variables, from those of [outer] it reads: what each part of it returns. */
-    private fun query(query: Query, outer: Scope): List<Map<String, Kind>> {
+    private fun query(query: Query, outer: Scope): List<Scope> {
         // Those of [outer] stay in scope after each WITH within, as Neo4j has a subquery read them, but those a WITH outside drops.
         val kept = outer.kinds.filterKeys { name -> name !in outer.dropped }
         // Within a horizon, what [outer] reads joins it, but what a CALL (*) hides, as Neo4j reads a CALL's brackets as of where the subquery is (drivine4j#681).
@@ -147,9 +162,9 @@ internal class VariableKinds(
      */
     private fun clauses(
         clauses: List<Clause>, scope: Scope, foreach: Boolean = false, kept: Map<String, Kind> = emptyMap(), returning: Boolean = false,
-    ): Map<String, Kind> {
+    ): Scope {
         var current = scope
-        var returned = emptyMap<String, Kind>()
+        var returned = Scope()
         for (clause in clauses) {
             when (clause) {
                 is Clause.Match -> {
@@ -161,6 +176,7 @@ internal class VariableKinds(
                     valued(clause.list, condition = false)
                     rebinding(clause.variable, current.shadowing)
                     if (clause.variable !in current.shadowing && current[clause.variable] != null && clause.variable !in current.dropped) throw redeclared(clause.variable)
+                    val item = itemOf(clause.list, current)
                     current[clause.variable] = (clause.list as? Expression.ListLiteral)?.items
                         ?.takeIf { items -> items.isNotEmpty() && items.all { it is Expression.MapLiteral || it is Expression.MapProjection } }
                         ?.let { Kind.SIZED_MAP }
@@ -171,19 +187,25 @@ internal class VariableKinds(
                                 else -> null
                             }
                         } ?: Kind.ANY
+                    item?.let { current.planned[clause.variable] = it }
                 }
                 is Clause.With -> {
                     // An item that passes a variable on as it is, WITH m1, binds nothing again.
                     clause.projection.items.forEach { if ((it.expression as? Expression.Variable)?.name != it.name) rebinding(it.name, current.shadowing) }
                     current = projected(clause.projection, current, clause.where, kept.keys).also { next ->
                         // Into its kinds alone, so one an outer WITH's WHERE still reads, kept in a subquery of an order there, stays shadowing (drivine4j#681).
-                        kept.forEach { (name, kind) -> if (next[name] == null) next.kinds[name] = kind }
+                        kept.forEach { (name, kind) ->
+                            if (next[name] == null) {
+                                next.kinds[name] = kind
+                                current.planned[name]?.let { next.planned[name] = it }
+                            }
+                        }
                     }
                 }
                 is Clause.Return -> {
                     // EXISTS { RETURN 'x' AS m1 } binds m1 again, as Neo4j has it (drivine4j#819).
                     if (returning) clause.projection.items.forEach { if ((it.expression as? Expression.Variable)?.name != it.name) rebinding(it.name, current.shadowing) }
-                    returned = projected(clause.projection, current, null, kept.keys).kinds
+                    returned = projected(clause.projection, current, null, kept.keys)
                 }
                 is Clause.Create -> {
                     val made = mutableSetOf<String>()
@@ -213,11 +235,15 @@ internal class VariableKinds(
                     valued(clause.list, condition = false)
                     val inner = current.copy()
                     inner[clause.variable] = Kind.ANY
+                    itemOf(clause.list, current)?.let { inner.planned[clause.variable] = it }
                     clauses(clause.clauses, inner, foreach = true)
                 }
-                is Clause.Call -> called(clause, current).forEach { (name, kind) ->
-                    rebinding(name, current.shadowing + current.outer)
-                    current[name] = kind
+                is Clause.Call -> called(clause, current).let { (kinds, planned) ->
+                    kinds.forEach { (name, kind) ->
+                        rebinding(name, current.shadowing + current.outer)
+                        current[name] = kind
+                        planned[name]?.let { current.planned[name] = it }
+                    }
                 }
             }
         }
@@ -227,9 +253,10 @@ internal class VariableKinds(
     /**
      * What [call] returns, of the kinds each of its queries returns, read from the row [scope] holds: only a variable its
      * brackets import, `CALL (a) { … }` or `CALL (*) { … }`, or where it has none its leading `WITH` imports as it is, or
-     * with `*`, of the kind it is; any other of the row is a new variable there, as in Neo4j.
+     * with `*`, of the kind it is; any other of the row is a new variable there, as in Neo4j. With the kinds, the [Planned] type
+     * of each that every query returns as one.
      */
-    private fun called(call: Clause.Call, scope: Scope): Map<String, Kind> {
+    private fun called(call: Clause.Call, scope: Scope): Pair<Map<String, Kind>, Map<String, Planned>> {
         // In the WHERE or the order of a projection that groups, Neo4j reads the brackets as of that projection (drivine4j#681).
         scope.horizon?.let { horizon ->
             call.imports?.firstOrNull { it !in horizon }?.let {
@@ -251,12 +278,33 @@ internal class VariableKinds(
             val bracketed = call.imports != null || call.importsAll
             if (bracketed && !call.procedure) shadowing += imported - dropped
             val outer = LinkedHashSet(scope.outer).apply { addAll(scope.shadowing) }
-            clauses(clauses, Scope(inner, dropped, shadowing, scope.horizon, hidden, outer), kept = if (bracketed) inner.filterKeys { it !in dropped } else emptyMap())
+            val planned = scope.planned.filterTo(LinkedHashMap()) { (name, _) -> name in imported }
+            clauses(clauses, Scope(inner, dropped, shadowing, scope.horizon, hidden, outer, planned), kept = if (bracketed) inner.filterKeys { it !in dropped } else emptyMap())
         }
-        return parts.first().mapValues { (name, kind) -> if (parts.all { it[name] == kind }) kind else Kind.ANY }
+        return parts.first().kinds.mapValues { (name, kind) -> if (parts.all { it[name] == kind }) kind else Kind.ANY } to
+            parts.first().planned.filter { (name, type) -> parts.all { it.planned[name] == type } }
     }
 
     companion object {
+        /**
+         * The refusal of [function], a function of numbers, of a value Neo4j types as [noun] when it plans the statement: `abs()
+         * takes a number, not a text, as in Neo4j.` (liberation-data/drivine-cypher-spec#607, #632).
+         */
+        fun numberRefusal(function: Expression.Function, noun: String): CompilerException {
+            val name = function.name.lowercase()
+            val takes = if (name == "atan2" || name == "round" && function.arguments.size > 1) "numbers" else "a number"
+            return CompilerException("${function.name}() takes $takes, not $noun, as in Neo4j.")
+        }
+
+        /** Functions whose value Neo4j types as a text ([planned]). */
+        private val TEXT_FUNCTIONS = setOf(
+            "tostring", "tostringornull", "toupper", "tolower", "upper", "lower", "trim", "ltrim", "rtrim", "btrim", "replace",
+            "substring", "left", "right", "type", "elementid", "randomuuid", "normalize", "valuetype",
+        )
+
+        /** Functions whose value Neo4j types as a truth value ([planned]). */
+        private val BOOLEAN_FUNCTIONS = setOf("toboolean", "tobooleanornull", "isempty", "isnan", "exists")
+
         /** How a refusal of a value that all of a node's or a relationship's properties are set from starts ([noMap]): `SqlCypherCompiler.NO_MAP`'s words. */
         const val NO_MAP = "All the properties of a node or a relationship are set from a map, a node or a relationship"
 
@@ -327,7 +375,11 @@ internal class VariableKinds(
         // What a WITH outside drops stays dropped after a subquery's own WITH, but for an item that names it again.
         // The clauses after it are within whatever projection [scope] is within, as it is.
         val next = if (projection.star) scope.copy() else Scope(dropped = LinkedHashSet(scope.dropped), shadowing = LinkedHashSet(scope.shadowing), horizon = scope.horizon, hidden = LinkedHashSet(scope.hidden), outer = LinkedHashSet(scope.outer))
-        projection.items.forEach { next[it.name] = kindOf(it.expression, scope) }
+        val types = projection.items.associate { it.name to planned(it.expression, scope) }
+        projection.items.forEach { item ->
+            next[item.name] = kindOf(item.expression, scope)
+            types[item.name]?.let { next.planned[item.name] = it }
+        }
         // An item that passes a name from outside the subquery on as it is, WITH m1, keeps it from outside, so it is bound again no more after (drivine4j#819).
         projection.items.forEach { if ((it.expression as? Expression.Variable)?.name == it.name && it.name in scope.shadowing) next.shadowing += it.name }
         val groups = projection.distinct || projection.items.any { aggregates(it.expression) }
@@ -336,14 +388,14 @@ internal class VariableKinds(
         val horizon = if (!groups) scope.horizon else (next.kinds.keys + kept).toSet()
         // What an outer WITH's WHERE reads that it drops stays shadowing in a subquery's order, as in its WHERE, and what a
         // WITH outside dropped stays dropped there, as after it.
-        val reading = Scope(scope.kinds.mapValuesTo(LinkedHashMap()) { Kind.ANY }.apply { putAll(next.kinds) }, LinkedHashSet(next.dropped), LinkedHashSet(next.shadowing), horizon, LinkedHashSet(next.hidden), LinkedHashSet(next.outer))
+        val reading = Scope(scope.kinds.mapValuesTo(LinkedHashMap()) { Kind.ANY }.apply { putAll(next.kinds) }, LinkedHashSet(next.dropped), LinkedHashSet(next.shadowing), horizon, LinkedHashSet(next.hidden), LinkedHashSet(next.outer), LinkedHashMap(next.planned))
         where?.let {
             val dropped = scope.kinds.keys.filterTo(LinkedHashSet(next.dropped)) { name -> next[name] == null && name !in kept }
             // Not one a WITH before had dropped already, which Neo4j reads here no more than there.
             val shadowing = if (groups) LinkedHashSet(next.shadowing) else dropped.filterTo(LinkedHashSet(next.shadowing)) { it !in scope.dropped }
-            expression(it, Scope(LinkedHashMap(reading.kinds), dropped, shadowing, horizon, LinkedHashSet(next.hidden), LinkedHashSet(next.outer)))
+            expression(it, Scope(LinkedHashMap(reading.kinds), dropped, shadowing, horizon, LinkedHashSet(next.hidden), LinkedHashSet(next.outer), LinkedHashMap(next.planned)))
         }
-        val items = Scope(scope.kinds.filterKeys { it in kept }.mapValuesTo(LinkedHashMap()) { Kind.ANY }.apply { putAll(next.kinds) }, LinkedHashSet(next.dropped), LinkedHashSet(next.shadowing), horizon, LinkedHashSet(next.hidden), LinkedHashSet(next.outer))
+        val items = Scope(scope.kinds.filterKeys { it in kept }.mapValuesTo(LinkedHashMap()) { Kind.ANY }.apply { putAll(next.kinds) }, LinkedHashSet(next.dropped), LinkedHashSet(next.shadowing), horizon, LinkedHashSet(next.hidden), LinkedHashSet(next.outer), LinkedHashMap(next.planned))
         // Read first, so a pattern that names a variable the order can't read is refused for that (42N29), before as a value (42I34), as Neo4j does.
         projection.orderBy.forEach {
             expression(it.expression, if (groups && !aggregates(it.expression)) items.copy() else reading)
@@ -970,12 +1022,12 @@ internal class VariableKinds(
             }
             is Expression.ListComprehension -> {
                 expression(expression.list, scope)
-                val inner = scope.binding(expression.variable)
+                val inner = scope.binding(expression.variable, itemOf(expression.list, scope))
                 listOfNotNull(expression.where, expression.projection).forEach { expression(it, inner) }
             }
             is Expression.Quantifier -> {
                 expression(expression.list, scope)
-                val inner = scope.binding(expression.variable)
+                val inner = scope.binding(expression.variable, itemOf(expression.list, scope))
                 expression.where?.let { expression(it, inner) }
             }
             is Expression.Reduce -> {
@@ -1140,6 +1192,7 @@ internal class VariableKinds(
      * names a new variable is refused for that first, as Neo4j does.
      */
     private fun function(function: Expression.Function, scope: Scope) {
+        numbers(function, scope)
         if (!function.name.equals("size", ignoreCase = true)) return
         val argument = function.arguments.singleOrNull() ?: return
         if (argument is Expression.PatternPredicate) {
@@ -1149,5 +1202,229 @@ internal class VariableKinds(
         if (kind == Kind.PATH) throw CompilerException("size() takes a list or a text, not a path, as in Neo4j: length() takes a path.")
         if (kind == Kind.MAP || kind == Kind.SIZED_MAP) throw CompilerException("size() takes a list or a text, not a map, as in Neo4j.")
         if (kind == Kind.NODE || kind == Kind.RELATIONSHIP) throw CompilerException("size() takes a list or a text, not ${kind.noun}, as in Neo4j.")
+    }
+
+    /**
+     * Refuses [function], a function of numbers ([takesNumbers]), where its value or its precision (`round()`'s first two, both
+     * of `atan2()`'s) is of a [Planned] type that is no number, as Neo4j refuses it when it plans the statement, in a read as in a
+     * write, of no row too (liberation-data/drivine-cypher-spec#632): `WITH 'a' AS s RETURN abs(s)`, `abs(toString(1))`,
+     * `abs(CASE WHEN n.x THEN 'a' END)`, `abs(n.name + 'x')`. The SQL stores gave null, where the row was read. A value Neo4j
+     * types as any value, as a property, or a parameter's key, is compiled as before, and a statement that writes tests it as
+     * it runs (#607).
+     */
+    private fun numbers(function: Expression.Function, scope: Scope) {
+        if (!takesNumbers(function)) return
+        function.arguments.take(2).forEach { argument ->
+            val type = planned(argument, scope) ?: return@forEach
+            if (type.type != Type.NUMBER) throw numberRefusal(function, nounOf(type))
+        }
+    }
+
+    /** [type] named, as a refusal names it: a temporal value by its kind ([temporalNoun]), and a union by each of its types. */
+    private fun nounOf(type: Planned): String =
+        if (type.type == Type.UNION) type.union.map { nounOf(Planned(it)) }.let { nouns -> if (nouns.size == 1) nouns.single() else nouns.dropLast(1).joinToString(", ") + " or " + nouns.last() }
+        else type.type.temporal?.let(temporalNoun) ?: type.type.noun
+
+    /**
+     * A type Neo4j gives a value when it plans the statement, read from the statement alone: see [Planned]. [temporal] is the
+     * kind of a temporal value of the type.
+     */
+    private enum class Type(val noun: String, val temporal: Temporal? = null) {
+        NUMBER("a number"), TEXT("a text"), BOOLEAN("a truth value"), LIST("a list"), MAP("a map"), NODE("a node"),
+        RELATIONSHIP("a relationship"), PATH("a path"), POINT("a point"),
+        DATE("a date", Temporal.DATE), LOCAL_TIME("a local time", Temporal.LOCAL_TIME), TIME("a time", Temporal.TIME),
+        LOCAL_DATE_TIME("a local datetime", Temporal.LOCAL_DATE_TIME), DATE_TIME("a datetime", Temporal.DATE_TIME),
+        DURATION("a duration", Temporal.DURATION),
+
+        /** A value of one of several types, none a number ([Planned.union]): Neo4j types it as any value, and refuses it as no number. */
+        UNION("a value of another kind");
+
+        companion object {
+            /** The type of a temporal value of the kind [temporal]. */
+            fun of(temporal: Temporal): Type = entries.first { it.temporal == temporal }
+        }
+    }
+
+    /**
+     * The type Neo4j gives a value when it plans the statement, where it is narrower than any value: its [type], and of a list
+     * the type of each [item] where every item is of one, of a map written the type of each of its [entries]. Neo4j types a value
+     * whatever null it may be: `CASE WHEN c THEN 'a' END` is a text, though `CASE WHEN c THEN 'a' ELSE null END` is any value.
+     * Of a [Type.UNION], the types it may be, none a number: `CASE WHEN c THEN 'a' ELSE true END` is a text or a truth value,
+     * which Neo4j refuses as no number, where `CASE WHEN c THEN 'a' ELSE 1 END` is any value.
+     */
+    private data class Planned(val type: Type, val item: Planned? = null, val entries: Map<String, Planned?> = emptyMap(), val union: Set<Type> = emptySet())
+
+    /**
+     * The [Planned] type of [expression] over [scope], as Neo4j 2026.10 types it when it plans the statement (each form measured,
+     * liberation-data/drivine-cypher-spec#632); null where Neo4j types it as any value, as a property, a parameter's key, a
+     * null written, arithmetic with any of them, a `CASE` or a `coalesce()` of values of two types, and a function not named
+     * here. A parameter is of its value's type, as the statement is compiled for each call ([given]).
+     */
+    private fun planned(expression: Expression, scope: Scope): Planned? = when (expression) {
+        is Expression.Literal -> when (expression.value) {
+            is String -> Planned(Type.TEXT)
+            is Boolean -> Planned(Type.BOOLEAN)
+            is Number -> Planned(Type.NUMBER)
+            else -> null
+        }
+        is Expression.Parameter -> givenType(given(expression.name))
+        is Expression.Variable -> scope.planned[expression.name] ?: when (scope[expression.name]) {
+            Kind.NODE -> Planned(Type.NODE)
+            Kind.RELATIONSHIP -> Planned(Type.RELATIONSHIP)
+            Kind.RELATIONSHIPS -> Planned(Type.LIST, Planned(Type.RELATIONSHIP))
+            Kind.PATH -> Planned(Type.PATH)
+            else -> null
+        }
+        is Expression.ListLiteral -> Planned(Type.LIST, joined(expression.items.map { planned(it, scope) }))
+        is Expression.MapLiteral -> Planned(Type.MAP, entries = expression.entries.associate { (key, value) -> key to planned(value, scope) })
+        is Expression.MapProjection -> Planned(Type.MAP)
+        is Expression.ListComprehension -> Planned(
+            Type.LIST,
+            expression.projection?.let { planned(it, scope.binding(expression.variable, itemOf(expression.list, scope))) } ?: itemOf(expression.list, scope),
+        )
+        is Expression.PatternComprehension -> Planned(Type.LIST)
+        is Expression.Slice -> planned(expression.subject, scope)?.takeIf { it.type == Type.LIST }
+        is Expression.Index -> planned(expression.subject, scope)?.let { subject ->
+            when (subject.type) {
+                Type.LIST -> subject.item
+                Type.MAP -> ((expression.index as? Expression.Literal)?.value as? String)?.let { subject.entries[it] }
+                else -> null
+            }
+        }
+        // A key of a map written, or of a variable bound to one; any other's, a node's, a parameter's, is any value.
+        is Expression.Property -> planned(expression.subject, scope)?.takeIf { it.type == Type.MAP }?.entries?.get(expression.key)
+        is Expression.Unary -> when (expression.operator) {
+            Expression.Unary.Operator.NEGATE -> planned(expression.operand, scope)
+            else -> Planned(Type.BOOLEAN)
+        }
+        is Expression.Binary -> binaryType(expression, scope)
+        is Expression.Function -> functionType(expression, scope)
+        // With no ELSE it is null where no WHEN holds, and Neo4j types it by its values alone.
+        is Expression.Case -> joined(expression.alternatives.map { planned(it.second, scope) } + listOfNotNull(expression.otherwise).map { planned(it, scope) })
+        // Of its accumulator's first value, as Neo4j types it, whatever its expression gives.
+        is Expression.Reduce -> planned(expression.initial, scope)
+        is Expression.HasLabels, is Expression.Quantifier, is Expression.Exists, is Expression.PatternPredicate -> Planned(Type.BOOLEAN)
+        is Expression.Subquery -> Planned(Type.NUMBER).takeIf { expression.kind == Expression.Subquery.Kind.COUNT }
+        else -> null
+    }
+
+    /** The [Planned] type of each item of [list], as an `UNWIND`, a comprehension or a quantifier binds its variable: null where they are of any. */
+    private fun itemOf(list: Expression, scope: Scope): Planned? = planned(list, scope)?.takeIf { it.type == Type.LIST }?.item
+
+    /**
+     * The one [Planned] type of [types], the values of a list, a `CASE` or a `coalesce()`: theirs where it is the same, of a
+     * list or a map with no type of its items or entries where they differ there, and a [Type.UNION] of theirs where they are
+     * of several, none a number. Null where one is of any type, as null written is, or one is a number and another not.
+     */
+    private fun joined(types: List<Planned?>): Planned? {
+        if (types.isEmpty() || types.any { it == null }) return null
+        types.distinct().singleOrNull()?.let { return it }
+        val all = types.flatMapTo(LinkedHashSet()) { if (it!!.type == Type.UNION) it.union else setOf(it.type) }
+        return when {
+            all.size == 1 -> Planned(all.single())
+            Type.NUMBER in all -> null
+            else -> union(all)
+        }
+    }
+
+    /** A [Type.UNION] of [types], none a number. */
+    private fun union(types: Set<Type>) = Planned(Type.UNION, union = types)
+
+    /** Whether [type] may be a list: a list, a union of one, or any value (null). */
+    private fun listed(type: Planned?): Boolean = type == null || type.type == Type.LIST || type.type == Type.UNION && Type.LIST in type.union
+
+    /** The [Planned] type of [binary]: a comparison's, and `AND`'s, `OR`'s and `XOR`'s whatever their sides, is a truth value; see [arithmetic]. */
+    private fun binaryType(binary: Expression.Binary, scope: Scope): Planned? = when (binary.operator) {
+        Operator.ADD, Operator.SUBTRACT, Operator.MULTIPLY, Operator.DIVIDE, Operator.MODULO, Operator.POWER ->
+            arithmetic(binary.operator, planned(binary.left, scope), planned(binary.right, scope))
+        else -> Planned(Type.BOOLEAN)
+    }
+
+    /**
+     * The [Planned] type of [left] and [right] worked by [operator], as Neo4j types it: a `+` of a list is a list; of a text
+     * and a value that is no list, a text, and of a text and one that may be a list, a text or a list ([listed]); a temporal
+     * value and a duration added or taken away give a value of its kind, two durations a duration, a duration times or divided
+     * by a number a duration, and a temporal value added to or a duration multiplied by a value of any type no number either;
+     * numbers give a number. Null otherwise, as `1 + n.x` and `date() - n.x`, which Neo4j types as any value.
+     */
+    private fun arithmetic(operator: Operator, left: Planned?, right: Planned?): Planned? {
+        val sides = listOf(left, right)
+        val types = sides.map { it?.type }
+        val textOrList = union(setOf(Type.TEXT, Type.LIST))
+        fun temporal(of: Planned?) = of?.type?.temporal != null
+        return when (operator) {
+            Operator.ADD -> when {
+                Type.LIST in types -> Planned(Type.LIST, left?.item?.takeIf { left.type == Type.LIST && right?.type == Type.LIST && it == right.item })
+                Type.TEXT in types -> if (sides.any { it?.type != Type.TEXT && listed(it) }) textOrList else Planned(Type.TEXT)
+                sides.any { it?.type == Type.UNION && it.union.all { type -> type == Type.TEXT || type == Type.LIST } } -> textOrList
+                temporal(left) && temporal(right) -> when {
+                    types.all { it == Type.DURATION } -> Planned(Type.DURATION)
+                    Type.DURATION in types -> sides.first { it!!.type != Type.DURATION }
+                    else -> null
+                }
+                sides.any(::temporal) && null in types -> union(setOf(sides.first(::temporal)!!.type, Type.TEXT, Type.LIST))
+                types.all { it == Type.NUMBER } -> Planned(Type.NUMBER)
+                else -> null
+            }
+            Operator.SUBTRACT -> when {
+                temporal(left) && right?.type == Type.DURATION -> Planned(left!!.type)
+                types.all { it == Type.NUMBER } -> Planned(Type.NUMBER)
+                else -> null
+            }
+            Operator.MULTIPLY -> when {
+                Type.DURATION in types && types.all { it == Type.DURATION || it == Type.NUMBER || it == null } -> Planned(Type.DURATION)
+                types.all { it == Type.NUMBER } -> Planned(Type.NUMBER)
+                else -> null
+            }
+            Operator.DIVIDE -> when {
+                left?.type == Type.DURATION && (right == null || right.type == Type.NUMBER) -> Planned(Type.DURATION)
+                types.all { it == Type.NUMBER } -> Planned(Type.NUMBER)
+                else -> null
+            }
+            else -> Planned(Type.NUMBER).takeIf { types.all { it == Type.NUMBER } }
+        }
+    }
+
+    /**
+     * The [Planned] type of [function]'s value, as Neo4j types it by its name: a text of a text's function, a truth value of a
+     * test, a list of texts, numbers, nodes or relationships of `keys()`, `labels()`, `split()`, `range()`, `nodes()` and
+     * `relationships()`, a list of its argument's type of `collect()`, a list of its list's items of `tail()`, its argument's of `min()`
+     * and `max()`, the type of its list's items of
+     * `head()` and `last()`, its argument's of `reverse()`, its values' of `coalesce()` ([joined]), a temporal value of a
+     * temporal function, and a point of `point()`. Null of any other.
+     */
+    private fun functionType(function: Expression.Function, scope: Scope): Planned? {
+        val name = function.name.lowercase()
+        val argument = function.arguments.firstOrNull()?.let { planned(it, scope) }
+        return when {
+            name in TEXT_FUNCTIONS -> Planned(Type.TEXT)
+            name in BOOLEAN_FUNCTIONS -> Planned(Type.BOOLEAN)
+            name == "keys" || name == "labels" || name == "split" -> Planned(Type.LIST, Planned(Type.TEXT))
+            name == "range" -> Planned(Type.LIST, Planned(Type.NUMBER))
+            name == "nodes" -> Planned(Type.LIST, Planned(Type.NODE))
+            name == "relationships" -> Planned(Type.LIST, Planned(Type.RELATIONSHIP))
+            name == "collect" -> Planned(Type.LIST, argument)
+            name == "min" || name == "max" -> argument
+            name == "tail" -> Planned(Type.LIST, argument?.takeIf { it.type == Type.LIST }?.item)
+            name == "head" || name == "last" -> argument?.takeIf { it.type == Type.LIST }?.item
+            name == "reverse" -> argument?.takeIf { it.type == Type.TEXT || it.type == Type.LIST }
+            name == "coalesce" -> joined(function.arguments.map { planned(it, scope) })
+            name == "point" -> Planned(Type.POINT)
+            else -> Temporal.ofFunction(name.substringBefore('.'))?.let { Planned(Type.of(it)) }
+        }
+    }
+
+    /**
+     * The [Planned] type of a parameter given [value], null of null: a list's with the type of its items where they share one,
+     * a number, a text, a truth value or a temporal value, as Neo4j types `$l[0]` of a list of texts, but any value of a map
+     * or a list (`$l[0]` of `[{k: 1}]`, measured).
+     */
+    private fun givenType(value: Any?): Planned? = Temporal.ofValue(value)?.let { Planned(Type.of(it)) } ?: when (value) {
+        is String -> Planned(Type.TEXT)
+        is Boolean -> Planned(Type.BOOLEAN)
+        is Number -> Planned(Type.NUMBER)
+        is List<*> -> Planned(Type.LIST, joined(value.map { item -> givenType(item)?.takeIf { it.type != Type.LIST && it.type != Type.MAP } }))
+        is Map<*, *> -> Planned(Type.MAP)
+        else -> null
     }
 }
