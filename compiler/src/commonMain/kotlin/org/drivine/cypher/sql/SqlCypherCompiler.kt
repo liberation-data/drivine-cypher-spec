@@ -6998,16 +6998,21 @@ abstract class SqlCypherCompiler(
                     // the list itself: the function is given it as JSON, which a key reads (liberation-data/drivine-cypher-spec#487).
                     // A comprehension's or a quantifier's own variable, as the step's, is no list of the row's.
                     fun keyed(e: Expression, own: Set<String>): Boolean {
+                        fun entities(e: Expression) = (e as? Expression.Variable)?.name?.takeIf { it !in own }?.let { scope[it] } is Value.Entities
+                        // An index of it a WITH carries of another kind is refused as it is outside the step ([indexOfKind]).
+                        if (e is Expression.Index && entities(e.subject) && (e.index as? Expression.Variable)?.name?.let { it !in own } == true) indexOfKind(e, scope)
                         val subject = when (e) {
                             is Expression.Property -> e.subject
                             is Expression.Index -> e.subject.takeIf { known(e.index) is String }
+                            is Expression.MapProjection -> Expression.Variable(e.variable)
                             else -> null
                         }
-                        val name = (subject as? Expression.Variable)?.name
-                        if (name != null && name !in own && scope[name] is Value.Entities) return true
+                        if (subject != null && entities(subject)) return true
                         val inner = when (e) {
                             is Expression.ListComprehension -> listOfNotNull(e.where, e.projection).any { keyed(it, own + e.variable) }
                             is Expression.Quantifier -> e.where?.let { keyed(it, own + e.variable) } == true
+                            // A pattern binds no name in scope again, so its variables are none of the row's lists.
+                            is Expression.PatternComprehension -> listOfNotNull(e.where, e.projection).any { keyed(it, own) }
                             else -> false
                         }
                         return inner || children(e).any { keyed(it, own) }
@@ -7284,7 +7289,9 @@ abstract class SqlCypherCompiler(
          * its value's kind ([givenKind]): the statement is compiled for each call, and its SQL is already made by that value, a
          * text read as a property and a number as an item, so one of the other kind would be read as neither. A subject given as
          * a parameter is of its value's kind too, a node or a relationship is read as a map, and an item of a list of maps or of
-         * lists is of that kind ([itemKind]) (drivine4j#698). The subject's
+         * lists is of that kind ([itemKind]) (drivine4j#698). Either keeps its kind where a `WITH` or a `CALL`'s `RETURN` carries
+         * it ([carriedKind]), as Neo4j keeps a parameter's type, but for a float carried as the index, which fails as it runs
+         * (liberation-data/drivine-cypher-spec#487). The subject's
          * kind, where it is known, for the read to test no kind as it runs; null where it is left open.
          *
          * A text key of a property of a node or a relationship is refused, as Neo4j refuses it when it plans the statement,
@@ -7299,6 +7306,13 @@ abstract class SqlCypherCompiler(
             }
             // A node or a relationship is read by a text, as a map is.
             val read = (index.subject as? Expression.Variable)?.let { scope[it.name] }
+            // A list of nodes or relationships is read by an integer: a parameter a WITH carries of another kind is refused, a float
+            // but as it runs, as of any list (#487). One given is refused by its read, as a list's property, and a text written
+            // fails as it runs (spec#232).
+            if (read is Value.Entities && index.index is Expression.Variable) {
+                val kind = (scope[index.index.name] as? Value.Json)?.given?.takeIf { it != Value.Known.FLOAT }
+                if (kind != null && kind != Value.Known.INTEGER) throw CompilerException("A list is indexed by an integer, not ${kind.noun}, as in Neo4j.")
+            }
             val subject = (if (read is Value.Node || read is Value.Relationship) Value.Known.MAP else carriedKind(index.subject, scope) ?: itemKind(index.subject, scope)) ?: run {
                 // A node's or a relationship's property, a list or a single value but never a map, is refused an index that is
                 // neither an integer nor a text, as Neo4j refuses it when it plans the statement: a truth value, a list or a map,

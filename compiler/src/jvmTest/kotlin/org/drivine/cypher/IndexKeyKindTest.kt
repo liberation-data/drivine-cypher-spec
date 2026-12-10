@@ -78,6 +78,10 @@ class IndexKeyKindTest {
             "WITH \$l AS l MATCH (n) FOREACH (x IN [1] | SET n.z = l['a'])" to l,
             "WITH \$l AS l MATCH (n) WHERE l['a'] IS NULL DELETE n" to l,
             "MATCH (n) CREATE (:Z) WITH \$l AS l RETURN l['a']" to l,
+            // A list of nodes, in the step of a reduce() too, where it was read as it ran.
+            "MATCH (n) WITH collect(n) AS l, \$k AS k RETURN l[k]" to mapOf("k" to "a"),
+            "MATCH (n) WITH collect(n) AS l, \$k AS k RETURN l[k]" to mapOf("k" to true),
+            "MATCH (n) WITH collect(n) AS l, \$k AS k RETURN reduce(s = 0, x IN [1] | l[k])" to mapOf("k" to "a"),
         ).forEach { (cypher, parameters) ->
             compilers.forEach { compiler ->
                 val refused = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher, parameters) }.message!!
@@ -101,6 +105,9 @@ class IndexKeyKindTest {
             "WITH coalesce(\$l, {a: 1}) AS x RETURN x['a']" to l,
             "CALL { RETURN \$l AS x UNION RETURN \$m AS x } RETURN x['a']" to l + ("m" to mapOf("a" to 1)),
             "WITH \$l AS l RETURN l['a']" to mapOf("l" to null),
+            "MATCH (n) WITH collect(n) AS l, \$k AS k RETURN l[k], reduce(s = 0, x IN [1] | l[k])" to mapOf("k" to 0),
+            "MATCH (n) WITH collect(n) AS l, \$k AS k RETURN l[k]" to mapOf("k" to 1.5),
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, k IN [0] | l[k])" to emptyMap(),
         ).forEach { (cypher, parameters) -> compilers.forEach { it.compile(cypher, parameters) } }
         // A list carried so is read as a list, with no test of its kind as it runs: from the end, past it, and null among its items.
         SqliteStore().use { store ->
@@ -125,6 +132,9 @@ class IndexKeyKindTest {
             "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1, 2] | l['a'].v)",
             "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | [y IN [1] | l.v])",
             "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | any(y IN [1] WHERE l.v = y))",
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | l {.v})",
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | [(a)-->(b) | l.v])",
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | [(a)-->(b) WHERE l.v = 1 | b])",
         ).forEach { cypher ->
             compilers.forEach { compiler ->
                 val refused = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message!!
@@ -137,6 +147,8 @@ class IndexKeyKindTest {
             "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, l IN [{v: 1}] | l.v)",
             "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | [l IN [{v: 1}] | l.v])",
             "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | any(l IN [{v: 1}] WHERE l.v = 1))",
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | size(l) + l[0].v + head(l).v)",
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | [(a)-->(b) | b.v + size(l)])",
         ).forEach { cypher -> compilers.forEach { it.compile(cypher) } }
     }
 
