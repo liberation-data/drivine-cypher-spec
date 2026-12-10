@@ -145,9 +145,13 @@ class OracleCypherCompiler(
     /** The function the store keeps that compares two values that may hold a null: see [nullsEqual]. */
     private val storedNullsEqual = nullsEqualName(graph)
 
+    /** The function the store keeps that reads a text as Neo4j's `toFloat` does, beside [storedNullsEqual]: see [textFloatFunction]. */
+    private val storedTextFloat = textFloatName(graph)
+
     /**
-     * Whether the statement compiled calls [nullsEqualName]'s function, which a store made by an earlier version, or by a
-     * user who may not make a function, does not have: compiled again with `nullsEqualStored = false`, it calls none.
+     * Whether the statement compiled calls [nullsEqualName]'s function or [textFloatName]'s, which a store made by an earlier
+     * version, or by a user who may not make a function, does not have: compiled again with `nullsEqualStored = false`, it
+     * calls neither.
      */
     var callsStoredNullsEqual = false
         private set
@@ -2772,12 +2776,29 @@ class OracleCypherCompiler(
         // TO_BINARY_DOUBLE reads 'nan', 'inf' and 'INFINITY' too, and Neo4j only Java's names, on the text with U+0000 to the
         // space taken off its ends (drivine4j#551): a name is read so trimmed, as TO_BINARY_DOUBLE takes ASCII's spaces alone
         // off. A text with no N in it, a decimal, is read as before; so is any but a text.
+        //
+        // Any other text is read as Neo4j reads it (drivine4j#696) by the store's function ([textFloatName]), which a statement
+        // that writes calls too, or where the store has none (see [callsStoredNullsEqual]) by the same, [TEXT_FLOAT], that a
+        // query declares: a plain decimal, nearly every text read, without the call, and a text with no digit and no n, which
+        // is no number, as null. Declared, its compile took Oracle some 150 ms more to hard-parse each statement, so a store
+        // keeps it, as it keeps [nullsEqualName]'s, on the same flag. A statement that writes on a store with none, or a
+        // `reduce()`'s step there, reads the text as before.
         "tofloat" -> shared(json) { (x) ->
             val text = "JSON_VALUE($x, '\$')"
             val trimmed = "LTRIM(RTRIM($text, $JAVA_SPACES), $JAVA_SPACES)"
             val read = "TO_BINARY_DOUBLE($text DEFAULT NULL ON CONVERSION ERROR)"
-            "JSON_SCALAR(CASE WHEN ${kind(x)} = 'string' AND INSTR(UPPER($text), 'N') > 0 THEN " +
-                "CASE WHEN REGEXP_LIKE($trimmed, '$JAVA_NAMES', 'c') THEN TO_BINARY_DOUBLE($trimmed) END ELSE $read END)"
+            val function = when {
+                nullsEqualStored -> storedTextFloat.also { callsStoredNullsEqual = true }
+                fragmentary || asJson -> null
+                else -> TEXT_FLOAT.also { declare(textFloatFunction(it)) }
+            }
+            if (function == null) {
+                "JSON_SCALAR(CASE WHEN ${kind(x)} = 'string' AND INSTR(UPPER($text), 'N') > 0 THEN " +
+                    "CASE WHEN REGEXP_LIKE($trimmed, '$JAVA_NAMES', 'c') THEN TO_BINARY_DOUBLE($trimmed) END ELSE $read END)"
+            } else {
+                "JSON_SCALAR(CASE WHEN ${kind(x)} = 'string' AND NOT REGEXP_LIKE($text, '$PLAIN_DECIMAL', 'c') THEN " +
+                    "CASE WHEN REGEXP_LIKE($text, '[0-9Nn]', 'c') THEN $function($text) END ELSE $read END)"
+            }
         }
         // An item read so where it is a text past 32 KB crashed the session: see [listItem].
         "head" -> listItem(json, "'\$[0]'")
@@ -3718,6 +3739,106 @@ class OracleCypherCompiler(
         private const val JAVA_NAMES = "^([+-]?NaN|[+]?Infinity|-Infinity)\$"
 
         /**
+         * A decimal Java and `TO_BINARY_DOUBLE` both read, and alike, with nothing around it: `toFloat` reads it without
+         * [TEXT_FLOAT]. It ends at `\z`, as Oracle's `$` matches before a line break that ends the text too.
+         */
+        private const val PLAIN_DECIMAL = "^[+-]?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\z"
+
+        /** The function a query declares that reads a text as Neo4j's `toFloat` does, where the store keeps none: see [textFloatFunction]. */
+        private const val TEXT_FLOAT = "cy_text_float"
+
+        /** The characters Cypher reads as spaces, which Neo4j takes off a number written as Cypher writes one: see [textFloatFunction]. */
+        private val CYPHER_SPACES = "UNISTR('${((0x09..0x0D) + (0x1C..0x20) + listOf(0x85, 0xA0, 0x1680) + (0x2000..0x200A) + listOf(0x2028, 0x2029, 0x202F, 0x205F, 0x3000))
+            .joinToString("") { "\\" + it.toString(16).padStart(4, '0') }}')"
+
+        /**
+         * The function [name], which the store keeps ([textFloatName]), or a query that reads a text with `toFloat` declares
+         * where it keeps none (drivine4j#696), and which reads the text as a
+         * `BINARY_DOUBLE` as Neo4j does: first as Java's `Double.parseDouble` reads it, on the text with the characters up to a
+         * space taken off its ends ([JAVA_SPACES]): NaN and the infinities by Java's names alone, a decimal with a type's
+         * letter after it, `1.5f`, and a hexadecimal float, `0x1.8p1`. Else as a number Cypher writes, with Cypher's spaces
+         * ([CYPHER_SPACES]) and comments around it and after its `-`, one `_` before a digit, a float past a double's range an
+         * infinity, and a whole number in decimal, hexadecimal `0x1F` or octal `0o17`, to a long's ends. Any other text is null.
+         *
+         * A hexadecimal float's digits are read as a whole number, to 30 of them: a digit past the 30th is only told apart
+         * from none, by the last one kept, so the double is rounded as from them all. Its power of 2 is taken in two steps,
+         * each within a double's range.
+         */
+        @DrivineInternalApi
+        fun textFloatFunction(name: String): String = listOf(
+            "FUNCTION $name(cy_t VARCHAR2) RETURN BINARY_DOUBLE IS",
+            "    PRAGMA UDF;",
+            "    j VARCHAR2(32767);",
+            "    c VARCHAR2(32767);",
+            "    sgn NUMBER;",
+            "    digits VARCHAR2(32767);",
+            "    places NUMBER;",
+            "    pw VARCHAR2(32767);",
+            "    ex NUMBER;",
+            "    kept VARCHAR2(30);",
+            "    sh NUMBER;",
+            "    half NUMBER;",
+            "    w VARCHAR2(32767);",
+            "    whole NUMBER;",
+            "BEGIN",
+            "    IF cy_t IS NULL THEN RETURN NULL; END IF;",
+            // Java's: its spaces off the ends, its names, a decimal, a hexadecimal float.
+            "    j := LTRIM(RTRIM(cy_t, $JAVA_SPACES), $JAVA_SPACES);",
+            "    IF REGEXP_LIKE(j, '^[+-]?NaN\$', 'c') THEN RETURN BINARY_DOUBLE_NAN; END IF;",
+            "    IF REGEXP_LIKE(j, '^\\+?Infinity\$', 'c') THEN RETURN BINARY_DOUBLE_INFINITY; END IF;",
+            "    IF j = '-Infinity' THEN RETURN -BINARY_DOUBLE_INFINITY; END IF;",
+            "    IF REGEXP_LIKE(j, '^[+-]?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?[fFdD]?\$', 'c') THEN RETURN TO_BINARY_DOUBLE(RTRIM(j, 'fFdD')); END IF;",
+            "    IF REGEXP_LIKE(j, '^[+-]?0[xX]([0-9a-fA-F]+\\.?[0-9a-fA-F]*|\\.[0-9a-fA-F]+)[pP][+-]?[0-9]+[fFdD]?\$', 'c') THEN",
+            "        sgn := CASE WHEN SUBSTR(j, 1, 1) = '-' THEN -1 ELSE 1 END;",
+            "        digits := LTRIM(UPPER(REGEXP_SUBSTR(j, '$HEXADECIMAL_PARTS', 1, 1, 'c', 2) || REGEXP_SUBSTR(j, '$HEXADECIMAL_PARTS', 1, 1, 'c', 3)), '0');",
+            "        places := NVL(LENGTH(REGEXP_SUBSTR(j, '$HEXADECIMAL_PARTS', 1, 1, 'c', 3)), 0);",
+            "        pw := REGEXP_SUBSTR(j, '$HEXADECIMAL_PARTS', 1, 1, 'c', 4);",
+            "        IF digits IS NULL THEN RETURN sgn * TO_BINARY_DOUBLE(0); END IF;",
+            "        ex := CASE WHEN LENGTH(LTRIM(pw, '+-0')) > 5 THEN CASE WHEN SUBSTR(pw, 1, 1) = '-' THEN -99999 ELSE 99999 END ELSE TO_NUMBER(LTRIM(pw, '+')) END;",
+            "        kept := CASE WHEN LENGTH(digits) > 30 THEN SUBSTR(digits, 1, 29) || CASE WHEN LTRIM(SUBSTR(digits, 30), '0') IS NULL THEN '0' ELSE '1' END ELSE digits END;",
+            "        sh := GREATEST(LEAST(ex - 4 * places + 4 * GREATEST(LENGTH(digits) - 30, 0), 1400), -1400);",
+            "        half := GREATEST(LEAST(sh, 1000), -1000);",
+            "        RETURN sgn * TO_BINARY_DOUBLE(TO_NUMBER(kept, '${"X".repeat(30)}')) * POWER(TO_BINARY_DOUBLE(2), half) * POWER(TO_BINARY_DOUBLE(2), sh - half);",
+            "    END IF;",
+            // Cypher's: each comment a space, its spaces off the ends and after a minus.
+            "    c := LTRIM(RTRIM(REGEXP_REPLACE(cy_t, $CYPHER_COMMENT, ' ', 1, 0, 'n'), $CYPHER_SPACES), $CYPHER_SPACES);",
+            "    c := REGEXP_REPLACE(c, '^-[' || $CYPHER_SPACES || ']+', '-');",
+            "    IF REGEXP_LIKE(c, '$CYPHER_WHOLE', 'c') THEN",
+            "        sgn := CASE WHEN SUBSTR(c, 1, 1) = '-' THEN -1 ELSE 1 END;",
+            "        w := REPLACE(LTRIM(c, '-'), '_');",
+            "        digits := LTRIM(SUBSTR(w, 3), '0');",
+            "        IF SUBSTR(w, 2, 1) = 'x' THEN",
+            "            IF NVL(LENGTH(digits), 0) > 16 THEN RETURN NULL; END IF;",
+            "            whole := CASE WHEN digits IS NULL THEN 0 ELSE TO_NUMBER(UPPER(digits), '${"X".repeat(16)}') END;",
+            "        ELSIF SUBSTR(w, 2, 1) = 'o' THEN",
+            "            IF NVL(LENGTH(digits), 0) > 22 THEN RETURN NULL; END IF;",
+            "            whole := 0;",
+            "            FOR i IN 1 .. NVL(LENGTH(digits), 0) LOOP whole := whole * 8 + TO_NUMBER(SUBSTR(digits, i, 1)); END LOOP;",
+            "        ELSE",
+            "            IF NVL(LENGTH(LTRIM(w, '0')), 0) > 19 THEN RETURN NULL; END IF;",
+            "            whole := TO_NUMBER(w);",
+            "        END IF;",
+            "        IF whole > CASE WHEN sgn < 0 THEN 9223372036854775808 ELSE ${Long.MAX_VALUE} END THEN RETURN NULL; END IF;",
+            "        RETURN TO_BINARY_DOUBLE(sgn * whole);",
+            "    END IF;",
+            "    IF REGEXP_LIKE(c, '$CYPHER_DECIMAL', 'c') THEN RETURN TO_BINARY_DOUBLE(REPLACE(c, '_')); END IF;",
+            "    RETURN NULL;",
+            "END;",
+        ).joinToString("\n")
+
+        /** A hexadecimal float taken apart: its sign, its digits before and after the point, and its power. See [textFloatFunction]. */
+        private const val HEXADECIMAL_PARTS = "^([+-]?)0[xX]([0-9a-fA-F]*)\\.?([0-9a-fA-F]*)[pP]([+-]?[0-9]+)[fFdD]?\$"
+
+        /** A comment as Cypher writes one, to the line's end or between `/*` and `*/`, as SQL: see [textFloatFunction]. */
+        private const val CYPHER_COMMENT = "'//[^' || UNISTR('\\000a\\000d') || ']*|/\\*.*?\\*/'"
+
+        /** A whole number as Cypher writes one, one `_` before a digit allowed, a decimal one with no 0 first: see [textFloatFunction]. */
+        private const val CYPHER_WHOLE = "^-?(0|[1-9](_?[0-9])*|0x(_?[0-9a-fA-F])+|0o(_?[0-7])+)\$"
+
+        /** A decimal as Cypher writes one, one `_` before a digit allowed: see [textFloatFunction]. */
+        private const val CYPHER_DECIMAL = "^-?(([0-9](_?[0-9])*)?\\.[0-9](_?[0-9])*([eE][+-]?[0-9](_?[0-9])*)?|[0-9](_?[0-9])*[eE][+-]?[0-9](_?[0-9])*)\$"
+
+        /**
          * [json] without its quoted SQL texts, their quotes doubled, as a regex's `replace` of `'[^']*(?:''[^']*)*'` left it,
          * an unclosed one read as [SqlText.greedyClose] reads it: see [nanFree]. Read by a loop, not that regex, which
          * recursed for each character, and once unrolled, for each doubled quote: it overflowed the stack on a piece of 4,000,
@@ -3990,6 +4111,10 @@ class OracleCypherCompiler(
         /** The function the store keeps beside the graph [graph]'s tables that compares two values that may hold a null: see [nullsEqual]. */
         @DrivineInternalApi
         fun nullsEqualName(graph: String) = "${graph}_nulls_equal"
+
+        /** The name of the function the store keeps that reads a text as Neo4j's `toFloat` does: see [textFloatFunction]. */
+        @DrivineInternalApi
+        fun textFloatName(graph: String) = "${graph}_text_float"
 
         /** The function the store keeps beside the graph [graph]'s tables that renumbers the year of an ISO text as Oracle does: see [eraFunction]. */
         @DrivineInternalApi

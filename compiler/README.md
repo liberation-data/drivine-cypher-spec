@@ -660,7 +660,8 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     that makes them where the store's version is not the module's (null on SQLite);
   - on Oracle, `functions` and `versions` (each function's `-- drivine:<hash>`), and `storedFunctions`, `{"probes": {…}, "functions": {…}, "noFunction": […]}`:
     in `probes`, by each compiler flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`), the statement
-    that finds whether the session may call the functions the flag names (`temporalArithmeticStored`'s calls the function of
+    that finds whether the session may call the functions the flag names (`nullsEqualStored`'s calls `<graph>_nulls_equal`
+    and `<graph>_text_float`, which `toFloat()` reads a text by on the same flag, drivine4j#696; `temporalArithmeticStored`'s calls the function of
     temporal arithmetic and `<graph>_list_text`, which `toString()` of a list of open kind calls on the same flag, #346); in `functions`, by the same flag's name, each function it gates by its name and the
     statement that calls that one alone, so a library whose flag's probe fails names the function the session may not call; and in `noFunction`, the Oracle error numbers that
     mean it may not (904, 942, 1031, 6575).
@@ -1748,6 +1749,11 @@ the change that syncs the tag bringing it: the next is `host.yaml`, the host fun
   that holds a fragment's terms: there, where the store keeps no `_nulls_equal` (a user who may not make a function made
   it), two such values have their numbers compared as JSON compares them, through a decimal `NUMBER`, which holds no
   double nearer 0 than 1e-130 or past 1e126, so `[1.0e-200] = [0]` is true.
+- On Oracle, `toFloat()` reads a text as Neo4j does, as Java's `parseDouble` reads it and else as a number Cypher writes,
+  by the store's `_text_float`, or where the store keeps none by `cy_text_float`, which the query declares with the same
+  body (drivine4j#696). A procedure's block, a `reduce()`'s function and a library's SQL that holds a fragment's terms
+  call no function the query declares: there, where the store keeps no `_text_float`, a text is read by `TO_BINARY_DOUBLE`,
+  NaN and the infinities by Java's names alone, so `'1_000'`, `'0x10'` and `'\u00A01.5'` are null.
 - On Oracle, a number alone is compared by its value (#547). A `UNION` (in `CALL { … }` and `COUNT { … }` too) and
   `collect(DISTINCT …)` (#582), and a group, `DISTINCT` and `count(DISTINCT …)` (#587), key a list or a map by its
   numbers' values, in SQL, no function declared, in a statement that writes and the step of a `reduce()` too: by its

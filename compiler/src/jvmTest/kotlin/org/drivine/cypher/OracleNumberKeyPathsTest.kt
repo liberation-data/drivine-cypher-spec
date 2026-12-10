@@ -27,8 +27,8 @@ class OracleNumberKeyPathsTest {
 
     @Test
     fun noStatementOfTheCorpusFiltersANumberKeyByAPath() {
-        // Every statement in the spec's files, as Oracle compiles it (`./gradlew jvmOracle`'s corpus): no `abs()` in a JSON path,
-        // which that earlier form of a number key wrote.
+        // Every statement in the spec's files, as Oracle compiles it (`./gradlew jvmOracle`'s corpus): no `.abs()` item method in a
+        // JSON path, which that earlier form of a number key wrote. A failure message may name the Cypher function abs() (#607).
         val corpus = File(requireNotNull(System.getenv("DRIVINE_ORACLE")) { "DRIVINE_ORACLE names no directory: run ./gradlew jvmOracle" }, "corpus.jsonl")
         val json = ObjectMapper()
         var oracle = 0
@@ -38,9 +38,7 @@ class OracleNumberKeyPathsTest {
                 if (!entry["request"].asText().contains("\"store\":\"oracle\"")) return@forEach
                 oracle++
                 val answer = entry["answer"].asText()
-                // A refusal names the function it refuses, `abs()` of a text among them (drivine-cypher-spec#607), and writes no path.
-                if (json.readTree(answer).has("refusal")) return@forEach
-                assertTrue("abs()" !in answer, "${entry["request"].asText()}: $answer")
+                assertTrue(".abs()" !in answer, "${entry["request"].asText()}: $answer")
             }
         }
         assertTrue(oracle > 1000, "the corpus holds $oracle statements on Oracle")
