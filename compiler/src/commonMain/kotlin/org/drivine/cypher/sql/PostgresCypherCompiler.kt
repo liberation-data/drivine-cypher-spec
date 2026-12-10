@@ -1166,10 +1166,10 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         private const val TOKEN_X = "#[^\\n]*|$TOKEN"
 
         /** An exponent of [EXPONENT_BOUND] or more, its sign kept as its first group, 0s before it allowed. */
-        private const val LARGE_EXPONENT = """([eE][+-]?)0*[1-9][0-9]{4,}"""
+        internal const val LARGE_EXPONENT = """([eE][+-]?)0*[1-9][0-9]{4,}"""
 
         /** The exponent [bounded] holds a larger one to: past a double's range either way, and well within `numeric`'s. */
-        private const val EXPONENT_BOUND = 10000
+        internal const val EXPONENT_BOUND = 10000
 
         /**
          * Where a decimal rounds to an infinity as a double, half an ulp past the greatest, 2^1024 - 2^970

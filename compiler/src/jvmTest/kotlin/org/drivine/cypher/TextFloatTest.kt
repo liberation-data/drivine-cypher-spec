@@ -176,6 +176,12 @@ class TextFloatTest {
         assertEquals(null, TextFloat.of("0o1000000000000000000000"))
     }
 
+    @Test
+    fun `a hexadecimal or octal digit of another script is none, as Cypher's lexer reads ASCII's alone`() {
+        // Kotlin's digitToIntOrNull reads a fullwidth or Arabic-Indic digit as its value: the reader takes ASCII's alone.
+        listOf("0x１", "0x1０", "0o١", "0o1٧").forEach { assertEquals(null, TextFloat.of(it), it.escaped()) }
+    }
+
     /** Each row [cypher] gives on SQLite in memory, its one column read as JSON, or `fails: <message>`. */
     private fun sqlite(cypher: String, parameters: Map<String, Any?>): Any = SqliteHost.connection().use { c ->
         runCatching {

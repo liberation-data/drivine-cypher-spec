@@ -18,7 +18,7 @@ import com.ionspin.kotlin.bignum.integer.BigInteger
  *
  * Anything else is no number, and null: `'+'`, `'1+1'`, `'0X10'`, `'0b1'`, an unclosed comment, and digits of other scripts.
  * The spec's queries.yaml ("toFloat() of a text, as Neo4j reads it") pins what each spelling gives, measured on Neo4j; the
- * SQLite host function `drivine_to_float` gives this, and the functions Postgres and Oracle keep are tested against it.
+ * SQLite host function `drivine_to_float` gives this, and the function Postgres keeps is tested against it.
  */
 object TextFloat {
 

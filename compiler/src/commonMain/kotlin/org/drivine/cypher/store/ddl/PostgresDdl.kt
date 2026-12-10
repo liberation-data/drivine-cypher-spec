@@ -273,7 +273,7 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
                 END IF;
             END IF;
             -- numeric holds an exponent to about 10^-16383 and 10^131072, far past a double's range.
-            v := CAST(regexp_replace(d, '$LARGE_EXPONENT', '\1$EXPONENT_BOUND') AS numeric);
+            v := CAST(regexp_replace(d, '${PostgresCypherCompiler.LARGE_EXPONENT}', '\1${PostgresCypherCompiler.EXPONENT_BOUND}') AS numeric);
             IF abs(v) >= power(2::numeric, 1024) - power(2::numeric, 970) THEN
                 RETURN CASE WHEN v < 0 THEN '-Infinity' ELSE 'Infinity' END;
             ELSIF abs(v) * power(2::numeric, 1075) <= 1 THEN
@@ -820,12 +820,6 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
          */
         private const val CYPHER_NUMBER = "^$CYPHER_GAP(-?)$CYPHER_GAP(0x(?:_?[0-9a-fA-F])+|0o(?:_?[0-7])+|" +
             "$DIGITS(?:\\.$DIGITS)?(?:[eE][+-]?$DIGITS)?|\\.$DIGITS(?:[eE][+-]?$DIGITS)?)$CYPHER_GAP${'$'}"
-
-        /** An exponent of more than 4 digits, which [EXPONENT_BOUND] holds a number's to: see [toFloatFunction]. */
-        private const val LARGE_EXPONENT = """([eE][+-]?)0*[1-9][0-9]{4,}"""
-
-        private const val EXPONENT_BOUND = 10000
-
 
         /** Why [name] cannot name a graph here; null where it can (see [SqlStoreDdl.refusal]). */
         fun refusal(name: String): String? = SqlStoreDdl.refusal(name, ENGINE, MAX_OBJECT_NAME)
