@@ -152,14 +152,16 @@ class IndexOfParameterKindTest {
         }
         assertTrue(sqlite("WITH \$l AS l, \$i AS i RETURN l[i][i][i]", mapOf("l" to list, "i" to 1.5)).startsWith("fails: "))
         assertEquals("null", sqlite("WITH \$l AS l, \$i AS i RETURN l[i][i][i]", mapOf("l" to null, "i" to 1.5)))
-        // A write tests each key as it runs, so it writes each level's value out once too.
-        val write = "WITH \$m AS m MATCH (n:T) SET n.v = m" + "[\$k]".repeat(12)
-        compilers.forEach { compiler ->
+        // A write's reduce() step tests each key as it runs, so it writes each level's value out once too: elsewhere a write
+        // gathers its tests, and reads the key untested.
+        // Oracle runs no reduce() in a write.
+        val write = "WITH \$m AS m MATCH (n:T) SET n.v = reduce(a = null, x IN [1] | m" + "[\$k]".repeat(12) + ")"
+        compilers.filter { it !is OracleCypherCompiler }.forEach { compiler ->
             val sql = compiler.compile(write, mapOf("m" to emptyMap<String, Any>(), "k" to "a")).sql
             assertTrue(sql.length < 200_000, "${compiler::class.simpleName}: ${sql.length}")
         }
         val parameters = { m: Any? -> mapOf("m" to mapOf("a" to m), "k" to "a") }
-        val three = "WITH \$m AS m MATCH (n:T) SET n.v = m[\$k][\$k][\$k]"
+        val three = "WITH \$m AS m MATCH (n:T) SET n.v = reduce(a = null, x IN [1] | m[\$k][\$k][\$k])"
         SqliteStore().use { store ->
             store.run("CREATE (:T {v: 0})")
             store.run(three, parameters(mapOf("a" to mapOf("a" to 1L))))

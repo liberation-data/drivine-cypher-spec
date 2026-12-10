@@ -1154,7 +1154,7 @@ cases:
       - cypher: "WITH $m AS m RETURN m[$k]"
         parameters: {m: {a: 1}, k: "a"}
         rows: [1]
-      - note: "So does a list read by a float, where Oracle gave null and SQLite the item below it (drivine4j#566)."
+      - note: "A list read by a float fails, given or carried, where Oracle gave null and SQLite the item below it (drivine4j#566)."
         cypher: "WITH $list AS l, $k AS k RETURN [l[k], l[$k]]"
         parameters: {list: [10, 20], k: 1.5}
         error: true
