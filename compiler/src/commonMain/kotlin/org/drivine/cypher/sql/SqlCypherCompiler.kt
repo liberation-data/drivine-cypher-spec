@@ -6350,15 +6350,19 @@ abstract class SqlCypherCompiler(
         /**
          * [read], the entry [key] of [map], a value only the row tells the kind of, in a statement that writes: tested that [map] is a
          * map, as Neo4j fails a key of any other value (#493). Of a temporal value the row tells, only a field of its kind is read,
-         * as Neo4j reads it: its stored layout's keys, and any other, fail (#484).
+         * as Neo4j reads it: its stored layout's keys, and any other, fail (#484). Where it fails as it runs, [map] is bound once
+         * ([shared]) and read again by [readOf], so a key of a key of a value of open kind doesn't write its subject out eight times
+         * at each level (drivine4j#566).
          */
-        private fun keyTested(map: String, key: String, read: Value.Json): Value.Json {
-            val tag = tagKind(map)
+        private fun keyTested(map: String, key: String, read: Value.Json, readOf: (String) -> String): Value.Json {
             val kinds = if (key in temporals.fieldNames) Temporal.entries.filter { temporals.field("NULL", it, key) != null }.map { it.function } else emptyList()
-            val temporalKey = if (kinds.isEmpty()) "$tag IS NOT NULL" else "$tag IS NOT NULL AND NOT $tag IN (${kinds.joinToString { "'$it'" }})"
-            val test = truly("NOT ${isJsonNull(map)} AND (NOT ${typeOf(map)} = 'object' OR $temporalKey)")
-            return read.copy(sql = kindTested(test, read.sql) {
-                "CASE WHEN $test THEN ${failed(failureOf(KEY_OF_KIND, kindNoun(map), map))} ELSE ${read.sql} END"
+            fun test(of: String): String {
+                val tag = tagKind(of)
+                val temporalKey = if (kinds.isEmpty()) "$tag IS NOT NULL" else "$tag IS NOT NULL AND NOT $tag IN (${kinds.joinToString { "'$it'" }})"
+                return truly("NOT ${isJsonNull(of)} AND (NOT ${typeOf(of)} = 'object' OR $temporalKey)")
+            }
+            return read.copy(sql = kindTested(test(map), read.sql) {
+                shared(map) { (m) -> "CASE WHEN ${test(m)} THEN ${failed(failureOf(KEY_OF_KIND, kindNoun(m), m))} ELSE ${readOf(m)} END" }
             })
         }
 
@@ -6745,7 +6749,7 @@ abstract class SqlCypherCompiler(
                             expression.subject is Expression.MapLiteral || expression.subject is Expression.MapProjection ||
                             givenMaps(expression.subject, scope) || givenMap(expression.subject)
                         ) read
-                        else keyTested(comparable(json(subjectValue)), expression.key, read)
+                        else keyTested(comparable(json(subjectValue)), expression.key, read) { m -> json(property(subjectValue.copy(sql = m, ordered = false), expression.key, mapsGiven(expression.subject, scope))).sql }
                     }
                 }
             }
@@ -6831,7 +6835,9 @@ abstract class SqlCypherCompiler(
                                 // carries, where the SQL stores gave null (drivine4j#566).
                                 val tested = checking || (given == null && index is Expression.Parameter)
                                 if (!tested || subjectValue !is Value.Json || subjectValue.temporal != null || read !is Value.Json) read
-                                else keyTested(comparable(json(subjectValue)), known, read)
+                                else keyTested(comparable(json(subjectValue)), known, read) { m ->
+                                    json(property(subjectValue.copy(sql = m, ordered = false), ValueLayout.escape(known), mapsGiven(expression.subject, scope))).sql
+                                }
                             }
                         }
                     // An item of a list of nodes or relationships is the node or the relationship, so it is compared by its id;
@@ -7259,8 +7265,15 @@ abstract class SqlCypherCompiler(
          * that writes, its test is gathered as the other kinds' are ([kindTested]).
          */
         private fun floatGiven(subject: String): Value.Json {
-            val test = truly("NOT ${isJsonNull(subject)}")
-            return Value.Json(kindTested(test, "NULL") { "CASE WHEN $test THEN ${failed(failureOf(INDEX_OF_KIND, "${kindNoun(subject)} || ' by a float'", subject))} END" })
+            fun test(of: String) = truly("NOT ${isJsonNull(of)}")
+            // Gathered, it reads as null written, of the JSON type a store's operators take: Postgres's bare `NULL -> 'a'` names
+            // no operator. Failing as it runs, [subject] is bound once where it is long, so `l[i][i]` doesn't write it out at each read.
+            return Value.Json(
+                kindTested(test(subject), literalJson(null)) {
+                    shared(subject) { (s) -> "CASE WHEN ${test(s)} THEN ${failed(failureOf(INDEX_OF_KIND, "${kindNoun(s)} || ' by a float'", s))} END" }
+                },
+                jsonNull = true,
+            )
         }
 
         /**

@@ -134,4 +134,39 @@ class IndexOfParameterKindTest {
         val took = kotlin.time.measureTime { compilers.forEach { it.compile(cypher, mapOf("m" to emptyMap<String, Any>())) } }
         assertTrue(took.inWholeSeconds < 10, "$cypher took $took")
     }
+
+    @Test
+    fun `a text given as the key of a key of a value of open kind writes the value out once at each level, as does a float carried as an index`() {
+        // The test of its kind wrote the subject out eight times, each level eight times the one below it: 180 MB at seven
+        // levels, and none at eight (drivine4j#566). It is bound once where it is long.
+        val cypher = "WITH \$m AS m RETURN m" + "[\$k]".repeat(12)
+        compilers.forEach { compiler ->
+            val sql = compiler.compile(cypher, mapOf("m" to emptyMap<String, Any>(), "k" to "a")).sql
+            assertTrue(sql.length < 200_000, "${compiler::class.simpleName}: ${sql.length}")
+            // So does a float a WITH carries as the index of the item of a list at such an index: 50 MB at eight levels.
+            val floats = compiler.compile("WITH \$l AS l, \$i AS i RETURN l" + "[i]".repeat(12), mapOf("l" to list, "i" to 1.5)).sql
+            assertTrue(floats.length < 200_000, "${compiler::class.simpleName}: ${floats.length}")
+        }
+        assertTrue(sqlite("WITH \$l AS l, \$i AS i RETURN l[i][i][i]", mapOf("l" to list, "i" to 1.5)).startsWith("fails: "))
+        assertEquals("null", sqlite("WITH \$l AS l, \$i AS i RETURN l[i][i][i]", mapOf("l" to null, "i" to 1.5)))
+        val parameters = { m: Any? -> mapOf("m" to mapOf("a" to m), "k" to "a") }
+        assertEquals("1", sqlite("WITH \$m AS m RETURN m[\$k][\$k][\$k]", parameters(mapOf("a" to mapOf("a" to 1L)))))
+        assertEquals("null", sqlite("WITH \$m AS m RETURN m[\$k][\$k][\$k]", parameters(mapOf("a" to null))))
+        assertTrue(sqlite("WITH \$m AS m RETURN m[\$k][\$k][\$k]", parameters(mapOf("a" to listOf(1L)))).startsWith("fails: "))
+    }
+
+    @Test
+    fun `a float given as the index of a value of open kind reads as null in a write, of a kind the store's operators take`() {
+        // Gathered as a write's test, it read as a bare NULL, whose key Postgres reads by no operator (`NULL -> 'a'`): the
+        // statement failed where the value is null, which Neo4j writes null for (drivine4j#566).
+        val cypher = "MATCH (n:T) SET n.v = \$m.x[\$i].a"
+        val parameters = mapOf("m" to mapOf("l" to list), "i" to 1.7)
+        assertTrue("(NULL -" !in PostgresCypherCompiler("g").compile(cypher, parameters).sql)
+        SqliteStore().use { store ->
+            store.run("CREATE (:T {v: 1})")
+            store.run(cypher, parameters)
+            assertEquals("[null]", store.run("MATCH (n:T) RETURN n.v").replace(" ", ""))
+            assertTrue(store.run("MATCH (n:T) SET n.v = \$m.l[\$i].a", parameters).startsWith("fails: "))
+        }
+    }
 }
