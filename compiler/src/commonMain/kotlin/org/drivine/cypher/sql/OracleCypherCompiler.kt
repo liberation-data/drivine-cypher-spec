@@ -2082,7 +2082,7 @@ class OracleCypherCompiler(
 
     /** Read only where [json] is a list: a lax `$[0]` of a map is the map itself (drivine4j#698). */
     override fun untestedElement(json: String, index: String, items: Temporal?) =
-        shared(json) { (list) -> "CASE WHEN ${kind(list)} = 'array' THEN ${element(list, index, items)} END" }
+        shared(json) { (list) -> "CASE WHEN ${isArray(list)} THEN ${element(list, index, items)} END" }
 
     /**
      * An item of a list of moments ([items]) is a tag, a JSON object, never a text, so it is read as JSON with no test of

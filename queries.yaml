@@ -1229,6 +1229,14 @@ cases:
         only: [sql]
         cypher: "UNWIND [0, 1] AS i WITH [{a: 1}, [5, 6]] AS l, i RETURN l[i][0]"
         rows: [null, 5]
+      - note: "So is one read by a number the row gives."
+        only: [sql]
+        cypher: "UNWIND [0, 1] AS i WITH [{a: 1}, [5, 6]] AS l, i RETURN l[i][i]"
+        rows: [null, 6]
+      - note: "So is a text so taken, where Oracle's lax JSON path gave the text itself."
+        only: [sql]
+        cypher: "UNWIND [0, 1] AS i WITH ['ab', [5, 6]] AS l, i RETURN l[i][0]"
+        rows: [null, 5]
 
   - name: "The empty text searched for and measured"
     description: "Every text starts with, ends with and holds the empty text, and the empty text holds no other; its size is 0. Oracle's empty text is null as SQL text (drivine4j#416)."
