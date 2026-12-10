@@ -3597,11 +3597,7 @@ class OracleCypherCompiler(
      * range fails.
      */
     override fun infinitiesKept(value: Value, json: () -> String, round: (Value) -> Value.Json): Value.Json =
-        Value.Json(shared(json()) { (x) ->
-            val zero = round(Value.Json(literalJson(0))).sql
-            "CASE WHEN ${kind(x)} = 'double' AND JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) IS INFINITE " +
-                "THEN CASE WHEN NOT (${isJsonNull(zero)}) THEN $x END ELSE ${round(Value.Json(x)).sql} END"
-        })
+        keptUnrounded(json(), round) { x -> "${kind(x)} = 'double' AND JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) IS INFINITE" }
 
     /**
      * The vector as `TO_VECTOR` reads it, its JSON text, as a CLOB: `JSON_SERIALIZE` gives a `VARCHAR2(4000)` by default,

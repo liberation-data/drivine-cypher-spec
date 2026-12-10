@@ -760,10 +760,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * precision and mode is no null: a null precision or mode gives null, and one out of range fails, as for any number.
      */
     override fun infinitiesKept(value: Value, json: () -> String, round: (Value) -> Value.Json): Value.Json =
-        if (!nonFinite) round(value) else Value.Json(shared(json()) { (x) ->
-            val zero = round(Value.Json(literalJson(0))).sql
-            "CASE WHEN ${isNaN(x)} THEN CASE WHEN NOT (${isJsonNull(zero)}) THEN $x END ELSE ${round(Value.Json(x)).sql} END"
-        })
+        if (!nonFinite) round(value) else keptUnrounded(json(), round) { x -> isNaN(x) }
 
     /** Half toward +infinity, by Drivine's function as a mode rounds: half up above 0, half down below. */
     override fun roundWhole(number: String) = shared(number) { (n) ->

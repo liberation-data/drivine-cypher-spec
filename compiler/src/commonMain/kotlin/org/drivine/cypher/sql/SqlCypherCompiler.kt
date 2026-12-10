@@ -1925,6 +1925,16 @@ abstract class SqlCypherCompiler(
     protected open fun infinitiesKept(value: Value, json: () -> String, round: (Value) -> Value.Json): Value.Json = round(value)
 
     /**
+     * [round] of the JSON value [json], or the value itself where [kept] of it holds, for an [infinitiesKept]: its precision
+     * and mode are still read, by a round of 0 by them, so a null one gives null and a precision out of range fails, as for
+     * any number.
+     */
+    protected fun keptUnrounded(json: String, round: (Value) -> Value.Json, kept: (String) -> String) = Value.Json(shared(json) { (x) ->
+        val zero = round(Value.Json(literalJson(0))).sql
+        "CASE WHEN ${kept(x)} THEN CASE WHEN NOT (${isJsonNull(zero)}) THEN $x END ELSE ${round(Value.Json(x)).sql} END"
+    })
+
+    /**
      * `keys()` of a JSON value whose kind is [kind] as text: [keysOf], its keys, where it is a map (a node's or a relationship's
      * properties are one), null where it is null, and otherwise a failure naming the kind, as Neo4j fails on a value
      * that is no map, node or relationship (drivine4j#669).
