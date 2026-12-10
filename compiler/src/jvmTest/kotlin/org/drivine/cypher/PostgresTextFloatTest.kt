@@ -57,6 +57,42 @@ class PostgresTextFloatTest {
     }
 
     @Test
+    fun `toFloat of a value the statement knows is no text names no store function, as a store not yet ensured lacks it`() {
+        // Postgres finds a function a statement names as it plans it: named, a store made before drivine:18 fails the
+        // statement whatever the row holds (drivine4j#696).
+        for ((cypher, parameters) in listOf(
+            "RETURN toFloat(1)" to emptyMap(), "RETURN toFloat(1.5)" to emptyMap(), "RETURN toFloat(\$i)" to mapOf("i" to 3L),
+            "RETURN toFloat(\$x)" to mapOf("x" to 2.5), "WITH 2 AS i RETURN toFloat(i)" to emptyMap(),
+            "UNWIND [1, 2] AS i RETURN toFloat(i)" to emptyMap(), "RETURN toFloat(null)" to emptyMap(),
+        )) assertFalse("g_to_float" in sql(cypher, parameters), cypher)
+        // A text, given or written, or a value of open kind, may need it.
+        for ((cypher, parameters) in listOf(
+            stored to emptyMap(), "RETURN toFloat('0x10')" to emptyMap(), "RETURN toFloat(\$s)" to mapOf("s" to "1_000"),
+            "WITH \$v AS v RETURN toFloat(v)" to mapOf("v" to null), "UNWIND ['1', 2] AS v RETURN toFloat(v)" to emptyMap(),
+            "RETURN toFloat(CASE WHEN \$b THEN 1 ELSE '2' END)" to mapOf("b" to true), "RETURN toFloat(coalesce(\$n, 1))" to mapOf("n" to null),
+            "RETURN toFloat([1, '2'][1])" to emptyMap(), "RETURN toFloat({a: '2'}.a)" to emptyMap(),
+            "RETURN reduce(s = 0.0, v IN ['1', 2] | s + toFloat(v))" to emptyMap(), "CREATE (n:A {f: toFloat(\$s)})" to mapOf("s" to "1_000"),
+        )) assertTrue("g_to_float" in sql(cypher, parameters), cypher)
+        // Where the statement may work out NaN or an infinity, the same: a number given or written names none, a text does.
+        val nan = mapOf("d" to Double.NaN)
+        assertFalse("g_to_float" in sql("RETURN toFloat(1), \$d", nan), sql("RETURN toFloat(1), \$d", nan))
+        assertTrue("g_to_float" in sql("MATCH (n:A) RETURN toFloat(n.s), \$d", nan), sql("MATCH (n:A) RETURN toFloat(n.s), \$d", nan))
+        // So does a conversion in a statement that writes, which tests the value's kind as well.
+        assertFalse("g_to_float" in sql("CREATE (n:A {f: toFloat(\$i)})", mapOf("i" to 3L)))
+        // A value given, carried by a WITH, is of the kind it was given.
+        assertFalse("g_to_float" in sql("WITH \$i AS i RETURN toFloat(i)", mapOf("i" to 3L)))
+        assertFalse("g_to_float" in sql("WITH \$i AS v CALL { WITH v RETURN toFloat(v) AS f } RETURN f", mapOf("i" to 3L)))
+        // Not where the value is another, taken from one given, rebound, or of a union of kinds: each may be a text.
+        for ((cypher, parameters) in listOf(
+            "WITH \$l AS l RETURN toFloat(l[0])" to mapOf("l" to listOf("1_000")), "WITH \$m AS m RETURN toFloat(m.a)" to mapOf("m" to mapOf("a" to "1_000")),
+            "WITH \$i AS v WITH \$s AS v RETURN toFloat(v)" to mapOf("i" to 3L, "s" to "1_000"),
+            "CALL { RETURN \$i AS v UNION RETURN \$s AS v } RETURN toFloat(v)" to mapOf("i" to 3L, "s" to "1_000"),
+            "WITH \$i AS s RETURN reduce(s = '1_000', v IN [1] | toFloat(s))" to mapOf("i" to 3L),
+            "WITH \$i AS v FOREACH (v IN ['1_000'] | CREATE (:A {f: toFloat(v)}))" to mapOf("i" to 3L),
+        )) assertTrue("g_to_float" in sql(cypher, parameters), cypher)
+    }
+
+    @Test
     fun `a name is NaN or an infinity with what Java trims around it, and no Unicode space`() {
         val patterns = patterns(sql(stored))
         assertEquals(0, first(patterns, " NaN "))

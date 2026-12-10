@@ -2160,6 +2160,13 @@ abstract class SqlCypherCompiler(
     /** A function of one argument [json] whose SQL is the store's own: `size`, `toLower`, `head`…; null when there is none. */
     protected abstract fun function(name: String, json: String): String?
 
+    /**
+     * [function] of an argument that [mayBeText] or not, as the statement knows its kind: see Postgres's, whose `toFloat`
+     * names the store's function only where its argument may be a text, as Postgres finds a function a statement names as
+     * it plans it, so one a store not yet ensured lacks fails the statement whatever the row holds (drivine4j#696).
+     */
+    protected open fun function(name: String, json: String, mayBeText: Boolean): String? = function(name, json)
+
     /** The `OFFSET` and `LIMIT` of a query, each a SQL whole number or null. */
     protected abstract fun page(skip: String?, limit: String?): List<String>
 
@@ -10255,8 +10262,12 @@ abstract class SqlCypherCompiler(
                     val written = function.arguments.singleOrNull()
                     val maps = name == "tostring" && written != null && openKind(one()) && mayHoldList(written, scope)
                     val open = maps || name == "tostring" && written != null && openKind(one()) && !noList(written, scope) && passesValue(written)
+                    // Of a kind the statement knows, a value that is no text, or null written: its conversion needs no reader of a text.
+                    // A parameter's value carried by a `WITH` is of the kind it was given ([Value.Json.given]).
+                    val mayBeText = written == null || !(written is Expression.Literal && written.value == null) &&
+                        (givenKind(written, scope) ?: (one() as? Value.Json)?.given).let { it == null || it == Value.Known.TEXT }
                     val made = shared(argument) { (x) ->
-                        val worked = if (readsTag) "CASE WHEN ${tagKind(x)} IS NOT NULL THEN ${scalar(tagText(x))} ELSE ${function(name, x)!!} END" else function(name, x)!!
+                        val worked = if (readsTag) "CASE WHEN ${tagKind(x)} IS NOT NULL THEN ${scalar(tagText(x))} ELSE ${function(name, x, mayBeText)!!} END" else function(name, x, mayBeText)!!
                         when {
                             maps -> textOfOpen(x, worked)
                             open -> "CASE WHEN ${isArray(x)} THEN ${scalar(listTextOf(x))} ELSE $worked END"

@@ -698,16 +698,27 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         }
         // A text that names NaN or an infinity, as Java reads it, is that float, where the statement may work one out (#545),
         // and one Cypher writes a number in is that number, with Cypher's spaces around it (drivine4j#692).
-        "tofloat" -> scalar(float(if (!nonFinite) numeric(json, cypher = true) else shared(json) { (x) ->
-            "CASE WHEN jsonb_typeof($x) = 'string' THEN CASE WHEN ($x #>> '{}') ~ ${literal(JAVA_NAN)} THEN 'NaN'::numeric " +
-                "WHEN ($x #>> '{}') ~ ${literal(JAVA_INFINITY)} THEN 'Infinity'::numeric WHEN ($x #>> '{}') ~ ${literal(JAVA_NEGATIVE_INFINITY)} " +
-                "THEN '-Infinity'::numeric ELSE ${numeric(x, cypher = true)} END ELSE ${numeric(x)} END"
-        }))
+        "tofloat" -> toFloat(json, texts = true)
         "head" -> "($json -> 0)"
         "last" -> "($json -> -1)"
         "abs" -> scalar("abs(${number(json)})")
         else -> null
     }
+
+    override fun function(name: String, json: String, mayBeText: Boolean): String? =
+        if (name == "tofloat") toFloat(json, mayBeText) else function(name, json)
+
+    /**
+     * `toFloat` of the JSON [json]. Where it may be a text ([texts]), one that is no plain decimal is read by the store's
+     * function ([storedToFloat]). Of a kind the statement knows to be no text, the function isn't named: Postgres finds a
+     * function a statement names as it plans it, so on a store not yet ensured with it, a statement that names it fails,
+     * whatever the row holds (drivine4j#696).
+     */
+    private fun toFloat(json: String, texts: Boolean) = scalar(float(if (!nonFinite) numeric(json, cypher = true, texts = texts) else shared(json) { (x) ->
+        "CASE WHEN jsonb_typeof($x) = 'string' THEN CASE WHEN ($x #>> '{}') ~ ${literal(JAVA_NAN)} THEN 'NaN'::numeric " +
+            "WHEN ($x #>> '{}') ~ ${literal(JAVA_INFINITY)} THEN 'Infinity'::numeric WHEN ($x #>> '{}') ~ ${literal(JAVA_NEGATIVE_INFINITY)} " +
+            "THEN '-Infinity'::numeric ELSE ${numeric(x, cypher = true, texts = texts)} END ELSE ${numeric(x)} END"
+    }))
 
     /**
      * The JSON [json] as a `numeric`, where it is a number (as [number] reads it) or a text that writes one: null for any
@@ -715,17 +726,17 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
      *
      * - **A decimal**, with ASCII's spaces around it ([NUMERIC_TEXT]), is read by `CAST`, which skips those and no others.
      *   Postgres's `\s` takes Unicode's spaces too, which `CAST` fails on (drivine4j#692), so the pattern names ASCII's.
-     * - **Any other text**, where [cypher], as `toFloat` reads one, is read by the store's function ([storedToFloat]), which
-     *   reads it as Neo4j does, Java's `Double.parseDouble` then a number Cypher writes, and gives the double's text, or null
-     *   where it reads no number (drivine4j#696). Elsewhere any other text is null.
+     * - **Any other text**, where [cypher] and [texts], as `toFloat` reads one, is read by the store's function ([storedToFloat]),
+     *   which reads it as Neo4j does, Java's `Double.parseDouble` then a number Cypher writes, and gives the double's text, or
+     *   null where it reads no number (drivine4j#696). Elsewhere any other text is null.
      *
      * Where [cypher], either is read as [textAsFloat] reads it. `toInteger`'s is not: Neo4j fails a text past a long's range,
      * and `numeric`'s failure is the nearer (drivine4j#694). Where [truths], true is 1 and false 0, as `toInteger` reads them.
      */
-    private fun numeric(json: String, cypher: Boolean = false, truths: Boolean = false) = shared(json) { (x) ->
+    private fun numeric(json: String, cypher: Boolean = false, truths: Boolean = false, texts: Boolean = true) = shared(json) { (x) ->
         "CASE WHEN jsonb_typeof($x) = 'number' THEN ${number(x)} WHEN ($x #>> '{}') ~ ${literal(NUMERIC_TEXT)} " +
             "THEN ${if (cypher) textAsFloat("$x #>> '{}'") else "CAST($x #>> '{}' AS numeric)"} " +
-            (if (cypher) "WHEN jsonb_typeof($x) = 'string' THEN ${textAsFloat("$storedToFloat($x #>> '{}')")} " else "") +
+            (if (cypher && texts) "WHEN jsonb_typeof($x) = 'string' THEN ${textAsFloat("$storedToFloat($x #>> '{}')")} " else "") +
             (if (truths) "WHEN jsonb_typeof($x) = 'boolean' THEN CASE WHEN $x = 'true'::jsonb THEN 1 ELSE 0 END " else "") +
             "END"
     }
