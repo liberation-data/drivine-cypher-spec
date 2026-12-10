@@ -903,6 +903,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 | `drivine_sort_key(json)` | of a JSON list, a text that orders, as SQLite orders text, as Cypher orders lists; of any other value its JSON text as given, null of null. Deterministic. |
 | `drivine_list_order(a, b)` | -1, 0 or 1, where the JSON list `a` comes beside the list `b` in a comparison (`<`, `>=` …); null where either is no list or the pair that decides isn't ordered. Deterministic. |
 | `drivine_list_text(json)` | the text of the JSON list as `toString()` writes it, item by item, as Neo4j writes a list (`[1, a]`), where SQLite gave its JSON text: a text without quotes, null as `null`, an integer as its digits, a float as Java writes a double, NaN and an infinity by Java's names, a temporal value's tag as its text, a list within as this writes one; as the compiler's SQL writes it on Postgres and Oracle, in the function each keeps (`<graph>_list_text`, #346). A list that holds a map, or a list three deep, fails the statement by name, as that SQL does. Null of null, of JSON's null and of a value that is no list. Deterministic. |
+| `drivine_to_float(text)` | the text as Neo4j's `toFloat()` reads it, as JSON: Java's `Double.parseDouble`, a decimal with a type's letter (`1.5F`) or a hexadecimal float (`0x1p3`), else a number Cypher writes, with a `_` between digits, in hexadecimal or octal, with Cypher's spaces and comments around it; an infinity past a double's range; null where it reads no number. Java's names of NaN and the infinities are null here, as the compiled SQL reads those, and a plain decimal, itself. Postgres calls a function the store keeps, `<graph>_to_float`, only where the value may be a text: one the statement writes or is given as no text names none, as Postgres finds a function a statement names as it plans it; and Oracle `<graph>_text_float` (or the `cy_text_float` the query declares), that read alike (drivine4j#696). Deterministic. |
 | `drivine_round(number, precision, mode)` | the number rounded to as many decimal places by the mode (`HALF_UP`, `HALF_EVEN` … as Java names them), in decimal as Neo4j rounds, so 2.345 to 2 places `HALF_UP` is 2.35; a float. An infinity is itself; null where the number or the precision is. Deterministic. |
 | `regexp(pattern, text)` | 1 where the regular expression matches somewhere in the text, 0 where it matches nowhere; null where either is null. SQLite calls it for `text REGEXP pattern`. The pattern is Java's: see [Regular expressions](#regular-expressions). Deterministic. |
 | `drivine_regex_group(text, pattern, group)` | the text the group of that number matches where the pattern first matches (0 the whole match), as Postgres's `regexp_match` gives it; null where it matches nowhere, the group takes no part or is past the pattern's, or the text or pattern is null. A null group is 0; a negative one fails the statement. Deterministic. |
@@ -921,7 +922,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 The compiled SQL calls the host functions in the forms the spec's `host.yaml` pins, which change now and then
 (`drivine_temporal`'s `add_time` took a float of seconds before version 1; version 2 adds `drivine_temporal_arithmetic`;
 version 3 adds `drivine_temporal`'s `duration`, and fails a duration past a 64-bit integer's length in both, #498; version 4
-adds `drivine_value_key`, #315; version 5 adds `drivine_list_text`, #346).
+adds `drivine_value_key`, #315; version 5 adds `drivine_list_text`, #346; version 6 adds `drivine_to_float`, drivine4j#696).
 `SqliteFunctions.HOST_VERSION` is the version of the forms the compiler's SQL calls, bumped with each change to them, in the same change as their `host.yaml` steps;
 `drivine_host_version()` gives the version of the functions registered. A host that registers the functions itself
 (drivine4j on xerial, the TypeScript and Python libraries) checks the two agree once on each connection, right after
@@ -931,8 +932,8 @@ functions) is not the compiler's. A host with no Kotlin types reads the compiler
 in C or `hostVersion()` in wasm, and words the failure as `HostCheck` does:
 
 ```text
-SQLite's drivine_ functions are version 4, the compiler needs 5: register the module's host functions
-SQLite has no drivine_host_version(): its drivine_ functions are older than version 5, the compiler's: register the module's host functions
+SQLite's drivine_ functions are version 5, the compiler needs 6: register the module's host functions
+SQLite has no drivine_host_version(): its drivine_ functions are older than version 6, the compiler's: register the module's host functions
 ```
 
 The extension registers the module's own functions, so on a connection that loaded it the two always agree.

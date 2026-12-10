@@ -4,8 +4,10 @@ import org.drivine.DrivineInternalApi
 import org.drivine.cypher.host.regex.JavaPatterns
 import org.drivine.cypher.host.time.HostTemporal
 import org.drivine.cypher.json.ArrayNode
+import org.drivine.cypher.json.JsonNodeFactory
 import org.drivine.cypher.number.DecimalRound
 import org.drivine.cypher.number.DoubleText
+import org.drivine.cypher.number.TextFloat
 import org.drivine.cypher.sql.RoundingMode
 import org.drivine.cypher.store.SqliteCypherValues
 import org.drivine.cypher.store.SqliteFunctions
@@ -128,6 +130,22 @@ object HostFunctions {
     }
 
     /**
+     * `drivine_to_float(text)`: the text as Neo4j's `toFloat()` reads it ([TextFloat]), Java's `Double.parseDouble` then a number
+     * Cypher writes, as a JSON number, an infinity as SQLite's JSON writes one ([SqliteCypherValues.INFINITY]); null where it
+     * reads none, where the text is Java's name of NaN or an infinity, or where the argument is null (drivine4j#696). The compiler's SQL reads a plain decimal and Java's names of
+     * NaN and the infinities itself, and calls this for any other text, so a text with a `_`, a hexadecimal or octal number,
+     * a type's letter, or Cypher's spaces or comments around it is read as Neo4j reads it, where SQLite gave null.
+     */
+    val toFloat = HostFunction(SqliteFunctions.TO_FLOAT, 1, deterministic = true) { args, _, result ->
+        val text = args.text(0)
+        val value = text?.let(TextFloat::of)
+        // Java's names are the compiled SQL's to read, where the statement may work one out: here, as on Postgres, null.
+        val name = text?.trim { it <= ' ' }?.trimStart('+', '-').let { it == "NaN" || it == "Infinity" }
+        if (value == null || value.isNaN() || name) result.nullValue()
+        else result.text(SqliteCypherValues.write(JsonNodeFactory.instance.numberNode(value)))
+    }
+
+    /**
      * `drivine_round(number, precision, mode)`: the number rounded to as many decimal places by the mode, in decimal, as
      * Neo4j's `round(value, precision, mode)` does ([DecimalRound]): 2.345 is halfway between 2.34 and 2.35, where SQLite's
      * binary arithmetic finds it just below. A float, as a REAL. Null where the number or the precision is. An infinity,
@@ -230,6 +248,6 @@ object HostFunctions {
 
     /** Every host function the module implements, in the order each host registers them. */
     val all: List<HostFunction> = listOf(
-        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, hostVersion,
+        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, hostVersion,
     )
 }

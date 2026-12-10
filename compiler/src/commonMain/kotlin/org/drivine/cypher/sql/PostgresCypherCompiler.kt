@@ -560,6 +560,9 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     /** The store's function [storedListText] calls. */
     private val storedListText = PostgresDdl.listTextName(graph)
 
+    /** The store's function `toFloat()` reads a text that is no plain decimal by, as Neo4j reads it (`PostgresDdl.toFloat`, drivine4j#696). */
+    private val storedToFloat = PostgresDdl.toFloatName(graph)
+
     /** The query [flatListKey]'s function gives, of the list [list]: its body, as `PostgresDdl.listKey` makes it. */
     internal fun flatListKeyBody(list: String) =
         "SELECT COALESCE(string_agg('[' || ${itemRank("fe.item")} || ', ' || CASE jsonb_typeof(fe.item) " +
@@ -695,16 +698,27 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         }
         // A text that names NaN or an infinity, as Java reads it, is that float, where the statement may work one out (#545),
         // and one Cypher writes a number in is that number, with Cypher's spaces around it (drivine4j#692).
-        "tofloat" -> scalar(float(if (!nonFinite) numeric(json, cypher = true) else shared(json) { (x) ->
-            "CASE WHEN jsonb_typeof($x) = 'string' THEN CASE WHEN ($x #>> '{}') ~ ${literal(JAVA_NAN)} THEN 'NaN'::numeric " +
-                "WHEN ($x #>> '{}') ~ ${literal(JAVA_INFINITY)} THEN 'Infinity'::numeric WHEN ($x #>> '{}') ~ ${literal(JAVA_NEGATIVE_INFINITY)} " +
-                "THEN '-Infinity'::numeric ELSE ${numeric(x, cypher = true)} END ELSE ${numeric(x)} END"
-        }))
+        "tofloat" -> toFloat(json, texts = true)
         "head" -> "($json -> 0)"
         "last" -> "($json -> -1)"
         "abs" -> scalar("abs(${number(json)})")
         else -> null
     }
+
+    override fun function(name: String, json: String, mayBeText: Boolean): String? =
+        if (name == "tofloat") toFloat(json, mayBeText) else function(name, json)
+
+    /**
+     * `toFloat` of the JSON [json]. Where it may be a text ([texts]), one that is no plain decimal is read by the store's
+     * function ([storedToFloat]). Of a kind the statement knows to be no text, the function isn't named: Postgres finds a
+     * function a statement names as it plans it, so on a store not yet ensured with it, a statement that names it fails,
+     * whatever the row holds (drivine4j#696).
+     */
+    private fun toFloat(json: String, texts: Boolean) = scalar(float(if (!nonFinite) numeric(json, cypher = true, texts = texts) else shared(json) { (x) ->
+        "CASE WHEN jsonb_typeof($x) = 'string' THEN CASE WHEN ($x #>> '{}') ~ ${literal(JAVA_NAN)} THEN 'NaN'::numeric " +
+            "WHEN ($x #>> '{}') ~ ${literal(JAVA_INFINITY)} THEN 'Infinity'::numeric WHEN ($x #>> '{}') ~ ${literal(JAVA_NEGATIVE_INFINITY)} " +
+            "THEN '-Infinity'::numeric ELSE ${numeric(x, cypher = true, texts = texts)} END ELSE ${numeric(x)} END"
+    }))
 
     /**
      * The JSON [json] as a `numeric`, where it is a number (as [number] reads it) or a text that writes one: null for any
@@ -712,17 +726,17 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
      *
      * - **A decimal**, with ASCII's spaces around it ([NUMERIC_TEXT]), is read by `CAST`, which skips those and no others.
      *   Postgres's `\s` takes Unicode's spaces too, which `CAST` fails on (drivine4j#692), so the pattern names ASCII's.
-     * - **A number Cypher writes**, where [cypher], as `toFloat` reads one, with Cypher's spaces around it, Unicode's among
-     *   them ([CYPHER_NUMBER_TEXT]), is read by `CAST` once `btrim` takes those off.
+     * - **Any other text**, where [cypher] and [texts], as `toFloat` reads one, is read by the store's function ([storedToFloat]),
+     *   which reads it as Neo4j does, Java's `Double.parseDouble` then a number Cypher writes, and gives the double's text, or
+     *   null where it reads no number (drivine4j#696). Elsewhere any other text is null.
      *
      * Where [cypher], either is read as [textAsFloat] reads it. `toInteger`'s is not: Neo4j fails a text past a long's range,
-     * and `numeric`'s failure is the nearer (drivine4j#694). Any other text is null, though Neo4j reads some of them
-     * (drivine4j#696). Where [truths], true is 1 and false 0, as `toInteger` reads them.
+     * and `numeric`'s failure is the nearer (drivine4j#694). Where [truths], true is 1 and false 0, as `toInteger` reads them.
      */
-    private fun numeric(json: String, cypher: Boolean = false, truths: Boolean = false) = shared(json) { (x) ->
+    private fun numeric(json: String, cypher: Boolean = false, truths: Boolean = false, texts: Boolean = true) = shared(json) { (x) ->
         "CASE WHEN jsonb_typeof($x) = 'number' THEN ${number(x)} WHEN ($x #>> '{}') ~ ${literal(NUMERIC_TEXT)} " +
             "THEN ${if (cypher) textAsFloat("$x #>> '{}'") else "CAST($x #>> '{}' AS numeric)"} " +
-            (if (cypher) "WHEN ($x #>> '{}') ~ ${literal(CYPHER_NUMBER_TEXT)} THEN ${textAsFloat("btrim($x #>> '{}', $CYPHER_SPACE_CHARS)")} " else "") +
+            (if (cypher && texts) "WHEN jsonb_typeof($x) = 'string' THEN ${textAsFloat("$storedToFloat($x #>> '{}')")} " else "") +
             (if (truths) "WHEN jsonb_typeof($x) = 'boolean' THEN CASE WHEN $x = 'true'::jsonb THEN 1 ELSE 0 END " else "") +
             "END"
     }
@@ -1141,12 +1155,6 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         /** A text Postgres reads as a `numeric`, with the ASCII spaces around it that `CAST` skips: tab to CR, and the space. */
         private const val NUMERIC_TEXT = """^[\x09-\x0d ]*[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?[\x09-\x0d ]*$"""
 
-        /** A number Cypher writes, as [cypherNumberText] gives it, ending where Postgres's `$` ends a text: at its end alone. */
-        private val CYPHER_NUMBER_TEXT = cypherNumberText("$")
-
-        /** Cypher's spaces, as the characters `btrim` takes off. */
-        private val CYPHER_SPACE_CHARS = CYPHER_SPACES.flatten().joinToString(" || ", "(", ")") { "chr($it)" }
-
         /**
          * What Java's `String.trim` takes off a text's ends, U+0000 to the space, but U+0000, which Postgres's texts hold
          * none of: Postgres's `\s` takes Unicode's spaces too, which leave a name of NaN or an infinity no name.
@@ -1169,10 +1177,10 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         private const val TOKEN_X = "#[^\\n]*|$TOKEN"
 
         /** An exponent of [EXPONENT_BOUND] or more, its sign kept as its first group, 0s before it allowed. */
-        private const val LARGE_EXPONENT = """([eE][+-]?)0*[1-9][0-9]{4,}"""
+        internal const val LARGE_EXPONENT = """([eE][+-]?)0*[1-9][0-9]{4,}"""
 
         /** The exponent [bounded] holds a larger one to: past a double's range either way, and well within `numeric`'s. */
-        private const val EXPONENT_BOUND = 10000
+        internal const val EXPONENT_BOUND = 10000
 
         /**
          * Where a decimal rounds to an infinity as a double, half an ulp past the greatest, 2^1024 - 2^970

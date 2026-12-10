@@ -2171,6 +2171,13 @@ abstract class SqlCypherCompiler(
     /** A function of one argument [json] whose SQL is the store's own: `size`, `toLower`, `head`…; null when there is none. */
     protected abstract fun function(name: String, json: String): String?
 
+    /**
+     * [function] of an argument that [mayBeText] or not, as the statement knows its kind: see Postgres's, whose `toFloat`
+     * names the store's function only where its argument may be a text, as Postgres finds a function a statement names as
+     * it plans it, so one a store not yet ensured lacks fails the statement whatever the row holds (drivine4j#696).
+     */
+    protected open fun function(name: String, json: String, mayBeText: Boolean): String? = function(name, json)
+
     /** The `OFFSET` and `LIMIT` of a query, each a SQL whole number or null. */
     protected abstract fun page(skip: String?, limit: String?): List<String>
 
@@ -10393,8 +10400,12 @@ abstract class SqlCypherCompiler(
                     val written = function.arguments.singleOrNull()
                     val maps = name == "tostring" && written != null && openKind(one()) && mayHoldList(written, scope)
                     val open = maps || name == "tostring" && written != null && openKind(one()) && !noList(written, scope) && passesValue(written)
+                    // Of a kind the statement knows, a value that is no text, or null written: its conversion needs no reader of a text.
+                    // A parameter's value carried by a `WITH` is of the kind it was given ([Value.Json.given]).
+                    val mayBeText = written == null || !(written is Expression.Literal && written.value == null) &&
+                        (givenKind(written, scope) ?: (one() as? Value.Json)?.given).let { it == null || it == Value.Known.TEXT }
                     val made = shared(argument) { (x) ->
-                        val worked = if (readsTag) "CASE WHEN ${tagKind(x)} IS NOT NULL THEN ${scalar(tagText(x))} ELSE ${function(name, x)!!} END" else function(name, x)!!
+                        val worked = if (readsTag) "CASE WHEN ${tagKind(x)} IS NOT NULL THEN ${scalar(tagText(x))} ELSE ${function(name, x, mayBeText)!!} END" else function(name, x, mayBeText)!!
                         when {
                             maps -> textOfOpen(x, worked)
                             open -> "CASE WHEN ${isArray(x)} THEN ${scalar(listTextOf(x))} ELSE $worked END"
@@ -12044,12 +12055,12 @@ abstract class SqlCypherCompiler(
             (expression is Expression.Unary && expression.operator == Expression.Unary.Operator.NEGATE && known(expression.operand))
 
         /**
-         * Whether [text] names NaN or an infinity, as Java reads a double, which Neo4j's `toFloat` takes it as, or is a number
-         * past a double's range with Cypher's spaces around it ([CYPHER_NUMBER]), which it reads as an infinity too
-         * (`'\u00A01e400'`, drivine4j#692): a name with them around it is no name (`'\u00A0NaN'` is null).
+         * Whether Neo4j's `toFloat` reads [text] as NaN or an infinity ([org.drivine.cypher.number.TextFloat]): a name of one, as
+         * Java reads a double, or a number past a double's range, as Java reads it or as Cypher writes it, with Cypher's spaces
+         * around it (`'\u00A01e400'`, drivine4j#692) or in hexadecimal (`'0x1p1024'`, drivine4j#696). A name with Cypher's
+         * spaces around it is no name (`'\u00A0NaN'` is null).
          */
-        fun nonFiniteText(text: String) = sequenceOf(text.trim { it <= ' ' }, text.takeIf(CYPHER_NUMBER::matches)?.trim { char -> CYPHER_SPACES.any { char.code in it } })
-            .any { it != null && org.drivine.cypher.json.parseDoubleOrNull(it)?.isFinite() == false }
+        fun nonFiniteText(text: String) = org.drivine.cypher.number.TextFloat.of(text)?.isFinite() == false
 
         /** The texts `toFloat` takes as NaN, the infinity and the negative one, as Java reads them, spaces around them allowed. */
         const val NAN_NAME = """^\s*[+-]?NaN\s*$"""
@@ -12071,13 +12082,10 @@ abstract class SqlCypherCompiler(
          * [end], the store's end of a text: a float, with digits after its point or an exponent, or a whole number with no 0
          * before it, which Neo4j reads up to a long's ends, and so only one well in range, up to 8999999999999999999.
          * Cypher's other forms, a minus with a space after it, and a whole number nearer a long's ends are left out, null
-         * (drivine4j#696).
+         * (drivine4j#694): SQLite's `toInteger` reads a text by it, where `toFloat` reads every form (drivine4j#696).
          */
         fun cypherNumberText(end: String) = "^$CYPHER_SPACE*-?((0|[1-9][0-9]*)(\\.[0-9]+([eE][+-]?[0-9]+)?|[eE][+-]?[0-9]+)|\\.[0-9]+([eE][+-]?[0-9]+)?|" +
             "0|[1-9][0-9]{0,17}|[1-8][0-9]{18})$CYPHER_SPACE*$end"
-
-        /** [cypherNumberText] as the compiler reads a text it is given, which [nonFiniteText] reads past a double's range. */
-        private val CYPHER_NUMBER = Regex(cypherNumberText("$"))
 
         private fun escaped(code: Int) = if (code < 0x100) "\\x" + code.toString(16).padStart(2, '0') else "\\u" + code.toString(16).padStart(4, '0')
 
