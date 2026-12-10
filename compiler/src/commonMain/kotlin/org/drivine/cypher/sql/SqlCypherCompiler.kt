@@ -6842,6 +6842,7 @@ abstract class SqlCypherCompiler(
                         )
                     }
                     else -> {
+                        val keyKind = givenKind(index, scope)
                         // The identity a list of nodes keeps beside it is read as the item is, with no kind tested: it is a list.
                         fun item(list: String, tested: Boolean) = shared(list, at) { (map, key) ->
                             // Of a subject whose kind is known, the key of the other kind fails with no test of its kind, but
@@ -6858,7 +6859,13 @@ abstract class SqlCypherCompiler(
                                 subjectKind == Value.Known.LIST -> unlessNull(TEXT_INDEX_OF_LIST)
                                 else -> mapEntry(map, key)
                             }
-                            "CASE ${typeOf(key)} WHEN 'number' THEN $byNumber WHEN 'string' THEN $byText END"
+                            // A key that is neither, a truth value, a list or a map, fails where neither side is null, as in
+                            // Neo4j, where it was null on every SQL store (drivine4j#698). One the statement knows is a number or a
+                            // text needs no test; one it knows is of another kind is refused as it compiles where the subject's kind
+                            // is known (indexOfKind), and tested here where it is left open, as `expr[true]`.
+                            val byOther = if (!tested || keyKind == Value.Known.INTEGER || keyKind == Value.Known.FLOAT || keyKind == Value.Known.TEXT) "" else
+                                " ELSE CASE WHEN NOT ${isJsonNull(map)} AND NOT ${isJsonNull(key)} THEN ${failed(failureOf(KEY_OF_NO_KIND, kindNoun(key), map))} END"
+                            "CASE ${typeOf(key)} WHEN 'number' THEN $byNumber WHEN 'string' THEN $byText$byOther END"
                         }
                         // In a statement that writes, an index or a key of another kind than its subject takes fails it, as in Neo4j (#493):
                         // read as one of no tested kind, beside the test.
@@ -7165,7 +7172,8 @@ abstract class SqlCypherCompiler(
          * Neo4j refuses it; where the subject's kind is left open, it is compiled as before. An index given as a parameter is of
          * its value's kind ([givenKind]): the statement is compiled for each call, and its SQL is already made by that value, a
          * text read as a property and a number as an item, so one of the other kind would be read as neither. A subject given as
-         * a parameter is of its value's kind too, and a node or a relationship is read as a map (drivine4j#698). The subject's
+         * a parameter is of its value's kind too, a node or a relationship is read as a map, and an item of a list of maps or of
+         * lists is of that kind ([itemKind]) (drivine4j#698). The subject's
          * kind, where it is known, for the read to test no kind as it runs; null where it is left open.
          *
          * A text key of a property of a node or a relationship is refused, as Neo4j refuses it when it plans the statement,
@@ -7180,7 +7188,8 @@ abstract class SqlCypherCompiler(
             }
             // A node or a relationship is read by a text, as a map is.
             val read = (index.subject as? Expression.Variable)?.let { scope[it.name] }
-            val subject = (if (read is Value.Node || read is Value.Relationship) Value.Known.MAP else givenKind(index.subject, scope)) ?: return null
+            val subject = (if (read is Value.Node || read is Value.Relationship) Value.Known.MAP else givenKind(index.subject, scope) ?: itemKind(index.subject, scope))
+                ?: return null
             val by = when (subject) {
                 Value.Known.LIST -> Value.Known.INTEGER
                 Value.Known.MAP -> Value.Known.TEXT
@@ -7189,6 +7198,33 @@ abstract class SqlCypherCompiler(
             val kind = givenKind(index.index, scope) ?: return subject
             if (kind != by) throw CompilerException("${subject.noun.replaceFirstChar(Char::uppercase)} is indexed by ${by.noun}, not ${kind.noun}, as in Neo4j.")
             return subject
+        }
+
+        /**
+         * The kind of [subject] where it is an item taken out of a list whose items Neo4j types as maps, nodes or relationships, or
+         * as lists ([listItems]), or the item of a list given at an index given: `l[0]` of `[{a: 1}] AS l` is a map, so `l[0][0]`
+         * is refused as Neo4j refuses it when it plans the statement, where it was null on Postgres and SQLite and the map itself
+         * on Oracle (drivine4j#698). Neo4j types a parameter as any value and fails only an item that is there, so of a list
+         * given the item is read by its index, and one past either end, at a null or at an index left open is of no kind here:
+         * `$l[5][0]` is null. A temporal value given is no map. Null otherwise.
+         */
+        private fun itemKind(subject: Expression, scope: Map<String, Value>): Value.Known? {
+            val list = (subject as? Expression.Index)?.subject ?: return null
+            (known(list) as? List<*>)?.let { items ->
+                // `known` of `-1` is its operand's value, 1: the sign is read here.
+                val at = (known(subject.index) as? Number)?.takeIf { it is Long || it is Int }?.toLong()
+                    ?.let { if (subject.index is Expression.Unary) -it else it }?.let { if (it < 0) it + items.size else it } ?: return null
+                return when (val item = if (at in items.indices.first.toLong()..items.indices.last.toLong()) items[at.toInt()] else null) {
+                    is Map<*, *> -> Value.Known.MAP.takeIf { item.keys.none { it == TAG } }
+                    is List<*> -> Value.Known.LIST
+                    else -> null
+                }
+            }
+            return when (listItems(list, scope)) {
+                Value.Items.MAP -> Value.Known.MAP
+                Value.Items.LIST -> Value.Known.LIST
+                else -> null
+            }
         }
 
         /**
@@ -11155,6 +11191,9 @@ abstract class SqlCypherCompiler(
             "a condition that is no truth value, an index or a key of another kind, a value read as a list that is none, a truth value beside a number " +
             "in arithmetic, a temporal value of a list, a number or a truth value, temporal arithmetic Cypher has none of, arithmetic of a value that is no number, " +
             "or toInteger(), toFloat() or toBoolean() of a kind it doesn't take (drivine-cypher-spec#493, #455, drivine4j#420)."
+
+        /** What a list, a map, a node or a relationship read by a key of no kind either is read by fails with, before the key's kind (drivine4j#698). */
+        const val KEY_OF_NO_KIND = "A list is indexed by an integer, and a map, a node or a relationship read by a text key, as in Neo4j, not a"
 
         /** What a list read by a text fails with, before its kind: see mapEntry. */
         const val TEXT_INDEX_OF_LIST = "A list is indexed by an integer, as in Neo4j, not a"
