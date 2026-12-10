@@ -3570,15 +3570,18 @@ class OracleCypherCompiler(
     override fun signOf(number: String) = "SIGN(GREATEST(LEAST($number, 1), -1) * 1000)"
 
     /**
-     * The sign of the JSON value [json], read once, as a `BINARY_DOUBLE` where it is a number of any kind: an infinity 1 or
+     * The sign of the JSON value [json], read as a `BINARY_DOUBLE` where it is a number of any kind: an infinity 1 or
      * -1 and NaN 0, as Neo4j gives them, where a double's NUMBER is null for them (liberation-data/drivine-cypher-spec#627).
      * NaN is made 0 (`NANVL`), and the rest scaled past the smallest double and held to between -1 and 1, the infinities
      * too, a NUMBER then holds, as [signOf] holds its number, and signs. `SIGN` of the `BINARY_DOUBLE` itself is 1 for 0
-     * and NaN. The value is written out once, so a sign of a sign does not write it out twice at each level (#294).
+     * and NaN. The kind is told first, not by a filter in the path, which a lax path applies to each item of a list, so
+     * `[5]` would be signed as 5. The value is written out twice, once fewer than [number] writes it, so a sign of a sign
+     * grows no faster than a `ceil()` of a `ceil()` (#294).
      */
-    override fun signOfJson(json: String) =
-        "SIGN(CAST(GREATEST(LEAST(NANVL(JSON_VALUE($json, '\$?(@.type() == \"number\" || @.type() == \"double\" || @.type() == \"float\")' " +
-            "RETURNING BINARY_DOUBLE), 0) * 1e300d, 1), -1) AS NUMBER))"
+    override fun signOfJson(json: String) = shared(json) { (x) ->
+        "CASE WHEN ${kind(x)} IN ('number', 'double', 'float') " +
+            "THEN SIGN(CAST(GREATEST(LEAST(NANVL(JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE), 0) * 1e300d, 1), -1) AS NUMBER)) END"
+    }
 
     override fun roundPlaces(number: String, precision: String) = pastItsDigits(number, precision) { n, p -> super.roundPlaces(n, p) }
 

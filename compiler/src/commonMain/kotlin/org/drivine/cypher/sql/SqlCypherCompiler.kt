@@ -2371,7 +2371,8 @@ abstract class SqlCypherCompiler(
 
     /**
      * `sign()` of the JSON value [json]: [signOf] its number, on a store whose SQL number holds NaN where its JSON does. One
-     * whose JSON holds NaN apart from its numbers (SQLite's) gives 0 for it, as Neo4j does (liberation-data/drivine-cypher-spec#626).
+     * whose JSON holds NaN apart from its numbers (SQLite's) gives 0 for it, as Neo4j does (liberation-data/drivine-cypher-spec#626),
+     * and one whose SQL number holds neither NaN nor the infinities (Oracle's) reads a double as one (#627).
      */
     protected open fun signOfJson(json: String): String = signOf(number(json))
 

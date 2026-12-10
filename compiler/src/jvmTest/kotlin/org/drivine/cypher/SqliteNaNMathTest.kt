@@ -74,6 +74,9 @@ class SqliteNaNMathTest {
         val sql = OracleCypherCompiler("g").compile("MATCH (n:A) RETURN [abs(n.x), sign(n.x), round(n.x, 2)]").sql
         assertTrue("JSON_SCALAR(ABS(JSON_VALUE(" in sql, sql)
         assertTrue("SIGN(CAST(GREATEST(LEAST(NANVL(JSON_VALUE(" in sql, sql)
+        // Its kind told before it is read, not by a filter in the path, which a lax path applies to each item of a list: [5] signed as 5.
+        assertTrue("$.x.type()') IN ('number', 'double', 'float') THEN SIGN(CAST(" in sql, sql)
+        assertFalse("?(@.type() == \"number\"" in sql, sql)
         assertTrue("IS INFINITE OR JSON_VALUE(" in sql && "RETURNING BINARY_DOUBLE) IS NAN) THEN CASE WHEN NOT (" in sql, sql)
     }
 }
