@@ -9070,16 +9070,16 @@ cases:
         only: [neo4j, sql]
         cypher: "RETURN [toFloat('\\uFEFF1.5'), toFloat('\\u200B1.5'), toFloat('\\u180E1.5'), toFloat('\\u007F1.5'), toFloat('\\u00801.5'), toFloat('\\u009F1.5'), toFloat('\\u00A0'), toFloat('\\u00A0+1.5'), toFloat('\\u00A05.'), toFloat('\\u00A09223372036854775808')]"
         rows: [[null, null, null, null, null, null, null, null, null, null]]
-      - note: "Nor does more than a number. Oracle reads '1+1' as 1.0 (drivine4j#696)."
-        only: [neo4j, postgres, sqlite]
+      - note: "Nor does more than a number."
+        only: [neo4j, sql]
         cypher: "RETURN [toFloat('1+1')]"
         rows: [[null]]
       - note: "Nor do other texts with more than a number, an unclosed comment, or Java's spaces beside Unicode's."
         only: [neo4j, sql]
         cypher: "RETURN [toFloat('(1)'), toFloat('--1'), toFloat('- -1'), toFloat('-(1)'), toFloat('1 2'), toFloat('1/**/0'), toFloat('/*'), toFloat('1/*'), toFloat('/**/'), toFloat('0x1F/*'), toFloat('1_0;'), toFloat('1_0//x\\ny'), toFloat('\\u00A0\\u00011_0'), toFloat('\\u0001\\u00A01_0'), toFloat('\\u000E\\u00A01_0'), toFloat('\\u00A01.5\\u000E'), toFloat('-\\u0001 1.5')]"
         rows: [[null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null]]
-      - note: "Java takes the characters up to a space off a text's ends. Oracle gives null for those that are not ASCII's spaces, and Postgres and SQLite for those that are not Cypher's either (drivine4j#696)."
-        only: [neo4j]
+      - note: "Java takes the characters up to a space off a text's ends. Postgres and SQLite give null for those that are not Cypher's spaces (drivine4j#696)."
+        only: [neo4j, oracle]
         cypher: "RETURN [toFloat('\\u000B1.5\\u000C'), toFloat('\\u000D3\\u000D'), toFloat('\\u001F2\\u0001'), toFloat('\\u001C1.5'), toFloat('\\u00011.5'), toFloat('\\u000E1.5'), toFloat('1.5\\u000E'), toFloat('\\u001F1_0')]"
         rows: [[1.5, 3.0, 2.0, 1.5, 1.5, 1.5, 1.5, 10.0]]
       - note: "A decimal as Java writes one, with no digits before or after its point, a sign, a + in its power, and 0s first."
@@ -9107,8 +9107,8 @@ cases:
         only: [neo4j, sql]
         cypher: "RETURN [toFloat('2e-324') = 0.0, toFloat('-1e-330') = 0.0, toFloat('3e-324') > 0.0]"
         rows: [[true, true, true]]
-      - note: "A text given as a parameter is read alike. The SQL stores give null for the Java and Cypher forms here (drivine4j#696)."
-        only: [neo4j]
+      - note: "A text given as a parameter is read alike. Postgres and SQLite give null for the Java and Cypher forms here (drivine4j#696)."
+        only: [neo4j, oracle]
         cypher: "RETURN [toFloat($a), toFloat($b), toFloat($c), toFloat($d), toFloat($e), toFloat($f)]"
         parameters: {a: "nan", b: "0x10", c: "1_000", d: "1d", e: "\u00A0NaN", f: "0x1p3"}
         rows: [[null, 16.0, 1000.0, 1.0, null, 8.0]]

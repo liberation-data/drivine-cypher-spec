@@ -4113,6 +4113,7 @@ class OracleCypherCompiler(
         fun nullsEqualName(graph: String) = "${graph}_nulls_equal"
 
         /** The name of the function the store keeps that reads a text as Neo4j's `toFloat` does: see [textFloatFunction]. */
+        @DrivineInternalApi
         fun textFloatName(graph: String) = "${graph}_text_float"
 
         /** The function the store keeps beside the graph [graph]'s tables that renumbers the year of an ISO text as Oracle does: see [eraFunction]. */

@@ -1,5 +1,6 @@
 package org.drivine.cypher
 
+import org.drivine.cypher.sql.FragmentVariable
 import org.drivine.cypher.sql.OracleCypherCompiler
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
@@ -65,6 +66,31 @@ class OracleTextFloatTest {
         val stored = unstored("MATCH (n:A) RETURN toFloat(n.s)")
         assertTrue(stored.contains("= 'string' AND NOT REGEXP_LIKE(JSON_VALUE(n1.props, '\$.s')"), stored)
         assertTrue(stored.contains("ELSE TO_BINARY_DOUBLE(JSON_VALUE(n1.props, '\$.s') DEFAULT NULL ON CONVERSION ERROR) END)"), stored)
+    }
+
+    @Test
+    fun `a fragment calls the store's function and says so, and where the store keeps none reads the text as before`() {
+        val n = mapOf("n" to FragmentVariable.Node("n_"))
+        val stored = OracleCypherCompiler("g")
+        val term = stored.value("toFloat(n.s)", n).terms.single()
+        assertTrue(term.contains("THEN g_text_float(JSON_VALUE(n_.props, '\$.s')) END"), term)
+        assertTrue(stored.callsStoredNullsEqual)
+        // A library's SQL declares no function: the fragment is not refused, and reads the text narrowly.
+        val unstored = OracleCypherCompiler("g", nullsEqualStored = false)
+        val narrow = unstored.value("toFloat(n.s)", n).terms.single()
+        assertFalse(narrow.contains("text_float"), narrow)
+        assertTrue(narrow.contains("INSTR(UPPER(JSON_VALUE(n_.props, '\$.s')), 'N') > 0"), narrow)
+        assertFalse(unstored.callsStoredNullsEqual)
+    }
+
+    @Test
+    fun `a reduce() step calls the store's function, and where the store keeps none reads the text as before`() {
+        val cypher = "RETURN reduce(t = 0.0, s IN \$ss | t + toFloat(s))"
+        val given = mapOf("ss" to listOf("1_000"))
+        assertTrue(sql(cypher, given).contains("g_text_float("), sql(cypher, given))
+        val narrow = unstored(cypher, given)
+        assertFalse(narrow.contains("text_float"), narrow)
+        assertTrue(narrow.contains("INSTR(UPPER("), narrow)
     }
 
     @Test
