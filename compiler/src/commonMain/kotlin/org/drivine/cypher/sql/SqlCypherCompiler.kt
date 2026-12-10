@@ -2357,6 +2357,50 @@ abstract class SqlCypherCompiler(
     protected abstract fun math(name: String, numbers: List<String>): String
 
     /**
+     * Whether a JSON value may be NaN or an infinity, as [nonFiniteName] tells one, in the statement being compiled: false where
+     * the statement is given and works out none and the store holds none, so a function of a number compiles as it did.
+     */
+    protected open val nonFiniteHeld: Boolean get() = false
+
+    /**
+     * Java's name of the JSON value [json] where it is NaN or an infinity, as the store holds one, `'NaN'`, `'Infinity'` or
+     * `'-Infinity'`, and else null: read only where [nonFiniteHeld].
+     */
+    protected open fun nonFiniteName(json: String): String = "NULL"
+
+    /** The float [value] as JSON, NaN and the infinities among them, as a statement given one holds it: see Oracle's. */
+    protected open fun floatJson(value: Double): String = literalJson(value)
+
+    /**
+     * [finite] of the JSON value [json], or, where it is NaN or an infinity ([nonFiniteName]), the float Java's `Math` gives
+     * for it, as Neo4j gives it: [results]. [finite] reads the store's SQL number, which holds no NaN on SQLite and neither
+     * NaN nor an infinity on Oracle, and of which the store's own functions give null or fail (liberation-data/drivine-cypher-spec#628).
+     */
+    protected fun nonFiniteKept(json: String, results: NonFiniteResults, finite: (String) -> String): String =
+        if (!nonFiniteHeld) finite(json) else shared(json) { (x) ->
+            "CASE ${nonFiniteName(x)} WHEN 'NaN' THEN ${floatJson(results.nan)} WHEN 'Infinity' THEN ${floatJson(results.infinity)} " +
+                "WHEN '-Infinity' THEN ${floatJson(results.negativeInfinity)} ELSE ${finite(x)} END"
+        }
+
+    /**
+     * `atan2(y, x)` of the JSON values [y] and [x]: [finite] of them, or, where one is NaN or an infinity and the other a number,
+     * what Java's `Math.atan2` gives, as Neo4j does (#628): NaN where either is NaN; where both are infinities, an odd
+     * multiple of π/4; where [x] alone is one, 0 or π, by the sign of [y]; and where [y] alone is, ±π/2.
+     */
+    private fun atan2Kept(y: String, x: String, finite: (String, String) -> String): String =
+        if (!nonFiniteHeld) finite(y, x) else shared(y, x) { (a, b) ->
+            shared(nonFiniteName(a), nonFiniteName(b)) { (ny, nx) ->
+                val pi = kotlin.math.PI
+                fun signed(positive: Double) = "CASE WHEN ${number(a)} < 0 THEN ${floatJson(-positive)} ELSE ${floatJson(positive)} END"
+                "CASE WHEN ($ny IS NULL AND $nx IS NULL) OR ($ny IS NULL AND ${number(a)} IS NULL) OR ($nx IS NULL AND ${number(b)} IS NULL) " +
+                    "THEN ${finite(a, b)} WHEN $ny = 'NaN' OR $nx = 'NaN' THEN ${floatJson(Double.NaN)} " +
+                    "WHEN $nx = 'Infinity' THEN CASE $ny WHEN 'Infinity' THEN ${floatJson(pi / 4)} WHEN '-Infinity' THEN ${floatJson(-pi / 4)} ELSE ${signed(0.0)} END " +
+                    "WHEN $nx = '-Infinity' THEN CASE $ny WHEN 'Infinity' THEN ${floatJson(3 * pi / 4)} WHEN '-Infinity' THEN ${floatJson(-3 * pi / 4)} ELSE ${signed(pi)} END " +
+                    "WHEN $ny = 'Infinity' THEN ${floatJson(pi / 2)} ELSE ${floatJson(-pi / 2)} END"
+            }
+        }
+
+    /**
      * `round(x)`, and `round(x, 0)`: the SQL number [number] to a whole number, half toward +infinity, as Java's `Math.round`
      * rounds. Worked out in decimal: a store whose numbers are decimal takes this, one whose numbers are binary its own,
      * where 0.49999999999999994 + 0.5 is 1.
@@ -10274,9 +10318,16 @@ abstract class SqlCypherCompiler(
                         else -> one().let { Value.Json(scalar(float(roundWhole(number(comparable(json(value))))))) }
                     }
                 } }, tested = ROUND_TESTED)
-                "floor", "ceil" -> numericTested(function, arguments, scope, Value.Json(scalar(float("${name.uppercase()}(${number(comparable(json(one())))})"))))
-                in MATH_FUNCTIONS -> numericTested(function, arguments, scope, Value.Json(scalar(math(name, listOf(number(comparable(json(one()))))))))
-                "atan2" -> if (arguments.size == 2) numericTested(function, arguments, scope, Value.Json(scalar(math(name, arguments.map { number(comparable(json(it))) }))))
+                // NaN and the infinities are kept, or made what Java's Math makes them, as Neo4j gives them (#628).
+                "floor", "ceil" -> numericTested(function, arguments, scope, Value.Json(nonFiniteKept(comparable(json(one())), NonFiniteResults.OF.getValue(name)) { x ->
+                    scalar(float("${name.uppercase()}(${number(x)})"))
+                }))
+                in MATH_FUNCTIONS -> numericTested(function, arguments, scope, Value.Json(nonFiniteKept(comparable(json(one())), NonFiniteResults.OF.getValue(name)) { x ->
+                    scalar(math(name, listOf(number(x))))
+                }))
+                "atan2" -> if (arguments.size == 2) numericTested(function, arguments, scope, Value.Json(
+                    atan2Kept(comparable(json(arguments[0])), comparable(json(arguments[1]))) { y, x -> scalar(math(name, listOf(number(y), number(x)))) }
+                ))
                     else throw CompilerException("atan2() takes two numbers.")
                 // Java's constants, which Neo4j gives, written as the floats they are.
                 "e", "pi" -> if (arguments.isEmpty()) Value.Json(literalJson(if (name == "e") kotlin.math.E else kotlin.math.PI))
@@ -12363,5 +12414,28 @@ abstract class SqlCypherCompiler(
         is Value.Node -> listOf(nid, labels, props, stamp)
         is Value.Relationship -> listOf(eid, src, dst, type, props)
         is Value.Path -> listOf(nids, eids)
+    }
+}
+
+/** What a function of one number gives for NaN, an infinity and a negative one: see [SqlCypherCompiler.nonFiniteKept]. */
+data class NonFiniteResults(val nan: Double, val infinity: Double, val negativeInfinity: Double) {
+    internal companion object {
+        /**
+         * What `floor()`, `ceil()` and each function of one number [SqlCypherCompiler.math] works out give for NaN, an infinity
+         * and a negative one, as Java's `Math` gives them, and Neo4j 2026.10.1 does.
+         */
+        val OF: Map<String, NonFiniteResults> = run {
+            val nan = Double.NaN
+            val infinity = Double.POSITIVE_INFINITY
+            val kept = NonFiniteResults(nan, infinity, -infinity)
+            val none = NonFiniteResults(nan, nan, nan)
+            mapOf(
+                "floor" to kept, "ceil" to kept, "degrees" to kept, "radians" to kept,
+                "exp" to NonFiniteResults(nan, infinity, 0.0),
+                "log" to NonFiniteResults(nan, infinity, nan), "log10" to NonFiniteResults(nan, infinity, nan), "sqrt" to NonFiniteResults(nan, infinity, nan),
+                "sin" to none, "cos" to none, "tan" to none, "cot" to none, "asin" to none, "acos" to none, "haversin" to none,
+                "atan" to NonFiniteResults(nan, kotlin.math.PI / 2, -kotlin.math.PI / 2),
+            )
+        }
     }
 }

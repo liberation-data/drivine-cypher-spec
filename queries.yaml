@@ -8549,6 +8549,20 @@ cases:
         cypher: "RETURN [abs($p), sign($p), round($p), round($p, 1), round($p, 2, 'HALF_DOWN'), abs($n), sign($i), sign($n), round($n, 1)]"
         parameters: {p: {$float: "NaN"}, i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
         rows: [[{$float: "NaN"}, 0, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "Infinity"}, 1, -1, {$float: "-Infinity"}]]
+      - note: "floor() and ceil() keep NaN and the infinities, and the functions of a number give what Java's Math does for them (liberation-data/drivine-cypher-spec#628): SQLite gave null for each of NaN."
+        only: [neo4j, sql]
+        cypher: "RETURN [floor($p), ceil($p), floor($i), ceil($n), sqrt($p), sqrt($i), sqrt($n), exp($i), exp($n), log($i), log($n), log10($p)]"
+        parameters: {p: {$float: "NaN"}, i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "Infinity"}, {$float: "-Infinity"}, {$float: "NaN"}, {$float: "Infinity"}, {$float: "NaN"}, {$float: "Infinity"}, 0.0, {$float: "Infinity"}, {$float: "NaN"}, {$float: "NaN"}]]
+      - only: [neo4j, sql]
+        cypher: "RETURN [sin($p), cos($i), tan($n), cot($p), asin($i), acos($n), atan($p), atan($i), atan($n), degrees($i), radians($n), haversin($i)]"
+        parameters: {p: {$float: "NaN"}, i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, 1.5707963267948966, -1.5707963267948966, {$float: "Infinity"}, {$float: "-Infinity"}, {$float: "NaN"}]]
+      - note: "atan2() is NaN where either number is, and an angle where one is an infinity and the other a number, null where it is null."
+        only: [neo4j, sql]
+        cypher: "RETURN [atan2($p, 1.0), atan2(1, $p), atan2($i, 1.0), atan2(1.0, $n), atan2(-1, $n), atan2(2, $i), atan2($i, $i), atan2($n, $n), atan2($i, $n), atan2($n, null), atan2(null, $p)]"
+        parameters: {p: {$float: "NaN"}, i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, 1.5707963267948966, 3.141592653589793, -3.141592653589793, 0.0, 0.7853981633974483, -2.356194490192345, 2.356194490192345, null, null]]
       - only: [neo4j, sql]
         cypher: "RETURN [$l = $l, $l <> $l, [$p] = [$p], $m = $m, {x: $p} = {x: $p}, $m.x = $m.x, [$p, 1] = [$p, 2], [$p, null] = [$p, null]]"
         parameters: {p: {$float: "NaN"}, l: [1.0, {$float: "NaN"}], m: {x: {$float: "NaN"}}}
