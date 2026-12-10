@@ -482,6 +482,17 @@ repairs:
 
 `repairs` are read as `rewrites` are, and each result is repaired again to no change. Every `rewrites` result, a row of layout 2, is repaired to no change too, and every `rewrites` row of layout 1 to the migration's result, but those `repairKeeps` names, by the rewrite's name and the stores.
 
+#### The repair's run
+
+The module's `LayoutRepairer`, or the JSON request `{"repair": …}`, runs a repair as a migration's run is run ([The migration's run](#the-migrations-run)): a round at a time, its actions and outcomes the migration's, its state crossing any boundary as JSON, its report a migration's. It is a command of its own, beside the migration, not a mode of it: a migration runs once, while nothing else uses the graph, and changes its layout; a repair changes no layout, keeps no checkpoint, takes no lock, and is safe to run at any time, while the graph is in use. Its steps:
+
+1. **Judge.** The stamps, whether the graph holds values, and the objects the store lists are read (`readStamps`, `foreignNodes`, `layoutObjects`), and the graph judged ([the layout's verdict](#the-layouts-verdict)). Only a graph judged current is repaired. One of layout 1 is refused, to be migrated, which rewrites every row; one part way through a migration is refused as the verdict refuses it; one of layout 2 whose stamp is gone is refused until a first connection stamps it again; and one that holds no values ends `empty`.
+2. **Repair.** Every node, then every relationship, that may hold what layout 1 wrote is read in batches by id (`readSuspects`: `readBatch` with a condition of each store's own, a superset of the rows a repair changes, and none of a graph layout 2 wrote alone), and repaired. Each batch's changed rows are written in one transaction (`update`), each only where it still holds the text the repair read of it, so a row an application wrote meanwhile isn't written over, but left for the next repair. A repair stopped at any moment is begun again from the start, and finds only what is left.
+
+A dry run (`dryRun`) writes nothing, and ends `dryRun`, saying what would change; a repair ends `repaired`, with the rows read and changed for each table, and each property's changes and values not of their declared kind, kept and listed, as a migration's report gives them. A migration of a graph judged current ends `current`, and names the repair.
+
+`repairStatements` in `migrate.yaml` pins each store's `readSuspects`, for the declarations it gives, and `update`; each library asserts on its own store that `readSuspects` reads every row a repair changes, and none of a graph layout 2 wrote alone, and that a graph a client of layout 1 wrote to after the stamp is found by a statement comparing a declared temporal only once repaired, a second repair changing nothing. The module asserts both on SQLite.
+
 ### Importing a graph in bulk
 
 A bulk import writes many nodes and relationships at once (`bulk.yaml`, liberation-data/drivine4j#684). Postgres has it so
