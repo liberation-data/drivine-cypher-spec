@@ -1151,6 +1151,23 @@ cases:
       - cypher: "WITH $list AS l, $k AS k RETURN l[k]"
         parameters: {list: [10, 20], k: "name"}
         error: true
+      - note: "A list a WITH carries read by a text given fails as it runs, where the SQL stores gave null (drivine4j#566)."
+        cypher: "WITH $list AS l RETURN l[$k]"
+        parameters: {list: [10, 20], k: "1"}
+        error: true
+      - cypher: "WITH $m AS m RETURN m[$k]"
+        parameters: {m: {a: 1}, k: "a"}
+        rows: [1]
+      - note: "So does a list read by a float, where Oracle gave null and SQLite the item below it (drivine4j#566)."
+        cypher: "WITH $list AS l, $k AS k RETURN [l[k], l[$k]]"
+        parameters: {list: [10, 20], k: 1.5}
+        error: true
+      - cypher: "WITH $m AS m RETURN m.l[$k]"
+        parameters: {m: {l: [10, 20]}, k: 1.5}
+        error: true
+      - cypher: "WITH $m AS m RETURN m.x[$k]"
+        parameters: {m: {l: [10, 20]}, k: 1.5}
+        rows: [null]
       - cypher: "UNWIND ['a', 1] AS k WITH [10, 20] AS l, k RETURN l[k]"
         error: true
       - note: "A key that is neither a number nor a text, a truth value, a list or a map, fails, where every SQL store gave null."

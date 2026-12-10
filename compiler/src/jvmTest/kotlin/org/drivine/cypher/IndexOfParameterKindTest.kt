@@ -6,6 +6,7 @@ import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * drivine4j#566, drivine-cypher-spec#54: a list index given as a parameter whose value is a list or a map, and a list given
@@ -41,5 +42,80 @@ class IndexOfParameterKindTest {
     @Test
     fun `a list given as a parameter is read by an integer one`() {
         compilers.forEach { it.compile("RETURN \$l[\$i]", mapOf("l" to list, "i" to 1L)) }
+    }
+
+    /** Each index of another kind than an integer, by its value and the noun a refusal names it by. */
+    private val others = mapOf<Any, String>("1" to "a text", true to "a truth value", 1.7 to "a float", 1.0 to "a float", listOf(1L) to "a list", mapOf("a" to 1L) to "a map")
+
+    @Test
+    fun `a node's property is refused an index that is no integer nor text`() {
+        mapOf<Any, String>(true to "a truth value", listOf(1L) to "a list", mapOf("a" to 1L) to "a map").forEach { (index, noun) ->
+            listOf("MATCH (n) RETURN n.tags[\$i]", "MATCH ()-[r]->() RETURN r.tags[\$i]").forEach { cypher ->
+                refused(cypher, mapOf("i" to index)).forEach { assertEquals("A property is indexed by an integer, not $noun, as in Neo4j.", it, "$cypher, i: $index") }
+            }
+        }
+        // A float the statement writes, as Neo4j types it when it plans the statement; one given fails as it runs (below).
+        mapOf("1.7" to "a float", "1.0" to "a float", "true" to "a truth value", "[1]" to "a list", "{a: 1}" to "a map").forEach { (item, noun) ->
+            refused("MATCH (n) UNWIND [$item] AS k RETURN n.tags[k]", emptyMap()).forEach {
+                assertEquals("A property is indexed by an integer, not $noun, as in Neo4j.", it, item)
+            }
+        }
+        compilers.forEach { compiler ->
+            listOf(1L, 1.7).forEach { compiler.compile("MATCH (n) RETURN n.tags[\$i]", mapOf("i" to it)) }
+            compiler.compile("MATCH (n) UNWIND [1] AS k RETURN n.tags[k]", emptyMap())
+            // A value of open kind is read by such a key as it runs, and fails where both are there (drivine4j#698).
+            listOf(true, listOf(1L)).forEach { compiler.compile("RETURN \$m.l[\$i]", mapOf("m" to mapOf("l" to list), "i" to it)) }
+            compiler.compile("WITH \$e AS e, \$i AS i RETURN e[i]", mapOf("e" to null, "i" to true))
+        }
+    }
+
+    @Test
+    fun `a slice is refused a bound that is no number`() {
+        others.filterValues { it != "a float" }.forEach { (bound, noun) ->
+            listOf("RETURN [1, 2, 3][\$i..]", "RETURN \$l[..\$i]", "RETURN [1, 2, 3][\$i..\$j]").forEach { cypher ->
+                refused(cypher, mapOf("l" to list, "i" to bound, "j" to 2L)).forEach { assertEquals("A list is sliced by integers, not $noun, as in Neo4j.", it, "$cypher, i: $bound") }
+            }
+        }
+        compilers.forEach { it.compile("RETURN \$l[\$i..]", mapOf("l" to list, "i" to 1L)) }
+    }
+
+    /** What [cypher] gives on SQLite in memory: its first row's value, as JSON text, or `fails: <message>`. */
+    private fun sqlite(cypher: String, parameters: Map<String, Any?>): String = SqliteHost.connection().use { c ->
+        runCatching {
+            val compiled = SqliteCypherCompiler("g").compile(cypher, parameters)
+            c.prepareStatement(compiled.sql).use { s ->
+                // SQLite numbers each name it binds by where it first comes; one the statement doesn't read is left out.
+                compiled.parameters.filterKeys { it in compiled.sql }.entries.sortedBy { compiled.sql.indexOf(it.key) }
+                    .forEachIndexed { i, (_, v) -> s.setObject(i + 1, v) }
+                s.executeQuery().use { r -> r.next(); r.getString(1) ?: "null" }
+            }
+        }.getOrElse { e -> "fails: ${e.message}" }
+    }
+
+    @Test
+    fun `a float given as the index of a value only the row tells fails as it runs, where the value is there`() {
+        listOf(1.7, 1.0).forEach { i ->
+            listOf(list, mapOf("a" to 1L)).forEach { l ->
+                val parameters = mapOf("m" to mapOf("l" to l), "i" to i)
+                val given = sqlite("RETURN \$m.l[\$i]", parameters)
+                assertTrue(given.startsWith("fails: "), "i: $i, l: $l gave $given: ${SqliteCypherCompiler("g").compile("RETURN \$m.l[\$i]", parameters).sql}")
+            }
+            assertEquals("null", sqlite("RETURN \$m.x[\$i]", mapOf("m" to mapOf("l" to list), "i" to i)), "i: $i")
+        }
+        assertEquals("2", sqlite("RETURN \$m.l[\$i]", mapOf("m" to mapOf("l" to list), "i" to 1L)))
+    }
+
+    @Test
+    fun `a list a WITH carries fails as it runs an index of another kind, given or carried`() {
+        // Neo4j types a parameter a WITH carries as any value, and fails the index as it runs (drivine4j#698 for a truth value,
+        // a list or a map): a SQL store gave null, or SQLite an item.
+        others.keys.forEach { index ->
+            listOf("WITH \$l AS l RETURN l[\$i]", "WITH \$l AS l, \$i AS i RETURN l[i]").forEach { cypher ->
+                val given = sqlite(cypher, mapOf("l" to list, "i" to index))
+                assertTrue(given.startsWith("fails: "), "$cypher, i: $index gave $given")
+            }
+        }
+        assertEquals("2", sqlite("WITH \$l AS l, \$i AS i RETURN l[i]", mapOf("l" to list, "i" to 1L)))
+        assertEquals("null", sqlite("WITH \$l AS l, \$i AS i RETURN l[i]", mapOf("l" to null, "i" to 1.7)))
     }
 }

@@ -6815,11 +6815,19 @@ abstract class SqlCypherCompiler(
                 val at = comparable(json(expression(index, scope)))
                 val known = known(index)
                 when {
+                    // A float given as the index of a value only the row tells the kind of fails as the statement runs, where the
+                    // value is there, as in Neo4j, which takes it for a number when it plans the statement: a SQL store read it
+                    // as null, the item below it, or failed by its own cast (drivine4j#566). A list of nodes or relationships tests
+                    // its index as it runs already.
+                    given == null && listed !is Value.Entities && carriedKind(index, scope) == Value.Known.FLOAT -> floatGiven(subject())
                     known is String -> inParameter(expression)?.let { Value.Json(it, jsonNull = true) }
                         ?: expression(expression.subject, scope).let { subjectValue ->
                             property(subjectValue, ValueLayout.escape(known), mapsGiven(expression.subject, scope)).let { read ->
-                                // In a statement that writes, a text key of a value that turns out no map fails it, as in Neo4j (#493).
-                                if (!checking || subjectValue !is Value.Json || subjectValue.temporal != null || read !is Value.Json) read
+                                // In a statement that writes, a text key of a value that turns out no map fails it, as in Neo4j (#493);
+                                // and in one that reads, a text a parameter gives as the key of a value of open kind, as a list a WITH
+                                // carries, where the SQL stores gave null (drivine4j#566).
+                                val tested = checking || (given == null && index is Expression.Parameter)
+                                if (!tested || subjectValue !is Value.Json || subjectValue.temporal != null || read !is Value.Json) read
                                 else keyTested(comparable(json(subjectValue)), known, read)
                             }
                         }
@@ -7056,9 +7064,14 @@ abstract class SqlCypherCompiler(
         /**
          * `list[from..to]`: the items from the one at `from` up to the one before `to`, each counted from the end where it is
          * negative, a bound left out the list's end; null where the list or a bound given is. A slice of nodes or
-         * relationships is a list of them.
+         * relationships is a list of them. A bound that is no number, given or written, is refused, as Neo4j refuses it when it
+         * plans the statement, where a SQL store gave an empty list (drivine4j#566).
          */
         private fun slice(slice: Expression.Slice, scope: Map<String, Value>): Value {
+            listOfNotNull(slice.from, slice.to).forEach { bound ->
+                val kind = givenKind(bound, scope)
+                if (kind in UNINDEXING || kind == Value.Known.TEXT) throw CompilerException("A list is sliced by integers, not ${kind!!.noun}, as in Neo4j.")
+            }
             val listed = expression(slice.subject, scope)
             val bounds = listOfNotNull(slice.from, slice.to).map { comparable(json(expression(it, scope))) }
             val list = if (listed is Value.Entities) listed.ids else comparable(json(listed))
@@ -7188,8 +7201,18 @@ abstract class SqlCypherCompiler(
             }
             // A node or a relationship is read by a text, as a map is.
             val read = (index.subject as? Expression.Variable)?.let { scope[it.name] }
-            val subject = (if (read is Value.Node || read is Value.Relationship) Value.Known.MAP else givenKind(index.subject, scope) ?: itemKind(index.subject, scope))
-                ?: return null
+            val subject = (if (read is Value.Node || read is Value.Relationship) Value.Known.MAP else givenKind(index.subject, scope) ?: itemKind(index.subject, scope)) ?: run {
+                // A node's or a relationship's property, a list or a single value but never a map, is refused an index that is
+                // neither an integer nor a text, as Neo4j refuses it when it plans the statement: a truth value, a list or a map,
+                // given or written, and a float the statement writes. A float given it fails as it runs ([floatGiven]), and so
+                // does a value of open kind any such key (drivine4j#566, #698).
+                val kind = givenKind(index.index, scope)
+                val owner = ((index.subject as? Expression.Property)?.subject as? Expression.Variable)?.let { scope[it.name] }
+                if ((owner is Value.Node || owner is Value.Relationship) && (kind in UNINDEXING || (kind == Value.Known.FLOAT && knownKind(index.index, scope) == kind))) {
+                    throw CompilerException("A property is indexed by an integer, not ${kind!!.noun}, as in Neo4j.")
+                }
+                return null
+            }
             val by = when (subject) {
                 Value.Known.LIST -> Value.Known.INTEGER
                 Value.Known.MAP -> Value.Known.TEXT
@@ -7226,6 +7249,24 @@ abstract class SqlCypherCompiler(
                 else -> null
             }
         }
+
+        /**
+         * The item of [subject], a value only the row tells the kind of, at a float a parameter gives: a failure where [subject]
+         * is there, a list or a map read by a float alike, and null where it is null, as in Neo4j (drivine4j#566). In a statement
+         * that writes, its test is gathered as the other kinds' are ([kindTested]).
+         */
+        private fun floatGiven(subject: String): Value.Json {
+            val test = truly("NOT ${isJsonNull(subject)}")
+            return Value.Json(kindTested(test, "NULL") { "CASE WHEN $test THEN ${failed(failureOf(INDEX_OF_KIND, "${kindNoun(subject)} || ' by a float'", subject))} END" })
+        }
+
+        /**
+         * The kind of [expression] as [givenKind] has it, or else, of a variable a `WITH` binds to a parameter, the kind of the
+         * value the parameter is given ([Value.Json.given]): a float so carried is read by [floatGiven] as one given directly is
+         * (drivine4j#566).
+         */
+        private fun carriedKind(expression: Expression, scope: Map<String, Value>): Value.Known? =
+            givenKind(expression, scope) ?: (expression as? Expression.Variable)?.let { (scope[it.name] as? Value.Json)?.given }
 
         /**
          * The item of the JSON [list] at the number [index], failing the statement where [list] is a map, a node or a
@@ -11182,6 +11223,9 @@ abstract class SqlCypherCompiler(
          * not a float, which it fails only as a row reads it, nor a list, which it reads by whether it holds an item.
          */
         private val UNCONDITIONAL_GIVEN = setOf(Value.Known.INTEGER, Value.Known.TEXT, Value.Known.MAP)
+
+        /** The kinds of an index Neo4j refuses whatever it indexes, when it plans the statement: no list or map is read by one (drivine4j#566). */
+        private val UNINDEXING = setOf(Value.Known.BOOLEAN, Value.Known.LIST, Value.Known.MAP)
 
         /** What a condition that is no truth value fails with as it runs in a statement that writes, before its kind (#493): see bool. */
         const val NOT_A_CONDITION = "A condition is a truth value or null, as in Neo4j, not a"
