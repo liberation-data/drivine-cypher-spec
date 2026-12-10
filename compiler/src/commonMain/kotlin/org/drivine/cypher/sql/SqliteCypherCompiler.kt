@@ -542,7 +542,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         }
         "head" -> "($json -> 0)"
         "last" -> "($json -> -1)"
-        "abs" -> scalar("abs(${number(json)})")
+        // NaN, which SQLite's JSON holds apart from its numbers, is itself, as Neo4j gives it (liberation-data/drivine-cypher-spec#626).
+        "abs" -> if (!nonFinite) scalar("abs(${number(json)})") else shared(json) { (x) -> "CASE WHEN ${isNaN(x)} THEN $x ELSE ${scalar("abs(${number(x)})")} END" }
         else -> null
     }
 
@@ -749,6 +750,17 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * than 15 places of a fraction, so 1.0E-100 to 120 places would be 0.
      */
     override fun roundPlaces(number: String, precision: String) = roundTo(number, precision, RoundingMode.HALF_UP)
+
+    /** NaN is 0, as Neo4j gives it (liberation-data/drivine-cypher-spec#626): SQLite's JSON holds it apart from its numbers. */
+    override fun signOfJson(json: String) =
+        if (!nonFinite) super.signOfJson(json) else shared(json) { (x) -> "CASE WHEN ${isNaN(x)} THEN 0 ELSE ${super.signOfJson(x)} END" }
+
+    /**
+     * NaN rounded is NaN, as Neo4j gives it (liberation-data/drivine-cypher-spec#626), where a round of 0 by the same
+     * precision and mode is no null: a null precision or mode gives null, and one out of range fails, as for any number.
+     */
+    override fun infinitiesKept(value: Value, json: () -> String, round: (Value) -> Value.Json): Value.Json =
+        if (!nonFinite) round(value) else keptUnrounded(json(), round) { x -> isNaN(x) }
 
     /** Half toward +infinity, by Drivine's function as a mode rounds: half up above 0, half down below. */
     override fun roundWhole(number: String) = shared(number) { (n) ->

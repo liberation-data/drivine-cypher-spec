@@ -1916,12 +1916,23 @@ abstract class SqlCypherCompiler(
     protected open fun failureOf(message: String, text: String, of: String): String = textFailure(message, text)
 
     /**
-     * [round] of [value], whose JSON [json] gives, or [value] itself where it is an infinity, as Neo4j rounds one, to any
-     * places in range, by a precision and mode that are not null: on a store whose JSON holds the infinities, where its
-     * SQL number, which [round] reads, holds none (Oracle's). There [round] is given the value to read as JSON bound where
+     * [round] of [value], whose JSON [json] gives, or [value] itself where it is an infinity or NaN, as Neo4j rounds one, to
+     * any places in range, by a precision and mode that are not null: on a store whose JSON holds the infinities, where its
+     * SQL number, which [round] reads, holds none (Oracle's), and on one whose JSON holds NaN apart from its numbers
+     * (SQLite's, liberation-data/drivine-cypher-spec#626). There [round] is given the value to read as JSON bound where
      * it is long, so a round of a round doesn't write the value out twice at each level.
      */
     protected open fun infinitiesKept(value: Value, json: () -> String, round: (Value) -> Value.Json): Value.Json = round(value)
+
+    /**
+     * [round] of the JSON value [json], or the value itself where [kept] of it holds, for an [infinitiesKept]: its precision
+     * and mode are still read, by a round of 0 by them, so a null one gives null and a precision out of range fails, as for
+     * any number.
+     */
+    protected fun keptUnrounded(json: String, round: (Value) -> Value.Json, kept: (String) -> String) = Value.Json(shared(json) { (x) ->
+        val zero = round(Value.Json(literalJson(0))).sql
+        "CASE WHEN ${kept(x)} THEN CASE WHEN NOT (${isJsonNull(zero)}) THEN $x END ELSE ${round(Value.Json(x)).sql} END"
+    })
 
     /**
      * `keys()` of a JSON value whose kind is [kind] as text: [keysOf], its keys, where it is a map (a node's or a relationship's
@@ -2357,6 +2368,13 @@ abstract class SqlCypherCompiler(
 
     /** The sign of the SQL number [number]: 1, -1 or 0, as SQL's `SIGN` gives it, and null where it is null. */
     protected open fun signOf(number: String): String = "SIGN($number)"
+
+    /**
+     * `sign()` of the JSON value [json]: [signOf] its number, on a store whose SQL number holds NaN where its JSON does. One
+     * whose JSON holds NaN apart from its numbers (SQLite's) gives 0 for it, as Neo4j does (liberation-data/drivine-cypher-spec#626),
+     * and one whose SQL number holds neither NaN nor the infinities (Oracle's) reads a double as one (#627).
+     */
+    protected open fun signOfJson(json: String): String = signOf(number(json))
 
     /**
      * `round(value, precision, mode)`: the SQL number [number] rounded to [precision] decimal places by [mode], as a SQL
@@ -10263,7 +10281,7 @@ abstract class SqlCypherCompiler(
                 // Java's constants, which Neo4j gives, written as the floats they are.
                 "e", "pi" -> if (arguments.isEmpty()) Value.Json(literalJson(if (name == "e") kotlin.math.E else kotlin.math.PI))
                     else throw CompilerException("${function.name}() takes no argument.")
-                "sign" -> numericTested(function, arguments, scope, Value.Json(scalar(signOf(number(comparable(json(one())))))))
+                "sign" -> numericTested(function, arguments, scope, Value.Json(scalar(signOfJson(comparable(json(one()))))))
                 "ltrim", "rtrim" -> Value.Json(madeText(comparable(json(one()))) { (t) -> scalar("${name.uppercase()}($t)") }, text = true)
                 "randomuuid" -> if (arguments.isEmpty()) Value.Json(scalar(uuid())) else throw CompilerException("randomUUID() takes no argument.")
                 // A position is counted from 0, as Cypher counts it, and SQL from 1.
