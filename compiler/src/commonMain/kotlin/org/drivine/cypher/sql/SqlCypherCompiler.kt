@@ -4045,6 +4045,9 @@ abstract class SqlCypherCompiler(
         /** The key a row holds the type of the relationship [variable] at, where it [holdsTypes]: no variable's key ends in a letter. */
         private fun typeKey(variable: String) = "${key(variable)}t"
 
+        /** The key a row holds at, where it [holdsTypes], whether the statement made the relationship [variable]: see [Value.Relationship.made]. */
+        private fun madeKey(variable: String) = "${key(variable)}m"
+
         /** [holdsTypes] of [query]: whether it deletes anywhere, and reads `type()` or returns. */
         private fun typesRead(query: Query): Boolean {
             fun deletes(clauses: List<Clause>): Boolean = clauses.any { clause ->
@@ -4074,7 +4077,9 @@ abstract class SqlCypherCompiler(
                     is Value.Entities -> if (value.relationships) Kind.RELATIONSHIPS else Kind.NODES
                     is Value.Path -> Kind.PATH
                 }
-                listOf(key(variable) to held(value)) + listOfNotNull((value as? Value.Relationship)?.takeIf { holdsTypes }?.let { typeKey(variable) to scalar(it.type) })
+                listOf(key(variable) to held(value)) + ((value as? Value.Relationship)?.takeIf { holdsTypes }?.let { relationship ->
+                    listOfNotNull(typeKey(variable) to scalar(relationship.type), relationship.made?.let { madeKey(variable) to scalar(it) })
+                } ?: emptyList())
             }.flatten()
             val list = comparable(Value.Json(aggregateList(jsonObject(entries), orderOf(select)), ordered = true))
             // Its hints ([Select.head]) stand before the list: the step is written `SELECT <list> INTO …`.
@@ -4137,8 +4142,14 @@ abstract class SqlCypherCompiler(
                     Kind.RELATIONSHIP -> {
                         val e = alias("e")
                         select.join(keyJoin(edges, e, "eid", idOf(row, key)))
-                        val type = if (deleted && holdsTypes) "COALESCE($e.type, ${text(propertyOf(row, typeKey(variable)))})" else "$e.type"
-                        select.bind(variable, Value.Relationship(if (deleted) idOf(row, key) else "$e.eid", "$e.src", "$e.dst", type, "$e.props", deletable = deleted))
+                        // One the statement made fails a read of its type once deleted, as Neo4j fails it (drivine4j#970). A row a
+                        // write carried on holds JSON's null at the key for one it didn't make, which is no mark.
+                        val marked = if (holdsTypes) "${nullIfJsonNull(propertyOf(row, madeKey(variable)))} IS NOT NULL" else null
+                        val made = marked?.let { "CASE WHEN $it THEN 1 END" }
+                        val type = if (deleted && holdsTypes) {
+                            "CASE WHEN $e.eid IS NULL AND $marked THEN ${text(failed(failure(DELETED_RELATIONSHIP, idOf(row, key))))} ELSE COALESCE($e.type, ${text(propertyOf(row, typeKey(variable)))}) END"
+                        } else "$e.type"
+                        select.bind(variable, Value.Relationship(if (deleted) idOf(row, key) else "$e.eid", "$e.src", "$e.dst", type, "$e.props", deletable = deleted, made = made))
                     }
                     Kind.VALUE -> select.bind(
                         variable,
@@ -4264,8 +4275,17 @@ abstract class SqlCypherCompiler(
                     returnedKinds.putAll(returned)
                     returnedCarried.putAll(carried.filterKeys { it in returned })
                     val b = alias("g")
+                    // A relationship's held type and mark go with it ([carry]), so a read of it once deleted is as before the call (drivine4j#970).
+                    fun keysOf(variable: String, kind: Kind) =
+                        listOf(key(variable)) + if (kind == Kind.RELATIONSHIP && holdsTypes) listOf(typeKey(variable), madeKey(variable)) else emptyList()
                     val row = comparable(
-                        Value.Json(jsonObject(before.keys.map { key(it) to propertyOf(caller, key(it)) } + returned.keys.map { key(it) to propertyOf(item(b), key(it)) }), ordered = true)
+                        Value.Json(
+                            jsonObject(
+                                before.flatMap { (variable, kind) -> keysOf(variable, kind).map { it to propertyOf(caller, it) } } +
+                                    returned.flatMap { (variable, kind) -> keysOf(variable, kind).map { it to propertyOf(item(b), it) } },
+                            ),
+                            ordered = true,
+                        ),
                     )
                     // Each kept in turn, as a write keeps its rows: gathered again with those before, each row copied them all (#588).
                     loop(RECORD, "SELECT $row AS item FROM ${elements(ROWS, b)} ORDER BY ${itemNo(b)}") { step(ProcedureStep.Keep(gathered, "$RECORD.item")) }
@@ -4767,7 +4787,9 @@ abstract class SqlCypherCompiler(
         /** The id in [ID] of what was made, held in the row at [variable]'s key, or at a key of its own for one of no variable. */
         private fun made(variable: String?, kind: Kind): String {
             val key = variable?.let(::key) ?: "a${++counter}"
-            assign(ROW, withEntries(ROW, listOf(key to scalar(ID))))
+            // A relationship the statement made is marked so, where its type is held, for a read of it once deleted (drivine4j#970).
+            val marked = if (kind == Kind.RELATIONSHIP && variable != null && holdsTypes) listOf(madeKey(variable) to literalJson(true)) else emptyList()
+            assign(ROW, withEntries(ROW, listOf(key to scalar(ID)) + marked))
             variable?.let { kinds[it] = kind }
             return idOf(ROW, key)
         }
@@ -4782,7 +4804,12 @@ abstract class SqlCypherCompiler(
             patterns(select, listOf(merge.pattern), probingEnds = true)
             val found = select.bound.filterKeys { it !in kinds }
             val before = LinkedHashMap(kinds)
-            val match = listOf("SELECT ${withEntries(ROW, found.map { (variable, value) -> key(variable) to held(value) })} AS item") +
+            // A relationship found holds its type beside it where the statement holds types, as a carried one does, so type() of it
+            // is still its type once deleted (drivine4j#970).
+            val foundEntries = found.flatMap { (variable, value) ->
+                listOf(key(variable) to held(value)) + listOfNotNull((value as? Value.Relationship)?.takeIf { holdsTypes }?.let { typeKey(variable) to scalar(it.type) })
+            }
+            val match = listOf("SELECT ${withEntries(ROW, foundEntries)} AS item") +
                 from(select) + listOfNotNull(select.whereClause())
             let(FOUND, "FALSE")
             loop(MATCHED, match.joinToString("\n"), multiline = true) {
@@ -10027,7 +10054,9 @@ abstract class SqlCypherCompiler(
             val distinct = if (function.distinct) "DISTINCT " else ""
             return when (val name = function.name.lowercase()) {
                 "properties" -> when (val subject = one()) {
-                    is Value.Node, is Value.Relationship -> json(subject)
+                    is Value.Node -> json(subject)
+                    // One the statement deleted fails, as Neo4j fails it, where a node's gives {} (drivine4j#970).
+                    is Value.Relationship -> json(subject).let { if (subject.deletable) Value.Json(readOfDeleted(subject, it.sql)) else it }
                     else -> subject.also { requireKind(it, Value.Known.MAP) { kind -> "properties() takes a node, a relationship or a map, not $kind, as in Neo4j." } }
                 }
                 "labels" -> (one() as? Value.Node)?.let { Value.Json(readOfDeleted(it, it.labels)) } ?: throw CompilerException("labels() takes a node.")
@@ -10288,7 +10317,9 @@ abstract class SqlCypherCompiler(
                         }
                     }
                     // In a statement that writes, a value only the row tells is of a kind the conversion doesn't take fails it, as in Neo4j (drivine4j#420).
-                    val result = written?.let { conversionTested(name, one(), it, argument, scope, made) } ?: made
+                    // keys() of a relationship the statement deleted fails, as Neo4j fails it, where a node's gives [] (drivine4j#970).
+                    val result = (written?.let { conversionTested(name, one(), it, argument, scope, made) } ?: made)
+                        .let { read -> (one() as? Value.Relationship)?.takeIf { name == "keys" && it.deletable }?.let { readOfDeleted(it, read) } ?: read }
                     // abs() of a value only the row tells is no number fails a statement that writes, as in Neo4j (drivine-cypher-spec#607).
                     if (name == "abs") return numericTested(function, arguments, scope, Value.Json(result))
                     Value.Json(
@@ -12118,7 +12149,8 @@ abstract class SqlCypherCompiler(
         is Value.Entities -> listOf("$ids AS $name")
         is Value.Bool -> listOf("$sql AS $name")
         is Value.Node -> listOf("$nid AS ${name}_nid", "$labels AS ${name}_labels", "$props AS ${name}_props", "$stamp AS ${name}_stamp")
-        is Value.Relationship -> listOf("$eid AS ${name}_eid", "$src AS ${name}_src", "$dst AS ${name}_dst", "$type AS ${name}_type", "$props AS ${name}_props")
+        is Value.Relationship -> listOf("$eid AS ${name}_eid", "$src AS ${name}_src", "$dst AS ${name}_dst", "$type AS ${name}_type", "$props AS ${name}_props") +
+            listOfNotNull(made?.let { "$it AS ${name}_made" })
         is Value.Path -> listOf("$nids AS ${name}_nids", "$eids AS ${name}_eids")
     }
 
@@ -12141,7 +12173,10 @@ abstract class SqlCypherCompiler(
             is Value.Entities -> Value.Entities("$prefix$base", relationships, flat = flat)
             is Value.Bool -> Value.Bool("$prefix$base")
             is Value.Node -> copy(nid = "$prefix${base}_nid", labels = "$prefix${base}_labels", props = "$prefix${base}_props", stamp = "$prefix${base}_stamp")
-            is Value.Relationship -> copy(eid = "$prefix${base}_eid", src = "$prefix${base}_src", dst = "$prefix${base}_dst", type = "$prefix${base}_type", props = "$prefix${base}_props")
+            is Value.Relationship -> copy(
+                eid = "$prefix${base}_eid", src = "$prefix${base}_src", dst = "$prefix${base}_dst", type = "$prefix${base}_type", props = "$prefix${base}_props",
+                made = made?.let { "$prefix${base}_made" },
+            )
             is Value.Path -> Value.Path("$prefix${base}_nids", "$prefix${base}_eids")
         }
     }
@@ -12164,7 +12199,7 @@ abstract class SqlCypherCompiler(
         is Value.Entities -> copy(ids = transform(ids), gathered = gathered?.let(transform))
         is Value.Bool -> copy(sql = transform(sql))
         is Value.Node -> copy(nid = transform(nid), labels = transform(labels), props = transform(props), stamp = transform(stamp))
-        is Value.Relationship -> copy(eid = transform(eid), src = transform(src), dst = transform(dst), type = transform(type), props = transform(props))
+        is Value.Relationship -> copy(eid = transform(eid), src = transform(src), dst = transform(dst), type = transform(type), props = transform(props), made = made?.let(transform))
         is Value.Path -> Value.Path(transform(nids), transform(eids))
     }
 
@@ -12174,7 +12209,8 @@ abstract class SqlCypherCompiler(
         is Value.Entities -> listOf(name to true)
         is Value.Bool -> listOf(name to false)
         is Value.Node -> listOf("${name}_nid" to false, "${name}_labels" to true, "${name}_props" to true, "${name}_stamp" to false)
-        is Value.Relationship -> listOf("${name}_eid" to false, "${name}_src" to false, "${name}_dst" to false, "${name}_type" to false, "${name}_props" to true)
+        is Value.Relationship -> listOf("${name}_eid" to false, "${name}_src" to false, "${name}_dst" to false, "${name}_type" to false, "${name}_props" to true) +
+            listOfNotNull(made?.let { "${name}_made" to false })
         is Value.Path -> listOf("${name}_nids" to false, "${name}_eids" to false)
     }
 
