@@ -351,3 +351,170 @@ rewrites:
         props: '{"$at":"2024-03-15"}'
         result: '{"$$at":{"$t":"date","v":"2024-03-15","s":"10000020240315"}}'
         changes: [{property: "$at", change: "escapedKey"}, {property: "$at", change: "temporal"}]
+repairKeeps:
+  # The rewrites whose layout-1 row a repair keeps where the migration changes it, as it reads the same in both layouts: see
+  # `repairs`. Every other rewrite's row is repaired to the migration's result, and that result repaired to no change.
+  - {rewrite: "A property whose name begins with $", stores: ["postgres", "oracle", "sqlite"], limit: "L1: a user's own key $$x reads as layout 2's escape of $x, so it is kept."}
+  - {rewrite: "A NUMBER with a fraction on Oracle", stores: ["oracle"], limit: "L2: a NUMBER with a fraction in an undeclared property is a decimal layout 2 wrote, or a float layout 1 did: it is kept, every digit."}
+repairs:
+  - name: "A name or map key of one $ written after the stamp"
+    description: "Layout 2 holds a user's $x as $$x, and writes no other key of one $ but a tag's $t: one of one $, at any depth, was written by layout 1, and is held with two. A name or key of two is layout 2's escape, kept."
+    labels: ["Person"]
+    declarations: []
+    stores:
+      postgres:
+        props: '{"$y": 2, "m": {"$k": 1, "$$j": 2}, "$$x": 1}'
+        result: '{"$$y":2,"m":{"$$k":1,"$$j":2},"$$x":1}'
+        changes: [{property: "$y", change: "escapedKey"}, {property: "m", change: "escapedKey"}]
+      oracle:
+        props: '{"$$x":1,"$y":2,"m":{"$k":1,"$$j":2}}'
+        result: '{"$$x":1,"$$y":2,"m":{"$$k":1,"$$j":2}}'
+        changes: [{property: "$y", change: "escapedKey"}, {property: "m", change: "escapedKey"}]
+      sqlite:
+        props: '{"$$x":1,"$y":2,"m":{"$k":1,"$$j":2}}'
+        result: '{"$$x":1,"$$y":2,"m":{"$$k":1,"$$j":2}}'
+        changes: [{property: "$y", change: "escapedKey"}, {property: "m", change: "escapedKey"}]
+  - name: "A name written both ways"
+    description: "$$x written by layout 2 and $x by layout 1 after it are the user's one name: the one-$ value is kept, as the later write, whichever the row gives first."
+    labels: ["Person"]
+    declarations: []
+    stores:
+      postgres:
+        props: '{"$x": 2, "$$x": 1}'
+        result: '{"$$x":2}'
+        changes: [{property: "$x", change: "escapedKey"}]
+      sqlite:
+        props: '{"$$x":1,"$x":2}'
+        result: '{"$$x":2}'
+        changes: [{property: "$x", change: "escapedKey"}]
+  - name: "A text in a property declared temporal"
+    description: "Layout 2 holds a temporal value as its tag, so a text there was written by layout 1: it is made its tag. A tag, of the kind declared or another, is kept; in a list, item by item."
+    labels: ["Person"]
+    declarations:
+      - {label: "Person", property: "born", kind: "date"}
+      - {label: "Person", property: "days", kind: "date"}
+      - {label: "Person", property: "seen", kind: "date"}
+    stores:
+      postgres:
+        props: '{"born": "1815-12-10", "days": [{"$t": "date", "v": "2024-03-15", "s": "10000020240315"}, "2024-03-16"], "seen": {"$t": "datetime", "v": "2024-03-15T10:30:00Z", "s": "10000020240315103000000000000064800"}}'
+        result: '{"born":{"$t":"date","v":"1815-12-10","s":"10000018151210"},"days":[{"$t":"date","v":"2024-03-15","s":"10000020240315"},{"$t":"date","v":"2024-03-16","s":"10000020240316"}],"seen":{"$t":"datetime","v":"2024-03-15T10:30:00Z","s":"10000020240315103000000000000064800"}}'
+        changes: [{property: "born", change: "temporal"}, {property: "days", change: "temporal"}]
+      oracle:
+        props: '{"born":"1815-12-10","days":[{"$t":"date","v":"2024-03-15","s":"10000020240315"},"2024-03-16"],"seen":{"$t":"datetime","v":"2024-03-15T10:30:00Z","s":"10000020240315103000000000000064800"}}'
+        result: '{"born":{"$t":"date","v":"1815-12-10","s":"10000018151210"},"days":[{"$t":"date","v":"2024-03-15","s":"10000020240315"},{"$t":"date","v":"2024-03-16","s":"10000020240316"}],"seen":{"$t":"datetime","v":"2024-03-15T10:30:00Z","s":"10000020240315103000000000000064800"}}'
+        changes: [{property: "born", change: "temporal"}, {property: "days", change: "temporal"}]
+      sqlite:
+        props: '{"born":"1815-12-10","days":[{"$t":"date","v":"2024-03-15","s":"10000020240315"},"2024-03-16"],"seen":{"$t":"datetime","v":"2024-03-15T10:30:00Z","s":"10000020240315103000000000000064800"}}'
+        result: '{"born":{"$t":"date","v":"1815-12-10","s":"10000018151210"},"days":[{"$t":"date","v":"2024-03-15","s":"10000020240315"},{"$t":"date","v":"2024-03-16","s":"10000020240316"}],"seen":{"$t":"datetime","v":"2024-03-15T10:30:00Z","s":"10000020240315103000000000000064800"}}'
+        changes: [{property: "born", change: "temporal"}, {property: "days", change: "temporal"}]
+  - name: "A whole number in a property declared a float"
+    description: "Layout 2 writes a float with its fraction, so a whole number there was written by layout 1: it is made a float, in a list item by item. On Oracle layout 2 writes a float as a binary double, so any NUMBER there, whole or not, was written by layout 1."
+    labels: ["Reading"]
+    declarations:
+      - {label: "Reading", property: "h", kind: "float"}
+      - {label: "Reading", property: "g", kind: "float"}
+      - {label: "Reading", property: "k", kind: "float"}
+      - {label: "Reading", property: "l", kind: "float"}
+    stores:
+      postgres:
+        props: '{"g": 1.5, "h": 2, "k": 3.0, "l": [1.5, 2]}'
+        result: '{"g":1.5,"h":2.0,"k":3.0,"l":[1.5,2.0]}'
+        changes: [{property: "h", change: "float"}, {property: "l", change: "float"}]
+      oracle:
+        props: '{"h":2,"g":{"$numberDouble":"1.5"},"k":1.5,"l":[{"$numberDouble":"1.5"},2]}'
+        result: '{"h":{"$numberDouble":"2.0"},"g":{"$numberDouble":"1.5"},"k":{"$numberDouble":"1.5"},"l":[{"$numberDouble":"1.5"},{"$numberDouble":"2.0"}]}'
+        changes: [{property: "h", change: "float"}, {property: "k", change: "float"}, {property: "l", change: "float"}]
+      sqlite:
+        props: '{"h":2,"g":1.5,"k":3.0,"l":[1.5,2]}'
+        result: '{"h":2.0,"g":1.5,"k":3.0,"l":[1.5,2.0]}'
+        changes: [{property: "h", change: "float"}, {property: "l", change: "float"}]
+  - name: "Bytes declared, as layout 1 wrote them"
+    description: "Base64 text, or a list with a value from 128 to 255, was written by layout 1, and is made the list of signed bytes; a list of signed bytes is the same in both layouts, and kept."
+    labels: ["File"]
+    declarations:
+      - {label: "File", property: "a", kind: "bytes"}
+      - {label: "File", property: "b", kind: "bytes"}
+      - {label: "File", property: "c", kind: "bytes"}
+    stores:
+      postgres:
+        props: '{"a": "AQL/", "b": [1, 2, 255], "c": [-128, 2, -1]}'
+        result: '{"a":[1,2,-1],"b":[1,2,-1],"c":[-128,2,-1]}'
+        changes: [{property: "a", change: "bytes"}, {property: "b", change: "bytes"}]
+      oracle:
+        props: '{"a":"AQL/","b":[1,2,255],"c":[-128,2,-1]}'
+        result: '{"a":[1,2,-1],"b":[1,2,-1],"c":[-128,2,-1]}'
+        changes: [{property: "a", change: "bytes"}, {property: "b", change: "bytes"}]
+      sqlite:
+        props: '{"a":"AQL/","b":[1,2,255],"c":[-128,2,-1]}'
+        result: '{"a":[1,2,-1],"b":[1,2,-1],"c":[-128,2,-1]}'
+        changes: [{property: "a", change: "bytes"}, {property: "b", change: "bytes"}]
+  - name: "A row of both layouts"
+    description: "A row that holds values layout 2 wrote and values a client of layout 1 added later has only the latter changed."
+    labels: ["Person"]
+    declarations:
+      - {label: "Person", property: "born", kind: "date"}
+      - {label: "Person", property: "seen", kind: "date"}
+      - {label: "Person", property: "height", kind: "float"}
+    stores:
+      postgres:
+        props: '{"$y": 2, "$$x": 1, "born": {"$t": "date", "v": "1815-12-10", "s": "10000018151210"}, "name": "Ada", "seen": "2024-03-15", "height": 1.65}'
+        result: '{"$$y":2,"$$x":1,"born":{"$t":"date","v":"1815-12-10","s":"10000018151210"},"name":"Ada","seen":{"$t":"date","v":"2024-03-15","s":"10000020240315"},"height":1.65}'
+        changes: [{property: "$y", change: "escapedKey"}, {property: "seen", change: "temporal"}]
+      oracle:
+        props: '{"name":"Ada","born":{"$t":"date","v":"1815-12-10","s":"10000018151210"},"height":{"$numberDouble":"1.65"},"$$x":1,"seen":"2024-03-15","$y":2}'
+        result: '{"name":"Ada","born":{"$t":"date","v":"1815-12-10","s":"10000018151210"},"height":{"$numberDouble":"1.65"},"$$x":1,"seen":{"$t":"date","v":"2024-03-15","s":"10000020240315"},"$$y":2}'
+        changes: [{property: "seen", change: "temporal"}, {property: "$y", change: "escapedKey"}]
+      sqlite:
+        props: '{"name":"Ada","born":{"$t":"date","v":"1815-12-10","s":"10000018151210"},"height":1.65,"$$x":1,"seen":"2024-03-15","$y":2}'
+        result: '{"name":"Ada","born":{"$t":"date","v":"1815-12-10","s":"10000018151210"},"height":1.65,"$$x":1,"seen":{"$t":"date","v":"2024-03-15","s":"10000020240315"},"$$y":2}'
+        changes: [{property: "seen", change: "temporal"}, {property: "$y", change: "escapedKey"}]
+  - name: "A value neither of its kind nor as layout 1 wrote it"
+    description: "Kept as it was, and named, as the migration names one it keeps: a repair never writes it."
+    labels: ["Person"]
+    declarations:
+      - {label: "Person", property: "born", kind: "date"}
+      - {label: "Person", property: "seen", kind: "date"}
+    stores:
+      sqlite:
+        props: '{"born":true,"seen":"yesterday"}'
+        result: '{"born":true,"seen":"yesterday"}'
+        invalid:
+          - {property: "born", kind: "date", value: 'true', message: "true is no text, so no date."}
+          - {property: "seen", kind: "date", value: '"yesterday"', message: "'yesterday' is no date."}
+  - name: "A user's own key $$x (L1)"
+    description: "Written by layout 1, it reads as layout 2's escape of $x, so it is kept: no row tells the two apart."
+    labels: ["Person"]
+    declarations: []
+    stores:
+      postgres:
+        props: '{"$$x": 1}'
+        result: '{"$$x":1}'
+      oracle:
+        props: '{"$$x":1}'
+        result: '{"$$x":1}'
+      sqlite:
+        props: '{"$$x":1}'
+        result: '{"$$x":1}'
+  - name: "An Oracle NUMBER with a fraction declared nothing (L2)"
+    description: "Layout 2 writes a host's decimal as a NUMBER, so it may be either layout's: it is kept, every digit, in a list too, though the row is written for another change. Declared a float, it is made a binary double."
+    labels: ["Item"]
+    declarations: [{label: "Item", property: "f", kind: "float"}]
+    stores:
+      oracle:
+        props: '{"price":12.345678901234567890,"prices":[0.1,12.345678901234567891],"f":1.5}'
+        result: '{"price":12.34567890123456789,"prices":[0.1,12.345678901234567891],"f":{"$numberDouble":"1.5"}}'
+        changes: [{property: "f", change: "float"}]
+  - name: "A value in an undeclared property (L3)"
+    description: "Date-shaped text stays text, and a whole float stays whole, as they read the same in both layouts: declare the property to have it re-encoded."
+    labels: ["Person"]
+    declarations: []
+    stores:
+      postgres:
+        props: '{"born": "2024-03-15", "w": 2}'
+        result: '{"born":"2024-03-15","w":2}'
+      oracle:
+        props: '{"born":"2024-03-15","w":2}'
+        result: '{"born":"2024-03-15","w":2}'
+      sqlite:
+        props: '{"born":"2024-03-15","w":2}'
+        result: '{"born":"2024-03-15","w":2}'

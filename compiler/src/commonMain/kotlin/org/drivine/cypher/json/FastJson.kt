@@ -1,5 +1,6 @@
 package org.drivine.cypher.json
 
+import com.ionspin.kotlin.bignum.decimal.BigDecimal
 import com.ionspin.kotlin.bignum.integer.BigInteger
 
 /**
@@ -13,13 +14,18 @@ import com.ionspin.kotlin.bignum.integer.BigInteger
  * this reader was, so every text it can't read gets the same tree, or fails with the same message, as it did; the reader
  * decides nothing of its own. FastJsonTest pins that it gives the same tree as the full read wherever it gives one.
  */
-internal class FastJson private constructor(private val text: String) {
+internal class FastJson private constructor(private val text: String, private val decimals: Boolean) {
     private var at = 0
 
     companion object {
-        /** [text] read, or null where it is not plainly JSON, for the full read to decide. */
-        fun read(text: String): JsonNode? {
-            val reader = FastJson(text)
+        /**
+         * [text] read, or null where it is not plainly JSON, for the full read to decide. With [decimals], a number with a
+         * fraction is a [DecimalNode] of every digit the text gives, not the double nearest it: an Oracle `NUMBER`'s text, as a
+         * repair keeps it ([org.drivine.cypher.store.migrate.LayoutRepair]). A whole number written with a point or an
+         * exponent is still a double.
+         */
+        fun read(text: String, decimals: Boolean = false): JsonNode? {
+            val reader = FastJson(text, decimals)
             val node = reader.value(0) ?: return null
             reader.space()
             return if (reader.at == text.length) node else null
@@ -80,6 +86,10 @@ internal class FastJson private constructor(private val text: String) {
         if (at < text.length && !ends(text[at])) return null
         val number = text.substring(start, at)
         return when {
+            real && decimals -> BigDecimal.parseString(number).let { exact ->
+                if (exact.isWholeNumber()) parseDoubleOrNull(number)?.let(::DoubleNode)
+                else DecimalNode(exact, exact.toPlainString(), exact.toStringExpanded())
+            }
             real -> parseDoubleOrNull(number)?.let(::DoubleNode)
             else -> number.toLongOrNull()?.let(::LongNode) ?: BigIntegerNode(BigInteger.parseString(number))
         }
