@@ -38,6 +38,8 @@ class OracleNumberKeyPathsTest {
                 if (!entry["request"].asText().contains("\"store\":\"oracle\"")) return@forEach
                 oracle++
                 val answer = entry["answer"].asText()
+                // A refusal names the function it refuses, `abs()` of a text among them (drivine-cypher-spec#607), and writes no path.
+                if (json.readTree(answer).has("refusal")) return@forEach
                 assertTrue("abs()" !in answer, "${entry["request"].asText()}: $answer")
             }
         }

@@ -8202,24 +8202,13 @@ abstract class SqlCypherCompiler(
                 is Value.Entities -> refused("a list")
                 else -> throw CompilerException("${function.name}() takes a text or a map of its fields.")
             }
-            // The kind the statement makes the argument, or a parameter or its key gives it.
-            val value = if (givenAsWritten(written)) given(written) else null
-            val known = given.known ?: when (value) {
-                is List<*> -> Value.Known.LIST
-                is Map<*, *> -> Value.Known.MAP
-                is Double, is Float -> Value.Known.FLOAT
-                is Number -> Value.Known.INTEGER
-                else -> Value.Known.of(value)
-            }
+            val known = givenKindOf(written, given)
             // A map of its fields that a parameter gives or an expression makes, which Neo4j reads as the statement runs, is
             // refused, not read as a text or a tag, which gave null (drivine-cypher-spec#328).
             if (known == Value.Known.MAP) unsupported("${function.name}() of a map a parameter or an expression gives")
             // A list, a number or a truth value, which Neo4j fails as no text and no map of its fields, is refused so, where
-            // the SQL stores gave null (drivine-cypher-spec#331). Only one written or given, or arithmetic of such, which is never
-            // null: a function, a CASE or a variable may give null, which Neo4j takes, so it fails as it runs, below, where it is not.
-            fun neverNull(e: Expression): Boolean = givenAsWritten(e) || e is Expression.ListLiteral ||
-                e is Expression.Unary && e.operator == Expression.Unary.Operator.NEGATE && neverNull(e.operand) ||
-                e is Expression.Binary && e.operator in ARITHMETIC && neverNull(e.left) && neverNull(e.right)
+            // the SQL stores gave null (drivine-cypher-spec#331), where it is never null ([neverNull]): one a function, a CASE or
+            // a variable gives fails as it runs, below.
             if (known != null && known != Value.Known.TEXT && neverNull(written)) refused(known.noun)
             return when {
                 given.temporal == Temporal.DURATION && kind == Temporal.DURATION -> given
@@ -9865,6 +9854,58 @@ abstract class SqlCypherCompiler(
             (expression is Expression.Property && expression.subject is Expression.Parameter)
 
         /**
+         * The kind of [written], compiled as [value], where the statement makes it ([Value.Json.known]) or gives it, written or
+         * bound to a parameter or a parameter's key ([given]). Null where it is left open, or null.
+         */
+        private fun givenKindOf(written: Expression, value: Value.Json): Value.Known? =
+            value.known ?: when (val given = if (givenAsWritten(written)) given(written) else null) {
+                is List<*> -> Value.Known.LIST
+                is Map<*, *> -> Value.Known.MAP
+                is Double, is Float -> Value.Known.FLOAT
+                is Number -> Value.Known.INTEGER
+                else -> Value.Known.of(given)
+            }
+
+        /**
+         * Whether [expression] is a value of the kind [givenKindOf] reads that is never null where that kind is known: one written
+         * or given, a list or a map written, or a negation or arithmetic of such. A function, a CASE or a variable may give null,
+         * which Neo4j takes where it fails a value of a kind it doesn't take only as the statement runs.
+         */
+        private fun neverNull(expression: Expression): Boolean = givenAsWritten(expression) ||
+            expression is Expression.ListLiteral || expression is Expression.MapLiteral ||
+            expression is Expression.Unary && expression.operator == Expression.Unary.Operator.NEGATE && neverNull(expression.operand) ||
+            expression is Expression.Binary && expression.operator in ARITHMETIC && neverNull(expression.left) && neverNull(expression.right)
+
+        /**
+         * Refuses [function], one of [NUMBER_ARGUMENTS], where an argument it takes as a number, compiled as [arguments], is of
+         * another kind the statement knows, as Neo4j refuses it when it plans the statement, in a read as in a write, where the
+         * SQL stores gave null (drivine-cypher-spec#607): a node, a relationship, a path or a list of them, a truth value a
+         * condition makes, a temporal value a temporal function makes, or a text, a truth value, a list or a map that is never
+         * null ([neverNull]). One a CASE, a variable or a property gives is compiled as before, as is null written.
+         */
+        private fun numberArguments(function: Expression.Function, arguments: List<Value>) {
+            val name = function.name.lowercase()
+            if (name !in NUMBER_ARGUMENTS) return
+            val takes = if (name == "atan2" || name == "round" && arguments.size > 1) "numbers" else "a number"
+            function.arguments.zip(arguments).take(2).forEach { (written, value) ->
+                val noun = when (value) {
+                    is Value.Node -> "a node"
+                    is Value.Relationship -> "a relationship"
+                    is Value.Path -> "a path"
+                    is Value.Entities -> "a list"
+                    is Value.Bool -> "a truth value"
+                    is Value.Json -> when {
+                        truthTyped(value) -> "a truth value"
+                        value.temporal != null && written is Expression.Function && written.name.substringBefore('.').lowercase() in TEMPORAL_KINDS ->
+                            "a ${value.temporal.function}"
+                        else -> givenKindOf(written, value)?.takeIf { it != Value.Known.INTEGER && it != Value.Known.FLOAT && neverNull(written) }?.noun
+                    }
+                }
+                if (noun != null) throw CompilerException("${function.name}() takes $takes, not $noun, as in Neo4j.")
+            }
+        }
+
+        /**
          * Whether the statement makes [value], compiled from [expression], an integer: known as one ([Value.Json.known]), a whole
          * number it is given, or a count (`count()`, `count(*)`, `COUNT { … }`) or a size. Two such values compare as the store compares any two values, which is
          * exact for integers, where a store compares other numbers by keys of their own (see Oracle's [numberKeys]).
@@ -10002,6 +10043,7 @@ abstract class SqlCypherCompiler(
             }
             fun one(): Value = arguments.singleOrNull() ?: throw CompilerException("${function.name}() takes one argument.")
             val distinct = if (function.distinct) "DISTINCT " else ""
+            numberArguments(function, arguments)
             return when (val name = function.name.lowercase()) {
                 "properties" -> when (val subject = one()) {
                     is Value.Node, is Value.Relationship -> json(subject)
@@ -11408,6 +11450,15 @@ abstract class SqlCypherCompiler(
 
         /** The functions whose value, null aside, is a float, whatever they are given, as Neo4j types them: see [Value.Json.known]. */
         val FLOAT_FUNCTIONS = MATH_FUNCTIONS + setOf("tofloat", "tofloatornull", "round", "floor", "ceil", "atan2", "e", "pi", "rand")
+
+        /**
+         * The functions that take numbers alone, as Neo4j types them, and refuse a value of another kind the statement knows
+         * ([numberArguments]): `round()`'s first two arguments, its mode aside, and each of the others'.
+         */
+        val NUMBER_ARGUMENTS = MATH_FUNCTIONS + setOf("abs", "sign", "round", "floor", "ceil", "atan2")
+
+        /** The temporal kinds as their functions name them, `date` of `date.truncate()`: a function of one makes a value of it, as Neo4j types it. */
+        val TEMPORAL_KINDS = Temporal.entries.map { it.function }.toSet()
 
         /** The functions whose value is a number, or null: no temporal value, which `temporalRefused` need not test for. */
         val NUMBER_FUNCTIONS = FLOAT_FUNCTIONS + setOf("count", "size", "length", "tointeger", "tointegerornull", "abs", "sign", "timestamp")
