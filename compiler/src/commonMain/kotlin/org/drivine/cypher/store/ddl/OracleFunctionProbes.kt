@@ -16,7 +16,8 @@ import org.drivine.cypher.sql.TemporalArithmeticFunction
 object OracleFunctionProbes {
 
     /**
-     * The statement that calls every function the compiler flag names calls, by the flag's name: `nullsEqualStored`,
+     * The statement that calls every function the compiler flag names calls, by the flag's name: `nullsEqualStored` (the
+     * function that compares values that may hold a null, and the one `toFloat` reads a text by, drivine4j#696),
      * `eraStored` (the era functions and the temporal key, which the compiler calls on the one flag, drivine4j#808) and
      * `temporalArithmeticStored` (which calls the era functions and the key in turn, so where they are missing it is there
      * but not valid, drivine4j#811, and the list's text, `toString()`'s, which the compiler calls on the same flag,
@@ -40,10 +41,11 @@ object OracleFunctionProbes {
         val eraDate = OracleCypherCompiler.eraDateName(graph)
         val key = OracleCypherCompiler.temporalKeyName(graph)
         val nullsEqual = OracleCypherCompiler.nullsEqualName(graph)
+        val textFloat = OracleCypherCompiler.textFloatName(graph)
         val arithmetic = TemporalArithmeticFunction.name(graph)
         val listText = OracleCypherCompiler.listTextName(graph)
         return linkedMapOf(
-            "nullsEqualStored" to linkedMapOf(nullsEqual to "$nullsEqual(JSON('[1]'), JSON('[1]'))"),
+            "nullsEqualStored" to linkedMapOf(nullsEqual to "$nullsEqual(JSON('[1]'), JSON('[1]'))", textFloat to "$textFloat('1')"),
             "eraStored" to linkedMapOf(
                 era to "$era('0000-01-01')",
                 eraDate to "$eraDate('-0001-01-01')",

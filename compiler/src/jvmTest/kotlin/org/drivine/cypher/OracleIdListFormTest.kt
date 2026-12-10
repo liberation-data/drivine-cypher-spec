@@ -27,8 +27,11 @@ class OracleIdListFormTest {
         }
     }
 
-    /** What the text form writes, in its walk and its helpers. */
-    private val textForm = listOf("CAST(',' AS VARCHAR2(4000))", "CYCLE eids", "REGEXP_COUNT(", "TRIM(BOTH ',' FROM", "LISTAGG(x.id, ',')")
+    /**
+     * What the text form writes, in its walk and its helpers: its count of ids by their commas, not another text's count of
+     * its tokens, as a list's key counts them (drivine-cypher-spec#587).
+     */
+    private val textForm = listOf("CAST(',' AS VARCHAR2(4000))", "CYCLE eids", ", ',') - 1)", "TRIM(BOTH ',' FROM", "LISTAGG(x.id, ',')")
 
     /** The text form's test of an id among a list's. */
     private val textIn = Regex("""INSTR\([^()]*, ',' \|\| """)

@@ -27,13 +27,46 @@ class UnionIdentityTest {
      * beside the result, and SQLite by its value in its place (drivine-cypher-spec#315). Where one may be a list or a map, Oracle
      * numbers its rows by its keys, each group's first kept (drivine-cypher-spec#582): those keys, written as a `GROUP BY`.
      */
-    private fun unionGroupBy(sql: String): String =
-        sql.lines().lastOrNull { it.trim().startsWith("GROUP BY ") && "u.result" in it }?.trim()
-            ?: "GROUP BY " + Regex("""ROW_NUMBER\(\) OVER \(PARTITION BY (.*) ORDER BY u\.part \* 1000000000\.0 \+ u\.n\) AS rn""").find(sql)!!.groupValues[1]
+    private fun unionGroupBy(sql: String): String {
+        sql.lines().lastOrNull { it.trim().startsWith("GROUP BY ") && "u.result" in it }?.let { return it.trim() }
+        val keys = Regex("""ROW_NUMBER\(\) OVER \(PARTITION BY (.*) ORDER BY u\.part \* 1000000000\.0 \+ u\.n\) AS rn""").find(sql)!!.groupValues[1]
+        // Oracle's keys are worked out of each query's columns, `k1`, …, some read of a view that works a list's text out once
+        // for each row (drivine-cypher-spec#587): read back over the result, as the numbering wrote them before.
+        val head = Regex("""SELECT (uk\d+)\.\*, (.*)\n""").find(sql) ?: return "GROUP BY $keys"
+        val worked = keyColumns(head.groupValues[2]).mapValues { (_, key) -> overResult(sql, key).replace("${head.groupValues[1]}.", "u.") }
+        return "GROUP BY " + Regex("""\bu\.(k\d+)\b""").replace(keys) { worked[it.groupValues[1]] ?: it.value }
+    }
+
+    /** The key [key], each read of a view's `v`, `e` or `t` written out over the value the view works out, as before. */
+    private fun overResult(sql: String, key: String): String = Regex("""\b(gk\d+)\.([vet])\b""").replace(key) { read ->
+        val gk = read.groupValues[1]
+        val value = Regex("""\(SELECT /\*\+ NO_MERGE \*/ ((?:(?!SELECT).)*?) AS v FROM DUAL\) ${gk}v\)""").find(sql)!!.groupValues[1]
+        val text = "JSON_SERIALIZE($value RETURNING VARCHAR2(32767) ORDERED EXTENDED NULL ON ERROR)"
+        when (read.groupValues[2]) {
+            "v" -> value
+            "e" -> text
+            // Its doubles unwrapped, then its integers written as doubles (drivine-cypher-spec#587).
+            else -> {
+                val unwrapped = Regex("""${gk}e\.v, (.*?) AS u FROM \(SELECT""").find(sql)!!.groupValues[1].replace("${gk}e.e", text)
+                Regex("""${gk}u\.v, (.*?) AS t FROM \(SELECT""").find(sql)!!.groupValues[1].replace("${gk}u.u", unwrapped)
+            }
+        }
+    }
+
+    /** Of the keys [keys] a query works out, `… AS k1, … AS k2`, each named. */
+    private fun keyColumns(keys: String): Map<String, String> {
+        val named = linkedMapOf<String, String>()
+        var at = 0
+        while (true) {
+            val name = (if (at > keys.length) null else Regex(""" AS (k${named.size + 1})(?=, |$)""").find(keys, at)) ?: return named
+            named[name.groupValues[1]] = keys.substring(at, name.range.first)
+            at = name.range.last + 3
+        }
+    }
 
     /** The select list of each query of the statement's `UNION`, as the union reads it. */
     private fun partHeads(sql: String): List<String> =
-        Regex("""SELECT (\d+ AS part, .*?) FROM \(\n""").findAll(sql).map { it.groupValues[1] }.toList()
+        Regex("""SELECT (?:/\*\+ NO_MERGE \*/ )?(\d+ AS part, .*?) FROM \(\n""").findAll(sql).map { it.groupValues[1] }.toList()
 
     @Test
     fun `a UNION of values holds no identity, and groups its rows by their result alone`() {

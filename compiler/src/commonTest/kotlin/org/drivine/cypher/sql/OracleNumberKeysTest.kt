@@ -302,7 +302,9 @@ class OracleNumberKeysTest {
             "MATCH (n:K) RETURN n.k > 1 AS k, count(*)", "MATCH (n:K) WITH DISTINCT 1 AS k RETURN k", "MATCH (n:K) RETURN n, count(*)",
         )) {
             val sql = compiler.compile(cypher, emptyMap()).sql
-            assertTrue(">= 9007199254740992" !in sql && " AS c1g1" !in sql, "$cypher: $sql")
+            // Not a list's key's integers written as doubles, from 2^53 (drivine-cypher-spec#587).
+            val keys = sql.replace(Regex("""ABS\(\w+x\.n\) >= 9007199254740992"""), "")
+            assertTrue(">= 9007199254740992" !in keys && " AS c1g1" !in sql, "$cypher: $sql")
         }
         // A long value worked out in the query, whose keys would write it out again for each, is compared alone too.
         for (cypher in listOf("UNWIND [0.0, 1.0] AS z RETURN DISTINCT z / z AS v", "MATCH (n:K) RETURN DISTINCT max(n.a) + ': ' + max(n.b)")) {
@@ -448,8 +450,11 @@ class OracleNumberKeysTest {
             "MATCH (n:K) WITH n.k AS k CALL (k) { RETURN k AS a UNION ALL RETURN 1.5 AS a } RETURN a ORDER BY a",
         )) {
             val sql = compiler.compile(cypher, emptyMap()).sql
-            val parts = Regex("SELECT (?:\\d+ AS part, ROWNUM AS n, )?(q\\d+\\.c1.*) FROM \\(").findAll(sql).map { it.groupValues[1].replace(Regex("q\\d+\\."), "") }.toList()
+            val parts = Regex("SELECT (?:/\\*\\+ NO_MERGE \\*/ )?(?:\\d+ AS part, ROWNUM AS n, )?(q\\d+\\.c1.*) FROM \\(").findAll(sql).map { it.groupValues[1].replace(Regex("q\\d+\\."), "") }.toList()
             assertEquals(listOf("c1", "c1"), parts, "$cypher: $sql")
+            // Where the rows are numbered by their keys, each query works the same keys out of its columns (drivine-cypher-spec#587).
+            val keyed = Regex("SELECT uk\\d+\\.\\*, (.*)").findAll(sql).map { line -> Regex(" AS c1_k\\d+").findAll(line.groupValues[1]).count() }.toList()
+            assertTrue(keyed.isEmpty() || keyed.size == 2 && keyed.distinct().size == 1, "$cypher: $sql")
         }
     }
 
@@ -554,7 +559,9 @@ class OracleNumberKeysTest {
         val sql = compiler.compile("UNWIND [1.0e-200, 0, 1.0e-200] AS x RETURN collect(DISTINCT x)", emptyMap()).sql
         val d = double("e.item", "$")
         // An unwound item is of no kind the statement knows: a list or a map is keyed apart, by its numbers' values (drivine-cypher-spec#582).
-        assertTrue("ROW_NUMBER() OVER (PARTITION BY CASE WHEN $d IS NULL AND JSON_VALUE(e.item, '$.type()') NOT IN ('array', 'object') THEN e.item END, $d, CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(big("e.item", "$"), d)} END, CASE WHEN JSON_VALUE(e.item, '$.type()') IN ('array', 'object') THEN " in sql, sql)
+        // Its keys worked out once for each item, in a query of its own, which the numbering reads (drivine-cypher-spec#587).
+        assertTrue("(SELECT /*+ NO_MERGE */ e.item_no, e.item, CASE WHEN $d IS NULL AND JSON_VALUE(e.item, '$.type()') NOT IN ('array', 'object') THEN e.item END AS k1, $d AS k2, CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(big("e.item", "$"), d)} END AS k3, CASE WHEN JSON_VALUE(e.item, '$.type()') IN ('array', 'object') THEN " in sql, sql)
+        assertTrue("ROW_NUMBER() OVER (PARTITION BY k.k1, k.k2, k.k3, k.k4, k.k5 ORDER BY k.item_no)" in sql, sql)
         // Of texts, by the item alone, as before.
         val texts = compiler.compile("UNWIND ['a', 'b'] AS x RETURN collect(DISTINCT x)", emptyMap()).sql
         assertTrue("PARTITION BY e.item ORDER BY e.item_no" in texts, texts)
@@ -764,6 +771,28 @@ class OracleNumberKeysTest {
             // Where the store keeps none, as JSON, as before.
             val json = OracleCypherCompiler("g", false, true, emptySet()).compile(cypher, parameters).sql
             assertTrue("nulls_equal" !in json, "$cypher: $json")
+        }
+    }
+
+    @Test
+    fun aFragmentComparesAListOrAMapGivenByTheStoresFunction() {
+        // A library's filter `n.l = $p` kept a stored [1.0e-200] given [0], as its terms compared the two as JSON
+        // (drivine-cypher-spec#574). By the store's function, as a statement's are, and the answer says it calls it.
+        val node = mapOf("n" to FragmentVariable.Node("n_", listOf("N")))
+        for ((cypher, given) in listOf(
+            "n.l = \$p" to listOf(0L),
+            "n.l <> \$p" to listOf(0L),
+            "n.l IN \$p" to listOf(listOf(0L)),
+            "n.m = \$p" to mapOf("a" to 0L),
+        )) {
+            val parameters = mapOf("p" to given)
+            val compiler = OracleCypherCompiler("g", true, true, emptySet())
+            val terms = compiler.condition(cypher, node, parameters).terms.joinToString("\n")
+            assertTrue(compiler.callsStoredNullsEqual && "g_nulls_equal(" in terms && "cy_nulls_equal" !in terms, "$cypher: $terms")
+            // Where the store keeps none, as JSON, as before: a library's SQL declares no function.
+            val stored = OracleCypherCompiler("g", false, true, emptySet())
+            val json = stored.condition(cypher, node, parameters).terms.joinToString("\n")
+            assertTrue("nulls_equal" !in json && !stored.callsStoredNullsEqual, "$cypher: $json")
         }
     }
 

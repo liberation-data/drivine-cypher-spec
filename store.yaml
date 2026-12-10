@@ -859,6 +859,63 @@ tables:
             RETURN eq(JSON_ELEMENT_T.parse(ext(cy_x)), JSON_ELEMENT_T.parse(ext(cy_y)));
         END;
       - |-
+        CREATE OR REPLACE FUNCTION drivine_text_float(cy_t VARCHAR2) RETURN BINARY_DOUBLE IS -- drivine:378160077ccf
+            PRAGMA UDF;
+            j VARCHAR2(32767);
+            c VARCHAR2(32767);
+            sgn NUMBER;
+            digits VARCHAR2(32767);
+            places NUMBER;
+            pw VARCHAR2(32767);
+            ex NUMBER;
+            kept VARCHAR2(30);
+            sh NUMBER;
+            half NUMBER;
+            w VARCHAR2(32767);
+            whole NUMBER;
+        BEGIN
+            IF cy_t IS NULL THEN RETURN NULL; END IF;
+            j := LTRIM(RTRIM(cy_t, UNISTR('\0000\0001\0002\0003\0004\0005\0006\0007\0008\0009\000a\000b\000c\000d\000e\000f\0010\0011\0012\0013\0014\0015\0016\0017\0018\0019\001a\001b\001c\001d\001e\001f\0020')), UNISTR('\0000\0001\0002\0003\0004\0005\0006\0007\0008\0009\000a\000b\000c\000d\000e\000f\0010\0011\0012\0013\0014\0015\0016\0017\0018\0019\001a\001b\001c\001d\001e\001f\0020'));
+            IF REGEXP_LIKE(j, '^[+-]?NaN$', 'c') THEN RETURN BINARY_DOUBLE_NAN; END IF;
+            IF REGEXP_LIKE(j, '^\+?Infinity$', 'c') THEN RETURN BINARY_DOUBLE_INFINITY; END IF;
+            IF j = '-Infinity' THEN RETURN -BINARY_DOUBLE_INFINITY; END IF;
+            IF REGEXP_LIKE(j, '^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?[fFdD]?$', 'c') THEN RETURN TO_BINARY_DOUBLE(RTRIM(j, 'fFdD')); END IF;
+            IF REGEXP_LIKE(j, '^[+-]?0[xX]([0-9a-fA-F]+\.?[0-9a-fA-F]*|\.[0-9a-fA-F]+)[pP][+-]?[0-9]+[fFdD]?$', 'c') THEN
+                sgn := CASE WHEN SUBSTR(j, 1, 1) = '-' THEN -1 ELSE 1 END;
+                digits := LTRIM(UPPER(REGEXP_SUBSTR(j, '^([+-]?)0[xX]([0-9a-fA-F]*)\.?([0-9a-fA-F]*)[pP]([+-]?[0-9]+)[fFdD]?$', 1, 1, 'c', 2) || REGEXP_SUBSTR(j, '^([+-]?)0[xX]([0-9a-fA-F]*)\.?([0-9a-fA-F]*)[pP]([+-]?[0-9]+)[fFdD]?$', 1, 1, 'c', 3)), '0');
+                places := NVL(LENGTH(REGEXP_SUBSTR(j, '^([+-]?)0[xX]([0-9a-fA-F]*)\.?([0-9a-fA-F]*)[pP]([+-]?[0-9]+)[fFdD]?$', 1, 1, 'c', 3)), 0);
+                pw := REGEXP_SUBSTR(j, '^([+-]?)0[xX]([0-9a-fA-F]*)\.?([0-9a-fA-F]*)[pP]([+-]?[0-9]+)[fFdD]?$', 1, 1, 'c', 4);
+                IF digits IS NULL THEN RETURN sgn * TO_BINARY_DOUBLE(0); END IF;
+                ex := CASE WHEN LENGTH(LTRIM(pw, '+-0')) > 5 THEN CASE WHEN SUBSTR(pw, 1, 1) = '-' THEN -99999 ELSE 99999 END ELSE TO_NUMBER(LTRIM(pw, '+')) END;
+                kept := CASE WHEN LENGTH(digits) > 30 THEN SUBSTR(digits, 1, 29) || CASE WHEN LTRIM(SUBSTR(digits, 30), '0') IS NULL THEN '0' ELSE '1' END ELSE digits END;
+                sh := GREATEST(LEAST(ex - 4 * places + 4 * GREATEST(LENGTH(digits) - 30, 0), 1400), -1400);
+                half := GREATEST(LEAST(sh, 1000), -1000);
+                RETURN sgn * TO_BINARY_DOUBLE(TO_NUMBER(kept, 'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX')) * POWER(TO_BINARY_DOUBLE(2), half) * POWER(TO_BINARY_DOUBLE(2), sh - half);
+            END IF;
+            c := LTRIM(RTRIM(REGEXP_REPLACE(cy_t, '//[^' || UNISTR('\000a\000d') || ']*|/\*.*?\*/', ' ', 1, 0, 'n'), UNISTR('\0009\000a\000b\000c\000d\001c\001d\001e\001f\0020\0085\00a0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200a\2028\2029\202f\205f\3000')), UNISTR('\0009\000a\000b\000c\000d\001c\001d\001e\001f\0020\0085\00a0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200a\2028\2029\202f\205f\3000'));
+            c := REGEXP_REPLACE(c, '^-[' || UNISTR('\0009\000a\000b\000c\000d\001c\001d\001e\001f\0020\0085\00a0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200a\2028\2029\202f\205f\3000') || ']+', '-');
+            IF REGEXP_LIKE(c, '^-?(0|[1-9](_?[0-9])*|0x(_?[0-9a-fA-F])+|0o(_?[0-7])+)$', 'c') THEN
+                sgn := CASE WHEN SUBSTR(c, 1, 1) = '-' THEN -1 ELSE 1 END;
+                w := REPLACE(LTRIM(c, '-'), '_');
+                digits := LTRIM(SUBSTR(w, 3), '0');
+                IF SUBSTR(w, 2, 1) = 'x' THEN
+                    IF NVL(LENGTH(digits), 0) > 16 THEN RETURN NULL; END IF;
+                    whole := CASE WHEN digits IS NULL THEN 0 ELSE TO_NUMBER(UPPER(digits), 'XXXXXXXXXXXXXXXX') END;
+                ELSIF SUBSTR(w, 2, 1) = 'o' THEN
+                    IF NVL(LENGTH(digits), 0) > 22 THEN RETURN NULL; END IF;
+                    whole := 0;
+                    FOR i IN 1 .. NVL(LENGTH(digits), 0) LOOP whole := whole * 8 + TO_NUMBER(SUBSTR(digits, i, 1)); END LOOP;
+                ELSE
+                    IF NVL(LENGTH(LTRIM(w, '0')), 0) > 19 THEN RETURN NULL; END IF;
+                    whole := TO_NUMBER(w);
+                END IF;
+                IF whole > CASE WHEN sgn < 0 THEN 9223372036854775808 ELSE 9223372036854775807 END THEN RETURN NULL; END IF;
+                RETURN TO_BINARY_DOUBLE(sgn * whole);
+            END IF;
+            IF REGEXP_LIKE(c, '^-?(([0-9](_?[0-9])*)?\.[0-9](_?[0-9])*([eE][+-]?[0-9](_?[0-9])*)?|[0-9](_?[0-9])*[eE][+-]?[0-9](_?[0-9])*)$', 'c') THEN RETURN TO_BINARY_DOUBLE(REPLACE(c, '_')); END IF;
+            RETURN NULL;
+        END;
+      - |-
         CREATE OR REPLACE FUNCTION drivine_era(t VARCHAR2) RETURN VARCHAR2 DETERMINISTIC IS -- drivine:09f7d49aa2ed
         BEGIN
             IF INSTR(t, '.') > 0 AND REGEXP_LIKE(t, '[.][0-9]{6}[0-9]{0,2}[1-9]') THEN
@@ -940,7 +997,8 @@ tables:
             END IF;
             RETURN digits(y + 1000000000, 10) || digits(m, 2) || digits(d, 2) || digits(TRUNC(u / 3600), 2) || digits(MOD(TRUNC(u / 60), 60), 2) || digits(MOD(u, 60), 2) || f || digits(o + 64800, 6);
         END;
-      - "<TemporalArithmeticFunction.oracle(drivine)>"
+      - |-
+        <TemporalArithmeticFunction.oracle(drivine)>
       - |-
         CREATE OR REPLACE FUNCTION drivine_list_text(cy_list JSON) RETURN VARCHAR2 IS -- drivine:a1640e6313bf
             r VARCHAR2(32767);
@@ -1200,6 +1258,65 @@ tables:
           RETURN eq(JSON_ELEMENT_T.parse(ext(cy_x)), JSON_ELEMENT_T.parse(ext(cy_y)));
       END;');
                   END IF;
+                  SELECT COUNT(*) INTO v_made FROM user_objects o WHERE o.object_type = 'FUNCTION' AND o.object_name = 'DRIVINE_TEXT_FLOAT' AND o.status = 'VALID' AND EXISTS (SELECT 1 FROM user_source s WHERE s.name = o.object_name AND s.type = 'FUNCTION' AND s.line = 1 AND INSTR(s.text, '-- drivine:378160077ccf') > 0);
+                  IF v_made = 0 THEN
+                      compile('DRIVINE_TEXT_FLOAT', 'CREATE OR REPLACE FUNCTION drivine_text_float(cy_t VARCHAR2) RETURN BINARY_DOUBLE IS -- drivine:378160077ccf
+          PRAGMA UDF;
+          j VARCHAR2(32767);
+          c VARCHAR2(32767);
+          sgn NUMBER;
+          digits VARCHAR2(32767);
+          places NUMBER;
+          pw VARCHAR2(32767);
+          ex NUMBER;
+          kept VARCHAR2(30);
+          sh NUMBER;
+          half NUMBER;
+          w VARCHAR2(32767);
+          whole NUMBER;
+      BEGIN
+          IF cy_t IS NULL THEN RETURN NULL; END IF;
+          j := LTRIM(RTRIM(cy_t, UNISTR(''\0000\0001\0002\0003\0004\0005\0006\0007\0008\0009\000a\000b\000c\000d\000e\000f\0010\0011\0012\0013\0014\0015\0016\0017\0018\0019\001a\001b\001c\001d\001e\001f\0020'')), UNISTR(''\0000\0001\0002\0003\0004\0005\0006\0007\0008\0009\000a\000b\000c\000d\000e\000f\0010\0011\0012\0013\0014\0015\0016\0017\0018\0019\001a\001b\001c\001d\001e\001f\0020''));
+          IF REGEXP_LIKE(j, ''^[+-]?NaN$'', ''c'') THEN RETURN BINARY_DOUBLE_NAN; END IF;
+          IF REGEXP_LIKE(j, ''^\+?Infinity$'', ''c'') THEN RETURN BINARY_DOUBLE_INFINITY; END IF;
+          IF j = ''-Infinity'' THEN RETURN -BINARY_DOUBLE_INFINITY; END IF;
+          IF REGEXP_LIKE(j, ''^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?[fFdD]?$'', ''c'') THEN RETURN TO_BINARY_DOUBLE(RTRIM(j, ''fFdD'')); END IF;
+          IF REGEXP_LIKE(j, ''^[+-]?0[xX]([0-9a-fA-F]+\.?[0-9a-fA-F]*|\.[0-9a-fA-F]+)[pP][+-]?[0-9]+[fFdD]?$'', ''c'') THEN
+              sgn := CASE WHEN SUBSTR(j, 1, 1) = ''-'' THEN -1 ELSE 1 END;
+              digits := LTRIM(UPPER(REGEXP_SUBSTR(j, ''^([+-]?)0[xX]([0-9a-fA-F]*)\.?([0-9a-fA-F]*)[pP]([+-]?[0-9]+)[fFdD]?$'', 1, 1, ''c'', 2) || REGEXP_SUBSTR(j, ''^([+-]?)0[xX]([0-9a-fA-F]*)\.?([0-9a-fA-F]*)[pP]([+-]?[0-9]+)[fFdD]?$'', 1, 1, ''c'', 3)), ''0'');
+              places := NVL(LENGTH(REGEXP_SUBSTR(j, ''^([+-]?)0[xX]([0-9a-fA-F]*)\.?([0-9a-fA-F]*)[pP]([+-]?[0-9]+)[fFdD]?$'', 1, 1, ''c'', 3)), 0);
+              pw := REGEXP_SUBSTR(j, ''^([+-]?)0[xX]([0-9a-fA-F]*)\.?([0-9a-fA-F]*)[pP]([+-]?[0-9]+)[fFdD]?$'', 1, 1, ''c'', 4);
+              IF digits IS NULL THEN RETURN sgn * TO_BINARY_DOUBLE(0); END IF;
+              ex := CASE WHEN LENGTH(LTRIM(pw, ''+-0'')) > 5 THEN CASE WHEN SUBSTR(pw, 1, 1) = ''-'' THEN -99999 ELSE 99999 END ELSE TO_NUMBER(LTRIM(pw, ''+'')) END;
+              kept := CASE WHEN LENGTH(digits) > 30 THEN SUBSTR(digits, 1, 29) || CASE WHEN LTRIM(SUBSTR(digits, 30), ''0'') IS NULL THEN ''0'' ELSE ''1'' END ELSE digits END;
+              sh := GREATEST(LEAST(ex - 4 * places + 4 * GREATEST(LENGTH(digits) - 30, 0), 1400), -1400);
+              half := GREATEST(LEAST(sh, 1000), -1000);
+              RETURN sgn * TO_BINARY_DOUBLE(TO_NUMBER(kept, ''XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX'')) * POWER(TO_BINARY_DOUBLE(2), half) * POWER(TO_BINARY_DOUBLE(2), sh - half);
+          END IF;
+          c := LTRIM(RTRIM(REGEXP_REPLACE(cy_t, ''//[^'' || UNISTR(''\000a\000d'') || '']*|/\*.*?\*/'', '' '', 1, 0, ''n''), UNISTR(''\0009\000a\000b\000c\000d\001c\001d\001e\001f\0020\0085\00a0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200a\2028\2029\202f\205f\3000'')), UNISTR(''\0009\000a\000b\000c\000d\001c\001d\001e\001f\0020\0085\00a0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200a\2028\2029\202f\205f\3000''));
+          c := REGEXP_REPLACE(c, ''^-['' || UNISTR(''\0009\000a\000b\000c\000d\001c\001d\001e\001f\0020\0085\00a0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200a\2028\2029\202f\205f\3000'') || '']+'', ''-'');
+          IF REGEXP_LIKE(c, ''^-?(0|[1-9](_?[0-9])*|0x(_?[0-9a-fA-F])+|0o(_?[0-7])+)$'', ''c'') THEN
+              sgn := CASE WHEN SUBSTR(c, 1, 1) = ''-'' THEN -1 ELSE 1 END;
+              w := REPLACE(LTRIM(c, ''-''), ''_'');
+              digits := LTRIM(SUBSTR(w, 3), ''0'');
+              IF SUBSTR(w, 2, 1) = ''x'' THEN
+                  IF NVL(LENGTH(digits), 0) > 16 THEN RETURN NULL; END IF;
+                  whole := CASE WHEN digits IS NULL THEN 0 ELSE TO_NUMBER(UPPER(digits), ''XXXXXXXXXXXXXXXX'') END;
+              ELSIF SUBSTR(w, 2, 1) = ''o'' THEN
+                  IF NVL(LENGTH(digits), 0) > 22 THEN RETURN NULL; END IF;
+                  whole := 0;
+                  FOR i IN 1 .. NVL(LENGTH(digits), 0) LOOP whole := whole * 8 + TO_NUMBER(SUBSTR(digits, i, 1)); END LOOP;
+              ELSE
+                  IF NVL(LENGTH(LTRIM(w, ''0'')), 0) > 19 THEN RETURN NULL; END IF;
+                  whole := TO_NUMBER(w);
+              END IF;
+              IF whole > CASE WHEN sgn < 0 THEN 9223372036854775808 ELSE 9223372036854775807 END THEN RETURN NULL; END IF;
+              RETURN TO_BINARY_DOUBLE(sgn * whole);
+          END IF;
+          IF REGEXP_LIKE(c, ''^-?(([0-9](_?[0-9])*)?\.[0-9](_?[0-9])*([eE][+-]?[0-9](_?[0-9])*)?|[0-9](_?[0-9])*[eE][+-]?[0-9](_?[0-9])*)$'', ''c'') THEN RETURN TO_BINARY_DOUBLE(REPLACE(c, ''_'')); END IF;
+          RETURN NULL;
+      END;');
+                  END IF;
                   SELECT COUNT(*) INTO v_made FROM user_objects o WHERE o.object_type = 'FUNCTION' AND o.object_name = 'DRIVINE_ERA' AND o.status = 'VALID' AND EXISTS (SELECT 1 FROM user_source s WHERE s.name = o.object_name AND s.type = 'FUNCTION' AND s.line = 1 AND INSTR(s.text, '-- drivine:09f7d49aa2ed') > 0);
                   IF v_made = 0 THEN
                       compile('DRIVINE_ERA', 'CREATE OR REPLACE FUNCTION drivine_era(t VARCHAR2) RETURN VARCHAR2 DETERMINISTIC IS -- drivine:09f7d49aa2ed
@@ -1409,6 +1526,7 @@ generated:
     "drivine:17": "1c1c795dbd2c1e41657529bc239a207ecf991bccb4538611b38f0b99dc528090"
   oracleVersions:
     drivine_nulls_equal: "c5e2c7c741b5"
+    drivine_text_float: "378160077ccf"
     drivine_era: "09f7d49aa2ed"
     drivine_era_date: "5447820123db"
     drivine_temporal_key: "98bc9deef4c7"
