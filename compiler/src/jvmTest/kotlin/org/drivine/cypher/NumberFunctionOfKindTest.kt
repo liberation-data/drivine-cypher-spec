@@ -94,6 +94,8 @@ class NumberFunctionOfKindTest {
         listOf("MATCH (n) RETURN abs(n)" to "a node", "MATCH (n) SET n.v = abs(n)" to "a node", "MATCH ()-[r]->() RETURN sqrt(r)" to "a relationship",
             "MATCH p = ()-->() RETURN abs(p)" to "a path", "MATCH (n) RETURN abs(collect(n))" to "a list", "MATCH (n) RETURN abs(n.x > 1)" to "a truth value",
             "MATCH (n) SET n.v = sign(n.x > 1)" to "a truth value",
+            // A value of open kind beside a truth value written, which Neo4j types as a truth value (drivine-cypher-spec#555).
+            "MATCH (n) RETURN abs(n.x AND true)" to "a truth value", "MATCH (n) WITH n.x OR false AS v RETURN abs(v)" to "a truth value",
         ).forEach { (cypher, noun) ->
             val name = cypher.substringAfter("RETURN ").substringAfter("= ").substringBefore('(')
             refused(cypher).forEach { assertEquals("$name() takes a number, not $noun, as in Neo4j.", it, cypher) }
