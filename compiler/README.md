@@ -660,7 +660,8 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     that makes them where the store's version is not the module's (null on SQLite);
   - on Oracle, `functions` and `versions` (each function's `-- drivine:<hash>`), and `storedFunctions`, `{"probes": {…}, "functions": {…}, "noFunction": […]}`:
     in `probes`, by each compiler flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`), the statement
-    that finds whether the session may call the functions the flag names (`temporalArithmeticStored`'s calls the function of
+    that finds whether the session may call the functions the flag names (`nullsEqualStored`'s calls `<graph>_nulls_equal`
+    and `<graph>_text_float`, which `toFloat()` reads a text by on the same flag, drivine4j#696; `temporalArithmeticStored`'s calls the function of
     temporal arithmetic and `<graph>_list_text`, which `toString()` of a list of open kind calls on the same flag, #346); in `functions`, by the same flag's name, each function it gates by its name and the
     statement that calls that one alone, so a library whose flag's probe fails names the function the session may not call; and in `noFunction`, the Oracle error numbers that
     mean it may not (904, 942, 1031, 6575).
@@ -902,6 +903,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 | `drivine_sort_key(json)` | of a JSON list, a text that orders, as SQLite orders text, as Cypher orders lists; of any other value its JSON text as given, null of null. Deterministic. |
 | `drivine_list_order(a, b)` | -1, 0 or 1, where the JSON list `a` comes beside the list `b` in a comparison (`<`, `>=` …); null where either is no list or the pair that decides isn't ordered. Deterministic. |
 | `drivine_list_text(json)` | the text of the JSON list as `toString()` writes it, item by item, as Neo4j writes a list (`[1, a]`), where SQLite gave its JSON text: a text without quotes, null as `null`, an integer as its digits, a float as Java writes a double, NaN and an infinity by Java's names, a temporal value's tag as its text, a list within as this writes one; as the compiler's SQL writes it on Postgres and Oracle, in the function each keeps (`<graph>_list_text`, #346). A list that holds a map, or a list three deep, fails the statement by name, as that SQL does. Null of null, of JSON's null and of a value that is no list. Deterministic. |
+| `drivine_to_float(text)` | the text as Neo4j's `toFloat()` reads it, as JSON: Java's `Double.parseDouble`, a decimal with a type's letter (`1.5F`) or a hexadecimal float (`0x1p3`), else a number Cypher writes, with a `_` between digits, in hexadecimal or octal, with Cypher's spaces and comments around it; an infinity past a double's range; null where it reads no number. Java's names of NaN and the infinities are null here, as the compiled SQL reads those, and a plain decimal, itself. Postgres calls a function the store keeps, `<graph>_to_float`, only where the value may be a text: one the statement writes or is given as no text names none, as Postgres finds a function a statement names as it plans it; and Oracle `<graph>_text_float` (or the `cy_text_float` the query declares), that read alike (drivine4j#696). Deterministic. |
 | `drivine_round(number, precision, mode)` | the number rounded to as many decimal places by the mode (`HALF_UP`, `HALF_EVEN` … as Java names them), in decimal as Neo4j rounds, so 2.345 to 2 places `HALF_UP` is 2.35; a float. An infinity is itself; null where the number or the precision is. Deterministic. |
 | `regexp(pattern, text)` | 1 where the regular expression matches somewhere in the text, 0 where it matches nowhere; null where either is null. SQLite calls it for `text REGEXP pattern`. The pattern is Java's: see [Regular expressions](#regular-expressions). Deterministic. |
 | `drivine_regex_group(text, pattern, group)` | the text the group of that number matches where the pattern first matches (0 the whole match), as Postgres's `regexp_match` gives it; null where it matches nowhere, the group takes no part or is past the pattern's, or the text or pattern is null. A null group is 0; a negative one fails the statement. Deterministic. |
@@ -920,7 +922,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 The compiled SQL calls the host functions in the forms the spec's `host.yaml` pins, which change now and then
 (`drivine_temporal`'s `add_time` took a float of seconds before version 1; version 2 adds `drivine_temporal_arithmetic`;
 version 3 adds `drivine_temporal`'s `duration`, and fails a duration past a 64-bit integer's length in both, #498; version 4
-adds `drivine_value_key`, #315; version 5 adds `drivine_list_text`, #346).
+adds `drivine_value_key`, #315; version 5 adds `drivine_list_text`, #346; version 6 adds `drivine_to_float`, drivine4j#696).
 `SqliteFunctions.HOST_VERSION` is the version of the forms the compiler's SQL calls, bumped with each change to them, in the same change as their `host.yaml` steps;
 `drivine_host_version()` gives the version of the functions registered. A host that registers the functions itself
 (drivine4j on xerial, the TypeScript and Python libraries) checks the two agree once on each connection, right after
@@ -930,8 +932,8 @@ functions) is not the compiler's. A host with no Kotlin types reads the compiler
 in C or `hostVersion()` in wasm, and words the failure as `HostCheck` does:
 
 ```text
-SQLite's drivine_ functions are version 4, the compiler needs 5: register the module's host functions
-SQLite has no drivine_host_version(): its drivine_ functions are older than version 5, the compiler's: register the module's host functions
+SQLite's drivine_ functions are version 5, the compiler needs 6: register the module's host functions
+SQLite has no drivine_host_version(): its drivine_ functions are older than version 6, the compiler's: register the module's host functions
 ```
 
 The extension registers the module's own functions, so on a connection that loaded it the two always agree.
@@ -1743,19 +1745,39 @@ the change that syncs the tag bringing it: the next is `host.yaml`, the host fun
 - `Float` text off the JVM is the platform's own: only a JVM host binds a `Float`.
 - On Oracle, where JSON finds two lists or maps equal and either holds a double, they are walked by the store's
   `_nulls_equal`, or where the store keeps none by `cy_nulls_equal`, which the query declares with the same body: it
-  compares each pair of numbers in them by its double and, past 2^53, exactly (#315, #537). A procedure's block and a
-  `reduce()`'s function call no function the query declares, nor does a library's SQL that holds a fragment's terms: there,
-  where the store keeps no `_nulls_equal` (a user who may not make a function made it), and in a fragment's terms always,
-  two such values have their numbers compared as JSON compares them, through a decimal `NUMBER`, which holds no double
-  nearer 0 than 1e-130 or past 1e126, so `[1.0e-200] = [0]` is true.
+  compares each pair of numbers in them by its double and, past 2^53, exactly (#315, #537), and in a fragment's terms too
+  (#574). A procedure's block and a `reduce()`'s function call no function the query declares, nor does a library's SQL
+  that holds a fragment's terms: there, where the store keeps no `_nulls_equal` (a user who may not make a function made
+  it), two such values have their numbers compared as JSON compares them, through a decimal `NUMBER`, which holds no
+  double nearer 0 than 1e-130 or past 1e126, so `[1.0e-200] = [0]` is true.
+- On Oracle, `toFloat()` reads a text as Neo4j does, as Java's `parseDouble` reads it and else as a number Cypher writes,
+  by the store's `_text_float`, or where the store keeps none by `cy_text_float`, which the query declares with the same
+  body (drivine4j#696). A procedure's block, a `reduce()`'s function and a library's SQL that holds a fragment's terms
+  call no function the query declares: there, where the store keeps no `_text_float`, a text is read by `TO_BINARY_DOUBLE`,
+  NaN and the infinities by Java's names alone, so `'1_000'`, `'0x10'` and `'\u00A01.5'` are null.
 - On Oracle, a number alone is compared by its value (#547). A `UNION` (in `CALL { … }` and `COUNT { … }` too) and
   `collect(DISTINCT …)` (#582), and a group, `DISTINCT` and `count(DISTINCT …)` (#587), key a list or a map by its
-  numbers' values, in SQL, no function declared: by its text as `JSON_SERIALIZE(… ORDERED EXTENDED)` writes it, a
-  map's keys in order, each double that Oracle writes exactly (every one below 2^53 in magnitude) written as the number it
-  is, its SHA-256 past 4,000 bytes. Gaps are left there: a list or a map whose text, each double still written as
-  `{"$numberDouble":…}`, is past 32,767 bytes is compared as JSON, as before: Oracle refuses that past about 32 KB
-  (ORA-40180), and a list of 2,000 floats is kept apart from the list of the integers equal to them, whose text is
-  shorter; a whole float from 2^53 stays written as a double, as
-  Oracle writes some of them inexactly (the float 2^53 as 9007199254740993), so `[9007199254740992]` is kept apart from
-  `[9007199254740992.0]`, where Neo4j keeps one (`writes.yaml`, "#547's UNION and collect(DISTINCT)", those steps
-  `except: [oracle]`); and a statement that writes, and the step of a `reduce()`, key such values by their JSON, as before.
+  numbers' values, in SQL, no function declared, in a statement that writes and the step of a `reduce()` too: by its
+  text as `JSON_SERIALIZE(… ORDERED EXTENDED)` writes it, a map's keys in order, each double that Oracle writes exactly (every one below 2^53 in magnitude) written as the number it
+  is, its SHA-256 past 4,000 bytes. Gaps are left there:
+  - A list or a map whose text, each double still written as `{"$numberDouble":…}`, is past 32,767 bytes is compared
+    as JSON, as before. Two such values together fail the statement: Oracle refuses to group or sort JSON past about
+    32 KB (ORA-40180). One beside an equal value whose text is shorter is kept apart from it with no error, a wrong
+    answer: a list of 2,000 floats is kept apart from the list of the integers equal to them.
+  - A whole float from 2^53 stays written as a double, as Oracle writes some of them inexactly (the float 2^53 as
+    9007199254740993). Where the key is worked out once for each row, in a column of its own, each integer of 16 to 19
+    digits from 2^53 that is exactly a double is written as that double too, so `[9007199254740992]` is one with
+    `[9007199254740992.0]`, as Neo4j keeps them, and `[9007199254740993]` apart (#587). Where it can't be, the two are
+    kept apart: a `UNION` part or rows with no source (`RETURN [9007199254740992] AS k UNION …`), beside a walk of a
+    variable length, an item that holds a subquery, a value of a kind the statement doesn't know (`RETURN DISTINCT n.l`
+    of a stored list), and a text whose integers so written would be past 4,000 bytes, which is keyed with none of them
+    so written (`writes.yaml`, "#547's UNION and collect(DISTINCT)": its step of `UNION` parts with no source runs
+    `except: [oracle]`; the others have no step of their own). A list or a map of a kind the statement doesn't know, as
+    a property may hold, will stay so: its key is worked out inline, where keying it by its numbers' values would need a
+    view beside every row, scalars included (#587).
+- On Oracle, an order by a list or a map of a kind the statement doesn't know, as a property may hold, sorts it as
+  `JSON` sorts it, not as Cypher sorts lists: a null item first, a number before a text, a number past a decimal's
+  range out of its place. A list the statement makes, outside a statement that writes (its block sorts a list as `JSON` does), and an item
+  read out of a list or a map of either kind (#597), sort as Neo4j sorts them.
+  Keying such a value as a list cost every order by a value of an open kind 30% to 45% more on Oracle, scalars
+  included, so it is left so (#600).

@@ -126,6 +126,13 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
     val nullsEqual: String = OracleCypherCompiler.nullsEqualName(name)
 
     /**
+     * The function a compiled Cypher statement reads a text by as Neo4j's `toFloat` does (see
+     * `OracleCypherCompiler.textFloatFunction`, drivine4j#696), called where [nullsEqual] may be: declared by the query
+     * instead, its compile took Oracle some 150 ms more to hard-parse each statement, and a statement that writes can't call it.
+     */
+    val textFloat: String = OracleCypherCompiler.textFloatName(name)
+
+    /**
      * The functions a compiled Cypher statement renumbers a year that may be BC by, as it reads an ISO text ([era]) and as
      * it writes one ([eraDate]): each reads its text once, where the SQL it stands for read it three or four times, which
      * Oracle took far longer to plan (see `OracleTemporalSql.era`). Drivine for TypeScript and for Python make them byte
@@ -161,6 +168,7 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      */
     private val texts: Map<String, String> by lazy { linkedMapOf(
         nullsEqual to OracleCypherCompiler.nullsEqualFunction(nullsEqual),
+        textFloat to OracleCypherCompiler.textFloatFunction(textFloat),
         era to OracleCypherCompiler.eraFunction(era),
         eraDate to OracleCypherCompiler.eraDateFunction(eraDate),
         temporalKey to OracleCypherCompiler.temporalKeyFunction(temporalKey),
@@ -183,7 +191,7 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         }
     }
 
-    /** What makes each function the store keeps, [nullsEqual], [era], [eraDate], [temporalKey], [temporalArithmetic] and [listText]: safe to run again. */
+    /** What makes each function the store keeps, [nullsEqual], [textFloat], [era], [eraDate], [temporalKey], [temporalArithmetic] and [listText]: safe to run again. */
     val functions: List<String> by lazy { made.values.toList() }
 
     /**
