@@ -45,9 +45,13 @@ class NumericFunctionOfKindWriteTest {
     @Test
     fun `a numeric function of a kind it doesn't take, which the row tells, fails a write, which leaves the data as it was`() {
         // The rest call drivine_math, which SQLite resolves as it prepares the statement: each is compiled with the test of its kinds.
-        for (f in functions - worked.toSet()) for (x in wrongKinds) for (cypher in listOf("MATCH (n:T) SET n.z = ${f.replace("X", x)}", "MATCH (n:T) WHERE ${f.replace("X", x)} IS NULL DELETE n")) {
-            val sql = SqliteCypherCompiler("g", null).compile(cypher, mapOf("m" to mapOf("a" to 1))).sql.replace("''", "'")
-            assertTrue("IN ('string', 'array', 'boolean') OR" in sql, "$cypher: $sql")
+        // Postgres and Oracle, which no test here runs, compile each with it too.
+        val compilers = listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g", null))
+        for (compiler in compilers) for (f in if (compiler is SqliteCypherCompiler) functions - worked.toSet() else functions) for (x in wrongKinds) {
+            for (cypher in listOf("MATCH (n:T) SET n.z = ${f.replace("X", x)}", "MATCH (n:T) WHERE ${f.replace("X", x)} IS NULL DELETE n")) {
+                val sql = compiler.compile(cypher, mapOf("m" to mapOf("a" to 1))).sql.replace("''", "'")
+                assertTrue("IN ('string', 'array', 'boolean') OR" in sql, "${compiler::class.simpleName} $cypher: $sql")
+            }
         }
         for (f in worked) for (x in wrongKinds) {
             val e = f.replace("X", x)
@@ -78,7 +82,7 @@ class NumericFunctionOfKindWriteTest {
         for ((e, z) in listOf(
             "abs(n.i)" to "1", "abs(-n.f)" to "0.5", "sign(n.f)" to "1", "round(n.f)" to "1.0", "round(2.5, n.i)" to "2.5", "round(n.f, 0, 'UP')" to "1.0",
             "ceil(n.f)" to "1.0", "floor(n.f)" to "0.0",
-            "abs(n.missing)" to "null", "round(n.missing, 1)" to "null", "round(2.5, n.missing)" to "null", "sign(n.missing)" to "null",
+            "abs(n.missing)" to "null", "round(n.missing, 1)" to "null", "round(2.5, n.missing)" to "null", "round(n.vs, n.missing)" to "null", "round(n.missing, n.vs, 'UP')" to "null", "sign(n.missing)" to "null",
             "ceil(n.missing)" to "null", "abs(abs(n.i))" to "1", "abs(n.li[0])" to "1", "abs(size(n.vs))" to "1", "abs(n.d.year)" to "2020",
             "CASE WHEN n.i = 2 THEN abs(n.vs) ELSE 0 END" to "0", "coalesce(n.i, abs(n.vs))" to "1",
         )) {
