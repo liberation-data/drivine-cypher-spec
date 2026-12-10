@@ -367,14 +367,14 @@ repairStatements:
     readSuspects:
       nodes: |-
         SELECT jsonb_build_object('id', nid, 'labels', labels, 'props', props::text) FROM drivine_node n
-        WHERE (EXISTS (SELECT 1 FROM jsonb_object_keys(n.props) k WHERE k LIKE '$%' AND k NOT LIKE '$$%') OR jsonb_path_exists(n.props, 'lax $.*.** ? (@.type() == "object").keyvalue() ? (@.key starts with "$" && !(@.key starts with "$$") && @.key != "$t")') OR jsonb_path_exists(n.props, 'lax $.*.** ? (@.type() == "object" && exists(@."$t") && !(@."$t" like_regex "^(date|localtime|time|localdatetime|datetime|duration)$" && @.v.type() == "string"))')
+        WHERE (EXISTS (SELECT 1 FROM jsonb_object_keys(n.props) k WHERE k LIKE '$%' AND k NOT LIKE '$$%') OR jsonb_path_exists(n.props, 'lax $.*.** ? (@.type() == "object").keyvalue() ? (@.key starts with "$" && !(@.key starts with "$$") && @.key != "$t")') OR jsonb_path_exists(n.props, 'lax $.*.** ? (@.type() == "object" && exists(@."$t") && !(@."$t".type() == "string" && @."$t" like_regex "^(date|localtime|time|localdatetime|datetime|duration)$" && @.v.type() == "string"))')
             OR (n.labels @> '["Person"]' AND jsonb_path_exists(n.props, 'lax $."born" ? (@.type() == "string")'))
             OR (n.labels @> '["Reading"]' AND (n.props -> 'h')::text ~ '(^|[\[ ])-?[0-9]+([,\]]|$)')
             OR (n.labels @> '["File"]' AND jsonb_path_exists(n.props, 'lax $."a" ? (@.type() == "string" || @ > 127)')))
           AND n.nid > CAST($after AS bigint) ORDER BY nid LIMIT CAST($limit AS integer)
       edges: |-
         SELECT jsonb_build_object('id', eid, 'labels', jsonb_build_array(type), 'props', props::text) FROM drivine_edge n
-        WHERE (EXISTS (SELECT 1 FROM jsonb_object_keys(n.props) k WHERE k LIKE '$%' AND k NOT LIKE '$$%') OR jsonb_path_exists(n.props, 'lax $.*.** ? (@.type() == "object").keyvalue() ? (@.key starts with "$" && !(@.key starts with "$$") && @.key != "$t")') OR jsonb_path_exists(n.props, 'lax $.*.** ? (@.type() == "object" && exists(@."$t") && !(@."$t" like_regex "^(date|localtime|time|localdatetime|datetime|duration)$" && @.v.type() == "string"))')
+        WHERE (EXISTS (SELECT 1 FROM jsonb_object_keys(n.props) k WHERE k LIKE '$%' AND k NOT LIKE '$$%') OR jsonb_path_exists(n.props, 'lax $.*.** ? (@.type() == "object").keyvalue() ? (@.key starts with "$" && !(@.key starts with "$$") && @.key != "$t")') OR jsonb_path_exists(n.props, 'lax $.*.** ? (@.type() == "object" && exists(@."$t") && !(@."$t".type() == "string" && @."$t" like_regex "^(date|localtime|time|localdatetime|datetime|duration)$" && @.v.type() == "string"))')
             OR (n.type = 'Person' AND jsonb_path_exists(n.props, 'lax $."born" ? (@.type() == "string")'))
             OR (n.type = 'Reading' AND (n.props -> 'h')::text ~ '(^|[\[ ])-?[0-9]+([,\]]|$)')
             OR (n.type = 'File' AND jsonb_path_exists(n.props, 'lax $."a" ? (@.type() == "string" || @ > 127)')))
@@ -388,14 +388,14 @@ repairStatements:
     readSuspects:
       nodes: |-
         SELECT JSON_OBJECT('id' VALUE nid, 'labels' VALUE labels, 'props' VALUE TO_CLOB(JSON_SERIALIZE(props RETURNING CLOB EXTENDED)) RETURNING JSON) FROM drivine_node n
-        WHERE (REGEXP_LIKE(JSON_SERIALIZE(n.props RETURNING CLOB), '"\$([^$"t]|t[^"]|")|"\$t":[^"]') OR JSON_EXISTS(n.props, '$."$t"')
+        WHERE (REGEXP_LIKE(JSON_SERIALIZE(n.props RETURNING CLOB), '"\$([^$"t]|t[^"]|")') OR JSON_EXISTS(n.props, '$..*?(exists(@."$t") && !(@."$t".type() == "string" && (@."$t" == "date" || @."$t" == "localtime" || @."$t" == "time" || @."$t" == "localdatetime" || @."$t" == "datetime" || @."$t" == "duration") && @.v.type() == "string"))') OR JSON_EXISTS(n.props, '$."$t"')
             OR (JSON_EXISTS(n.labels, '$[*]?(@ == "Person")') AND JSON_EXISTS(n.props, '$."born"?(@.type() == "string")'))
             OR (JSON_EXISTS(n.labels, '$[*]?(@ == "Reading")') AND JSON_EXISTS(n.props, '$."h"?(@.type() == "number" || @ == "NaN" || @ == "Infinity" || @ == "-Infinity")'))
             OR (JSON_EXISTS(n.labels, '$[*]?(@ == "File")') AND JSON_EXISTS(n.props, '$."a"?(@.type() == "string" || @ > 127)')))
           AND n.nid > $after ORDER BY nid FETCH FIRST $limit ROWS ONLY
       edges: |-
         SELECT JSON_OBJECT('id' VALUE eid, 'labels' VALUE JSON_ARRAY(type), 'props' VALUE TO_CLOB(JSON_SERIALIZE(props RETURNING CLOB EXTENDED)) RETURNING JSON) FROM drivine_edge n
-        WHERE (REGEXP_LIKE(JSON_SERIALIZE(n.props RETURNING CLOB), '"\$([^$"t]|t[^"]|")|"\$t":[^"]') OR JSON_EXISTS(n.props, '$."$t"')
+        WHERE (REGEXP_LIKE(JSON_SERIALIZE(n.props RETURNING CLOB), '"\$([^$"t]|t[^"]|")') OR JSON_EXISTS(n.props, '$..*?(exists(@."$t") && !(@."$t".type() == "string" && (@."$t" == "date" || @."$t" == "localtime" || @."$t" == "time" || @."$t" == "localdatetime" || @."$t" == "datetime" || @."$t" == "duration") && @.v.type() == "string"))') OR JSON_EXISTS(n.props, '$."$t"')
             OR (n.type = 'Person' AND JSON_EXISTS(n.props, '$."born"?(@.type() == "string")'))
             OR (n.type = 'Reading' AND JSON_EXISTS(n.props, '$."h"?(@.type() == "number" || @ == "NaN" || @ == "Infinity" || @ == "-Infinity")'))
             OR (n.type = 'File' AND JSON_EXISTS(n.props, '$."a"?(@.type() == "string" || @ > 127)')))
