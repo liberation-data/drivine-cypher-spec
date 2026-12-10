@@ -69,6 +69,8 @@ class IndexKeyKindTest {
             "WITH \$k AS k MATCH (n) RETURN n[k]" to mapOf("k" to 0),
             // A text key of a property, as `n.x[\$k]` is (#484).
             "WITH \$k AS k MATCH (n) RETURN n.x[k]" to mapOf("k" to "a"),
+            // A truth value carried as the index of a property, as `n.x[\$k]` is (drivine4j#566).
+            "WITH \$k AS k MATCH (n) RETURN n.x[k]" to mapOf("k" to true),
             // In a statement that writes, refused before it writes, where it failed as it ran.
             "CALL { RETURN \$l AS l } WITH l CREATE (:Z {v: l['a']})" to l,
             "WITH \$l AS l MATCH (n) SET n.z = l['a']" to l,
@@ -91,6 +93,14 @@ class IndexKeyKindTest {
             "WITH null AS k, \$l AS l RETURN l[k]" to l,
             // A float carried as an index is no refusal: Neo4j fails it as it runs, and over no rows not at all.
             "WITH \$f AS f RETURN [1, 2][f] LIMIT 0" to mapOf("f" to 1.5),
+            "WITH \$k AS k MATCH (n) RETURN n.x[k]" to mapOf("k" to 1),
+            "WITH \$k AS k MATCH (n) RETURN n.x[k]" to mapOf("k" to 1.5),
+            // A name bound again, or a value only the row tells the kind of, keeps no kind of the parameter.
+            "WITH \$l AS l WITH {a: 1} AS l RETURN l['a']" to l,
+            "WITH \$l AS l RETURN [l IN [{a: 1}] | l['a']]" to l,
+            "WITH coalesce(\$l, {a: 1}) AS x RETURN x['a']" to l,
+            "CALL { RETURN \$l AS x UNION RETURN \$m AS x } RETURN x['a']" to l + ("m" to mapOf("a" to 1)),
+            "WITH \$l AS l RETURN l['a']" to mapOf("l" to null),
         ).forEach { (cypher, parameters) -> compilers.forEach { it.compile(cypher, parameters) } }
         // A list carried so is read as a list, with no test of its kind as it runs: from the end, past it, and null among its items.
         SqliteStore().use { store ->
@@ -113,16 +123,20 @@ class IndexKeyKindTest {
         listOf(
             "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | l.v)",
             "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1, 2] | l['a'].v)",
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | [y IN [1] | l.v])",
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | any(y IN [1] WHERE l.v = y))",
         ).forEach { cypher ->
             compilers.forEach { compiler ->
                 val refused = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message!!
                 assertEquals("A list has no properties.", refused, cypher)
             }
         }
-        // An item of it, and a variable of the step's own of that name, are read as before.
+        // An item of it, and a variable of that name the step, a comprehension or a quantifier binds of its own, are read as before.
         listOf(
             "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | l[0].v)",
             "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, l IN [{v: 1}] | l.v)",
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | [l IN [{v: 1}] | l.v])",
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | any(l IN [{v: 1}] WHERE l.v = 1))",
         ).forEach { cypher -> compilers.forEach { it.compile(cypher) } }
     }
 
