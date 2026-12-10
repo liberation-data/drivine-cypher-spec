@@ -8531,8 +8531,8 @@ cases:
         cypher: "RETURN [$p + 1, $p - 1.5, $p * 0, $p / 2, -$p]"
         parameters: {p: {$float: "NaN"}}
         rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}]]
-      - note: "abs() and round() keep NaN and the infinities, and sign() of NaN is 0, as Java casts NaN to a long (liberation-data/drivine-cypher-spec#626). Oracle gives null for each of NaN, and for abs() and sign() of an infinity (#627)."
-        only: [neo4j, postgres, sqlite]
+      - note: "abs() and round() keep NaN and the infinities, and sign() of NaN is 0, as Java casts NaN to a long (liberation-data/drivine-cypher-spec#626, #627)."
+        only: [neo4j, sql]
         cypher: "RETURN [abs($p), sign($p), round($p), round($p, 1), round($p, 2, 'HALF_DOWN'), abs($n), sign($i), sign($n), round($n, 1)]"
         parameters: {p: {$float: "NaN"}, i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
         rows: [[{$float: "NaN"}, 0, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "Infinity"}, 1, -1, {$float: "-Infinity"}]]

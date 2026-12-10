@@ -1892,19 +1892,23 @@ cases:
       - only: [neo4j, oracle, sqlite]
         cypher: "MATCH (n:CyWrite) RETURN [round(n.b, 2, 'HALF_DOWN'), round(n.c[0], 0, 'UP')]"
         rows: [[{$float: "Infinity"}, {$float: "-Infinity"}]]
-      - note: "abs() and round() of NaN worked out are NaN, and sign() of it 0, as of NaN given (liberation-data/drivine-cypher-spec#626): SQLite gave null for each. Oracle gives null for each still, and for abs() and sign() of a stored infinity (liberation-data/drivine-cypher-spec#627)."
-        only: [neo4j, sqlite]
+      - note: "abs() and round() of NaN worked out are NaN, and sign() of it 0, as of NaN given (liberation-data/drivine-cypher-spec#626): SQLite gave null for each, and Oracle for each and for abs() and sign() of a stored infinity (#627)."
+        only: [neo4j, oracle, sqlite]
         cypher: "MATCH (n:CyWrite) WITH n, n.b + n.c[0] AS x RETURN [abs(x), sign(x), round(x), round(x, 2), round(x, 1, 'UP'), abs(n.c[0]), sign(n.b), sign(n.c[0])]"
         rows: [[{$float: "NaN"}, 0, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "Infinity"}, 1, -1]]
-      - note: "Written as text in a statement that writes, as Neo4j writes it (Oracle: #627)."
-        only: [neo4j, sqlite]
+      - note: "Written as text in a statement that writes, as Neo4j writes it."
+        only: [neo4j, oracle, sqlite]
         cypher: "MATCH (n:CyWrite) WITH n, n.b + n.c[0] AS x SET n.za = toString(abs(x)), n.zr = toString(round(x)) RETURN [n.za, n.zr, sign(x)]"
         rows: [["NaN", "NaN", 0]]
-      - only: [neo4j, sqlite]
+      - only: [neo4j, oracle, sqlite]
         cypher: "MATCH (n:CyWrite) REMOVE n.za, n.zr"
       - only: [neo4j, oracle]
         cypher: "MATCH (n:CyWrite) SET n.x = n.b + n.c[0] RETURN [n.x, n.x = n.x]"
         rows: [[{$float: "NaN"}, false]]
+      - note: "abs(), sign() and round() of NaN stored, as of NaN worked out (#627)."
+        only: [neo4j, oracle]
+        cypher: "MATCH (n:CyWrite) RETURN [abs(n.x), sign(n.x), round(n.x), round(n.x, 1, 'DOWN'), sign(n.b), abs(n.c[0])]"
+        rows: [[{$float: "NaN"}, 0, {$float: "NaN"}, {$float: "NaN"}, 1, {$float: "Infinity"}]]
       - note: "A list of floats worked out as it runs, NaN and an infinity among them, is one kind, and stored."
         only: [neo4j, oracle]
         cypher: "MATCH (n:CyWrite) SET n.y = [1.5, n.b + n.c[0], n.b] RETURN [size(n.y), n.y[0], n.y[2]]"

@@ -67,4 +67,13 @@ class SqliteNaNMathTest {
             assertFalse("numberDouble" in sql, sql)
         }
     }
+
+    @Test
+    fun `on Oracle a double's abs(), sign() and round() read it as a BINARY_DOUBLE, NaN tested before the sign`() {
+        // Oracle's half, liberation-data/drivine-cypher-spec#627: its NUMBER holds no NaN or infinity, so a double read so was null.
+        val sql = OracleCypherCompiler("g").compile("MATCH (n:A) RETURN [abs(n.x), sign(n.x), round(n.x, 2)]").sql
+        assertTrue("JSON_SCALAR(ABS(JSON_VALUE(" in sql, sql)
+        assertTrue("SIGN(CAST(GREATEST(LEAST(NANVL(JSON_VALUE(" in sql, sql)
+        assertTrue("IS INFINITE OR JSON_VALUE(" in sql && "RETURNING BINARY_DOUBLE) IS NAN) THEN CASE WHEN NOT (" in sql, sql)
+    }
 }

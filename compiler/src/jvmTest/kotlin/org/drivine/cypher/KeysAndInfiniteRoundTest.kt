@@ -49,7 +49,7 @@ class KeysAndInfiniteRoundTest {
         val oracle = OracleCypherCompiler("g")
         listOf("round(n.b)", "round(n.b, 2)", "round(n.b, 2, 'HALF_DOWN')", "round(n.c[0], 0, 'UP')", "round(n.b, n.p)").forEach { round ->
             val sql = oracle.compile("MATCH (n:A) RETURN $round").sql
-            val kept = sql.indexOf("RETURNING BINARY_DOUBLE) IS INFINITE THEN")
+            val kept = sql.indexOf("RETURNING BINARY_DOUBLE) IS NAN) THEN")
             assertTrue(kept >= 0, "$round: $sql")
             assertTrue(sql.indexOf(" ELSE JSON_SCALAR(TO_BINARY_DOUBLE(", kept) > kept, "$round: the rounding follows the test: $sql")
         }
@@ -66,7 +66,7 @@ class KeysAndInfiniteRoundTest {
             "round(n.b, null)" to "JSON('null')",
         ).forEach { (round, read) ->
             val sql = oracle.compile("MATCH (n:A) RETURN $round").sql
-            val kept = sql.indexOf("RETURNING BINARY_DOUBLE) IS INFINITE THEN CASE WHEN NOT (")
+            val kept = sql.indexOf("RETURNING BINARY_DOUBLE) IS NAN) THEN CASE WHEN NOT (")
             assertTrue(kept >= 0, "$round: $sql")
             val infinity = sql.substring(kept, sql.indexOf(" ELSE JSON", kept + 1).takeIf { it > 0 } ?: sql.length)
             assertTrue(read in infinity, "$round: the infinity's branch reads $read: $sql")
