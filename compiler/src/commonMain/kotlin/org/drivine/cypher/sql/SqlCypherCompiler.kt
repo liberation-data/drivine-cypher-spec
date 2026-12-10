@@ -6494,7 +6494,7 @@ abstract class SqlCypherCompiler(
 
         /**
          * [made], the numeric function [function] (`abs()`, `sign()`, `round()`, `ceil()`, `floor()`, `sqrt()`, `exp()`, `log()`,
-         * `log10()`, the trigonometric functions, `degrees()`, `radians()` or `haversin()`) of [arguments], those at [tested]
+         * `log10()`, the trigonometric functions, `degrees()`, `radians()`, `haversin()` or `isNaN()`) of [arguments], those at [tested]
          * tested: in a statement that writes, tested that none whose kind only the row tells is a text, a list, a map, a truth
          * value or a temporal value while none is null, as Neo4j fails it as it runs, where a SQL store gave null, and a SET
          * removed the property or a WHERE that asked for null deleted the node (liberation-data/drivine-cypher-spec#607). A
@@ -6524,7 +6524,6 @@ abstract class SqlCypherCompiler(
                 "tointeger" -> { node -> node.isNumber || node.isTextual || node.isBoolean }
                 "tofloat" -> { node -> node.isNumber || node.isTextual }
                 "toboolean" -> { node -> node.isIntegralNumber || node.isTextual || node.isBoolean }
-                "isnan" -> { node -> node.isNumber }
                 else -> return sql
             }
             // A temporal value the statement makes or is given, which none of them takes, is tested too (`toInteger(${'$'}d)` of a date).
@@ -6536,16 +6535,14 @@ abstract class SqlCypherCompiler(
                 when (name) {
                     "tointeger" -> "$type IN ('array', 'object')"
                     "tofloat" -> "$type IN ('array', 'object', 'boolean')"
-                    "isnan" -> "$type IN ('array', 'object', 'boolean', 'string')"
                     else -> "($type IN ('array', 'object') OR ($type = 'number' AND NOT ${integral(x)}))"
                 },
             )
             return afterAggregate(listOf(written)) {
                 kindTested(test, sql) {
-                    val function = mapOf("tointeger" to "toInteger", "tofloat" to "toFloat", "toboolean" to "toBoolean", "isnan" to "isNaN").getValue(name)
+                    val function = mapOf("tointeger" to "toInteger", "tofloat" to "toFloat", "toboolean" to "toBoolean").getValue(name)
                     val kind = "CASE WHEN $type = 'number' THEN 'float' ELSE ${kindNoun(x)} END"
-                    val message = if (name == "isnan") ISNAN_OF_KIND else CONVERSION_OF_KIND
-                    "CASE WHEN $test THEN ${failed(failureOf(message, "'$function() of a ' || $kind", x))} ELSE $sql END"
+                    "CASE WHEN $test THEN ${failed(failureOf(CONVERSION_OF_KIND, "'$function() of a ' || $kind", x))} ELSE $sql END"
                 }
             }
         }
@@ -10164,10 +10161,10 @@ abstract class SqlCypherCompiler(
                     function.arguments.singleOrNull()?.let { givenKind(it, scope) }?.takeIf { it != Value.Known.INTEGER && it != Value.Known.FLOAT }?.let { kind ->
                         throw CompilerException("isNaN() takes a number, not ${kind.noun}, as in Neo4j.")
                     }
-                    val read = comparable(json(one()))
-                    val made = shared(read) { (x) -> boolJson("CASE WHEN ${typeOf(x)} = 'number' THEN ${nanOf(x) ?: "1 = 0"} END") }
-                    // In a statement that writes, a value only the row tells is of another kind fails it, as in Neo4j.
-                    Value.Json(function.arguments.singleOrNull()?.let { conversionTested(name, one(), it, read, scope, made) } ?: made)
+                    // In a statement that writes, a value only the row tells is of another kind fails it, as abs() and the rest do (#607).
+                    numericTested(function, arguments, scope, Value.Json(shared(comparable(json(one()))) { (x) ->
+                        boolJson("CASE WHEN ${typeOf(x)} = 'number' THEN ${nanOf(x) ?: "1 = 0"} END")
+                    }))
                 }
                 "isempty" -> Value.Json(shared(comparable(json(one()))) { (x) ->
                     val size = function("size", x)!!
@@ -11213,7 +11210,7 @@ abstract class SqlCypherCompiler(
         const val LIST_OF_KIND = "A list is read for its items, as in Neo4j, not a"
 
         /** What a numeric function, `abs()`, `round()`, `sqrt()` and the rest, of a value of another kind than a number fails with as it runs in a statement that writes, before the function and the kind (liberation-data/drivine-cypher-spec#607): see numericTested. */
-        const val NUMERIC_FUNCTION_OF_KIND = "abs(), sign(), round(), ceil(), floor(), sqrt(), exp(), log(), log10(), the trigonometric functions, degrees(), radians() and haversin() take numbers, as in Neo4j, not"
+        const val NUMERIC_FUNCTION_OF_KIND = "abs(), sign(), round(), ceil(), floor(), sqrt(), exp(), log(), log10(), the trigonometric functions, degrees(), radians(), haversin() and isNaN() take numbers, as in Neo4j, not"
 
         /** The arguments of `round()` tested for their kinds in a statement that writes: the value and its precision ([numericTested]). */
         val ROUND_TESTED = listOf(0, 1)
@@ -11222,9 +11219,6 @@ abstract class SqlCypherCompiler(
         const val ARITHMETIC_OF_KIND = "Arithmetic takes numbers, and a temporal value where Cypher has arithmetic of it, as in Neo4j, not"
 
         /** What `toInteger()`, `toFloat()` or `toBoolean()` of a value of a kind it doesn't take fails with as it runs in a statement that writes, before the function and the kind (drivine4j#420): see conversionTested. */
-        /** What `isNaN()` of a value of another kind than a number, which only the row tells, fails a statement that writes with (#625). */
-        const val ISNAN_OF_KIND = "isNaN() takes a number, as in Neo4j, not"
-
         const val CONVERSION_OF_KIND = "toInteger() takes a truth value, a number or a text, toFloat() a number or a text, and toBoolean() a truth value, an integer or a text, as in Neo4j, not"
 
         /**
