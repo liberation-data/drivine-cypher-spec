@@ -354,6 +354,80 @@ rewrites:
         props: '{"$at":"2024-03-15"}'
         result: '{"$$at":{"$t":"date","v":"2024-03-15","s":"10000020240315"}}'
         changes: [{property: "$at", change: "escapedKey"}, {property: "$at", change: "temporal"}]
+repairStatements:
+  # The statements a repair runs on each store beyond the migration's own (RepairStatements), for the graph `drivine`: see
+  # README.md, "Repairing a graph of this layout". `readSuspects` reads the rows after `$after` that may hold what layout 1
+  # wrote, at most `$limit`, as `readBatch` gives them, for the declarations below (each its own condition, joined by OR);
+  # `update` writes a repaired row only where it still holds `$was`, the text the repair read of it.
+  declarations:
+    - {label: "Person", property: "born", kind: "date"}
+    - {label: "Reading", property: "h", kind: "float"}
+    - {label: "File", property: "a", kind: "bytes"}
+  postgres:
+    readSuspects:
+      nodes: |-
+        SELECT jsonb_build_object('id', nid, 'labels', labels, 'props', props::text) FROM drivine_node n
+        WHERE (EXISTS (SELECT 1 FROM jsonb_object_keys(n.props) k WHERE k LIKE '$%' AND k NOT LIKE '$$%') OR jsonb_path_exists(n.props, 'lax $.*.** ? (@.type() == "object").keyvalue() ? (@.key starts with "$" && !(@.key starts with "$$") && @.key != "$t")') OR jsonb_path_exists(n.props, 'lax $.*.** ? (@.type() == "object" && exists(@."$t") && !(@."$t" like_regex "^(date|localtime|time|localdatetime|datetime|duration)$" && @.v.type() == "string"))')
+            OR (n.labels @> '["Person"]' AND jsonb_path_exists(n.props, 'lax $."born" ? (@.type() == "string")'))
+            OR (n.labels @> '["Reading"]' AND (n.props -> 'h')::text ~ '(^|[\[ ])-?[0-9]+([,\]]|$)')
+            OR (n.labels @> '["File"]' AND jsonb_path_exists(n.props, 'lax $."a" ? (@.type() == "string" || @ > 127)')))
+          AND n.nid > CAST($after AS bigint) ORDER BY nid LIMIT CAST($limit AS integer)
+      edges: |-
+        SELECT jsonb_build_object('id', eid, 'labels', jsonb_build_array(type), 'props', props::text) FROM drivine_edge n
+        WHERE (EXISTS (SELECT 1 FROM jsonb_object_keys(n.props) k WHERE k LIKE '$%' AND k NOT LIKE '$$%') OR jsonb_path_exists(n.props, 'lax $.*.** ? (@.type() == "object").keyvalue() ? (@.key starts with "$" && !(@.key starts with "$$") && @.key != "$t")') OR jsonb_path_exists(n.props, 'lax $.*.** ? (@.type() == "object" && exists(@."$t") && !(@."$t" like_regex "^(date|localtime|time|localdatetime|datetime|duration)$" && @.v.type() == "string"))')
+            OR (n.type = 'Person' AND jsonb_path_exists(n.props, 'lax $."born" ? (@.type() == "string")'))
+            OR (n.type = 'Reading' AND (n.props -> 'h')::text ~ '(^|[\[ ])-?[0-9]+([,\]]|$)')
+            OR (n.type = 'File' AND jsonb_path_exists(n.props, 'lax $."a" ? (@.type() == "string" || @ > 127)')))
+          AND n.eid > CAST($after AS bigint) ORDER BY eid LIMIT CAST($limit AS integer)
+    update:
+      nodes: |-
+        UPDATE drivine_node SET props = CAST($props AS jsonb) WHERE nid = CAST($id AS bigint) AND props = CAST($was AS jsonb)
+      edges: |-
+        UPDATE drivine_edge SET props = CAST($props AS jsonb) WHERE eid = CAST($id AS bigint) AND props = CAST($was AS jsonb)
+  oracle:
+    readSuspects:
+      nodes: |-
+        SELECT JSON_OBJECT('id' VALUE nid, 'labels' VALUE labels, 'props' VALUE TO_CLOB(JSON_SERIALIZE(props RETURNING CLOB EXTENDED)) RETURNING JSON) FROM drivine_node n
+        WHERE (REGEXP_LIKE(JSON_SERIALIZE(n.props RETURNING CLOB), '"\$([^$"t]|t[^"]|")|"\$t":[^"]') OR JSON_EXISTS(n.props, '$."$t"')
+            OR (JSON_EXISTS(n.labels, '$[*]?(@ == "Person")') AND JSON_EXISTS(n.props, '$."born"?(@.type() == "string")'))
+            OR (JSON_EXISTS(n.labels, '$[*]?(@ == "Reading")') AND JSON_EXISTS(n.props, '$."h"?(@.type() == "number")'))
+            OR (JSON_EXISTS(n.labels, '$[*]?(@ == "File")') AND JSON_EXISTS(n.props, '$."a"?(@.type() == "string" || @ > 127)')))
+          AND n.nid > $after ORDER BY nid FETCH FIRST $limit ROWS ONLY
+      edges: |-
+        SELECT JSON_OBJECT('id' VALUE eid, 'labels' VALUE JSON_ARRAY(type), 'props' VALUE TO_CLOB(JSON_SERIALIZE(props RETURNING CLOB EXTENDED)) RETURNING JSON) FROM drivine_edge n
+        WHERE (REGEXP_LIKE(JSON_SERIALIZE(n.props RETURNING CLOB), '"\$([^$"t]|t[^"]|")|"\$t":[^"]') OR JSON_EXISTS(n.props, '$."$t"')
+            OR (n.type = 'Person' AND JSON_EXISTS(n.props, '$."born"?(@.type() == "string")'))
+            OR (n.type = 'Reading' AND JSON_EXISTS(n.props, '$."h"?(@.type() == "number")'))
+            OR (n.type = 'File' AND JSON_EXISTS(n.props, '$."a"?(@.type() == "string" || @ > 127)')))
+          AND n.eid > $after ORDER BY eid FETCH FIRST $limit ROWS ONLY
+    update:
+      nodes: |-
+        UPDATE drivine_node SET props = JSON($props EXTENDED) WHERE nid = $id AND DBMS_LOB.COMPARE(JSON_SERIALIZE(props RETURNING CLOB EXTENDED), TO_CLOB($was)) = 0
+      edges: |-
+        UPDATE drivine_edge SET props = JSON($props EXTENDED) WHERE eid = $id AND DBMS_LOB.COMPARE(JSON_SERIALIZE(props RETURNING CLOB EXTENDED), TO_CLOB($was)) = 0
+  sqlite:
+    readSuspects:
+      nodes: |-
+        /* drivine:json */
+        SELECT json_object('id', nid, 'labels', json(labels), 'props', props) FROM drivine_node n
+        WHERE (EXISTS (SELECT 1 FROM json_tree(n.props) t WHERE t.key LIKE '$%' AND t.key NOT LIKE '$$%' AND NOT (t.key = '$t' AND t.parent <> 0 AND t.type = 'text' AND t.atom IN ('date', 'localtime', 'time', 'localdatetime', 'datetime', 'duration') AND EXISTS (SELECT 1 FROM json_tree(n.props) v WHERE v.parent = t.parent AND v.key = 'v' AND v.type = 'text')))
+            OR (instr(n.labels, '"Person"') > 0 AND CASE json_type(n.props, '$."born"') WHEN 'array' THEN EXISTS (SELECT 1 FROM json_each(n.props, '$."born"') e WHERE e.type = 'text') WHEN 'object' THEN 0 ELSE EXISTS (SELECT 1 FROM json_each(n.props, '$."born"') e WHERE e.type = 'text') END)
+            OR (instr(n.labels, '"Reading"') > 0 AND CASE json_type(n.props, '$."h"') WHEN 'array' THEN EXISTS (SELECT 1 FROM json_each(n.props, '$."h"') e WHERE e.type = 'integer') WHEN 'object' THEN 0 ELSE EXISTS (SELECT 1 FROM json_each(n.props, '$."h"') e WHERE e.type = 'integer') END)
+            OR (instr(n.labels, '"File"') > 0 AND CASE json_type(n.props, '$."a"') WHEN 'array' THEN EXISTS (SELECT 1 FROM json_each(n.props, '$."a"') e WHERE (e.type = 'text' OR (e.type = 'integer' AND e.value > 127))) WHEN 'object' THEN 0 ELSE EXISTS (SELECT 1 FROM json_each(n.props, '$."a"') e WHERE (e.type = 'text' OR (e.type = 'integer' AND e.value > 127))) END))
+          AND n.nid > $after ORDER BY nid LIMIT $limit
+      edges: |-
+        /* drivine:json */
+        SELECT json_object('id', eid, 'labels', json_array(type), 'props', props) FROM drivine_edge n
+        WHERE (EXISTS (SELECT 1 FROM json_tree(n.props) t WHERE t.key LIKE '$%' AND t.key NOT LIKE '$$%' AND NOT (t.key = '$t' AND t.parent <> 0 AND t.type = 'text' AND t.atom IN ('date', 'localtime', 'time', 'localdatetime', 'datetime', 'duration') AND EXISTS (SELECT 1 FROM json_tree(n.props) v WHERE v.parent = t.parent AND v.key = 'v' AND v.type = 'text')))
+            OR (n.type = 'Person' AND CASE json_type(n.props, '$."born"') WHEN 'array' THEN EXISTS (SELECT 1 FROM json_each(n.props, '$."born"') e WHERE e.type = 'text') WHEN 'object' THEN 0 ELSE EXISTS (SELECT 1 FROM json_each(n.props, '$."born"') e WHERE e.type = 'text') END)
+            OR (n.type = 'Reading' AND CASE json_type(n.props, '$."h"') WHEN 'array' THEN EXISTS (SELECT 1 FROM json_each(n.props, '$."h"') e WHERE e.type = 'integer') WHEN 'object' THEN 0 ELSE EXISTS (SELECT 1 FROM json_each(n.props, '$."h"') e WHERE e.type = 'integer') END)
+            OR (n.type = 'File' AND CASE json_type(n.props, '$."a"') WHEN 'array' THEN EXISTS (SELECT 1 FROM json_each(n.props, '$."a"') e WHERE (e.type = 'text' OR (e.type = 'integer' AND e.value > 127))) WHEN 'object' THEN 0 ELSE EXISTS (SELECT 1 FROM json_each(n.props, '$."a"') e WHERE (e.type = 'text' OR (e.type = 'integer' AND e.value > 127))) END))
+          AND n.eid > $after ORDER BY eid LIMIT $limit
+    update:
+      nodes: |-
+        UPDATE drivine_node SET props = $props WHERE nid = $id AND props = $was
+      edges: |-
+        UPDATE drivine_edge SET props = $props WHERE eid = $id AND props = $was
 repairKeeps:
   # The rewrites whose layout-1 row a repair keeps where the migration changes it, as it reads the same in both layouts: see
   # `repairs`. Every other rewrite's row is repaired to the migration's result, and that result repaired to no change.

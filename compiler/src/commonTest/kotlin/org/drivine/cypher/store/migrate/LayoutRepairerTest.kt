@@ -192,4 +192,22 @@ class LayoutRepairerTest {
         val refused = CypherJson.readTree(CompileJson.compile("""{"repair": {"store": "postgres", "graph": "drivine", "start": {"keepInvalid": true}}}"""))
         assertEquals("A start gives no keepInvalid: it gives declarations, batchSize, dryRun.", refused["error"]!!.textValue())
     }
+
+    @Test
+    fun eachStoresStatementsAreTheOnesMigrateYamlPins() {
+        val pinned = CypherJson.readTree(org.drivine.cypher.number.oracleFile("migrate.json"))["repairStatements"] as ObjectNode
+        val given = pinned["declarations"]!!.map { Declaration(it["label"]!!.textValue()!!, it["property"]!!.textValue()!!, Kind.of(it["kind"]!!.textValue()!!)!!) }
+        for ((name, ddl) in listOf(
+            "postgres" to PostgresDdl("drivine"),
+            "oracle" to org.drivine.cypher.store.ddl.OracleDdl("drivine"),
+            "sqlite" to org.drivine.cypher.store.ddl.SqliteDdl("drivine"),
+        )) {
+            val statements = MigrationStatements.of(ddl)
+            for (table in Table.entries) {
+                assertEquals(pinned[name]!!["readSuspects"]!![table.word]!!.textValue(), RepairStatements.readSuspects(statements, table, given), "on $target, $name: readSuspects ${table.word}")
+                assertEquals(pinned[name]!!["update"]!![table.word]!!.textValue(), RepairStatements.update(statements, table), "on $target, $name: update ${table.word}")
+            }
+        }
+        assertEquals(setOf("declarations", "postgres", "oracle", "sqlite"), pinned.fieldNames().asSequence().toSet())
+    }
 }
