@@ -398,27 +398,45 @@ class Temporals(
         return calendar(fields, timezone, kind)
     }
 
-    /** [ofCalendar], its fields as they are. */
+    /**
+     * [ofCalendar], its fields as they are. Where the store counts a year's days by the Julian calendar before 1583
+     * ([TemporalSql.julianBefore1583]), the date is worked out in the year of the same place in the Gregorian calendar's
+     * 400-year cycle, from 2000 on, and its year moved back: Oracle gave `date({year: 0, week: 2})` four days early, by
+     * the Julian weekday of January 4th, and an ordinal day past a Julian leap day the Gregorian calendar has none of a day
+     * early (drivine-cypher-spec#543).
+     */
     private fun calendar(fields: Map<String, String>, timezone: String?, kind: Temporal): String {
         val time = fields - CALENDAR_FIELDS - "year"
         fun given(name: String, least: Int) = fields[name]?.let { "COALESCE($it, $least)" } ?: "$least"
         fun january(y: String, day: Int) = sql.local("${sql.toChar}($y, 'FM0000') || '-01-0$day'", Temporal.DATE)
         fun whole(vararg values: String) = values.joinToString(" AND ") { "$it = ${sql.trunc}($it)" }
+        /** [made] of the year [y] as the store's calendar counts its days, and how many years to move the date it gives. */
+        fun cycled(y: String, made: (String, String?) -> String): String =
+            if (!sql.julianBefore1583) made(y, null)
+            else shared(listOf("(2000 + ${sql.mod("(${sql.mod(y, "400")} + 400)", "400")})")) { (stand) -> made(stand, "($y - $stand)") }
         val year = given("year", 0)
         return when {
             "week" in fields -> shared(listOf(year, given("week", 1), given("dayOfWeek", 1))) { (y, w, d) ->
-                shared(listOf(january(y, 4))) { (january4) ->
-                    calendarDate(sql.addTime(january4, "($w - 1) * 7 + $d - ${sql.dayOfWeek(january4)}", "0"), time, timezone, kind) {
-                        "${whole(y, w, d)} AND $w BETWEEN 1 AND 53 AND $d BETWEEN 1 AND 7"
+                cycled(y) { counted, moved ->
+                    shared(listOf(january(counted, 4))) { (january4) ->
+                        calendarDate(sql.addTime(january4, "($w - 1) * 7 + $d - ${sql.dayOfWeek(january4)}", "0"), time, timezone, kind, moved) {
+                            "${whole(y, w, d)} AND $w BETWEEN 1 AND 53 AND $d BETWEEN 1 AND 7"
+                        }
                     }
                 }
             }
             "ordinalDay" in fields -> shared(listOf(year, given("ordinalDay", 1))) { (y, n) ->
-                calendarDate(sql.addTime(january(y, 1), "$n - 1", "0"), time, timezone, kind) { day -> "${whole(y, n)} AND $n >= 1 AND ${sql.year(day)} = $y" }
+                cycled(y) { counted, moved ->
+                    calendarDate(sql.addTime(january(counted, 1), "$n - 1", "0"), time, timezone, kind, moved) { day ->
+                        "${whole(y, n)} AND $n >= 1 AND ${sql.year(day)} = $counted"
+                    }
+                }
             }
             else -> shared(listOf(year, given("quarter", 1), given("dayOfQuarter", 1))) { (y, q, n) ->
-                calendarDate(sql.addTime(sql.addMonths(january(y, 1), "($q - 1) * 3"), "$n - 1", "0"), time, timezone, kind) {
-                    "${whole(y, q, n)} AND $q BETWEEN 1 AND 4 AND $n BETWEEN 1 AND 92"
+                cycled(y) { counted, moved ->
+                    calendarDate(sql.addTime(sql.addMonths(january(counted, 1), "($q - 1) * 3"), "$n - 1", "0"), time, timezone, kind, moved) {
+                        "${whole(y, q, n)} AND $q BETWEEN 1 AND 4 AND $n BETWEEN 1 AND 92"
+                    }
                 }
             }
         }
@@ -427,12 +445,14 @@ class Temporals(
     /**
      * [of] the date the timestamp [date] reads where [valid] holds of it, else of the day 0, and the fields of the time
      * [time]. A moment's date is read as a date first: every store fails on a date's day 0, where Oracle reads a moment's
-     * text as a JSON value's, null where it is no moment.
+     * text as a JSON value's, null where it is no moment. [moved] is how many years to move the date by, where it was
+     * worked out in another year of the same place in the calendar's 400-year cycle (see [calendar]).
      */
-    private fun calendarDate(date: String, time: Map<String, String>, timezone: String?, kind: Temporal, valid: (String) -> String): String =
+    private fun calendarDate(date: String, time: Map<String, String>, timezone: String?, kind: Temporal, moved: String? = null, valid: (String) -> String): String =
         shared(listOf(date)) { (day) ->
             val dayOfMonth = "CASE WHEN NOT (${valid(day)}) THEN 0 ELSE ${sql.extract("DAY", day)} END"
-            dated(mapOf("year" to sql.year(day), "month" to sql.extract("MONTH", day), "day" to dayOfMonth), time, timezone, kind)
+            val year = moved?.let { "(${sql.year(day)} + $it)" } ?: sql.year(day)
+            dated(mapOf("year" to year, "month" to sql.extract("MONTH", day), "day" to dayOfMonth), time, timezone, kind)
         }
 
     /**

@@ -127,6 +127,14 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     open val numbersBcFromOne = true
 
     /**
+     * Whether the store counts the days of a year before 1583 by the Julian calendar, as Oracle does before 15 October 1582,
+     * where Cypher counts them by the proleptic Gregorian one: a date made of a year and its week, ordinal day or quarter is
+     * then worked out in the year of the same place in the Gregorian calendar's 400-year cycle, from 2000 on, which has the
+     * same days and weekdays, and its year moved back (drivine-cypher-spec#543). See [Temporals.ofCalendar].
+     */
+    open val julianBefore1583 = false
+
+    /**
      * Whether the timestamp [timestamp] is of a year the store's text can't write, a SQL condition: such a moment fails by name
      * where its text is written (#263). Null where the store's timestamp holds no such year, as Oracle's, which fails as the
      * year is worked out.
