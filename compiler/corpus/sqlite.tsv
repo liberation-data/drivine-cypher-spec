@@ -2885,7 +2885,6 @@
 6531d83c1c96	b8ed3a8ef171f5a7	-	MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (m1) { CALL (m1) { RETURN m1.title AS z } R
 6532bfcfba85	dc1e8613f7c80998	-	MATCH (p:Person) WITH p AS q, count(*) AS c WHERE EXISTS { MATCH (q)-->(m1) CALL () { MATCH (n2) ((a
 6538ac28b4ed	f05f2f81da99bd25	-	MATCH (n:CyWrite) WHERE toLower(n.kind) IN ['flag', 'list', 'moment'] RETURN [n.i, n.value + 1 IS NU
-653b690e289c	b98cb77058c9bff8	-	MATCH (n:CyWrite) SET n.a = isNaN(n.i), n.b = isNaN(n.f), n.c = isNaN(0.0 / 0.0), n.p = isNaN($p)
 653f30008c91	34363020957b7d50	-	WITH duration('P1D') AS a CREATE (n:CyTemporal {id: 'e'}) WITH n, datetime('2024-03-15T10:00:00+02:0
 6549417c9aaf	ca97862e3bc64c76	-	MATCH (p:Person) WITH DISTINCT p AS q WHERE size([w1 IN [q] WHERE EXISTS { MATCH (w1) ((a)-->(b))+ (
 6554ff7277ab	e82c807643fc83b8	-	MATCH (n:CyWrite) CREATE (a:CyNew {name: 'x'}), (m:CyMade {f: COUNT { MATCH (y:CyWrite) WHERE any(a
@@ -3251,6 +3250,7 @@
 732d81d81bdf	c2a3be5328790c1c	-	MATCH (n:CyWrite) FOREACH (i IN [1] | CREATE (m:CyMade {c: i})) WITH count(*) AS k UNWIND [1, 2] AS
 732ecefd2a37	fe6da3724f76d614	search	search: {"labels":["Chunk"],"properties":["text"],"query":"ﬁne ŉ"}
 73329ecf3a6a	54d1c8fcf41ef457	-	MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) RETURN EXISTS { (m1) ((p)-->(b))+ () } A
+733aaa6214e5	715d3c62d0849ae6	-	MATCH (n:CyWrite) SET n.c = isNaN(0.0 / 0.0) RETURN n.c
 733f687849ac	5e902042970a2e2e	-	MATCH (n:CyWrite) FOREACH (i IN [1] | CREATE (a:CyNew {name: 'x'})-[r:CyR {f: COUNT { (n)-[:NEXT]->(
 7349df1153e3	3cded610076ee334	-	UNWIND [1, 1, 2] AS i WITH i, count(*) AS c WHERE count(DISTINCT i) = 1 RETURN i, c
 735b5ddd8f62	72d8f3237e1b5267	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY size([(q)-->(m1) WHERE size([w2 IN [m1] WHERE p
@@ -4255,7 +4255,6 @@
 9692887cd21e	a4c97bc186fcf235	-	RETURN right(null, 2.7)
 96abeb09886e	efe8d52afed9974b	vector	vector: {"labels":["Doc","Chunk"],"property":"embedding","similarity":"EUCLIDEAN","topK":5,"searchK"
 96b0e3839042	ad0963f29c1140bf	-	MATCH (n:CyWrite) CREATE (a:CyNew {name: 'x'})-[r:CyR {f: a.name}]->(m:CyMade) RETURN [n.id, r.f] OR
-96b300aea634	e10954c068c1d4ef	-	MATCH (n:CyWrite) RETURN [n.a, n.b, n.c, n.p]
 96b554860795	73678fc4d4a70521	vector	vector: {"labels":["Doc","Chunk"],"property":"embedding","similarity":"EUCLIDEAN","size":3,"topK":10
 96bc277ff021	ad0963f29c1140bf	-	MATCH (n:CyWrite) CREATE (a:CyNew {name: 'x'}), (m:CyMade {f: EXISTS { MATCH (z)-[:NEXT]->(q) WHERE
 96bd8d3f3492	bb0ed9a6d6d00ad1	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND size([w1 IN [q] WHERE EXISTS { MATCH (w1) ((a)-->(
@@ -4733,6 +4732,7 @@ a71dcc4c899a	1c94300cec51d7ba	-	CREATE CONSTRAINT cy_unique_d IF NOT EXISTS FOR 
 a72905e2c3cb	107e41b430506bdf	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY size([(q)-->(m1) WHERE COUNT { MATCH (m1) ((p)-->(b))
 a72f785864bd	218d5ecae297126a	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY size([(q) ((p)-->(b))+ () | 1]) > 0, q.name RETURN q.
 a73d951989e6	4e7dce70fdbf6e8d	-	MATCH (n:CyWrite) MERGE (a:CyNew {name: 'x'})-[:CyR]->(m:CyMade {f: EXISTS { (a)-[:NEXT]->() }}) RET
+a73e13e9ab24	40f7b10bff6aed98	-	MATCH (n:CyWrite) RETURN [n.a, n.b, n.p]
 a74260ccfb12	e9a95fcd33b9c3ee	-	MATCH (p:Person) WITH p AS q RETURN DISTINCT q.name AS name ORDER BY EXISTS { MATCH (n0:Person {name
 a749e150d6ac	663e75d54d49c131	-	UNWIND [1, 1, 2] AS i CALL (i) { WITH DISTINCT i ORDER BY i RETURN i AS j } RETURN i, j
 a7547844c928	726bd785376d1fa5	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND size([(q) ((p)-->(b))+ () | 1]) > 0 RETURN q.name
@@ -5709,6 +5709,7 @@ c9d4303fbcb0	0a7bcff0212628d9	-	MATCH (n) WHERE EXISTS { MATCH (n)-->(m) WHERE c
 c9dae233de70	b353db158e5dd7b1	-	MATCH (p:Person) WITH p AS q ORDER BY size([(q)-->(m1) WHERE size([w2 IN [m1] WHERE EXISTS { (w2) ((
 c9ebebad032b	4f5dc07c6fe7f5bf	-	MATCH (a:CyWrite {s: 'a'}), (b:CyWrite {s: 'b'}) WHERE a.k = b.k RETURN a.i, b.i ORDER BY a.i
 c9f5ba4d4415	4bb31e4e5fbea995	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY COUNT { MATCH (q)-->(m1) WHERE size([w2 IN [m1]
+c9fde8d0d65c	728a97dba740f2f6	-	MATCH (n:CyWrite) SET n.a = isNaN(n.i), n.b = isNaN(n.f), n.p = isNaN($p)
 ca0011b68a55	117060f88dc821b8	-	MATCH (n:Person) CREATE (a:A)-[:R]->(b {f: NOT (a)-->()})
 ca06e6e3061e	1ee5b8484b562b44	-	MATCH (m:Movie) OPTIONAL MATCH (m)<-[:ACTED_IN]-(p:Person {name: 'Carrie'}) RETURN m.title, [(p)-->(
 ca0ef4ba134f	5c0911ff909cc9f2	-	MATCH (n:CyTemporal {id: 'ns3'}) RETURN [toString(datetime(n.b)), toString(localdatetime(n.b)), toSt

@@ -3989,11 +3989,15 @@ cases:
       - only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {i: 3, f: 1.5, vs: 'a', ls: ['a'], vb: true, d: date('2024-05-06'), z: 'kept'})"
       - only: [neo4j, sql]
-        cypher: "MATCH (n:CyWrite) SET n.a = isNaN(n.i), n.b = isNaN(n.f), n.c = isNaN(0.0 / 0.0), n.p = isNaN($p)"
+        cypher: "MATCH (n:CyWrite) SET n.a = isNaN(n.i), n.b = isNaN(n.f), n.p = isNaN($p)"
         parameters: {p: 7}
       - only: [neo4j, sql]
-        cypher: "MATCH (n:CyWrite) RETURN [n.a, n.b, n.c, n.p]"
-        rows: [[false, false, true, false]]
+        cypher: "MATCH (n:CyWrite) RETURN [n.a, n.b, n.p]"
+        rows: [[false, false, false]]
+      - note: "Postgres fails a statement that writes and works out NaN, which its JSON holds as no number, as it fails one that writes NaN."
+        only: [neo4j, oracle, sqlite]
+        cypher: "MATCH (n:CyWrite) SET n.c = isNaN(0.0 / 0.0) RETURN n.c"
+        rows: [true]
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.a = isNaN(n.missing)"
       - only: [neo4j, sql]
