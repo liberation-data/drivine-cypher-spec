@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
 /**
  * SQLite's read of the rows a repair pass may change ([RepairStatements.readSuspects], liberation-data/drivine-cypher-spec#623),
  * on a real SQLite: of `migrate.yaml`'s rows, its rewrites' of layout 1 and of layout 2 and its repairs', every row
- * [LayoutRepair.repair] changes is among them.
+ * [LayoutRepair.repair] changes is among them, and no result, a row of layout 2, is.
  */
 class SqliteRepairSuspectsTest {
 
@@ -55,6 +55,8 @@ class SqliteRepairSuspectsTest {
                 val repaired = LayoutRepair.repair(props, Store.SQLITE, labels, declarations).changed
                 if (repaired) { changed++; assertTrue(i in read, "${case["name"]!!.textValue()}: $props is changed by a repair but not read") }
                 else if (i in read) extra++
+                // The result, a row of layout 2, is never read: R4's other half.
+                if (i == 1) assertTrue(i !in read, "${case["name"]!!.textValue()}: $props, of layout 2, is read")
             }
         }
         println("SQLite: $changed rows a repair changes, each read; $extra read and not changed")

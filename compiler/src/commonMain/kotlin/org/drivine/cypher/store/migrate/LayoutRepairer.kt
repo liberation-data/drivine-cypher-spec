@@ -30,8 +30,9 @@ import org.drivine.cypher.store.plan.PlanJson
  *    stopped at any moment is begun again from the start, and finds only what is left.
  *
  * Its report is a migration's ([MigrationReport]): the rows read and changed, for each, and the changes and the values
- * not of their declared kind, property by property, each kept as it was and listed, never written. A dry run writes
- * nothing, and reports what would change.
+ * not of their declared kind, property by property, each kept as it was and listed, never written: of the rows read, so
+ * a value not of its kind in a row that holds nothing layout 1 wrote is not listed. A dry run writes nothing, and reports
+ * what would change.
  */
 @DrivineInternalApi
 class LayoutRepairer(private val ddl: SqlStoreDdl) {
