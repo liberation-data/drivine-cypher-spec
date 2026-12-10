@@ -14,7 +14,9 @@ import kotlin.test.assertTrue
  * whose kind only the row tells fails the statement before it writes anything, as Neo4j fails it as it runs (22N01), where a
  * SQL store gave null and a SET removed the property or a WHERE that asked for null deleted the node. Null is null. A read is
  * as it was (#453), and so is a value whose kind is known as the statement compiles: a number written, a parameter given a
- * number and a bulk write's rows of numbers. writes.yaml pins these on each store; this runs them on SQLite in memory.
+ * number and a bulk write's rows of numbers. A value of another kind known as the statement compiles, a parameter given one or a
+ * temporal value a temporal function makes, is refused as it compiles (NumberFunctionOfKindTest). writes.yaml pins these on
+ * each store; this runs them on SQLite in memory.
  */
 class NumericFunctionOfKindWriteTest {
     private val seed = "CREATE (:T {vs: 'a', vn: '1', ls: ['a', 'b'], li: [1, 2], vb: true, d: date('2020-01-02'), du: duration('P1D'), i: 1, f: 0.5, z: 'kept'})"
@@ -40,7 +42,7 @@ class NumericFunctionOfKindWriteTest {
         "sqrt(X)", "exp(X)", "log(X)", "log10(X)", "sin(X)", "cos(X)", "tan(X)", "cot(X)", "asin(X)", "acos(X)", "atan(X)", "atan2(X, 1)",
         "atan2(1, X)", "degrees(X)", "radians(X)", "haversin(X)",
     )
-    private val wrongKinds = listOf("n.vs", "n.vn", "n.ls", "n.li", "n.vb", "n.d", "n.du", "[n.i, 'a'][1]", "head([n.vs, 1])", "\$m", "date('2024-01-01')")
+    private val wrongKinds = listOf("n.vs", "n.vn", "n.ls", "n.li", "n.vb", "n.d", "n.du", "[n.i, 'a'][1]", "head([n.vs, 1])")
 
     @Test
     fun `a numeric function of a kind it doesn't take, which the row tells, fails a write, which leaves the data as it was`() {
@@ -101,17 +103,25 @@ class NumericFunctionOfKindWriteTest {
     }
 
     @Test
-    fun `a parameter given a value of another kind fails a write as it runs, and one given a number writes`() {
+    fun `a parameter given a value of another kind fails a write as it runs or is refused as it compiles, and one given a number writes`() {
         for ((cypher, parameters) in listOf(
-            "MATCH (n:T) SET n.z = abs(\$p)" to mapOf("p" to "1"),
             "MATCH (n:T) SET n.z = round(\$m.a, 1)" to mapOf("m" to mapOf("a" to "x")),
-            "MATCH (n:T) SET n.z = round(2.5, \$p)" to mapOf("p" to true),
             "MATCH (n:T) SET n.z = floor(\$p)" to mapOf("p" to java.time.LocalDate.of(2024, 1, 1)),
-            "MATCH (n:T) SET n.z = sqrt(\$p)" to mapOf("p" to listOf(1)),
             "UNWIND \$l AS x MATCH (n:T) SET n.z = abs(x)" to mapOf("l" to listOf(1, "x")),
         )) {
             val (gave, left) = written(cypher, parameters)
             assertTrue(failsForKind(gave), "$cypher $parameters: $gave")
+            assertEquals(kept, left, cypher)
+        }
+        // A whole parameter given a text, a truth value, a list or a map, which Neo4j refuses as it plans the statement (22N27).
+        for ((cypher, parameters, refused) in listOf(
+            Triple("MATCH (n:T) SET n.z = abs(\$p)", mapOf("p" to "1"), "abs() takes a number, not a text, as in Neo4j."),
+            Triple("MATCH (n:T) SET n.z = round(2.5, \$p)", mapOf("p" to true), "round() takes numbers, not a truth value, as in Neo4j."),
+            Triple("MATCH (n:T) SET n.z = sqrt(\$p)", mapOf("p" to listOf(1)), "sqrt() takes a number, not a list, as in Neo4j."),
+            Triple("MATCH (n:T) SET n.z = sqrt(\$m)", mapOf("m" to mapOf("a" to 1)), "sqrt() takes a number, not a map, as in Neo4j."),
+        )) {
+            val (gave, left) = written(cypher, parameters)
+            assertEquals("fails: $refused", gave, "$cypher $parameters")
             assertEquals(kept, left, cypher)
         }
         for ((cypher, parameters, z) in listOf(
