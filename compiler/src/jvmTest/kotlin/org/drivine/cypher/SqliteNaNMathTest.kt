@@ -54,6 +54,11 @@ class SqliteNaNMathTest {
     }
 
     @Test
+    fun `abs(), round() and sign() of null stay null where the statement works out NaN`() {
+        assertEquals("[[null,null,null,$nan]]", run("UNWIND [0.0] AS a WITH a / a AS x RETURN [abs(null), sign(null), round(null), abs(x)]"))
+    }
+
+    @Test
     fun `a statement that works out no NaN compiles no test for one, and the other stores compile none`() {
         val sqlite = SqliteCypherCompiler("g").compile("MATCH (n:A) RETURN [abs(n.x), sign(n.x), round(n.x, 2)]").sql
         assertFalse("numberDouble" in sqlite, sqlite)
