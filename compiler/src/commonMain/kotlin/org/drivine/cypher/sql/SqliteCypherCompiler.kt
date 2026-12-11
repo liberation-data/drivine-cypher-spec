@@ -567,10 +567,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      *   type's letter, a hexadecimal float, and a number Cypher writes with a `_`, in hexadecimal or octal, or with Cypher's
      *   spaces and comments around it among them, and gives null for one it reads no number in (drivine4j#696).
      *
-     * The decimal is matched first, so a text that is one is read as cheaply as before, with no call to the host.
+     * The decimal is matched first, so a text that is one is read as cheaply as before, with no call to the host: one of fewer
+     * than 18 characters, which can hold no more than 17 digits, isn't matched against [LONG_DECIMAL_TEXT] too.
      */
     private fun textFloat(text: String) =
-        "CASE WHEN $text REGEXP ${literal(DECIMAL_TEXT)} AND NOT $text REGEXP ${literal(LONG_DECIMAL_TEXT)} THEN json_quote(CAST(trim($text) AS REAL)) " +
+        "CASE WHEN $text REGEXP ${literal(DECIMAL_TEXT)} AND (length($text) < 18 OR NOT $text REGEXP ${literal(LONG_DECIMAL_TEXT)}) THEN json_quote(CAST(trim($text) AS REAL)) " +
             (if (nonFinite) "WHEN $text REGEXP ${literal(NAN_TEXT)} THEN $NAN_JSON WHEN $text REGEXP ${literal(INFINITY_TEXT)} THEN json_quote($INFINITY) " +
                 "WHEN $text REGEXP ${literal(NEGATIVE_INFINITY_TEXT)} THEN json_quote(-$INFINITY) " else "") +
             "ELSE json(${SqliteFunctions.TO_FLOAT}($text)) END"

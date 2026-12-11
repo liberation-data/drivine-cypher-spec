@@ -52,7 +52,8 @@ class SqliteTextFloatTest {
         for (text in listOf("1.5", "12345678901234567", "1234567890123456.7", " -.12345678901234567e-300 ", "1.e400", "12345678901234567.")) {
             assertTrue(decimal.matcher(text).find() && !long(text), text.codes())
         }
-        assertTrue(sql.contains("REGEXP '^[\\t\\n\\x0B\\f\\r ]*[+-]?\\.?([0-9]\\.?){18}[0-9]*\\.?[0-9]*([eE][+-]?[0-9]+)?[\\t\\n\\x0B\\f\\r ]*\\z' THEN json_quote(CAST(trim("), sql)
+        // Only a text of 18 characters or more, which may hold 18 digits, is matched against it: a short decimal costs one REGEXP.
+        assertTrue(sql.contains("AND (length(((n1.props -> '\$.\"s\"') ->> '\$')) < 18 OR NOT ((n1.props -> '\$.\"s\"') ->> '\$') REGEXP '^[\\t\\n\\x0B\\f\\r ]*[+-]?\\.?([0-9]\\.?){18}[0-9]*\\.?[0-9]*([eE][+-]?[0-9]+)?[\\t\\n\\x0B\\f\\r ]*\\z') THEN json_quote(CAST(trim("), sql)
     }
 
     @Test
