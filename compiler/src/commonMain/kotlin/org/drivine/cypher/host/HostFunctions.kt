@@ -132,9 +132,10 @@ object HostFunctions {
     /**
      * `drivine_to_float(text)`: the text as Neo4j's `toFloat()` reads it ([TextFloat]), Java's `Double.parseDouble` then a number
      * Cypher writes, as a JSON number, an infinity as SQLite's JSON writes one ([SqliteCypherValues.INFINITY]); null where it
-     * reads none, where the text is Java's name of NaN or an infinity, or where the argument is null (drivine4j#696). The compiler's SQL reads a plain decimal and Java's names of
+     * reads none, where the text is Java's name of NaN or an infinity, or where the argument is null (drivine4j#696). The compiler's SQL reads a plain decimal of 17 digits or fewer and Java's names of
      * NaN and the infinities itself, and calls this for any other text, so a text with a `_`, a hexadecimal or octal number,
-     * a type's letter, or Cypher's spaces or comments around it is read as Neo4j reads it, where SQLite gave null.
+     * a type's letter, or Cypher's spaces or comments around it is read as Neo4j reads it, where SQLite gave null, and a plain
+     * decimal of more than 17 digits as Java rounds it, where SQLite's `CAST` may round it to the double beside (#635).
      */
     val toFloat = HostFunction(SqliteFunctions.TO_FLOAT, 1, deterministic = true) { args, _, result ->
         val text = args.text(0)

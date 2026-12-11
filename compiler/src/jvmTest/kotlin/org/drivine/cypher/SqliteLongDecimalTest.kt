@@ -42,6 +42,19 @@ class SqliteLongDecimalTest {
     }
 
     @Test
+    fun `a decimal of many digits past a double's range is an infinity and one below it zero, as Java reads it, NaN given or not`() {
+        val texts = listOf("1" + "0".repeat(400), "-1" + "0".repeat(400), "123456789012345678e400", "-12345678901234567.8e999999999999",
+            "123456789012345678e-400", "0.000000000000000000", "1234567890123456789.")
+        SqliteStore().use { store ->
+            for (text in texts) {
+                assertEquals(text.toDouble(), double(store.rows("RETURN toFloat(\$s)", mapOf("s" to text)).single()), text)
+                val nan = CypherJson.readTree(store.rows("RETURN [toFloat(\$s), 0.0 / 0.0]", mapOf("s" to text)).single())
+                assertEquals(text.toDouble(), nan[0]!!.asText().toDouble(), text)
+            }
+        }
+    }
+
+    @Test
     fun `a decimal just past or short of a halfway point is read as Java reads it, at any exponent`() {
         val random = Random(635)
         val texts = generateSequence { Double.fromBits(random.nextLong() and Long.MAX_VALUE) }
