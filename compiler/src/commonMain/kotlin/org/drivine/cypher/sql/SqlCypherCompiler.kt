@@ -7311,7 +7311,7 @@ abstract class SqlCypherCompiler(
             // A node or a relationship is read by a text, as a map is.
             val read = (index.subject as? Expression.Variable)?.let { scope[it.name] }
             // A list of nodes or relationships is read by an integer: a parameter a WITH carries of another kind is refused, a float
-            // but as it runs, as of any list (#487). One given is refused by its read, as a list's property, and a text written
+            // but as it runs, as of any list (#487). A text given is refused by its read, as a list's property, and a text written
             // fails as it runs (spec#232).
             if (read is Value.Entities && index.index is Expression.Variable) {
                 val kind = (scope[index.index.name] as? Value.Json)?.given?.takeIf { it != Value.Known.FLOAT }
