@@ -1258,8 +1258,8 @@ internal class VariableKinds(
     /**
      * The [Planned] type of [expression] over [scope], as Neo4j 2026.10 types it when it plans the statement (each form measured,
      * liberation-data/drivine-cypher-spec#632); null where Neo4j types it as any value, as a property, a parameter's key, a
-     * null written, arithmetic with any of them, a `CASE` or a `coalesce()` of a number and a value of another type, and a
-     * function not named here. A parameter is of its value's type, as the statement is compiled for each call ([given]).
+     * null written, a number's arithmetic with any of them ([arithmetic]), a `CASE` or a `coalesce()` of a number and a value
+     * of another type, and a function not named here. A parameter is of its value's type, as the statement is compiled for each call ([given]).
      */
     private fun planned(expression: Expression, scope: Scope): Planned? = when (expression) {
         is Expression.Literal -> when (expression.value) {
@@ -1359,9 +1359,10 @@ internal class VariableKinds(
 
     /**
      * The [Planned] type of [left] and [right] worked by [operator], as Neo4j types it: a `+` of a list is a list; of a text
-     * and a value that is no list, a text, and of a text and one that may be a list, a text or a list ([listed]); a temporal
-     * value and a duration added or taken away give a value of its kind, two durations a duration, a duration times or divided
-     * by a number a duration, and a temporal value added to or a duration multiplied by a value of any type no number either;
+     * and a value that is no list, a text, and of a text and one that may be a list, a text or a list ([listed]), as is one
+     * that may be a text or a list beside any value, `'a' + n.x + 1`; a temporal value and a duration added or taken away
+     * give a value of its kind, two durations a duration, a duration times or divided by a number a duration, and a temporal
+     * value added to or a duration multiplied or divided by a value of any type no number either;
      * numbers give a number. Null otherwise, as `1 + n.x` and `date() - n.x`, which Neo4j types as any value.
      */
     private fun arithmetic(operator: Operator, left: Planned?, right: Planned?): Planned? {

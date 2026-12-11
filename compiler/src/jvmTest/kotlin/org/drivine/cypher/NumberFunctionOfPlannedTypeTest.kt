@@ -89,7 +89,7 @@ class NumberFunctionOfPlannedTypeTest {
         assertRefused(
             "abs() takes a number, not a duration, as in Neo4j.",
             "RETURN abs(duration('P1D') + duration('P1D'))", "RETURN abs(duration('P1D') * 2)", "RETURN abs(duration('P1D') * n.x)",
-            "RETURN abs(duration.between(date(), date()) / 2)", "RETURN abs(-duration('P1D'))",
+            "RETURN abs(duration.between(date(), date()) / 2)", "RETURN abs(duration('P1D') / n.x)", "RETURN abs(-duration('P1D'))",
         )
         assertRefused("abs() takes a number, not a date, a text or a list, as in Neo4j.", "RETURN abs(date() + n.x)")
         assertRefused("abs() takes a number, not a truth value, as in Neo4j.", "RETURN abs(\$f AND true)", "RETURN abs(n.x AND true)")
@@ -126,8 +126,13 @@ class NumberFunctionOfPlannedTypeTest {
             "RETURN abs(collect({a: 'a'})[0].a)", "RETURN abs(CASE WHEN n.x THEN {a: 'a'} ELSE {a: 'a'} END.a)",
             "WITH {a: 'a'} AS m, count(*) AS c RETURN abs(m.a)", "WITH {a: 'a'} AS m RETURN abs(m['a'])",
             "RETURN abs([x IN [1] | {a: 'a'}][0].a)", "RETURN abs(reduce(a = {a: 'a'}, x IN [1] | a).a)", "RETURN abs([['a']][0][0])",
-            "UNWIND [['a']] AS l RETURN abs(l[0])", "RETURN abs([x IN collect({a: 'a'}) | x][0].a)",
+            "UNWIND [['a']] AS l RETURN abs(l[0])", "RETURN abs([x IN collect({a: 'a'}) | x][0].a)", "RETURN abs([x IN ['a'] WHERE true][0])",
+            "RETURN abs(CASE WHEN n.x THEN {a: {b: 'x'}} END.a.b)", "RETURN abs(collect({a: {b: 'x'}})[0].a.b)",
         )
+        assertRefused("abs() takes a number, not a list, as in Neo4j.", "RETURN abs(reverse([1]))", "MATCH p = ()-->() RETURN abs(relationships(p))")
+        assertRefused("abs() takes a number, not a date, as in Neo4j.", "RETURN abs(duration('P1D') + date())")
+        assertRefused("abs() takes a number, not a duration, as in Neo4j.", "RETURN abs(n.x * duration('P1D'))")
+        assertRefused("abs() takes a number, not a truth value, as in Neo4j.", "WITH \$f AS b RETURN abs(b)", "RETURN abs(any(x IN [1] WHERE true))")
     }
 
     @Test
@@ -145,6 +150,7 @@ class NumberFunctionOfPlannedTypeTest {
             "UNWIND [{a: 'x'}] AS r RETURN abs(r.a)", "RETURN abs([{a: 'x'}][0].a)", "WITH [{a: 'a'}] AS l RETURN abs(l[0].a)",
             "UNWIND ['a', true] AS x RETURN abs(x)", "RETURN abs(['a', true][0])", "RETURN abs([collect({a: 'a'})][0][0].a)",
             "RETURN abs({a: [{b: 'x'}]}.a[0].b)", "WITH {a: 'a'} AS m RETURN abs([m][0].a)", "RETURN abs(tail([{a: 'a'}])[0].a)",
+            "RETURN abs([x IN [{a: 'a'}] WHERE true][0].a)",
             // A comprehension's item is of its projection, of any type here, not of its list's item.
             "RETURN abs([x IN ['a'] | n.x][0])", "RETURN abs([x IN [{a: 1}] | x.a][0])",
         )
