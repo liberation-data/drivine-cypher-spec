@@ -2401,6 +2401,34 @@ abstract class SqlCypherCompiler(
         }
 
     /**
+     * `x ^ y` of the JSON values [x] and [y]: [finite] of them, or, where one is NaN or an infinity and the other a number, what
+     * Java's `Math.pow` gives, as Neo4j does (liberation-data/drivine-cypher-spec#647): 1.0 to the power 0, NaN or not; else NaN
+     * where either is NaN; to an infinity, NaN where [x] is 1 or -1, and else an infinity or 0 as [x] is past 1 or within it;
+     * and of an infinity, an infinity or 0 by the sign of [y], negative where [x] is the negative one and [y] a whole odd number,
+     * as a double reads it, so none past 2^53. Neither store's `power` gives these: SQLite's and Postgres's give 1.0 for `1 ^ ∞`,
+     * and Oracle's reads a `NUMBER`.
+     */
+    private fun powerKept(x: String, y: String, finite: (String, String) -> String): String =
+        if (!nonFiniteHeld) finite(x, y) else shared(x, y) { (a, b) ->
+            shared(nonFiniteName(a), nonFiniteName(b), number(a), number(b)) { (nx, ny, base, exponent) ->
+                val infinity = floatJson(Double.POSITIVE_INFINITY)
+                val zero = floatJson(0.0)
+                fun toInfinity(positive: String, negative: String) = "CASE $ny WHEN 'Infinity' THEN $positive ELSE $negative END"
+                // Past 2^53 a whole number read as a double, as Java's pow reads it, is even, though the integer, read exactly here, is odd.
+                val odd = "$exponent > -9007199254740992 AND $exponent < 9007199254740992 AND ABS($exponent - 2 * FLOOR($exponent / 2)) = 1"
+                // No ABS() of the base: SQLite's fails of the least integer, -2^63, as an integer overflow.
+                "CASE WHEN ($nx IS NULL AND $ny IS NULL) OR ($nx IS NULL AND $base IS NULL) OR ($ny IS NULL AND $exponent IS NULL) " +
+                    "THEN ${finite(a, b)} WHEN $ny IS NULL AND $exponent = 0 THEN ${floatJson(1.0)} " +
+                    "WHEN $nx = 'NaN' OR $ny = 'NaN' THEN ${floatJson(Double.NaN)} " +
+                    "WHEN $ny IS NOT NULL THEN CASE WHEN $nx IS NOT NULL OR $base > 1 OR $base < -1 THEN ${toInfinity(infinity, zero)} " +
+                    "WHEN $base IN (1, -1) THEN ${floatJson(Double.NaN)} ELSE ${toInfinity(zero, infinity)} END " +
+                    "WHEN $nx = 'Infinity' THEN CASE WHEN $exponent > 0 THEN $infinity ELSE $zero END " +
+                    "WHEN $exponent > 0 THEN CASE WHEN $odd THEN ${floatJson(Double.NEGATIVE_INFINITY)} ELSE $infinity END " +
+                    "ELSE CASE WHEN $odd THEN ${floatJson(-0.0)} ELSE $zero END END"
+            }
+        }
+
+    /**
      * `atan2(y, x)` of the JSON values [y] and [x]: [finite] of them, or, where one is NaN or an infinity and the other a number,
      * what Java's `Math.atan2` gives, as Neo4j does (#628): NaN where either is NaN; where both are infinities, an odd
      * multiple of π/4; where [x] alone is one, 0 or π, by the sign of [y]; and where [y] alone is, ±π/2.
@@ -9177,7 +9205,8 @@ abstract class SqlCypherCompiler(
                     },
                 )
                 Operator.MODULO -> Value.Json(numbered(binary, left, right, a, b, scope) { remainder(a, divisor(binary, b)) })
-                Operator.POWER -> Value.Json(numbered(binary, left, right, a, b, scope) { scalar(float("power(${number(a)}, ${number(b)})")) })
+                // Of NaN or an infinity, what Java's pow gives, as Neo4j does (#647).
+                Operator.POWER -> Value.Json(numbered(binary, left, right, a, b, scope) { powerKept(a, b) { x, y -> scalar(float("power(${number(x)}, ${number(y)})")) } })
                 Operator.IN -> {
                     val (value, list) = kindedIn(left, right, binary)
                     val within = overItems(
@@ -12117,8 +12146,9 @@ abstract class SqlCypherCompiler(
          * Whether [query], with its parameters' values [parameters], given no NaN or infinity, may work NaN out of an infinity it
          * reads, where the store holds infinities (drivine4j#668), as [worksOutNonFinite] does not find: it adds or subtracts two
          * values that may be infinities, as `∞ - ∞` is; multiplies one by a value not given as a finite number other than 0, as
-         * `∞ * 0` is; takes `%` of one, as `∞ % 2` is; sums or averages them, as a group that holds both infinities is; or takes a
-         * function of one that makes NaN of it ([NAN_OF_INFINITY]), as `sqrt(-∞)` and `sin(∞)` do (#628).
+         * `∞ * 0` is; takes `%` of one, as `∞ % 2` is; raises a value to one, as `1 ^ ∞` is (#647); sums or averages them, as a
+         * group that holds both infinities is; or takes a function of one that makes NaN of it ([NAN_OF_INFINITY]), as `sqrt(-∞)`
+         * and `sin(∞)` do (#628).
          *
          * A value may be an infinity unless its form says it is none: a literal or a parameter given finite, a value that is no
          * number, a function whose value is none ([FINITE_FUNCTIONS]), or a variable bound only to such values, as the statement
@@ -12196,6 +12226,8 @@ abstract class SqlCypherCompiler(
                     expression.operator == Operator.MULTIPLY ->
                         (infinite(expression.left) && !finiteNonZero(expression.right)) || (infinite(expression.right) && !finiteNonZero(expression.left))
                     expression.operator == Operator.MODULO -> infinite(expression.left)
+                    // 1 or -1 to an infinity, as `1 ^ ∞` is (#647).
+                    expression.operator == Operator.POWER -> infinite(expression.right)
                     else -> false
                 }
             }.query(query)
