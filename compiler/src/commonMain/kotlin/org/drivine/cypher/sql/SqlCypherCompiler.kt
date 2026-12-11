@@ -11585,10 +11585,10 @@ abstract class SqlCypherCompiler(
         /** What `-`, `*`, `/`, `%`, `^` or a negation of a value of another kind than a number fails with as it runs in a statement that writes, before the operator and the kind (drivine4j#420): see numbersTested. */
         const val ARITHMETIC_OF_KIND = "Arithmetic takes numbers, and a temporal value where Cypher has arithmetic of it, as in Neo4j, not"
 
-        /** What `-` of an instant or a duration the statement makes and a value only the row tells that is no duration fails with as it runs in a statement that writes, before the value's kind (drivine-cypher-spec#608): see temporalRowTested. */
+        /** What `-` Cypher has none of, where a side is a temporal value, fails with as it runs in a statement that writes, before the kind of the side it names (drivine-cypher-spec#608): an instant or a duration the statement makes less a value only the row tells that is no duration, a value that is no temporal value less a duration it makes, or a temporal value Neo4j types as any value beside one of known kind, an instant on the right among them; see temporalRowTested. */
         const val TEMPORAL_DIFFERENCE = "- takes a duration from a temporal value, as in Neo4j, not"
 
-        /** What `+` of a temporal value the statement makes and a value only the row tells of a kind Cypher adds none of fails with as it runs in a statement that writes, before the value's kind (drivine-cypher-spec#608): see temporalRowTested. */
+        /** What `+` Cypher has none of, of a temporal value the statement makes and a value only the row tells of a kind Cypher adds none of, or of a temporal value Neo4j types as any value and one of known kind, two instants among them, fails with as it runs in a statement that writes, before the kind of the side it names (drivine-cypher-spec#608): see temporalRowTested. */
         const val TEMPORAL_SUM = "+ of a temporal value takes a duration, a text or a list, and of a duration a temporal value too, as in Neo4j, not"
 
         /** What `toInteger()`, `toFloat()` or `toBoolean()` of a value of a kind it doesn't take fails with as it runs in a statement that writes, before the function and the kind (drivine4j#420): see conversionTested. */
