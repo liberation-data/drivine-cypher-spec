@@ -12,6 +12,7 @@ import org.drivine.cypher.store.ddl.OracleSession
 import org.drivine.cypher.store.ddl.PostgresDdl
 import org.drivine.cypher.store.ddl.SqliteDdl
 import org.drivine.cypher.store.ddl.StoreDdl
+import org.drivine.cypher.store.marker.LayoutGate
 import org.drivine.cypher.store.marker.MarkerStatements
 import org.drivine.cypher.store.marker.SchemaMarker
 import org.drivine.cypher.store.marker.StoreLayout
@@ -43,6 +44,10 @@ import org.drivine.schema.made
  *     query that lists the graph's labelled indexes, a row of `kind`, `label` and `properties` each, whose labels and first
  *     properties a library gives the compiler as `indexedProperties`, each with its kind, `range` for a `RANGE_INDEX` and
  *     `unique` for a `UNIQUENESS_CONSTRAINT` (`GraphOptions.indexKinds`, #306) ([OracleDdl.labelledIndexesQuery]);
+ *   - on Postgres and Oracle, `gate` ([LayoutGate]): `declaration`, how each connection declares the store layout it
+ *     writes, `{"setting", "layout", "statement"}` and on Postgres its startup `options` and the per-transaction
+ *     `transaction`; and `refusals`, the store's two refusals by their words, `version` and `migrating`, each its
+ *     `sqlState` on Postgres and its `errorCode` and the codes it is `wrappedBy` on Oracle;
  *   - `stamp`, [StoreStampStatements.of] the store: `prepare`, `assignIfAbsent`, `readStamps`, `foreignNodes`,
  *     `restampLayout`, `layoutObjects` and `constraint`, the statements that make the stamp's uniqueness constraint after
  *     `prepare`, each null where the store has none;
@@ -120,6 +125,7 @@ internal object StoreJson {
             is SqliteDdl -> { answer["ddl"] = ddl.ddl; answer["ensuring"] = null }
             else -> {}
         }
+        LayoutGate.declaration(ddl)?.let { declaration -> answer["gate"] = linkedMapOf("declaration" to declaration, "refusals" to LayoutGate.refusals(ddl)) }
         answer["stamp"] = linkedMapOf(
             "prepare" to stamp.prepare, "assignIfAbsent" to stamp.assignIfAbsent, "readStamps" to stamp.readStamps,
             "foreignNodes" to stamp.foreignNodes, "restampLayout" to stamp.restampLayout, "layoutObjects" to stamp.layoutObjects,

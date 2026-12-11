@@ -10,6 +10,7 @@ import org.drivine.cypher.store.ddl.FalkorDbDdl
 import org.drivine.cypher.store.ddl.MemgraphDdl
 import org.drivine.cypher.store.ddl.Neo4jDdl
 import org.drivine.cypher.store.ddl.OracleDdl
+import org.drivine.cypher.store.ddl.OracleSession
 import org.drivine.cypher.store.ddl.PostgresDdl
 import org.drivine.cypher.store.ddl.SqliteDdl
 import org.drivine.cypher.store.ddl.StoreDdl
@@ -129,9 +130,37 @@ class StoreJsonTest {
     @Test
     fun oraclesSessionComparesTextByCodePointWhateverItsNlsSettings() {
         val got = answer("{\"storeStatements\": {\"store\": \"oracle\", \"graph\": \"g\"}}")["session"] as ArrayNode
-        assertEquals(listOf("ALTER SESSION SET NLS_COMP = BINARY NLS_SORT = BINARY"), got.map { it.textValue() }, "on $target")
+        assertEquals(
+            listOf("ALTER SESSION SET NLS_COMP = BINARY NLS_SORT = BINARY", "CALL DBMS_SESSION.SET_CONTEXT('CLIENTCONTEXT', 'drivine.layout', '2')"),
+            got.map { it.textValue() },
+            "on $target",
+        )
         for (store in listOf("postgres", "sqlite", "neo4j")) {
             assertTrue(answer("{\"storeStatements\": {\"store\": \"$store\", \"graph\": \"g\"}}")["session"] == null, "on $target, $store sets no session")
+        }
+    }
+
+    @Test
+    fun postgresAndOracleGiveHowASessionDeclaresItsLayoutAndTheGatesRefusalsByTheirCodes() {
+        val postgres = answer("{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\"}}")["gate"]!!
+        assertEquals(
+            "{\"declaration\":{\"setting\":\"drivine.layout\",\"layout\":2,\"options\":\"-c drivine.layout=2\"," +
+                "\"statement\":\"SET drivine.layout = '2'\",\"transaction\":\"SELECT set_config('drivine.layout', '2', true)\"}," +
+                "\"refusals\":{\"version\":{\"sqlState\":\"DR623\"},\"migrating\":{\"sqlState\":\"DR624\"}}}",
+            CypherJson.writeValueAsString(postgres),
+            "on $target",
+        )
+        val oracle = answer("{\"storeStatements\": {\"store\": \"oracle\", \"graph\": \"g\"}}")["gate"]!!
+        assertEquals(
+            "{\"declaration\":{\"setting\":\"drivine.layout\",\"layout\":2,\"statement\":\"CALL DBMS_SESSION.SET_CONTEXT('CLIENTCONTEXT', 'drivine.layout', '2')\"}," +
+                "\"refusals\":{\"version\":{\"errorCode\":20623,\"wrappedBy\":[4088]},\"migrating\":{\"errorCode\":20624,\"wrappedBy\":[4088]}}}",
+            CypherJson.writeValueAsString(oracle),
+            "on $target",
+        )
+        // Oracle's session declares it as it opens, with no step of a library's own.
+        assertTrue(oracle["declaration"]!!["statement"]!!.textValue() in OracleSession.STATEMENTS, "on $target")
+        for (store in listOf("sqlite", "neo4j", "memgraph", "falkordb")) {
+            assertTrue(answer("{\"storeStatements\": {\"store\": \"$store\", \"graph\": \"g\"}}")["gate"] == null, "on $target, $store has no gate")
         }
     }
 
