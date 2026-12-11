@@ -2339,7 +2339,8 @@ abstract class SqlCypherCompiler(
      * the item, as [step] writes it, as JSON; null where the list is. [name] names what the fold reads from.
      * Where the step is worked out where it cannot read the row, it is [contextStep], which reads what the step
      * reads of the row, and the statement's parameters, from the JSON map [context] gives: asked for only there,
-     * for a value such as a path is not JSON.
+     * for a value such as a path is not JSON. Asking for it compiles the step once more, over the row's own values, only to
+     * refuse what the other stores refuse as they compile it, where [contextStep] reads those values as JSON of no kind (#646).
      */
     protected abstract fun reduce(
         name: String,
@@ -6998,12 +6999,15 @@ abstract class SqlCypherCompiler(
                     // compiled once more against the row's own scope, only to be refused what each other store refuses as it compiles
                     // the step ([probed]), a list of nodes read by a key, a parameter's index of another kind, a node's index (#646). It
                     // leaves nothing the statement reads: no name, function or binding ([binds]), nor a hint its reads of the row's columns
-                    // would set ([startHints]), where the function reads them from JSON.
+                    // would set ([startHints]), where the function reads them from JSON, nor a literal bound as a parameter, which the
+                    // function writes as it is ([literal]).
                     val hinting = startHints()
+                    val literals = parameters.literalsBound
                     try {
                         probed { binds { expression(expression.expression, scope + mapOf(expression.accumulator to Value.Json("NULL"), expression.variable to Value.Json("NULL", temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known))) } }
                     } finally {
                         endHints(hinting)
+                        parameters.unbindLiterals(literals)
                     }
                     comparable(Value.Json(jsonObject(read.map { it to json(scope.getValue(it)).sql } + given.map { "$$it" to parameters.json(it) }), ordered = true))
                 }

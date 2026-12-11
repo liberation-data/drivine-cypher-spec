@@ -168,7 +168,8 @@ class IndexKeyKindTest {
     /**
      * #646: Oracle's `reduce()` step, compiled once more over the row's own columns only to be refused as the other stores refuse
      * it, refuses a node used as a value of another kind there, and leaves nothing of that compile in the statement: no hint its
-     * comparison of a node's property set, where the step reads the property from JSON, nor a name it took.
+     * comparison of a node's property set, where the step reads the property from JSON, nor a name it took or bound a literal
+     * by; a reduce() in the step is refused as one there, as the step's own compile refuses it.
      */
     @Test
     fun `Oracle's reduce() step is refused as the other stores refuse it, and its compile to see leaves nothing`() {
@@ -184,6 +185,17 @@ class IndexKeyKindTest {
         // The names the step's own compile binds its values by are those it took before it was compiled to see, not the next.
         val keyed = OracleCypherCompiler("g").compile("MATCH (n) RETURN reduce(s = [], x IN [1] | s + keys(n))").sql
         assertEquals(listOf(2, 3), Regex("\\bsh(\\d+)\\.").findAll(keyed).map { it.groupValues[1].toInt() }.distinct().sorted().toList(), keyed)
+        // Nor the name it bound a long literal by, which the function writes as it is: the next literal takes the first.
+        val literals = OracleCypherCompiler("g").compile(
+            "RETURN reduce(s = 0, x IN [1] | s + size([${(1..17).joinToString(", ")}])) AS a, [${(21..37).joinToString(", ")}] AS b",
+        )
+        assertEquals(setOf("_cyl_0"), literals.parameters.keys, literals.sql)
+        // A reduce() in the step is refused as one, not compiled on, where the refusal of the lists its own step compares was given.
+        val nested = "RETURN reduce(s = 0, x IN [1] | s + reduce(acc = 0, y IN [[1]] | CASE WHEN [1] < y THEN 1 ELSE 0 END))"
+        assertEquals(
+            "reduce() does not run on Oracle in the step of a reduce(): its function calls no function of the query's from SQL.",
+            assertThrows<CompilerException>(nested) { OracleCypherCompiler("g").compile(nested) }.message,
+        )
     }
 
     @Test
