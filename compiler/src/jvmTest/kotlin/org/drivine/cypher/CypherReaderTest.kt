@@ -170,6 +170,11 @@ class CypherReaderTest {
         assertEquals(Expression.Parameter("skip"), returned("RETURN \$skip"))
         assertEquals(Expression.Literal(255L), returned("RETURN 0xff"))
         assertEquals(Expression.Literal(1.5e3), returned("RETURN 1.5e3"))
+        // An exponent may carry a + sign, as a - sign, as in Neo4j (#313); after it, a + is an addition again.
+        assertEquals(Expression.Literal(1.5e3), returned("RETURN 1.5E+3"))
+        assertEquals(Expression.Literal(100.0), returned("RETURN 1e+2"))
+        assertEquals(Expression.Literal(5.0), returned("RETURN .5e+1"))
+        assertEquals(Expression.Binary(Operator.ADD, Expression.Literal(20.0), Expression.Literal(1L)), returned("RETURN 2e+1+1"))
         // The least whole number is its digits negated, which alone are past the greatest.
         assertEquals(Expression.Literal(Long.MIN_VALUE), returned("RETURN -9223372036854775808"))
         assertEquals(Expression.Literal(Long.MIN_VALUE), returned("RETURN -0x8000000000000000"))
@@ -190,6 +195,8 @@ class CypherReaderTest {
         for ((cypher, written) in listOf(
             "RETURN 1e999" to "1e999",
             "RETURN .5e999" to ".5e999",
+            "RETURN 1e+999" to "1e+999",
+            "RETURN -1.0e+400" to "-1.0e+400",
             "RETURN -1e400" to "-1e400",
             "RETURN - 1e400" to "-1e400",
             "RETURN -(1e400)" to "1e400",
