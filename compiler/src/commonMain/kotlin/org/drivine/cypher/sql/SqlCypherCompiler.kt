@@ -6994,34 +6994,15 @@ abstract class SqlCypherCompiler(
                 val context = {
                     // A path is no JSON a function may be given.
                     if (read.any { scope.getValue(it) is Value.Path }) throw CompilerException("A path read in the step of reduce() does not run on Oracle: its function is given the row as JSON.")
-                    // A list of nodes or relationships the step reads by a key is refused, as each other store refuses it where it reads
-                    // the list itself: the function is given it as JSON, which a key reads (liberation-data/drivine-cypher-spec#487).
-                    // A comprehension's or a quantifier's own variable, as the step's, is no list of the row's.
-                    fun keyed(e: Expression, own: Set<String>): Boolean {
-                        fun bound(e: Expression) = (e as? Expression.Variable)?.name?.takeIf { it !in own }?.let { scope[it] }
-                        fun entities(e: Expression) = bound(e) is Value.Entities
-                        // An index of it, or of a node or a relationship or its property, which the function reads as JSON of no kind,
-                        // is refused as it is outside the step ([indexOfKind]), where the index reads no variable of the step's own.
-                        if (e is Expression.Index && variablesIn(e.index).none { it in own } &&
-                            bound((e.subject as? Expression.Property)?.subject ?: e.subject).let { it is Value.Entities || it is Value.Node || it is Value.Relationship }
-                        ) indexOfKind(e, scope)
-                        val subject = when (e) {
-                            is Expression.Property -> e.subject
-                            is Expression.Index -> e.subject.takeIf { known(e.index) is String }
-                            is Expression.MapProjection -> Expression.Variable(e.variable)
-                            else -> null
-                        }
-                        if (subject != null && entities(subject)) return true
-                        val inner = when (e) {
-                            is Expression.ListComprehension -> listOfNotNull(e.where, e.projection).any { keyed(it, own + e.variable) }
-                            is Expression.Quantifier -> e.where?.let { keyed(it, own + e.variable) } == true
-                            // A pattern binds no name in scope again, so its variables are none of the row's lists.
-                            is Expression.PatternComprehension -> listOfNotNull(e.where, e.projection).any { keyed(it, own) }
-                            else -> false
-                        }
-                        return inner || children(e).any { keyed(it, own) }
+                    // The step is worked out in a function given the row as JSON, its variables of no kind there ([contextStep]): it is
+                    // compiled once more against the row's own scope, only to be refused what each other store refuses as it compiles
+                    // the step ([probed]), a list of nodes read by a key, a parameter's index of another kind, a node's index (#646).
+                    val numbered = counter
+                    try {
+                        probed { ungathered { expression(expression.expression, scope + mapOf(expression.accumulator to Value.Json("NULL"), expression.variable to Value.Json("NULL", temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known))) } }
+                    } finally {
+                        counter = numbered
                     }
-                    if (keyed(expression.expression, own)) throw CompilerException("A list has no properties.")
                     comparable(Value.Json(jsonObject(read.map { it to json(scope.getValue(it)).sql } + given.map { "$$it" to parameters.json(it) }), ordered = true))
                 }
                 Value.Json(
