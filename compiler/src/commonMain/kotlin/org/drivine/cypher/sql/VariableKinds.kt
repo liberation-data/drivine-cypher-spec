@@ -1033,8 +1033,10 @@ internal class VariableKinds(
             is Expression.Reduce -> {
                 expression(expression.initial, scope)
                 expression(expression.list, scope)
-                val inner = scope.binding(expression.accumulator, expression.variable)
+                val first = planned(expression.initial, scope)
+                val inner = scope.binding(expression.accumulator, first).binding(expression.variable, itemOf(expression.list, scope))
                 expression(expression.expression, inner)
+                accumulated(accumulable(expression.initial, first), accumulable(expression.expression, planned(expression.expression, inner)))
             }
             is Expression.PatternComprehension -> {
                 val inner = scope.copy()
@@ -1220,6 +1222,54 @@ internal class VariableKinds(
             if (type.type != Type.NUMBER) throw numberRefusal(function, nounOf(type))
         }
     }
+
+    /**
+     * Refuses a `reduce()` whose expression gives a value of a [Planned] type, [step], other than [first], its accumulator's
+     * first value's, as Neo4j refuses it when it plans the statement, in a read as in a write, of no row too
+     * (liberation-data/drivine-cypher-spec#653): `reduce(a = 0, x IN [1] | a + 'b')`, `reduce(a = [1], x IN [1] | ['a'])`,
+     * `reduce(a = date(), x IN [1] | datetime())`. The SQL stores ran it. Neo4j types the accumulator by its first value, and
+     * takes an integer for a float as a step, and a map for a map whatever their entries; a first value or a step of any type,
+     * a property, null written, or a `CASE` of a number and a text, is compiled as before (all measured on Neo4j 2026.10).
+     * A parameter is told apart as Neo4j types it there ([accumulable]).
+     */
+    private fun accumulated(first: Planned?, step: Planned?) {
+        if (first == null || step == null || !differs(first, step)) return
+        throw CompilerException("reduce()'s expression is of its accumulator's first value's type, ${listedNoun(first)}, not ${listedNoun(step)}, as in Neo4j.")
+    }
+
+    /**
+     * Whether a value of [step] differs in its type from [first], as Neo4j tells a `reduce()`'s step from its accumulator: of
+     * another [Type], one a union does not hold, and of a list the type of its items where each is known; a union is
+     * not told from a union. Its items'
+     * known, as `[x, 'a']` of numbers' is not, are told apart likewise, but a number from a number: Neo4j refuses an
+     * integer's list for a list of integers and floats, which the plan here does not tell.
+     */
+    private fun differs(first: Planned, step: Planned): Boolean = when {
+        first.type == Type.UNION -> step.type != Type.UNION && step.type !in first.union
+        step.type == Type.UNION -> first.type !in step.union
+        first.type != step.type -> true
+        first.type == Type.LIST -> first.item != null && step.item != null && differs(first.item, step.item)
+        else -> false
+    }
+
+    /**
+     * [type], of [expression], as Neo4j types it as a `reduce()`'s first value or step: a parameter's list as a list of any
+     * value, and its map as a map, a node or a relationship, as `reduce(a = $ls, x IN [1] | [1])` runs where `$ls` is a list of
+     * texts, and `reduce(a = $m, x IN [1] | 1)` is refused as no map, node or relationship (measured).
+     */
+    private fun accumulable(expression: Expression, type: Planned?): Planned? = when {
+        expression !is Expression.Parameter || type == null -> type
+        type.type == Type.LIST -> Planned(Type.LIST)
+        type.type == Type.MAP -> union(setOf(Type.MAP, Type.NODE, Type.RELATIONSHIP))
+        else -> type
+    }
+
+    /** [type] named, as [accumulated] names it: a list by the type of its items, where it has one, `a list of texts`. */
+    private fun listedNoun(type: Planned): String = if (type.type == Type.LIST && type.item != null) "a list of " + plural(type.item) else nounOf(type)
+
+    /** Values of [type], named as [listedNoun] names a list's items: `texts`, `lists of numbers`. */
+    private fun plural(type: Planned): String =
+        if (type.type == Type.LIST && type.item != null) "lists of " + plural(type.item) else nounOf(type).removePrefix("a ").removePrefix("an ") + "s"
 
     /** [type] named, as a refusal names it: a temporal value by its kind ([temporalNoun]), and a union by each of its types. */
     private fun nounOf(type: Planned): String =

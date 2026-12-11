@@ -56,7 +56,7 @@ class ArithmeticOfKindWriteTest {
             val (named, _) = written("MATCH (n:T) SET n.z = reduce(s = 0, x IN [1] | s + $e)")
             assertTrue("* of a text" in named, "$e: $named")
         }
-        val (converted, _) = written("MATCH (n:T) SET n.z = reduce(s = 0, x IN [n.f] | toBoolean(x))")
+        val (converted, _) = written("MATCH (n:T) SET n.z = reduce(s = false, x IN [n.f] | toBoolean(x))")
         assertTrue("toBoolean() of a float" in converted, converted)
     }
 
