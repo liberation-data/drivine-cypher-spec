@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
  * This runs them on SQLite in memory.
  */
 class AggregateKindGuardTest {
-    private val seed = "CREATE (:T {vs: 'a', vn: 3, i: 1, vb: true, ls: ['a', 'b'], li: [1, 2], d: date('2020-01-02'), z: 'kept'})"
+    private val seed = "CREATE (:T {vs: 'a', vn: 3, i: 1, vb: true, ls: ['a', 'b'], li: [1, 2], d: date('2020-01-02'), du: duration('P1D'), z: 'kept'})"
     private val left = "MATCH (n:T) RETURN [n.vs, n.z]"
     private val kept = """[["a","kept"]]"""
 
@@ -39,6 +39,8 @@ class AggregateKindGuardTest {
             "collect(n.vn)[0] + 1" to "4", "collect(n.vn)[0] - 1" to "2",
             "CASE WHEN collect(n.vb)[0] THEN 1 ELSE 2 END" to "1", "NOT collect(n.vb)[0]" to "false",
             "collect(n.vb)[0] AND collect(n.vb)[0]" to "true", "collect(n.vb)[0] OR false" to "true",
+            "collect(n.vb)[0] XOR collect(n.vb)[0]" to "false", "collect({a: n.vs})[0]['a']" to "\"a\"",
+            "collect({a: n.vs})[0].a" to "\"a\"", "(collect(n.du)[0] * collect(n.vn)[0]).days" to "3",
         )) for (cypher in shapes(e)) {
             assertEquals("[$x]", written(cypher).first.replace(" ", ""), cypher)
         }
@@ -53,7 +55,8 @@ class AggregateKindGuardTest {
             "collect(n.vb)[0] + 1" to "Arithmetic of a truth value and a number fails", "collect(n.vb)[0] * 2" to "Arithmetic of a truth value and a number fails",
             "collect(n.d)[0] - 1" to "",
             "CASE WHEN collect(n.vn)[0] THEN 1 ELSE 2 END" to "not a number", "NOT collect(n.vn)[0]" to "not a number",
-            "collect(n.vs)[0] AND collect(n.vb)[0]" to "not a text",
+            "collect(n.vs)[0] AND collect(n.vb)[0]" to "not a text", "collect(n.vs)[0] OR collect(n.vb)[0]" to "not a text",
+            "collect(n.vb)[0] XOR collect(n.vs)[0]" to "not a text", "collect(n.d)[0] + collect(n.d)[0]" to "date and date",
         )) for (cypher in shapes(e)) {
             val (gave, left) = written(cypher)
             assertTrue(gave.startsWith("fails: ") && "misuse of aggregate" !in gave && failure in gave, "$cypher: $gave")
