@@ -6688,6 +6688,25 @@ abstract class SqlCypherCompiler(
         }
 
         /**
+         * [sql], `head()` or `last()` ([name]) of [value], written [written] and read [x]: in a statement that writes, tested that
+         * a value whose kind only the row tells is a list, as Neo4j fails a text, a number, a truth value, a map or a temporal
+         * value there as the statement runs, where a SQL store gave null, or on Postgres and Oracle the value itself, and a SET
+         * wrote it (liberation-data/drivine-cypher-spec#660). Null is null. A list the statement makes, and any value where it
+         * only reads, as before (#453).
+         */
+        private fun itemTested(name: String, value: Value, written: Expression, x: String, scope: Map<String, Value>, sql: String): String {
+            if (isList(value) || givenKind(written, scope) == Value.Known.LIST) return sql
+            val temporal = checking && (value as? Value.Json)?.temporal != null
+            if (!temporal && !rowKind(value, written, scope) { it.isArray }) return sql
+            val test = truly("NOT ${isJsonNull(x)} AND NOT ${isArray(x)}")
+            return afterAggregate(listOf(written)) {
+                kindTested(test, sql) {
+                    "CASE WHEN $test THEN ${failed(failureOf(ITEM_OF_KIND, "'$name() of a ' || ${kindNoun(x)}", x))} ELSE $sql END"
+                }
+            }
+        }
+
+        /**
          * [sql], read over the items of [listed], written [list], in a statement that writes beside the test that the statement makes
          * [listed] a node, a relationship, a map or a temporal value, which Neo4j refuses as a list when it plans the statement (#493);
          * [truth] where [sql] is a SQL truth value. One only the row tells the kind of is read as [rowItems] reads it, as Neo4j reads it.
@@ -10583,6 +10602,8 @@ abstract class SqlCypherCompiler(
                     // In a statement that writes, a value only the row tells is of a kind the conversion doesn't take fails it, as in Neo4j (drivine4j#420).
                     // keys() of a relationship the statement deleted fails, as Neo4j fails it, where a node's gives [] (drivine4j#970).
                     val result = (written?.let { conversionTested(name, one(), it, argument, scope, made) } ?: made)
+                        // head() or last() of a value only the row tells is no list fails a statement that writes, as in Neo4j (#660).
+                        .let { read -> if (taken && written != null) itemTested(name, one(), written, argument, scope, read) else read }
                         .let { read -> (one() as? Value.Relationship)?.takeIf { name == "keys" && it.deletable }?.let { readOfDeleted(it, read) } ?: read }
                     // abs() of a value only the row tells is no number fails a statement that writes, as in Neo4j (drivine-cypher-spec#607).
                     if (name == "abs") return numericTested(function, arguments, scope, Value.Json(result))
@@ -11502,6 +11523,9 @@ abstract class SqlCypherCompiler(
         const val ARITHMETIC_OF_KIND = "Arithmetic takes numbers, and a temporal value where Cypher has arithmetic of it, as in Neo4j, not"
 
         /** What `toInteger()`, `toFloat()` or `toBoolean()` of a value of a kind it doesn't take fails with as it runs in a statement that writes, before the function and the kind (drivine4j#420): see conversionTested. */
+        /** What `head()` or `last()` of a value that is no list fails with as it runs in a statement that writes, before the function and the kind (#660): see itemTested. */
+        const val ITEM_OF_KIND = "head() and last() take a list, as in Neo4j, not"
+
         const val CONVERSION_OF_KIND = "toInteger() takes a truth value, a number or a text, toFloat() a number or a text, and toBoolean() a truth value, an integer or a text, as in Neo4j, not"
 
         /**

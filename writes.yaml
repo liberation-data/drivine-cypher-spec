@@ -4085,6 +4085,58 @@ cases:
         cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.li, n.z]"
         rows: [["a", ["a", "b"], [1, 2, 3], "kept"]]
 
+  - name: "head() or last() of a value that is no list, which the row tells, writes nothing"
+    description: "Neo4j fails head() and last() of a text, a number, a truth value, a map or a temporal value as the statement runs. A statement that fails leaves the node as it was, which is read back for. Compiler 0.61.0 and before gave null there on SQLite, and the value itself on Postgres and Oracle, and a SET wrote it (#660). Of a list, and of null, each is read as before."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {vs: 'a', ls: ['a', 'b'], vb: true, vn: 3, z: 'kept'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = head(n.vs)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"
+        rows: [["a", ["a", "b"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE head(n.vs) IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"
+        rows: [["a", ["a", "b"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = last(n.vs)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"
+        rows: [["a", ["a", "b"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = head(n.vn)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"
+        rows: [["a", ["a", "b"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = last(n.vb)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"
+        rows: [["a", ["a", "b"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) CREATE (:CyWrite {v: head(n.vs)})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"
+        rows: [["a", ["a", "b"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = last(n.ls)"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"
+        rows: [["a", ["a", "b"], "b"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = head(n.none)"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"
+        rows: [["a", ["a", "b"], null]]
+
   - name: "isNaN() of a number, null or a value of another kind in a statement that writes"
     description: "isNaN() is false for an integer and for a float but NaN, true for NaN and null for null, and a SET of null removes the property, as in Neo4j. Of a text, a list, a map, a truth value or a temporal value that the row holds, Neo4j fails the statement as it runs (22N01), and the node is left as it was, which is read back for. The SQL stores refused isNaN() before (#625)."
     steps:

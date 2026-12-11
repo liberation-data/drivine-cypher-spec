@@ -1,0 +1,66 @@
+package org.drivine.cypher
+
+import org.drivine.cypher.sql.OracleCypherCompiler
+import org.drivine.cypher.sql.PostgresCypherCompiler
+import org.drivine.cypher.sql.SqliteCypherCompiler
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * liberation-data/drivine-cypher-spec#660: in a statement that writes, `head()` or `last()` of a text, a number, a truth value,
+ * a map or a temporal value whose kind only the row tells fails the statement before it writes anything, as Neo4j fails it as
+ * it runs, where a SQL store gave null, or on Postgres and Oracle the value itself, and a SET wrote it. Null is null, a list is
+ * read as before, and so is any value in a statement that only reads (#453). writes.yaml pins these on each store; this runs
+ * them on SQLite in memory.
+ */
+class HeadLastOfKindWriteTest {
+    private val seed = "CREATE (:T {vs: 'a', ls: ['a', 'b'], vb: true, i: 1, f: 0.5, d: date('2020-01-02'), z: 'kept'})"
+    private val left = "MATCH (n:T) RETURN [n.vs, n.z]"
+    private val kept = """[["a","kept"]]"""
+
+    private fun written(cypher: String): Pair<String, String> = SqliteStore().use { store ->
+        store.run(seed)
+        store.run(cypher) to store.run(left).replace(" ", "")
+    }
+
+    private val wrongKinds = listOf("n.vs", "n.vb", "n.i", "n.f", "n.d", "properties(n)['vs']", "[n.ls, n.vs][1]")
+
+    @Test
+    fun `head() or last() of a value that is no list, which the row tells, fails a write, which leaves the data as it was`() {
+        for (f in listOf("head", "last")) for (x in wrongKinds) {
+            for (cypher in listOf(
+                "MATCH (n:T) SET n.z = $f($x)", "MATCH (n:T) WHERE $f($x) IS NULL DETACH DELETE n", "MATCH (n:T) CREATE (:U {x: $f($x)})",
+                "MATCH (n:T) MERGE (u:U {k: 1}) ON CREATE SET u.x = $f($x)", "MATCH (n:T) UNWIND [$x] AS u SET n.z = $f(u)",
+            )) {
+                val (gave, left) = written(cypher)
+                assertTrue(gave.startsWith("fails: ") && ("which only the row tells" in gave || "head() and last() take a list, as in Neo4j, not" in gave), "$cypher: $gave")
+                assertEquals(kept, left, cypher)
+            }
+        }
+    }
+
+    @Test
+    fun `where nothing is gathered, as in reduce(), it fails as it runs, naming the function and the kind`() {
+        for ((f, named) in listOf("head" to "head() of a text", "last" to "last() of a text")) {
+            val (gave, _) = written("MATCH (n:T) SET n.z = reduce(s = '', x IN [n.vs] | $f(x))")
+            assertTrue(named in gave, "$f: $gave")
+        }
+    }
+
+    @Test
+    fun `a list, null, and any value where the statement only reads, are read as before`() {
+        assertEquals("""[["a","a"]]""", SqliteStore().use { it.run(seed); it.run("MATCH (n:T) SET n.z = head(n.ls)"); it.run(left).replace(" ", "") })
+        assertEquals("""[["a","b"]]""", SqliteStore().use { it.run(seed); it.run("MATCH (n:T) SET n.z = last(n.ls)"); it.run(left).replace(" ", "") })
+        assertEquals("""[["a",null]]""", SqliteStore().use { it.run(seed); it.run("MATCH (n:T) SET n.z = head(n.none)"); it.run(left).replace(" ", "") })
+        // A list the statement makes is tested for nothing; a value the row tells is, by the write's guard, on each store.
+        val guarded = "which only the row tells"
+        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g", null)).forEach { compiler ->
+            for (cypher in listOf("MATCH (n:T) SET n.z = head(['a', n.vs])", "MATCH (n:T) SET n.z = head(collect(n.vs))", "MATCH (n:T) RETURN head(n.vs)")) {
+                assertFalse(guarded in compiler.compile(cypher).sql, "${compiler::class.simpleName} $cypher")
+            }
+            for (f in listOf("head", "last")) assertTrue(guarded in compiler.compile("MATCH (n:T) SET n.z = $f(n.vs)").sql, "${compiler::class.simpleName} $f")
+        }
+    }
+}
