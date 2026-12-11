@@ -1269,12 +1269,13 @@ internal class VariableKinds(
     private fun accumulable(type: Planned?): Planned? = when {
         type == null -> null
         type.given && type.type == Type.LIST -> Planned(Type.LIST)
-        // A list of a list given's items, a comprehension's or `collect()`'s, as `reduce(a = [y IN $ls | y], x IN [1] | [1])` runs.
+        // A list of a list given's items, a comprehension's or `collect()`'s, as `reduce(a = [y IN $ls | y], x IN [1] | [1])` runs,
+        // and so of a list or a map given itself, `[$ls]` or `[$m]`, which is a list of any value here.
         type.type == Type.LIST && type.item?.given == true -> Planned(Type.LIST)
         type.given && type.type == Type.MAP -> union(setOf(Type.MAP, Type.NODE, Type.RELATIONSHIP))
         // A union with a map given among its values, `CASE WHEN c THEN $m ELSE 'a' END`, takes a node or a relationship too.
         type.given && type.type == Type.UNION && Type.MAP in type.union -> union(type.union + setOf(Type.NODE, Type.RELATIONSHIP))
-        // An item of a list written, `[$ls]`, at any depth, as `reduce(a = [$ls], x IN [1] | [[1]])` runs.
+        // An item of a list written below the first, `[[$ls]]`, at any depth, as `reduce(a = [[$ls]], x IN [1] | [[[1]]])` compiles.
         type.type == Type.LIST && type.item != null -> type.copy(item = accumulable(type.item))
         else -> type
     }

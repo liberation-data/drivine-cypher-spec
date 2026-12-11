@@ -67,6 +67,7 @@ class ReduceAccumulatorTypeTest {
     fun `a list is told apart by the type of its items, where each is known`() {
         assertRefused(message("a number", "a list of numbers"), "RETURN reduce(a = 0, x IN [1] | [a])", "RETURN reduce(a = 0, x IN [1] | [1])")
         assertRefused(message("a number", "a list"), "RETURN reduce(a = 0, x IN [1] | \$l)")
+        assertRefused(message("a number", "a list of local datetimes"), "RETURN reduce(a = 0, x IN [1] | [localdatetime()])")
         assertRefused(message("a list of numbers", "a list of texts"), "RETURN reduce(a = [1], x IN [1] | ['a'])")
         assertRefused(message("a list of numbers", "a text"), "RETURN reduce(a = [1], x IN [1] | 'a')")
         assertRefused(message("a list", "a text"), "RETURN reduce(a = [], x IN [1] | 'a')")
@@ -131,7 +132,7 @@ class ReduceAccumulatorTypeTest {
         assertRefused("abs() takes a number, not a text, as in Neo4j.", "RETURN reduce(a = {k: 'x'}, x IN [] | {k: abs(a.k)})")
         // Through tail(), a slice, a CASE or a coalesce(), as an item of a list written, and as the expression too, but not a + of it.
         compiles(
-            "RETURN reduce(a = tail(\$ls), x IN [1] | [1])", "RETURN reduce(a = \$ls[0..1], x IN [1] | [1])", "RETURN reduce(a = [\$ls], x IN [1] | [[1]])",
+            "RETURN reduce(a = tail(\$ls), x IN [1] | [1])", "RETURN reduce(a = \$ls[0..1], x IN [1] | [1])", "RETURN reduce(a = [\$ls], x IN [1] | [[1]])", "RETURN reduce(a = [[\$ls]], x IN [1] | [[[1]]])",
             "RETURN reduce(a = CASE WHEN n.x THEN ['a'] ELSE \$ls END, x IN [1] | [1])", "RETURN reduce(a = coalesce(\$ls, ['a']), x IN [1] | [1])",
             "RETURN reduce(a = [1], x IN [1] | \$ls)", "RETURN reduce(a = ['x'], x IN [1] | \$ls)", "RETURN reduce(a = n, x IN [1] | \$m)",
             "RETURN reduce(a = {k: 1}, x IN [1] | \$m)", "RETURN reduce(a = [n], x IN [1] | [\$m])",
@@ -162,6 +163,13 @@ class ReduceAccumulatorTypeTest {
         )
         assertRefused(message("a node", "a map or a text"), "RETURN reduce(a = n, x IN [1] | CASE WHEN n.x THEN {k: 1} ELSE 'a' END)")
         assertRefused(message("a list or a map", "a node"), "RETURN reduce(a = CASE WHEN n.x THEN \$ls ELSE {k: 1} END, x IN [1] | n)")
+        compiles(
+            "RETURN reduce(a = [\$m], x IN [1] | [1])", "RETURN reduce(a = [\$ls], x IN [1] | [1])", "RETURN reduce(a = [head(\$ls)], x IN [1] | [1])",
+            "UNWIND \$ls AS y RETURN reduce(a = [1], x IN [1] | [y])",
+        )
+        // A list a comprehension makes of a list given's items worked on is of its own type.
+        assertRefused(message("a list of texts", "a list of numbers"), "RETURN reduce(a = [y IN \$ls | y + 'a'], x IN [1] | [1])")
+        assertRefused(message("a number", "a map, a node or a relationship"), "RETURN reduce(a = 0, x IN [1] | \$m)")
         // Within the expression, the accumulator is of its first value's own type.
         assertRefused("abs() takes a number, not a text, as in Neo4j.", "RETURN reduce(a = \$ls, x IN [1] | [toString(abs(a[0]))])")
         assertRefused("abs() takes a number, not a map, as in Neo4j.", "RETURN reduce(a = \$m, x IN [1] | {k: abs(a)})")
