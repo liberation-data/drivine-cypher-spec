@@ -3983,6 +3983,47 @@ cases:
         cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.li, n.z]"
         rows: [["a", ["a", "b"], [1, 2, 3], "kept"]]
 
+  - name: "A truth value the row tells beside a number the row tells in + writes nothing"
+    description: "Neo4j fails + of a truth value and a number, or of two truth values, read from the store as the statement runs, either way round. A statement that fails leaves the node as it was, which is read back for. Compiler 0.61.0 and before tested a truth value read beside a number the statement writes or gives alone, and gave null here, so a SET removed the property (#669). In a statement that only reads, the SQL stores give null, as for any value only the row tells (#453); a row the statement's conditions leave out fails nothing (#455). Beside a text or a list, + puts a truth value together with it, and beside null it is null."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {vb: true, vn: 3, vf: 1.5, vs: 'a', vl: [1, 2], z: 'kept'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vb + n.vn"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vn + n.vb"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vb + n.vf"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vb + n.vb"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vn - n.vb"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE (n.vb + n.vn) IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vb, n.vn, n.z]"
+        rows: [[true, 3, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.vn = 4 SET n.z = n.vb + n.vn"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = [n.vb + n.vs, n.vs + n.vb] RETURN [n.z, n.vb + n.vl, n.vl + n.vb]"
+        rows: [[["truea", "atrue"], [true, 1, 2], [1, 2, true]]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vb + n.missing RETURN [n.z]"
+        rows: [[null]]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vb + n.vn, n.vn + n.vb, n.vb + n.vb]"
+        rows: [[null, null, null]]
+      - only: [neo4j]
+        cypher: "MATCH (n:CyWrite) RETURN n.vb + n.vn"
+        error: true
+
   - name: "A conversion of a kind it doesn't take, which the row tells, writes nothing"
     description: "Neo4j fails toInteger() of a list or a map, toFloat() of a truth value, a list or a map, and toBoolean() of a float, a list or a map as the statement runs (Invalid input for function 'toInteger()': Expected a String, Number or Boolean). A statement that fails leaves the node as it was, which is read back for. Compiler 0.58.0 and before gave null there in a statement that writes too, and toBoolean() of a float true, and a SET and a WHERE wrote by it (drivine4j#420)."
     steps:

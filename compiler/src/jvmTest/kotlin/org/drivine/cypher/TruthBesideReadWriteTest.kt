@@ -1,0 +1,54 @@
+package org.drivine.cypher
+
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * liberation-data/drivine-cypher-spec#669: `+` of a truth value and a number, both read from the store, gave null where Neo4j
+ * fails it as it runs, so a SET removed the property; a truth value read beside a number the statement writes or gives was
+ * tested already (#345, #493). A statement that writes fails it, one that only reads gives null (#453), and a row the
+ * conditions leave out fails nothing (#455). Beside a text or a list, `+` puts a truth value together with it, as in Neo4j.
+ * Run on SQLite in memory, through the procedure a write compiles to; writes.yaml pins the same on each store.
+ */
+class TruthBesideReadWriteTest {
+    private val seed = "CREATE (:T {vb: true, vn: 3, vf: 1.5, vs: 'a', vl: [1, 2], d: date('2020-01-02'), z: 'kept'})"
+    private val left = "MATCH (n:T) RETURN [n.vb, n.vn, n.z]"
+    private val kept = """[[true,3,"kept"]]"""
+
+    private fun <T> over(body: (SqliteStore) -> T): T = SqliteStore().use { store -> store.run(seed); body(store) }
+
+    @Test
+    fun `a write of a truth value read beside a number, a truth value or a temporal value read fails, and leaves the node`() {
+        for (sum in listOf("n.vb + n.vn", "n.vn + n.vb", "n.vb + n.vf", "n.vb + n.vb", "n.vb + n.d", "n.d + n.vb", "n.vn - n.vb", "n.vb * n.vn")) {
+            for (cypher in listOf("MATCH (n:T) SET n.z = $sum", "MATCH (n:T) WHERE ($sum) IS NULL DETACH DELETE n", "MATCH (n:T) SET n.z = [$sum]", "MATCH (n:T) WITH n, $sum AS s SET n.z = s")) {
+                over { store ->
+                    val gave = store.run(cypher)
+                    assertTrue(gave.startsWith("fails: "), "$cypher: $gave")
+                    assertEquals(kept, store.run(left).replace(" ", ""), cypher)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a row the conditions leave out fails nothing, a read gives null, and a null side null`() {
+        over { store ->
+            assertEquals("[]", store.run("MATCH (n:T) WHERE n.vn = 4 SET n.z = n.vb + n.vn RETURN n.z").replace(" ", ""))
+            assertEquals(kept, store.run(left).replace(" ", ""))
+            assertEquals("[[null,null,null]]", store.run("MATCH (n:T) RETURN [n.vb + n.vn, n.vn + n.vb, n.vb + n.vb]").replace(" ", ""))
+            // Beside null, null, as in Neo4j: the SET removes the property, and fails nothing.
+            assertEquals("[[null,null]]", store.run("MATCH (n:T) SET n.z = n.vb + n.missing, n.y = n.missing + n.vb RETURN [n.z, n.y]").replace(" ", ""))
+        }
+    }
+
+    @Test
+    fun `beside a text or a list read, + puts a truth value together with it, as before`() {
+        over { store ->
+            assertEquals(
+                """[[["truea","atrue"],[true,1,2],[1,2,true]]]""",
+                store.run("MATCH (n:T) SET n.z = [n.vb + n.vs, n.vs + n.vb] RETURN [n.z, n.vb + n.vl, n.vl + n.vb]").replace(" ", ""),
+            )
+        }
+    }
+}
