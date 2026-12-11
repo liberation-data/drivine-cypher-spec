@@ -67,6 +67,17 @@ class SqliteLongMaxFloatTest {
     }
 
     @Test
+    fun `each of the pair given is unequal to neither, by not-equals, NOT and a CASE, and to every other value`() = each { s ->
+        listOf(max, two63).forEach { g ->
+            listOf(
+                "MATCH (n:CyWrite) WHERE n.k <> \$g RETURN n.i ORDER BY n.i",
+                "MATCH (n:CyWrite) WHERE NOT n.k = \$g RETURN n.i ORDER BY n.i",
+                "MATCH (n:CyWrite) WITH n, CASE n.k WHEN \$g THEN 0 ELSE 1 END AS c WHERE c = 1 RETURN n.i ORDER BY n.i",
+            ).forEach { cypher -> assertEquals(listOf("1", "2", "4", "7", "8", "9", "10"), s.found(cypher, mapOf("g" to g)), "$cypher, g: $g") }
+        }
+    }
+
+    @Test
     fun `a row unwound, a value written and a collected list find both`() = each { s ->
         listOf(
             "UNWIND [9223372036854775807] AS k MATCH (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i",
