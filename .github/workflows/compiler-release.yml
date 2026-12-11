@@ -421,28 +421,97 @@ jobs:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
           CENTRAL_PORTAL_USERNAME: ${{ secrets.CENTRAL_PORTAL_USERNAME }}
           CENTRAL_PORTAL_PASSWORD: ${{ secrets.CENTRAL_PORTAL_PASSWORD }}
+          DRIVINE_MAVEN_TOKEN: ${{ secrets.DRIVINE_MAVEN_TOKEN }}
+          PUBLISH_CENTRAL: ${{ vars.PUBLISH_CENTRAL }}
         run: |
           missing=()
           [[ "$SIGNING_KEY" == *'BEGIN PGP PRIVATE KEY BLOCK'* ]] || missing+=('SIGNING_KEY (an ASCII-armored private key)')
           [[ -n "$SIGNING_PASSWORD" ]] || missing+=(SIGNING_PASSWORD)
-          [[ -n "$CENTRAL_PORTAL_USERNAME" ]] || missing+=(CENTRAL_PORTAL_USERNAME)
-          [[ -n "$CENTRAL_PORTAL_PASSWORD" ]] || missing+=(CENTRAL_PORTAL_PASSWORD)
+          if [[ "$PUBLISH_CENTRAL" != false ]]; then
+            [[ -n "$CENTRAL_PORTAL_USERNAME" ]] || missing+=(CENTRAL_PORTAL_USERNAME)
+            [[ -n "$CENTRAL_PORTAL_PASSWORD" ]] || missing+=(CENTRAL_PORTAL_PASSWORD)
+          fi
+          [[ -n "$DRIVINE_MAVEN_TOKEN" ]] || missing+=(DRIVINE_MAVEN_TOKEN)
+          # Drivine's repository passes over a pre-release, so with Central skipped too it would be published nowhere.
+          if [[ "$PUBLISH_CENTRAL" == false && ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::PUBLISH_CENTRAL is false, which skips Maven Central, and maven.liberation-data.com takes no pre-release such as $VERSION: this run would publish it nowhere."
+            exit 1
+          fi
           if (( ${#missing[@]} )); then
             echo "::error::The release environment is missing: ${missing[*]}."
             exit 1
           fi
+      # A re-run of this job publishes the bundle an earlier attempt signed, the bytes Drivine's repository may have
+      # already: signed again, its signatures (which carry the time they were made) would be other bytes, which that
+      # repository refuses under a version it has, and Central would never be reached. Artifacts are the run's, so a
+      # re-run's attempt reads its earlier attempts', as this job reads build's.
+      - name: The bundle an earlier attempt signed
+        id: kept
+        if: ${{ github.run_attempt > 1 }}
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: compiler-maven-signed-${{ env.VERSION }}
+          path: ${{ runner.temp }}/kept
+      # Downloaded by its name, which another job of the run could have put an artifact under: taken only where it is
+      # build's bundle (checked above against build's output), file for file and byte for byte, with the release key's
+      # signature beside each file, as the sign script leaves it.
+      - name: Take the bundle an earlier attempt signed
+        if: ${{ steps.kept.outcome == 'success' }}
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          # Out of the environment before gpg starts its agent, which would keep it; the keyring goes however this ends.
+          key=$SIGNING_KEY
+          unset SIGNING_KEY
+          export GNUPGHOME="$RUNNER_TEMP/kept-gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          trap 'gpgconf --kill gpg-agent 2> /dev/null || true; rm -rf "$GNUPGHOME"' EXIT
+          gpg --batch --quiet --import <<< "$key" 2> /dev/null || { echo "::error::SIGNING_KEY couldn't be imported."; exit 1; }
+          unset key
+          ../.github/scripts/compiler-release-check.sh "$RUNNER_TEMP/kept/signed.zip" "$VERSION" verify "$RUNNER_TEMP/kept-check"
+          mkdir "$RUNNER_TEMP/kept-build"
+          unzip -q "$RUNNER_TEMP/unsigned/publicationAggregated.zip" -d "$RUNNER_TEMP/kept-build"
+          find "$RUNNER_TEMP/kept-check/maven-repo" -name '*.asc' -delete
+          if ! diff -r -q "$RUNNER_TEMP/kept-build" "$RUNNER_TEMP/kept-check/maven-repo"; then
+            echo "::error::The bundle an earlier attempt kept isn't build's bundle with signatures beside it."
+            exit 1
+          fi
+          cp "$RUNNER_TEMP/kept/signed.zip" "$RUNNER_TEMP/signed.zip"
       - name: Sign the bundle
+        if: ${{ steps.kept.outcome != 'success' }}
         run: ../.github/scripts/compiler-release-sign.sh "$RUNNER_TEMP/unsigned/publicationAggregated.zip" "$VERSION" "$RUNNER_TEMP/signed.zip" "$RUNNER_TEMP/signed"
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+      # Kept before anything is published from it, so whatever is published, a re-run publishes the same bytes.
+      - name: Keep the signed bundle
+        if: ${{ steps.kept.outcome != 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compiler-maven-signed-${{ env.VERSION }}
+          path: ${{ runner.temp }}/signed.zip
+          if-no-files-found: error
+      # Drivine's own Maven repository first, the same signed bundle, so a release reaches JVM builds even where Central
+      # refuses it (its size quota). The JVM's publication and the root that names it: the other targets are on npm and
+      # PyPI too, and the repository's site is capped at 1 GB. Re-run, it publishes nothing it has already.
+      - name: Publish to maven.liberation-data.com
+        run: ../.github/scripts/maven-mirror.sh "$RUNNER_TEMP/signed.zip" "$VERSION"
+        env:
+          DRIVINE_MAVEN_TOKEN: ${{ secrets.DRIVINE_MAVEN_TOKEN }}
+          MIRROR_KEEP: 'drivine-cypher-compiler|drivine-cypher-compiler-jvm'
+      # The repository variable PUBLISH_CENTRAL set to false releases to Drivine's repository alone, while Central
+      # refuses; a re-run of this job once it takes uploads again sends it the same signed bundle, kept above.
       - name: Publish to Maven Central
+        if: ${{ vars.PUBLISH_CENTRAL != 'false' }}
         run: ../.github/scripts/compiler-release-upload.sh "$RUNNER_TEMP/signed.zip"
         env:
           CENTRAL_PORTAL_USERNAME: ${{ secrets.CENTRAL_PORTAL_USERNAME }}
           CENTRAL_PORTAL_PASSWORD: ${{ secrets.CENTRAL_PORTAL_PASSWORD }}
-      # Only once published: a bundle a failed step left is not kept.
+      # Only once published to Central: a bundle a failed step left is not kept, and one Central was skipped for isn't, so
+      # the re-run that publishes it there can keep it under this name, which an artifact takes once in a run.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ vars.PUBLISH_CENTRAL != 'false' }}
         with:
           name: compiler-maven-central-uploaded-${{ env.VERSION }}
           path: ${{ runner.temp }}/signed.zip

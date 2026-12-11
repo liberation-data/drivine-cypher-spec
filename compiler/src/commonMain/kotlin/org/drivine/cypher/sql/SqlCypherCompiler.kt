@@ -1257,6 +1257,13 @@ abstract class SqlCypherCompiler(
      */
     protected open fun element(json: String, index: String, items: Temporal?): String = element(json, index)
 
+    /**
+     * [element] of an item taken out of another value, read with no test of its kind (see the subscript's `untested`): null
+     * where [json] is no list, as a store whose read of a map by a number is null gives. Oracle's lax JSON path reads a map
+     * as a list of one, and gave the map itself (drivine4j#698).
+     */
+    protected open fun untestedElement(json: String, index: String, items: Temporal?): String = element(json, index, items)
+
     /** The value of the JSON map [json] at the key the JSON [key] holds, a text an expression gives (`m[k]`). */
     protected abstract fun keyed(json: String, key: String): String
 
@@ -2361,8 +2368,53 @@ abstract class SqlCypherCompiler(
      * One of openCypher's functions of numbers, [name], one of [MATH_FUNCTIONS] or `atan2`, of [numbers], the store's
      * SQL numbers, as a SQL float: null where one is null. Neo4j works these out as Java's doubles, and gives NaN or
      * an infinity for some (`log(0)`, `sqrt(-1)`, `exp(1000)`, `cot(0)`), which JSON holds neither of: there, the store fails.
+     * Of NaN or an infinity, what Java gives is written in its place ([nonFiniteKept], [atan2Kept]), so this is never read of one.
      */
     protected abstract fun math(name: String, numbers: List<String>): String
+
+    /**
+     * Whether a JSON value may be NaN or an infinity, as [nonFiniteName] tells one, in the statement being compiled: false where
+     * the statement is given and works out none and the store holds none, so a function of a number compiles as it did.
+     */
+    protected open val nonFiniteHeld: Boolean get() = false
+
+    /**
+     * Java's name of the JSON value [json] where it is NaN or an infinity, as the store holds one, `'NaN'`, `'Infinity'` or
+     * `'-Infinity'`, and else null: read only where [nonFiniteHeld].
+     */
+    protected open fun nonFiniteName(json: String): String = "NULL"
+
+    /** The float [value] as JSON, NaN and the infinities among them, as a statement given one holds it: see Oracle's. */
+    protected open fun floatJson(value: Double): String = literalJson(value)
+
+    /**
+     * [finite] of the JSON value [json], or, where it is NaN or an infinity ([nonFiniteName]), the float Java's `Math` gives
+     * for it, as Neo4j gives it: [results]. [finite] reads the store's SQL number, which holds no NaN on SQLite and neither
+     * NaN nor an infinity on Oracle, and of which the store's own functions give null or fail (liberation-data/drivine-cypher-spec#628).
+     */
+    protected fun nonFiniteKept(json: String, results: NonFiniteResults, finite: (String) -> String): String =
+        if (!nonFiniteHeld) finite(json) else shared(json) { (x) ->
+            "CASE ${nonFiniteName(x)} WHEN 'NaN' THEN ${floatJson(results.nan)} WHEN 'Infinity' THEN ${floatJson(results.infinity)} " +
+                "WHEN '-Infinity' THEN ${floatJson(results.negativeInfinity)} ELSE ${finite(x)} END"
+        }
+
+    /**
+     * `atan2(y, x)` of the JSON values [y] and [x]: [finite] of them, or, where one is NaN or an infinity and the other a number,
+     * what Java's `Math.atan2` gives, as Neo4j does (#628): NaN where either is NaN; where both are infinities, an odd
+     * multiple of π/4; where [x] alone is one, 0 or π, by the sign of [y]; and where [y] alone is, ±π/2.
+     */
+    private fun atan2Kept(y: String, x: String, finite: (String, String) -> String): String =
+        if (!nonFiniteHeld) finite(y, x) else shared(y, x) { (a, b) ->
+            shared(nonFiniteName(a), nonFiniteName(b)) { (ny, nx) ->
+                val pi = kotlin.math.PI
+                fun signed(positive: Double) = "CASE WHEN ${number(a)} < 0 THEN ${floatJson(-positive)} ELSE ${floatJson(positive)} END"
+                "CASE WHEN ($ny IS NULL AND $nx IS NULL) OR ($ny IS NULL AND ${number(a)} IS NULL) OR ($nx IS NULL AND ${number(b)} IS NULL) " +
+                    "THEN ${finite(a, b)} WHEN $ny = 'NaN' OR $nx = 'NaN' THEN ${floatJson(Double.NaN)} " +
+                    "WHEN $nx = 'Infinity' THEN CASE $ny WHEN 'Infinity' THEN ${floatJson(pi / 4)} WHEN '-Infinity' THEN ${floatJson(-pi / 4)} ELSE ${signed(0.0)} END " +
+                    "WHEN $nx = '-Infinity' THEN CASE $ny WHEN 'Infinity' THEN ${floatJson(3 * pi / 4)} WHEN '-Infinity' THEN ${floatJson(-3 * pi / 4)} ELSE ${signed(pi)} END " +
+                    "WHEN $ny = 'Infinity' THEN ${floatJson(pi / 2)} ELSE ${floatJson(-pi / 2)} END"
+            }
+        }
 
     /**
      * `round(x)`, and `round(x, 0)`: the SQL number [number] to a whole number, half toward +infinity, as Java's `Math.round`
@@ -6921,7 +6973,7 @@ abstract class SqlCypherCompiler(
                         if (subjectKind == Value.Known.LIST) element(subject(), at, itemsOf(listed))
                         // In a statement that writes, an index of a value of another kind, or not a whole number, fails it, as in Neo4j (#493).
                         else if (checking) subject().let { list -> element(list, at, itemsOf(listed)).let { read -> kindTested(indexTest(list, at), read) { indexFailing(list, at, read) } } }
-                        else if (untested) element(subject(), at, itemsOf(listed)) else listItem(subject(), at)
+                        else if (untested) untestedElement(subject(), at, itemsOf(listed)) else listItem(subject(), at)
                     ).let { item ->
                         Value.Json(
                             item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed) || itemEntriesOf(listed) != null, items = itemItemsOf(listed), entries = itemEntriesOf(listed),
@@ -6938,6 +6990,7 @@ abstract class SqlCypherCompiler(
                             // any key is null, as in Neo4j.
                             fun unlessNull(message: String) = "CASE WHEN NOT ${isJsonNull(map)} THEN ${scalar(failureOf(message, typeOf(key), map))} END"
                             val byNumber = when {
+                                tested && untested && subjectKind != Value.Known.LIST -> untestedElement(map, key, itemsOf(listed))
                                 !tested || subjectKind == Value.Known.LIST || untested -> element(map, key, itemsOf(listed))
                                 subjectKind == Value.Known.MAP -> unlessNull(NUMBER_KEY_OF_MAP)
                                 else -> listItem(map, key)
@@ -8358,24 +8411,13 @@ abstract class SqlCypherCompiler(
                 is Value.Entities -> refused("a list")
                 else -> throw CompilerException("${function.name}() takes a text or a map of its fields.")
             }
-            // The kind the statement makes the argument, or a parameter or its key gives it.
-            val value = if (givenAsWritten(written)) given(written) else null
-            val known = given.known ?: when (value) {
-                is List<*> -> Value.Known.LIST
-                is Map<*, *> -> Value.Known.MAP
-                is Double, is Float -> Value.Known.FLOAT
-                is Number -> Value.Known.INTEGER
-                else -> Value.Known.of(value)
-            }
+            val known = givenKindOf(written, given)
             // A map of its fields that a parameter gives or an expression makes, which Neo4j reads as the statement runs, is
             // refused, not read as a text or a tag, which gave null (drivine-cypher-spec#328).
             if (known == Value.Known.MAP) unsupported("${function.name}() of a map a parameter or an expression gives")
             // A list, a number or a truth value, which Neo4j fails as no text and no map of its fields, is refused so, where
-            // the SQL stores gave null (drivine-cypher-spec#331). Only one written or given, or arithmetic of such, which is never
-            // null: a function, a CASE or a variable may give null, which Neo4j takes, so it fails as it runs, below, where it is not.
-            fun neverNull(e: Expression): Boolean = givenAsWritten(e) || e is Expression.ListLiteral ||
-                e is Expression.Unary && e.operator == Expression.Unary.Operator.NEGATE && neverNull(e.operand) ||
-                e is Expression.Binary && e.operator in ARITHMETIC && neverNull(e.left) && neverNull(e.right)
+            // the SQL stores gave null (drivine-cypher-spec#331), where it is never null ([neverNull]): one a function, a CASE or
+            // a variable gives fails as it runs, below.
             if (known != null && known != Value.Known.TEXT && neverNull(written)) refused(known.noun)
             return when {
                 given.temporal == Temporal.DURATION && kind == Temporal.DURATION -> given
@@ -10021,6 +10063,61 @@ abstract class SqlCypherCompiler(
             (expression is Expression.Property && expression.subject is Expression.Parameter)
 
         /**
+         * The kind of [written], compiled as [value], where the statement makes it ([Value.Json.known]) or gives it, written or
+         * bound to a parameter or a parameter's key ([given]). Null where it is left open, or null.
+         */
+        private fun givenKindOf(written: Expression, value: Value.Json): Value.Known? =
+            value.known ?: when (val given = if (givenAsWritten(written)) given(written) else null) {
+                is List<*> -> Value.Known.LIST
+                is Map<*, *> -> Value.Known.MAP
+                is Double, is Float -> Value.Known.FLOAT
+                is Number -> Value.Known.INTEGER
+                else -> Value.Known.of(given)
+            }
+
+        /**
+         * Whether [expression] is a value of the kind [givenKindOf] reads that is never null where that kind is known: one written
+         * or given, a list or a map written, or a negation or arithmetic of such. A function, a CASE or a variable may give null,
+         * which Neo4j takes where it fails a value of a kind it doesn't take only as the statement runs.
+         */
+        private fun neverNull(expression: Expression): Boolean = givenAsWritten(expression) ||
+            expression is Expression.ListLiteral || expression is Expression.MapLiteral ||
+            expression is Expression.Unary && expression.operator == Expression.Unary.Operator.NEGATE && neverNull(expression.operand) ||
+            expression is Expression.Binary && expression.operator in ARITHMETIC && neverNull(expression.left) && neverNull(expression.right)
+
+        /**
+         * Refuses [function], one of [NUMBER_ARGUMENTS], where an argument it takes as a number, compiled as [arguments], is of
+         * another kind the statement knows, as Neo4j refuses it when it plans the statement, in a read as in a write, where the
+         * SQL stores gave null (drivine-cypher-spec#607): a node, a relationship, a path or a list of them, a truth value a
+         * condition makes, a temporal value a temporal function makes, or a text, a truth value, a list or a map that is never
+         * null ([neverNull]), but for a parameter's key. One whose kind is left open, as a CASE's, a variable's or a property's, and
+         * one a parameter's key gives, are compiled as before, as is null written.
+         */
+        private fun numberArguments(function: Expression.Function, arguments: List<Value>) {
+            val name = function.name.lowercase()
+            if (name !in NUMBER_ARGUMENTS) return
+            val takes = if (name == "atan2" || name == "round" && arguments.size > 1) "numbers" else "a number"
+            function.arguments.zip(arguments).take(2).forEach { (written, value) ->
+                val noun = when (value) {
+                    is Value.Node -> "a node"
+                    is Value.Relationship -> "a relationship"
+                    is Value.Path -> "a path"
+                    is Value.Entities -> "a list"
+                    is Value.Bool -> "a truth value"
+                    is Value.Json -> when {
+                        truthTyped(value) -> "a truth value"
+                        value.temporal != null && written is Expression.Function && Temporal.ofFunction(written.name.lowercase().substringBefore('.')) != null ->
+                            TEMPORAL_NOUNS.getValue(value.temporal).replaceFirstChar(Char::lowercase)
+                        // Neo4j types a parameter's key only as a row reads it, and fails it as it runs, not as it plans: compiled as before.
+                        written is Expression.Property -> null
+                        else -> givenKindOf(written, value)?.takeIf { it != Value.Known.INTEGER && it != Value.Known.FLOAT && neverNull(written) }?.noun
+                    }
+                }
+                if (noun != null) throw CompilerException("${function.name}() takes $takes, not $noun, as in Neo4j.")
+            }
+        }
+
+        /**
          * Whether the statement makes [value], compiled from [expression], an integer: known as one ([Value.Json.known]), a whole
          * number it is given, or a count (`count()`, `count(*)`, `COUNT { … }`) or a size. Two such values compare as the store compares any two values, which is
          * exact for integers, where a store compares other numbers by keys of their own (see Oracle's [numberKeys]).
@@ -10158,6 +10255,7 @@ abstract class SqlCypherCompiler(
             }
             fun one(): Value = arguments.singleOrNull() ?: throw CompilerException("${function.name}() takes one argument.")
             val distinct = if (function.distinct) "DISTINCT " else ""
+            numberArguments(function, arguments)
             return when (val name = function.name.lowercase()) {
                 "properties" -> when (val subject = one()) {
                     is Value.Node -> json(subject)
@@ -10319,9 +10417,16 @@ abstract class SqlCypherCompiler(
                         else -> one().let { Value.Json(scalar(float(roundWhole(number(comparable(json(value))))))) }
                     }
                 } }, tested = ROUND_TESTED)
-                "floor", "ceil" -> numericTested(function, arguments, scope, Value.Json(scalar(float("${name.uppercase()}(${number(comparable(json(one())))})"))))
-                in MATH_FUNCTIONS -> numericTested(function, arguments, scope, Value.Json(scalar(math(name, listOf(number(comparable(json(one()))))))))
-                "atan2" -> if (arguments.size == 2) numericTested(function, arguments, scope, Value.Json(scalar(math(name, arguments.map { number(comparable(json(it))) }))))
+                // NaN and the infinities are kept, or made what Java's Math makes them, as Neo4j gives them (#628).
+                "floor", "ceil" -> numericTested(function, arguments, scope, Value.Json(nonFiniteKept(comparable(json(one())), NonFiniteResults.OF.getValue(name)) { x ->
+                    scalar(float("${name.uppercase()}(${number(x)})"))
+                }))
+                in MATH_FUNCTIONS -> numericTested(function, arguments, scope, Value.Json(nonFiniteKept(comparable(json(one())), NonFiniteResults.OF.getValue(name)) { x ->
+                    scalar(math(name, listOf(number(x))))
+                }))
+                "atan2" -> if (arguments.size == 2) numericTested(function, arguments, scope, Value.Json(
+                    atan2Kept(comparable(json(arguments[0])), comparable(json(arguments[1]))) { y, x -> scalar(math(name, listOf(number(y), number(x)))) }
+                ))
                     else throw CompilerException("atan2() takes two numbers.")
                 // Java's constants, which Neo4j gives, written as the floats they are.
                 "e", "pi" -> if (arguments.isEmpty()) Value.Json(literalJson(if (name == "e") kotlin.math.E else kotlin.math.PI))
@@ -10408,8 +10513,9 @@ abstract class SqlCypherCompiler(
                     markedCostly(tagged(Temporal.DURATION, between))
                 }
                 else -> {
-                    // A function the store has no SQL for is named before its arguments are counted.
-                    if (function(name, "NULL") == null) unsupported("The function ${function.name}()")
+                    // A function the store has no SQL for is named before its arguments are counted: asked of a value that is no
+                    // text, which reads no text and so names no function of the store's, nor tells the store it is called (#650).
+                    if (function(name, "NULL", mayBeText = false) == null) unsupported("The function ${function.name}()")
                     if (name == "tointeger" || name == "tofloat") conversionOfEntity(function, one())
                     if (name == "tointeger") integerOfList(function, one(), scope)?.let { return it }
                     if (name == "tostring") textOfList(function, one(), scope)?.let { return it }
@@ -11604,6 +11710,12 @@ abstract class SqlCypherCompiler(
         /** The functions whose value, null aside, is a float, whatever they are given, as Neo4j types them: see [Value.Json.known]. */
         val FLOAT_FUNCTIONS = MATH_FUNCTIONS + setOf("tofloat", "tofloatornull", "round", "floor", "ceil", "atan2", "e", "pi", "rand")
 
+        /**
+         * The functions that take numbers alone, as Neo4j types them, and refuse a value of another kind the statement knows
+         * ([numberArguments]): `round()`'s first two arguments, its mode aside, and each of the others'.
+         */
+        val NUMBER_ARGUMENTS = MATH_FUNCTIONS + setOf("abs", "sign", "round", "floor", "ceil", "atan2")
+
         /** The functions whose value is a number, or null: no temporal value, which `temporalRefused` need not test for. */
         val NUMBER_FUNCTIONS = FLOAT_FUNCTIONS + setOf("count", "size", "length", "tointeger", "tointegerornull", "abs", "sign", "timestamp")
 
@@ -11656,9 +11768,14 @@ abstract class SqlCypherCompiler(
 
         /**
          * The functions whose value, null aside, is no infinity, whatever they are given: no float, or a float [math] works out, which
-         * fails where it is not finite, as SQLite's does. See [worksOutNaN].
+         * fails where it is not finite, as SQLite's does, of a number that is not one it keeps an infinity of ([NonFiniteResults]).
+         * See [worksOutNaN].
          */
-        val FINITE_FUNCTIONS = FLAT_FUNCTIONS - setOf("sum", "avg", "tofloat", "round", "floor", "ceil") + "collect"
+        val FINITE_FUNCTIONS = FLAT_FUNCTIONS - setOf("sum", "avg", "tofloat", "round") -
+            NonFiniteResults.OF.filterValues { it.infinity.isInfinite() || it.negativeInfinity.isInfinite() }.keys + "collect"
+
+        /** The functions of one number that make NaN of an infinity, as `sqrt(-Infinity)` and `sin(Infinity)` do: see [worksOutNaN]. */
+        val NAN_OF_INFINITY = NonFiniteResults.OF.filterValues { it.infinity.isNaN() || it.negativeInfinity.isNaN() }.keys
 
         /** The functions whose value, null aside, is no number: a text, a list or a temporal value. See [worksOutNaN]. */
         val NO_NUMBER_FUNCTIONS = TEXT_FUNCTIONS + setOf("collect", "keys", "labels", "nodes", "relationships", "range", "split")
@@ -11985,7 +12102,8 @@ abstract class SqlCypherCompiler(
          * Whether [query], with its parameters' values [parameters], given no NaN or infinity, may work NaN out of an infinity it
          * reads, where the store holds infinities (drivine4j#668), as [worksOutNonFinite] does not find: it adds or subtracts two
          * values that may be infinities, as `∞ - ∞` is; multiplies one by a value not given as a finite number other than 0, as
-         * `∞ * 0` is; takes `%` of one, as `∞ % 2` is; or sums or averages them, as a group that holds both infinities is.
+         * `∞ * 0` is; takes `%` of one, as `∞ % 2` is; sums or averages them, as a group that holds both infinities is; or takes a
+         * function of one that makes NaN of it ([NAN_OF_INFINITY]), as `sqrt(-∞)` and `sin(∞)` do (#628).
          *
          * A value may be an infinity unless its form says it is none: a literal or a parameter given finite, a value that is no
          * number, a function whose value is none ([FINITE_FUNCTIONS]), or a variable bound only to such values, as the statement
@@ -12056,7 +12174,8 @@ abstract class SqlCypherCompiler(
             var found = false
             Texts(mutableSetOf()) { expression ->
                 found = found || when {
-                    expression is Expression.Function -> expression.name.lowercase() in setOf("sum", "avg") && expression.arguments.any(::infinite)
+                    expression is Expression.Function ->
+                        expression.name.lowercase().let { it in setOf("sum", "avg") || it in NAN_OF_INFINITY } && expression.arguments.any(::infinite)
                     expression !is Expression.Binary -> false
                     expression.operator == Operator.ADD || expression.operator == Operator.SUBTRACT -> infinite(expression.left) && infinite(expression.right)
                     expression.operator == Operator.MULTIPLY ->
@@ -12409,5 +12528,28 @@ abstract class SqlCypherCompiler(
         is Value.Node -> listOf(nid, labels, props, stamp)
         is Value.Relationship -> listOf(eid, src, dst, type, props)
         is Value.Path -> listOf(nids, eids)
+    }
+}
+
+/** What a function of one number gives for NaN, an infinity and a negative one: see [SqlCypherCompiler.nonFiniteKept]. */
+data class NonFiniteResults(val nan: Double, val infinity: Double, val negativeInfinity: Double) {
+    internal companion object {
+        /**
+         * What `floor()`, `ceil()` and each function of one number [SqlCypherCompiler.math] works out give for NaN, an infinity
+         * and a negative one, as Java's `Math` gives them, and Neo4j 2026.10.1 does.
+         */
+        val OF: Map<String, NonFiniteResults> = run {
+            val nan = Double.NaN
+            val infinity = Double.POSITIVE_INFINITY
+            val kept = NonFiniteResults(nan, infinity, -infinity)
+            val none = NonFiniteResults(nan, nan, nan)
+            mapOf(
+                "floor" to kept, "ceil" to kept, "degrees" to kept, "radians" to kept,
+                "exp" to NonFiniteResults(nan, infinity, 0.0),
+                "log" to NonFiniteResults(nan, infinity, nan), "log10" to NonFiniteResults(nan, infinity, nan), "sqrt" to NonFiniteResults(nan, infinity, nan),
+                "sin" to none, "cos" to none, "tan" to none, "cot" to none, "asin" to none, "acos" to none, "haversin" to none,
+                "atan" to NonFiniteResults(nan, kotlin.math.PI / 2, -kotlin.math.PI / 2),
+            )
+        }
     }
 }

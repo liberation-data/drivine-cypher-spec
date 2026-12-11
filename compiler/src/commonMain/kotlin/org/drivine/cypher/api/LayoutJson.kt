@@ -16,6 +16,7 @@ import org.drivine.cypher.store.ddl.PostgresDdl
 import org.drivine.cypher.store.ddl.SqliteDdl
 import org.drivine.cypher.store.marker.StoreLayout
 import org.drivine.cypher.store.migrate.LayoutMigration
+import org.drivine.cypher.store.migrate.LayoutRepair
 
 /**
  * The store layout's questions for a host with no Kotlin types, asked of the JSON entry ([CompileJson]) as a request
@@ -64,6 +65,11 @@ import org.drivine.cypher.store.migrate.LayoutMigration
  *   "born", "change": "temporal"}, …], "invalid": [{"property": …, "kind": …, "value": <its JSON text>, "message": …}, …]}`;
  *   a row to write where `changed`. Declarations that give one label's property two kinds are an error, with
  *   [LayoutMigration.refusal]'s message. See `migrate.yaml`.
+ * - `{"repairRow": "<a row's JSON text>", "store": …, "labels": […], "declarations": […]}`: [LayoutRepair.repair] of a node's or
+ *   relationship's properties in a graph already of layout 2, which a client of layout 1 may have written to after its stamp
+ *   (liberation-data/drivine-cypher-spec#623): what layout 2 wrote kept, what layout 1 wrote re-encoded as the migration
+ *   would. Asked and answered as `rewrite` is; a row layout 2 wrote is answered unchanged, `changed` false. See
+ *   `migrate.yaml`'s `repairs`.
  * - `{"expand": "<a statement of store.yaml's>"}`: [GeneratedFunctions.expand], each marker of a generated function in it
  *   (`<TemporalArithmeticFunction.postgres(drivine)>`) written out as the module makes it, as a runner of `store.yaml` reads
  *   the statements it compares. Answered `{"text": "…"}`.
@@ -72,7 +78,7 @@ import org.drivine.cypher.store.migrate.LayoutMigration
 internal object LayoutJson {
 
     /** The request kinds this answers, each the key a request gives in place of `cypher`. */
-    val KINDS = listOf("read", "temporalKey", "layout", "expand", "write", "rewrite")
+    val KINDS = listOf("read", "temporalKey", "layout", "expand", "write", "rewrite", "repairRow")
 
     /** The answer to [tree], a request that gives one of [KINDS]. */
     fun answer(tree: ObjectNode): String = try {
@@ -81,7 +87,8 @@ internal object LayoutJson {
             tree.has("temporalKey") -> temporalKey(tree["temporalKey"])
             tree.has("expand") -> expand(tree["expand"])
             tree.has("write") -> write(tree["write"], tree["store"])
-            tree.has("rewrite") -> rewrite(tree)
+            tree.has("rewrite") -> row(tree, "rewrite", LayoutMigration::rewrite)
+            tree.has("repairRow") -> row(tree, "repairRow", LayoutRepair::repair)
             else -> layout(tree["layout"])
         }
     } catch (e: Exception) {
@@ -115,26 +122,31 @@ internal object LayoutJson {
         return "{\"value\":${StoreValues.text(value, of)}}"
     }
 
-    private fun rewrite(tree: ObjectNode): String {
-        val props = tree["rewrite"]?.takeIf { it.isTextual }?.textValue()
-            ?: throw IllegalArgumentException("A rewrite request gives the row as its JSON text.")
-        val named = tree["store"]?.textValue() ?: throw IllegalArgumentException("A rewrite request gives the store: $STORES.")
-        val store = Store.of(named) ?: throw IllegalArgumentException("A rewrite request gives the store as $STORES, not $named.")
-        val labels = (tree["labels"] as? ArrayNode ?: throw IllegalArgumentException("A rewrite request gives the labels as a list."))
-            .map { it.textValue() ?: throw IllegalArgumentException("A rewrite request's label is a text.") }
+    /** A `rewrite` or `repairRow` request, [request], answered by [answer] of its row, store, labels and declarations. */
+    private fun row(
+        tree: ObjectNode,
+        request: String,
+        answer: (String, Store, List<String>, List<LayoutMigration.Declaration>) -> LayoutMigration.Rewrite,
+    ): String {
+        val props = tree[request]?.takeIf { it.isTextual }?.textValue()
+            ?: throw IllegalArgumentException("A $request request gives the row as its JSON text.")
+        val named = tree["store"]?.textValue() ?: throw IllegalArgumentException("A $request request gives the store: $STORES.")
+        val store = Store.of(named) ?: throw IllegalArgumentException("A $request request gives the store as $STORES, not $named.")
+        val labels = (tree["labels"] as? ArrayNode ?: throw IllegalArgumentException("A $request request gives the labels as a list."))
+            .map { it.textValue() ?: throw IllegalArgumentException("A $request request's label is a text.") }
         val declarations = when (val given = tree["declarations"]?.takeUnless { it.isNull }) {
             null -> emptyList()
             is ArrayNode -> given.map { row ->
-                fun text(key: String) = row[key]?.textValue() ?: throw IllegalArgumentException("A rewrite request's declaration gives its $key as a text.")
+                fun text(key: String) = row[key]?.textValue() ?: throw IllegalArgumentException("A $request request's declaration gives its $key as a text.")
                 val word = text("kind")
                 val kind = LayoutMigration.Kind.of(word)
                     ?: throw IllegalArgumentException("No kind $word to declare: ${LayoutMigration.Kind.entries.joinToString { it.word }}.")
                 LayoutMigration.Declaration(text("label"), text("property"), kind)
             }
-            else -> throw IllegalArgumentException("A rewrite request gives the declarations as a list.")
+            else -> throw IllegalArgumentException("A $request request gives the declarations as a list.")
         }
         LayoutMigration.refusal(declarations)?.let { throw IllegalArgumentException(it) }
-        val done = LayoutMigration.rewrite(props, store, labels, declarations)
+        val done = answer(props, store, labels, declarations)
         fun json(value: Any?) = CypherJson.writeValueAsString(CypherJson.valueToTree(value))
         val changes = done.changes.joinToString(",", "[", "]") { "{\"property\":${json(it.property)},\"change\":${json(it.change.word)}}" }
         val invalid = done.invalid.joinToString(",", "[", "]") {
