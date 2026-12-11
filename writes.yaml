@@ -4089,7 +4089,7 @@ cases:
     description: "Neo4j fails head() and last() of a text, a number, a truth value, a map or a temporal value as the statement runs. A statement that fails leaves the node as it was, which is read back for. Compiler 0.61.0 and before gave null there on SQLite, and the value itself on Postgres and Oracle, and a SET wrote it (#660). Of a list, and of null, each is read as before."
     steps:
       - only: [neo4j, sql]
-        cypher: "CREATE (:CyWrite {vs: 'a', ls: ['a', 'b'], vb: true, vn: 3, z: 'kept'})"
+        cypher: "CREATE (:CyWrite {vs: 'a', ls: ['a', 'b'], vb: true, vn: 3, vd: date('2020-01-02'), z: 'kept'})"
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = head(n.vs)"
         error: true
@@ -4122,6 +4122,12 @@ cases:
         rows: [["a", ["a", "b"], "kept"]]
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) CREATE (:CyWrite {v: head(n.vs)})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"
+        rows: [["a", ["a", "b"], "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = last(n.vd)"
         error: true
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.z]"

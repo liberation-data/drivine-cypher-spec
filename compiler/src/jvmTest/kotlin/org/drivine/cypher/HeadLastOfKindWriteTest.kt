@@ -50,6 +50,36 @@ class HeadLastOfKindWriteTest {
     }
 
     @Test
+    fun `of an aggregate, which the guard of the rows read can't test, it fails as it runs, and an aggregate list is read`() {
+        for ((cypher, named) in listOf("head(max(n.vs))" to "head() of a text", "last(min(n.d))" to "last() of a temporal value")) {
+            val (gave, left) = written("MATCH (n:T) SET n.z = $cypher")
+            assertTrue("take a list, as in Neo4j, not $named" in gave, "$cypher: $gave")
+            assertEquals(kept, left, cypher)
+        }
+        assertEquals("[]" to """[["a","a"]]""", written("MATCH (n:T) SET n.z = head(max(n.ls))"))
+        assertEquals("[]" to """[["a","a"]]""", written("MATCH (n:T) SET n.z = head(collect(n.vs))"))
+    }
+
+    @Test
+    fun `a parameter, an entry of one, or a bulk write's row that is no list fails, as Neo4j fails it as it runs, and a list is read`() {
+        fun given(cypher: String, parameters: Map<String, Any?>) = SqliteStore().use { store ->
+            store.run(seed)
+            store.run(cypher, parameters) to store.run(left).replace(" ", "")
+        }
+        for ((cypher, parameters) in listOf(
+            "MATCH (n:T) SET n.z = head(\$s)" to mapOf("s" to "a"), "MATCH (n:T) SET n.z = last(\$s)" to mapOf("s" to 3),
+            "MATCH (n:T) SET n.z = head(\$m.s)" to mapOf("m" to mapOf("s" to "a")),
+            "UNWIND \$rows AS r MATCH (n:T) SET n.z = head(r.s)" to mapOf("rows" to listOf(mapOf("s" to "a"))),
+        )) {
+            val (gave, left) = given(cypher, parameters)
+            assertTrue(gave.startsWith("fails: "), "$cypher: $gave")
+            assertEquals(kept, left, cypher)
+        }
+        assertEquals("[]" to """[["a","q"]]""", given("MATCH (n:T) SET n.z = head(\$m.s)", mapOf("m" to mapOf("s" to listOf("q")))))
+        assertEquals("[]" to """[["a","q"]]""", given("UNWIND \$rows AS r MATCH (n:T) SET n.z = last(r.s)", mapOf("rows" to listOf(mapOf("s" to listOf("q"))))))
+    }
+
+    @Test
     fun `a list, null, and any value where the statement only reads, are read as before`() {
         assertEquals("""[["a","a"]]""", SqliteStore().use { it.run(seed); it.run("MATCH (n:T) SET n.z = head(n.ls)"); it.run(left).replace(" ", "") })
         assertEquals("""[["a","b"]]""", SqliteStore().use { it.run(seed); it.run("MATCH (n:T) SET n.z = last(n.ls)"); it.run(left).replace(" ", "") })
