@@ -51,6 +51,18 @@ class NonFinitePowerTest {
     }
 
     @Test
+    fun `an infinity to a whole number past 2^53 is to an even one, as the double it is read as`() {
+        // 2^53 + 1, odd as an integer, is 2^53 as a double, as Java's pow reads it: so -∞ to it is +∞, as to any double past 2^53.
+        assertEquals(
+            "[[9e999,9e999,9e999,-9e999,-9e999,0.0]]",
+            run(
+                "RETURN [\$m ^ 9007199254740993, \$m ^ \$p, \$m ^ 1e300, \$m ^ 9007199254740991, \$m ^ 3, \$m ^ \$q]",
+                mapOf("m" to Double.NEGATIVE_INFINITY, "p" to 9007199254740993L, "q" to Long.MIN_VALUE),
+            ),
+        )
+    }
+
+    @Test
     fun `a power of finite numbers and of null is as before`() {
         assertEquals("[[8.0,0.25,1.0,null,null,null]]", run("RETURN [2 ^ 3, 2 ^ -2, 5 ^ 0, 2 ^ null, null ^ 2, \$i ^ null]", mapOf("i" to Double.POSITIVE_INFINITY)))
     }

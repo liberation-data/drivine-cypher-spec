@@ -2401,8 +2401,9 @@ abstract class SqlCypherCompiler(
      * `x ^ y` of the JSON values [x] and [y]: [finite] of them, or, where one is NaN or an infinity and the other a number, what
      * Java's `Math.pow` gives, as Neo4j does (liberation-data/drivine-cypher-spec#647): 1.0 to the power 0, NaN or not; else NaN
      * where either is NaN; to an infinity, NaN where [x] is 1 or -1, and else an infinity or 0 as [x] is past 1 or within it;
-     * and of an infinity, an infinity or 0 by the sign of [y], negative where [x] is the negative one and [y] a whole odd number.
-     * Neither store's `power` gives these: SQLite's and Postgres's give 1.0 for `1 ^ ∞`, and Oracle's reads a `NUMBER`.
+     * and of an infinity, an infinity or 0 by the sign of [y], negative where [x] is the negative one and [y] a whole odd number,
+     * as a double reads it, so none past 2^53. Neither store's `power` gives these: SQLite's and Postgres's give 1.0 for `1 ^ ∞`,
+     * and Oracle's reads a `NUMBER`.
      */
     private fun powerKept(x: String, y: String, finite: (String, String) -> String): String =
         if (!nonFiniteHeld) finite(x, y) else shared(x, y) { (a, b) ->
@@ -2410,7 +2411,8 @@ abstract class SqlCypherCompiler(
                 val infinity = floatJson(Double.POSITIVE_INFINITY)
                 val zero = floatJson(0.0)
                 fun toInfinity(positive: String, negative: String) = "CASE $ny WHEN 'Infinity' THEN $positive ELSE $negative END"
-                val odd = "ABS($exponent - 2 * FLOOR($exponent / 2)) = 1"
+                // Past 2^53 a whole number read as a double, as Java's pow reads it, is even, though the integer, read exactly here, is odd.
+                val odd = "$exponent > -9007199254740992 AND $exponent < 9007199254740992 AND ABS($exponent - 2 * FLOOR($exponent / 2)) = 1"
                 "CASE WHEN ($nx IS NULL AND $ny IS NULL) OR ($nx IS NULL AND $base IS NULL) OR ($ny IS NULL AND $exponent IS NULL) " +
                     "THEN ${finite(a, b)} WHEN $ny IS NULL AND $exponent = 0 THEN ${floatJson(1.0)} " +
                     "WHEN $nx = 'NaN' OR $ny = 'NaN' THEN ${floatJson(Double.NaN)} " +
