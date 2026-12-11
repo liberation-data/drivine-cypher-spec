@@ -79,7 +79,8 @@ internal object MigrateJson {
         return MigrationRequest(declarationsOf(node["declarations"]), batch.toInt(), flag("dryRun"), flag("keepInvalid"))
     }
 
-    private fun outcomeOf(node: JsonNode): MigrationOutcome = when (val type = node["type"]?.textValue()) {
+    /** An outcome as a host gives it back: see the object. */
+    internal fun outcomeOf(node: JsonNode): MigrationOutcome = when (val type = node["type"]?.textValue()) {
         "rows" -> MigrationOutcome.Rows(PlanJson.plain(node["rows"] ?: throw IllegalArgumentException("A rows outcome gives its rows.")) as? List<*>
             ?: throw IllegalArgumentException("A rows outcome gives its rows as a list."))
         "ran" -> MigrationOutcome.Ran
@@ -92,7 +93,8 @@ internal object MigrateJson {
         is MigrationStep.Done -> mapOf("done" to step.report.toMap())
     }
 
-    private fun action(action: MigrationAction): Map<String, Any?> = when (action) {
+    /** An action as a host is given it: see the object. */
+    internal fun action(action: MigrationAction): Map<String, Any?> = when (action) {
         is MigrationAction.Query -> linkedMapOf("type" to "query", "statement" to action.statement, "parameters" to action.parameters, "purpose" to action.purpose)
         is MigrationAction.Execute -> linkedMapOf("type" to "execute", "statement" to action.statement, "parameters" to action.parameters, "purpose" to action.purpose)
         is MigrationAction.Transaction -> linkedMapOf("type" to "transaction", "statements" to action.statements.map(::action))

@@ -639,6 +639,14 @@ of its own, so the three libraries read rows, key a temporal value and judge a g
   "message"}`. `LayoutMigrator` on the JVM. The spec's README, "The migration's run", says what each step does and what
   the host owes it.
 
+- **`repair`** runs a repair of a graph already of layout 2 (#623) a round at a time, as `migrate` runs a migration, asked
+  and answered alike: `{"repair": {"store": "sqlite", "graph": "g", "start": {"declarations": […], "batchSize": 1000,
+  "dryRun": false}}}`, then `"resume"` with the state and the outcomes. Its actions are queries and transactions of
+  executes, and it ends with a migration's report, `repaired`, `dryRun`, `empty`, `refused` or `failed`. A command of its
+  own beside `migrate`: it changes no layout, keeps no checkpoint and takes no lock, so it runs while the graph is in use,
+  and writes a row only where it still holds what was read. `LayoutRepairer` on the JVM. The spec's README, "The repair's
+  run", says how it runs, and `migrate.yaml`'s `repairStatements` pins its statements.
+
 - **`bulkStatements`** gives the statements of a bulk import into a Postgres graph (#435), by the names `bulk.yaml` pins:
   `{"bulkStatements": {"store": "postgres", "graph": "g", "nodes": [{"label", "key"}, …], "relationships": [{"from":
   {"label", "key"}, "to": {"label", "key"}}, …], "maintenanceMegabytes": 1024}}` (`nodes` and `relationships` may be left

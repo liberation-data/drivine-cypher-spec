@@ -147,7 +147,7 @@ class LayoutJsonTest {
             "{\"repairRow\": \"{}\", \"store\": \"sqlite\", \"labels\": [], \"declarations\": [{\"label\": \"A\", \"kind\": \"date\"}]}" to "A repairRow request's declaration gives its property as a text.",
             "{\"repairRow\": \"{}\", \"store\": \"sqlite\", \"labels\": [], \"declarations\": [{\"label\": \"A\", \"property\": \"p\", \"kind\": \"date\"}, {\"label\": \"A\", \"property\": \"p\", \"kind\": \"float\"}]}" to "The property p of A is declared date and float: declare one kind.",
             "{\"repairRow\": \"[1]\", \"store\": \"sqlite\", \"labels\": []}" to "A row's properties are a JSON object, not [1].",
-            "{\"read\": \"1\", \"cypher\": \"RETURN 1\"}" to "A request gives one of cypher, search, searchIndex, vector, settings, fragment, read, temporalKey, layout, expand, write, rewrite, repairRow, storeStatements, schemaPlan, idSql, migrate and bulkStatements.",
+            "{\"read\": \"1\", \"cypher\": \"RETURN 1\"}" to "A request gives one of cypher, search, searchIndex, vector, settings, fragment, read, temporalKey, layout, expand, write, rewrite, repairRow, storeStatements, schemaPlan, idSql, migrate, repair and bulkStatements.",
         )) {
             assertEquals(message, answer(request)["error"]?.textValue(), request)
         }
