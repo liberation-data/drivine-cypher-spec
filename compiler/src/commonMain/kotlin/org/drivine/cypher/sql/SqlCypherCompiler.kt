@@ -1016,6 +1016,9 @@ abstract class SqlCypherCompiler(
     /** The kind of the JSON [json]: `number`, `string`, `boolean`, `array`, `object` or `null`, as text. */
     protected abstract fun typeOf(json: String): String
 
+    /** Whether [json]'s [typeOf] is one of [kinds]: see Oracle's. */
+    protected open fun typeIn(json: String, kinds: List<String>): String = "${typeOf(json)} IN (${kinds.joinToString { "'$it'" }})"
+
     /** Whether the JSON [json] is null, or JSON's null: no value, as on a graph engine. */
     protected abstract fun isJsonNull(json: String): String
 
@@ -8302,7 +8305,7 @@ abstract class SqlCypherCompiler(
                     // A tag beside a truth value or a map too: Neo4j fails `n.d + true` and `n.d + {a: 1}` as it runs (22N01), where the
                     // generic sum gave null and a SET removed the property (liberation-data/drivine-cypher-spec#665).
                     listOf(0 to 1, 1 to 0).filter { (i, _) -> tested[i] }.joinToString(" OR ") { (i, j) ->
-                        "(${tag[i]} AND (${tag[j]} OR ${typeOf(listOf(u, v)[j])} IN ('number', 'boolean', 'object')))"
+                        "(${tag[i]} AND (${tag[j]} OR ${typeIn(listOf(u, v)[j], SUMMED_BESIDE_TAG)}))"
                     }
                 } else {
                     tag.filterIndexed { i, _ -> open[i] }.joinToString(" OR ")
@@ -11477,6 +11480,8 @@ abstract class SqlCypherCompiler(
         const val COMPUTED_BACKREFERENCE = "A regular expression worked out as the statement runs writes a backreference, which the SQL stores answer as Java does only in a pattern the statement gives, written or bound:"
 
         /** Why `+`, `-`, `*` or `/` of a temporal value whose kind the statement doesn't know fails as it runs: see `temporalRefused`. */
+        /** The kinds beside which `+` of a tag is no sum Cypher has, but a number, which a duration is scaled by elsewhere (#665). */
+        private val SUMMED_BESIDE_TAG = listOf("number", "boolean", "object")
         const val TEMPORAL_ARITHMETIC = "Arithmetic on a temporal value read from the store, of a kind the statement doesn't know, isn't compiled to SQL yet (drivine4j#418):"
 
         /** What an index or a key of another kind than its subject takes fails with as it runs in a statement that writes, before the subject's kind and the key's (#493): see indexFailing. */
