@@ -7641,7 +7641,7 @@ abstract class SqlCypherCompiler(
         /**
          * [worked], [temporalBinary]'s `+` or `-` of [binary]'s [left] and [right], one a temporal value the statement makes and the
          * other of a kind only the row tells: in a statement that writes, failing as it runs where the other is of a kind Neo4j
-         * has no such arithmetic of, and not null, as Neo4j fails it (22N01), where the SQL gave null and a SET removed the
+         * has no such arithmetic of, and neither side is null, as Neo4j fails it (22N01), where the SQL gave null and a SET removed the
          * property (liberation-data/drivine-cypher-spec#608):
          * - `-` of an instant or a duration the statement makes and a value that is no duration (`date() - n.d` of a date,
          *   `duration('P1D') - n.d`, "expected DURATION, but was DATE"), and of a value that is no temporal value and a duration
@@ -7656,7 +7656,7 @@ abstract class SqlCypherCompiler(
             val (l, r) = listOf(left, right).map { (it as? Value.Json)?.temporal }
             if ((l == null) == (r == null)) return worked
             val known = l ?: r!!
-            val (other, written) = if (l != null) right to binary.right else left to binary.left
+            val (made, other, written) = if (l != null) Triple(left, right, binary.right) else Triple(right, left, binary.left)
             if (tagFree(other, written)) return worked
             val y = comparable(json(other))
             val tag = tagKind(y)
@@ -7669,7 +7669,8 @@ abstract class SqlCypherCompiler(
                 Operator.ADD -> (if (known.instant) "($duration OR $textOrList)" else "($tag IS NOT NULL OR $textOrList)") to TEMPORAL_SUM
                 else -> return worked
             }
-            val test = truly("NOT ${isJsonNull(y)} AND ${untrue(taken)}")
+            // Beside null, null, as in Neo4j: the side made temporal is null as it runs too (`date(n.missing) - n.d`, `[date(), null][1]`).
+            val test = truly("NOT ${isJsonNull(comparable(json(made)))} AND NOT ${isJsonNull(y)} AND ${untrue(taken)}")
             val named = "'a ' || CASE WHEN $tag IS NOT NULL THEN $tag ELSE ${kindNoun(y)} END"
             fun guarded(sql: String) = "CASE WHEN $test THEN ${failed(failureOf(message, named, y))} ELSE $sql END"
             // A sum around it may read it in flight ([inFlight]): that is guarded too where the test fails as it runs, not gathered.
@@ -7691,10 +7692,11 @@ abstract class SqlCypherCompiler(
          * - `+` or `-` of a temporal value and a number ([givenKind]), and `+` of two instants.
          * Compiled as before ([temporalBinary]): a duration added to or taken from an instant or a duration, a duration scaled by
          * a number, a temporal value put together with a text or a list, and a side of kind left open, which [temporalRowTested]
-         * tests in a statement that writes.
+         * tests in a statement that writes. A temporal value beside a null in a `coalesce()`, a `CASE` or a list
+         * ([Value.Json.anyTyped]), which Neo4j types as any value, is of kind left open too: `coalesce(null, date()) - 1` plans.
          */
         private fun temporalOfKind(binary: Expression.Binary, left: Value, right: Value, scope: Map<String, Value>) {
-            val (l, r) = listOf(left, right).map { (it as? Value.Json)?.temporal }
+            val (l, r) = listOf(left, right).map { (it as? Value.Json)?.takeUnless { json -> json.anyTyped }?.temporal }
             if (l == null && r == null) return
             val symbol = NUMERIC_SYMBOLS[binary.operator] ?: "+"
             fun number(value: Value, written: Expression) = (givenKind(written, scope) ?: (value as? Value.Json)?.known)

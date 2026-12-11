@@ -178,4 +178,37 @@ class TemporalArithmeticOfKindTest {
         // A list put together with one is a list, in a statement that writes too (a property can't hold it, as in Neo4j).
         assertContains(written("MATCH (n:T) SET n.z = 'x' RETURN date('2024-01-01') + [n.i]").first, ",1]")
     }
+
+    @Test
+    fun `a temporal value beside a null Neo4j types as any value is of kind left open, not refused`() {
+        // Neo4j types a coalesce(), a CASE or a list with a null among them as any value (#451), so it plans each of these.
+        for (cypher in listOf(
+            "RETURN [date('2024-01-01'), null][1] + 1", "RETURN coalesce(null, date('2024-01-01')) - 1", "MATCH (n) RETURN n.d - coalesce(null, \$d)",
+            "RETURN CASE WHEN false THEN date('2024-01-01') ELSE null END % 2", "RETURN 2 / coalesce(duration('P1D'), null)",
+        )) {
+            compilers.forEach { it.compile(cypher, date) }
+        }
+        assertEquals("[null]", sqlite("RETURN [date('2024-01-01'), null][1] + 1"))
+    }
+
+    @Test
+    fun `a temporal value the statement makes that is null as it runs gives null beside any value, in a write too`() {
+        for (e in listOf("date(n.missing) - n.d", "date(n.missing) + n.i", "n.i - duration(n.missing)", "[date('2024-01-01'), null][1] - n.d")) {
+            assertEquals("[[null]]", written("MATCH (n:T) SET n.z = $e RETURN [n.z]").first, e)
+        }
+    }
+
+    @Test
+    fun `a value of an aggregate fails a write as it runs, and each compiler compiles the tests`() {
+        val (gave, left) = written("MATCH (n:T) WITH \$d - max(n.d) AS v MATCH (k:T) SET k.z = v")
+        assertTrue(gave.startsWith("fails: "), gave)
+        assertEquals("[\"kept\"]", left)
+        assertContains(written("MATCH (n:T) WITH \$d - max(n.du) AS v MATCH (k:T) SET k.z = v RETURN [k.z]").first, "2024-01-30")
+        for (cypher in listOf(
+            "MATCH (n:T) SET n.z = \$d - n.d", "MATCH (n:T) SET n.z = duration('P1D') + n.i", "MATCH (n:T) SET n.z = n.i - duration('P1D')",
+            "MATCH (n:T) SET n.z = (\$d - n.d) + duration('P1D')", "MATCH (n:T) WITH \$d - max(n.d) AS v MATCH (k:T) SET k.z = v",
+        )) {
+            compilers.forEach { it.compile(cypher, date) }
+        }
+    }
 }
