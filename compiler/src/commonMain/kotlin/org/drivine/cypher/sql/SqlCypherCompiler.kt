@@ -7644,11 +7644,11 @@ abstract class SqlCypherCompiler(
          * has no such arithmetic of, and not null, as Neo4j fails it (22N01), where the SQL gave null and a SET removed the
          * property (liberation-data/drivine-cypher-spec#608):
          * - `-` of an instant or a duration the statement makes and a value that is no duration (`date() - n.d` of a date,
-         *   `duration('P1D') - n.d`, "expected DURATION, but was DATE");
+         *   `duration('P1D') - n.d`, "expected DURATION, but was DATE"), and of a value that is no temporal value and a duration
+         *   the statement makes (`n.vi - duration('P1D')`, "Expected the value P1D to be of type INTEGER | FLOAT");
          * - `+` of an instant and a value that is no duration, text or list (`date() + n.i`, "expected STRING, DURATION or LIST,
          *   but was INTEGER"), and of a duration and one that is no temporal value, text or list, either side.
-         * A row-told side less a duration the statement makes, and `-` with an instant on the right, which [temporalOfKind]
-         * refuses, are not tested here. Gathered as [kindTested] gathers a test. Where the statement only reads, [worked] as it
+         * `-` with an instant on the right, which [temporalOfKind] refuses, is not tested here. Gathered as [kindTested] gathers a test. Where the statement only reads, [worked] as it
          * was: null (#453).
          */
         private fun temporalRowTested(binary: Expression.Binary, left: Value, right: Value, worked: Value): Value {
@@ -7664,7 +7664,8 @@ abstract class SqlCypherCompiler(
             val textOrList = "${typeOf(y)} IN ('string', 'array')"
             // What Cypher works out with [known]: a tag's kind is null where [y] is no tag, so it is read as [untrue].
             val (taken, message) = when (binary.operator) {
-                Operator.SUBTRACT -> if (l == null) return worked else duration to TEMPORAL_DIFFERENCE
+                // A duration the statement makes is taken from a temporal value alone (`n.vi - duration('P1D')` fails).
+                Operator.SUBTRACT -> (if (l != null) duration else if (r == Temporal.DURATION) "$tag IS NOT NULL" else return worked) to TEMPORAL_DIFFERENCE
                 Operator.ADD -> (if (known.instant) "($duration OR $textOrList)" else "($tag IS NOT NULL OR $textOrList)") to TEMPORAL_SUM
                 else -> return worked
             }
