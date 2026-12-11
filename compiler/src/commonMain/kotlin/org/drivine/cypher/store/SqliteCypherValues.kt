@@ -62,7 +62,7 @@ object SqliteCypherValues {
      */
     fun equal(a: JsonNode, b: JsonNode): Boolean = when {
         isNaN(a) || isNaN(b) -> false
-        a.isNumber && b.isNumber -> numberOrder(a, b) == 0
+        a.isNumber && b.isNumber -> numberOrder(a, b) == 0 || longMaxBesideTwo63(a, b) || longMaxBesideTwo63(b, a)
         a.isArray && b.isArray -> a.size() == b.size() && (0 until a.size()).all { equal(a[it]!!, b[it]!!) }
         a is ObjectNode && b is ObjectNode -> a.size() == b.size() && a.properties().all { (key, value) -> b.has(key) && equal(value, b[key]!!) }
         else -> a == b
@@ -258,6 +258,14 @@ object SqliteCypherValues {
         else -> doubleOrder(a.doubleValue(), b.doubleValue())
     }
 
+    /**
+     * Whether [n] is Long max and [x] the float 2^63, which Neo4j finds equal: it casts a float to a long to compare it with a whole
+     * number past 2^53, and the cast saturates, so 2^63, which no long is, is Long max (drivine-cypher-spec#595, #601). No other
+     * float past 2^53 is any whole number it isn't exactly, as Neo4j finds them; the two are still ordered apart ([numberOrder]).
+     */
+    private fun longMaxBesideTwo63(n: JsonNode, x: JsonNode): Boolean =
+        n.isIntegralNumber && !x.isIntegralNumber && n.bigIntegerValue() == LONG_MAX && x.doubleValue() == TWO_63
+
     /** [x] beside [y], neither NaN, as numbers: `-0.0` equal to `0.0`, where `compareTo` puts it first. */
     private fun doubleOrder(x: Double, y: Double): Int = if (x < y) -1 else if (x > y) 1 else 0
 
@@ -344,4 +352,7 @@ object SqliteCypherValues {
 
     private val LONG_MIN = BigInteger.fromLong(Long.MIN_VALUE)
     private val LONG_MAX = BigInteger.fromLong(Long.MAX_VALUE)
+
+    /** The float 2^63, one past Long max, which no long is. */
+    private const val TWO_63 = 9.223372036854775808E18
 }

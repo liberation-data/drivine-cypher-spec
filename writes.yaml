@@ -6893,34 +6893,28 @@ cases:
         rows: [8]
 
   - name: "Long max and the float 2^63, equal as Neo4j finds them"
-    description: "Neo4j casts a float to a long to compare it with an integer past 2^53, and the cast saturates: Long max is equal to the float 2^63, though no long is 2^63 (drivine-cypher-spec#595). Not on SQLite, whose host comparison finds the two unequal (drivine-cypher-spec#601). Under a range index Neo4j compares the two exactly, unlike its =, and finds only the one; Postgres and Oracle give the answer = gives, index or not."
+    description: "Neo4j casts a float to a long to compare it with an integer past 2^53, and the cast saturates: Long max is equal to the float 2^63, though no long is 2^63 (drivine-cypher-spec#595). Under a range index Neo4j compares the two exactly, unlike its =, and finds only the one; Postgres and Oracle give the answer = gives, index or not."
     steps:
       - cypher: "CREATE (:CyWrite {i: 5, k: $max}), (:CyWrite {i: 6, k: $maxf}), (:CyWrite {i: 9, k: $e19})"
         parameters: {max: 9223372036854775807, maxf: 9223372036854775808.0, e19: 1.0e19}
       - cypher: "MATCH (a:CyWrite), (b:CyWrite) WHERE a.i < b.i RETURN a.i, b.i, a.k = b.k, a.k IN [b.k] ORDER BY a.i, b.i"
-        except: [sqlite]
         rows: [[5, 6, true, true], [5, 9, false, false], [6, 9, false, false]]
       - cypher: "MATCH (n:CyWrite) WHERE n.k = $g RETURN n.i ORDER BY n.i"
         note: "= Long max given"
-        except: [sqlite]
         parameters: {g: 9223372036854775807}
         rows: [5, 6]
       - cypher: "MATCH (n:CyWrite) WHERE n.k = $g RETURN n.i ORDER BY n.i"
         note: "= the float 2^63 given"
-        except: [sqlite]
         parameters: {g: 9223372036854775808.0}
         rows: [5, 6]
       - cypher: "MATCH (n:CyWrite) WHERE n.k IN [9223372036854775807] RETURN n.i ORDER BY n.i"
         note: "IN a list written"
-        except: [sqlite]
         rows: [5, 6]
       - cypher: "MATCH (n:CyWrite) WHERE n.i = 6 WITH collect(n.k) AS ks MATCH (m:CyWrite) WHERE m.k IN ks RETURN m.i ORDER BY m.i"
         note: "IN a list a WITH of one row collects"
-        except: [sqlite]
         rows: [5, 6]
       - cypher: "UNWIND [9223372036854775807] AS k MATCH (n:CyWrite) WHERE n.k = k RETURN n.i ORDER BY n.i"
         note: "= a row unwound"
-        except: [sqlite]
         rows: [5, 6]
       - cypher: "MATCH (a:CyWrite {i: 5}), (b:CyWrite {i: 6}) RETURN a.k < b.k, a.k > b.k"
         note: "ordered, Long max is before the float 2^63, as Neo4j orders them, though it finds them equal"
