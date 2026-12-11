@@ -7663,7 +7663,7 @@ abstract class SqlCypherCompiler(
 
         /**
          * [sql], a `+` of [left] and [right], read [a] and [b], where the statement makes, writes or binds one a truth value or a map
-         * ([sumOfKind]'s kinds) and only the row tells the other's kind ([rowKind]): in a statement that writes, tested that the
+         * ([sumOfKind]'s kinds, or typed one by Neo4j, `properties(n)`: [typedKind]) and only the row tells the other's kind ([rowKind]): in a statement that writes, tested that the
          * other is of a kind Neo4j puts together with it, as Neo4j fails another as it runs, where the SQL stores gave null and a
          * SET removed the property (liberation-data/drivine-cypher-spec#671): a truth value with a text or a list (`true + n.vn`
          * fails, `true + n.vs` is a text), a map with a map or a list (`n.vb + ${'$'}m` of a map fails). Null is null, on either side. Where it

@@ -1,6 +1,7 @@
 package org.drivine.cypher
 
 import org.junit.jupiter.api.Test
+import java.time.LocalDate
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -15,7 +16,7 @@ class KnownBesideReadSumWriteTest {
     private val seed = "CREATE (:T {vb: true, vn: 3, vf: 1.5, vs: 'a', vl: [1, 2], d: date('2020-01-02'), z: 'kept'})"
     private val left = "MATCH (n:T) RETURN [n.vb, n.vn, n.z]"
     private val kept = """[[true,3,"kept"]]"""
-    private val parameters = mapOf("q" to true, "m" to mapOf("a" to 1), "rows" to listOf(mapOf("x" to 3)))
+    private val parameters = mapOf("q" to true, "m" to mapOf("a" to 1), "rows" to listOf(mapOf("x" to 3)), "dated" to listOf(mapOf("x" to LocalDate.of(2020, 1, 2))))
 
     private fun <T> over(body: (SqliteStore) -> T): T = SqliteStore().use { store -> store.run(seed); body(store) }
 
@@ -29,7 +30,7 @@ class KnownBesideReadSumWriteTest {
     fun `a write of a truth value or a map the statement makes beside a value of another kind the row tells fails`() {
         for (sum in listOf(
             "true + n.vn", "n.vn + true", "false + n.vf", "true + n.vb", "n.d + true", "\$q + n.vn", "n.vn + \$q",
-            "\$m + n.vn", "n.vb + \$m", "{a: 1} + n.vs", "n.d + {a: 1}", "n.vn + {a: 1}",
+            "\$m + n.vn", "n.vb + \$m", "{a: 1} + n.vs", "n.d + {a: 1}", "n.vn + {a: 1}", "(n.vn = 3) + n.vn",
         )) {
             failsAndKeeps("MATCH (n:T) SET n.z = $sum")
             failsAndKeeps("MATCH (n:T) WHERE ($sum) IS NULL DETACH DELETE n")
@@ -37,6 +38,8 @@ class KnownBesideReadSumWriteTest {
         failsAndKeeps("UNWIND [{a: 1}] AS m MATCH (n:T) SET n.z = n.vb + m")
         failsAndKeeps("MATCH (n:T) WITH n, true AS b SET n.z = b + n.vn")
         failsAndKeeps("UNWIND \$rows AS r MATCH (n:T) SET n.z = true + r.x")
+        // A temporal value given is no map.
+        failsAndKeeps("UNWIND \$dated AS r MATCH (n:T) SET n.z = \$m + r.x")
         failsAndKeeps("MATCH (n:T) SET n.z = properties(n) + n.vn")
     }
 
@@ -49,6 +52,8 @@ class KnownBesideReadSumWriteTest {
             )
             assertEquals("""[[[1,2,{"a":1}],[{"a":1},1,2]]]""", store.run("MATCH (n:T) SET n.y = 1 RETURN [n.vl + \$m, \$m + n.vl]", parameters).replace(" ", ""))
             assertEquals("[[null,null,null]]", store.run("MATCH (n:T) RETURN [true + n.vn, \$m + n.vn, n.vb + \$m]", parameters).replace(" ", ""))
+            // A null the row tells as JSON, an item of a list, is null too.
+            assertEquals("[[null,null]]", store.run("MATCH (n:T) SET n.y = 1 RETURN [true + [n.missing][0], \$m + [n.missing][0]]", parameters).replace(" ", ""))
         }
         // A truth value or a map the statement makes that is null as it runs is null beside any value, as in Neo4j.
         over { store ->
