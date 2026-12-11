@@ -2789,6 +2789,15 @@ class OracleCypherCompiler(
     /** Of a property, read from the properties by its own path: see [direct]. */
     override fun function(name: String, json: String): String? = functionOf(name, json)?.let { direct(it, json) }
 
+    /**
+     * [function], but `toFloat` of a value the statement knows is no text ([mayBeText] false: a number written or given, or
+     * carried by a `WITH` from a parameter given one) is read as a number alone, as `toFloat` reads any value but a text: it
+     * names no store function, which a store made before `drivine:18` lacks, as Postgres's names none (liberation-data/drivine-cypher-spec#650).
+     */
+    override fun function(name: String, json: String, mayBeText: Boolean): String? =
+        if (name == "tofloat" && !mayBeText) direct("JSON_SCALAR(TO_BINARY_DOUBLE(JSON_VALUE($json, '\$') DEFAULT NULL ON CONVERSION ERROR))", json)
+        else function(name, json)
+
     private fun functionOf(name: String, json: String): String? = when (name) {
         // A text past 4,000 bytes, null as a VARCHAR2, is measured as a CLOB (#298); a text null as both is empty (#416).
         "size" -> "CASE ${kind(json)} WHEN 'array' THEN JSON_SCALAR(JSON_VALUE($json, '\$.size()' RETURNING NUMBER)) " +

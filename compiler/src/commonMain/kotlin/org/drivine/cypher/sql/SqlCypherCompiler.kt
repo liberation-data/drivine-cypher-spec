@@ -10526,8 +10526,9 @@ abstract class SqlCypherCompiler(
                     markedCostly(tagged(Temporal.DURATION, between))
                 }
                 else -> {
-                    // A function the store has no SQL for is named before its arguments are counted.
-                    if (function(name, "NULL") == null) unsupported("The function ${function.name}()")
+                    // A function the store has no SQL for is named before its arguments are counted: asked of a value that is no
+                    // text, which reads no text and so names no function of the store's, nor tells the store it is called (#650).
+                    if (function(name, "NULL", mayBeText = false) == null) unsupported("The function ${function.name}()")
                     if (name == "tointeger" || name == "tofloat") conversionOfEntity(function, one())
                     if (name == "tointeger") integerOfList(function, one(), scope)?.let { return it }
                     if (name == "tostring") textOfList(function, one(), scope)?.let { return it }
