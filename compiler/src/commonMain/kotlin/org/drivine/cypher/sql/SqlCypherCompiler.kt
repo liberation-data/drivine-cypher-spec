@@ -6619,8 +6619,11 @@ abstract class SqlCypherCompiler(
          * aggregate's value (`-collect(n.v)[0]`), failing as it runs: the test reads what is worked out of the rows grouped, which
          * the guard of the rows read before they are grouped can't, and where it did, the SQL was refused (misuse of aggregate)
          * though each value was a number. An aggregate's own argument (`collect(n.v * 2)`) is tested of the rows read, as elsewhere.
+         * So are the other tests [kindTested] gathers of a side: a key or an index of `collect(n.v)[0]`, a truth value or a temporal
+         * value beside a number (`collect(n.b)[0] + 1`, [temporalRefused]) and a condition (`NOT collect(n.v)[0]`, [bool])
+         * (liberation-data/drivine-cypher-spec#609).
          */
-        private fun afterAggregate(sides: List<Expression>, body: () -> String): String =
+        private fun <T> afterAggregate(sides: List<Expression>, body: () -> T): T =
             if (sides.any { contains(it, ::isAggregate) }) ungathered(body) else body()
 
         /** [arithmetic] of [binary]'s sides [left] and [right], read [a] and [b], tested as [numbersTested] tests them. */
@@ -6905,7 +6908,9 @@ abstract class SqlCypherCompiler(
                             expression.subject is Expression.MapLiteral || expression.subject is Expression.MapProjection ||
                             givenMaps(expression.subject, scope) || givenMap(expression.subject)
                         ) read
-                        else keyTested(comparable(json(subjectValue)), expression.key, read) { m -> json(property(subjectValue.copy(sql = m, ordered = false), expression.key, mapsGiven(expression.subject, scope))).sql }
+                        else afterAggregate(listOf(expression.subject)) {
+                            keyTested(comparable(json(subjectValue)), expression.key, read) { m -> json(property(subjectValue.copy(sql = m, ordered = false), expression.key, mapsGiven(expression.subject, scope))).sql }
+                        }
                     }
                 }
             }
@@ -6982,15 +6987,18 @@ abstract class SqlCypherCompiler(
                     // its index as it runs already, and a map, a node or a relationship fails a number, but for an item of a list
                     // of maps, which is read untested. The index's kind is read first: the subject, compiled again below, is
                     // compiled here only for a float.
-                    carriedKind(index, scope) == Value.Known.FLOAT && (given != Value.Known.MAP || untested) && listed !is Value.Entities -> floatGiven(subject())
+                    carriedKind(index, scope) == Value.Known.FLOAT && (given != Value.Known.MAP || untested) && listed !is Value.Entities ->
+                        subject().let { s -> afterAggregate(listOf(expression.subject)) { floatGiven(s) } }
                     known is String -> inParameter(expression)?.let { Value.Json(it, jsonNull = true) }
                         ?: expression(expression.subject, scope).let { subjectValue ->
                             property(subjectValue, ValueLayout.escape(known), mapsGiven(expression.subject, scope)).let { read ->
                                 // In a statement that writes, a text key of a value that turns out no map fails it, as in Neo4j (#493).
                                 // In one that only reads, it is null, a key given among them (see README.md, liberation-data/drivine-cypher-spec#488).
                                 if (!checking || subjectValue !is Value.Json || subjectValue.temporal != null || read !is Value.Json) read
-                                else keyTested(comparable(json(subjectValue)), known, read) { m ->
-                                    json(property(subjectValue.copy(sql = m, ordered = false), ValueLayout.escape(known), mapsGiven(expression.subject, scope))).sql
+                                else afterAggregate(listOf(expression.subject)) {
+                                    keyTested(comparable(json(subjectValue)), known, read) { m ->
+                                        json(property(subjectValue.copy(sql = m, ordered = false), ValueLayout.escape(known), mapsGiven(expression.subject, scope))).sql
+                                    }
                                 }
                             }
                         }
@@ -7003,7 +7011,7 @@ abstract class SqlCypherCompiler(
                     known is Number -> (
                         if (subjectKind == Value.Known.LIST) element(subject(), at, itemsOf(listed))
                         // In a statement that writes, an index of a value of another kind, or not a whole number, fails it, as in Neo4j (#493).
-                        else if (checking) subject().let { list -> element(list, at, itemsOf(listed)).let { read -> kindTested(indexTest(list, at), read) { indexFailing(list, at, read) } } }
+                        else if (checking) subject().let { list -> element(list, at, itemsOf(listed)).let { read -> afterAggregate(listOf(expression.subject)) { kindTested(indexTest(list, at), read) { indexFailing(list, at, read) } } } }
                         else if (untested) untestedElement(subject(), at, itemsOf(listed)) else listItem(subject(), at)
                     ).let { item ->
                         Value.Json(
@@ -7042,7 +7050,7 @@ abstract class SqlCypherCompiler(
                         // In a statement that writes, an index or a key of another kind than its subject takes fails it, as in Neo4j (#493):
                         // read as one of no tested kind, beside the test.
                         val read = if (!checking) item(subject(), tested = true)
-                        else subject().let { list -> item(list, tested = false).let { taken -> kindTested(indexTest(list, at), taken) { indexFailing(list, at, taken) } } }
+                        else subject().let { list -> item(list, tested = false).let { taken -> afterAggregate(listOf(expression.subject, index)) { kindTested(indexTest(list, at), taken) { indexFailing(list, at, taken) } } } }
                         // Of a node or a relationship the statement deleted, a failure, as a read of a property by name is (drivine4j#420).
                         readOfDeleted(listed, read).let { taken ->
                             Value.Json(
@@ -7692,7 +7700,7 @@ abstract class SqlCypherCompiler(
          */
         private fun conditionOf(expression: Expression, scope: Map<String, Value>): String {
             typedKind(expression, scope)?.let { throw CompilerException("${it.noun.replaceFirstChar(Char::uppercase)} is not a condition, as in Neo4j.") }
-            return bool(expression(expression, scope), stored(expression, scope))
+            return bool(expression(expression, scope), stored(expression, scope), expression)
         }
 
         /**
@@ -8289,7 +8297,7 @@ abstract class SqlCypherCompiler(
                 val failing = failed(failureOf(TRUTH_ARITHMETIC, literal(OPERATOR_WORDS.getValue(binary.operator)), side))
                 val outcome = if (!checking) "NULL" else {
                     val (row, rowOther) = if (i == 0) rows else rows.second to rows.first
-                    kindTested(truly("${isTruth(row)}${present(rowOther)}"), "NULL") { failing }
+                    afterAggregate(listOf(binary.left, binary.right)) { kindTested(truly("${isTruth(row)}${present(rowOther)}"), "NULL") { failing } }
                 }
                 "WHEN ${isTruth(side)}${present(other)} THEN $outcome "
             }
@@ -8327,7 +8335,9 @@ abstract class SqlCypherCompiler(
             // null, which the function gives null for, as Neo4j does, nothing fails (`n.d * x` of a null item is no number). [defined]
             // is null, not false, where a side is no tag (`n.d - n.k`, whose tag kind is null), so it is read as [untrue].
             val undefined = if (!checking) "NULL" else rows.let { (p, q) ->
-                kindTested(truly("NOT ${isJsonNull(p)} AND NOT ${isJsonNull(q)} AND (${tagged(p, q)}) AND ${untrue(defined(p, q))}"), "NULL") { worked }
+                afterAggregate(listOf(binary.left, binary.right)) {
+                    kindTested(truly("NOT ${isJsonNull(p)} AND NOT ${isJsonNull(q)} AND (${tagged(p, q)}) AND ${untrue(defined(p, q))}"), "NULL") { worked }
+                }
             }
             return "CASE WHEN ${defined(x, y)} THEN $worked WHEN ${tagged(x, y)} THEN $undefined ${truth}ELSE ${arithmetic()} END"
         }
@@ -9084,8 +9094,8 @@ abstract class SqlCypherCompiler(
             if (binary.operator == Operator.AND || binary.operator == Operator.OR || binary.operator == Operator.XOR) {
                 folded(binary, scope)?.let { return it }
                 listOf(binary.left, binary.right).forEach { requireCondition(it, scope, binary.operator.name) }
-                val left = bool(expression(binary.left, scope), stored(binary.left, scope))
-                val right = bool(expression(binary.right, scope), stored(binary.right, scope))
+                val left = bool(expression(binary.left, scope), stored(binary.left, scope), binary.left)
+                val right = bool(expression(binary.right, scope), stored(binary.right, scope), binary.right)
                 return Value.Bool(
                     when (binary.operator) {
                         Operator.AND -> "($left AND $right)"
@@ -10193,7 +10203,7 @@ abstract class SqlCypherCompiler(
             if (unary.operator == Expression.Unary.Operator.NOT) requireCondition(unary.operand, scope, "NOT")
             val operand = expression(unary.operand, scope)
             return when (unary.operator) {
-                Expression.Unary.Operator.NOT -> Value.Bool("(NOT (${bool(operand, stored(unary.operand, scope))}))")
+                Expression.Unary.Operator.NOT -> Value.Bool("(NOT (${bool(operand, stored(unary.operand, scope), unary.operand)}))")
                 // Taken from 0, so a floating-point number stays one where the store keeps the kind apart.
                 // In a statement that writes, a value only the row tells is no number fails it, a duration too, as in Neo4j (drivine4j#420).
                 Expression.Unary.Operator.NEGATE -> comparable(json(operand)).let { read ->
@@ -11104,9 +11114,10 @@ abstract class SqlCypherCompiler(
          * (drivine-cypher-spec#451). A list of open kind is read as whether it holds an item, and a map as true, as Neo4j reads
          * them as the row is read (drivine-cypher-spec#445); one Neo4j types as a list or a map when it plans the statement is
          * refused before this ([requireCondition], [conditionOf]). [stored] is whether it is a property the store holds,
-         * which is never a map: its object is then a temporal value's tag, read with no map's test ([conditionRead]).
+         * which is never a map: its object is then a temporal value's tag, read with no map's test ([conditionRead]). [written],
+         * where given, is the expression [value] is of: one that reads an aggregate is tested as it runs ([afterAggregate]).
          */
-        fun bool(value: Value, stored: Boolean = false): String = when (value) {
+        fun bool(value: Value, stored: Boolean = false, written: Expression? = null): String = when (value) {
             is Value.Bool -> value.sql
             is Value.Json -> value.known?.takeIf { it != Value.Known.BOOLEAN }?.let { throw CompilerException("${it.noun.replaceFirstChar(Char::uppercase)} is not a condition, as in Neo4j.") }
                 ?: value.temporal?.takeUnless { value.anyTyped }?.let { throw CompilerException(TEMPORAL_NOT_A_CONDITION) }
@@ -11119,7 +11130,7 @@ abstract class SqlCypherCompiler(
                     val (kind, map) = typeOf(x) to "${typeOf(x)} = 'object' AND ${tagKind(x)} IS NULL"
                     val read = conditionRead(x, maps = !stored)
                     val test = truly("NOT ${isJsonNull(x)} AND NOT ${isTruth(x)} AND NOT $kind = 'array' AND NOT ($map)")
-                    kindTested(test, read) { "CASE WHEN $test THEN ${failureOf(NOT_A_CONDITION, kindNoun(x), x)} = 1 ELSE $read END" }
+                    afterAggregate(listOfNotNull(written)) { kindTested(test, read) { "CASE WHEN $test THEN ${failureOf(NOT_A_CONDITION, kindNoun(x), x)} = 1 ELSE $read END" } }
                 }
             else -> throw CompilerException("A node, a relationship or a path is not a condition.")
         }
