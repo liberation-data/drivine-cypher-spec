@@ -57,8 +57,9 @@ object SqliteCypherValues {
 
     /**
      * Whether [a] and [b] are equal as Cypher compares them: a number equal to a number of the same value whatever its kind
-     * (`1` and `1.0`), a list to a list of equal items in the same order, a map to a map of the same keys with equal values
-     * in any order, and nothing to a value of another kind.
+     * (`1` and `1.0`), and Long max to the float 2^63, as Neo4j finds them ([longMaxBesideTwo63]); a list to a list of equal
+     * items in the same order, a map to a map of the same keys with equal values in any order, and nothing to a value of
+     * another kind.
      */
     fun equal(a: JsonNode, b: JsonNode): Boolean = when {
         isNaN(a) || isNaN(b) -> false

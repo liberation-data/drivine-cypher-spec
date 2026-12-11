@@ -61,7 +61,8 @@ cases:
       - function: "drivine_equal"
         args: ['9223372036854775807', '1.0E19']
         result: 0
-      - function: "drivine_equal"
+      - note: "Long min and the float -2^63, which are the same number."
+        function: "drivine_equal"
         args: ['-9223372036854775808', '-9.223372036854775808E18']
         result: 1
       - note: "Not the tag: another text than NaN."

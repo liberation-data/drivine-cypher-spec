@@ -279,7 +279,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * and without), so a list is let through by its class alone, to be compared as JSON (liberation-data/drivine-cypher-spec#354).
      * The key is tested as a range, from the value's key to itself, or for a list from the empty text to the empty blob, which
      * holds every text: SQLite reads the index by a range as by an equality, where an `OR` beside the key had it read every node
-     * of the label for each row. Where the value is known to be no list or map ([scalar]) the key is compared as it is.
+     * of the label for each row. Where the value is known to be no list or map ([scalar]) the key is compared as it is, and a
+     * number's also with the one other number Neo4j finds equal to it ([pairedLow], [pairedHigh]).
      * A value [shared] would bind is bound beside each side of the test, in a subquery of its own, as in [indexedEquality]:
      * SQLite splits no row compared as a range, so the class and each end of the range are each read from the value apart.
      */
