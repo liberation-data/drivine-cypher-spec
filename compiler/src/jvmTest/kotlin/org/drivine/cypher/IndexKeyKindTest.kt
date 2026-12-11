@@ -331,6 +331,29 @@ class IndexKeyKindTest {
     }
 
     @Test
+    fun `Postgres reads an item by a path, and one of a value only the row tells only where it is a list`() {
+        // #644: Postgres keeps a text, a number or a truth value as a list of one, and `->` of a number read it so, the text
+        // itself, where the other SQL stores give null. A path, `#>`, of one is null, but reads a map's entry by the index's
+        // digits, so a value whose kind only the row tells is read only where it is a list.
+        val postgres = PostgresCypherCompiler("g")
+        fun sql(cypher: String) = postgres.compile(cypher).sql
+        listOf(
+            "UNWIND [0, 1] AS i WITH ['ab', [5, 6]] AS l, i RETURN l[i][0]",
+            "UNWIND ['ab', [5, 6]] AS x RETURN head(x)",
+            "UNWIND ['ab', [5, 6]] AS x RETURN last(x)",
+        ).forEach { cypher ->
+            val compiled = sql(cypher)
+            assertTrue("jsonb_typeof" in compiled && "= 'array' THEN" in compiled, "$cypher: $compiled")
+        }
+        // A read of a list by a number is a path, whatever is known of it.
+        listOf("WITH [5, 6] AS l RETURN l[0]", "UNWIND ['ab', [5, 6]] AS x RETURN x[0]").forEach { cypher ->
+            val compiled = sql(cypher)
+            assertTrue(" #> ARRAY[" in compiled, "$cypher: $compiled")
+            assertFalse(Regex("""-> CAST\(""").containsMatchIn(compiled), "$cypher: $compiled")
+        }
+    }
+
+    @Test
     fun `a negative index of a list given reads the item from the end`() {
         // `-1` is a negated literal: the item at -1 is the last, not the second.
         val mixed = mapOf("l" to listOf(mapOf("a" to 1), listOf(5), listOf(6)))

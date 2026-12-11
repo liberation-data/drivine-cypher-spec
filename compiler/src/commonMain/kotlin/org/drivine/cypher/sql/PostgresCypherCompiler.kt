@@ -290,7 +290,20 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     override fun propertyOf(json: String, key: String) = "($json -> ${literal(key)})"
 
-    override fun element(json: String, index: String) = "($json -> CAST($index #>> '{}' AS int))"
+    /**
+     * Read by a path, `#>`, not by `->`: Postgres keeps a JSON text, number or truth value as an array of one, and `->` of a
+     * number reads it so, the text itself at 0 or -1, where `#>` of one is null, as SQLite's read is (#644). Either counts a
+     * negative index from the end; the index is cast to an integer first, so one that is none fails the statement as before.
+     * A path reads a map's entry by the index's digits, where `->` of a number is null: a map is tested before it is read here
+     * ([untestedElement], [function]'s `head` and `last`), or the statement makes the value a list.
+     */
+    override fun element(json: String, index: String) = "($json #> ARRAY[CAST(CAST($index #>> '{}' AS int) AS text)])"
+
+    /** Read only where [json] is a list: `#>` reads a map's entry by the index's digits ([element]), `->` a text as a list of one (#644). */
+    override fun untestedElement(json: String, index: String, items: Temporal?) = ofList(json) { element(it, index) }
+
+    /** [read] of [json] where it is a list, null where it is anything else. */
+    private fun ofList(json: String, read: (String) -> String) = shared(json) { (list) -> "CASE WHEN jsonb_typeof($list) = 'array' THEN ${read(list)} END" }
 
     override fun keyed(json: String, key: String) = "$json -> ${escapedKey("($key #>> '{}')")}"
 
@@ -706,8 +719,9 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         // A text that names NaN or an infinity, as Java reads it, is that float, where the statement may work one out (#545),
         // and one Cypher writes a number in is that number, with Cypher's spaces around it (drivine4j#692).
         "tofloat" -> toFloat(json, texts = true)
-        "head" -> "($json -> 0)"
-        "last" -> "($json -> -1)"
+        // Of a list only: `->` of a number reads a text as a list of one, and gave the text itself (#644).
+        "head" -> ofList(json) { "($it -> 0)" }
+        "last" -> ofList(json) { "($it -> -1)" }
         "abs" -> scalar("abs(${number(json)})")
         else -> null
     }
