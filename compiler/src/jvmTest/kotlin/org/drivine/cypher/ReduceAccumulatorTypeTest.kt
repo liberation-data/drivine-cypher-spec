@@ -6,6 +6,7 @@ import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * liberation-data/drivine-cypher-spec#653: a `reduce()` whose expression gives a value of another type than its accumulator's
@@ -72,6 +73,8 @@ class ReduceAccumulatorTypeTest {
         assertRefused(message("a list of lists of numbers", "a list of lists of texts"), "RETURN reduce(a = [[1]], x IN [1] | [['a']])")
         assertRefused(message("a list of lists of numbers", "a list of texts"), "RETURN reduce(a = [[1]], x IN [1] | ['a'])")
         assertRefused(message("a list of nodes", "a list of numbers"), "RETURN reduce(a = [n], x IN [1] | [1])")
+        // A list whose items may be of several types, none a number, is named by each.
+        assertRefused(message("a number", "a list of texts or truth values"), "WITH collect(CASE WHEN n.x THEN 'a' ELSE true END) AS l RETURN reduce(a = 0, x IN [1] | l)")
     }
 
     @Test
@@ -101,6 +104,30 @@ class ReduceAccumulatorTypeTest {
             "RETURN reduce(a = [1], x IN [1] | a + 'b')", "RETURN reduce(a = [1], x IN ['a'] | a + [x])", "RETURN reduce(a = ['a'], x IN [1] | a + 1)",
             "RETURN reduce(a = [1], x IN [1] | [x, 'a'])", "RETURN reduce(a = [1], x IN [1] | [n.x])", "RETURN reduce(a = [[1]], x IN [1] | [[]])",
             "RETURN reduce(a = [{k: 'a'}], x IN [1] | [{k: 1}])", "RETURN reduce(a = \$l, x IN [1] | ['a'])", "RETURN reduce(a = \$ls, x IN [1] | [1])",
+            "RETURN reduce(a = [n.x], x IN [1] | ['a'])", "RETURN reduce(a = '', x IN n.l | a + x)",
+            // A union for a union, though they share no type.
+            "RETURN reduce(a = CASE WHEN n.x THEN 'a' ELSE true END, x IN [1] | CASE WHEN n.y THEN [1] ELSE {k: 1} END)",
         )
+    }
+
+    /** Each measured on Neo4j 2026.10 as the others are. */
+    @Test
+    fun `a list or a map a parameter gives is loosely typed as a first value, carried by a WITH or a reduce() too`() {
+        compiles(
+            "WITH \$ls AS l RETURN reduce(a = l, x IN [1] | [1])", "WITH \$m AS m MATCH (n) RETURN reduce(a = m, x IN [1] | n)",
+        )
+        // Oracle runs no reduce() in a reduce()'s step, and refuses it for that, not for its accumulator.
+        val nested = "MATCH (n:Nothing) RETURN reduce(a = [1], x IN [1] | reduce(b = \$ls, y IN [1] | b))"
+        compilers.forEach { compiler ->
+            if (compiler is OracleCypherCompiler) assertThrows<CompilerException> { compiler.compile(nested, parameters) }.message!!.let { assertTrue(it.startsWith("reduce() does not run on Oracle"), it) }
+            else compiler.compile(nested, parameters)
+        }
+        assertRefused(message("a map, a node or a relationship", "a number"), "WITH \$m AS m RETURN reduce(a = m, x IN [1] | 1)")
+        assertRefused(message("a number", "a list"), "WITH \$ls AS l RETURN reduce(a = 0, x IN [1] | l)")
+        assertRefused(message("a number", "a text"), "WITH \$i AS i RETURN reduce(a = i, x IN [1] | 'b')", "RETURN reduce(a = 0, a IN ['x'] | a)")
+        assertRefused(message("a number", "a text or a list"), "RETURN reduce(a = 0, x IN [1] | 'a' + n.x)")
+        assertRefused(message("a list of texts or truth values", "a list of numbers"), "WITH collect(CASE WHEN n.x THEN 'a' ELSE true END) AS l RETURN reduce(a = l, x IN [1] | [1])")
+        assertRefused(message("a node", "a relationship"), "MATCH (n)-[r]->() RETURN reduce(a = n, x IN [1] | r)")
+        assertRefused("abs() takes a number, not a text, as in Neo4j.", "RETURN reduce(a = {k: 'x'}, x IN [] | {k: abs(a.k)})")
     }
 }

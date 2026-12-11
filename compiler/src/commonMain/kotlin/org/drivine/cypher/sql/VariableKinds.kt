@@ -1036,7 +1036,7 @@ internal class VariableKinds(
                 val first = planned(expression.initial, scope)
                 val inner = scope.binding(expression.accumulator, first).binding(expression.variable, itemOf(expression.list, scope))
                 expression(expression.expression, inner)
-                accumulated(accumulable(expression.initial, first), accumulable(expression.expression, planned(expression.expression, inner)))
+                accumulated(accumulable(first), accumulable(planned(expression.expression, inner)))
             }
             is Expression.PatternComprehension -> {
                 val inner = scope.copy()
@@ -1239,10 +1239,9 @@ internal class VariableKinds(
 
     /**
      * Whether a value of [step] differs in its type from [first], as Neo4j tells a `reduce()`'s step from its accumulator: of
-     * another [Type], one a union does not hold, and of a list the type of its items where each is known; a union is
-     * not told from a union. Its items'
-     * known, as `[x, 'a']` of numbers' is not, are told apart likewise, but a number from a number: Neo4j refuses an
-     * integer's list for a list of integers and floats, which the plan here does not tell.
+     * another [Type], one a union does not hold, and of a list the type of its items, where both are known (`[]` and
+     * `[x, 'a']` have none); a union is not told from a union. A number is not told from a number, in a list too, though
+     * Neo4j refuses a list of integers for a list of floats, which the plan here does not tell.
      */
     private fun differs(first: Planned, step: Planned): Boolean = when {
         first.type == Type.UNION -> step.type != Type.UNION && step.type !in first.union
@@ -1253,12 +1252,13 @@ internal class VariableKinds(
     }
 
     /**
-     * [type], of [expression], as Neo4j types it as a `reduce()`'s first value or step: a parameter's list as a list of any
-     * value, and its map as a map, a node or a relationship, as `reduce(a = $ls, x IN [1] | [1])` runs where `$ls` is a list of
+     * [type] as Neo4j types it as a `reduce()`'s first value or step: a list a parameter gives ([Planned.given]) as a list of any
+     * value, and a map one gives as a map, a node or a relationship, whether a `WITH` or a `reduce()` carries it or not, as
+     * `reduce(a = $ls, x IN [1] | [1])` and `WITH $ls AS l RETURN reduce(a = l, x IN [1] | [1])` run where `$ls` is a list of
      * texts, and `reduce(a = $m, x IN [1] | 1)` is refused as no map, node or relationship (measured).
      */
-    private fun accumulable(expression: Expression, type: Planned?): Planned? = when {
-        expression !is Expression.Parameter || type == null -> type
+    private fun accumulable(type: Planned?): Planned? = when {
+        type == null || !type.given -> type
         type.type == Type.LIST -> Planned(Type.LIST)
         type.type == Type.MAP -> union(setOf(Type.MAP, Type.NODE, Type.RELATIONSHIP))
         else -> type
@@ -1267,9 +1267,12 @@ internal class VariableKinds(
     /** [type] named, as [accumulated] names it: a list by the type of its items, where it has one, `a list of texts`. */
     private fun listedNoun(type: Planned): String = if (type.type == Type.LIST && type.item != null) "a list of " + plural(type.item) else nounOf(type)
 
-    /** Values of [type], named as [listedNoun] names a list's items: `texts`, `lists of numbers`. */
-    private fun plural(type: Planned): String =
-        if (type.type == Type.LIST && type.item != null) "lists of " + plural(type.item) else nounOf(type).removePrefix("a ").removePrefix("an ") + "s"
+    /** Values of [type], named as [listedNoun] names a list's items: `texts`, `lists of numbers`, `texts or truth values`. */
+    private fun plural(type: Planned): String = when {
+        type.type == Type.LIST && type.item != null -> "lists of " + plural(type.item)
+        type.type == Type.UNION -> type.union.map { plural(Planned(it)) }.let { nouns -> if (nouns.size == 1) nouns.single() else nouns.dropLast(1).joinToString(", ") + " or " + nouns.last() }
+        else -> nounOf(type).removePrefix("a ").removePrefix("an ") + "s"
+    }
 
     /** [type] named, as a refusal names it: a temporal value by its kind ([temporalNoun]), and a union by each of its types. */
     private fun nounOf(type: Planned): String =
@@ -1303,7 +1306,14 @@ internal class VariableKinds(
      * Of a [Type.UNION], the types it may be, none a number: `CASE WHEN c THEN 'a' ELSE true END` is a text or a truth value,
      * which Neo4j refuses as no number, where `CASE WHEN c THEN 'a' ELSE 1 END` is any value.
      */
-    private data class Planned(val type: Type, val item: Planned? = null, val entries: Map<String, Planned?> = emptyMap(), val union: Set<Type> = emptySet())
+    private data class Planned(
+        val type: Type,
+        val item: Planned? = null,
+        val entries: Map<String, Planned?> = emptyMap(),
+        val union: Set<Type> = emptySet(),
+        /** Whether a parameter gives the list or the map, which Neo4j types more loosely as a `reduce()`'s accumulator ([accumulable]). */
+        val given: Boolean = false,
+    )
 
     /**
      * The [Planned] type of [expression] over [scope], as Neo4j 2026.10 types it when it plans the statement (each form measured,
@@ -1491,8 +1501,8 @@ internal class VariableKinds(
         is String -> Planned(Type.TEXT)
         is Boolean -> Planned(Type.BOOLEAN)
         is Number -> Planned(Type.NUMBER)
-        is List<*> -> Planned(Type.LIST, Planned(Type.TEXT).takeIf { value.isNotEmpty() && value.all { it is String } })
-        is Map<*, *> -> Planned(Type.MAP)
+        is List<*> -> Planned(Type.LIST, Planned(Type.TEXT).takeIf { value.isNotEmpty() && value.all { it is String } }, given = true)
+        is Map<*, *> -> Planned(Type.MAP, given = true)
         else -> null
     }
 }
