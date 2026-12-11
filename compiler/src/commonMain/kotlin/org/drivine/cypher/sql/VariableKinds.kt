@@ -1239,13 +1239,15 @@ internal class VariableKinds(
 
     /**
      * Whether a value of [step] differs in its type from [first], as Neo4j tells a `reduce()`'s step from its accumulator: of
-     * another [Type], one a union does not hold, and of a list the type of its items, where both are known (`[]` and
+     * another [Type], but a map for a node or a relationship, one a union does not hold, and of a list the type of its items, where both are known (`[]` and
      * `[x, 'a']` have none); a union is not told from a union. A number is not told from a number, in a list too, though
      * Neo4j refuses a list of integers for a list of floats, which the plan here does not tell.
      */
     private fun differs(first: Planned, step: Planned): Boolean = when {
         first.type == Type.UNION -> step.type != Type.UNION && step.type !in first.union
         step.type == Type.UNION -> first.type !in step.union
+        // A map for a node or a relationship, as `reduce(a = n, x IN [1] | {k: 1})` runs, where a node for a map is refused.
+        (first.type == Type.NODE || first.type == Type.RELATIONSHIP) && step.type == Type.MAP -> false
         first.type != step.type -> true
         first.type == Type.LIST -> first.item != null && step.item != null && differs(first.item, step.item)
         else -> false
@@ -1254,8 +1256,9 @@ internal class VariableKinds(
     /**
      * [type] as Neo4j types it as a `reduce()`'s first value or step: a list a parameter gives ([Planned.given]) as a list of any
      * value, and a map one gives as a map, a node or a relationship, whether a `WITH`, a `reduce()`, `tail()`, a slice, a
-     * `CASE` or a `coalesce()` carries it or not, and as an item of a list written, at any depth (`[$ls]`, `[$m]`); a `+` of it
-     * is typed as before, so `reduce(a = $ls + ['b'], x IN [1] | [1])` is refused, as Neo4j refuses it. As
+     * `CASE` or a `coalesce()` carries it or not, as an item of a list written, at any depth (`[$ls]`, `[$m]`), and a `+` of
+     * two such lists; a `+` of one and a list written is typed as before, so `reduce(a = $ls + ['b'], x IN [1] | [1])` is
+     * refused, as Neo4j refuses it. As
      * `reduce(a = $ls, x IN [1] | [1])` and `WITH $ls AS l RETURN reduce(a = l, x IN [1] | [1])` run where `$ls` is a list of
      * texts, and `reduce(a = $m, x IN [1] | 1)` is refused as no map, node or relationship (measured).
      */
@@ -1443,7 +1446,7 @@ internal class VariableKinds(
         fun temporal(of: Planned?) = of?.type?.temporal != null
         return when (operator) {
             Operator.ADD -> when {
-                Type.LIST in types -> Planned(Type.LIST, left?.item?.takeIf { left.type == Type.LIST && right?.type == Type.LIST && it == right.item })
+                Type.LIST in types -> Planned(Type.LIST, left?.item?.takeIf { left.type == Type.LIST && right?.type == Type.LIST && it == right.item }, given = left?.given == true && right?.given == true)
                 Type.TEXT in types -> if (sides.any { it?.type != Type.TEXT && listed(it) }) textOrList else Planned(Type.TEXT)
                 sides.any { it?.type == Type.UNION && it.union.all { type -> type == Type.TEXT || type == Type.LIST } } -> textOrList
                 temporal(left) && temporal(right) -> when {

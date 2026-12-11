@@ -138,6 +138,16 @@ class ReduceAccumulatorTypeTest {
             "RETURN reduce(a = 'x', x IN [1] | CASE WHEN n.y THEN 'a' ELSE true END)",
         )
         assertRefused(message("a list of texts", "a list of numbers"), "RETURN reduce(a = \$ls + ['b'], x IN [1] | [1])")
+        compiles(
+            "RETURN reduce(a = [1], x IN [1] | \$ls + \$ls)", "RETURN reduce(a = [\$ls, ['a']], x IN [1] | [[1]])",
+            "UNWIND [1] AS y WITH collect(\$ls) AS c RETURN reduce(a = c, x IN [1] | [[1]])", "RETURN reduce(a = reverse(\$ls), x IN [1] | [1])",
+            // A map for a node, though a node for a map is refused.
+            "RETURN reduce(a = n, x IN [1] | {k: 1})",
+        )
+        assertRefused(message("a list", "a number"), "RETURN reduce(a = \$ls, x IN [1] | 1)")
+        // Within the expression, the accumulator is of its first value's own type.
+        assertRefused("abs() takes a number, not a text, as in Neo4j.", "RETURN reduce(a = \$ls, x IN [1] | [toString(abs(a[0]))])")
+        assertRefused("abs() takes a number, not a map, as in Neo4j.", "RETURN reduce(a = \$m, x IN [1] | {k: abs(a)})")
     }
 
     /** A list a parameter gives is of its items' type beside one written, in a `coalesce()`, a `UNION` or a `+`, as #632 types it. */
