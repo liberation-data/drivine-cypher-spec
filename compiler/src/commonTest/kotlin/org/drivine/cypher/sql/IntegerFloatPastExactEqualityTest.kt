@@ -6,6 +6,7 @@ import org.drivine.cypher.api.CypherCompiler
 import org.drivine.cypher.api.GraphOptions
 import org.drivine.cypher.api.Store
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -99,11 +100,12 @@ class IntegerFloatPastExactEqualityTest {
     @Test
     fun oracleTestsEitherIndexKeyOfLongMaxAndTheFloat2To63ForARowsValue() {
         val indexed = GraphOptions("g", indexedProperties = setOf("T" to "k"))
-        fun compiled(cypher: String) = when (val it = CypherCompiler.compile(Store.ORACLE, indexed, cypher, mapOf("ks" to listOf(1L)))) {
+        fun compiled(cypher: String, ks: List<Any?> = listOf(Long.MAX_VALUE)) = when (val it = CypherCompiler.compile(Store.ORACLE, indexed, cypher, mapOf("ks" to ks))) {
             is Compiled -> it.sql
             else -> error("$cypher: $it")
         }
-        // A row's value is known only as the statement runs: its index test takes the other key too (#603).
+        // A row's value is known only as the statement runs: where it may be Long max or the float 2^63, its index test takes
+        // the other key too (#603).
         val other = "WHEN '9223372036854775807' THEN 'd' || TO_CHAR(9223372036854775808D) WHEN 'd' || TO_CHAR(9223372036854775808D) THEN '9223372036854775807' END"
         // A pattern's properties are what an index is read for: a MERGE's lookup, in PL/SQL, and a WHERE read none, and
         // their comparison alone finds the two.
@@ -116,6 +118,44 @@ class IntegerFloatPastExactEqualityTest {
         }
         // A text the row holds is no number, and its index test takes its key alone.
         assertFalse(compiled("UNWIND ['a'] AS k WITH toString(k) AS k MATCH (n:T {k: k}) RETURN n").contains(other))
+        // The float 2^63, or either beside other values.
+        for (ks in listOf(listOf(9.223372036854775808E18), listOf(1L, Long.MAX_VALUE), listOf("a", 9.223372036854775808E18))) {
+            assertTrue(compiled("UNWIND \$ks AS k MATCH (n:T {k: k}) RETURN n", ks).contains(other), "$ks")
+        }
+        // A value the statement works out as it runs may be either.
+        assertTrue(compiled("UNWIND \$ks AS k MATCH (n:T {k: k + 0}) RETURN n", listOf(1L)).contains(other))
+    }
+
+    /**
+     * Where each item of a list the statement gives is known as it compiles to be no number whose index key isn't the one of
+     * every number equal to it, a row's index test takes its own key alone: Oracle reads no index by a test of either of two
+     * keys where a statement finds two nodes for each row, and joins every node of the label to the rows (#676).
+     */
+    @Test
+    fun oracleTestsARowsOwnIndexKeyAloneWhereNoGivenItemIsLongMaxOrTheFloat2To63() {
+        val indexed = GraphOptions("g", indexedProperties = setOf("T" to "k"))
+        fun compiled(cypher: String, parameters: Map<String, Any?>) = when (val it = CypherCompiler.compile(Store.ORACLE, indexed, cypher, parameters)) {
+            is Compiled -> it.sql
+            else -> error("$cypher: $it")
+        }
+        val other = "WHEN '9223372036854775807' THEN 'd' || TO_CHAR(9223372036854775808D)"
+        val rows = mapOf("rows" to listOf(mapOf("s" to "p1", "d" to 2L), mapOf("s" to 9.223372036854774E18, "d" to Long.MAX_VALUE - 1), mapOf("s" to "", "d" to true)))
+        for (cypher in listOf(
+            "UNWIND \$rows AS row MATCH (a:T {k: row.s}) RETURN a",
+            "UNWIND \$rows AS row MATCH (a:T {k: row.s}) MATCH (b:T {k: row.d}) RETURN a, b",
+            "UNWIND [1, 2.5, 'x'] AS k MATCH (a:T {k: k}) RETURN a",
+        )) {
+            val sql = compiled(cypher, rows)
+            assertFalse(sql.contains(other), "$cypher\n$sql")
+            assertTrue(sql.contains("== \"T\")') THEN CASE"), "$cypher\n$sql")
+        }
+        // Long max at one key leaves the other key's test alone.
+        fun others(s: Any?, d: Any?) = Regex(Regex.escape(other)).findAll(
+            compiled("UNWIND \$rows AS row MATCH (a:T {k: row.s}) MATCH (b:T {k: row.d}) RETURN a, b", mapOf("rows" to listOf(mapOf("s" to s, "d" to d)))),
+        ).count()
+        val one = others("p1", Long.MAX_VALUE)
+        assertTrue(one > 0)
+        assertEquals(2 * one, others(Long.MAX_VALUE, Long.MAX_VALUE))
     }
 
     /**

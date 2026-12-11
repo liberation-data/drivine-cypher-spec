@@ -1779,15 +1779,15 @@ class OracleCypherCompiler(
      * none: it is let through, to be compared as JSON, so no list a node holds is left out (#617). Oracle reads no index
      * beside that `OR`, so where the value is known to be no list or map ([scalar]) it is left out.
      */
-    override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean, numbers: Boolean): String? {
-        val labelled = labelledEquals(of, value, numbers) ?: return null
+    override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean, numbers: Boolean, paired: Boolean): String? {
+        val labelled = labelledEquals(of, value, paired) ?: return null
         if (scalar) return labelled
         // The value let through by its key's null is let through only for a node of each label the index is read for, as the
         // index's own columns are null for any other: a library reads that index's test as its label's, and tests the label
         // no more (drivine-cypher-spec#373). By the labels' text, as no index answers it, so Oracle reads no index over labels.
         val alias = of!!.props.removeSuffix(".props")
         val labels = indexedLabels(of)!!.joinToString(" AND ") { OracleSql.carriesLabel(alias, it) }
-        return shared(value) { (x) -> "(${labelledEquals(of, x, numbers)} OR (${OracleSql.valueKey(x)} IS NULL AND $labels))" }
+        return shared(value) { (x) -> "(${labelledEquals(of, x, paired)} OR (${OracleSql.valueKey(x)} IS NULL AND $labels))" }
     }
 
     /**
