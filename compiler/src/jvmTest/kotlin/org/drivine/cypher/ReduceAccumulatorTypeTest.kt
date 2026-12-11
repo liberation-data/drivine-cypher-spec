@@ -63,6 +63,22 @@ class ReduceAccumulatorTypeTest {
         assertRefused(message("a number", "a date"), "RETURN reduce(a = 0, x IN [1] | \$d)")
     }
 
+    /**
+     * Neo4j types each expression as it plans the statement, wherever the `reduce()` is written: it refused each of these on
+     * 2026.10, some for the type mismatch the `reduce()`'s value of any type then makes (22NB1) before its accumulator.
+     */
+    @Test
+    fun `a reduce() is refused wherever it is written`() {
+        val bad = "reduce(a = 0, x IN [1] | 'b')"
+        assertRefused(
+            message("a number", "a text"),
+            "WHERE $bad = 1 RETURN n", "RETURN n ORDER BY $bad", "WITH $bad AS r RETURN r", "RETURN {k: $bad}", "RETURN CASE WHEN $bad THEN 1 END",
+            "RETURN all(y IN [1] WHERE $bad = 1)", "RETURN [(n)-->(m) | $bad]", "RETURN count($bad)", "CALL { RETURN $bad AS r } RETURN r",
+            "RETURN reduce(a = $bad, x IN [1] | 1)", "RETURN reduce(a = 0, x IN [1] | a + $bad)",
+        )
+        assertRefused(message("a list of numbers", "a list of texts"), "UNWIND reduce(a = [0], x IN [1] | ['b']) AS r RETURN r", "RETURN reduce(a = 0, x IN reduce(b = [1], y IN [1] | ['c']) | 1)")
+    }
+
     @Test
     fun `a list is told apart by the type of its items, where each is known`() {
         assertRefused(message("a number", "a list of numbers"), "RETURN reduce(a = 0, x IN [1] | [a])", "RETURN reduce(a = 0, x IN [1] | [1])")
