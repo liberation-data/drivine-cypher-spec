@@ -260,7 +260,7 @@ class WriteOfKindTest {
         }
         for ((cypher, named) in listOf(
             "MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | n.b + 1)" to "Arithmetic of a truth value and a number fails",
-            "MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | date(n.l))" to "date() of a list",
+            "MATCH (n:T) SET n.z = reduce(a = date(), x IN [1] | date(n.l))" to "date() of a list",
             "MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | n.d - 1)" to org.drivine.cypher.sql.TemporalArithmeticFunction.UNDEFINED,
         )) {
             val (gave, left) = written(cypher)
