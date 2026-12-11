@@ -48,6 +48,16 @@ class PostgresWalkOrderTest {
     }
 
     @Test
+    fun `a walk from a node bound before it starts with the relationship, and a walk a write reads keeps its order`() {
+        // `p`, read by the subquery `w…` of the WITH: the walk's sources past it start with the relationship that leaves it.
+        val bound = postgres.compile("MATCH (p:Person {id: 1}) WITH p MATCH (p)-[:FOLLOWS]->(a)-[:FOLLOWS]->(b) RETURN count(*)").sql
+        assertEquals("enen", order(bound.substringAfter(") w")).joinToString("") { it.take(1) }, bound)
+        // A statement that writes reads its rows by a query of their own, inside the function it runs.
+        val written = postgres.compile("MATCH (p:Person {id: 1})-[:FOLLOWS]->(a)-[:FOLLOWS]->(b)-[:FOLLOWS]->(c) SET c.seen = true").sql
+        assertEquals("nenenen", order(written).joinToString("") { it.take(1) }, written)
+    }
+
+    @Test
     fun `Oracle and SQLite list every node first, as before`() {
         val walk = "MATCH (p:Person)-[:FOLLOWS]->(a)-[:FOLLOWS]->(b) RETURN count(*)"
         listOf(OracleCypherCompiler("g"), SqliteCypherCompiler("g", null)).forEach { compiler ->
