@@ -14,9 +14,10 @@ import kotlin.test.assertTrue
  * liberation-data/drivine-cypher-spec#608: temporal arithmetic Neo4j 2026.10 refuses when it plans the statement (22NB1, 22N27)
  * gave null on the SQL stores, so `SET n.x = …` removed the property. Where both sides' kinds are known to the statement, a
  * pair Neo4j defines no arithmetic of is refused as the statement compiles (refusals.yaml), and `-` with an instant on the
- * right whatever the left. In a statement that writes, an instant the statement makes less a value only the row tells that is
- * no duration, and a duration it makes times or divided by one that is no number, fails as it runs, as Neo4j fails it (22N01;
- * writes.yaml); a read gives null, as before (#453).
+ * right whatever the left. In a statement that writes, arithmetic Cypher has none of fails as it runs where neither side is null,
+ * as Neo4j fails it (22N01; writes.yaml): of a temporal value the statement makes and a value only the row tells of a kind it
+ * takes none of (`date() - n.d`, `date() + n.i`, `n.i - duration('P1D')`, `duration('P1D') * n.d`), and of a temporal value
+ * Neo4j types as any value (`coalesce(null, date()) - 1`), which is not refused; a read gives null, as before (#453).
  */
 class TemporalArithmeticOfKindTest {
 
@@ -136,6 +137,9 @@ class TemporalArithmeticOfKindTest {
         assertContains(gave, "- takes a duration from a temporal value, as in Neo4j, not a date")
         val (text, _) = written("MATCH (n:T) SET n.z = reduce(s = null, x IN [n.vs] | \$d - x)")
         assertContains(text, "- takes a duration from a temporal value, as in Neo4j, not a text")
+        // A sum around it reads it in flight, which fails too.
+        assertContains(written("MATCH (n:T) SET n.z = reduce(s = null, x IN [n.d] | (\$d - x) + duration('P1D'))").first,
+            "- takes a duration from a temporal value, as in Neo4j, not a date")
         // A duration or null the row tells writes.
         assertContains(written("MATCH (n:T) SET n.z = \$d - n.du RETURN n.z").first, "2024-01-30")
         assertEquals("[[null]]", written("MATCH (n:T) SET n.z = \$d - n.missing RETURN [n.z]").first)
