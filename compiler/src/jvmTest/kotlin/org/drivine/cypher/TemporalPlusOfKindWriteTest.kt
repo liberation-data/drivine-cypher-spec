@@ -1,7 +1,9 @@
 package org.drivine.cypher
 
+import org.drivine.cypher.sql.OracleCypherCompiler
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -72,5 +74,14 @@ class TemporalPlusOfKindWriteTest {
                 store.run("MATCH (n:T) SET n.z = [toString(n.d + n.du), toString(n.du + n.du), n.s + n.vb], n.y = size(n.du + [1]), n.w = n.d + null RETURN [n.z, n.y, n.w]").replace(" ", ""),
             )
         }
+    }
+
+    @Test
+    fun `on Oracle the kind beside a tag is tested by one DECODE, not an IN list, which ran out of PGA in a key grouped and sorted by`() {
+        val sql = OracleCypherCompiler("g").compile(
+            "MATCH (me:P)--(you:P) RETURN me.born + you.born, count(*) ORDER BY me.born + you.born + count(*)", emptyMap(),
+        ).sql
+        assertFalse("IN ('number', 'boolean', 'object')" in sql, sql)
+        assertTrue("'number', 1, 'boolean', 1, 'object', 1, 0) = 1" in sql, sql)
     }
 }

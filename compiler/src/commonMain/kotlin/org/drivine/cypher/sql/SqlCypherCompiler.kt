@@ -11479,9 +11479,10 @@ abstract class SqlCypherCompiler(
         /** Why a pattern of `=~` worked out as the statement runs is refused where it writes a backreference: see [Patterns.refusal]. */
         const val COMPUTED_BACKREFERENCE = "A regular expression worked out as the statement runs writes a backreference, which the SQL stores answer as Java does only in a pattern the statement gives, written or bound:"
 
-        /** Why `+`, `-`, `*` or `/` of a temporal value whose kind the statement doesn't know fails as it runs: see `temporalRefused`. */
-        /** The kinds beside which `+` of a tag is no sum Cypher has, but a number, which a duration is scaled by elsewhere (#665). */
+        /** The kinds of a side beside which `+` of a tag is no sum Cypher has, and fails: a number, a truth value or a map (#665). */
         private val SUMMED_BESIDE_TAG = listOf("number", "boolean", "object")
+
+        /** Why `+`, `-`, `*` or `/` of a temporal value whose kind the statement doesn't know fails as it runs: see `temporalRefused`. */
         const val TEMPORAL_ARITHMETIC = "Arithmetic on a temporal value read from the store, of a kind the statement doesn't know, isn't compiled to SQL yet (drivine4j#418):"
 
         /** What an index or a key of another kind than its subject takes fails with as it runs in a statement that writes, before the subject's kind and the key's (#493): see indexFailing. */
