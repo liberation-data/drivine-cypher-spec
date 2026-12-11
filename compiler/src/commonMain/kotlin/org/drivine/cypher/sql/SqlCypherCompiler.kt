@@ -6691,11 +6691,12 @@ abstract class SqlCypherCompiler(
          * [sql], `head()` or `last()` ([name]) of [value], written [written] and read [x]: in a statement that writes, tested that
          * a value whose kind only the row tells is a list, as Neo4j fails a text, a number, a truth value, a map or a temporal
          * value there as the statement runs, where a SQL store gave null, or on Postgres and Oracle the value itself, and a SET
-         * wrote it (liberation-data/drivine-cypher-spec#660). Null is null. A list the statement makes, and any value where it
-         * only reads, as before (#453).
+         * wrote it (liberation-data/drivine-cypher-spec#660). Null is null. A list the statement makes, or one Neo4j types as a list
+         * when it plans the statement ([typedKind]: `keys()`, `labels()`, `nodes()` and the rest), and any value where it only
+         * reads, as before (#453).
          */
         private fun itemTested(name: String, value: Value, written: Expression, x: String, scope: Map<String, Value>, sql: String): String {
-            if (isList(value) || givenKind(written, scope) == Value.Known.LIST) return sql
+            if (isList(value) || (givenKind(written, scope) ?: typedKind(written, scope)) == Value.Known.LIST) return sql
             val temporal = checking && (value as? Value.Json)?.temporal != null
             if (!temporal && !rowKind(value, written, scope) { it.isArray }) return sql
             val test = truly("NOT ${isJsonNull(x)} AND NOT ${isArray(x)}")
@@ -11522,10 +11523,10 @@ abstract class SqlCypherCompiler(
         /** What `-`, `*`, `/`, `%`, `^` or a negation of a value of another kind than a number fails with as it runs in a statement that writes, before the operator and the kind (drivine4j#420): see numbersTested. */
         const val ARITHMETIC_OF_KIND = "Arithmetic takes numbers, and a temporal value where Cypher has arithmetic of it, as in Neo4j, not"
 
-        /** What `toInteger()`, `toFloat()` or `toBoolean()` of a value of a kind it doesn't take fails with as it runs in a statement that writes, before the function and the kind (drivine4j#420): see conversionTested. */
         /** What `head()` or `last()` of a value that is no list fails with as it runs in a statement that writes, before the function and the kind (#660): see itemTested. */
         const val ITEM_OF_KIND = "head() and last() take a list, as in Neo4j, not"
 
+        /** What `toInteger()`, `toFloat()` or `toBoolean()` of a value of a kind it doesn't take fails with as it runs in a statement that writes, before the function and the kind (drivine4j#420): see conversionTested. */
         const val CONVERSION_OF_KIND = "toInteger() takes a truth value, a number or a text, toFloat() a number or a text, and toBoolean() a truth value, an integer or a text, as in Neo4j, not"
 
         /**

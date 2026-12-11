@@ -54,10 +54,15 @@ class HeadLastOfKindWriteTest {
         assertEquals("""[["a","a"]]""", SqliteStore().use { it.run(seed); it.run("MATCH (n:T) SET n.z = head(n.ls)"); it.run(left).replace(" ", "") })
         assertEquals("""[["a","b"]]""", SqliteStore().use { it.run(seed); it.run("MATCH (n:T) SET n.z = last(n.ls)"); it.run(left).replace(" ", "") })
         assertEquals("""[["a",null]]""", SqliteStore().use { it.run(seed); it.run("MATCH (n:T) SET n.z = head(n.none)"); it.run(left).replace(" ", "") })
-        // A list the statement makes is tested for nothing; a value the row tells is, by the write's guard, on each store.
+        assertEquals("""[["a","T"]]""", SqliteStore().use { it.run(seed); it.run("MATCH (n:T) SET n.z = last(labels(n))"); it.run(left).replace(" ", "") })
+        // A list the statement makes, or Neo4j types as one when it plans the statement, is tested for nothing; a value the row
+        // tells is, by the write's guard, on each store.
         val guarded = "which only the row tells"
         listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g", null)).forEach { compiler ->
-            for (cypher in listOf("MATCH (n:T) SET n.z = head(['a', n.vs])", "MATCH (n:T) SET n.z = head(collect(n.vs))", "MATCH (n:T) RETURN head(n.vs)")) {
+            for (cypher in listOf(
+                "MATCH (n:T) SET n.z = head(['a', n.vs])", "MATCH (n:T) SET n.z = head(collect(n.vs))", "MATCH (n:T) RETURN head(n.vs)",
+                "MATCH (n:T) SET n.z = head(keys(n))", "MATCH (n:T) SET n.z = last(labels(n))",
+            )) {
                 assertFalse(guarded in compiler.compile(cypher).sql, "${compiler::class.simpleName} $cypher")
             }
             for (f in listOf("head", "last")) assertTrue(guarded in compiler.compile("MATCH (n:T) SET n.z = $f(n.vs)").sql, "${compiler::class.simpleName} $f")
