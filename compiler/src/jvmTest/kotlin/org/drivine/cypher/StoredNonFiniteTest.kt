@@ -80,6 +80,9 @@ class StoredNonFiniteTest {
             // A value negated, divided or raised may be an infinity still, as may an item a comprehension makes.
             "MATCH (n:A) RETURN -n.a - n.b", "MATCH (n:A) RETURN n.a / 2 - n.b / 2", "MATCH (n:A) RETURN n.a ^ 2 - n.b ^ 2",
             "MATCH (n:A) UNWIND [x IN n.l | x * 2] AS y RETURN y - y",
+            // A function of a number keeps an infinity, or makes NaN of one, as Java's Math does (#628).
+            "MATCH (n:A) RETURN exp(n.a) - log(n.b)", "MATCH (n:A) RETURN floor(n.a) - ceil(n.b)", "MATCH (n:A) RETURN sqrt(n.a)",
+            "MATCH (n:A) RETURN sin(n.a) = sin(n.a)", "MATCH (n:A) SET n.y = log10(n.a)", "MATCH (n:A) RETURN DISTINCT haversin(n.a)",
         ).forEach { cypher ->
             assertTrue(sqlite(cypher).nonFinite, cypher)
             assertFalse(PostgresCypherCompiler("g").compile(cypher).nonFinite, cypher)
@@ -93,8 +96,8 @@ class StoredNonFiniteTest {
             "WITH 1.5 AS a RETURN a - a", "MATCH (n:A) RETURN [x IN range(1, 3) | x - n.a]",
             "MATCH (n:A) RETURN min(n.a), max(n.a)", "MATCH (n:A) RETURN round(n.a) > 1", "MATCH (n:A) RETURN any(x IN [1.0, 2.0] WHERE x - x = 0)",
             "UNWIND [x IN range(1, 3) | x * 2] AS y RETURN y - y",
-            // drivine_math fails where its value is not finite.
-            "MATCH (n:A) RETURN exp(n.a) - log(n.b)",
+            // drivine_math fails where its value of a finite number is not finite, and atan() of an infinity is ±π/2 (#628).
+            "MATCH (n:A) RETURN atan(n.a) - atan(n.b)", "MATCH (n:A) RETURN [atan2(n.a, n.b), exp(n.a), floor(n.b)]",
         ).forEach { cypher ->
             val compiled = sqlite(cypher, mapOf("p" to 3, "xs" to listOf(1.0, 2.0)))
             assertFalse(compiled.nonFinite, cypher)

@@ -34,6 +34,18 @@ class FastJsonTest {
     )
 
     @Test
+    fun aNumberWithAFractionIsReadEveryDigitWhereDecimalsAreAsked() {
+        val tree = FastJson.read("""{"a":12.345678901234567891,"b":[0.1,-2.5e-3],"c":2.0,"d":1e2,"e":7}""", decimals = true) as ObjectNode
+        assertEquals("12.345678901234567891", (tree["a"] as DecimalNode).plain, "on $target")
+        assertEquals(listOf("0.1", "-0.0025"), tree["b"]!!.map { (it as DecimalNode).plain }, "on $target")
+        // A whole number written with a point or an exponent is still the double it was.
+        assertEquals(listOf(2.0, 100.0), listOf(tree["c"], tree["d"]).map { (it as DoubleNode).value }, "on $target")
+        assertEquals(7L, (tree["e"] as LongNode).value, "on $target")
+        // Not asked, the nearest double.
+        assertEquals(12.345678901234567, ((FastJson.read("12.345678901234567891")) as DoubleNode).value, "on $target")
+    }
+
+    @Test
     fun eachEdgeIsReadAsTheFullReadReadsItOrLeftToIt() {
         for ((text, fast) in edges) {
             val node = FastJson.read(text)

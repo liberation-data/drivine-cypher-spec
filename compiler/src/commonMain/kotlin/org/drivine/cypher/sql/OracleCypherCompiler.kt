@@ -734,7 +734,7 @@ class OracleCypherCompiler(
         if (!asJson && past) {
             // Long max and the float 2^63, which Neo4j finds equal (see exactOf), have keys of their own: each is equal to the other's too.
             val other = when (given) {
-                Long.MAX_VALUE -> "'d' || TO_CHAR(${LONG_BOUND}D)"
+                Long.MAX_VALUE -> FLOAT_2_63_KEY
                 is Double -> "'$LONG_MAX_TEXT'".takeIf { given == LONG_BOUND.toDouble() }
                 else -> null
             }
@@ -1780,14 +1780,14 @@ class OracleCypherCompiler(
      * beside that `OR`, so where the value is known to be no list or map ([scalar]) it is left out.
      */
     override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean, numbers: Boolean): String? {
-        val labelled = labelledEquals(of, value) ?: return null
+        val labelled = labelledEquals(of, value, numbers) ?: return null
         if (scalar) return labelled
         // The value let through by its key's null is let through only for a node of each label the index is read for, as the
         // index's own columns are null for any other: a library reads that index's test as its label's, and tests the label
         // no more (drivine-cypher-spec#373). By the labels' text, as no index answers it, so Oracle reads no index over labels.
         val alias = of!!.props.removeSuffix(".props")
         val labels = indexedLabels(of)!!.joinToString(" AND ") { OracleSql.carriesLabel(alias, it) }
-        return shared(value) { (x) -> "(${labelledEquals(of, x)} OR (${OracleSql.valueKey(x)} IS NULL AND $labels))" }
+        return shared(value) { (x) -> "(${labelledEquals(of, x, numbers)} OR (${OracleSql.valueKey(x)} IS NULL AND $labels))" }
     }
 
     /**
@@ -1854,11 +1854,21 @@ class OracleCypherCompiler(
      * which Oracle reads once, as it reads a bound value: [shared] around the whole comparison would put the columns inside
      * that query, where no index is read, and a lookup by a lowercased copy read every node of the label (#238).
      */
-    private fun labelledEquals(of: IndexedProperty?, value: String): String? {
+    private fun labelledEquals(of: IndexedProperty?, value: String, numbers: Boolean = false): String? {
         if (labelledHeld(of, emptyList()) == null) return null
-        if (!binds(value)) return labelledHeld(of, listOf(OracleSql.valueClass(value), OracleSql.valueKey(value)))
-        return labelledHeld(of, listOf(sharedBound(value) { (x) -> OracleSql.valueClass(x) }, sharedBound(value) { (x) -> OracleSql.valueKey(x) }))
+        val other = if (numbers) ::otherKey else null
+        if (!binds(value)) return labelledHeld(of, listOf(OracleSql.valueClass(value), OracleSql.valueKey(value)), other)
+        return labelledHeld(of, listOf(sharedBound(value) { (x) -> OracleSql.valueClass(x) }, sharedBound(value) { (x) -> OracleSql.valueKey(x) }), other)
     }
+
+    /**
+     * The other index key of a value whose index [key] is Long max's or the float 2^63's, which Neo4j finds equal ([exactOf]):
+     * the one's digits, the other's `d` and its digits. Null for any other key. A row's value is known only as the statement
+     * runs, so its index test takes both, and a row of the one finds a node of the other, as the comparison beside it does
+     * (drivine-cypher-spec#603; a value given takes no index key instead, [indexHolds]).
+     */
+    private fun otherKey(key: String): String =
+        "CASE $key WHEN '$LONG_MAX_TEXT' THEN $FLOAT_2_63_KEY WHEN $FLOAT_2_63_KEY THEN '$LONG_MAX_TEXT' END"
 
     /**
      * The class and the key [held] equal to the property [of] names, as each index a label of its node has over it holds
@@ -1870,7 +1880,7 @@ class OracleCypherCompiler(
      * with the range index's alone (#306). Neither drops a node: the equality of the property itself is always written beside
      * it. Null where [indexedProperties] names no label of the node with an index over the property.
      */
-    private fun labelledHeld(of: IndexedProperty?, held: List<String>): String? {
+    private fun labelledHeld(of: IndexedProperty?, held: List<String>, otherKey: ((String) -> String)? = null): String? {
         val indexed = indexedLabels(of) ?: return null
         val alias = of!!.props.removeSuffix(".props")
         return indexed.joinToString(" AND ") { label ->
@@ -1882,7 +1892,11 @@ class OracleCypherCompiler(
                 org.drivine.cypher.api.IndexKind.RANGE in kinds -> range
                 else -> range + unique
             }
-            columns.zip(held + held).joinToString(" AND ") { (column, it) -> "$column = $it" }
+            // Each index's columns are its class's, then its key's: the key, where [otherKey] is given, is either of the two.
+            columns.zip(held + held).withIndex().joinToString(" AND ") { (i, pair) ->
+                val (column, it) = pair
+                if (otherKey != null && i % 2 == 1) "$column IN ($it, ${otherKey(it)})" else "$column = $it"
+            }
         }
     }
 
@@ -2079,6 +2093,10 @@ class OracleCypherCompiler(
      * item of a list of moments. The statement is then not rewritten by Oracle's JSON table transformation (see [readsByPlace]).
      */
     override fun element(json: String, index: String) = element(json, index, null)
+
+    /** Read only where [json] is a list: a lax `$[0]` of a map is the map itself (drivine4j#698). */
+    override fun untestedElement(json: String, index: String, items: Temporal?) =
+        shared(json) { (list) -> "CASE WHEN ${isArray(list)} THEN ${element(list, index, items)} END" }
 
     /**
      * An item of a list of moments ([items]) is a tag, a JSON object, never a text, so it is read as JSON with no test of
@@ -2454,6 +2472,22 @@ class OracleCypherCompiler(
     /** Oracle's floats hold NaN, given, worked out or stored. */
     override fun nanOf(json: String) = isNaN(json)
 
+    /** Oracle's floats hold NaN and the infinities, given, worked out or stored. */
+    override val nonFiniteHeld get() = true
+
+    /** By the text `JSON_VALUE` writes of a double that is one: `Nan`, `Inf` or `-Inf`. */
+    override fun nonFiniteName(json: String) = shared(json) { (x) ->
+        "CASE WHEN ${kind(x)} = 'double' THEN DECODE(JSON_VALUE($x, '\$'), 'Nan', 'NaN', 'Inf', 'Infinity', '-Inf', '-Infinity') END"
+    }
+
+    /** NaN and the infinities as Oracle's own `BINARY_DOUBLE` constants, as [isNaN] and [nonFiniteName] read them. */
+    override fun floatJson(value: Double) = when {
+        value.isNaN() -> "JSON_SCALAR(BINARY_DOUBLE_NAN)"
+        value == Double.POSITIVE_INFINITY -> "JSON_SCALAR(BINARY_DOUBLE_INFINITY)"
+        value == Double.NEGATIVE_INFINITY -> "JSON_SCALAR(-BINARY_DOUBLE_INFINITY)"
+        else -> literalJson(value)
+    }
+
     /**
      * Oracle's floats hold the infinities, given, worked out or stored. A float of 1e28 or more either way is read so too, as it
      * passes a duration's range in any unit, the nanosecond among them, where [number], a `NUMBER`, holds none past 1e126 and
@@ -2754,6 +2788,15 @@ class OracleCypherCompiler(
 
     /** Of a property, read from the properties by its own path: see [direct]. */
     override fun function(name: String, json: String): String? = functionOf(name, json)?.let { direct(it, json) }
+
+    /**
+     * [function], but `toFloat` of a value the statement knows is no text ([mayBeText] false: a number written or given, or
+     * carried by a `WITH` from a parameter given one) is read as a number alone, as `toFloat` reads any value but a text: it
+     * names no store function, which a store made before `drivine:18` lacks, as Postgres's names none (liberation-data/drivine-cypher-spec#650).
+     */
+    override fun function(name: String, json: String, mayBeText: Boolean): String? =
+        if (name == "tofloat" && !mayBeText) direct("JSON_SCALAR(TO_BINARY_DOUBLE(JSON_VALUE($json, '\$') DEFAULT NULL ON CONVERSION ERROR))", json)
+        else function(name, json)
 
     private fun functionOf(name: String, json: String): String? = when (name) {
         // A text past 4,000 bytes, null as a VARCHAR2, is measured as a CLOB (#298); a text null as both is empty (#416).
@@ -4097,6 +4140,9 @@ class OracleCypherCompiler(
 
         /** Long max, as [OracleSql.valueKey] writes it. */
         private const val LONG_MAX_TEXT = "9223372036854775807"
+
+        /** The float 2^63's index key, as [OracleSql.valueKey] writes a double no long holds: see [otherKey]. */
+        private val FLOAT_2_63_KEY = "'d' || TO_CHAR(${LONG_BOUND}D)"
 
         /** The name a query that works out a temporal value's sort key, on a store that keeps no function for it, declares its own by. */
         private const val TEMPORAL_KEY = "cy_temporal_key"

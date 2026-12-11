@@ -124,7 +124,8 @@ sealed interface Value {
         /**
          * Where a parameter gives it, or a variable a `WITH` binds to one, the kind of the value it is given: Neo4j types a
          * parameter by its value when it plans the statement, and refuses an integer, a text or a map read as a condition there
-         * (liberation-data/drivine-cypher-spec#451). Unlike [known], nothing else is compiled by it.
+         * (liberation-data/drivine-cypher-spec#451), and an index or a key of the other kind of it, through a `WITH` and a `CALL`'s
+         * `RETURN` too (#487). Unlike [known], nothing else is compiled by it.
          */
         val given: Known? = null,
         /**
