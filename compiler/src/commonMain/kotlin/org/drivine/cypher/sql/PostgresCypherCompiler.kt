@@ -292,6 +292,12 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     override fun element(json: String, index: String) = "($json -> CAST($index #>> '{}' AS int))"
 
+    /**
+     * Read only where [json] is a list: Postgres keeps a JSON text, number or truth value as an array of one, and `->` of a
+     * number reads it so, the value itself at 0 or -1, where the other SQL stores give null (#644). A map read so is null.
+     */
+    override fun untestedElement(json: String, index: String, items: Temporal?) = ofList(json) { element(it, index) }
+
     override fun keyed(json: String, key: String) = "$json -> ${escapedKey("($key #>> '{}')")}"
 
     /** The test a partial index over the label's nodes is made with: see [PostgresSql.holdsLabel]. */
@@ -706,8 +712,9 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         // A text that names NaN or an infinity, as Java reads it, is that float, where the statement may work one out (#545),
         // and one Cypher writes a number in is that number, with Cypher's spaces around it (drivine4j#692).
         "tofloat" -> toFloat(json, texts = true)
-        "head" -> "($json -> 0)"
-        "last" -> "($json -> -1)"
+        // Of a list only: `->` of a number reads a text as a list of one, and gave the text itself (#644).
+        "head" -> ofList(json) { "($it -> 0)" }
+        "last" -> ofList(json) { "($it -> -1)" }
         "abs" -> scalar("abs(${number(json)})")
         else -> null
     }
