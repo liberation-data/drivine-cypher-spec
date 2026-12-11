@@ -3984,10 +3984,10 @@ cases:
         rows: [["a", ["a", "b"], [1, 2, 3], "kept"]]
 
   - name: "A truth value the row tells beside a number the row tells in + writes nothing"
-    description: "Neo4j fails + of a truth value and a number, or of two truth values, read from the store as the statement runs, either way round. A statement that fails leaves the node as it was, which is read back for. Compiler 0.61.0 and before tested a truth value read beside a number the statement writes or gives alone, and gave null here, so a SET removed the property (#669). In a statement that only reads, the SQL stores give null, as for any value only the row tells (#453); a row the statement's conditions leave out fails nothing (#455). Beside a text or a list, + puts a truth value together with it, and beside null it is null."
+    description: "Neo4j fails + of a truth value and a number, a truth value or a temporal value, read from the store as the statement runs, either way round. A statement that fails leaves the node as it was, which is read back for. Compiler 0.61.0 and before tested a truth value read beside a number the statement writes or gives alone, and gave null here, so a SET removed the property (#669). In a statement that only reads, the SQL stores give null, as for any value only the row tells (#453); a row the statement's conditions leave out fails nothing (#455). Beside a text or a list, + puts a truth value together with it, and beside null it is null."
     steps:
       - only: [neo4j, sql]
-        cypher: "CREATE (:CyWrite {vb: true, vn: 3, vf: 1.5, vs: 'a', vl: [1, 2], z: 'kept'})"
+        cypher: "CREATE (:CyWrite {vb: true, vn: 3, vf: 1.5, vs: 'a', vl: [1, 2], d: date('2020-01-02'), z: 'kept'})"
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = n.vb + n.vn"
         error: true
@@ -3999,6 +3999,12 @@ cases:
         error: true
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = n.vb + n.vb"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vb + n.d"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.d + n.vb"
         error: true
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = n.vn - n.vb"
