@@ -505,7 +505,7 @@ table:
     - form: "n.age / 2 + 1 > $a"
       parameters: {"a": 20}
       rows: [["p2"], ["p1", "p3"], ["p2", "p5"], ["p2"]]
-      digests: {"postgres": ["a223e7e460f4c26e", "1195a2c6eafb5a6e", "0f1597a53ed56fe0", "5d647ea62dd7868f"], "oracle": ["5027562a59aa2b15", "350ac169db3cdb69", "baca981b2e5c8107", "f9bca5d83f217cdd"], "sqlite": ["e213f4fa1ca8d1f5", "95287262bf30d16a", "e09bb70a5476f6a1", "74263c1f0a4b093d"]}
+      digests: {"postgres": ["a223e7e460f4c26e", "1195a2c6eafb5a6e", "0f1597a53ed56fe0", "5d647ea62dd7868f"], "oracle": ["0db1508b097b7949", "272264819bb0bd6d", "6d3b28e93bba60fc", "5244e7c2e7d79c49"], "sqlite": ["e213f4fa1ca8d1f5", "95287262bf30d16a", "e09bb70a5476f6a1", "74263c1f0a4b093d"]}
     - form: "abs(n.age - 50) < $a"
       parameters: {"a": 20}
       rows: [["p1", "p3"], ["p2"], ["p1", "p3", "p5"], ["p1", "p3"]]
