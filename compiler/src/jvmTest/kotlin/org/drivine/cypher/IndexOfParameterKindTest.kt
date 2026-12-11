@@ -106,6 +106,19 @@ class IndexOfParameterKindTest {
     }
 
     @Test
+    fun `a list of nodes or relationships is refused a truth value, a list or a map given as its index`() {
+        // Neo4j refuses each when it plans the statement, over no rows too, as it refuses one a WITH carries (#487), where the SQL
+        // stores compiled it (#649). A text given keeps its refusal as a list's property; a float given fails as it runs.
+        mapOf(true to "a truth value", listOf(0L) to "a list", mapOf("a" to 0L) to "a map").forEach { (index, noun) ->
+            listOf("MATCH (n) WITH collect(n) AS l RETURN l[\$k]", "MATCH ()-[r]->() WITH collect(r) AS l RETURN l[\$k]").forEach { cypher ->
+                refused(cypher, mapOf("k" to index)).forEach { assertEquals("A list is indexed by an integer, not $noun, as in Neo4j.", it, "$cypher, k: $index") }
+            }
+        }
+        refused("MATCH (n) WITH collect(n) AS l RETURN l[\$k]", mapOf("k" to "a")).forEach { assertEquals("A list has no properties.", it) }
+        listOf(0L, 1.5, null).forEach { k -> compilers.forEach { it.compile("MATCH (n) WITH collect(n) AS l RETURN l[\$k]", mapOf("k" to k)) } }
+    }
+
+    @Test
     fun `a list a WITH carries is refused an index of another kind, given or carried, but a float carried fails as it runs`() {
         // Neo4j keeps a parameter's type through a WITH, and refuses an index of another kind of a list so carried when it plans
         // the statement, over no rows too (#487), where a SQL store gave null, or failed as a row reached it. A float carried as
