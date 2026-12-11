@@ -59,6 +59,14 @@ class KnownBesideReadSumWriteTest {
                         "RETURN [n.z, n.y, n.x, n.w]",
                 ).replace(" ", ""),
             )
+            // A parameter given null, and a map the statement makes that is null as it runs, are null beside any value.
+            assertEquals(
+                "[[null,null,null]]",
+                store.run(
+                    "MATCH (n:T) SET n.z = \$q + n.vn, n.y = n.vb + \$m, n.x = CASE WHEN n.vn > 5 THEN {a: 1} END + n.vb RETURN [n.z, n.y, n.x]",
+                    mapOf("q" to null, "m" to null),
+                ).replace(" ", ""),
+            )
             assertEquals("""["trueb"]""", store.run("UNWIND \$rows AS r MATCH (n:T) SET n.z = true + r.x RETURN n.z", mapOf("rows" to listOf(mapOf("x" to "b")))).replace(" ", ""))
         }
         over { store ->
