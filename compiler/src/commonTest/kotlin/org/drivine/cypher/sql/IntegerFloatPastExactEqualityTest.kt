@@ -134,6 +134,14 @@ class IntegerFloatPastExactEqualityTest {
             "UNWIND \$ks AS row WITH row MATCH (a:T {k: row.a.b}) MATCH (b:T {k: row.c}) RETURN a, b" to
                 listOf(mapOf("a" to mapOf("b" to Long.MAX_VALUE), "c" to "x")),
             "UNWIND \$ks AS k MATCH (n:T {k: k}) RETURN n" to listOf(listOf(Long.MAX_VALUE)),
+            // At a relationship's end, in an OPTIONAL MATCH, within a CALL that imports the row or unwinds its own list, and
+            // from a UNION of a list without either and one with.
+            "UNWIND \$ks AS k MATCH (a)-[:R]->(b:T {k: k}) RETURN b" to listOf(Long.MAX_VALUE),
+            "UNWIND \$ks AS k OPTIONAL MATCH (b:T {k: k}) RETURN b" to listOf(Long.MAX_VALUE),
+            "UNWIND \$ks AS k CALL { WITH k MATCH (n:T {k: k}) RETURN n } RETURN n" to listOf(Long.MAX_VALUE),
+            "UNWIND [1] AS k CALL { UNWIND \$ks AS k MATCH (n:T {k: k}) RETURN n } RETURN n" to listOf(Long.MAX_VALUE),
+            "CALL { UNWIND [1] AS k RETURN k UNION UNWIND \$ks AS k RETURN k } MATCH (n:T {k: k}) RETURN n" to listOf(Long.MAX_VALUE),
+            "UNWIND [1] AS k UNWIND \$ks AS j WITH j AS k MATCH (n:T {k: k}) RETURN n" to listOf(Long.MAX_VALUE),
         )) {
             assertTrue(compiled(cypher, ks).contains(other), "$cypher $ks")
         }
