@@ -134,7 +134,7 @@ cases:
         error: "/ takes numbers or a duration, not a localtime, as in Neo4j."
 
   - name: "Temporal arithmetic of two kinds Neo4j has none of"
-    description: "Where the statement makes a side a temporal value (written, made by a temporal function, or a parameter given one) and the other's kind is known too, Neo4j 2026.10 refuses arithmetic it defines none of when it plans the statement (22NB1; 22N27 of a parameter): + or - of a temporal value and a number, + of two instants (a date, a time or a datetime), * or / of two durations, a number divided by a duration, and % or ^ of any temporal value. It refuses - with an instant on the right whatever the left, a property's too, as it takes nothing from a moment. Each gave null on the SQL stores, so a SET removed the property (liberation-data/drivine-cypher-spec#608). A duration added to or taken from an instant or a duration, a duration times or divided by a number, and a temporal value put together with a text or a list are compiled (see temporal.yaml), and so is a side of kind left open, which in a statement that writes fails as it runs where Neo4j fails it (writes.yaml's \"An instant less a value the row tells that is no duration writes nothing\")."
+    description: "Where the statement makes a side a temporal value (written, made by a temporal function, or a parameter given one) and the other's kind is known too, Neo4j 2026.10 refuses arithmetic it defines none of when it plans the statement (22NB1; 22N27 of a parameter): + or - of a temporal value and a number, + of two instants (a date, a time or a datetime), * or / of two durations, a number divided by a duration, and % or ^ of any temporal value. It refuses - with an instant on the right whatever the left, a property's and null too (22NB1), as it takes nothing from a moment, and anything divided by a duration, a property too. Each gave null on the SQL stores, so a SET removed the property (liberation-data/drivine-cypher-spec#608). A duration added to or taken from an instant or a duration, a duration times or divided by a number, and a temporal value put together with a text or a list are compiled (see temporal.yaml), and so is a side of kind left open, which in a statement that writes fails as it runs where Neo4j fails it (writes.yaml's \"Temporal arithmetic of a value the row tells of a kind Cypher has none of writes nothing\")."
     steps:
       - cypher: "RETURN date('2024-01-01') - 1"
         error: "- takes a duration from a date, not an integer, as in Neo4j."
@@ -185,6 +185,17 @@ cases:
         error: "- takes a duration from a date, not an integer, as in Neo4j."
       - cypher: "WITH date('2024-01-01') AS d, 1 AS k RETURN d - k"
         error: "- takes a duration from a date, not an integer, as in Neo4j."
+      - cypher: "RETURN null - date('2024-01-01')"
+        error: "- takes a duration from a temporal value, not a date, as in Neo4j."
+      - note: "An item of a list written of integers is an integer, as Neo4j types it."
+        cypher: "RETURN [x IN [1] | date('2024-01-01') - x]"
+        error: "- takes a duration from a date, not an integer, as in Neo4j."
+      - cypher: "MATCH (n) RETURN n.vi / duration('P1D')"
+        error: "/ takes a duration divided by a number, not a value by a duration, as in Neo4j."
+      - cypher: "RETURN duration('P1D') % 2"
+        error: "% takes numbers, not a duration, as in Neo4j."
+      - cypher: "RETURN duration('P1D') ^ 2"
+        error: "^ takes numbers, not a duration, as in Neo4j."
 
   - name: "isNaN() of a value that is no number"
     description: "isNaN() takes a number, and Neo4j fails a text, a truth value, a list or a map the statement writes or a parameter gives (22N01) (#625)."

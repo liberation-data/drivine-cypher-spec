@@ -4212,8 +4212,8 @@ cases:
         cypher: "MATCH (n:CyWrite) SET n.z = toString(n.dd) RETURN n.z"
         rows: ["2024-05-06"]
 
-  - name: "An instant less a value the row tells that is no duration writes nothing"
-    description: "Neo4j fails - of an instant the statement makes (a date, a time or a datetime, written, made by a temporal function or given as a parameter) and a value only the row tells that is neither a duration nor null as the statement runs (22N01): it takes only a duration from a moment. A statement that fails leaves the node as it was, which is read back for. Compiler 0.60.0 and before gave null there in a statement that writes too, so a SET removed the property and a WHERE that asked for null deleted the node (liberation-data/drivine-cypher-spec#608). In a statement that only reads a SQL store gives null, as before (#453). A duration the row tells is taken away, and null gives null. The graph engines other than Neo4j are not pinned here."
+  - name: "Temporal arithmetic of a value the row tells of a kind Cypher has none of writes nothing"
+    description: "Neo4j fails, as the statement runs (22N01), - of an instant or a duration the statement makes (written, made by a temporal function or given as a parameter) and a value only the row tells that is neither a duration nor null (expected DURATION, but was DATE), + of an instant it makes and such a value that is no duration, text or list (expected STRING, DURATION or LIST, but was INTEGER), and + of a duration it makes and one that is no temporal value, text or list, either side. A statement that fails leaves the node as it was, which is read back for. Compiler 0.60.0 and before gave null there in a statement that writes too, so a SET removed the property and a WHERE that asked for null deleted the node (liberation-data/drivine-cypher-spec#608). In a statement that only reads a SQL store gives null, as before (#453). A duration the row tells is added or taken away, a moment the row tells is moved by a duration, a text is put together with it, and null gives null. The graph engines other than Neo4j are not pinned here."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {d: date('2020-01-02'), du: duration('P1D'), vs: 'a', i: 1, z: 'kept'})"
@@ -4241,12 +4241,57 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN n.z"
         rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = duration('P1D') - n.d"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = date('2024-01-01') + n.i"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.d + date('2024-01-01')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = duration('P1D') + n.i"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE (n.i + duration('P1D')) IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
       - only: [sql]
         cypher: "MATCH (n:CyWrite) RETURN date('2024-01-01') - n.d"
+        rows: [null]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN duration('P1D') - n.d"
+        rows: [null]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN date('2024-01-01') + n.i"
         rows: [null]
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = toString(date('2024-01-01') - n.du) RETURN n.z"
         rows: ["2023-12-31"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = toString(duration('P1D') + n.d) RETURN n.z"
+        rows: ["2020-01-03"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = toString(duration('P1D') - n.du) RETURN n.z"
+        rows: ["PT0S"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = date('2024-01-01') + n.vs RETURN n.z"
+        rows: ["2024-01-01a"]
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = date('2024-01-01') - n.missing RETURN n.z"
         rows: [null]

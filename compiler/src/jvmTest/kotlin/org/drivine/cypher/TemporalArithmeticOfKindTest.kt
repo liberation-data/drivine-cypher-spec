@@ -29,7 +29,7 @@ class TemporalArithmeticOfKindTest {
     /** What [cypher] gives on SQLite in memory: its rows' values as JSON text, or `fails: <message>`. */
     private fun sqlite(cypher: String, parameters: Map<String, Any?> = date): String = SqliteStore().use { it.run(cypher, parameters) }
 
-    private val seed = "CREATE (:T {d: date('2020-01-02'), du: duration('P1D'), i: 1, vs: 'a', z: 'kept'})"
+    private val seed = "CREATE (:T {d: date('2020-01-02'), du: duration('P1D'), i: 1, vs: 'a', vb: true, z: 'kept'})"
     private val left = "MATCH (n:T) RETURN n.z"
 
     /** [cypher] run over the node [seed] makes: what it gives, and what it left of `z`. */
@@ -77,9 +77,24 @@ class TemporalArithmeticOfKindTest {
         for (cypher in listOf("MATCH (n) RETURN n.d - \$d", "MATCH (n) WHERE n.d - date() > duration('P1D') RETURN n", "MATCH (n) SET n.x = n.d - \$d")) {
             refused(cypher).forEach { assertEquals("- takes a duration from a temporal value, not a date, as in Neo4j.", it, cypher) }
         }
-        // Null written or given on the left gives null.
-        assertEquals("[null]", sqlite("RETURN null - date('2024-01-01')"))
-        assertEquals("[null]", sqlite("RETURN \$n - \$d"))
+        // Null written or given on the left too, as Neo4j 2026.10.2 refuses it (22NB1, 22N27).
+        refused("RETURN null - date('2024-01-01')").forEach { assertEquals("- takes a duration from a temporal value, not a date, as in Neo4j.", it) }
+        refused("RETURN \$n - \$d").forEach { assertEquals("- takes a duration from a temporal value, not a date, as in Neo4j.", it) }
+    }
+
+    @Test
+    fun `anything divided by a duration is refused whatever the left, and percent of one either side`() {
+        for ((cypher, message) in listOf(
+            "MATCH (n) RETURN n.vi / duration('P1D')" to "/ takes a duration divided by a number, not a value by a duration",
+            "MATCH (n) SET n.x = n.vi / duration('P1D')" to "/ takes a duration divided by a number, not a value by a duration",
+            "RETURN null / duration('P1D')" to "/ takes a duration divided by a number, not a value by a duration",
+            "RETURN 2.5 / duration('P1D')" to "/ takes a duration divided by a number, not a float by a duration",
+            "MATCH (n) RETURN n.vi % duration('P1D')" to "% takes numbers, not a duration", "MATCH (n) RETURN duration('P1D') % n.vi" to "% takes numbers, not a duration",
+        )) {
+            refused(cypher).forEach { assertEquals("$message, as in Neo4j.", it, cypher) }
+        }
+        // A duration only the row tells is divided as before.
+        compilers.forEach { it.compile("MATCH (n) RETURN n.du / 2") }
     }
 
     @Test
@@ -123,5 +138,39 @@ class TemporalArithmeticOfKindTest {
         // A duration or null the row tells writes.
         assertContains(written("MATCH (n:T) SET n.z = \$d - n.du RETURN n.z").first, "2024-01-30")
         assertEquals("[[null]]", written("MATCH (n:T) SET n.z = \$d - n.missing RETURN [n.z]").first)
+    }
+
+    @Test
+    fun `a temporal value plus, or a duration less, a value the row tells of a kind Cypher has none of fails a write, and a read gives null`() {
+        // Before drivine-cypher-spec#608 each of these wrote null on SQLite, where Neo4j fails it as it runs (22N01).
+        val failing = listOf(
+            "date('2024-01-01') + n.i", "n.i + date('2024-01-01')", "\$d + n.vb", "n.d + \$d", "datetime('2024-01-01T00:00Z') + n.d", "localtime('12:00') + 1.5 * n.i",
+            "duration('P1D') + n.i", "n.vb + duration('P1D')", "duration('P1D') - n.d", "duration('P1D') - n.i", "duration('P1D') - n.vs",
+            "(duration('P1D') - n.d) + duration('P1D')", "date('2024-01-01') + [{a: 1}, n.i][0]",
+        )
+        for (e in failing) {
+            for (cypher in listOf("MATCH (n:T) SET n.z = $e", "MATCH (n:T) WHERE ($e) IS NULL DETACH DELETE n", "MATCH (n:T) WITH n, $e AS v SET n.z = 1")) {
+                val (gave, left) = written(cypher)
+                assertTrue(gave.startsWith("fails: "), "$cypher: $gave")
+                assertEquals("[\"kept\"]", left, cypher)
+            }
+            assertEquals("[null]", written("MATCH (n:T) RETURN $e").first, e)
+        }
+        // Where nothing is gathered, it fails as it runs, naming the kind.
+        assertContains(written("MATCH (n:T) SET n.z = reduce(s = null, x IN [n.i] | date('2024-01-01') + x)").first,
+            "+ of a temporal value takes a duration, a text or a list, and of a duration a temporal value too, as in Neo4j, not a number")
+        assertContains(written("MATCH (n:T) SET n.z = reduce(s = null, x IN [n.d] | duration('P1D') - x)").first,
+            "- takes a duration from a temporal value, as in Neo4j, not a date")
+        // What Cypher works out writes: a duration, a text, a list, a moment beside a duration, and null.
+        for ((e, z) in listOf(
+            "date('2024-01-01') + n.du" to "2024-01-02", "n.du + date('2024-01-01')" to "2024-01-02", "duration('P1D') + n.d" to "2020-01-03",
+            "n.d + duration('P1D')" to "2020-01-03", "duration('P1D') + n.du" to "P2D", "duration('P1D') - n.du" to "PT0S",
+            "date('2024-01-01') + n.vs" to "2024-01-01a", "n.vs + duration('P1D')" to "aP1D", "toString(date('2024-01-01') + n.missing)" to "null",
+            "toString(duration('P1D') - n.missing)" to "null",
+        )) {
+            assertContains(written("MATCH (n:T) SET n.z = $e RETURN [n.z]").first, z, message = e)
+        }
+        // A list put together with one is a list, in a statement that writes too (a property can't hold it, as in Neo4j).
+        assertContains(written("MATCH (n:T) SET n.z = 'x' RETURN date('2024-01-01') + [n.i]").first, ",1]")
     }
 }
