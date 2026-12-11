@@ -7007,20 +7007,22 @@ abstract class SqlCypherCompiler(
                     ).let { item ->
                         Value.Json(
                             item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed) || itemEntriesOf(listed) != null, items = itemItemsOf(listed), entries = itemEntriesOf(listed),
-                            identity = identityOf(listed, item, true) { element(it, at) },
+                            // Read as the item is: a map's identity read by a number is no item of it (#644).
+                            identity = identityOf(listed, item, true) { if (subjectKind == Value.Known.LIST) element(it, at) else untestedElement(it, at, null) },
                             list = holdsLists(listed), text = holdsTexts(listed), temporals = itemTemporalsOf(listed), jsonNull = !isFlat(listed),
                         )
                     }
                     else -> {
                         val keyKind = givenKind(index, scope)
                         // The identity a list of nodes keeps beside it is read as the item is, with no kind tested: it is a list.
-                        fun item(list: String, tested: Boolean) = shared(list, at) { (map, key) ->
+                        // The identity is read by a number only where it is a list ([untestedElement]), as an item taken out of another value is (#644).
+                        fun item(list: String, tested: Boolean, identity: Boolean = false) = shared(list, at) { (map, key) ->
                             // Of a subject whose kind is known, the key of the other kind fails with no test of its kind, but
                             // only where it is there: a node an OPTIONAL MATCH didn't find, or a list split from null, read by
                             // any key is null, as in Neo4j.
                             fun unlessNull(message: String) = "CASE WHEN NOT ${isJsonNull(map)} THEN ${scalar(failureOf(message, typeOf(key), map))} END"
                             val byNumber = when {
-                                tested && untested && subjectKind != Value.Known.LIST -> untestedElement(map, key, itemsOf(listed))
+                                (tested && untested || identity) && subjectKind != Value.Known.LIST -> untestedElement(map, key, itemsOf(listed))
                                 !tested || subjectKind == Value.Known.LIST || untested -> element(map, key, itemsOf(listed))
                                 subjectKind == Value.Known.MAP -> unlessNull(NUMBER_KEY_OF_MAP)
                                 else -> listItem(map, key)
@@ -7046,7 +7048,7 @@ abstract class SqlCypherCompiler(
                         readOfDeleted(listed, read).let { taken ->
                             Value.Json(
                                 taken, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed) || itemEntriesOf(listed) != null, items = itemItemsOf(listed), entries = itemEntriesOf(listed),
-                                identity = identityOf(listed, taken, true) { item(it, tested = false) },
+                                identity = identityOf(listed, taken, true) { item(it, tested = false, identity = true) },
                                 list = holdsLists(listed), text = holdsTexts(listed), temporals = itemTemporalsOf(listed), jsonNull = !isFlat(listed),
                             )
                         }
@@ -7480,10 +7482,11 @@ abstract class SqlCypherCompiler(
         /**
          * The item of the JSON [list] at the number [index], failing the statement where [list] is a map, a node or a
          * relationship, as Neo4j fails a number key of one (drivine4j#698): a number read a map as a list, and Oracle's lax
-         * `$[0]` of an object is the object.
+         * `$[0]` of an object is the object. Anything else that is no list, a text, a number or a truth value, is read as
+         * [untestedElement] reads it, null: Oracle's lax `$[0]` of one, and Postgres's `->` of a number, gave it itself (#644).
          */
         private fun listItem(list: String, index: String): String = shared(list) { (l) ->
-            "CASE WHEN ${typeOf(l)} = 'object' THEN ${scalar(failureOf(NUMBER_KEY_OF_MAP, typeOf(index), l))} ELSE ${element(l, index)} END"
+            "CASE WHEN ${typeOf(l)} = 'object' THEN ${scalar(failureOf(NUMBER_KEY_OF_MAP, typeOf(index), l))} ELSE ${untestedElement(l, index, null)} END"
         }
 
         /** The entry of the JSON [map] at the text [key], failing the statement where [map] is a list, as Neo4j fails a text index of one (drivine4j#698). */

@@ -290,16 +290,12 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     override fun propertyOf(json: String, key: String) = "($json -> ${literal(key)})"
 
-    /**
-     * Read by a path, `#>`, not by `->`: Postgres keeps a JSON text, number or truth value as an array of one, and `->` of a
-     * number reads it so, the text itself at 0 or -1, where `#>` of one is null, as SQLite's read is (#644). Either counts a
-     * negative index from the end; the index is cast to an integer first, so one that is none fails the statement as before.
-     * A path reads a map's entry by the index's digits, where `->` of a number is null: a map is tested before it is read here
-     * ([untestedElement], [function]'s `head` and `last`), or the statement makes the value a list.
-     */
-    override fun element(json: String, index: String) = "($json #> ARRAY[CAST(CAST($index #>> '{}' AS int) AS text)])"
+    override fun element(json: String, index: String) = "($json -> CAST($index #>> '{}' AS int))"
 
-    /** Read only where [json] is a list: `#>` reads a map's entry by the index's digits ([element]), `->` a text as a list of one (#644). */
+    /**
+     * Read only where [json] is a list: Postgres keeps a JSON text, number or truth value as an array of one, and `->` of a
+     * number reads it so, the value itself at 0 or -1, where the other SQL stores give null (#644). A map read so is null.
+     */
     override fun untestedElement(json: String, index: String, items: Temporal?) = ofList(json) { element(it, index) }
 
     /** [read] of [json] where it is a list, null where it is anything else. */

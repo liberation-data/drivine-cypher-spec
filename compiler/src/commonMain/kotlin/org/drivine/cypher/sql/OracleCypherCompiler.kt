@@ -2843,9 +2843,10 @@ class OracleCypherCompiler(
                     "CASE WHEN REGEXP_LIKE($text, '[0-9Nn]', 'c') THEN $function($text) END ELSE $read END)"
             }
         }
-        // An item read so where it is a text past 32 KB crashed the session: see [listItem].
-        "head" -> listItem(json, "'\$[0]'")
-        "last" -> listItem(json, "'\$[last]'")
+        // An item read so where it is a text past 32 KB crashed the session: see [listItem]. Of a list only: a lax path reads
+        // anything else as a list of one, and gave a text itself (#644).
+        "head" -> shared(json) { (l) -> "CASE WHEN ${isArray(l)} THEN ${listItem(l, "'\$[0]'")} END" }
+        "last" -> shared(json) { (l) -> "CASE WHEN ${isArray(l)} THEN ${listItem(l, "'\$[last]'")} END" }
         // A double is read as one, NaN and the infinities as they are, which its NUMBER, null for them, holds not (liberation-data/drivine-cypher-spec#627).
         "abs" -> "CASE WHEN ${kind(json)} = 'double' THEN JSON_SCALAR(ABS(JSON_VALUE($json, '\$' RETURNING BINARY_DOUBLE))) ELSE JSON_SCALAR(ABS(${number(json)})) END"
         "keys" -> keys(json)

@@ -1241,7 +1241,7 @@ cases:
         only: [sql]
         cypher: "UNWIND [0, 1] AS i WITH ['ab', [5, 6]] AS l, i RETURN l[i][-1]"
         rows: [null, 6]
-      - note: "A text the row gives, read by a number, is null in a statement that only reads, where Neo4j fails: Postgres gave the text itself (#644)."
+      - note: "A text the row gives, read by a number, is null in a statement that only reads, where Neo4j fails: Postgres and Oracle gave the text itself (#644)."
         only: [sql]
         cypher: "UNWIND ['ab', [5, 6]] AS x RETURN x[0]"
         rows: [null, 5]
@@ -1253,6 +1253,10 @@ cases:
         only: [sql]
         cypher: "UNWIND [0, 1] AS i WITH [{`0`: 1}, [5, 6]] AS l, i RETURN l[i][0]"
         rows: [null, 5]
+      - note: "So is one that holds a node, compared by the node's identity, which is read as the item is."
+        only: [sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) UNWIND [0, 1] AS i WITH [{`0`: p}, [p]] AS l, i, p RETURN l[i][0] = p"
+        rows: [null, true]
 
   - name: "The empty text searched for and measured"
     description: "Every text starts with, ends with and holds the empty text, and the empty text holds no other; its size is 0. Oracle's empty text is null as SQL text (drivine4j#416)."
