@@ -8260,10 +8260,12 @@ abstract class SqlCypherCompiler(
          * number: beside a text a temporal value is its text, and beside a list an item, as before, so beside a side known to be
          * a text or a list it is not tested. A side that can't be a tag ([tagFree]) is not tested. The kind a failure names is the
          * tag's on either side: the other may be a number (`n.n * n.d`). A side [truths] marks ([truthRead]) is null where it is
-         * a truth value, tested after the tag, in the same `CASE`.
+         * a truth value, tested after the tag, in the same `CASE`; one [besideRead] marks ([truthBesideRead]) only where the other
+         * side is no text or list, which `+` puts a truth value together with.
          */
         private fun temporalRefused(
-            binary: Expression.Binary, left: Value, right: Value, x: String, y: String, truths: List<Boolean> = listOf(false, false), arithmetic: () -> String,
+            binary: Expression.Binary, left: Value, right: Value, x: String, y: String, truths: List<Boolean> = listOf(false, false),
+            besideRead: List<Boolean> = listOf(false, false), arithmetic: () -> String,
         ): String {
             val sides = listOf(left, right).map { (it as? Value.Json)?.temporal != null }
             if (sides.any { it }) return arithmetic()
@@ -8284,7 +8286,9 @@ abstract class SqlCypherCompiler(
             val others = listOf(binary.right, binary.left)
             val truth = listOf(x, y).zip(truths).withIndex().filter { it.value.second }.joinToString("") { (i, sides) ->
                 val side = sides.first
-                fun present(other: String) = if (givenNumber(others[i])) "" else " AND NOT ${isJsonNull(other)}"
+                // Beside a side read too ([besideRead]), only where that is no text or list, which `+` puts a truth value together with.
+                fun present(other: String) = (if (givenNumber(others[i])) "" else " AND NOT ${isJsonNull(other)}") +
+                    (if (besideRead[i]) " AND ${typeOf(other)} <> 'string' AND ${typeOf(other)} <> 'array'" else "")
                 val other = if (i == 0) y else x
                 val failing = failed(failureOf(TRUTH_ARITHMETIC, literal(OPERATOR_WORDS.getValue(binary.operator)), side))
                 val outcome = if (!checking) "NULL" else {
@@ -8347,13 +8351,35 @@ abstract class SqlCypherCompiler(
             fun number(value: Value, written: Expression) = givenNumber(written) ||
                 givenKind(written, scope).let { it == Value.Known.INTEGER || it == Value.Known.FLOAT } ||
                 (value as? Value.Json)?.known.let { it == Value.Known.INTEGER || it == Value.Known.FLOAT }
-            fun open(value: Value, written: Expression): Boolean {
-                if (written !is Expression.Property && written !is Expression.Variable && written !is Expression.Index) return false
-                val json = value as? Value.Json ?: return false
-                if (json.temporal != null || json.text || json.list || json.known != null || json.identity != null) return false
-                return given(written).let { it == null || it is Boolean } && givenKind(written, scope) == null
-            }
-            return listOf(open(left, binary.left) && number(right, binary.right), open(right, binary.right) && number(left, binary.left))
+            return listOf(
+                openKind(left, binary.left, scope) && number(right, binary.right),
+                openKind(right, binary.right, scope) && number(left, binary.left),
+            )
+        }
+
+        /** Whether [value], written [written], is read as the statement runs, a property, a variable or an item, of a kind left open. */
+        private fun openKind(value: Value, written: Expression, scope: Map<String, Value>): Boolean {
+            if (written !is Expression.Property && written !is Expression.Variable && written !is Expression.Index) return false
+            val json = value as? Value.Json ?: return false
+            if (json.temporal != null || json.text || json.list || json.known != null || json.identity != null) return false
+            return given(written).let { it == null || it is Boolean } && givenKind(written, scope) == null
+        }
+
+        /**
+         * Of [binary], a `+` of [left] and [right], whether each side is a truth value read as the statement runs beside a side read
+         * there too, both of kinds left open ([truthRead]'s): `n.flag + n.count`. Neo4j fails it as it runs where the other is a
+         * number, a truth value, a map or a temporal value, where the SQL gave null and a SET removed the property
+         * (liberation-data/drivine-cypher-spec#669); a text or a list it puts the truth value together with. [temporalRefused] tests
+         * such a side where the other is none of those as the row has it, in a statement that writes alone, where it fails the
+         * statement: in one that only reads, the sum is null as it was. A side [truths] marks already, beside a number, is not marked again.
+         */
+        private fun truthBesideRead(binary: Expression.Binary, left: Value, right: Value, scope: Map<String, Value>, truths: List<Boolean>): List<Boolean> {
+            // Only where the statement writes: where it only reads, the test gives null, as the sum it guards already did, and a
+            // sum of two values read, grouped and sorted by (`me.born + you.born + count(*)`), ran Oracle out of PGA (ORA-04036)
+            // with it.
+            if (binary.operator != Operator.ADD || !checking) return listOf(false, false)
+            val open = listOf(openKind(left, binary.left, scope), openKind(right, binary.right, scope))
+            return listOf(open[0] && open[1] && !truths[0], open[1] && open[0] && !truths[1])
         }
 
         /** Whether [written] is a number the statement gives, so never null as it runs: written or bound ([given]), or negated (`-${'$'}n`). */
@@ -9114,6 +9140,7 @@ abstract class SqlCypherCompiler(
             if (binary.operator == Operator.ADD) sumOfKind(binary, left, right, scope)
             scaledOfKind(binary, left, right)
             val truthsRead = truthRead(binary, left, right, scope)
+            val besideRead = truthBesideRead(binary, left, right, scope, truthsRead)
             temporalBinary(binary.operator, left, right, binary.left, binary.right)?.let { worked ->
                 // A sum with a side Neo4j types as any value is of any kind to it too, where `-`, `*` and `/` of one are temporal (#451).
                 val anyTyped = binary.operator == Operator.ADD && (itemAnyTyped(left) || itemAnyTyped(right))
@@ -9174,7 +9201,7 @@ abstract class SqlCypherCompiler(
                     Value.Json(
                         sharedSum(a, b) { (x, y) ->
                             val given = (givenLeft ?: MadeText.takeIf { textLeft }) to (givenRight ?: MadeText.takeIf { textRight })
-                            temporalRefused(binary, left, right, x, y, truthsRead) { addTagged(x, left, y, right, textLeft, textRight) { p, q -> add(p, q, given, truths) } }
+                            temporalRefused(binary, left, right, x, y, truthsRead.zip(besideRead) { a, b -> a || b }, besideRead) { addTagged(x, left, y, right, textLeft, textRight) { p, q -> add(p, q, given, truths) } }
                         },
                         items = itemsOf(left)?.takeIf { it == itemsOf(right) }, anyTyped = itemAnyTyped(left) || itemAnyTyped(right), itemItems = itemItemsOf(left)?.takeIf { it == itemItemsOf(right) },
                         temporals = hasTemporals(left) || hasTemporals(right),
