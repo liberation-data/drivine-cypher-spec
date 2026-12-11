@@ -106,16 +106,15 @@ class IndexOfParameterKindTest {
     }
 
     @Test
-    fun `a list a WITH carries fails as it runs an index of another kind, given or carried`() {
-        // Neo4j types a parameter a WITH carries as any value, and fails the index as it runs (drivine4j#698 for a truth value,
-        // a list or a map): a SQL store gave null, or SQLite an item.
+    fun `a list a WITH carries is refused an index of another kind, given or carried, but a float carried fails as it runs`() {
+        // Neo4j keeps a parameter's type through a WITH, and refuses an index of another kind of a list so carried when it plans
+        // the statement, over no rows too (#487), where a SQL store gave null, or failed as a row reached it. A float carried as
+        // the index is the exception: Neo4j fails it as it runs, and over no rows not at all.
         others.keys.forEach { index ->
             listOf("WITH \$l AS l RETURN l[\$i]", "WITH \$l AS l, \$i AS i RETURN l[i]").forEach { cypher ->
-                val given = sqlite(cypher, mapOf("l" to list, "i" to index))
-                // A text given as the key of a list in a statement that only reads is null on the SQL stores, as the spec says
-                // (liberation-data/drivine-cypher-spec#488); carried by a WITH, it is a key of open kind, and fails (drivine4j#698).
-                if (index is String && "\$i]" in cypher) assertEquals("null", given, cypher)
-                else assertTrue(given.startsWith("fails: "), "$cypher, i: $index gave $given")
+                val parameters = mapOf("l" to list, "i" to index)
+                if (index is Double && "\$i]" !in cypher) assertTrue(sqlite(cypher, parameters).startsWith("fails: "), "$cypher, i: $index")
+                else compilers.forEach { compiler -> assertThrows<CompilerException>("$cypher, i: $index") { compiler.compile(cypher, parameters) } }
             }
         }
         assertEquals("2", sqlite("WITH \$l AS l, \$i AS i RETURN l[i]", mapOf("l" to list, "i" to 1L)))

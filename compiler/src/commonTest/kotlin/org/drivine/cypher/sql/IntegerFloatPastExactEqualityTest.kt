@@ -96,6 +96,28 @@ class IntegerFloatPastExactEqualityTest {
         }
     }
 
+    @Test
+    fun oracleTestsEitherIndexKeyOfLongMaxAndTheFloat2To63ForARowsValue() {
+        val indexed = GraphOptions("g", indexedProperties = setOf("T" to "k"))
+        fun compiled(cypher: String) = when (val it = CypherCompiler.compile(Store.ORACLE, indexed, cypher, mapOf("ks" to listOf(1L)))) {
+            is Compiled -> it.sql
+            else -> error("$cypher: $it")
+        }
+        // A row's value is known only as the statement runs: its index test takes the other key too (#603).
+        val other = "WHEN '9223372036854775807' THEN 'd' || TO_CHAR(9223372036854775808D) WHEN 'd' || TO_CHAR(9223372036854775808D) THEN '9223372036854775807' END"
+        // A pattern's properties are what an index is read for: a MERGE's lookup, in PL/SQL, and a WHERE read none, and
+        // their comparison alone finds the two.
+        val sql = compiled("UNWIND \$ks AS k MATCH (n:T {k: k}) RETURN n")
+        assertTrue(sql.contains(other), sql)
+        assertTrue(sql.contains("== \"T\")') THEN CASE"), sql)
+        for (none in listOf("UNWIND \$ks AS k MERGE (n:T {k: k})", "UNWIND \$ks AS k MATCH (n:T) WHERE n.k = k RETURN n")) {
+            val read = compiled(none)
+            assertFalse(read.contains("== \"T\")') THEN CASE"), read)
+        }
+        // A text the row holds is no number, and its index test takes its key alone.
+        assertFalse(compiled("UNWIND ['a'] AS k WITH toString(k) AS k MATCH (n:T {k: k}) RETURN n").contains(other))
+    }
+
     /**
      * Where a label's property is indexed, a statement that finds a node by it (a MATCH, and a MERGE, which finds one before it
      * makes one) tests the index's key beside the comparison: not for Long max, whose key is not the float 2^63's, which Neo4j

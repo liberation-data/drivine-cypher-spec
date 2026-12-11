@@ -29,7 +29,8 @@ import java.time.format.DateTimeFormatter
  * - `plans.json`: the spec's `plans.yaml`, the schema plan's cases, as JSON likewise. See `StorePlanTest`.
  * - `declarations.json`: the spec's `declarations.yaml`, what each library's schema declarations give the planner, as
  *   JSON likewise. See `DeclarationsTest`.
- * - `migrate.json`: the spec's `migrate.yaml`, a layout-1 row's rewrites to layout 2, as JSON likewise. See `LayoutMigrationTest`.
+ * - `migrate.json`: the spec's `migrate.yaml`, a layout-1 row's rewrites to layout 2 and a layout-2 row's repairs, as JSON likewise. See `LayoutMigrationTest` and
+ *   `LayoutRepairTest`.
  * - `bulk.json`: the spec's `bulk.yaml`, the statements of a bulk import, as JSON likewise. See `BulkImportStatementsTest` and `BulkJsonTest`.
  * - `fragments.json`: the spec's `fragments.yaml`, the fragments a library writes itself, as JSON likewise. See `FragmentsTest`.
  * - `writevalues.json`: the spec's `writevalues.yaml`, the values a write makes by position and form, as JSON likewise. See

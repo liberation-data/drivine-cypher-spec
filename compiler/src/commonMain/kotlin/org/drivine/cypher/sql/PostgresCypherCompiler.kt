@@ -98,6 +98,13 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     override fun infiniteOf(json: String) =
         if (nonFinite) "(jsonb_typeof($json) = 'number' AND ($json >= '$INFINITE'::jsonb OR $json <= '-$INFINITE'::jsonb))" else null
 
+    /** Only where the statement is given or works out NaN or an infinity ([nonFinite]): Postgres's JSON holds none. */
+    override val nonFiniteHeld get() = nonFinite
+
+    /** By the numbers that stand for NaN and the infinities (see the class), NaN's first, as it is past an infinity's. */
+    override fun nonFiniteName(json: String) = "CASE WHEN ${isNaN(json)} THEN 'NaN' WHEN jsonb_typeof($json) = 'number' AND $json >= '$INFINITE'::jsonb " +
+        "THEN 'Infinity' WHEN jsonb_typeof($json) = 'number' AND $json <= '-$INFINITE'::jsonb THEN '-Infinity' END"
+
     /** Whether the JSON [json] is or holds NaN, at any depth, as a statement given one writes it: see the class. */
     private fun holdsNaN(json: String) = "jsonb_path_exists($json, '\$.** ? (@ == \$n)', jsonb_build_object('n', $NOT_A_NUMBER_JSON))"
 
