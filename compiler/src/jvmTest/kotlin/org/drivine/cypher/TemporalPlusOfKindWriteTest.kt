@@ -35,6 +35,23 @@ class TemporalPlusOfKindWriteTest {
     }
 
     @Test
+    fun `a write by another clause, or of a sum bound before it, fails too`() {
+        for (cypher in listOf(
+            "MATCH (n:T) CREATE (:X {v: n.d + true})", "MATCH (n:T) MERGE (:X {v: {a: 1} + n.du})", "MATCH (n:T) SET n += {z: n.d + true}",
+            "MATCH (n:T) FOREACH (i IN [1] | SET n.z = n.vb + n.d)", "MATCH (n:T) WITH n, n.d + true AS v SET n.z = v",
+            "MATCH (n:T) UNWIND [n.d] AS x SET n.z = x + true", "MATCH (n:T) WITH n, collect(n.du)[0] AS d SET n.z = d + {a: 1}",
+            "MATCH (n:T) SET n.z = n.d + true + 'x'", "MATCH (n:T) SET n.z = (n.d + n.du) + true",
+        )) {
+            over { store ->
+                val gave = store.run(cypher)
+                assertTrue(gave.startsWith("fails: "), "$cypher: $gave")
+                assertEquals(kept, store.run(left).replace(" ", ""), cypher)
+                assertEquals("[0]", store.run("MATCH (x:X) RETURN count(x)"), cypher)
+            }
+        }
+    }
+
+    @Test
     fun `a row the conditions leave out fails nothing, and a read gives null`() {
         over { store ->
             assertEquals("[]", store.run("MATCH (n:T) WHERE n.vb = false SET n.z = n.d + true RETURN n.z").replace(" ", ""))

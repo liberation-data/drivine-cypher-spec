@@ -4028,16 +4028,16 @@ cases:
         cypher: "MATCH (n:CyWrite) WHERE n.vb = false SET n.z = n.d + true"
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = n.d + null RETURN n.z"
-        rows: [[null]]
+        rows: [null]
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = [toString(n.d + n.du), toString(n.du + true + 'y')] RETURN n.z"
         error: true
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = [toString(n.d + n.du), toString(n.du + n.du), toString(n.vb + 'y')], n.y = size(n.du + [1]) RETURN [n.z, n.y]"
-        rows: [[[["2020-01-03", "P2D", "truey"], 2]]]
+        rows: [[["2020-01-03", "P2D", "truey"], 2]]
       - only: [sql]
         cypher: "MATCH (n:CyWrite) RETURN [n.d + true, {a: 1} + n.d, n.vb + n.du]"
-        rows: [[[null, null, null]]]
+        rows: [[null, null, null]]
       - only: [neo4j]
         cypher: "MATCH (n:CyWrite) RETURN n.d + true"
         error: true
