@@ -83,6 +83,8 @@ class StoredNonFiniteTest {
             // A function of a number keeps an infinity, or makes NaN of one, as Java's Math does (#628).
             "MATCH (n:A) RETURN exp(n.a) - log(n.b)", "MATCH (n:A) RETURN floor(n.a) - ceil(n.b)", "MATCH (n:A) RETURN sqrt(n.a)",
             "MATCH (n:A) RETURN sin(n.a) = sin(n.a)", "MATCH (n:A) SET n.y = log10(n.a)", "MATCH (n:A) RETURN DISTINCT haversin(n.a)",
+            // 1 or -1 to an infinity is NaN, as Java's pow gives it (#647).
+            "MATCH (n:A) RETURN 1 ^ n.a", "MATCH (n:A) UNWIND n.l AS y RETURN DISTINCT 2 ^ y",
         ).forEach { cypher ->
             assertTrue(sqlite(cypher).nonFinite, cypher)
             assertFalse(PostgresCypherCompiler("g").compile(cypher).nonFinite, cypher)
@@ -98,6 +100,8 @@ class StoredNonFiniteTest {
             "UNWIND [x IN range(1, 3) | x * 2] AS y RETURN y - y",
             // drivine_math fails where its value of a finite number is not finite, and atan() of an infinity is ±π/2 (#628).
             "MATCH (n:A) RETURN atan(n.a) - atan(n.b)", "MATCH (n:A) RETURN [atan2(n.a, n.b), exp(n.a), floor(n.b)]",
+            // An infinity to a power given finite is an infinity or 0, never NaN (#647).
+            "MATCH (n:A) RETURN n.a ^ 2", "MATCH (n:A) RETURN n.a ^ \$p",
         ).forEach { cypher ->
             val compiled = sqlite(cypher, mapOf("p" to 3, "xs" to listOf(1.0, 2.0)))
             assertFalse(compiled.nonFinite, cypher)
