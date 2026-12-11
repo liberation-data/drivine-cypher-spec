@@ -32,6 +32,24 @@ class TruthBesideReadWriteTest {
     }
 
     @Test
+    fun `a sum in a condition, a subquery or the RETURN of a statement that writes fails it too`() {
+        // A statement that writes is tested throughout, not only where it writes: Neo4j fails each of these as the row runs.
+        for (cypher in listOf(
+            "MATCH (n:T) WHERE n.vb + n.vn > 0 SET n.z = 1",
+            "MATCH (n:T) WHERE EXISTS { MATCH (m:T) WHERE m.vb + m.vn > 0 } SET n.z = 1",
+            "MATCH (n:T) CALL { WITH n RETURN n.vb + n.vn AS s } SET n.z = s",
+            "MATCH (n:T) CALL { WITH n SET n.z = n.vb + n.vn }",
+            "MATCH (n:T) SET n.z = 1 RETURN n.vb + n.vn",
+        )) {
+            over { store ->
+                val gave = store.run(cypher)
+                assertTrue(gave.startsWith("fails: "), "$cypher: $gave")
+                assertEquals(kept, store.run(left).replace(" ", ""), cypher)
+            }
+        }
+    }
+
+    @Test
     fun `a row the conditions leave out fails nothing, a read gives null, and a null side null`() {
         over { store ->
             assertEquals("[]", store.run("MATCH (n:T) WHERE n.vn = 4 SET n.z = n.vb + n.vn RETURN n.z").replace(" ", ""))
