@@ -674,8 +674,8 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     kind, `range` for a row's `RANGE_INDEX` and `unique` for its `UNIQUENESS_CONSTRAINT`, so the statement compares only that
     index's expressions (#306);
   - on Postgres and Oracle, `gate` (#623): `declaration`, how each connection declares the store layout it writes, which a
-    version gate on the graph's tables is to read to refuse an older client's write (the module makes no gate yet): its `setting` (`drivine.layout`), its
-    `layout` and its `statement`, and on Postgres its startup `options` (`-c drivine.layout=2`, which a pool's `DISCARD
+    version gate on the graph's tables is to read to refuse an older client's write (the module makes no gate yet): its `setting`
+    (`drivine.layout`), its `layout` and its `statement`, and on Postgres its startup `options` (`-c drivine.layout=2`, which a pool's `DISCARD
     ALL` keeps: the way to declare on a connection a library opens), and `transaction`, the declaration of one transaction
     alone, for a pooler in transaction mode; Oracle's `statement` joins `session` when the gate is made. And `refusals`, the
     store's two refusals by their words, `version` ("upgrade Drivine") and `migrating` ("wait for the migration"), each

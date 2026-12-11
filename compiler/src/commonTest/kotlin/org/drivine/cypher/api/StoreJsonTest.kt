@@ -130,11 +130,7 @@ class StoreJsonTest {
     @Test
     fun oraclesSessionComparesTextByCodePointWhateverItsNlsSettings() {
         val got = answer("{\"storeStatements\": {\"store\": \"oracle\", \"graph\": \"g\"}}")["session"] as ArrayNode
-        assertEquals(
-            listOf("ALTER SESSION SET NLS_COMP = BINARY NLS_SORT = BINARY"),
-            got.map { it.textValue() },
-            "on $target",
-        )
+        assertEquals(listOf("ALTER SESSION SET NLS_COMP = BINARY NLS_SORT = BINARY"), got.map { it.textValue() }, "on $target")
         for (store in listOf("postgres", "sqlite", "neo4j")) {
             assertTrue(answer("{\"storeStatements\": {\"store\": \"$store\", \"graph\": \"g\"}}")["session"] == null, "on $target, $store sets no session")
         }

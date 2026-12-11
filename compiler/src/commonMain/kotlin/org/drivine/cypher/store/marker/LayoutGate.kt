@@ -14,8 +14,8 @@ import org.drivine.cypher.store.ValueLayout
  * A client older than the layout a store holds writes values in its own layout's shape, and they are read wrong after,
  * with no error. On Postgres and Oracle a trigger on the graph's tables is to refuse a write of a session that declares a
  * layout below the store's, or none, as every client before this one does: an older client's write fails loudly in place
- * of being read wrong. The module makes no such trigger yet: until it does, the declaration is read by nothing. Each library declares the layout it writes, [ValueLayout.LAYOUT], on every connection it opens, under
- * [SETTING]:
+ * of being read wrong. The module makes no such trigger yet: until it does, the declaration is read by nothing. Each
+ * library declares the layout it writes, [ValueLayout.LAYOUT], on every connection it opens, under [SETTING]:
  * - On Postgres, as the connection's startup options ([postgresOptions], JDBC's and node-postgres's `options`, psycopg's
  *   `options` conninfo key), so a pool's `DISCARD ALL` or `RESET ALL` keeps it; on a connection opened by the application,
  *   whose options a library can't set, [postgresStatement] each time it takes one; and behind a pooler in transaction mode,
