@@ -6893,7 +6893,7 @@ cases:
         rows: [8]
 
   - name: "Long max and the float 2^63, equal as Neo4j finds them"
-    description: "Neo4j casts a float to a long to compare it with an integer past 2^53, and the cast saturates: Long max is equal to the float 2^63, though no long is 2^63 (drivine-cypher-spec#595). Under a range index Neo4j compares the two exactly, unlike its =, and finds only the one; Postgres and Oracle give the answer = gives, index or not."
+    description: "Neo4j casts a float to a long to compare it with an integer past 2^53, and the cast saturates: Long max is equal to the float 2^63, though no long is 2^63 (drivine-cypher-spec#595). Under a range index Neo4j compares the two exactly, unlike its =, and finds only the one; Postgres, Oracle and SQLite give the answer = gives, index or not."
     steps:
       - cypher: "CREATE (:CyWrite {i: 5, k: $max}), (:CyWrite {i: 6, k: $maxf}), (:CyWrite {i: 9, k: $e19})"
         parameters: {max: 9223372036854775807, maxf: 9223372036854775808.0, e19: 1.0e19}
@@ -6926,76 +6926,76 @@ cases:
         cypher: "CALL db.awaitIndexes(300)"
         rows: []
       - cypher: "MATCH (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
-        note: "under a range index, Long max given: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
-        only: [neo4j, sqlite]
+        note: "under a range index, Long max given: Neo4j's index compares the two exactly, unlike its =, and finds the one alone"
+        only: [neo4j]
         parameters: {g: 9223372036854775807}
         rows: [5]
       - cypher: "MATCH (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
         note: "under a range index, Long max given: as = finds them, both, though their index keys differ, so a store's answer is not its index's"
-        only: [postgres, oracle]
+        only: [postgres, oracle, sqlite]
         parameters: {g: 9223372036854775807}
         rows: [5, 6]
       - cypher: "MERGE (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
-        note: "under a range index, MERGE of Long max: Neo4j's index compares the two exactly, unlike its =, and finds the one alone, and makes none; SQLite finds them unequal (#601)"
-        only: [neo4j, sqlite]
+        note: "under a range index, MERGE of Long max: Neo4j's index compares the two exactly, unlike its =, and finds the one alone, and makes none"
+        only: [neo4j]
         parameters: {g: 9223372036854775807}
         rows: [5]
       - cypher: "MERGE (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
         note: "under a range index, MERGE of Long max: as = finds them, both, though their index keys differ, so a store's answer is not its index's"
-        only: [postgres, oracle]
+        only: [postgres, oracle, sqlite]
         parameters: {g: 9223372036854775807}
         rows: [5, 6]
       - cypher: "MATCH (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
-        note: "under a range index, the float 2^63 given: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
-        only: [neo4j, sqlite]
+        note: "under a range index, the float 2^63 given: Neo4j's index compares the two exactly, unlike its =, and finds the one alone"
+        only: [neo4j]
         parameters: {g: 9223372036854775808.0}
         rows: [6]
       - cypher: "MATCH (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
         note: "under a range index, the float 2^63 given: as = finds them, both, though their index keys differ, so a store's answer is not its index's"
-        only: [postgres, oracle]
+        only: [postgres, oracle, sqlite]
         parameters: {g: 9223372036854775808.0}
         rows: [5, 6]
       - cypher: "MERGE (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
-        note: "under a range index, MERGE of the float 2^63: Neo4j's index compares the two exactly, unlike its =, and finds the one alone, and makes none; SQLite finds them unequal (#601)"
-        only: [neo4j, sqlite]
+        note: "under a range index, MERGE of the float 2^63: Neo4j's index compares the two exactly, unlike its =, and finds the one alone, and makes none"
+        only: [neo4j]
         parameters: {g: 9223372036854775808.0}
         rows: [6]
       - cypher: "MERGE (n:CyWrite {k: $g}) RETURN n.i ORDER BY n.i"
         note: "under a range index, MERGE of the float 2^63: as = finds them, both, though their index keys differ, so a store's answer is not its index's"
-        only: [postgres, oracle]
+        only: [postgres, oracle, sqlite]
         parameters: {g: 9223372036854775808.0}
         rows: [5, 6]
       - cypher: "UNWIND [9223372036854775807] AS k MATCH (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
-        note: "under a range index, MATCH of Long max a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
-        only: [neo4j, sqlite]
+        note: "under a range index, MATCH of Long max a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone"
+        only: [neo4j]
         rows: [5]
       - cypher: "UNWIND [9223372036854775807] AS k MATCH (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
         note: "under a range index, MATCH of Long max a row holds: as = finds them, both, the index's test taking either key (#603)"
-        only: [postgres, oracle]
+        only: [postgres, oracle, sqlite]
         rows: [5, 6]
       - cypher: "UNWIND [9223372036854775807] AS k MERGE (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
-        note: "under a range index, MERGE of Long max a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
-        only: [neo4j, sqlite]
+        note: "under a range index, MERGE of Long max a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone"
+        only: [neo4j]
         rows: [5]
       - cypher: "UNWIND [9223372036854775807] AS k MERGE (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
         note: "under a range index, MERGE of Long max a row holds: as = finds them, both (#603); MERGE reads no index key"
-        only: [postgres, oracle]
+        only: [postgres, oracle, sqlite]
         rows: [5, 6]
       - cypher: "UNWIND [9223372036854775808.0] AS k MATCH (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
-        note: "under a range index, MATCH of the float 2^63 a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
-        only: [neo4j, sqlite]
+        note: "under a range index, MATCH of the float 2^63 a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone"
+        only: [neo4j]
         rows: [6]
       - cypher: "UNWIND [9223372036854775808.0] AS k MATCH (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
         note: "under a range index, MATCH of the float 2^63 a row holds: as = finds them, both, the index's test taking either key (#603)"
-        only: [postgres, oracle]
+        only: [postgres, oracle, sqlite]
         rows: [5, 6]
       - cypher: "UNWIND [9223372036854775808.0] AS k MERGE (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
-        note: "under a range index, MERGE of the float 2^63 a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
-        only: [neo4j, sqlite]
+        note: "under a range index, MERGE of the float 2^63 a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone"
+        only: [neo4j]
         rows: [6]
       - cypher: "UNWIND [9223372036854775808.0] AS k MERGE (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
         note: "under a range index, MERGE of the float 2^63 a row holds: as = finds them, both (#603); MERGE reads no index key"
-        only: [postgres, oracle]
+        only: [postgres, oracle, sqlite]
         rows: [5, 6]
       - only: [neo4j, sql]
         cypher: "DROP INDEX cy_write_k595"
