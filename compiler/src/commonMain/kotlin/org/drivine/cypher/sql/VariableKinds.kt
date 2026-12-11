@@ -1286,13 +1286,16 @@ internal class VariableKinds(
     /** Values of [type], named as [listedNoun] names a list's items: `texts`, `lists of numbers`, `texts or truth values`. */
     private fun plural(type: Planned): String = when {
         type.type == Type.LIST && type.item != null -> "lists of " + plural(type.item)
-        type.type == Type.UNION -> type.union.map { plural(Planned(it)) }.let { nouns -> if (nouns.size == 1) nouns.single() else nouns.dropLast(1).joinToString(", ") + " or " + nouns.last() }
+        type.type == Type.UNION -> type.union.map { plural(Planned(it)) }.let(::alternatives)
         else -> nounOf(type).removePrefix("a ").removePrefix("an ") + "s"
     }
 
+    /** [nouns] as alternatives: `a text`, `a text or a number`, `a text, a number or a node`. */
+    private fun alternatives(nouns: List<String>): String = if (nouns.size == 1) nouns.single() else nouns.dropLast(1).joinToString(", ") + " or " + nouns.last()
+
     /** [type] named, as a refusal names it: a temporal value by its kind ([temporalNoun]), and a union by each of its types. */
     private fun nounOf(type: Planned): String =
-        if (type.type == Type.UNION) type.union.map { nounOf(Planned(it)) }.let { nouns -> if (nouns.size == 1) nouns.single() else nouns.dropLast(1).joinToString(", ") + " or " + nouns.last() }
+        if (type.type == Type.UNION) type.union.map { nounOf(Planned(it)) }.let(::alternatives)
         else type.type.temporal?.let(temporalNoun) ?: type.type.noun
 
     /**
