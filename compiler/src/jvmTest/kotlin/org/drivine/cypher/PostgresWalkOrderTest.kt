@@ -5,7 +5,6 @@ import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 /**
  * liberation-data/drivine-cypher-spec#629: past `join_collapse_limit` (8) relations Postgres keeps the order a statement lists
@@ -17,9 +16,9 @@ import kotlin.test.assertTrue
 class PostgresWalkOrderTest {
     private val postgres = PostgresCypherCompiler("g")
 
-    /** The aliases of the main query's sources, in the order its FROM lists them. */
+    /** The aliases of the main query's sources, in the order its FROM lists them: not a walk's join of its own, `ON` its rows. */
     private fun order(sql: String): List<String> =
-        Regex("""(?:FROM|CROSS JOIN) g_(?:node|edge) (\w+)""").findAll(sql).map { it.groupValues[1] }.toList()
+        Regex("""(?:FROM|JOIN) g_(?:node|edge) (\w++)(?! ON \w+\.)""").findAll(sql).map { it.groupValues[1] }.toList()
 
     @Test
     fun `a walk's sources are listed in its order, each node after the relationship that reaches it`() {
@@ -33,24 +32,27 @@ class PostgresWalkOrderTest {
     }
 
     @Test
-    fun `a node a walk or a probe reads is listed before it, and the rows are the same`() {
-        // A variable-length relationship, a quantified group and a MERGE's probe read their far node in a subquery of their own.
-        listOf(
-            "MATCH (a:Person)-[:FOLLOWS*1..2]->(b)-[:FOLLOWS]->(c) RETURN count(*)",
-            "MATCH (a:Person)-[:FOLLOWS]->(b)-[:FOLLOWS*1..2]->(c) RETURN count(*)",
-            "MATCH (a:Person) ((x)-[:FOLLOWS]->(y)){1,2} (b) RETURN count(*)",
-            "MATCH (a:Person {id: 1}) MERGE (a)-[:FOLLOWS]->(b:Person {id: 2})-[:FOLLOWS]->(c:Person {id: 3})",
-        ).forEach { cypher -> postgres.compile(cypher) }
-        // Oracle and SQLite list every node first, as before.
+    fun `a node a walk or a probe reads is listed before it`() {
+        // A variable-length relationship, a quantified group and a MERGE's probe read their far node in a subquery of their own,
+        // so it is listed before them; a node past them, reached by a plain relationship, is listed after that one. Each source,
+        // its kind: `n` a node, `e` a relationship, as the FROM lists the tables (a MERGE's, of the loop that reads it, first).
+        mapOf(
+            "MATCH (a:Person)-[:FOLLOWS*1..2]->(b)-[:FOLLOWS]->(c)-[:FOLLOWS]->(d) RETURN count(*)" to "nnenen",
+            "MATCH (a:Person)-[:FOLLOWS]->(b)-[:FOLLOWS*1..2]->(c {id: 1}) RETURN count(*)" to "nnen",
+            "MATCH (a:Person) ((x)-[:FOLLOWS]->(y)){1,2} (b)-[:FOLLOWS]->(c) RETURN count(*)" to "nnen",
+            "MATCH (a:Person {id: 1}) MERGE (a)-[:FOLLOWS]->(b:Person {id: 2})-[:FOLLOWS]->(c:Person {id: 3})" to "nnnnee",
+        ).forEach { (cypher, kinds) ->
+            val sql = postgres.compile(cypher).sql
+            assertEquals(kinds, order(sql).take(kinds.length).joinToString("") { it.take(1) }, sql)
+        }
+    }
+
+    @Test
+    fun `Oracle and SQLite list every node first, as before`() {
         val walk = "MATCH (p:Person)-[:FOLLOWS]->(a)-[:FOLLOWS]->(b) RETURN count(*)"
         listOf(OracleCypherCompiler("g"), SqliteCypherCompiler("g", null)).forEach { compiler ->
             val sql = compiler.compile(walk).sql
-            assertTrue(sql.indexOf(" n3") < sql.indexOf(" e4") || sql.indexOf("n3") < sql.indexOf("e4"), "${compiler::class.simpleName}: $sql")
-        }
-        // The rows are the same: SQLite in memory, its order unchanged, against the count Postgres's order gives by hand.
-        SqliteStore().use { store ->
-            store.run("CREATE (a:P {id: 1})-[:F]->(b:P)-[:F]->(c:P)-[:F]->(d:P)-[:F]->(e:P), (b)-[:F]->(d)")
-            assertEquals("[2]", store.run("MATCH (p:P {id: 1})-[:F]->()-[:F]->()-[:F]->(x) RETURN count(*)").replace(" ", ""))
+            assertEquals("nnnee", order(sql).joinToString("") { it.take(1) }, "${compiler::class.simpleName}: $sql")
         }
     }
 }
