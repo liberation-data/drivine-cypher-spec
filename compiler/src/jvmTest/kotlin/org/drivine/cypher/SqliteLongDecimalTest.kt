@@ -7,7 +7,7 @@ import kotlin.random.Random
 import kotlin.test.assertEquals
 
 /**
- * On SQLite, `toFloat()` and `toInteger()` of a plain decimal of more than 17 digits read the double Java's
+ * On SQLite, `toFloat()` of a plain decimal of more than 17 digits reads the double Java's
  * `Double.parseDouble` gives, as Neo4j does (#635): SQLite's `CAST` rounds such a decimal near a halfway point between two
  * doubles to the one beside it, where it reads a decimal of 17 digits or fewer as Java does. The host's `drivine_to_float`
  * reads the longer ones.
@@ -38,17 +38,6 @@ class SqliteLongDecimalTest {
             val stored = store.rows("MATCH (n:D) RETURN [n.s, toFloat(n.s)]").map { CypherJson.readTree(it) }
             assertEquals(texts.size, stored.size)
             for (row in stored) assertEquals(row[0]!!.asText().trim().toDouble(), row[1]!!.asText().toDouble(), row[0]!!.asText())
-        }
-    }
-
-    @Test
-    fun `toInteger of a decimal of many digits cuts the double Java reads`() {
-        SqliteStore().use { store ->
-            for (text in texts) {
-                assertEquals(text.trim().toDouble().toLong(), store.rows("RETURN toInteger(\$s)", mapOf("s" to text)).single().toLong(), text)
-            }
-            // SQLite's CAST read the double below 2^53 + 2, and cut it to 2^53.
-            assertEquals("[9007199254740994]", store.run("RETURN toInteger(' 9007199254740993.00000000000000000001 ')"))
         }
     }
 

@@ -537,7 +537,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
             (if (nonFinite) "CASE WHEN ${isNaN(x)} THEN '0' ELSE " else "") +
             "CASE json_type($x) WHEN 'integer' THEN $x WHEN 'real' THEN json_quote(CAST($x ->> '$' AS INTEGER)) WHEN 'true' THEN '1' WHEN 'false' THEN '0' " +
                 "WHEN 'text' THEN CASE WHEN ($x ->> '$') REGEXP ${literal(WHOLE_TEXT)} THEN json_quote(CAST(($x ->> '$') AS INTEGER)) " +
-                "WHEN ($x ->> '$') REGEXP ${literal(DECIMAL_TEXT)} THEN json_quote(CAST(CAST(${decimalRead("($x ->> '$')")} AS REAL) AS INTEGER)) " +
+                "WHEN ($x ->> '$') REGEXP ${literal(DECIMAL_TEXT)} THEN json_quote(CAST(CAST(trim($x ->> '$') AS REAL) AS INTEGER)) " +
                 "WHEN ($x ->> '$') REGEXP ${literal(CYPHER_NUMBER_TEXT)} THEN json_quote(${cypherInteger("($x ->> '$')")}) END END" +
                 if (nonFinite) " END" else ""
         }
@@ -574,15 +574,6 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
             (if (nonFinite) "WHEN $text REGEXP ${literal(NAN_TEXT)} THEN $NAN_JSON WHEN $text REGEXP ${literal(INFINITY_TEXT)} THEN json_quote($INFINITY) " +
                 "WHEN $text REGEXP ${literal(NEGATIVE_INFINITY_TEXT)} THEN json_quote(-$INFINITY) " else "") +
             "ELSE json(${SqliteFunctions.TO_FLOAT}($text)) END"
-
-    /**
-     * The plain decimal [text] ([DECIMAL_TEXT]) as a text SQLite's `CAST` reads as the double Java's `Double.parseDouble` gives:
-     * itself, trimmed, or where it has more than 17 digits ([LONG_DECIMAL_TEXT]), which `CAST` may round to the double beside
-     * Java's, that double as the host's [SqliteFunctions.TO_FLOAT] writes it, in 17 digits or fewer, which `CAST` reads exactly
-     * (#635). So `toInteger` cuts the double Neo4j does: `9007199254740993.00000000000000000001` is 9007199254740994.
-     */
-    private fun decimalRead(text: String) =
-        "CASE WHEN $text REGEXP ${literal(LONG_DECIMAL_TEXT)} THEN ${SqliteFunctions.TO_FLOAT}($text) ELSE trim($text) END"
 
     /**
      * `toInteger` of the text [text], a number Cypher writes with Cypher's spaces around it ([CYPHER_NUMBER_TEXT]), as SQL:

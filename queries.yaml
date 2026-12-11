@@ -9198,15 +9198,19 @@ cases:
         cypher: "RETURN [toFloat($a), toFloat($b), toFloat($c), toFloat($d), toFloat($e), toFloat($f)]"
         parameters: {a: "nan", b: "0x10", c: "1_000", d: "1d", e: "\u00A0NaN", f: "0x1p3"}
         rows: [[null, 16.0, 1000.0, 1.0, null, 8.0]]
-      - note: "A decimal of more than 17 digits just past a halfway point between two doubles is the double past it, as Java reads it, and one just short of it the double short of it; toInteger() cuts that double. SQLite's own reading rounded some to the double beside it (drivine-cypher-spec#635)."
+      - note: "A decimal of more than 17 digits just past a halfway point between two doubles is the double past it, as Java reads it, and one just short of it the double short of it. SQLite's own reading rounded some to the double beside it (drivine-cypher-spec#635)."
         only: [neo4j, sql]
-        cypher: "RETURN [toFloat('1.00000000000000011102230246251565404236316680908203126'), toFloat('1.00000000000000011102230246251565404236316680908203124'), toFloat('-1.00000000000000011102230246251565404236316680908203126'), toFloat('0.99999999999999999999'), toFloat(' 9007199254740993.00000000000000000001 '), toFloat('0.000000000000000000001'), toInteger(' 9007199254740993.00000000000000000001 '), toInteger('0.99999999999999999999')]"
-        rows: [[1.0000000000000002, 1.0, -1.0000000000000002, 1.0, 9007199254740994.0, 1.0e-21, 9007199254740994, 1]]
+        cypher: "RETURN [toFloat('1.00000000000000011102230246251565404236316680908203126'), toFloat('1.00000000000000011102230246251565404236316680908203124'), toFloat('-1.00000000000000011102230246251565404236316680908203126'), toFloat('0.99999999999999999999'), toFloat(' 9007199254740993.00000000000000000001 '), toFloat('0.000000000000000000001')]"
+        rows: [[1.0000000000000002, 1.0, -1.0000000000000002, 1.0, 9007199254740994.0, 1.0e-21]]
       - note: "So is one a parameter gives."
         only: [neo4j, sql]
-        cypher: "UNWIND $l AS s RETURN [toFloat(s), toInteger(s)]"
+        cypher: "UNWIND $l AS s RETURN toFloat(s)"
         parameters: {l: ["1.00000000000000011102230246251565404236316680908203126", "-1.00000000000000011102230246251565404236316680908203126", "9007199254740993.00000000000000000001"]}
-        rows: [[1.0000000000000002, 1], [-1.0000000000000002, -1], [9007199254740994.0, 9007199254740994]]
+        rows: [1.0000000000000002, -1.0000000000000002, 9007199254740994.0]
+      - note: "toInteger() cuts the decimal itself, exactly, not its double: so the whole part of one whose double is past the next whole number. Not on SQLite, which cuts the double (drivine-cypher-spec#668)."
+        only: [neo4j, postgres, oracle]
+        cypher: "RETURN [toInteger(' 9007199254740993.00000000000000000001 '), toInteger('0.99999999999999999999'), toInteger('0.99999999999999999'), toInteger('9007199254740993.5'), toInteger('-0.99999999999999999999')]"
+        rows: [[9007199254740993, 0, 0, 9007199254740993, 0]]
       - note: "A minus zero read is a negative zero; Postgres, Oracle and SQLite keep none (drivine4j#552)."
         only: [neo4j]
         cypher: "RETURN [1.0 / toFloat('-0'), 1.0 / toFloat('-0.0'), 1.0 / toFloat('-0x0p0')]"

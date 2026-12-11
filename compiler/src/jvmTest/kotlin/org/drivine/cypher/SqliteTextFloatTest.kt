@@ -79,9 +79,8 @@ class SqliteTextFloatTest {
     fun `toInteger reads a number Cypher writes alike, a whole number as itself and a float cut`() {
         val sql = sql("MATCH (n:A) RETURN toInteger(n.s)")
         val patterns = patterns(sql)
-        // A whole number, a decimal, one of more than 17 digits, which the host reads (#635), and a number Cypher writes.
-        assertEquals(4, patterns.size, sql)
-        assertEquals(3, first(patterns, " 1.5"))
+        assertEquals(3, patterns.size, sql)
+        assertEquals(2, first(patterns, " 1.5"))
         assertEquals(-1, first(patterns, " +1.5"))
         val t = "((n1.props -> '\$.\"s\"') ->> '\$')"
         assertTrue(sql.contains("THEN json_quote(CASE WHEN $t GLOB '*[.eE]*' THEN CAST(CAST(ltrim($t, char(9, "), sql)
@@ -98,7 +97,7 @@ class SqliteTextFloatTest {
         }
         val integer = patterns(sql("MATCH (n:A) RETURN toInteger(n.s)"))
         for (none in listOf("+5 ", "5.\u0085", "+1.5 ")) assertEquals(-1, first(integer, none), none.codes())
-        assertEquals(3, first(integer, "5 "))
+        assertEquals(2, first(integer, "5 "))
         assertTrue((float + integer).all { it.endsWith("\\z") }, (float + integer).toString())
     }
 
