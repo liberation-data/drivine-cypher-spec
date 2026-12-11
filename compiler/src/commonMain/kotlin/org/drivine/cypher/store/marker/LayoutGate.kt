@@ -12,16 +12,18 @@ import org.drivine.cypher.store.ValueLayout
  * apart, each the module's, so every library declares alike and maps the store's refusals alike.
  *
  * A client older than the layout a store holds writes values in its own layout's shape, and they are read wrong after,
- * with no error. On Postgres and Oracle a trigger on the graph's tables refuses a write of a session that declares a layout
- * below the store's, or none, as every client before this one does: an older client's write fails loudly in place of
- * being read wrong. Each library declares the layout it writes, [ValueLayout.LAYOUT], on every connection it opens, under
+ * with no error. On Postgres and Oracle a trigger on the graph's tables is to refuse a write of a session that declares a
+ * layout below the store's, or none, as every client before this one does: an older client's write fails loudly in place
+ * of being read wrong. The module makes no such trigger yet: until it does, the declaration is read by nothing. Each library declares the layout it writes, [ValueLayout.LAYOUT], on every connection it opens, under
  * [SETTING]:
  * - On Postgres, as the connection's startup options ([postgresOptions], JDBC's and node-postgres's `options`, psycopg's
  *   `options` conninfo key), so a pool's `DISCARD ALL` or `RESET ALL` keeps it; on a connection opened by the application,
  *   whose options a library can't set, [postgresStatement] each time it takes one; and behind a pooler in transaction mode,
  *   which keeps no session, [postgresTransaction] at each transaction's start.
  * - On Oracle, [oracleStatement] in `CLIENTCONTEXT`, which any session may set with no grant, once as each connection
- *   opens: one of [org.drivine.cypher.store.ddl.OracleSession]'s statements, which each library runs already.
+ *   opens. It joins [org.drivine.cypher.store.ddl.OracleSession]'s statements, which each library runs already, when the
+ *   gate is made: until then a session that may not call `DBMS_SESSION` (a database that revokes it from `PUBLIC`) would be
+ *   refused for a declaration nothing reads.
  * - SQLite has no session a trigger can read, and no gate: a repair ([org.drivine.cypher.store.migrate.LayoutRepairer])
  *   re-encodes what an older client wrote.
  *
@@ -55,11 +57,15 @@ object LayoutGate {
 
     /** A refusal of the store's, by the codes it is raised with on each store. */
     enum class Refusal(val word: String, val postgres: String, val oracle: Int) {
-        /** The version gate's: the session declares a layout below the store's, or none. A newer Drivine writes here. */
-        VERSION("version", "DR623", 20623),
+        /**
+         * The version gate's: the session declares a layout below the store's, or none. A newer Drivine writes here. On
+         * Postgres the codes are of a class of their own, `ZD`, among those the SQL standard leaves to implementations and
+         * Postgres uses none of, so no error of Postgres's own reads as one of the gate's.
+         */
+        VERSION("version", "ZD623", 20623),
 
         /** The migration's: another session is migrating the graph, and every other session's write waits until it ends. */
-        MIGRATING("migrating", "DR624", 20624),
+        MIGRATING("migrating", "ZD624", 20624),
     }
 
     /**

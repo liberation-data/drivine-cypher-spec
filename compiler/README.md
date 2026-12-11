@@ -667,20 +667,19 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     mean it may not (904, 942, 1031, 6575).
     A library compiles with every flag it may call (drivine4j#808, #811); and `session`, the statements a library runs once
     on each connection as it opens it, before any other, so text is compared and sorted by its code points whatever the
-    session's `NLS_COMP` and `NLS_SORT` (`"ALTER SESSION SET NLS_COMP = BINARY NLS_SORT = BINARY"`, #372), and declares
-    the store layout it writes (`"CALL DBMS_SESSION.SET_CONTEXT('CLIENTCONTEXT', 'drivine.layout', '2')"`, #623); and
+    session's `NLS_COMP` and `NLS_SORT` (`["ALTER SESSION SET NLS_COMP = BINARY NLS_SORT = BINARY"]`, #372); and
     `labelled`, the query that lists the graph's labelled indexes, one JSON row each of `kind`, `label` and `properties`,
     as `store.yaml`'s `catalog` pins it: a library tells the compiler each one's label and first property as
     `indexedProperties`, so a key equality in a statement is read through the index (drivine4j#805), and with it the index's
     kind, `range` for a row's `RANGE_INDEX` and `unique` for its `UNIQUENESS_CONSTRAINT`, so the statement compares only that
     index's expressions (#306);
   - on Postgres and Oracle, `gate` (#623): `declaration`, how each connection declares the store layout it writes, which a
-    version gate on the graph's tables reads to refuse an older client's write: its `setting` (`drivine.layout`), its
+    version gate on the graph's tables is to read to refuse an older client's write (the module makes no gate yet): its `setting` (`drivine.layout`), its
     `layout` and its `statement`, and on Postgres its startup `options` (`-c drivine.layout=2`, which a pool's `DISCARD
     ALL` keeps: the way to declare on a connection a library opens), and `transaction`, the declaration of one transaction
-    alone, for a pooler in transaction mode; Oracle's `statement` is one of `session`'s already. And `refusals`, the
+    alone, for a pooler in transaction mode; Oracle's `statement` joins `session` when the gate is made. And `refusals`, the
     store's two refusals by their words, `version` ("upgrade Drivine") and `migrating` ("wait for the migration"), each
-    its `sqlState` on Postgres (`DR623`, `DR624`) and on Oracle its `errorCode` (20623, 20624) and the codes that wrap it
+    its `sqlState` on Postgres (`ZD623`, `ZD624`) and on Oracle its `errorCode` (20623, 20624) and the codes that wrap it
     on a `TRUNCATE` (`wrappedBy`, 4088): a library tells them apart by these codes, never by a message;
   - `stamp` and `marker`, the statements of each node's stamp and of the schema marker, as `marker.yaml` pins them, each with
     the `constraint` that keeps one, after `prepare`.

@@ -1,7 +1,6 @@
 package org.drivine.cypher.store.ddl
 
 import org.drivine.DrivineInternalApi
-import org.drivine.cypher.store.marker.LayoutGate
 
 /**
  * What a library's Oracle session is set to before it runs a statement the compiler makes (drivine-cypher-spec#372): text
@@ -14,13 +13,10 @@ import org.drivine.cypher.store.marker.LayoutGate
  * where its pool resets a session's settings as it takes a connection back. Oracle's default, `NLS_COMP=BINARY`, is
  * already so, and to most sessions they change nothing. drivine4j runs them through the Kotlin types; TypeScript and Python
  * read them through the JSON entry (`storeStatements`'s `session`).
- *
- * The session declares too the store layout it writes ([LayoutGate.oracleStatement], drivine-cypher-spec#623), which the
- * version gate reads to refuse an older client's write.
  */
 @DrivineInternalApi
 object OracleSession {
 
     /** The statements each connection runs once as it opens, in order: see the object. */
-    val STATEMENTS: List<String> = listOf("ALTER SESSION SET NLS_COMP = BINARY NLS_SORT = BINARY", LayoutGate.oracleStatement)
+    val STATEMENTS: List<String> = listOf("ALTER SESSION SET NLS_COMP = BINARY NLS_SORT = BINARY")
 }

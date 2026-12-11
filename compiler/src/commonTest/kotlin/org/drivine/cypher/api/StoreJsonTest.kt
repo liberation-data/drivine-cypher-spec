@@ -131,7 +131,7 @@ class StoreJsonTest {
     fun oraclesSessionComparesTextByCodePointWhateverItsNlsSettings() {
         val got = answer("{\"storeStatements\": {\"store\": \"oracle\", \"graph\": \"g\"}}")["session"] as ArrayNode
         assertEquals(
-            listOf("ALTER SESSION SET NLS_COMP = BINARY NLS_SORT = BINARY", "CALL DBMS_SESSION.SET_CONTEXT('CLIENTCONTEXT', 'drivine.layout', '2')"),
+            listOf("ALTER SESSION SET NLS_COMP = BINARY NLS_SORT = BINARY"),
             got.map { it.textValue() },
             "on $target",
         )
@@ -146,7 +146,7 @@ class StoreJsonTest {
         assertEquals(
             "{\"declaration\":{\"setting\":\"drivine.layout\",\"layout\":2,\"options\":\"-c drivine.layout=2\"," +
                 "\"statement\":\"SET drivine.layout = '2'\",\"transaction\":\"SELECT set_config('drivine.layout', '2', true)\"}," +
-                "\"refusals\":{\"version\":{\"sqlState\":\"DR623\"},\"migrating\":{\"sqlState\":\"DR624\"}}}",
+                "\"refusals\":{\"version\":{\"sqlState\":\"ZD623\"},\"migrating\":{\"sqlState\":\"ZD624\"}}}",
             CypherJson.writeValueAsString(postgres),
             "on $target",
         )
@@ -157,8 +157,8 @@ class StoreJsonTest {
             CypherJson.writeValueAsString(oracle),
             "on $target",
         )
-        // Oracle's session declares it as it opens, with no step of a library's own.
-        assertTrue(oracle["declaration"]!!["statement"]!!.textValue() in OracleSession.STATEMENTS, "on $target")
+        // Not yet one of the session's statements: until a gate reads it, a session that may not call DBMS_SESSION isn't refused for it.
+        assertTrue(oracle["declaration"]!!["statement"]!!.textValue() !in OracleSession.STATEMENTS, "on $target")
         for (store in listOf("sqlite", "neo4j", "memgraph", "falkordb")) {
             assertTrue(answer("{\"storeStatements\": {\"store\": \"$store\", \"graph\": \"g\"}}")["gate"] == null, "on $target, $store has no gate")
         }
