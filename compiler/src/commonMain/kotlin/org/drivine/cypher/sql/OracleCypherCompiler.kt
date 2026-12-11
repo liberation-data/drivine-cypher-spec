@@ -2472,6 +2472,22 @@ class OracleCypherCompiler(
     /** Oracle's floats hold NaN, given, worked out or stored. */
     override fun nanOf(json: String) = isNaN(json)
 
+    /** Oracle's floats hold NaN and the infinities, given, worked out or stored. */
+    override val nonFiniteHeld get() = true
+
+    /** By the text `JSON_VALUE` writes of a double that is one: `Nan`, `Inf` or `-Inf`. */
+    override fun nonFiniteName(json: String) = shared(json) { (x) ->
+        "CASE WHEN ${kind(x)} = 'double' THEN DECODE(JSON_VALUE($x, '\$'), 'Nan', 'NaN', 'Inf', 'Infinity', '-Inf', '-Infinity') END"
+    }
+
+    /** NaN and the infinities as Oracle's own `BINARY_DOUBLE` constants, as [isNaN] and [nonFiniteName] read them. */
+    override fun floatJson(value: Double) = when {
+        value.isNaN() -> "JSON_SCALAR(BINARY_DOUBLE_NAN)"
+        value == Double.POSITIVE_INFINITY -> "JSON_SCALAR(BINARY_DOUBLE_INFINITY)"
+        value == Double.NEGATIVE_INFINITY -> "JSON_SCALAR(-BINARY_DOUBLE_INFINITY)"
+        else -> literalJson(value)
+    }
+
     /**
      * Oracle's floats hold the infinities, given, worked out or stored. A float of 1e28 or more either way is read so too, as it
      * passes a duration's range in any unit, the nanosecond among them, where [number], a `NUMBER`, holds none past 1e126 and
