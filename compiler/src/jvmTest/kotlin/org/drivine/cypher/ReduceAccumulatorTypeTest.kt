@@ -129,5 +129,24 @@ class ReduceAccumulatorTypeTest {
         assertRefused(message("a list of texts or truth values", "a list of numbers"), "WITH collect(CASE WHEN n.x THEN 'a' ELSE true END) AS l RETURN reduce(a = l, x IN [1] | [1])")
         assertRefused(message("a node", "a relationship"), "MATCH (n)-[r]->() RETURN reduce(a = n, x IN [1] | r)")
         assertRefused("abs() takes a number, not a text, as in Neo4j.", "RETURN reduce(a = {k: 'x'}, x IN [] | {k: abs(a.k)})")
+        // Through tail(), a slice, a CASE or a coalesce(), as an item of a list written, and as the expression too, but not a + of it.
+        compiles(
+            "RETURN reduce(a = tail(\$ls), x IN [1] | [1])", "RETURN reduce(a = \$ls[0..1], x IN [1] | [1])", "RETURN reduce(a = [\$ls], x IN [1] | [[1]])",
+            "RETURN reduce(a = CASE WHEN n.x THEN ['a'] ELSE \$ls END, x IN [1] | [1])", "RETURN reduce(a = coalesce(\$ls, ['a']), x IN [1] | [1])",
+            "RETURN reduce(a = [1], x IN [1] | \$ls)", "RETURN reduce(a = ['x'], x IN [1] | \$ls)", "RETURN reduce(a = n, x IN [1] | \$m)",
+            "RETURN reduce(a = {k: 1}, x IN [1] | \$m)", "RETURN reduce(a = [n], x IN [1] | [\$m])",
+            "RETURN reduce(a = 'x', x IN [1] | CASE WHEN n.y THEN 'a' ELSE true END)",
+        )
+        assertRefused(message("a list of texts", "a list of numbers"), "RETURN reduce(a = \$ls + ['b'], x IN [1] | [1])")
+    }
+
+    /** A list a parameter gives is of its items' type beside one written, in a `coalesce()`, a `UNION` or a `+`, as #632 types it. */
+    @Test
+    fun `a list a parameter gives is typed alike beside a list written elsewhere`() {
+        assertRefused(
+            "abs() takes a number, not a text, as in Neo4j.",
+            "RETURN abs(coalesce(\$ls, ['a'])[0])", "CALL { RETURN \$ls AS x UNION RETURN ['a'] AS x } RETURN abs(x[0])",
+            "WITH collect(\$ls) AS c RETURN abs((c + [['a']])[0][0])",
+        )
     }
 }
