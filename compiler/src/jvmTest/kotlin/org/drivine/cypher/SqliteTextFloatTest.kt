@@ -10,7 +10,8 @@ import kotlin.test.assertTrue
  * On SQLite, `toFloat()` of a text reads it as Neo4j does or gives null (drivine4j#693): `CAST` skips ASCII's spaces alone,
  * and read a text with a Unicode space before its number as 0.0. Each pattern names its spaces, as `\s` is each host's
  * `REGEXP`'s: drivine4j's matches Unicode's spaces with it. A text that is no plain decimal or Java's name of NaN or an
- * infinity is read by the host's `drivine_to_float` (drivine4j#696). What each spelling gives on SQLite is the spec's.
+ * infinity is read by the host's `drivine_to_float` (drivine4j#696), and so is a decimal of more than 17 digits (#635).
+ * What each spelling gives on SQLite is the spec's.
  */
 class SqliteTextFloatTest {
 
