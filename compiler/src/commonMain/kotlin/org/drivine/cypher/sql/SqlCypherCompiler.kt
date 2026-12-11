@@ -3597,6 +3597,14 @@ abstract class SqlCypherCompiler(
             }
         }
 
+        /**
+         * Whether [relationship] is read by a join of its own table, its ends compared in the `WHERE`: not a variable-length one
+         * nor a quantified group, walked in a subquery of their own, nor one a `MERGE` probes by an end ([probingEnds]), whose
+         * probe reads the end. A node past it may be listed after it ([joinsInWalkOrder]); one those read is listed before.
+         */
+        private fun plainStep(relationship: RelationshipPattern, probingEnds: Boolean) =
+            relationship.group == null && relationship.range == null && !probingEnds
+
         private fun pattern(select: Select, pattern: Pattern, hops: MutableList<Hop>, shortestWhere: Expression? = null, probingEnds: Boolean = false) {
             if (pattern.relationships.isNotEmpty()) select.related = true
             if (pattern.shortest != null) return shortest(select, pattern, shortestWhere)
@@ -3610,13 +3618,17 @@ abstract class SqlCypherCompiler(
             // `MATCH (c {k: 1}) UNWIND … MERGE (c)-[:R]->(:P {k: i})`'s, gains one too: the pattern does not say which varies.
             val toward = if (!probingEnds) 0 else pattern.nodes.indexOfFirst { node -> node.variable?.let { before[it] } != null }
                 .takeIf { it >= 0 } ?: pinned.indexOf(true).coerceAtLeast(0)
-            val bound = pattern.nodes.map { node ->
+            // A node the pattern reads past its first, listed after the relationship that reaches it ([joinsInWalkOrder]), where
+            // that relationship is read by a join of its own table: its source, by the node's place in the pattern.
+            val deferred = mutableMapOf<Int, String>()
+            val bound = pattern.nodes.mapIndexed { k, node ->
                 val existing = node.variable?.let { select.scope[it] }
                 val value = when (existing) {
                     is Value.Node -> existing
                     null -> {
                         val name = alias("n")
-                        select.source("$nodes $name")
+                        if (joinsInWalkOrder && k > 0 && plainStep(pattern.relationships[k - 1], probingEnds)) deferred[k] = "$nodes $name"
+                        else select.source("$nodes $name")
                         Value.Node("$name.nid", "$name.labels", "$name.props", "$name.stamp").also { value ->
                             node.variable?.let { select.bind(it, value) } ?: select.findsUnnamed(value.nid)
                             if (select.afterGrouping) grouped += value.nid
@@ -3674,6 +3686,7 @@ abstract class SqlCypherCompiler(
                     if (i < toward) endProbe(rows, name, far, to) else endProbe(rows, name, near, from)
                 }
                 if (probe != null) select.join(probe) else select.source("$rows $name")
+                deferred.remove(i + 1)?.let(select::source)
                 val value = Value.Relationship("$name.eid", "$name.src", "$name.dst", "$name.type", "$name.props")
                 relationship.variable?.let { select.bind(it, value) }
                 anchor(select, from)
@@ -11195,6 +11208,12 @@ abstract class SqlCypherCompiler(
      * `CROSS JOIN`, which Postgres and Oracle reorder as they would any inner join. SQLite does not: see its compiler.
      */
     protected open fun crossJoin(source: String) = "CROSS JOIN $source"
+
+    /**
+     * Whether a pattern's sources are listed in the order of its walk, each node after the relationship that reaches it, and not
+     * every node before the relationships: see Postgres's. The rows are the same either way.
+     */
+    protected open val joinsInWalkOrder: Boolean = false
 
     /**
      * The join of [source] to the rows an `UNWIND` reads just before it, where a condition reads both, which [crossJoin]
