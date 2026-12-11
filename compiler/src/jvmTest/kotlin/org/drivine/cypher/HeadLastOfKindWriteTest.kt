@@ -25,7 +25,7 @@ class HeadLastOfKindWriteTest {
         store.run(cypher) to store.run(left).replace(" ", "")
     }
 
-    private val wrongKinds = listOf("n.vs", "n.vb", "n.i", "n.f", "n.d", "properties(n)['vs']", "[n.ls, n.vs][1]")
+    private val wrongKinds = listOf("n.vs", "n.vb", "n.i", "n.f", "n.d", "properties(n)['vs']", "[n.ls, n.vs][1]", "[{a: 1}, n.vs][0]")
 
     @Test
     fun `head() or last() of a value that is no list, which the row tells, fails a write, which leaves the data as it was`() {
@@ -43,9 +43,12 @@ class HeadLastOfKindWriteTest {
 
     @Test
     fun `where nothing is gathered, as in reduce(), it fails as it runs, naming the function and the kind`() {
-        for ((f, named) in listOf("head" to "head() of a text", "last" to "last() of a text")) {
-            val (gave, _) = written("MATCH (n:T) SET n.z = reduce(s = '', x IN [n.vs] | $f(x))")
-            assertTrue(named in gave, "$f: $gave")
+        for (f in listOf("head", "last")) for ((items, kind) in listOf(
+            "n.vs" to "text", "n.i" to "number", "n.vb" to "truth value", "{a: 1}, n.vs" to "map", "n.d" to "temporal value",
+        )) {
+            val (gave, left) = written("MATCH (n:T) SET n.z = reduce(s = '', x IN [$items] | $f(x))")
+            assertTrue("take a list, as in Neo4j, not $f() of a $kind" in gave, "$f $items: $gave")
+            assertEquals(kept, left, "$f $items")
         }
     }
 
