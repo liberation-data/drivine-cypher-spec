@@ -7666,7 +7666,7 @@ abstract class SqlCypherCompiler(
          * ([sumOfKind]'s kinds) and only the row tells the other's kind ([rowKind]): in a statement that writes, tested that the
          * other is of a kind Neo4j puts together with it, as Neo4j fails another as it runs, where the SQL stores gave null and a
          * SET removed the property (liberation-data/drivine-cypher-spec#671): a truth value with a text or a list (`true + n.vn`
-         * fails, `true + n.vs` is a text), a map with a map or a list (`n.vb + ${'$'}m` of a map fails). Null is null. Where it
+         * fails, `true + n.vs` is a text), a map with a map or a list (`n.vb + ${'$'}m` of a map fails). Null is null, on either side. Where it
          * only reads, [sql] as it was (#453), so a read's SQL is as before. A side the statement knows is refused by [sumOfKind]
          * when it compiles.
          */
@@ -7680,12 +7680,14 @@ abstract class SqlCypherCompiler(
                 val (value, written, y) = sides[1 - i]
                 val truth = kind == Value.Known.BOOLEAN
                 // What the kind given takes, which the row's value is tested against: a truth value a text or a list, a map a map or a list.
-                if (!rowKind(value, written, scope) { if (truth) it.isTextual || it.isArray else it.isArray || it is ObjectNode && !it.has(ValueLayout.KIND) }) continue
+                if (!rowKind(value, written, scope) { if (truth) it.isTextual || it.isArray else it.isArray || it.isObject && !it.has(TAG) }) continue
                 val wrong = if (truth) "${typeOf(y)} <> 'string' AND ${typeOf(y)} <> 'array'"
                 else "${typeOf(y)} <> 'array' AND (${typeOf(y)} <> 'object' OR ${tagKind(y)} IS NOT NULL)"
-                val test = truly("NOT ${isJsonNull(y)} AND $wrong")
+                // Beside null, null, as in Neo4j: the side the statement makes may be null as it runs (`(n.missing = 1) + n.vn`).
+                val made = if (side.second is Expression.MapLiteral || given(side.second) != null) "" else "NOT ${isJsonNull(side.third)} AND "
+                val test = truly("${made}NOT ${isJsonNull(y)} AND $wrong")
                 val message = if (truth) SUM_OF_TRUTH else SUM_OF_MAP
-                return afterAggregate(listOf(written)) {
+                return afterAggregate(listOf(side.second, written)) {
                     kindTested(test, sql) {
                         "CASE WHEN $test THEN ${failed(failureOf(message, "'a ' || ${kindNoun(y)}", y))} ELSE $sql END"
                     }

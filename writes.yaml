@@ -3984,7 +3984,7 @@ cases:
         rows: [["a", ["a", "b"], [1, 2, 3], "kept"]]
 
   - name: "A truth value or a map the statement makes beside a value the row tells in + writes nothing"
-    description: "Neo4j fails + of a truth value the statement writes or is given and a number or a truth value read from the store, and of a map it writes or is given and a value read that is no map or list, as the statement runs, either way round. A statement that fails leaves the node as it was, which is read back for. Compiler 0.61.0 and before gave null there, so a SET removed the property (#671). In a statement that only reads, the SQL stores give null, as for any value only the row tells (#453); a row the statement's conditions leave out fails nothing (#455). A truth value is put together with a text or a list, a map with a list, and beside null + is null."
+    description: "Neo4j fails + of a truth value the statement writes or is given and a number or a truth value read from the store, and of a map it writes or is given and a value read that is no map or list, as the statement runs, either way round. A statement that fails leaves the node as it was, which is read back for. Compiler 0.61.0 and before gave null there, so a SET removed the property (#671). In a statement that only reads, the SQL stores give null, as for any value only the row tells (#453); a row the statement's conditions leave out fails nothing (#455). A truth value is put together with a text or a list, a map with a list, and beside null, whether the row tells it or the statement makes it (a comparison of a property that is missing), + is null."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {vb: true, vn: 3, vs: 'a', vl: [1, 2], z: 'kept'})"
@@ -4024,6 +4024,9 @@ cases:
         rows: [[true, 3, "kept"]]
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) WHERE n.vn = 4 SET n.z = true + n.vn"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.y = (n.missing = 1) + n.vn RETURN [n.y]"
+        rows: [[null]]
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = [true + n.vs, n.vs + true] RETURN [n.z, true + n.vl, size(n.vl + $m), true + n.missing]"
         parameters: {m: {a: 1}}

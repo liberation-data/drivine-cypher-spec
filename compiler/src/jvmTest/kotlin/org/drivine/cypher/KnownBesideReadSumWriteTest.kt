@@ -50,6 +50,17 @@ class KnownBesideReadSumWriteTest {
             assertEquals("""[[[1,2,{"a":1}],[{"a":1},1,2]]]""", store.run("MATCH (n:T) SET n.y = 1 RETURN [n.vl + \$m, \$m + n.vl]", parameters).replace(" ", ""))
             assertEquals("[[null,null,null]]", store.run("MATCH (n:T) RETURN [true + n.vn, \$m + n.vn, n.vb + \$m]", parameters).replace(" ", ""))
         }
+        // A truth value or a map the statement makes that is null as it runs is null beside any value, as in Neo4j.
+        over { store ->
+            assertEquals(
+                "[[null,null,null,null]]",
+                store.run(
+                    "MATCH (n:T) OPTIONAL MATCH (o:None) SET n.z = (n.missing = 1) + n.vn, n.y = (NOT n.missing) + n.vn, n.x = properties(o) + n.vn, n.w = o{.a} + n.vb " +
+                        "RETURN [n.z, n.y, n.x, n.w]",
+                ).replace(" ", ""),
+            )
+            assertEquals("""["trueb"]""", store.run("UNWIND \$rows AS r MATCH (n:T) SET n.z = true + r.x RETURN n.z", mapOf("rows" to listOf(mapOf("x" to "b")))).replace(" ", ""))
+        }
         over { store ->
             assertEquals("[]", store.run("MATCH (n:T) WHERE n.vn = 4 SET n.z = true + n.vn RETURN n.z").replace(" ", ""))
             assertEquals(kept, store.run(left).replace(" ", ""))
