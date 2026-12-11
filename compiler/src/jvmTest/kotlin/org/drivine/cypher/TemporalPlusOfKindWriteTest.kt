@@ -1,0 +1,55 @@
+package org.drivine.cypher
+
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * liberation-data/drivine-cypher-spec#665: `+` of a date or a duration read from the store and a truth value or a map, either
+ * way round, gave null, where Neo4j fails it as it runs (22N01), so a SET removed the property. A statement that writes fails
+ * it, and one that only reads gives null, as for any value only the row tells (#453). Run on SQLite in memory, through the
+ * procedure a write compiles to; writes.yaml pins the same on each store.
+ */
+class TemporalPlusOfKindWriteTest {
+    private val seed = "CREATE (:T {d: date('2020-01-02'), du: duration('P1D'), vb: true, s: 'a', z: 'kept'})"
+    private val left = "MATCH (n:T) RETURN [toString(n.d), toString(n.du), n.vb, n.z]"
+    private val kept = """[["2020-01-02","P1D",true,"kept"]]"""
+
+    private fun <T> over(body: (SqliteStore) -> T): T = SqliteStore().use { store -> store.run(seed); body(store) }
+
+    @Test
+    fun `a write of a temporal value beside a truth value or a map fails, and leaves the node as it was`() {
+        for (sum in listOf(
+            "n.d + true", "true + n.d", "n.d + {a: 1}", "{a: 1} + n.d", "n.d + n.vb", "n.vb + n.d",
+            "n.du + true", "false + n.du", "n.du + {a: 1}", "{a: 1} + n.du", "n.du + n.vb", "n.vb + n.du",
+            "n.d + \$b", "\$m + n.du",
+        )) {
+            for (cypher in listOf("MATCH (n:T) SET n.z = $sum", "MATCH (n:T) WHERE ($sum) IS NULL DETACH DELETE n", "MATCH (n:T) SET n.z = [$sum]")) {
+                over { store ->
+                    val gave = store.run(cypher, mapOf("b" to false, "m" to mapOf("a" to 1)))
+                    assertTrue(gave.startsWith("fails: "), "$cypher: $gave")
+                    assertEquals(kept, store.run(left).replace(" ", ""), cypher)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a row the conditions leave out fails nothing, and a read gives null`() {
+        over { store ->
+            assertEquals("[]", store.run("MATCH (n:T) WHERE n.vb = false SET n.z = n.d + true RETURN n.z").replace(" ", ""))
+            assertEquals(kept, store.run(left).replace(" ", ""))
+            assertEquals("[[null,null,null,null]]", store.run("MATCH (n:T) RETURN [n.d + true, {a: 1} + n.d, n.vb + n.du, n.du + {a: 1}]").replace(" ", ""))
+        }
+    }
+
+    @Test
+    fun `beside a duration, a list or null, + works as before`() {
+        over { store ->
+            assertEquals(
+                """[[["2020-01-03","P2D","atrue"],2,null]]""",
+                store.run("MATCH (n:T) SET n.z = [toString(n.d + n.du), toString(n.du + n.du), n.s + n.vb], n.y = size(n.du + [1]), n.w = n.d + null RETURN [n.z, n.y, n.w]").replace(" ", ""),
+            )
+        }
+    }
+}

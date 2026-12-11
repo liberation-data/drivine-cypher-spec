@@ -8256,8 +8256,8 @@ abstract class SqlCypherCompiler(
          * name. A pair of kinds Cypher has no arithmetic of, `n.d - 1` or two moments added, is null, though Neo4j fails it: a
          * SQL engine orders conditions as it likes, so a failure here failed statements for rows they exclude
          * (drivine-cypher-spec#455). Temporal
-         * arithmetic is written inline only where a side is known to be temporal. A `+` tests only a tag beside a tag or a
-         * number: beside a text a temporal value is its text, and beside a list an item, as before, so beside a side known to be
+         * arithmetic is written inline only where a side is known to be temporal. A `+` tests only a tag beside a tag, a
+         * number, a truth value or a map (`n.d + true`, `n.d + {a: 1}`, which Neo4j fails too: #665): beside a text a temporal value is its text, and beside a list an item, as before, so beside a side known to be
          * a text or a list it is not tested. A side that can't be a tag ([tagFree]) is not tested. The kind a failure names is the
          * tag's on either side: the other may be a number (`n.n * n.d`). A side [truths] marks ([truthRead]) is null where it is
          * a truth value, tested after the tag, in the same `CASE`.
@@ -8299,8 +8299,10 @@ abstract class SqlCypherCompiler(
             fun tagged(u: String, v: String): String {
                 val tag = listOf(u, v).zip(open).map { (json, maybe) -> if (maybe) "${tagKind(json)} IS NOT NULL" else "FALSE" }
                 return if (binary.operator == Operator.ADD) {
+                    // A tag beside a truth value or a map too: Neo4j fails `n.d + true` and `n.d + {a: 1}` as it runs (22N01), where the
+                    // generic sum gave null and a SET removed the property (liberation-data/drivine-cypher-spec#665).
                     listOf(0 to 1, 1 to 0).filter { (i, _) -> tested[i] }.joinToString(" OR ") { (i, j) ->
-                        "(${tag[i]} AND (${tag[j]} OR ${typeOf(listOf(u, v)[j])} = 'number'))"
+                        "(${tag[i]} AND (${tag[j]} OR ${typeOf(listOf(u, v)[j])} IN ('number', 'boolean', 'object')))"
                     }
                 } else {
                     tag.filterIndexed { i, _ -> open[i] }.joinToString(" OR ")
