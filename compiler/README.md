@@ -1479,6 +1479,13 @@ number.
    (`.github/scripts/compiler-release-sign.sh`) and uploads it to the Central Portal
    (`.github/scripts/compiler-release-upload.sh`), as one deployment, which releases every target or none. It then
    follows the deployment until the Portal has published it, and fails with the Portal's reasons where it fails it.
+   Before the upload, `.github/scripts/maven-mirror.sh` publishes the root and JVM artifacts of the same signed bundle,
+   byte for byte, to Drivine's own Maven repository, [maven.liberation-data.com](https://maven.liberation-data.com) (a
+   GitHub Pages site served from `liberation-data/maven`'s `main` branch), by a commit pushed with the
+   `DRIVINE_MAVEN_TOKEN` secret; it refuses a version already there with other bytes, and passes over a pre-release (which `publish` refuses while `PUBLISH_CENTRAL` is `false`, as it would be published nowhere). A repository variable
+   `PUBLISH_CENTRAL` set to `false` skips the Central upload, and the check of its secrets, while Central refuses
+   uploads; once it takes them again, delete the variable and re-run `publish` alone, which sends Central the bundle
+   the first attempt signed and published here.
 
 What is published is the bundle step 2 checked, byte for byte, with a signature beside each file. Step 3 builds nothing,
 and needs no JDK, Gradle or dependency: only the bundle, this commit's scripts, and the runner's gpg, curl, jq and zip.
@@ -1490,8 +1497,12 @@ no checksum or signature of a file it doesn't hold, nothing outside `org/drivine
 the key, and the signed bundle as step 2 checked it. The key is imported into a keyring made for the job and deleted
 after it, and the key's variables are unset before the signing runs anything, so no process the signing starts is given them. Neither the
 key, its passphrase nor the Portal token is passed on a command line or written to the log: the token's base64, which
-GitHub doesn't mask as it masks the secrets, is masked too. The signed bundle is kept as the run's artifact only once
-it is published. A failed upload is re-run
+GitHub doesn't mask as it masks the secrets, is masked too. The signed bundle is kept as the run's artifact
+`compiler-maven-signed-<version>` once signed, before anything is published from it; a re-run of `publish` publishes
+that bundle rather than signing again (a signature carries the time it was made, so signed again it would be other
+bytes, which Drivine's repository refuses under a version it has), once it has checked that it is step 2's bundle, file
+for file and byte for byte, with the release key's signature beside each file. Once Central has it, it is kept again as
+`compiler-maven-central-uploaded-<version>`. A failed upload is re-run
 alone (its own "Re-run this job", not "Re-run failed jobs", which also re-runs a `dependencies` job that failed or was
 cancelled, and step 2 after it), and waits for the reviewer again; the upload itself isn't retried, as a second would make
 a second deployment of the version, so look at https://central.sonatype.com/publishing/deployments before re-running one
@@ -1697,7 +1708,8 @@ puts in Kotlin/Native's way only an archive with the pinned SHA-256
 
 The `release` environment is this repository's own, not drivine4j's, and is set up once in its settings before the first
 release: a required reviewer, tags `v*` allowed to deploy to it, and the secrets drivine4j's release uses,
-`CENTRAL_PORTAL_USERNAME`, `CENTRAL_PORTAL_PASSWORD`, `SIGNING_KEY` and `SIGNING_PASSWORD`. npm needs no secret. Without
+`CENTRAL_PORTAL_USERNAME`, `CENTRAL_PORTAL_PASSWORD`, `SIGNING_KEY`, `SIGNING_PASSWORD` and `DRIVINE_MAVEN_TOKEN` (Contents
+read and write on `liberation-data/maven` alone). npm needs no secret. Without
 the environment, a tag's run makes an empty one, with no reviewer, and step 3 stops at its check of the secrets. npm
 trusts the environment by its name alone, so once its trusted publisher is set, `publish-npm` would publish from such an
 empty `release` with no reviewer: keep the environment's required reviewer, and its rule that only tags `v*` deploy to
