@@ -33,8 +33,9 @@ class SqliteTextFloatTest {
     fun `a decimal is read by CAST only with ASCII's spaces around it`() {
         val sql = sql("MATCH (n:A) RETURN toFloat(n.s)")
         val patterns = patterns(sql)
-        // A decimal and Java's three names: any other text is the host's to read (drivine4j#696).
-        assertEquals(4, patterns.size, sql)
+        // A decimal, one of more than 17 digits, which is the host's (#635), and Java's three names: any other text is the
+        // host's to read (drivine4j#696).
+        assertEquals(5, patterns.size, sql)
         for (decimal in listOf("1.5", " 1.5 ", "\t1.5\n", "\u000B1.5\u000C", "\r3\r", "5.", "+.5", "-.5e1", "1e400", "9223372036854775808")) {
             assertEquals(0, first(patterns, decimal), decimal.codes())
         }
@@ -42,12 +43,25 @@ class SqliteTextFloatTest {
     }
 
     @Test
+    fun `a decimal of more than 17 digits is the host's to read, as CAST may round it to the double beside Java's`() {
+        val sql = sql("MATCH (n:A) RETURN toFloat(n.s)")
+        val (decimal, long) = patterns(sql).take(2).map { Pattern.compile(it) }
+        fun long(text: String) = decimal.matcher(text).find() && long.matcher(text).find()
+        for (text in listOf("1.00000000000000011102230246251565404236316680908203126", " -123456789012345678 ", "\t.123456789012345678e5",
+            "12345678901234567.8", "0.00000000000000000001", "+1.00000000000000000\n", "1234567890123456789012.5e-3 ")) assertTrue(long(text), text.codes())
+        for (text in listOf("1.5", "12345678901234567", "1234567890123456.7", " -.12345678901234567e-300 ", "1.e400", "12345678901234567.")) {
+            assertTrue(decimal.matcher(text).find() && !long(text), text.codes())
+        }
+        assertTrue(sql.contains("REGEXP '^[\\t\\n\\x0B\\f\\r ]*[+-]?\\.?([0-9]\\.?){18}[0-9]*\\.?[0-9]*([eE][+-]?[0-9]+)?[\\t\\n\\x0B\\f\\r ]*\\z' THEN json_quote(CAST(trim("), sql)
+    }
+
+    @Test
     fun `a name is NaN or an infinity with what Java trims around it, and no Unicode space`() {
         val patterns = patterns(sql("MATCH (n:A) RETURN toFloat(n.s)"))
-        assertEquals(1, first(patterns, " NaN "))
-        assertEquals(1, first(patterns, "\u0001-NaN\u001F"))
-        assertEquals(2, first(patterns, "\tInfinity\n"))
-        assertEquals(3, first(patterns, "\u001C-Infinity\u000E"))
+        assertEquals(2, first(patterns, " NaN "))
+        assertEquals(2, first(patterns, "\u0001-NaN\u001F"))
+        assertEquals(3, first(patterns, "\tInfinity\n"))
+        assertEquals(4, first(patterns, "\u001C-Infinity\u000E"))
         for (none in listOf("\u00A0NaN", "\u3000Infinity", "NaN\u00A0", "\u3000-Infinity", "nan", "inf", "- Infinity")) assertEquals(-1, first(patterns, none), none.codes())
     }
 
@@ -65,8 +79,9 @@ class SqliteTextFloatTest {
     fun `toInteger reads a number Cypher writes alike, a whole number as itself and a float cut`() {
         val sql = sql("MATCH (n:A) RETURN toInteger(n.s)")
         val patterns = patterns(sql)
-        assertEquals(3, patterns.size, sql)
-        assertEquals(2, first(patterns, " 1.5"))
+        // A whole number, a decimal, one of more than 17 digits, which the host reads (#635), and a number Cypher writes.
+        assertEquals(4, patterns.size, sql)
+        assertEquals(3, first(patterns, " 1.5"))
         assertEquals(-1, first(patterns, " +1.5"))
         val t = "((n1.props -> '\$.\"s\"') ->> '\$')"
         assertTrue(sql.contains("THEN json_quote(CASE WHEN $t GLOB '*[.eE]*' THEN CAST(CAST(ltrim($t, char(9, "), sql)
@@ -83,7 +98,7 @@ class SqliteTextFloatTest {
         }
         val integer = patterns(sql("MATCH (n:A) RETURN toInteger(n.s)"))
         for (none in listOf("+5 ", "5.\u0085", "+1.5 ")) assertEquals(-1, first(integer, none), none.codes())
-        assertEquals(2, first(integer, "5 "))
+        assertEquals(3, first(integer, "5 "))
         assertTrue((float + integer).all { it.endsWith("\\z") }, (float + integer).toString())
     }
 
@@ -98,15 +113,15 @@ class SqliteTextFloatTest {
     @Test
     fun `a name is NaN or an infinity with U+0000 around it, as Java trims it`() {
         val patterns = patterns(sql("MATCH (n:A) RETURN toFloat(n.s)"))
-        assertEquals(1, first(patterns, "\u0000NaN"))
-        assertEquals(2, first(patterns, "Infinity\u0000"))
-        assertEquals(3, first(patterns, "\u0000-Infinity\u0000"))
+        assertEquals(2, first(patterns, "\u0000NaN"))
+        assertEquals(3, first(patterns, "Infinity\u0000"))
+        assertEquals(4, first(patterns, "\u0000-Infinity\u0000"))
     }
 
     @Test
     fun `a statement given no NaN or infinity names none`() {
         val patterns = patterns(sql("RETURN toFloat(\$s)", mapOf("s" to "1.5")))
-        assertEquals(1, patterns.size)
+        assertEquals(2, patterns.size)
         assertEquals(-1, first(patterns, "\u00A01.5"))
     }
 

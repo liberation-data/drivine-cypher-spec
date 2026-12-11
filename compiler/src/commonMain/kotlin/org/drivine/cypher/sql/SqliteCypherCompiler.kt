@@ -537,7 +537,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
             (if (nonFinite) "CASE WHEN ${isNaN(x)} THEN '0' ELSE " else "") +
             "CASE json_type($x) WHEN 'integer' THEN $x WHEN 'real' THEN json_quote(CAST($x ->> '$' AS INTEGER)) WHEN 'true' THEN '1' WHEN 'false' THEN '0' " +
                 "WHEN 'text' THEN CASE WHEN ($x ->> '$') REGEXP ${literal(WHOLE_TEXT)} THEN json_quote(CAST(($x ->> '$') AS INTEGER)) " +
-                "WHEN ($x ->> '$') REGEXP ${literal(DECIMAL_TEXT)} THEN json_quote(CAST(CAST(trim($x ->> '$') AS REAL) AS INTEGER)) " +
+                "WHEN ($x ->> '$') REGEXP ${literal(DECIMAL_TEXT)} THEN json_quote(CAST(CAST(${decimalRead("($x ->> '$')")} AS REAL) AS INTEGER)) " +
                 "WHEN ($x ->> '$') REGEXP ${literal(CYPHER_NUMBER_TEXT)} THEN json_quote(${cypherInteger("($x ->> '$')")}) END END" +
                 if (nonFinite) " END" else ""
         }
@@ -559,7 +559,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * characters up to a space taken off its ends, and else as a number written in Cypher, with Cypher's spaces around it.
      *
      * - **A decimal**, with ASCII's spaces around it, is read by SQLite's `CAST`, which skips those and no others: a text
-     *   with any other space before it `CAST` reads as 0.0 (drivine4j#693), so it is no decimal here.
+     *   with any other space before it `CAST` reads as 0.0 (drivine4j#693), so it is no decimal here. Not one of more than 17
+     *   digits ([LONG_DECIMAL_TEXT]), which `CAST` may round to the double beside Java's (#635): the host reads that.
      * - **A name of NaN or an infinity**, as Java writes it, is that float, where the statement may work one out (#545),
      *   with what Java takes off a text's ends around it ([JAVA_SPACE]), but no Unicode space, which leaves it no name.
      * - **Any other text** is read by the host's [SqliteFunctions.TO_FLOAT], which reads it as Neo4j does, a decimal with a
@@ -569,10 +570,19 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * The decimal is matched first, so a text that is one is read as cheaply as before, with no call to the host.
      */
     private fun textFloat(text: String) =
-        "CASE WHEN $text REGEXP ${literal(DECIMAL_TEXT)} THEN json_quote(CAST(trim($text) AS REAL)) " +
+        "CASE WHEN $text REGEXP ${literal(DECIMAL_TEXT)} AND NOT $text REGEXP ${literal(LONG_DECIMAL_TEXT)} THEN json_quote(CAST(trim($text) AS REAL)) " +
             (if (nonFinite) "WHEN $text REGEXP ${literal(NAN_TEXT)} THEN $NAN_JSON WHEN $text REGEXP ${literal(INFINITY_TEXT)} THEN json_quote($INFINITY) " +
                 "WHEN $text REGEXP ${literal(NEGATIVE_INFINITY_TEXT)} THEN json_quote(-$INFINITY) " else "") +
             "ELSE json(${SqliteFunctions.TO_FLOAT}($text)) END"
+
+    /**
+     * The plain decimal [text] ([DECIMAL_TEXT]) as a text SQLite's `CAST` reads as the double Java's `Double.parseDouble` gives:
+     * itself, trimmed, or where it has more than 17 digits ([LONG_DECIMAL_TEXT]), which `CAST` may round to the double beside
+     * Java's, that double as the host's [SqliteFunctions.TO_FLOAT] writes it, in 17 digits or fewer, which `CAST` reads exactly
+     * (#635). So `toInteger` cuts the double Neo4j does: `9007199254740993.00000000000000000001` is 9007199254740994.
+     */
+    private fun decimalRead(text: String) =
+        "CASE WHEN $text REGEXP ${literal(LONG_DECIMAL_TEXT)} THEN ${SqliteFunctions.TO_FLOAT}($text) ELSE trim($text) END"
 
     /**
      * `toInteger` of the text [text], a number Cypher writes with Cypher's spaces around it ([CYPHER_NUMBER_TEXT]), as SQL:
@@ -967,6 +977,15 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
          * text too, and JavaScript's does not.
          */
         const val DECIMAL_TEXT = """^$ASCII_SPACE*[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$ASCII_SPACE*\z"""
+
+        /**
+         * A [DECIMAL_TEXT] of more than 17 digits: one SQLite's `CAST` may read as the double beside the one
+         * Java's `Double.parseDouble` gives, as it rounds such a decimal wrongly near a halfway point between two doubles
+         * (`1.00000000000000011102230246251565404236316680908203126` is 1.0 to it, 1.0000000000000002 to Java), where it reads
+         * one of 17 or fewer as Java does (#635). Zeros before or after its digits count, so it may take in a decimal that
+         * needs no more than `CAST`; the host reads that the same.
+         */
+        const val LONG_DECIMAL_TEXT = """^$ASCII_SPACE*[+-]?\.?([0-9]\.?){18}[0-9]*\.?[0-9]*([eE][+-]?[0-9]+)?$ASCII_SPACE*\z"""
 
         /** What [matches] puts around a pattern, so it matches the whole text, to its end: `^(?:` and `)\z`. */
         const val MATCHES_BEFORE = "^(?:"
