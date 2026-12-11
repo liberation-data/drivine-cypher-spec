@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
  * Run on SQLite in memory, through the procedure a write compiles to; writes.yaml pins the same on each store.
  */
 class TruthBesideReadWriteTest {
-    private val seed = "CREATE (:T {vb: true, vn: 3, vf: 1.5, vs: 'a', vl: [1, 2], d: date('2020-01-02'), z: 'kept'})"
+    private val seed = "CREATE (:T {vb: true, vn: 3, vf: 1.5, vs: 'a', vl: [1, 2], ls: ['x'], d: date('2020-01-02'), z: 'kept'})"
     private val left = "MATCH (n:T) RETURN [n.vb, n.vn, n.z]"
     private val kept = """[[true,3,"kept"]]"""
 
@@ -48,6 +48,31 @@ class TruthBesideReadWriteTest {
             assertEquals(
                 """[[["truea","atrue"],[true,1,2],[1,2,true]]]""",
                 store.run("MATCH (n:T) SET n.z = [n.vb + n.vs, n.vs + n.vb] RETURN [n.z, n.vb + n.vl, n.vl + n.vb]").replace(" ", ""),
+            )
+        }
+    }
+
+    @Test
+    fun `a variable or an item the row tells is tested as a property is`() {
+        // A value carried by WITH, bound by UNWIND, or an item of a list read: each is of a kind left open, as a property is.
+        for (cypher in listOf(
+            "MATCH (n:T) WITH n, n.vb AS b, n.vn AS c SET n.z = b + c",
+            "UNWIND [true, 1] AS x MATCH (n:T) SET n.z = x + n.vn",
+            "MATCH (n:T) SET n.z = n.vl[0] + n.vb",
+            "MATCH (n:T) SET n.z = [x IN n.vl | x + n.vb]",
+        )) {
+            over { store ->
+                val gave = store.run(cypher)
+                assertTrue(gave.startsWith("fails: "), "$cypher: $gave")
+                assertEquals(kept, store.run(left).replace(" ", ""), cypher)
+            }
+        }
+        over { store ->
+            assertEquals(
+                """[[["truea","xtrue","truex"],4]]""",
+                store.run(
+                    "MATCH (n:T) WITH n, n.vb AS b, n.vs AS s SET n.z = [b + s, n.ls[0] + n.vb, n.vb + n.ls[0]], n.y = n.vl[0] + n.vn RETURN [n.z, n.y]",
+                ).replace(" ", ""),
             )
         }
     }
