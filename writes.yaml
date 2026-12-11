@@ -6959,6 +6959,38 @@ cases:
         only: [postgres, oracle]
         parameters: {g: 9223372036854775808.0}
         rows: [5, 6]
+      - cypher: "UNWIND [9223372036854775807] AS k MATCH (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MATCH of Long max a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
+        only: [neo4j, sqlite]
+        rows: [5]
+      - cypher: "UNWIND [9223372036854775807] AS k MATCH (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MATCH of Long max a row holds: as = finds them, both, the index's test taking either key (#603)"
+        only: [postgres, oracle]
+        rows: [5, 6]
+      - cypher: "UNWIND [9223372036854775807] AS k MERGE (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MERGE of Long max a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
+        only: [neo4j, sqlite]
+        rows: [5]
+      - cypher: "UNWIND [9223372036854775807] AS k MERGE (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MERGE of Long max a row holds: as = finds them, both (#603); MERGE reads no index key"
+        only: [postgres, oracle]
+        rows: [5, 6]
+      - cypher: "UNWIND [9223372036854775808.0] AS k MATCH (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MATCH of the float 2^63 a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
+        only: [neo4j, sqlite]
+        rows: [6]
+      - cypher: "UNWIND [9223372036854775808.0] AS k MATCH (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MATCH of the float 2^63 a row holds: as = finds them, both, the index's test taking either key (#603)"
+        only: [postgres, oracle]
+        rows: [5, 6]
+      - cypher: "UNWIND [9223372036854775808.0] AS k MERGE (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MERGE of the float 2^63 a row holds: Neo4j's index compares the two exactly, unlike its =, and finds the one alone; SQLite finds them unequal (#601)"
+        only: [neo4j, sqlite]
+        rows: [6]
+      - cypher: "UNWIND [9223372036854775808.0] AS k MERGE (n:CyWrite {k: k}) RETURN n.i ORDER BY n.i"
+        note: "under a range index, MERGE of the float 2^63 a row holds: as = finds them, both (#603); MERGE reads no index key"
+        only: [postgres, oracle]
+        rows: [5, 6]
       - only: [neo4j, sql]
         cypher: "DROP INDEX cy_write_k595"
         rows: []
