@@ -125,6 +125,8 @@ class NumberFunctionOfPlannedTypeTest {
             "abs() takes a number, not a text, as in Neo4j.",
             "RETURN abs(collect({a: 'a'})[0].a)", "RETURN abs(CASE WHEN n.x THEN {a: 'a'} ELSE {a: 'a'} END.a)",
             "WITH {a: 'a'} AS m, count(*) AS c RETURN abs(m.a)", "WITH {a: 'a'} AS m RETURN abs(m['a'])",
+            "RETURN abs([x IN [1] | {a: 'a'}][0].a)", "RETURN abs(reduce(a = {a: 'a'}, x IN [1] | a).a)", "RETURN abs([['a']][0][0])",
+            "UNWIND [['a']] AS l RETURN abs(l[0])", "RETURN abs([x IN collect({a: 'a'}) | x][0].a)",
         )
     }
 
@@ -141,7 +143,10 @@ class NumberFunctionOfPlannedTypeTest {
             "RETURN abs(COUNT { MATCH (m) })", "WITH 'a' AS s RETURN toInteger(s)", "WITH 'a' AS s RETURN toFloat(s)",
             // An item of a list written is a map of no type of its entries, and of no type where they are of several.
             "UNWIND [{a: 'x'}] AS r RETURN abs(r.a)", "RETURN abs([{a: 'x'}][0].a)", "WITH [{a: 'a'}] AS l RETURN abs(l[0].a)",
-            "UNWIND ['a', true] AS x RETURN abs(x)", "RETURN abs(['a', true][0])",
+            "UNWIND ['a', true] AS x RETURN abs(x)", "RETURN abs(['a', true][0])", "RETURN abs([collect({a: 'a'})][0][0].a)",
+            "RETURN abs({a: [{b: 'x'}]}.a[0].b)", "WITH {a: 'a'} AS m RETURN abs([m][0].a)", "RETURN abs(tail([{a: 'a'}])[0].a)",
+            // A comprehension's item is of its projection, of any type here, not of its list's item.
+            "RETURN abs([x IN ['a'] | n.x][0])", "RETURN abs([x IN [{a: 1}] | x.a][0])",
         )
         // A list given is of texts where each item is one, and else of items of any type.
         mapOf(
