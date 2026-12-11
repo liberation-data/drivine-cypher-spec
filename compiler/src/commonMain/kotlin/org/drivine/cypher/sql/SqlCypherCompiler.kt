@@ -246,6 +246,9 @@ abstract class SqlCypherCompiler(
     /** Whether the JSON [json] is a list: its [typeOf], where a store has no shorter test of it. */
     protected open fun isArray(json: String): String = "${typeOf(json)} = 'array'"
 
+    /** [read] of the JSON [json] where it [isArray], null where it is anything else. */
+    protected fun ofList(json: String, read: (String) -> String) = shared(json) { (list) -> "CASE WHEN ${isArray(list)} THEN ${read(list)} END" }
+
     /**
      * The SQL text of the JSON list [list], not null, as `toString()` writes it, read item by item as the statement runs: the
      * body of the function the store keeps ([storedListText]), over its argument, so the function and the text written out
@@ -1261,9 +1264,10 @@ abstract class SqlCypherCompiler(
     protected open fun element(json: String, index: String, items: Temporal?): String = element(json, index)
 
     /**
-     * [element] of an item taken out of another value, read with no test of its kind (see the subscript's `untested`): null
-     * where [json] is no list, as a store whose read of a map by a number is null gives. Oracle's lax JSON path reads a map
-     * as a list of one, and gave the map itself (drivine4j#698).
+     * [element] read only where [json] is a list, null where it is anything else, as SQLite's read gives: an item taken out of
+     * another value, read with no test of its kind (see the subscript's `untested`), its identity, and [listItem]'s value
+     * that is no map. Oracle's lax JSON path reads anything else as a list of one, and gave a map, a text, a number or a truth
+     * value itself (drivine4j#698, #644); so did Postgres's `->` of a number, but for a map.
      */
     protected open fun untestedElement(json: String, index: String, items: Temporal?): String = element(json, index, items)
 

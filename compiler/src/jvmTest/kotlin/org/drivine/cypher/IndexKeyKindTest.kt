@@ -380,8 +380,9 @@ class IndexKeyKindTest {
         )
         val postgres = PostgresCypherCompiler("g")
         reads.forEach { cypher -> postgres.compile(cypher).sql.let { assertTrue(Regex("""jsonb_typeof\(([^()]+)\) = 'array' THEN \(\1 -> """).containsMatchIn(it), "$cypher: $it") } }
+        // The read's own guard, of a name the value is bound to: the UNWIND's of the list written tests its kind too.
         val oracle = OracleCypherCompiler("g")
-        reads.forEach { cypher -> oracle.compile(cypher).sql.let { assertTrue("= 'array' THEN" in it, "$cypher: $it") } }
+        reads.forEach { cypher -> oracle.compile(cypher).sql.let { assertTrue(Regex("""JSON_VALUE\([^()' ]+, '\$\.type\(\)'\) = 'array' THEN""").containsMatchIn(it), "$cypher: $it") } }
         // A list the statement makes is read with no test.
         postgres.compile("WITH [5, 6] AS l RETURN l[0]").sql.let { assertFalse("jsonb_typeof" in it, it) }
     }
@@ -391,11 +392,13 @@ class IndexKeyKindTest {
         // #644: a comparison reads an item's identity, which is read as the item is; Oracle's lax `$[0]` of a map gave the map's.
         val postgres = PostgresCypherCompiler("g")
         fun guarded(sql: String) = Regex("""jsonb_typeof\(([^()]+)\) = 'array' THEN \(\1 -> """).findAll(sql).count()
+        val oracle = OracleCypherCompiler("g")
+        fun oracleGuarded(sql: String) = Regex("""JSON_VALUE\(([^()' ]+), '\$\.type\(\)'\) = 'array' THEN """).findAll(sql).count()
         // The item and its identity, each guarded; the read of `l`, a list, isn't.
         listOf("0", "i").forEach { at ->
             val cypher = "MATCH (n:Person) UNWIND [0, 1] AS i WITH [{`0`: n}, [n]] AS l, i, n RETURN l[i][$at] = n"
-            val sql = postgres.compile(cypher).sql
-            assertEquals(2, guarded(sql), "$cypher: $sql")
+            postgres.compile(cypher).sql.let { assertEquals(2, guarded(it), "$cypher: $it") }
+            oracle.compile(cypher).sql.let { assertEquals(2, oracleGuarded(it), "$cypher: $it") }
         }
     }
 

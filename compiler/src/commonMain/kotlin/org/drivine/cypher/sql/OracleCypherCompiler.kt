@@ -2094,9 +2094,8 @@ class OracleCypherCompiler(
      */
     override fun element(json: String, index: String) = element(json, index, null)
 
-    /** Read only where [json] is a list: a lax `$[0]` of a map is the map itself (drivine4j#698). */
-    override fun untestedElement(json: String, index: String, items: Temporal?) =
-        shared(json) { (list) -> "CASE WHEN ${isArray(list)} THEN ${element(list, index, items)} END" }
+    /** Read only where [json] is a list: a lax `$[0]` of a map is the map itself (drivine4j#698), and of a text the text (#644). */
+    override fun untestedElement(json: String, index: String, items: Temporal?) = ofList(json) { element(it, index, items) }
 
     /**
      * An item of a list of moments ([items]) is a tag, a JSON object, never a text, so it is read as JSON with no test of
@@ -2845,8 +2844,8 @@ class OracleCypherCompiler(
         }
         // An item read so where it is a text past 32 KB crashed the session: see [listItem]. Of a list only: a lax path reads
         // anything else as a list of one, and gave a text itself (#644).
-        "head" -> shared(json) { (l) -> "CASE WHEN ${isArray(l)} THEN ${listItem(l, "'\$[0]'")} END" }
-        "last" -> shared(json) { (l) -> "CASE WHEN ${isArray(l)} THEN ${listItem(l, "'\$[last]'")} END" }
+        "head" -> ofList(json) { listItem(it, "'\$[0]'") }
+        "last" -> ofList(json) { listItem(it, "'\$[last]'") }
         // A double is read as one, NaN and the infinities as they are, which its NUMBER, null for them, holds not (liberation-data/drivine-cypher-spec#627).
         "abs" -> "CASE WHEN ${kind(json)} = 'double' THEN JSON_SCALAR(ABS(JSON_VALUE($json, '\$' RETURNING BINARY_DOUBLE))) ELSE JSON_SCALAR(ABS(${number(json)})) END"
         "keys" -> keys(json)

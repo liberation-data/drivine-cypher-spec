@@ -298,9 +298,6 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
      */
     override fun untestedElement(json: String, index: String, items: Temporal?) = ofList(json) { element(it, index) }
 
-    /** [read] of [json] where it is a list, null where it is anything else. */
-    private fun ofList(json: String, read: (String) -> String) = shared(json) { (list) -> "CASE WHEN jsonb_typeof($list) = 'array' THEN ${read(list)} END" }
-
     override fun keyed(json: String, key: String) = "$json -> ${escapedKey("($key #>> '{}')")}"
 
     /** The test a partial index over the label's nodes is made with: see [PostgresSql.holdsLabel]. */
