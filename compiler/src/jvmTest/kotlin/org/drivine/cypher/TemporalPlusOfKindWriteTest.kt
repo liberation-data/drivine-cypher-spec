@@ -22,7 +22,7 @@ class TemporalPlusOfKindWriteTest {
         for (sum in listOf(
             "n.d + true", "true + n.d", "n.d + {a: 1}", "{a: 1} + n.d", "n.d + n.vb", "n.vb + n.d",
             "n.du + true", "false + n.du", "n.du + {a: 1}", "{a: 1} + n.du", "n.du + n.vb", "n.vb + n.du",
-            "n.d + \$b", "\$m + n.du",
+            "n.d + \$b", "\$m + n.du", "properties(n) + n.d", "n.du + properties(n)",
         )) {
             for (cypher in listOf("MATCH (n:T) SET n.z = $sum", "MATCH (n:T) WHERE ($sum) IS NULL DETACH DELETE n", "MATCH (n:T) SET n.z = [$sum]")) {
                 over { store ->
@@ -46,6 +46,10 @@ class TemporalPlusOfKindWriteTest {
     @Test
     fun `beside a duration, a list or null, + works as before`() {
         over { store ->
+            assertEquals(
+                "[[null,null,null]]",
+                store.run("MATCH (n:T) SET n.z = n.missing + true, n.y = n.missing + {a: 1}, n.w = n.d + n.missing RETURN [n.z, n.y, n.w]").replace(" ", ""),
+            )
             assertEquals(
                 """[[["2020-01-03","P2D","atrue"],2,null]]""",
                 store.run("MATCH (n:T) SET n.z = [toString(n.d + n.du), toString(n.du + n.du), n.s + n.vb], n.y = size(n.du + [1]), n.w = n.d + null RETURN [n.z, n.y, n.w]").replace(" ", ""),
