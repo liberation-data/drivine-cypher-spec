@@ -88,6 +88,11 @@ class IndexKeyKindTest {
             "WITH \$k AS k MATCH (n) RETURN reduce(s = 0, x IN [1] | n[k])" to mapOf("k" to 0),
             "MATCH (n) RETURN reduce(s = 0, x IN [1] | n.x[\$k])" to mapOf("k" to true),
             "MATCH (n) WITH n, 0 AS k RETURN reduce(s = 0, x IN [1] | [y IN [1] | n[k]])" to emptyMap(),
+            "MATCH (n) RETURN reduce(s = 0, x IN [1] | n.x[\$k])" to mapOf("k" to "a"),
+            "MATCH (n) WITH n, 0 AS k RETURN reduce(s = 0, x IN [1] | n[k])" to emptyMap(),
+            // By the step's own item, of the kind of the list's items.
+            "MATCH (n) RETURN reduce(s = 0, k IN [0] | s + n[k])" to emptyMap(),
+            "MATCH (n) RETURN reduce(s = 0, x IN ['a'] | s + n.x[x])" to emptyMap(),
         ).forEach { (cypher, parameters) ->
             compilers.forEach { compiler ->
                 val refused = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher, parameters) }.message!!
@@ -158,6 +163,27 @@ class IndexKeyKindTest {
             "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | size(l) + l[0].v + head(l).v)",
             "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | [(a)-->(b) | b.v + size(l)])",
         ).forEach { cypher -> compilers.forEach { it.compile(cypher) } }
+    }
+
+    /**
+     * #646: Oracle's `reduce()` step, compiled once more over the row's own columns only to be refused as the other stores refuse
+     * it, refuses a node used as a value of another kind there, and leaves nothing of that compile in the statement: no hint its
+     * comparison of a node's property set, where the step reads the property from JSON, nor a name it took.
+     */
+    @Test
+    fun `Oracle's reduce() step is refused as the other stores refuse it, and its compile to see leaves nothing`() {
+        listOf(
+            "MATCH (n) RETURN reduce(s = 0, x IN [1] | s + toInteger(n))",
+            "MATCH (n) RETURN reduce(s = false, x IN [1] | s OR n)",
+        ).forEach { cypher ->
+            val messages = compilers.map { compiler -> assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message }
+            assertEquals(1, messages.distinct().size, "$cypher: $messages")
+        }
+        val compared = OracleCypherCompiler("g").compile("MATCH (n) RETURN reduce(s = 0, x IN [1] | CASE WHEN n.v > x THEN s + 1 ELSE s END)").sql
+        assertFalse("NO_JSON_TABLE_TRANSFORM" in compared, compared)
+        // The names the step's own compile binds its values by are those it took before it was compiled to see, not the next.
+        val keyed = OracleCypherCompiler("g").compile("MATCH (n) RETURN reduce(s = [], x IN [1] | s + keys(n))").sql
+        assertEquals(listOf(2, 3), Regex("\\bsh(\\d+)\\.").findAll(keyed).map { it.groupValues[1].toInt() }.distinct().sorted().toList(), keyed)
     }
 
     @Test

@@ -6996,12 +6996,14 @@ abstract class SqlCypherCompiler(
                     if (read.any { scope.getValue(it) is Value.Path }) throw CompilerException("A path read in the step of reduce() does not run on Oracle: its function is given the row as JSON.")
                     // The step is worked out in a function given the row as JSON, its variables of no kind there ([contextStep]): it is
                     // compiled once more against the row's own scope, only to be refused what each other store refuses as it compiles
-                    // the step ([probed]), a list of nodes read by a key, a parameter's index of another kind, a node's index (#646).
-                    val numbered = counter
+                    // the step ([probed]), a list of nodes read by a key, a parameter's index of another kind, a node's index (#646). It
+                    // leaves nothing the statement reads: no name, function or binding ([binds]), nor a hint its reads of the row's columns
+                    // would set ([startHints]), where the function reads them from JSON.
+                    val hinting = startHints()
                     try {
-                        probed { ungathered { expression(expression.expression, scope + mapOf(expression.accumulator to Value.Json("NULL"), expression.variable to Value.Json("NULL", temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known))) } }
+                        probed { binds { expression(expression.expression, scope + mapOf(expression.accumulator to Value.Json("NULL"), expression.variable to Value.Json("NULL", temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known))) } }
                     } finally {
-                        counter = numbered
+                        endHints(hinting)
                     }
                     comparable(Value.Json(jsonObject(read.map { it to json(scope.getValue(it)).sql } + given.map { "$$it" to parameters.json(it) }), ordered = true))
                 }
