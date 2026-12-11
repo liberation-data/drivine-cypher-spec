@@ -13,7 +13,8 @@ import kotlin.test.assertTrue
  * Reading a statement with a large literal costs about what parsing it does: walking the parse tree into the syntax tree
  * adds a fraction to it, not a multiple (#550). Testing each operator by the text of every child of a rule rebuilt the text
  * of each operand's subtree at each level of precedence, and an APOC export's batch of 1,000 node maps took twelve times as
- * long to read as to parse. The bound is a ratio of two timings taken in the same process, so a slower machine slows both.
+ * long to read as to parse. The bound is a ratio of two timings taken in the same process, so a slower machine slows both;
+ * each pair is timed one after the other, so a busy machine slows both alike too.
  */
 class ReadTimeTest {
 
@@ -41,18 +42,39 @@ class ReadTimeTest {
         }
     }
 
-    /** The least of [runs] timings of [block], in nanoseconds, after [warm] runs to warm the JIT and the caches. */
-    private fun least(warm: Int = 5, runs: Int = 9, block: () -> Unit): Long {
-        repeat(warm) { block() }
-        return (1..runs).minOf { System.nanoTime().let { start -> block(); System.nanoTime() - start } }
+    /** The time [block] takes, in nanoseconds. */
+    private fun timed(block: () -> Unit): Long = System.nanoTime().let { start -> block(); System.nanoTime() - start }
+
+    /**
+     * The least of [runs] timings of parsing [cypher] and of reading it, in nanoseconds, after [warm] runs of each to warm the JIT
+     * and the caches. Each parse is timed just before a read, so a runner busy with other work slows both, where timing every
+     * parse first and every read after let a burst of other work land on one side alone, and fail the ratio (seen on CI).
+     */
+    private fun least(cypher: String, warm: Int = 5, runs: Int = 9): Pair<Long, Long> {
+        repeat(warm) { parse(cypher); CypherReader.read(cypher) }
+        var parsing = Long.MAX_VALUE
+        var reading = Long.MAX_VALUE
+        repeat(runs) {
+            parsing = minOf(parsing, timed { parse(cypher) })
+            reading = minOf(reading, timed { CypherReader.read(cypher) })
+        }
+        return parsing to reading
     }
 
+    /**
+     * Measured on the JVM: read in 165 ms and parsed in 14 before #550's fix, 12 times; read in 23 ms after, under 2 times. Timed
+     * so, 20 times over on 12 cores, idle and beside 12 and 24 threads kept busy, the ratio was 1.44 to 1.76. The bound, 6, is
+     * over three times that, for a runner with fewer cores and more to do, and half the 12 it guards against. One more
+     * measure is taken before failing, and no more, so a busy moment can't fail the build and a slow read can't pass it.
+     */
     @Test
-    fun `a batch of 1,000 node maps is read in under four times the time it takes to parse`() {
+    fun `a batch of 1,000 node maps is read in under six times the time it takes to parse`() {
         val cypher = nodeBatch(1_000)
-        val parsing = least { parse(cypher) }
-        val reading = least { CypherReader.read(cypher) }
-        // Measured on the JVM: read in 165 ms and parsed in 14 before #550's fix, 12 times; read in 23 ms after, under 2 times.
-        assertTrue(reading < 4 * parsing, "read in ${reading / 1_000_000} ms, parsed in ${parsing / 1_000_000} ms")
+        val first = least(cypher)
+        val (parsing, reading) = if (first.second < 6 * first.first) first else least(cypher)
+        assertTrue(
+            reading < 6 * parsing,
+            "read in ${reading / 1_000_000} ms, parsed in ${parsing / 1_000_000} ms: ${"%.2f".format(reading.toDouble() / parsing)} times, twice over",
+        )
     }
 }
