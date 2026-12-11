@@ -2079,9 +2079,11 @@ abstract class SqlCypherCompiler(
     /**
      * `a + b` of the JSON values [a] and [b]: numbers added, lists joined, texts put together, and with [truths] a truth value
      * and a text too ([textSummed]). [given] is what the statement gives each as, where it does, or [MadeText] where it makes it
-     * a text without giving it: see [summedText].
+     * a text without giving it: see [summedText]. With [maps], where each may be a map, two maps put together as Neo4j puts
+     * them: the keys of both, a key both hold of [b]'s value, a nested map replaced and not merged into, a key whose value is
+     * null kept (liberation-data/drivine-cypher-spec#681). A temporal value, a map tagged, is no map there.
      */
-    protected abstract fun add(a: String, b: String, given: Pair<Any?, Any?> = null to null, truths: Boolean = false): String
+    protected abstract fun add(a: String, b: String, given: Pair<Any?, Any?> = null to null, truths: Boolean = false, maps: Boolean = false): String
 
     /**
      * Whether `+` of two JSON values whose kinds are [x] and [y] (`number`, `string`, `boolean` …) puts them together as text: a
@@ -7633,6 +7635,36 @@ abstract class SqlCypherCompiler(
         }
 
         /**
+         * Whether [value], written [written], is a map the statement knows as one: one it writes or binds, a parameter given
+         * one ([givenKind]), or one Neo4j types as a map when it plans the statement ([typedKind]: `properties()`, a projection).
+         */
+        private fun entityOf(written: Expression, scope: Map<String, Value>): Value? =
+            (written as? Expression.Variable)?.let { scope[it.name] }?.takeIf { it is Value.Node || it is Value.Relationship }
+
+        private fun mapKind(value: Value, written: Expression, scope: Map<String, Value>): Boolean =
+            (value as? Value.Json)?.temporal == null && (givenKind(written, scope) ?: typedKind(written, scope)) == Value.Known.MAP
+
+        /**
+         * Whether [value], written [written], may be a map as the statement runs, so that a `+` of it and another such is worked
+         * out as two maps put together where both are ([add]'s maps, #681): not where the statement knows it of another kind, a
+         * truth value, a temporal value, a text, a list, a number, a node or a relationship. A `+` of sides of known other kinds,
+         * numbers, texts and lists among them, so compiles to the SQL it did.
+         */
+        private fun mayBeMap(value: Value, written: Expression, scope: Map<String, Value>): Boolean {
+            if (value is Value.Bool || truthTyped(value) || value is Value.Node || value is Value.Relationship || entityOf(written, scope) != null) return false
+            val json = value as? Value.Json ?: return false
+            if (json.temporal != null || json.list || isList(json) || isText(json)) return false
+            return writtenMayBeMap(written, scope)
+        }
+
+        /** Whether [written] may be a map as the statement runs: a `+` only where both its sides may (`n.first + ' '` is none). */
+        private fun writtenMayBeMap(written: Expression, scope: Map<String, Value>): Boolean = when {
+            written is Expression.Binary && written.operator == Operator.ADD -> writtenMayBeMap(written.left, scope) && writtenMayBeMap(written.right, scope)
+            written is Expression.Literal && written.value != null || written is Expression.ListLiteral -> false
+            else -> (givenKind(written, scope) ?: typedKind(written, scope)).let { it == null || it == Value.Known.MAP }
+        }
+
+        /**
          * Refuses [binary], a `+` of [left] and [right], where the statement makes, writes or binds one a truth value (a
          * condition among them, or a parameter given one: [givenKind]) and the other a number, a truth value, a map or a temporal
          * value, or one a map and the other anything known but a map or a list (a number, a text or a temporal value): Neo4j
@@ -7642,6 +7674,11 @@ abstract class SqlCypherCompiler(
          * statement runs beside a number fails it ([truthRead]).
          */
         private fun sumOfKind(binary: Expression.Binary, left: Value, right: Value, scope: Map<String, Value>) {
+            // A node or a relationship beside a map, which Neo4j refuses when it plans the statement (#681): it gave null.
+            for ((side, other) in listOf(binary.left to (right to binary.right), binary.right to (left to binary.left))) {
+                val entity = entityOf(side, scope) ?: continue
+                if (mapKind(other.first, other.second, scope)) throw CompilerException("+ of a ${if (entity is Value.Node) "node" else "relationship"} takes a list, not a map, as in Neo4j.")
+            }
             fun kind(value: Value, written: Expression): Value.Known? = if (value is Value.Bool || truthTyped(value)) Value.Known.BOOLEAN else givenKind(written, scope)
             fun temporal(value: Value) = (value as? Value.Json)?.temporal != null
             fun noun(value: Value, written: Expression): String? = if (temporal(value)) "a temporal value" else kind(value, written)?.noun
@@ -9171,10 +9208,11 @@ abstract class SqlCypherCompiler(
                     val (givenLeft, givenRight) = given(binary.left) to given(binary.right)
                     val (textLeft, textRight) = (isText(left) || givenLeft is String) to (isText(right) || givenRight is String)
                     val truths = !(textLeft && textRight) && !untexted(left, givenLeft) && !untexted(right, givenRight)
+                    val maps = mayBeMap(left, binary.left, scope) && mayBeMap(right, binary.right, scope)
                     Value.Json(
                         sharedSum(a, b) { (x, y) ->
                             val given = (givenLeft ?: MadeText.takeIf { textLeft }) to (givenRight ?: MadeText.takeIf { textRight })
-                            temporalRefused(binary, left, right, x, y, truthsRead) { addTagged(x, left, y, right, textLeft, textRight) { p, q -> add(p, q, given, truths) } }
+                            temporalRefused(binary, left, right, x, y, truthsRead) { addTagged(x, left, y, right, textLeft, textRight) { p, q -> add(p, q, given, truths, maps) } }
                         },
                         items = itemsOf(left)?.takeIf { it == itemsOf(right) }, anyTyped = itemAnyTyped(left) || itemAnyTyped(right), itemItems = itemItemsOf(left)?.takeIf { it == itemItemsOf(right) },
                         temporals = hasTemporals(left) || hasTemporals(right),

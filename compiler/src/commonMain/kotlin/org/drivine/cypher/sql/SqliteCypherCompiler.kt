@@ -509,7 +509,30 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         "CASE WHEN $x IS NOT NULL THEN (SELECT json_group_array(CASE WHEN t.type = 'null' THEN json('null') ELSE json_object(${literal(key)}, t.value) END ORDER BY t.key) FROM json_each($x) t) END"
     }
 
-    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean) = "${SqliteFunctions.ADD}($a, $b)"
+    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean) =
+        if (!maps) "${SqliteFunctions.ADD}($a, $b)" else shared(a, b) { (x, y) ->
+            "CASE WHEN ${mapOf(x)} AND ${mapOf(y)} THEN ${mapsAdded(x, y)} ELSE ${SqliteFunctions.ADD}($x, $y) END"
+        }
+
+    /** Whether the JSON [json] is a map: an object no tag of a temporal value, nor of NaN where the statement may meet one ([nonFinite]; [isNaN] is null of a map, not false). */
+    private fun mapOf(json: String) = "(json_type($json) = 'object' AND ${tagKind(json)} IS NULL" +
+        (if (nonFinite) " AND json_extract($json, '\$.\"\$numberDouble\"') IS NULL)" else ")")
+
+    /**
+     * The maps [a] and [b] put together as Neo4j's `+` puts them (#681): [a]'s keys in its order, each of [b]'s value where [b]
+     * holds it, then [b]'s other keys in its order; a nested map replaced, not merged into, and a key whose value is null kept.
+     * The host's `drivine_add` gives null there, and `json_patch` merges nested maps and drops a null: so it is compiled here,
+     * and the host is as it was. `json_each` gives a truth value as 1 or 0 and a list or a map as its text: each is read back by
+     * its kind.
+     */
+    private fun mapsAdded(a: String, b: String): String {
+        val value = "CASE m.t WHEN 'true' THEN json('true') WHEN 'false' THEN json('false') WHEN 'null' THEN json('null') " +
+            "WHEN 'object' THEN json(m.v) WHEN 'array' THEN json(m.v) ELSE m.v END"
+        val left = "SELECT l.key AS k, CASE WHEN r.key IS NULL THEN l.value ELSE r.value END AS v, CASE WHEN r.key IS NULL THEN l.type ELSE r.type END AS t, " +
+            "0 AS s, l.id AS o FROM json_each($a) l LEFT JOIN json_each($b) r ON r.key = l.key"
+        val right = "SELECT r.key, r.value, r.type, 1, r.id FROM json_each($b) r WHERE r.key NOT IN (SELECT key FROM json_each($a))"
+        return "(SELECT json_group_object(m.k, $value ORDER BY m.s, m.o) FROM ($left UNION ALL $right) m)"
+    }
 
     /** `%` of two whole numbers, and of any other two `mod`, which keeps the fraction: SQLite's `%` takes whole numbers alone. */
     override fun modulo(a: String, b: String) = shared(a, b) { (x, y) -> "CASE WHEN typeof($x) = 'integer' AND typeof($y) = 'integer' THEN $x % $y ELSE mod($x, $y) END" }
