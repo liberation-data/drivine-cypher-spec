@@ -2993,9 +2993,10 @@ class OracleCypherCompiler(
         contextStep: (accumulator: String, item: String, context: String) -> String,
     ): String {
         if (procedural) throw CompilerException("reduce() does not run on Oracle in a statement that writes: its block calls no function of its own from SQL.")
-        if (folding) throw CompilerException("reduce() does not run on Oracle in the step of a reduce(): its function calls no function of the query's from SQL.")
+        if (folding || seeing) throw CompilerException("reduce() does not run on Oracle in the step of a reduce(): its function calls no function of the query's from SQL.")
         val function = "cy_$name"
-        val given = context()
+        seeing = true
+        val given = try { context() } finally { seeing = false }
         folding = true
         val folded = try {
             contextStep("cy_value", "cy_step.item", "cy_context")
@@ -3022,6 +3023,13 @@ class OracleCypherCompiler(
 
     /** Whether the step of a `reduce` is being written, as its function's own: see [reduce]. */
     private var folding = false
+
+    /**
+     * Whether the step of a `reduce` is being compiled only to see what it refuses, as its row's own SQL (its `context`): a
+     * `reduce` within it is refused as it is in the step ([folding]), and not compiled on, where a refusal of what its own step
+     * holds would be given in place of that one.
+     */
+    private var seeing = false
 
     /** As many rows as the range has numbers, from a hierarchical query of one row. */
     override fun range(from: String, to: String, step: String) = shared(from, to, step) { (first, last, by) ->

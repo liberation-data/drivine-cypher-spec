@@ -75,6 +75,21 @@ class Parameters(
         return asLiteral("\$$name", written)
     }
 
+    /** How many constant literals [literal] has bound: see [unbindLiterals]. */
+    val literalsBound: Int get() = literals.size
+
+    /**
+     * Gives back the constant literals [literal] bound after the first [count], and their names, so a compile only to see, which
+     * binds one where the compile that counts writes it in a body that reads no bind, leaves no name a later literal would take.
+     */
+    fun unbindLiterals(count: Int) {
+        val taken = literals.keys.drop(count).toSet()
+        literals.keys.removeAll(taken)
+        bound.keys.removeAll(taken)
+        unread.removeAll(taken)
+        literalNames.values.removeAll(taken)
+    }
+
     /** The parameter [name], as JSON. */
     fun json(name: String): String {
         given(name)
