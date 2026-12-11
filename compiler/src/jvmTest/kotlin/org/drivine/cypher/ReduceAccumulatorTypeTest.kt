@@ -98,6 +98,8 @@ class ReduceAccumulatorTypeTest {
     fun `the accumulator and the variable are of their types within the expression`() {
         assertRefused("abs() takes a number, not a text, as in Neo4j.", "RETURN reduce(a = '', x IN [1] | toString(abs(a)))", "RETURN reduce(a = 0, x IN ['a'] | a + abs(x))")
         compiles("RETURN reduce(a = 0, x IN [1] | a + abs(x))", "RETURN reduce(a = '', x IN [1] | a + x + 1)")
+        // An accumulator of no known type hides an outer variable of its name, and so does a variable of a list's items of none.
+        compiles("WITH n, 'x' AS a RETURN reduce(a = n.x, x IN [1] | abs(a))", "WITH n, 'x' AS x RETURN reduce(a = 0, x IN n.l | abs(x))")
     }
 
     @Test
@@ -176,6 +178,7 @@ class ReduceAccumulatorTypeTest {
             "RETURN reduce(a = [y IN \$ls | y], x IN [1] | [1])", "RETURN reduce(a = [y IN \$ls WHERE true], x IN [1] | [1])",
             "UNWIND \$ls AS y WITH collect(y) AS c RETURN reduce(a = c, x IN [1] | [1])",
             "RETURN reduce(a = [n], x IN [1] | [{k: 1}])", "RETURN reduce(a = [{k: 1}], x IN [1] | [n])",
+            "MATCH ()-[r]->() RETURN reduce(a = [r], x IN [1] | [{k: 1}])", "MATCH ()-[r]->() RETURN reduce(a = [{k: 1}], x IN [1] | [r])",
         )
         assertRefused(message("a node", "a map or a text"), "RETURN reduce(a = n, x IN [1] | CASE WHEN n.x THEN {k: 1} ELSE 'a' END)")
         assertRefused(message("a list or a map", "a node"), "RETURN reduce(a = CASE WHEN n.x THEN \$ls ELSE {k: 1} END, x IN [1] | n)")
