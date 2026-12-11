@@ -4212,6 +4212,45 @@ cases:
         cypher: "MATCH (n:CyWrite) SET n.z = toString(n.dd) RETURN n.z"
         rows: ["2024-05-06"]
 
+  - name: "An instant less a value the row tells that is no duration writes nothing"
+    description: "Neo4j fails - of an instant the statement makes (a date, a time or a datetime, written, made by a temporal function or given as a parameter) and a value only the row tells that is neither a duration nor null as the statement runs (22N01): it takes only a duration from a moment. A statement that fails leaves the node as it was, which is read back for. Compiler 0.60.0 and before gave null there in a statement that writes too, so a SET removed the property and a WHERE that asked for null deleted the node (liberation-data/drivine-cypher-spec#608). In a statement that only reads a SQL store gives null, as before (#453). A duration the row tells is taken away, and null gives null. The graph engines other than Neo4j are not pinned here."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {d: date('2020-01-02'), du: duration('P1D'), vs: 'a', i: 1, z: 'kept'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = date('2024-01-01') - n.d"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = datetime('2024-01-01T00:00Z') - n.i"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = date('2024-01-01') - n.vs"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE (date('2024-01-01') - n.d) IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN date('2024-01-01') - n.d"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = toString(date('2024-01-01') - n.du) RETURN n.z"
+        rows: ["2023-12-31"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = date('2024-01-01') - n.missing RETURN n.z"
+        rows: [null]
+
   - name: "Arithmetic and conversions the row tells are of kinds they take write"
     description: "Where every value read is of a kind the operator or the function takes, or null, or a quantifier is decided before it reaches an item of another kind, Neo4j runs the statement, and so does each store: any() and none() stop at the first item whose condition is true, all() at the first that is false, and single() at the second that is true, as Neo4j reads them in turn (drivine4j#420). A list comprehension, reduce() and a filter read every item, so those of \"Arithmetic of a text, a list or a map the row tells writes nothing\" fail."
     steps:

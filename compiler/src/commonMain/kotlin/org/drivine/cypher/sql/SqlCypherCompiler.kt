@@ -7547,14 +7547,72 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * Refuses [binary], `*` or `/` of [left] and [right], where the statement makes a side a temporal value other than a
-         * duration, as Neo4j refuses `date('2024-01-01') * 2` when it plans the statement (liberation-data/drivine-cypher-spec#345):
-         * it gave null. A duration is scaled by a number ([temporalBinary]).
+         * [worked], [temporalBinary]'s `-` of [binary]'s [left], an instant the statement makes, and [right], of a kind only the row
+         * tells: in a statement that writes, failing as it runs where [right] is neither a duration nor null, as Neo4j fails
+         * `date() - n.d` of a date (22N01), where the SQL gave null and a SET removed the property
+         * (liberation-data/drivine-cypher-spec#608). Gathered as [kindTested] gathers a test. Where the statement only reads,
+         * [worked] as it was: null (#453).
          */
-        private fun scaledOfKind(binary: Expression.Binary, left: Value, right: Value) {
-            if (binary.operator != Operator.MULTIPLY && binary.operator != Operator.DIVIDE) return
-            val kind = listOf(left, right).firstNotNullOfOrNull { side -> (side as? Value.Json)?.temporal?.takeIf { it != Temporal.DURATION } } ?: return
-            throw CompilerException("${NUMERIC_SYMBOLS[binary.operator]} takes numbers or a duration, not a ${kind.function}, as in Neo4j.")
+        private fun instantLess(binary: Expression.Binary, left: Value, right: Value, worked: Value): Value {
+            if (!checking || binary.operator != Operator.SUBTRACT || worked !is Value.Json) return worked
+            if ((left as? Value.Json)?.temporal?.instant != true || (right as? Value.Json)?.temporal != null || tagFree(right, binary.right)) return worked
+            val y = comparable(json(right))
+            val tag = tagKind(y)
+            // A tag's kind is null where [y] is no tag, so whether it is a duration is read as [untrue].
+            val test = truly("NOT ${isJsonNull(y)} AND ${untrue("$tag = '${Temporal.DURATION.function}'")}")
+            val named = "'a ' || CASE WHEN $tag IS NOT NULL THEN $tag ELSE ${kindNoun(y)} END"
+            fun guarded(sql: String) = "CASE WHEN $test THEN ${failed(failureOf(TEMPORAL_DIFFERENCE, named, y))} ELSE $sql END"
+            // A sum around it may read it in flight ([inFlight]): that is guarded too where the test fails as it runs, not gathered.
+            var gathered = false
+            val sql = afterAggregate(listOf(binary.right)) { gathered = kindErrors != null; kindTested(test, worked.sql) { guarded(worked.sql) } }
+            return worked.copy(sql = sql, inflight = worked.inflight?.let { if (gathered) it else guarded(it) })
+        }
+
+        /**
+         * Refuses [binary], arithmetic of [left] and [right], where the statement makes a side a temporal value (written, made by a
+         * temporal function, or a parameter given one) and Neo4j defines no such arithmetic of the two kinds it knows when it plans
+         * the statement: it refuses it then (22NB1, 22N27), where the SQL gave null and a SET removed the property
+         * (liberation-data/drivine-cypher-spec#608). Refused:
+         * - `*` or `/` of an instant, as `date('2024-01-01') * 2` (liberation-data/drivine-cypher-spec#345), of two durations,
+         *   and a number divided by a duration;
+         * - `%` or `^` of any temporal value;
+         * - `-` with an instant on the right, whatever the left, as Neo4j takes nothing from a moment (`n.d - ${'$'}d`): a left
+         *   written or given as null is left to give null;
+         * - `+` or `-` of a temporal value and a number ([givenKind]), and `+` of two instants.
+         * Compiled as before ([temporalBinary]): a duration added to or taken from an instant or a duration, a duration scaled by
+         * a number, a temporal value put together with a text or a list, and a side of kind left open, which [instantLess] tests
+         * in a statement that writes.
+         */
+        private fun temporalOfKind(binary: Expression.Binary, left: Value, right: Value, scope: Map<String, Value>) {
+            val (l, r) = listOf(left, right).map { (it as? Value.Json)?.temporal }
+            if (l == null && r == null) return
+            val symbol = NUMERIC_SYMBOLS[binary.operator] ?: "+"
+            fun number(value: Value, written: Expression) = (givenKind(written, scope) ?: (value as? Value.Json)?.known)
+                ?.takeIf { it == Value.Known.INTEGER || it == Value.Known.FLOAT }
+            val (numberLeft, numberRight) = number(left, binary.left) to number(right, binary.right)
+            val duration = Temporal.DURATION
+            fun refuse(message: String): Nothing = throw CompilerException("$message, as in Neo4j.")
+            when (binary.operator) {
+                Operator.MULTIPLY, Operator.DIVIDE -> {
+                    listOfNotNull(l, r).firstOrNull { it.instant }?.let { refuse("$symbol takes numbers or a duration, not a ${it.function}") }
+                    if (l == duration && r == duration) refuse("$symbol takes a duration and a number, not two durations")
+                    if (binary.operator == Operator.DIVIDE && r == duration && numberLeft != null) refuse("/ takes a duration divided by a number, not ${numberLeft.noun} by a duration")
+                }
+                Operator.MODULO, Operator.POWER -> refuse("$symbol takes numbers, not a ${(l ?: r)!!.function}")
+                Operator.SUBTRACT -> {
+                    val nullLeft = (binary.left as? Expression.Literal)?.let { it.value == null } == true || binary.left is Expression.Parameter && given(binary.left) == null
+                    if (r != null && r.instant && !nullLeft) refuse("- takes a duration from a temporal value, not a ${r.function}")
+                    if (l != null && numberRight != null) refuse("- takes a duration from a ${l.function}, not ${numberRight.noun}")
+                    if (r == duration && numberLeft != null) refuse("- takes a duration from a temporal value, not from ${numberLeft.noun}")
+                }
+                Operator.ADD -> {
+                    if (l != null && r != null && l.instant && r.instant) refuse("+ of a ${l.function} takes a duration, a text or a list, not a ${r.function}")
+                    val (temporal, number) = if (l != null) l to numberRight else r!! to numberLeft
+                    val taken = if (temporal.instant) "a duration, a text or a list" else "a temporal value, a text or a list"
+                    if (number != null) refuse("+ of a ${temporal.function} takes $taken, not ${number.noun}")
+                }
+                else -> Unit
+            }
         }
 
         /**
@@ -9008,12 +9066,12 @@ abstract class SqlCypherCompiler(
             }
             val (left, right) = compared(expression(binary.left, scope), expression(binary.right, scope), binary)
             if (binary.operator == Operator.ADD) sumOfKind(binary, left, right, scope)
-            scaledOfKind(binary, left, right)
+            temporalOfKind(binary, left, right, scope)
             val truthsRead = truthRead(binary, left, right, scope)
             temporalBinary(binary.operator, left, right, binary.left, binary.right)?.let { worked ->
                 // A sum with a side Neo4j types as any value is of any kind to it too, where `-`, `*` and `/` of one are temporal (#451).
                 val anyTyped = binary.operator == Operator.ADD && (itemAnyTyped(left) || itemAnyTyped(right))
-                return if (anyTyped && worked is Value.Json) worked.copy(anyTyped = true) else worked
+                return if (anyTyped && worked is Value.Json) worked.copy(anyTyped = true) else instantLess(binary, left, right, worked)
             }
             val a = comparable(json(left))
             val b = comparable(json(right))
@@ -11332,6 +11390,9 @@ abstract class SqlCypherCompiler(
 
         /** What `-`, `*`, `/`, `%`, `^` or a negation of a value of another kind than a number fails with as it runs in a statement that writes, before the operator and the kind (drivine4j#420): see numbersTested. */
         const val ARITHMETIC_OF_KIND = "Arithmetic takes numbers, and a temporal value where Cypher has arithmetic of it, as in Neo4j, not"
+
+        /** What `-` of an instant the statement makes and a value only the row tells that is no duration fails with as it runs in a statement that writes, before the value's kind (drivine-cypher-spec#608): see instantLess. */
+        const val TEMPORAL_DIFFERENCE = "- takes a duration from a temporal value, as in Neo4j, not"
 
         /** What `toInteger()`, `toFloat()` or `toBoolean()` of a value of a kind it doesn't take fails with as it runs in a statement that writes, before the function and the kind (drivine4j#420): see conversionTested. */
         const val CONVERSION_OF_KIND = "toInteger() takes a truth value, a number or a text, toFloat() a number or a text, and toBoolean() a truth value, an integer or a text, as in Neo4j, not"
