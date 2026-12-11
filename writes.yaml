@@ -3983,6 +3983,65 @@ cases:
         cypher: "MATCH (n:CyWrite) RETURN [n.vs, n.ls, n.li, n.z]"
         rows: [["a", ["a", "b"], [1, 2, 3], "kept"]]
 
+  - name: "A temporal value the row tells beside a truth value or a map in + writes nothing"
+    description: "Neo4j fails + of a date or a duration read from the store and a truth value or a map as the statement runs (22N01), either way round, a truth value read from the store too. A statement that fails leaves the node as it was, which is read back for. Compiler 0.61.0 and before gave null there, so a SET removed the property (#665). In a statement that only reads, the SQL stores give null, as for any value only the row tells (#453); a row the statement's conditions leave out fails nothing (#455). Beside a duration or a list, + works as before."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {d: date('2020-01-02'), du: duration('P1D'), vb: true, z: 'kept'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.d + true"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = true + n.d"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.d + {a: 1}"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = {a: 1} + n.d"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.d + n.vb"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vb + n.d"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.du + true"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = false + n.du"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.du + {a: 1}"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.vb + n.du"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE (n.d + true) IS NULL DETACH DELETE n"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [toString(n.d), toString(n.du), n.vb, n.z]"
+        rows: [["2020-01-02", "P1D", true, "kept"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.vb = false SET n.z = n.d + true"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = n.d + null RETURN n.z"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = [toString(n.d + n.du), toString(n.du + true + 'y')] RETURN n.z"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = [toString(n.d + n.du), toString(n.du + n.du), toString(n.vb + 'y')], n.y = size(n.du + [1]) RETURN [n.z, n.y]"
+        rows: [[["2020-01-03", "P2D", "truey"], 2]]
+      - only: [sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.d + true, {a: 1} + n.d, n.vb + n.du]"
+        rows: [[null, null, null]]
+      - only: [neo4j]
+        cypher: "MATCH (n:CyWrite) RETURN n.d + true"
+        error: true
+
   - name: "A conversion of a kind it doesn't take, which the row tells, writes nothing"
     description: "Neo4j fails toInteger() of a list or a map, toFloat() of a truth value, a list or a map, and toBoolean() of a float, a list or a map as the statement runs (Invalid input for function 'toInteger()': Expected a String, Number or Boolean). A statement that fails leaves the node as it was, which is read back for. Compiler 0.58.0 and before gave null there in a statement that writes too, and toBoolean() of a float true, and a SET and a WHERE wrote by it (drivine4j#420)."
     steps:
