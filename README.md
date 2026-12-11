@@ -458,6 +458,30 @@ An action is one of a `query`, whose rows the planner reads, each one JSON objec
 The report a migration ends with, and a dry run's whole answer, is `{status, message, tables: {nodes: {rows, changed}, edges: …}, properties: [{label, property, changes: {<change>: <count>}, invalid: [{table, id, kind, value, message}]}], observed: [{label, property, classes: {<class>: <count>}}], candidates: [{label, property, kind, values}], kept: [{table, id, labels, property, kind, value, message}], collisions: [{label, properties, sample}], notes: [<text>, …]}`, its status one of `current`, `empty`, `refused`, `inProgress` (a dry run of a graph part way through a migration), `invalid`, `dryRun`, `collisions`, `migrated` and `failed`. A property of a node of two labels is counted under both.
 
 
+#### Repairing a graph of this layout
+
+A graph already of layout 2 may still be written to by a client of layout 1, on a store whose version gate can't refuse it (SQLite), or whose gate was dropped, or before the gate was there (#623). A repair, a command of its own beside the migration, finds such values and re-encodes them as layout 2 holds them. It is the safety net, not the protection: a store that can run the gate runs it, as a few of layout 1's values read the same in both layouts and are lost to a repair. Its first part, pinned here, is the repair of a row: the module's `LayoutRepair.repair`, or the JSON request `{"repairRow": …}`, asked and answered as `{"rewrite": …}` is, of a row as layout 2 holds it. It reads the row with its own reader, never the migration's rewrite, which would escape a tag's `$t` and a `$$x` a second time, under the same declarations, and re-encodes only what is shaped as layout 1 wrote it:
+
+- a name or a map's key, at any depth, of one `$` (but a tag's `$t`), which layout 2 holds with two;
+- a text in a property declared a temporal kind, in a list item by item, made its tag; a tag of any kind is kept;
+- a whole number in a property declared a float, made a float; on Oracle any `NUMBER` there, made a binary double;
+- base64 text, or a list with a value from 128 to 255, in a property declared bytes, made the list of signed bytes.
+
+So a row layout 2 wrote, or a repair did, is repaired to no change, and isn't written: a repair is safe to run again and again. A row that holds both layouts' values has only layout 1's changed, and where it holds a name both ways (`$$x` from layout 2, `$x` from layout 1 after it) the one-`$` value is kept, as the later write, and what the `$$x` would have changed or named is dropped with it. A declared value neither of its kind nor as layout 1 wrote it is kept as it was, and named, as the migration names one it keeps. What reads the same in both layouts is kept (`repairKeeps`): a user's own `$$x`, which reads as layout 2's escape of `$x`; on Oracle a `NUMBER` with a fraction in a property declared nothing, which layout 2 writes for a host's decimal, kept every digit; and a value in a property declared nothing, a date's text or a whole float, and on any store a number with a fraction, which layout 2 writes a host's decimal as, kept every digit.
+
+```yaml
+repairKeeps:
+  - {rewrite: "A property whose name begins with $", stores: ["postgres", "oracle", "sqlite"], limit: "L1: ..."}
+repairs:
+  - name: "A text in a property declared temporal"
+    labels: ["Person"]
+    declarations: [{label: "Person", property: "born", kind: "date"}]
+    stores:
+      sqlite: {props: '{"born":"1815-12-10"}', result: '{"born":{"$t":"date","v":"1815-12-10","s":"10000018151210"}}', changes: [{property: "born", change: "temporal"}]}
+```
+
+`repairs` are read as `rewrites` are, and each result is repaired again to no change. Every `rewrites` result, a row of layout 2, is repaired to no change too, and every `rewrites` row of layout 1 to the migration's result, but those `repairKeeps` names, by the rewrite's name and the stores.
+
 ### Importing a graph in bulk
 
 A bulk import writes many nodes and relationships at once (`bulk.yaml`, liberation-data/drivine4j#684). Postgres has it so

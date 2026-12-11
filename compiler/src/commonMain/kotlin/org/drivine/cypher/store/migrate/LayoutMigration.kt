@@ -230,7 +230,7 @@ object LayoutMigration {
     private class Made(val value: Any?, val change: Change)
 
     /** Why a declared value is kept as it was: see [Invalid]. */
-    private class Kept(message: String) : Exception(message)
+    internal class Kept(message: String) : Exception(message)
 
     /** [node], the value of a property declared [kind], as a value of that kind, or a list of them. */
     private fun declaredValue(node: JsonNode, kind: Kind, store: Store): Made = when {
@@ -242,7 +242,7 @@ object LayoutMigration {
     private fun change(kind: Kind) = if (kind.temporal != null) Change.TEMPORAL else Change.FLOAT
 
     /** One item, [node], of a property declared [kind], a temporal kind or a float. */
-    private fun one(node: JsonNode, kind: Kind, store: Store): Any? {
+    internal fun one(node: JsonNode, kind: Kind, store: Store): Any? {
         val temporal = kind.temporal
         if (temporal != null) {
             val text = node.takeIf { it.isTextual }?.textValue() ?: throw Kept("${CypherJson.writeValueAsString(node)} is no text, so no ${kind.word}.")
@@ -309,7 +309,7 @@ object LayoutMigration {
     }
 
     /** Bytes declared, [node]: see [rewrite]. */
-    private fun bytes(node: JsonNode): ByteArray = when {
+    internal fun bytes(node: JsonNode): ByteArray = when {
         node.isTextual -> try {
             Base64.decode(node.textValue()!!)
         } catch (e: IllegalArgumentException) {
@@ -343,17 +343,26 @@ object LayoutMigration {
             node is DoubleNode && store == Store.ORACLE -> {
                 // Oracle's JSON_SERIALIZE writes a NUMBER as JSON's number: one with a fraction is a float, as no integer has one.
                 if (node.value != kotlin.math.floor(node.value) && changes.none { it.property == name && it.change == Change.DOUBLE }) changes += Changed(name, Change.DOUBLE)
-                if (node.value == kotlin.math.floor(node.value)) BigInteger.parseString(org.drivine.cypher.time.CommonTime.exactWhole(node.value)).let { if (it.bitLength() < 64) it.longValue(exactRequired = true) else it } else node.value
+                if (node.value == kotlin.math.floor(node.value)) oracleWhole(node.value) else node.value
             }
-            node is DoubleNode -> node.value
-            node is LongNode -> node.value
-            node is BigIntegerNode -> node.value
-            node is DecimalNode -> node.value
-            node is BooleanNode -> node.value
-            node is TextNode -> node.value
-            node is NullNode -> null
-            else -> throw IllegalArgumentException("A row holds ${CypherJson.writeValueAsString(node)}, which is no value.")
+            else -> scalar(node)
         }
+    }
+
+    /** An Oracle `NUMBER` [value] that is whole, as the integer it is: a [Long], or past one a [BigInteger]. */
+    internal fun oracleWhole(value: Double): Any =
+        BigInteger.parseString(org.drivine.cypher.time.CommonTime.exactWhole(value)).let { if (it.bitLength() < 64) it.longValue(exactRequired = true) else it }
+
+    /** [node], a row's value that is no list or map, as the value it is; one that is no value, refused. */
+    internal fun scalar(node: JsonNode): Any? = when {
+        node is DoubleNode -> node.value
+        node is LongNode -> node.value
+        node is BigIntegerNode -> node.value
+        node is DecimalNode -> node.value
+        node is BooleanNode -> node.value
+        node is TextNode -> node.value
+        node is NullNode -> null
+        else -> throw IllegalArgumentException("A row holds ${CypherJson.writeValueAsString(node)}, which is no value.")
     }
 
     /**
@@ -361,7 +370,7 @@ object LayoutMigration {
      * a [Double]), `{"$numberFloat": …}`, `{"$numberLong": …}` or `{"$numberDecimal": …}`; null for any other node. An
      * object of one other key of Oracle's extended JSON (`$oracleDate` …), which layout 1 never wrote, is refused.
      */
-    private fun oracleExtended(node: JsonNode, store: Store): Any? {
+    internal fun oracleExtended(node: JsonNode, store: Store): Any? {
         if (store != Store.ORACLE || node !is ObjectNode || node.size() != 1) return null
         val (key, value) = node.properties().single()
         val text = if (value.isTextual) value.textValue()!! else CypherJson.writeValueAsString(value)
@@ -379,7 +388,7 @@ object LayoutMigration {
     }
 
     /** Whether two values, a row's before and after, are one: of one kind and equal, a float to a float, at any depth. */
-    private fun same(a: Any?, b: Any?): Boolean = when {
+    internal fun same(a: Any?, b: Any?): Boolean = when {
         a is Double && b is Double -> a == b || (a.isNaN() && b.isNaN())
         a is List<*> && b is List<*> -> a.size == b.size && a.indices.all { same(a[it], b[it]) }
         a is List<*> && b is ByteArray -> a.size == b.size && a.indices.all { (a[it] as? Long) == b[it].toLong() }
