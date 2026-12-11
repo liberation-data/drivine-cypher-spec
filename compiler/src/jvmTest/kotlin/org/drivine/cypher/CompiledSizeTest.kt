@@ -63,6 +63,22 @@ class CompiledSizeTest {
     }
 
     @Test
+    fun `a write of durations taken from and added to a value read from the store in turn compiles to a statement that grows with each, not with the square of their number`() {
+        // liberation-data/drivine-cypher-spec#608: in a statement that writes, each `-` or `+` tested that its side read from the
+        // store was of a kind it takes, and a test reads the whole of its side: tested at each level, the chain below each was read
+        // again: on Postgres eight levels compiled to 146,000 characters, and on Oracle to 1.9 million.
+        // Tested once, each pair of levels, a `-` and a `+`, adds as much as the pair before it: 4,000 characters on Postgres.
+        fun chain(times: Int, base: String) =
+            "MATCH (n:T) SET n.x = $base " + (1..times).joinToString(" ") { if (it % 2 == 1) "- duration('P1D')" else "+ duration('PT1H')" }
+        compilers.forEach { compiler ->
+            for (base in listOf("n.d", "n.du")) {
+                val (two, four, six, eight) = listOf(2, 4, 6, 8).map { compiler.compile(chain(it, base)).sql.length }
+                assertTrue(eight - six < 3 * (four - two) / 2, "${compiler::class.simpleName}, $base: $two, $four, $six, then $eight characters")
+            }
+        }
+    }
+
+    @Test
     fun `a WITH sorted by a duration added to a value read from the store, which is none of its items, compiles to a statement that grows with each addition, not exponentially`() {
         fun added(times: Int) = "MATCH (c:Claim) WITH c ORDER BY " + "(".repeat(times) + "c.day" + (1..times).joinToString("") { " + duration('P1D'))" } + " RETURN c.id"
         compilers.forEach { compiler ->

@@ -146,6 +146,27 @@ class TemporalArithmeticOfKindTest {
     }
 
     @Test
+    fun `a chain of durations added to and taken from a value the row tells tests what each level takes, and is written where each does`() {
+        // Each level that a level below it rules out the failure of is not tested again (Value.Json.rowTested); one it doesn't is.
+        for (e in listOf(
+            "n.vs - duration('P1D') + duration('PT1H') - duration('P1D')", "n.i + duration('P1D') + duration('PT1H')",
+            // A text plus a duration is a text, which no duration is taken from.
+            "n.vs + duration('P1D') - duration('P1D')", "n.vs + duration('P1D') + duration('PT1H') - duration('P1D')",
+            // A date less a duration is a temporal value, but no duration, which a date takes.
+            "\$d - (n.d - duration('P1D'))", "duration('P1D') * (n.du + duration('P1D'))",
+        )) {
+            val (gave, left) = written("MATCH (n:T) SET n.z = $e")
+            assertTrue(gave.startsWith("fails: "), "$e: $gave")
+            assertEquals("[\"kept\"]", left, e)
+        }
+        assertContains(written("MATCH (n:T) SET n.z = reduce(s = null, x IN [n.vs] | x + duration('P1D') - duration('P1D'))").first,
+            "- takes a duration from a temporal value, as in Neo4j, not a text")
+        assertContains(written("MATCH (n:T) SET n.x = n.d - duration('P1D') + duration('PT1H') - duration('P1D') + duration('P2D') RETURN n.x").first, "2020-01-02")
+        assertContains(written("MATCH (n:T) SET n.x = n.du + duration('P1D') - duration('PT1H') + duration('P1D') RETURN n.x").first, "P3DT-1H")
+        assertContains(written("MATCH (n:T) SET n.x = n.vs + duration('P1D') + duration('PT1H') RETURN n.x").first, "aP1DPT1H")
+    }
+
+    @Test
     fun `a temporal value plus or less a value the row tells of a kind Cypher has none of fails a write, and a read gives null`() {
         // Before drivine-cypher-spec#608 each of these wrote null on SQLite, where Neo4j fails it as it runs (22N01).
         val failing = listOf(

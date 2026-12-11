@@ -3503,7 +3503,7 @@ abstract class SqlCypherCompiler(
                     integer = all.all { it?.integer == true },
                     // Its identity is the column beside it where any query gives one, the first query's own or its value's.
                     identity = if (variable in byProperties) null else value.identity ?: first[variable]?.let { (column, _) -> "$PENDING.${column}_identity" },
-                    tagText = null, tagKey = null,
+                    tagText = null, tagKey = null, rowTested = null,
                 )
             }
             val added = first.values.map { it.first }.toSet()
@@ -7680,17 +7680,27 @@ abstract class SqlCypherCompiler(
          * temporal values. Each fails where neither side is null, as Neo4j fails it (22N01). `-` with an instant on the right
          * otherwise, which [temporalOfKind] refuses, is not tested here. Gathered as [kindTested] gathers a test. Where the statement
          * only reads, [worked] as it was: null (#453).
+         *
+         * What is tested so is marked with what it is past its test ([Value.Json.rowTested]), and a side so marked is not tested
+         * again for a kind that mark rules out, as [numbersTested] tests no side a number is made of ([numberMade]): a test reads
+         * the whole of its side, and a test gathered is read in the guard of the rows, apart from the SQL that works the value out,
+         * so no name that SQL binds the side to reaches it. Tested at each level, `n.d - duration('P1D') + duration('PT1H') - …`
+         * read the chain below each level again, and grew with the square of its length, about twice as long to run at two levels;
+         * so `n.d` is tested once, and the chain grows as it does where the statement only reads.
          */
         private fun temporalRowTested(binary: Expression.Binary, left: Value, right: Value, worked: Value, unworked: Boolean = false): Value {
             if (!checking || worked !is Value.Json) return worked
             val (l, r) = listOf(left, right).map { (it as? Value.Json)?.temporal }
-            /** [worked], failing as it runs where [test] holds, with [message] and [named], the kind of [y] it names. */
-            fun failing(test: String, message: String, named: String, y: String, sides: List<Expression>): Value.Json {
+            /**
+             * [worked], failing as it runs where [test] holds, with [message] and [named], the kind of [y] it names; [past], what it is
+             * wherever the statement goes on past the test ([Value.Json.rowTested]).
+             */
+            fun failing(test: String, message: String, named: String, y: String, sides: List<Expression>, past: Value.RowTested? = null): Value.Json {
                 fun guarded(sql: String) = "CASE WHEN $test THEN ${failed(failureOf(message, named, y))} ELSE $sql END"
                 // A sum around it may read it in flight ([inFlight]): that is guarded too where the test fails as it runs, not gathered.
                 var gathered = false
                 val sql = afterAggregate(sides) { gathered = kindErrors != null; kindTested(test, worked.sql) { guarded(worked.sql) } }
-                return worked.copy(sql = sql, inflight = worked.inflight?.let { if (gathered) it else guarded(it) })
+                return worked.copy(sql = sql, inflight = worked.inflight?.let { if (gathered) it else guarded(it) }, rowTested = past)
             }
             fun kind(y: String) = tagKind(y).let { tag -> "CASE WHEN $tag IS NOT NULL THEN $tag ELSE ${kindNoun(y)} END" }
             if (unworked || (l != null && r != null && (binary.operator == Operator.MULTIPLY || binary.operator == Operator.DIVIDE))) {
@@ -7724,10 +7734,23 @@ abstract class SqlCypherCompiler(
                 Operator.MULTIPLY, Operator.DIVIDE -> "${typeOf(y)} = 'number'" to ARITHMETIC_OF_KIND
                 else -> return worked
             }
+            // What it is past its test: a temporal value or null, but a sum, which adds a duration to a text or a list as Cypher does,
+            // where the other side may be one.
+            val below = (other as? Value.Json)?.rowTested
+            val past = if (binary.operator == Operator.ADD && below != Value.RowTested.TEMPORAL) Value.RowTested.SUMMED else Value.RowTested.TEMPORAL
+            // The other side is itself temporal arithmetic tested so, of a kind that never fails this test: it is not tested again. Each
+            // test reads the whole of its side, so a chain tested at each level, `n.d - duration('P1D') + duration('PT1H') - …`, read
+            // the chain below each again, and grew with the square of its length; tested once, it grows as the chain does.
+            val passes = when (binary.operator) {
+                Operator.SUBTRACT -> l == null && below == Value.RowTested.TEMPORAL
+                Operator.ADD -> !known.instant && below != null
+                else -> false
+            }
+            if (passes) return worked.copy(rowTested = past)
             val named = if (message == ARITHMETIC_OF_KIND) "'${NUMERIC_SYMBOLS[binary.operator]} of a '" else "'a '"
             // Beside null, null, as in Neo4j: the side made temporal is null as it runs too (`date(n.missing) - n.d`, `[date(), null][1]`).
             val test = truly("NOT ${isJsonNull(comparable(json(made)))} AND NOT ${isJsonNull(y)} AND ${untrue(taken)}")
-            return failing(test, message, "$named || ${kind(y)}", y, listOf(written))
+            return failing(test, message, "$named || ${kind(y)}", y, listOf(written), past)
         }
 
         /**
