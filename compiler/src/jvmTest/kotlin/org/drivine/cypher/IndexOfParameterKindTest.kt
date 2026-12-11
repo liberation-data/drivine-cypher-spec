@@ -110,12 +110,16 @@ class IndexOfParameterKindTest {
         // Neo4j refuses each when it plans the statement, over no rows too, as it refuses one a WITH carries (#487), where the SQL
         // stores compiled it (#649). A text given keeps its refusal as a list's property; a float given fails as it runs.
         mapOf(true to "a truth value", listOf(0L) to "a list", mapOf("a" to 0L) to "a map").forEach { (index, noun) ->
-            listOf("MATCH (n) WITH collect(n) AS l RETURN l[\$k]", "MATCH ()-[r]->() WITH collect(r) AS l RETURN l[\$k]").forEach { cypher ->
+            listOf(
+                "MATCH (n) WITH collect(n) AS l RETURN l[\$k]", "MATCH ()-[r]->() WITH collect(r) AS l RETURN l[\$k]",
+                // A statement that writes, and the step of a reduce(), which Oracle compiles apart.
+                "MATCH (n) WITH collect(n) AS l CREATE (:Z {v: l[\$k].name})", "MATCH (n) WITH collect(n) AS l RETURN reduce(a = 0, x IN [1] | a + size(keys(l[\$k])))",
+            ).forEach { cypher ->
                 refused(cypher, mapOf("k" to index)).forEach { assertEquals("A list is indexed by an integer, not $noun, as in Neo4j.", it, "$cypher, k: $index") }
             }
         }
         refused("MATCH (n) WITH collect(n) AS l RETURN l[\$k]", mapOf("k" to "a")).forEach { assertEquals("A list has no properties.", it) }
-        listOf(0L, 1.5, null).forEach { k -> compilers.forEach { it.compile("MATCH (n) WITH collect(n) AS l RETURN l[\$k]", mapOf("k" to k)) } }
+        listOf(0L, 0, 1.5, 1.0, null).forEach { k -> compilers.forEach { it.compile("MATCH (n) WITH collect(n) AS l RETURN l[\$k]", mapOf("k" to k)) } }
     }
 
     @Test

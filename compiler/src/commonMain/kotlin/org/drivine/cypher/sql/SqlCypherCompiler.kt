@@ -7348,7 +7348,8 @@ abstract class SqlCypherCompiler(
          * a parameter is of its value's kind too, a node or a relationship is read as a map, and an item of a list of maps or of
          * lists is of that kind ([itemKind]) (drivine4j#698). Either keeps its kind where a `WITH` or a `CALL`'s `RETURN` carries
          * it ([carriedKind]), as Neo4j keeps a parameter's type, but for a float carried as the index, which fails as it runs
-         * (liberation-data/drivine-cypher-spec#487). The subject's
+         * (liberation-data/drivine-cypher-spec#487). A list of nodes or relationships is refused a truth value, a list or a map
+         * given as its index too, as Neo4j refuses it when it plans the statement; a float given fails as it runs (#649). The subject's
          * kind, where it is known, for the read to test no kind as it runs; null where it is left open.
          *
          * A text key of a property of a node or a relationship is refused, as Neo4j refuses it when it plans the statement,
