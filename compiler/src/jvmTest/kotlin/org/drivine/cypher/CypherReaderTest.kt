@@ -179,6 +179,11 @@ class CypherReaderTest {
         assertEquals(Expression.Binary(Operator.ADD, Expression.Property(Expression.Variable("n"), "e"), Expression.Literal(1L)), returned("RETURN n.e+1"))
         assertThrows<CompilerException> { CypherReader.read("RETURN 1e+") }
         assertThrows<CompilerException> { CypherReader.read("RETURN 1e+ 2") }
+        assertThrows<CompilerException> { CypherReader.read("RETURN 1.0e+") }
+        assertThrows<CompilerException> { CypherReader.read("RETURN 1e+-2") }
+        assertThrows<CompilerException> { CypherReader.read("RETURN 1e-+2") }
+        assertEquals(Expression.Unary(Expression.Unary.Operator.NEGATE, Expression.Literal(0.01)), returned("RETURN -1e-2"))
+        assertEquals(Expression.Unary(Expression.Unary.Operator.NEGATE, Expression.Literal(100.0)), returned("RETURN - 1e+2"))
         // The least whole number is its digits negated, which alone are past the greatest.
         assertEquals(Expression.Literal(Long.MIN_VALUE), returned("RETURN -9223372036854775808"))
         assertEquals(Expression.Literal(Long.MIN_VALUE), returned("RETURN -0x8000000000000000"))
