@@ -2349,7 +2349,8 @@ abstract class SqlCypherCompiler(
      * the item, as [step] writes it, as JSON; null where the list is. [name] names what the fold reads from.
      * Where the step is worked out where it cannot read the row, it is [contextStep], which reads what the step
      * reads of the row, and the statement's parameters, from the JSON map [context] gives: asked for only there,
-     * for a value such as a path is not JSON.
+     * for a value such as a path is not JSON. Asking for it compiles the step once more, over the row's own values, only to
+     * refuse what the other stores refuse as they compile it, where [contextStep] reads those values as JSON of no kind (#646).
      */
     protected abstract fun reduce(
         name: String,
@@ -2398,6 +2399,34 @@ abstract class SqlCypherCompiler(
         if (!nonFiniteHeld) finite(json) else shared(json) { (x) ->
             "CASE ${nonFiniteName(x)} WHEN 'NaN' THEN ${floatJson(results.nan)} WHEN 'Infinity' THEN ${floatJson(results.infinity)} " +
                 "WHEN '-Infinity' THEN ${floatJson(results.negativeInfinity)} ELSE ${finite(x)} END"
+        }
+
+    /**
+     * `x ^ y` of the JSON values [x] and [y]: [finite] of them, or, where one is NaN or an infinity and the other a number, what
+     * Java's `Math.pow` gives, as Neo4j does (liberation-data/drivine-cypher-spec#647): 1.0 to the power 0, NaN or not; else NaN
+     * where either is NaN; to an infinity, NaN where [x] is 1 or -1, and else an infinity or 0 as [x] is past 1 or within it;
+     * and of an infinity, an infinity or 0 by the sign of [y], negative where [x] is the negative one and [y] a whole odd number,
+     * as a double reads it, so none past 2^53. Neither store's `power` gives these: SQLite's and Postgres's give 1.0 for `1 ^ ∞`,
+     * and Oracle's reads a `NUMBER`.
+     */
+    private fun powerKept(x: String, y: String, finite: (String, String) -> String): String =
+        if (!nonFiniteHeld) finite(x, y) else shared(x, y) { (a, b) ->
+            shared(nonFiniteName(a), nonFiniteName(b), number(a), number(b)) { (nx, ny, base, exponent) ->
+                val infinity = floatJson(Double.POSITIVE_INFINITY)
+                val zero = floatJson(0.0)
+                fun toInfinity(positive: String, negative: String) = "CASE $ny WHEN 'Infinity' THEN $positive ELSE $negative END"
+                // Past 2^53 a whole number read as a double, as Java's pow reads it, is even, though the integer, read exactly here, is odd.
+                val odd = "$exponent > -9007199254740992 AND $exponent < 9007199254740992 AND ABS($exponent - 2 * FLOOR($exponent / 2)) = 1"
+                // No ABS() of the base: SQLite's fails of the least integer, -2^63, as an integer overflow.
+                "CASE WHEN ($nx IS NULL AND $ny IS NULL) OR ($nx IS NULL AND $base IS NULL) OR ($ny IS NULL AND $exponent IS NULL) " +
+                    "THEN ${finite(a, b)} WHEN $ny IS NULL AND $exponent = 0 THEN ${floatJson(1.0)} " +
+                    "WHEN $nx = 'NaN' OR $ny = 'NaN' THEN ${floatJson(Double.NaN)} " +
+                    "WHEN $ny IS NOT NULL THEN CASE WHEN $nx IS NOT NULL OR $base > 1 OR $base < -1 THEN ${toInfinity(infinity, zero)} " +
+                    "WHEN $base IN (1, -1) THEN ${floatJson(Double.NaN)} ELSE ${toInfinity(zero, infinity)} END " +
+                    "WHEN $nx = 'Infinity' THEN CASE WHEN $exponent > 0 THEN $infinity ELSE $zero END " +
+                    "WHEN $exponent > 0 THEN CASE WHEN $odd THEN ${floatJson(Double.NEGATIVE_INFINITY)} ELSE $infinity END " +
+                    "ELSE CASE WHEN $odd THEN ${floatJson(-0.0)} ELSE $zero END END"
+            }
         }
 
     /**
@@ -7050,34 +7079,20 @@ abstract class SqlCypherCompiler(
                 val context = {
                     // A path is no JSON a function may be given.
                     if (read.any { scope.getValue(it) is Value.Path }) throw CompilerException("A path read in the step of reduce() does not run on Oracle: its function is given the row as JSON.")
-                    // A list of nodes or relationships the step reads by a key is refused, as each other store refuses it where it reads
-                    // the list itself: the function is given it as JSON, which a key reads (liberation-data/drivine-cypher-spec#487).
-                    // A comprehension's or a quantifier's own variable, as the step's, is no list of the row's.
-                    fun keyed(e: Expression, own: Set<String>): Boolean {
-                        fun bound(e: Expression) = (e as? Expression.Variable)?.name?.takeIf { it !in own }?.let { scope[it] }
-                        fun entities(e: Expression) = bound(e) is Value.Entities
-                        // An index of it, or of a node or a relationship or its property, which the function reads as JSON of no kind,
-                        // is refused as it is outside the step ([indexOfKind]), where the index reads no variable of the step's own.
-                        if (e is Expression.Index && variablesIn(e.index).none { it in own } &&
-                            bound((e.subject as? Expression.Property)?.subject ?: e.subject).let { it is Value.Entities || it is Value.Node || it is Value.Relationship }
-                        ) indexOfKind(e, scope)
-                        val subject = when (e) {
-                            is Expression.Property -> e.subject
-                            is Expression.Index -> e.subject.takeIf { known(e.index) is String }
-                            is Expression.MapProjection -> Expression.Variable(e.variable)
-                            else -> null
-                        }
-                        if (subject != null && entities(subject)) return true
-                        val inner = when (e) {
-                            is Expression.ListComprehension -> listOfNotNull(e.where, e.projection).any { keyed(it, own + e.variable) }
-                            is Expression.Quantifier -> e.where?.let { keyed(it, own + e.variable) } == true
-                            // A pattern binds no name in scope again, so its variables are none of the row's lists.
-                            is Expression.PatternComprehension -> listOfNotNull(e.where, e.projection).any { keyed(it, own) }
-                            else -> false
-                        }
-                        return inner || children(e).any { keyed(it, own) }
+                    // The step is worked out in a function given the row as JSON, its variables of no kind there ([contextStep]): it is
+                    // compiled once more against the row's own scope, only to be refused what each other store refuses as it compiles
+                    // the step ([probed]), a list of nodes read by a key, a parameter's index of another kind, a node's index (#646). It
+                    // leaves nothing the statement reads: no name, function or binding ([binds]), nor a hint its reads of the row's columns
+                    // would set ([startHints]), where the function reads them from JSON, nor a literal bound as a parameter, which the
+                    // function writes as it is ([literal]).
+                    val hinting = startHints()
+                    val literals = parameters.literalsBound
+                    try {
+                        probed { binds { expression(expression.expression, scope + mapOf(expression.accumulator to Value.Json("NULL"), expression.variable to Value.Json("NULL", temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known))) } }
+                    } finally {
+                        endHints(hinting)
+                        parameters.unbindLiterals(literals)
                     }
-                    if (keyed(expression.expression, own)) throw CompilerException("A list has no properties.")
                     comparable(Value.Json(jsonObject(read.map { it to json(scope.getValue(it)).sql } + given.map { "$$it" to parameters.json(it) }), ordered = true))
                 }
                 Value.Json(
@@ -7351,7 +7366,8 @@ abstract class SqlCypherCompiler(
          * a parameter is of its value's kind too, a node or a relationship is read as a map, and an item of a list of maps or of
          * lists is of that kind ([itemKind]) (drivine4j#698). Either keeps its kind where a `WITH` or a `CALL`'s `RETURN` carries
          * it ([carriedKind]), as Neo4j keeps a parameter's type, but for a float carried as the index, which fails as it runs
-         * (liberation-data/drivine-cypher-spec#487). The subject's
+         * (liberation-data/drivine-cypher-spec#487). A list of nodes or relationships is refused a truth value, a list or a map
+         * given as its index too, as Neo4j refuses it when it plans the statement; a float given fails as it runs (#649). The subject's
          * kind, where it is known, for the read to test no kind as it runs; null where it is left open.
          *
          * A text key of a property of a node or a relationship is refused, as Neo4j refuses it when it plans the statement,
@@ -7367,10 +7383,14 @@ abstract class SqlCypherCompiler(
             // A node or a relationship is read by a text, as a map is.
             val read = (index.subject as? Expression.Variable)?.let { scope[it.name] }
             // A list of nodes or relationships is read by an integer: a parameter a WITH carries of another kind is refused, a float
-            // but as it runs, as of any list (#487). A text given is refused by its read, as a list's property, and a text written
-            // fails as it runs (spec#232).
-            if (read is Value.Entities && index.index is Expression.Variable) {
-                val kind = (scope[index.index.name] as? Value.Json)?.given?.takeIf { it != Value.Known.FLOAT }
+            // but as it runs, as of any list (#487), and so is a truth value, a list or a map given as the index itself (#649). A
+            // text given is refused by its read, as a list's property, and a text written fails as it runs (spec#232).
+            if (read is Value.Entities) {
+                val kind = when (val by = index.index) {
+                    is Expression.Variable -> (scope[by.name] as? Value.Json)?.given?.takeIf { it != Value.Known.FLOAT }
+                    is Expression.Parameter -> givenKind(by, scope)?.takeIf { it in UNINDEXING }
+                    else -> null
+                }
                 if (kind != null && kind != Value.Known.INTEGER) throw CompilerException("A list is indexed by an integer, not ${kind.noun}, as in Neo4j.")
             }
             val subject = (if (read is Value.Node || read is Value.Relationship) Value.Known.MAP else carriedKind(index.subject, scope) ?: itemKind(index.subject, scope)) ?: run {
@@ -9287,7 +9307,8 @@ abstract class SqlCypherCompiler(
                     },
                 )
                 Operator.MODULO -> Value.Json(numbered(binary, left, right, a, b, scope) { remainder(a, divisor(binary, b)) })
-                Operator.POWER -> Value.Json(numbered(binary, left, right, a, b, scope) { scalar(float("power(${number(a)}, ${number(b)})")) })
+                // Of NaN or an infinity, what Java's pow gives, as Neo4j does (#647).
+                Operator.POWER -> Value.Json(numbered(binary, left, right, a, b, scope) { powerKept(a, b) { x, y -> scalar(float("power(${number(x)}, ${number(y)})")) } })
                 Operator.IN -> {
                     val (value, list) = kindedIn(left, right, binary)
                     val within = overItems(
@@ -12233,8 +12254,9 @@ abstract class SqlCypherCompiler(
          * Whether [query], with its parameters' values [parameters], given no NaN or infinity, may work NaN out of an infinity it
          * reads, where the store holds infinities (drivine4j#668), as [worksOutNonFinite] does not find: it adds or subtracts two
          * values that may be infinities, as `∞ - ∞` is; multiplies one by a value not given as a finite number other than 0, as
-         * `∞ * 0` is; takes `%` of one, as `∞ % 2` is; sums or averages them, as a group that holds both infinities is; or takes a
-         * function of one that makes NaN of it ([NAN_OF_INFINITY]), as `sqrt(-∞)` and `sin(∞)` do (#628).
+         * `∞ * 0` is; takes `%` of one, as `∞ % 2` is; raises a value to one, as `1 ^ ∞` is (#647); sums or averages them, as a
+         * group that holds both infinities is; or takes a function of one that makes NaN of it ([NAN_OF_INFINITY]), as `sqrt(-∞)`
+         * and `sin(∞)` do (#628).
          *
          * A value may be an infinity unless its form says it is none: a literal or a parameter given finite, a value that is no
          * number, a function whose value is none ([FINITE_FUNCTIONS]), or a variable bound only to such values, as the statement
@@ -12312,6 +12334,8 @@ abstract class SqlCypherCompiler(
                     expression.operator == Operator.MULTIPLY ->
                         (infinite(expression.left) && !finiteNonZero(expression.right)) || (infinite(expression.right) && !finiteNonZero(expression.left))
                     expression.operator == Operator.MODULO -> infinite(expression.left)
+                    // 1 or -1 to an infinity, as `1 ^ ∞` is (#647).
+                    expression.operator == Operator.POWER -> infinite(expression.right)
                     else -> false
                 }
             }.query(query)

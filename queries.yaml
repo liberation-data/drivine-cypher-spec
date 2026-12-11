@@ -8588,6 +8588,11 @@ cases:
         cypher: "RETURN [atan2($p, 1.0), atan2(1, $p), atan2($i, 1.0), atan2(1.0, $n), atan2(-1, $n), atan2(2, $i), atan2($i, $i), atan2($n, $n), atan2($i, $n), atan2($n, null), atan2(null, $p)]"
         parameters: {p: {$float: "NaN"}, i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
         rows: [[{$float: "NaN"}, {$float: "NaN"}, 1.5707963267948966, 3.141592653589793, -3.141592653589793, 0.0, 0.7853981633974483, -2.356194490192345, 2.356194490192345, null, null]]
+      - note: "`^` of NaN or an infinity is what Java's pow gives: NaN for 1 or -1 to an infinity and for NaN to any power but 0, and 1.0 for NaN to 0 (liberation-data/drivine-cypher-spec#647)."
+        only: [neo4j, sql]
+        cypher: "RETURN [1 ^ $i, 1 ^ $n, (-1) ^ $i, $p ^ 0, 1 ^ $p, $p ^ 1, 2 ^ $i, 0.5 ^ $i, 2 ^ $n, $i ^ 2, $n ^ 2, $i ^ 0.5, $i ^ -1]"
+        parameters: {p: {$float: "NaN"}, i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, 1.0, {$float: "NaN"}, {$float: "NaN"}, {$float: "Infinity"}, 0.0, 0.0, {$float: "Infinity"}, {$float: "Infinity"}, {$float: "Infinity"}, 0.0]]
       - only: [neo4j, sql]
         cypher: "RETURN [$l = $l, $l <> $l, [$p] = [$p], $m = $m, {x: $p} = {x: $p}, $m.x = $m.x, [$p, 1] = [$p, 2], [$p, null] = [$p, null]]"
         parameters: {p: {$float: "NaN"}, l: [1.0, {$float: "NaN"}], m: {x: {$float: "NaN"}}}
