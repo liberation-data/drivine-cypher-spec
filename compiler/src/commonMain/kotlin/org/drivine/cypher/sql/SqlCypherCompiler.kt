@@ -7650,7 +7650,9 @@ abstract class SqlCypherCompiler(
          *   `duration('P1D') - n.d`, "expected DURATION, but was DATE"), and of a value that is no temporal value and a duration
          *   the statement makes (`n.vi - duration('P1D')`, "Expected the value P1D to be of type INTEGER | FLOAT");
          * - `+` of an instant and a value that is no duration, text or list (`date() + n.i`, "expected STRING, DURATION or LIST,
-         *   but was INTEGER"), and of a duration and one that is no temporal value, text or list, either side.
+         *   but was INTEGER"), and of a duration and one that is no temporal value, text or list, either side;
+         * - `*` or `/` of a duration the statement makes and a value that is no number (`duration('P1D') * n.d`, "Expected the
+         *   value 2020-01-02 to be of type FLOAT or INTEGER, but was of type DATE"), with [ARITHMETIC_OF_KIND].
          * A temporal value Neo4j types as any value ([Value.Json.anyTyped]), which [temporalOfKind] leaves open, is tested so beside
          * a side of known kind too (`coalesce(null, date()) - 1`). Where [unworked], the pair is one Cypher has no arithmetic of,
          * which [temporalBinary] works out none of: an instant on the right of `-` (`n.d - coalesce(null, ${'$'}d)`, "expected
@@ -7698,11 +7700,14 @@ abstract class SqlCypherCompiler(
                 // A duration the statement makes is taken from a temporal value alone (`n.vi - duration('P1D')` fails).
                 Operator.SUBTRACT -> (if (l != null) duration else if (r == Temporal.DURATION) "$tag IS NOT NULL" else return worked) to TEMPORAL_DIFFERENCE
                 Operator.ADD -> (if (known.instant) "($duration OR $textOrList)" else "($tag IS NOT NULL OR $textOrList)") to TEMPORAL_SUM
+                // A duration [temporalBinary] scales is scaled by a number alone (`duration('P1D') * n.d` fails).
+                Operator.MULTIPLY, Operator.DIVIDE -> "${typeOf(y)} = 'number'" to ARITHMETIC_OF_KIND
                 else -> return worked
             }
+            val named = if (message == ARITHMETIC_OF_KIND) "'${NUMERIC_SYMBOLS[binary.operator]} of a '" else "'a '"
             // Beside null, null, as in Neo4j: the side made temporal is null as it runs too (`date(n.missing) - n.d`, `[date(), null][1]`).
             val test = truly("NOT ${isJsonNull(comparable(json(made)))} AND NOT ${isJsonNull(y)} AND ${untrue(taken)}")
-            return failing(test, message, "'a ' || ${kind(y)}", y, listOf(written))
+            return failing(test, message, "$named || ${kind(y)}", y, listOf(written))
         }
 
         /**

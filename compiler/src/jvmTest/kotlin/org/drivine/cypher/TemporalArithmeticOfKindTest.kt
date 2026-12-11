@@ -15,7 +15,8 @@ import kotlin.test.assertTrue
  * gave null on the SQL stores, so `SET n.x = …` removed the property. Where both sides' kinds are known to the statement, a
  * pair Neo4j defines no arithmetic of is refused as the statement compiles (refusals.yaml), and `-` with an instant on the
  * right whatever the left. In a statement that writes, an instant the statement makes less a value only the row tells that is
- * no duration fails as it runs, as Neo4j fails it (22N01; writes.yaml); a read gives null, as before (#453).
+ * no duration, and a duration it makes times or divided by one that is no number, fails as it runs, as Neo4j fails it (22N01;
+ * writes.yaml); a read gives null, as before (#453).
  */
 class TemporalArithmeticOfKindTest {
 
@@ -177,6 +178,37 @@ class TemporalArithmeticOfKindTest {
         }
         // A list put together with one is a list, in a statement that writes too (a property can't hold it, as in Neo4j).
         assertContains(written("MATCH (n:T) SET n.z = 'x' RETURN date('2024-01-01') + [n.i]").first, ",1]")
+    }
+
+    @Test
+    fun `a duration scaled by a value the row tells that is no number fails a write, and a read gives null`() {
+        // Before drivine-cypher-spec#608 each of these wrote null on SQLite, where Neo4j 2026.10.2 fails it as it runs (22N01:
+        // "Expected the value 2020-01-02 to be of type FLOAT or INTEGER, but was of type DATE").
+        val failing = listOf(
+            "duration('P1D') * n.d" to "* of a date", "n.d * duration('P1D')" to "* of a date", "duration('P1D') / n.d" to "/ of a date",
+            "duration('P1D') * n.vs" to "* of a text", "n.vb * duration('P1D')" to "* of a truth value",
+            "n.du * coalesce(null, duration('P1D'))" to "* of a duration", "coalesce(null, duration('P1D')) / n.du" to "/ of a duration",
+        )
+        for ((e, kind) in failing) {
+            for (cypher in listOf("MATCH (n:T) SET n.z = $e", "MATCH (n:T) WHERE ($e) IS NULL DETACH DELETE n", "MATCH (n:T) WITH n, $e AS v SET n.z = 1")) {
+                val (gave, left) = written(cypher)
+                assertTrue(gave.startsWith("fails: "), "$cypher: $gave")
+                assertEquals("[\"kept\"]", left, cypher)
+            }
+            assertContains(written("MATCH (n:T) SET n.z = reduce(s = null, x IN [1] | $e)").first,
+                "Arithmetic takes numbers, and a temporal value where Cypher has arithmetic of it, as in Neo4j, not $kind", message = e)
+            assertEquals("[null]", written("MATCH (n:T) RETURN $e").first, e)
+            compilers.forEach { it.compile("MATCH (n:T) SET n.z = $e", date) }
+        }
+        // A number or null the row tells writes, as in Neo4j.
+        for ((e, z) in listOf(
+            "duration('P1D') * n.i" to "P1D", "n.i * duration('P1D')" to "P1D", "duration('P2D') / n.i" to "P2D", "duration('P1D') * 2" to "P2D",
+            "2 * duration('P1D')" to "P2D", "duration('P2D') / 2" to "P1D", "coalesce(null, duration('P1D')) * n.i" to "P1D",
+            "toString(duration('P1D') * n.missing)" to "null", "toString(n.missing * duration('P1D'))" to "null",
+            "toString(duration('P1D') / n.missing)" to "null", "toString(coalesce(null, duration('P1D')) / n.missing)" to "null",
+        )) {
+            assertContains(written("MATCH (n:T) SET n.z = $e RETURN [n.z]").first, z, message = e)
+        }
     }
 
     @Test
