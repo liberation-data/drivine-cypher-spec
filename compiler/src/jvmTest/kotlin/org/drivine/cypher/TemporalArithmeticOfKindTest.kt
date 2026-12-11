@@ -192,6 +192,44 @@ class TemporalArithmeticOfKindTest {
     }
 
     @Test
+    fun `a temporal value Neo4j types as any value fails a write where it is not null as it runs, and a read gives null`() {
+        // Neo4j 2026.10.2 plans each, and fails it as it runs (22N01); SQLite wrote null before, so SET removed the property.
+        val failing = listOf(
+            "coalesce(null, date()) - 1" to "- takes a duration from a temporal value, as in Neo4j, not a number",
+            "coalesce(date(), null) - 1" to "- takes a duration from a temporal value, as in Neo4j, not a number",
+            "[date('2024-01-01'), null][0] - 1" to "- takes a duration from a temporal value, as in Neo4j, not a number",
+            "n.d - coalesce(null, \$d)" to "- takes a duration from a temporal value, as in Neo4j, not a date",
+            "coalesce(null, date()) - n.i" to "- takes a duration from a temporal value, as in Neo4j, not a number",
+            "date('2024-01-01') - coalesce(null, \$d)" to "- takes a duration from a temporal value, as in Neo4j, not a date",
+            "coalesce(null, \$d) + coalesce(null, \$d)" to "+ of a temporal value takes a duration, a text or a list, and of a duration a temporal value too, as in Neo4j, not a date",
+            "coalesce(null, date()) + 1" to "+ of a temporal value takes a duration, a text or a list, and of a duration a temporal value too, as in Neo4j, not a number",
+            "1 - coalesce(null, duration('P1D'))" to "- takes a duration from a temporal value, as in Neo4j, not a number",
+            "coalesce(null, date()) * 2" to "Arithmetic takes numbers, and a temporal value where Cypher has arithmetic of it, as in Neo4j, not * of a date",
+            "n.du / coalesce(null, duration('P1D'))" to "Arithmetic takes numbers, and a temporal value where Cypher has arithmetic of it, as in Neo4j, not / of a duration",
+            "coalesce(null, duration('P1D')) * duration('P1D')" to "Arithmetic takes numbers, and a temporal value where Cypher has arithmetic of it, as in Neo4j, not * of a duration",
+        )
+        for ((e, message) in failing) {
+            for (cypher in listOf("MATCH (n:T) SET n.z = $e", "MATCH (n:T) WHERE ($e) IS NULL DETACH DELETE n", "MATCH (n:T) WITH n, $e AS v SET n.z = 1")) {
+                val (gave, left) = written(cypher)
+                assertTrue(gave.startsWith("fails: "), "$cypher: $gave")
+                assertEquals("[\"kept\"]", left, cypher)
+            }
+            assertContains(written("MATCH (n:T) SET n.z = reduce(s = null, x IN [1] | $e)").first, message, message = e)
+            assertEquals("[null]", written("MATCH (n:T) RETURN $e").first, e)
+            compilers.forEach { it.compile("MATCH (n:T) SET n.z = $e", date) }
+        }
+        // Null as it runs, either side: null, as in Neo4j. Arithmetic Cypher has of it writes.
+        for ((e, z) in listOf(
+            "[date('2024-01-01'), null][1] + 1" to "null", "CASE WHEN false THEN date() ELSE null END % 2" to "null", "n.d - coalesce(null, \$n)" to "null",
+            "coalesce(null, date()) - n.missing" to "null", "n.missing - coalesce(null, \$d)" to "null", "coalesce(null, \$d) + coalesce(null, \$n)" to "null",
+            "coalesce(null, \$d) - duration('P1D')" to "2024-01-30", "coalesce(null, \$d) - n.du" to "2024-01-30", "coalesce(null, \$d) + 'a'" to "2024-01-31a",
+            "coalesce(null, duration('P1D')) * 2" to "P2D",
+        )) {
+            assertContains(written("MATCH (n:T) SET n.z = toString($e) RETURN [n.z]").first, z, message = e)
+        }
+    }
+
+    @Test
     fun `a temporal value the statement makes that is null as it runs gives null beside any value, in a write too`() {
         for (e in listOf("date(n.missing) - n.d", "date(n.missing) + n.i", "n.i - duration(n.missing)", "[date('2024-01-01'), null][1] - n.d")) {
             assertEquals("[[null]]", written("MATCH (n:T) SET n.z = $e RETURN [n.z]").first, e)
