@@ -94,4 +94,29 @@ class TruthBesideReadWriteTest {
             )
         }
     }
+
+    @Test
+    fun `a MERGE, a FOREACH, rows given or a value collected is tested as a SET is`() {
+        // A side the given rows hold is of a kind only the row tells too: a number fails, a text is put together with it.
+        val rows = { x: Any -> mapOf("rows" to listOf(mapOf("x" to x))) }
+        for ((cypher, parameters) in listOf(
+            "MERGE (n:T {vn: 3}) ON MATCH SET n.z = n.vb + n.vn" to emptyMap(),
+            "MERGE (n:T {vn: 9, vb: true}) ON CREATE SET n.z = n.vb + n.vn" to emptyMap(),
+            "MATCH (n:T) FOREACH (x IN [n.vn] | SET n.z = n.vb + x)" to emptyMap(),
+            "MATCH (n:T) WITH n, collect(n.vb)[0] AS b SET n.z = n.vn + b" to emptyMap(),
+            "UNWIND \$rows AS r MATCH (n:T) SET n.z = n.vb + r.x" to rows(1),
+            "UNWIND \$rows AS r MATCH (n:T) SET n.z = r.x + n.vb" to rows(true),
+        )) {
+            over { store ->
+                val gave = store.run(cypher, parameters)
+                assertTrue(gave.startsWith("fails: "), "$cypher: $gave")
+                assertEquals(kept, store.run(left).replace(" ", ""), cypher)
+                assertEquals("[1]", store.run("MATCH (n:T) RETURN count(*)"), cypher)
+            }
+        }
+        over { store ->
+            store.run("UNWIND \$rows AS r MATCH (n:T) SET n.z = n.vb + r.x", rows("s"))
+            assertEquals("""[[true,3,"trues"]]""", store.run(left).replace(" ", ""))
+        }
+    }
 }
