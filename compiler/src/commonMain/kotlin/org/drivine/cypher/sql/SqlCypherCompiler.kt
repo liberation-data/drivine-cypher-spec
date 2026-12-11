@@ -7379,7 +7379,8 @@ abstract class SqlCypherCompiler(
          * a parameter is of its value's kind too, a node or a relationship is read as a map, and an item of a list of maps or of
          * lists is of that kind ([itemKind]) (drivine4j#698). Either keeps its kind where a `WITH` or a `CALL`'s `RETURN` carries
          * it ([carriedKind]), as Neo4j keeps a parameter's type, but for a float carried as the index, which fails as it runs
-         * (liberation-data/drivine-cypher-spec#487). The subject's
+         * (liberation-data/drivine-cypher-spec#487). A list of nodes or relationships is refused a truth value, a list or a map
+         * given as its index too, as Neo4j refuses it when it plans the statement; a float given fails as it runs (#649). The subject's
          * kind, where it is known, for the read to test no kind as it runs; null where it is left open.
          *
          * A text key of a property of a node or a relationship is refused, as Neo4j refuses it when it plans the statement,
@@ -7395,10 +7396,14 @@ abstract class SqlCypherCompiler(
             // A node or a relationship is read by a text, as a map is.
             val read = (index.subject as? Expression.Variable)?.let { scope[it.name] }
             // A list of nodes or relationships is read by an integer: a parameter a WITH carries of another kind is refused, a float
-            // but as it runs, as of any list (#487). A text given is refused by its read, as a list's property, and a text written
-            // fails as it runs (spec#232).
-            if (read is Value.Entities && index.index is Expression.Variable) {
-                val kind = (scope[index.index.name] as? Value.Json)?.given?.takeIf { it != Value.Known.FLOAT }
+            // but as it runs, as of any list (#487), and so is a truth value, a list or a map given as the index itself (#649). A
+            // text given is refused by its read, as a list's property, and a text written fails as it runs (spec#232).
+            if (read is Value.Entities) {
+                val kind = when (val by = index.index) {
+                    is Expression.Variable -> (scope[by.name] as? Value.Json)?.given?.takeIf { it != Value.Known.FLOAT }
+                    is Expression.Parameter -> givenKind(by, scope)?.takeIf { it in UNINDEXING }
+                    else -> null
+                }
                 if (kind != null && kind != Value.Known.INTEGER) throw CompilerException("A list is indexed by an integer, not ${kind.noun}, as in Neo4j.")
             }
             val subject = (if (read is Value.Node || read is Value.Relationship) Value.Known.MAP else carriedKind(index.subject, scope) ?: itemKind(index.subject, scope)) ?: run {
