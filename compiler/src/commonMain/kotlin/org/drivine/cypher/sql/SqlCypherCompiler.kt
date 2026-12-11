@@ -2349,7 +2349,8 @@ abstract class SqlCypherCompiler(
      * the item, as [step] writes it, as JSON; null where the list is. [name] names what the fold reads from.
      * Where the step is worked out where it cannot read the row, it is [contextStep], which reads what the step
      * reads of the row, and the statement's parameters, from the JSON map [context] gives: asked for only there,
-     * for a value such as a path is not JSON.
+     * for a value such as a path is not JSON. Asking for it compiles the step once more, over the row's own values, only to
+     * refuse what the other stores refuse as they compile it, where [contextStep] reads those values as JSON of no kind (#646).
      */
     protected abstract fun reduce(
         name: String,
@@ -7078,34 +7079,20 @@ abstract class SqlCypherCompiler(
                 val context = {
                     // A path is no JSON a function may be given.
                     if (read.any { scope.getValue(it) is Value.Path }) throw CompilerException("A path read in the step of reduce() does not run on Oracle: its function is given the row as JSON.")
-                    // A list of nodes or relationships the step reads by a key is refused, as each other store refuses it where it reads
-                    // the list itself: the function is given it as JSON, which a key reads (liberation-data/drivine-cypher-spec#487).
-                    // A comprehension's or a quantifier's own variable, as the step's, is no list of the row's.
-                    fun keyed(e: Expression, own: Set<String>): Boolean {
-                        fun bound(e: Expression) = (e as? Expression.Variable)?.name?.takeIf { it !in own }?.let { scope[it] }
-                        fun entities(e: Expression) = bound(e) is Value.Entities
-                        // An index of it, or of a node or a relationship or its property, which the function reads as JSON of no kind,
-                        // is refused as it is outside the step ([indexOfKind]), where the index reads no variable of the step's own.
-                        if (e is Expression.Index && variablesIn(e.index).none { it in own } &&
-                            bound((e.subject as? Expression.Property)?.subject ?: e.subject).let { it is Value.Entities || it is Value.Node || it is Value.Relationship }
-                        ) indexOfKind(e, scope)
-                        val subject = when (e) {
-                            is Expression.Property -> e.subject
-                            is Expression.Index -> e.subject.takeIf { known(e.index) is String }
-                            is Expression.MapProjection -> Expression.Variable(e.variable)
-                            else -> null
-                        }
-                        if (subject != null && entities(subject)) return true
-                        val inner = when (e) {
-                            is Expression.ListComprehension -> listOfNotNull(e.where, e.projection).any { keyed(it, own + e.variable) }
-                            is Expression.Quantifier -> e.where?.let { keyed(it, own + e.variable) } == true
-                            // A pattern binds no name in scope again, so its variables are none of the row's lists.
-                            is Expression.PatternComprehension -> listOfNotNull(e.where, e.projection).any { keyed(it, own) }
-                            else -> false
-                        }
-                        return inner || children(e).any { keyed(it, own) }
+                    // The step is worked out in a function given the row as JSON, its variables of no kind there ([contextStep]): it is
+                    // compiled once more against the row's own scope, only to be refused what each other store refuses as it compiles
+                    // the step ([probed]), a list of nodes read by a key, a parameter's index of another kind, a node's index (#646). It
+                    // leaves nothing the statement reads: no name, function or binding ([binds]), nor a hint its reads of the row's columns
+                    // would set ([startHints]), where the function reads them from JSON, nor a literal bound as a parameter, which the
+                    // function writes as it is ([literal]).
+                    val hinting = startHints()
+                    val literals = parameters.literalsBound
+                    try {
+                        probed { binds { expression(expression.expression, scope + mapOf(expression.accumulator to Value.Json("NULL"), expression.variable to Value.Json("NULL", temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known))) } }
+                    } finally {
+                        endHints(hinting)
+                        parameters.unbindLiterals(literals)
                     }
-                    if (keyed(expression.expression, own)) throw CompilerException("A list has no properties.")
                     comparable(Value.Json(jsonObject(read.map { it to json(scope.getValue(it)).sql } + given.map { "$$it" to parameters.json(it) }), ordered = true))
                 }
                 Value.Json(
