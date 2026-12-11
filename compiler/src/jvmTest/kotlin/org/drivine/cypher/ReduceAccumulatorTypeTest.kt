@@ -136,6 +136,10 @@ class ReduceAccumulatorTypeTest {
             "RETURN reduce(a = [1], x IN [1] | \$ls)", "RETURN reduce(a = ['x'], x IN [1] | \$ls)", "RETURN reduce(a = n, x IN [1] | \$m)",
             "RETURN reduce(a = {k: 1}, x IN [1] | \$m)", "RETURN reduce(a = [n], x IN [1] | [\$m])",
             "RETURN reduce(a = 'x', x IN [1] | CASE WHEN n.y THEN 'a' ELSE true END)",
+            "RETURN reduce(a = [1], x IN [1] | tail(\$ls))", "RETURN reduce(a = [1], x IN [1] | CASE WHEN n.x THEN \$ls END)",
+            // A map given through a CASE or a coalesce(), beside a map written of other entries too.
+            "RETURN reduce(a = CASE WHEN n.x THEN \$m END, x IN [1] | n)", "RETURN reduce(a = coalesce(\$m, {k: 1}), x IN [1] | n)",
+            "RETURN reduce(a = CASE WHEN n.x THEN {k: 1} ELSE \$m END, x IN [1] | n)",
         )
         assertRefused(message("a list of texts", "a list of numbers"), "RETURN reduce(a = \$ls + ['b'], x IN [1] | [1])")
         compiles(
@@ -145,6 +149,9 @@ class ReduceAccumulatorTypeTest {
             "RETURN reduce(a = n, x IN [1] | {k: 1})",
         )
         assertRefused(message("a list", "a number"), "RETURN reduce(a = \$ls, x IN [1] | 1)")
+        compiles("RETURN reduce(a = CASE WHEN n.x THEN \$m ELSE 'a' END, x IN [1] | n)", "MATCH ()-[r]->() RETURN reduce(a = r, x IN [1] | {k: 1})")
+        assertRefused(message("a list of numbers", "a list of texts"), "RETURN reduce(a = [1], x IN [1] | \$ls + ['b'])")
+        assertRefused(message("a node or a text", "a map"), "RETURN reduce(a = CASE WHEN n.x THEN n ELSE 'a' END, x IN [1] | {k: 1})")
         // Within the expression, the accumulator is of its first value's own type.
         assertRefused("abs() takes a number, not a text, as in Neo4j.", "RETURN reduce(a = \$ls, x IN [1] | [toString(abs(a[0]))])")
         assertRefused("abs() takes a number, not a map, as in Neo4j.", "RETURN reduce(a = \$m, x IN [1] | {k: abs(a)})")

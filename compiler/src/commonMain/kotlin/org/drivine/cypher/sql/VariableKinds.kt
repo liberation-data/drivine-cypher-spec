@@ -1266,6 +1266,8 @@ internal class VariableKinds(
         type == null -> null
         type.given && type.type == Type.LIST -> Planned(Type.LIST)
         type.given && type.type == Type.MAP -> union(setOf(Type.MAP, Type.NODE, Type.RELATIONSHIP))
+        // A union with a map given among its values, `CASE WHEN c THEN $m ELSE 'a' END`, takes a node or a relationship too.
+        type.given && type.type == Type.UNION && Type.MAP in type.union -> union(type.union + setOf(Type.NODE, Type.RELATIONSHIP))
         // An item of a list written, `[$ls]`, at any depth, as `reduce(a = [$ls], x IN [1] | [[1]])` runs.
         type.type == Type.LIST && type.item != null -> type.copy(item = accumulable(type.item))
         else -> type
@@ -1387,8 +1389,9 @@ internal class VariableKinds(
     private fun itemOf(list: Expression, scope: Scope): Planned? = planned(list, scope)?.takeIf { it.type == Type.LIST }?.item
 
     /**
-     * The one [Planned] type of [types], the values of a list, a `CASE` or a `coalesce()`: theirs where it is the same
-     * ([Planned.given] where one is), of a list or a map with no type of its items or entries where they differ there, and a
+     * The one [Planned] type of [types], the values of a list, a `CASE` or a `coalesce()`: theirs where it is the same, of a
+     * list or a map with no type of its items or entries where they differ there ([Planned.given], either way, where one is, so
+     * `coalesce($m, {k: 1})` is as loose a first value as `$m`), and a
      * [Type.UNION] of theirs where they are of several, none a number. Null where one is of any type, as null written is, or
      * one is a number and another not.
      */
@@ -1397,9 +1400,9 @@ internal class VariableKinds(
         types.distinct().singleOrNull()?.let { return it.copy(given = types.any { type -> type!!.given }) }
         val all = types.flatMapTo(LinkedHashSet()) { if (it!!.type == Type.UNION) it.union else setOf(it.type) }
         return when {
-            all.size == 1 -> Planned(all.single())
+            all.size == 1 -> Planned(all.single(), given = types.any { it!!.given })
             Type.NUMBER in all -> null
-            else -> union(all)
+            else -> union(all).copy(given = types.any { it!!.given })
         }
     }
 
