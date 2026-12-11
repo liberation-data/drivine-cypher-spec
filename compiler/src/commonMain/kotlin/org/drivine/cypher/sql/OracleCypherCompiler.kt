@@ -269,8 +269,8 @@ class OracleCypherCompiler(
 
     /**
      * One `DECODE` of the kind, not an `IN` list: in a key a statement groups and sorts by, as `me.born + you.born + count(*)`'s,
-     * Oracle 23's `IN` of [typeOf] at each `+` ran out of PGA (ORA-04036), where one comparison did not (#665). Null where
-     * [typeOf] is gives false, not null, which a test of a condition reads alike.
+     * Oracle 23's `IN` of [typeOf] at each `+` ran out of PGA (ORA-04036), where one comparison did not (#665). A null
+     * [typeOf] gives false, not null, which a test of a condition reads alike.
      */
     override fun typeIn(json: String, kinds: List<String>) = "DECODE(${typeOf(json)}, ${kinds.joinToString { "'$it', 1" }}, 0) = 1"
 
