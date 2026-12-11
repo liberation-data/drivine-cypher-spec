@@ -1225,9 +1225,17 @@ cases:
       - note: "A null read by a key worked out at run time is null, whatever the key's kind."
         cypher: "OPTIONAL MATCH (x:Nobody) UNWIND [0, 'a'] AS k RETURN x[k]"
         rows: [null, null]
-      - note: "An item taken out of another value is read with no test of its kind as the statement runs: testing it at each level of a list of lists made the statement grow faster than its depth. A map so taken and read by a number is null here, where Neo4j fails; Oracle's JSON path reads a map as a list of one, and is left out."
-        only: [postgres, sqlite]
+      - note: "An item taken out of another value is read with no test of its kind as the statement runs: testing it at each level of a list of lists made the statement grow faster than its depth. A map so taken and read by a number is null here, where Neo4j fails. Oracle reads such an item only where it is a list, as its lax JSON path reads a map as a list of one, and gave the map itself (drivine4j#698)."
+        only: [sql]
         cypher: "UNWIND [0, 1] AS i WITH [{a: 1}, [5, 6]] AS l, i RETURN l[i][0]"
+        rows: [null, 5]
+      - note: "So is one read by a number the row gives."
+        only: [sql]
+        cypher: "UNWIND [0, 1] AS i WITH [{a: 1}, [5, 6]] AS l, i RETURN l[i][i]"
+        rows: [null, 6]
+      - note: "So is a text so taken, where Oracle's lax JSON path gave the text itself. Postgres still gives the text (liberation-data/drivine-cypher-spec#644)."
+        only: [oracle, sqlite]
+        cypher: "UNWIND [0, 1] AS i WITH ['ab', [5, 6]] AS l, i RETURN l[i][0]"
         rows: [null, 5]
 
   - name: "The empty text searched for and measured"
