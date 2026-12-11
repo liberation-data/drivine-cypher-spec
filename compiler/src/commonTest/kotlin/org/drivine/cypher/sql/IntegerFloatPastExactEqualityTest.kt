@@ -122,8 +122,21 @@ class IntegerFloatPastExactEqualityTest {
         for (ks in listOf(listOf(9.223372036854775808E18), listOf(1L, Long.MAX_VALUE), listOf("a", 9.223372036854775808E18))) {
             assertTrue(compiled("UNWIND \$ks AS k MATCH (n:T {k: k}) RETURN n", ks).contains(other), "$ks")
         }
-        // A value the statement works out as it runs may be either.
+        // A value the statement works out as it runs may be either, and so may an item of a list it doesn't give.
         assertTrue(compiled("UNWIND \$ks AS k MATCH (n:T {k: k + 0}) RETURN n", listOf(1L)).contains(other))
+        assertTrue(compiled("UNWIND range(1, 3) AS k MATCH (n:T {k: k}) RETURN n").contains(other))
+        // Either, given as a float or written as a literal, read through a `WITH`, at a key of a map, or in a list (#676).
+        for ((cypher, ks) in listOf(
+            "UNWIND \$ks AS k MATCH (n:T {k: k}) RETURN n" to listOf(9.223372E18f),
+            "UNWIND [1, 9223372036854775807.0] AS k MATCH (n:T {k: k}) RETURN n" to listOf(1L),
+            "UNWIND [9223372036854775807] AS k MATCH (n:T {k: k}) RETURN n" to listOf(1L),
+            "UNWIND \$ks AS k WITH k AS r MATCH (n:T {k: r}) RETURN n" to listOf(Long.MAX_VALUE),
+            "UNWIND \$ks AS row WITH row MATCH (a:T {k: row.a.b}) MATCH (b:T {k: row.c}) RETURN a, b" to
+                listOf(mapOf("a" to mapOf("b" to Long.MAX_VALUE), "c" to "x")),
+            "UNWIND \$ks AS k MATCH (n:T {k: k}) RETURN n" to listOf(listOf(Long.MAX_VALUE)),
+        )) {
+            assertTrue(compiled(cypher, ks).contains(other), "$cypher $ks")
+        }
     }
 
     /**
@@ -143,6 +156,7 @@ class IntegerFloatPastExactEqualityTest {
         for (cypher in listOf(
             "UNWIND \$rows AS row MATCH (a:T {k: row.s}) RETURN a",
             "UNWIND \$rows AS row MATCH (a:T {k: row.s}) MATCH (b:T {k: row.d}) RETURN a, b",
+            "UNWIND \$rows AS row WITH row AS r MATCH (a:T {k: r.s}) MATCH (b:T {k: r.d}) RETURN a, b",
             "UNWIND [1, 2.5, 'x'] AS k MATCH (a:T {k: k}) RETURN a",
         )) {
             val sql = compiled(cypher, rows)

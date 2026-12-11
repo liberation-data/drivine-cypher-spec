@@ -9699,7 +9699,7 @@ abstract class SqlCypherCompiler(
         /**
          * The list each item an `UNWIND` reads is taken from, by the item's SQL, where the statement gives the whole of it: a
          * parameter, or a list it writes out of literals, maps, lists and parameters, as APOC's export writes its rows. What
-         * [givenRowsScalar] reads.
+         * [givenRowsScalar] and [givenRowsPairless] read.
          */
         private val unwoundGiven = mutableMapOf<String, JsonNode>()
 
@@ -9728,12 +9728,19 @@ abstract class SqlCypherCompiler(
          * Oracle. Its index test then takes the item's own key alone. A test of either of two keys of a value the row holds,
          * `IN (key, other key)`, is one Oracle reads no index by where a statement finds two nodes for each row: it joins every
          * node of the label to the rows instead (drivine-cypher-spec#676). A whole number past a long, which no long holds, is
-         * taken to be such a number.
+         * taken to be such a number, and so is a list or a map that holds one at any depth: Oracle's lax path may read a list
+         * of one item as that item.
          */
         private fun givenRowsPairless(expression: Expression, scope: Map<String, Value>): Boolean =
-            givenRows(expression, scope)?.none {
-                it is BigIntegerNode || it is LongNode && !indexHolds(it.value) || it != null && it.isNumber && !it.isIntegralNumber && !indexHolds(it.doubleValue())
-            } == true
+            givenRows(expression, scope)?.none { it != null && keyedApart(it) } == true
+
+        /** Whether [node] is, or holds at any depth, a number the store's index keys apart from one equal to it: see [givenRowsPairless]. */
+        private fun keyedApart(node: JsonNode): Boolean = when {
+            node.isContainerNode -> node.any(::keyedApart)
+            node is BigIntegerNode -> true
+            node is LongNode -> !indexHolds(node.value)
+            else -> node.isNumber && !node.isIntegralNumber && !indexHolds(node.doubleValue())
+        }
 
         /**
          * The value [expression] gives for each item of a list the statement gives ([unwoundGiven]), where it is such an item or a
