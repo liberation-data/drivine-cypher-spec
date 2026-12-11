@@ -8370,11 +8370,14 @@ abstract class SqlCypherCompiler(
          * there too, both of kinds left open ([truthRead]'s): `n.flag + n.count`. Neo4j fails it as it runs where the other is a
          * number, a truth value, a map or a temporal value, where the SQL gave null and a SET removed the property
          * (liberation-data/drivine-cypher-spec#669); a text or a list it puts the truth value together with. [temporalRefused] tests
-         * such a side where the other is none of those as the row has it: null in a statement that only reads, and in one that
-         * writes it fails the statement. A side [truths] marks already, beside a number, is not marked again.
+         * such a side where the other is none of those as the row has it, in a statement that writes alone, where it fails the
+         * statement: in one that only reads, the sum is null as it was. A side [truths] marks already, beside a number, is not marked again.
          */
         private fun truthBesideRead(binary: Expression.Binary, left: Value, right: Value, scope: Map<String, Value>, truths: List<Boolean>): List<Boolean> {
-            if (binary.operator != Operator.ADD) return listOf(false, false)
+            // Only where the statement writes: where it only reads, the test gives null, as the sum it guards already did, and a
+            // sum of two values read, grouped and sorted by (`me.born + you.born + count(*)`), ran Oracle out of PGA (ORA-04036)
+            // with it.
+            if (binary.operator != Operator.ADD || !checking) return listOf(false, false)
             val open = listOf(openKind(left, binary.left, scope), openKind(right, binary.right, scope))
             return listOf(open[0] && open[1] && !truths[0], open[1] && open[0] && !truths[1])
         }
