@@ -133,6 +133,17 @@ class NumberFunctionOfPlannedTypeTest {
         assertRefused("abs() takes a number, not a date, as in Neo4j.", "RETURN abs(duration('P1D') + date())")
         assertRefused("abs() takes a number, not a duration, as in Neo4j.", "RETURN abs(n.x * duration('P1D'))")
         assertRefused("abs() takes a number, not a truth value, as in Neo4j.", "WITH \$f AS b RETURN abs(b)", "RETURN abs(any(x IN [1] WHERE true))")
+        assertRefused(
+            "abs() takes a number, not a text, as in Neo4j.",
+            "RETURN abs(rtrim('a'))", "RETURN abs(max('a'))", "WITH 'a' AS s CALL (*) { RETURN abs(s) AS v } RETURN v",
+            "WITH 'a' AS s CALL { WITH s RETURN abs(s) AS v } RETURN v",
+        )
+        assertRefused("abs() takes a number, not a truth value, as in Neo4j.", "RETURN abs(toBooleanOrNull('true'))", "RETURN abs(isNaN(1))")
+        assertRefused("abs() takes a number, not a datetime, a text or a list, as in Neo4j.", "RETURN abs(datetime() + n.x)")
+        assertRefused("abs() takes a number, not a date, a text or a list, as in Neo4j.", "RETURN abs(n.x + date())")
+        assertRefused("abs() takes a number, not a relationship, as in Neo4j.", "MATCH p = ()-->() RETURN abs(head(relationships(p)))")
+        assertRefused("abs() takes a number, not a truth value or a text, as in Neo4j.", "RETURN abs(CASE WHEN n.x THEN true ELSE 'a' END)")
+        assertRefused("abs() takes a number, not a date, as in Neo4j.", "RETURN abs(date.truncate('month', date()))")
     }
 
     @Test
