@@ -2413,11 +2413,12 @@ abstract class SqlCypherCompiler(
                 fun toInfinity(positive: String, negative: String) = "CASE $ny WHEN 'Infinity' THEN $positive ELSE $negative END"
                 // Past 2^53 a whole number read as a double, as Java's pow reads it, is even, though the integer, read exactly here, is odd.
                 val odd = "$exponent > -9007199254740992 AND $exponent < 9007199254740992 AND ABS($exponent - 2 * FLOOR($exponent / 2)) = 1"
+                // No ABS() of the base: SQLite's fails of the least integer, -2^63, as an integer overflow.
                 "CASE WHEN ($nx IS NULL AND $ny IS NULL) OR ($nx IS NULL AND $base IS NULL) OR ($ny IS NULL AND $exponent IS NULL) " +
                     "THEN ${finite(a, b)} WHEN $ny IS NULL AND $exponent = 0 THEN ${floatJson(1.0)} " +
                     "WHEN $nx = 'NaN' OR $ny = 'NaN' THEN ${floatJson(Double.NaN)} " +
-                    "WHEN $ny IS NOT NULL THEN CASE WHEN $nx IS NOT NULL OR ABS($base) > 1 THEN ${toInfinity(infinity, zero)} " +
-                    "WHEN ABS($base) = 1 THEN ${floatJson(Double.NaN)} ELSE ${toInfinity(zero, infinity)} END " +
+                    "WHEN $ny IS NOT NULL THEN CASE WHEN $nx IS NOT NULL OR $base > 1 OR $base < -1 THEN ${toInfinity(infinity, zero)} " +
+                    "WHEN $base IN (1, -1) THEN ${floatJson(Double.NaN)} ELSE ${toInfinity(zero, infinity)} END " +
                     "WHEN $nx = 'Infinity' THEN CASE WHEN $exponent > 0 THEN $infinity ELSE $zero END " +
                     "WHEN $exponent > 0 THEN CASE WHEN $odd THEN ${floatJson(Double.NEGATIVE_INFINITY)} ELSE $infinity END " +
                     "ELSE CASE WHEN $odd THEN ${floatJson(-0.0)} ELSE $zero END END"

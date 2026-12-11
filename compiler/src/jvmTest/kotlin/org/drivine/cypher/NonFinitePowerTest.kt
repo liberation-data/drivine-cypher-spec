@@ -51,6 +51,16 @@ class NonFinitePowerTest {
     }
 
     @Test
+    fun `a write of NaN worked out by a power of a stored infinity is refused, and of an infinity stored`() {
+        SqliteStore().use { store ->
+            store.run("CREATE (:W {b: \$i})", mapOf("i" to Double.POSITIVE_INFINITY))
+            // SQLite's JSON holds no NaN, so a SET of it fails as it runs, rather than store another value.
+            assertTrue("works out NaN" in store.run("MATCH (n:W) SET n.y = 1 ^ n.b"))
+            assertEquals("[[null,9e999]]", store.run("MATCH (n:W) SET n.z = n.b ^ 2 RETURN [n.y, n.z]"))
+        }
+    }
+
+    @Test
     fun `an infinity to a whole number past 2^53 is to an even one, as the double it is read as`() {
         // 2^53 + 1, odd as an integer, is 2^53 as a double, as Java's pow reads it: so -∞ to it is +∞, as to any double past 2^53.
         assertEquals(
@@ -58,6 +68,18 @@ class NonFinitePowerTest {
             run(
                 "RETURN [\$m ^ 9007199254740993, \$m ^ \$p, \$m ^ 1e300, \$m ^ 9007199254740991, \$m ^ 3, \$m ^ \$q]",
                 mapOf("m" to Double.NEGATIVE_INFINITY, "p" to 9007199254740993L, "q" to Long.MIN_VALUE),
+            ),
+        )
+    }
+
+    @Test
+    fun `the least integer and the greatest to an infinity are Java's`() {
+        // ABS() of -2^63 overflows on SQLite: the base is compared with 1 and -1 instead.
+        assertEquals(
+            "[[9e999,0.0,9e999,0.0,$nan]]",
+            run(
+                "RETURN [\$l ^ \$i, \$l ^ \$n, \$g ^ \$i, \$g ^ \$n, \$o ^ \$i]",
+                mapOf("l" to Long.MIN_VALUE, "g" to Long.MAX_VALUE, "o" to -1L, "i" to Double.POSITIVE_INFINITY, "n" to Double.NEGATIVE_INFINITY),
             ),
         )
     }
