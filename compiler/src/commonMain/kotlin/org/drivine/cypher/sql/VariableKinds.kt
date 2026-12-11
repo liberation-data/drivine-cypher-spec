@@ -1188,7 +1188,8 @@ internal class VariableKinds(
      * A function of a value whose kind it does not take, as Neo4j refuses it: `size()` of a path, `size()` of a pattern,
      * `size((a)-->())` (Neo4j's 42I52), and `size()` of a map written, `{a: 1}` or `n {.a}`, of a variable a `WITH` binds to
      * one, a map projection, or of one an `UNWIND` gives of a list written of maps, and `size()` of a node or a relationship (Neo4j's 22G03,
-     * drivine-cypher-spec#364; the SQL stores gave null). Read after its arguments, so a pattern there that
+     * drivine-cypher-spec#364; the SQL stores gave null), and a function of numbers of a value Neo4j types as no number
+     * ([numbers], #632). Read after its arguments, so a pattern there that
      * names a new variable is refused for that first, as Neo4j does.
      */
     private fun function(function: Expression.Function, scope: Scope) {
@@ -1280,7 +1281,8 @@ internal class VariableKinds(
         is Expression.MapProjection -> Planned(Type.MAP)
         is Expression.ListComprehension -> Planned(
             Type.LIST,
-            expression.projection?.let { planned(it, scope.binding(expression.variable, itemOf(expression.list, scope))) } ?: itemOf(expression.list, scope),
+            // Of its projection's type, any value too, where it has one, and else of its list's items.
+            if (expression.projection != null) planned(expression.projection, scope.binding(expression.variable, itemOf(expression.list, scope))) else itemOf(expression.list, scope),
         )
         is Expression.PatternComprehension -> Planned(Type.LIST)
         is Expression.Slice -> planned(expression.subject, scope)?.takeIf { it.type == Type.LIST }
@@ -1329,11 +1331,18 @@ internal class VariableKinds(
 
     /**
      * The type of the items of a list written of values of [types], as Neo4j types it: the one type they share, but a map of no
-     * type of its entries, and none where they are of several (`['a', true][0]` is any value), as `abs([{a: 'x'}][0].a)` and
-     * `abs(['a', true][0])` run on Neo4j, where `abs(collect({a: 'x'})[0].a)` is refused (measured).
+     * type of its entries, at any depth, and none where they are of several (`['a', true][0]` is any value), as
+     * `abs([{a: 'x'}][0].a)`, `abs([collect({a: 'x'})][0][0].a)` and `abs(['a', true][0])` run on Neo4j, where
+     * `abs(collect({a: 'x'})[0].a)` and `abs([['a']][0][0])` are refused (measured).
      */
-    private fun items(types: List<Planned?>): Planned? =
-        joined(types.map { type -> type?.takeIf { it.type == Type.MAP }?.let { Planned(Type.MAP) } ?: type })?.takeIf { it.type != Type.UNION }
+    private fun items(types: List<Planned?>): Planned? = joined(types.map { it?.let(::entriesDropped) })?.takeIf { it.type != Type.UNION }
+
+    /** [type] with a map's entries dropped, of it and of a list's items at any depth: see [items]. */
+    private fun entriesDropped(type: Planned): Planned = when (type.type) {
+        Type.MAP -> Planned(Type.MAP)
+        Type.LIST -> Planned(Type.LIST, type.item?.let(::entriesDropped))
+        else -> type
+    }
 
     /** A [Type.UNION] of [types], none a number. */
     private fun union(types: Set<Type>) = Planned(Type.UNION, union = types)
