@@ -143,6 +143,9 @@ class OracleTextFloatTest {
             "WITH \$v AS v RETURN toFloat(v)" to mapOf("v" to null), "UNWIND ['1', 2] AS v RETURN toFloat(v)" to emptyMap(),
             "WITH \$l AS l RETURN toFloat(l[0])" to mapOf("l" to listOf("1_000")),
             "CALL { RETURN \$i AS v UNION RETURN \$s AS v } RETURN toFloat(v)" to mapOf("i" to 3L, "s" to "1_000"),
+            // A number's toFloat beside a text's: the text's still tells the store.
+            "RETURN toFloat(\$i) AS a, toFloat(\$s) AS b" to mapOf("i" to 3L, "s" to "1_000"),
+            "RETURN toFloat(\$s) AS b, toFloat(\$i) AS a" to mapOf("i" to 3L, "s" to "1_000"),
         )) {
             val (sql, told) = compiled(cypher, parameters)
             assertTrue("g_text_float" in sql, "$cypher: $sql")
