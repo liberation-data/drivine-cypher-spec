@@ -290,6 +290,15 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     override fun propertyOf(json: String, key: String) = "($json -> ${literal(key)})"
 
+    /**
+     * A pattern's sources listed in its walk's order, `n1, e1, n2, e2, …`, not every node before the relationships: past
+     * `join_collapse_limit` (8) relations Postgres keeps the order written, and a walk of four hops, nine relations, then had
+     * its last node scanned whole beside the walk so far and hashed with it, a count spilling until the disk was full, where
+     * three hops took 0.16 ms (#629). Listed so, the order Postgres keeps is the walk's, each node joined by its key once the
+     * relationship that reaches it is.
+     */
+    override val joinsInWalkOrder = true
+
     override fun element(json: String, index: String) = "($json -> CAST($index #>> '{}' AS int))"
 
     override fun keyed(json: String, key: String) = "$json -> ${escapedKey("($key #>> '{}')")}"
