@@ -370,8 +370,8 @@ class CompileJsonTest {
                 "{\"settings\": {\"other\": 1}}" to "give no other",
                 "{\"settings\": 3}" to "settings are a JSON object",
                 "{\"settings\": null}" to "settings are a JSON object",
-                "{\"settings\": {}, \"cypher\": \"RETURN 1\"}" to "one of cypher, search, searchIndex, vector, settings, fragment, read, temporalKey, layout, expand, write, rewrite, repairRow, storeStatements, schemaPlan, idSql, migrate and bulkStatements",
-                "{\"settings\": {}, \"search\": {}}" to "one of cypher, search, searchIndex, vector, settings, fragment, read, temporalKey, layout, expand, write, rewrite, repairRow, storeStatements, schemaPlan, idSql, migrate and bulkStatements",
+                "{\"settings\": {}, \"cypher\": \"RETURN 1\"}" to "one of cypher, search, searchIndex, vector, settings, fragment, read, temporalKey, layout, expand, write, rewrite, repairRow, storeStatements, schemaPlan, idSql, migrate, repair and bulkStatements",
+                "{\"settings\": {}, \"search\": {}}" to "one of cypher, search, searchIndex, vector, settings, fragment, read, temporalKey, layout, expand, write, rewrite, repairRow, storeStatements, schemaPlan, idSql, migrate, repair and bulkStatements",
             )) {
                 val answer = CompileJson.compile(request)
                 assertTrue(answer.startsWith("{\"error\":") && error in answer, "$request: $answer")

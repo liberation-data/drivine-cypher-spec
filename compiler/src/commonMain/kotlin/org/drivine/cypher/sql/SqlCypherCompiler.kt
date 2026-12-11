@@ -670,7 +670,10 @@ abstract class SqlCypherCompiler(
 
     private fun compiled(query: Query, parameters: Map<String, Any?>): CompiledCypher {
         // A variable used as two kinds, or made where it is bound already, is refused for that, before what is not compiled yet.
-        val inaccessible = VariableKinds({ contains(it, ::isAggregate) }, { parameters[it] is String }, { noMapGiven(parameters, it) }).check(query) ?: return checked(query, parameters)
+        val inaccessible = VariableKinds(
+            { contains(it, ::isAggregate) }, { parameters[it] is String }, { noMapGiven(parameters, it) }, { parameters[it] },
+            { it.name.lowercase() in NUMBER_ARGUMENTS }, { TEMPORAL_NOUNS.getValue(it).replaceFirstChar(Char::lowercase) },
+        ).check(query) ?: return checked(query, parameters)
         // One a CALL's brackets name that the projection that groups it can't read is refused after a variable not defined
         // anywhere, as Neo4j refuses them (its 42N62 before its 42N44), and before anything else (drivine4j#681).
         try {
@@ -10188,7 +10191,6 @@ abstract class SqlCypherCompiler(
         private fun numberArguments(function: Expression.Function, arguments: List<Value>) {
             val name = function.name.lowercase()
             if (name !in NUMBER_ARGUMENTS) return
-            val takes = if (name == "atan2" || name == "round" && arguments.size > 1) "numbers" else "a number"
             function.arguments.zip(arguments).take(2).forEach { (written, value) ->
                 val noun = when (value) {
                     is Value.Node -> "a node"
@@ -10205,7 +10207,7 @@ abstract class SqlCypherCompiler(
                         else -> givenKindOf(written, value)?.takeIf { it != Value.Known.INTEGER && it != Value.Known.FLOAT && neverNull(written) }?.noun
                     }
                 }
-                if (noun != null) throw CompilerException("${function.name}() takes $takes, not $noun, as in Neo4j.")
+                if (noun != null) throw VariableKinds.numberRefusal(function, noun)
             }
         }
 

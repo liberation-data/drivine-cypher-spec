@@ -128,7 +128,7 @@ class LayoutMigrator(private val ddl: SqlStoreDdl) {
             return run(judged.copy(phase = Phase.RESUME, locked = true), MigrationAction.Prepare, *underLock())
         }
         return when (verdict) {
-            StoreLayout.Verdict.Current -> MigrationStep.Done(state.report.ended(Status.CURRENT, "The graph is in store layout ${LayoutMigration.TO}: there is nothing to migrate."))
+            StoreLayout.Verdict.Current -> MigrationStep.Done(state.report.ended(Status.CURRENT, CURRENT_MESSAGE.replace("{graph}", ddl.name)))
             // A graph of this layout whose stamp a clear deleted (the verdict's row 12) holds values, of this layout.
             is StoreLayout.Verdict.Stamp ->
                 if (verdict.assign) MigrationStep.Done(state.report.ended(Status.CURRENT,
@@ -411,6 +411,12 @@ class LayoutMigrator(private val ddl: SqlStoreDdl) {
             "Another migration of the graph '{graph}' to store layout 2 finished meanwhile: the graph is migrated, and this one wrote nothing."
         const val CHECKPOINT = "checkpoint"
         const val KEPT = "kept:"
+        /**
+         * A graph of layout 2 has nothing to migrate, but a client of layout 1 may have written to it since its stamp, where
+         * no version gate refused it (SQLite, or a gate dropped): the repair re-encodes what it wrote, so the message names it.
+         */
+        const val CURRENT_MESSAGE = "The graph '{graph}' is in store layout 2: there is nothing to migrate. " +
+            "Values a client of layout 1 wrote to it since, where no version gate refused it, are re-encoded by a repair, which is safe to run at any time."
         const val IN_PROGRESS = "A migration of the graph is part way through: a dry run reads a graph that hasn't begun one. Resume the migration."
         const val SAMPLES = 5
 
@@ -506,6 +512,8 @@ enum class Status(val word: String) {
     DRY_RUN("dryRun"),
     COLLISIONS("collisions"),
     MIGRATED("migrated"),
+    /** A repair's end ([LayoutRepairer]): each row a client of layout 1 wrote to re-encoded. */
+    REPAIRED("repaired"),
     FAILED("failed"),
 }
 
@@ -619,7 +627,7 @@ data class Kept(val table: String, val id: Long, val labels: List<String>, val p
 /** A row a batch reads: see [MigrationStatements.readBatch]. */
 internal data class Row(val id: Long, val labels: List<String>, val props: String)
 
-private fun Any?.toRow(): Row {
+internal fun Any?.toRow(): Row {
     val row = map(this)
     val id = (row["id"] as? Number)?.toLong() ?: throw IllegalArgumentException("A batch's row gives its id as a number, not ${row["id"]}.")
     val labels = (row["labels"] as? List<*>)?.map { it as? String ?: throw IllegalArgumentException("A row's label is a text, not $it.") }
