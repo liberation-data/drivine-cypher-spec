@@ -159,11 +159,21 @@ class TemporalArithmeticOfKindTest {
             assertTrue(gave.startsWith("fails: "), "$e: $gave")
             assertEquals("[\"kept\"]", left, e)
         }
+        // Bound to a variable, by a WITH or a CALL's RETURN, of a UNION too, arithmetic of it is tested again.
+        for (cypher in listOf(
+            "MATCH (n:T) WITH n, n.vs + duration('P1D') AS x SET n.z = x - duration('P1D')",
+            "MATCH (n:T) CALL (n) { RETURN n.d - duration('P1D') AS x UNION RETURN n.vs + duration('P1D') AS x } SET n.z = x - duration('P1D')",
+        )) {
+            val (gave, left) = written(cypher)
+            assertTrue(gave.startsWith("fails: "), "$cypher: $gave")
+            assertEquals("[\"kept\"]", left, cypher)
+        }
         assertContains(written("MATCH (n:T) SET n.z = reduce(s = null, x IN [n.vs] | x + duration('P1D') - duration('P1D'))").first,
             "- takes a duration from a temporal value, as in Neo4j, not a text")
         assertContains(written("MATCH (n:T) SET n.x = n.d - duration('P1D') + duration('PT1H') - duration('P1D') + duration('P2D') RETURN n.x").first, "2020-01-02")
         assertContains(written("MATCH (n:T) SET n.x = n.du + duration('P1D') - duration('PT1H') + duration('P1D') RETURN n.x").first, "P3DT-1H")
         assertContains(written("MATCH (n:T) SET n.x = n.vs + duration('P1D') + duration('PT1H') RETURN n.x").first, "aP1DPT1H")
+        assertContains(written("MATCH (n:T) WITH n, n.d - duration('P1D') AS x SET n.x = x + duration('P1D') RETURN n.x").first, "2020-01-02")
     }
 
     @Test
