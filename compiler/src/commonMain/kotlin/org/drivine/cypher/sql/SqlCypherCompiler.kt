@@ -7662,6 +7662,39 @@ abstract class SqlCypherCompiler(
         }
 
         /**
+         * [sql], a `+` of [left] and [right], read [a] and [b], where the statement makes, writes or binds one a truth value or a map
+         * ([sumOfKind]'s kinds) and only the row tells the other's kind ([rowKind]): in a statement that writes, tested that the
+         * other is of a kind Neo4j puts together with it, as Neo4j fails another as it runs, where the SQL stores gave null and a
+         * SET removed the property (liberation-data/drivine-cypher-spec#671): a truth value with a text or a list (`true + n.vn`
+         * fails, `true + n.vs` is a text), a map with a map or a list (`n.vb + ${'$'}m` of a map fails). Null is null. Where it
+         * only reads, [sql] as it was (#453), so a read's SQL is as before. A side the statement knows is refused by [sumOfKind]
+         * when it compiles.
+         */
+        private fun sumTested(binary: Expression.Binary, left: Value, right: Value, a: String, b: String, scope: Map<String, Value>, sql: String): String {
+            if (!checking) return sql
+            fun known(value: Value, written: Expression): Value.Known? =
+                if (value is Value.Bool || truthTyped(value)) Value.Known.BOOLEAN else givenKind(written, scope) ?: typedKind(written, scope)
+            val sides = listOf(Triple(left, binary.left, a), Triple(right, binary.right, b))
+            for ((i, side) in sides.withIndex()) {
+                val kind = known(side.first, side.second)?.takeIf { it == Value.Known.BOOLEAN || it == Value.Known.MAP } ?: continue
+                val (value, written, y) = sides[1 - i]
+                val truth = kind == Value.Known.BOOLEAN
+                // What the kind given takes, which the row's value is tested against: a truth value a text or a list, a map a map or a list.
+                if (!rowKind(value, written, scope) { if (truth) it.isTextual || it.isArray else it.isArray || it is ObjectNode && !it.has(ValueLayout.KIND) }) continue
+                val wrong = if (truth) "${typeOf(y)} <> 'string' AND ${typeOf(y)} <> 'array'"
+                else "${typeOf(y)} <> 'array' AND (${typeOf(y)} <> 'object' OR ${tagKind(y)} IS NOT NULL)"
+                val test = truly("NOT ${isJsonNull(y)} AND $wrong")
+                val message = if (truth) SUM_OF_TRUTH else SUM_OF_MAP
+                return afterAggregate(listOf(written)) {
+                    kindTested(test, sql) {
+                        "CASE WHEN $test THEN ${failed(failureOf(message, "'a ' || ${kindNoun(y)}", y))} ELSE $sql END"
+                    }
+                }
+            }
+            return sql
+        }
+
+        /**
          * Refuses [binary], `*` or `/` of [left] and [right], where the statement makes a side a temporal value other than a
          * duration, as Neo4j refuses `date('2024-01-01') * 2` when it plans the statement (liberation-data/drivine-cypher-spec#345):
          * it gave null. A duration is scaled by a number ([temporalBinary]).
@@ -9175,7 +9208,7 @@ abstract class SqlCypherCompiler(
                         sharedSum(a, b) { (x, y) ->
                             val given = (givenLeft ?: MadeText.takeIf { textLeft }) to (givenRight ?: MadeText.takeIf { textRight })
                             temporalRefused(binary, left, right, x, y, truthsRead) { addTagged(x, left, y, right, textLeft, textRight) { p, q -> add(p, q, given, truths) } }
-                        },
+                        }.let { sum -> sumTested(binary, left, right, a, b, scope, sum) },
                         items = itemsOf(left)?.takeIf { it == itemsOf(right) }, anyTyped = itemAnyTyped(left) || itemAnyTyped(right), itemItems = itemItemsOf(left)?.takeIf { it == itemItemsOf(right) },
                         temporals = hasTemporals(left) || hasTemporals(right),
                         list = isList(left) || isList(right), itemLists = holdsLists(left) && (holdsLists(right) || !isList(right)),
@@ -11473,6 +11506,12 @@ abstract class SqlCypherCompiler(
 
         /** Why a pattern of `=~` worked out as the statement runs is refused where it writes a backreference: see [Patterns.refusal]. */
         const val COMPUTED_BACKREFERENCE = "A regular expression worked out as the statement runs writes a backreference, which the SQL stores answer as Java does only in a pattern the statement gives, written or bound:"
+
+        /** What a write fails with where a truth value the statement makes is put together with a value the row tells is no text or list (#671). */
+        const val SUM_OF_TRUTH = "+ of a truth value takes a text or a list, as in Neo4j, not"
+
+        /** What a write fails with where a map the statement makes is put together with a value the row tells is no map or list (#671). */
+        const val SUM_OF_MAP = "+ of a map takes a map or a list, as in Neo4j, not"
 
         /** Why `+`, `-`, `*` or `/` of a temporal value whose kind the statement doesn't know fails as it runs: see `temporalRefused`. */
         const val TEMPORAL_ARITHMETIC = "Arithmetic on a temporal value read from the store, of a kind the statement doesn't know, isn't compiled to SQL yet (drivine4j#418):"
