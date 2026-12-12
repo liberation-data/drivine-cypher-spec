@@ -244,7 +244,8 @@ fun interface CypherEncoder {
     /**
      * [value] as compact JSON text, as [CypherJson.writeValueAsString] writes it, or null: by default, as [tree] makes it.
      * Asked only of a whole value, not of one inside a container, and not where decimals are written plain, as Postgres
-     * writes its parameters: there [tree] is asked.
+     * writes its parameters: there [tree] is asked. Nor of a value the store layout holds otherwise than a host writes it,
+     * a temporal value, bytes or a 32-bit float, or a map or a list that holds one: each item of it is asked of [tree].
      */
     fun text(value: Any?): String? = null
 }
@@ -261,9 +262,9 @@ object CypherJson {
     fun valueToTree(value: Any?, encoder: CypherEncoder? = null): JsonNode {
         if (value is JsonNode) return value
         fun valueToTree(value: Any?) = valueToTree(value, encoder)
-        // A temporal value is its tag, a map's keys are escaped, and bytes are the list of their signed values, as the store
-        // layout holds them, whatever the host's encoder would write: a map or a list that holds any of them is walked here,
-        // each item asked of the encoder (see ValueLayout).
+        // A temporal value is its tag, a map's keys are escaped, bytes are the list of their signed values and a 32-bit float
+        // is its double, as the store layout holds them, whatever the host's encoder would write: a map or a list that holds
+        // any of them is walked here, each item asked of the encoder (see ValueLayout).
         temporalTag(value)?.let { return it }
         if (laidOut(value)) when (value) {
             is Map<*, *> -> return ObjectNode().apply { value.forEach { (k, v) -> set<JsonNode>(ValueLayout.escape(k.toString()), valueToTree(v)) } }
