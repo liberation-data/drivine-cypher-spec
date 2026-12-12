@@ -8417,7 +8417,11 @@ abstract class SqlCypherCompiler(
                 val known = if (kind == Temporal.DURATION) DURATION_MAP_FIELDS else if (dated) INSTANT_MAP_FIELDS + Temporals.CALENDAR_FIELDS else INSTANT_MAP_FIELDS
                 // A time of day has no date to give, as Neo4j has it.
                 if (kind.instant && !dated) fields.keys.firstOrNull { it in Temporals.CALENDAR_FIELDS }?.let { throw CompilerException("${function.name}() takes no field $it.") }
-                fields.keys.firstOrNull { it !in known }?.let { unsupported("${function.name}() of a map with $it") }
+                // Neo4j refuses `quarters` in a duration's map, though a duration has it as a field to read, and leaves it out where
+                // it is null, as any field (#533): the SQL stores took it as three months.
+                written.entries.firstOrNull { (key, value) -> kind == Temporal.DURATION && key == "quarters" && value != Expression.Literal(null) }
+                    ?.let { throw CompilerException(QUARTERS_REFUSED) }
+                fields.keys.firstOrNull { it !in known && !(kind == Temporal.DURATION && it == "quarters") }?.let { unsupported("${function.name}() of a map with $it") }
                 // A field of the time beside none of the one above it, as Neo4j refuses it (`{hour: 12, nanosecond: 1}`:
                 // "subsecond cannot be specified without minute"), where the stores made it with that one at 0 (#321).
                 if (kind.instant && kind != Temporal.DATE) timeFieldsInOrder(function.name, fields.keys)
@@ -11712,8 +11716,11 @@ abstract class SqlCypherCompiler(
         /** The fields a map makes a moment or a time of day of. */
         val INSTANT_MAP_FIELDS = setOf("year", "month", "day", "hour", "minute", "second", "millisecond", "microsecond", "nanosecond", "timezone")
 
-        /** The fields a map makes a duration of. */
-        val DURATION_MAP_FIELDS = Temporals.DURATION_FIELDS
+        /** The fields a map makes a duration of: not `quarters`, as Neo4j refuses it there ([QUARTERS_REFUSED], #533). */
+        val DURATION_MAP_FIELDS = Temporals.DURATION_MAP_FIELDS
+
+        /** Why a duration's map the statement writes with `quarters` is refused, as Neo4j refuses it (`Unknown field: quarters`, #533). */
+        const val QUARTERS_REFUSED = "duration() takes no field quarters, as in Neo4j: give three months for each, as in duration({months: 3})."
 
         /** The functions of a temporal kind that truncate a value to a unit. */
         val TEMPORAL_TRUNCATE = listOf("date", "localtime", "time", "localdatetime", "datetime").map { "$it.truncate" }
