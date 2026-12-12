@@ -60,6 +60,72 @@ class DeletedMadeRelationshipTest {
     }
 
     @Test
+    fun `a made relationship deleted then compared by WITH DISTINCT or a grouping runs where nothing reads it`() {
+        // As Neo4j runs them: the rows compare the relationship, which reads nothing of it (drivine-cypher-spec#692). One a MERGE
+        // made on a row and found on the next is two rows or groups here, as its mark differs on each, until #640 compares it once.
+        for ((cypher, rows) in listOf(
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN count(*)" to "[1]",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH r, count(*) AS c RETURN c" to "[1]",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH r RETURN count(*)" to "[1]",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN [r IS NULL, elementId(r) IS NULL]" to "[[false,false]]",
+            // A write after the DELETE carries its type in the row, which reads nothing of it either.
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r SET a.x = 1 WITH DISTINCT r RETURN count(*)" to "[1]",
+            // Numbered, ordered or grouped DISTINCTs, a count of distinct ones, and one made in a CALL, compare it too.
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r LIMIT 1 RETURN count(*)" to "[1]",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r, 1 AS o ORDER BY o RETURN count(*)" to "[1]",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r, count(*) AS c RETURN c" to "[1]",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r RETURN count(DISTINCT r)" to "[1]",
+            "MATCH (a:A) CALL (a) { CREATE (a)-[r:T]->(a) DELETE r RETURN r } WITH DISTINCT r RETURN count(*)" to "[1]",
+            "MATCH (a:A) CALL (a) { CREATE (a)-[r:T]->(a) RETURN r } DELETE r WITH r, count(*) AS c RETURN c" to "[1]",
+        )) assertEquals("$rows to [1]", run(cypher).let { (given, left) -> "$given to $left" }, cypher)
+        // Its type and its properties still fail once read, after the rows are compared.
+        for (cypher in listOf(
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN type(r)",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH r, count(*) AS c RETURN type(r)",
+            "MATCH (a:A) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN type(r)",
+            "MATCH (a:A) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) DELETE r WITH r, count(*) AS c RETURN type(r)",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN properties(r)",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN type(r) AS t, count(*) AS c",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN keys(r)",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN r.p",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH r, count(*) AS c RETURN r['p']",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN 1 AS o ORDER BY type(r)",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r WITH r WHERE type(r) = 'T' RETURN count(*)",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH r, count(*) AS c RETURN CASE WHEN type(r) = 'T' THEN 1 ELSE 2 END",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r CALL (r) { RETURN type(r) AS t } RETURN t",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r SET a.x = 1 WITH DISTINCT r RETURN type(r)",
+        )) {
+            val (given, left) = run(cypher)
+            assertContains(given, deleted, message = cypher)
+            assertEquals("[1]", left, cypher)
+        }
+        // Given whole, as a library's typed results tag it with its type, it fails too.
+        for (cypher in listOf(
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN r",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH r, count(*) AS c RETURN r",
+        )) assertContains(SqliteStore().use { store -> store.run("CREATE (a:A)-[:K]->(a)"); store.run(cypher, typed = true) }, deleted, message = cypher)
+        // One the statement found keeps its type, compared after the DELETE too (#427).
+        assertEquals("[[\"K\",1]] to [0]", run("MATCH (a:A)-[r:K]->() DELETE r WITH r, count(*) AS c RETURN [type(r), c]").let { (given, left) -> "$given to $left" })
+    }
+
+    @Test
+    fun `each store keeps the failure of a deleted made relationship's type out of the rows it compares`() {
+        // The type is read where type() reads it, past the DISTINCT or the GROUP BY, not in their select list (drivine-cypher-spec#692).
+        for (compiler in listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g"))) {
+            for (cypher in listOf(
+                "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN count(*)",
+                "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH r, count(*) AS c RETURN c",
+                "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r LIMIT 1 RETURN count(*)",
+                "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r, 1 AS o ORDER BY o RETURN count(*)",
+                "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r, count(*) AS c RETURN c",
+                "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r RETURN count(DISTINCT r)",
+                "MATCH (a:A) CALL (a) { CREATE (a)-[r:T]->(a) DELETE r RETURN r } WITH DISTINCT r RETURN count(*)",
+            )) assertFalse(compiler.compile(cypher).sql.contains(deleted), "${compiler::class.simpleName}: $cypher")
+            assertContains(compiler.compile("MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN type(r)").sql, deleted, message = compiler::class.simpleName)
+        }
+    }
+
+    @Test
     fun `a statement that deletes and holds no types marks nothing`() {
         for (cypher in listOf("MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r", "MATCH (a:A) MERGE (a)-[r:T]->(a) WITH a, r DELETE r SET a.x = 1")) {
             for (compiler in listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g"))) {
