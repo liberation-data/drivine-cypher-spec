@@ -1,0 +1,88 @@
+package org.drivine.cypher
+
+import org.drivine.cypher.sql.OracleCypherCompiler
+import org.drivine.cypher.sql.PostgresCypherCompiler
+import org.drivine.cypher.sql.SqliteCypherCompiler
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * drivine-cypher-spec#686: a term that reads an aggregate in a subquery its SQL holds, an `IN`'s search of its list or
+ * `keys()`'s read of a map's keys, failed on SQLite as a misuse of the aggregate, and on Postgres where the aggregate was
+ * `count(*)`, which a subquery takes as its own. The aggregates are worked out first, in a query of their own, and the term
+ * reads their columns, as it did where a long aggregate was bound. This runs each shape on SQLite in memory, with what Neo4j
+ * gives, and checks that Postgres and Oracle read no aggregate in such a subquery.
+ */
+class SqliteAggregateInSubqueryTest {
+
+    private fun store() = SqliteStore().also {
+        it.rows("CREATE (:T {vs: 'a', vn: 3})")
+        it.rows("CREATE (:G {k: 1}), (:G {k: 1}), (:G {k: 2})")
+    }
+
+    @Test
+    fun `an IN whose left side reads an aggregate gives Cypher's three-valued answer`() = store().use { store ->
+        assertEquals("[false]", store.run("MATCH (n:T) RETURN collect(n.vs)[0] IN [1]"))
+        assertEquals("[false]", store.run("MATCH (n:T) RETURN collect(n.vs)[0] IN [1, 2]"))
+        assertEquals("[false]", store.run("MATCH (n:T) RETURN collect(n.vs)[0] IN \$l", mapOf("l" to listOf(1))))
+        assertEquals("[true]", store.run("MATCH (n:T) RETURN collect(n.vs)[0] IN \$l", mapOf("l" to listOf("a"))))
+        assertEquals("[true]", store.run("MATCH (n:T) RETURN collect(n.vs)[0] IN ['a', 1]"))
+        assertEquals("[null]", store.run("MATCH (n:T) RETURN collect(n.vs)[0] IN [1, null]"))
+        assertEquals("[true]", store.run("MATCH (n:T) RETURN count(*) IN [1]"))
+        assertEquals("[null]", store.run("MATCH (n:T) RETURN count(*) IN [2, null]"))
+        assertEquals("[true]", store.run("MATCH (n:T) RETURN collect(n.vn)[0] IN [3]"))
+        // Over no rows: collect() is [], its first item null, and null IN a list that isn't empty is null; count(*) is 0.
+        assertEquals("[null]", store.run("MATCH (n:U) RETURN collect(n.vs)[0] IN [1]"))
+        assertEquals("[true]", store.run("MATCH (n:U) RETURN count(*) IN [0]"))
+    }
+
+    @Test
+    fun `keys() and labels() of a value worked out of an aggregate read it`() = store().use { store ->
+        assertEquals("[[\"a\"]]", store.run("MATCH (n:T) RETURN keys(collect({a: n.vn})[0])"))
+        assertEquals("[[\"a\"]]", store.run("MATCH (n:T) RETURN keys({a: count(*)})"))
+        assertEquals("[[\"vn\",\"vs\"]]", store.run("MATCH (n:T) RETURN keys(collect(n)[0])"))
+        assertEquals("[[\"T\"]]", store.run("MATCH (n:T) RETURN labels(collect(n)[0])"))
+        // keys() of a number fails, as in Neo4j, not as a misuse of the aggregate.
+        assertTrue(store.run("MATCH (n:T) RETURN keys(collect(n.vn)[0])").contains("keys() takes a map, a node or a relationship, as in Neo4j, not a number"))
+    }
+
+    @Test
+    fun `such a term in a CASE, a WITH, beside a key and in an ORDER BY reads the aggregate of its group`() = store().use { store ->
+        assertEquals("[\"y\"]", store.run("MATCH (n:T) RETURN CASE WHEN count(*) IN [1] THEN 'y' ELSE 'n' END"))
+        assertEquals("[false]", store.run("MATCH (n:T) WITH collect(n.vs)[0] IN [1] AS b RETURN b"))
+        assertEquals("[[\"a\",true]]", store.run("MATCH (n:T) RETURN n.vs, collect(n.vn)[0] IN [3]"))
+        assertEquals("[[1,true], [2,false]]", store.run("MATCH (n:G) RETURN n.k AS k, count(*) IN [2] AS b ORDER BY k"))
+        assertEquals("[[1,[\"k\"]], [2,[\"k\"]]]", store.run("MATCH (n:G) RETURN n.k AS k, keys(collect(n {.k})[0]) AS b ORDER BY k"))
+        assertEquals("[[2,1], [1,2]]", store.run("MATCH (n:G) RETURN n.k AS k, count(*) AS c ORDER BY count(*) IN [2], k"))
+    }
+
+    @Test
+    fun `a term that reads its aggregate outside any subquery runs as it did`() = store().use { store ->
+        assertEquals("[[\"a\"]]", store.run("MATCH (n:T) RETURN collect(n.vs)[0..1]"))
+        assertEquals("[true]", store.run("MATCH (n:T) RETURN 3 IN collect(n.vn)"))
+        assertEquals("[\"y\"]", store.run("MATCH (n:T) RETURN CASE count(*) WHEN 1 THEN 'y' ELSE 'n' END"))
+        assertEquals("[\"ab\"]", store.run("MATCH (n:T) RETURN collect(n.vs)[0] + 'b'"))
+        assertEquals("[1]", store.run("MATCH (n:T) RETURN size(collect(n.vs))"))
+        // Its SQL is as it was: no query of its own works the aggregate out first.
+        val sql = SqliteCypherCompiler("g").compile("MATCH (n:T) RETURN size(collect(n.vs))").sql
+        assertEquals(1, Regex("""\bFROM \(""").findAll(sql).count(), sql)
+    }
+
+    @Test
+    fun `Postgres and Oracle read no aggregate in the subquery of an IN or of keys()`() {
+        val inSubquery = Regex("""\(SELECT\b[^\n]*(count\(\*\)|\bjson_agg\()""")
+        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g")).forEach { compiler ->
+            listOf(
+                "MATCH (n:T) RETURN count(*) IN [1]",
+                "MATCH (n:T) RETURN keys({a: count(*)})",
+                "MATCH (n:T) RETURN collect(n.vs)[0] IN [1]",
+                "MATCH (n:G) RETURN n.k AS k, count(*) IN [2] AS b ORDER BY k",
+            ).forEach { cypher ->
+                val sql = compiler.compile(cypher).sql
+                assertFalse(inSubquery.containsMatchIn(sql), "${compiler::class.simpleName}: $cypher\n$sql")
+            }
+        }
+    }
+}

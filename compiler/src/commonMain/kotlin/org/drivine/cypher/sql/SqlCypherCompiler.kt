@@ -6010,6 +6010,45 @@ abstract class SqlCypherCompiler(
         }
 
         /**
+         * Whether [term], an item or an order term that holds an aggregate and is none itself, reads one of its aggregates in a
+         * subquery of the SQL it compiles to, or in a function it declares: an `IN`'s search of its list, `keys()`'s read of a
+         * map's keys, a comprehension's body, a `reduce`'s step. No store works out an aggregate there over the group the query
+         * that holds it reads: SQLite refuses it ("misuse of aggregate function"), Postgres refuses `count(*)` in a subquery's
+         * WHERE, and Oracle's declared function counts its own one row (drivine-cypher-spec#686). [aggregatesFirst] then works
+         * the aggregates out first, and the term reads each one's column, as it does already where [bindsOverAggregates] would
+         * bind a long aggregate in a subquery. Each aggregate is compiled as `project` compiles it, and the term over them with
+         * nothing bound ([aggregating]), each aggregate read as a column of its own name, which the SQL is searched for. Compiled
+         * only to see, as [binds] is; an order term reads each item it names, in [named], as [bindsOverAggregates] reads it.
+         */
+        private fun readsAggregateInSubquery(term: Expression, select: Select, named: Map<String, Expression> = emptyMap()): Boolean {
+            if (isAggregate(term) || !contains(term, ::isAggregate)) return false
+            var read = false
+            binds {
+                runCatching {
+                    val items = named.filterKeys { it in variablesIn(term) }.mapValues { (_, item) -> aggregating(item) { expression(item, select.scope) } }
+                    val columns = mutableListOf<String>()
+                    val results = mutableMapOf<String, Value>()
+                    // Named as no variable is, unless quoted so; read as a column no alias the compiler gives is named as.
+                    val over = replaced(term) { part ->
+                        if (!isAggregate(part)) null else Expression.Variable("#over${results.size + 1}").also { variable ->
+                            val column = "agg_over${results.size + 1}.c1"
+                            val value = unshared { expression(part, select.scope) }
+                            results[variable.name] = when (value) {
+                                is Value.Json -> if (value.inflight == null) value.copy(sql = column).also { columns += column } else value
+                                is Value.Bool -> value.copy(sql = column).also { columns += column }
+                                is Value.Entities -> value.copy(ids = column, gathered = value.gathered?.let { column }).also { columns += column }
+                                else -> value
+                            }
+                        }
+                    }
+                    val sql = unshared { json(expression(over, select.scope + items + results)).sql }
+                    read = columns.any { readInSubquery(sql, it) }
+                }
+            }
+            return read
+        }
+
+        /**
          * Whether [shared] binds a value in what [work] compiles, the names it takes, the functions it declares and the nodes it notes
          * as [anchored], and the columns of one row it notes ([oneRowColumns]), given back: a name taken again later may be another node's, found by nothing but its key. No test of a kind
          * it reads is gathered ([ungathered]): one read outside the query that names its rows, a guard's of a `CALL { … }`'s, failed
@@ -6088,7 +6127,9 @@ abstract class SqlCypherCompiler(
          * (#373); over the aggregates' columns, the operation binds its values as any item does. So too where an item that
          * aggregates reads a key that is a property ([readsOutsideAggregates]), as `r.role + count(*)` beside `r.role`:
          * grouped in place, it would be grouped by the variable `r` it names, a row for each relationship, where Neo4j gives
-         * one for each role (#491); over the keys' columns, it reads the key's. Null where the projection does none of these.
+         * one for each role (#491); over the keys' columns, it reads the key's. So too where a term reads an aggregate in a
+         * subquery its SQL holds ([readsAggregateInSubquery]), as `collect(n.vs)[0] IN [1]` or `keys({a: count(*)})` do, where
+         * no store works it out over the group (drivine-cypher-spec#686). Null where the projection does none of these.
          */
         private fun aggregatesFirst(select: Select, projection: Projection, items: List<Projection.Item>): Pair<Select, Projection>? {
             fun collectsDistinct(expression: Expression) = expression is Expression.Function && expression.distinct && expression.name.lowercase() == "collect"
@@ -6101,7 +6142,9 @@ abstract class SqlCypherCompiler(
             if (terms.none { contains(it, ::collectsDistinct) || contains(it, ::iteratesAggregate) } &&
                 items.none { bindsOverAggregates(it.expression, select) } &&
                 projection.orderBy.none { bindsOverAggregates(it.expression, select, byName) } &&
-                items.none { contains(it.expression, ::isAggregate) && readsOutsideAggregates(it.expression, properties) }
+                items.none { contains(it.expression, ::isAggregate) && readsOutsideAggregates(it.expression, properties) } &&
+                items.none { readsAggregateInSubquery(it.expression, select) } &&
+                projection.orderBy.none { readsAggregateInSubquery(it.expression, select, byName) }
             ) return null
             // Named as no variable is, unless quoted so.
             val keys = items.filter { !contains(it.expression, ::isAggregate) }.associate { it.expression to "#group${++counter}" }
@@ -11970,6 +12013,38 @@ abstract class SqlCypherCompiler(
             is Expression.Binary -> if (expression.operator == Operator.IN) listOf(expression.right) else emptyList()
             is Expression.Function -> if (expression.name.lowercase() in setOf("reverse", "tail")) expression.arguments.take(1) else emptyList()
             else -> emptyList()
+        }
+
+        /**
+         * Whether the SQL expression [sql] reads the column [column] in a subquery, `(SELECT …)` or `(WITH …)`, at any depth, or
+         * nowhere, as where a function it declares reads it: see [Writer.readsAggregateInSubquery]. Quoted texts and names are
+         * passed over.
+         */
+        fun readInSubquery(sql: String, column: String): Boolean {
+            // For each parenthesis open, whether it opens a subquery.
+            val open = ArrayDeque<Boolean>()
+            var read = false
+            var i = 0
+            while (i < sql.length) {
+                when (val c = sql[i]) {
+                    '\'', '"' -> {
+                        i++
+                        while (i < sql.length && !(sql[i] == c && sql.getOrNull(i + 1) != c)) i += if (sql[i] == c) 2 else 1
+                    }
+                    '(' -> {
+                        var at = i + 1
+                        while (at < sql.length && sql[at].isWhitespace()) at++
+                        open.addLast(sql.regionMatches(at, "SELECT", 0, 6, ignoreCase = true) || sql.regionMatches(at, "WITH", 0, 4, ignoreCase = true))
+                    }
+                    ')' -> open.removeLastOrNull()
+                    else -> if (sql.startsWith(column, i) && (i == 0 || !(sql[i - 1].isLetterOrDigit() || sql[i - 1] == '_'))) {
+                        if (open.any { it }) return true
+                        read = true
+                    }
+                }
+                i++
+            }
+            return !read
         }
 
         /** Whether [expression] holds an expression [test] holds of, outside a nested query of its own. */
