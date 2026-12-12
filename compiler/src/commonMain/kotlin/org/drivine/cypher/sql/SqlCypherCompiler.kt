@@ -12569,9 +12569,10 @@ abstract class SqlCypherCompiler(
     }
 
     /**
-     * What a projection that aggregates is grouped by, to keep this value: a node by its columns; a value in flight as it is
-     * carried ([columns]), which keeps the groups of a whole one; and a value that may be a number as the store groups one by
-     * its value ([groupedValue]), where it groups its JSON otherwise.
+     * What a projection that aggregates is grouped by, to keep this value: a node by its columns; a relationship by its
+     * columns but the mark that the statement made it ([Value.Relationship.made]), which is aggregated over its group
+     * ([markedOnce]); a value in flight as it is carried ([columns]), which keeps the groups of a whole one; and a value that
+     * may be a number as the store groups one by its value ([groupedValue]), where it groups its JSON otherwise.
      */
     private fun Value.groupKeys(): List<String> = when (this) {
         is Value.Json -> (inflight ?: sql).let { value -> (if (groupedByValue()) groupedBy(value) else null) ?: listOf(value) } + listOfNotNull(identity)
