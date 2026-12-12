@@ -2389,13 +2389,17 @@ class OracleCypherCompiler(
      * makes as texts ([MadeText]) are only put together as texts, or null where either is null: a sum read as a number or a
      * list too, over `toString()` of aggregates of a moved moment, took Oracle over a minute to plan (drivine-cypher-spec#519).
      */
-    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean) = if (listOf(given.first, given.second).all { it is String || it === MadeText }) {
+    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean) = if (listOf(given.first, given.second).all { it is String || it === MadeText }) {
         direct(direct("CASE WHEN ${typeOf(a)} = 'string' AND ${typeOf(b)} = 'string' THEN ${textSum(a, b, given)} END", a), b)
     } else direct(direct(
         "CASE WHEN ${typeOf(a)} = 'number' AND ${typeOf(b)} = 'number' THEN ${arithmetic(a, b, "+")} " +
             "WHEN ${kind(a)} = 'array' AND ${kind(b)} = 'array' THEN JSON_QUERY(JSON_ARRAY($a, $b RETURNING JSON), '\$[*][*]' RETURNING JSON WITH ARRAY WRAPPER) " +
             "WHEN ${kind(a)} = 'array' THEN JSON_TRANSFORM($a, APPEND '\$' = $b) " +
             "WHEN ${kind(b)} = 'array' THEN JSON_TRANSFORM($b, INSERT '\$[0]' = $a) " +
+            // Two maps: JSON_TRANSFORM's MERGE is Neo4j's +, shallow, b's value at a key both hold, a null value kept, where
+            // JSON_MERGEPATCH merges nested maps and drops a key whose value is null (#681).
+            (if (maps) "WHEN ${kind(a)} = 'object' AND ${kind(b)} = 'object' AND JSON_VALUE($a, '\$.\"\$t\"') IS NULL AND JSON_VALUE($b, '\$.\"\$t\"') IS NULL " +
+                "THEN JSON_TRANSFORM($a, MERGE '\$' = $b) " else "") +
             "WHEN ${textSummed(typeOf(a), typeOf(b), truths)} THEN ${textSum(a, b, given)} END",
         a), b)
 
