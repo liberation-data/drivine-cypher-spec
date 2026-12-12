@@ -701,8 +701,9 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         // NaN and the infinities, where the statement is given one, as Java casts them to a long, as Neo4j does: 0, and the long's ends.
         // A truth value is 1 or 0. A float past a long's range is the long's end it is past, as Java casts it, where trunc gave the
         // float's whole number, which no long holds (liberation-data/drivine-cypher-spec#698).
-        "tointeger" -> if (!nonFinite) "to_jsonb(${longOf("trunc(${numeric(json, truths = true)})")})" else shared(numeric(json, truths = true)) { (n) ->
-            "to_jsonb(CASE $n WHEN 'NaN' THEN 0 WHEN 'Infinity' THEN ${Long.MAX_VALUE} WHEN '-Infinity' THEN ${Long.MIN_VALUE} ELSE ${longOf("trunc($n)")} END)"
+        "tointeger" -> shared(numeric(json, truths = true)) { (n) ->
+            if (!nonFinite) "to_jsonb(${longOf(n)})"
+            else "to_jsonb(CASE $n WHEN 'NaN' THEN 0 WHEN 'Infinity' THEN ${Long.MAX_VALUE} WHEN '-Infinity' THEN ${Long.MIN_VALUE} ELSE ${longOf(n)} END)"
         }
         // A text that names NaN or an infinity, as Java reads it, is that float, where the statement may work one out (#545),
         // and one Cypher writes a number in is that number, with Cypher's spaces around it (drivine4j#692).
@@ -729,10 +730,13 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     }))
 
     /**
-     * The whole number [whole] past a long's range at the long's end it is past, as Java casts a float to a long, as Neo4j's
-     * `toInteger()` does: `greatest` and `least` pass a null by, and a number in range is itself (drivine-cypher-spec#698).
+     * The `numeric` [n] cut to a whole number, and past a long's range the long's end it is past, as Java casts a float to a
+     * long, as Neo4j's `toInteger()` does (drivine-cypher-spec#698). A `CASE`, not `greatest` and `least`, which skip a null
+     * and so would give a long's end for null, for a text that writes no number and for any other value `toInteger` reads
+     * as none. A text past a long's range is so cut too, where Neo4j fails it, as it gave a number no long holds before.
      */
-    private fun longOf(whole: String) = "greatest(least($whole, ${Long.MAX_VALUE}), ${Long.MIN_VALUE})"
+    private fun longOf(n: String) =
+        "CASE WHEN $n > ${Long.MAX_VALUE} THEN ${Long.MAX_VALUE} WHEN $n < ${Long.MIN_VALUE} THEN ${Long.MIN_VALUE} ELSE trunc($n) END"
 
     /**
      * The JSON [json] as a `numeric`, where it is a number (as [number] reads it) or a text that writes one: null for any

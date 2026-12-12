@@ -9249,6 +9249,20 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:FloatPastLong) RETURN [toInteger(n.a), toInteger(n.b), toInteger(n.c), toInteger(n.d)]"
         rows: [[9223372036854775807, -9223372036854775808, 9223372036854775807, -9223372036854775808]]
+      - note: "Null, and a value toInteger reads no number of, stay null beside them: Postgres's greatest and least skip a null, so a clamp by them would give a long's end."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:FloatPastLong) RETURN [toInteger(null), toInteger('seven'), toInteger(n.missing), toInteger($z), toInteger(true), toInteger(n.a)]"
+        parameters: {z: null}
+        rows: [[null, null, null, null, 1, 9223372036854775807]]
+      - note: "So in a statement given NaN, in a list comprehension, and of a float the statement works out."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:FloatPastLong) RETURN [toInteger($p), toInteger(n.a), toInteger(null), toInteger('seven'), [x IN [n.b, 1.5, null] | toInteger(x)], toInteger(toFloat('1e19')), toInteger(n.a * 10)]"
+        parameters: {p: {$float: "NaN"}}
+        rows: [[0, 9223372036854775807, null, null, [-9223372036854775808, 1, null], 9223372036854775807, 9223372036854775807]]
+      - note: "And in an aggregate, which counts no null as a long's end."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1.0e19, -1.0e19, null, 'seven'] AS x RETURN [max(toInteger(x)), min(toInteger(x)), count(toInteger(x))]"
+        rows: [[9223372036854775807, -9223372036854775808, 2]]
 
   - name: "toInteger() of a list"
     description: "toInteger() of a list the statement makes fails each row it reads, as Neo4j plans it and fails it, where the SQL stores gave null (liberation-data/drivine4j#420); over no rows nothing fails, and of a list that is null it is null. Neo4j 2026.10.1: Invalid input for function 'toInteger()': Expected a String, Float, Integer or Boolean, got: List{…}."
