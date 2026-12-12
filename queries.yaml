@@ -9887,6 +9887,10 @@ cases:
         only: [neo4j, sql]
         cypher: "RETURN [1152921504606846976, null] = [1152921504606846976.0, null], [1152921504606847000, null] = [1152921504606846976.0, null], [{a: 1152921504606846976}, null] = [{a: 1152921504606846976.0}, null]"
         rows: [[null, false, null]]
+      - note: "A negative number past 2^53, worked out as the statement runs"
+        only: [neo4j, sql]
+        cypher: "RETURN [-1152921504606846976] = [-1152921504606846976.0], {a: -1152921504606846976} = {a: -1152921504606846976.0}, [-1152921504606846976, 1] = [-1152921504606846976.0, 1], [[-1152921504606846976]] = [[-1152921504606846976.0]], [-1152921504606847000] = [-1152921504606846976.0]"
+        rows: [[true, true, true, true, false]]
       - note: "Long max and the float 2^63 (SQLite: drivine-cypher-spec#601)"
         only: [neo4j, postgres, oracle]
         cypher: "RETURN [9223372036854775807] = [9223372036854775808.0]"
