@@ -500,6 +500,30 @@ cases:
         cypher: "MATCH (a:CyWrite {k: 'a'}) CREATE (b:CyWrite {x: 1}) DELETE b RETURN [properties(b), keys(b)]"
         rows: [[{}, []]]
 
+  - name: "A relationship the statement made, then deleted, compared by the rows after"
+    description: "Neo4j runs a statement whose WITH DISTINCT or grouping WITH compares rows by a relationship the statement made and deleted, as nothing reads it; a read of its type after them still fails (\"A relationship the statement made, then deleted, read after\"). The SQL stores failed the statement: the failure of the type was in the column the rows were compared by (liberation-data/drivine-cypher-spec#692)."
+    steps:
+      - cypher: "CREATE (:CyWrite {k: 'a'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN count(*)"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH r, count(*) AS c RETURN c"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH r RETURN count(*)"
+        rows: [1]
+      - note: "Its type still fails, read after them."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN type(r)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN type(r)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH ()-[r]->() RETURN count(r)"
+        rows: [0]
+
   - name: "An id is not used again by a later statement"
     description: "On the SQL stores, a node or relationship made after another was deleted, in a later statement, never takes the deleted one's id."
     steps:

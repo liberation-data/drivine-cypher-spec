@@ -4262,13 +4262,12 @@ abstract class SqlCypherCompiler(
                     Kind.RELATIONSHIP -> {
                         val e = alias("e")
                         select.join(keyJoin(edges, e, "eid", idOf(row, key)))
-                        // One the statement made fails a read of its type once deleted, as Neo4j fails it (drivine4j#970). A row a
-                        // write carried on holds JSON's null at the key for one it didn't make, which is no mark.
-                        val marked = if (holdsTypes) "${nullIfJsonNull(propertyOf(row, madeKey(variable)))} IS NOT NULL" else null
-                        val made = marked?.let { "CASE WHEN $it THEN 1 END" }
-                        val type = if (deleted && holdsTypes) {
-                            "CASE WHEN $e.eid IS NULL AND $marked THEN ${text(failed(failure(DELETED_RELATIONSHIP, idOf(row, key))))} ELSE COALESCE($e.type, ${text(propertyOf(row, typeKey(variable)))}) END"
-                        } else "$e.type"
+                        // One the statement made fails a read of its type once deleted, as Neo4j fails it (drivine4j#970): where the
+                        // type is read ([typeOf]), by the mark, not here, so rows that compare it, as DISTINCT does, read nothing that
+                        // fails (drivine-cypher-spec#692). A row a write carried on holds JSON's null at the key for one it didn't
+                        // make, which is no mark.
+                        val made = if (holdsTypes) "CASE WHEN ${nullIfJsonNull(propertyOf(row, madeKey(variable)))} IS NOT NULL THEN 1 END" else null
+                        val type = if (deleted && holdsTypes) "COALESCE($e.type, ${text(propertyOf(row, typeKey(variable)))})" else "$e.type"
                         select.bind(variable, Value.Relationship(if (deleted) idOf(row, key) else "$e.eid", "$e.src", "$e.dst", type, "$e.props", deletable = deleted, made = made))
                     }
                     Kind.VALUE -> select.bind(
@@ -7872,6 +7871,17 @@ abstract class SqlCypherCompiler(
         }
 
         /**
+         * The type of [relationship], as `type()` reads it and a relationship given whole carries it; or, where the statement
+         * made it ([Value.Relationship.made]) and deleted it, a failure, as Neo4j fails it (drivine4j#970). Failed here, where
+         * the type is read, and not in the column a row carries it in: a `WITH DISTINCT` or a grouping `WITH` compares rows by
+         * every column of the relationship, so a store read that column on each row, and failed a statement Neo4j runs, where
+         * nothing read the relationship (drivine-cypher-spec#692). The mark goes with the relationship past them.
+         */
+        private fun typeOf(relationship: Value.Relationship): String =
+            if (!relationship.deletable || relationship.made == null) relationship.type
+            else "CASE WHEN ${relationship.made} IS NOT NULL AND ${isDeleted(relationship)} THEN ${text(failed(failure(DELETED_RELATIONSHIP, relationship.eid)))} ELSE ${relationship.type} END"
+
+        /**
          * [read], JSON of [entity]'s row, as it is; or, where [entity] may be one the statement deleted and is, a failure, as
          * Neo4j fails a read of a property or the labels of a node or a relationship deleted in its transaction (drivine4j#420).
          */
@@ -10331,7 +10341,7 @@ abstract class SqlCypherCompiler(
                     else -> subject.also { requireKind(it, Value.Known.MAP) { kind -> "properties() takes a node, a relationship or a map, not $kind, as in Neo4j." } }
                 }
                 "labels" -> (one() as? Value.Node)?.let { Value.Json(readOfDeleted(it, it.labels)) } ?: throw CompilerException("labels() takes a node.")
-                "type" -> (one() as? Value.Relationship)?.let { Value.Json(scalar(it.type), text = true) } ?: throw CompilerException("type() takes a relationship.")
+                "type" -> (one() as? Value.Relationship)?.let { Value.Json(scalar(typeOf(it)), text = true) } ?: throw CompilerException("type() takes a relationship.")
                 "id", "elementid" -> when (val subject = one()) {
                     is Value.Node -> Value.Json(scalar(subject.nid), integer = true)
                     is Value.Relationship -> Value.Json(scalar(subject.eid), integer = true)
@@ -11104,7 +11114,7 @@ abstract class SqlCypherCompiler(
         /** One the statement deleted ([Value.Relationship.deletable]) has no properties, as [json] gives it (drivine4j#420). */
         private fun taggedRelationship(relationship: Value.Relationship): String {
             val properties = if (relationship.deletable) json(relationship).sql else relationship.props
-            return "CASE WHEN ${relationship.eid} IS NOT NULL THEN ${jsonObject(listOf(TAG to literalJson("relationship"), "type" to scalar(relationship.type), "properties" to properties))} END"
+            return "CASE WHEN ${relationship.eid} IS NOT NULL THEN ${jsonObject(listOf(TAG to literalJson("relationship"), "type" to scalar(typeOf(relationship)), "properties" to properties))} END"
         }
 
         /** The columns [names] of a statement's last `RETURN`, their values [read] as its outer query reads them: see [CompiledCypher.columns]. */
