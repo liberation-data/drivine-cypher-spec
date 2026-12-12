@@ -827,7 +827,7 @@ class CompilerRefusalTest {
             "and filter what it gives in that WITH's WHERE, as in WITH x, count(*) AS c WHERE c > 1."
         // #686: in a list comprehension's WHERE or projection, a quantifier's WHERE or a reduce's step, Neo4j's 42I24 of an aggregate there.
         fun overList(aggregate: String) = "$aggregate aggregates, and a list comprehension's WHERE or projection, a quantifier's WHERE or a reduce()'s step holds no aggregate, " +
-            "as in Neo4j (its 42I24, \"Aggregate expression is not allowed in this context\"): aggregate in a WITH first, and read the list it gives, " +
+            "as in Neo4j: aggregate in a WITH first, and read the list it gives, " +
             "as in WITH collect(x) AS l RETURN [y IN l | y * 2]."
         fun undefined(variable: String) = "$variable is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
         val refused = listOf(

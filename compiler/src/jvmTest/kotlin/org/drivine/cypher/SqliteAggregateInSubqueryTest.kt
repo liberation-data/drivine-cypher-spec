@@ -119,7 +119,7 @@ class SqliteAggregateInSubqueryTest {
 
     private fun overList(aggregate: String) =
         "$aggregate aggregates, and a list comprehension's WHERE or projection, a quantifier's WHERE or a reduce()'s step holds no aggregate, " +
-            "as in Neo4j (its 42I24, \"Aggregate expression is not allowed in this context\"): aggregate in a WITH first, and read the list it gives, " +
+            "as in Neo4j: aggregate in a WITH first, and read the list it gives, " +
             "as in WITH collect(x) AS l RETURN [y IN l | y * 2]."
 
     @Test
@@ -135,6 +135,12 @@ class SqliteAggregateInSubqueryTest {
             "MATCH (n:T) WITH n, count(*) AS c WHERE all(x IN [1] WHERE count(*) > x) RETURN c" to "count(*)",
             "MATCH (n:T) WHERE any(x IN [1] WHERE x = count(*)) RETURN n" to "count(*)",
             "MATCH (n:T) RETURN [x IN [1] | [y IN [2] | sum(y)]]" to "sum()",
+            // Measured on Neo4j 2026.10: an aggregate read in a body is refused however it is read, a list of a nested comprehension, an
+            // argument, an IN's list; and over a WITH's rows as over a MATCH's.
+            "MATCH (n:T) RETURN [x IN [1] | [y IN collect(n.vn) | y]]" to "collect()",
+            "MATCH (n:T) RETURN [x IN [1] | size(collect(n.vn))]" to "collect()",
+            "MATCH (n:T) RETURN [x IN [1] WHERE x IN collect(n.vn) | x]" to "collect()",
+            "UNWIND [1, 2] AS x WITH x RETURN [y IN [x] | count(*)]" to "count(*)",
         )
         listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
             refused.forEach { (cypher, aggregate) ->
@@ -151,5 +157,29 @@ class SqliteAggregateInSubqueryTest {
         assertEquals("[true]", store.run("MATCH (n:T) RETURN any(x IN collect(n.vn) WHERE x = 3)"))
         // A COUNT { … } in a body aggregates in its own query.
         assertEquals("[[1]]", store.run("MATCH (n:T) RETURN [x IN [1] | COUNT { MATCH (m:T) RETURN count(*) AS c }]"))
+        assertEquals("[[1]]", store.run("MATCH (n:T) RETURN [x IN [1] | COUNT { MATCH (m:T) }]"))
+        // A comprehension in an aggregate's argument is read row by row, as Neo4j reads it.
+        store.rows("CREATE (:L {l: [1, 2]})")
+        assertEquals("[[[2,4]]]", store.run("MATCH (n:L) RETURN collect([x IN n.l | x * 2])"))
+    }
+
+    @Test
+    fun `a write reads such a term's value for each group, as Neo4j gives it`() {
+        // Each failed on all three SQL stores before: Postgres's aggregate in a WHERE, Oracle's ORA-06550, SQLite's misuse of count().
+        store().use { store ->
+            assertEquals("[true]", store.run("MATCH (n:T) WITH count(*) IN [1] AS b CREATE (r:R {b: b}) RETURN r.b"))
+            assertEquals("[true]", store.run("MATCH (n:T) WITH n, count(*) AS c SET n.z = c IN [1] RETURN n.z"))
+        }
+        store().use { store ->
+            store.rows("MATCH (n:G) WITH n.k AS k, count(*) IN [2] AS b MATCH (m:G {k: k}) SET m.b = b")
+            assertEquals("[[1,true], [1,true], [2,false]]", store.run("MATCH (m:G) RETURN [m.k, m.b] ORDER BY m.k"))
+            store.rows("MATCH (n:G) WITH n.k AS k, keys(collect(n {.k})[0]) AS ks MERGE (r:R {k: k}) ON CREATE SET r.ks = ks")
+            assertEquals("[[1,[\"k\"]], [2,[\"k\"]]]", store.run("MATCH (r:R) RETURN [r.k, r.ks] ORDER BY r.k"))
+        }
+        val inSubquery = Regex("""\(SELECT\b[^\n]*count\(\*\)""")
+        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g")).forEach { compiler ->
+            val sql = compiler.compile("MATCH (n:T) WITH count(*) IN [1] AS b CREATE (r:R {b: b}) RETURN r.b").sql
+            assertFalse(inSubquery.containsMatchIn(sql), "${compiler::class.simpleName}\n$sql")
+        }
     }
 }

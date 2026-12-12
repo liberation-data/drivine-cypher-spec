@@ -109,7 +109,7 @@ internal class Aggregates(
 
     private fun refuseOverList(aggregate: Expression): Nothing = throw CompilerException(
         "${named(aggregate)} aggregates, and a list comprehension's WHERE or projection, a quantifier's WHERE or a reduce()'s step holds no aggregate, " +
-            "as in Neo4j (its 42I24, \"Aggregate expression is not allowed in this context\"): aggregate in a WITH first, and read the list it gives, " +
+            "as in Neo4j: aggregate in a WITH first, and read the list it gives, " +
             "as in WITH collect(x) AS l RETURN [y IN l | y * 2]."
     )
 
