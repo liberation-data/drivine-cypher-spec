@@ -12,7 +12,7 @@ import org.drivine.DrivineInternalApi
  * A join of two labels of 50,000 nodes each by a property, at a planned cost of 4.2 million, took 422 ms with JIT and
  * 102 ms without: three quarters of each run was JIT's inlining, optimisation and emission. Aggregates over 1,000,000 nodes,
  * the work JIT is for, ran 3% to 12% slower with it. At [JIT_ABOVE_COST], 10 million, JIT ran for none of them, nor for any
- * of Graph Bench's statements at scale 1; at 1 billion each took as long again.
+ * of Graph Bench's statements at scale 1, and each took as long as at 1 billion.
  *
  * Postgres decides whether to JIT-compile a statement when it plans it, and a driver that prepares a statement keeps its
  * plan, so the threshold is to be in place before a connection prepares anything:
@@ -22,9 +22,10 @@ import org.drivine.DrivineInternalApi
  * - On a connection the application opens and hands it, whose startup options it can't set, it runs [STATEMENTS] each time
  *   it takes one. They reach only the plans made after them: a statement the application prepared before keeps its own.
  * - A pooler in transaction mode carries neither: PgBouncer refuses a connection whose startup carries `options` unless its
- *   `ignore_startup_parameters` names it, and keeps no session for a `SET`. A library that is refused so connects again
- *   without [OPTIONS] and sets nothing, as a session's `SET` there would reach another client's statements. There the
- *   threshold is the database's to hold: `ALTER ROLE … SET jit_above_cost = 10000000`, or `ALTER DATABASE`.
+ *   `ignore_startup_parameters` names it, and then drops the setting unheard, and keeps no session for a `SET`. A library
+ *   that is refused so connects again without [OPTIONS] and sets nothing, as a session's `SET` there would reach another
+ *   client's statements. There the threshold is the database's to hold: `ALTER ROLE … SET jit_above_cost = 10000000`, or
+ *   `ALTER DATABASE`.
  *
  * The user's own threshold wins. A `-c jit_above_cost=…` of theirs in the options they give is put after [OPTIONS], and the
  * last of a setting's options is the one Postgres takes. A startup option is taken over a role's or a database's setting, so
