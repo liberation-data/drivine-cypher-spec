@@ -2797,10 +2797,76 @@ class OracleCypherCompiler(
      * [function], but `toFloat` of a value the statement knows is no text ([mayBeText] false: a number written or given, or
      * carried by a `WITH` from a parameter given one) is read as a number alone, as `toFloat` reads any value but a text: it
      * names no store function, which a store made before `drivine:18` lacks, as Postgres's names none (liberation-data/drivine-cypher-spec#650).
+     * `toInteger` of a value that may be a text fails one past a long's range ([toInteger]); of one the statement knows is
+     * none, its SQL is as it was.
      */
-    override fun function(name: String, json: String, mayBeText: Boolean): String? =
-        if (name == "tofloat" && !mayBeText) direct("JSON_SCALAR(TO_BINARY_DOUBLE(JSON_VALUE($json, '\$') DEFAULT NULL ON CONVERSION ERROR))", json)
-        else function(name, json)
+    override fun function(name: String, json: String, mayBeText: Boolean): String? = when {
+        name == "tofloat" && !mayBeText -> direct("JSON_SCALAR(TO_BINARY_DOUBLE(JSON_VALUE($json, '\$') DEFAULT NULL ON CONVERSION ERROR))", json)
+        name == "tointeger" && mayBeText -> direct(toInteger(json, texts = true), json)
+        else -> function(name, json)
+    }
+
+    /**
+     * `toInteger` of the JSON [json], cut toward zero, a truth value 1 or 0. NaN and the infinities, which no NUMBER holds,
+     * are as Java casts them to a long, as Neo4j does: 0, and the long's ends. Where it may be a text ([texts]), a decimal
+     * past a long's range fails the statement, a fraction past it too (`'9223372036854775807.5'`), as Neo4j's does,
+     * `integer, <text>, is too large`, where `TRUNC` gave a number no long holds (liberation-data/drivine-cypher-spec#668):
+     * see [textInteger]. Of a kind the statement knows, a number is read as it was.
+     */
+    private fun toInteger(json: String, texts: Boolean) = shared(json) { (x) ->
+        val number = "TO_NUMBER(JSON_VALUE($x, '\$') DEFAULT NULL ON CONVERSION ERROR)"
+        val double = "JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE)"
+        val text = if (!texts) "" else "WHEN ${kind(x)} = 'string' THEN ${textInteger("JSON_VALUE($x, '\$')")} "
+        "CASE WHEN ${kind(x)} = 'boolean' THEN JSON_SCALAR(DECODE(JSON_VALUE($x, '\$'), 'true', 1, 0)) " + text +
+            "WHEN ${kind(x)} <> 'double' THEN JSON_SCALAR(TRUNC($number)) " +
+            "WHEN $double IS NAN THEN JSON_SCALAR(0) WHEN $double = BINARY_DOUBLE_INFINITY THEN JSON_SCALAR(${Long.MAX_VALUE}) " +
+            "WHEN $double = -BINARY_DOUBLE_INFINITY THEN JSON_SCALAR(${Long.MIN_VALUE}) " +
+            "ELSE JSON_SCALAR(TRUNC($number)) END"
+    }
+
+    /**
+     * `toInteger` of the text [text], as JSON, as Neo4j reads it (`org.drivine.cypher.number.TextInteger`, #668): the text
+     * with ASCII's spaces taken off its ends, where it is a decimal ([PLAIN_DECIMAL]), cut toward zero exactly, and past a
+     * long's range, by a fraction too, a failure, `integer, <text>, is too large`; null where it is no decimal.
+     *
+     * It is worked out on the text's digits, never by `TO_NUMBER` of the text: a NUMBER keeps 38 digits and rounds a longer
+     * text, so `'9223372036854775807.00000000000000000001'` was the long's greatest, where Neo4j fails, and `'0.'` and 40
+     * nines 1, where Neo4j gives 0; it holds nothing past 1e126, so `'1e400'`, which Neo4j fails, wasn't read as a number. The digits, 0s first left off
+     * as `TextInteger` leaves them, are `d`, and the value's whole part has `k` digits: those of `d`, less the places of the
+     * fraction, plus the exponent, of which 20 digits at most are read, so no exponent is too long to read, and one of more
+     * is past any text's `k` either way. `k` below 1 is 0; else the whole part, its first `k` digits of `d`, 0s after, at
+     * most 20 (20 are past a long), and .5 where the digits after it hold one not 0, is a number of 21 digits at most,
+     * exact, which is range-checked and cut.
+     *
+     * One spelling differs from Neo4j's, by design: an exponent so great that Java's `BigDecimal` reads no number
+     * (`'1e999999999999'`, its scale past an Int's range), which Neo4j reads through `Double.parseDouble` as a long's end,
+     * fails here as past a long's range, as `'1e400'` does on both. The spec's queries.yaml pins it, "toInteger() of a
+     * decimal text, as Neo4j reads it".
+     */
+    private fun textInteger(text: String): String {
+        val trimmed = "LTRIM(RTRIM($text, $ASCII_SPACES), $ASCII_SPACES)"
+        // The text is read seven times: bound wherever values are bound at all, short as it is.
+        return if (bindsHere) sharedBound(trimmed) { (s) -> trimmedInteger(s) } else trimmedInteger(trimmed)
+    }
+
+    /** [textInteger] of the text [s], ASCII's spaces taken off its ends already. */
+    private fun trimmedInteger(s: String): String {
+        val mantissa = "REGEXP_SUBSTR($s, '[0-9.]+')"
+        val digits = "REPLACE($mantissa, '.')"
+        val significant = "LTRIM($digits, '0')"
+        // The exponent's sign and 20 of its digits at most, its 0s first left off, after a 0: '0' where there is none.
+        val exponent = "TO_NUMBER(REGEXP_REPLACE($s, '^[^eE]*([eE]([+-]?)0*([0-9]{1,20})[0-9]*)?\$', '\\20\\3'))"
+        val whole = "LENGTH($significant) - LENGTH($digits) + INSTR($mantissa || '.', '.') - 1 + $exponent"
+        return "CASE WHEN REGEXP_LIKE($s, '$PLAIN_DECIMAL', 'c') THEN " + shared(significant, whole) { (d, k) ->
+            val places = "LEAST($k, 20)"
+            val cut = "TO_NUMBER(CASE WHEN SUBSTR($s, 1, 1) = '-' THEN '-' END || RPAD(SUBSTR($d, 1, $places), $places, '0') || " +
+                "CASE WHEN REGEXP_LIKE(SUBSTR($d, $places + 1), '[1-9]') THEN '.5' END)"
+            "CASE WHEN $d IS NULL OR $k < 1 THEN JSON_SCALAR(0) ELSE " + shared(cut) { (v) ->
+                "JSON_SCALAR(CASE WHEN $v NOT BETWEEN ${Long.MIN_VALUE} AND ${Long.MAX_VALUE} " +
+                    "THEN ${textFailure("integer,", "$s || ', is too large'")} ELSE TRUNC($v) END)"
+            } + " END"
+        } + " END"
+    }
 
     private fun functionOf(name: String, json: String): String? = when (name) {
         // A text past 4,000 bytes, null as a VARCHAR2, is measured as a CLOB (#298); a text null as both is empty (#416).
@@ -2811,15 +2877,8 @@ class OracleCypherCompiler(
         "trim" -> madeText(json) { (t) -> scalar("TRIM($t)") }
         // A text past 4,000 bytes, which asText reads as null, is read as a CLOB; an empty one, null as both, is empty (#416).
         "tostring" -> "COALESCE(JSON_SCALAR(${asText(json)}), JSON_SCALAR(${longText(json)}), CASE WHEN ${kind(json)} = 'string' THEN ${literalJson("")} END)"
-        // NaN and the infinities, which no NUMBER holds, as Java casts them to a long, as Neo4j does: 0, and the long's ends.
-        "tointeger" -> shared(json) { (x) ->
-            val double = "JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE)"
-            "CASE WHEN ${kind(x)} = 'boolean' THEN JSON_SCALAR(DECODE(JSON_VALUE($x, '\$'), 'true', 1, 0)) " +
-                "WHEN ${kind(x)} <> 'double' THEN JSON_SCALAR(TRUNC(TO_NUMBER(JSON_VALUE($x, '\$') DEFAULT NULL ON CONVERSION ERROR))) " +
-                "WHEN $double IS NAN THEN JSON_SCALAR(0) WHEN $double = BINARY_DOUBLE_INFINITY THEN JSON_SCALAR(${Long.MAX_VALUE}) " +
-                "WHEN $double = -BINARY_DOUBLE_INFINITY THEN JSON_SCALAR(${Long.MIN_VALUE}) " +
-                "ELSE JSON_SCALAR(TRUNC(TO_NUMBER(JSON_VALUE($x, '\$') DEFAULT NULL ON CONVERSION ERROR))) END"
-        }
+        // Of a value the statement may not know is a text, [function] with mayBeText reads one: see [toInteger].
+        "tointeger" -> toInteger(json, texts = false)
         // TO_BINARY_DOUBLE reads 'nan', 'inf' and 'INFINITY' too, and Neo4j only Java's names, on the text with U+0000 to the
         // space taken off its ends (drivine4j#551): a name is read so trimmed, as TO_BINARY_DOUBLE takes ASCII's spaces alone
         // off. A text with no N in it, a decimal, is read as before; so is any but a text.
@@ -3800,6 +3859,9 @@ class OracleCypherCompiler(
 
         /** The characters Java's `Double.parseDouble` takes off a text's ends, U+0000 to the space: see `toFloat` in [functionOf]. */
         private val JAVA_SPACES = "UNISTR('${(0..0x20).joinToString("") { "\\" + it.toString(16).padStart(4, '0') }}')"
+
+        /** ASCII's spaces, tab to CR and the space, which `toInteger` takes off a decimal text's ends: see [textInteger]. */
+        private const val ASCII_SPACES = "UNISTR('\\0009\\000A\\000B\\000C\\000D ')"
 
         /** NaN and the infinities by Java's names, as `Double.parseDouble` reads them: see `toFloat` in [functionOf]. */
         private const val JAVA_NAMES = "^([+-]?NaN|[+]?Infinity|-Infinity)\$"

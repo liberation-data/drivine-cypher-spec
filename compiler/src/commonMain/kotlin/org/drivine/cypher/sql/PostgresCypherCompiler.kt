@@ -698,11 +698,8 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         "toupper" -> "to_jsonb(upper(${text(json)}))"
         "trim" -> "to_jsonb(btrim(${text(json)}))"
         "tostring" -> "to_jsonb(${asText(json)})"
-        // NaN and the infinities, where the statement is given one, as Java casts them to a long, as Neo4j does: 0, and the long's ends.
-        // A truth value is 1 or 0.
-        "tointeger" -> if (!nonFinite) "to_jsonb(trunc(${numeric(json, truths = true)}))" else shared(numeric(json, truths = true)) { (n) ->
-            "to_jsonb(CASE $n WHEN 'NaN' THEN 0 WHEN 'Infinity' THEN ${Long.MAX_VALUE} WHEN '-Infinity' THEN ${Long.MIN_VALUE} ELSE trunc($n) END)"
-        }
+        // Of a value the statement may not know is a text, [function] with mayBeText reads one: see [toInteger].
+        "tointeger" -> toInteger(json, texts = false)
         // A text that names NaN or an infinity, as Java reads it, is that float, where the statement may work one out (#545),
         // and one Cypher writes a number in is that number, with Cypher's spaces around it (drivine4j#692).
         "tofloat" -> toFloat(json, texts = true)
@@ -712,8 +709,36 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         else -> null
     }
 
-    override fun function(name: String, json: String, mayBeText: Boolean): String? =
-        if (name == "tofloat") toFloat(json, mayBeText) else function(name, json)
+    override fun function(name: String, json: String, mayBeText: Boolean): String? = when (name) {
+        "tofloat" -> toFloat(json, mayBeText)
+        "tointeger" -> toInteger(json, mayBeText)
+        else -> function(name, json)
+    }
+
+    /**
+     * `toInteger` of the JSON [json], cut toward zero, a truth value 1 or 0. NaN and the infinities, where the statement is
+     * given one, are as Java casts them to a long, as Neo4j does: 0, and the long's ends. Where it may be a text ([texts]),
+     * a decimal past a long's range fails the statement, as Neo4j's does ([longOfText]); of a kind the statement knows,
+     * a number is read as it was.
+     */
+    private fun toInteger(json: String, texts: Boolean): String {
+        val numeric = numeric(json, truths = true, longs = texts)
+        return if (!nonFinite) "to_jsonb(trunc($numeric))" else shared(numeric) { (n) ->
+            "to_jsonb(CASE $n WHEN 'NaN' THEN 0 WHEN 'Infinity' THEN ${Long.MAX_VALUE} WHEN '-Infinity' THEN ${Long.MIN_VALUE} ELSE trunc($n) END)"
+        }
+    }
+
+    /**
+     * The decimal text [text] as a `numeric`, which fails the statement where it is past a long's range, a fraction past
+     * it too (`'9223372036854775807.5'`), as Neo4j's `toInteger` fails it, `integer, <text>, is too large`, where `trunc`
+     * gave a number no long holds (liberation-data/drivine-cypher-spec#668), the text trimmed of the spaces [NUMERIC_TEXT]
+     * allows around it, as Java's `trim` takes them off, where `btrim` alone takes the space. Its `CAST` is written where
+     * it is read, as [shared] writes a short value, not bound in a subquery: one bound in an aggregate's argument made
+     * `sum(toInteger(n.a))` project its argument first and test its kind as it ran, where a known number needs no test.
+     */
+    private fun longOfText(text: String) = shared("CAST($text AS numeric)") { (n) ->
+        "CASE WHEN $n > $LONG_MAX OR $n < $LONG_MIN THEN ${failure("integer,", "btrim($text, E' \\t\\n\\x0b\\f\\r') || ', is too large'")} ELSE $n END"
+    }
 
     /**
      * `toFloat` of the JSON [json]. Where it may be a text ([texts]), one that is no plain decimal is read by the store's
@@ -739,10 +764,16 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
      *
      * Where [cypher], either is read as [textAsFloat] reads it. `toInteger`'s is not: Neo4j fails a text past a long's range,
      * and `numeric`'s failure is the nearer (drivine4j#694). Where [truths], true is 1 and false 0, as `toInteger` reads them.
+     * Where [longs], a decimal past a long's range fails the statement, as `toInteger`'s does ([longOfText]).
      */
-    private fun numeric(json: String, cypher: Boolean = false, truths: Boolean = false, texts: Boolean = true) = shared(json) { (x) ->
+    private fun numeric(json: String, cypher: Boolean = false, truths: Boolean = false, texts: Boolean = true, longs: Boolean = false) = shared(json) { (x) ->
+        val decimal = when {
+            cypher -> textAsFloat("$x #>> '{}'")
+            longs -> longOfText("$x #>> '{}'")
+            else -> "CAST($x #>> '{}' AS numeric)"
+        }
         "CASE WHEN jsonb_typeof($x) = 'number' THEN ${number(x)} WHEN ($x #>> '{}') ~ ${literal(NUMERIC_TEXT)} " +
-            "THEN ${if (cypher) textAsFloat("$x #>> '{}'") else "CAST($x #>> '{}' AS numeric)"} " +
+            "THEN $decimal " +
             (if (cypher && texts) "WHEN jsonb_typeof($x) = 'string' THEN ${textAsFloat("$storedToFloat($x #>> '{}')")} " else "") +
             (if (truths) "WHEN jsonb_typeof($x) = 'boolean' THEN CASE WHEN $x = 'true'::jsonb THEN 1 ELSE 0 END " else "") +
             "END"

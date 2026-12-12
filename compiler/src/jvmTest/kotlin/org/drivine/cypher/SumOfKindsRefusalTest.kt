@@ -117,4 +117,22 @@ class SumOfKindsRefusalTest {
             assertTrue(quoted(duration) !in sql && quoted(other) !in sql, "${compiler::class.simpleName}:\n$sql")
         }
     }
+
+    /**
+     * Oracle's `toInteger()` of a text that may be one is long enough that an aggregate's argument holding it is worked out
+     * first, in a `WITH` of its own, and the aggregate reads it by name (#668): a number the argument as written is known to be
+     * is still summed untested, and a list or a map still refused as it compiles, its kind carried by the value it is read by.
+     */
+    @Test
+    fun `an argument worked out first is still read as written`() {
+        val oracle = OracleCypherCompiler("g")
+        for (aggregate in listOf("sum", "avg")) {
+            for (form in listOf("[toInteger(n.a)]", "{a: toInteger(n.a)}")) {
+                val refused = assertThrows<CompilerException>("$aggregate($form)") { oracle.compile("MATCH (n) RETURN $aggregate($form)", emptyMap()) }
+                assertTrue(other in refused.message!!, "$aggregate($form): ${refused.message}")
+            }
+            val sql = oracle.compile("MATCH (n) RETURN $aggregate(toInteger(n.a))", emptyMap()).sql
+            assertTrue(quoted(other) !in sql, "$aggregate(toInteger(n.a)) tested:\n$sql")
+        }
+    }
 }

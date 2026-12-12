@@ -533,12 +533,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
             "CASE json_type($x) WHEN 'text' THEN $x WHEN 'null' THEN NULL WHEN 'real' THEN json_quote(${SqliteFunctions.FLOAT_TEXT}($x ->> '$')) ELSE json_quote('' || $x) END" + if (nonFinite) " END" else ""
         }
         // NaN, where the statement is given it, as Java casts it to a long, as Neo4j does: 0. An infinity is cast so already.
+        // A text is read as Neo4j reads it: see [textInteger].
         "tointeger" -> shared(json) { (x) ->
             (if (nonFinite) "CASE WHEN ${isNaN(x)} THEN '0' ELSE " else "") +
             "CASE json_type($x) WHEN 'integer' THEN $x WHEN 'real' THEN json_quote(CAST($x ->> '$' AS INTEGER)) WHEN 'true' THEN '1' WHEN 'false' THEN '0' " +
-                "WHEN 'text' THEN CASE WHEN ($x ->> '$') REGEXP ${literal(WHOLE_TEXT)} THEN json_quote(CAST(($x ->> '$') AS INTEGER)) " +
-                "WHEN ($x ->> '$') REGEXP ${literal(DECIMAL_TEXT)} THEN json_quote(CAST(CAST(trim($x ->> '$') AS REAL) AS INTEGER)) " +
-                "WHEN ($x ->> '$') REGEXP ${literal(CYPHER_NUMBER_TEXT)} THEN json_quote(${cypherInteger("($x ->> '$')")}) END END" +
+                "WHEN 'text' THEN ${textInteger("($x ->> '$')")} END" +
                 if (nonFinite) " END" else ""
         }
         // A text is read first as Java reads it, then as a number Cypher writes, as Neo4j reads it: see [textFloat].
@@ -573,6 +572,26 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
             (if (nonFinite) "WHEN $text REGEXP ${literal(NAN_TEXT)} THEN $NAN_JSON WHEN $text REGEXP ${literal(INFINITY_TEXT)} THEN json_quote($INFINITY) " +
                 "WHEN $text REGEXP ${literal(NEGATIVE_INFINITY_TEXT)} THEN json_quote(-$INFINITY) " else "") +
             "ELSE json(${SqliteFunctions.TO_FLOAT}($text)) END"
+
+    /**
+     * `toInteger` of the text [text], as JSON, as Neo4j reads it (liberation-data/drivine-cypher-spec#668):
+     *
+     * - **A whole number of 18 characters at most**, with ASCII's spaces around it ([WHOLE_TEXT]), is read by `CAST`, as
+     *   itself: no such text is past a long's range.
+     * - **A decimal of 15 characters at most, with no exponent** ([DECIMAL_TEXT]), is read by `CAST` as a double, cut: its
+     *   digits, 14 at most, are below 2^53, so the double is no whole number its decimal isn't.
+     * - **Any other whole number or decimal** is read by the host's [SqliteFunctions.TO_INTEGER], which cuts it exactly
+     *   and fails the statement past a long's range, as Neo4j does, where the double `CAST` cut was a whole number off
+     *   (`'9007199254740993.5'`, `'-0.99999999999999999999'`) and a text past a long's range was the long's end.
+     * - **A number Cypher writes**, with Cypher's spaces around it ([CYPHER_NUMBER_TEXT]), is read by [cypherInteger].
+     *
+     * A whole number's length is tested before its pattern, so a long one is matched once, as a decimal.
+     */
+    private fun textInteger(text: String) =
+        "CASE WHEN length($text) < 19 AND $text REGEXP ${literal(WHOLE_TEXT)} THEN json_quote(CAST($text AS INTEGER)) " +
+            "WHEN $text REGEXP ${literal(DECIMAL_TEXT)} THEN CASE WHEN length($text) < 16 AND $text NOT GLOB '*[eE]*' " +
+            "THEN json_quote(CAST(CAST(trim($text) AS REAL) AS INTEGER)) ELSE json(${SqliteFunctions.TO_INTEGER}($text)) END " +
+            "WHEN $text REGEXP ${literal(CYPHER_NUMBER_TEXT)} THEN json_quote(${cypherInteger(text)}) END"
 
     /**
      * `toInteger` of the text [text], a number Cypher writes with Cypher's spaces around it ([CYPHER_NUMBER_TEXT]), as SQL:

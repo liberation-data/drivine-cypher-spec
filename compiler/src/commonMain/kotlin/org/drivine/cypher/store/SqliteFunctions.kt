@@ -34,6 +34,8 @@ import org.drivine.DrivineInternalApi
  *   [LIST_TEXT] writes a list as `toString` does, `[1, a]`: the module's alone (`org.drivine.cypher.host.HostFunctions.listText`).
  * - [TO_FLOAT] reads a text as `toFloat` does, Java's `Double.parseDouble` then a number Cypher writes: the module's alone
  *   (`org.drivine.cypher.host.HostFunctions.toFloat`, drivine4j#696).
+ * - [TO_INTEGER] reads a decimal text as `toInteger` does, exactly, and fails one past a long's range: the module's alone
+ *   (`org.drivine.cypher.host.HostFunctions.toInteger`, liberation-data/drivine-cypher-spec#668).
  * - [TRUNC], [TO_CHAR] and [TEMPORAL] work out temporal values: see [SqliteTruncFunction], [SqliteToCharFunction]
  *   and [SqliteTemporalFunction]. The module implements them in common code (`org.drivine.cypher.host.HostFunctions`),
  *   in the forms the compiler's SQL calls: `drivine_temporal`'s `add_time(timestamp, days, seconds, nanos)`, whole
@@ -80,6 +82,7 @@ object SqliteFunctions {
     const val LIST_ORDER = "drivine_list_order"
     const val LIST_TEXT = "drivine_list_text"
     const val TO_FLOAT = "drivine_to_float"
+    const val TO_INTEGER = "drivine_to_integer"
     const val MATH = "drivine_math"
     const val ROUND = "drivine_round"
     const val FAIL = "drivine_fail"
@@ -96,7 +99,9 @@ object SqliteFunctions {
      * 4 adds `drivine_value_key`, which SQLite's grouping and comparison of rows by a list or a map call
      * (drivine-cypher-spec#315). 5 adds `drivine_list_text`, which `toString()` of a list of open kind calls, a property's
      * among them (drivine-cypher-spec#346). 6 adds `drivine_to_float`, which `toFloat()` of a text other than a plain decimal
-     * or Java's name of NaN or an infinity calls (drivine4j#696).
+     * or Java's name of NaN or an infinity calls (drivine4j#696). 7 adds `drivine_to_integer`, which `toInteger()` of a whole
+     * number of 19 characters or more, or of a decimal of 16 or more or with an exponent, calls, cut exactly and failed past
+     * a long's range (liberation-data/drivine-cypher-spec#668).
      */
-    const val HOST_VERSION = 6
+    const val HOST_VERSION = 7
 }
