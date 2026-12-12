@@ -72,6 +72,36 @@ class SqliteAggregateInSubqueryTest {
     }
 
     @Test
+    fun `DISTINCT, several aggregates, a WITH's WHERE, a LIMIT and an order term that names a key read the aggregates of each group`() = store().use { store ->
+        assertEquals("[true]", store.run("MATCH (n:G) RETURN DISTINCT count(*) IN [3]"))
+        assertEquals("[true]", store.run("MATCH (n:G) RETURN count(DISTINCT n.k) IN [2]"))
+        assertEquals("[true]", store.run("MATCH (n:G) RETURN collect(DISTINCT n.k)[0] IN [1]"))
+        assertEquals("[true]", store.run("MATCH (n:G) RETURN count(*) + sum(n.k) IN [7]"))
+        assertEquals("[[\"a\",\"b\"]]", store.run("MATCH (n:G) RETURN keys({a: count(*), b: sum(n.k)})"))
+        assertEquals("[[1,true], [2,false]]", store.run("MATCH (n:G) RETURN DISTINCT n.k AS k, count(*) IN [2] AS b ORDER BY k"))
+        assertEquals("[1]", store.run("MATCH (n:G) WITH n.k AS k, count(*) IN [2] AS b WHERE b RETURN k"))
+        assertEquals("[1]", store.run("MATCH (n:G) WITH n.k AS k, count(*) AS c WHERE count(*) IN [2] RETURN k"))
+        assertEquals("[[false,2]]", store.run("MATCH (n:G) RETURN count(*) IN [2] AS b, n.k AS k ORDER BY k SKIP 1 LIMIT 1"))
+        // The order term reads the key k by its item's name beside the aggregate: k 1 has 2 rows, in [2]; k 2 has 1, not in [3].
+        assertEquals("[[2,1], [1,2]]", store.run("MATCH (n:G) RETURN n.k AS k, count(*) AS c ORDER BY count(*) IN [k + 1], k"))
+    }
+
+    @Test
+    fun `a quoted text that holds a subquery's opening is no subquery, so an aggregate beside it is read in place`() {
+        // Each text opens a subquery and leaves two parentheses open, were it read as SQL; and quotes a quote.
+        listOf(
+            "MATCH (n:T) RETURN ['(SELECT ((it\\'s', count(*)]",
+            "MATCH (n:T) RETURN {`(WITH ((`: count(*), b: '(SELECT (('}",
+        ).forEach { cypher ->
+            listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
+                val sql = compiler.compile(cypher).sql
+                assertEquals(1, Regex("""\bFROM \(""").findAll(sql).count(), "${compiler::class.simpleName}: $cypher\n$sql")
+            }
+        }
+        store().use { store -> assertEquals("[[\"(SELECT ((it's\",1]]", store.run("MATCH (n:T) RETURN ['(SELECT ((it\\'s', count(*)]")) }
+    }
+
+    @Test
     fun `Postgres and Oracle read no aggregate in the subquery of an IN or of keys()`() {
         val inSubquery = Regex("""\(SELECT\b[^\n]*(count\(\*\)|\bjson_agg\()""")
         listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g")).forEach { compiler ->
