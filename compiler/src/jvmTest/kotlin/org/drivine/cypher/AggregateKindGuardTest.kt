@@ -34,13 +34,17 @@ class AggregateKindGuardTest {
     @Test
     fun `a side of a kind taken, worked out of an aggregate, writes`() {
         for ((e, x) in listOf(
-            "collect(n.d)[0].year" to "2020", "collect(n.li)[0][0]" to "1", "max(n.ls)[0]" to "\"a\"",
-            "collect(n.li)[0][collect(n.i)[0]]" to "2", "coalesce(collect(n.missing)[0][\$f], 0)" to "0",
-            "collect(n.vn)[0] + 1" to "4", "collect(n.vn)[0] - 1" to "2",
-            "CASE WHEN collect(n.vb)[0] THEN 1 ELSE 2 END" to "1", "NOT collect(n.vb)[0]" to "false",
-            "collect(n.vb)[0] AND collect(n.vb)[0]" to "true", "collect(n.vb)[0] OR false" to "true",
-            "collect(n.vb)[0] XOR collect(n.vb)[0]" to "false", "collect({a: n.vs})[0]['a']" to "\"a\"",
-            "collect({a: n.vs})[0].a" to "\"a\"", "(collect(n.du)[0] * collect(n.vn)[0]).days" to "3",
+            "collect(n.d)[0].year" to "2020",
+            "collect(n.li)[0][0]" to "1", "max(n.ls)[0]" to "\"a\"", // kindTested of a number index
+            "collect(n.li)[0][collect(n.i)[0]]" to "2", // kindTested of an index the row tells
+            "coalesce(collect(n.missing)[0][\$f], 0)" to "0", // floatGiven
+            "collect(n.vn)[0] + 1" to "4", "collect(n.vn)[0] - 1" to "2", // temporalRefused: a truth value, and an undefined one
+            "CASE WHEN collect(n.vb)[0] THEN 1 ELSE 2 END" to "1", "NOT collect(n.vb)[0]" to "false", // bool
+            "collect(n.vb)[0] AND collect(n.vb)[0]" to "true", "collect(n.vb)[0] XOR collect(n.vb)[0]" to "false", // bool
+            "collect(n.vb)[0] OR false" to "true",
+            "collect({a: n.vs})[0]['a']" to "\"a\"", // keyTested via ['a']
+            "collect({a: n.vs})[0].a" to "\"a\"", // keyTested via .a
+            "(collect(n.du)[0] * collect(n.vn)[0]).days" to "3",
         )) for (cypher in shapes(e)) {
             assertEquals("[$x]", written(cypher).first.replace(" ", ""), cypher)
         }
@@ -49,14 +53,17 @@ class AggregateKindGuardTest {
     @Test
     fun `a side of a kind not taken, worked out of an aggregate, fails as it runs, naming it, and writes nothing`() {
         for ((e, failure) in listOf(
-            "collect(n.vs)[0].a" to "not a key of a text", "collect(n.vs)[0]['a']" to "not a key of a text",
-            "collect(n.vs)[0][0]" to "not a text by a number", "collect(n.li)[0][\$f]" to "not a list by a float",
-            "collect(n.vs)[0][collect(n.i)[0]]" to "not a text by a number",
+            "collect(n.vs)[0].a" to "not a key of a text", // keyTested via .a
+            "collect(n.vs)[0]['a']" to "not a key of a text", // keyTested via ['a']
+            "collect(n.vs)[0][0]" to "not a text by a number", // kindTested of a number index
+            "collect(n.li)[0][\$f]" to "not a list by a float", // floatGiven
+            "collect(n.vs)[0][collect(n.i)[0]]" to "not a text by a number", // kindTested of an index the row tells
+            // temporalRefused: a truth value beside a number
             "collect(n.vb)[0] + 1" to "Arithmetic of a truth value and a number fails", "collect(n.vb)[0] * 2" to "Arithmetic of a truth value and a number fails",
-            "collect(n.d)[0] - 1" to "",
-            "CASE WHEN collect(n.vn)[0] THEN 1 ELSE 2 END" to "not a number", "NOT collect(n.vn)[0]" to "not a number",
-            "collect(n.vs)[0] AND collect(n.vb)[0]" to "not a text", "collect(n.vs)[0] OR collect(n.vb)[0]" to "not a text",
-            "collect(n.vb)[0] XOR collect(n.vs)[0]" to "not a text", "collect(n.d)[0] + collect(n.d)[0]" to "date and date",
+            "collect(n.d)[0] - 1" to "", "collect(n.d)[0] + collect(n.d)[0]" to "date and date", // temporalRefused: an undefined one
+            "CASE WHEN collect(n.vn)[0] THEN 1 ELSE 2 END" to "not a number", "NOT collect(n.vn)[0]" to "not a number", // bool
+            "collect(n.vs)[0] AND collect(n.vb)[0]" to "not a text", "collect(n.vs)[0] OR collect(n.vb)[0]" to "not a text", // bool
+            "collect(n.vb)[0] XOR collect(n.vs)[0]" to "not a text", // bool
         )) for (cypher in shapes(e)) {
             val (gave, left) = written(cypher)
             assertTrue(gave.startsWith("fails: ") && "misuse of aggregate" !in gave && failure in gave, "$cypher: $gave")
