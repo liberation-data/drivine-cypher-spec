@@ -4,6 +4,7 @@ import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -84,5 +85,41 @@ class SqliteAggregateInSubqueryTest {
                 assertFalse(inSubquery.containsMatchIn(sql), "${compiler::class.simpleName}: $cypher\n$sql")
             }
         }
+    }
+
+    private fun overList(aggregate: String) =
+        "$aggregate aggregates, and a list comprehension's WHERE or projection, a quantifier's WHERE or a reduce()'s step holds no aggregate, " +
+            "as in Neo4j (its 42I24, \"Aggregate expression is not allowed in this context\"): aggregate in a WITH first, and read the list it gives, " +
+            "as in WITH collect(x) AS l RETURN [y IN l | y * 2]."
+
+    @Test
+    fun `an aggregate in a comprehension's projection or WHERE, a quantifier's WHERE or a reduce's step is refused on each store, as Neo4j refuses it`() {
+        val refused = mapOf(
+            "MATCH (n:T) RETURN [x IN [1] | collect(n.vs)[0]]" to "collect()",
+            "MATCH (n:T) RETURN [x IN [1, 2] | count(*)]" to "count(*)",
+            "MATCH (n:T) RETURN size([x IN [1, 2] | count(*)])" to "count(*)",
+            "MATCH (n:T) RETURN reduce(s = 0, x IN [1, 2] | s + count(*))" to "count(*)",
+            "MATCH (n:T) RETURN any(x IN [1] WHERE x = count(*))" to "count(*)",
+            "MATCH (n:T) RETURN [x IN [1, 2] WHERE x = count(*) | x]" to "count(*)",
+            "MATCH (n:T) RETURN [x IN [1] | count(*)] IN [[1]]" to "count(*)",
+            "MATCH (n:T) WITH n, count(*) AS c WHERE all(x IN [1] WHERE count(*) > x) RETURN c" to "count(*)",
+            "MATCH (n:T) WHERE any(x IN [1] WHERE x = count(*)) RETURN n" to "count(*)",
+            "MATCH (n:T) RETURN [x IN [1] | [y IN [2] | sum(y)]]" to "sum()",
+        )
+        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
+            refused.forEach { (cypher, aggregate) ->
+                val message = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message
+                assertEquals(overList(aggregate), message, "${compiler::class.simpleName}: $cypher")
+            }
+        }
+    }
+
+    @Test
+    fun `an aggregate as the list a comprehension, a quantifier or a reduce reads is taken`() = store().use { store ->
+        assertEquals("[[6]]", store.run("MATCH (n:T) RETURN [x IN collect(n.vn) | x * 2]"))
+        assertEquals("[3]", store.run("MATCH (n:T) RETURN reduce(s = 0, x IN collect(n.vn) | s + x)"))
+        assertEquals("[true]", store.run("MATCH (n:T) RETURN any(x IN collect(n.vn) WHERE x = 3)"))
+        // A COUNT { … } in a body aggregates in its own query.
+        assertEquals("[[1]]", store.run("MATCH (n:T) RETURN [x IN [1] | COUNT { MATCH (m:T) RETURN count(*) AS c }]"))
     }
 }
