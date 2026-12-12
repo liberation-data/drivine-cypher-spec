@@ -1300,7 +1300,8 @@ abstract class SqlCypherCompiler(
      * differs where its JSON doesn't (`1` and `1.0`). Null where the store has none (#617). [numbers] is false where the
      * value is known to be no number: a text, a truth value, a list or a map. [paired] is false where it is known to be no
      * number the store's index keys apart from one equal to it ([indexHolds]), as Long max and the float 2^63 are on Oracle:
-     * each item of a list the statement gives, none of them such a number ([IndexedProperty.pairless]).
+     * each item of a list the statement gives, none of them such a number ([IndexedProperty.pairless]). [containers] is true
+     * where it is known to be a list or a map the statement makes or is given, which may hold numbers (drivine-cypher-spec#596).
      */
     protected open fun indexedEqualityOfAny(
         property: String,
@@ -1309,6 +1310,7 @@ abstract class SqlCypherCompiler(
         scalar: Boolean = false,
         numbers: Boolean = true,
         paired: Boolean = numbers,
+        containers: Boolean = false,
     ): String? = null
 
     /**
@@ -1594,6 +1596,12 @@ abstract class SqlCypherCompiler(
     protected open fun givenItemEquals(item: String, value: String, items: List<Any?>) = jsonEquals(item, value)
 
     /**
+     * Whether [item], an item of the list the statement is given, [given], which holds a list or a map, is equal to the JSON
+     * value [value], as an `IN` tests it: as [jsonEquals], unless the store compares a list or a map it knows otherwise.
+     */
+    protected open fun givenContainerItemEquals(item: String, value: String, given: JsonNode) = jsonEquals(item, value)
+
+    /**
      * Whether [item], an item of a list of [items] the store's [givenItemsTest] holds for, is equal to the JSON value [value], which
      * meets that test: a plain `=` as JSON, as before, unless the store compares them another way.
      */
@@ -1626,8 +1634,8 @@ abstract class SqlCypherCompiler(
 
     /**
      * Whether the JSON values [x] and [y], neither of them null, are equal, where the statement makes or is given one of them a
-     * text or a truth value, which is no number: as [jsonEquals], unless a store compares numbers by keys of its own, which it
-     * then needn't read.
+     * text, a truth value, a list or a map, which is no number: as [jsonEquals], unless a store compares numbers by keys of its
+     * own, which it then needn't read, or compares what a list or a map holds otherwise (Postgres walks it: drivine-cypher-spec#596).
      */
     protected open fun numberlessEquals(x: String, y: String) = jsonEquals(x, y)
 
@@ -1639,10 +1647,30 @@ abstract class SqlCypherCompiler(
 
     /**
      * Whether an item of a list the statement writes, of literals, lists and maps, is equal to the JSON value [value], as [jsonEquals]
-     * compares them: [items] are the literals' values, each list or map an empty list. A store that compares numbers by keys of
-     * its own may compare one more cheaply beside written numbers it knows.
+     * compares them: [items] are the literals' values, each list or map its value where it is written of literals, and else
+     * [UnknownItems]. A store that compares numbers by keys of its own may compare one more cheaply beside written numbers it knows.
      */
     protected open fun writtenItemEquals(item: String, value: String, items: List<Any?>) = jsonEquals(item, value)
+
+    /** A list or a map in a written list ([writtenItemEquals]) that holds something other than literals: an empty list, as a list or a map. */
+    protected object UnknownItems : AbstractList<Any?>() {
+        override val size get() = 0
+        override fun get(index: Int): Any? = throw IndexOutOfBoundsException("$index")
+    }
+
+    /** The value of [expression], a list or a map written of literals, null among them, at any depth; [UnknownItems] where it holds anything else. */
+    private fun writtenValue(expression: Expression): Any? = when (expression) {
+        is Expression.Literal -> expression.value
+        is Expression.ListLiteral -> expression.items.map { item -> writtenValue(item).also { if (it === UnknownItems) return UnknownItems } }
+        is Expression.MapLiteral -> expression.entries.associate { (key, value) -> key to writtenValue(value).also { if (it === UnknownItems) return UnknownItems } }
+        // A negative number, as written: a minus before a literal.
+        is Expression.Unary -> when (val v = (expression.operand as? Expression.Literal)?.value.takeIf { expression.operator == Expression.Unary.Operator.NEGATE }) {
+            is Long -> if (v == Long.MIN_VALUE) UnknownItems else -v
+            is Double -> -v
+            else -> UnknownItems
+        }
+        else -> UnknownItems
+    }
 
     /**
      * The keys a store compares, sorts and counts the JSON value [json] by beside the value itself, where it may be a number and
@@ -9486,7 +9514,7 @@ abstract class SqlCypherCompiler(
                 given == null && (right as? Value.Json)?.temporal?.takeIf { it != Temporal.DURATION } != null ->
                     (right as Value.Json).let { tag -> indexedTagEquality(a, tag.temporal!!, tagKeyOf(tag), of) }
                         ?: if (written != null && !givenAsWritten(written)) indexedEqualityOfAny(a, b, of, true, numbers = false) else null
-                given == null && written != null && !givenAsWritten(written) -> indexedEqualityOfAny(a, b, of, of?.scalar == true || scalarRows || heldCase(written), !numberless, !numberless && of?.pairless != true)
+                given == null && written != null && !givenAsWritten(written) -> indexedEqualityOfAny(a, b, of, of?.scalar == true || scalarRows || heldCase(written), !numberless, !numberless && of?.pairless != true, numberless && !scalarless)
                     ?: (if (joins && joining) hashJoin(a, b, of) else null)?.let { (test, hint) -> hashJoins += hint; hashedJoin = true; test }
                 else -> null
             }
@@ -9982,16 +10010,20 @@ abstract class SqlCypherCompiler(
             val test = items?.let(::givenItemsTest)
             // A list written of literals, lists and maps, whose numbers the store may compare more cheaply (see writtenItemEquals).
             val written = (binary.right as? Expression.ListLiteral)?.items?.takeIf { id == null && !identities }
-                ?.map { item -> if (item is Expression.Literal) item.value else if (item is Expression.ListLiteral || item is Expression.MapLiteral) emptyList<Any?>() else null }
+                ?.map { item -> if (item is Expression.Literal) item.value else if (item is Expression.ListLiteral || item is Expression.MapLiteral) writtenValue(item) else null }
                 ?.takeIf { (binary.right as Expression.ListLiteral).items.all { it is Expression.Literal || it is Expression.ListLiteral || it is Expression.MapLiteral } }
             // The value the statement gives, not null, where it is the list's items that are read: compared as givenEquals compares it.
             val givenValue = if (id == null && !identities) (binary.left as? Expression.Parameter)?.let(::given) else null
+            // A list the statement is given that holds a list or a map, which givenItems leaves out.
+            val givenContainers = if (id == null && !identities && items == null) (binary.right as? Expression.Parameter)
+                ?.let { parameterTree(it.name) }?.takeIf { it.isArray && it.any(JsonNode::isContainerNode) } else null
             fun matches(item: String, value: String) = when {
                 id != null -> "$item = $value"
                 test != null -> givenItemMatches(item, value, items!!)
                 items != null -> givenItemEquals(item, value, items)
                 written != null -> writtenItemEquals(item, value, written)
                 givenValue != null && value == x -> givenMemberEquals(item, value, givenValue)
+                givenContainers != null -> givenContainerItemEquals(item, value, givenContainers)
                 else -> equals(item, value)
             }
             /** Whether an item of the list [l], read as [i], is equal to the value [v], and [v] meets the store's test where it has one. */
