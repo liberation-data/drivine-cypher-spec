@@ -2117,13 +2117,17 @@ abstract class SqlCypherCompiler(
      * NaN and the infinities count as given neither way: Postgres binds them as texts, so a number may be added to one as text.
      */
     protected fun summedText(json: String, given: Any?, other: Any?, plain: (String) -> String, written: (String) -> String): String = when {
-        isGivenNumber(given) -> literal(if (given is Double) org.drivine.cypher.json.jvmDoubleText(given) else given.toString())
+        isGivenNumber(given) -> literal(if (given is Double || given is Float) org.drivine.cypher.json.jvmDoubleText((given as Number).toDouble()) else given.toString())
         given is String || given === MadeText || isGivenNumber(other) -> plain(json)
         else -> written(json)
     }
 
-    /** Whether [value], given by the statement, is a number JSON holds as one: NaN and the infinities it holds as none. */
-    private fun isGivenNumber(value: Any?) = value is Long || value is Int || (value is Double && value.isFinite())
+    /**
+     * Whether [value], given by the statement, is a number JSON holds as one: NaN and the infinities it holds as none. A 32-bit
+     * `Float` as its double, which it is bound as: read from its JSON, the float 16777216 was written `16777216`, not
+     * `1.6777216E7` as Neo4j writes it (#687).
+     */
+    private fun isGivenNumber(value: Any?) = value is Long || value is Int || (value is Double && value.isFinite()) || (value is Float && value.isFinite())
 
     /** `a op b` of the JSON numbers [a] and [b], as JSON: [operator] is `+`, `-`, `*` or `/`. */
     protected open fun arithmetic(a: String, b: String, operator: String): String = scalar("(${number(a)} $operator ${number(b)})")

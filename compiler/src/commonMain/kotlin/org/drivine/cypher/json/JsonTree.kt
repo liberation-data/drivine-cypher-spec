@@ -99,12 +99,16 @@ class DoubleNode(val value: Double) : JsonNode() {
     override fun hashCode() = value.hashCode()
 }
 
+/**
+ * A 32-bit float a JVM host gives, written as the double it widens to, as Neo4j's driver binds it (#687): written as the
+ * float's own text, `0.1`, the store read the double 0.1, not 0.10000000149011612, and the float 2^63 as 9223372000000000000.
+ */
 class FloatNode(val value: Float) : JsonNode() {
     override val isNumber get() = true
     override val isFloat get() = true
     override fun doubleValue() = value.toDouble()
     override fun longValue() = value.toLong()
-    override fun asText() = jvmFloatText(value)
+    override fun asText() = jvmDoubleText(value.toDouble())
     override fun equals(other: Any?) = other is FloatNode && other.value == value
     override fun hashCode() = value.hashCode()
 }
@@ -207,7 +211,8 @@ expect fun platformOwn(value: Any): Boolean
 expect fun jvmDoubleText(value: Double): String
 
 /**
- * [value] as the JVM's `Float.toString` writes it. Only a JVM host binds a `Float`: a host that gives its parameters as
+ * [value] as the JVM's `Float.toString` writes it, as a refusal names a `Float` given ([org.drivine.cypher.text.JavaText.of]):
+ * one is bound as the double it widens to ([FloatNode]). Only a JVM host gives a `Float`: a host that gives its parameters as
  * JSON gives doubles, so elsewhere this is the platform's own text, unchecked against the JVM's.
  */
 expect fun jvmFloatText(value: Float): String
@@ -239,7 +244,9 @@ fun interface CypherEncoder {
     /**
      * [value] as compact JSON text, as [CypherJson.writeValueAsString] writes it, or null: by default, as [tree] makes it.
      * Asked only of a whole value, not of one inside a container, and not where decimals are written plain, as Postgres
-     * writes its parameters: there [tree] is asked.
+     * writes its parameters: there [tree] is asked. Nor of a value the store layout holds otherwise than a host writes it,
+     * a temporal value, bytes or a 32-bit float, or a map or a list that holds one or a map with a key that begins with `$`:
+     * each item of it is asked of [tree].
      */
     fun text(value: Any?): String? = null
 }
@@ -256,9 +263,9 @@ object CypherJson {
     fun valueToTree(value: Any?, encoder: CypherEncoder? = null): JsonNode {
         if (value is JsonNode) return value
         fun valueToTree(value: Any?) = valueToTree(value, encoder)
-        // A temporal value is its tag, a map's keys are escaped, and bytes are the list of their signed values, as the store
-        // layout holds them, whatever the host's encoder would write: a map or a list that holds any of them is walked here,
-        // each item asked of the encoder (see ValueLayout).
+        // A temporal value is its tag, a map's keys are escaped, bytes are the list of their signed values and a 32-bit float
+        // is its double, as the store layout holds them, whatever the host's encoder would write: a map or a list that holds
+        // any of them is walked here, each item asked of the encoder (see ValueLayout).
         temporalTag(value)?.let { return it }
         if (laidOut(value)) when (value) {
             is Map<*, *> -> return ObjectNode().apply { value.forEach { (k, v) -> set<JsonNode>(ValueLayout.escape(k.toString()), valueToTree(v)) } }
@@ -267,6 +274,8 @@ object CypherJson {
             // As a graph engine holds bytes, and drivine4j's Neo4jObjectMapper writes them: [1, 2, -1], not base64 text, which
             // the store would read back as a text (liberation-data/drivine-cypher-spec#329).
             is ByteArray -> return ArrayNode().apply { value.forEach { add(LongNode(it.toLong())) } }
+            is Float -> return FloatNode(value)
+            is FloatArray -> return ArrayNode().apply { value.forEach { add(FloatNode(it)) } }
         }
         encoder?.tree(value)?.let { return it }
         return when (value) {
@@ -296,11 +305,15 @@ object CypherJson {
     }
 
     /**
-     * Whether [value] is bytes, or a map or a list that holds at any depth a temporal value, bytes or a map with a key that
-     * begins with `$`, which the store layout holds otherwise than a host's encoder writes them: see [valueToTree].
+     * Whether [value] is bytes or a 32-bit float, or a map or a list that holds at any depth a temporal value, bytes, such a
+     * float or a map with a key that begins with `$`, which the store layout holds otherwise than a host's encoder writes them:
+     * see [valueToTree].
      */
     private fun laidOut(value: Any?): Boolean = when (value) {
         is ByteArray -> true
+        // A 32-bit float, written as the double it widens to ([FloatNode]), not as a host's encoder writes it (`0.1`), which
+        // SQLite then read as the double 0.1, where Neo4j's driver binds 0.10000000149011612 (#687).
+        is Float, is FloatArray -> true
         is Map<*, *> -> value.keys.any { it.toString().startsWith('$') } || value.values.any { temporalTag(it) != null || laidOut(it) }
         is Iterable<*> -> value.any { temporalTag(it) != null || laidOut(it) }
         is Array<*> -> value.any { temporalTag(it) != null || laidOut(it) }
@@ -398,7 +411,7 @@ object CypherJson {
             is NullNode -> out.append("null")
             is TextNode -> quote(node.value, out)
             is DoubleNode -> out.append(if (node.value.isFinite()) jvmDoubleText(node.value) else "\"${jvmDoubleText(node.value)}\"")
-            is FloatNode -> out.append(if (node.value.isFinite()) jvmFloatText(node.value) else "\"${jvmFloatText(node.value)}\"")
+            is FloatNode -> out.append(if (node.value.isFinite()) node.asText() else "\"${node.asText()}\"")
             is DecimalNode -> out.append(if (plain) node.plain else node.scientific)
             is RawNode -> out.append(node.raw)
             is ArrayNode -> {

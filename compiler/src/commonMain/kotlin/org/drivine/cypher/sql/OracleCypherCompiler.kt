@@ -1768,10 +1768,12 @@ class OracleCypherCompiler(
      * Not an empty text, nor one past [SHORT_TEXT] bytes, which the index's `JSON_VALUE` reads as null: see [readShort]. A
      * temporal value is held, by its tag's kind and key. Nor Long max or the float 2^63, which Neo4j finds equal ([exactOf]), whose
      * index keys are another's (the one's digits, the other's `d` and its digits): the index's test of the one key would leave the
-     * other out of the answer (drivine-cypher-spec#595); the comparison finds both ([givenEquals]).
+     * other out of the answer (drivine-cypher-spec#595); the comparison finds both ([givenEquals]). The float 2^63 given as a
+     * 32-bit `Float` too, which is the same value: tested by its own key alone, it found no node keyed by Long max (#687). Any
+     * other value keeps the index's test.
      */
     override fun indexHolds(given: Any) = Temporal.ofValue(given) != null ||
-        readShort(given) && given != Long.MAX_VALUE && !(given is Double && given == LONG_BOUND.toDouble())
+        readShort(given) && given != Long.MAX_VALUE && !((given is Double || given is Float) && (given as Number).toDouble() == LONG_BOUND.toDouble())
 
     /**
      * As [indexedEquality], for a value of any kind: `JSON_VALUE` gives a number's text as Oracle holds the number, so `1` and

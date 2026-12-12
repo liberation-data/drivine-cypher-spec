@@ -37,6 +37,10 @@ class IntegerFloatPastExactEqualityTest {
             postgres("MATCH (a:T), (b:T) WHERE a.k = b.k RETURN a"),
             postgres("MATCH (n:T) WHERE n.k = \$g RETURN n", mapOf("g" to twoTo60)),
             postgres("MATCH (n:T) WHERE n.k = \$g RETURN n", mapOf("g" to twoTo60.toDouble())),
+            // A 32-bit Float is bound as its double, the same value (#687).
+            postgres("MATCH (n:T) WHERE n.k = \$g RETURN n", mapOf("g" to twoTo60.toFloat())),
+            postgres("MATCH (n:T) WHERE n.k = \$g RETURN n", mapOf("g" to 9223372036854775808.0f)),
+            postgres("MATCH (n:T) WHERE n.k IN \$ks RETURN n", mapOf("ks" to listOf(twoTo60.toFloat()))),
             postgres("MATCH (n:T) WHERE n.k = 1152921504606846976 RETURN n"),
             postgres("MATCH (n:T) WHERE n.k = 1152921504606846976.0 RETURN n"),
             postgres("MATCH (n:T) WHERE n.k IN [1152921504606846976, 3] RETURN n"),
@@ -44,6 +48,45 @@ class IntegerFloatPastExactEqualityTest {
             postgres("MATCH (n:T) WHERE \$g IN n.list RETURN n", mapOf("g" to twoTo60)),
             postgres("MATCH (n:T) WITH collect(n.k) AS ks MATCH (m:T) WHERE m.k IN ks RETURN m"),
         )) assertTrue(exact(sql), sql)
+    }
+
+    /**
+     * `+` of a text and a 32-bit `Float` given writes the float's text as the statement's own, as for the `Double` of its value:
+     * read from its JSON, the float 16777216 was written `16777216` beside a text, where Neo4j writes `1.6777216E7` (#687).
+     */
+    @Test
+    fun aFloatGivenBesideATextIsWrittenAsTheDoubleOfItsValue() {
+        for ((sql, text) in listOf(Store.POSTGRES, Store.ORACLE).flatMap { store ->
+            listOf(16777216.0f to "'1.6777216E7'", 0.1f to "'0.10000000149011612'", twoTo60.toFloat() to "'1.152921504606847E18'").flatMap { (g, text) ->
+                listOf(
+                    sql(store, "RETURN 'x' + \$g", mapOf("g" to g)) to text,
+                    sql(store, "RETURN \$g + 'x'", mapOf("g" to g)) to text,
+                    sql(store, "RETURN 'x' + \$g", mapOf("g" to (g as Float).toDouble())) to text,
+                )
+            }
+        }) assertTrue(sql.contains(text), sql)
+        // NaN and the infinities are bound as texts, as a Double's are: written from the value bound.
+        val nan = postgres("RETURN 'x' + \$g", mapOf("g" to Float.NaN))
+        assertEquals(postgres("RETURN 'x' + \$g", mapOf("g" to Double.NaN)), nan)
+    }
+
+    /**
+     * A 32-bit `Float` given is bound on each store as the `Double` of its value, as Neo4j's driver widens it: written as the
+     * float's own text, the float 0.1 was bound as the double 0.1 on Postgres and SQLite, and the float 2^63 on SQLite as
+     * 9223372000000000000, which finds no node keyed by Long max (#687). In a list, an array and a statement that writes too.
+     */
+    @Test
+    fun aFloatGivenIsBoundAsTheDoubleOfItsValue() {
+        fun bound(store: Store, cypher: String, g: Any) = (CypherCompiler.compile(store, GraphOptions("g"), cypher, mapOf("g" to g)) as Compiled).parameters
+        for (store in Store.entries) for (f in listOf(0.1f, 9223372036854775808.0f, 16777217.0f, 1.0E-7f)) {
+            for (cypher in listOf("MATCH (n:T {k: \$g}) RETURN n", "MATCH (n:T) WHERE n.k = \$g RETURN n", "CREATE (n:T {k: \$g})")) {
+                assertEquals(bound(store, cypher, f.toDouble()), bound(store, cypher, f), "$store $cypher $f")
+                assertEquals(bound(store, cypher, listOf(f.toDouble())), bound(store, cypher, listOf(f)), "$store $cypher [$f]")
+            }
+            val among = "MATCH (n:T) WHERE n.k IN \$g RETURN n"
+            assertEquals(bound(store, among, listOf(f.toDouble())), bound(store, among, listOf(f)), "$store $among [$f]")
+            assertEquals(bound(store, among, doubleArrayOf(f.toDouble())), bound(store, among, floatArrayOf(f)), "$store $among floatArrayOf($f)")
+        }
     }
 
     /** Each test of the value's kind and spelling is a `CASE` before any cast: a text cast to `numeric` fails, and `AND` takes its sides in no order. */
@@ -199,6 +242,13 @@ class IntegerFloatPastExactEqualityTest {
         val float = compiled("MATCH (n:T {k: \$g}) RETURN n", 9223372036854775808.0)
         assertFalse(float.contains("OPT_PARAM"), float)
         assertTrue(compiled("MATCH (n:T {k: \$g}) RETURN n", twoTo60.toDouble()).contains("OPT_PARAM"))
+        // The float 2^63 given as a 32-bit Float is the same value, and reads no index either (#687); any other Float keeps its test.
+        for (cypher in listOf("MATCH (n:T {k: \$g}) RETURN n", "MERGE (n:T {k: \$g})", "MATCH (n:T) WHERE n.k = \$g RETURN n")) {
+            val float32 = compiled(cypher, 9223372036854775808.0f)
+            assertFalse(float32.contains("_cyk_g") || float32.contains("OPT_PARAM"), float32)
+        }
+        assertTrue(compiled("MATCH (n:T {k: \$g}) RETURN n", twoTo60.toFloat()).contains("OPT_PARAM"))
+        assertTrue(compiled("MATCH (n:T {k: \$g}) RETURN n", 1.5f).contains("OPT_PARAM"))
         // Any other integer past 2^53 is the same key as the float of its value, where it has one, and keeps the index's test.
         assertTrue(compiled("MATCH (n:T {k: \$g}) RETURN n", twoTo60).contains("= \$_cyk_g"))
     }
