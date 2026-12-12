@@ -14,7 +14,9 @@ import org.drivine.cypher.ast.SetItem
  * `ORDER BY` of a `WITH` or a `RETURN` that neither aggregates nor is `DISTINCT` (#439), in a `CALL { … }` or a subquery
  * too. Read from the statement alone, before it is compiled, so a statement that compiles is compiled as it was. A
  * subquery's own query, `COUNT { MATCH … RETURN count(*) }`, aggregates in its own projections. The `WHERE` of a `WITH`
- * that aggregates, or is `DISTINCT`, filters its groups, and holds an aggregate as Neo4j has it (#497).
+ * that aggregates, or is `DISTINCT`, filters its groups, and holds an aggregate as Neo4j has it (#497). An aggregate in a
+ * list comprehension's `WHERE` or projection, a quantifier's `WHERE` or a reduce's step, anywhere, is refused as Neo4j
+ * refuses it there (its 42I24, #686), before any `WHERE` that holds it is refused as one.
  *
  * [isAggregate] and [children] are the compiler's, passed in so that its companion, part of what a subclass outside
  * Drivine sees, stays as it is.
@@ -84,6 +86,7 @@ internal class Aggregates(
     /** Refuses a `WHERE`, [where], that aggregates outside a subquery's own query; then reads it as any expression. */
     private fun where(where: Expression?) {
         if (where == null) return
+        overList(where)?.let(::refuseOverList)
         aggregateIn(where)?.let(::refuse)
         expression(where)
     }
@@ -94,6 +97,7 @@ internal class Aggregates(
      */
     private fun having(where: Expression?) {
         if (where == null) return
+        overList(where)?.let(::refuseOverList)
         beyondGroups(where)?.let(::refuse)
         expression(where)
     }
@@ -102,6 +106,26 @@ internal class Aggregates(
         "${named(aggregate)} aggregates, and an ORDER BY holds no aggregate unless its WITH or RETURN aggregates or is DISTINCT, " +
             "as in Neo4j: give the aggregate as an item, and order by its name, as in RETURN x, count(*) AS c ORDER BY c."
     )
+
+    private fun refuseOverList(aggregate: Expression): Nothing = throw CompilerException(
+        "${named(aggregate)} aggregates, and a list comprehension's WHERE or projection, a quantifier's WHERE or a reduce()'s step holds no aggregate, " +
+            "as in Neo4j: aggregate in a WITH first, and read the list it gives, " +
+            "as in WITH collect(x) AS l RETURN [y IN l | y * 2]."
+    )
+
+    /**
+     * The first aggregate [expression] holds in a list comprehension's WHERE or projection, a quantifier's WHERE or a reduce's
+     * step, at any depth, but not in a subquery's own query: Neo4j checks those as expressions that hold no aggregate, and
+     * refuses one there as it plans the statement (its 42I24, drivine-cypher-spec#686), where the SQL stores worked it out
+     * over the rows of the subquery the body compiles to, or failed. The list each reads may be an aggregate, `[x IN collect(y) | x]`.
+     */
+    private fun overList(expression: Expression?): Expression? = when (expression) {
+        null, is Expression.Subquery -> null
+        is Expression.ListComprehension -> aggregateIn(expression.where) ?: aggregateIn(expression.projection) ?: overList(expression.list)
+        is Expression.Quantifier -> aggregateIn(expression.where) ?: overList(expression.list)
+        is Expression.Reduce -> aggregateIn(expression.expression) ?: overList(expression.initial) ?: overList(expression.list)
+        else -> parts(expression).firstNotNullOfOrNull(::overList)
+    }
 
     private fun refuse(aggregate: Expression): Nothing = throw CompilerException(
         "${named(aggregate)} aggregates, and a WHERE holds no aggregate unless its WITH aggregates, as in Neo4j: aggregate in a WITH first, " +
@@ -140,8 +164,10 @@ internal class Aggregates(
         when (expression) {
             null -> {}
             is Expression.Subquery -> query(expression.query)
-            is Expression.ListComprehension -> { expression(expression.list); where(expression.where); expression(expression.projection) }
-            is Expression.Quantifier -> { expression(expression.list); where(expression.where) }
+            is Expression.ListComprehension, is Expression.Quantifier, is Expression.Reduce -> {
+                overList(expression)?.let(::refuseOverList)
+                parts(expression).forEach(::expression)
+            }
             is Expression.PatternComprehension -> { pattern(expression.pattern); where(expression.where); expression(expression.projection) }
             is Expression.Exists -> { expression.patterns.forEach(::pattern); where(expression.where) }
             is Expression.PatternPredicate -> pattern(expression.pattern)

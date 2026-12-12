@@ -7267,7 +7267,7 @@ cases:
         rows: [["Carrie", 2], ["Keanu", 3]]
 
   - name: "Aggregate in the WHERE of a WITH that groups"
-    description: "The WHERE of a WITH that aggregates, or is DISTINCT, filters its groups, as SQL's HAVING does, and holds an aggregate, as Neo4j has it: one that is no item is worked out over each group's rows too. There a variable from before the WITH is read where it is a key the WITH groups by, written as its item is, and inside an aggregate; a name an item has is that item, in a larger expression too. The WHERE is met after the WITH's ORDER BY, SKIP and LIMIT. An aggregate in the WHERE of a WITH that groups nothing, or in a comprehension's or a pattern's own WHERE, is refused, and so is a variable no key is (see refusals.yaml, \"Aggregate in a WHERE\" and \"Variable before a WITH that groups, in its WHERE\")."
+    description: "The WHERE of a WITH that aggregates, or is DISTINCT, filters its groups, as SQL's HAVING does, and holds an aggregate, as Neo4j has it: one that is no item is worked out over each group's rows too. There a variable from before the WITH is read where it is a key the WITH groups by, written as its item is, and inside an aggregate; a name an item has is that item, in a larger expression too. The WHERE is met after the WITH's ORDER BY, SKIP and LIMIT. An aggregate in the WHERE of a WITH that groups nothing, or in a comprehension's or a pattern's own WHERE, is refused, and so is a variable no key is (see refusals.yaml, \"Aggregate in a WHERE\", \"Aggregate in a list comprehension, a quantifier or a reduce()\" and \"Variable before a WITH that groups, in its WHERE\")."
     steps:
       - cypher: "UNWIND [1, 1, 2] AS i WITH i, count(*) AS c WHERE count(*) > 1 RETURN i"
         only: [neo4j, sql]

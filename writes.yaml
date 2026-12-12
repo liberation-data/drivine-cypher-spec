@@ -570,6 +570,35 @@ cases:
           RETURN ks, t.c ORDER BY t.c DESC
         rows: [[[], 3], [["c"], 1]]
 
+  - name: "An aggregate read in an IN's list, keys() or labels()"
+    description: "An item that reads an aggregate where the SQL it compiles to reads it in a subquery or a function it declares, as an IN's search of its list and keys() and labels() of a value taken from collect() do, gives what Neo4j gives over each group: count(*) IN [1], collect(n.vs)[0] IN [1], keys(collect({a: n.vn})[0]) and labels(collect(n)[0]), beside a key too, and in a WITH whose value a CREATE writes. The SQL stores refused each, SQLite as a misuse of the aggregate, Postgres a count(*) in a subquery's WHERE, Oracle's declared function counting a row of its own (liberation-data/drivine-cypher-spec#686); the aggregates are worked out first now, and the item reads their columns."
+    steps:
+      - cypher: "CREATE (:T {vs: 'a', vn: 3})"
+      - cypher: "MATCH (n:T) RETURN count(*) IN [1] AS r"
+        only: [neo4j, sql]
+        rows: [true]
+      - cypher: "MATCH (n:T) RETURN collect(n.vs)[0] IN [1] AS r"
+        only: [neo4j, sql]
+        rows: [false]
+      - cypher: "MATCH (n:T) RETURN keys(collect({a: n.vn})[0]) AS r"
+        only: [neo4j, sql]
+        rows: [["a"]]
+      - cypher: "MATCH (n:T) RETURN labels(collect(n)[0]) AS r"
+        only: [neo4j, sql]
+        rows: [["T"]]
+      - note: "Beside a key: the aggregate of each group."
+        cypher: "CREATE (:G {k: 1}), (:G {k: 2}), (:G {k: 2})"
+      - cypher: "MATCH (g:G) RETURN g.k AS k, count(*) IN [2] AS r ORDER BY k"
+        only: [neo4j, sql]
+        rows: [[1, false], [2, true]]
+      - note: "In a WITH whose value a CREATE writes, and read back."
+        cypher: "MATCH (n:T) WITH count(*) IN [1] AS b CREATE (r:R {b: b}) RETURN r.b AS r"
+        only: [neo4j, sql]
+        rows: [true]
+      - cypher: "MATCH (r:R) RETURN r.b AS r"
+        only: [neo4j, sql]
+        rows: [true]
+
   - name: "MERGE of a whole pattern"
     description: "MERGE of a whole pattern makes all of it once; a pattern found twice gives a row for each."
     steps:
