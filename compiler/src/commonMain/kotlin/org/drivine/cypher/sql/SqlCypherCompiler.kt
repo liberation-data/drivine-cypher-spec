@@ -5299,7 +5299,7 @@ abstract class SqlCypherCompiler(
                 if (!keyedItems[i] || value !is Value.Json || contains(items[i].expression, ::isAggregate)) pair
                 else pair.first to (value.inflight?.let { value.copy(inflight = value.groupedRead(it)) } ?: value.copy(sql = value.groupedRead(value.sql)))
             }
-            val selectList = read.flatMap { (column, value) -> value.columns(column) }.toMutableList()
+            val selectList = read.flatMap { (column, value) -> (if (compared) markedOnce(value, grouping) else value).columns(column) }.toMutableList()
             // A DISTINCT over groups compares such an item by its group's keys too, which the select list may read: its value
             // alone may be equal to another group's, as Oracle's JSON found 1e200 equal to -1e200.
             if (projection.distinct && aggregating) {
@@ -5597,6 +5597,19 @@ abstract class SqlCypherCompiler(
             // JSON's null as SQL's, as the result gives it.
             return if ((item as? Value.Json)?.jsonNull == true) comparedNull(identity) else identity
         }
+
+        /**
+         * [value] as rows that are compared carry it, where they are grouped or kept distinct: a relationship's mark that the
+         * statement made it ([Value.Relationship.made]) as the most of it among the rows that hold that relationship, so a
+         * relationship is compared by itself and not by which row made it. A MERGE that made it on one row and found it on the
+         * next marks only the first, and the two rows were kept apart: `WITH DISTINCT r DELETE r RETURN count(*)` gave 2, where
+         * Neo4j gives 1 (drivine-cypher-spec#640). Where rows are [grouped], the mark is aggregated over its group, which no
+         * key of the GROUP BY reads ([groupKeys]); where they are kept distinct, it is the most over the rows of its id, worked
+         * out before rows are compared.
+         */
+        private fun markedOnce(value: Value, grouped: Boolean): Value =
+            if (value !is Value.Relationship || value.made == null) value
+            else value.copy(made = if (grouped) "MAX(${value.made})" else "MAX(${value.made}) OVER (PARTITION BY ${value.eid})")
 
         /**
          * [value] as rows are compared by it, where they are grouped or kept distinct: JSON as what compares, and JSON's null,
@@ -12587,9 +12600,10 @@ abstract class SqlCypherCompiler(
     }
 
     /**
-     * What a projection that aggregates is grouped by, to keep this value: a node by its columns; a value in flight as it is
-     * carried ([columns]), which keeps the groups of a whole one; and a value that may be a number as the store groups one by
-     * its value ([groupedValue]), where it groups its JSON otherwise.
+     * What a projection that aggregates is grouped by, to keep this value: a node by its columns; a relationship by its
+     * columns but the mark that the statement made it ([Value.Relationship.made]), which is aggregated over its group
+     * ([markedOnce]); a value in flight as it is carried ([columns]), which keeps the groups of a whole one; and a value that
+     * may be a number as the store groups one by its value ([groupedValue]), where it groups its JSON otherwise.
      */
     private fun Value.groupKeys(): List<String> = when (this) {
         is Value.Json -> (inflight ?: sql).let { value -> (if (groupedByValue()) groupedBy(value) else null) ?: listOf(value) } + listOfNotNull(identity)

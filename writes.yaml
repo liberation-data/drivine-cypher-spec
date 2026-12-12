@@ -500,6 +500,44 @@ cases:
         cypher: "MATCH (a:CyWrite {k: 'a'}) CREATE (b:CyWrite {x: 1}) DELETE b RETURN [properties(b), keys(b)]"
         rows: [[{}, []]]
 
+  - name: "A relationship a MERGE made then found, kept distinct, then deleted"
+    description: "A MERGE that made a relationship on one row and found it on the next binds the one relationship on both, and WITH DISTINCT keeps one row of it, deleted after it or not; a grouping WITH makes one group of it. The SQL stores carried, beside a relationship the statement made, a mark of the row that made it, which DISTINCT compared too, and so kept both rows once the statement deleted it: every row after the DELETE was doubled, and with it each aggregate, SKIP and ORDER BY (drivine-cypher-spec#640)."
+    steps:
+      - cypher: "CREATE (:CyWrite {k: 'a'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH DISTINCT r DELETE r RETURN count(*)"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH DISTINCT r DELETE r RETURN collect(1)"
+        rows: [[1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH DISTINCT r DELETE r RETURN 1 AS x SKIP 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH DISTINCT r, 0 AS o DELETE r RETURN o ORDER BY o"
+        rows: [0]
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH DISTINCT a, r DELETE r RETURN count(*)"
+        rows: [1]
+      - note: "Without DISTINCT, each row is kept."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) DELETE r RETURN count(*)"
+        rows: [2]
+      - note: "Grouped, the relationship is one group of both rows."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH r, count(*) AS c DELETE r RETURN c"
+        rows: [2]
+      - note: "The statement made it, so its type fails once deleted, kept distinct or grouped."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH DISTINCT r DELETE r RETURN type(r)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) WITH r, count(*) AS c DELETE r RETURN type(r)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r]->() RETURN count(r)"
+        rows: [0]
+
   - name: "An id is not used again by a later statement"
     description: "On the SQL stores, a node or relationship made after another was deleted, in a later statement, never takes the deleted one's id."
     steps:
