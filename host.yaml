@@ -452,6 +452,58 @@ cases:
         args: [null]
         result: null
 
+  - name: "drivine_to_integer"
+    description: "drivine_to_integer(text) is a whole number or a decimal, with ASCII's spaces around it, as Neo4j's toInteger() reads it, as a JSON integer: as Java's Long.parseLong reads it, else its exact value, as Java's BigDecimal reads it, cut toward zero; past a long's ends, a fraction past them too, it fails the statement with Neo4j's words, the text trimmed. Where BigDecimal reads no number, its scale, the places of its fraction less its exponent, past a 32-bit integer's range, it is the text's double cut as Java casts one to a long, the long's ends past them. Null of null, and of a text that is no decimal. Compiled SQL casts a whole number of 18 characters at most and a decimal of 15 with no exponent itself, which can't go wrong, and calls this for any other, where SQLite cut the nearest double and gave a long's end past one (liberation-data/drivine-cypher-spec#668). Postgres and Oracle cut the store's decimal, and fail one past a long's range."
+    pairs:
+      queries.yaml: ["toInteger() of a decimal text, as Neo4j reads it"]
+      writes.yaml: ["toInteger() of a stored decimal text, as Neo4j reads it"]
+    steps:
+      - note: "Cut exactly, where a double is a whole number off."
+        function: "drivine_to_integer"
+        args: ["9007199254740993.5"]
+        result: "9007199254740993"
+      - function: "drivine_to_integer"
+        args: ["-0.99999999999999999999"]
+        result: "0"
+      - note: "An exponent, and ASCII's spaces around."
+        function: "drivine_to_integer"
+        args: ["\t1.5e3 "]
+        result: "1500"
+      - function: "drivine_to_integer"
+        args: ["123456789012345678901234567890e-20"]
+        result: "1234567890"
+      - note: "A long's ends, written so."
+        function: "drivine_to_integer"
+        args: ["9223372036854775807.0"]
+        result: "9223372036854775807"
+      - function: "drivine_to_integer"
+        args: ["-92233720368547758080e-1"]
+        result: "-9223372036854775808"
+      - note: "Past a long's ends, by a fraction too, it fails, with the text trimmed."
+        function: "drivine_to_integer"
+        args: [" 9223372036854775808 "]
+        error: "integer, 9223372036854775808, is too large"
+      - function: "drivine_to_integer"
+        args: ["9223372036854775807.00000000000000000001"]
+        error: "integer, 9223372036854775807.00000000000000000001, is too large"
+      - function: "drivine_to_integer"
+        args: ["-1e400"]
+        error: "integer, -1e400, is too large"
+      - note: "A scale past a 32-bit integer's range, by an exponent, which BigDecimal reads no number with: the double, cut as Java casts it."
+        function: "drivine_to_integer"
+        args: ["1e999999999999"]
+        result: "9223372036854775807"
+      - function: "drivine_to_integer"
+        args: ["1e-999999999999"]
+        result: "0"
+      - note: "No decimal."
+        function: "drivine_to_integer"
+        args: ["1_000"]
+        result: null
+      - function: "drivine_to_integer"
+        args: [null]
+        result: null
+
   - name: "drivine_round"
     description: "drivine_round(number, precision, mode) rounds a SQL number to as many decimal places by the rounding mode, in decimal, as Neo4j's round(value, precision, mode) does; an infinity, which SQLite stores, is itself. Null where the number or the precision is."
     pairs:
@@ -1417,4 +1469,4 @@ cases:
     steps:
       - function: "drivine_host_version"
         args: []
-        result: 6
+        result: 7

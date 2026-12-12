@@ -2793,10 +2793,33 @@ class OracleCypherCompiler(
      * [function], but `toFloat` of a value the statement knows is no text ([mayBeText] false: a number written or given, or
      * carried by a `WITH` from a parameter given one) is read as a number alone, as `toFloat` reads any value but a text: it
      * names no store function, which a store made before `drivine:18` lacks, as Postgres's names none (liberation-data/drivine-cypher-spec#650).
+     * `toInteger` of a value that may be a text fails one past a long's range ([toInteger]); of one the statement knows is
+     * none, its SQL is as it was.
      */
-    override fun function(name: String, json: String, mayBeText: Boolean): String? =
-        if (name == "tofloat" && !mayBeText) direct("JSON_SCALAR(TO_BINARY_DOUBLE(JSON_VALUE($json, '\$') DEFAULT NULL ON CONVERSION ERROR))", json)
-        else function(name, json)
+    override fun function(name: String, json: String, mayBeText: Boolean): String? = when {
+        name == "tofloat" && !mayBeText -> direct("JSON_SCALAR(TO_BINARY_DOUBLE(JSON_VALUE($json, '\$') DEFAULT NULL ON CONVERSION ERROR))", json)
+        name == "tointeger" && mayBeText -> direct(toInteger(json, texts = true), json)
+        else -> function(name, json)
+    }
+
+    /**
+     * `toInteger` of the JSON [json], cut toward zero, a truth value 1 or 0. NaN and the infinities, which no NUMBER holds,
+     * are as Java casts them to a long, as Neo4j does: 0, and the long's ends. Where it may be a text ([texts]), a decimal
+     * past a long's range fails the statement, a fraction past it too (`'9223372036854775807.5'`), as Neo4j's does,
+     * `integer, <text>, is too large`, where `TRUNC` gave a number no long holds (liberation-data/drivine-cypher-spec#668);
+     * of a kind the statement knows, a number is read as it was.
+     */
+    private fun toInteger(json: String, texts: Boolean) = shared(json) { (x) ->
+        val number = "TO_NUMBER(JSON_VALUE($x, '\$') DEFAULT NULL ON CONVERSION ERROR)"
+        val double = "JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE)"
+        val text = if (!texts) "" else "WHEN ${kind(x)} = 'string' THEN JSON_SCALAR(CASE WHEN $number NOT BETWEEN ${Long.MIN_VALUE} AND ${Long.MAX_VALUE} " +
+            "THEN ${textFailure("integer,", "TRIM(JSON_VALUE($x, '\$')) || ', is too large'")} ELSE TRUNC($number) END) "
+        "CASE WHEN ${kind(x)} = 'boolean' THEN JSON_SCALAR(DECODE(JSON_VALUE($x, '\$'), 'true', 1, 0)) " + text +
+            "WHEN ${kind(x)} <> 'double' THEN JSON_SCALAR(TRUNC($number)) " +
+            "WHEN $double IS NAN THEN JSON_SCALAR(0) WHEN $double = BINARY_DOUBLE_INFINITY THEN JSON_SCALAR(${Long.MAX_VALUE}) " +
+            "WHEN $double = -BINARY_DOUBLE_INFINITY THEN JSON_SCALAR(${Long.MIN_VALUE}) " +
+            "ELSE JSON_SCALAR(TRUNC($number)) END"
+    }
 
     private fun functionOf(name: String, json: String): String? = when (name) {
         // A text past 4,000 bytes, null as a VARCHAR2, is measured as a CLOB (#298); a text null as both is empty (#416).
@@ -2807,15 +2830,8 @@ class OracleCypherCompiler(
         "trim" -> madeText(json) { (t) -> scalar("TRIM($t)") }
         // A text past 4,000 bytes, which asText reads as null, is read as a CLOB; an empty one, null as both, is empty (#416).
         "tostring" -> "COALESCE(JSON_SCALAR(${asText(json)}), JSON_SCALAR(${longText(json)}), CASE WHEN ${kind(json)} = 'string' THEN ${literalJson("")} END)"
-        // NaN and the infinities, which no NUMBER holds, as Java casts them to a long, as Neo4j does: 0, and the long's ends.
-        "tointeger" -> shared(json) { (x) ->
-            val double = "JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE)"
-            "CASE WHEN ${kind(x)} = 'boolean' THEN JSON_SCALAR(DECODE(JSON_VALUE($x, '\$'), 'true', 1, 0)) " +
-                "WHEN ${kind(x)} <> 'double' THEN JSON_SCALAR(TRUNC(TO_NUMBER(JSON_VALUE($x, '\$') DEFAULT NULL ON CONVERSION ERROR))) " +
-                "WHEN $double IS NAN THEN JSON_SCALAR(0) WHEN $double = BINARY_DOUBLE_INFINITY THEN JSON_SCALAR(${Long.MAX_VALUE}) " +
-                "WHEN $double = -BINARY_DOUBLE_INFINITY THEN JSON_SCALAR(${Long.MIN_VALUE}) " +
-                "ELSE JSON_SCALAR(TRUNC(TO_NUMBER(JSON_VALUE($x, '\$') DEFAULT NULL ON CONVERSION ERROR))) END"
-        }
+        // Of a value the statement may not know is a text, [function] with mayBeText reads one: see [toInteger].
+        "tointeger" -> toInteger(json, texts = false)
         // TO_BINARY_DOUBLE reads 'nan', 'inf' and 'INFINITY' too, and Neo4j only Java's names, on the text with U+0000 to the
         // space taken off its ends (drivine4j#551): a name is read so trimmed, as TO_BINARY_DOUBLE takes ASCII's spaces alone
         // off. A text with no N in it, a decimal, is read as before; so is any but a text.

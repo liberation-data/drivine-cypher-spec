@@ -8,6 +8,7 @@ import org.drivine.cypher.json.JsonNodeFactory
 import org.drivine.cypher.number.DecimalRound
 import org.drivine.cypher.number.DoubleText
 import org.drivine.cypher.number.TextFloat
+import org.drivine.cypher.number.TextInteger
 import org.drivine.cypher.sql.RoundingMode
 import org.drivine.cypher.store.SqliteCypherValues
 import org.drivine.cypher.store.SqliteFunctions
@@ -146,6 +147,22 @@ object HostFunctions {
     }
 
     /**
+     * `drivine_to_integer(text)`: a whole number or a decimal, with ASCII's spaces around it, as Neo4j's `toInteger()` reads
+     * it ([TextInteger]), as a JSON integer: cut toward zero exactly, where SQLite's `CAST` cut the nearest double, a whole
+     * number off past 2^53; past a long's ends it fails the statement, `integer, <text>, is too large`, as Neo4j does, where
+     * `CAST` gave the long's end (liberation-data/drivine-cypher-spec#668). Null of null, and of a text that is no decimal.
+     * The compiler's SQL `CAST`s a text too short to go wrong itself, and calls this for any other.
+     */
+    val toInteger = HostFunction(SqliteFunctions.TO_INTEGER, 1, deterministic = true) { args, _, result ->
+        val value = try {
+            args.text(0)?.let(TextInteger::of)
+        } catch (e: TextInteger.TooLarge) {
+            return@HostFunction result.error(e.message!!)
+        }
+        if (value == null) result.nullValue() else result.text(value.toString())
+    }
+
+    /**
      * `drivine_round(number, precision, mode)`: the number rounded to as many decimal places by the mode, in decimal, as
      * Neo4j's `round(value, precision, mode)` does ([DecimalRound]): 2.345 is halfway between 2.34 and 2.35, where SQLite's
      * binary arithmetic finds it just below. A float, as a REAL. Null where the number or the precision is. An infinity,
@@ -248,6 +265,6 @@ object HostFunctions {
 
     /** Every host function the module implements, in the order each host registers them. */
     val all: List<HostFunction> = listOf(
-        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, hostVersion,
+        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, hostVersion,
     )
 }

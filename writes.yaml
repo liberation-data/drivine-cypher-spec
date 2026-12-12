@@ -7741,3 +7741,24 @@ cases:
       - only: [sql]
         cypher: "MATCH (n:CyWrite) RETURN [n.t.year, n.d.hour, n.d.epochSeconds, n.lt.offset]"
         rows: [[null, null, null, null]]
+
+  - name: "toInteger() of a stored decimal text, as Neo4j reads it"
+    description: "A decimal text a node holds is read by toInteger() as one given is, as Neo4j reads it, cut toward zero exactly, and one past a long's ends fails the statement, which leaves the node as it was (liberation-data/drivine-cypher-spec#668)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {a: '9007199254740993.5', b: '-0.99999999999999999999', c: '1.5e3', d: ' 7.9 ', e: '92233720368547758070e-1', big: '9223372036854775808', z: 'kept'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [toInteger(n.a), toInteger(n.b), toInteger(n.c), toInteger(n.d), toInteger(n.e)]"
+        rows: [[9007199254740993, 0, 1500, 7, 9223372036854775807]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = toInteger(n.a) RETURN n.z"
+        rows: [9007199254740993]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN toInteger(n.big)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = toInteger(n.big)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: [9007199254740993]
