@@ -61,7 +61,8 @@ class MapPlusMapTest {
             for (cypher in listOf("RETURN 1 + 2", "MATCH (n) RETURN n.a + 1", "MATCH (n) RETURN n.a + 'x'", "MATCH (n) RETURN n.a + [1]")) {
                 assertFalse(compiler.compile(cypher).sql.let { "|| " in it && "jsonb_typeof" in it && "'object'" in it || "MERGE '" in it || "json_group_object" in it }, "${compiler::class.simpleName}: $cypher")
             }
-            assertTrue(compiler.compile("MATCH (n) RETURN n.a + n.b").sql.let { "MERGE '" in it || "json_group_object" in it || "'object' THEN" in it || "'object' AND" in it }, "${compiler::class.simpleName}")
+            assertTrue(compiler.compile("MATCH (n) RETURN properties(n) + n.b").sql.let { "MERGE '" in it || "json_group_object" in it || "'object' AND" in it }, "${compiler::class.simpleName}")
+            assertFalse(compiler.compile("MATCH (n) RETURN n.a + n.b").sql.let { "MERGE '" in it || "json_group_object" in it }, "${compiler::class.simpleName}")
         }
     }
 

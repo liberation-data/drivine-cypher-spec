@@ -9208,7 +9208,10 @@ abstract class SqlCypherCompiler(
                     val (givenLeft, givenRight) = given(binary.left) to given(binary.right)
                     val (textLeft, textRight) = (isText(left) || givenLeft is String) to (isText(right) || givenRight is String)
                     val truths = !(textLeft && textRight) && !untexted(left, givenLeft) && !untexted(right, givenRight)
-                    val maps = mayBeMap(left, binary.left, scope) && mayBeMap(right, binary.right, scope)
+                    // Two maps put together where the statement knows one a map, and the other may be one (#681): a + of values whose
+                    // kinds only the row tells, two properties or two items unwound, compiles as before, as a stored property is no map.
+                    val maps = mayBeMap(left, binary.left, scope) && mayBeMap(right, binary.right, scope) &&
+                        (mapKind(left, binary.left, scope) || mapKind(right, binary.right, scope))
                     Value.Json(
                         sharedSum(a, b) { (x, y) ->
                             val given = (givenLeft ?: MadeText.takeIf { textLeft }) to (givenRight ?: MadeText.takeIf { textRight })
