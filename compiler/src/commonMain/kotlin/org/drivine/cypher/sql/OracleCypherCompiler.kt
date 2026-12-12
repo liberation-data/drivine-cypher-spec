@@ -1781,7 +1781,7 @@ class OracleCypherCompiler(
      * either of Long max's and the float 2^63's ([otherKey]) only where the value may be one of them ([paired]): Oracle reads
      * no index by that test where a statement finds two nodes for each row (drivine-cypher-spec#676).
      */
-    override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean, numbers: Boolean, paired: Boolean): String? {
+    override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean, numbers: Boolean, paired: Boolean, containers: Boolean): String? {
         val labelled = labelledEquals(of, value, paired) ?: return null
         if (scalar) return labelled
         // The value let through by its key's null is let through only for a node of each label the index is read for, as the
