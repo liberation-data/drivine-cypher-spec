@@ -41,6 +41,12 @@ internal class SqliteStore(vectorIndexes: List<org.drivine.schema.VectorIndexSpe
         }
     }
 
+    /** Makes the range index over [property] of the nodes of [label], as the store's DDL makes it. */
+    fun rangeIndex(label: String, property: String) = connection.createStatement().use { s ->
+        SqliteDdl(GRAPH).createIndex(org.drivine.schema.RangeIndexSpec(label, property), null)
+            .forEach { s.execute((it as org.drivine.cypher.store.ddl.DdlStatement.Text).statement) }
+    }
+
     override fun close() = connection.close()
 
     /** The names of the parameters `$name` the SQL reads, in the order SQLite numbers them: each at its first, outside a quoted text. */

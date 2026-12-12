@@ -279,20 +279,46 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * and without), so a list is let through by its class alone, to be compared as JSON (liberation-data/drivine-cypher-spec#354).
      * The key is tested as a range, from the value's key to itself, or for a list from the empty text to the empty blob, which
      * holds every text: SQLite reads the index by a range as by an equality, where an `OR` beside the key had it read every node
-     * of the label for each row. Where the value is known to be no list or map ([scalar]) the key is compared as it is.
+     * of the label for each row. Where the value is known to be no list or map ([scalar]) the key is compared as it is, and a
+     * number's also with the one other number Neo4j finds equal to it ([pairedLow], [pairedHigh]).
      * A value [shared] would bind is bound beside each side of the test, in a subquery of its own, as in [indexedEquality]:
      * SQLite splits no row compared as a range, so the class and each end of the range are each read from the value apart.
      */
     override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean, numbers: Boolean, paired: Boolean): String? {
-        if (scalar) return indexedEquality(property, value, of)
+        if (scalar && !numbers) return indexedEquality(property, value, of)
         return SqlText.arrowRead(property)?.let { (props, path) ->
             val held = SqliteSql.indexKey(props, path)
             val side: (String, (String) -> String) -> String = { x, read -> if (binds(x)) sharedBound(x) { (v) -> read(v) } else read(x) }
-            val low: (String) -> String = { x -> "CASE WHEN json_type($x) = 'array' THEN '' ELSE ${SqliteSql.valueKey(x)} END" }
-            val high: (String) -> String = { x -> "CASE WHEN json_type($x) = 'array' THEN X'' ELSE ${SqliteSql.valueKey(x)} END" }
+            // A number's range takes in the one other number Neo4j finds equal to it, if any: Long max's reaches up to the
+            // float 2^63, and the float's down to Long max (drivine-cypher-spec#601). SQLite orders the two apart, with none between.
+            // A value known to be no list is compared by its key's equality, IN the key and its pair's, which SQLite reads the index by.
+            if (scalar) return@let "${SqliteSql.indexClass(props, path)} = ${side(value, SqliteSql::valueClass)} AND $held IN (${side(value, ::pairedLow)}, ${side(value, ::pairedHigh)})"
+            val low: (String) -> String = { x -> "CASE WHEN json_type($x) = 'array' THEN '' ELSE ${if (numbers) pairedLow(x) else SqliteSql.valueKey(x)} END" }
+            val high: (String) -> String = { x -> "CASE WHEN json_type($x) = 'array' THEN X'' ELSE ${if (numbers) pairedHigh(x) else SqliteSql.valueKey(x)} END" }
             "${SqliteSql.indexClass(props, path)} = ${side(value, SqliteSql::valueClass)} AND $held >= ${side(value, low)} AND $held <= ${side(value, high)}"
         }
     }
+
+    /**
+     * The low end of the range of index keys a value [x] of any kind is equal to ([indexedEqualityOfAny]): its key
+     * ([SqliteSql.valueKey]), or Long max where it is the float 2^63, which Neo4j finds equal to Long max (drivine-cypher-spec#601).
+     */
+    private fun pairedLow(x: String) =
+        "CASE WHEN json_type($x) = 'real' AND ($x ->> '$') = $FLOAT_2_63 THEN $LONG_MAX ELSE ${SqliteSql.valueKey(x)} END"
+
+    /** The high end, as [pairedLow]: the float 2^63 where [x] is Long max, else its key. */
+    private fun pairedHigh(x: String) =
+        "CASE WHEN json_type($x) = 'integer' AND ($x ->> '$') = $LONG_MAX THEN $FLOAT_2_63 ELSE ${SqliteSql.valueKey(x)} END"
+
+    /**
+     * Not Long max or the float 2^63, which Neo4j finds equal, though their index keys differ: the index's test of the one key
+     * would leave the other out of the answer (drivine-cypher-spec#601); the comparison finds both ([givenEquals]). So Postgres and
+     * Oracle answer too, though Neo4j's own index finds only the one.
+     */
+    override fun indexHolds(given: Any) = !paired(given)
+
+    /** Whether [given] is Long max or the float 2^63, which Neo4j finds equal, as it casts the float to a long, which saturates. */
+    private fun paired(given: Any) = given == Long.MAX_VALUE || given is Double && given == 9.223372036854775808E18
 
     /** SQLite compares an `INTEGER PRIMARY KEY` with a float by its value, so `5.0` reads the row whose key is `5`. */
     override fun keyValue(json: String) = shared(json) { (x) -> "(CASE WHEN json_type($x) IN ('integer', 'real') THEN $x ->> '\$' END)" }
@@ -356,7 +382,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     /** A text, a number or a truth value the statement gives is compared without the function that compares any two values. */
     override fun givenEquals(x: String, y: String, given: Any) = when (given) {
         is String -> shared(x, y) { (a, b) -> "(json_type($a) = 'text' AND ($a ->> '$') = ($b ->> '$'))" }
-        is Number -> shared(x, y) { (a, b) -> "(json_type($a) IN ('integer', 'real') AND ($a ->> '$') = ($b ->> '$'))" }
+        // Long max and the float 2^63 each equal to the other as to itself, as Neo4j finds them ([paired]).
+        is Number -> shared(x, y) { (a, b) ->
+            if (paired(given)) "(json_type($a) IN ('integer', 'real') AND (($a ->> '$') = ($b ->> '$') OR ($a ->> '$') IN ($LONG_MAX, $FLOAT_2_63)))"
+            else "(json_type($a) IN ('integer', 'real') AND ($a ->> '$') = ($b ->> '$'))"
+        }
         is Boolean -> "(json_type($x) = json_type($y))"
         else -> jsonEquals(x, y)
     }
@@ -933,6 +963,12 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     private fun path(key: String) = literal("$.${SqliteSql.quoted(key)}")
 
     internal companion object {
+        /** Long max, as SQLite reads an integer. */
+        private const val LONG_MAX = "9223372036854775807"
+
+        /** The float 2^63, as SQLite reads a real: one past Long max, which Neo4j finds equal to it (drivine-cypher-spec#601). */
+        private const val FLOAT_2_63 = "9.223372036854775808e18"
+
         /**
          * The most bytes of a statement SQLite takes, `SQLITE_LIMIT_SQL_LENGTH`, on a connection xerial's sqlite-jdbc opens
          * (3.53.2.1): it refuses a longer one with SQLITE_TOOBIG, "statement too long". The sqlite3 shell's and Python's take 1,000,000,000.

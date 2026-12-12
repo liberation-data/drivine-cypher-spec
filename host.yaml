@@ -4,9 +4,9 @@
 
 cases:
   - name: "drivine_equal"
-    description: "drivine_equal(a, b) compares two JSON values as Cypher does: 1 or 0, or null where either is no value or a null in them decides. NaN, as SQLite's JSON writes it, is equal to nothing, itself included, in a list or a map too; an infinity, as SQLite's JSON writes it, is equal to itself. A map that is not exactly the tag of NaN is a map. A temporal value's tag is equal to another only where it is the same value, its kind, text and key: two moments at one instant and two offsets are not, nor a date and the text that spells it."
+    description: "drivine_equal(a, b) compares two JSON values as Cypher does: 1 or 0, or null where either is no value or a null in them decides. NaN, as SQLite's JSON writes it, is equal to nothing, itself included, in a list or a map too; an infinity, as SQLite's JSON writes it, is equal to itself. Long max is equal to the float 2^63, as Neo4j finds them, and no other whole number to a float it isn't exactly. A map that is not exactly the tag of NaN is a map. A temporal value's tag is equal to another only where it is the same value, its kind, text and key: two moments at one instant and two offsets are not, nor a date and the text that spells it."
     pairs:
-      writes.yaml: ["NaN worked out from stored infinities"]
+      writes.yaml: ["NaN worked out from stored infinities", "Long max and the float 2^63, equal as Neo4j finds them"]
       queries.yaml: ["NaN and the infinities as parameters"]
       temporal.yaml: ["Zoned values at one instant", "A date and the text that spells it"]
     steps:
@@ -43,6 +43,27 @@ cases:
         result: 0
       - function: "drivine_equal"
         args: ['1', '1.0']
+        result: 1
+      - note: "Long max and the float 2^63, which Neo4j finds equal, as it casts the float to a long, and the cast saturates (liberation-data/drivine-cypher-spec#601); in either order, and in a list."
+        function: "drivine_equal"
+        args: ['9223372036854775807', '9.223372036854775808E18']
+        result: 1
+      - function: "drivine_equal"
+        args: ['9.223372036854775808E18', '9223372036854775807']
+        result: 1
+      - function: "drivine_equal"
+        args: ['[9223372036854775807]', '[9.223372036854775808E18]']
+        result: 1
+      - note: "No other whole number beside the float 2^63, nor Long max beside a float past it."
+        function: "drivine_equal"
+        args: ['9223372036854775806', '9.223372036854775808E18']
+        result: 0
+      - function: "drivine_equal"
+        args: ['9223372036854775807', '1.0E19']
+        result: 0
+      - note: "Long min and the float -2^63, which are the same number."
+        function: "drivine_equal"
+        args: ['-9223372036854775808', '-9.223372036854775808E18']
         result: 1
       - note: "Not the tag: another text than NaN."
         function: "drivine_equal"
@@ -151,7 +172,7 @@ cases:
     description: "drivine_list_order(a, b) is where the JSON list a comes beside the JSON list b in a comparison (<, >= …): -1, 0 or 1, by the first pair of items not equal, or by their sizes; null where either is no list, or where the pair that decides is not ordered, as a pair with NaN is not. An infinity is ordered as the float it is. Two temporal values' tags of one kind, not durations, are ordered by their sort keys s; tags of two kinds, two durations, and a tag beside any other value are not ordered."
     pairs:
       temporal.yaml: ["A temporal list beside a text list"]
-      writes.yaml: ["NaN worked out from stored infinities"]
+      writes.yaml: ["NaN worked out from stored infinities", "Long max and the float 2^63, equal as Neo4j finds them"]
       queries.yaml: ["NaN and the infinities as parameters"]
     steps:
       - function: "drivine_list_order"
@@ -203,7 +224,7 @@ cases:
   - name: "drivine_sort_key"
     description: "drivine_sort_key(list) is a text that orders, as SQLite orders text, as Cypher orders the JSON list: item by item, a list that another begins with first, and items of different kinds as Cypher orders kinds, a map, a list, a temporal value's tag, a text, a truth value, a number, then null, tags by their kinds in Cypher's order and within a kind by their sort keys s. NaN, as SQLite's JSON writes it, is a number, after every other, an infinity's too. A map that is not exactly the tag of NaN is a map. The text itself is each library's own: only its order is pinned. Of a value that is no list, it is the JSON text given; of null, null."
     pairs:
-      writes.yaml: ["NaN worked out from stored infinities"]
+      writes.yaml: ["NaN worked out from stored infinities", "Long max and the float 2^63, equal as Neo4j finds them"]
       queries.yaml: ["NaN and the infinities as parameters"]
     steps:
       - function: "drivine_sort_key"
@@ -455,7 +476,7 @@ cases:
   - name: "drivine_round"
     description: "drivine_round(number, precision, mode) rounds a SQL number to as many decimal places by the rounding mode, in decimal, as Neo4j's round(value, precision, mode) does; an infinity, which SQLite stores, is itself. Null where the number or the precision is."
     pairs:
-      writes.yaml: ["NaN worked out from stored infinities"]
+      writes.yaml: ["NaN worked out from stored infinities", "Long max and the float 2^63, equal as Neo4j finds them"]
     steps:
       - function: "drivine_round"
         args: [{$float: "Infinity"}, 2, "HALF_DOWN"]
@@ -483,7 +504,7 @@ cases:
   - name: "drivine_float_text"
     description: "drivine_float_text(real) is the text of a SQL float as Java writes a double, as toString() gives it: an infinity, which SQLite stores, as Infinity or -Infinity. Null of null."
     pairs:
-      writes.yaml: ["NaN worked out from stored infinities"]
+      writes.yaml: ["NaN worked out from stored infinities", "Long max and the float 2^63, equal as Neo4j finds them"]
       queries.yaml: ["NaN and the infinities as parameters"]
     steps:
       - function: "drivine_float_text"

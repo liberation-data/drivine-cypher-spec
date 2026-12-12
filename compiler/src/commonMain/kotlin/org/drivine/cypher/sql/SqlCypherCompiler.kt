@@ -1356,8 +1356,9 @@ abstract class SqlCypherCompiler(
     protected open fun impliedLabels(of: IndexedProperty): List<String> = emptyList()
 
     /**
-     * Whether the store's index holds the value [given], a text or a truth value, as a text a test of [indexedEquality] finds:
-     * where it doesn't, the comparison stands alone. Oracle's reads an empty text, and one past 4,000 bytes, as null (#617).
+     * Whether the store's index holds the value [given], a text, a number or a truth value, as a key a test of [indexedEquality]
+     * finds: where it doesn't, the comparison stands alone. Oracle's reads an empty text, and one past 4,000 bytes, as null (#617);
+     * Oracle's and SQLite's key Long max apart from the float 2^63, which Neo4j's `=` finds equal (drivine-cypher-spec#595, #601).
      */
     protected open fun indexHolds(given: Any): Boolean = true
 
