@@ -50,6 +50,26 @@ class IntegerFloatPastExactEqualityTest {
         )) assertTrue(exact(sql), sql)
     }
 
+    /**
+     * `+` of a text and a 32-bit `Float` given writes the float's text as the statement's own, as for the `Double` of its value:
+     * read from its JSON, the float 16777216 was written `16777216` beside a text, where Neo4j writes `1.6777216E7` (#687).
+     */
+    @Test
+    fun aFloatGivenBesideATextIsWrittenAsTheDoubleOfItsValue() {
+        for ((sql, text) in listOf(Store.POSTGRES, Store.ORACLE).flatMap { store ->
+            listOf(16777216.0f to "'1.6777216E7'", 0.1f to "'0.10000000149011612'", twoTo60.toFloat() to "'1.152921504606847E18'").flatMap { (g, text) ->
+                listOf(
+                    sql(store, "RETURN 'x' + \$g", mapOf("g" to g)) to text,
+                    sql(store, "RETURN \$g + 'x'", mapOf("g" to g)) to text,
+                    sql(store, "RETURN 'x' + \$g", mapOf("g" to (g as Float).toDouble())) to text,
+                )
+            }
+        }) assertTrue(sql.contains(text), sql)
+        // NaN and the infinities are bound as texts, as a Double's are: written from the value bound.
+        val nan = postgres("RETURN 'x' + \$g", mapOf("g" to Float.NaN))
+        assertEquals(postgres("RETURN 'x' + \$g", mapOf("g" to Double.NaN)), nan)
+    }
+
     /** Each test of the value's kind and spelling is a `CASE` before any cast: a text cast to `numeric` fails, and `AND` takes its sides in no order. */
     @Test
     fun postgresCastsNoValueToANumberBeforeItsKindIsTested() {
