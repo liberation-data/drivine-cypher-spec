@@ -110,6 +110,9 @@ class SqliteAggregateInSubqueryTest {
                 "MATCH (n:T) RETURN keys({a: count(*)})",
                 "MATCH (n:T) RETURN collect(n.vs)[0] IN [1]",
                 "MATCH (n:G) RETURN n.k AS k, count(*) IN [2] AS b ORDER BY k",
+                // A node an aggregate gives, read by labels() and keys().
+                "MATCH (n:T) RETURN labels(collect(n)[0])",
+                "MATCH (n:T) RETURN keys(collect(n)[0])",
             ).forEach { cypher ->
                 val sql = compiler.compile(cypher).sql
                 assertFalse(inSubquery.containsMatchIn(sql), "${compiler::class.simpleName}: $cypher\n$sql")
