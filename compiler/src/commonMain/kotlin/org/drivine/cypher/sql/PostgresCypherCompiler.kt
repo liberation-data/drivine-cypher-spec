@@ -185,13 +185,6 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         return if (quoted.replace("''", "").contains('\'')) null else quoted.replace("''", "'")
     }
 
-    /** Whether the JSON [value] is, or holds at any depth, a whole number past 2^53 ([exactJson]). */
-    private fun holdsPastExact(value: org.drivine.cypher.json.JsonNode): Boolean = when {
-        value.isNumber -> value.doubleValue().let { d -> (value.isIntegralNumber || d == kotlin.math.floor(d)) && kotlin.math.abs(d) >= EXACT_DOUBLES }
-        value.isArray || value.isObject -> value.any(::holdsPastExact)
-        else -> false
-    }
-
     /** Equal as JSON, and where the statement is given NaN or an infinity, [nan] holding none: see [jsonEquals]. */
     private fun plainEquals(x: String, y: String, nan: String = x) = if (!nonFinite) "$x = $y" else "($x = $y AND NOT ${holdsNaN(nan)})"
 
@@ -312,17 +305,6 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
         val n = "CAST($x #>> '{}' AS numeric)"
         "CASE WHEN jsonb_typeof($x) = 'number' AND ($x #>> '{}') ~ '^-?[0-9]+$' THEN CASE WHEN abs($n) >= $EXACT_DOUBLES AND abs($n) <= $TWO_TO_63 " +
             "THEN to_jsonb(CAST(CAST(CAST($n AS float8) AS text) AS numeric)) ELSE $x END ELSE ${exactJson(x)} END"
-    }
-
-    /** Whether [given] is, or as a list or a map holds at any depth, a whole number from 2^53 on, either sign, an integer or a float: see [exactJson]. */
-    private fun pastExactDoubles(given: Any?): Boolean = when (given) {
-        is Long -> given >= EXACT_DOUBLES || given <= -EXACT_DOUBLES
-        is Int, is Short, is Byte -> false
-        is Double -> given.isFinite() && given == kotlin.math.floor(given) && kotlin.math.abs(given) >= EXACT_DOUBLES
-        is Iterable<*> -> given.any(::pastExactDoubles)
-        is Array<*> -> given.any(::pastExactDoubles)
-        is Map<*, *> -> given.values.any(::pastExactDoubles)
-        else -> false
     }
 
     override fun integral(json: String) = shared(json) { (x) -> "(jsonb_typeof($x) = 'number' AND ($x #>> '{}') ~ '^-?[0-9]+$')" }

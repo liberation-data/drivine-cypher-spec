@@ -751,6 +751,7 @@ class OracleCypherCompiler(
         if (!readShort(given)) {
             // A list or a map given whose numbers are all integers holds no double: it is not tested for one ([containersEqual]).
             if (integral(given)) givenIntegral += y
+            if (container && pastExactDoubles(given)) pastExactSides += y
             try {
                 // In a statement that writes and a reduce()'s step, as JSON, or by the store's function where JSON finds the two
                 // equal and either holds a double, as beside a list or a map the statement writes (spec#537).
@@ -758,6 +759,7 @@ class OracleCypherCompiler(
                 else jsonEquals(x, y, oneNaNFree = false, numbers = false, containers = container)
             } finally {
                 givenIntegral -= y
+                pastExactSides -= y
             }
         }
         if (written(x)) return equal(x, y)
@@ -865,6 +867,10 @@ class OracleCypherCompiler(
      */
     override fun givenItemEquals(item: String, value: String, items: List<Any?>) =
         jsonEquals(item, value, oneNaNFree = items.none { holdsNonFinite(it, encoder, Double::isNaN) }, containers = items.any(::container))
+
+    /** As [jsonEquals], an item of a list given that holds a list or a map past 2^53 compared as [containersEqual] compares one (#684). */
+    override fun givenContainerItemEquals(item: String, value: String, given: JsonNode) =
+        pastExactBeside(item, holdsPastExact(given)) { jsonEquals(item, value) }
 
     /** Whether [item], an item of a list the statement writes or is given, is a list or a map, to which alone a list or a map is equal. */
     private fun container(item: Any?) = item is List<*> || item is Map<*, *>
@@ -1532,7 +1538,16 @@ class OracleCypherCompiler(
         val unknown = if (asJson) "WHEN ${tested.joinToString(" OR ") { "$it IS NULL" }} THEN NULL " else ""
         // Two equal values of one kind, as no list or map is, hold no double where JSON compares them (see numbersEqual).
         val scalar = if (scalars) "WHEN ${kind(x)} NOT IN ('array', 'object') THEN TRUE " else ""
-        return "CASE WHEN NOT ($x = $y) THEN FALSE $unknown${scalar}WHEN ${tested.joinToString(" OR ") { holdsDouble(it) }} THEN $walked ELSE TRUE END"
+        val doubles = tested.joinToString(" OR ") { holdsDouble(it) }
+        if (listOf(x, y).any(::mayHoldPastExact)) {
+            // JSON finds [2^60] and [2^60 as a float] unequal: beside a list or a map that may hold a number past 2^53, the walk
+            // alone decides where either holds a double. Only two lists or maps are walked, as the walk parses each as one; a
+            // value of one kind is compared as JSON, which finds it equal to none.
+            val unsure = listOf(x, y).filter { !mayHoldPastExact(it) && writtenScalar(it) != false }
+            val kinds = if (unsure.isEmpty()) "" else "WHEN ${unsure.joinToString(" OR ") { "${kind(it)} NOT IN ('array', 'object')" }} THEN $x = $y "
+            return "CASE $unknown${kinds}WHEN $doubles THEN $walked ELSE $x = $y END"
+        }
+        return "CASE WHEN NOT ($x = $y) THEN FALSE $unknown${scalar}WHEN $doubles THEN $walked ELSE TRUE END"
     }
 
     /**
@@ -1563,6 +1578,52 @@ class OracleCypherCompiler(
 
     /** The JSON of a value given that [givenEquals] compares, while it does, where its numbers are all integers ([integral]). */
     private val givenIntegral = mutableSetOf<String>()
+
+    /**
+     * The JSON of a list or a map given, or of an item of a list written or given, that may hold a whole number past 2^53
+     * ([pastExactDoubles]), while it is compared: see [mayHoldPastExact].
+     */
+    private val pastExactSides = mutableSetOf<String>()
+
+    /** [body], with [json] one of [pastExactSides] while it runs, where [past]. */
+    private fun <T> pastExactBeside(json: String, past: Boolean, body: () -> T): T {
+        if (!past || !pastExactSides.add(json)) return body()
+        try { return body() } finally { pastExactSides -= json }
+    }
+
+    /**
+     * Whether [json] is a list or a map the statement is given or writes that may hold a whole number past 2^53: one of
+     * [pastExactSides], or written of literals one of which is such a number, or holding a value read as the statement runs.
+     * Beside it JSON's `=` tells no two apart: it compares a float as the shortest decimal that is its double, so `[2^60]` and
+     * `[2^60 as a float]` were unequal ([containersEqual], drivine-cypher-spec#684). Two values of no kind known as the
+     * statement compiles, two properties among them, are compared as before.
+     */
+    private fun mayHoldPastExact(json: String): Boolean =
+        json in pastExactSides || boundSides[json]?.let(::mayHoldPastExact) == true || writtenScalar(json) == false && writtenPastExact(json)
+
+    /**
+     * Whether the list or the map [json] the statement writes ([jsonArray], [jsonObject], [literalJson]) holds a whole number
+     * past 2^53, or a value that is no literal, as [nanFree] reads one: each literal read by hand, a quoted text at a time. A
+     * long text's `TO_CLOB` pieces ([textLiteral]) are not read, and may hold one.
+     */
+    private fun writtenPastExact(json: String): Boolean {
+        if (withoutLiterals(json).split(WRITTEN_SEPARATORS).any { it.isNotEmpty() && it !in WRITTEN_WORDS }) return true
+        var done = 0
+        while (true) {
+            val open = json.indexOf('\'', done)
+            if (open < 0) return false
+            val close = SqlText.greedyClose(json, open)
+            if (close < 0) return true
+            val text = json.substring(open + 1, close).replace("''", "'")
+            val before = json.substring(done, open)
+            when {
+                before.endsWith("TO_CLOB(") -> return true
+                before.endsWith("TO_BINARY_DOUBLE(") -> if (text.toDoubleOrNull()?.let { kotlin.math.abs(it) >= EXACT_DOUBLES } != false) return true
+                before.endsWith("JSON(") -> if (runCatching { CypherJson.readTree(text) }.getOrNull()?.let(::holdsPastExact) != false) return true
+            }
+            done = close + 1
+        }
+    }
 
     /** Whether each number in [value], a value given, at any depth, is an integer, which the store holds as a decimal `NUMBER`. */
     private fun integral(value: Any?): Boolean = when (value) {
@@ -1640,10 +1701,19 @@ class OracleCypherCompiler(
      * a list or a map, none is compared as one ([containersEqual]).
      */
     override fun writtenItemEquals(item: String, value: String, items: List<Any?>) =
-        jsonEquals(item, value, oneNaNFree = false, small = items.all { it !is Number || small(it) }, containers = items.any(::container))
+        pastExactBeside(item, items.any { it === UnknownItems || container(it) && pastExactDoubles(it) }) {
+            jsonEquals(item, value, oneNaNFree = false, small = items.all { it !is Number || small(it) }, containers = items.any(::container))
+        }
 
-    /** As [jsonEquals], but with no number key read, beside a value that is no number. */
-    override fun numberlessEquals(x: String, y: String) = jsonEquals(x, y, oneNaNFree = false, numbers = false)
+    /**
+     * As [jsonEquals], but with no number key read, beside a value that is no number: one is a list or a map
+     * ([numberlessScalarEquals] has a text and a truth value). Where neither is written as its text tells ([written]), it was
+     * bound or built as the statement runs, a `[-2^60]` or a `collect()`, and may hold a number past 2^53 ([mayHoldPastExact]).
+     */
+    override fun numberlessEquals(x: String, y: String): String {
+        val built = !written(x) && !written(y)
+        return pastExactBeside(x, built) { pastExactBeside(y, built) { jsonEquals(x, y, oneNaNFree = false, numbers = false) } }
+    }
 
     /** As [numberlessEquals], beside a text or a truth value, which no list or map is equal to: as JSON, as before. */
     override fun numberlessScalarEquals(x: String, y: String) = jsonEquals(x, y, oneNaNFree = false, numbers = false, containers = false)
@@ -4516,11 +4586,12 @@ class OracleCypherCompiler(
             "        s := o.get_String('\$numberDouble');",
             "        RETURN TO_BINARY_DOUBLE(CASE WHEN s = 'Nan' THEN 'NaN' ELSE s END DEFAULT NULL ON CONVERSION ERROR);",
             "    END;",
-            // What tells an integer past 2^53, a NUMBER, from its double; 0 for a double, and for any other NUMBER.
+            // What tells an integer past 2^53, a NUMBER, from its double; 0 for a double, and for any other NUMBER. The float
+            // 2^63 is -1, as Long max is, which Neo4j finds equal to it, as exactOf keys the two for `=` (spec#684).
             "    FUNCTION past(a JSON_ELEMENT_T, d BINARY_DOUBLE) RETURN NUMBER IS",
             "        n NUMBER;",
             "    BEGIN",
-            "        IF NOT a.is_Number THEN RETURN 0; END IF;",
+            "        IF NOT a.is_Number THEN RETURN CASE WHEN d = $LONG_BOUND THEN -1 ELSE 0 END; END IF;",
             "        n := a.to_Number;",
             "        IF ABS(n) <= $EXACT_DOUBLES THEN RETURN 0; END IF;",
             "        RETURN n - (${org.drivine.cypher.store.OracleSql.wholeNumber("d")});",

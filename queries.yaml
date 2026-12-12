@@ -9871,24 +9871,24 @@ cases:
         rows: [[100.0, 100.0, 1500.0]]
 
   - name: "A list or a map written holding an integer and a whole float past 2^53"
-    description: "Two lists or maps the statement writes are equal where each number in them is, as Neo4j compares an integer and a whole float past 2^53, at any depth: [2^60] and [2^60 as a float] are, [1152921504606847000] and [2^60 as a float] are not. Postgres compared them as jsonb, by the float's stored decimal (drivine-cypher-spec#596); Oracle still does (drivine-cypher-spec#684). A list holding no number past 2^53 compares as before."
+    description: "Two lists or maps the statement writes are equal where each number in them is, as Neo4j compares an integer and a whole float past 2^53, at any depth: [2^60] and [2^60 as a float] are, [1152921504606847000] and [2^60 as a float] are not. Postgres compared them as jsonb, by the float's stored decimal (drivine-cypher-spec#596), and Oracle as JSON, through the float's decimal (drivine-cypher-spec#684). A list holding no number past 2^53 compares as before."
     steps:
-      - only: [neo4j, postgres, sqlite]
+      - only: [neo4j, sql]
         cypher: "RETURN [1152921504606846976] = [1152921504606846976.0], {a: 1152921504606846976} = {a: 1152921504606846976.0}, [[1152921504606846976]] = [[1152921504606846976.0]], [{a: [1152921504606846976]}] = [{a: [1152921504606846976.0]}], {a: {b: 1152921504606846976}} = {a: {b: 1152921504606846976.0}}"
         rows: [[true, true, true, true, true]]
       - note: "Not equal where the integer is the float's shortest decimal, not the float"
         only: [neo4j, sql]
         cypher: "RETURN [1152921504606847000] = [1152921504606846976.0], {a: 1152921504606847000} = {a: 1152921504606846976.0}, [9223372036854775806] = [9223372036854775808.0]"
         rows: [[false, false, false]]
-      - only: [neo4j, postgres, sqlite]
+      - only: [neo4j, sql]
         cypher: "RETURN [1, [1152921504606846976]] <> [1, [1152921504606846976.0]], [1152921504606846976] IN [[1], [1152921504606846976.0]], [-9223372036854775808] = [-9223372036854775808.0]"
         rows: [[false, true, true]]
       - note: "A list holding null too, compared item by item"
-        only: [neo4j, postgres, sqlite]
+        only: [neo4j, sql]
         cypher: "RETURN [1152921504606846976, null] = [1152921504606846976.0, null], [1152921504606847000, null] = [1152921504606846976.0, null], [{a: 1152921504606846976}, null] = [{a: 1152921504606846976.0}, null]"
         rows: [[null, false, null]]
       - note: "Long max and the float 2^63 (SQLite: drivine-cypher-spec#601)"
-        only: [neo4j, postgres]
+        only: [neo4j, postgres, oracle]
         cypher: "RETURN [9223372036854775807] = [9223372036854775808.0]"
         rows: [true]
       - note: "With no number past 2^53, as before"

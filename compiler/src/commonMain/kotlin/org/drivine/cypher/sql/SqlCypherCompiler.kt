@@ -1602,6 +1602,28 @@ abstract class SqlCypherCompiler(
     protected open fun givenContainerItemEquals(item: String, value: String, given: JsonNode) = jsonEquals(item, value)
 
     /**
+     * Whether [given] is, or as a list or a map holds at any depth, a whole number from 2^53 on, either sign, an integer or a
+     * float: the numbers a double rounds, so whose integer and float a store's own comparison may tell apart where Cypher finds
+     * them equal (drivine-cypher-spec#595, #596, #684).
+     */
+    protected fun pastExactDoubles(given: Any?): Boolean = when (given) {
+        is Long -> given >= PAST_EXACT_DOUBLES || given <= -PAST_EXACT_DOUBLES
+        is Int, is Short, is Byte -> false
+        is Double -> given.isFinite() && given == kotlin.math.floor(given) && kotlin.math.abs(given) >= PAST_EXACT_DOUBLES
+        is Iterable<*> -> given.any(::pastExactDoubles)
+        is Array<*> -> given.any(::pastExactDoubles)
+        is Map<*, *> -> given.values.any(::pastExactDoubles)
+        else -> false
+    }
+
+    /** Whether the JSON [value] is, or holds at any depth, a whole number past 2^53, as [pastExactDoubles] has one. */
+    protected fun holdsPastExact(value: JsonNode): Boolean = when {
+        value.isNumber -> value.doubleValue().let { d -> (value.isIntegralNumber || d == kotlin.math.floor(d)) && kotlin.math.abs(d) >= PAST_EXACT_DOUBLES }
+        value.isArray || value.isObject -> value.any(::holdsPastExact)
+        else -> false
+    }
+
+    /**
      * Whether [item], an item of a list of [items] the store's [givenItemsTest] holds for, is equal to the JSON value [value], which
      * meets that test: a plain `=` as JSON, as before, unless the store compares them another way.
      */
@@ -11421,6 +11443,9 @@ abstract class SqlCypherCompiler(
     private enum class Kind { NODE, RELATIONSHIP, VALUE, NODES, RELATIONSHIPS, PATH }
 
     protected companion object {
+        /** 2^53: past it, a double holds no odd integer, and rounds an integer to its float ([pastExactDoubles]). */
+        private const val PAST_EXACT_DOUBLES = 9_007_199_254_740_992L
+
         /** Why a schema command is not compiled: it is no query, and a PersistenceManager runs it. */
         const val SCHEMA_COMMAND = "The statement is a schema command, which is not compiled to SQL: run it through a PersistenceManager, which applies it to the store's schema."
 
