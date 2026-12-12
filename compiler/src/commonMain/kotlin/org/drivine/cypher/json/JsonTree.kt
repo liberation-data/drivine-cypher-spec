@@ -99,12 +99,16 @@ class DoubleNode(val value: Double) : JsonNode() {
     override fun hashCode() = value.hashCode()
 }
 
+/**
+ * A 32-bit float a JVM host gives, written as the double it widens to, as Neo4j's driver binds it (#687): written as the
+ * float's own text, `0.1`, the store read the double 0.1, not 0.10000000149011612, and the float 2^63 as 9223372000000000000.
+ */
 class FloatNode(val value: Float) : JsonNode() {
     override val isNumber get() = true
     override val isFloat get() = true
     override fun doubleValue() = value.toDouble()
     override fun longValue() = value.toLong()
-    override fun asText() = jvmFloatText(value)
+    override fun asText() = jvmDoubleText(value.toDouble())
     override fun equals(other: Any?) = other is FloatNode && other.value == value
     override fun hashCode() = value.hashCode()
 }
@@ -398,7 +402,7 @@ object CypherJson {
             is NullNode -> out.append("null")
             is TextNode -> quote(node.value, out)
             is DoubleNode -> out.append(if (node.value.isFinite()) jvmDoubleText(node.value) else "\"${jvmDoubleText(node.value)}\"")
-            is FloatNode -> out.append(if (node.value.isFinite()) jvmFloatText(node.value) else "\"${jvmFloatText(node.value)}\"")
+            is FloatNode -> out.append(if (node.value.isFinite()) node.asText() else "\"${node.asText()}\"")
             is DecimalNode -> out.append(if (plain) node.plain else node.scientific)
             is RawNode -> out.append(node.raw)
             is ArrayNode -> {
