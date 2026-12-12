@@ -48,6 +48,16 @@ class ListPlusNullTest {
     }
 
     @Test
+    fun `a text that reads as JSON's null or a list is an item beside a list on SQLite`() {
+        assertEquals(listOf("[1,\"null\"]"), sqlite("RETURN [1] + 'null'"))
+        assertEquals(listOf("[\"null\",1]"), sqlite("RETURN 'null' + [1]"))
+        assertEquals(listOf("[1,\"null\"]"), sqlite("WITH [1] AS l RETURN l + \$s", mapOf("s" to "null")))
+        assertEquals(listOf("[\"null\",1]"), sqlite("WITH [1] AS l RETURN \$s + l", mapOf("s" to "null")))
+        assertEquals(listOf("[1,\"[2]\"]"), sqlite("WITH [1] AS l RETURN l + \$s", mapOf("s" to "[2]")))
+        assertEquals(listOf("[1,\"abc\"]"), sqlite("WITH [1] AS l RETURN l + \$s", mapOf("s" to "abc")))
+    }
+
+    @Test
     fun `Postgres and Oracle add an item to a list only where it is no null`() {
         mapOf(
             PostgresCypherCompiler("g") to listOf("jsonb_typeof(", ") <> 'null' THEN "),
