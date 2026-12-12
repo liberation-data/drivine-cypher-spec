@@ -75,7 +75,7 @@ cases:
         rows: []
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN n.k AS k, n.x AS x ORDER BY k, x"
-        rows: [{k: 1, x: null}, {k: 2, x: null}, {k: 3, x: null}, {k: 4, x: null}, {k: 5, x: [0, 1]}, {k: 5, x: null}, {k: 6, x: null}]
+        rows: [[1, null], [2, null], [3, null], [4, null], [5, [0, 1]], [5, null], [6, null]]
 
   - name: "MERGE"
     description: "MERGE finds what exists, or what an earlier row made, and makes it once."
