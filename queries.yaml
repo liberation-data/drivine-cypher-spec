@@ -9233,9 +9233,9 @@ cases:
     description: "Neo4j casts a float past a long's range as Java does, to the long's end it is past. Postgres and Oracle gave the float's whole number, which no long holds, and Oracle null for a double past NUMBER's range, as 1e300 (liberation-data/drivine-cypher-spec#698). Given, written, an item, or a node's property."
     steps:
       - only: [neo4j, sql]
-        cypher: "RETURN [toInteger($a), toInteger($b), toInteger($c)]"
-        parameters: {a: 1.0e19, b: -1.0e19, c: 9.3e18}
-        rows: [[9223372036854775807, -9223372036854775808, 9223372036854775807]]
+        cypher: "RETURN [toInteger($a), toInteger($b), toInteger($c), toInteger($d), toInteger($e)]"
+        parameters: {a: 1.0e19, b: -1.0e19, c: 9.3e18, d: 9.223372036854775808e18, e: -9.223372036854775808e18}
+        rows: [[9223372036854775807, -9223372036854775808, 9223372036854775807, 9223372036854775807, -9223372036854775808]]
       - only: [neo4j, sql]
         cypher: "RETURN [toInteger(1.0e19), toInteger(-1.0e19), toInteger(9.3e18)]"
         rows: [[9223372036854775807, -9223372036854775808, 9223372036854775807]]
