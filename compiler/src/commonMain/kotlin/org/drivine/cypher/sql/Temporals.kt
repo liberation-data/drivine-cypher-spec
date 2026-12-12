@@ -741,6 +741,12 @@ class Temporals(
         "microsecondsOfSecond", "nanosecondsOfSecond",
     )
 
+    /**
+     * The field of [fieldNames] that [name] names, whatever the case of its letters, as Neo4j reads `d.Year` as `d.year`; null
+     * where it names none, a name no temporal value has a field of, which Neo4j fails (liberation-data/drivine-cypher-spec#641).
+     */
+    fun fieldName(name: String): String? = if (name in fieldNames) name else fieldNames.firstOrNull { it.equals(name, ignoreCase = true) }
+
     /** The text of [kind] the duration text [duration] after the text [text] of it, or with [sign] -1 before: a zoned value keeps its offset. */
     fun add(text: String, kind: Temporal, duration: String, sign: Int): String {
         // A date takes the whole days of a duration's time alone, so its fraction is no matter there.

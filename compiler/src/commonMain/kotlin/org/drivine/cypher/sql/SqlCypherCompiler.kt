@@ -6502,7 +6502,7 @@ abstract class SqlCypherCompiler(
          * at each level (drivine4j#566).
          */
         private fun keyTested(map: String, key: String, read: Value.Json, readOf: (String) -> String): Value.Json {
-            val kinds = if (key in temporals.fieldNames) Temporal.entries.filter { temporals.field("NULL", it, key) != null }.map { it.function } else emptyList()
+            val kinds = temporals.fieldName(key)?.let { name -> Temporal.entries.filter { temporals.field("NULL", it, name) != null }.map { it.function } } ?: emptyList()
             fun test(of: String): String {
                 val tag = tagKind(of)
                 val temporalKey = if (kinds.isEmpty()) "$tag IS NOT NULL" else "$tag IS NOT NULL AND NOT $tag IN (${kinds.joinToString { "'$it'" }})"
@@ -7793,7 +7793,7 @@ abstract class SqlCypherCompiler(
             // A value of an unwound item, but a temporal value's field, and one a write reads from its row as rowValue does.
             // It may hold temporal values deeper, as property() has it, so that a list of them is read by its places (#369).
             // One of a kind known other than a map is left to property(), which refuses it.
-            is Value.Json -> if (subject.fromList && subject.temporal == null && subject.rowKeys == null && key !in temporals.fieldNames &&
+            is Value.Json -> if (subject.fromList && subject.temporal == null && subject.rowKeys == null && temporals.fieldName(key) == null &&
                 (subject.known == null || subject.known == Value.Known.MAP))
                 Value.Json(ofMap(subject, comparable(subject), maps) { itemValue(it, key) }, temporals = subject.temporals, jsonNull = !subject.flat)
             else null
@@ -8032,20 +8032,23 @@ abstract class SqlCypherCompiler(
          * A field of a temporal value, `d.year` or `dur.days`: of the kind the statement makes it, or of the kind a
          * text's shape tells, where a map's is its entry of that name; null for a name no temporal value has. A map's entry
          * may hold what the map holds, as `{minute: l}.minute` does: see [Value.Json.temporals]. [maps] as [ofMap] takes it.
-         * A field the kind the statement makes has none of is refused, as Neo4j fails it (drivine4j#968); of a kind only the
-         * row tells, it is null, and fails a statement that writes ([keyTested]).
+         * A field the kind the statement makes has none of is refused, as Neo4j fails it (drivine4j#968), and so is a name no
+         * temporal value has a field of (liberation-data/drivine-cypher-spec#641); of a kind only the row tells, it is null, and
+         * fails a statement that writes ([keyTested]). A field's name is read whatever its case, as Neo4j reads it
+         * ([Temporals.fieldName]); a map's entry by the name as written.
          */
         private fun temporalField(subject: Value.Json, key: String, maps: Boolean = false): Value? {
-            if (key !in temporals.fieldNames) return null
+            val name = temporals.fieldName(key)
             subject.temporal?.let { kind ->
-                val field = temporals.field(tagTextOf(subject), kind, key)
+                val field = name?.let { temporals.field(tagTextOf(subject), kind, it) }
                     ?: throw CompilerException("${TEMPORAL_NOUNS.getValue(kind)} has no field $key, as in Neo4j.")
                 return Value.Json(scalar(field.sql))
             }
+            if (name == null) return null
             // A temporal value's tag by the kind it names; any other map by its entry.
             return Value.Json(shared(comparable(inFlight(subject))) { (x) ->
-                val kinds = Temporal.entries.filter { temporals.field("NULL", it, key) != null }
-                val read = temporals.byTag(tagKind(x), tagText(x), kinds) { kind, t -> scalar(temporals.field(t, kind, key)!!.sql) }
+                val kinds = Temporal.entries.filter { temporals.field("NULL", it, name) != null }
+                val read = temporals.byTag(tagKind(x), tagText(x), kinds) { kind, t -> scalar(temporals.field(t, kind, name)!!.sql) }
                 "CASE WHEN ${tagKind(x)} IS NOT NULL THEN $read ELSE ${mapProperty(subject, x, key, maps)} END"
             }, temporals = subject.temporals)
         }
