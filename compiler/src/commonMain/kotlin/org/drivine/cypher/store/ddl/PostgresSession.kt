@@ -10,7 +10,7 @@ import org.drivine.DrivineInternalApi
  * writes for a join, a walk or a comparison of lists carries branches that never run for most values, and the planner's
  * cost of each counts them, so a statement over tens of thousands of rows passes the threshold where JIT only spends time.
  * A join of two labels of 50,000 nodes each by a property, at a planned cost of 4.2 million, took 422 ms with JIT and
- * 102 ms without: half a second of each run was JIT's inlining, optimisation and emission. Aggregates over 1,000,000 nodes,
+ * 102 ms without: three quarters of each run was JIT's inlining, optimisation and emission. Aggregates over 1,000,000 nodes,
  * the work JIT is for, ran 3% to 12% slower with it. At [JIT_ABOVE_COST], 10 million, JIT ran for none of them, nor for any
  * of Graph Bench's statements at scale 1; at 1 billion each took as long again.
  *
