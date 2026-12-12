@@ -211,7 +211,8 @@ expect fun platformOwn(value: Any): Boolean
 expect fun jvmDoubleText(value: Double): String
 
 /**
- * [value] as the JVM's `Float.toString` writes it. Only a JVM host binds a `Float`: a host that gives its parameters as
+ * [value] as the JVM's `Float.toString` writes it, as a refusal names a `Float` given ([org.drivine.cypher.text.JavaText.of]):
+ * one is bound as the double it widens to ([FloatNode]). Only a JVM host gives a `Float`: a host that gives its parameters as
  * JSON gives doubles, so elsewhere this is the platform's own text, unchecked against the JVM's.
  */
 expect fun jvmFloatText(value: Float): String

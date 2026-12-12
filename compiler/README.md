@@ -1775,7 +1775,8 @@ the change that syncs the tag bringing it: the next is `host.yaml`, the host fun
 - Publishing beyond Maven Central: the npm package, Python wheels and an iOS XCFramework, from this repository's tags.
 - A host's reading of schema DDL: `compile` refuses it with drivine4j's schema-command message, and no entry gives a
   host the spec a DDL statement reads as.
-- `Float` text off the JVM is the platform's own: only a JVM host binds a `Float`.
+- `Float` text off the JVM, in a refusal that names one, is the platform's own: only a JVM host gives a `Float`, bound as
+  the double it widens to (#687).
 - On Oracle, where JSON finds two lists or maps equal and either holds a double, they are walked by the store's
   `_nulls_equal`, or where the store keeps none by `cy_nulls_equal`, which the query declares with the same body: it
   compares each pair of numbers in them by its double and, past 2^53, exactly (#315, #537), and in a fragment's terms too
