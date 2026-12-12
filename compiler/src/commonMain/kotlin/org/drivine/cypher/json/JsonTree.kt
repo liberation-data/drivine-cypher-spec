@@ -272,6 +272,8 @@ object CypherJson {
             // As a graph engine holds bytes, and drivine4j's Neo4jObjectMapper writes them: [1, 2, -1], not base64 text, which
             // the store would read back as a text (liberation-data/drivine-cypher-spec#329).
             is ByteArray -> return ArrayNode().apply { value.forEach { add(LongNode(it.toLong())) } }
+            is Float -> return FloatNode(value)
+            is FloatArray -> return ArrayNode().apply { value.forEach { add(FloatNode(it)) } }
         }
         encoder?.tree(value)?.let { return it }
         return when (value) {
@@ -301,11 +303,15 @@ object CypherJson {
     }
 
     /**
-     * Whether [value] is bytes, or a map or a list that holds at any depth a temporal value, bytes or a map with a key that
-     * begins with `$`, which the store layout holds otherwise than a host's encoder writes them: see [valueToTree].
+     * Whether [value] is bytes or a 32-bit float, or a map or a list that holds at any depth a temporal value, bytes, a float or
+     * a map with a key that begins with `$`, which the store layout holds otherwise than a host's encoder writes them: see
+     * [valueToTree].
      */
     private fun laidOut(value: Any?): Boolean = when (value) {
         is ByteArray -> true
+        // A 32-bit float, written as the double it widens to ([FloatNode]), not as a host's encoder writes it (`0.1`), which
+        // SQLite then read as the double 0.1, where Neo4j's driver binds 0.10000000149011612 (#687).
+        is Float, is FloatArray -> true
         is Map<*, *> -> value.keys.any { it.toString().startsWith('$') } || value.values.any { temporalTag(it) != null || laidOut(it) }
         is Iterable<*> -> value.any { temporalTag(it) != null || laidOut(it) }
         is Array<*> -> value.any { temporalTag(it) != null || laidOut(it) }

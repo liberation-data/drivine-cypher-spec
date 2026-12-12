@@ -41,6 +41,23 @@ class CypherEncoderTest {
         assertEquals(listOf<Any?>(listOf(1, "b", 2.5), 1, "b", 2.5), asked)
     }
 
+    /**
+     * A 32-bit float is written as the double it widens to, as Neo4j's driver binds it, whatever text a host's encoder has for
+     * it: Jackson writes `0.1f` as `0.1`, which SQLite then read as the double 0.1 (#687). Alone, in a list, a map or an array.
+     */
+    @Test
+    fun aFloatIsWrittenAsItsDoubleWhateverTheEncodersText() {
+        val floatText = object : CypherEncoder by trees {
+            override fun text(value: Any?): String? = if (value is Float || value is List<*> || value is Map<*, *> || value is FloatArray) "\"host\"" else null
+        }
+        assertEquals("0.10000000149011612", CypherJson.writeValueAsString(0.1f, encoder = floatText))
+        assertEquals("[0.10000000149011612,\"b\"]", CypherJson.writeValueAsString(listOf(0.1f, "b"), encoder = floatText))
+        assertEquals("{\"a\":[9.223372036854776E18]}", CypherJson.writeValueAsString(mapOf("a" to listOf(9.223372E18f)), encoder = floatText))
+        assertEquals("[0.10000000149011612]", CypherJson.writeValueAsString(floatArrayOf(0.1f), encoder = floatText))
+        // A value holding no float is still the encoder's to write.
+        assertEquals("\"host\"", CypherJson.writeValueAsString(listOf(0.1, "b"), encoder = floatText))
+    }
+
     @Test
     fun aTreeIsTakenAsItIsAndTheEncoderIsNotAsked() {
         val tree = ObjectNode().put("k", "v")
