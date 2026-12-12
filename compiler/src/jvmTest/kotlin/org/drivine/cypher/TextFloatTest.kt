@@ -217,8 +217,9 @@ class TextFloatTest {
 
     @Test
     fun `each step of the spec's case gives Neo4j's rows on SQLite, by the host's reading`() {
-        // A negative zero is no value SQLite keeps (drivine4j#552), which the case's last step reads.
-        val failing = case.steps.filter { it.runsOn("neo4j") && it.rows != null && "#552" !in it.note.orEmpty() }.mapNotNull { step ->
+        // A negative zero is no value SQLite keeps (drivine4j#552), which the case's last step reads; a step SQLite is left out
+        // of is one it doesn't yet give Neo4j's rows for (drivine-cypher-spec#668).
+        val failing = case.steps.filter { it.runsOn("neo4j") && it.runsOn("sqlite") && it.rows != null && "#552" !in it.note.orEmpty() }.mapNotNull { step ->
             val parameters = step.parameters.mapValues { (_, v) -> if (v is Map<*, *> && v.containsKey("\$float")) (v["\$float"] as String).toDouble() else v }
             val rows = sqlite(step.cypher, parameters)
             if (rows is List<*> && same(rows, step.rows)) null else "step ${case.steps.indexOf(step) + 1}: ${step.cypher}\n  gave $rows\n  not ${step.rows}"

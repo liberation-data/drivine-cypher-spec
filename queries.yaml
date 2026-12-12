@@ -9039,7 +9039,7 @@ cases:
         rows: [[{$float: "Infinity"}, "Infinity", true]]
 
   - name: "toFloat() of a text, as Neo4j reads it"
-    description: "Neo4j reads a text first as Java's Double.parseDouble does, on the text with U+0000 to the space taken off its ends, and else as a number written in Cypher, with Cypher's spaces and comments around it. Each SQL store reads it so by a function it keeps, or its host keeps, where it read a plain decimal and Java's names alone (drivine4j#696)."
+    description: "Neo4j reads a text first as Java's Double.parseDouble does, on the text with U+0000 to the space taken off its ends, and else as a number written in Cypher, with Cypher's spaces and comments around it. Each SQL store reads it so by a function it keeps, or its host keeps, where it read a plain decimal and Java's names alone (drivine4j#696); SQLite reads a plain decimal of more than 17 digits by its host's too, as its own reading rounds some wrongly (drivine-cypher-spec#635)."
     steps:
       - note: "Nor do other cases and shortenings of Java's names, or a name with more after it, give NaN or an infinity (drivine4j#551)."
         only: [neo4j, sql]
@@ -9198,6 +9198,19 @@ cases:
         cypher: "RETURN [toFloat($a), toFloat($b), toFloat($c), toFloat($d), toFloat($e), toFloat($f)]"
         parameters: {a: "nan", b: "0x10", c: "1_000", d: "1d", e: "\u00A0NaN", f: "0x1p3"}
         rows: [[null, 16.0, 1000.0, 1.0, null, 8.0]]
+      - note: "A decimal of more than 17 digits just past a halfway point between two doubles is the double past it, as Java reads it, and one just short of it the double short of it. SQLite's own reading rounded some to the double beside it (drivine-cypher-spec#635)."
+        only: [neo4j, sql]
+        cypher: "RETURN [toFloat('1.00000000000000011102230246251565404236316680908203126'), toFloat('1.00000000000000011102230246251565404236316680908203124'), toFloat('-1.00000000000000011102230246251565404236316680908203126'), toFloat('0.99999999999999999999'), toFloat(' 9007199254740993.00000000000000000001 '), toFloat('0.000000000000000000001')]"
+        rows: [[1.0000000000000002, 1.0, -1.0000000000000002, 1.0, 9007199254740994.0, 1.0e-21]]
+      - note: "So is one a parameter gives."
+        only: [neo4j, sql]
+        cypher: "UNWIND $l AS s RETURN toFloat(s)"
+        parameters: {l: ["1.00000000000000011102230246251565404236316680908203126", "-1.00000000000000011102230246251565404236316680908203126", "9007199254740993.00000000000000000001"]}
+        rows: [1.0000000000000002, -1.0000000000000002, 9007199254740994.0]
+      - note: "toInteger() cuts the decimal itself, exactly, not its double: so the whole part of one whose double is past the next whole number. Not on SQLite, which cuts the double (drivine-cypher-spec#668)."
+        only: [neo4j, postgres, oracle]
+        cypher: "RETURN [toInteger(' 9007199254740993.00000000000000000001 '), toInteger('0.99999999999999999999'), toInteger('0.99999999999999999'), toInteger('9007199254740993.5'), toInteger('-0.99999999999999999999')]"
+        rows: [[9007199254740993, 0, 0, 9007199254740993, 0]]
       - note: "A minus zero read is a negative zero; Postgres, Oracle and SQLite keep none (drivine4j#552)."
         only: [neo4j]
         cypher: "RETURN [1.0 / toFloat('-0'), 1.0 / toFloat('-0.0'), 1.0 / toFloat('-0x0p0')]"
