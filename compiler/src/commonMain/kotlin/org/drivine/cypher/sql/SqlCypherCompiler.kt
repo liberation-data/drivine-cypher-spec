@@ -2599,6 +2599,14 @@ abstract class SqlCypherCompiler(
     private inner class Writer(val parameters: Parameters) {
         private var counter = 0
 
+        /**
+         * Each aggregate's argument [sharedFirst] works out first, by the name it is read by after. `sum` and `avg` read their
+         * argument as it was written ([refusedSum], [summedNumber]), so one the statement knows is a number is still known so, and
+         * one it knows is none still refused, where its SQL is long enough to be worked out first (#668). The other aggregates read
+         * its value alone, which the name carries.
+         */
+        private val sharedArguments = mutableMapOf<String, Expression>()
+
         private fun alias(prefix: String) = "$prefix${++counter}"
 
         /**
@@ -5746,6 +5754,7 @@ abstract class SqlCypherCompiler(
             if (arguments.isEmpty()) return null
             // Named as no variable is, unless quoted so.
             val names = arguments.associateWith { "#shared${++counter}" }
+            names.forEach { (argument, name) -> sharedArguments[name] = argument }
             val with = Projection(false, true, names.map { (argument, name) -> Projection.Item(argument, name) }, emptyList(), null, null)
             fun shared(expression: Expression) = replaced(expression) { term ->
                 if (isAggregate(term) && term is Expression.Function) term.copy(arguments = term.arguments.map { names[it]?.let(Expression::Variable) ?: it }) else null
@@ -10353,7 +10362,7 @@ abstract class SqlCypherCompiler(
                     else -> Value.Json(distinctItems(comparable(json(list))), ordered = true)
                 }
                 "sum", "avg" -> {
-                    val written = function.arguments.single()
+                    val written = function.arguments.single().let { (it as? Expression.Variable)?.let { v -> sharedArguments[v.name] } ?: it }
                     val raw = one()
                     // Neo4j sums and averages integers, floats and durations alone, nulls passed by; a store's sum adds the numbers
                     // alone, so it gave 0 or null where an item was any other (#281). A kind the statement knows is refused as it
