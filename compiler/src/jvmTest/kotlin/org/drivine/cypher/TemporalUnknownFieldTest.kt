@@ -45,6 +45,19 @@ class TemporalUnknownFieldTest {
             assertEquals("[[2020,2020,1,12]]", store.run("RETURN [date('2020-01-01').Year, date('2020-01-01').YEAR, duration('P1D').Days, time('12:31Z').hour]").replace(" ", ""))
             store.run("CREATE (:T {k: 't', t: date('2020-01-01'), d: duration('P1D'), m: 1})")
             assertEquals("[[2020,2020,1]]", store.run("MATCH (n:T) RETURN [n.t.year, n.t.Year, n.d.DAYS]").replace(" ", ""))
+            assertEquals("[[1577836800,\"+01:00\",3]]", store.run("RETURN [datetime('2020-01-01T00:00Z').epochseconds, datetime('2020-01-01T00:00+01:00').TimeZone, duration('P10D').DAYSOFWEEK]").replace(" ", ""))
+        }
+    }
+
+    @Test
+    fun `an unwound item's field is read whatever its case, and a map's key by its case`() {
+        SqliteStore().use { store ->
+            store.run("CREATE (:T {k: 't', ts: [date('2020-01-01'), date('2021-01-01')]})")
+            assertEquals("[2020, 2021]", store.run("MATCH (n:T) UNWIND n.ts AS d RETURN d.Year"))
+            assertEquals("[[1,2,null]]", store.run("UNWIND [{Year: 1, year: 2}] AS m RETURN [m.Year, m.year, m.YEAR]").replace(" ", ""))
+            assertEquals("[[5,null]]", store.run("UNWIND \$rows AS m RETURN [m.Year, m.YEAR]", mapOf("rows" to listOf(mapOf("Year" to 5)))).replace(" ", ""))
+            assertEquals("[2021, 2021]", store.run("MATCH (n:T) UNWIND n.ts AS d SET n.z = d.Year RETURN n.z"))
+            assertTrue(store.run("MATCH (n:T) UNWIND n.ts AS d SET n.z = d.foo").startsWith("fails: "))
         }
     }
 
