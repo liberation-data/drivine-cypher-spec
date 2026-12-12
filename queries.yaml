@@ -9244,6 +9244,17 @@ cases:
       - only: [postgres]
         cypher: "RETURN toInteger('0e999999999999')"
         error: true
+      - note: "Below numeric's least place, 16,383 digits after the point, which BigDecimal reads: 0, as Neo4j gives."
+        only: [neo4j, oracle, sqlite]
+        cypher: "RETURN [toInteger('1e-16384'), toInteger('1e-1001')]"
+        rows: [[0, 0]]
+      - note: "Postgres's numeric holds no place past its 16,383rd after the point, and fails such a text, where Neo4j gives 0 (liberation-data/drivine-cypher-spec#668)."
+        only: [postgres]
+        cypher: "RETURN toInteger('1e-16384')"
+        error: true
+      - only: [postgres]
+        cypher: "RETURN toInteger('1e-1001')"
+        rows: [0]
       - note: "A text given as a parameter, or read from a list, is read alike."
         only: [neo4j, sql]
         cypher: "UNWIND [$a, $b, $c, $d, $e] AS s RETURN [toInteger(s), toInteger($a)]"
