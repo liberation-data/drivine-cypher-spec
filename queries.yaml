@@ -8281,7 +8281,7 @@ cases:
         rows: [["NaN", "Infinity", "-Infinity"]]
 
   - name: "Two maps put together by +"
-    description: "+ of two maps puts them together as Neo4j does: the keys of both, the right side's value at a key both hold, a map held at a key replaced and not merged into, a key whose value is null kept, either map empty, whether the statement writes the maps, is given them, reads them or aggregates in them. Beside null + is null. Compiler 0.61.0 and before gave null for each on the SQL stores (#681). A node or a relationship beside a map is refused (refusals.yaml)."
+    description: "+ of two maps puts them together as Neo4j does: the keys of both, the right side's value at a key both hold, a map held at a key replaced and not merged into, a key whose value is null kept, either map empty, whether the statement writes the maps, is given them, reads them or aggregates in them. Beside null + is null. Compiler 0.61.0 and before gave null for each on the SQL stores (#681). Where neither side is a map the statement knows, two maps only the row tells, the SQL stores still give null (README.md, Values). A node or a relationship beside a map is refused (refusals.yaml)."
     steps:
       - cypher: "RETURN [{a: 1} + {b: 2}, {a: 1, b: 1} + {b: 2}, {a: {x: 1}} + {a: {y: 2}}, {a: {x: null}} + {b: 1}]"
         rows: [[{a: 1, b: 2}, {a: 1, b: 2}, {a: {y: 2}}, {a: {x: null}, b: 1}]]

@@ -66,7 +66,20 @@ class MapPlusMapTest {
             assertEquals("""[["a","b"]]""", store.run("MATCH (n:T) SET n.z = keys({b: 2} + \$m) RETURN n.z", parameters).replace(" ", ""))
             assertEquals("[[1,2,9]]", store.run("MATCH (n:T) WITH n, {b: 2} + \$m AS m SET n += m RETURN [n.a, n.vn - 1, n.b]", parameters).replace(" ", ""))
             assertEquals("""[["a","b","c","vn","vs","z"]]""", store.run("MATCH (n:T) WITH n, properties(n) + {c: 1} AS m SET n = m RETURN keys(n)").replace(" ", ""))
+            // Where the merge was null, a CASE, a MERGE and a WHERE that chooses what a write deletes each took another way.
+            assertEquals("""["gone"]""", store.run("MATCH (n:T) SET n.w = CASE WHEN ({a: 1} + {a: null}).a IS NULL THEN 'gone' ELSE 'kept' END RETURN n.w"))
+            assertEquals("[2]", store.run("MERGE (u:U {k: ({a: 1} + {a: 2}).a}) RETURN u.k"))
+            assertEquals("[1]", store.run("MATCH (n:T) WHERE ({a: n.a} + \$m).b = 9 DELETE n RETURN count(*)", parameters))
+            assertEquals("[0]", store.run("MATCH (n:T) RETURN count(n)"))
         }
+    }
+
+    @Test
+    fun `a map only the row tells is put together beside a map the statement knows, and beside another such is null`() {
+        val maps = mapOf("ms" to listOf(mapOf("a" to 1), mapOf("b" to 2)))
+        assertEquals("""[[{"z":0,"a":1},{"a":1,"z":0}]]""", over { it.run("UNWIND \$ms AS m WITH m LIMIT 1 RETURN [{z: 0} + m, m + {z: 0}]", maps) }.replace(" ", ""))
+        // The limit README.md names: two maps whose kind only the row tells compile as a + of any two values (#681).
+        assertEquals("[null]", over { it.run("RETURN reduce(acc = {z: 0}, m IN \$ms | acc + m)", maps) })
     }
 
     @Test
