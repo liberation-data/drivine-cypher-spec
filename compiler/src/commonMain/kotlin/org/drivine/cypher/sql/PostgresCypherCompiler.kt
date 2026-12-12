@@ -34,12 +34,14 @@ class PostgresCypherCompiler(
     graph: String,
     encoder: CypherEncoder?,
     /**
-     * Whether the store keeps the graph's function that writes a list's text (`PostgresDdl.listText`, layout 17): where it
-     * doesn't, a store an earlier version made and a user who may not ensure it, `toString()` of a list of open kind writes the
-     * text out where it is read, as the function's body does (drivine-cypher-spec#566). A library finds it by
-     * `PostgresFunctionProbes`, as Oracle's flags are found.
+     * Whether `toString()` of a list of open kind calls the graph's function that writes a list's text (`PostgresDdl.listText`,
+     * layout 17), where it writes the text out where it is read, as the function's body does: false where left out
+     * (drivine-cypher-spec#566). A `LANGUAGE sql` function Postgres can't inline is planned on every call, and its query costs
+     * more than the default `jit_above_cost`, so on a server that JIT-compiles at the default each call is compiled, some 17 ms
+     * a row: 17.7 s for 1,000 rows, where the text written out takes 0.3 s, 4.6 ms without JIT. Called only where a library's
+     * probe (`PostgresFunctionProbes`) finds the function there and JIT not to fire on it, where it takes 23 ms.
      */
-    private val listTextStored: Boolean = true,
+    private val listTextStored: Boolean = false,
 ) : SqlCypherCompiler(graph, encoder) {
 
     override val searchStore = org.drivine.cypher.api.SearchStore.POSTGRES
@@ -570,7 +572,7 @@ class PostgresCypherCompiler(
      * own ([listTextBody]): written out where it is read, it cost every `toString()` of a property some 5,000 characters
      * (drivine-cypher-spec#346). Not in a statement given NaN or an infinity ([nonFinite]): the numbers that stand for them
      * there are the statement's, which the function, one for every statement, can't tell from numbers, so the text is written
-     * out where it is read, which writes them as Java does. Nor where the store keeps no such function ([listTextStored]).
+     * out where it is read, which writes them as Java does. Only where the host says the function is there and JIT won't compile it ([listTextStored]).
      */
     override fun storedListText(x: String) = if (nonFinite || !listTextStored) null else "$storedListText($x)"
 

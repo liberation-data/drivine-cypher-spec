@@ -22,7 +22,10 @@ import kotlin.test.assertTrue
  */
 class ListTextStoredTest {
 
-    private val compilers: List<SqlCypherCompiler> = listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g"))
+    private val compilers: List<SqlCypherCompiler> = listOf(stored(), OracleCypherCompiler("g"), SqliteCypherCompiler("g"))
+
+    /** Postgres's compiler where the library's probe found the function there and JIT not to fire on it (#566). */
+    private fun stored() = PostgresCypherCompiler("g", null, listTextStored = true)
 
     @Test
     fun `a stored list, a relationship's and coalesce() of one are written as Neo4j writes a list on SQLite`() = SqliteStore().use { store ->
@@ -84,32 +87,32 @@ class ListTextStoredTest {
 
     @Test
     fun `Postgres writes the text out where the statement is given NaN or an infinity, whose stand-ins the function can't read`() {
-        val compiler = PostgresCypherCompiler("g")
+        val compiler = stored()
         val given = compiler.compile("RETURN toString(\$l)", mapOf("l" to listOf(1.0, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)))
         assertTrue(given.nonFinite)
         assertFalse("g_list_text(" in given.sql, given.sql)
         assertContains(given.sql, "'NaN'")
         assertContains(given.sql, "'Infinity'")
         // Given none, the same statement calls the function.
-        assertContains(PostgresCypherCompiler("g").compile("RETURN toString(\$l)", mapOf("l" to listOf(1.0, 2.0))).sql, "g_list_text(")
-        assertContains(PostgresCypherCompiler("g").compile("MATCH (n) RETURN toString(n.p)", mapOf("p" to Double.NaN)).sql, "'NaN'")
+        assertContains(stored().compile("RETURN toString(\$l)", mapOf("l" to listOf(1.0, 2.0))).sql, "g_list_text(")
+        assertContains(stored().compile("MATCH (n) RETURN toString(n.p)", mapOf("p" to Double.NaN)).sql, "'NaN'")
         // One the statement works out, a float divided by zero, is written out too.
-        val workedOut = PostgresCypherCompiler("g").compile("UNWIND [[1.0 / 0.0], 2] AS x RETURN toString(x)")
+        val workedOut = stored().compile("UNWIND [[1.0 / 0.0], 2] AS x RETURN toString(x)")
         assertTrue(workedOut.nonFinite)
         assertFalse("g_list_text(" in workedOut.sql, workedOut.sql)
         assertContains(workedOut.sql, "'Infinity'")
         // A compiler reused calls the function again for the next statement given none (#540).
-        val reused = PostgresCypherCompiler("g")
+        val reused = stored()
         reused.compile("RETURN toString(\$l)", mapOf("l" to listOf(Double.NaN)))
         assertContains(reused.compile("RETURN toString(\$l)", mapOf("l" to listOf(1.0, 2.0))).sql, "g_list_text(")
         // One in a list a list holds is written out too, and a map one holds still fails by name.
-        val nested = PostgresCypherCompiler("g").compile("UNWIND \$l AS x RETURN toString(x)", mapOf("l" to listOf(listOf(listOf(Double.NaN), mapOf("a" to Double.NaN)), 2))).sql
+        val nested = stored().compile("UNWIND \$l AS x RETURN toString(x)", mapOf("l" to listOf(listOf(listOf(Double.NaN), mapOf("a" to Double.NaN)), 2))).sql
         assertFalse("g_list_text(" in nested, nested)
         assertContains(nested, "'NaN'")
         assertContains(nested, "it holds ', 'a map'")
         // So is a fragment's, given one.
         @OptIn(DrivineInternalApi::class)
-        val fragment = PostgresCypherCompiler("g").value("toString(n.p)", mapOf("n" to FragmentVariable.Node("n_")), mapOf("l" to listOf(Double.NaN))).terms.single()
+        val fragment = stored().value("toString(n.p)", mapOf("n" to FragmentVariable.Node("n_")), mapOf("l" to listOf(Double.NaN))).terms.single()
         assertFalse("g_list_text(" in fragment, fragment)
         assertContains(fragment, "'NaN'")
     }
@@ -131,24 +134,30 @@ class ListTextStoredTest {
     }
 
     @Test
-    fun `Postgres writes the text out where the store keeps no function, a store before layout 17`() {
-        // drivine-cypher-spec#566: a user who may not ensure a store an earlier version made reads it without the function.
-        val without = PostgresCypherCompiler("g", null, listTextStored = false)
+    fun `Postgres writes the text out unless the host says the function is there and JIT won't fire on it`() {
+        // drivine-cypher-spec#566: called where JIT compiles it, the function costs some 17 ms a row; written out, the text costs
+        // at most one compile of the statement. So it is written out where the host doesn't say, a store before layout 17 among them.
         for (cypher in listOf("MATCH (n) RETURN toString(n.p)", "UNWIND [[1, 'a'], 2] AS x RETURN toString(x)", "MATCH (n) RETURN toString(coalesce(n.p, 'x'))")) {
-            val sql = without.compile(cypher).sql
-            assertFalse("g_list_text(" in sql, sql)
-            assertContains(sql, "jsonb_array_elements(")
-            // The same as the stored function's body writes: the NaN statement's path, which already writes it out.
-            assertContains(PostgresCypherCompiler("g").compile(cypher).sql, "g_list_text(")
+            for (compiler in listOf(PostgresCypherCompiler("g"), PostgresCypherCompiler("g", null), PostgresCypherCompiler("g", null, listTextStored = false))) {
+                val sql = compiler.compile(cypher).sql
+                assertFalse("g_list_text(" in sql, sql)
+                assertContains(sql, "jsonb_array_elements(")
+            }
+            assertContains(stored().compile(cypher).sql, "g_list_text(")
         }
-        // Through the API, by the graph's flag, and a fragment's alike.
-        val api = org.drivine.cypher.api.CypherCompiler.compile(org.drivine.cypher.api.Store.POSTGRES, org.drivine.cypher.api.GraphOptions("g", listTextStored = false), "MATCH (n) RETURN toString(n.p)", emptyMap())
-        assertFalse("g_list_text(" in (api as org.drivine.cypher.api.Compiled).sql)
-        val json = org.drivine.cypher.api.CompileJson.compile("{\"store\": \"postgres\", \"graph\": {\"name\": \"g\", \"listTextStored\": false}, \"cypher\": \"MATCH (n) RETURN toString(n.p)\"}")
-        assertFalse("g_list_text(" in json, json)
-        assertContains(org.drivine.cypher.api.CompileJson.compile("{\"store\": \"postgres\", \"graph\": {\"name\": \"g\"}, \"cypher\": \"MATCH (n) RETURN toString(n.p)\"}"), "g_list_text(")
+        // Through the API, by the graph's flag, which is off where left out, and a fragment's alike.
+        val api = org.drivine.cypher.api.CypherCompiler
+        val store = org.drivine.cypher.api.Store.POSTGRES
+        for ((flag, calls) in listOf(false to false, true to true)) {
+            val compiled = api.compile(store, org.drivine.cypher.api.GraphOptions("g", listTextStored = flag), "MATCH (n) RETURN toString(n.p)", emptyMap())
+            assertEquals(calls, "g_list_text(" in (compiled as org.drivine.cypher.api.Compiled).sql, "listTextStored = $flag")
+        }
+        assertFalse("g_list_text(" in (api.compile(store, org.drivine.cypher.api.GraphOptions("g"), "MATCH (n) RETURN toString(n.p)", emptyMap()) as org.drivine.cypher.api.Compiled).sql)
+        val json = org.drivine.cypher.api.CompileJson
+        assertFalse("g_list_text(" in json.compile("{\"store\": \"postgres\", \"graph\": {\"name\": \"g\"}, \"cypher\": \"MATCH (n) RETURN toString(n.p)\"}"))
+        assertContains(json.compile("{\"store\": \"postgres\", \"graph\": {\"name\": \"g\", \"listTextStored\": true}, \"cypher\": \"MATCH (n) RETURN toString(n.p)\"}"), "g_list_text(")
         @OptIn(DrivineInternalApi::class)
-        val fragment = PostgresCypherCompiler("g", null, listTextStored = false).value("toString(n.p)", mapOf("n" to FragmentVariable.Node("n_")), emptyMap()).terms.single()
+        val fragment = PostgresCypherCompiler("g").value("toString(n.p)", mapOf("n" to FragmentVariable.Node("n_")), emptyMap()).terms.single()
         assertFalse("g_list_text(" in fragment, fragment)
     }
 

@@ -98,11 +98,13 @@ class StoreJsonTest {
     }
 
     @Test
-    fun postgresProbesTheListTextFunctionAStoreBeforeLayout17Lacks() {
-        // drivine-cypher-spec#566: a library compiles with listTextStored false where this probe fails with one of noFunction.
+    fun postgresProbesTheListTextFunctionAndThatJitWontFireOnIt() {
+        // drivine-cypher-spec#566: a library compiles with listTextStored true only where this probe gives a row.
         val got = answer("{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\"}}")["storedFunctions"]!!
         assertEquals(
-            "{\"probes\":{\"listTextStored\":\"SELECT g_list_text('[1]'::jsonb)\"},\"functions\":{\"listTextStored\":{\"g_list_text\":\"SELECT g_list_text('[1]'::jsonb)\"}}," +
+            "{\"probes\":{\"listTextStored\":\"SELECT g_list_text('[1]'::jsonb) WHERE current_setting('jit') = 'off' OR NOT pg_jit_available() " +
+                "OR current_setting('jit_above_cost')::float8 < 0 OR current_setting('jit_above_cost')::float8 >= 10000000\"}," +
+                "\"functions\":{\"listTextStored\":{\"g_list_text\":\"SELECT g_list_text('[1]'::jsonb)\"}}," +
                 "\"noFunction\":[\"42883\",\"42501\"]}",
             CypherJson.writeValueAsString(got),
             "on $target",

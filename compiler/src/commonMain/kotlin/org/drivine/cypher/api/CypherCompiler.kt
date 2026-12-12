@@ -76,11 +76,12 @@ enum class Store(val id: String) {
  *   parameter of the statement rather than written into its SQL (`SqlCypherCompiler.bindLiterals`, liberation-data/drivine4j#955):
  *   true where left out. Statements that differ only in such a literal are then one SQL text, which a store parses once. False
  *   writes every literal into the SQL, as before: a host's way out, should a store read a bound literal otherwise.
- * @param listTextStored on Postgres, whether the store keeps the graph's function that writes a list's text, which a store
- *   made at layout 17 or later has: true where left out. Where it doesn't, a store an earlier version made that a user who may
- *   not ensure it reads, `toString()` of a list of open kind writes the text out where it is read, as the function's body does,
- *   where it failed on the missing function (liberation-data/drivine-cypher-spec#566). A library finds it by the probe
- *   `storeStatements` gives (`PostgresFunctionProbes`), once a connection.
+ * @param listTextStored on Postgres, whether `toString()` of a list of open kind calls the graph's function that writes a list's
+ *   text, which a store made at layout 17 or later keeps: false where left out, which writes the text out where it is read, as
+ *   the function's body does (liberation-data/drivine-cypher-spec#566). Postgres plans the function's query on every call, and on
+ *   a server that JIT-compiles at the default `jit_above_cost` compiles it on every call too, some 17 ms a row; the text written
+ *   out costs at most one compile of the statement, some 0.3 s. True only where the probe `storeStatements` gives
+ *   (`PostgresFunctionProbes`) gives a row: the function is there and JIT won't fire on it. A library asks once for a pool.
  */
 data class GraphOptions(
     val name: String,
@@ -94,7 +95,7 @@ data class GraphOptions(
     val temporalArithmeticStored: Boolean = true,
     val indexKinds: Set<Triple<String, String, IndexKind>> = emptySet(),
     val bindLiterals: Boolean = true,
-    val listTextStored: Boolean = true,
+    val listTextStored: Boolean = false,
 )
 
 /** What compiling a statement gives: the SQL, or the compiler's refusal of the statement. */
