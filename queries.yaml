@@ -9144,8 +9144,8 @@ cases:
         only: [neo4j, sqlite]
         cypher: "RETURN [toFloat('5.\\u0085'), toFloat('+1.5\\u2028'), toInteger('+5\\u2028'), toInteger('5.\\u0085'), toInteger('5\\u2028')]"
         rows: [[null, null, null, null, 5]]
-      - note: "toInteger reads a whole number with ASCII's spaces around it as itself, past a double's precision (drivine4j#693). Oracle gives null for the last (drivine4j#694)."
-        only: [neo4j, postgres, sqlite]
+      - note: "toInteger reads a whole number with ASCII's spaces around it as itself, past a double's precision (drivine4j#693). Oracle gave null for the last, whose spaces TO_NUMBER read none of (drivine4j#694, liberation-data/drivine-cypher-spec#668)."
+        only: [neo4j, sql]
         cypher: "RETURN [toInteger('\\t9007199254740993'), toInteger('9007199254740993\\n'), toInteger('\\u000B-9007199254740993\\r')]"
         rows: [[9007199254740993, 9007199254740993, -9007199254740993]]
       - note: "Spaces and comments may come between a minus and a number Cypher writes, and comments around it."
@@ -9204,7 +9204,7 @@ cases:
         rows: [[{$float: "-Infinity"}, {$float: "-Infinity"}, {$float: "-Infinity"}]]
 
   - name: "toInteger() of a decimal text, as Neo4j reads it"
-    description: "Neo4j reads a decimal text with toInteger() as Java's Long.parseLong does, else as Java's BigDecimal does, exactly, cut toward zero, and fails the statement where the value is past a long's ends, a fraction past them too (integer, 9223372036854775808, is too large); where BigDecimal reads no number, its scale, the places of its fraction less its exponent, past a 32-bit integer's range, it casts the text's double to a long, the long's ends past them. Measured on Neo4j 2026.10. SQLite cut the nearest double, a whole number off past 2^53, and gave a long's end past one; Postgres and Oracle cut exactly but gave a number no long holds past one (liberation-data/drivine-cypher-spec#668)."
+    description: "Neo4j reads a decimal text with toInteger() as Java's Long.parseLong does, else as Java's BigDecimal does, exactly, cut toward zero, and fails the statement where the value is past a long's ends, a fraction past them too (integer, 9223372036854775808, is too large); where BigDecimal reads no number, its scale, the places of its fraction less its exponent, past a 32-bit integer's range, it casts the text's double to a long, the long's ends past them. Measured on Neo4j 2026.10. SQLite cut the nearest double, a whole number off past 2^53, and gave a long's end past one; Postgres and Oracle cut exactly but gave a number no long holds past one, and Oracle read the text as a NUMBER, which keeps 38 digits and rounded a longer one (liberation-data/drivine-cypher-spec#668). One spelling differs, by design: a text whose exponent is so great that BigDecimal reads no number fails on Oracle and Postgres, where Neo4j saturates."
     steps:
       - note: "An exponent, a fraction cut toward zero, 0s first, ASCII's spaces around, and a long's ends written so."
         only: [neo4j, sql]
@@ -9214,14 +9214,36 @@ cases:
         only: [neo4j, sql]
         cypher: "RETURN toInteger('1e-400')"
         rows: [0]
-      - note: "So is 0 with an exponent past a double's range. Oracle's NUMBER holds no exponent past 126, so it reads no such text as Neo4j does."
-        only: [neo4j, postgres, sqlite]
+      - note: "So is one below 1 past 38 digits, which a NUMBER keeps: Oracle rounded it to 1."
+        only: [neo4j, sql]
+        cypher: "RETURN [toInteger('0.9999999999999999999999999999999999999999'), toInteger('-0.9999999999999999999999999999999999999999')]"
+        rows: [[0, 0]]
+      - note: "So is 0 with an exponent past a double's range."
+        only: [neo4j, sql]
         cypher: "RETURN toInteger('0.0e400')"
         rows: [0]
-      - note: "A scale past a 32-bit integer's, by an exponent, which BigDecimal reads no number with: the double, cut as Java casts it, the long's end past it. Postgres's numeric fails on such an exponent, and Oracle's NUMBER holds none."
+      - note: "A scale past a 32-bit integer's, by an exponent, which BigDecimal reads no number with: the double, cut as Java casts it, the long's end past it."
         only: [neo4j, sqlite]
         cypher: "RETURN [toInteger('1e999999999999'), toInteger('1e-999999999999'), toInteger('0e999999999999')]"
         rows: [[9223372036854775807, 0, 0]]
+      - note: "Oracle reads such a text on its digits, below 1 as 0, as Neo4j does."
+        only: [oracle]
+        cypher: "RETURN [toInteger('1e-999999999999'), toInteger('0e999999999999')]"
+        rows: [[0, 0]]
+      - note: "Past a long's range, by such an exponent, Oracle refuses by design, as past a long, where Neo4j saturates through its double (liberation-data/drivine-cypher-spec#668): integer, 1e999999999999, is too large."
+        only: [oracle]
+        cypher: "RETURN toInteger('1e999999999999')"
+        error: true
+      - note: "Postgres's numeric reads no such exponent, and fails each, where Neo4j saturates or gives 0 (liberation-data/drivine-cypher-spec#668)."
+        only: [postgres]
+        cypher: "RETURN toInteger('1e999999999999')"
+        error: true
+      - only: [postgres]
+        cypher: "RETURN toInteger('1e-999999999999')"
+        error: true
+      - only: [postgres]
+        cypher: "RETURN toInteger('0e999999999999')"
+        error: true
       - note: "A text given as a parameter, or read from a list, is read alike."
         only: [neo4j, sql]
         cypher: "UNWIND [$a, $b, $c, $d, $e] AS s RETURN [toInteger(s), toInteger($a)]"
@@ -9231,9 +9253,12 @@ cases:
         only: [neo4j, sql]
         cypher: "RETURN toInteger('9223372036854775807.9')"
         error: true
-      - note: "Oracle's NUMBER holds 38 digits, and rounds this to the long's greatest, which it gives."
-        only: [neo4j, postgres, sqlite]
+      - note: "Past 38 digits too, which a NUMBER keeps: Oracle rounded this to the long's greatest, and gave it."
+        only: [neo4j, sql]
         cypher: "RETURN toInteger('9223372036854775807.00000000000000000001')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toInteger('9999999999999999999999999999999999999999')"
         error: true
       - only: [neo4j, sql]
         cypher: "RETURN toInteger('9223372036854775808')"
@@ -9253,11 +9278,10 @@ cases:
       - only: [neo4j, sql]
         cypher: "RETURN toInteger('1e19')"
         error: true
-      - note: "Oracle's NUMBER holds nothing past 1e126, so it reads no such text as Neo4j does."
-        only: [neo4j, postgres, sqlite]
+      - only: [neo4j, sql]
         cypher: "RETURN toInteger('1e400')"
         error: true
-      - only: [neo4j, postgres, sqlite]
+      - only: [neo4j, sql]
         cypher: "RETURN toInteger('-1e400')"
         error: true
       - only: [neo4j, sql]
