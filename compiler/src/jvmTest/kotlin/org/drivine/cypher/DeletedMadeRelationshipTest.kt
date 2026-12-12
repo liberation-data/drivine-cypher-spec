@@ -79,11 +79,24 @@ class DeletedMadeRelationshipTest {
             "MATCH (a:A) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) DELETE r WITH r, count(*) AS c RETURN type(r)",
             "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN properties(r)",
             "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN type(r) AS t, count(*) AS c",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN keys(r)",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN r.p",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH r, count(*) AS c RETURN r['p']",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN 1 AS o ORDER BY type(r)",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r WITH r WHERE type(r) = 'T' RETURN count(*)",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH r, count(*) AS c RETURN CASE WHEN type(r) = 'T' THEN 1 ELSE 2 END",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r CALL (r) { RETURN type(r) AS t } RETURN t",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r SET a.x = 1 WITH DISTINCT r RETURN type(r)",
         )) {
             val (given, left) = run(cypher)
             assertContains(given, deleted, message = cypher)
             assertEquals("[1]", left, cypher)
         }
+        // Given whole, as a library's typed results tag it with its type, it fails too.
+        for (cypher in listOf(
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN r",
+            "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH r, count(*) AS c RETURN r",
+        )) assertContains(SqliteStore().use { store -> store.run("CREATE (a:A)-[:K]->(a)"); store.run(cypher, typed = true) }, deleted, message = cypher)
         // One the statement found keeps its type, compared after the DELETE too (#427).
         assertEquals("[[\"K\",1]] to [0]", run("MATCH (a:A)-[r:K]->() DELETE r WITH r, count(*) AS c RETURN [type(r), c]").let { (given, left) -> "$given to $left" })
     }
