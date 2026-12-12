@@ -6012,7 +6012,7 @@ abstract class SqlCypherCompiler(
         /**
          * Whether [term], an item or an order term that holds an aggregate and is none itself, reads one of its aggregates in a
          * subquery of the SQL it compiles to, or in a function it declares: an `IN`'s search of its list, `keys()`'s read of a
-         * map's keys, a comprehension's body, a `reduce`'s step. No store works out an aggregate there over the group the query
+         * map's keys (a comprehension's body or a `reduce`'s step holds none, as [Aggregates] refuses one there). No store works out an aggregate there over the group the query
          * that holds it reads: SQLite refuses it ("misuse of aggregate function"), Postgres refuses `count(*)` in a subquery's
          * WHERE, and Oracle's declared function counts its own one row (drivine-cypher-spec#686). [aggregatesFirst] then works
          * the aggregates out first, and the term reads each one's column, as it does already where [bindsOverAggregates] would
