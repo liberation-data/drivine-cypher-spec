@@ -695,8 +695,8 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     it. At 10 million JIT ran for none, nor for any of Graph Bench's statements. Postgres decides JIT when it plans, and a
     prepared statement keeps its plan, so the threshold is in place before a connection prepares anything; a startup
     option, unlike a `SET`, holds through a pool's `DISCARD ALL` or `RESET ALL`.
-    **Behind PgBouncer** a startup `options` is refused ("unsupported startup parameter: options") unless its
-    `ignore_startup_parameters` names it, and then dropped unheard, and a pooler in transaction mode keeps no session for
+    **Behind PgBouncer** a startup `options` is refused (SQLSTATE `08P01`, "unsupported startup parameter: options") unless
+    its `ignore_startup_parameters` names it, and then dropped unheard, and a pooler in transaction mode keeps no session for
     a `SET`: a library that is refused so connects again without `options` and sets nothing, and the threshold is the
     database's to hold, with `ALTER ROLE … SET jit_above_cost = 10000000` or `ALTER DATABASE`. A startup option is taken over a role's or a database's
     setting, so each library lets a user who sets it there turn its own off;

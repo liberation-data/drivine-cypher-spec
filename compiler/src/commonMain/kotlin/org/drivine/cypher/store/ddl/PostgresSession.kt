@@ -21,11 +21,11 @@ import org.drivine.DrivineInternalApi
  *   `DISCARD ALL` or `RESET ALL` included.
  * - On a connection the application opens and hands it, whose startup options it can't set, it runs [STATEMENTS] each time
  *   it takes one. They reach only the plans made after them: a statement the application prepared before keeps its own.
- * - A pooler in transaction mode carries neither: PgBouncer refuses a connection whose startup carries `options` unless its
- *   `ignore_startup_parameters` names it, and then drops the setting unheard, and keeps no session for a `SET`. A library
- *   that is refused so connects again without [OPTIONS] and sets nothing, as a session's `SET` there would reach another
- *   client's statements. There the threshold is the database's to hold: `ALTER ROLE … SET jit_above_cost = 10000000`, or
- *   `ALTER DATABASE`.
+ * - A pooler in transaction mode carries neither: PgBouncer refuses a connection whose startup carries `options`, with
+ *   SQLSTATE `08P01`, unless its `ignore_startup_parameters` names it, and then drops the setting unheard, and keeps no
+ *   session for a `SET`. A library that is refused so connects again without [OPTIONS] and sets nothing, as a session's
+ *   `SET` there would reach another client's statements. There the threshold is the database's to hold:
+ *   `ALTER ROLE … SET jit_above_cost = 10000000`, or `ALTER DATABASE`.
  *
  * The user's own threshold wins. A `-c jit_above_cost=…` of theirs in the options they give is put after [OPTIONS], and the
  * last of a setting's options is the one Postgres takes. A startup option is taken over a role's or a database's setting, so
