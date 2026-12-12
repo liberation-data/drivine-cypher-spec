@@ -49,6 +49,34 @@ cases:
         only: [neo4j, sql]
         rows: [[9, 4]]
 
+  - name: "A list and a null added, written as a property"
+    description: "A list added to null is null, as Neo4j gives it, so a write of it stores no property, as a write of null does. The SQL stores wrote the list with the null as an item, which they refuse as a property, so they refused each of these writes that Neo4j runs (liberation-data/drivine-cypher-spec#472). The graph engines other than Neo4j are not pinned here."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (n:CyWrite {k: 1, x: [1] + null})"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH [1] AS l CREATE (n:CyWrite {k: 2, x: l + null})"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "WITH [1] AS l CREATE (n:CyWrite {k: 3}) SET n.x = l + null"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MERGE (n:CyWrite {k: 4}) ON CREATE SET n.x = [1] + null"
+        rows: []
+      - note: "A row's null among others that aren't: the first node stores [0, 1], the second nothing."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1, null] AS x CREATE (n:CyWrite {k: 5, x: [0] + x})"
+        rows: []
+      - note: "A property set to a list and a null is removed, as SET to null removes it."
+        only: [neo4j, sql]
+        cypher: "CREATE (n:CyWrite {k: 6, x: [9]}) WITH n SET n.x = n.x + $none"
+        parameters: {none: null}
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.k AS k, n.x AS x ORDER BY k, x"
+        rows: [{k: 1, x: null}, {k: 2, x: null}, {k: 3, x: null}, {k: 4, x: null}, {k: 5, x: [0, 1]}, {k: 5, x: null}, {k: 6, x: null}]
+
   - name: "MERGE"
     description: "MERGE finds what exists, or what an earlier row made, and makes it once."
     steps:

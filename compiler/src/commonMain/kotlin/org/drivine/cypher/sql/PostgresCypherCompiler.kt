@@ -584,8 +584,8 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean) =
         "CASE WHEN jsonb_typeof($a) = 'number' AND jsonb_typeof($b) = 'number' THEN ${scalar("${number(a)} + ${number(b)}")} " +
             "WHEN jsonb_typeof($a) = 'array' AND jsonb_typeof($b) = 'array' THEN $a || $b " +
-            "WHEN jsonb_typeof($a) = 'array' THEN $a || jsonb_build_array($b) " +
-            "WHEN jsonb_typeof($b) = 'array' THEN jsonb_build_array($a) || $b " +
+            "WHEN jsonb_typeof($a) = 'array' AND jsonb_typeof($b) <> 'null' THEN $a || jsonb_build_array($b) " +
+            "WHEN jsonb_typeof($b) = 'array' AND jsonb_typeof($a) <> 'null' THEN jsonb_build_array($a) || $b " +
             "WHEN ${textSummed("jsonb_typeof($a)", "jsonb_typeof($b)", truths)} THEN to_jsonb(${summedText(a, given)} || ${summedText(b, given.second to given.first)}) END"
 
     /** The side [json] of a `+` whose sides the statement gives as [given], this side first, as text: see [summedText]. */

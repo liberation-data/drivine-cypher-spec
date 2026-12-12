@@ -509,7 +509,13 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         "CASE WHEN $x IS NOT NULL THEN (SELECT json_group_array(CASE WHEN t.type = 'null' THEN json('null') ELSE json_object(${literal(key)}, t.value) END ORDER BY t.key) FROM json_each($x) t) END"
     }
 
-    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean) = "${SqliteFunctions.ADD}($a, $b)"
+    /**
+     * [SqliteFunctions.ADD], which takes a null into a list as an item, as `host.yaml` pins it: a list and a null are null
+     * here, as Neo4j adds them, `[1] + null` and `null + [1]` (drivine-cypher-spec#472).
+     */
+    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean) =
+        "CASE WHEN (json_type($a) = 'array' AND ${isJsonNull(b)}) OR (json_type($b) = 'array' AND ${isJsonNull(a)}) THEN NULL " +
+            "ELSE ${SqliteFunctions.ADD}($a, $b) END"
 
     /** `%` of two whole numbers, and of any other two `mod`, which keeps the fraction: SQLite's `%` takes whole numbers alone. */
     override fun modulo(a: String, b: String) = shared(a, b) { (x, y) -> "CASE WHEN typeof($x) = 'integer' AND typeof($y) = 'integer' THEN $x % $y ELSE mod($x, $y) END" }

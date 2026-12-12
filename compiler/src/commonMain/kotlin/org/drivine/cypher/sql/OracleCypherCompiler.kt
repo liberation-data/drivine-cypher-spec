@@ -2394,8 +2394,8 @@ class OracleCypherCompiler(
     } else direct(direct(
         "CASE WHEN ${typeOf(a)} = 'number' AND ${typeOf(b)} = 'number' THEN ${arithmetic(a, b, "+")} " +
             "WHEN ${kind(a)} = 'array' AND ${kind(b)} = 'array' THEN JSON_QUERY(JSON_ARRAY($a, $b RETURNING JSON), '\$[*][*]' RETURNING JSON WITH ARRAY WRAPPER) " +
-            "WHEN ${kind(a)} = 'array' THEN JSON_TRANSFORM($a, APPEND '\$' = $b) " +
-            "WHEN ${kind(b)} = 'array' THEN JSON_TRANSFORM($b, INSERT '\$[0]' = $a) " +
+            "WHEN ${kind(a)} = 'array' AND ${kind(b)} <> 'null' THEN JSON_TRANSFORM($a, APPEND '\$' = $b) " +
+            "WHEN ${kind(b)} = 'array' AND ${kind(a)} <> 'null' THEN JSON_TRANSFORM($b, INSERT '\$[0]' = $a) " +
             "WHEN ${textSummed(typeOf(a), typeOf(b), truths)} THEN ${textSum(a, b, given)} END",
         a), b)
 
