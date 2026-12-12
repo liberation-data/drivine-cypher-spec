@@ -94,6 +94,12 @@ class TextIntegerTest {
         assertEquals(0L, TextInteger.of("1.5e-2147483647"))
         // Zeros before an exponent's digits count for nothing.
         assertEquals(1000L, TextInteger.of("1e00000000000000000003"))
+        // An exponent of more than 18 digits, past a long's, is the double's: BigDecimal reads none past 10.
+        assertEquals(Long.MAX_VALUE, TextInteger.of("1e123456789012345678901234567890"))
+        assertEquals(Long.MIN_VALUE, TextInteger.of("-1.5e+1234567890123456789"))
+        assertEquals(0L, TextInteger.of("1e-1234567890123456789"))
+        assertEquals(0L, TextInteger.of("0e1234567890123456789"))
+        for (text in listOf("1e123456789012345678901234567890", "-1.5e+1234567890123456789", "1e-1234567890123456789", "0e1234567890123456789")) check(text)
         for (text in listOf("1e999999999999", "1e-999999999999", "0e999999999999", "1e2147483648", "1e2147483649", "-1e2147483649", "1.5e2147483649", "1e-2147483649",
             "1.5e-2147483647", "1.5e2147483647", "1e2147483647", "1e-2147483648", "1e-2147483647", "1e00000000000000000003", "123e-2147483647")) check(text)
     }
