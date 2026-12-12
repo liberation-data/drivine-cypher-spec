@@ -8418,8 +8418,9 @@ abstract class SqlCypherCompiler(
                 // A time of day has no date to give, as Neo4j has it.
                 if (kind.instant && !dated) fields.keys.firstOrNull { it in Temporals.CALENDAR_FIELDS }?.let { throw CompilerException("${function.name}() takes no field $it.") }
                 // Neo4j refuses `quarters` in a duration's map, though a duration has it as a field to read, and leaves it out where
-                // it is null, as any field (#533): the SQL stores took it as three months.
-                written.entries.firstOrNull { (key, value) -> kind == Temporal.DURATION && key == "quarters" && value != Expression.Literal(null) }
+                // it is null, written or a parameter's, as any field (#533): the SQL stores took it as three months.
+                fun nullField(value: Expression) = value == Expression.Literal(null) || value is Expression.Parameter && given(value) == null
+                written.entries.firstOrNull { (key, value) -> kind == Temporal.DURATION && key == "quarters" && !nullField(value) }
                     ?.let { throw CompilerException(QUARTERS_REFUSED) }
                 fields.keys.firstOrNull { it !in known && !(kind == Temporal.DURATION && it == "quarters") }?.let { unsupported("${function.name}() of a map with $it") }
                 // A field of the time beside none of the one above it, as Neo4j refuses it (`{hour: 12, nanosecond: 1}`:
@@ -8507,7 +8508,10 @@ abstract class SqlCypherCompiler(
             written.entries.forEach { (key, value) ->
                 val literal = writtenLiteral(value)
                 when (val number = literal?.value) {
-                    null -> if (literal == null) read += key to fields.getValue(key)
+                    // `quarters` here is a parameter that is null, which [temporal] alone lets through (#533): left out, as Neo4j
+                    // leaves it, so the SQL holds no marker of it, and binds none.
+                    null -> if (literal == null && key == "quarters") parameters.mayLeaveUnread((value as Expression.Parameter).name)
+                        else if (literal == null) read += key to fields.getValue(key)
                     is Number -> given[key] = number(comparable(json(fields.getValue(key))))
                     else -> throw CompilerException("$name() takes a number for $key, not ${writtenText(number)}.")
                 }

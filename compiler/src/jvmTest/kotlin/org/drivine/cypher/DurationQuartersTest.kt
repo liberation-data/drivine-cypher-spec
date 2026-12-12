@@ -76,6 +76,15 @@ class DurationQuartersTest {
     fun `quarters that is null is left out as Neo4j leaves it out`() {
         assertContains(sqlite("RETURN toString(duration({years: 1, quarters: null})) AS r"), "P1Y")
         compilers.forEach { it.compile("RETURN duration({years: 1, quarters: null}) AS r") }
+        // A parameter that is null too, as Neo4j makes one map of either.
+        val q = mapOf("q" to null)
+        assertEquals("\"P1Y\"", sqlite("RETURN toString(duration({years: 1, quarters: \$q})) AS r", q))
+        assertEquals("\"P1Y\"", sqlite("RETURN toString(duration({years: \$y, quarters: \$q})) AS r", q + ("y" to 1L)))
+        compilers.forEach { it.compile("RETURN duration({years: 1, quarters: \$q}) AS r", q) }
+        // Alone, it is no field, as a map of nulls is none.
+        compilers.forEach { compiler ->
+            assertEquals("duration() takes a field that isn't null, as in Neo4j.", assertFailsWith<CompilerException> { compiler.compile("RETURN duration({quarters: \$q})", q) }.message)
+        }
     }
 
     @Test
