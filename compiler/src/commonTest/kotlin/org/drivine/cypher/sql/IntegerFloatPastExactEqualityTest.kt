@@ -199,6 +199,13 @@ class IntegerFloatPastExactEqualityTest {
         val float = compiled("MATCH (n:T {k: \$g}) RETURN n", 9223372036854775808.0)
         assertFalse(float.contains("OPT_PARAM"), float)
         assertTrue(compiled("MATCH (n:T {k: \$g}) RETURN n", twoTo60.toDouble()).contains("OPT_PARAM"))
+        // The float 2^63 given as a 32-bit Float is the same value, and reads no index either (#687); any other Float keeps its test.
+        for (cypher in listOf("MATCH (n:T {k: \$g}) RETURN n", "MERGE (n:T {k: \$g})", "MATCH (n:T) WHERE n.k = \$g RETURN n")) {
+            val float32 = compiled(cypher, 9223372036854775808.0f)
+            assertFalse(float32.contains("_cyk_g") || float32.contains("OPT_PARAM"), float32)
+        }
+        assertTrue(compiled("MATCH (n:T {k: \$g}) RETURN n", twoTo60.toFloat()).contains("OPT_PARAM"))
+        assertTrue(compiled("MATCH (n:T {k: \$g}) RETURN n", 1.5f).contains("OPT_PARAM"))
         // Any other integer past 2^53 is the same key as the float of its value, where it has one, and keeps the index's test.
         assertTrue(compiled("MATCH (n:T {k: \$g}) RETURN n", twoTo60).contains("= \$_cyk_g"))
     }
