@@ -153,7 +153,35 @@ class ListOfNoListTest {
             "MATCH (n:T) FOREACH (x IN \$m | SET n.z = 1) RETURN n.z AS r",
             "MATCH (n:T) FOREACH (x IN properties(n) | SET n.z = 1) RETURN n.z AS r",
             "MATCH (n:T) FOREACH (x IN n.l | SET n.z = 1) RETURN n.z AS r",
+            "MATCH (n:T) FOREACH (x IN [[1, 2]] | SET n.z = size([y IN x | y])) RETURN n.z AS r",
         )
+        // FOREACH's variable keeps its items' type: Neo4j refuses a map's or a node's as a list (22N27 of `x`), with EXPLAIN too.
+        assertRefused("A list comprehension takes a list, not a map, as in Neo4j.", "MATCH (n:T) FOREACH (x IN [{a: 1}] | SET n.z = size([y IN x | y])) RETURN n.z AS r")
+        assertRefused("head() takes a list, not a node, as in Neo4j.", "MATCH (n:T) FOREACH (x IN [n] | SET n.z = head(x)) RETURN n.z AS r")
+    }
+
+    @Test
+    fun `IN a temporal value is refused, as Neo4j refuses it when it plans the statement`() {
+        // Neo4j: 22NB1, "expected to be LIST but was 'DATE'", or 22N27 of a variable, with EXPLAIN too.
+        assertRefused("IN takes a list, not a date, as in Neo4j.", "RETURN 1 IN date() AS r", "WITH date() AS d RETURN 1 IN d AS r")
+        assertRefused("IN takes a list, not a datetime, as in Neo4j.", "RETURN 1 IN datetime() AS r")
+        assertRefused("IN takes a list, not a duration, as in Neo4j.", "RETURN 1 IN duration('P1D') AS r")
+    }
+
+    @Test
+    fun `properties() is a map elsewhere too, as Neo4j types it`() {
+        // Neo4j runs each, with EXPLAIN too.
+        compiles(
+            "MATCH (n:T) RETURN toString(properties(n)) AS r",
+            "MATCH (n:T) RETURN properties(n).vs AS r",
+            "MATCH (n:T) RETURN keys(properties(n)) AS r",
+            "MATCH (n:T) RETURN properties(n) = {vs: 'a', vn: 3, l: [1, 2]} AS r",
+        )
+        // Neo4j refuses abs() of it (22N27) when it plans the statement.
+        assertRefused("abs() takes a number, not a map, as in Neo4j.", "MATCH (n:T) RETURN abs(properties(n)) AS r")
+        // Neo4j refuses these when it plans them too (22NB1, 22N27), but their tests (#341, size()) read a kind of their own,
+        // which no properties() is of: compiled as before.
+        compiles("MATCH (n:T) RETURN properties(n) + 1 AS r", "MATCH (n:T) RETURN size(properties(n)) AS r")
     }
 
     @Test
