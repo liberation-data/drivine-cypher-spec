@@ -310,7 +310,8 @@ internal class VariableKinds(
 
         /**
          * A map, a node and a relationship: what `properties()` takes, and what IN is refused here ([expression]), as is a union of
-         * no list. IN a value of another kind is refused by the compiler's own test, which names a number's kind (drivine4j#420).
+         * no list. IN a number, a text or a truth value is refused by the compiler's own test, which names a number's kind
+         * (drivine4j#420); IN a temporal value is compiled as before, as no probe of Neo4j has measured it.
          */
         private val ENTITIES = setOf(Type.MAP, Type.NODE, Type.RELATIONSHIP)
 
@@ -1454,7 +1455,7 @@ internal class VariableKinds(
      * `relationships()`, a list of its argument's type of `collect()`, a list of its list's items of `tail()`, its argument's of `min()`
      * and `max()`, the type of its list's items of
      * `head()` and `last()`, its argument's of `reverse()`, its values' of `coalesce()` ([joined]), a temporal value of a
-     * temporal function, and a point of `point()`. Null of any other.
+     * temporal function, a point of `point()`, and a map of `properties()` of a map, a node or a relationship. Null of any other.
      */
     private fun functionType(function: Expression.Function, scope: Scope): Planned? {
         val name = function.name.lowercase()

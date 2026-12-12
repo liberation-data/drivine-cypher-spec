@@ -103,6 +103,7 @@ class ListOfNoListTest {
         assertRefused("tail() takes a list, not a map, as in Neo4j.", "RETURN tail({a: 1}) AS r")
         assertRefused("A slice takes a list, not a map, as in Neo4j.", "RETURN {a: 1}[0..1] AS r")
         assertRefused("IN takes a list, not a node, as in Neo4j.", "MATCH (n:T) RETURN 1 IN n AS r")
+        assertRefused("IN takes a list, not a map, as in Neo4j.", "RETURN 1 IN {a: 1} AS r", "RETURN 1 IN \$m AS r")
         assertRefused("head() takes a list, not a map, as in Neo4j.", "MATCH (n:T) RETURN head(head([{a: n.vs}])) AS r", "MATCH (n:T) RETURN head(properties(n)) AS r")
         assertRefused("tail() takes a list, not a map, as in Neo4j.", "MATCH (n:T) SET n.z = size(tail({a: n.vs})) RETURN n.z AS r")
     }
