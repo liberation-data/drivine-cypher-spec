@@ -8387,6 +8387,10 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (p:Person) WITH collect(p.name) AS names RETURN names + null AS a, reduce(acc = [], x IN [1, null] | acc + x) AS b"
         rows: [[null, null]]
+      - note: "A list of nodes collect() makes."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person) WITH collect(p) AS ps RETURN ps + null AS a, null + ps AS b, size(ps + null) AS c"
+        rows: [[null, null, null]]
 
   - name: "Sorted by a list of a kind the statement doesn't know"
     description: "A list the statement doesn't make, as a parameter or a map's value gives it, sorts as Cypher sorts lists: null last within a list, a text before a number. Oracle sorts such a list as its JSON sorts it, null first and a number before a text, by decision: keying it as a list cost every order by a value of an open kind 30% to 45% more (#600)."

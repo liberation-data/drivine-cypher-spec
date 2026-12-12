@@ -2089,7 +2089,7 @@ abstract class SqlCypherCompiler(
 
     /**
      * `a + b` of the JSON values [a] and [b]: numbers added, lists joined, texts put together, and with [truths] a truth value
-     * and a text too ([textSummed]). [given] is what the statement gives each as, where it does, or [MadeText] where it makes it
+     * and a text too ([textSummed]). A list and a null, JSON's or SQL's, are null, as Neo4j adds them (drivine-cypher-spec#472). [given] is what the statement gives each as, where it does, or [MadeText] where it makes it
      * a text without giving it: see [summedText].
      */
     protected abstract fun add(a: String, b: String, given: Pair<Any?, Any?> = null to null, truths: Boolean = false): String

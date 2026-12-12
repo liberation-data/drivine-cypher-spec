@@ -73,9 +73,13 @@ cases:
         cypher: "CREATE (n:CyWrite {k: 6, x: [9]}) WITH n SET n.x = n.x + $none"
         parameters: {none: null}
         rows: []
+      - note: "A stored list and a property the node lacks, read and written."
+        only: [neo4j, sql]
+        cypher: "CREATE (n:CyWrite {k: 7, l: [1]}) SET n.x = n.l + n.nope WITH n RETURN n.l + n.nope AS a, n.nope + n.l AS b"
+        rows: [[null, null]]
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN n.k AS k, n.x AS x ORDER BY k, x"
-        rows: [[1, null], [2, null], [3, null], [4, null], [5, [0, 1]], [5, null], [6, null]]
+        rows: [[1, null], [2, null], [3, null], [4, null], [5, [0, 1]], [5, null], [6, null], [7, null]]
 
   - name: "MERGE"
     description: "MERGE finds what exists, or what an earlier row made, and makes it once."
