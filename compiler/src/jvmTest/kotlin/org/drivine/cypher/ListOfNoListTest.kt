@@ -6,6 +6,7 @@ import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 /**
  * liberation-data/drivine-cypher-spec#688: a list comprehension, a quantifier or `reduce()` over a value Neo4j types as no
@@ -150,6 +151,8 @@ class ListOfNoListTest {
             "RETURN [x IN keys({a: 1}) | x] AS r",
             "MATCH (n:T) RETURN [x IN n.l | x] AS r",
             "RETURN [x IN \$l | x] AS r",
+            // A key of a map given is any value.
+            "RETURN [x IN \$m.a | x], [x IN \$m['a'] | x], head(\$m.a), \$m.a[0..1], 1 IN \$m.a AS r",
             "RETURN [x IN null | x] AS r",
             "MATCH (n:T) RETURN [x IN n.vs | x] AS r",
             "MATCH (n:T) RETURN [x IN [n] | x.vs] AS r",
@@ -170,5 +173,38 @@ class ListOfNoListTest {
             "MATCH (n:T) RETURN [x IN n.l | x] + n AS r",
             "RETURN [x IN null | x], head(null), null[0..1] AS r",
         )
+    }
+
+    @Test
+    fun `one over a list a function, a comprehension, a pattern or a WITH makes is compiled`() {
+        // Each a list, or any value, as Neo4j types it: not each run on Neo4j, as the statements above were.
+        compiles(
+            "MATCH (n:T) RETURN [x IN labels(n) | x], [x IN keys(n) | x], [x IN split(n.vs, ',') | x], [x IN range(1, 3) | x] AS r",
+            "MATCH p = (n:T)-[e]->() RETURN [x IN nodes(p) | x.vs], [x IN relationships(p) | type(x)], tail(nodes(p)), nodes(p)[0..1] AS r",
+            "MATCH (n:T)-[e*1..2]->() RETURN [x IN e | type(x)], head(e), e[0..1], any(x IN e WHERE true), 1 IN e AS r",
+            "MATCH (n:T) RETURN [x IN reverse([1, 2]) | x], [x IN tail([1, 2]) | x], [x IN [1] + [2] | x], [x IN [1] + 2 | x] AS r",
+            "RETURN [x IN [y IN [1, 2] | y * 2] | x], [x IN head([[1], [2]]) | x], [x IN [[1]][0] | x], [x IN {a: [1]}.a | x] AS r",
+            "MATCH (n:T) RETURN [x IN [(n)-->(m) | m] | x.vs], [x IN [y IN [{a: 1}] | y] | x.a] AS r",
+            "MATCH (n:T) WITH collect(n.vs) AS l RETURN [x IN l | x], l[0..1], head(l), 1 IN l AS r",
+            "MATCH (n:T) RETURN [x IN coalesce(null, [1]) | x], [x IN CASE WHEN n.vn = 3 THEN [1] END | x], [x IN CASE WHEN n.vn = 3 THEN [1] ELSE 'a' END | x] AS r",
+            "MATCH (n:T) RETURN [x IN reduce(s = [], y IN [1] | s + y) | x], [x IN [[1]] | [y IN x | y]] AS r",
+            "MATCH (n:T) OPTIONAL MATCH (n)-->(m) RETURN [x IN collect(m) | x.vs], [x IN m.l | x] AS r",
+            "MATCH (n:T) SET n.l = [1] RETURN [x IN n.l | x] AS r",
+            "MATCH (n:T) WITH n.l AS n RETURN [x IN n | x], 1 IN n, n[0..1], head(n) AS r",
+            "MATCH (n:T) RETURN [n IN n.l | [x IN n | x]] AS r",
+            "UNWIND [[1], [2]] AS l RETURN [x IN l | x], l[0..1] AS r",
+            "MATCH (a:T)((x)-[e]->(y))+(b) RETURN [z IN e | type(z)], [z IN x | z.vs] AS r",
+        )
+    }
+
+    @Test
+    fun `a path and a point are left to the refusals of their own`() {
+        // Each refused by its own message, which says what to use: not as no list here.
+        listOf("MATCH p = (n:T)-->() RETURN [x IN p | x] AS r", "RETURN [x IN point({x: 1, y: 2}) | x] AS r").forEach { cypher ->
+            compilers.forEach { compiler ->
+                val message = assertThrows<CompilerException>(cypher) { compiler.compile(cypher, parameters) }.message!!
+                assertFalse("takes a list, not" in message, "$cypher: $message")
+            }
+        }
     }
 }
