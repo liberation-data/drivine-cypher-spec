@@ -1779,7 +1779,10 @@ the change that syncs the tag bringing it: the next is `host.yaml`, the host fun
 - On Oracle, where JSON finds two lists or maps equal and either holds a double, they are walked by the store's
   `_nulls_equal`, or where the store keeps none by `cy_nulls_equal`, which the query declares with the same body: it
   compares each pair of numbers in them by its double and, past 2^53, exactly (#315, #537), and in a fragment's terms too
-  (#574). A procedure's block and a `reduce()`'s function call no function the query declares, nor does a library's SQL
+  (#574). Beside a list or a map the statement writes, builds or is given that may hold a whole number past 2^53, JSON is
+  not asked first, as it finds `[2^60]` and `[2^60 as a float]` unequal where Neo4j finds them equal: the walk alone decides
+  where either holds a double (#684). Two values of no kind known as the statement compiles, two properties among them,
+  are still compared as JSON first. A procedure's block and a `reduce()`'s function call no function the query declares, nor does a library's SQL
   that holds a fragment's terms: there, where the store keeps no `_nulls_equal` (a user who may not make a function made
   it), two such values have their numbers compared as JSON compares them, through a decimal `NUMBER`, which holds no
   double nearer 0 than 1e-130 or past 1e126, so `[1.0e-200] = [0]` is true.

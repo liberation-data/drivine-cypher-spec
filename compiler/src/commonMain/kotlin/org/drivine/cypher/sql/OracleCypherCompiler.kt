@@ -1519,7 +1519,9 @@ class OracleCypherCompiler(
      * [NULLS_EQUAL], the query declares ([walkedEqual]): it walks the two and compares each pair of
      * numbers by its double and exact key, as [numbersEqual] does, and is null where a pair holds a null and none differs. So
      * the function runs only for two values JSON finds equal that hold a double. A value the statement writes of literals
-     * alone, with no float, holds none, and is not tested for it.
+     * alone, with no float, holds none, and is not tested for it. Except beside a list or a map that may hold a whole number
+     * past 2^53 ([mayHoldPastExact]): JSON finds `[2^60]` and `[2^60 as a float]` unequal, so there JSON is not asked first, and
+     * the walk alone decides where either holds a double (drivine-cypher-spec#684).
      *
      * In a statement that writes, and in the step of a `reduce()` ([asJson]), whose queries call no function the query
      * declares, by the store's alone (spec#537), and null where a side that may hold a double is SQL's null, which no caller

@@ -72,6 +72,26 @@ class OracleListPastExactEqualityTest {
     }
 
     @Test
+    fun aSideNotKnownToBeAListOrAMapIsTestedForOneBeforeTheWalk() {
+        val sql = oracle("MATCH (n:T) WHERE n.l = [1152921504606846976] RETURN n")
+        assertTrue(sql.contains("NOT IN ('array', 'object') THEN "), sql)
+    }
+
+    @Test
+    fun aTextOfDigitsPast2To53IsNoNumberPast2To53() {
+        val sql = oracle("MATCH (n:T) WHERE n.l = ['1152921504606846976', 1] RETURN n")
+        assertTrue(walks(sql), sql)
+        assertTrue(jsonFirst(sql), sql)
+    }
+
+    @Test
+    fun aListOfListsGivenHoldingOnePastExactIsWalkedAlone() {
+        val sql = oracle("MATCH (n:T) WHERE n.l IN \$gs RETURN n", mapOf("gs" to listOf(listOf(1L), listOf(twoTo60))))
+        assertTrue(walks(sql), sql)
+        assertFalse(jsonFirst(sql), sql)
+    }
+
+    @Test
     fun aListWrittenOfAValueReadAsTheStatementRunsMayHoldOne() {
         val sql = oracle("MATCH (n:T) WHERE n.l = [n.x] RETURN n")
         assertTrue(walks(sql), sql)
