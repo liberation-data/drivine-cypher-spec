@@ -245,7 +245,8 @@ fun interface CypherEncoder {
      * [value] as compact JSON text, as [CypherJson.writeValueAsString] writes it, or null: by default, as [tree] makes it.
      * Asked only of a whole value, not of one inside a container, and not where decimals are written plain, as Postgres
      * writes its parameters: there [tree] is asked. Nor of a value the store layout holds otherwise than a host writes it,
-     * a temporal value, bytes or a 32-bit float, or a map or a list that holds one: each item of it is asked of [tree].
+     * a temporal value, bytes or a 32-bit float, or a map or a list that holds one or a map with a key that begins with `$`:
+     * each item of it is asked of [tree].
      */
     fun text(value: Any?): String? = null
 }
@@ -304,9 +305,9 @@ object CypherJson {
     }
 
     /**
-     * Whether [value] is bytes or a 32-bit float, or a map or a list that holds at any depth a temporal value, bytes, a float or
-     * a map with a key that begins with `$`, which the store layout holds otherwise than a host's encoder writes them: see
-     * [valueToTree].
+     * Whether [value] is bytes or a 32-bit float, or a map or a list that holds at any depth a temporal value, bytes, such a
+     * float or a map with a key that begins with `$`, which the store layout holds otherwise than a host's encoder writes them:
+     * see [valueToTree].
      */
     private fun laidOut(value: Any?): Boolean = when (value) {
         is ByteArray -> true

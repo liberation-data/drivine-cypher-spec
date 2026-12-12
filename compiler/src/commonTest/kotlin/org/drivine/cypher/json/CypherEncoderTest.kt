@@ -57,6 +57,10 @@ class CypherEncoderTest {
         assertEquals("[{\"a\":0.10000000149011612}]", CypherJson.writeValueAsString(listOf(mapOf("a" to 0.1f)), encoder = floatText))
         assertEquals("[0.10000000149011612]", CypherJson.writeValueAsString(floatArrayOf(0.1f), encoder = floatText))
         assertEquals("[0.10000000149011612,\"b\"]", CypherJson.writeValueAsString(arrayOf<Any?>(0.1f, "b"), encoder = floatText))
+        // Beside a temporal value, and in a map whose key is escaped.
+        val day = TemporalValue(org.drivine.cypher.sql.Temporal.DATE, "2024-01-01")
+        assertEquals("[${CypherJson.writeValueAsString(day)},0.10000000149011612]", CypherJson.writeValueAsString(listOf(day, 0.1f), encoder = floatText))
+        assertEquals("{\"$\$k\":0.10000000149011612}", CypherJson.writeValueAsString(mapOf("\$k" to 0.1f), encoder = floatText))
         // A value holding no float is still the encoder's to write.
         assertEquals("\"host\"", CypherJson.writeValueAsString(listOf(0.1, "b"), encoder = floatText))
     }
@@ -123,6 +127,11 @@ class CypherEncoderTest {
             }
         }
         for ((g, bound) in listOf(0.1f to "0.10000000149011612", 9223372036854775808.0f to "9.223372036854776E18", listOf(0.1f) to "[0.10000000149011612]")) {
+            assertEquals(bound, SqliteCypherCompiler("g", floatText).compile("RETURN \$p", mapOf("p" to g)).parameters["_cy_p"], "$g")
+        }
+        // NaN and the infinities as the double's, which SQLite's JSON writes its own way.
+        for ((g, double) in listOf(Float.NaN to Double.NaN, Float.NEGATIVE_INFINITY to Double.NEGATIVE_INFINITY, listOf(0.1f, Float.POSITIVE_INFINITY) to listOf(0.1f.toDouble(), Double.POSITIVE_INFINITY))) {
+            val bound = SqliteCypherCompiler("g", null).compile("RETURN \$p", mapOf("p" to double)).parameters["_cy_p"]
             assertEquals(bound, SqliteCypherCompiler("g", floatText).compile("RETURN \$p", mapOf("p" to g)).parameters["_cy_p"], "$g")
         }
     }
