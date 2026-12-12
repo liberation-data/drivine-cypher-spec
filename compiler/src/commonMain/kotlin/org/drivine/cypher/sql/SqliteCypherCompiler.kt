@@ -510,8 +510,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     }
 
     override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean) =
-        if (!maps) "${SqliteFunctions.ADD}($a, $b)" else shared(a, b) { (x, y) ->
-            "CASE WHEN ${mapOf(x)} AND ${mapOf(y)} THEN ${mapsAdded(x, y)} ELSE ${SqliteFunctions.ADD}($x, $y) END"
+        if (!maps) "${SqliteFunctions.ADD}($a, $b)" else {
+            val merged: (List<String>) -> String = { (x, y) -> "CASE WHEN ${mapOf(x)} AND ${mapOf(y)} THEN ${mapsAdded(x, y)} ELSE ${SqliteFunctions.ADD}($x, $y) END" }
+            // Bound whatever their length, where values are bound at all, so the aggregate a map holds is worked out first, as any
+            // operation over an aggregate that binds is (`aggregatesFirst`): read in the merge's subqueries, it was a misuse of aggregate.
+            if (bindsHere) sharedBound(a, b, body = merged) else shared(a, b, body = merged)
         }
 
     /** Whether the JSON [json] is a map: an object no tag of a temporal value, nor of NaN where the statement may meet one ([nonFinite]; [isNaN] is null of a map, not false). */

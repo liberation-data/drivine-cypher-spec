@@ -30,7 +30,7 @@ class MapPlusMapTest {
         assertEquals("""[[{"a":{"y":2}}]]""", run("RETURN [{a: {x: 1}} + {a: {y: 2}}]"))
         assertEquals("""[[{"a":1},{"a":1},{}]]""", run("RETURN [{} + {a: 1}, {a: 1} + {}, {} + {}]"))
         assertEquals("""[[{"b":5,"c":3,"a":2}]]""", run("RETURN [{b: 1, c: 3} + {a: 2, b: 5}]"))
-        assertEquals("""[[{"a":true,"b":"s","c":[1,2],"d":1.5}]]""", run("RETURN [{a: true} + {b: 's', c: [1, 2], d: 1.5}]"))
+        assertEquals("""[[{"a":true,"e":false,"b":"s","c":[1,2],"d":1.5}]]""", run("RETURN [{a: true, e: false} + {b: 's', c: [1, 2], d: 1.5}]"))
         assertEquals("[[null,null,null]]", run("RETURN [{a: 1} + null, null + {a: 1}, \$n + {a: 1}]"))
         assertEquals("""[[{"a":1,"b":2},{"b":9,"a":1}]]""", run("RETURN [\$m + {b: 2}, {b: 2} + \$m]"))
         assertEquals("""[[{"a":1,"b":2,"vn":3,"vs":"a"},{"c":3,"a":1}]]""", run("MATCH (n:T) RETURN [properties(n) + {b: 2}, {c: 3} + n{.a}]"))
@@ -50,6 +50,14 @@ class MapPlusMapTest {
         for (cypher in listOf("RETURN {a: 1} + \$nan", "RETURN \$nan + {a: 1}")) assertTrue(over { it.run(cypher, given) }.startsWith("fails: + of a map takes a map or a list, not a float"), cypher)
         // A stored temporal value, a tagged map, is no map: null, as before.
         assertEquals("[[null,null]]", over { store -> store.run("MATCH (n:T) SET n.d = date('2024-01-01')"); store.run("MATCH (n:T) RETURN [{x: 1} + n.d, n.d + {x: 1}]") })
+    }
+
+    @Test
+    fun `a map that holds an aggregate is put together`() {
+        // SQLite's merge reads each map in a subquery, which took the aggregate from its group: misuse of aggregate count().
+        assertEquals("""[{"c":1,"b":1}]""", run("MATCH (n:T) RETURN {c: count(*)} + {b: 1}"))
+        assertEquals("""[{"a":1,"b":9,"s":[1]}]""", run("MATCH (n:T) RETURN \$m + {s: collect(n.a)}"))
+        assertEquals("""[{"c":1,"x":1}]""", run("MATCH (n:T) WITH {c: count(*)} + {x: 1} AS m RETURN m"))
     }
 
     @Test
@@ -76,6 +84,8 @@ class MapPlusMapTest {
                 assertFalse(compiler.compile(cypher).sql.let { "|| " in it && "jsonb_typeof" in it && "'object'" in it || "MERGE '" in it || "json_group_object" in it }, "${compiler::class.simpleName}: $cypher")
             }
             assertTrue(compiler.compile("MATCH (n) RETURN properties(n) + n.b").sql.let { "MERGE '" in it || "json_group_object" in it || "'object' AND" in it }, "${compiler::class.simpleName}")
+            // A + whose side is a sum of a number is no map, whatever the other side.
+            assertFalse(compiler.compile("MATCH (n) RETURN n.a + 1 + {b: 1}").sql.let { "MERGE '" in it || "json_group_object" in it }, "${compiler::class.simpleName}")
             assertFalse(compiler.compile("MATCH (n) RETURN n.a + n.b").sql.let { "MERGE '" in it || "json_group_object" in it }, "${compiler::class.simpleName}")
         }
     }
