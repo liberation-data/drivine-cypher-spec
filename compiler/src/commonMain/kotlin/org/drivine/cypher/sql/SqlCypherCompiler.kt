@@ -7634,13 +7634,14 @@ abstract class SqlCypherCompiler(
             }
         }
 
+        /** The node or the relationship [written] is, where it is a variable bound to one: else null. */
+        private fun entityOf(written: Expression, scope: Map<String, Value>): Value? =
+            (written as? Expression.Variable)?.let { scope[it.name] }?.takeIf { it is Value.Node || it is Value.Relationship }
+
         /**
          * Whether [value], written [written], is a map the statement knows as one: one it writes or binds, a parameter given
          * one ([givenKind]), or one Neo4j types as a map when it plans the statement ([typedKind]: `properties()`, a projection).
          */
-        private fun entityOf(written: Expression, scope: Map<String, Value>): Value? =
-            (written as? Expression.Variable)?.let { scope[it.name] }?.takeIf { it is Value.Node || it is Value.Relationship }
-
         private fun mapKind(value: Value, written: Expression, scope: Map<String, Value>): Boolean =
             (value as? Value.Json)?.temporal == null && (givenKind(written, scope) ?: typedKind(written, scope)) == Value.Known.MAP
 

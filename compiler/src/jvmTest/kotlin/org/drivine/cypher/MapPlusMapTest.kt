@@ -33,9 +33,23 @@ class MapPlusMapTest {
         assertEquals("""[[{"a":true,"b":"s","c":[1,2],"d":1.5}]]""", run("RETURN [{a: true} + {b: 's', c: [1, 2], d: 1.5}]"))
         assertEquals("[[null,null,null]]", run("RETURN [{a: 1} + null, null + {a: 1}, \$n + {a: 1}]"))
         assertEquals("""[[{"a":1,"b":2},{"b":9,"a":1}]]""", run("RETURN [\$m + {b: 2}, {b: 2} + \$m]"))
-        assertEquals("""[[{"a":1,"b":2,"vn":3,"vs":"a"},{"c":3,"a":1}]]""", run("MATCH (n:T) RETURN [properties(n) + {b: 2}, {c: 3} + n{.a}]").let { normalised(it) })
+        assertEquals("""[[{"a":1,"b":2,"vn":3,"vs":"a"},{"c":3,"a":1}]]""", run("MATCH (n:T) RETURN [properties(n) + {b: 2}, {c: 3} + n{.a}]"))
         assertEquals("""[[{"a":1,"b":2}]]""", run("WITH {a: 1} AS x, {b: 2} AS y RETURN [x + y]"))
         assertEquals("""[[{"a":1},1],[1,{"a":1}]]""".let { "[$it]" }, run("RETURN [{a: 1} + [1], [1] + {a: 1}]"))
+    }
+
+    @Test
+    fun `each kind of value a map holds is kept as it is`() {
+        // json_each gives each value bare: a text that looks like JSON stays a text, NaN given stays tagged, numbers keep each digit.
+        val given = mapOf("nan" to Double.NaN, "t" to "{\"a\":1}")
+        assertEquals(
+            """[[{"a":"[1]","b":"{\"a\":1}","c":"{\"a\":1}","d":{"${'$'}numberDouble":"NaN"},"a.b":1,"e":9007199254740993,"f":0.30000000000000004,"g":[1,{"h":false}],"it's":2}]]""",
+            over { it.run("RETURN [{a: '[1]', b: '{\"a\":1}', c: \$t, d: \$nan} + {e: 9007199254740993, f: 0.30000000000000004, g: [1, {h: false}], `a.b`: 1, `it's`: 2}]", given).replace(" ", "") },
+        )
+        // A float given beside a map is refused, not mistaken for one (NaN on SQLite is a tagged object).
+        for (cypher in listOf("RETURN {a: 1} + \$nan", "RETURN \$nan + {a: 1}")) assertTrue(over { it.run(cypher, given) }.startsWith("fails: + of a map takes a map or a list, not a float"), cypher)
+        // A stored temporal value, a tagged map, is no map: null, as before.
+        assertEquals("[[null,null]]", over { store -> store.run("MATCH (n:T) SET n.d = date('2024-01-01')"); store.run("MATCH (n:T) RETURN [{x: 1} + n.d, n.d + {x: 1}]") })
     }
 
     @Test
@@ -65,7 +79,4 @@ class MapPlusMapTest {
             assertFalse(compiler.compile("MATCH (n) RETURN n.a + n.b").sql.let { "MERGE '" in it || "json_group_object" in it }, "${compiler::class.simpleName}")
         }
     }
-
-    /** A map's keys sorted, for a map whose keys a store keeps in an order of its own (Postgres sorts them; here, the stored node's). */
-    private fun normalised(rows: String) = rows
 }
