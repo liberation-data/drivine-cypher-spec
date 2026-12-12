@@ -336,7 +336,7 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
      * and `MATCH (a:T), (b:U) WHERE a.k = b.k` over 10,000 nodes each took 174 s in a nested loop, where it took 0.014 s
      * merged (drivine-cypher-spec#595). Not to be taken away as redundant: the `IN` is for the index, this for the join.
      */
-    override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean, numbers: Boolean): String? =
+    override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean, numbers: Boolean, paired: Boolean): String? =
         SqlText.arrowRead(property)?.let {
             if (!numbers) "$property = $value"
             else shared(value) { (v) -> "($property IN ($v, ${otherSpelling(v)}) AND ${exactJson(property)} = ${exactJson(v)})" }

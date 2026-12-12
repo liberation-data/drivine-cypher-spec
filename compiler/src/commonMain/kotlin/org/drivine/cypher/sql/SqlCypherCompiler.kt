@@ -3,6 +3,7 @@ package org.drivine.cypher.sql
 import org.drivine.cypher.json.BigIntegerNode
 import org.drivine.cypher.json.JsonNode
 import org.drivine.cypher.json.JsonNodeFactory
+import org.drivine.cypher.json.LongNode
 import org.drivine.cypher.json.NullNode
 import org.drivine.cypher.json.ObjectNode
 import org.drivine.DrivineInternalApi
@@ -1281,9 +1282,10 @@ abstract class SqlCypherCompiler(
      * [labels] the pattern names for the node: what a store whose index is over a label's nodes, as Oracle's, needs to write
      * the index's own expression (#617). [scalar] says the value it is compared with is known to be no list or map, as what
      * each row of a list the statement is given holds at the key it is read from is, nor a text the index doesn't hold ([indexHolds]): a
-     * store whose index holds no list need not then let one through.
+     * store whose index holds no list need not then let one through. [pairless] says it is known to be no number the index keys
+     * apart from one equal to it ([givenRowsPairless]), so its index test takes its own key alone (drivine-cypher-spec#676).
      */
-    protected class IndexedProperty(val props: String, val key: String, val labels: List<String>, val scalar: Boolean = false)
+    protected class IndexedProperty(val props: String, val key: String, val labels: List<String>, val scalar: Boolean = false, val pairless: Boolean = false)
 
     /**
      * A test an index answers, to stand beside the comparison of the [property], read as [propertyOf]
@@ -1296,9 +1298,18 @@ abstract class SqlCypherCompiler(
      * As [indexedEquality], for a [value] whose kind isn't known as the statement compiles, as an unwound row's: a test an
      * index answers that holds wherever the comparison could, so it leaves out no row the comparison keeps. A number's text
      * differs where its JSON doesn't (`1` and `1.0`). Null where the store has none (#617). [numbers] is false where the
-     * value is known to be no number: a text, a truth value, a list or a map.
+     * value is known to be no number: a text, a truth value, a list or a map. [paired] is false where it is known to be no
+     * number the store's index keys apart from one equal to it ([indexHolds]), as Long max and the float 2^63 are on Oracle:
+     * each item of a list the statement gives, none of them such a number ([IndexedProperty.pairless]).
      */
-    protected open fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty? = null, scalar: Boolean = false, numbers: Boolean = true): String? = null
+    protected open fun indexedEqualityOfAny(
+        property: String,
+        value: String,
+        of: IndexedProperty? = null,
+        scalar: Boolean = false,
+        numbers: Boolean = true,
+        paired: Boolean = numbers,
+    ): String? = null
 
     /**
      * Where the [property] of one source is compared equal to the [value], a property of another, in the condition a `SELECT`
@@ -2350,7 +2361,8 @@ abstract class SqlCypherCompiler(
      * the item, as [step] writes it, as JSON; null where the list is. [name] names what the fold reads from.
      * Where the step is worked out where it cannot read the row, it is [contextStep], which reads what the step
      * reads of the row, and the statement's parameters, from the JSON map [context] gives: asked for only there,
-     * for a value such as a path is not JSON.
+     * for a value such as a path is not JSON. Asking for it compiles the step once more, over the row's own values, only to
+     * refuse what the other stores refuse as they compile it, where [contextStep] reads those values as JSON of no kind (#646).
      */
     protected abstract fun reduce(
         name: String,
@@ -2724,7 +2736,7 @@ abstract class SqlCypherCompiler(
             val name = (property.subject as? Expression.Variable)?.name ?: return null
             val node = scope[name] as? Value.Node ?: return null
             val labels = labelsOf[node.props]?.takeIf { it.isNotEmpty() } ?: return null
-            return IndexedProperty(node.props, property.key, labels, givenRowsScalar(value, scope))
+            return IndexedProperty(node.props, property.key, labels, givenRowsScalar(value, scope), givenRowsPairless(value, scope))
         }
 
         /** [query], a statement that ends with `RETURN`, as that `RETURN` projects it: see [Projected.identity]. */
@@ -4042,7 +4054,7 @@ abstract class SqlCypherCompiler(
                     Value.Json(propertyOf(props, key), flat = true), compiled, value, scalar(value, scope) || isFlat(compiled),
                     // Not [scalar]: a text the statement works out may be one the index doesn't hold ([indexHolds]). Not for a
                     // fragment's row, whose pattern is within a subquery, which may stand under a `NOT` ([indexedOf]).
-                    of = if (props in labelsOf) null else IndexedProperty(props, key, labels, givenRowsScalar(value, scope)),
+                    of = if (props in labelsOf) null else IndexedProperty(props, key, labels, givenRowsScalar(value, scope), givenRowsPairless(value, scope)),
                     joins = props !in labelsOf,
                 )
             }
@@ -7079,34 +7091,20 @@ abstract class SqlCypherCompiler(
                 val context = {
                     // A path is no JSON a function may be given.
                     if (read.any { scope.getValue(it) is Value.Path }) throw CompilerException("A path read in the step of reduce() does not run on Oracle: its function is given the row as JSON.")
-                    // A list of nodes or relationships the step reads by a key is refused, as each other store refuses it where it reads
-                    // the list itself: the function is given it as JSON, which a key reads (liberation-data/drivine-cypher-spec#487).
-                    // A comprehension's or a quantifier's own variable, as the step's, is no list of the row's.
-                    fun keyed(e: Expression, own: Set<String>): Boolean {
-                        fun bound(e: Expression) = (e as? Expression.Variable)?.name?.takeIf { it !in own }?.let { scope[it] }
-                        fun entities(e: Expression) = bound(e) is Value.Entities
-                        // An index of it, or of a node or a relationship or its property, which the function reads as JSON of no kind,
-                        // is refused as it is outside the step ([indexOfKind]), where the index reads no variable of the step's own.
-                        if (e is Expression.Index && variablesIn(e.index).none { it in own } &&
-                            bound((e.subject as? Expression.Property)?.subject ?: e.subject).let { it is Value.Entities || it is Value.Node || it is Value.Relationship }
-                        ) indexOfKind(e, scope)
-                        val subject = when (e) {
-                            is Expression.Property -> e.subject
-                            is Expression.Index -> e.subject.takeIf { known(e.index) is String }
-                            is Expression.MapProjection -> Expression.Variable(e.variable)
-                            else -> null
-                        }
-                        if (subject != null && entities(subject)) return true
-                        val inner = when (e) {
-                            is Expression.ListComprehension -> listOfNotNull(e.where, e.projection).any { keyed(it, own + e.variable) }
-                            is Expression.Quantifier -> e.where?.let { keyed(it, own + e.variable) } == true
-                            // A pattern binds no name in scope again, so its variables are none of the row's lists.
-                            is Expression.PatternComprehension -> listOfNotNull(e.where, e.projection).any { keyed(it, own) }
-                            else -> false
-                        }
-                        return inner || children(e).any { keyed(it, own) }
+                    // The step is worked out in a function given the row as JSON, its variables of no kind there ([contextStep]): it is
+                    // compiled once more against the row's own scope, only to be refused what each other store refuses as it compiles
+                    // the step ([probed]), a list of nodes read by a key, a parameter's index of another kind, a node's index (#646). It
+                    // leaves nothing the statement reads: no name, function or binding ([binds]), nor a hint its reads of the row's columns
+                    // would set ([startHints]), where the function reads them from JSON, nor a literal bound as a parameter, which the
+                    // function writes as it is ([literal]).
+                    val hinting = startHints()
+                    val literals = parameters.literalsBound
+                    try {
+                        probed { binds { expression(expression.expression, scope + mapOf(expression.accumulator to Value.Json("NULL"), expression.variable to Value.Json("NULL", temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known))) } }
+                    } finally {
+                        endHints(hinting)
+                        parameters.unbindLiterals(literals)
                     }
-                    if (keyed(expression.expression, own)) throw CompilerException("A list has no properties.")
                     comparable(Value.Json(jsonObject(read.map { it to json(scope.getValue(it)).sql } + given.map { "$$it" to parameters.json(it) }), ordered = true))
                 }
                 Value.Json(
@@ -7380,7 +7378,8 @@ abstract class SqlCypherCompiler(
          * a parameter is of its value's kind too, a node or a relationship is read as a map, and an item of a list of maps or of
          * lists is of that kind ([itemKind]) (drivine4j#698). Either keeps its kind where a `WITH` or a `CALL`'s `RETURN` carries
          * it ([carriedKind]), as Neo4j keeps a parameter's type, but for a float carried as the index, which fails as it runs
-         * (liberation-data/drivine-cypher-spec#487). The subject's
+         * (liberation-data/drivine-cypher-spec#487). A list of nodes or relationships is refused a truth value, a list or a map
+         * given as its index too, as Neo4j refuses it when it plans the statement; a float given fails as it runs (#649). The subject's
          * kind, where it is known, for the read to test no kind as it runs; null where it is left open.
          *
          * A text key of a property of a node or a relationship is refused, as Neo4j refuses it when it plans the statement,
@@ -7396,10 +7395,14 @@ abstract class SqlCypherCompiler(
             // A node or a relationship is read by a text, as a map is.
             val read = (index.subject as? Expression.Variable)?.let { scope[it.name] }
             // A list of nodes or relationships is read by an integer: a parameter a WITH carries of another kind is refused, a float
-            // but as it runs, as of any list (#487). A text given is refused by its read, as a list's property, and a text written
-            // fails as it runs (spec#232).
-            if (read is Value.Entities && index.index is Expression.Variable) {
-                val kind = (scope[index.index.name] as? Value.Json)?.given?.takeIf { it != Value.Known.FLOAT }
+            // but as it runs, as of any list (#487), and so is a truth value, a list or a map given as the index itself (#649). A
+            // text given is refused by its read, as a list's property, and a text written fails as it runs (spec#232).
+            if (read is Value.Entities) {
+                val kind = when (val by = index.index) {
+                    is Expression.Variable -> (scope[by.name] as? Value.Json)?.given?.takeIf { it != Value.Known.FLOAT }
+                    is Expression.Parameter -> givenKind(by, scope)?.takeIf { it in UNINDEXING }
+                    else -> null
+                }
                 if (kind != null && kind != Value.Known.INTEGER) throw CompilerException("A list is indexed by an integer, not ${kind.noun}, as in Neo4j.")
             }
             val subject = (if (read is Value.Node || read is Value.Relationship) Value.Known.MAP else carriedKind(index.subject, scope) ?: itemKind(index.subject, scope)) ?: run {
@@ -9484,7 +9487,7 @@ abstract class SqlCypherCompiler(
                 given == null && (right as? Value.Json)?.temporal?.takeIf { it != Temporal.DURATION } != null ->
                     (right as Value.Json).let { tag -> indexedTagEquality(a, tag.temporal!!, tagKeyOf(tag), of) }
                         ?: if (written != null && !givenAsWritten(written)) indexedEqualityOfAny(a, b, of, true, numbers = false) else null
-                given == null && written != null && !givenAsWritten(written) -> indexedEqualityOfAny(a, b, of, of?.scalar == true || scalarRows || heldCase(written), !numberless)
+                given == null && written != null && !givenAsWritten(written) -> indexedEqualityOfAny(a, b, of, of?.scalar == true || scalarRows || heldCase(written), !numberless, !numberless && of?.pairless != true)
                     ?: (if (joins && joining) hashJoin(a, b, of) else null)?.let { (test, hint) -> hashJoins += hint; hashedJoin = true; test }
                 else -> null
             }
@@ -9697,7 +9700,7 @@ abstract class SqlCypherCompiler(
         /**
          * The list each item an `UNWIND` reads is taken from, by the item's SQL, where the statement gives the whole of it: a
          * parameter, or a list it writes out of literals, maps, lists and parameters, as APOC's export writes its rows. What
-         * [givenRowsScalar] reads.
+         * [givenRowsScalar] and [givenRowsPairless] read.
          */
         private val unwoundGiven = mutableMapOf<String, JsonNode>()
 
@@ -9719,6 +9722,26 @@ abstract class SqlCypherCompiler(
          */
         private fun givenRowsScalar(expression: Expression, scope: Map<String, Value>): Boolean =
             givenRows(expression, scope)?.none { it != null && (it.isContainerNode || it.isTextual && !indexHolds(it.textValue()!!)) } == true
+
+        /**
+         * Whether [expression] is an item unwound from a list the statement gives, or a key of one ([givenRows]), at which no
+         * item is a number the store's index keys apart from one equal to it ([indexHolds]): Long max and the float 2^63 on
+         * Oracle. Its index test then takes the item's own key alone. A test of either of two keys of a value the row holds,
+         * `IN (key, other key)`, is one Oracle reads no index by where a statement finds two nodes for each row: it joins every
+         * node of the label to the rows instead (drivine-cypher-spec#676). A whole number past a long, which no long holds, is
+         * taken to be such a number, and so is a list or a map that holds one at any depth: Oracle's lax path may read a list
+         * of one item as that item.
+         */
+        private fun givenRowsPairless(expression: Expression, scope: Map<String, Value>): Boolean =
+            givenRows(expression, scope)?.none { it != null && keyedApart(it) } == true
+
+        /** Whether [node] is, or holds at any depth, a number the store's index keys apart from one equal to it: see [givenRowsPairless]. */
+        private fun keyedApart(node: JsonNode): Boolean = when {
+            node.isContainerNode -> node.any(::keyedApart)
+            node is BigIntegerNode -> true
+            node is LongNode -> !indexHolds(node.value)
+            else -> node.isNumber && !node.isIntegralNumber && !indexHolds(node.doubleValue())
+        }
 
         /**
          * The value [expression] gives for each item of a list the statement gives ([unwoundGiven]), where it is such an item or a
