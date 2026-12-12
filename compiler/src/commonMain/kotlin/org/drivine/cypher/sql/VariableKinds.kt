@@ -302,6 +302,21 @@ internal class VariableKinds(
             "substring", "left", "right", "type", "elementid", "randomuuid", "normalize", "valuetype",
         )
 
+        /**
+         * The [Type]s [iterated] leaves to the compiler, though they are no list: a path and a point, which it refuses as values
+         * drivine gives on no store alike, with a message that says what to use.
+         */
+        private val REFUSED_ELSEWHERE = setOf(Type.PATH, Type.POINT)
+
+        /**
+         * A map, a node and a relationship: what `properties()` takes, and what IN is refused here ([expression]). IN a value of
+         * another kind is refused by the compiler's own test, which names a number's kind (drivine4j#420).
+         */
+        private val ENTITIES = setOf(Type.MAP, Type.NODE, Type.RELATIONSHIP)
+
+        /** Functions of a list alone, which Neo4j refuses of a value that is no list when it plans the statement ([iterated]). */
+        private val LIST_FUNCTIONS = setOf("head", "last", "tail")
+
         /** Functions whose value Neo4j types as a truth value ([planned]). */
         private val BOOLEAN_FUNCTIONS = setOf("toboolean", "tobooleanornull", "isempty", "isnan", "exists")
 
@@ -998,6 +1013,12 @@ internal class VariableKinds(
             is Expression.Binary -> {
                 expression(expression.left, scope)
                 expression(expression.right, scope)
+                // IN a node, a relationship, or a map Neo4j types as one, `properties(n)`, `head([{a: 1}])` or a parameter a WITH
+                // carries, is refused, as Neo4j refuses it when it plans the statement, where Postgres failed with a raw SQL error
+                // and Oracle and SQLite gave false or true (#688). See [ENTITIES].
+                if (expression.operator == Operator.IN) planned(expression.right, scope)?.takeIf { it.type in ENTITIES }?.let {
+                    throw CompilerException("IN takes a list, not ${nounOf(it)}, as in Neo4j.")
+                }
             }
             is Expression.Unary -> expression(expression.operand, scope)
             is Expression.Index -> {
@@ -1008,7 +1029,10 @@ internal class VariableKinds(
                     throw CompilerException("A temporal value is not a map, a node or a relationship, and has no key, as in Neo4j: read its parts by name, as d.days.")
                 }
             }
-            is Expression.Slice -> listOfNotNull(expression.subject, expression.from, expression.to).forEach { expression(it, scope) }
+            is Expression.Slice -> {
+                listOfNotNull(expression.subject, expression.from, expression.to).forEach { expression(it, scope) }
+                iterated(expression.subject, scope, "A slice")
+            }
             is Expression.Function -> {
                 expression.arguments.forEach { expression(it, scope) }
                 function(expression, scope)
@@ -1022,17 +1046,20 @@ internal class VariableKinds(
             }
             is Expression.ListComprehension -> {
                 expression(expression.list, scope)
+                iterated(expression.list, scope, "A list comprehension")
                 val inner = scope.binding(expression.variable, itemOf(expression.list, scope))
                 listOfNotNull(expression.where, expression.projection).forEach { expression(it, inner) }
             }
             is Expression.Quantifier -> {
                 expression(expression.list, scope)
+                iterated(expression.list, scope, "${expression.kind.name.lowercase()}()")
                 val inner = scope.binding(expression.variable, itemOf(expression.list, scope))
                 expression.where?.let { expression(it, inner) }
             }
             is Expression.Reduce -> {
                 expression(expression.initial, scope)
                 expression(expression.list, scope)
+                iterated(expression.list, scope, "reduce()")
                 val inner = scope.binding(expression.accumulator, expression.variable)
                 expression(expression.expression, inner)
             }
@@ -1194,6 +1221,7 @@ internal class VariableKinds(
      */
     private fun function(function: Expression.Function, scope: Scope) {
         numbers(function, scope)
+        if (function.name.lowercase() in LIST_FUNCTIONS) function.arguments.singleOrNull()?.let { iterated(it, scope, "${function.name}()") }
         if (!function.name.equals("size", ignoreCase = true)) return
         val argument = function.arguments.singleOrNull() ?: return
         if (argument is Expression.PatternPredicate) {
@@ -1203,6 +1231,22 @@ internal class VariableKinds(
         if (kind == Kind.PATH) throw CompilerException("size() takes a list or a text, not a path, as in Neo4j: length() takes a path.")
         if (kind == Kind.MAP || kind == Kind.SIZED_MAP) throw CompilerException("size() takes a list or a text, not a map, as in Neo4j.")
         if (kind == Kind.NODE || kind == Kind.RELATIONSHIP) throw CompilerException("size() takes a list or a text, not ${kind.noun}, as in Neo4j.")
+    }
+
+    /**
+     * Refuses [list], what a list comprehension, a quantifier, `reduce()`, `head()`, `last()`, `tail()` or a slice ([what])
+     * takes as a list, where Neo4j types it when it plans the statement ([planned]) as a value that can be no list ([listed]):
+     * a map written, `[x IN {a: n.vs} | x]`, or one a list written of maps gives, `[x IN head([{a: n.vs}]) | x]`, `properties()`'s,
+     * a node, a relationship, a map given as a parameter or bound by a `WITH` or an `UNWIND`, a number, a text, a truth value,
+     * a temporal value, or a `CASE` of a text and a truth value. Neo4j refuses each (22NB1, "expected to be LIST but was 'MAP'",
+     * or 22N27 of a variable or a parameter), in a read as in a write, with EXPLAIN too, where the SQL stores gave a raw SQL
+     * error, the map whole, its values or null, and wrote (liberation-data/drivine-cypher-spec#688, each kind measured on
+     * Neo4j 2026.10). A value Neo4j types as any value, a property, a sum with one (`n.vs + 'a'`, `n.vn + 1`), a `coalesce()`
+     * or a `CASE` that may be a list, or null written, is compiled as before; so are a path and a point ([REFUSED_ELSEWHERE]).
+     */
+    private fun iterated(list: Expression, scope: Scope, what: String) {
+        val type = planned(list, scope)?.takeIf { !listed(it) && it.type !in REFUSED_ELSEWHERE } ?: return
+        throw CompilerException("$what takes a list, not ${nounOf(type)}, as in Neo4j.")
     }
 
     /**
@@ -1428,6 +1472,8 @@ internal class VariableKinds(
             name == "reverse" -> argument?.takeIf { it.type == Type.TEXT || it.type == Type.LIST }
             name == "coalesce" -> joined(function.arguments.map { planned(it, scope) })
             name == "point" -> Planned(Type.POINT)
+            // A map of a node's, a relationship's or a map's properties, as Neo4j types it (#688, measured).
+            name == "properties" && argument?.type in ENTITIES -> Planned(Type.MAP)
             else -> Temporal.ofFunction(name.substringBefore('.'))?.let { Planned(Type.of(it)) }
         }
     }

@@ -170,9 +170,10 @@ class WriteOfKindTest {
 
     @Test
     fun `a value read as a list where it fails as it runs is named by its kind`() {
-        // A reduce()'s step reads its accumulator, so a kind in it fails as it runs, by its own message.
-        assertTrue(written("MATCH (n:T) SET n.z = reduce(a = false, x IN [1] | a OR 'x' IN n)").first.contains("as in Neo4j, not a node"))
-        assertTrue(written("MATCH (n:T) SET n.z = reduce(a = false, x IN [1] | a OR 'x' IN properties(n))").first.contains("as in Neo4j, not a map"))
+        // IN a node or properties() is refused as the statement is compiled, as Neo4j refuses it when it plans the statement,
+        // within a reduce()'s step too (#688: ListOfNoListTest), so the write fails before it runs.
+        written("MATCH (n:T) SET n.z = reduce(a = false, x IN [1] | a OR 'x' IN n)").first.let { assertTrue(it.contains("IN takes a list, not a node, as in Neo4j."), it) }
+        written("MATCH (n:T) SET n.z = reduce(a = false, x IN [1] | a OR 'x' IN properties(n))").first.let { assertTrue(it.contains("IN takes a list, not a map, as in Neo4j."), it) }
         // A key of a value that is no map, by its kind, not the key's.
         written("MATCH (n:T) SET n.z = reduce(a = 0, x IN [1] | a + n.k.a)").first.let { assertTrue(it.contains("as in Neo4j, not a key of a number") && "not by a text" !in it, it) }
         // Each kind as Cypher names it: a list, a text, a temporal value; an index by the kinds of both what it reads and the index.
