@@ -131,6 +131,28 @@ class ListTextStoredTest {
     }
 
     @Test
+    fun `Postgres writes the text out where the store keeps no function, a store before layout 17`() {
+        // drivine-cypher-spec#566: a user who may not ensure a store an earlier version made reads it without the function.
+        val without = PostgresCypherCompiler("g", null, listTextStored = false)
+        for (cypher in listOf("MATCH (n) RETURN toString(n.p)", "UNWIND [[1, 'a'], 2] AS x RETURN toString(x)", "MATCH (n) RETURN toString(coalesce(n.p, 'x'))")) {
+            val sql = without.compile(cypher).sql
+            assertFalse("g_list_text(" in sql, sql)
+            assertContains(sql, "jsonb_array_elements(")
+            // The same as the stored function's body writes: the NaN statement's path, which already writes it out.
+            assertContains(PostgresCypherCompiler("g").compile(cypher).sql, "g_list_text(")
+        }
+        // Through the API, by the graph's flag, and a fragment's alike.
+        val api = org.drivine.cypher.api.CypherCompiler.compile(org.drivine.cypher.api.Store.POSTGRES, org.drivine.cypher.api.GraphOptions("g", listTextStored = false), "MATCH (n) RETURN toString(n.p)", emptyMap())
+        assertFalse("g_list_text(" in (api as org.drivine.cypher.api.Compiled).sql)
+        val json = org.drivine.cypher.api.CompileJson.compile("{\"store\": \"postgres\", \"graph\": {\"name\": \"g\", \"listTextStored\": false}, \"cypher\": \"MATCH (n) RETURN toString(n.p)\"}")
+        assertFalse("g_list_text(" in json, json)
+        assertContains(org.drivine.cypher.api.CompileJson.compile("{\"store\": \"postgres\", \"graph\": {\"name\": \"g\"}, \"cypher\": \"MATCH (n) RETURN toString(n.p)\"}"), "g_list_text(")
+        @OptIn(DrivineInternalApi::class)
+        val fragment = PostgresCypherCompiler("g", null, listTextStored = false).value("toString(n.p)", mapOf("n" to FragmentVariable.Node("n_")), emptyMap()).terms.single()
+        assertFalse("g_list_text(" in fragment, fragment)
+    }
+
+    @Test
     fun `the store's function's body is the compiler's own text of a list, as written out where the store keeps none`() {
         val ddl = PostgresDdl("g").ddl.single { it.startsWith("CREATE OR REPLACE FUNCTION g_list_text(") }
         val head = "CREATE OR REPLACE FUNCTION g_list_text(cy_list jsonb) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS '"

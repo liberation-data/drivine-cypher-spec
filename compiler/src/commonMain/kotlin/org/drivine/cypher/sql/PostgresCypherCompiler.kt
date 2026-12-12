@@ -30,7 +30,17 @@ import org.drivine.cypher.store.schema.SqlText
  * nothing, and each is written as Java writes it ([asText]). The rows give each back as the double it is (see
  * [org.drivine.mapper.JdbcResultMapper]). A statement that writes refuses them, as the store would keep that number in their place.
  */
-class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCompiler(graph, encoder) {
+class PostgresCypherCompiler(
+    graph: String,
+    encoder: CypherEncoder?,
+    /**
+     * Whether the store keeps the graph's function that writes a list's text (`PostgresDdl.listText`, layout 17): where it
+     * doesn't, a store an earlier version made and a user who may not ensure it, `toString()` of a list of open kind writes the
+     * text out where it is read, as the function's body does (drivine-cypher-spec#566). A library finds it by
+     * `PostgresFunctionProbes`, as Oracle's flags are found.
+     */
+    private val listTextStored: Boolean = true,
+) : SqlCypherCompiler(graph, encoder) {
 
     override val searchStore = org.drivine.cypher.api.SearchStore.POSTGRES
 
@@ -560,9 +570,9 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
      * own ([listTextBody]): written out where it is read, it cost every `toString()` of a property some 5,000 characters
      * (drivine-cypher-spec#346). Not in a statement given NaN or an infinity ([nonFinite]): the numbers that stand for them
      * there are the statement's, which the function, one for every statement, can't tell from numbers, so the text is written
-     * out where it is read, which writes them as Java does.
+     * out where it is read, which writes them as Java does. Nor where the store keeps no such function ([listTextStored]).
      */
-    override fun storedListText(x: String) = if (nonFinite) null else "$storedListText($x)"
+    override fun storedListText(x: String) = if (nonFinite || !listTextStored) null else "$storedListText($x)"
 
     /** The store's function [storedListText] calls. */
     private val storedListText = PostgresDdl.listTextName(graph)

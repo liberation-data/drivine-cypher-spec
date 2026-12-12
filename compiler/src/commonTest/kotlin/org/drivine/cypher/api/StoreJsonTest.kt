@@ -92,9 +92,21 @@ class StoreJsonTest {
             "on $target",
         )
         assertEquals(listOf(904L, 942L, 1031L, 6575L), (got["noFunction"] as ArrayNode).map { it.longValue() }, "on $target")
-        for (store in listOf("postgres", "sqlite", "neo4j")) {
+        for (store in listOf("sqlite", "neo4j")) {
             assertTrue(answer("{\"storeStatements\": {\"store\": \"$store\", \"graph\": \"g\"}}")["storedFunctions"] == null, "on $target, $store has no probes")
         }
+    }
+
+    @Test
+    fun postgresProbesTheListTextFunctionAStoreBeforeLayout17Lacks() {
+        // drivine-cypher-spec#566: a library compiles with listTextStored false where this probe fails with one of noFunction.
+        val got = answer("{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\"}}")["storedFunctions"]!!
+        assertEquals(
+            "{\"probes\":{\"listTextStored\":\"SELECT g_list_text('[1]'::jsonb)\"},\"functions\":{\"listTextStored\":{\"g_list_text\":\"SELECT g_list_text('[1]'::jsonb)\"}}," +
+                "\"noFunction\":[\"42883\",\"42501\"]}",
+            CypherJson.writeValueAsString(got),
+            "on $target",
+        )
     }
 
     @Test
