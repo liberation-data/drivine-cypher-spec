@@ -76,6 +76,20 @@ class TemporalUnknownFieldTest {
     }
 
     @Test
+    fun `a value that may be a map, a CASE's, a coalesce()'s or a list's item, is not refused, and reads the map's entry`() {
+        val cyphers = listOf(
+            "RETURN CASE WHEN false THEN date('2020-01-01') ELSE {foo: 1} END.foo",
+            "MATCH (n:T) RETURN coalesce(date(n.x), {foo: 1}).foo",
+            "RETURN [date('2020-01-01'), {foo: 1}][1].foo",
+        )
+        for (compiler in compilers) for (cypher in cyphers) compiler.compile(cypher)
+        SqliteStore().use { store ->
+            store.run("CREATE (:T {k: 't'})")
+            for (cypher in cyphers) assertEquals("[1]", store.run(cypher), cypher)
+        }
+    }
+
+    @Test
     fun `a name of no temporal field of a map or a node is null, as before`() {
         SqliteStore().use { store ->
             store.run("CREATE (:T {k: 't', m: 1})")
