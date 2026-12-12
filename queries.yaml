@@ -9229,6 +9229,27 @@ cases:
         cypher: "RETURN [toInteger(true) / 2.0, sum(toInteger(true))]"
         rows: [[0.5, 1]]
 
+  - name: "toInteger() of a float past a long's range"
+    description: "Neo4j casts a float past a long's range as Java does, to the long's end it is past. Postgres and Oracle gave the float's whole number, which no long holds, and Oracle null for a double past NUMBER's range, as 1e300 (liberation-data/drivine-cypher-spec#698). Given, written, an item, or a node's property."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "RETURN [toInteger($a), toInteger($b), toInteger($c)]"
+        parameters: {a: 1.0e19, b: -1.0e19, c: 9.3e18}
+        rows: [[9223372036854775807, -9223372036854775808, 9223372036854775807]]
+      - only: [neo4j, sql]
+        cypher: "RETURN [toInteger(1.0e19), toInteger(-1.0e19), toInteger(9.3e18)]"
+        rows: [[9223372036854775807, -9223372036854775808, 9223372036854775807]]
+      - note: "2^63 is the first float past a long's maximum; -2^63 is its minimum itself."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1.0e19, -1.0e19, 9.223372036854775808e18, -9.223372036854775808e18, 1.5, -1.5] AS x RETURN toInteger(x)"
+        rows: [9223372036854775807, -9223372036854775808, 9223372036854775807, -9223372036854775808, 1, -1]
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyTest:FloatPastLong {a: 1.0e19, b: -1.0e19, c: 1e300, d: -1e300})"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:FloatPastLong) RETURN [toInteger(n.a), toInteger(n.b), toInteger(n.c), toInteger(n.d)]"
+        rows: [[9223372036854775807, -9223372036854775808, 9223372036854775807, -9223372036854775808]]
+
   - name: "toInteger() of a list"
     description: "toInteger() of a list the statement makes fails each row it reads, as Neo4j plans it and fails it, where the SQL stores gave null (liberation-data/drivine4j#420); over no rows nothing fails, and of a list that is null it is null. Neo4j 2026.10.1: Invalid input for function 'toInteger()': Expected a String, Float, Integer or Boolean, got: List{…}."
     steps:
