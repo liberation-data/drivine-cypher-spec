@@ -731,12 +731,13 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     /**
      * The decimal text [text] as a `numeric`, which fails the statement where it is past a long's range, a fraction past
      * it too (`'9223372036854775807.5'`), as Neo4j's `toInteger` fails it, `integer, <text>, is too large`, where `trunc`
-     * gave a number no long holds (liberation-data/drivine-cypher-spec#668). Its `CAST` is written where it is read, as
-     * [shared] writes a short value, not bound in a subquery: one bound in an aggregate's argument made `sum(toInteger(n.a))`
-     * project its argument first and test its kind as it ran, where a known number needs no test.
+     * gave a number no long holds (liberation-data/drivine-cypher-spec#668), the text trimmed of the spaces [NUMERIC_TEXT]
+     * allows around it, as Java's `trim` takes them off, where `btrim` alone takes the space. Its `CAST` is written where
+     * it is read, as [shared] writes a short value, not bound in a subquery: one bound in an aggregate's argument made
+     * `sum(toInteger(n.a))` project its argument first and test its kind as it ran, where a known number needs no test.
      */
     private fun longOfText(text: String) = shared("CAST($text AS numeric)") { (n) ->
-        "CASE WHEN $n > $LONG_MAX OR $n < $LONG_MIN THEN ${failure("integer,", "btrim($text) || ', is too large'")} ELSE $n END"
+        "CASE WHEN $n > $LONG_MAX OR $n < $LONG_MIN THEN ${failure("integer,", "btrim($text, E' \\t\\n\\x0b\\f\\r') || ', is too large'")} ELSE $n END"
     }
 
     /**
