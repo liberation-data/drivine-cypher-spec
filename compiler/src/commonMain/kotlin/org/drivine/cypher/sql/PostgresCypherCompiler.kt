@@ -200,10 +200,14 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
             "THEN to_jsonb(CAST(CAST(CAST($n AS float8) AS text) AS numeric)) ELSE $x END ELSE ${exactJson(x)} END"
     }
 
-    /** Whether [given] is a whole number from 2^53 on, either sign, an integer or a float: see [exactJson]. */
+    /**
+     * Whether [given] is a whole number from 2^53 on, either sign, an integer or a float: see [exactJson]. A 32-bit `Float` as
+     * its double, which it is bound as: compared as JSON, the float 2^60 was not equal to the integer 2^60 (#687).
+     */
     private fun pastExactDoubles(given: Any?): Boolean = when (given) {
         is Long -> given >= EXACT_DOUBLES || given <= -EXACT_DOUBLES
         is Int, is Short, is Byte -> false
+        is Float -> pastExactDoubles(given.toDouble())
         is Double -> given.isFinite() && given == kotlin.math.floor(given) && kotlin.math.abs(given) >= EXACT_DOUBLES
         else -> false
     }

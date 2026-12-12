@@ -37,6 +37,10 @@ class IntegerFloatPastExactEqualityTest {
             postgres("MATCH (a:T), (b:T) WHERE a.k = b.k RETURN a"),
             postgres("MATCH (n:T) WHERE n.k = \$g RETURN n", mapOf("g" to twoTo60)),
             postgres("MATCH (n:T) WHERE n.k = \$g RETURN n", mapOf("g" to twoTo60.toDouble())),
+            // A 32-bit Float is bound as its double, the same value (#687).
+            postgres("MATCH (n:T) WHERE n.k = \$g RETURN n", mapOf("g" to twoTo60.toFloat())),
+            postgres("MATCH (n:T) WHERE n.k = \$g RETURN n", mapOf("g" to 9223372036854775808.0f)),
+            postgres("MATCH (n:T) WHERE n.k IN \$ks RETURN n", mapOf("ks" to listOf(twoTo60.toFloat()))),
             postgres("MATCH (n:T) WHERE n.k = 1152921504606846976 RETURN n"),
             postgres("MATCH (n:T) WHERE n.k = 1152921504606846976.0 RETURN n"),
             postgres("MATCH (n:T) WHERE n.k IN [1152921504606846976, 3] RETURN n"),
