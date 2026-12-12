@@ -309,8 +309,8 @@ internal class VariableKinds(
         private val REFUSED_ELSEWHERE = setOf(Type.PATH, Type.POINT)
 
         /**
-         * A map, a node and a relationship: what `properties()` takes, and what IN is refused here ([expression]). IN a value of
-         * another kind is refused by the compiler's own test, which names a number's kind (drivine4j#420).
+         * A map, a node and a relationship: what `properties()` takes, and what IN is refused here ([expression]), as is a union of
+         * no list. IN a value of another kind is refused by the compiler's own test, which names a number's kind (drivine4j#420).
          */
         private val ENTITIES = setOf(Type.MAP, Type.NODE, Type.RELATIONSHIP)
 
@@ -1015,8 +1015,9 @@ internal class VariableKinds(
                 expression(expression.right, scope)
                 // IN a node, a relationship, or a map Neo4j types as one, `properties(n)`, `head([{a: 1}])` or a parameter a WITH
                 // carries, is refused, as Neo4j refuses it when it plans the statement, where Postgres failed with a raw SQL error
-                // and Oracle and SQLite gave false or true (#688). See [ENTITIES].
-                if (expression.operator == Operator.IN) planned(expression.right, scope)?.takeIf { it.type in ENTITIES }?.let {
+                // and Oracle and SQLite gave false or true (#688). See [ENTITIES]. So is IN a union of no list, `coalesce({a: 1}, n)`
+                // or a `CASE` of a node and a map, or of a text and a truth value, which Neo4j refuses too (measured).
+                if (expression.operator == Operator.IN) planned(expression.right, scope)?.takeIf { it.type in ENTITIES || it.type == Type.UNION && !listed(it) }?.let {
                     throw CompilerException("IN takes a list, not ${nounOf(it)}, as in Neo4j.")
                 }
             }

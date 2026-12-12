@@ -119,6 +119,43 @@ class ListOfNoListTest {
     }
 
     @Test
+    fun `IN a coalesce() or a CASE of values of no list is refused`() {
+        // Neo4j: 22NB1, "expected to be LIST but was 'MAP'" or "'ANY'", with EXPLAIN too, where Postgres failed with a raw SQL
+        // error and Oracle and SQLite gave false or true.
+        assertRefused("IN takes a list, not a map or a node, as in Neo4j.", "MATCH (n:T) RETURN 1 IN coalesce({a: 1}, n) AS r")
+        assertRefused("IN takes a list, not a node or a map, as in Neo4j.", "MATCH (n:T) RETURN 1 IN CASE WHEN n.vn > 1 THEN n ELSE {a: 1} END AS r")
+        assertRefused("IN takes a list, not a text or a truth value, as in Neo4j.", "MATCH (n:T) RETURN 1 IN CASE WHEN n.vn > 1 THEN 'a' ELSE true END AS r")
+        // One that may be a list, or of any value, as Neo4j runs it.
+        compiles("MATCH (n:T) RETURN 1 IN coalesce(n.l, {a: 1}), 1 IN CASE WHEN n.vn > 1 THEN [1] ELSE 'a' END AS r")
+    }
+
+    @Test
+    fun `one over max() or min() of a value of no list is refused, and of a list compiled`() {
+        // Neo4j types max() and min() as their argument, and refuses each (22NB1), with EXPLAIN too.
+        assertRefused("A list comprehension takes a list, not a map, as in Neo4j.", "RETURN [x IN max({a: 1}) | x] AS r")
+        assertRefused("A list comprehension takes a list, not a number, as in Neo4j.", "RETURN [x IN min(1) | x] AS r")
+        assertRefused("head() takes a list, not a node, as in Neo4j.", "MATCH (n:T) RETURN head(max(n)) AS r", "MATCH (n:T) RETURN head(min(n)) AS r")
+        assertRefused("tail() takes a list, not a text, as in Neo4j.", "RETURN tail(max('a')) AS r")
+        assertRefused("IN takes a list, not a map, as in Neo4j.", "RETURN 1 IN max({a: 1}) AS r")
+        assertRefused("IN takes a list, not a node, as in Neo4j.", "MATCH (n:T) RETURN 1 IN max(n) AS r")
+        compiles("RETURN [x IN max([1, 2]) | x] AS r", "MATCH (n:T) RETURN [x IN max(n.l) | x] AS r")
+    }
+
+    @Test
+    fun `FOREACH over a value of no list is compiled, as Neo4j runs it`() {
+        // Neo4j runs each, with EXPLAIN too, and the SQL stores wrote as it did (z = 1).
+        compiles(
+            "MATCH (n:T) FOREACH (x IN {a: 1} | SET n.z = 1) RETURN n.z AS r",
+            "MATCH (n:T) FOREACH (x IN n | SET n.z = 1) RETURN n.z AS r",
+            "MATCH (n:T) FOREACH (x IN 1 | SET n.z = 1) RETURN n.z AS r",
+            "MATCH (n:T) FOREACH (x IN 'a' | SET n.z = 1) RETURN n.z AS r",
+            "MATCH (n:T) FOREACH (x IN \$m | SET n.z = 1) RETURN n.z AS r",
+            "MATCH (n:T) FOREACH (x IN properties(n) | SET n.z = 1) RETURN n.z AS r",
+            "MATCH (n:T) FOREACH (x IN n.l | SET n.z = 1) RETURN n.z AS r",
+        )
+    }
+
+    @Test
     fun `a write of one is refused, as Neo4j refuses it, where the SQL stores wrote`() {
         assertRefused(
             "A list comprehension takes a list, not a map, as in Neo4j.",
