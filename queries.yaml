@@ -9940,12 +9940,15 @@ cases:
         rows: [[1, 1], [2, 2]]
 
   - name: "A float literal with a signed exponent"
-    description: "A float's exponent may carry a + sign: 1.0e+2 is 100.0."
+    description: "A float's exponent may carry a + sign, as a - sign: 1.0e+2 is 100.0. The SQL stores' parser refused it (#313)."
     steps:
-      - note: "Neo4j reads a + in a float's exponent, where the SQL stores' parser doesn't yet, and refuse it (drivine-cypher-spec#313)."
+      - only: [neo4j, sql]
         cypher: "RETURN [1.0e+2, 1e+2, 1.5E+3]"
-        only: [neo4j]
         rows: [[100.0, 100.0, 1500.0]]
+      - note: "Far from 1, negated, and beside a - sign."
+        only: [neo4j, sql]
+        cypher: "RETURN [1.0e+200, -1.0E+200, 2e+0, 1.0e-200]"
+        rows: [[1.0e+200, -1.0e+200, 2.0, 1.0e-200]]
 
   - name: "A list or a map written holding an integer and a whole float past 2^53"
     description: "Two lists or maps the statement writes are equal where each number in them is, as Neo4j compares an integer and a whole float past 2^53, at any depth: [2^60] and [2^60 as a float] are, [1152921504606847000] and [2^60 as a float] are not. Postgres compared them as jsonb, by the float's stored decimal (drivine-cypher-spec#596); Oracle still does (drivine-cypher-spec#684). A list holding no number past 2^53 compares as before."
