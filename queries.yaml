@@ -1233,10 +1233,30 @@ cases:
         only: [sql]
         cypher: "UNWIND [0, 1] AS i WITH [{a: 1}, [5, 6]] AS l, i RETURN l[i][i]"
         rows: [null, 6]
-      - note: "So is a text so taken, where Oracle's lax JSON path gave the text itself. Postgres still gives the text (liberation-data/drivine-cypher-spec#644)."
-        only: [oracle, sqlite]
+      - note: "So is a text so taken, where Oracle's lax JSON path gave the text itself, and Postgres, which keeps a text as a list of one, gave it too (liberation-data/drivine-cypher-spec#644)."
+        only: [sql]
         cypher: "UNWIND [0, 1] AS i WITH ['ab', [5, 6]] AS l, i RETURN l[i][0]"
         rows: [null, 5]
+      - note: "And from the end."
+        only: [sql]
+        cypher: "UNWIND [0, 1] AS i WITH ['ab', [5, 6]] AS l, i RETURN l[i][-1]"
+        rows: [null, 6]
+      - note: "A text the row gives, read by a number, is null in a statement that only reads, where Neo4j fails: Postgres and Oracle gave the text itself (#644)."
+        only: [sql]
+        cypher: "UNWIND ['ab', [5, 6]] AS x RETURN x[0]"
+        rows: [null, 5]
+      - note: "So is its head() and its last()."
+        only: [sql]
+        cypher: "UNWIND ['ab', [5, 6]] AS x RETURN [head(x), last(x)]"
+        rows: [[null, null], [5, 6]]
+      - note: "A map so taken is null read by a number its keys spell."
+        only: [sql]
+        cypher: "UNWIND [0, 1] AS i WITH [{`0`: 1}, [5, 6]] AS l, i RETURN l[i][0]"
+        rows: [null, 5]
+      - note: "So is one that holds a node, compared by the node's identity, which is read as the item is."
+        only: [sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) UNWIND [0, 1] AS i WITH [{`0`: p}, [p]] AS l, i, p RETURN l[i][0] = p"
+        rows: [null, true]
 
   - name: "The empty text searched for and measured"
     description: "Every text starts with, ends with and holds the empty text, and the empty text holds no other; its size is 0. Oracle's empty text is null as SQL text (drivine4j#416)."

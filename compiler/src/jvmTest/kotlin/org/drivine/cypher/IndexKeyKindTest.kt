@@ -369,6 +369,40 @@ class IndexKeyKindTest {
     }
 
     @Test
+    fun `a text, a number or a truth value read by a number is read only where it is a list, on Postgres and Oracle`() {
+        // #644: Postgres keeps a text, a number or a truth value as a list of one, and `->` of a number read it so, the value
+        // itself, where SQLite gives null; Oracle's lax path read it so too, by an index the row tells and by head() and last().
+        val reads = listOf(
+            "UNWIND [0, 1] AS i WITH ['ab', [5, 6]] AS l, i RETURN l[i][0]",
+            "UNWIND ['ab', [5, 6]] AS x RETURN x[0]",
+            "UNWIND ['ab', [5, 6]] AS x RETURN head(x)",
+            "UNWIND ['ab', [5, 6]] AS x RETURN last(x)",
+        )
+        val postgres = PostgresCypherCompiler("g")
+        reads.forEach { cypher -> postgres.compile(cypher).sql.let { assertTrue(Regex("""jsonb_typeof\(([^()]+)\) = 'array' THEN \(\1 -> """).containsMatchIn(it), "$cypher: $it") } }
+        // The read's own guard, of a name the value is bound to: the UNWIND's of the list written tests its kind too.
+        val oracle = OracleCypherCompiler("g")
+        reads.forEach { cypher -> oracle.compile(cypher).sql.let { assertTrue(Regex("""JSON_VALUE\([^()' ]+, '\$\.type\(\)'\) = 'array' THEN""").containsMatchIn(it), "$cypher: $it") } }
+        // A list the statement makes is read with no test.
+        postgres.compile("WITH [5, 6] AS l RETURN l[0]").sql.let { assertFalse("jsonb_typeof" in it, it) }
+    }
+
+    @Test
+    fun `the identity of an item taken out of another value is read by a number only where it is a list`() {
+        // #644: a comparison reads an item's identity, which is read as the item is; Oracle's lax `$[0]` of a map gave the map's.
+        val postgres = PostgresCypherCompiler("g")
+        fun guarded(sql: String) = Regex("""jsonb_typeof\(([^()]+)\) = 'array' THEN \(\1 -> """).findAll(sql).count()
+        val oracle = OracleCypherCompiler("g")
+        fun oracleGuarded(sql: String) = Regex("""JSON_VALUE\(([^()' ]+), '\$\.type\(\)'\) = 'array' THEN """).findAll(sql).count()
+        // The item and its identity, each guarded; the read of `l`, a list, isn't.
+        listOf("0", "i").forEach { at ->
+            val cypher = "MATCH (n:Person) UNWIND [0, 1] AS i WITH [{`0`: n}, [n]] AS l, i, n RETURN l[i][$at] = n"
+            postgres.compile(cypher).sql.let { assertEquals(2, guarded(it), "$cypher: $it") }
+            oracle.compile(cypher).sql.let { assertEquals(2, oracleGuarded(it), "$cypher: $it") }
+        }
+    }
+
+    @Test
     fun `a negative index of a list given reads the item from the end`() {
         // `-1` is a negated literal: the item at -1 is the last, not the second.
         val mixed = mapOf("l" to listOf(mapOf("a" to 1), listOf(5), listOf(6)))
