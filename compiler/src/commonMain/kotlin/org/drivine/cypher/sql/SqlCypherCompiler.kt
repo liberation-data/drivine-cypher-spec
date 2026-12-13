@@ -11205,7 +11205,7 @@ abstract class SqlCypherCompiler(
          * A value whose kind the statement leaves open sorts as [openSortKey] has it, where its kind comes first; one it makes a
          * truth value, a temporal value, a text, a list or a node is of one kind, and sorts by one term alone: a zoned value or a
          * list of them by its moments, another list by [listSortKeys] (on Oracle a key, and the list where the key may tie), any
-         * other by [sortKey].
+         * other by [sortKey]. One it makes a number sorts by [numberSortKey] alone where the store gives one, and else as one of open kind.
          */
         private fun sortTerm(value: Value): SortTerm = when {
             value is Value.Bool -> sortTerm(value.sql) { listOf(it) }
