@@ -587,7 +587,7 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     /**
      * Such a value, read of its group: Postgres reads no column that is no key, so of any of its group's rows, each equal to it,
      * by `array_agg` in no order, which reads on Postgres 14 (`any_value` came in 16). The first row's, where one is seen, is
-     * [firstRow]'s.
+     * [firstRow]'s; a `DISTINCT`'s item's, the first of its kind, [firstOfKind]'s.
      */
     override fun groupedItem(json: String) = "(array_agg($json))[1]"
 
@@ -606,6 +606,20 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     /** A `DISTINCT` of a value that may be a number keeps its rows distinct by its [exactValue], as a group does ([groupedValue]). */
     override val distinctByValue = true
+
+    override val keepsFirstOfKind = true
+
+    /**
+     * The first row's value without sorting the group or gathering its values: the least of each row's number, padded to 20 digits
+     * (a `bigint`'s 19 and a sign never needed, `ROW_NUMBER()` being positive), before its `jsonb` text, compared byte by byte
+     * (`COLLATE "C"`), so the least is the first row's, by `min()`, which parallel workers combine. The text after the number is
+     * read back as `jsonb`, which gives the value as it was: a number keeps its digits and scale, `1` as `1` and `1.0` as `1.0`. A
+     * SQL `NULL` is the empty text, which no `jsonb` value's text is (an empty string's is `""`), and is read back as `NULL`, as
+     * `min()` would pass over it. `(array_agg($json ORDER BY $first))[1]` gives the same, at 1.3 to 1.4 times the cost over a group
+     * of 100,000 rows (drivine-cypher-spec#683).
+     */
+    override fun firstOfKind(json: String, first: String) =
+        "CAST(NULLIF(substr(min(lpad(CAST($first AS text), 20, '0') || COALESCE(CAST($json AS text), '') COLLATE \"C\"), 21), '') AS jsonb)"
 
     override fun firstRow(value: String, first: String) = "(array_agg($value ORDER BY $first))[1]"
 

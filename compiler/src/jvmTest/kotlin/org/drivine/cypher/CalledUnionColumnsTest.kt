@@ -59,7 +59,8 @@ class CalledUnionColumnsTest {
     @Test
     fun `on Postgres, what a UNION in a CALL gives as json where any query builds it is compared as jsonb after`() {
         val sql = PostgresCypherCompiler("g").compile("CALL { RETURN 10 AS v UNION ALL RETURN {b: 1, a: 2} AS v } RETURN DISTINCT v").sql
-        assertTrue(Regex("""CAST\(c\d+\.c1 AS jsonb\)""").containsMatchIn(sql), sql)
+        // Of the CALL's columns, or of a WITH * that reads them, as a DISTINCT that keeps the first row of each kind numbers them first.
+        assertTrue(Regex("""CAST\([cw]\d+\.c1 AS jsonb\)""").containsMatchIn(sql), sql)
     }
 
     @Test

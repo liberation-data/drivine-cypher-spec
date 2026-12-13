@@ -58,7 +58,12 @@ class TextGroupedFirstTest {
             "UNWIND [1, 2, 1] AS x WITH x, count(*) AS c RETURN x, c",
             "MATCH (a:A) RETURN count(DISTINCT toString(a.n))",
             "MATCH (a:A) RETURN DISTINCT toString(a.n)",
-        ).forEach { cypher -> assertFalse(textGrouped(compiled(cypher)), "$cypher\n${compiled(cypher)}") }
+        ).forEach { cypher ->
+            val sql = compiled(cypher)
+            assertFalse(textGrouped(sql), "$cypher\n$sql")
+            // Nor are its rows numbered to read the first of each kind, which a key that is no number has one of (drivine-cypher-spec#683).
+            assertFalse("ROW_NUMBER()" in sql || "lpad(" in sql, "$cypher\n$sql")
+        }
     }
 
     @Test
@@ -83,9 +88,96 @@ class TextGroupedFirstTest {
     }
 
     @Test
+    fun `a DISTINCT kept by value reads each item of the first row of its kind, ordered by the rows' numbers`() {
+        // At scale Postgres sorts each group by its key alone, keeping no order of the rows equal by it: an unordered first item
+        // was any row's, 1.0 where Neo4j keeps the 1 that came first (drivine-cypher-spec#683; Oracle's is drivine-cypher-spec#721).
+        val cypher = "UNWIND [1, 1.0, 2.0, 2] AS x WITH x WITH DISTINCT x LIMIT 4 RETURN x"
+        val sql = compiled(cypher)
+        assertTrue(Regex("""CAST\(NULLIF\(substr\(min\(lpad\(CAST\(q(\d+)\.rn AS text\), 20, '0'\) \|\| COALESCE\(CAST\(q\1\.c1 AS text\), ''\) COLLATE "C"\), 21\), ''\) AS jsonb\) AS c1""").containsMatchIn(sql), sql)
+        assertFalse(Regex("""\(array_agg\(q\d+\.c1\)\)\[1\] AS c1""").containsMatchIn(sql), sql)
+        // A list that may hold one too, `[1]` before `[1.0]` (drivine-cypher-spec#587).
+        val lists = compiled("UNWIND [[1], [1.0]] AS l WITH l WITH DISTINCT l LIMIT 2 RETURN l")
+        assertTrue(Regex("""min\(lpad\(CAST\(q(\d+)\.rn AS text\), 20, '0'\) \|\| COALESCE\(CAST\(q\1\.c1 AS text\), ''\) COLLATE "C"\)""").containsMatchIn(lists), lists)
+    }
+
+    @Test
+    fun `a DISTINCT kept by value and sorted, its rows numbered as they come, reads the first row of each kind too`() {
+        // A value that may be NaN isn't grouped by its text first: its rows are numbered in no order of the DISTINCT's own, as
+        // they come, and each kind is still read of its first row (drivine-cypher-spec#683).
+        val sql = compiled("UNWIND [1, 1.0, 0.0/0.0] AS x WITH DISTINCT x ORDER BY x RETURN x")
+        assertFalse(textGrouped(sql), sql)
+        assertTrue(Regex("""CAST\(NULLIF\(substr\(min\(lpad\(CAST\(q(\d+)\.rn AS text\), 20, '0'\) \|\| COALESCE\(CAST\(q\1\.c1 AS text\), ''\) COLLATE "C"\), 21\), ''\) AS jsonb\) AS c1""").containsMatchIn(sql), sql)
+    }
+
+    @Test
+    fun `grouped by its text first, each key is read again of the first row of its kind, as the rows came`() {
+        // Grouped by their texts, 1 and 1.0 are two groups, which come in no order: each carries the number of its first row, so
+        // the one read again is the first that came, as Neo4j keeps it (drivine-cypher-spec#683).
+        val pick = Regex("""CAST\(NULLIF\(substr\(min\(lpad\(CAST\(""")
+        listOf(
+            "MATCH (a:A) WITH DISTINCT a.n AS n ORDER BY n RETURN n",
+            "MATCH (a:A) RETURN DISTINCT a.n AS n",
+            "MATCH (a:A) WITH a.n AS n, count(*) AS c RETURN n, c",
+            "MATCH (a:A) WITH a ORDER BY a.w WITH a.n AS n, sum(a.w) AS s RETURN n, s",
+        ).forEach { cypher ->
+            val sql = compiled(cypher)
+            assertTrue(textGrouped(sql), sql)
+            assertTrue(pick.containsMatchIn(sql), sql)
+            // The rows numbered as they came: in the order a WITH gave them, where one did.
+            if ("ORDER BY a.w" in cypher) assertTrue("ROW_NUMBER() OVER (ORDER BY " in sql, sql)
+            else assertTrue("ROW_NUMBER() OVER ()" in sql, sql)
+        }
+    }
+
+    @Test
+    fun `a key held first is read again of the first row too, by the number read as a SQL number, and count(DISTINCT …) alone numbers no rows`() {
+        // A list's or a map's key is held first ([heldFirst]) and still read of its first row, not of any row's.
+        val number = """CASE WHEN jsonb_typeof\((\w+)\.c\d+\) = 'number' THEN CAST\(\1\.c\d+ #>> '\{\}' AS numeric\) END"""
+        listOf("MATCH (a:A) WITH a.l AS l, count(*) AS c RETURN l, c", "MATCH (a:A) WITH {a: a.n} AS k, count(*) AS c RETURN k, c").forEach { cypher ->
+            val sql = compiled(cypher)
+            assertTrue(Regex("""CAST\(NULLIF\(substr\(min\(lpad\(CAST\($number AS text\), 20, '0'\)""").containsMatchIn(sql), sql)
+            assertFalse("(array_agg(" in sql, sql)
+        }
+        // Each group's first row's number, the least of its rows' as a SQL number, and a DISTINCT's `rn` read so of it.
+        val distinct = compiled("MATCH (a:A) RETURN DISTINCT a.n AS n")
+        assertTrue(Regex("""to_jsonb\(MIN\($number\)\) AS c\d+""").containsMatchIn(distinct), distinct)
+        assertTrue(Regex("""$number AS rn""").containsMatchIn(distinct), distinct)
+        // Counted whatever their kinds, the values are read again by no item: the rows aren't numbered.
+        listOf("MATCH (a:A) RETURN count(DISTINCT a.n)", "MATCH (a:A) WITH toString(a.g) AS k, count(DISTINCT a.n) AS c RETURN k, c").forEach { cypher ->
+            val sql = compiled(cypher)
+            assertFalse("ROW_NUMBER()" in sql || "lpad(" in sql, sql)
+        }
+    }
+
+    @Test
+    fun `Oracle and SQLite read a DISTINCT's item kept by value as before`() {
+        val cypher = "UNWIND [1, 1.0, 2.0, 2] AS x WITH x WITH DISTINCT x LIMIT 4 RETURN x"
+        // Oracle's is worked out of the group's keys (drivine-cypher-spec#721), SQLite's read as it is, beside MIN(rn).
+        val oracle = OracleCypherCompiler("g").compile(cypher, emptyMap()).sql
+        assertFalse(Regex("""KEEP \(DENSE_RANK FIRST ORDER BY q\d+\.rn\) AS c1""").containsMatchIn(oracle), oracle)
+        val sqlite = SqliteCypherCompiler("g").compile(cypher, emptyMap()).sql
+        assertTrue(Regex("""SELECT q\d+\.c1 AS c1, MIN\(q\d+\.rn\) AS o1""").containsMatchIn(sqlite), sqlite)
+    }
+
+    @Test
     fun `only Postgres groups by the text first`() {
         val cypher = "MATCH (a:A) WITH a.n AS k, count(*) AS c RETURN k, c"
         assertFalse(textGrouped(OracleCypherCompiler("g").compile(cypher).sql))
         assertFalse(textGrouped(SqliteCypherCompiler("g").compile(cypher).sql))
+    }
+
+    @Test
+    fun `a call's DISTINCT of what it imports numbers its rows with the import read from the row the call is in`() {
+        listOf(
+            "UNWIND [1, 1.0] AS r CALL (r) { WITH DISTINCT r RETURN r AS j } RETURN j",
+            "UNWIND [1, 1.0] AS r CALL (r) { RETURN DISTINCT r AS j } RETURN j",
+            "UNWIND [{a: 1}, {a: 1.0}] AS r CALL (r) { WITH DISTINCT r RETURN r.a AS j } RETURN j",
+            "UNWIND [1, 1.0] AS r CALL (r) { MATCH (a:A) WITH DISTINCT r RETURN r AS j } RETURN j",
+            "UNWIND [1, 1.0] AS r CALL (r) { MATCH (a:A) WITH r, count(*) AS c RETURN r AS j, c } RETURN j, c",
+        ).forEach { cypher ->
+            val sql = compiled(cypher)
+            assertTrue(textGrouped(sql), "$cypher\n$sql")
+            assertTrue("min(lpad(" in sql, "$cypher\n$sql")
+        }
     }
 }

@@ -35,9 +35,17 @@ class DistinctKeepsOrderTest {
      * number, on SQLite its rows numbered as they come and grouped by the items' values (drivine-cypher-spec#315), and on Oracle
      * a GROUP BY of the items' values, each worked out of its group (#547).
      */
-    private fun distinctAsBefore(compiler: Any, sql: String) = "SELECT DISTINCT" in sql ||
+    private fun distinctAsBefore(compiler: Any, sql: String) = "SELECT DISTINCT" in sql || keepsFirstOfKind(compiler, sql) ||
         compiler is SqliteCypherCompiler && "ROW_NUMBER() OVER (" in sql && Regex("""GROUP BY CASE WHEN json_type\(q\d+\.c1\) IN \('integer', 'real'\)""").containsMatchIn(sql) ||
         compiler is OracleCypherCompiler && "ROW_NUMBER" !in sql && Regex("""COALESCE\(CASE WHEN .* IS NULL THEN .* END, CASE WHEN .* IS NOT NULL THEN CASE WHEN MIN\(""").containsMatchIn(sql)
+
+    /**
+     * Whether [sql], on Postgres, keeps each value distinct of the first row of its kind as the rows came, though their order is
+     * not seen: its rows numbered as they come, grouped by their text and then by their values, each read of the group's first row
+     * (drivine-cypher-spec#683), not numbered again in an order of the DISTINCT's own.
+     */
+    private fun keepsFirstOfKind(compiler: Any, sql: String) = compiler is PostgresCypherCompiler &&
+        Regex("""min\(lpad\(CAST\(q\d+\.rn AS text\), 20, '0'\)""").containsMatchIn(sql) && !Regex("""ROW_NUMBER\(\) OVER \([^)]*\) AS rn""").containsMatchIn(sql)
 
     /** Scrambled: 2,000 rows in an order no key sorts, so a store that hashes or sorts the distinct rows gives others. */
     private val ordered = "UNWIND range(1, 2000) AS i WITH i ORDER BY (i * 7919) % 2000"
@@ -137,7 +145,7 @@ class DistinctKeepsOrderTest {
             compilers.forEach { compiler ->
                 val sql = compiler.compile(cypher).sql
                 if (compiler is SqliteCypherCompiler && "ORDER BY k" in cypher) assertFalse(Regex("""ORDER BY p\d+\.o1""").containsMatchIn(sql), sql)
-                else assertFalse(numbered(sql), "${compiler::class.simpleName}: $cypher\n$sql")
+                else assertFalse(numbered(sql) && !keepsFirstOfKind(compiler, sql), "${compiler::class.simpleName}: $cypher\n$sql")
                 assertTrue(distinctAsBefore(compiler, sql), "${compiler::class.simpleName}: $cypher\n$sql")
             }
         }
@@ -163,7 +171,7 @@ class DistinctKeepsOrderTest {
         ).forEach { cypher ->
             compilers.forEach { compiler ->
                 val sql = compiler.compile(cypher).sql
-                assertFalse(numbered(sql), "${compiler::class.simpleName}: $cypher\n$sql")
+                assertFalse(numbered(sql) && !keepsFirstOfKind(compiler, sql), "${compiler::class.simpleName}: $cypher\n$sql")
                 assertTrue(distinctAsBefore(compiler, sql), "${compiler::class.simpleName}: $cypher\n$sql")
             }
         }

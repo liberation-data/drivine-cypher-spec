@@ -7099,6 +7099,18 @@ cases:
         note: "collect(DISTINCT …) in a group"
         only: [neo4j, postgres, sqlite]
         rows: [[2, 2]]
+      - cypher: "UNWIND [1.0, 1, 2, 2.0] AS x WITH DISTINCT x ORDER BY x RETURN toString(x)"
+        note: "A DISTINCT whose rows' order isn't seen keeps the first row of each kind too, 1.0 before 1 and 2 before 2.0"
+        only: [neo4j, postgres, sqlite]
+        rows: ["1.0", "2"]
+      - cypher: "UNWIND [1.0, 1, 2, 2.0] AS x WITH x, count(*) AS c RETURN toString(x) AS t, c ORDER BY t"
+        note: "A group keyed by a number is the first row's kind, as Neo4j keeps it"
+        only: [neo4j, postgres, sqlite]
+        rows: [["1.0", 2], ["2", 2]]
+      - cypher: "UNWIND [1, 1.0, 2.0, 2] AS x WITH x WITH DISTINCT x LIMIT 4 RETURN toString(x)"
+        note: "A DISTINCT keeps the first row of each kind, 1 before 1.0 and 2.0 before 2 (Oracle may give the other: drivine-cypher-spec#721)"
+        only: [neo4j, postgres, sqlite]
+        rows: ["1", "2.0"]
       - cypher: "MATCH (a:CyWrite683) WITH DISTINCT a.n AS n RETURN count(*)"
         note: "DISTINCT of a number"
         rows: [2]
