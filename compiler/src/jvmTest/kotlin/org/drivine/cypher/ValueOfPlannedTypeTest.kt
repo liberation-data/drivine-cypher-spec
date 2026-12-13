@@ -132,11 +132,10 @@ class ValueOfPlannedTypeTest {
     @Test
     fun `a temporal value and a number taken away are refused`() {
         // Neo4j refuses each as it plans the statement, over no rows and with EXPLAIN too (22NB1, "expected to be DURATION but
-        // was 'INTEGER'", or of a number first "expected to be FLOAT or INTEGER but was 'DATE'"; 22N27 of an integer given).
+        // was 'INTEGER'", or of a number first "expected to be FLOAT or INTEGER but was 'DURATION'"; 22N27 of an integer given).
         assertRefused(
             "- of a date takes a duration, not a number, as in Neo4j.",
             "RETURN date() - 1 AS r",
-            "RETURN 1 - date() AS r",
             "MATCH (n:Nope) RETURN date() - size(n.l) AS r",
             "MATCH (n:T) RETURN date() - count(*) AS r",
             "MATCH (n:T) RETURN date() - toInteger(n.vs) AS r",
@@ -159,6 +158,10 @@ class ValueOfPlannedTypeTest {
             "RETURN duration('P1D') - date() AS r",
             "MATCH (n:Nope) RETURN n.vn - date() AS r",
             "MATCH (n:Nope) RETURN \$f - date() AS r",
+            // From a number too, which Neo4j names as the date taken away ("expected to be FLOAT or INTEGER but was 'DATE'"), not
+            // as a date that takes a duration, as no duration taken from it would compile either.
+            "RETURN 1 - date() AS r",
+            "MATCH (n:Nope) RETURN \$i - date() AS r",
         )
         assertRefused("- takes a number or a duration to take away, not a datetime, as in Neo4j.", "RETURN datetime() - datetime() AS r")
         // A text, a truth value, a list or a map before it keeps the compiler's own message, which names that side (#420).

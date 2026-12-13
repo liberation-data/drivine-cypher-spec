@@ -159,10 +159,8 @@ cases:
         cypher: "MATCH (n:Nothing) RETURN date() + $i"
         parameters: {i: 1}
         error: "+ of a date takes a duration, a text or a list, not a number, as in Neo4j."
-      - note: "A temporal value and a number Neo4j types as one in -, either side, Neo4j 2026.10 refuses when it plans the statement, over no rows and with EXPLAIN too (22NB1, \"Type mismatch: expected to be DURATION but was 'INTEGER'\", or of a number first \"expected to be FLOAT or INTEGER but was 'DATE'\"), where the SQL stores compiled it (#715, measured). A property or a parameter given a float taken from a temporal value, date() - n.vn, it fails only as the row reaches it."
+      - note: "A temporal value and a number Neo4j types as one in -, either side, Neo4j 2026.10 refuses when it plans the statement, over no rows and with EXPLAIN too (22NB1, \"Type mismatch: expected to be DURATION but was 'INTEGER'\", or of a number first \"expected to be FLOAT or INTEGER but was 'DURATION'\"), where the SQL stores compiled it (#715, measured). A property or a parameter given a float taken from a temporal value, date() - n.vn, it fails only as the row reaches it."
         cypher: "RETURN date() - 1"
-        error: "- of a date takes a duration, not a number, as in Neo4j."
-      - cypher: "RETURN 1 - date()"
         error: "- of a date takes a duration, not a number, as in Neo4j."
       - cypher: "MATCH (n) RETURN date() - size(n.l)"
         error: "- of a date takes a duration, not a number, as in Neo4j."
@@ -174,8 +172,10 @@ cases:
         cypher: "MATCH (n:Nothing) RETURN date() - $i"
         parameters: {i: 1}
         error: "- of a date takes a duration, not a number, as in Neo4j."
-      - note: "A temporal value other than a duration taken away, from any value, a property too, Neo4j 2026.10 refuses when it plans the statement, over no rows too (22NB1, \"Type mismatch: expected to be FLOAT, INTEGER or DURATION but was 'DATE'\", or of two \"expected to be DURATION but was 'DATE'\") (#715, measured)."
+      - note: "A temporal value other than a duration taken away, from any value, a property too, Neo4j 2026.10 refuses when it plans the statement, over no rows too (22NB1, \"Type mismatch: expected to be FLOAT, INTEGER or DURATION but was 'DATE'\", or of two \"expected to be DURATION but was 'DATE'\", or from a number \"expected to be FLOAT or INTEGER but was 'DATE'\") (#715, measured)."
         cypher: "RETURN date() - date()"
+        error: "- takes a number or a duration to take away, not a date, as in Neo4j."
+      - cypher: "RETURN 1 - date()"
         error: "- takes a number or a duration to take away, not a date, as in Neo4j."
       - cypher: "MATCH (n:Nothing) RETURN n.x - date()"
         error: "- takes a number or a duration to take away, not a date, as in Neo4j."

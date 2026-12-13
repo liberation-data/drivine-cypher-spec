@@ -1282,8 +1282,8 @@ internal class VariableKinds(
 
     /**
      * Refuses [binary], a `+` or a `-` of [left] and [right], where a side is a temporal value and the other a number Neo4j types
-     * as one, `date() + 1`, `1 + date()`, `date() - size(n.l)`, `date() - count(*)`, `date() + ${'$'}i` of an integer or
-     * `duration('P1D') - 1.5`, as Neo4j refuses it when it plans the statement, over no rows and with EXPLAIN too (22NB1,
+     * as one, `date() + 1`, `1 + date()`, `date() - size(n.l)`, `date() - count(*)`, `date() + ${'$'}i` of an integer,
+     * `duration('P1D') - 1.5` or `1 - duration('P1D')` (a date taken from a number is [subtracted]'s), as Neo4j refuses it when it plans the statement, over no rows and with EXPLAIN too (22NB1,
      * "expected to be STRING, DURATION or LIST but was 'INTEGER'", "expected to be DURATION but was 'INTEGER'", or 22N27 of an
      * integer given), where the SQL stores compiled it; before a function of it, as Neo4j names the operator in `abs(date() + 1)`.
      * A value Neo4j types as any value, `date() + n.vn`, `date() - ${'$'}f` of a float or a `CASE` of a number and a text in a
@@ -1304,17 +1304,20 @@ internal class VariableKinds(
      * Refuses [difference], a `-`, of a temporal value and a number ([temporalBesideNumber]), and of a temporal value other than
      * a duration taken away from any value, `date() - date()`, `duration('P1D') - date()`, `n.vn - date()` or `${'$'}f - date()`,
      * as Neo4j refuses each when it plans the statement, over no rows too (22NB1, "expected to be FLOAT, INTEGER or DURATION but
-     * was 'DATE'"), where the SQL stores compiled it (#715, measured on Neo4j 2026.10): after the compiler's own test, which names
-     * a text, a truth value, a list or a map on the left, `'a' - date()` ([deferred]). A property or a float given taken from a
-     * temporal value, `date() - n.vn`, Neo4j fails only as a row reads it, and is compiled as before.
+     * was 'DATE'", or of a number "expected to be FLOAT or INTEGER but was 'DATE'"), where the SQL stores compiled it (#715,
+     * measured on Neo4j 2026.10): from a number, `1 - date()`, as it is taken away, not as [temporalBesideNumber] names a date
+     * beside a number, which would have a duration taken from it; else after the compiler's own test, which names a text, a
+     * truth value, a list or a map on the left, `'a' - date()` ([deferred]). A property or a float given taken from a temporal
+     * value, `date() - n.vn`, Neo4j fails only as a row reads it, and is compiled as before.
      */
     private fun subtracted(difference: Expression.Binary, scope: Scope) {
         val left = planned(difference.left, scope)
         val right = planned(difference.right, scope)
+        val takenAway = right?.takeIf { it.type.temporal != null && it.type != Type.DURATION }
+            ?.let { CompilerException("- takes a number or a duration to take away, not ${nounOf(it)}, as in Neo4j.") }
+        if (takenAway != null && left?.type == Type.NUMBER) throw takenAway
         temporalBesideNumber(difference, left, right)
-        right?.takeIf { it.type.temporal != null && it.type != Type.DURATION }?.let {
-            defer(CompilerException("- takes a number or a duration to take away, not ${nounOf(it)}, as in Neo4j."))
-        }
+        takenAway?.let(::defer)
     }
 
     /**
@@ -1326,7 +1329,8 @@ internal class VariableKinds(
      * `CASE WHEN c THEN n ELSE 1 END + properties(n)` (measured). A map written beside one is refused by the compiler's own
      * test (liberation-data/drivine-cypher-spec#341), which names a number's kind, so this is thrown after it ([deferred]). A
      * value Neo4j types as any value, `properties(n) + n.vn`, is compiled as before: Neo4j fails it as it runs. So are,
-     * unmeasured, a path and a point, and a union that may be one of them.
+     * unmeasured, a path and a point, and a union that may be one of them. A temporal value beside a number is refused first
+     * ([temporalBesideNumber]).
      */
     private fun summed(sum: Expression.Binary, scope: Scope) {
         val left = planned(sum.left, scope)
