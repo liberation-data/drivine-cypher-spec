@@ -50,6 +50,12 @@ class ValueOfPlannedTypeTest {
             "MATCH p = (n:T)-->() RETURN size(p) AS r",
             "MATCH p = (n:T)-->() RETURN size(head([p])) AS r",
         )
+        // One that may be a path or a point (22N27 of 'ANY', measured) names neither length() nor anything else.
+        assertRefused(
+            "size() takes a list or a text, not a path or a point, as in Neo4j.",
+            "MATCH p = (n:T)-->() RETURN size(CASE WHEN n.vn > 1 THEN p ELSE point({x: 1, y: 1}) END) AS r",
+            "MATCH p = (n:T)-->() RETURN size(CASE WHEN n.vn > 1 THEN head([p]) ELSE point({x: 1, y: 1}) END) AS r",
+        )
         assertRefused("size() takes a list or a text, not a map or a number, as in Neo4j.", "MATCH (n:T) RETURN size(CASE WHEN n.vn > 1 THEN {a: 1} ELSE 1 END) AS r")
         assertRefused("size() takes a list or a text, not a truth value, as in Neo4j.", "MATCH (n:T) RETURN size(n.vn > 1) AS r", "RETURN size(\$b) AS r")
         // A parameter given an integer, a truth value or a map Neo4j refuses when it plans the statement, over no rows too (22N27).
@@ -113,6 +119,8 @@ class ValueOfPlannedTypeTest {
             "MATCH (n:T) RETURN abs(date() + count(*)) AS r",
             "RETURN abs(date() + 1) AS r",
             "RETURN abs(date() + \$i) AS r",
+            // Within a list comprehension too (measured).
+            "MATCH (n:Nope) RETURN [x IN [1] | date() + x] AS r",
         )
         assertRefused("+ of a time takes a duration, a text or a list, not a number, as in Neo4j.", "RETURN time() + 1 AS r")
         assertRefused("+ of a local time takes a duration, a text or a list, not a number, as in Neo4j.", "RETURN localtime() + 1 AS r")
@@ -130,6 +138,8 @@ class ValueOfPlannedTypeTest {
         compiles(
             "MATCH (n:Nope) RETURN datetime() + n.vn, n.vn + date(), date() + \$f AS r",
             "MATCH (n:Nope) RETURN date() + CASE WHEN n.vn > 1 THEN 1 ELSE 'a' END AS r",
+            // The other way round it runs, giving a text of the date, `a2026-12-13` (measured).
+            "MATCH (n:T) RETURN CASE WHEN n.vn > 1 THEN 'a' ELSE 1 END + date() AS r",
             "MATCH (n:T) RETURN duration('P1D') * 2, 2 * duration('P1D'), duration('P1D') * size(n.l), duration('P1D') / 2, date() + duration('P1D') AS r",
         )
         // abs() of a sum with a float given is refused for abs(), as Neo4j refuses it ('ANY', #714).
@@ -151,6 +161,8 @@ class ValueOfPlannedTypeTest {
             "WITH date() AS d RETURN d - 1 AS r",
             "MATCH (n:T) SET n.z = date() - 1 RETURN n.z AS r",
             "RETURN abs(date() - 1) AS r",
+            // Within a list comprehension too (measured).
+            "MATCH (n:Nope) RETURN [x IN [1] | date() - x] AS r",
         )
         assertRefused("- of a local time takes a duration, not a number, as in Neo4j.", "RETURN localtime() - 1 AS r")
         assertRefused("- of a time takes a duration, not a number, as in Neo4j.", "RETURN time() - 1 AS r")
@@ -169,6 +181,9 @@ class ValueOfPlannedTypeTest {
             // as a date that takes a duration, as no duration taken from it would compile either.
             "RETURN 1 - date() AS r",
             "MATCH (n:Nope) RETURN \$i - date() AS r",
+            // From a CASE of a number and a text too, which Neo4j names as from a number (measured).
+            "MATCH (n:Nope) RETURN CASE WHEN n.vn > 1 THEN 1 ELSE 'a' END - date() AS r",
+            "MATCH (n:T) RETURN CASE WHEN n.vn > 1 THEN 'a' ELSE 1 END - date() AS r",
         )
         assertRefused("- takes a number or a duration to take away, not a datetime, as in Neo4j.", "RETURN datetime() - datetime() AS r")
         // A text, a truth value, a list or a map before it keeps the compiler's own message, which names that side (#420).
@@ -276,6 +291,7 @@ class ValueOfPlannedTypeTest {
             "MATCH p = (n:T)-->() RETURN 1 IN CASE WHEN n.vn > 1 THEN 1 ELSE p END AS r",
             "MATCH p = (n:T)-->() RETURN 1 IN CASE WHEN n.vn > 1 THEN 'a' ELSE p END AS r",
         )
+        assertRefused("A list comprehension takes a list, not a text or a number, as in Neo4j.", "MATCH (n:Nope) RETURN [x IN CASE WHEN n.vn > 1 THEN 'a' ELSE 1 END | x] AS r")
         assertRefused("A list comprehension takes a list, not a map or a number, as in Neo4j.", "MATCH (n:T) RETURN [x IN CASE WHEN n.vn > 1 THEN {a: 1} ELSE 1 END | x] AS r")
         assertRefused("head() takes a list, not a map or a number, as in Neo4j.", "MATCH (n:T) RETURN head(CASE WHEN n.vn > 1 THEN {a: 1} ELSE 1 END) AS r")
         // abs() takes one, as it may be a number (#607, #632), and Neo4j runs each; a sum with one it fails only as the row reaches it.
