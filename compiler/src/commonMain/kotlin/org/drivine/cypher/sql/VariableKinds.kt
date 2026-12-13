@@ -1293,6 +1293,16 @@ internal class VariableKinds(
     private fun summed(sum: Expression.Binary, scope: Scope) {
         val left = planned(sum.left, scope)
         val right = planned(sum.right, scope)
+        // A temporal value beside a number Neo4j types as one, `date() + 1`, `1 + date()`, `date() + size(n.l)`, `date() + count(*)`,
+        // `date() + ${'$'}i` of an integer or `duration('P1D') + 1.5`, is refused as Neo4j refuses it when it plans the statement,
+        // over no rows and with EXPLAIN too (22NB1, "expected to be STRING, DURATION or LIST but was 'INTEGER'", or 22N27 of an
+        // integer given), where the SQL stores compiled it; before a function of it, as Neo4j names the + in `abs(date() + 1)`. A
+        // value Neo4j types as any value, `date() + n.vn`, `date() + ${'$'}f` of a float or a `CASE` of a number and a text, it
+        // fails only as a row reads it, and is compiled as before (#715, measured on Neo4j 2026.10).
+        listOf(left to right, right to left).firstOrNull { (side, other) -> side?.type?.temporal != null && other?.type == Type.NUMBER }?.let { (side, other) ->
+            val takes = if (side!!.type == Type.DURATION) "a temporal value" else "a duration"
+            throw CompilerException("+ of ${nounOf(side)} takes $takes, a text or a list, not ${nounOf(other!!)}, as in Neo4j.")
+        }
         // A path and a point are left as before, and so is a union with any value not refused alone.
         fun refused(other: Planned?): Boolean = other != null && when (other.type) {
             Type.UNION -> other.union.all { refused(Planned(it)) }

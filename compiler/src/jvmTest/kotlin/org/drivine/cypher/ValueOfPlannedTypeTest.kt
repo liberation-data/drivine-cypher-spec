@@ -21,7 +21,7 @@ class ValueOfPlannedTypeTest {
 
     private val compilers = listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g"))
 
-    private val parameters = mapOf("m" to mapOf("a" to 1L), "l" to listOf(1L), "f" to 1.5, "i" to 1L, "b" to true)
+    private val parameters = mapOf("m" to mapOf("a" to 1L), "l" to listOf(1L), "f" to 1.5, "i" to 1L, "b" to true, "d" to java.time.LocalDate.of(2024, 1, 1))
 
     private fun refused(cypher: String): String = compilers.map { compiler ->
         assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher, parameters) }.message!!
@@ -79,16 +79,54 @@ class ValueOfPlannedTypeTest {
     }
 
     @Test
-    fun `a temporal value added to a number is no number`() {
-        // Neo4j refuses each as it plans the statement (22NB1, "expected to be STRING, DURATION or LIST but was 'INTEGER'"), as
-        // it does a temporal value added to a value of any type, which the compiler types alike (#632).
+    fun `a temporal value added to a number is refused`() {
+        // Neo4j refuses each as it plans the statement, over no rows and with EXPLAIN too (22NB1, "expected to be STRING,
+        // DURATION or LIST but was 'INTEGER'", or 'FLOAT', or of a number first "expected to be FLOAT, INTEGER, STRING or LIST
+        // but was 'DATE'"; 22N27 of an integer given, "Invalid input 'INTEGER' for parameter: i").
         assertRefused(
-            "abs() takes a number, not a date, a text or a list, as in Neo4j.",
+            "+ of a date takes a duration, a text or a list, not a number, as in Neo4j.",
+            "RETURN date() + 1 AS r",
+            "MATCH (n:Nope) RETURN date() + 1.5 AS r",
+            "RETURN 1 + date() AS r",
+            "MATCH (n:T) RETURN date() + size(n.l) AS r",
+            "MATCH (n:T) RETURN date() + count(*) AS r",
+            "MATCH (n:T) RETURN date() + COUNT { MATCH (m:T) } AS r",
+            "MATCH (n:T) RETURN date() + toInteger(n.vs) AS r",
+            "MATCH (n:T) RETURN date() + abs(n.vn) AS r",
+            "RETURN date() + round(1.5) AS r",
+            "RETURN date() + (1 + 2) AS r",
+            "RETURN date() + -1 AS r",
+            "MATCH (n:Nope) RETURN date() + \$i AS r",
+            "RETURN \$i + date() AS r",
+            "RETURN \$d + 1 AS r",
+            "WITH date() AS d RETURN d + 1 AS r",
+            "MATCH (n:T) SET n.z = date() + 1 RETURN n.z AS r",
+            // Neo4j names the + first, as here, though not of an integer given, where it names abs()'s 'ANY' (refused either way).
             "MATCH (n:T) RETURN abs(date() + size(n.l)) AS r",
             "MATCH (n:T) RETURN abs(date() + count(*)) AS r",
             "RETURN abs(date() + 1) AS r",
+            "RETURN abs(date() + \$i) AS r",
         )
-        assertRefused("abs() takes a number, not a duration, a text or a list, as in Neo4j.", "MATCH (n:T) RETURN abs(duration('P1D') + size(n.l)) AS r")
+        assertRefused("+ of a time takes a duration, a text or a list, not a number, as in Neo4j.", "RETURN time() + 1 AS r")
+        assertRefused("+ of a local time takes a duration, a text or a list, not a number, as in Neo4j.", "RETURN localtime() + 1 AS r")
+        assertRefused("+ of a datetime takes a duration, a text or a list, not a number, as in Neo4j.", "RETURN datetime() + 1 AS r")
+        assertRefused("+ of a local datetime takes a duration, a text or a list, not a number, as in Neo4j.", "RETURN localdatetime() + 1 AS r")
+        assertRefused(
+            "+ of a duration takes a temporal value, a text or a list, not a number, as in Neo4j.",
+            "RETURN duration('P1D') + 1 AS r",
+            "RETURN duration('P1D') + 1.5 AS r",
+            "MATCH (n:T) RETURN duration('P1D') + size(n.l) AS r",
+            "MATCH (n:T) RETURN abs(duration('P1D') + size(n.l)) AS r",
+        )
+        // A value Neo4j types as any value it fails only as a row reads it, and runs over no rows: a property, a parameter given a
+        // float, a CASE of a number and a text. A duration times or divided by a number, and a temporal value plus a duration, it runs.
+        compiles(
+            "MATCH (n:Nope) RETURN datetime() + n.vn, n.vn + date(), date() + \$f AS r",
+            "MATCH (n:Nope) RETURN date() + CASE WHEN n.vn > 1 THEN 1 ELSE 'a' END AS r",
+            "MATCH (n:T) RETURN duration('P1D') * 2, 2 * duration('P1D'), duration('P1D') * size(n.l), duration('P1D') / 2, date() + duration('P1D') AS r",
+        )
+        // abs() of a sum with a float given is refused for abs(), as Neo4j refuses it ('ANY', #714).
+        assertRefused("abs() takes a number, not a date, a text or a list, as in Neo4j.", "MATCH (n:Nope) RETURN abs(date() + \$f) AS r")
     }
 
     @Test
