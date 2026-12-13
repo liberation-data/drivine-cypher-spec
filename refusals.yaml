@@ -5564,3 +5564,13 @@ cases:
         error: "A time has no field year, as in Neo4j."
       - cypher: "WITH localdatetime('2024-01-01T00:00') AS x WITH x AS y RETURN y.epochMillis"
         error: "A local datetime has no field epochMillis, as in Neo4j."
+
+  - name: "A node or a relationship beside a map in +"
+    description: "+ of a node or a relationship takes a list, as Neo4j refuses a map beside one when it plans the statement (Type mismatch: expected List<T> but was Map). Compiler 0.61.0 and before gave null (#681)."
+    steps:
+      - cypher: "MATCH (n) RETURN n + {b: 2}"
+        error: "+ of a node takes a list, not a map, as in Neo4j."
+      - cypher: "MATCH (n) RETURN properties(n) + n"
+        error: "+ of a node takes a list, not a map, as in Neo4j."
+      - cypher: "MATCH ()-[r]->() RETURN r + {b: 2}"
+        error: "+ of a relationship takes a list, not a map, as in Neo4j."
