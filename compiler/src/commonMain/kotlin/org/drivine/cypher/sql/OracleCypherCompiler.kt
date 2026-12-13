@@ -267,6 +267,13 @@ class OracleCypherCompiler(
     /** A CLOB that [texts] gives its body is null where it is empty, as a `VARCHAR2` is, and as Oracle's empty text is. */
     override fun scalar(sql: String) = if (long) "JSON_SCALAR(CASE WHEN LENGTH($sql) > 0 THEN $sql END)" else "JSON_SCALAR($sql)"
 
+    /**
+     * One `DECODE` of the kind, not an `IN` list: in a key a statement groups and sorts by, as `me.born + you.born + count(*)`'s,
+     * Oracle 23's `IN` of [typeOf] at each `+` ran out of PGA (ORA-04036), where one comparison did not (#665). A null
+     * [typeOf] gives false, not null, which a test of a condition reads alike.
+     */
+    override fun typeIn(json: String, kinds: List<String>) = "DECODE(${typeOf(json)}, ${kinds.joinToString { "'$it', 1" }}, 0) = 1"
+
     /** A floating-point number is a number, as JSON has it. */
     override fun typeOf(json: String) = shared(json) { (x) -> "DECODE(${kind(x)}, 'double', 'number', 'float', 'number', ${kind(x)})" }
 
