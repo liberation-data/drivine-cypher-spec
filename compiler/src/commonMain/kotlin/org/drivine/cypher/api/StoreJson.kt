@@ -32,11 +32,12 @@ import org.drivine.schema.made
  *   - `engine`, the store as a stamp names it ([StoreStamp.engine]), and `layout`, the layout a stamp of it records
  *     ([StoreLayout.current]);
  *   - on a SQL store, `ddl`, the statements that make the graph's tables, indexes and functions, in order; `ensuring`, the
- *     block that makes them only where the store's version is not the module's (null on SQLite, whose `ddl` is all
+ *     block that makes them only where the store's version is not the module's, and on Postgres then the function of
+ *     failure where the session finds none (`PostgresDdl.fail`, not in `ddl`) (null on SQLite, whose `ddl` is all
  *     `IF NOT EXISTS`); and on Oracle, `functions`, each function's own statement, and `versions`, each function's
  *     `-- drivine:<hash>` by name, which `ensuring` reads to make again a function of another version; and `storedFunctions`, `{"probes": {…}, "noFunction": […]}`:
  *     in `probes`, the statement that finds whether the session may call the functions each compiler flag names, by the
- *     flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`); in `functions`, for each flag, each function
+ *     flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`, `failStored`); in `functions`, for each flag, each function
  *     it gates by its name and a statement that calls that one alone, so a library names the one a session may not call; and
  *     in `noFunction`, the error numbers a probe fails with where it finds none
  *     ([OracleFunctionProbes]); and on Oracle, `session`, the statements each connection runs once as it opens, so text is

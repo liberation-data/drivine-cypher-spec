@@ -1101,11 +1101,25 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     override fun failed(failure: String) = "to_jsonb($failure)"
 
     /**
+     * Whether a failure ([failure], [failureOf]) calls the function the store keeps beside the graph's tables,
+     * [FailFunction.name], whose error's text is the message alone, in place of casting the message to a whole number:
+     * `GraphOptions.failStored`, false where it is not set, as before (drivine-cypher-spec#400, #706). Set before [compile].
+     */
+    var failStored: Boolean = false
+
+    /** The function [failStored] calls. */
+    private val storedFail = FailFunction.name(graph)
+
+    /**
      * A text that is no whole number, cast to one: Postgres fails with the text in its message. Joined by `concat`, which
      * is stable, not immutable, so the planner does not work out a failure of constants alone before any row, as it
-     * works out an immutable `||` and cast in a branch of a CASE no row takes: `round(1.5, -2)` over no rows.
+     * works out an immutable `||` and cast in a branch of a CASE no row takes: `round(1.5, -2)` over no rows. With
+     * [failStored], the text is given to the store's function, which fails with it alone, and is volatile, so Postgres works
+     * it out only where a row takes its branch ([FailFunction.postgres]).
      */
-    override fun failure(message: String, value: String) = "CAST(concat(${literal("$message ")}, $value) AS integer)"
+    override fun failure(message: String, value: String) =
+        if (failStored) "$storedFail(concat(${literal("$message ")}, $value))"
+        else "CAST(concat(${literal("$message ")}, $value) AS integer)"
 
     /**
      * [failure] with an empty text read out of [of] beside it: `concat` keeps an `IF` or a `CASE` from working out a failure
@@ -1113,9 +1127,13 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
      * branch of a `CASE` whose test it can't: a relationship's properties matched against `1 / n.i` failed every row, in a
      * `MERGE` and an `OPTIONAL MATCH`, where no truth value was read (drivine-cypher-spec#399). Read out of the row, it is not
      * a constant, so it is worked out only where a row takes its branch; it is no volatile function, which would keep the
-     * comparison from an index.
+     * comparison from an index. With [failStored], the store's function, which is volatile, is never worked out of constants,
+     * so it is called as [failure] calls it, reading nothing of [of]; being volatile, it keeps a comparison that holds it
+     * from an index, the cost of the message the host asked for.
      */
-    override fun failureOf(message: String, text: String, of: String) = "CAST(concat(${literal("$message ")}, $text, left(CAST($of AS text), 0)) AS integer)"
+    override fun failureOf(message: String, text: String, of: String) =
+        if (failStored) "$storedFail(concat(${literal("$message ")}, $text))"
+        else "CAST(concat(${literal("$message ")}, $text, left(CAST($of AS text), 0)) AS integer)"
 
     override fun raise(message: String) = "RAISE EXCEPTION USING MESSAGE = ${literal(message)};"
 

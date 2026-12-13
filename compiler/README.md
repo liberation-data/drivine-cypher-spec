@@ -537,6 +537,33 @@ one, `{"$numberDouble": 2}`. A statement that writes, one compiled typed, and ev
 compiled alike either way. With `oracleReencodeJson` too, the value encoded again is the one serialized. A host on
 node-oracledb sets it; drivine4j's JDBC keeps a number's digits, and leaves it false.
 
+### A refusal as a statement runs
+
+Some statements are refused only as a row reaches the refusal: temporal arithmetic of kinds Cypher has none of, `date()` of
+a number, a key of a list, a read of a node the statement deleted, `keys()` of a value only the row tells is a number
+(#706). By default Postgres and Oracle raise such a refusal by casting its message to a number. Postgres's error then reads
+`invalid input syntax for type integer: "<message> …"`, and Oracle's `ORA-01722` names only the first character it couldn't
+convert, so the message is lost (#400). SQLite's host function `FAIL` gives the message alone.
+
+A host that sets `"failStored": true` in `graph` (`GraphOptions.failStored` in Kotlin) has such a refusal call the
+function the store keeps for it, `<graph>_fail('<message> ' || …)` (`FailFunction`):
+
+- On Postgres, `<graph>_fail(p text) RETURNS integer`, PL/pgSQL, `RAISE EXCEPTION '%', p USING ERRCODE = '22000'`, so
+  the error's text is the message alone. It is `VOLATILE`: Postgres works out an immutable function of constants as it
+  plans, and a stable one as it estimates a comparison, which would fail a statement over a row it never reaches (#399,
+  #453). Being volatile, it keeps a comparison that holds it from an index.
+- On Oracle, `<graph>_fail(p VARCHAR2) RETURN NUMBER`, `RAISE_APPLICATION_ERROR(-20419, SUBSTRB(p, 1, 2000))`: the error
+  reads `ORA-20419: <message>`, then Oracle's `ORA-06512` lines. `RAISE_APPLICATION_ERROR` takes at most 2048 bytes, so
+  a longer message is cut to 2000.
+
+Each gives null of null, so a session finds whether it may call it by calling it: on Oracle, `storedFunctions`' probe
+`failStored`, and a statement that calls it says `"fail": true` in its `storedFunctions`, so a host whose session may not
+call it compiles again without the flag, as for the others. The function is optional, and the cast stays the fallback: it
+fails the same statements at the same rows. It adds to the store layout, which stays at `drivine:18`: Oracle's `ensuring`
+makes it where it is missing, as it does each function of another version, and Postgres's makes it after the version's
+DDL, where the session finds none, so a store made before gains it when it is next ensured. A user who may not make a
+function leaves it unmade. Without the flag, every statement compiles as before, byte for byte, on every store.
+
 ### The parser's caches
 
 ANTLR keeps what it learns of the grammar as it parses, its DFA states and the prediction contexts they share, for the
@@ -670,15 +697,17 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
   store, its graph. Its answer:
   - `engine`, the store as a stamp names it, and `layout`, the layout a stamp of it records;
   - on a SQL store, `ddl`, the statements that make the graph's tables, indexes and functions, and `ensuring`, the block
-    that makes them where the store's version is not the module's (null on SQLite);
+    that makes them where the store's version is not the module's, and on Postgres then `<graph>_fail` where the session
+    finds none, which `ddl` doesn't hold (null on SQLite; see [A refusal as a statement runs](#a-refusal-as-a-statement-runs));
   - on Oracle, `functions` and `versions` (each function's `-- drivine:<hash>`), and `storedFunctions`, `{"probes": {…}, "functions": {…}, "noFunction": […]}`:
-    in `probes`, by each compiler flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`), the statement
+    in `probes`, by each compiler flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`, `failStored`), the statement
     that finds whether the session may call the functions the flag names (`nullsEqualStored`'s calls `<graph>_nulls_equal`
     and `<graph>_text_float`, which `toFloat()` reads a text by on the same flag, drivine4j#696; `temporalArithmeticStored`'s calls the function of
-    temporal arithmetic and `<graph>_list_text`, which `toString()` of a list of open kind calls on the same flag, #346); in `functions`, by the same flag's name, each function it gates by its name and the
+    temporal arithmetic and `<graph>_list_text`, which `toString()` of a list of open kind calls on the same flag, #346;
+    `failStored`'s calls `<graph>_fail(NULL)`, which gives null, #400); in `functions`, by the same flag's name, each function it gates by its name and the
     statement that calls that one alone, so a library whose flag's probe fails names the function the session may not call; and in `noFunction`, the Oracle error numbers that
     mean it may not (904, 942, 1031, 6575).
-    A library compiles with every flag it may call (drivine4j#808, #811); and `session`, the statements a library runs once
+    A library compiles with every flag it may call (drivine4j#808, #811), and `failStored` only where it opts in; and `session`, the statements a library runs once
     on each connection as it opens it, before any other, so text is compared and sorted by its code points whatever the
     session's `NLS_COMP` and `NLS_SORT` (`["ALTER SESSION SET NLS_COMP = BINARY NLS_SORT = BINARY"]`, #372); and
     `labelled`, the query that lists the graph's labelled indexes, one JSON row each of `kind`, `label` and `properties`,

@@ -1,6 +1,7 @@
 package org.drivine.cypher.store.ddl
 
 import org.drivine.cypher.sql.PostgresCypherCompiler
+import org.drivine.cypher.sql.FailFunction
 import org.drivine.cypher.sql.TemporalArithmeticFunction
 import org.drivine.DrivineInternalApi
 import org.drivine.cypher.sql.Temporals.Companion.NANOS
@@ -392,6 +393,8 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * replaced. The block takes a lock of its own for the graph first, so two processes that each find the store missing
      * make it one after the other, and the second, looking again once it has the lock, makes nothing. Postgres runs a
      * block's schema statements in its transaction, so the store is made whole or not at all. Made where it is first read, as [ddl] is.
+     *
+     * Then, whatever the version, [fail] is made where the session finds none ([failing]).
      */
     val ensuring: String by lazy { """
         DO ${'$'}ensure${'$'}
@@ -410,9 +413,33 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         ${ddl.joinToString("\n") { "            ${it.replace("\n", "\n            ")};" }}
                 END IF;
             END IF;
+            ${failing.replace("\n", "\n            ")}
         END
         ${'$'}ensure${'$'}
     """.trimIndent() }
+
+    /** The function a statement compiled with `GraphOptions.failStored` fails by, with its message, as it runs: see [failing]. */
+    val fail: String = FailFunction.name(name)
+
+    /**
+     * The part of [ensuring] that makes [fail] ([FailFunction.postgres], drivine-cypher-spec#400) where the session finds
+     * none, apart from [ddl]: it is optional, and adds to the store layout, which stays at [VERSION], so a store made at it
+     * before gains it when it is next ensured, with no change to [ddl]. Made under the graph's lock, looked for again once
+     * held, as [ddl] is. A user who may not make a function, or a session that may not write, leaves it unmade, as the cast
+     * fails the same statements: a host then compiles without `failStored`.
+     */
+    private val failing: String get() = """
+        IF to_regprocedure('$fail(text)') IS NULL THEN
+            PERFORM pg_advisory_xact_lock(hashtext('drivine:$name'));
+            IF to_regprocedure('$fail(text)') IS NULL THEN
+                BEGIN
+                    ${FailFunction.postgres(name).replace("\n", "\n                    ")};
+                EXCEPTION WHEN insufficient_privilege OR read_only_sql_transaction THEN
+                    NULL;
+                END;
+            END IF;
+        END IF;
+    """.trimIndent()
 
     /** [text] as a schema statement, as drivine4j's grammar gave it. */
     private fun statement(text: String): String = text.trimIndent()
