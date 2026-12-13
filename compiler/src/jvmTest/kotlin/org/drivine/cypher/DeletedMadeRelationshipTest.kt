@@ -62,7 +62,7 @@ class DeletedMadeRelationshipTest {
     @Test
     fun `a made relationship deleted then compared by WITH DISTINCT or a grouping runs where nothing reads it`() {
         // As Neo4j runs them: the rows compare the relationship, which reads nothing of it (drivine-cypher-spec#692). One a MERGE
-        // made on a row and found on the next is two rows or groups here, as its mark differs on each, until #640 compares it once.
+        // made on a row and found on the next is one group of both rows, and one row kept distinct (#640).
         for ((cypher, rows) in listOf(
             "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN count(*)" to "[1]",
             "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH r, count(*) AS c RETURN c" to "[1]",
@@ -77,6 +77,8 @@ class DeletedMadeRelationshipTest {
             "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r RETURN count(DISTINCT r)" to "[1]",
             "MATCH (a:A) CALL (a) { CREATE (a)-[r:T]->(a) DELETE r RETURN r } WITH DISTINCT r RETURN count(*)" to "[1]",
             "MATCH (a:A) CALL (a) { CREATE (a)-[r:T]->(a) RETURN r } DELETE r WITH r, count(*) AS c RETURN c" to "[1]",
+            "MATCH (a:A) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) DELETE r WITH r, count(*) AS c RETURN c" to "[2]",
+            "MATCH (a:A) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN count(*)" to "[1]",
         )) assertEquals("$rows to [1]", run(cypher).let { (given, left) -> "$given to $left" }, cypher)
         // Its type and its properties still fail once read, after the rows are compared.
         for (cypher in listOf(
@@ -120,6 +122,8 @@ class DeletedMadeRelationshipTest {
                 "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r, count(*) AS c RETURN c",
                 "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r RETURN count(DISTINCT r)",
                 "MATCH (a:A) CALL (a) { CREATE (a)-[r:T]->(a) DELETE r RETURN r } WITH DISTINCT r RETURN count(*)",
+                "MATCH (a:A) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN count(*)",
+                "MATCH (a:A) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) DELETE r WITH r, count(*) AS c RETURN c",
             )) assertFalse(compiler.compile(cypher).sql.contains(deleted), "${compiler::class.simpleName}: $cypher")
             assertContains(compiler.compile("MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN type(r)").sql, deleted, message = compiler::class.simpleName)
         }

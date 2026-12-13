@@ -204,7 +204,9 @@ sealed interface Value {
      * still read once deleted, where Neo4j fails it. Telling the latter would take the ids the statement made, which a
      * concurrent writer's ids can't be told from. The failure is in the read of the type, by the mark, not in [type], which
      * is the type as it was: rows a `WITH DISTINCT` or a grouping `WITH` compare by every column, and a [type] that failed
-     * failed them where nothing read it (drivine-cypher-spec#692).
+     * failed them where nothing read it (drivine-cypher-spec#692). Where rows are grouped or kept distinct, the mark is the
+     * most of it among the rows that hold the relationship, so they are compared by the relationship alone
+     * (drivine-cypher-spec#640).
      */
     data class Relationship(
         val eid: String, val src: String, val dst: String, val type: String, val props: String, val deletable: Boolean = false, val made: String? = null,
