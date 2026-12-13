@@ -686,6 +686,20 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     `indexedProperties`, so a key equality in a statement is read through the index (drivine4j#805), and with it the index's
     kind, `range` for a row's `RANGE_INDEX` and `unique` for its `UNIQUENESS_CONSTRAINT`, so the statement compares only that
     index's expressions (#306);
+  - on Postgres, `session` (#697), `{"options": "-c jit_above_cost=10000000", "statements": ["SET jit_above_cost =
+    10000000"]}`: a library opens each connection of its own with `options` as its startup options, before any of the
+    user's own, which come after and so win; and runs `statements` each time it takes a connection the application opened,
+    which reach only the plans made after them. Postgres JIT-compiles a statement whose planned cost passes
+    `jit_above_cost`, 100,000 by default, and the compiled SQL's untaken branches count in that cost: a join of two labels
+    of 50,000 nodes took 422 ms with JIT and 102 ms without, and aggregates over 1,000,000 nodes ran 3% to 12% slower with
+    it. At 10 million JIT ran for none, nor for any of Graph Bench's statements. Postgres decides JIT when it plans, and a
+    prepared statement keeps its plan, so the threshold is in place before a connection prepares anything; a startup
+    option, unlike a `SET`, holds through a pool's `DISCARD ALL` or `RESET ALL`.
+    **Behind PgBouncer** a startup `options` is refused (SQLSTATE `08P01`, "unsupported startup parameter: options") unless
+    its `ignore_startup_parameters` names it, and then dropped unheard, and a pooler in transaction mode keeps no session for
+    a `SET`: a library that is refused so connects again without `options` and sets nothing, and the threshold is the
+    database's to hold, with `ALTER ROLE … SET jit_above_cost = 10000000` or `ALTER DATABASE`. A startup option is taken over a role's or a database's
+    setting, so each library lets a user who sets it there turn its own off;
   - on Postgres and Oracle, `gate` (#623): `declaration`, how each connection declares the store layout it writes, which a
     version gate on the graph's tables is to read to refuse an older client's write (the module makes no gate yet): its `setting`
     (`drivine.layout`), its `layout` and its `statement`, and on Postgres its startup `options` (`-c drivine.layout=2`, which a pool's `DISCARD

@@ -12,6 +12,7 @@ import org.drivine.cypher.store.ddl.Neo4jDdl
 import org.drivine.cypher.store.ddl.OracleDdl
 import org.drivine.cypher.store.ddl.OracleSession
 import org.drivine.cypher.store.ddl.PostgresDdl
+import org.drivine.cypher.store.ddl.PostgresSession
 import org.drivine.cypher.store.ddl.SqliteDdl
 import org.drivine.cypher.store.ddl.StoreDdl
 import org.drivine.cypher.store.marker.MarkerStatements
@@ -131,9 +132,20 @@ class StoreJsonTest {
     fun oraclesSessionComparesTextByCodePointWhateverItsNlsSettings() {
         val got = answer("{\"storeStatements\": {\"store\": \"oracle\", \"graph\": \"g\"}}")["session"] as ArrayNode
         assertEquals(listOf("ALTER SESSION SET NLS_COMP = BINARY NLS_SORT = BINARY"), got.map { it.textValue() }, "on $target")
-        for (store in listOf("postgres", "sqlite", "neo4j")) {
+        for (store in listOf("sqlite", "neo4j")) {
             assertTrue(answer("{\"storeStatements\": {\"store\": \"$store\", \"graph\": \"g\"}}")["session"] == null, "on $target, $store sets no session")
         }
+    }
+
+    @Test
+    fun postgresSessionOpensWithJitsThresholdAsAStartupOptionAndSetsItOnAConnectionTheApplicationOpened() {
+        val got = answer("{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\"}}")["session"]!!
+        assertEquals(
+            "{\"options\":\"-c jit_above_cost=10000000\",\"statements\":[\"SET jit_above_cost = 10000000\"]}",
+            CypherJson.writeValueAsString(got), "on $target",
+        )
+        assertEquals(PostgresSession.OPTIONS, got["options"]!!.textValue(), "on $target")
+        assertEquals(PostgresSession.STATEMENTS, (got["statements"] as ArrayNode).map { it.textValue() }, "on $target")
     }
 
     @Test
