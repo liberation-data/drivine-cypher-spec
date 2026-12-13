@@ -1777,17 +1777,19 @@ class OracleCypherCompiler(
      * As [indexedEquality], for a value of any kind: `JSON_VALUE` gives a number's text as Oracle holds the number, so `1` and
      * `1.0` are the same text. A list has no text, and neither does the property a list is in the labelled index, which holds
      * none: it is let through, to be compared as JSON, so no list a node holds is left out (#617). Oracle reads no index
-     * beside that `OR`, so where the value is known to be no list or map ([scalar]) it is left out.
+     * beside that `OR`, so where the value is known to be no list or map ([scalar]) it is left out. The key is tested as
+     * either of Long max's and the float 2^63's ([otherKey]) only where the value may be one of them ([paired]): Oracle reads
+     * no index by that test where a statement finds two nodes for each row (drivine-cypher-spec#676).
      */
-    override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean, numbers: Boolean): String? {
-        val labelled = labelledEquals(of, value, numbers) ?: return null
+    override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean, numbers: Boolean, paired: Boolean): String? {
+        val labelled = labelledEquals(of, value, paired) ?: return null
         if (scalar) return labelled
         // The value let through by its key's null is let through only for a node of each label the index is read for, as the
         // index's own columns are null for any other: a library reads that index's test as its label's, and tests the label
         // no more (drivine-cypher-spec#373). By the labels' text, as no index answers it, so Oracle reads no index over labels.
         val alias = of!!.props.removeSuffix(".props")
         val labels = indexedLabels(of)!!.joinToString(" AND ") { OracleSql.carriesLabel(alias, it) }
-        return shared(value) { (x) -> "(${labelledEquals(of, x, numbers)} OR (${OracleSql.valueKey(x)} IS NULL AND $labels))" }
+        return shared(value) { (x) -> "(${labelledEquals(of, x, paired)} OR (${OracleSql.valueKey(x)} IS NULL AND $labels))" }
     }
 
     /**
@@ -1854,9 +1856,9 @@ class OracleCypherCompiler(
      * which Oracle reads once, as it reads a bound value: [shared] around the whole comparison would put the columns inside
      * that query, where no index is read, and a lookup by a lowercased copy read every node of the label (#238).
      */
-    private fun labelledEquals(of: IndexedProperty?, value: String, numbers: Boolean = false): String? {
+    private fun labelledEquals(of: IndexedProperty?, value: String, paired: Boolean = false): String? {
         if (labelledHeld(of, emptyList()) == null) return null
-        val other = if (numbers) ::otherKey else null
+        val other = if (paired) ::otherKey else null
         if (!binds(value)) return labelledHeld(of, listOf(OracleSql.valueClass(value), OracleSql.valueKey(value)), other)
         return labelledHeld(of, listOf(sharedBound(value) { (x) -> OracleSql.valueClass(x) }, sharedBound(value) { (x) -> OracleSql.valueKey(x) }), other)
     }
@@ -1864,8 +1866,10 @@ class OracleCypherCompiler(
     /**
      * The other index key of a value whose index [key] is Long max's or the float 2^63's, which Neo4j finds equal ([exactOf]):
      * the one's digits, the other's `d` and its digits. Null for any other key. A row's value is known only as the statement
-     * runs, so its index test takes both, and a row of the one finds a node of the other, as the comparison beside it does
-     * (drivine-cypher-spec#603; a value given takes no index key instead, [indexHolds]).
+     * runs, so where it may be either, its index test takes both, and a row of the one finds a node of the other, as the
+     * comparison beside it does (drivine-cypher-spec#603; a value given takes no index key instead, [indexHolds]). Where each
+     * row is an item of a list the statement gives, none of them either, the test takes its own key alone, which Oracle reads
+     * the index by where a statement finds two nodes for each row ([IndexedProperty.pairless], drivine-cypher-spec#676).
      */
     private fun otherKey(key: String): String =
         "CASE $key WHEN '$LONG_MAX_TEXT' THEN $FLOAT_2_63_KEY WHEN $FLOAT_2_63_KEY THEN '$LONG_MAX_TEXT' END"
