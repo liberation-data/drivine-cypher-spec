@@ -23,7 +23,7 @@ class ListOfNoListTest {
 
     private val compilers = listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g"))
 
-    private val parameters = mapOf("m" to mapOf("a" to 1L), "l" to listOf(1L))
+    private val parameters = mapOf("m" to mapOf("a" to 1L), "l" to listOf(1L), "f" to 1.5, "i" to 1L)
 
     private fun refused(cypher: String): String = compilers.map { compiler ->
         assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher, parameters) }.message!!
@@ -287,6 +287,20 @@ class ListOfNoListTest {
             "UNWIND [[1], [2]] AS l RETURN [x IN l | x], l[0..1] AS r",
             "MATCH (a:T)((x)-[e]->(y))+(b) RETURN [z IN e | type(z)], [z IN x | z.vs] AS r",
         )
+    }
+
+    @Test
+    fun `one over a parameter given a float is compiled, as Neo4j types it as any value, and over one given an integer refused`() {
+        // Neo4j 2026.10 runs each over a float given, as over a list of it, or fails it only as a row reads it (head(), last()),
+        // and refuses each over an integer given when it plans the statement (#715, measured).
+        val shapes = listOf(
+            "[x IN \$p | x]", "\$p[0..1]", "any(x IN \$p WHERE true)", "reduce(s = 0, x IN \$p | s)",
+            "head(\$p)", "last(\$p)", "tail(\$p)",
+        )
+        shapes.forEach { shape ->
+            compiles("MATCH (n:T) RETURN ${shape.replace("\$p", "\$f")} AS r")
+            refused("MATCH (n:T) RETURN ${shape.replace("\$p", "\$i")} AS r")
+        }
     }
 
     @Test
