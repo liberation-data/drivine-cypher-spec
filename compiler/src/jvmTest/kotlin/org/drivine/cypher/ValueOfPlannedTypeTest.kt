@@ -130,6 +130,50 @@ class ValueOfPlannedTypeTest {
     }
 
     @Test
+    fun `a temporal value and a number taken away are refused`() {
+        // Neo4j refuses each as it plans the statement, over no rows and with EXPLAIN too (22NB1, "expected to be DURATION but
+        // was 'INTEGER'", or of a number first "expected to be FLOAT or INTEGER but was 'DATE'"; 22N27 of an integer given).
+        assertRefused(
+            "- of a date takes a duration, not a number, as in Neo4j.",
+            "RETURN date() - 1 AS r",
+            "RETURN 1 - date() AS r",
+            "MATCH (n:Nope) RETURN date() - size(n.l) AS r",
+            "MATCH (n:T) RETURN date() - count(*) AS r",
+            "MATCH (n:T) RETURN date() - toInteger(n.vs) AS r",
+            "MATCH (n:Nope) RETURN date() - \$i AS r",
+            "RETURN \$d - 1 AS r",
+            "WITH date() AS d RETURN d - 1 AS r",
+            "MATCH (n:T) SET n.z = date() - 1 RETURN n.z AS r",
+            "RETURN abs(date() - 1) AS r",
+        )
+        assertRefused("- of a local time takes a duration, not a number, as in Neo4j.", "RETURN localtime() - 1 AS r")
+        assertRefused("- of a time takes a duration, not a number, as in Neo4j.", "RETURN time() - 1 AS r")
+        assertRefused("- of a datetime takes a duration, not a number, as in Neo4j.", "RETURN datetime() - 1 AS r")
+        assertRefused("- of a local datetime takes a duration, not a number, as in Neo4j.", "RETURN localdatetime() - 1 AS r")
+        assertRefused("- of a duration takes a duration, not a number, as in Neo4j.", "RETURN duration('P1D') - 1 AS r", "RETURN duration('P1D') - 1.5 AS r", "RETURN 1 - duration('P1D') AS r")
+        // A temporal value other than a duration taken away Neo4j refuses from any value, a property or a float given too ("expected
+        // to be FLOAT, INTEGER or DURATION but was 'DATE'"), over no rows too.
+        assertRefused(
+            "- takes a number or a duration to take away, not a date, as in Neo4j.",
+            "RETURN date() - date() AS r",
+            "RETURN duration('P1D') - date() AS r",
+            "MATCH (n:Nope) RETURN n.vn - date() AS r",
+            "MATCH (n:Nope) RETURN \$f - date() AS r",
+        )
+        assertRefused("- takes a number or a duration to take away, not a datetime, as in Neo4j.", "RETURN datetime() - datetime() AS r")
+        // A text, a truth value, a list or a map before it keeps the compiler's own message, which names that side (#420).
+        assertRefused("- takes numbers, not a text, as in Neo4j.", "RETURN 'a' - date() AS r")
+        assertRefused("- takes numbers, not a truth value, as in Neo4j.", "UNWIND [true] AS b RETURN b - date() AS r")
+        assertRefused("- takes numbers, not a map, as in Neo4j.", "RETURN {a: 1} - date() AS r")
+        // A property or a float given taken from a temporal value it fails only as a row reads it, and runs over no rows. A temporal
+        // value less a duration, and a duration less one, it runs.
+        compiles(
+            "MATCH (n:Nope) RETURN date() - n.vn, date() - \$f AS r",
+            "MATCH (n:T) RETURN date() - duration('P1D'), datetime() - duration('P1D'), duration('P1D') - duration('P1D') AS r",
+        )
+    }
+
+    @Test
     fun `IN a number, a text or a truth value the statement works out is refused`() {
         assertRefused(
             "IN takes a list, not a number, as in Neo4j.",

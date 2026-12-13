@@ -143,8 +143,8 @@ internal class VariableKinds(
 
     /**
      * The first refusal [check] found that the compiler's own tests may name better, where they know the kind of the value
-     * refused: IN a number, a text or a truth value, and `+` of a map and a value that is no map or list. The compiler throws
-     * it once it has compiled the statement, so `1 IN 1 + 1` is refused as "not an integer" there, and `1 IN size(n.l)` as
+     * refused: IN a number, a text or a truth value, `+` of a map and a value that is no map or list, and `-` of a temporal value
+     * taken away ([subtracted]). The compiler throws it once it has compiled the statement, so `1 IN 1 + 1` is refused as "not an integer" there, and `1 IN size(n.l)` as
      * "not a number" here (liberation-data/drivine-cypher-spec#715).
      */
     var deferred: CompilerException? = null
@@ -1056,6 +1056,7 @@ internal class VariableKinds(
                     defer(CompilerException("IN takes a list, not ${nounOf(it)}, as in Neo4j."))
                 }
                 if (expression.operator == Operator.ADD) summed(expression, scope)
+                if (expression.operator == Operator.SUBTRACT) subtracted(expression, scope)
             }
             is Expression.Unary -> expression(expression.operand, scope)
             is Expression.Index -> {
@@ -1280,6 +1281,43 @@ internal class VariableKinds(
     private fun sized(type: Planned): Boolean = listed(type) || type.type == Type.TEXT || type.type == Type.UNION && Type.TEXT in type.union
 
     /**
+     * Refuses [binary], a `+` or a `-` of [left] and [right], where a side is a temporal value and the other a number Neo4j types
+     * as one, `date() + 1`, `1 + date()`, `date() - size(n.l)`, `date() - count(*)`, `date() + ${'$'}i` of an integer or
+     * `duration('P1D') - 1.5`, as Neo4j refuses it when it plans the statement, over no rows and with EXPLAIN too (22NB1,
+     * "expected to be STRING, DURATION or LIST but was 'INTEGER'", "expected to be DURATION but was 'INTEGER'", or 22N27 of an
+     * integer given), where the SQL stores compiled it; before a function of it, as Neo4j names the operator in `abs(date() + 1)`.
+     * A value Neo4j types as any value, `date() + n.vn`, `date() - ${'$'}f` of a float or a `CASE` of a number and a text in a
+     * `+`, it fails only as a row reads it, and is compiled as before (#715, measured on Neo4j 2026.10).
+     */
+    private fun temporalBesideNumber(binary: Expression.Binary, left: Planned?, right: Planned?) {
+        val (side, other) = listOf(left to right, right to left).firstOrNull { (side, other) -> side?.type?.temporal != null && other?.type == Type.NUMBER } ?: return
+        val subtracted = binary.operator == Operator.SUBTRACT
+        val takes = when {
+            subtracted -> "a duration"
+            side!!.type == Type.DURATION -> "a temporal value, a text or a list"
+            else -> "a duration, a text or a list"
+        }
+        throw CompilerException("${if (subtracted) "-" else "+"} of ${nounOf(side!!)} takes $takes, not ${nounOf(other!!)}, as in Neo4j.")
+    }
+
+    /**
+     * Refuses [difference], a `-`, of a temporal value and a number ([temporalBesideNumber]), and of a temporal value other than
+     * a duration taken away from any value, `date() - date()`, `duration('P1D') - date()`, `n.vn - date()` or `${'$'}f - date()`,
+     * as Neo4j refuses each when it plans the statement, over no rows too (22NB1, "expected to be FLOAT, INTEGER or DURATION but
+     * was 'DATE'"), where the SQL stores compiled it (#715, measured on Neo4j 2026.10): after the compiler's own test, which names
+     * a text, a truth value, a list or a map on the left, `'a' - date()` ([deferred]). A property or a float given taken from a
+     * temporal value, `date() - n.vn`, Neo4j fails only as a row reads it, and is compiled as before.
+     */
+    private fun subtracted(difference: Expression.Binary, scope: Scope) {
+        val left = planned(difference.left, scope)
+        val right = planned(difference.right, scope)
+        temporalBesideNumber(difference, left, right)
+        right?.takeIf { it.type.temporal != null && it.type != Type.DURATION }?.let {
+            defer(CompilerException("- takes a number or a duration to take away, not ${nounOf(it)}, as in Neo4j."))
+        }
+    }
+
+    /**
      * Refuses [sum], a `+`, where a side is a map Neo4j types as one when it plans the statement and the other a value Neo4j
      * types as no map or list: a number, a text, a truth value, a temporal value, or a union of only such values, as Neo4j refuses
      * `properties(n) + 1`, `properties(n) + 'a'`, `1 + properties(n)` and `properties(n) + size(n.l)` (22NB1, "expected to be
@@ -1293,16 +1331,7 @@ internal class VariableKinds(
     private fun summed(sum: Expression.Binary, scope: Scope) {
         val left = planned(sum.left, scope)
         val right = planned(sum.right, scope)
-        // A temporal value beside a number Neo4j types as one, `date() + 1`, `1 + date()`, `date() + size(n.l)`, `date() + count(*)`,
-        // `date() + ${'$'}i` of an integer or `duration('P1D') + 1.5`, is refused as Neo4j refuses it when it plans the statement,
-        // over no rows and with EXPLAIN too (22NB1, "expected to be STRING, DURATION or LIST but was 'INTEGER'", or 22N27 of an
-        // integer given), where the SQL stores compiled it; before a function of it, as Neo4j names the + in `abs(date() + 1)`. A
-        // value Neo4j types as any value, `date() + n.vn`, `date() + ${'$'}f` of a float or a `CASE` of a number and a text, it
-        // fails only as a row reads it, and is compiled as before (#715, measured on Neo4j 2026.10).
-        listOf(left to right, right to left).firstOrNull { (side, other) -> side?.type?.temporal != null && other?.type == Type.NUMBER }?.let { (side, other) ->
-            val takes = if (side!!.type == Type.DURATION) "a temporal value" else "a duration"
-            throw CompilerException("+ of ${nounOf(side)} takes $takes, a text or a list, not ${nounOf(other!!)}, as in Neo4j.")
-        }
+        temporalBesideNumber(sum, left, right)
         // A path and a point are left as before, and so is a union with any value not refused alone.
         fun refused(other: Planned?): Boolean = other != null && when (other.type) {
             Type.UNION -> other.union.all { refused(Planned(it)) }
