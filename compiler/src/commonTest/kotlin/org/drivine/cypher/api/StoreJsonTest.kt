@@ -93,9 +93,23 @@ class StoreJsonTest {
             "on $target",
         )
         assertEquals(listOf(904L, 942L, 1031L, 6575L), (got["noFunction"] as ArrayNode).map { it.longValue() }, "on $target")
-        for (store in listOf("postgres", "sqlite", "neo4j")) {
+        for (store in listOf("sqlite", "neo4j")) {
             assertTrue(answer("{\"storeStatements\": {\"store\": \"$store\", \"graph\": \"g\"}}")["storedFunctions"] == null, "on $target, $store has no probes")
         }
+    }
+
+    @Test
+    fun postgresProbesTheListTextFunctionAndThatJitWontFireOnIt() {
+        // drivine-cypher-spec#566: a library compiles with listTextStored true only where this probe gives a row.
+        val got = answer("{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\"}}")["storedFunctions"]!!
+        assertEquals(
+            "{\"probes\":{\"listTextStored\":\"SELECT g_list_text('[1]'::jsonb) WHERE current_setting('jit') = 'off' OR NOT pg_jit_available() " +
+                "OR current_setting('jit_above_cost')::float8 < 0 OR current_setting('jit_above_cost')::float8 >= 10000000\"}," +
+                "\"functions\":{\"listTextStored\":{\"g_list_text\":\"SELECT g_list_text('[1]'::jsonb)\"}}," +
+                "\"noFunction\":[\"42883\",\"42501\"]}",
+            CypherJson.writeValueAsString(got),
+            "on $target",
+        )
     }
 
     @Test

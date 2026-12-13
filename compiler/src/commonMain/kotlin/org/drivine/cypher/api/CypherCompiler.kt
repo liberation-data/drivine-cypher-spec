@@ -76,6 +76,12 @@ enum class Store(val id: String) {
  *   parameter of the statement rather than written into its SQL (`SqlCypherCompiler.bindLiterals`, liberation-data/drivine4j#955):
  *   true where left out. Statements that differ only in such a literal are then one SQL text, which a store parses once. False
  *   writes every literal into the SQL, as before: a host's way out, should a store read a bound literal otherwise.
+ * @param listTextStored on Postgres, whether `toString()` of a list of open kind calls the graph's function that writes a list's
+ *   text, which a store made at layout 17 or later keeps: false where left out, which writes the text out where it is read, as
+ *   the function's body does (liberation-data/drivine-cypher-spec#566). Postgres plans the function's query on every call, and on
+ *   a server that JIT-compiles at the default `jit_above_cost` compiles it on every call too, some 17 ms a row; the text written
+ *   out costs at most one compile of the statement, some 0.3 s. True only where the probe in `storeStatements`' `storedFunctions`
+ *   (`PostgresFunctionProbes`) gives a row: the function is there and JIT won't fire on it. A library asks once for a pool.
  */
 data class GraphOptions(
     val name: String,
@@ -89,6 +95,7 @@ data class GraphOptions(
     val temporalArithmeticStored: Boolean = true,
     val indexKinds: Set<Triple<String, String, IndexKind>> = emptySet(),
     val bindLiterals: Boolean = true,
+    val listTextStored: Boolean = false,
 )
 
 /** What compiling a statement gives: the SQL, or the compiler's refusal of the statement. */
@@ -189,7 +196,7 @@ object CypherCompiler {
     /** The store's compiler of [graph], as a statement and a fragment ([org.drivine.cypher.sql.SqlFragment]) are compiled by. */
     internal fun compiler(store: Store, graph: GraphOptions): SqlCypherCompiler {
         val compiler: SqlCypherCompiler = when (store) {
-            Store.POSTGRES -> PostgresCypherCompiler(graph.name)
+            Store.POSTGRES -> PostgresCypherCompiler(graph.name, null, listTextStored = graph.listTextStored)
             // A property given only with its kind is indexed too.
             Store.ORACLE -> OracleCypherCompiler(graph.name, graph.nullsEqualStored, graph.eraStored, graph.indexedProperties + graph.indexKinds.map { (label, property) -> label to property }, encoder = null, rowsAsText = graph.oracleRowsAsText, reencodeJson = graph.oracleReencodeJson, readsAsText = graph.oracleReadsAsText, temporalArithmeticStored = graph.temporalArithmeticStored)
             Store.SQLITE -> SqliteCypherCompiler(graph.name)

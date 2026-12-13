@@ -141,7 +141,9 @@ JavaScript registers each as a call of the module's own, rather than keeping a c
 `store` is `postgres`, `oracle` or `sqlite`. `graph` has the graph's `name`; the rest of it is Oracle's, and may be left
 out: `nullsEqualStored`, `eraStored` and `temporalArithmeticStored` (true where left out), `indexedProperties`, `oracleRowsAsText`, `oracleReencodeJson` and
 `oracleReadsAsText` (false where left out, see [Oracle's rows as text](#oracles-rows-as-text),
-[Oracle's documents encoded again](#oracles-documents-encoded-again) and [Oracle's reads as text](#oracles-reads-as-text)). On every store, `bindLiterals`, true
+[Oracle's documents encoded again](#oracles-documents-encoded-again) and [Oracle's reads as text](#oracles-reads-as-text)). On Postgres,
+`listTextStored`, false where left out, has `toString()` of a list of open kind call the graph's `<graph>_list_text` where
+it writes the text out: a library sets it only where `storeStatements`' `storedFunctions` probe gives a row (#566). On every store, `bindLiterals`, true
 where left out, binds a long constant literal as a parameter: see [Long constant literals](#long-constant-literals).
 `indexedProperties` lists the graph's labelled indexes, a range index's or a uniqueness constraint's over one property, each
 as `[label, property]`, or `[label, property, kind]` with its kind, `"range"` or `"unique"`, as the store's catalog records it;
@@ -686,6 +688,11 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     `indexedProperties`, so a key equality in a statement is read through the index (drivine4j#805), and with it the index's
     kind, `range` for a row's `RANGE_INDEX` and `unique` for its `UNIQUENESS_CONSTRAINT`, so the statement compares only that
     index's expressions (#306);
+  - on Postgres, `storedFunctions` alike (#566), for the one flag `listTextStored`: its probe calls `<graph>_list_text` and
+    gives a row only where JIT won't fire on it (`jit` off, `pg_jit_available()` false, or `jit_above_cost` negative or at
+    least 10000000), since Postgres plans that `LANGUAGE sql` function on every call, and where JIT fires compiles it on
+    every call too, some 17 ms a row; `noFunction` is the SQLSTATEs `42883` and `42501`. A library compiles with the flag
+    only where the probe gives a row, asked once for a pool; no row, or any error, leaves it off, and the text written out;
   - on Postgres, `session` (#697), `{"options": "-c jit_above_cost=10000000", "statements": ["SET jit_above_cost =
     10000000"]}`: a library opens each connection of its own with `options` as its startup options, before any of the
     user's own, which come after and so win; and runs `statements` each time it takes a connection the application opened,

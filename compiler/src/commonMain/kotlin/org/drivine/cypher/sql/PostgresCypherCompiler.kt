@@ -30,12 +30,27 @@ import org.drivine.cypher.store.schema.SqlText
  * nothing, and each is written as Java writes it ([asText]). The rows give each back as the double it is (see
  * [org.drivine.mapper.JdbcResultMapper]). A statement that writes refuses them, as the store would keep that number in their place.
  */
-class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCompiler(graph, encoder) {
+class PostgresCypherCompiler(
+    graph: String,
+    encoder: CypherEncoder?,
+    /**
+     * Whether `toString()` of a list of open kind calls the graph's function that writes a list's text (`PostgresDdl.listText`,
+     * layout 17), where it writes the text out where it is read, as the function's body does: false where left out
+     * (drivine-cypher-spec#566). A `LANGUAGE sql` function Postgres can't inline is planned on every call, and its query costs
+     * more than the default `jit_above_cost`, so on a server that JIT-compiles at the default each call is compiled, some 17 ms
+     * a row: 17.7 s for 1,000 rows, where the text written out takes 0.3 s, 4.6 ms without JIT. Called only where a library's
+     * probe (`PostgresFunctionProbes`) finds the function there and JIT not to fire on it, where it takes 23 ms.
+     */
+    private val listTextStored: Boolean,
+) : SqlCypherCompiler(graph, encoder) {
 
     override val searchStore = org.drivine.cypher.api.SearchStore.POSTGRES
 
     // The constructor drivine4j's compiler had, kept so that what was compiled against it still links.
     constructor(graph: String) : this(graph, null)
+
+    // The constructor with an encoder and without listTextStored, kept so that what was compiled against it still links.
+    constructor(graph: String, encoder: CypherEncoder?) : this(graph, encoder, false)
 
     override fun literalJson(value: Any?) = "CAST(${literal(parameterText(value))} AS jsonb)"
 
@@ -794,9 +809,9 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
      * own ([listTextBody]): written out where it is read, it cost every `toString()` of a property some 5,000 characters
      * (drivine-cypher-spec#346). Not in a statement given NaN or an infinity ([nonFinite]): the numbers that stand for them
      * there are the statement's, which the function, one for every statement, can't tell from numbers, so the text is written
-     * out where it is read, which writes them as Java does.
+     * out where it is read, which writes them as Java does. Only where the host says the function is there and JIT won't compile it ([listTextStored]).
      */
-    override fun storedListText(x: String) = if (nonFinite) null else "$storedListText($x)"
+    override fun storedListText(x: String) = if (nonFinite || !listTextStored) null else "$storedListText($x)"
 
     /** The store's function [storedListText] calls. */
     private val storedListText = PostgresDdl.listTextName(graph)

@@ -236,7 +236,8 @@ class CompilerRefusalTest {
     fun `toString of a list or a map the statement makes is its text, as Neo4j's Cypher 25 writes it`() {
         // #349: Postgres and SQLite gave the list's JSON text, each spaced its own way, and Oracle null, so it was refused, as Neo4j's
         // Cypher 5 refuses it. Its Cypher 25 takes it (drivine4j#420): what each store gives is the spec's, in queries.yaml.
-        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
+        // Postgres where it calls the list-text function, as a library compiles where its probe finds JIT won't fire on it (#566).
+        listOf(PostgresCypherCompiler("g", null, listTextStored = true), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
             // Written out of texts, integers, truth values and null alone, the text is worked out when compiling.
             listOf(
                 "RETURN toString({a: 1, b: 'x'})" to "{a: 1, b: x}",

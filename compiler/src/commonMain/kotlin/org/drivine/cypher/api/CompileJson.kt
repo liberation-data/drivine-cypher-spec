@@ -30,7 +30,8 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  *
  * `store` is `postgres`, `oracle` or `sqlite`. `graph` is [GraphOptions]: `name`, and on Oracle `nullsEqualStored`,
  * `eraStored` (true where left out), `temporalArithmeticStored` (true where left out), `indexedProperties` (`[["Person", "name"], …]`), `oracleRowsAsText`,
- * `oracleReencodeJson` and `oracleReadsAsText` (false where left out), and on every store `bindLiterals` (true where left out).
+ * `oracleReencodeJson` and `oracleReadsAsText` (false where left out), on Postgres `listTextStored` (false where left out), and on
+ * every store `bindLiterals` (true where left out).
  * `parameters` may be left out. With `"typed": true` (false where left out),
  * the rows' nodes and relationships are tagged with their labels and type: see [org.drivine.cypher.sql.ColumnKind].
  *
@@ -211,6 +212,7 @@ object CompileJson {
             temporalArithmeticStored = flag(graph, "temporalArithmeticStored"),
             indexKinds = indexKinds,
             bindLiterals = flag(graph, "bindLiterals"),
+            listTextStored = flag(graph, "listTextStored", default = false),
         )
     }
 

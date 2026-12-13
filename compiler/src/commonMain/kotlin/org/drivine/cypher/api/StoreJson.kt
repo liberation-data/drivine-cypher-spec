@@ -11,6 +11,7 @@ import org.drivine.cypher.store.ddl.OracleFunctionProbes
 import org.drivine.cypher.store.ddl.OracleSession
 import org.drivine.cypher.store.ddl.PostgresDdl
 import org.drivine.cypher.store.ddl.PostgresSession
+import org.drivine.cypher.store.ddl.PostgresFunctionProbes
 import org.drivine.cypher.store.ddl.SqliteDdl
 import org.drivine.cypher.store.ddl.StoreDdl
 import org.drivine.cypher.store.marker.LayoutGate
@@ -40,7 +41,8 @@ import org.drivine.schema.made
  *     flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`); in `functions`, for each flag, each function
  *     it gates by its name and a statement that calls that one alone, so a library names the one a session may not call; and
  *     in `noFunction`, the error numbers a probe fails with where it finds none
- *     ([OracleFunctionProbes]); and on Oracle, `session`, the statements each connection runs once as it opens, so text is
+ *     ([OracleFunctionProbes]); on Postgres, `storedFunctions` alike, for the flag `listTextStored`, with `noFunction` the
+ *     SQLSTATEs `42883` and `42501` ([PostgresFunctionProbes], drivine-cypher-spec#566); and on Oracle, `session`, the statements each connection runs once as it opens, so text is
  *     compared by its code points whatever the session's NLS settings ([OracleSession]); on Postgres, `session`,
  *     `{"options", "statements"}`: the startup options each connection the library opens is opened with, and the
  *     statements it runs on a connection the application opened, so JIT compiles no statement below a high threshold
@@ -117,6 +119,11 @@ internal object StoreJson {
         when (ddl) {
             is PostgresDdl -> {
                 answer["ddl"] = ddl.ddl; answer["ensuring"] = ddl.ensuring
+                answer["storedFunctions"] = linkedMapOf(
+                    "probes" to PostgresFunctionProbes.probes(ddl.name),
+                    "functions" to PostgresFunctionProbes.functions(ddl.name),
+                    "noFunction" to PostgresFunctionProbes.NO_FUNCTION,
+                )
                 answer["session"] = linkedMapOf("options" to PostgresSession.OPTIONS, "statements" to PostgresSession.STATEMENTS)
             }
             is OracleDdl -> {
