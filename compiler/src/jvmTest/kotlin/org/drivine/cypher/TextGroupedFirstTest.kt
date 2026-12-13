@@ -174,6 +174,15 @@ class TextGroupedFirstTest {
             "UNWIND [{a: 1}, {a: 1.0}] AS r CALL (r) { WITH DISTINCT r RETURN r.a AS j } RETURN j",
             "UNWIND [1, 1.0] AS r CALL (r) { MATCH (a:A) WITH DISTINCT r RETURN r AS j } RETURN j",
             "UNWIND [1, 1.0] AS r CALL (r) { MATCH (a:A) WITH r, count(*) AS c RETURN r AS j, c } RETURN j, c",
+            // Each way a query reads the row it is in: a star's import, an optional or a nested call, a union's part, a COUNT { … }
+            // or an EXISTS { … }, and a node imported, read by its property.
+            "UNWIND [1, 1.0] AS r CALL (*) { WITH DISTINCT r RETURN r AS j } RETURN j",
+            "UNWIND [1, 1.0] AS r OPTIONAL CALL (r) { WITH DISTINCT r RETURN r AS j } RETURN j",
+            "UNWIND [1, 1.0] AS r CALL (r) { CALL (r) { WITH DISTINCT r RETURN r AS k } RETURN k AS j } RETURN j",
+            "UNWIND [1, 1.0] AS r CALL (r) { WITH DISTINCT r RETURN r AS j UNION WITH DISTINCT r RETURN r AS j } RETURN j",
+            "UNWIND [1, 1.0] AS r RETURN COUNT { WITH DISTINCT r RETURN r } AS j",
+            "UNWIND [1, 1.0] AS r RETURN EXISTS { WITH DISTINCT r WHERE r > 0 RETURN r } AS j",
+            "MATCH (a:A) CALL (a) { WITH DISTINCT a.n AS k RETURN k AS j } RETURN j",
         ).forEach { cypher ->
             val sql = compiled(cypher)
             assertTrue(textGrouped(sql), "$cypher\n$sql")
