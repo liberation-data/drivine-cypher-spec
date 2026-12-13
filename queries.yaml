@@ -9704,6 +9704,16 @@ cases:
       - only: [neo4j]
         cypher: "CALL { RETURN [1, 2] AS l UNION RETURN ['a'] AS l } RETURN toString(l)"
         error: true
+      - only: [neo4j]
+        note: "A key, or a list collected, of a group whose key may hold a number: Postgres groups it first by its text, then by its value (drivine-cypher-spec#683), and the value read again is still of the kind it was"
+        cypher: "UNWIND [[1.5], [1.5]] AS l WITH l, count(*) AS c RETURN toString(l)"
+        error: true
+      - only: [neo4j]
+        cypher: "UNWIND [1.5, 2.5, 1.5] AS x WITH x, collect(x) AS c RETURN toString(c)"
+        error: true
+      - only: [neo4j]
+        cypher: "UNWIND [[1], [2], [1]] AS l WITH l, collect(l[0]) AS c RETURN toString(c)"
+        error: true
       - only: [sql]
         cypher: "MATCH (p:Person {name: 'Keanu'})-[r:KNOWS]->() RETURN toString([p, r])"
         error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
@@ -9758,6 +9768,19 @@ cases:
       - only: [sql]
         cypher: "CALL { RETURN [1, 2] AS l UNION RETURN ['a'] AS l } RETURN toString(l)"
         error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
+      - only: [sql]
+        note: "A key, or a list collected, of a group whose key may hold a number: Postgres groups it first by its text, then by its value (drivine-cypher-spec#683), and the value read again is still of the kind it was"
+        cypher: "UNWIND [[1.5], [1.5]] AS l WITH l, count(*) AS c RETURN toString(l)"
+        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
+      - only: [sql]
+        cypher: "UNWIND [1.5, 2.5, 1.5] AS x WITH x, collect(x) AS c RETURN toString(c)"
+        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
+      - only: [sql]
+        cypher: "UNWIND [[1], [2], [1]] AS l WITH l, collect(l[0]) AS c RETURN toString(c)"
+        error: "toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j."
+      - cypher: "UNWIND [[1.5], [2.5], [1.5]] AS l WITH l, count(*) AS c RETURN toString(l[0]) AS t, c ORDER BY t"
+        note: "An item of such a key, of the kind it was"
+        rows: [["1.5", 2], ["2.5", 1]]
       - note: "Neo4j 2026.10.1 refuses each of these when it plans them, as List<Integer> (liberation-data/drivine-cypher-spec#296): reverse() keeps its list's kind, coalesce() of lists of one kind is of it, head() or an item [i] of a list of lists of one kind is a list of it, and a CASE each of whose values, its ELSE too, is a list of one kind is of it."
         only: [neo4j]
         cypher: "RETURN toString(reverse([1, 2]))"

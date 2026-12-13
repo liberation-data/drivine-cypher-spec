@@ -7010,7 +7010,7 @@ cases:
         rows: [3]
 
   - name: "A list or a map holding an integer and a whole float past 2^53, equal as Neo4j finds them"
-    description: "A list or a map is equal to another where each number in it is, as Neo4j compares an integer and a whole float past 2^53: [2^60] is equal to [2^60 as a float], at any depth, but [1152921504606847000], the float's shortest decimal, is not. Postgres compared lists and maps as jsonb, by the float's stored decimal, and found the first pair unequal and the second equal (drivine-cypher-spec#596); it now compares them as Neo4j does where one is a list or a map the statement writes or is given, and still as jsonb where neither is known to be one, as two properties. Oracle still compares them so (drivine-cypher-spec#684); SQLite finds [Long max] unequal to [the float 2^63] (drivine-cypher-spec#601). Grouping, DISTINCT and UNION of such lists are drivine-cypher-spec#683."
+    description: "A list or a map is equal to another where each number in it is, as Neo4j compares an integer and a whole float past 2^53: [2^60] is equal to [2^60 as a float], at any depth, but [1152921504606847000], the float's shortest decimal, is not. Postgres compared lists and maps as jsonb, by the float's stored decimal, and found the first pair unequal and the second equal (drivine-cypher-spec#596); it now compares them as Neo4j does where one is a list or a map the statement writes or is given, and still as jsonb where neither is known to be one, as two properties. Oracle still compares them so (drivine-cypher-spec#684); SQLite finds [Long max] unequal to [the float 2^63] (drivine-cypher-spec#601). Grouping, DISTINCT and UNION of such values are the next case's."
     steps:
       - cypher: "CREATE (:CyWrite {i: 1, l: $f}), (:CyWrite {i: 2, l: $a}), (:CyWrite {i: 3, l: $d}), (:CyWrite {i: 4, l: $maxf}), (:CyWrite {i: 5, l: $max})"
         parameters: {f: [1152921504606846976.0], a: [1152921504606846976], d: [1152921504606847000], maxf: [9223372036854775808.0], max: [9223372036854775807]}
@@ -7050,6 +7050,78 @@ cases:
         rows: [[true, true], [true, true], [false, false]]
       - cypher: "MATCH (n:CyWrite) RETURN count(n)"
         rows: [5]
+
+  - name: "A group, DISTINCT and UNION of an integer and a whole float past 2^53, keyed as Neo4j finds them equal"
+    description: "A group, DISTINCT, UNION, count(DISTINCT …) and collect(DISTINCT …) key a number, and a list or a map holding one, by each number's value, as Neo4j does: the float 2^60 with the integer 2^60, not with 1152921504606847000, the float's shortest decimal, and the float 2^63 with Long max, not with Long max - 1. Each aggregate is worked out over the rows of its group. Postgres keyed them as jsonb, by each float's stored decimal, so it grouped the float 2^60 with 1152921504606847000 and kept it apart from the integer 2^60 (drivine-cypher-spec#683). It now groups the rows first by each key's text, which no two values Cypher finds unequal share, then those groups by their values, each aggregate of its parts: over 500,000 rows a group of a property took 1.1 to 1.3 times as long as before, count(DISTINCT …) a quarter of the time or less, and a UNION a little less. An average is its parts' sums over their counts. A group whose key may be NaN, which collects rows that come in an order, or that holds another DISTINCT aggregate, keys each row by its value, which is right but dearer."
+    steps:
+      - cypher: "CREATE (:CyWrite683 {i: 1, w: 10, n: $f, l: [$f], top: [$maxf]}), (:CyWrite683 {i: 2, w: 20, n: $a, l: [$a], top: [$max]}), (:CyWrite683 {i: 3, w: 40, n: $d, l: [$d], top: [$max1]})"
+        parameters: {f: 1152921504606846976.0, a: 1152921504606846976, d: 1152921504606847000, maxf: 9223372036854775808.0, max: 9223372036854775807, max1: 9223372036854775806}
+      - cypher: "MATCH (a:CyWrite683) RETURN count(DISTINCT a.n), count(DISTINCT {a: a.n})"
+        note: "count(DISTINCT …) of a number and of a map the statement makes"
+        rows: [[2, 2]]
+      - cypher: "MATCH (a:CyWrite683) RETURN count(DISTINCT a.l)"
+        note: "of a stored list (Oracle keeps [the float 2^60] apart from [2^60]: drivine-cypher-spec#684)"
+        only: [neo4j, postgres, sqlite]
+        rows: [2]
+      - cypher: "MATCH (a:CyWrite683) RETURN count(DISTINCT a.top)"
+        note: "[the float 2^63] once with [Long max] (Oracle: drivine-cypher-spec#684; SQLite keeps them apart: drivine-cypher-spec#601)"
+        only: [neo4j, postgres]
+        rows: [2]
+      - cypher: "MATCH (a:CyWrite683) WITH a.n AS k, count(*) AS c, count(a.w) AS cw, sum(a.w) AS s, min(a.w) AS mn, max(a.w) AS mx, size(collect(a.w)) AS cl RETURN c, cw, s, mn, mx, cl ORDER BY s"
+        note: "A group of a number: each aggregate over its group's rows"
+        rows: [[2, 2, 30, 10, 20, 2], [1, 1, 40, 40, 40, 1]]
+      - cypher: "MATCH (a:CyWrite683) WITH a.l AS k, count(*) AS c, sum(a.w) AS s, min(a.w) AS mn, max(a.w) AS mx RETURN c, s, mn, mx ORDER BY s"
+        note: "A group of a list (Oracle keeps [the float 2^60] apart from [2^60]: drivine-cypher-spec#684)"
+        only: [neo4j, postgres, sqlite]
+        rows: [[2, 30, 10, 20], [1, 40, 40, 40]]
+      - cypher: "MATCH (a:CyWrite683) WITH {a: a.n} AS k, count(*) AS c, sum(a.w) AS s RETURN c, s ORDER BY s"
+        note: "A group of a map the statement makes"
+        rows: [[2, 30], [1, 40]]
+      - cypher: "MATCH (a:CyWrite683) WITH a.top AS k, count(*) AS c, sum(a.w) AS s RETURN c, s ORDER BY s"
+        note: "A group of [the float 2^63], [Long max] and [Long max - 1] (Oracle: drivine-cypher-spec#684; SQLite keeps them apart: drivine-cypher-spec#601)"
+        only: [neo4j, postgres]
+        rows: [[2, 30], [1, 40]]
+      - cypher: "MATCH (a:CyWrite683) WITH a.n AS k, avg(a.w) AS v RETURN v ORDER BY v"
+        note: "avg(), its parts' sums over their counts"
+        rows: [15.0, 40.0]
+      - cypher: "MATCH (a:CyWrite683) WITH a.l AS k, collect(a.w) AS ws RETURN size(ws), reduce(t = 0, w IN ws | t + w) AS s ORDER BY s"
+        note: "collect() over each group's rows"
+        only: [neo4j, postgres, sqlite]
+        rows: [[2, 30], [1, 40]]
+      - cypher: "MATCH (a:CyWrite683) WITH a ORDER BY a.w DESC WITH a.n AS k, collect(a.w) AS ws RETURN ws ORDER BY size(ws) DESC"
+        note: "collect() of rows that come in an order keeps it, the float 2^60's row and 2^60's in one group"
+        rows: [[20, 10], [40]]
+      - cypher: "MATCH (a:CyWrite683) RETURN a.w > 15 AS k, count(DISTINCT a.n) AS c, count(DISTINCT a.l) AS cl ORDER BY k"
+        note: "count(DISTINCT …) in each group"
+        only: [neo4j, postgres, sqlite]
+        rows: [[false, 1, 1], [true, 2, 2]]
+      - cypher: "MATCH (a:CyWrite683) WITH a.w > 0 AS k, collect(DISTINCT a.n) AS ns, collect(DISTINCT a.l) AS ls RETURN size(ns), size(ls)"
+        note: "collect(DISTINCT …) in a group"
+        only: [neo4j, postgres, sqlite]
+        rows: [[2, 2]]
+      - cypher: "MATCH (a:CyWrite683) WITH DISTINCT a.n AS n RETURN count(*)"
+        note: "DISTINCT of a number"
+        rows: [2]
+      - cypher: "MATCH (a:CyWrite683) WITH DISTINCT a.l AS l, {a: a.n} AS m RETURN count(*)"
+        note: "DISTINCT of a list and a map"
+        only: [neo4j, postgres, sqlite]
+        rows: [2]
+      - cypher: "MATCH (a:CyWrite683) RETURN size(collect(DISTINCT a.l))"
+        only: [neo4j, postgres, sqlite]
+        rows: [2]
+      - cypher: "RETURN COUNT { MATCH (a:CyWrite683 {i: 1}) RETURN a.l AS l UNION MATCH (a:CyWrite683 {i: 2}) RETURN a.l AS l }, COUNT { MATCH (a:CyWrite683 {i: 1}) RETURN a.l AS l UNION MATCH (a:CyWrite683 {i: 3}) RETURN a.l AS l }"
+        note: "UNION: [the float 2^60] once with [2^60], apart from [1152921504606847000]"
+        only: [neo4j, postgres, sqlite]
+        rows: [[1, 2]]
+      - cypher: "CALL { MATCH (a:CyWrite683) RETURN a.n AS n UNION MATCH (a:CyWrite683) RETURN a.n AS n } RETURN count(*)"
+        note: "UNION of numbers"
+        rows: [2]
+      - cypher: "MATCH (a:CyWrite683) WITH a.n AS k, count(*) AS c WHERE c = 1 RETURN k"
+        note: "The group of one row keeps its value: 1152921504606847000, an integer"
+        rows: [1152921504606847000]
+      - cypher: "MATCH (a:CyWrite683) WITH toString(a.i % 2) AS k, count(*) AS c RETURN k, c ORDER BY k"
+        note: "A text the statement makes is grouped as before"
+        rows: [["0", 1], ["1", 2]]
 
   - name: "An integer and a float near 2^53, compared exactly"
     description: "A whole number and a float compare by their exact values, not as doubles: the integer 2^53 + 1 is not the float 2^53, and the float 2^53 is the integer 2^53, as they are ordered, grouped and kept distinct, and as min, max and count(DISTINCT) take them (drivine-cypher-spec#309, #547)."
@@ -7183,11 +7255,11 @@ cases:
         rows: [2]
       - cypher: "MATCH (n:CyWrite) WHERE n.i IN [4, 5] RETURN count(DISTINCT n.k)"
         note: "the integer 2^63 - 1 and the float 2^63 counted apart, as they are ordered apart"
-        only: [sql]
+        only: [oracle, sqlite]
         rows: [2]
       - cypher: "MATCH (n:CyWrite) WHERE n.i IN [4, 5] RETURN count(DISTINCT n.k)"
-        note: "Neo4j counts the integer 2^63 - 1 and the float 2^63 once, though it orders them apart: its equality of an integer and a float casts the float to an integer, which stops at 2^63 - 1"
-        only: [neo4j]
+        note: "Neo4j counts the integer 2^63 - 1 and the float 2^63 once, though it orders them apart: its equality of an integer and a float casts the float to an integer, which stops at 2^63 - 1. Postgres keys a number by its value as its = compares it (drivine-cypher-spec#683)"
+        only: [neo4j, postgres]
         rows: [1]
       - cypher: "MATCH (n:CyWrite) WHERE n.i IN [6, 7] RETURN count(DISTINCT n.k)"
         note: "the integer -(2^63 - 1) and the float -2^63 counted apart"
@@ -7483,8 +7555,8 @@ cases:
         only: [neo4j, sql]
         rows: [2]
       - cypher: "UNWIND [[-9223372036854775807 - 1], [-9223372036854775808.0], [-9223372036854775807]] AS l RETURN count(DISTINCT l)"
-        note: "-2^63 once with its float; -(2^63 - 1), whose double is -2^63, apart. Postgres still keys a list holding an integer and a whole float past 2^53 by its stored decimals in a group, and keeps the three apart (drivine-cypher-spec#683)"
-        only: [neo4j, oracle, sqlite]
+        note: "-2^63 once with its float; -(2^63 - 1), whose double is -2^63, apart. Postgres kept the three apart, keying a list holding an integer and a whole float past 2^53 by its stored decimals (drivine-cypher-spec#683)"
+        only: [neo4j, sql]
         rows: [2]
       - cypher: "UNWIND [[9007199254740992], [9007199254740992.0], [9007199254740993]] AS l CREATE (:CyWrite587 {l: l}) WITH DISTINCT l RETURN count(*)"
         note: "In a statement that writes, which keys them so too (drivine-cypher-spec#587)"

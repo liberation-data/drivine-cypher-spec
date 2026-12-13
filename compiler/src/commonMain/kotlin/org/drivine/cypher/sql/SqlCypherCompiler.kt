@@ -1697,10 +1697,21 @@ abstract class SqlCypherCompiler(
      * The terms a group keys the JSON value [json], which may be a number, by in its place, where the store's comparison of it
      * as a value keeps two equal numbers apart: SQLite's, of their text, kept `1` from `1.0` and `0.0` from `0`. A `DISTINCT`
      * is kept by them too where the store keeps one so ([distinctByValue]), and a `UNION`'s rows ([unionKeys]).
-     * Null where the value keys it, as on a store that compares numbers by their values (Postgres's `jsonb`). Oracle's are the
+     * Null where the value keys it. Postgres's are its exact value: its `jsonb` compares a number by its stored decimal, so it
+     * grouped the float 2^60 with the integer 1152921504606847000 (drivine-cypher-spec#683). Oracle's are the
      * value and keys beside it, as its JSON compares a number through a decimal `NUMBER` (drivine-cypher-spec#547).
      */
     protected open fun groupedValue(json: String): List<String>? = null
+
+    /**
+     * The text a group keys the JSON value [json] by first, where it is keyed by its numbers' values ([groupedValue]) and the
+     * store keys each row so dearly: no two values Cypher finds unequal share it, so the rows are grouped by it, then only the
+     * groups by their values ([Writer.textGroupedFirst]). Null where the store keys each row by its value as it groups it.
+     */
+    protected open fun keyText(json: String): String? = null
+
+    /** The JSON value whose [keyText] is [text]. */
+    protected open fun keyOfText(text: String): String = text
 
     /**
      * The JSON value [json], an item a group is keyed by as [groupedValue] keys it, as the query that groups reads it: itself
@@ -1730,7 +1741,7 @@ abstract class SqlCypherCompiler(
      * Whether a `DISTINCT` whose item may be a number keeps its rows distinct by the items' values ([groupedValue]), its rows
      * numbered and grouped, each the first of its kind, where a `SELECT DISTINCT` compares the store's JSON text: SQLite's
      * kept `1` from `1.0` (drivine-cypher-spec#315), and Oracle's, compared through a decimal `NUMBER`, 1e200 with -1e200
-     * (drivine-cypher-spec#547). Not where the store's comparison of a value keys a number by its value (Postgres's `jsonb`).
+     * (drivine-cypher-spec#547), and Postgres's, whose `jsonb` compares a number by its stored decimal (drivine-cypher-spec#683).
      */
     protected open val distinctByValue = false
 
@@ -1738,8 +1749,8 @@ abstract class SqlCypherCompiler(
      * Whether [groupedValue] keys a list or a map by the numbers it holds, by their values, so `[1]` and `[1.0]` group, are kept
      * once and are counted once, as in Neo4j: so a value the statement makes a list or a map that may hold a number is grouped,
      * kept distinct and compared in a `UNION` by it too ([keyedByValue]), and `collect(DISTINCT …)` keys such items
-     * ([distinctItems]). SQLite's, whose JSON text kept them apart (drivine-cypher-spec#315); Postgres's `jsonb` compares them
-     * by value, and Oracle groups them by them as [groupsContainers] says.
+     * ([distinctItems]). SQLite's, whose JSON text kept them apart (drivine-cypher-spec#315), and Postgres's, whose `jsonb` compares
+     * their numbers by their stored decimals (drivine-cypher-spec#683); Oracle groups them by them as [groupsContainers] says.
      */
     protected open val keysContainers = false
 
@@ -1813,12 +1824,13 @@ abstract class SqlCypherCompiler(
     /**
      * What a `UNION` without `ALL` groups its rows by, of each row's `result`, [result], whose [items] are its columns (more than one,
      * a JSON list of them): where [numbers] says which may be a number, the result, or what tells such numbers apart that the
-     * store's comparison of the result does not. As it is on a store whose comparison of JSON compares a number by its value,
-     * Postgres's `jsonb`. A statement's `UNION`, and one in `CALL { … }` or a `COUNT { … }`, of each column or of the one result
-     * there, where SQL's `UNION` compared a number as the store compares its JSON, SQLite's `1` apart from `1.0`
-     * (drivine-cypher-spec#315). Not an `EXISTS { … }`'s, whose truth no row kept twice changes. Where [containers] says which
-     * may be a list or a map that holds a number, a store whose comparison of one compares its numbers through a decimal may key
-     * it by the numbers' values (Oracle's, drivine-cypher-spec#582); where it does, the rows are numbered ([unionNumbered]).
+     * store's comparison of the result does not. As it is on a store whose comparison of JSON compares a number by its value;
+     * not Postgres's `jsonb`, which compares one by its stored decimal (drivine-cypher-spec#683). A statement's `UNION`, and one
+     * in `CALL { … }` or a `COUNT { … }`, of each column or of the one result there, where SQL's `UNION` compared a number as the
+     * store compares its JSON, SQLite's `1` apart from `1.0` (drivine-cypher-spec#315). Not an `EXISTS { … }`'s, whose truth no
+     * row kept twice changes. Where [containers] says which may be a list or a map that holds a number, a store whose comparison
+     * of one compares its numbers through a decimal may key it by the numbers' values (Oracle's, drivine-cypher-spec#582;
+     * Postgres's, #683); where it does, the rows are numbered ([unionNumbered]).
      */
     protected open fun unionKeys(result: String, items: Int, numbers: List<Boolean>, containers: List<Boolean> = emptyList()): List<String> = listOf(result)
 
@@ -5217,6 +5229,12 @@ abstract class SqlCypherCompiler(
             sortsFirst(select, projection, items)?.let { (sorted, kept) -> return project(sorted, kept, final, statement, keysAfter, orderSeen) }
             aggregatesFirst(select, projection, items)?.let { (grouped, kept) -> return project(grouped, kept, final, statement, keysAfter, orderSeen) }
             heldFirst(select, projection, items)?.let { (held, keyed) -> return project(held, keyed, final, statement, keysAfter, orderSeen) }
+            // Last, over the keys and aggregates the others leave, as a group or a DISTINCT reads them.
+            val outerTypes = regroupedTypes
+            textGroupedFirst(select, projection, items, orderSeen)?.let { (grouped, kept, types) ->
+                regroupedTypes = types
+                try { return project(grouped, kept, final, statement, keysAfter, orderSeen) } finally { regroupedTypes = outerTypes }
+            }
             if (final && items.size > 1) {
                 warn(
                     "The statement returns ${items.size} items (${items.joinToString { it.name }}). Prefer returning a single map or value, such as RETURN { key1: val1, key2: val2 }: " +
@@ -5231,7 +5249,8 @@ abstract class SqlCypherCompiler(
                 item.name to tested { aggregating(item.expression) { item(item.expression, select) } }.let { value ->
                     // Typed as Neo4j types what it is bound to, for a truth value written beside it ([plannedAsAny]).
                     if (value !is Value.Json) value
-                    else value.copy(planned = plannedAsAny(item.expression, select.scope), itemsPlanned = itemsPlannedAsAny(item.expression, select.scope))
+                    else regroupedTypes[item.name]?.takeIf { !item.name.startsWith("#") }?.let { (planned, itemsPlanned) -> value.copy(planned = planned, itemsPlanned = itemsPlanned) }
+                        ?: value.copy(planned = plannedAsAny(item.expression, select.scope), itemsPlanned = itemsPlannedAsAny(item.expression, select.scope))
                 }
             } }
             val aggregating = groupsRows(projection, items)
@@ -5272,7 +5291,7 @@ abstract class SqlCypherCompiler(
             // only count() reads them, the SQL is as it was. Not a procedure's, `db.labels()`'s: its rows, each label of each node,
             // come in no order Neo4j gives, but each node's labels in theirs.
             val procedural = items.any { item -> variablesIn(item.expression).any(Procedure::reads) }
-            val orderSeenHere = select.order.isNotEmpty() && (orderSeen || projection.skip != null || projection.limit != null) && !procedural
+            val orderSeenHere = orderSeenHere(select, projection, items, orderSeen)
             val numbered = projection.distinct && !aggregating && projection.orderBy.isEmpty() && orderSeenHere
             // A DISTINCT whose item may be a number, on a store that keeps one distinct by its value ([distinctByValue]), as SQLite
             // must, whose text kept `1` from `1.0`, and Oracle, whose JSON found 1e200 equal to -1e200: its rows are numbered too, in
@@ -5761,6 +5780,146 @@ abstract class SqlCypherCompiler(
         }
 
         /**
+         * While the projection [textGroupedFirst] keeps is compiled, how Neo4j types each of its items, by name, as written
+         * ([plannedAsAny], [itemsPlannedAsAny]): read over the groups, an item is an aggregate of their parts or a key read
+         * again, so `v AND true` after `WITH n.n AS v, collect(n.n) AS l` would be planned otherwise.
+         */
+        private var regroupedTypes: Map<String, Pair<Boolean, Boolean>> = emptyMap()
+
+        /**
+         * Each value [textGroupedFirst] reads again over the groups, by the name it reads it as (`#keyvalue(…)`'s column, a
+         * `#typed:…` function's suffix), as the statement had it: its key's text read again, or the groups' lists joined, is of
+         * a kind the statement doesn't know, where the value written was known, as `[1, 2]` is a list, whose toString() fails.
+         */
+        private val regroupedValues = mutableMapOf<String, Value.Json>()
+
+        /** [value] as the statement had the value it is read again as ([regroupedValues]): its kind, with [value]'s SQL. */
+        private fun regrouped(name: String, value: Value.Json): Value.Json =
+            regroupedValues[name]?.copy(sql = value.sql, inflight = null, inflightItems = null, keys = null, rowKeys = null) ?: value
+
+        /**
+         * Where the store keys a value by its numbers' values dearly ([keyText]), and a group or a `DISTINCT` keys one by them
+         * ([groupedByValue]), the rows [select] reads grouped first by each such key's text, in a `WITH` of their own, with each
+         * aggregate worked out over each of those groups; and the projection, over those, grouping the groups by the keys' values
+         * and each aggregate of their parts: a count or a sum by their sum, a min or a max by theirs, an average by their sums over
+         * their counts, a collection by the lists joined. So the value is keyed once for each text, not for each row: on Postgres, whose key of a value by its numbers'
+         * values walks a list or a map in a subquery, so keyed a group of 500,000 rows took 13 to 26 times as long, where so grouped
+         * it takes 1.1 to 1.3 times (drivine-cypher-spec#683). No two values Cypher finds unequal share a text; `jsonb`'s `=` would
+         * not do, as it finds the float 2^60, stored as `1152921504606847000.0`, equal to the integer 1152921504606847000.
+         * A `count(DISTINCT x)` of such a value groups by its text too, and counts the values of those once each.
+         * Null where no store's [keyText] is, where no key is so keyed, where a key or a counted value may be NaN, which is equal to
+         * nothing and by its text would be one, or where the projection does what its parts can't be grouped first for: `*`, an
+         * aggregate of an aggregate, a `DISTINCT` aggregate but `count(DISTINCT …)`, a `collect` of nodes or relationships, or of
+         * rows that come in an order, which the groups' lists joined would not keep, an item that names a variable beside its
+         * aggregates, an order term the items' columns don't give, or a `DISTINCT` whose rows come in an order seen.
+         * Each such projection is keyed for each row, as before, which is right, and dearer.
+         */
+        private fun textGroupedFirst(select: Select, projection: Projection, items: List<Projection.Item>, orderSeen: Boolean): Triple<Select, Projection, Map<String, Pair<Boolean, Boolean>>>? {
+            // Where it is not taken, it leaves no trace: the names it numbered, and the values it kept, are as they were, so the SQL
+            // of a projection it passes by is as before.
+            val counted = counter
+            val kept = regroupedValues.toMap()
+            return textGroupedFirstOrNull(select, projection, items, orderSeen) ?: run {
+                counter = counted
+                regroupedValues.clear()
+                regroupedValues.putAll(kept)
+                null
+            }
+        }
+
+        private fun textGroupedFirstOrNull(select: Select, projection: Projection, items: List<Projection.Item>, orderSeen: Boolean): Triple<Select, Projection, Map<String, Pair<Boolean, Boolean>>>? {
+            if (keyText("x") == null || projection.star) return null
+            val aggregating = items.any { contains(it.expression, ::isAggregate) }
+            // A DISTINCT that keeps each row where the first of its kind came, its order seen, numbers its rows instead ([project]).
+            if (!aggregating && !(projection.distinct && (projection.orderBy.isNotEmpty() || !orderSeenHere(select, projection, items, orderSeen)))) return null
+            // Not again over what this made, whose columns are in scope there, its keys read of them, worked out first or not ([heldFirst]).
+            if (select.scope.keys.any { it.startsWith(TEXT_GROUPED) }) return null
+            // A value that may be NaN, equal to nothing, is kept apart for each row, as before: by its text it would be one.
+            var nan = false
+            fun valueOf(expression: Expression) = unshared { expression(expression, select.scope) } as? Value.Json
+            fun keyed(expression: Expression) = valueOf(expression)?.let { value ->
+                if (mayBeFloat(value) && bareNaN(value.sql) != null) nan = true
+                value.groupedByValue()
+            } == true
+            val stage = mutableListOf<Projection.Item>()
+            // Each key's expression and what the projection reads it as over the groups.
+            val keys = linkedMapOf<Expression, Expression>()
+            var anyKeyed = false
+            fun key(expression: Expression): Expression = keys.getOrPut(expression) {
+                val name = "$TEXT_GROUPED${++counter}"
+                if (keyed(expression)) {
+                    anyKeyed = true
+                    valueOf(expression)?.let { regroupedValues[name] = it }
+                    stage += Projection.Item(Expression.Function("#keytext", false, listOf(expression)), name)
+                    Expression.Function("#keyvalue", false, listOf(Expression.Variable(name)))
+                } else {
+                    stage += Projection.Item(expression, name)
+                    Expression.Variable(name)
+                }
+            }
+            // Each aggregate and what the projection reads it as over the groups' parts.
+            val aggregates = linkedMapOf<Expression, Expression>()
+            fun part(aggregate: Expression): Expression {
+                val name = "$TEXT_GROUPED${++counter}"
+                stage += Projection.Item(aggregate, name)
+                return Expression.Variable(name)
+            }
+            fun aggregate(e: Expression): Expression? = aggregates[e] ?: when {
+                e == Expression.CountStar -> Expression.Function("sum", false, listOf(part(e)))
+                e !is Expression.Function -> null
+                e.arguments.any { a -> contains(a, ::isAggregate) } -> null
+                e.distinct && e.name.lowercase() == "count" -> Expression.Function("count", true, listOf(key(e.arguments.single())))
+                e.distinct -> null
+                else -> when (e.name.lowercase()) {
+                    "count", "sum" -> Expression.Function("sum", false, listOf(part(e)))
+                    "min", "max" -> Expression.Function(e.name.lowercase(), false, listOf(part(e)))
+                    // An average by the parts' sums over their counts: so a group with avg() keys each text once too, as a sum does.
+                    "avg" -> {
+                        val sum = Expression.Function("sum", false, listOf(part(Expression.Function("sum", false, e.arguments))))
+                        val count = Expression.Function("sum", false, listOf(part(Expression.Function("count", false, e.arguments))))
+                        Expression.Case(null, listOf(Expression.Binary(Expression.Binary.Operator.EQUALS, count, Expression.Literal(0L)) to Expression.Literal(null)),
+                            Expression.Binary(Expression.Binary.Operator.DIVIDE, sum, Expression.Function("toFloat", false, listOf(count))))
+                    }
+                    // Each group's list, joined: Cypher's collect keeps no order of its own, nor any null. Only a list of values the
+                    // store holds as JSON: one that gathers nodes or relationships is read otherwise. Not of rows that come in an
+                    // order, as after `WITH n ORDER BY n.w`, which each group's list keeps but the lists joined in no order would not.
+                    "collect" -> (unshared { aggregating(e) { item(e, select) } } as? Value.Json)?.takeIf { it.identity == null && select.order.isEmpty() }?.let { original ->
+                        val typed = "#typed:${++counter}"
+                        regroupedValues[typed] = original
+                        Expression.Function(typed, false, listOf(Expression.Reduce("#joined", Expression.ListLiteral(emptyList()), "#list",
+                            Expression.Function("collect", false, listOf(part(e))),
+                            Expression.Binary(Expression.Binary.Operator.ADD, Expression.Variable("#joined"), Expression.Variable("#list")))))
+                    }
+                    else -> null
+                }
+            }?.also { aggregates[e] = it }
+            var refused = false
+            fun over(expression: Expression): Expression = replaced(expression) { e ->
+                if (isAggregate(e)) aggregate(e) ?: run { refused = true; e } else null
+            }
+            val kept = items.map { item ->
+                if (!contains(item.expression, ::isAggregate)) item.copy(expression = key(item.expression))
+                else if (variablesOutsideAggregates(item.expression).isNotEmpty()) return null
+                else item.copy(expression = over(item.expression))
+            }
+            if (refused || nan || !anyKeyed) return null
+            // An order term over the items' columns: an item's name, an item as written, or an aggregate of the rows.
+            val named = items.associate { it.expression to Expression.Variable(it.name) }
+            val orderBy = projection.orderBy.map { sort ->
+                val term = replaced(sort.expression) { e -> named[e] ?: if (isAggregate(e)) aggregate(e) ?: run { refused = true; e } else null }
+                if (variablesIn(term).any { v -> v !in items.map { it.name } && v !in stage.map { it.name } }) return null
+                sort.copy(expression = term)
+            }
+            if (refused) return null
+            val types = items.associate { it.name to (plannedAsAny(it.expression, select.scope) to itemsPlannedAsAny(it.expression, select.scope)) }
+            // A first level that aggregates nothing, as under count(DISTINCT x) alone, keeps its rows distinct: else it grouped none.
+            val with = Projection(!aggregating || stage.none { contains(it.expression, ::isAggregate) }, false, stage, emptyList(), null, null)
+            // Its first level reads no order of its rows, a DISTINCT one too: this is taken only where none is seen ([orderSeenHere]),
+            // or where only aggregates read them.
+            return Triple(with(select, Clause.With(with, null), apart = true, orderSeen = false), projection.copy(items = kept, orderBy = orderBy), types)
+        }
+
+        /**
          * The rows [select] reads with each aggregate's argument that [shared] would bind a value in, or that is [costly], worked out
          * first, in a `WITH *` of its own, and the projection with the aggregate of that argument read from there; null where there
          * is none.
@@ -6071,6 +6230,11 @@ abstract class SqlCypherCompiler(
         private fun groupsRows(projection: Projection, items: List<Projection.Item>) = items.any { contains(it.expression, ::isAggregate) } ||
             projection.distinct && projection.orderBy.any { contains(it.expression, ::isAggregate) }
 
+        /** Whether the rows [projection] reads come in an order that is seen ([project]'s `numbered`): not a procedure's. */
+        private fun orderSeenHere(select: Select, projection: Projection, items: List<Projection.Item>, orderSeen: Boolean): Boolean =
+            select.order.isNotEmpty() && (orderSeen || projection.skip != null || projection.limit != null) &&
+                items.none { item -> variablesIn(item.expression).any(Procedure::reads) }
+
         /**
          * Where a projection that groups ([groupsRows]) would group by an item whose SQL holds a subquery, which Oracle
          * groups by no subquery, or a parameter, each mention of which the driver binds as a marker of its own,
@@ -6095,7 +6259,9 @@ abstract class SqlCypherCompiler(
             val keyed = projection.copy(
                 star = false,
                 items = items.map { it.copy(expression = keyed(it.expression)) },
-                orderBy = projection.orderBy.map { it.copy(expression = keyed(it.expression)) },
+                // Each part of an order term that is such an item reads it too, as `me.born + count(*)` beside `me.born`: else the term
+                // named a variable no item groups by.
+                orderBy = projection.orderBy.map { sort -> sort.copy(expression = replaced(sort.expression) { names[it]?.let(Expression::Variable) }) },
             )
             return with(select, Clause.With(with, null)) to keyed
         }
@@ -10355,7 +10521,13 @@ abstract class SqlCypherCompiler(
             fun one(): Value = arguments.singleOrNull() ?: throw CompilerException("${function.name}() takes one argument.")
             val distinct = if (function.distinct) "DISTINCT " else ""
             numberArguments(function, arguments)
+            // The value a textGroupedFirst reads again, as the statement had it ([regrouped]).
+            if (function.name == "#keyvalue") return regrouped((function.arguments.single() as Expression.Variable).name, Value.Json(keyOfText(json(one()).sql)))
+            if (function.name.startsWith("#typed:")) return regrouped(function.name, json(one()))
             return when (val name = function.name.lowercase()) {
+                // A value's key text and the value again, which textGroupedFirst names: the statement can't, as no function's name
+                // begins with '#'.
+                "#keytext" -> Value.Json(keyText(json(one()).sql) ?: throw CompilerException("#keytext() is the compiler's own."), text = true)
                 "properties" -> when (val subject = one()) {
                     is Value.Node -> json(subject)
                     // One the statement deleted fails, as Neo4j fails it, where a node's gives {} (drivine4j#970).
@@ -11785,6 +11957,9 @@ abstract class SqlCypherCompiler(
         val TRUNCATION_LEAST = mapOf("month" to 1, "day" to 1, "dayOfWeek" to 1)
 
         val AGGREGATES = setOf("count", "collect", "sum", "avg", "min", "max")
+
+        /** What the names of textGroupedFirst's columns begin with, as no variable's does unless quoted so. */
+        const val TEXT_GROUPED = "#grouped"
 
         /** The [AGGREGATES] whose value is the same in any order of their rows: see `orderSeenAfter`. */
         val ORDER_BLIND_AGGREGATES = setOf("count", "sum", "avg", "min", "max")

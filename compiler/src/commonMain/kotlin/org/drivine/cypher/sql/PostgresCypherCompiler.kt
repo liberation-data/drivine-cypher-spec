@@ -569,10 +569,93 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
 
     override fun joinedTexts(text: String, order: String) = "string_agg($text, '' ORDER BY $order)"
 
-    /** Each item where it is first among those equal to it, and each that is NaN, which is equal to nothing ([bareNaN]). */
-    override fun distinctItems(list: String, temporal: Boolean, numbers: Boolean, containers: Boolean) =
-        "(SELECT COALESCE(json_agg(d.item ORDER BY d.first), '[]'::json) FROM (SELECT min(e.item_no) AS first, e.item FROM ${elements(list, "e")} " +
-            "GROUP BY e.item${bareNaN("e.item")?.let { ", CASE WHEN $it THEN e.item_no END" }.orEmpty()}) d)"
+    /**
+     * A value that may be a number, or a list or a map that may hold one ([container]), by its [exactValue]: `jsonb` compares a
+     * number by its stored decimal, so it kept the float 2^60, stored as `1152921504606847000.0`, apart from the integer 2^60 and
+     * grouped it with the integer 1152921504606847000 (drivine-cypher-spec#683).
+     */
+    override fun groupedValue(json: String, container: Boolean): List<String> = listOf(exactValue(keyed(json), walk = container))
+
+    /** The JSON [json] as `jsonb`, which a list collected is not (`json_agg`), and JSON's null as SQL's, as a group keys it. */
+    private fun keyed(json: String) = nullIfJsonNull("CAST($json AS jsonb)")
+
+    override fun groupedValue(json: String): List<String> = groupedValue(json, container = true)
+
+    /** A list or a map the statement makes that may hold a number, by its [exactValue], as [groupedValue] keys one. */
+    override fun groupedContainer(json: String): List<String> = groupedValue(json, container = true)
+
+    /**
+     * Such a value, read of its group: Postgres reads no column that is no key, so of any of its group's rows, each equal to it,
+     * by `array_agg` in no order, which reads on Postgres 14 (`any_value` came in 16). The first row's, where one is seen, is
+     * [firstRow]'s.
+     */
+    override fun groupedItem(json: String) = "(array_agg($json))[1]"
+
+    /**
+     * The value's `jsonb` text, a SQL text, not JSON: a key by [groupedValue] is worked out for each row in a subquery, which
+     * takes the plan off parallel workers and past JIT's thresholds, so the rows are grouped by this first ([keyText]). Grouped
+     * as it is, no JSON made of it for each row: on Postgres 17, a group of 500,000 rows took 1.06–1.21x as long as before by
+     * it, 1.3–1.8x by its JSON (drivine-cypher-spec#683).
+     */
+    override fun keyText(json: String) = "CAST(${keyed(json)} AS text)"
+
+    override fun keyOfText(text: String) = "CAST($text AS jsonb)"
+
+    /** Lists and maps the statement makes are keyed by their numbers' values too ([groupedValue]). */
+    override val keysContainers = true
+
+    /** A `DISTINCT` of a value that may be a number keeps its rows distinct by its [exactValue], as a group does ([groupedValue]). */
+    override val distinctByValue = true
+
+    override fun firstRow(value: String, first: String) = "(array_agg($value ORDER BY $first))[1]"
+
+    /**
+     * Of a row whose items may be numbers ([numbers]) or lists or maps that hold one ([containers]), each such item by its
+     * [exactValue], of a row of several the item at its place, and any other item by its JSON (drivine-cypher-spec#683).
+     */
+    override fun unionKeys(result: String, items: Int, numbers: List<Boolean>, containers: List<Boolean>): List<String> {
+        val keyed = (0 until items).map { numbers.getOrElse(it) { false } || containers.getOrElse(it) { false } }
+        if (keyed.none { it }) return listOf(result)
+        return (0 until items).map { i ->
+            val item = if (items == 1) result else "($result -> $i)"
+            if (keyed[i]) exactValue(item, walk = true) else item
+        }
+    }
+
+    /** Of a group of rows its [unionKeys] find equal, the first row's, by its place [first], or where none is seen, any. */
+    override fun unionResult(result: String, first: String?, numbers: List<Boolean>) = when {
+        numbers.none { it } -> result
+        first == null -> groupedItem(result)
+        else -> firstRow(result, first)
+    }
+
+    /** A `UNION` whose items may be lists or maps that hold a number numbers its rows, and keeps each group's first as it is. */
+    override fun unionNumbered(containers: List<Boolean>) = containers.any { it }
+
+    /** `count(DISTINCT …)` of a value that may be a number, each counted once by its [exactValue] ([groupedValue]). */
+    override fun distinctCount(json: String, counted: String): String = distinctCount(json, counted, container = true)
+
+    override fun distinctCount(json: String, counted: String, container: Boolean): String {
+        val exact = exactValue(counted, walk = container)
+        // NaN, which a statement given one holds as a value of its own ([bareNaN]), is counted each time, as before.
+        val nan = bareNaN(counted) ?: return "count(DISTINCT $exact)"
+        return "(count(DISTINCT CASE WHEN $nan THEN NULL ELSE $exact END) + count(CASE WHEN $nan THEN 1 END))"
+    }
+
+    /** A list or a map, never NaN itself: by its [exactValue] alone. */
+    override fun containerCount(json: String, counted: String): String = "count(DISTINCT ${exactValue(counted, walk = true)})"
+
+    /**
+     * Each item where it is first among those equal to it, and each that is NaN, which is equal to nothing ([bareNaN]): equal by
+     * its [exactValue] where it may be a number, or a list or a map that holds one (drivine-cypher-spec#683).
+     */
+    override fun distinctItems(list: String, temporal: Boolean, numbers: Boolean, containers: Boolean): String {
+        // Where [numbers], an item may be a list or a map too, as Postgres keys those by their numbers ([keysContainers]).
+        val key = if (numbers || containers) exactValue("e.item", walk = true) else "e.item"
+        val item = if (key == "e.item") "e.item" else firstRow("e.item", "e.item_no")
+        return "(SELECT COALESCE(json_agg(d.item ORDER BY d.first), '[]'::json) FROM (SELECT min(e.item_no) AS first, $item AS item FROM ${elements(list, "e")} " +
+            "GROUP BY $key${bareNaN("e.item")?.let { ", CASE WHEN $it THEN e.item_no END" }.orEmpty()}) d)"
+    }
 
     override fun firstOfEach(list: String, identities: String) =
         "(SELECT ${aggregateList("v.item", "v.item_no")} FROM ${elements(list, "v")} " +
