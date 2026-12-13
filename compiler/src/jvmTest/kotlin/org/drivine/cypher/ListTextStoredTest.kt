@@ -162,6 +162,13 @@ class ListTextStoredTest {
     }
 
     @Test
+    fun `the constructor drivine4j was compiled against, without listTextStored, still links and writes the text out`() {
+        val encoder = PostgresCypherCompiler::class.java.getConstructor(String::class.java, org.drivine.cypher.json.CypherEncoder::class.java)
+        val sql = (encoder.newInstance("g", null) as PostgresCypherCompiler).compile("MATCH (n) RETURN toString(n.p)").sql
+        assertFalse("g_list_text(" in sql, sql)
+    }
+
+    @Test
     fun `the store's function's body is the compiler's own text of a list, as written out where the store keeps none`() {
         val ddl = PostgresDdl("g").ddl.single { it.startsWith("CREATE OR REPLACE FUNCTION g_list_text(") }
         val head = "CREATE OR REPLACE FUNCTION g_list_text(cy_list jsonb) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS '"

@@ -41,13 +41,16 @@ class PostgresCypherCompiler(
      * a row: 17.7 s for 1,000 rows, where the text written out takes 0.3 s, 4.6 ms without JIT. Called only where a library's
      * probe (`PostgresFunctionProbes`) finds the function there and JIT not to fire on it, where it takes 23 ms.
      */
-    private val listTextStored: Boolean = false,
+    private val listTextStored: Boolean,
 ) : SqlCypherCompiler(graph, encoder) {
 
     override val searchStore = org.drivine.cypher.api.SearchStore.POSTGRES
 
     // The constructor drivine4j's compiler had, kept so that what was compiled against it still links.
     constructor(graph: String) : this(graph, null)
+
+    // The constructor with an encoder and without listTextStored, kept so that what was compiled against it still links.
+    constructor(graph: String, encoder: CypherEncoder?) : this(graph, encoder, false)
 
     override fun literalJson(value: Any?) = "CAST(${literal(parameterText(value))} AS jsonb)"
 

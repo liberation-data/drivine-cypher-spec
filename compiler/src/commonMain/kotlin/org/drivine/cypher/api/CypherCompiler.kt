@@ -80,7 +80,7 @@ enum class Store(val id: String) {
  *   text, which a store made at layout 17 or later keeps: false where left out, which writes the text out where it is read, as
  *   the function's body does (liberation-data/drivine-cypher-spec#566). Postgres plans the function's query on every call, and on
  *   a server that JIT-compiles at the default `jit_above_cost` compiles it on every call too, some 17 ms a row; the text written
- *   out costs at most one compile of the statement, some 0.3 s. True only where the probe `storeStatements` gives
+ *   out costs at most one compile of the statement, some 0.3 s. True only where the probe in `storeStatements`' `storedFunctions`
  *   (`PostgresFunctionProbes`) gives a row: the function is there and JIT won't fire on it. A library asks once for a pool.
  */
 data class GraphOptions(
