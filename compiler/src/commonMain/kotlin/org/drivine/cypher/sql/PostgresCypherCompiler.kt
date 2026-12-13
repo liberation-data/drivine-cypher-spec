@@ -1128,8 +1128,10 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
      * `MERGE` and an `OPTIONAL MATCH`, where no truth value was read (drivine-cypher-spec#399). Read out of the row, it is not
      * a constant, so it is worked out only where a row takes its branch; it is no volatile function, which would keep the
      * comparison from an index. With [failStored], the store's function, which is volatile, is never worked out of constants,
-     * so it is called as [failure] calls it, reading nothing of [of]; being volatile, it keeps a comparison that holds it
-     * from an index, the cost of the message the host asked for.
+     * so it is called as [failure] calls it, reading nothing of [of]. No comparison an index serves holds it: a value matched
+     * against a property is read inside a subquery, `(SELECT … FROM (SELECT <value> … OFFSET 0) sh)`, which no index serves
+     * either way, or out of an earlier `WITH`'s subquery, which Postgres then plans on its own rather than flattening it, as
+     * it does a subquery whose columns call a volatile function, and whose column the comparison reads, as an index serves.
      */
     override fun failureOf(message: String, text: String, of: String) =
         if (failStored) "$storedFail(concat(${literal("$message ")}, $text))"

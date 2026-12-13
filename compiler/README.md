@@ -551,7 +551,8 @@ function the store keeps for it, `<graph>_fail('<message> ' || …)` (`FailFunct
 - On Postgres, `<graph>_fail(p text) RETURNS integer`, PL/pgSQL, `RAISE EXCEPTION '%', p USING ERRCODE = '22000'`, so
   the error's text is the message alone. It is `VOLATILE`: Postgres works out an immutable function of constants as it
   plans, and a stable one as it estimates a comparison, which would fail a statement over a row it never reaches (#399,
-  #453). Being volatile, it keeps a comparison that holds it from an index.
+  #453). No comparison an index serves holds the call: a value matched against a property is worked out in a subquery
+  of its own, or read out of an earlier `WITH`'s, which Postgres then plans on its own rather than flattening it.
 - On Oracle, `<graph>_fail(p VARCHAR2) RETURN NUMBER`, `RAISE_APPLICATION_ERROR(-20419, SUBSTRB(p, 1, 2000))`: the error
   reads `ORA-20419: <message>`, then Oracle's `ORA-06512` lines. `RAISE_APPLICATION_ERROR` takes at most 2048 bytes, so
   a longer message is cut to 2000.

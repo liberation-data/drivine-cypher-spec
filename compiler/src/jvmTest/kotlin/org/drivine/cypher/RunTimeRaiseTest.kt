@@ -82,6 +82,46 @@ class RunTimeRaiseTest {
         }
     }
 
+    /** [sql] with each subquery, `(SELECT …)`, as `(…)`: what is left of a condition is what an index could serve. */
+    private fun outsideSubqueries(sql: String): String = buildString {
+        var at = 0
+        while (at < sql.length) {
+            if (!sql.startsWith("(SELECT", at)) { append(sql[at++]); continue }
+            var depth = 0
+            var quoted = false
+            do {
+                when (sql[at]) {
+                    '\'' -> quoted = !quoted
+                    '(' -> if (!quoted) depth++
+                    ')' -> if (!quoted) depth--
+                }
+                at++
+            } while (depth > 0)
+            append("(…)")
+        }
+    }
+
+    @Test
+    fun `with failStored, Postgres calls the store's function in no condition an index could serve`() {
+        // Volatile, the call would keep a comparison that held it from an index: each is read in a subquery of its own, or out
+        // of an earlier WITH's, which Postgres then plans on its own, and the comparison reads its column.
+        // Postgres works out temporal arithmetic of a value read by its stored function, which fails by name itself.
+        for (cypher in families.filter { it.second != "Temporal arithmetic" }.map { it.first } + listOf(
+            "MATCH (a:A) MATCH (b:B {id: a.l[0]}) RETURN b",
+            "MATCH (a:A) MATCH (b:B {d: date(a.s)}) RETURN b",
+            "MATCH (a:A) WITH a.l[0] AS x MATCH (b:B {id: x}) RETURN b",
+            "MATCH (a:A) WITH a, a.l[0] AS x WHERE a.id = 5 RETURN x",
+            "MATCH (a:A) MERGE (b:B {id: a.i + 1}) RETURN b",
+            "MATCH (a:A) MATCH (b:B {id: a.l[0]}) SET b.y = 1",
+        )) {
+            val on = compiled(Store.POSTGRES, cypher, true).text()
+            assertTrue("$fail(" in on, "$cypher:\n$on")
+            val conditions = on.lines().map(String::trim).filter { line -> listOf("WHERE ", "AND ", "OR ").any(line::startsWith) || " ON " in line }
+            assertTrue(conditions.isNotEmpty(), cypher)
+            for (condition in conditions) assertFalse("$fail(" in outsideSubqueries(condition), "$cypher:\n$condition")
+        }
+    }
+
     @Test
     fun `with failStored, Oracle calls the store's function where it read the message as a number, and says so`() {
         for ((cypher, family) in families) {
@@ -154,6 +194,17 @@ class RunTimeRaiseTest {
         assertTrue(at > ensuring.indexOf("COMMENT ON TABLE g_node IS 'drivine:18'"), ensuring.takeLast(1500))
         val inBlock = ensuring.substring(at).lines().map(String::trim).dropWhile { !it.startsWith("CREATE OR REPLACE FUNCTION g_fail(") }
         assertEquals("$made;".lines().map(String::trim), inBlock.take(made.lines().size))
+        // Made under the graph's lock, as the DDL is, looked for again once held, and left unmade where the session may not
+        // make a function or may not write.
+        val failing = ensuring.substring(at).lines().map(String::trim)
+        assertEquals(
+            listOf("PERFORM pg_advisory_xact_lock(hashtext('drivine:g'));", "IF to_regprocedure('g_fail(text)') IS NULL THEN", "BEGIN"),
+            failing.subList(1, 4),
+        )
+        assertEquals(
+            listOf("EXCEPTION WHEN insufficient_privilege OR read_only_sql_transaction THEN", "NULL;", "END;", "END IF;", "END IF;", "END"),
+            failing.drop(3 + made.lines().size + 1).take(6),
+        )
 
         val oracle = OracleDdl("g")
         val function = oracle.functions.single { it.startsWith("CREATE OR REPLACE FUNCTION g_fail(") }
