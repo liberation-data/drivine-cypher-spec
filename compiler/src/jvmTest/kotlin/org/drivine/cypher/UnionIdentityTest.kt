@@ -78,10 +78,13 @@ class UnionIdentityTest {
             ).forEach { cypher ->
                 val compiled = sql(cypher)
                 assertFalse("identity" in compiled, "$store: $compiled")
-                // Of values that may be numbers, by the result alone on Postgres. SQLite keys a map, which may hold a number, by
+                // Of values that may be numbers, by the result alone on Postgres, each its exact value: a float past 2^53 as the integer
+                // it is (drivine-cypher-spec#683), each group's first row kept. SQLite keys a map, which may hold a number, by
                 // drivine_value_key, so {name: 1} is one with {name: 1.0} (drivine-cypher-spec#315); Oracle by its text, each double
                 // it writes exactly unwrapped (drivine-cypher-spec#582).
-                if (store == "PostgresCypherCompiler") assertEquals("GROUP BY u.result", unionGroupBy(compiled), "$store: $compiled")
+                // Integers the statement knows are keyed as before.
+                if (store == "PostgresCypherCompiler" && "UNWIND" in cypher) assertEquals("GROUP BY u.result", unionGroupBy(compiled), "$store: $compiled")
+                else if (store == "PostgresCypherCompiler") assertTrue("jsonb_typeof(" in unionGroupBy(compiled) && "identity" !in unionGroupBy(compiled), "$store: $compiled")
                 if ("{name:" in cypher && store == "SqliteCypherCompiler") assertTrue("drivine_value_key(u.result)" in unionGroupBy(compiled), "$store: $compiled")
                 if ("{name:" in cypher && store == "OracleCypherCompiler") assertTrue("JSON_SERIALIZE(u.result RETURNING VARCHAR2(32767) ORDERED EXTENDED NULL ON ERROR)" in unionGroupBy(compiled), "$store: $compiled")
             }
@@ -106,9 +109,9 @@ class UnionIdentityTest {
                     assertTrue(head.startsWith("${i + 1} AS part, "), "$store: $head")
                     assertTrue(head.endsWith(" AS result, q.identity AS identity"), "$store: $head")
                 }
-                // An item that may be a number, `c.x`, is keyed before the identity on Oracle and SQLite (drivine-cypher-spec#315).
+                // An item that may be a number, `c.x`, is keyed before the identity (drivine-cypher-spec#315, #683).
                 val groupBy = unionGroupBy(compiled)
-                if ("c.x" !in cypher || store == "PostgresCypherCompiler") assertEquals("GROUP BY u.result, u.identity", groupBy, "$store: $compiled")
+                if ("c.x" !in cypher) assertEquals("GROUP BY u.result, u.identity", groupBy, "$store: $compiled")
                 else assertTrue(groupBy.startsWith("GROUP BY ") && groupBy.endsWith(", u.identity"), "$store: $compiled")
                 // What the statement gives is the result alone, as before.
                 assertTrue(Regex("""^SELECT (/\*\+ [A-Z_ ]+ \*/ )?d\.result FROM \(\n""").containsMatchIn(compiled), "$store: $compiled")
@@ -168,7 +171,8 @@ class UnionIdentityTest {
     @Test
     fun `in a CALL, a query whose map holds no node gives its value as its identity beside one whose map does`() {
         val postgres = PostgresCypherCompiler("g")
-        fun heads(cypher: String) = Regex("""SELECT (q\d+\..*?) FROM \(\n""").findAll(postgres.compile(cypher).sql).map { it.groupValues[1].replace(Regex("""q\d+\."""), "q.") }.toList()
+        // Each query's columns, after the number Postgres gives its row where it keeps each group's first (drivine-cypher-spec#683).
+        fun heads(cypher: String) = Regex("""SELECT (?:\d+ AS part, ROW_NUMBER\(\) OVER \(\) AS n, )?(q\d+\..*?) FROM \(\n""").findAll(postgres.compile(cypher).sql).map { it.groupValues[1].replace(Regex("""q\d+\."""), "q.") }.toList()
         assertEquals(
             listOf("q.c1, q.c1_identity", "q.c1, q.c1 AS c1_identity"),
             heads("MATCH (c:C) CALL (c) { RETURN {x: c} AS m UNION RETURN {x: {x: 1}} AS m } RETURN count(*)"),
