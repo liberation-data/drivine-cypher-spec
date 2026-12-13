@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * liberation-data/drivine-cypher-spec#688: a list comprehension, a quantifier or `reduce()` over a value Neo4j types as no
@@ -301,6 +302,20 @@ class ListOfNoListTest {
             compiles("MATCH (n:T) RETURN ${shape.replace("\$p", "\$f")} AS r")
             refused("MATCH (n:T) RETURN ${shape.replace("\$p", "\$i")} AS r")
         }
+    }
+
+    @Test
+    fun `a temporal value plus a parameter given a float is no number, as one plus a property is`() {
+        // Neo4j 2026.10 refuses each in abs() when it plans the statement, over no rows and with EXPLAIN too (22N27), as it does
+        // abs(n.x + date()) (#714, measured): a float given, of any type there, keeps a temporal sum no number.
+        val shapes = mapOf(
+            "abs(date() + \$f)" to "date", "abs(\$f + date())" to "date", "abs(datetime() + \$f)" to "datetime",
+            "abs(duration('P1D') + \$f)" to "duration", "abs(n.x + date())" to "date",
+        )
+        shapes.forEach { (shape, kind) ->
+            assertTrue(refused("MATCH (n:Nothing) RETURN $shape AS r").startsWith("abs() takes a number, not a $kind"), shape)
+        }
+        assertTrue(refused("MATCH (n:Nothing) WITH \$f AS v RETURN abs(v + date()) AS r").startsWith("abs() takes a number, not a date"))
     }
 
     @Test
