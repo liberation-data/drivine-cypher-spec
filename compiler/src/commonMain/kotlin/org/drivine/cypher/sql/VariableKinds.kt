@@ -283,6 +283,8 @@ internal class VariableKinds(
         }
         return parts.first().kinds.mapValues { (name, kind) -> if (parts.all { it[name] == kind }) kind else Kind.ANY } to
             parts.first().planned.filter { (name, type) -> parts.all { it.planned[name] == type } }
+                // Given where any part's is, whichever is written first ([Planned.given]).
+                .mapValues { (name, type) -> type.copy(given = parts.any { it.planned[name]?.given == true }) }
     }
 
     companion object {
@@ -1033,8 +1035,10 @@ internal class VariableKinds(
             is Expression.Reduce -> {
                 expression(expression.initial, scope)
                 expression(expression.list, scope)
-                val inner = scope.binding(expression.accumulator, expression.variable)
+                val first = planned(expression.initial, scope)
+                val inner = scope.binding(expression.accumulator, first).binding(expression.variable, itemOf(expression.list, scope))
                 expression(expression.expression, inner)
+                accumulated(accumulable(first), accumulable(planned(expression.expression, inner)))
             }
             is Expression.PatternComprehension -> {
                 val inner = scope.copy()
@@ -1221,9 +1225,77 @@ internal class VariableKinds(
         }
     }
 
+    /**
+     * Refuses a `reduce()` whose expression gives a value of a [Planned] type, [step], other than [first], its accumulator's
+     * first value's, as Neo4j refuses it when it plans the statement, in a read as in a write, of no row too
+     * (liberation-data/drivine-cypher-spec#653): `reduce(a = 0, x IN [1] | a + 'b')`, `reduce(a = [1], x IN [1] | ['a'])`,
+     * `reduce(a = date(), x IN [1] | datetime())`. The SQL stores ran it. Neo4j types the accumulator by its first value, and
+     * takes an integer for a float as a step, and a map for a map whatever their entries; a first value or a step of any type,
+     * a property, null written, or a `CASE` of a number and a text, is compiled as before (all measured on Neo4j 2026.10).
+     * A parameter is told apart as Neo4j types it there ([accumulable]).
+     */
+    private fun accumulated(first: Planned?, step: Planned?) {
+        if (first == null || step == null || !differs(first, step)) return
+        throw CompilerException("reduce()'s expression is of its accumulator's first value's type, ${listedNoun(first)}, not ${listedNoun(step)}, as in Neo4j.")
+    }
+
+    /**
+     * Whether a value of [step] differs in its type from [first], as Neo4j tells a `reduce()`'s step from its accumulator: of
+     * another [Type], but a map for a node or a relationship, one a union does not hold, and of a list the type of its items, where both are known (`[]` and
+     * `[x, 'a']` have none); a union is not told from a union. A number is not told from a number, in a list too, though
+     * Neo4j refuses a list of integers for a list of floats, which the plan here does not tell.
+     */
+    private fun differs(first: Planned, step: Planned, item: Boolean = false): Boolean = when {
+        first.type == Type.UNION -> step.type != Type.UNION && step.type !in first.union
+        step.type == Type.UNION -> first.type !in step.union
+        // A map for a node or a relationship, as `reduce(a = n, x IN [1] | {k: 1})` runs, where a node for a map is refused; as
+        // a list's items, either for the other, as `reduce(a = [{k: 1}], x IN [1] | [n])` runs.
+        (first.type == Type.NODE || first.type == Type.RELATIONSHIP) && step.type == Type.MAP -> false
+        item && first.type == Type.MAP && (step.type == Type.NODE || step.type == Type.RELATIONSHIP) -> false
+        first.type != step.type -> true
+        first.type == Type.LIST -> first.item != null && step.item != null && differs(first.item, step.item, item = true)
+        else -> false
+    }
+
+    /**
+     * [type] as Neo4j types it as a `reduce()`'s first value or step: a list a parameter gives ([Planned.given]) as a list of any
+     * value, and a map one gives as a map, a node or a relationship, whether a `WITH`, a `reduce()`, `tail()`, a slice, a
+     * `CASE` or a `coalesce()` carries it or not, as an item of a list written, at any depth (`[$ls]`, `[$m]`), and a `+` of
+     * two such lists; a `+` of one and a list written is typed as before, so `reduce(a = $ls + ['b'], x IN [1] | [1])` is
+     * refused, as Neo4j refuses it. As
+     * `reduce(a = $ls, x IN [1] | [1])` and `WITH $ls AS l RETURN reduce(a = l, x IN [1] | [1])` run where `$ls` is a list of
+     * texts, and `reduce(a = $m, x IN [1] | 1)` is refused as no map, node or relationship (measured).
+     */
+    private fun accumulable(type: Planned?): Planned? = when {
+        type == null -> null
+        type.given && type.type == Type.LIST -> Planned(Type.LIST)
+        // A list of a list given's items, a comprehension's or `collect()`'s, as `reduce(a = [y IN $ls | y], x IN [1] | [1])` runs,
+        // and so of a list or a map given itself, `[$ls]` or `[$m]`, which is a list of any value here.
+        type.type == Type.LIST && type.item?.given == true -> Planned(Type.LIST)
+        type.given && type.type == Type.MAP -> union(setOf(Type.MAP, Type.NODE, Type.RELATIONSHIP))
+        // A union with a map given among its values, `CASE WHEN c THEN $m ELSE 'a' END`, takes a node or a relationship too.
+        type.given && type.type == Type.UNION && Type.MAP in type.union -> union(type.union + setOf(Type.NODE, Type.RELATIONSHIP))
+        // An item of a list written below the first, `[[$ls]]`, at any depth, as `reduce(a = [[$ls]], x IN [1] | [[[1]]])` compiles.
+        type.type == Type.LIST && type.item != null -> type.copy(item = accumulable(type.item))
+        else -> type
+    }
+
+    /** [type] named, as [accumulated] names it: a list by the type of its items, where it has one, `a list of texts`. */
+    private fun listedNoun(type: Planned): String = if (type.type == Type.LIST && type.item != null) "a list of " + plural(type.item) else nounOf(type)
+
+    /** Values of [type], named as [listedNoun] names a list's items: `texts`, `lists of numbers`, `texts or truth values`. */
+    private fun plural(type: Planned): String = when {
+        type.type == Type.LIST && type.item != null -> "lists of " + plural(type.item)
+        type.type == Type.UNION -> type.union.map { plural(Planned(it)) }.let(::alternatives)
+        else -> nounOf(type).removePrefix("a ").removePrefix("an ") + "s"
+    }
+
+    /** [nouns] as alternatives: `a text`, `a text or a number`, `a text, a number or a node`. */
+    private fun alternatives(nouns: List<String>): String = if (nouns.size == 1) nouns.single() else nouns.dropLast(1).joinToString(", ") + " or " + nouns.last()
+
     /** [type] named, as a refusal names it: a temporal value by its kind ([temporalNoun]), and a union by each of its types. */
     private fun nounOf(type: Planned): String =
-        if (type.type == Type.UNION) type.union.map { nounOf(Planned(it)) }.let { nouns -> if (nouns.size == 1) nouns.single() else nouns.dropLast(1).joinToString(", ") + " or " + nouns.last() }
+        if (type.type == Type.UNION) type.union.map { nounOf(Planned(it)) }.let(::alternatives)
         else type.type.temporal?.let(temporalNoun) ?: type.type.noun
 
     /**
@@ -1253,7 +1325,20 @@ internal class VariableKinds(
      * Of a [Type.UNION], the types it may be, none a number: `CASE WHEN c THEN 'a' ELSE true END` is a text or a truth value,
      * which Neo4j refuses as no number, where `CASE WHEN c THEN 'a' ELSE 1 END` is any value.
      */
-    private data class Planned(val type: Type, val item: Planned? = null, val entries: Map<String, Planned?> = emptyMap(), val union: Set<Type> = emptySet())
+    private data class Planned(
+        val type: Type,
+        val item: Planned? = null,
+        val entries: Map<String, Planned?> = emptyMap(),
+        val union: Set<Type> = emptySet(),
+        /**
+         * Whether a parameter gives the list or the map, which Neo4j types more loosely as a `reduce()`'s accumulator ([accumulable]).
+         * Left out of equality: a list given is alike one written of items of its type, in a `CASE`, a `coalesce()`, a `+` or a `UNION`.
+         */
+        val given: Boolean = false,
+    ) {
+        override fun equals(other: Any?) = other is Planned && type == other.type && item == other.item && entries == other.entries && union == other.union
+        override fun hashCode() = listOf(type, item, entries, union).hashCode()
+    }
 
     /**
      * The [Planned] type of [expression] over [scope], as Neo4j 2026.10 types it when it plans the statement (each form measured,
@@ -1315,17 +1400,20 @@ internal class VariableKinds(
 
     /**
      * The one [Planned] type of [types], the values of a list, a `CASE` or a `coalesce()`: theirs where it is the same, of a
-     * list or a map with no type of its items or entries where they differ there, and a [Type.UNION] of theirs where they are
-     * of several, none a number. Null where one is of any type, as null written is, or one is a number and another not.
+     * list or a map with no type of its items or entries where they differ there ([Planned.given], either way, where one is, so
+     * `coalesce($m, {k: 1})` is as loose a first value as `$m`), and a
+     * [Type.UNION] of theirs where they are of several, none a number. Null where one is of any type, as null written is, or
+     * one is a number and another not.
      */
     private fun joined(types: List<Planned?>): Planned? {
         if (types.isEmpty() || types.any { it == null }) return null
-        types.distinct().singleOrNull()?.let { return it }
+        types.distinct().singleOrNull()?.let { return it.copy(given = types.any { type -> type!!.given }) }
         val all = types.flatMapTo(LinkedHashSet()) { if (it!!.type == Type.UNION) it.union else setOf(it.type) }
         return when {
-            all.size == 1 -> Planned(all.single())
+            all.size == 1 -> Planned(all.single(), given = types.any { it!!.given })
             Type.NUMBER in all -> null
-            else -> union(all)
+            // Given where a map given is among them, which takes a node or a relationship ([accumulable]); a list given is not.
+            else -> union(all).copy(given = types.any { it!!.given && (it.type == Type.MAP || it.type == Type.UNION) })
         }
     }
 
@@ -1339,8 +1427,8 @@ internal class VariableKinds(
 
     /** [type] with a map's entries dropped, of it and of a list's items at any depth: see [items]. */
     private fun entriesDropped(type: Planned): Planned = when (type.type) {
-        Type.MAP -> Planned(Type.MAP)
-        Type.LIST -> Planned(Type.LIST, type.item?.let(::entriesDropped))
+        Type.MAP -> Planned(Type.MAP, given = type.given)
+        Type.LIST -> Planned(Type.LIST, type.item?.let(::entriesDropped), given = type.given)
         else -> type
     }
 
@@ -1372,7 +1460,7 @@ internal class VariableKinds(
         fun temporal(of: Planned?) = of?.type?.temporal != null
         return when (operator) {
             Operator.ADD -> when {
-                Type.LIST in types -> Planned(Type.LIST, left?.item?.takeIf { left.type == Type.LIST && right?.type == Type.LIST && it == right.item })
+                Type.LIST in types -> Planned(Type.LIST, left?.item?.takeIf { left.type == Type.LIST && right?.type == Type.LIST && it == right.item }?.copy(given = left?.item?.given == true && right?.item?.given == true), given = left?.given == true && right?.given == true)
                 Type.TEXT in types -> if (sides.any { it?.type != Type.TEXT && listed(it) }) textOrList else Planned(Type.TEXT)
                 sides.any { it?.type == Type.UNION && it.union.all { type -> type == Type.TEXT || type == Type.LIST } } -> textOrList
                 temporal(left) && temporal(right) -> when {
@@ -1423,7 +1511,7 @@ internal class VariableKinds(
             name == "relationships" -> Planned(Type.LIST, Planned(Type.RELATIONSHIP))
             name == "collect" -> Planned(Type.LIST, argument)
             name == "min" || name == "max" -> argument
-            name == "tail" -> Planned(Type.LIST, argument?.takeIf { it.type == Type.LIST }?.item)
+            name == "tail" -> argument?.takeIf { it.type == Type.LIST }.let { list -> Planned(Type.LIST, list?.item, given = list?.given == true) }
             name == "head" || name == "last" -> argument?.takeIf { it.type == Type.LIST }?.item
             name == "reverse" -> argument?.takeIf { it.type == Type.TEXT || it.type == Type.LIST }
             name == "coalesce" -> joined(function.arguments.map { planned(it, scope) })
@@ -1441,8 +1529,8 @@ internal class VariableKinds(
         is String -> Planned(Type.TEXT)
         is Boolean -> Planned(Type.BOOLEAN)
         is Number -> Planned(Type.NUMBER)
-        is List<*> -> Planned(Type.LIST, Planned(Type.TEXT).takeIf { value.isNotEmpty() && value.all { it is String } })
-        is Map<*, *> -> Planned(Type.MAP)
+        is List<*> -> Planned(Type.LIST, Planned(Type.TEXT, given = true).takeIf { value.isNotEmpty() && value.all { it is String } }, given = true)
+        is Map<*, *> -> Planned(Type.MAP, given = true)
         else -> null
     }
 }
