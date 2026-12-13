@@ -528,8 +528,8 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
     /**
      * A number the statement makes sorts as `jsonb` orders numbers, JSON's null as SQL's: no rank of its kind before it and no
      * test of its kind, which made an order by `CASE WHEN … THEN 1 ELSE 0 END` a fifth as long again (#379). The numbers that
-     * stand for NaN and the infinities in a statement given one ([nonFinite]) are past any double's, so they sort after the
-     * others, as Cypher sorts them.
+     * stand for NaN and the infinities in a statement given one ([nonFinite]) are past any double's, so they sort as Cypher sorts
+     * them: negative infinity before every other number, infinity after them, and NaN after that.
      */
     override fun numberSortKey(json: String) = nullIfJsonNull(json)
 
