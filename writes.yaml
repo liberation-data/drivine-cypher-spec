@@ -3324,7 +3324,7 @@ cases:
         rows: [[1, null]]
 
   - name: "A node, its properties or a map read as a list deletes and overwrites nothing"
-    description: "Neo4j refuses a node, its properties() or a map given as the list of an IN, a quantifier or a comprehension, when it plans the statement. Postgres fails it as it runs; 0.54.3 answered there, and so deleted and overwrote by it (#487). Oracle and SQLite answered in 0.54.4 and before, and deleted and overwrote by it; a statement that writes fails it now, as it runs (#493)."
+    description: "Neo4j refuses a node, its properties() or a map given as the list of an IN, a quantifier or a comprehension, when it plans the statement. Postgres fails it as it runs; 0.54.3 answered there, and so deleted and overwrote by it (#487). Oracle and SQLite answered in 0.54.4 and before, and deleted and overwrote by it; a statement that writes failed it, as it ran (#493). Each SQL store refuses a node, properties() or a map written or given there as it compiles the statement now, as Neo4j refuses it when it plans (#688)."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 0.5, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
@@ -3815,7 +3815,7 @@ cases:
         rows: [[1, null]]
 
   - name: "A map given and read as a list writes nothing"
-    description: "Neo4j fails a map read as the list of a quantifier or a comprehension as the statement runs, and a statement that fails leaves the node, the relationship and the other node as they were, which each is read back for. Oracle and SQLite read its values as the list's items in 0.54.4 and before, and deleted and overwrote by them (#493)."
+    description: "Neo4j fails a map read as the list of a quantifier or a comprehension, and a statement that fails leaves the node, the relationship and the other node as they were, which each is read back for. Oracle and SQLite read its values as the list's items in 0.54.4 and before, and deleted and overwrote by them (#493). Neo4j 2026.10 refuses a map given there when it plans the statement, with EXPLAIN too (22N27), and each SQL store refuses it as it compiles the statement now (#688)."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 1.5, d: date('2024-01-01'), b: true, k0: false, i: 1, z: 'kept'})-[:CY_HAS {w: 1, z: 'kept'}]->(:CyWriteT {v: 1})"
