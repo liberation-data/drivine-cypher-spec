@@ -825,19 +825,23 @@ class CompilerRefusalTest {
         // Oracle gave rows. The spec's refusals hold the rest.
         fun where(aggregate: String) = "$aggregate aggregates, and a WHERE holds no aggregate unless its WITH aggregates, as in Neo4j: aggregate in a WITH first, " +
             "and filter what it gives in that WITH's WHERE, as in WITH x, count(*) AS c WHERE c > 1."
+        // #686: in a list comprehension's WHERE or projection, a quantifier's WHERE or a reduce's step, Neo4j's 42I24 of an aggregate there.
+        fun overList(aggregate: String) = "$aggregate aggregates, and a list comprehension's WHERE or projection, a quantifier's WHERE or a reduce()'s step holds no aggregate, " +
+            "as in Neo4j: aggregate in a WITH first, and read the list it gives, " +
+            "as in WITH collect(x) AS l RETURN [y IN l | y * 2]."
         fun undefined(variable: String) = "$variable is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
         val refused = listOf(
             "MATCH (n) RETURN COUNT { MATCH (n)-->(m) WHERE count(m) > 1 RETURN m } AS c" to where("count()"),
             "UNWIND [1, 2] AS i CALL (i) { CALL (i) { UNWIND [1, 2] AS x WITH x WHERE sum(x) > i RETURN x } RETURN x } RETURN x" to where("sum()"),
             "MATCH (p:Person) RETURN p.name AS n UNION MATCH (m:Movie) WHERE count(*) > 1 RETURN m.title AS n" to where("count(*)"),
-            "UNWIND [x IN [1, 2] WHERE count(x) > 0 | x] AS y RETURN y" to where("count()"),
-            "MATCH (n) SET n.v = [x IN [1, 2] WHERE sum(x) > 0 | x]" to where("sum()"),
-            "MERGE (n:N) ON CREATE SET n.v = [x IN [1, 2] WHERE min(x) > 0 | x]" to where("min()"),
-            "CREATE (n:N {v: [x IN [1, 2] WHERE avg(x) > 0 | x]})" to where("avg()"),
-            "FOREACH (i IN [1] | CREATE (:N {v: [x IN [1, 2] WHERE max(x) > 0 | x]}))" to where("max()"),
+            "UNWIND [x IN [1, 2] WHERE count(x) > 0 | x] AS y RETURN y" to overList("count()"),
+            "MATCH (n) SET n.v = [x IN [1, 2] WHERE sum(x) > 0 | x]" to overList("sum()"),
+            "MERGE (n:N) ON CREATE SET n.v = [x IN [1, 2] WHERE min(x) > 0 | x]" to overList("min()"),
+            "CREATE (n:N {v: [x IN [1, 2] WHERE avg(x) > 0 | x]})" to overList("avg()"),
+            "FOREACH (i IN [1] | CREATE (:N {v: [x IN [1, 2] WHERE max(x) > 0 | x]}))" to overList("max()"),
             // #497: in the WHERE of a WITH that groups, a comprehension's, a quantifier's or a pattern's own WHERE or body holds no
             // aggregate either.
-            "UNWIND [1, 1, 2] AS i WITH DISTINCT i WHERE reduce(s = 0, x IN [1] | s + count(*)) > 0 RETURN i" to where("count(*)"),
+            "UNWIND [1, 1, 2] AS i WITH DISTINCT i WHERE reduce(s = 0, x IN [1] | s + count(*)) > 0 RETURN i" to overList("count(*)"),
             "MATCH (p)-[:ACTED_IN]->(m) WITH p, count(*) AS c WHERE size([(p)-[:ACTED_IN]->(x) WHERE count(x) > 1 | x]) > 0 RETURN p.name" to where("count()"),
             "MATCH (p)-[:ACTED_IN]->(m) WITH p, count(*) AS c WHERE EXISTS { (p)-[:KNOWS]->(q) WHERE count(q) > 0 } RETURN p.name" to where("count()"),
             "UNWIND [1, 2] AS i CALL (i) { UNWIND [i, i] AS x WITH x WHERE count(*) > 1 RETURN x } RETURN x" to where("count(*)"),
