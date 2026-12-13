@@ -147,15 +147,15 @@ class ListOfNoListTest {
 
     @Test
     fun `one over reduce() of a number's start, an item of a list of maps or nodes, a text's reverse() or a map's sum is refused`() {
-        // Neo4j refuses each when it plans the statement, with EXPLAIN too: 22NB1, "expected to be LIST but was 'INTEGER'", or
-        // 'ANY' of a reduce() whose step adds a list to its start, 'MAP', 'NODE' or 'STRING', or of a map's sum with a text
-        // "expected to be MAP or LIST but was 'STRING'".
+        // Neo4j refuses each when it plans the statement, with EXPLAIN too: 22NB1, "expected to be LIST but was 'INTEGER'"
+        // (a reduce() whose step adds a list to a number's start is refused itself, 22N27, before what's over it), 'MAP',
+        // 'NODE' or 'STRING', or of a map's sum with a text "expected to be MAP or LIST but was 'STRING'".
+        assertRefused("A list comprehension takes a list, not a number, as in Neo4j.", "RETURN [x IN reduce(s = 0, y IN [1] | s + y) | x] AS r")
         assertRefused(
-            "A list comprehension takes a list, not a number, as in Neo4j.",
-            "RETURN [x IN reduce(s = 0, y IN [1] | s + y) | x] AS r",
+            "reduce()'s expression is of its accumulator's first value's type, a number, not a list, as in Neo4j.",
             "RETURN [x IN reduce(s = 0, y IN [[1]] | s + y) | x] AS r",
+            "RETURN head(reduce(s = 0, y IN [[1]] | s + y)) AS r",
         )
-        assertRefused("head() takes a list, not a number, as in Neo4j.", "RETURN head(reduce(s = 0, y IN [[1]] | s + y)) AS r")
         assertRefused("A list comprehension takes a list, not a map, as in Neo4j.", "RETURN [x IN [{a: 1}][0] | x] AS r")
         assertRefused("A list comprehension takes a list, not a node, as in Neo4j.", "MATCH (n:T) RETURN [x IN collect(n)[0] | x] AS r")
         assertRefused("IN takes a list, not a map, as in Neo4j.", "RETURN 1 IN [{a: 1}][0] AS r")
