@@ -43,6 +43,13 @@ class ValueOfPlannedTypeTest {
         assertRefused("size() takes a list or a text, not a number, as in Neo4j.", "RETURN size(1) AS r", "MATCH (n:T) RETURN size(size(n.l)) AS r")
         assertRefused("size() takes a list or a text, not a truth value, as in Neo4j.", "RETURN size(true) AS r")
         assertRefused("size() takes a list or a text, not a date, as in Neo4j.", "RETURN size(date()) AS r")
+        // A point too (22N27, "Invalid input 'POINT'"), and a path a list's item gives keeps the hint of a path bound to a variable.
+        assertRefused("size() takes a list or a text, not a point, as in Neo4j.", "RETURN size(point({x: 1, y: 2})) AS r")
+        assertRefused(
+            "size() takes a list or a text, not a path, as in Neo4j: length() takes a path.",
+            "MATCH p = (n:T)-->() RETURN size(p) AS r",
+            "MATCH p = (n:T)-->() RETURN size(head([p])) AS r",
+        )
         assertRefused("size() takes a list or a text, not a map or a number, as in Neo4j.", "MATCH (n:T) RETURN size(CASE WHEN n.vn > 1 THEN {a: 1} ELSE 1 END) AS r")
         assertRefused("size() takes a list or a text, not a truth value, as in Neo4j.", "MATCH (n:T) RETURN size(n.vn > 1) AS r", "RETURN size(\$b) AS r")
         // A parameter given an integer, a truth value or a map Neo4j refuses when it plans the statement, over no rows too (22N27).
@@ -221,6 +228,14 @@ class ValueOfPlannedTypeTest {
             "RETURN 1 AS r UNION RETURN 1 IN size([1]) AS r",
             "MATCH (n:T) CALL (n) { RETURN 1 IN size(n.l) AS r } RETURN r",
             "MATCH (n:T) FOREACH (x IN [1] | SET n.z = 1 IN size(n.l))",
+            "MERGE (n:T) ON CREATE SET n.z = 1 IN size(n.l)",
+            "MATCH (n:T) WHERE EXISTS { MATCH (m:T) WHERE 1 IN size(m.l) } RETURN n.vs AS r",
+        )
+        // So is a temporal value beside a number, in a node's properties or a map projection too.
+        assertRefused(
+            "+ of a date takes a duration, a text or a list, not a number, as in Neo4j.",
+            "CREATE (n:T {z: date() + 1})",
+            "MATCH (n:T) RETURN n {.vs, z: date() + 1} AS r",
         )
         // The compiler's own refusal of another part comes first.
         assertRefused("IN takes a list, not an integer, as in Neo4j.", "MATCH (n:T) RETURN 1 IN size(n.l), 1 IN 1 + 1 AS r")

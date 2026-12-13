@@ -1274,7 +1274,10 @@ internal class VariableKinds(
         // of a map and a number (#715, measured: 22N27, "Invalid input 'MAP' for argument at index 0 of function size()").
         // A parameter given a float is left to the row ([givenType]), as Neo4j fails `size($f)` of 1.5 only as it reads one, and
         // runs it over none (#715, measured), where it refuses an integer, a truth value or a map given when it plans the statement.
-        planned(argument, scope)?.takeIf { !sized(it) }?.let { throw CompilerException("size() takes a list or a text, not ${nounOf(it)}, as in Neo4j.") }
+        // A path names length(), as one bound to a variable does above, `size(head([p]))` as `size(p)`.
+        planned(argument, scope)?.takeIf { !sized(it) }?.let {
+            throw CompilerException("size() takes a list or a text, not ${nounOf(it)}, as in Neo4j${if (it.type == Type.PATH) ": length() takes a path" else ""}.")
+        }
     }
 
     /** Whether [type] may be a list or a text, as `size()` takes: a list, a text, or a union of either. */
