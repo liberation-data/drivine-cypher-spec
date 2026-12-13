@@ -9999,3 +9999,8 @@ cases:
         rows: [-1.0, 1.0, 2.0]
       - cypher: "UNWIND [1.0, -1.0, 2.0] AS x RETURN x ORDER BY CASE WHEN x > 1.5 THEN 0.0 / 0.0 ELSE x END DESC"
         rows: [2.0, 1.0, -1.0]
+      - note: "Negative infinity orders before every other number, infinity after them, and NaN after that."
+        cypher: "UNWIND [1.0, 2.0, 3.0, 4.0, 5.0] AS x RETURN x ORDER BY CASE x WHEN 2.0 THEN 1.0 / 0.0 WHEN 3.0 THEN -1.0 / 0.0 WHEN 4.0 THEN 0.0 / 0.0 ELSE -x END"
+        rows: [3.0, 5.0, 1.0, 2.0, 4.0]
+      - cypher: "UNWIND [1.0, 2.0, 3.0, 4.0, 5.0] AS x RETURN x ORDER BY CASE x WHEN 2.0 THEN 1.0 / 0.0 WHEN 3.0 THEN -1.0 / 0.0 WHEN 4.0 THEN 0.0 / 0.0 ELSE -x END DESC"
+        rows: [4.0, 2.0, 1.0, 5.0, 3.0]
