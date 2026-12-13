@@ -94,7 +94,7 @@ class MapPlusMapTest {
     fun `a sum the statement knows holds no map compiles as before`() {
         for (compiler in listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g"))) {
             for (cypher in listOf("RETURN 1 + 2", "MATCH (n) RETURN n.a + 1", "MATCH (n) RETURN n.a + 'x'", "MATCH (n) RETURN n.a + [1]")) {
-                assertFalse(compiler.compile(cypher).sql.let { "|| " in it && "jsonb_typeof" in it && "'object'" in it || "MERGE '" in it || "json_group_object" in it }, "${compiler::class.simpleName}: $cypher")
+                assertFalse(compiler.compile(cypher).sql.let { "= 'object' AND jsonb_typeof(" in it || "MERGE '" in it || "json_group_object" in it }, "${compiler::class.simpleName}: $cypher")
             }
             assertTrue(compiler.compile("MATCH (n) RETURN properties(n) + n.b").sql.let { "MERGE '" in it || "json_group_object" in it || "'object' AND" in it }, "${compiler::class.simpleName}")
             // A + whose side is a sum of a number is no map, whatever the other side.
