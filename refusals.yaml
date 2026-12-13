@@ -1378,7 +1378,7 @@ cases:
         error: "IN takes a list, not an integer, as in Neo4j."
       - cypher: "WITH {x: []} AS m RETURN 1 IN m"
         error: "IN takes a list, not a map, as in Neo4j."
-      - note: "A node, a relationship, properties() and a map a list written of maps gives, as Neo4j 2026.10 refuses each when it plans the statement (#688). Postgres failed with a raw SQL error, and Oracle and SQLite gave false."
+      - note: "A node, a relationship, properties() and a map a list written of maps gives, as Neo4j 2026.10 refuses each when it plans the statement (#688). Postgres failed with a raw SQL error, and Oracle and SQLite gave false or true."
         cypher: "MATCH (n) RETURN 1 IN n"
         error: "IN takes a list, not a node, as in Neo4j."
       - cypher: "MATCH (n)-[e]->() RETURN 1 IN e"
