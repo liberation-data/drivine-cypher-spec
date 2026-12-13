@@ -41,6 +41,30 @@ class CypherEncoderTest {
         assertEquals(listOf<Any?>(listOf(1, "b", 2.5), 1, "b", 2.5), asked)
     }
 
+    /**
+     * A 32-bit float is written as the double it widens to, as Neo4j's driver binds it, whatever text a host's encoder has for
+     * it: Jackson writes `0.1f` as `0.1`, which SQLite then read as the double 0.1 (#687). Alone, in a list, a map or an array.
+     */
+    @Test
+    fun aFloatIsWrittenAsItsDoubleWhateverTheEncodersText() {
+        val floatText = object : CypherEncoder by trees {
+            override fun text(value: Any?): String? =
+                if (value is Float || value is List<*> || value is Map<*, *> || value is FloatArray || value is Array<*>) "\"host\"" else null
+        }
+        assertEquals("0.10000000149011612", CypherJson.writeValueAsString(0.1f, encoder = floatText))
+        assertEquals("[0.10000000149011612,\"b\"]", CypherJson.writeValueAsString(listOf(0.1f, "b"), encoder = floatText))
+        assertEquals("{\"a\":[9.223372036854776E18]}", CypherJson.writeValueAsString(mapOf("a" to listOf(9.223372E18f)), encoder = floatText))
+        assertEquals("[{\"a\":0.10000000149011612}]", CypherJson.writeValueAsString(listOf(mapOf("a" to 0.1f)), encoder = floatText))
+        assertEquals("[0.10000000149011612]", CypherJson.writeValueAsString(floatArrayOf(0.1f), encoder = floatText))
+        assertEquals("[0.10000000149011612,\"b\"]", CypherJson.writeValueAsString(arrayOf<Any?>(0.1f, "b"), encoder = floatText))
+        // Beside a temporal value, and in a map whose key is escaped.
+        val day = TemporalValue(org.drivine.cypher.sql.Temporal.DATE, "2024-01-01")
+        assertEquals("[${CypherJson.writeValueAsString(day)},0.10000000149011612]", CypherJson.writeValueAsString(listOf(day, 0.1f), encoder = floatText))
+        assertEquals("{\"$\$k\":0.10000000149011612}", CypherJson.writeValueAsString(mapOf("\$k" to 0.1f), encoder = floatText))
+        // A value holding no float is still the encoder's to write.
+        assertEquals("\"host\"", CypherJson.writeValueAsString(listOf(0.1, "b"), encoder = floatText))
+    }
+
     @Test
     fun aTreeIsTakenAsItIsAndTheEncoderIsNotAsked() {
         val tree = ObjectNode().put("k", "v")
@@ -86,6 +110,30 @@ class CypherEncoderTest {
         assertEquals("{\"x\":1,\"y\":2}", PostgresCypherCompiler("g", trees).compile("RETURN \$p", p).parameters["_cy_p"])
         assertEquals("{\"x\":1,\"y\":2}", OracleCypherCompiler("g", true, true, emptySet(), trees).compile("RETURN \$p", p).parameters["_cy_p"])
         assertEquals("\"1,2\"", SqliteCypherCompiler("g", texts).compile("RETURN \$p", p).parameters["_cy_p"])
+    }
+
+    /**
+     * SQLite's compiler binds a 32-bit float given as the double it widens to, where its encoder writes the float's own
+     * text, as Jackson writes `0.1f` as `0.1`: it binds a whole value as the encoder's text, and bound the double 0.1, and
+     * the float 2^63 as 9223372000000000000, which found the node keyed by that and not by Long max (#687).
+     */
+    @Test
+    fun sqlitesCompilerBindsAFloatAsItsDoubleWhateverItsEncodersText() {
+        val floatText = object : CypherEncoder by trees {
+            override fun text(value: Any?): String? = when (value) {
+                is Float -> jvmFloatText(value)
+                is List<*> -> value.joinToString(",", "[", "]") { if (it is Float) jvmFloatText(it) else CypherJson.writeValueAsString(it) }
+                else -> null
+            }
+        }
+        for ((g, bound) in listOf(0.1f to "0.10000000149011612", 9223372036854775808.0f to "9.223372036854776E18", listOf(0.1f) to "[0.10000000149011612]")) {
+            assertEquals(bound, SqliteCypherCompiler("g", floatText).compile("RETURN \$p", mapOf("p" to g)).parameters["_cy_p"], "$g")
+        }
+        // NaN and the infinities as the double's, which SQLite's JSON writes its own way.
+        for ((g, double) in listOf(Float.NaN to Double.NaN, Float.NEGATIVE_INFINITY to Double.NEGATIVE_INFINITY, listOf(0.1f, Float.POSITIVE_INFINITY) to listOf(0.1f.toDouble(), Double.POSITIVE_INFINITY))) {
+            val bound = SqliteCypherCompiler("g", null).compile("RETURN \$p", mapOf("p" to double)).parameters["_cy_p"]
+            assertEquals(bound, SqliteCypherCompiler("g", floatText).compile("RETURN \$p", mapOf("p" to g)).parameters["_cy_p"], "$g")
+        }
     }
 
     @Test
