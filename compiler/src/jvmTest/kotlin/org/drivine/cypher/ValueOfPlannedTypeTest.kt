@@ -230,4 +230,24 @@ class ValueOfPlannedTypeTest {
             "MATCH (n:T) RETURN CASE WHEN n.vn > 1 THEN n ELSE 1 END + properties(n) AS r",
         )
     }
+
+    @Test
+    fun `a parameter given a float is of any value, as Neo4j types it, and one given an integer a number`() {
+        // Neo4j plans each of a float given, over one row and over none: it fails size(), head(), last() and + of a map only as a
+        // row reaches the float (22N01), and runs the others, as of a list of it (#715, measured).
+        val uses = listOf(
+            "size(%s + 1)", "1 IN %s + 1", "1 IN %s", "head(%s)", "last(%s)", "tail(%s)", "[x IN %s | x]", "%s[0..1]",
+            "any(x IN %s WHERE true)", "reduce(s = 0, x IN %s | s)", "properties(n) + %s", "properties(n) + (%s + 1)", "abs(%s)",
+        )
+        uses.forEach { use -> compiles("MATCH (n:T) RETURN ${use.format("\$f")} AS r", "MATCH (n:Nope) RETURN ${use.format("\$f")} AS r") }
+        // Each but abs() of an integer given Neo4j refuses when it plans the statement, over no rows too.
+        assertRefused("size() takes a list or a text, not a number, as in Neo4j.", "MATCH (n:Nope) RETURN size(\$i + 1) AS r")
+        assertRefused("IN takes a list, not a number, as in Neo4j.", "MATCH (n:Nope) RETURN 1 IN \$i + 1 AS r")
+        assertRefused("IN takes a list, not an integer, as in Neo4j.", "MATCH (n:Nope) RETURN 1 IN \$i AS r")
+        assertRefused("head() takes a list, not a number, as in Neo4j.", "MATCH (n:Nope) RETURN head(\$i) AS r")
+        assertRefused("A list comprehension takes a list, not a number, as in Neo4j.", "MATCH (n:Nope) RETURN [x IN \$i | x] AS r")
+        assertRefused("A slice takes a list, not a number, as in Neo4j.", "MATCH (n:Nope) RETURN \$i[0..1] AS r")
+        assertRefused("+ of a map takes a map or a list, not a number, as in Neo4j.", "MATCH (n:T) RETURN properties(n) + \$i AS r", "MATCH (n:Nope) RETURN properties(n) + (\$i + 1) AS r")
+        compiles("MATCH (n:Nope) RETURN abs(\$i) AS r")
+    }
 }

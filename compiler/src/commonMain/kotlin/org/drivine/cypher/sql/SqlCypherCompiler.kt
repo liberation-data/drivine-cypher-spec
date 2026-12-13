@@ -9109,8 +9109,9 @@ abstract class SqlCypherCompiler(
                     }
                 )
             }
-            // A parameter is of its value's kind too, as Neo4j refuses `1 IN ${'$'}l` of 123 when it plans the statement (drivine4j#420).
-            if (binary.operator == Operator.IN) givenKind(binary.right, scope)?.takeIf { it != Value.Known.LIST }?.let { kind ->
+            // A parameter is of its value's kind too, as Neo4j refuses `1 IN ${'$'}l` of 123 when it plans the statement (drivine4j#420),
+            // but a float, which it types as any value then, and runs `1 IN ${'$'}f` of 1.5 (liberation-data/drivine-cypher-spec#715, measured).
+            if (binary.operator == Operator.IN) givenKind(binary.right, scope)?.takeIf { it != Value.Known.LIST && !(it == Value.Known.FLOAT && binary.right is Expression.Parameter) }?.let { kind ->
                 throw CompilerException("IN takes a list, not ${kind.noun}, as in Neo4j.")
             }
             if (binary.operator in NUMERIC_ONLY) numbersOfKind(binary, scope)

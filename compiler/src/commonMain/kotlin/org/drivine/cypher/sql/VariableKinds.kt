@@ -1271,9 +1271,8 @@ internal class VariableKinds(
         // Of a value Neo4j types as no list or text when it plans the statement, a map given or a list written of maps gives,
         // `properties()`'s, a number, a truth value, a temporal value, or a union of none, as `coalesce({a: 1}, n)` or a `CASE`
         // of a map and a number (#715, measured: 22N27, "Invalid input 'MAP' for argument at index 0 of function size()").
-        // A parameter given a float is left to the row, as Neo4j fails `size($f)` of 1.5 only as it reads one, and runs it over
-        // none (#715, measured), where it refuses an integer, a truth value or a map given when it plans the statement.
-        if (argument is Expression.Parameter && given(argument.name).let { it is Double || it is Float }) return
+        // A parameter given a float is left to the row ([givenType]), as Neo4j fails `size($f)` of 1.5 only as it reads one, and
+        // runs it over none (#715, measured), where it refuses an integer, a truth value or a map given when it plans the statement.
         planned(argument, scope)?.takeIf { !sized(it) }?.let { throw CompilerException("size() takes a list or a text, not ${nounOf(it)}, as in Neo4j.") }
     }
 
@@ -1383,7 +1382,7 @@ internal class VariableKinds(
      * The [Planned] type of [expression] over [scope], as Neo4j 2026.10 types it when it plans the statement (each form measured,
      * liberation-data/drivine-cypher-spec#632); null where Neo4j types it as any value, as a property, a parameter's key, a
      * null written, a number's arithmetic with any of them ([arithmetic]), and a function not named here. A parameter is of its
-     * value's type, as the statement is compiled for each call ([given]).
+     * value's type, as the statement is compiled for each call ([given]), but one given a float ([givenType]).
      */
     private fun planned(expression: Expression, scope: Scope): Planned? = when (expression) {
         is Expression.Literal -> when (expression.value) {
@@ -1558,13 +1557,19 @@ internal class VariableKinds(
     }
 
     /**
-     * The [Planned] type of a parameter given [value], null of null. A list's items are texts where each is one, and else of any
+     * The [Planned] type of a parameter given [value], null of null and of a float, which Neo4j types as any value when it plans
+     * the statement, and fails only as a row reads it where it takes no number: `size($f)`, `head($f)`, `properties(n) + $f` and
+     * `size($f + 1)` of 1.5 fail as a row reaches them (22N01), and run over no rows, where `[x IN $f | x]`, `$f[0..1]`,
+     * `any(x IN $f WHERE true)`, `reduce(s = 0, x IN $f | s)`, `tail($f)` and `1 IN $f + 1` run, as of a list of it, though
+     * Neo4j refuses each of an integer given when it plans the statement (liberation-data/drivine-cypher-spec#715, measured on
+     * Neo4j 2026.10). So a float given is compiled as a property is. A list's items are texts where each is one, and else of any
      * type: Neo4j refuses `UNWIND $l AS x RETURN abs(x)` of `['a']`, but runs it of a list of temporal values, of truth values,
      * of maps, or of texts beside another value or a null (measured).
      */
     private fun givenType(value: Any?): Planned? = Temporal.ofValue(value)?.let { Planned(Type.of(it)) } ?: when (value) {
         is String -> Planned(Type.TEXT)
         is Boolean -> Planned(Type.BOOLEAN)
+        is Double, is Float -> null
         is Number -> Planned(Type.NUMBER)
         is List<*> -> Planned(Type.LIST, Planned(Type.TEXT).takeIf { value.isNotEmpty() && value.all { it is String } })
         is Map<*, *> -> Planned(Type.MAP)
