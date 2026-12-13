@@ -15,7 +15,9 @@ import kotlin.test.assertTrue
  */
 class CompiledSizeTest {
 
-    private val compilers = listOf(OracleCypherCompiler("g"), PostgresCypherCompiler("g"), SqliteCypherCompiler("g"))
+    // Postgres as a library compiles where its probe finds the list-text function there and JIT not to fire on it (#566):
+    // elsewhere toString() of a list of open kind is written out, some 5,000 characters, at a statement's JIT compile.
+    private val compilers = listOf(OracleCypherCompiler("g"), PostgresCypherCompiler("g", null, listTextStored = true), SqliteCypherCompiler("g"))
 
     @Test
     fun `the clause that stamps a node compiles to a statement of a few kilobytes on each store`() {
@@ -352,7 +354,7 @@ class CompiledSizeTest {
         // statement past a few dozen rows. A text sorts by its code points (#273), and a temporal value's tag by its kind and its
         // key (#161), in the same row, with no subquery; a list, by its items read in one pass, not walked (drivine4j#271), by the
         // store's function, whose cost the planner takes as declared (#284).
-        val compiler = PostgresCypherCompiler("g")
+        val compiler = PostgresCypherCompiler("g", null, listTextStored = true)
         val property = compiler.compile("MATCH (c:Claim) RETURN c.name ORDER BY c.name").sql.substringAfter("ORDER BY ")
         // The kind read once (#284): a number reaches its own value with one test, not three.
         val flatList = Regex("""WHEN 'array' THEN jsonb_build_array\(2, CAST\(g_list_key\(p2\.s1\) AS jsonb\)\) """)
