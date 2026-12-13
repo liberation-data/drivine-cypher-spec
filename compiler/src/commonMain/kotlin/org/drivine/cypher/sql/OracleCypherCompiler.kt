@@ -2474,8 +2474,8 @@ class OracleCypherCompiler(
     } else direct(direct(
         "CASE WHEN ${typeOf(a)} = 'number' AND ${typeOf(b)} = 'number' THEN ${arithmetic(a, b, "+")} " +
             "WHEN ${kind(a)} = 'array' AND ${kind(b)} = 'array' THEN JSON_QUERY(JSON_ARRAY($a, $b RETURNING JSON), '\$[*][*]' RETURNING JSON WITH ARRAY WRAPPER) " +
-            "WHEN ${kind(a)} = 'array' THEN JSON_TRANSFORM($a, APPEND '\$' = $b) " +
-            "WHEN ${kind(b)} = 'array' THEN JSON_TRANSFORM($b, INSERT '\$[0]' = $a) " +
+            "WHEN ${kind(a)} = 'array' AND ${kind(b)} <> 'null' THEN JSON_TRANSFORM($a, APPEND '\$' = $b) " +
+            "WHEN ${kind(b)} = 'array' AND ${kind(a)} <> 'null' THEN JSON_TRANSFORM($b, INSERT '\$[0]' = $a) " +
             // Two maps: JSON_TRANSFORM's MERGE is Neo4j's +, shallow, b's value at a key both hold, a null value kept, where
             // JSON_MERGEPATCH merges nested maps and drops a key whose value is null (#681).
             (if (maps) "WHEN ${kind(a)} = 'object' AND ${kind(b)} = 'object' AND JSON_VALUE($a, '\$.\"\$t\"') IS NULL AND JSON_VALUE($b, '\$.\"\$t\"') IS NULL " +

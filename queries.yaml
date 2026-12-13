@@ -8397,6 +8397,42 @@ cases:
         parameters: {l: [1, 1.5, null]}
         rows: [2, 2.5, null]
 
+  - name: "A list and a null added"
+    description: "A list added to null, or null to a list, is null, as Neo4j gives it, whatever makes the null: written, a parameter, a property the node lacks, a row of an UNWIND, CASE, coalesce(), head([]) or a map's entry, and whatever makes the list: written, a parameter, a WITH, collect() or reduce(). The SQL stores gave the list with the null added as an item (liberation-data/drivine-cypher-spec#472). A list added to a list that holds null is the two put together, as before. The graph engines other than Neo4j are not pinned here."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "RETURN [1] + null AS a, null + [1] AS b, [] + null AS c, [[1]] + null AS d, size([1] + null) AS e, ([1] + null) IS NULL AS f"
+        rows: [[null, null, null, null, null, true]]
+      - note: "A list and a list that holds null are put together, as before."
+        only: [neo4j, sql]
+        cypher: "RETURN [1] + [null] AS a, [null] + [1] AS b"
+        rows: [[[1, null], [null, 1]]]
+      - note: "A null given as a parameter, or a list given beside a null."
+        only: [neo4j, sql]
+        cypher: "WITH [1] AS l RETURN l + $x AS a, $x + l AS b, $l + null AS c"
+        parameters: {x: null, l: [1]}
+        rows: [[null, null, null]]
+      - note: "A property the node lacks, beside a list the statement builds from one it has."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN [p.born] + p.nope AS a, p.nope + [p.born] AS b"
+        rows: [[null, null]]
+      - note: "A row's null among others that aren't."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1, null] AS x RETURN [0] + x AS l"
+        rows: [[0, 1], null]
+      - note: "A null that CASE, coalesce(), head([]) or a map's entry makes."
+        only: [neo4j, sql]
+        cypher: "WITH {k: null} AS m RETURN [1] + CASE WHEN false THEN 2 END AS a, [1] + coalesce(null, null) AS b, [1] + head([]) AS c, [1] + m.k AS d"
+        rows: [[null, null, null, null]]
+      - note: "A list collect() makes, and a list reduce() builds with a null among its items."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person) WITH collect(p.name) AS names RETURN names + null AS a, reduce(acc = [], x IN [1, null] | acc + x) AS b"
+        rows: [[null, null]]
+      - note: "A list of nodes collect() makes."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person) WITH collect(p) AS ps RETURN ps + null AS a, null + ps AS b, size(ps + null) AS c"
+        rows: [[null, null, null]]
+
   - name: "Sorted by a list of a kind the statement doesn't know"
     description: "A list the statement doesn't make, as a parameter or a map's value gives it, sorts as Cypher sorts lists: null last within a list, a text before a number. Oracle sorts such a list as its JSON sorts it, null first and a number before a text, by decision: keying it as a list cost every order by a value of an open kind 30% to 45% more (#600)."
     steps:

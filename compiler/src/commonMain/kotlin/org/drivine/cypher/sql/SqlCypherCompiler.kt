@@ -2180,7 +2180,7 @@ abstract class SqlCypherCompiler(
 
     /**
      * `a + b` of the JSON values [a] and [b]: numbers added, lists joined, texts put together, and with [truths] a truth value
-     * and a text too ([textSummed]). [given] is what the statement gives each as, where it does, or [MadeText] where it makes it
+     * and a text too ([textSummed]). A list and a null, JSON's or SQL's, are null, as Neo4j adds them (drivine-cypher-spec#472). [given] is what the statement gives each as, where it does, or [MadeText] where it makes it
      * a text without giving it: see [summedText]. With [maps], where each may be a map, two maps put together as Neo4j puts
      * them: the keys of both, a key both hold of [b]'s value, a nested map replaced and not merged into, a key whose value is
      * null kept (liberation-data/drivine-cypher-spec#681). A temporal value, a map tagged, is no map there.

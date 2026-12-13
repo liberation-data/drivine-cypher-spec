@@ -820,8 +820,8 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
             // Two maps: `||` of two objects is Neo4j's +, the keys of both, b's value at a key both hold, a null value kept (#681).
             (if (maps) "WHEN jsonb_typeof($a) = 'object' AND jsonb_typeof($b) = 'object' AND ${tagKind(a)} IS NULL AND ${tagKind(b)} IS NULL THEN $a || $b " else "") +
             "WHEN jsonb_typeof($a) = 'array' AND jsonb_typeof($b) = 'array' THEN $a || $b " +
-            "WHEN jsonb_typeof($a) = 'array' THEN $a || jsonb_build_array($b) " +
-            "WHEN jsonb_typeof($b) = 'array' THEN jsonb_build_array($a) || $b " +
+            "WHEN jsonb_typeof($a) = 'array' AND jsonb_typeof($b) <> 'null' THEN $a || jsonb_build_array($b) " +
+            "WHEN jsonb_typeof($b) = 'array' AND jsonb_typeof($a) <> 'null' THEN jsonb_build_array($a) || $b " +
             "WHEN ${textSummed("jsonb_typeof($a)", "jsonb_typeof($b)", truths)} THEN to_jsonb(${summedText(a, given)} || ${summedText(b, given.second to given.first)}) END"
 
     /** The side [json] of a `+` whose sides the statement gives as [given], this side first, as text: see [summedText]. */

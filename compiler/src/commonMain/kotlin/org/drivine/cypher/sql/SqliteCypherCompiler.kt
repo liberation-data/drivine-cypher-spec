@@ -539,13 +539,23 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         "CASE WHEN $x IS NOT NULL THEN (SELECT json_group_array(CASE WHEN t.type = 'null' THEN json('null') ELSE json_object(${literal(key)}, t.value) END ORDER BY t.key) FROM json_each($x) t) END"
     }
 
+    /**
+     * [SqliteFunctions.ADD], which takes a null into a list as an item, as `host.yaml` pins it: a list and a null are null
+     * here, as Neo4j adds them, `[1] + null` and `null + [1]` (drivine-cypher-spec#472). Where each may be a map ([maps]), two
+     * maps are put together first ([mapsAdded], #681).
+     */
     override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean) =
-        if (!maps) "${SqliteFunctions.ADD}($a, $b)" else {
-            val merged: (List<String>) -> String = { (x, y) -> "CASE WHEN ${mapOf(x)} AND ${mapOf(y)} THEN ${mapsAdded(x, y)} ELSE ${SqliteFunctions.ADD}($x, $y) END" }
+        if (!maps) listsNulled(a, b) else {
+            val merged: (List<String>) -> String = { (x, y) -> "CASE WHEN ${mapOf(x)} AND ${mapOf(y)} THEN ${mapsAdded(x, y)} ELSE ${listsNulled(x, y)} END" }
             // Bound whatever their length, where values are bound at all, so the aggregate a map holds is worked out first, as any
             // operation over an aggregate that binds is (`aggregatesFirst`): read in the merge's subqueries, it was a misuse of aggregate.
             if (bindsHere) sharedBound(a, b, body = merged) else shared(a, b, body = merged)
         }
+
+    /** [a] `+` [b] by [SqliteFunctions.ADD], a list and a null null (#472): see [add]. */
+    private fun listsNulled(a: String, b: String) =
+        "CASE WHEN (json_type($a) = 'array' AND ${isJsonNull(b)}) OR (json_type($b) = 'array' AND ${isJsonNull(a)}) THEN NULL " +
+            "ELSE ${SqliteFunctions.ADD}($a, $b) END"
 
     /** Whether the JSON [json] is a map: an object no tag of a temporal value, nor of NaN where the statement may meet one ([nonFinite]; [isNaN] is null of a map, not false). */
     private fun mapOf(json: String) = "(json_type($json) = 'object' AND ${tagKind(json)} IS NULL" +
