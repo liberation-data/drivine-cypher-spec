@@ -11,16 +11,16 @@ import org.drivine.DrivineInternalApi
  * kind calls under it, is a `LANGUAGE sql` function Postgres plans on every call, and on a server that JIT-compiles at the
  * default `jit_above_cost` (100000) compiles on every call too, some 17 ms a row, where the text written out costs at most one
  * compile of the statement. So its probe gives a row only where the function is there and JIT won't fire on it: JIT is off or
- * not available, or `jit_above_cost` is negative or at least [JIT_ABOVE_COST], as Drivine opens a connection with
- * (#697). Any other answer, no row or an error, leaves the flag off: the text written out is never slow
+ * not available, or `jit_above_cost` is negative or at least [JIT_ABOVE_COST], the threshold #697 is to open Drivine's
+ * connections with. Any other answer, no row or an error, leaves the flag off: the text written out is never slow
  * past that one compile, and the function called where JIT fires is.
  */
 @DrivineInternalApi
 object PostgresFunctionProbes {
 
     /**
-     * The `jit_above_cost` at or past which JIT is taken not to fire on the function's query: the one Drivine opens a Postgres
-     * connection with (drivine-cypher-spec#697), past the function's query's cost.
+     * The `jit_above_cost` at or past which JIT is taken not to fire on the function's query, past that query's cost: the one
+     * #697 is to open Drivine's Postgres connections with.
      */
     const val JIT_ABOVE_COST: Long = 10_000_000
 
