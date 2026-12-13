@@ -99,6 +99,8 @@ class ListOfNoListTest {
     @Test
     fun `head(), last(), tail() and a slice of a map are refused, and IN a node`() {
         assertRefused("head() takes a list, not a map, as in Neo4j.", "RETURN head({a: 1}) AS r")
+        // Cypher takes a function's name in any case, and the refusal names it as written.
+        assertRefused("HEAD() takes a list, not a map, as in Neo4j.", "RETURN HEAD({a: 1}) AS r")
         assertRefused("last() takes a list, not a map, as in Neo4j.", "RETURN last({a: 1}) AS r")
         assertRefused("tail() takes a list, not a map, as in Neo4j.", "RETURN tail({a: 1}) AS r")
         assertRefused("A slice takes a list, not a map, as in Neo4j.", "RETURN {a: 1}[0..1] AS r")
