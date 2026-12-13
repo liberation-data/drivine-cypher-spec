@@ -58,6 +58,12 @@ class ValueOfPlannedTypeTest {
         assertRefused("head() takes a list, not a number, as in Neo4j.", "MATCH (n:T) RETURN head(size(n.l)) AS r")
         assertRefused("A slice takes a list, not a number, as in Neo4j.", "MATCH (n:T) RETURN size(n.l)[0..1] AS r")
         assertRefused("A list comprehension takes a list, not a number, as in Neo4j.", "MATCH (n:T) RETURN [x IN abs(n.vn) | x] AS r")
+        // round() and toFloat() are numbers too, though IN them keeps the compiler's own message (below).
+        assertRefused(
+            "A list comprehension takes a list, not a number, as in Neo4j.",
+            "MATCH (n:T) RETURN [x IN round(n.vn) | x] AS r",
+            "MATCH (n:T) RETURN [x IN toFloat(n.vs) | x] AS r",
+        )
         compiles("MATCH (n:T) RETURN size(n.l) + 1, abs(size(n.l)) AS r")
     }
 
@@ -71,6 +77,7 @@ class ValueOfPlannedTypeTest {
             "MATCH (n:T) RETURN 1 IN sign(n.vn) AS r",
             "MATCH (n:T) RETURN 1 IN toInteger(n.vs) AS r",
             "RETURN 1 IN count(*) AS r",
+            "MATCH (n:T) RETURN 1 IN count(n.vn) AS r",
             "MATCH p = (n:T) RETURN 1 IN length(p) AS r",
             "RETURN 1 IN min(1) AS r",
             "RETURN 1 IN reduce(s = 0, y IN [1] | s + y) AS r",
@@ -89,7 +96,22 @@ class ValueOfPlannedTypeTest {
             "MATCH (n:T) RETURN 1 IN (n.vn > 1) AS r",
             "MATCH (n:T) RETURN 1 IN (n.vn = 1) AS r",
             "MATCH (n:T) RETURN 1 IN (n:T) AS r",
+            "MATCH (n:T) RETURN 1 IN isEmpty(n.l) AS r",
         )
+    }
+
+    @Test
+    fun `IN a number the statement works out is refused in any part of it`() {
+        assertRefused(
+            "IN takes a list, not a number, as in Neo4j.",
+            "MATCH (n:T) WHERE 1 IN size(n.l) RETURN n.vs AS r",
+            "MATCH (n:T) WITH n, size(n.l) AS s ORDER BY 1 IN s RETURN n.vs AS r",
+            "RETURN 1 AS r UNION RETURN 1 IN size([1]) AS r",
+            "MATCH (n:T) CALL (n) { RETURN 1 IN size(n.l) AS r } RETURN r",
+            "MATCH (n:T) FOREACH (x IN [1] | SET n.z = 1 IN size(n.l))",
+        )
+        // The compiler's own refusal of another part comes first.
+        assertRefused("IN takes a list, not an integer, as in Neo4j.", "MATCH (n:T) RETURN 1 IN size(n.l), 1 IN 1 + 1 AS r")
     }
 
     @Test
@@ -154,6 +176,13 @@ class ValueOfPlannedTypeTest {
         compiles(
             "MATCH (n:T) RETURN properties(n) + [1], properties(n) + {b: 1}, properties(n) + properties(n) AS r",
             "MATCH (n:T) RETURN properties(n) + n.vn AS r",
+        )
+        // A union of values each refused beside it is refused; one that may be a value left as before is compiled, as is that
+        // value: a node before the map, a relationship (unmeasured).
+        assertRefused("+ of a map takes a map or a list, not a node or a number, as in Neo4j.", "MATCH (n:T) RETURN properties(n) + CASE WHEN n.vn > 1 THEN n ELSE 1 END AS r")
+        compiles(
+            "MATCH (n:T) RETURN n + properties(n), CASE WHEN n.vn > 1 THEN n ELSE 1 END + properties(n) AS r",
+            "MATCH (n:T)-[e]->() RETURN properties(n) + e, properties(n) + CASE WHEN n.vn > 1 THEN e ELSE 1 END AS r",
         )
     }
 }

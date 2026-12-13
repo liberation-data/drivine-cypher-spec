@@ -1278,19 +1278,21 @@ internal class VariableKinds(
 
     /**
      * Refuses [sum], a `+`, where a side is a map Neo4j types as one when it plans the statement and the other a value Neo4j
-     * types as no map or list: a number, a text, a truth value, a temporal value, or a union of none of them, as Neo4j refuses
+     * types as no map or list: a number, a text, a truth value, a temporal value, or a union of only such values, as Neo4j refuses
      * `properties(n) + 1`, `properties(n) + 'a'`, `1 + properties(n)` and `properties(n) + size(n.l)` (22NB1, "expected to be
-     * MAP or LIST but was 'INTEGER'"), where the SQL stores gave null (#715, measured). So is a node beside it, `properties(n)
+     * MAP or LIST but was 'INTEGER'"), where the SQL stores gave null (#715, measured). So is a node after it, `properties(n)
      * + n`. A map written beside one is refused by the compiler's own test (liberation-data/drivine-cypher-spec#341), which
      * names a number's kind, so this is thrown after it ([deferred]). A value Neo4j types as any value, `properties(n) + n.vn`,
-     * is compiled as before: Neo4j fails it as it runs.
+     * is compiled as before: Neo4j fails it as it runs. So are, unmeasured, a node before it, a relationship, a path and a
+     * point, and a union that may be one of them, as `CASE WHEN c THEN n ELSE 1 END + properties(n)`.
      */
     private fun summed(sum: Expression.Binary, scope: Scope) {
         val left = planned(sum.left, scope)
         val right = planned(sum.right, scope)
-        // A node is refused only after a map, as measured; a relationship, a path and a point are left as before.
+        // A node is refused only after a map, as measured; a relationship, a path and a point are left as before, and so is a
+        // union with any value not refused alone.
         fun refused(other: Planned?, mapFirst: Boolean): Boolean = other != null && when (other.type) {
-            Type.UNION -> Type.MAP !in other.union && Type.LIST !in other.union
+            Type.UNION -> other.union.all { refused(Planned(it), mapFirst) }
             Type.NODE -> mapFirst
             else -> other.type in SCALARS || other.type.temporal != null
         }
