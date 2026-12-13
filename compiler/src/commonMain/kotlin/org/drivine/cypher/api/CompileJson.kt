@@ -30,13 +30,14 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  *
  * `store` is `postgres`, `oracle` or `sqlite`. `graph` is [GraphOptions]: `name`, and on Oracle `nullsEqualStored`,
  * `eraStored` (true where left out), `temporalArithmeticStored` (true where left out), `indexedProperties` (`[["Person", "name"], …]`), `oracleRowsAsText`,
- * `oracleReencodeJson` and `oracleReadsAsText` (false where left out), on Postgres `listTextStored` (false where left out), and on
- * every store `bindLiterals` (true where left out).
+ * `oracleReencodeJson` and `oracleReadsAsText` (false where left out), on Postgres `listTextStored` (false where left out), on
+ * Postgres and Oracle `failStored` (false where left out), and on every store `bindLiterals` (true where left out).
  * `parameters` may be left out. With `"typed": true` (false where left out),
  * the rows' nodes and relationships are tagged with their labels and type: see [org.drivine.cypher.sql.ColumnKind].
  *
  * The answer is [Compiled] (`sql`, `parameters`, `setup`, `warnings`, `nonFinite`, and on Oracle `storedFunctions`:
- * `{"nullsEqual": …, "era": …, "temporalArithmetic": …}`, and with `typed` `columns`: `[{"name": "p", "kind": "node"}, …]`), `{"refusal": "<message>"}` where the compiler refuses the statement, or
+ * `{"nullsEqual": …, "era": …, "temporalArithmetic": …}`, with `"fail": true` after them where the statement calls the store's
+ * function of failure (`failStored`), and with `typed` `columns`: `[{"name": "p", "kind": "node"}, …]`), `{"refusal": "<message>"}` where the compiler refuses the statement, or
  * `{"error": "<message>"}` where the request is no request.
  *
  * A request with `search` or `searchIndex` in place of `cypher` is a full-text search, answered by [FullTextSearch]: see
@@ -137,7 +138,7 @@ object CompileJson {
                 append(",\"setup\":"); TypedJson.write(result.setup, this)
                 append(",\"warnings\":"); TypedJson.write(result.warnings, this)
                 append(",\"nonFinite\":").append(result.nonFinite)
-                result.storedFunctions?.let { append(",\"storedFunctions\":{\"nullsEqual\":").append(it.nullsEqual).append(",\"era\":").append(it.era).append(",\"temporalArithmetic\":").append(it.temporalArithmetic).append('}') }
+                result.storedFunctions?.let { append(",\"storedFunctions\":{\"nullsEqual\":").append(it.nullsEqual).append(",\"era\":").append(it.era).append(",\"temporalArithmetic\":").append(it.temporalArithmetic).append(storedFail(it)).append('}') }
                 // Only where asked, so an answer to a request without it is byte for byte as before.
                 if (call.typed) {
                     append(",\"columns\":[")
@@ -213,6 +214,7 @@ object CompileJson {
             indexKinds = indexKinds,
             bindLiterals = flag(graph, "bindLiterals"),
             listTextStored = flag(graph, "listTextStored", default = false),
+            failStored = flag(graph, "failStored", default = false),
         )
     }
 
@@ -253,6 +255,13 @@ object CompileJson {
      * (liberation-data/drivine-cypher-spec#462).
      */
     internal fun wholeNumber(node: JsonNode?): Long? = (node as? LongNode)?.value
+
+    /**
+     * What a statement's or a fragment's `storedFunctions` gives after `temporalArithmetic`: `,"fail":true` where it calls the
+     * store's function of failure, and nothing where it doesn't, so an answer compiled without `failStored` is byte for byte
+     * as before.
+     */
+    internal fun storedFail(stored: StoredFunctions) = if (stored.fail) ",\"fail\":true" else ""
 
     internal fun error(message: String) = StringBuilder().apply { append("{\"error\":"); TypedJson.write(message, this); append('}') }.toString()
 

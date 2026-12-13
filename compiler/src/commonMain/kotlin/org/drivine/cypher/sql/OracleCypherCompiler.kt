@@ -3856,11 +3856,38 @@ class OracleCypherCompiler(
 
     override fun failed(failure: String) = "JSON_SCALAR($failure)"
 
-    /** A text that is no number, read as one: Oracle fails with ORA-01722, whose ORA-03302 detail gives the text. */
-    override fun failure(message: String, value: String) = "TO_NUMBER(${literal("$message ")} || TO_CHAR($value))"
+    /**
+     * Whether a failure ([failure], [textFailure]) calls the function the store keeps beside the graph's tables,
+     * [FailFunction.name], which raises ORA-20419 with the message, in place of reading the message as a number, whose
+     * ORA-01722 names only the first character it couldn't convert: `GraphOptions.failStored`, false where it is not set, as
+     * before (drivine-cypher-spec#400, #706). Set before [compile].
+     */
+    var failStored: Boolean = false
+
+    /**
+     * Whether the statement compiled calls [FailFunction.name]'s function, which a store made by an earlier version, or by a
+     * user who may not make a function, does not have: compiled again with `failStored = false`, it calls none, and fails
+     * by reading the message as a number.
+     */
+    var callsStoredFail = false
+        private set
+
+    /** The function [failStored] calls. */
+    internal val storedFail = FailFunction.name(graph)
+
+    /** [message] and [text], a SQL text, failing the statement: by the store's function with [failStored], else read as a number. */
+    private fun failingText(message: String, text: String): String =
+        if (failStored) { callsStoredFail = true; "$storedFail(${literal("$message ")} || $text)" }
+        else "TO_NUMBER(${literal("$message ")} || $text)"
+
+    /**
+     * A text that is no number, read as one: Oracle fails with ORA-01722, whose ORA-03302 detail gives the text, or with
+     * [failStored] the store's function, whose ORA-20419 gives the message.
+     */
+    override fun failure(message: String, value: String) = failingText(message, "TO_CHAR($value)")
 
     /** A text is joined to the message as it is: `TO_CHAR` writes a number, which it isn't. */
-    override fun textFailure(message: String, text: String) = "TO_NUMBER(${literal("$message ")} || $text)"
+    override fun textFailure(message: String, text: String) = failingText(message, text)
 
     override fun raise(message: String) = "RAISE_APPLICATION_ERROR(-20000, ${literal(message)});"
 
