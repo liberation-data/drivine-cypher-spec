@@ -671,10 +671,13 @@ abstract class SqlCypherCompiler(
 
     private fun compiled(query: Query, parameters: Map<String, Any?>): CompiledCypher {
         // A variable used as two kinds, or made where it is bound already, is refused for that, before what is not compiled yet.
-        val inaccessible = VariableKinds(
+        val kinds = VariableKinds(
             { contains(it, ::isAggregate) }, { parameters[it] is String }, { noMapGiven(parameters, it) }, { parameters[it] },
             { it.name.lowercase() in NUMBER_ARGUMENTS }, { TEMPORAL_NOUNS.getValue(it).replaceFirstChar(Char::lowercase) },
-        ).check(query) ?: return checked(query, parameters)
+        )
+        // A refusal the compiler's own tests may name better, where they know the value's kind, is thrown once they have passed
+        // it ([VariableKinds.deferred], liberation-data/drivine-cypher-spec#715).
+        val inaccessible = kinds.check(query) ?: return checked(query, parameters).also { kinds.deferred?.let { throw it } }
         // One a CALL's brackets name that the projection that groups it can't read is refused after a variable not defined
         // anywhere, as Neo4j refuses them (its 42N62 before its 42N44), and before anything else (drivine4j#681).
         try {

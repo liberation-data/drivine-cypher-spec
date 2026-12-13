@@ -202,7 +202,10 @@ class CompilerRefusalTest {
             // A pattern over an UNWIND's map is not refused here as a map used as a node: only as the compiler refuses an unwound item there.
             val matched = assertThrows<CompilerException> { compiler.compile("MATCH (x:Nothing) UNWIND [{a: 1}] AS m MATCH (m) RETURN m") }.message!!
             assertEquals("m is not a node, and is used as one in a pattern.", matched)
-            compiler.compile("RETURN size(\$m)", mapOf("m" to mapOf("a" to 1)))
+            // A map given is a map, as Neo4j types it when it plans the statement (22N27, "Invalid input 'MAP' for argument at
+            // index 0 of function size() parameter: m"), where the SQL stores gave null (liberation-data/drivine-cypher-spec#715).
+            val given = assertThrows<CompilerException> { compiler.compile("RETURN size(\$m)", mapOf("m" to mapOf("a" to 1))) }.message!!
+            assertEquals("size() takes a list or a text, not a map, as in Neo4j.", given)
         }
     }
 

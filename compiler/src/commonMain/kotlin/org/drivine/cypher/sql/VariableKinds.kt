@@ -141,6 +141,19 @@ internal class VariableKinds(
      */
     private var inaccessible: CompilerException? = null
 
+    /**
+     * The first refusal [check] found that the compiler's own tests may name better, where they know the kind of the value
+     * refused: IN a number, a text or a truth value, and `+` of a map and a value that is no map or list. The compiler throws
+     * it once it has compiled the statement, so `1 IN 1 + 1` is refused as "not an integer" there, and `1 IN size(n.l)` as
+     * "not a number" here (liberation-data/drivine-cypher-spec#715).
+     */
+    var deferred: CompilerException? = null
+        private set
+
+    private fun defer(refusal: CompilerException) {
+        if (deferred == null) deferred = refusal
+    }
+
     /** [query]'s variables, from those of [outer] it reads: what each part of it returns. */
     private fun query(query: Query, outer: Scope): List<Scope> {
         // Those of [outer] stay in scope after each WITH within, as Neo4j has a subquery read them, but those a WITH outside drops.
@@ -310,10 +323,22 @@ internal class VariableKinds(
 
         /**
          * A map, a node and a relationship: what `properties()` takes, and what IN is refused here ([expression]), as are a temporal
-         * value and a union of no list. IN a number, a text or a truth value is refused by the compiler's own test, which names a
-         * number's kind (drivine4j#420).
+         * value and a union of no list. IN a number, a text or a truth value is refused by the compiler's own test where it knows
+         * the value's kind, which names a number's (drivine4j#420), and here, after it, where only Neo4j's type of it tells
+         * ([deferred], liberation-data/drivine-cypher-spec#715).
          */
         private val ENTITIES = setOf(Type.MAP, Type.NODE, Type.RELATIONSHIP)
+
+        /** A number, a text and a truth value, which IN is refused, after the compiler's own test ([deferred]). */
+        private val SCALARS = setOf(Type.NUMBER, Type.TEXT, Type.BOOLEAN)
+
+        /**
+         * Functions whose value Neo4j types as a number ([planned]), whatever their argument: `1 IN size(n.l)`, `1 IN abs(n.vn)`,
+         * `1 IN toInteger(n.vs)` and `1 IN count(*)` are refused when it plans the statement (22NB1, "expected to be LIST but was
+         * 'INTEGER'", or 'INTEGER | FLOAT' of `abs()`), and so are `size()` and `head()` of `size(n.l)` (#715, each measured on
+         * Neo4j 2026.10).
+         */
+        private val NUMBER_FUNCTIONS = setOf("size", "abs", "sign", "round", "tointeger", "tofloat", "count", "length")
 
         /** Functions of a list alone, which Neo4j refuses of a value that is no list when it plans the statement ([iterated]). */
         private val LIST_FUNCTIONS = setOf("head", "last", "tail")
@@ -1022,6 +1047,14 @@ internal class VariableKinds(
                 if (expression.operator == Operator.IN) planned(expression.right, scope)?.takeIf { it.type in ENTITIES || it.type.temporal != null || it.type == Type.UNION && !listed(it) }?.let {
                     throw CompilerException("IN takes a list, not ${nounOf(it)}, as in Neo4j.")
                 }
+                // IN a number, a text or a truth value the statement works out, `1 IN size(n.l)`, `1 IN toString(n.vn)` or
+                // `1 IN (n.vn > 1)`, is refused too, as Neo4j refuses it when it plans the statement, where Postgres failed with a
+                // raw SQL error and Oracle and SQLite gave false or true (#715, measured): after the compiler's own test, which
+                // names a number's kind where it knows it, as of `1 IN 1 + 1` ([deferred]).
+                if (expression.operator == Operator.IN) planned(expression.right, scope)?.takeIf { it.type in SCALARS }?.let {
+                    defer(CompilerException("IN takes a list, not ${nounOf(it)}, as in Neo4j."))
+                }
+                if (expression.operator == Operator.ADD) summed(expression, scope)
             }
             is Expression.Unary -> expression(expression.operand, scope)
             is Expression.Index -> {
@@ -1234,6 +1267,39 @@ internal class VariableKinds(
         if (kind == Kind.PATH) throw CompilerException("size() takes a list or a text, not a path, as in Neo4j: length() takes a path.")
         if (kind == Kind.MAP || kind == Kind.SIZED_MAP) throw CompilerException("size() takes a list or a text, not a map, as in Neo4j.")
         if (kind == Kind.NODE || kind == Kind.RELATIONSHIP) throw CompilerException("size() takes a list or a text, not ${kind.noun}, as in Neo4j.")
+        // Of a value Neo4j types as no list or text when it plans the statement, a map given or a list written of maps gives,
+        // `properties()`'s, a number, a truth value, a temporal value, or a union of none, as `coalesce({a: 1}, n)` or a `CASE`
+        // of a map and a number (#715, measured: 22N27, "Invalid input 'MAP' for argument at index 0 of function size()").
+        planned(argument, scope)?.takeIf { !sized(it) }?.let { throw CompilerException("size() takes a list or a text, not ${nounOf(it)}, as in Neo4j.") }
+    }
+
+    /** Whether [type] may be a list or a text, as `size()` takes: a list, a text, or a union of either. */
+    private fun sized(type: Planned): Boolean = listed(type) || type.type == Type.TEXT || type.type == Type.UNION && Type.TEXT in type.union
+
+    /**
+     * Refuses [sum], a `+`, where a side is a map Neo4j types as one when it plans the statement and the other a value Neo4j
+     * types as no map or list: a number, a text, a truth value, a temporal value, or a union of none of them, as Neo4j refuses
+     * `properties(n) + 1`, `properties(n) + 'a'`, `1 + properties(n)` and `properties(n) + size(n.l)` (22NB1, "expected to be
+     * MAP or LIST but was 'INTEGER'"), where the SQL stores gave null (#715, measured). So is a node beside it, `properties(n)
+     * + n`. A map written beside one is refused by the compiler's own test (liberation-data/drivine-cypher-spec#341), which
+     * names a number's kind, so this is thrown after it ([deferred]). A value Neo4j types as any value, `properties(n) + n.vn`,
+     * is compiled as before: Neo4j fails it as it runs.
+     */
+    private fun summed(sum: Expression.Binary, scope: Scope) {
+        val left = planned(sum.left, scope)
+        val right = planned(sum.right, scope)
+        // A node is refused only after a map, as measured; a relationship, a path and a point are left as before.
+        fun refused(other: Planned?, mapFirst: Boolean): Boolean = other != null && when (other.type) {
+            Type.UNION -> Type.MAP !in other.union && Type.LIST !in other.union
+            Type.NODE -> mapFirst
+            else -> other.type in SCALARS || other.type.temporal != null
+        }
+        val other = when {
+            left?.type == Type.MAP && refused(right, mapFirst = true) -> right!!
+            right?.type == Type.MAP && refused(left, mapFirst = false) -> left!!
+            else -> return
+        }
+        defer(CompilerException("+ of a map takes a map or a list, not ${if (other.type.temporal != null) "a temporal value" else nounOf(other)}, as in Neo4j."))
     }
 
     /**
@@ -1264,7 +1330,8 @@ internal class VariableKinds(
         if (!takesNumbers(function)) return
         function.arguments.take(2).forEach { argument ->
             val type = planned(argument, scope) ?: return@forEach
-            if (type.type != Type.NUMBER) throw numberRefusal(function, nounOf(type))
+            // A union that may be a number, `CASE WHEN c THEN 1 ELSE {a: 1} END`, is taken, as Neo4j takes it (#607, #715).
+            if (type.type != Type.NUMBER && !(type.type == Type.UNION && Type.NUMBER in type.union)) throw numberRefusal(function, nounOf(type))
         }
     }
 
@@ -1284,7 +1351,10 @@ internal class VariableKinds(
         LOCAL_DATE_TIME("a local datetime", Temporal.LOCAL_DATE_TIME), DATE_TIME("a datetime", Temporal.DATE_TIME),
         DURATION("a duration", Temporal.DURATION),
 
-        /** A value of one of several types, none a number ([Planned.union]): Neo4j types it as any value, and refuses it as no number. */
+        /**
+         * A value of one of several types ([Planned.union]): Neo4j names it as any value, and takes it where one of them is
+         * taken, as `abs()` a union that may be a number, and refuses it where none is, as IN one that may be no list.
+         */
         UNION("a value of another kind");
 
         companion object {
@@ -1297,16 +1367,17 @@ internal class VariableKinds(
      * The type Neo4j gives a value when it plans the statement, where it is narrower than any value: its [type], and of a list
      * the type of each [item] where every item is of one, of a map written the type of each of its [entries]. Neo4j types a value
      * whatever null it may be: `CASE WHEN c THEN 'a' END` is a text, though `CASE WHEN c THEN 'a' ELSE null END` is any value.
-     * Of a [Type.UNION], the types it may be, none a number: `CASE WHEN c THEN 'a' ELSE true END` is a text or a truth value,
-     * which Neo4j refuses as no number, where `CASE WHEN c THEN 'a' ELSE 1 END` is any value.
+     * Of a [Type.UNION], the types it may be: `CASE WHEN c THEN 'a' ELSE true END` is a text or a truth value, which Neo4j
+     * refuses as no number, and `CASE WHEN c THEN {a: 1} ELSE 1 END` a map or a number, which `abs()` takes and IN, `size()`
+     * and `head()` refuse, as Neo4j does (22NB1, "expected to be LIST but was 'ANY'", #715, measured).
      */
     private data class Planned(val type: Type, val item: Planned? = null, val entries: Map<String, Planned?> = emptyMap(), val union: Set<Type> = emptySet())
 
     /**
      * The [Planned] type of [expression] over [scope], as Neo4j 2026.10 types it when it plans the statement (each form measured,
      * liberation-data/drivine-cypher-spec#632); null where Neo4j types it as any value, as a property, a parameter's key, a
-     * null written, a number's arithmetic with any of them ([arithmetic]), a `CASE` or a `coalesce()` of a number and a value
-     * of another type, and a function not named here. A parameter is of its value's type, as the statement is compiled for each call ([given]).
+     * null written, a number's arithmetic with any of them ([arithmetic]), and a function not named here. A parameter is of its
+     * value's type, as the statement is compiled for each call ([given]).
      */
     private fun planned(expression: Expression, scope: Scope): Planned? = when (expression) {
         is Expression.Literal -> when (expression.value) {
@@ -1354,6 +1425,7 @@ internal class VariableKinds(
         is Expression.Reduce -> planned(expression.initial, scope)
         is Expression.HasLabels, is Expression.Quantifier, is Expression.Exists, is Expression.PatternPredicate -> Planned(Type.BOOLEAN)
         is Expression.Subquery -> Planned(Type.NUMBER).takeIf { expression.kind == Expression.Subquery.Kind.COUNT }
+        Expression.CountStar -> Planned(Type.NUMBER)
         else -> null
     }
 
@@ -1363,17 +1435,13 @@ internal class VariableKinds(
     /**
      * The one [Planned] type of [types], the values of a list, a `CASE` or a `coalesce()`: theirs where it is the same, of a
      * list or a map with no type of its items or entries where they differ there, and a [Type.UNION] of theirs where they are
-     * of several, none a number. Null where one is of any type, as null written is, or one is a number and another not.
+     * of several, a number among them too (#715). Null where one is of any type, as null written is.
      */
     private fun joined(types: List<Planned?>): Planned? {
         if (types.isEmpty() || types.any { it == null }) return null
         types.distinct().singleOrNull()?.let { return it }
         val all = types.flatMapTo(LinkedHashSet()) { if (it!!.type == Type.UNION) it.union else setOf(it.type) }
-        return when {
-            all.size == 1 -> Planned(all.single())
-            Type.NUMBER in all -> null
-            else -> union(all)
-        }
+        return if (all.size == 1) Planned(all.single()) else union(all)
     }
 
     /**
@@ -1391,7 +1459,7 @@ internal class VariableKinds(
         else -> type
     }
 
-    /** A [Type.UNION] of [types], none a number. */
+    /** A [Type.UNION] of [types]. */
     private fun union(types: Set<Type>) = Planned(Type.UNION, union = types)
 
     /** Whether [type] may be a list: a list, a union of one, or any value (null). */
@@ -1452,8 +1520,8 @@ internal class VariableKinds(
 
     /**
      * The [Planned] type of [function]'s value, as Neo4j types it by its name: a text of a text's function, a truth value of a
-     * test, a list of texts, numbers, nodes or relationships of `keys()`, `labels()`, `split()`, `range()`, `nodes()` and
-     * `relationships()`, a list of its argument's type of `collect()`, a list of its list's items of `tail()`, its argument's of `min()`
+     * test, a number of `size()`, `abs()` and the others of [NUMBER_FUNCTIONS], a list of texts, numbers, nodes or relationships
+     * of `keys()`, `labels()`, `split()`, `range()`, `nodes()` and `relationships()`, a list of its argument's type of `collect()`, a list of its list's items of `tail()`, its argument's of `min()`
      * and `max()`, the type of its list's items of
      * `head()` and `last()`, its argument's of `reverse()`, its values' of `coalesce()` ([joined]), a temporal value of a
      * temporal function, a point of `point()`, and a map of `properties()` of a map, a node or a relationship. Null of any other.
@@ -1464,6 +1532,7 @@ internal class VariableKinds(
         return when {
             name in TEXT_FUNCTIONS -> Planned(Type.TEXT)
             name in BOOLEAN_FUNCTIONS -> Planned(Type.BOOLEAN)
+            name in NUMBER_FUNCTIONS -> Planned(Type.NUMBER)
             name == "keys" || name == "labels" || name == "split" -> Planned(Type.LIST, Planned(Type.TEXT))
             name == "range" -> Planned(Type.LIST, Planned(Type.NUMBER))
             name == "nodes" -> Planned(Type.LIST, Planned(Type.NODE))
