@@ -1043,8 +1043,9 @@ internal class VariableKinds(
                 // carries, is refused, as Neo4j refuses it when it plans the statement, where Postgres failed with a raw SQL error
                 // and Oracle and SQLite gave false or true (#688). See [ENTITIES]. So is IN a union of no list, `coalesce({a: 1}, n)`
                 // or a `CASE` of a node and a map, or of a text and a truth value, and IN a temporal value, `1 IN date()` or one a
-                // WITH carries, which Neo4j refuses too (measured).
-                if (expression.operator == Operator.IN) planned(expression.right, scope)?.takeIf { it.type in ENTITIES || it.type.temporal != null || it.type == Type.UNION && !listed(it) }?.let {
+                // WITH carries, which Neo4j refuses too (measured). A union that may be a path or a point is left to the message of
+                // its own, as a bare one is ([REFUSED_ELSEWHERE], #715).
+                if (expression.operator == Operator.IN) planned(expression.right, scope)?.takeIf { it.type in ENTITIES || it.type.temporal != null || it.type == Type.UNION && !listed(it) && it.union.none(REFUSED_ELSEWHERE::contains) }?.let {
                     throw CompilerException("IN takes a list, not ${nounOf(it)}, as in Neo4j.")
                 }
                 // IN a number, a text or a truth value the statement works out, `1 IN size(n.l)`, `1 IN toString(n.vn)` or
@@ -1270,6 +1271,9 @@ internal class VariableKinds(
         // Of a value Neo4j types as no list or text when it plans the statement, a map given or a list written of maps gives,
         // `properties()`'s, a number, a truth value, a temporal value, or a union of none, as `coalesce({a: 1}, n)` or a `CASE`
         // of a map and a number (#715, measured: 22N27, "Invalid input 'MAP' for argument at index 0 of function size()").
+        // A parameter given a float is left to the row, as Neo4j fails `size($f)` of 1.5 only as it reads one, and runs it over
+        // none (#715, measured), where it refuses an integer, a truth value or a map given when it plans the statement.
+        if (argument is Expression.Parameter && given(argument.name).let { it is Double || it is Float }) return
         planned(argument, scope)?.takeIf { !sized(it) }?.let { throw CompilerException("size() takes a list or a text, not ${nounOf(it)}, as in Neo4j.") }
     }
 
@@ -1280,25 +1284,25 @@ internal class VariableKinds(
      * Refuses [sum], a `+`, where a side is a map Neo4j types as one when it plans the statement and the other a value Neo4j
      * types as no map or list: a number, a text, a truth value, a temporal value, or a union of only such values, as Neo4j refuses
      * `properties(n) + 1`, `properties(n) + 'a'`, `1 + properties(n)` and `properties(n) + size(n.l)` (22NB1, "expected to be
-     * MAP or LIST but was 'INTEGER'"), where the SQL stores gave null (#715, measured). So is a node after it, `properties(n)
-     * + n`. A map written beside one is refused by the compiler's own test (liberation-data/drivine-cypher-spec#341), which
-     * names a number's kind, so this is thrown after it ([deferred]). A value Neo4j types as any value, `properties(n) + n.vn`,
-     * is compiled as before: Neo4j fails it as it runs. So are, unmeasured, a node before it, a relationship, a path and a
-     * point, and a union that may be one of them, as `CASE WHEN c THEN n ELSE 1 END + properties(n)`.
+     * MAP or LIST but was 'INTEGER'"), where the SQL stores gave null (#715, measured). So are a node and a relationship on
+     * either side of it, `properties(n) + n`, `n + properties(n)` and `properties(n) + e`, and a union of such values,
+     * `CASE WHEN c THEN n ELSE 1 END + properties(n)` (measured). A map written beside one is refused by the compiler's own
+     * test (liberation-data/drivine-cypher-spec#341), which names a number's kind, so this is thrown after it ([deferred]). A
+     * value Neo4j types as any value, `properties(n) + n.vn`, is compiled as before: Neo4j fails it as it runs. So are,
+     * unmeasured, a path and a point, and a union that may be one of them.
      */
     private fun summed(sum: Expression.Binary, scope: Scope) {
         val left = planned(sum.left, scope)
         val right = planned(sum.right, scope)
-        // A node is refused only after a map, as measured; a relationship, a path and a point are left as before, and so is a
-        // union with any value not refused alone.
-        fun refused(other: Planned?, mapFirst: Boolean): Boolean = other != null && when (other.type) {
-            Type.UNION -> other.union.all { refused(Planned(it), mapFirst) }
-            Type.NODE -> mapFirst
+        // A path and a point are left as before, and so is a union with any value not refused alone.
+        fun refused(other: Planned?): Boolean = other != null && when (other.type) {
+            Type.UNION -> other.union.all { refused(Planned(it)) }
+            Type.NODE, Type.RELATIONSHIP -> true
             else -> other.type in SCALARS || other.type.temporal != null
         }
         val other = when {
-            left?.type == Type.MAP && refused(right, mapFirst = true) -> right!!
-            right?.type == Type.MAP && refused(left, mapFirst = false) -> left!!
+            left?.type == Type.MAP && refused(right) -> right!!
+            right?.type == Type.MAP && refused(left) -> left!!
             else -> return
         }
         defer(CompilerException("+ of a map takes a map or a list, not ${if (other.type.temporal != null) "a temporal value" else nounOf(other)}, as in Neo4j."))
@@ -1479,7 +1483,8 @@ internal class VariableKinds(
      * and a value that is no list, a text, and of a text and one that may be a list, a text or a list ([listed]), as is one
      * that may be a text or a list beside any value, `'a' + n.x + 1`; a temporal value and a duration added or taken away
      * give a value of its kind, two durations a duration, a duration times or divided by a number a duration, and a temporal
-     * value added to or a duration multiplied or divided by a value of any type no number either;
+     * value added to or a duration multiplied or divided by a value of any type no number either, nor a temporal value added
+     * to a number, which Neo4j refuses as it plans the statement (`date() + size(n.l)`, 22NB1, liberation-data/drivine-cypher-spec#715);
      * numbers give a number. Null otherwise, as `1 + n.x` and `date() - n.x`, which Neo4j types as any value.
      */
     private fun arithmetic(operator: Operator, left: Planned?, right: Planned?): Planned? {
@@ -1497,7 +1502,7 @@ internal class VariableKinds(
                     Type.DURATION in types -> sides.first { it!!.type != Type.DURATION }
                     else -> null
                 }
-                sides.any(::temporal) && null in types -> union(setOf(sides.first(::temporal)!!.type, Type.TEXT, Type.LIST))
+                sides.any(::temporal) && (null in types || Type.NUMBER in types) -> union(setOf(sides.first(::temporal)!!.type, Type.TEXT, Type.LIST))
                 types.all { it == Type.NUMBER } -> Planned(Type.NUMBER)
                 else -> null
             }

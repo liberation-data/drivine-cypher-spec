@@ -21,7 +21,7 @@ class ValueOfPlannedTypeTest {
 
     private val compilers = listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g"))
 
-    private val parameters = mapOf("m" to mapOf("a" to 1L), "l" to listOf(1L))
+    private val parameters = mapOf("m" to mapOf("a" to 1L), "l" to listOf(1L), "f" to 1.5, "i" to 1L, "b" to true)
 
     private fun refused(cypher: String): String = compilers.map { compiler ->
         assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher, parameters) }.message!!
@@ -44,6 +44,16 @@ class ValueOfPlannedTypeTest {
         assertRefused("size() takes a list or a text, not a truth value, as in Neo4j.", "RETURN size(true) AS r")
         assertRefused("size() takes a list or a text, not a date, as in Neo4j.", "RETURN size(date()) AS r")
         assertRefused("size() takes a list or a text, not a map or a number, as in Neo4j.", "MATCH (n:T) RETURN size(CASE WHEN n.vn > 1 THEN {a: 1} ELSE 1 END) AS r")
+        assertRefused("size() takes a list or a text, not a truth value, as in Neo4j.", "MATCH (n:T) RETURN size(n.vn > 1) AS r", "RETURN size(\$b) AS r")
+        // A parameter given an integer, a truth value or a map Neo4j refuses when it plans the statement, over no rows too (22N27).
+        assertRefused(
+            "size() takes a list or a text, not a number, as in Neo4j.",
+            "RETURN size(\$i) AS r",
+            "MATCH (n:Nope) RETURN size(\$i) AS r",
+        )
+        assertRefused("size() takes a list or a text, not a map, as in Neo4j.", "MATCH (n:Nope) RETURN size(\$m) AS r")
+        // One given a float Neo4j fails only as a row reads it (22N01), and runs over no rows.
+        compiles("RETURN size(\$f) AS r", "MATCH (n:Nope) RETURN size(\$f) AS r")
         // A union that may be a text or a list Neo4j runs, and a property; a CASE of a map and a property it fails only as the row
         // reaches the map (22N01), with EXPLAIN run.
         compiles(
@@ -64,7 +74,21 @@ class ValueOfPlannedTypeTest {
             "MATCH (n:T) RETURN [x IN round(n.vn) | x] AS r",
             "MATCH (n:T) RETURN [x IN toFloat(n.vs) | x] AS r",
         )
+        assertRefused("A list comprehension takes a list, not a text, as in Neo4j.", "MATCH (n:T) RETURN [x IN 'a' + size(n.l) | x] AS r")
         compiles("MATCH (n:T) RETURN size(n.l) + 1, abs(size(n.l)) AS r")
+    }
+
+    @Test
+    fun `a temporal value added to a number is no number`() {
+        // Neo4j refuses each as it plans the statement (22NB1, "expected to be STRING, DURATION or LIST but was 'INTEGER'"), as
+        // it does a temporal value added to a value of any type, which the compiler types alike (#632).
+        assertRefused(
+            "abs() takes a number, not a date, a text or a list, as in Neo4j.",
+            "MATCH (n:T) RETURN abs(date() + size(n.l)) AS r",
+            "MATCH (n:T) RETURN abs(date() + count(*)) AS r",
+            "RETURN abs(date() + 1) AS r",
+        )
+        assertRefused("abs() takes a number, not a duration, a text or a list, as in Neo4j.", "MATCH (n:T) RETURN abs(duration('P1D') + size(n.l)) AS r")
     }
 
     @Test
@@ -77,6 +101,7 @@ class ValueOfPlannedTypeTest {
             "MATCH (n:T) RETURN 1 IN sign(n.vn) AS r",
             "MATCH (n:T) RETURN 1 IN toInteger(n.vs) AS r",
             "RETURN 1 IN count(*) AS r",
+            "MATCH (n:T) RETURN 1 IN COUNT { MATCH (m:T) } AS r",
             "MATCH (n:T) RETURN 1 IN count(n.vn) AS r",
             "MATCH p = (n:T) RETURN 1 IN length(p) AS r",
             "RETURN 1 IN min(1) AS r",
@@ -97,6 +122,8 @@ class ValueOfPlannedTypeTest {
             "MATCH (n:T) RETURN 1 IN (n.vn = 1) AS r",
             "MATCH (n:T) RETURN 1 IN (n:T) AS r",
             "MATCH (n:T) RETURN 1 IN isEmpty(n.l) AS r",
+            "MATCH (n:T) RETURN 1 IN (n.x IS NULL) AS r",
+            "MATCH (n:T) RETURN 1 IN (n.vs STARTS WITH 'a') AS r",
         )
     }
 
@@ -143,6 +170,12 @@ class ValueOfPlannedTypeTest {
         )
         assertRefused("IN takes a list, not a text or a number, as in Neo4j.", "MATCH (n:T) RETURN 1 IN CASE WHEN n.vn > 1 THEN 'a' ELSE 1 END AS r")
         assertRefused("IN takes a list, not a date or a number, as in Neo4j.", "MATCH (n:T) RETURN 1 IN CASE WHEN n.vn > 1 THEN date() ELSE 1 END AS r")
+        // One that may be a path keeps the path's own message, as a path does (22NB1 of 'ANY' on Neo4j).
+        assertRefused(
+            "A path is not a value drivine gives the same on each store: use nodes(p), relationships(p) and length(p).",
+            "MATCH p = (n:T)-->() RETURN 1 IN CASE WHEN n.vn > 1 THEN 1 ELSE p END AS r",
+            "MATCH p = (n:T)-->() RETURN 1 IN CASE WHEN n.vn > 1 THEN 'a' ELSE p END AS r",
+        )
         assertRefused("A list comprehension takes a list, not a map or a number, as in Neo4j.", "MATCH (n:T) RETURN [x IN CASE WHEN n.vn > 1 THEN {a: 1} ELSE 1 END | x] AS r")
         assertRefused("head() takes a list, not a map or a number, as in Neo4j.", "MATCH (n:T) RETURN head(CASE WHEN n.vn > 1 THEN {a: 1} ELSE 1 END) AS r")
         // abs() takes one, as it may be a number (#607, #632), and Neo4j runs each; a sum with one it fails only as the row reaches it.
@@ -168,8 +201,20 @@ class ValueOfPlannedTypeTest {
         )
         assertRefused("+ of a map takes a map or a list, not a truth value, as in Neo4j.", "MATCH (n:T) RETURN properties(n) + true AS r")
         assertRefused("+ of a map takes a map or a list, not a temporal value, as in Neo4j.", "MATCH (n:T) RETURN properties(n) + date() AS r")
-        assertRefused("+ of a map takes a map or a list, not a node, as in Neo4j.", "MATCH (n:T) RETURN properties(n) + n AS r")
+        // A node or a relationship on either side (22NB1, "expected to be MAP or LIST but was 'NODE'", or "LIST but was 'MAP'").
+        assertRefused(
+            "+ of a map takes a map or a list, not a node, as in Neo4j.",
+            "MATCH (n:T) RETURN properties(n) + n AS r",
+            "MATCH (n:T) RETURN n + properties(n) AS r",
+            "MATCH (n:T) RETURN {a: 1} + n AS r",
+        )
+        assertRefused(
+            "+ of a map takes a map or a list, not a relationship, as in Neo4j.",
+            "MATCH (n:T)-[e]->() RETURN properties(n) + e AS r",
+            "MATCH (n:T)-[e]->() RETURN e + properties(n) AS r",
+        )
         assertRefused("+ of a map takes a map or a list, not a text or a truth value, as in Neo4j.", "MATCH (n:T) RETURN properties(n) + CASE WHEN n.vn > 1 THEN 'a' ELSE true END AS r")
+        assertRefused("+ of a map takes a map or a list, not a number or a text, as in Neo4j.", "MATCH (n:T) RETURN properties(n) + CASE WHEN n.vn > 1 THEN 1 ELSE 'a' END AS r")
         // A map written keeps the compiler's own message, which names a number's kind (#341).
         assertRefused("+ of a map takes a map or a list, not an integer, as in Neo4j.", "RETURN {a: 1} + 1 AS r")
         // A map or a list beside it Neo4j runs; a property beside it, any value, it fails only as the row reaches it (22N01).
@@ -177,12 +222,12 @@ class ValueOfPlannedTypeTest {
             "MATCH (n:T) RETURN properties(n) + [1], properties(n) + {b: 1}, properties(n) + properties(n) AS r",
             "MATCH (n:T) RETURN properties(n) + n.vn AS r",
         )
-        // A union of values each refused beside it is refused; one that may be a value left as before is compiled, as is that
-        // value: a node before the map, a relationship (unmeasured).
-        assertRefused("+ of a map takes a map or a list, not a node or a number, as in Neo4j.", "MATCH (n:T) RETURN properties(n) + CASE WHEN n.vn > 1 THEN n ELSE 1 END AS r")
-        compiles(
-            "MATCH (n:T) RETURN n + properties(n), CASE WHEN n.vn > 1 THEN n ELSE 1 END + properties(n) AS r",
-            "MATCH (n:T)-[e]->() RETURN properties(n) + e, properties(n) + CASE WHEN n.vn > 1 THEN e ELSE 1 END AS r",
+        // A union of values each refused beside it is refused, on either side (22NB1, "expected to be FLOAT, INTEGER, STRING or
+        // LIST but was 'MAP'").
+        assertRefused(
+            "+ of a map takes a map or a list, not a node or a number, as in Neo4j.",
+            "MATCH (n:T) RETURN properties(n) + CASE WHEN n.vn > 1 THEN n ELSE 1 END AS r",
+            "MATCH (n:T) RETURN CASE WHEN n.vn > 1 THEN n ELSE 1 END + properties(n) AS r",
         )
     }
 }
