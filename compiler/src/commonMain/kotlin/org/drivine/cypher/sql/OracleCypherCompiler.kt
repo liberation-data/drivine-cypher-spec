@@ -2895,17 +2895,19 @@ class OracleCypherCompiler(
      * are as Java casts them to a long, as Neo4j does: 0, and the long's ends. Where it may be a text ([texts]), a decimal
      * past a long's range fails the statement, a fraction past it too (`'9223372036854775807.5'`), as Neo4j's does,
      * `integer, <text>, is too large`, where `TRUNC` gave a number no long holds (liberation-data/drivine-cypher-spec#668):
-     * see [textInteger]. Of a kind the statement knows, a number is read as it was.
+     * see [textInteger]. Of a kind the statement knows, a number is read as it was. A number past a long's range is the
+     * long's end it is past, as Java casts a float, where TRUNC gave its whole number, which no long holds, and a double past
+     * NUMBER's range, as 1e300, null (liberation-data/drivine-cypher-spec#698).
      */
     private fun toInteger(json: String, texts: Boolean) = shared(json) { (x) ->
-        val number = "TO_NUMBER(JSON_VALUE($x, '\$') DEFAULT NULL ON CONVERSION ERROR)"
+        val number = "TRUNC(TO_NUMBER(JSON_VALUE($x, '\$') DEFAULT NULL ON CONVERSION ERROR))"
         val double = "JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE)"
-        val text = if (!texts) "" else "WHEN ${kind(x)} = 'string' THEN ${textInteger("JSON_VALUE($x, '\$')")} "
+        val text = if (!texts) "WHEN ${kind(x)} = 'string' THEN JSON_SCALAR($number) " else "WHEN ${kind(x)} = 'string' THEN ${textInteger("JSON_VALUE($x, '\$')")} "
         "CASE WHEN ${kind(x)} = 'boolean' THEN JSON_SCALAR(DECODE(JSON_VALUE($x, '\$'), 'true', 1, 0)) " + text +
-            "WHEN ${kind(x)} <> 'double' THEN JSON_SCALAR(TRUNC($number)) " +
-            "WHEN $double IS NAN THEN JSON_SCALAR(0) WHEN $double = BINARY_DOUBLE_INFINITY THEN JSON_SCALAR(${Long.MAX_VALUE}) " +
-            "WHEN $double = -BINARY_DOUBLE_INFINITY THEN JSON_SCALAR(${Long.MIN_VALUE}) " +
-            "ELSE JSON_SCALAR(TRUNC($number)) END"
+            "WHEN ${kind(x)} <> 'double' THEN JSON_SCALAR(GREATEST(LEAST($number, ${Long.MAX_VALUE}), ${Long.MIN_VALUE})) " +
+            "WHEN $double IS NAN THEN JSON_SCALAR(0) WHEN $double >= ${LONG_END} THEN JSON_SCALAR(${Long.MAX_VALUE}) " +
+            "WHEN $double <= -${LONG_END} THEN JSON_SCALAR(${Long.MIN_VALUE}) " +
+            "ELSE JSON_SCALAR($number) END"
     }
 
     /**
@@ -3886,6 +3888,9 @@ class OracleCypherCompiler(
     private fun kind(json: String) = "JSON_VALUE($json, '\$.type()')"
 
     companion object {
+        /** 2^63 as a BINARY_DOUBLE: a double at or above it, or at or below its negative, casts to a long's end, as Java casts it. */
+        private const val LONG_END = "9223372036854775808D"
+
         /** A hint a query starts with: `SELECT /*+ … */ `. */
         private val LEADING_HINT = Regex("""^SELECT (/\*\+.*?\*/) """)
 

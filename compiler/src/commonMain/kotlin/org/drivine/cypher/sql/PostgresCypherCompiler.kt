@@ -956,13 +956,12 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
      * `toInteger` of the JSON [json], cut toward zero, a truth value 1 or 0. NaN and the infinities, where the statement is
      * given one, are as Java casts them to a long, as Neo4j does: 0, and the long's ends. Where it may be a text ([texts]),
      * a decimal past a long's range fails the statement, as Neo4j's does ([longOfText]); of a kind the statement knows,
-     * a number is read as it was.
+     * a number is read as it was. A float past a long's range is the long's end it is past, as Java casts it, where trunc gave
+     * the float's whole number, which no long holds ([longOf], liberation-data/drivine-cypher-spec#698).
      */
-    private fun toInteger(json: String, texts: Boolean): String {
-        val numeric = numeric(json, truths = true, longs = texts)
-        return if (!nonFinite) "to_jsonb(trunc($numeric))" else shared(numeric) { (n) ->
-            "to_jsonb(CASE $n WHEN 'NaN' THEN 0 WHEN 'Infinity' THEN ${Long.MAX_VALUE} WHEN '-Infinity' THEN ${Long.MIN_VALUE} ELSE trunc($n) END)"
-        }
+    private fun toInteger(json: String, texts: Boolean) = shared(numeric(json, truths = true, longs = texts)) { (n) ->
+        if (!nonFinite) "to_jsonb(${longOf(n)})"
+        else "to_jsonb(CASE $n WHEN 'NaN' THEN 0 WHEN 'Infinity' THEN ${Long.MAX_VALUE} WHEN '-Infinity' THEN ${Long.MIN_VALUE} ELSE ${longOf(n)} END)"
     }
 
     /**
@@ -988,6 +987,15 @@ class PostgresCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypher
             "WHEN ($x #>> '{}') ~ ${literal(JAVA_INFINITY)} THEN 'Infinity'::numeric WHEN ($x #>> '{}') ~ ${literal(JAVA_NEGATIVE_INFINITY)} " +
             "THEN '-Infinity'::numeric ELSE ${numeric(x, cypher = true, texts = texts)} END ELSE ${numeric(x)} END"
     }))
+
+    /**
+     * The `numeric` [n] cut to a whole number, and past a long's range the long's end it is past, as Java casts a float to a
+     * long, as Neo4j's `toInteger()` does (drivine-cypher-spec#698). A `CASE`, not `greatest` and `least`, which skip a null
+     * and so would give a long's end for null, for a text that writes no number and for any other value `toInteger` reads
+     * as none. A text past a long's range never reaches it: it fails as it is read, as Neo4j fails it ([longOfText], #668).
+     */
+    private fun longOf(n: String) =
+        "CASE WHEN $n > ${Long.MAX_VALUE} THEN ${Long.MAX_VALUE} WHEN $n < ${Long.MIN_VALUE} THEN ${Long.MIN_VALUE} ELSE trunc($n) END"
 
     /**
      * The JSON [json] as a `numeric`, where it is a number (as [number] reads it) or a text that writes one: null for any

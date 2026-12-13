@@ -525,7 +525,7 @@ table:
     - form: "toInteger(n.age) = $i AND toFloat(n.age) = $x"
       parameters: {"i": 36, "x": 36.0}
       rows: [["p1", "p3"], ["p2"], ["p1", "p3", "p5"], ["p1", "p3"]]
-      digests: {"postgres": ["b61deaabb24071e6", "895bcc91d8dbe8cb", "01b350bf9520de44", "2072b41e8ac9abe2"], "oracle": ["c884d33e178ef553", "cc47b2f92415c559", "8ca91e03a586d9af", "35dcb8eae0dde92e"], "sqlite": ["547a311ea1a0c103", "084744c5db080328", "452f54a8d8836acd", "b79985ac48ee63b3"]}
+      digests: {"postgres": ["6b5d01068842b84f", "64bd6ee918ffcdf0", "2fd4559c18d24ce8", "081afa90cdd51d13"], "oracle": ["1afb87658a2628bc", "ae762edeaa93c607", "b45929a9cf01170b", "fbad6e429217cea1"], "sqlite": ["1fce57f734e25fcb", "42139a76a1574dbb", "0ab29e624a87b79e", "7afd87d6eacea41a"]}
     - form: "n.name = $p XOR n.age > $a"
       parameters: {"p": "Ada", "a": 50}
       rows: [["p1", "p2"], ["p3"], ["p1", "p2", "p5"], ["p1", "p2"]]
