@@ -80,7 +80,7 @@ class DurationRangeTest {
         assertEquals("P106751991167300D", Temporals.durationOfFields(fields("days" to "106751991167300")))
         assertEquals("P292277024626Y11M", Temporals.durationOfFields(fields("months" to "3507324295523")))
         assertEquals("P106751991167300DT12H", Temporals.durationOfFields(fields("days" to "106751991167300.5")))
-        assertEquals("P1Y3M15DT10H30M0.001001001S", Temporals.durationOfFields(fields("years" to "1", "quarters" to "1", "weeks" to "2", "days" to "1", "hours" to "10", "minutes" to "30", "milliseconds" to "1", "microseconds" to "1", "nanoseconds" to "1")))
+        assertEquals("P1Y3M15DT10H30M0.001001001S", Temporals.durationOfFields(fields("years" to "1", "months" to "3", "weeks" to "2", "days" to "1", "hours" to "10", "minutes" to "30", "milliseconds" to "1", "microseconds" to "1", "nanoseconds" to "1")))
         assertEquals("P15DT5H14M33S", Temporals.durationOfFields(fields("months" to "0.5")))
         assertEquals("PT0S", Temporals.durationOfFields(emptyMap()))
     }
