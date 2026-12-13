@@ -6,6 +6,7 @@ import org.drivine.cypher.api.CypherCompiler
 import org.drivine.cypher.api.GraphOptions
 import org.drivine.cypher.api.Store
 import org.drivine.cypher.json.CypherJson
+import org.drivine.cypher.json.ArrayNode
 import org.drivine.cypher.json.ObjectNode
 import org.drivine.cypher.sql.FailFunction
 import org.drivine.cypher.store.ddl.OracleDdl
@@ -177,6 +178,32 @@ class RunTimeRaiseTest {
         // A statement with no refusal calls none, with the flag.
         val none = CypherJson.readTree(CompileJson.compile("{\"store\": \"oracle\", \"graph\": {\"name\": \"g\", \"failStored\": true}, \"cypher\": \"RETURN 1\"}"))
         assertNull(none["storedFunctions"]!!["fail"])
+    }
+
+    @Test
+    fun `failStored is true or false in a request's graph, and a fragment says fail as a statement does`() {
+        assertEquals(
+            "{\"error\":\"A request's graph gives failStored as true or false.\"}",
+            CompileJson.compile("{\"store\": \"oracle\", \"graph\": {\"name\": \"g\", \"failStored\": \"true\"}, \"cypher\": \"RETURN 1\"}"),
+        )
+        assertEquals(
+            CompileJson.compile("{\"store\": \"oracle\", \"graph\": {\"name\": \"g\"}, \"cypher\": \"RETURN 1\"}"),
+            CompileJson.compile("{\"store\": \"oracle\", \"graph\": {\"name\": \"g\", \"failStored\": null}, \"cypher\": \"RETURN 1\"}"),
+        )
+        fun ask(store: String, failStored: Boolean, value: String) = CypherJson.readTree(CompileJson.compile(
+            "{\"store\": \"$store\", \"graph\": {\"name\": \"g\", \"temporalArithmeticStored\": false, \"failStored\": $failStored}, " +
+                "\"fragment\": {\"value\": \"$value\", \"variables\": {\"n\": {\"node\": \"people_\"}}}}",
+        ))
+        fun on(value: String) = ask("oracle", true, value)
+        // A fragment holds a refusal as it runs on Oracle, in its temporal arithmetic: Postgres's stored temporal arithmetic
+        // raises its refusal by name itself, and no other form the fragment API takes fails as it runs there.
+        val value = "n.a - n.b"
+        val off = ask("oracle", false, value)
+        assertTrue((on(value)["terms"] as ArrayNode).any { "$fail(" in it.textValue()!! }, "${on(value)}")
+        assertFalse((off["terms"] as ArrayNode).any { "$fail(" in it.textValue()!! }, "$off")
+        assertNull(off["storedFunctions"]?.get("fail"), "$off")
+        assertEquals(true, on(value)["storedFunctions"]!!["fail"]!!.booleanValue())
+        assertNull(on("n.a")["storedFunctions"]!!["fail"])
     }
 
     @Test
