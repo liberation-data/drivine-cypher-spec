@@ -7009,6 +7009,48 @@ cases:
       - cypher: "MATCH (n:CyWrite) RETURN count(n)"
         rows: [3]
 
+  - name: "A list or a map holding an integer and a whole float past 2^53, equal as Neo4j finds them"
+    description: "A list or a map is equal to another where each number in it is, as Neo4j compares an integer and a whole float past 2^53: [2^60] is equal to [2^60 as a float], at any depth, but [1152921504606847000], the float's shortest decimal, is not. Postgres compared lists and maps as jsonb, by the float's stored decimal, and found the first pair unequal and the second equal (drivine-cypher-spec#596); it now compares them as Neo4j does where one is a list or a map the statement writes or is given, and still as jsonb where neither is known to be one, as two properties. Oracle still compares them so (drivine-cypher-spec#684); SQLite finds [Long max] unequal to [the float 2^63] (drivine-cypher-spec#601). Grouping, DISTINCT and UNION of such lists are drivine-cypher-spec#683."
+    steps:
+      - cypher: "CREATE (:CyWrite {i: 1, l: $f}), (:CyWrite {i: 2, l: $a}), (:CyWrite {i: 3, l: $d}), (:CyWrite {i: 4, l: $maxf}), (:CyWrite {i: 5, l: $max})"
+        parameters: {f: [1152921504606846976.0], a: [1152921504606846976], d: [1152921504606847000], maxf: [9223372036854775808.0], max: [9223372036854775807]}
+      - cypher: "MATCH (a:CyWrite), (b:CyWrite) WHERE a.i < b.i AND a.i < 4 AND b.i < 4 RETURN a.i, b.i, a.l = b.l, a.l <> b.l ORDER BY a.i, b.i"
+        note: "= and <> of two stored lists (Postgres compares two values of no kind known as the statement compiles as jsonb: drivine-cypher-spec#596's remainder, after #697)"
+        only: [neo4j, sqlite]
+        rows: [[1, 2, true, false], [1, 3, false, true], [2, 3, false, true]]
+      - cypher: "MATCH (a:CyWrite {i: 4}), (b:CyWrite {i: 5}) RETURN a.l = b.l"
+        note: "[the float 2^63] and [Long max] (Postgres: drivine-cypher-spec#596's remainder; SQLite: #601)"
+        only: [neo4j]
+        rows: [true]
+      - cypher: "MATCH (n:CyWrite) WHERE n.l = [1152921504606846976] RETURN n.i ORDER BY n.i"
+        note: "= a list written"
+        only: [neo4j, postgres, sqlite]
+        rows: [1, 2]
+      - cypher: "MATCH (n:CyWrite) WHERE n.l IN [[1152921504606846976], [1]] RETURN n.i ORDER BY n.i"
+        note: "IN a list of lists written"
+        only: [neo4j, postgres, sqlite]
+        rows: [1, 2]
+      - cypher: "MATCH (n:CyWrite) WHERE n.l = $g RETURN n.i ORDER BY n.i"
+        note: "= a list given"
+        parameters: {g: [1152921504606846976.0]}
+        only: [neo4j, postgres, sqlite]
+        rows: [1, 2]
+      - cypher: "MATCH (n:CyWrite) WHERE n.l IN $gs RETURN n.i ORDER BY n.i"
+        note: "IN a list of lists given"
+        parameters: {gs: [[1152921504606846976]]}
+        only: [neo4j, postgres, sqlite]
+        rows: [1, 2]
+      - cypher: "MATCH (n:CyWrite {i: 1}) RETURN [n.l, 1] = [[1152921504606846976], 1], {x: n.l} = {x: [1152921504606846976]}, {x: n.l} = {x: [1152921504606847000]}"
+        note: "held in a list and a map the statement makes"
+        only: [neo4j, postgres, sqlite]
+        rows: [[true, true, false]]
+      - cypher: "UNWIND [[1152921504606846976], [1152921504606846976.0], [1152921504606847000]] AS l RETURN l = [1152921504606846976.0], l IN [[1152921504606846976]]"
+        note: "rows unwound"
+        only: [neo4j, postgres, sqlite]
+        rows: [[true, true], [true, true], [false, false]]
+      - cypher: "MATCH (n:CyWrite) RETURN count(n)"
+        rows: [5]
+
   - name: "An integer and a float near 2^53, compared exactly"
     description: "A whole number and a float compare by their exact values, not as doubles: the integer 2^53 + 1 is not the float 2^53, and the float 2^53 is the integer 2^53, as they are ordered, grouped and kept distinct, and as min, max and count(DISTINCT) take them (drivine-cypher-spec#309, #547)."
     steps:
@@ -7441,7 +7483,7 @@ cases:
         only: [neo4j, sql]
         rows: [2]
       - cypher: "UNWIND [[-9223372036854775807 - 1], [-9223372036854775808.0], [-9223372036854775807]] AS l RETURN count(DISTINCT l)"
-        note: "-2^63 once with its float; -(2^63 - 1), whose double is -2^63, apart. Postgres still compares a list holding an integer and a whole float past 2^53 by its stored decimals, and keeps the three apart (drivine-cypher-spec#596)"
+        note: "-2^63 once with its float; -(2^63 - 1), whose double is -2^63, apart. Postgres still keys a list holding an integer and a whole float past 2^53 by its stored decimals in a group, and keeps the three apart (drivine-cypher-spec#683)"
         only: [neo4j, oracle, sqlite]
         rows: [2]
       - cypher: "UNWIND [[9007199254740992], [9007199254740992.0], [9007199254740993]] AS l CREATE (:CyWrite587 {l: l}) WITH DISTINCT l RETURN count(*)"
