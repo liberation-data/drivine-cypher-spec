@@ -1482,13 +1482,17 @@ internal class VariableKinds(
     }
 
     /**
-     * The [Planned] type of a parameter given [value], null of null. A list's items are texts where each is one, and else of any
-     * type: Neo4j refuses `UNWIND $l AS x RETURN abs(x)` of `['a']`, but runs it of a list of temporal values, of truth values,
+     * The [Planned] type of a parameter given [value], null of null and of a float, which Neo4j types as any value when it plans
+     * the statement: it runs `[x IN $f | x]`, `$f[0..1]`, `any(x IN $f WHERE true)`, `reduce(s = 0, x IN $f | s)` and `tail($f)`
+     * of 1.5, as of a list of it, and fails `head($f)` and `last($f)` only as a row reads them, where it refuses each of an
+     * integer given when it plans the statement (liberation-data/drivine-cypher-spec#715, measured on Neo4j 2026.10). So a float
+     * given is compiled as a property is. A list's items are texts where each is one, and else of any type: Neo4j refuses `UNWIND $l AS x RETURN abs(x)` of `['a']`, but runs it of a list of temporal values, of truth values,
      * of maps, or of texts beside another value or a null (measured).
      */
     private fun givenType(value: Any?): Planned? = Temporal.ofValue(value)?.let { Planned(Type.of(it)) } ?: when (value) {
         is String -> Planned(Type.TEXT)
         is Boolean -> Planned(Type.BOOLEAN)
+        is Double, is Float -> null
         is Number -> Planned(Type.NUMBER)
         is List<*> -> Planned(Type.LIST, Planned(Type.TEXT).takeIf { value.isNotEmpty() && value.all { it is String } })
         is Map<*, *> -> Planned(Type.MAP)

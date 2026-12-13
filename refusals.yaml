@@ -1423,6 +1423,25 @@ cases:
       - cypher: "RETURN [x IN $m | x] AS r"
         parameters: {m: {a: 1}}
         error: "A list comprehension takes a list, not a map, as in Neo4j."
+      - note: "A parameter given an integer, over no rows too: Neo4j 2026.10 refuses each when it plans the statement (22N27). One given a float it types as any value when it plans, and runs [x IN $f | x], $f[0..1], any(), reduce() and tail() of it as of a list of it, and fails head() and last() of it only as a row reads them, so a float given is compiled as a property is (#715, measured)."
+        cypher: "MATCH (n:Nothing) RETURN [x IN $i | x] AS r"
+        parameters: {i: 1}
+        error: "A list comprehension takes a list, not a number, as in Neo4j."
+      - cypher: "MATCH (n:Nothing) RETURN $i[0..1] AS r"
+        parameters: {i: 1}
+        error: "A slice takes a list, not a number, as in Neo4j."
+      - cypher: "MATCH (n:Nothing) RETURN any(x IN $i WHERE true) AS r"
+        parameters: {i: 1}
+        error: "any() takes a list, not a number, as in Neo4j."
+      - cypher: "MATCH (n:Nothing) RETURN reduce(s = 0, x IN $i | s) AS r"
+        parameters: {i: 1}
+        error: "reduce() takes a list, not a number, as in Neo4j."
+      - cypher: "MATCH (n:Nothing) RETURN head($i) AS r"
+        parameters: {i: 1}
+        error: "head() takes a list, not a number, as in Neo4j."
+      - cypher: "MATCH (n:Nothing) RETURN tail($i) AS r"
+        parameters: {i: 1}
+        error: "tail() takes a list, not a number, as in Neo4j."
       - cypher: "MATCH (n:T) RETURN [x IN n | x] AS r"
         error: "A list comprehension takes a list, not a node, as in Neo4j."
       - cypher: "MATCH (n:T)-[e]->() RETURN [x IN e | x] AS r"
