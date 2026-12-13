@@ -1306,7 +1306,8 @@ internal class VariableKinds(
      * The [Planned] type of [expression] over [scope], as Neo4j 2026.10 types it when it plans the statement (each form measured,
      * liberation-data/drivine-cypher-spec#632); null where Neo4j types it as any value, as a property, a parameter's key, a
      * null written, a number's arithmetic with any of them ([arithmetic]), a `CASE` or a `coalesce()` of a number and a value
-     * of another type, and a function not named here. A parameter is of its value's type, as the statement is compiled for each call ([given]).
+     * of another type, and a function not named here. A parameter is of its value's type, as the statement is compiled for
+     * each call ([given]), but one given a float is any value ([givenType]).
      */
     private fun planned(expression: Expression, scope: Scope): Planned? = when (expression) {
         is Expression.Literal -> when (expression.value) {
@@ -1486,8 +1487,9 @@ internal class VariableKinds(
      * the statement: it runs `[x IN $f | x]`, `$f[0..1]`, `any(x IN $f WHERE true)`, `reduce(s = 0, x IN $f | s)` and `tail($f)`
      * of 1.5, as of a list of it, and fails `head($f)` and `last($f)` only as a row reads them, where it refuses each of an
      * integer given when it plans the statement (liberation-data/drivine-cypher-spec#715, measured on Neo4j 2026.10). So a float
-     * given is compiled as a property is. A list's items are texts where each is one, and else of any type: Neo4j refuses `UNWIND $l AS x RETURN abs(x)` of `['a']`, but runs it of a list of temporal values, of truth values,
-     * of maps, or of texts beside another value or a null (measured).
+     * given is compiled as a property is. A list's items are texts where each is one, and else of any type: Neo4j refuses
+     * `UNWIND $l AS x RETURN abs(x)` of `['a']`, but runs it of a list of temporal values, of truth values, of maps, or of texts
+     * beside another value or a null (measured).
      */
     private fun givenType(value: Any?): Planned? = Temporal.ofValue(value)?.let { Planned(Type.of(it)) } ?: when (value) {
         is String -> Planned(Type.TEXT)
