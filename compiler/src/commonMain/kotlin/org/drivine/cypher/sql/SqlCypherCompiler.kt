@@ -239,8 +239,9 @@ abstract class SqlCypherCompiler(
      * The call of the store's function that writes the JSON list [x] as `toString()` writes a list (drivine-cypher-spec#346), to
      * a SQL text: on Postgres and Oracle the function the store keeps, whose body is the compiler's own text of a list read as
      * the statement runs ([listTextBody]), and on SQLite the host function each library registers. Null where the store has
-     * none, as an Oracle store made by an earlier version, or by a user who may not make a function: the list's text is then
-     * written out where it is read, as the function's body writes it.
+     * none, as an Oracle store made by an earlier version, or by a user who may not make a function, and on Postgres unless
+     * the host says JIT won't compile the function on every call (`PostgresCypherCompiler.listTextStored`,
+     * drivine-cypher-spec#566): the list's text is then written out where it is read, as the function's body writes it.
      */
     protected open fun storedListText(x: String): String? = null
 
