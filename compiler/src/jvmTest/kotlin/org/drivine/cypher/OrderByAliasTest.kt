@@ -6,7 +6,7 @@ import kotlin.test.assertEquals
 /**
  * liberation-data/drivine-cypher-spec#638: an `ORDER BY` of a bare name that a projection's alias reuses sorts by that alias,
  * as Neo4j sorts, where another item holds the variable of that name before it. Run on SQLite; each statement here gave
- * these rows on Neo4j 2026.11 (queries.yaml, "ORDER BY a name an alias reuses").
+ * these rows on Neo4j 2026.11, and queries.yaml's "ORDER BY a name an alias reuses" pins some of them on every store.
  */
 class OrderByAliasTest {
 
@@ -41,5 +41,7 @@ class OrderByAliasTest {
         assertEquals("[\"1\", \"2\"]", run(rows + "WITH x AS y ORDER BY toFloat(y) RETURN y"))
         assertEquals("[[\"1\",-2.0], [\"2\",-1.0]]", run(rows + "RETURN x AS y, -toFloat(y) AS f ORDER BY -toFloat(y)"))
         assertEquals("[\"2\", \"1\"]", run(rows + "RETURN x AS y ORDER BY -toFloat(y)"))
+        assertEquals("[2, 1]", run(rows + "RETURN y AS f ORDER BY y DESC"))
+        assertEquals("[[2,1], [1,1]]", run(rows + "RETURN y AS f, count(*) AS c ORDER BY y DESC"))
     }
 }
