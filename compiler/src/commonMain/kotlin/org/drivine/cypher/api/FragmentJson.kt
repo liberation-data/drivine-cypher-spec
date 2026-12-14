@@ -46,7 +46,7 @@ internal object FragmentJson {
         } catch (e: Exception) {
             return CompileJson.refusal(e.message ?: e.toString())
         }
-        return written(fragment, CypherCompiler.storedFunctions(compiler))
+        return written(fragment, CypherCompiler.storedFunctions(compiler, fragment.terms))
     }
 
     private class Request(
@@ -107,7 +107,7 @@ internal object FragmentJson {
         append(",\"nonFinite\":").append(fragment.nonFinite)
         append(",\"hints\":"); TypedJson.write(fragment.hints, this)
         append(",\"impliedLabels\":"); TypedJson.write(fragment.impliedLabels, this)
-        stored?.let { append(",\"storedFunctions\":{\"nullsEqual\":").append(it.nullsEqual).append(",\"era\":").append(it.era).append(",\"temporalArithmetic\":").append(it.temporalArithmetic).append('}') }
+        stored?.let { append(",\"storedFunctions\":{\"nullsEqual\":").append(it.nullsEqual).append(",\"era\":").append(it.era).append(",\"temporalArithmetic\":").append(it.temporalArithmetic).append(CompileJson.storedFail(it)).append('}') }
         append('}')
     }.toString()
 }

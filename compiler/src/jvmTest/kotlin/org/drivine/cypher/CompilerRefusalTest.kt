@@ -236,7 +236,8 @@ class CompilerRefusalTest {
     fun `toString of a list or a map the statement makes is its text, as Neo4j's Cypher 25 writes it`() {
         // #349: Postgres and SQLite gave the list's JSON text, each spaced its own way, and Oracle null, so it was refused, as Neo4j's
         // Cypher 5 refuses it. Its Cypher 25 takes it (drivine4j#420): what each store gives is the spec's, in queries.yaml.
-        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
+        // Postgres where it calls the list-text function, as a library compiles where its probe finds JIT won't fire on it (#566).
+        listOf(PostgresCypherCompiler("g", null, listTextStored = true), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
             // Written out of texts, integers, truth values and null alone, the text is worked out when compiling.
             listOf(
                 "RETURN toString({a: 1, b: 'x'})" to "{a: 1, b: x}",
@@ -428,7 +429,8 @@ class CompilerRefusalTest {
                 "WITH CASE WHEN true THEN {a: 1} ELSE 1 END AS x, coalesce(null, {a: 1}) AS y, [1] + [{a: 1}] AS z RETURN x.a, y.a, z[1]" to emptyMap(),
                 "RETURN [{a: 1}][0].a, [true][0] AND true, {a: true}.a AND true, {a: [1]}['a'][0]" to emptyMap(),
                 // A map given read by a number is refused, as Neo4j refuses it, where a WITH carries it too (spec#487: IndexKeyKindTest).
-                "WITH \$p AS x RETURN x.a, 1 IN x, properties(x)" to mapOf("p" to mapOf("a" to 1)),
+                // IN it is refused, as Neo4j refuses it when it plans the statement (#688: ListOfNoListTest).
+                "WITH \$p AS x RETURN x.a, properties(x)" to mapOf("p" to mapOf("a" to 1)),
                 "WITH [1] AS l, {a: 1} AS m RETURN l[\$i], m[\$k]" to mapOf("i" to 0, "k" to "a"),
                 "WITH {a: 1} AS m CREATE (n) RETURN m.a" to emptyMap(),
                 // A name a WITH or an UNWIND binds again after a write is of the kind that one makes it.
@@ -825,19 +827,23 @@ class CompilerRefusalTest {
         // Oracle gave rows. The spec's refusals hold the rest.
         fun where(aggregate: String) = "$aggregate aggregates, and a WHERE holds no aggregate unless its WITH aggregates, as in Neo4j: aggregate in a WITH first, " +
             "and filter what it gives in that WITH's WHERE, as in WITH x, count(*) AS c WHERE c > 1."
+        // #686: in a list comprehension's WHERE or projection, a quantifier's WHERE or a reduce's step, Neo4j's 42I24 of an aggregate there.
+        fun overList(aggregate: String) = "$aggregate aggregates, and a list comprehension's WHERE or projection, a quantifier's WHERE or a reduce()'s step holds no aggregate, " +
+            "as in Neo4j: aggregate in a WITH first, and read the list it gives, " +
+            "as in WITH collect(x) AS l RETURN [y IN l | y * 2]."
         fun undefined(variable: String) = "$variable is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
         val refused = listOf(
             "MATCH (n) RETURN COUNT { MATCH (n)-->(m) WHERE count(m) > 1 RETURN m } AS c" to where("count()"),
             "UNWIND [1, 2] AS i CALL (i) { CALL (i) { UNWIND [1, 2] AS x WITH x WHERE sum(x) > i RETURN x } RETURN x } RETURN x" to where("sum()"),
             "MATCH (p:Person) RETURN p.name AS n UNION MATCH (m:Movie) WHERE count(*) > 1 RETURN m.title AS n" to where("count(*)"),
-            "UNWIND [x IN [1, 2] WHERE count(x) > 0 | x] AS y RETURN y" to where("count()"),
-            "MATCH (n) SET n.v = [x IN [1, 2] WHERE sum(x) > 0 | x]" to where("sum()"),
-            "MERGE (n:N) ON CREATE SET n.v = [x IN [1, 2] WHERE min(x) > 0 | x]" to where("min()"),
-            "CREATE (n:N {v: [x IN [1, 2] WHERE avg(x) > 0 | x]})" to where("avg()"),
-            "FOREACH (i IN [1] | CREATE (:N {v: [x IN [1, 2] WHERE max(x) > 0 | x]}))" to where("max()"),
+            "UNWIND [x IN [1, 2] WHERE count(x) > 0 | x] AS y RETURN y" to overList("count()"),
+            "MATCH (n) SET n.v = [x IN [1, 2] WHERE sum(x) > 0 | x]" to overList("sum()"),
+            "MERGE (n:N) ON CREATE SET n.v = [x IN [1, 2] WHERE min(x) > 0 | x]" to overList("min()"),
+            "CREATE (n:N {v: [x IN [1, 2] WHERE avg(x) > 0 | x]})" to overList("avg()"),
+            "FOREACH (i IN [1] | CREATE (:N {v: [x IN [1, 2] WHERE max(x) > 0 | x]}))" to overList("max()"),
             // #497: in the WHERE of a WITH that groups, a comprehension's, a quantifier's or a pattern's own WHERE or body holds no
             // aggregate either.
-            "UNWIND [1, 1, 2] AS i WITH DISTINCT i WHERE reduce(s = 0, x IN [1] | s + count(*)) > 0 RETURN i" to where("count(*)"),
+            "UNWIND [1, 1, 2] AS i WITH DISTINCT i WHERE reduce(s = 0, x IN [1] | s + count(*)) > 0 RETURN i" to overList("count(*)"),
             "MATCH (p)-[:ACTED_IN]->(m) WITH p, count(*) AS c WHERE size([(p)-[:ACTED_IN]->(x) WHERE count(x) > 1 | x]) > 0 RETURN p.name" to where("count()"),
             "MATCH (p)-[:ACTED_IN]->(m) WITH p, count(*) AS c WHERE EXISTS { (p)-[:KNOWS]->(q) WHERE count(q) > 0 } RETURN p.name" to where("count()"),
             "UNWIND [1, 2] AS i CALL (i) { UNWIND [i, i] AS x WITH x WHERE count(*) > 1 RETURN x } RETURN x" to where("count(*)"),

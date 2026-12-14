@@ -284,7 +284,8 @@ class OracleUnionValueKeysTest {
 
     @Test
     fun postgresAndSqliteCompareAsBefore() {
-        assertEquals("GROUP BY u.result", groupBy(PostgresCypherCompiler("g").compile("RETURN 9007199254740992 AS k UNION RETURN 9007199254740992.0 AS k", emptyMap()).sql))
+        // Postgres keys a number by its exact value, as Neo4j's = compares it past 2^53, not by its JSON (drivine-cypher-spec#683).
+        assertTrue(groupBy(PostgresCypherCompiler("g").compile("RETURN 9007199254740992 AS k UNION RETURN 9007199254740992.0 AS k", emptyMap()).sql).startsWith("GROUP BY CASE WHEN"))
         for (cypher in listOf(
             "RETURN [1.0e-200] AS k UNION RETURN [0] AS k",
             "MATCH (n:K) RETURN n.k AS k UNION MATCH (m:K) RETURN m.k AS k",
@@ -292,9 +293,11 @@ class OracleUnionValueKeysTest {
             "CALL { RETURN [1.0e-200] AS k UNION RETURN [0] AS k } RETURN count(*)",
             "UNWIND [[1.0e-200], [0], [1], [1.0]] AS l RETURN collect(DISTINCT l)",
         )) {
+            // Postgres numbers a UNION's rows by their exact values, as SQLite does not (drivine-cypher-spec#683): Oracle's own forms neither.
             for (sql in listOf(PostgresCypherCompiler("g").compile(cypher, emptyMap()).sql, SqliteCypherCompiler("g").compile(cypher, emptyMap()).sql)) {
-                assertTrue("KEEP (DENSE_RANK" !in sql && "BINARY_DOUBLE" !in sql && "rn = 1" !in sql && "ORDERED EXTENDED" !in sql, "$cypher: $sql")
+                assertTrue("KEEP (DENSE_RANK" !in sql && "BINARY_DOUBLE" !in sql && "ORDERED EXTENDED" !in sql, "$cypher: $sql")
             }
+            assertTrue("rn = 1" !in SqliteCypherCompiler("g").compile(cypher, emptyMap()).sql, cypher)
         }
     }
 }

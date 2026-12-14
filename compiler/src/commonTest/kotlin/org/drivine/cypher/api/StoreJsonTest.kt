@@ -12,6 +12,7 @@ import org.drivine.cypher.store.ddl.Neo4jDdl
 import org.drivine.cypher.store.ddl.OracleDdl
 import org.drivine.cypher.store.ddl.OracleSession
 import org.drivine.cypher.store.ddl.PostgresDdl
+import org.drivine.cypher.store.ddl.PostgresSession
 import org.drivine.cypher.store.ddl.SqliteDdl
 import org.drivine.cypher.store.ddl.StoreDdl
 import org.drivine.cypher.store.marker.MarkerStatements
@@ -87,14 +88,29 @@ class StoreJsonTest {
                 "eraStored" to "SELECT g_era('0000-01-01'), g_era_date('-0001-01-01'), g_temporal_key('date', '2024-01-01') FROM DUAL",
                 "temporalArithmeticStored" to "SELECT JSON_SERIALIZE(g_temporal_arith('+', JSON('{\"\$t\":\"date\",\"v\":\"2024-01-01\"}'), JSON('{\"\$t\":\"duration\",\"v\":\"P1D\"}'))), " +
                     "g_list_text(JSON('[1]')) FROM DUAL",
+                "failStored" to "SELECT g_fail(NULL) FROM DUAL",
             ),
             (got["probes"] as ObjectNode).properties().associate { (k, v) -> k to v.textValue()!! },
             "on $target",
         )
         assertEquals(listOf(904L, 942L, 1031L, 6575L), (got["noFunction"] as ArrayNode).map { it.longValue() }, "on $target")
-        for (store in listOf("postgres", "sqlite", "neo4j")) {
+        for (store in listOf("sqlite", "neo4j")) {
             assertTrue(answer("{\"storeStatements\": {\"store\": \"$store\", \"graph\": \"g\"}}")["storedFunctions"] == null, "on $target, $store has no probes")
         }
+    }
+
+    @Test
+    fun postgresProbesTheListTextFunctionAndThatJitWontFireOnIt() {
+        // drivine-cypher-spec#566: a library compiles with listTextStored true only where this probe gives a row.
+        val got = answer("{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\"}}")["storedFunctions"]!!
+        assertEquals(
+            "{\"probes\":{\"listTextStored\":\"SELECT g_list_text('[1]'::jsonb) WHERE current_setting('jit') = 'off' OR NOT pg_jit_available() " +
+                "OR current_setting('jit_above_cost')::float8 < 0 OR current_setting('jit_above_cost')::float8 >= 10000000\"}," +
+                "\"functions\":{\"listTextStored\":{\"g_list_text\":\"SELECT g_list_text('[1]'::jsonb)\"}}," +
+                "\"noFunction\":[\"42883\",\"42501\"]}",
+            CypherJson.writeValueAsString(got),
+            "on $target",
+        )
     }
 
     @Test
@@ -131,9 +147,20 @@ class StoreJsonTest {
     fun oraclesSessionComparesTextByCodePointWhateverItsNlsSettings() {
         val got = answer("{\"storeStatements\": {\"store\": \"oracle\", \"graph\": \"g\"}}")["session"] as ArrayNode
         assertEquals(listOf("ALTER SESSION SET NLS_COMP = BINARY NLS_SORT = BINARY"), got.map { it.textValue() }, "on $target")
-        for (store in listOf("postgres", "sqlite", "neo4j")) {
+        for (store in listOf("sqlite", "neo4j")) {
             assertTrue(answer("{\"storeStatements\": {\"store\": \"$store\", \"graph\": \"g\"}}")["session"] == null, "on $target, $store sets no session")
         }
+    }
+
+    @Test
+    fun postgresSessionOpensWithJitsThresholdAsAStartupOptionAndSetsItOnAConnectionTheApplicationOpened() {
+        val got = answer("{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\"}}")["session"]!!
+        assertEquals(
+            "{\"options\":\"-c jit_above_cost=10000000\",\"statements\":[\"SET jit_above_cost = 10000000\"]}",
+            CypherJson.writeValueAsString(got), "on $target",
+        )
+        assertEquals(PostgresSession.OPTIONS, got["options"]!!.textValue(), "on $target")
+        assertEquals(PostgresSession.STATEMENTS, (got["statements"] as ArrayNode).map { it.textValue() }, "on $target")
     }
 
     @Test

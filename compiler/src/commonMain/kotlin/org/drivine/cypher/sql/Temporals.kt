@@ -741,6 +741,12 @@ class Temporals(
         "microsecondsOfSecond", "nanosecondsOfSecond",
     )
 
+    /**
+     * The field of [fieldNames] that [name] names, whatever the case of its letters, as Neo4j reads `d.Year` as `d.year`; null
+     * where it names none, a name no temporal value has a field of, which Neo4j fails (liberation-data/drivine-cypher-spec#641).
+     */
+    fun fieldName(name: String): String? = if (name in fieldNames) name else fieldNames.firstOrNull { it.equals(name, ignoreCase = true) }
+
     /** The text of [kind] the duration text [duration] after the text [text] of it, or with [sign] -1 before: a zoned value keeps its offset. */
     fun add(text: String, kind: Temporal, duration: String, sign: Int): String {
         // A date takes the whole days of a duration's time alone, so its fraction is no matter there.
@@ -1012,6 +1018,8 @@ class Temporals(
         sql.durationOfFields(fields)?.let { return it }
         fun f(name: String) = fields[name] ?: "0"
         return text(Parts(
+            // No map gives `quarters` (#533), so it is 0 here: it is written still, as `0 * 3`, so the SQL each store is given,
+            // which the corpus's digest pins, is unchanged.
             "(${f("years")} * 12 + ${f("quarters")} * 3 + ${f("months")})",
             "(${f("weeks")} * 7 + ${f("days")})",
             "(${f("hours")} * 3600 + ${f("minutes")} * 60 + ${f("seconds")} + ${sql.quotient(f("milliseconds"), "1000")} + ${sql.quotient(f("microseconds"), "1000000")} + ${sql.quotient(f("nanoseconds"), "1000000000")})",
@@ -1579,8 +1587,12 @@ class Temporals(
          */
         const val PAST_LONG = "A duration whose length in seconds, a month as 2629746 of them and a day as 86400, passes a 64-bit integer is no duration, as Neo4j holds one (#498):"
 
-        /** The fields a map makes a duration of, by Cypher's names. */
-        val DURATION_FIELDS = setOf("years", "quarters", "months", "weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds")
+        /**
+         * The fields a map makes a duration of, by Cypher's names, as Neo4j 2026.10.1 takes them. Not `quarters`, which a
+         * duration has as a field to read (`duration('P7M').quarters`, [durationField]) but Neo4j refuses in its map
+         * (`Unknown field: quarters`), where the SQL stores took it as three months (#533).
+         */
+        val DURATION_MAP_FIELDS = setOf("years", "months", "weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds")
 
         /**
          * The canonical duration text of the map of fields [fields], numbers each by Cypher's names (`years`, `months`, `weeks`,
@@ -1591,7 +1603,7 @@ class Temporals(
             fun f(name: String) = fields[name] ?: BigDecimal.ZERO
             fun dec(n: Int) = BigDecimal.fromInt(n)
             return durationText(
-                f("years") * dec(12) + f("quarters") * dec(3) + f("months"),
+                f("years") * dec(12) + f("months"),
                 f("weeks") * dec(7) + f("days"),
                 f("hours") * dec(3600) + f("minutes") * dec(60) + f("seconds") + f("milliseconds").divide(dec(1000)) +
                     f("microseconds").divide(dec(1000000)) + f("nanoseconds").divide(dec(1000000000)),

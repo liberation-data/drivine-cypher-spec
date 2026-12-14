@@ -156,7 +156,23 @@ sealed interface Value {
          * value, as `collect(n.n)` or `[n.n]` is, and not `collect(s)` of `WITH size(n.l) AS s`, a list of integers.
          */
         val itemsPlanned: Boolean = false,
+        /**
+         * Where it is temporal arithmetic of a side only the row tells the kind of, in a statement that writes, whose test of that
+         * kind ([SqlCypherCompiler]'s `temporalRowTested`) the statement fails where it holds: what it is wherever the statement
+         * goes on past the test ([RowTested]). Arithmetic around it doesn't test it again for a kind this rules out, so a chain of
+         * durations added to and taken from a property tests the property, not each sum again, which read the whole chain below
+         * it and grew the statement with the square of its length (liberation-data/drivine-cypher-spec#608).
+         */
+        val rowTested: RowTested? = null,
     ) : Value
+
+    /**
+     * What temporal arithmetic of a side only the row tells the kind of is, in a statement that writes, past its test (see
+     * [Json.rowTested]): [TEMPORAL], a temporal value or null, as `n.d - duration('P1D')` is, the property a temporal value
+     * there; [SUMMED], a temporal value, a text, a list or null, as `n.d + duration('P1D')` is, which adds a duration to a text
+     * or a list as Cypher does.
+     */
+    enum class RowTested { TEMPORAL, SUMMED }
 
     /** A kind of value the statement writes: see [Json.known]. [noun] names a value of it, as a message does. */
     enum class Known(val noun: String) {
@@ -202,7 +218,8 @@ sealed interface Value {
      * mark goes with the relationship by any name a `WITH`, a `CALL { … }` or a write gives it, but not through a list
      * (`collect(r)` unwound again), nor onto a relationship the statement made and a later `MATCH` found: their type is
      * still read once deleted, where Neo4j fails it. Telling the latter would take the ids the statement made, which a
-     * concurrent writer's ids can't be told from.
+     * concurrent writer's ids can't be told from. Where rows are grouped or kept distinct, the mark is the most of it among
+     * the rows that hold the relationship, so they are compared by the relationship alone (drivine-cypher-spec#640).
      */
     data class Relationship(
         val eid: String, val src: String, val dst: String, val type: String, val props: String, val deletable: Boolean = false, val made: String? = null,
