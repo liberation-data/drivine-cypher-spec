@@ -114,6 +114,42 @@ class WithWhereReadsBeforeTest {
     }
 
     @Test
+    fun `a path, a subquery's WITH, a CALL that imports nothing and a UNION read what their WITH drops, and RETURN * gives none of it`() {
+        val graph = "CREATE (:A {name: 'a1', k: 1})-[:T]->(:B {name: 'b1'}), (:A {name: 'a2', k: 2}), (:B {name: 'b2'})"
+        mapOf(
+            "MATCH p = (a:A)-->(b) WITH b WHERE length(p) = 1 RETURN b.name" to "\"b1\"",
+            "MATCH (a:A) OPTIONAL MATCH p = (a)-->() WITH a WHERE p IS NULL RETURN a.name" to "\"a2\"",
+            // RETURN * gives what the WITH passes on, the node alone, not the relationship nor the item the WHERE read it by.
+            "MATCH (a:A) OPTIONAL MATCH (a)-[r]->() WITH a WHERE r IS NULL RETURN *" to "{\"k\":2,\"name\":\"a2\"}",
+            "MATCH (a:A) WHERE EXISTS { MATCH (a)-[r]->(b) WITH b WHERE r IS NOT NULL RETURN b } RETURN a.name" to "\"a1\"",
+            "MATCH (a:A) RETURN a.name + ':' + COUNT { MATCH (a)-[r]->(b) WITH b WHERE r IS NOT NULL RETURN b }" to "\"a1:1\", \"a2:0\"",
+            "CALL { MATCH (a:A) OPTIONAL MATCH (a)-[r]->() WITH a WHERE r IS NULL RETURN a.name AS n } RETURN n" to "\"a2\"",
+            "MATCH (a:A) OPTIONAL MATCH (a)-[r]->() WITH a WHERE r IS NULL RETURN a.name AS n UNION MATCH (b:B) WITH b.name AS n WHERE b.name = 'b1' RETURN n" to
+                "\"a2\", \"b1\"",
+            // An item named as the item made would be is the statement's own.
+            "MATCH (a:A) OPTIONAL MATCH (a)-[r]->() WITH a.k AS `#before1` WHERE r IS NULL RETURN `#before1`" to "2",
+        ).forEach { (cypher, expected) -> assertEquals(expected, rows(graph, cypher), cypher) }
+        compilers.forEach { compiler ->
+            val columns = compiler.compile("MATCH (a:A) OPTIONAL MATCH (a)-[r]->(b) WITH a WHERE r IS NULL AND b IS NULL RETURN *").columns.map { it.name }
+            assertEquals(listOf("a"), columns, "${compiler::class.simpleName}")
+        }
+    }
+
+    @Test
+    fun `a CALL that writes, whose brackets import, reads in a WITH's WHERE what the WITH drops`() {
+        // The CALL reads its imports again after each WITH: the WHERE reads r, which it does not import, and a, which it does.
+        val graph = "CREATE (:A {name: 'a1', k: 1})-[:T]->(:B {name: 'b1'}), (:A {name: 'a2', k: 2})"
+        SqliteStore().use { store ->
+            store.rows(graph)
+            assertEquals(listOf("2"), store.rows("MATCH (a:A) CALL (a) { OPTIONAL MATCH (a)-[r]->() WITH 1 AS one WHERE r IS NULL SET a.lonely = true } RETURN count(*)"))
+            assertEquals(listOf("\"a2\""), store.rows("MATCH (a:A) WHERE a.lonely RETURN a.name"))
+            val returned = "MATCH (a:A) CALL (a) { OPTIONAL MATCH (a)-[r]->(b) WITH b WHERE r IS NOT NULL AND a.k = 1 SET b.seen = true RETURN b.name AS n } RETURN n"
+            assertEquals(listOf("\"b1\""), store.rows(returned))
+            assertEquals(listOf("\"b1\""), store.rows("MATCH (b:B) WHERE b.seen RETURN b.name"))
+        }
+    }
+
+    @Test
     fun `a WITH that groups or is DISTINCT still reads only its items in its WHERE`() {
         listOf(
             "MATCH (a)-[r]->(c) WITH DISTINCT c WHERE r IS NULL RETURN c",
