@@ -7451,6 +7451,36 @@ cases:
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
 
+  - name: "Variable before a WITH that groups nothing, in its WHERE"
+    description: "The WHERE of a WITH that neither aggregates nor is DISTINCT reads a variable bound before the WITH that the WITH does not pass on, as Neo4j reads it there: a friend of a friend that is no friend, OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NULL, as in the openCypher TCK's triadic selection. Such a variable is no variable after the WITH, and an item of its name is that item. The WHERE is met after the WITH's ORDER BY, SKIP and LIMIT. The SQL stores refused it before (liberation-data/drivine-cypher-spec#729). A WITH that groups reads in its WHERE only a key it groups by (see \"Aggregate in the WHERE of a WITH that groups\")."
+    steps:
+      - cypher: "MATCH (a:Person {name: 'Laurence'})-[:KNOWS]->(b)-[:KNOWS]->(c) OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NULL RETURN c.name"
+        rows: ["Carrie"]
+      - cypher: "MATCH (a:Person {name: 'Laurence'})-[:KNOWS]->(b)-[:KNOWS]->(c) OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NOT NULL RETURN c.name"
+        rows: []
+      - cypher: "MATCH (p:Person) OPTIONAL MATCH (p)-[r:KNOWS]->() WITH p.name AS name WHERE r IS NULL RETURN name ORDER BY name"
+        rows: ["Carrie", "Hugo"]
+      - cypher: "MATCH (p:Person) WITH p.name AS name WHERE p.born < 1965 RETURN name ORDER BY name"
+        rows: ["Keanu", "Laurence"]
+      - cypher: "MATCH (p:Person) WITH p.name AS name WHERE name = 'Hugo' OR p.born > 1965 RETURN name ORDER BY name"
+        rows: ["Carrie", "Hugo"]
+      - note: "A null it reads is null under NOT, as anywhere: no row is kept for it."
+        cypher: "MATCH (p:Person) WITH p.name AS name WHERE NOT (p.born > 1962) RETURN name ORDER BY name"
+        rows: ["Laurence"]
+      - note: "Met after the WITH's ORDER BY and LIMIT."
+        cypher: "MATCH (p:Person) WITH p.name AS name ORDER BY name LIMIT 2 WHERE p.born > 1965 RETURN name"
+        rows: ["Carrie"]
+      - note: "No variable after the WITH: a MATCH after it finds each Person anew, and an item of the name is the item."
+        cypher: "MATCH (p:Person {name: 'Keanu'}) WITH p.born AS born WHERE p.born > 0 MATCH (p:Person) RETURN count(p)"
+        rows: [4]
+      - cypher: "MATCH (p:Person {name: 'Keanu'}) WITH {born: 1} AS p WHERE p.born = 1 RETURN p.born"
+        rows: [1]
+      - note: "In a CALL whose brackets import, and through two WITHs."
+        cypher: "MATCH (a:Person {name: 'Keanu'}) CALL (a) { MATCH (a)-[r]->(m) WITH m WHERE type(r) = 'KNOWS' RETURN m.name AS n } RETURN n"
+        rows: ["Carrie"]
+      - cypher: "MATCH (p:Person) OPTIONAL MATCH (p)-[r:KNOWS]->(q) WITH p, q WHERE r IS NULL WITH q WHERE p.name = 'Hugo' RETURN q"
+        rows: [null]
+
   - name: "Variable-length ranges"
     description: "A variable-length relationship matches each length in its range."
     steps:

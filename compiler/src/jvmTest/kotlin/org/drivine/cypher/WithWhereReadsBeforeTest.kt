@@ -1,0 +1,133 @@
+package org.drivine.cypher
+
+import org.drivine.cypher.sql.OracleCypherCompiler
+import org.drivine.cypher.sql.PostgresCypherCompiler
+import org.drivine.cypher.sql.SqliteCypherCompiler
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import kotlin.test.assertEquals
+
+/**
+ * drivine-cypher-spec#729: the `WHERE` of a `WITH` that neither groups nor is `DISTINCT` reads a variable bound before the
+ * `WITH` that the `WITH` does not pass on, as Neo4j reads it, as in the openCypher TCK's triadic selection,
+ * `OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NULL`. The SQL stores refused it ("r is not defined"). Each step runs on
+ * SQLite in memory and gives the rows Neo4j gives; the stores' own steps are the spec's, in `queries.yaml` and `writes.yaml`.
+ */
+class WithWhereReadsBeforeTest {
+
+    private val compilers = listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g"))
+
+    /** The TCK's binary-tree-1 graph, and binary-tree-2, the same with c12, c22, c32 and c42 labelled Y. */
+    private fun tree(y: Boolean): String {
+        fun l(name: String) = if (y && name.length == 3 && name.endsWith("2")) "Y" else "X"
+        val xs = listOf("b1", "b2", "b3", "b4", "c11", "c12", "c21", "c22", "c31", "c32", "c41", "c42")
+        return "CREATE (a:A {name: 'a'}), " + xs.joinToString(", ") { "($it:${l(it)} {name: '$it'})" } +
+            " CREATE (a)-[:KNOWS]->(b1), (a)-[:KNOWS]->(b2), (a)-[:FOLLOWS]->(b3), (a)-[:FOLLOWS]->(b4)" +
+            " CREATE (b1)-[:FRIEND]->(c11), (b1)-[:FRIEND]->(c12), (b2)-[:FRIEND]->(c21), (b2)-[:FRIEND]->(c22)," +
+            " (b3)-[:FRIEND]->(c31), (b3)-[:FRIEND]->(c32), (b4)-[:FRIEND]->(c41), (b4)-[:FRIEND]->(c42)" +
+            " CREATE (b1)-[:FRIEND]->(b2), (b2)-[:FRIEND]->(b3), (b3)-[:FRIEND]->(b4), (b4)-[:FRIEND]->(b1)"
+    }
+
+    /** The rows [cypher] gives over [graph] on SQLite, each its first value's JSON text, sorted. */
+    private fun rows(graph: String, cypher: String, parameters: Map<String, Any?> = emptyMap()): String = SqliteStore().use { store ->
+        store.rows(graph)
+        store.rows(cypher, parameters).sorted().joinToString(", ")
+    }
+
+    @Test
+    fun `each triadic selection of the TCK gives the rows Neo4j gives`() {
+        val friend = "MATCH (a:A)-[:KNOWS]->(b)-->(c)"
+        mapOf(
+            // TriadicSelection1, by scenario: its graph, its statement, and the names it gives.
+            2 to Triple(false, "$friend OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NULL RETURN c.name", "b3 c11 c12 c21 c22"),
+            3 to Triple(false, "$friend OPTIONAL MATCH (a)-[r:FOLLOWS]->(c) WITH c WHERE r IS NULL RETURN c.name", "b2 c11 c12 c21 c22"),
+            4 to Triple(false, "$friend OPTIONAL MATCH (a)-[r]->(c) WITH c WHERE r IS NULL RETURN c.name", "c11 c12 c21 c22"),
+            5 to Triple(false, "MATCH (a:A)-->(b)-->(c) OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NULL RETURN c.name", "b3 b4 c11 c12 c21 c22 c31 c32 c41 c42"),
+            6 to Triple(false, "MATCH (a:A)-[:KNOWS|FOLLOWS]->(b)-->(c) OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NULL RETURN c.name", "b3 b4 c11 c12 c21 c22 c31 c32 c41 c42"),
+            7 to Triple(true, "MATCH (a:A)-[:KNOWS]->(b:X)-->(c:X) OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NULL RETURN c.name", "b3 c11 c21"),
+            8 to Triple(true, "MATCH (a:A)-[:KNOWS]->(b:X)-->(c:Y) OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NULL RETURN c.name", "c12 c22"),
+            9 to Triple(true, "MATCH (a:A)-[:KNOWS]->(b)-->(c:X) OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NULL RETURN c.name", "b3 c11 c21"),
+            10 to Triple(true, "MATCH (a:A)-[:KNOWS]->(b:X)-->(c) OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NULL RETURN c.name", "b3 c11 c12 c21 c22"),
+            11 to Triple(true, "$friend OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NOT NULL RETURN c.name", "b2"),
+            12 to Triple(false, "$friend OPTIONAL MATCH (a)-[r:FOLLOWS]->(c) WITH c WHERE r IS NOT NULL RETURN c.name", "b3"),
+            13 to Triple(false, "$friend OPTIONAL MATCH (a)-[r]->(c) WITH c WHERE r IS NOT NULL RETURN c.name", "b2 b3"),
+            14 to Triple(false, "MATCH (a:A)-->(b)-->(c) OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NOT NULL RETURN c.name", "b1 b2"),
+            15 to Triple(false, "MATCH (a:A)-[:KNOWS|FOLLOWS]->(b)-->(c) OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NOT NULL RETURN c.name", "b1 b2"),
+            16 to Triple(true, "MATCH (a:A)-[:KNOWS]->(b:X)-->(c:X) OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NOT NULL RETURN c.name", "b2"),
+            17 to Triple(true, "MATCH (a:A)-[:KNOWS]->(b:X)-->(c:Y) OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NOT NULL RETURN c.name", ""),
+            18 to Triple(true, "MATCH (a:A)-[:KNOWS]->(b)-->(c:X) OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NOT NULL RETURN c.name", "b2"),
+            19 to Triple(true, "MATCH (a:A)-[:KNOWS]->(b:X)-->(c) OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NOT NULL RETURN c.name", "b2"),
+        ).forEach { (scenario, case) ->
+            val (y, cypher, names) = case
+            val expected = names.split(" ").filter { it.isNotEmpty() }.joinToString(", ") { "\"$it\"" }
+            assertEquals(expected, rows(tree(y), cypher), "TriadicSelection1 [$scenario]: $cypher")
+        }
+    }
+
+    @Test
+    fun `a WHERE reads what its WITH drops as the TCK's WithWhere has it`() {
+        val graph = "CREATE (:A {name: 'a1'})-[:T]->(:B {name: 'b1'}), (:A {name: 'a2'}), (:B {name: 'b2'})"
+        mapOf(
+            // WithWhere1 [3] and [4], WithWhere7 [1] and [3].
+            "MATCH (a:A), (other:B) OPTIONAL MATCH (a)-[r]->(other) WITH other WHERE r IS NULL RETURN other.name" to "\"b1\", \"b2\", \"b2\"",
+            "MATCH (other:B) OPTIONAL MATCH (a)-[r]->(other) WITH other WHERE a IS NULL RETURN other.name" to "\"b2\"",
+            "MATCH (a:A) WITH a.name AS name WHERE a.name = 'a2' RETURN name" to "\"a2\"",
+            "MATCH (a:A) WITH a.name AS name WHERE name = 'a1' OR a.name = 'a2' RETURN name" to "\"a1\", \"a2\"",
+        ).forEach { (cypher, expected) -> assertEquals(expected, rows(graph, cypher), cypher) }
+    }
+
+    @Test
+    fun `what the WHERE reads is no variable after the WITH, and an item of the same name is the item`() {
+        val graph = "CREATE (:A {name: 'a1', k: 1})-[:T]->(:B {name: 'b1'}), (:A {name: 'a2', k: 2})"
+        mapOf(
+            // A MATCH after names a new node, as in Neo4j: every A, not only the one the WHERE read.
+            "MATCH (a:A) WITH a.name AS name WHERE a.k = 1 MATCH (a:A) RETURN name + '-' + a.name" to "\"a1-a1\", \"a1-a2\"",
+            // An item named as a variable before is the item: a.k is read of the map, not of the node.
+            "MATCH (a:A) WITH {k: 2} AS a WHERE a.k = 2 RETURN a.k" to "2, 2",
+            // Its ORDER BY, SKIP and LIMIT come before the WHERE, as Neo4j reads them.
+            "MATCH (a:A) WITH a.name AS name, a.k AS k ORDER BY k DESC LIMIT 1 WHERE a.k = 1 RETURN name" to "",
+            "MATCH (a:A) WITH a.name AS name, a.k AS k ORDER BY k LIMIT 1 WHERE a.k = 1 RETURN name" to "\"a1\"",
+            // A quantifier and a comprehension in the WHERE read it too.
+            "MATCH (a:A) WITH a.name AS name WHERE any(x IN [a.k] WHERE x = 2) RETURN name" to "\"a2\"",
+            "MATCH (a:A) WITH a.name AS name WHERE size([x IN [a.k, 3] WHERE x > 1]) = 2 RETURN name" to "\"a2\"",
+            // A null it reads is null, not false: NOT and OR keep no row it is null for.
+            "MATCH (a:A) OPTIONAL MATCH (a)-[r]->() WITH a.name AS name WHERE NOT (r.w = 1) RETURN name" to "",
+            "MATCH (a:A) OPTIONAL MATCH (a)-[r]->() WITH a.name AS name WHERE r.w = 1 OR a.k = 2 RETURN name" to "\"a2\"",
+            // Inside a CALL whose brackets import, and two WITHs, each reading what it drops.
+            "MATCH (a:A) CALL (a) { MATCH (a)-[r]->(b) WITH b WHERE r IS NOT NULL RETURN b.name AS n } RETURN n" to "\"b1\"",
+            "MATCH (a:A) OPTIONAL MATCH (a)-[r]->(b) WITH a, b WHERE r IS NULL WITH b WHERE a.k = 2 RETURN b" to "null",
+        ).forEach { (cypher, expected) -> assertEquals(expected, rows(graph, cypher), cypher) }
+    }
+
+    @Test
+    fun `a write a WHERE that reads what its WITH drops guards writes only the rows it keeps`() {
+        val graph = "CREATE (:A {name: 'a1'})-[:T]->(:B {name: 'b1'}), (:A {name: 'a2'}), (:B {name: 'b2'})"
+        SqliteStore().use { store ->
+            store.rows(graph)
+            store.rows("MATCH (a:A) OPTIONAL MATCH (a)-[r:T]->() WITH a WHERE r IS NULL SET a.lonely = true RETURN count(*)")
+            assertEquals(listOf("\"a1\""), store.rows("MATCH (a:A) WHERE a.lonely IS NULL RETURN a.name"))
+            store.rows("MATCH (a:A) OPTIONAL MATCH (a)-[r:T]->(b) WITH b WHERE r IS NOT NULL DETACH DELETE b")
+            assertEquals(listOf("\"b2\""), store.rows("MATCH (b:B) RETURN b.name"))
+            store.rows("MATCH (a:A) OPTIONAL MATCH (a)-[r]->() WITH a WHERE NOT (r.w = 1) MERGE (a)-[:M]->(:C)")
+            assertEquals(listOf("0"), store.rows("MATCH (c:C) RETURN count(c)"))
+        }
+    }
+
+    @Test
+    fun `a WITH that groups or is DISTINCT still reads only its items in its WHERE`() {
+        listOf(
+            "MATCH (a)-[r]->(c) WITH DISTINCT c WHERE r IS NULL RETURN c",
+            "MATCH (a)-[r]->(c) WITH c, count(*) AS n WHERE r IS NULL RETURN c",
+        ).forEach { cypher ->
+            compilers.forEach { compiler ->
+                val refused = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message!!
+                assertEquals("r is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used.", refused)
+            }
+        }
+    }
+
+    @Test
+    fun `each store compiles the triadic selection`() {
+        compilers.forEach { it.compile("MATCH (a:A)-[:KNOWS]->(b)-->(c) OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NULL RETURN c.name") }
+    }
+}

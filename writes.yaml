@@ -8387,3 +8387,17 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN n.z"
         rows: [9007199254740993]
+
+  - name: "A write guarded by the WHERE of a WITH that reads a variable it drops"
+    description: "A WHERE of a WITH that groups nothing, which reads a variable bound before the WITH that the WITH does not pass on, keeps the rows a SET, a DELETE and a MERGE after it write, as Neo4j keeps them; a null it reads keeps no row, under NOT too (liberation-data/drivine-cypher-spec#729)."
+    steps:
+      - cypher: "CREATE (:CyWrite:A {name: 'a1'})-[:T]->(:CyWrite:B {name: 'b1'}), (:CyWrite:A {name: 'a2'}), (:CyWrite:B {name: 'b2'})"
+      - cypher: "MATCH (a:CyWrite:A) OPTIONAL MATCH (a)-[r:T]->() WITH a WHERE r IS NULL SET a.lonely = true"
+      - cypher: "MATCH (a:CyWrite:A) RETURN [a.name, a.lonely] ORDER BY a.name"
+        rows: [["a1", null], ["a2", true]]
+      - cypher: "MATCH (a:CyWrite:A) OPTIONAL MATCH (a)-[r]->() WITH a WHERE NOT (r.w = 1) MERGE (a)-[:M]->(:CyWrite:C)"
+      - cypher: "MATCH (c:CyWrite:C) RETURN count(c)"
+        rows: [0]
+      - cypher: "MATCH (a:CyWrite:A) OPTIONAL MATCH (a)-[r:T]->(b) WITH b WHERE r IS NOT NULL DETACH DELETE b"
+      - cypher: "MATCH (b:CyWrite:B) RETURN b.name"
+        rows: ["b2"]
