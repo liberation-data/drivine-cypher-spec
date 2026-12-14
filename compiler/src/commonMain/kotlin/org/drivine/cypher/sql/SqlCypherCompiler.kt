@@ -5396,7 +5396,13 @@ abstract class SqlCypherCompiler(
             val sorts = groupedReads(grouping) { projection.orderBy.mapIndexed { i, sort ->
                 val column = "s${i + 1}"
                 // An order term that is an item, as written, is that item: so it may be ordered by where rows are compared.
-                val item = items.indexOfFirst { it.expression == sort.expression }
+                // A bare name an item's alias reuses is that item, as Neo4j reads it, not another item that holds the variable of
+                // that name before it (#638).
+                val item = items.indexOfFirst { it.expression == sort.expression }.let { found ->
+                    val name = (sort.expression as? Expression.Variable)?.name
+                    if (found < 0 || name == null || items[found].name == name) found
+                    else items.indexOfFirst { it.name == name }.takeIf { it >= 0 } ?: found
+                }
                 // A variable an item is named after is that item, not the variable of that name before it.
                 val overItems = if (!aggregating) null else replaced(sort.expression) { part ->
                     if (part is Expression.Variable && part.name in itemColumns) part else items.firstOrNull { it.expression == part }?.let { Expression.Variable(it.name) }
