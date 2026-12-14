@@ -3051,7 +3051,7 @@ abstract class SqlCypherCompiler(
         /** A `WITH`: a query of its own, which the rest of the statement reads from, as it reads [outer]. */
         private fun with(select: Select, clause: Clause.With, outer: Map<String, Value> = emptyMap(), apart: Boolean = false, orderSeen: Boolean = true, keysAfter: Boolean = true): Select {
             val (grouped, hidden) = having(clause)
-            val (with, before) = readsBefore(select, grouped, outer)
+            val (with, before) = readsBefore(select, grouped, outer.keys)
             return withHaving(select, with, outer, apart, orderSeen, keysAfter, before).also { next -> (hidden + before.values).forEach { next.bound.remove(it) } }
         }
 
@@ -3061,16 +3061,17 @@ abstract class SqlCypherCompiler(
          * made an item of the `WITH`, of its own, named as no variable is ([hidden]), which the `WHERE` reads it by ([readingBefore]).
          * The items made are no variables of the statement's: the `WITH` is read, then they are left out of what it binds, as
          * [having]'s are. With them, by the variable each is made of: none where the `WHERE` reads no such variable, or [with]
-         * groups, is `DISTINCT` or passes on `*`, where the `WHERE` reads only its items.
+         * groups, is `DISTINCT` or passes on `*`, where the `WHERE` reads only its items. None is made of a variable of [read], which
+         * the `WHERE` reads without one: one the `WITH` reads around it, or one a `CALL`'s brackets import and bind again after it.
          */
-        private fun readsBefore(select: Select, with: Clause.With, outer: Map<String, Value>): Pair<Clause.With, Map<String, String>> {
+        private fun readsBefore(select: Select, with: Clause.With, read: Set<String>): Pair<Clause.With, Map<String, String>> {
             val where = with.where ?: return with to emptyMap()
             val projection = with.projection
             if (projection.star || projection.distinct || projection.items.any { contains(it.expression, ::isAggregate) }) return with to emptyMap()
             val names = projection.items.map { it.name }.toSet()
-            val read = variablesIn(where).filter { it !in names && it !in outer && it in select.scope }
-            if (read.isEmpty()) return with to emptyMap()
-            val before = read.associateWith { hidden("#before") }
+            val dropped = variablesReadIn(where).filter { it !in names && it !in read && it in select.scope }
+            if (dropped.isEmpty()) return with to emptyMap()
+            val before = dropped.associateWith { hidden("#before") }
             val items = projection.items + before.map { (variable, item) -> Projection.Item(Expression.Variable(variable), item) }
             return with.copy(projection = projection.copy(items = items)) to before
         }
@@ -4528,7 +4529,7 @@ abstract class SqlCypherCompiler(
                         // the row's a, not a new node. Its WHERE reads them too, so it is met after; one that filters groups reads
                         // the aggregates [having] made items of the WITH.
                         clause is Clause.With && rebound -> having(clause).let { (grouped, hidden) ->
-                            val (with, read) = readsBefore(select, grouped, emptyMap())
+                            val (with, read) = readsBefore(select, grouped, imported)
                             withHaving(select, with.copy(where = null), emptyMap(), apart = false, keysAfter = !carriedNext(clauses, i)).also { w ->
                                 bindRow(w, caller, imported - w.scope.keys, held = before, values = carriedBefore)
                                 with.where?.let { where -> readingBefore(w, read) { filter(w, where); w } }

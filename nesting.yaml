@@ -2484,8 +2484,6 @@ cells:
     cypher: "MATCH (p:Person) WITH p AS q WHERE p.name IS NOT NULL RETURN q.name ORDER BY q.name"
     neo4j: "rows"
     rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
-    error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { pattern }"]
     reference: "a QPP group naming p"
@@ -2504,8 +2502,6 @@ cells:
     cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->() WHERE p.name IS NOT NULL } RETURN q.name ORDER BY q.name"
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
-    error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { MATCH … RETURN }"]
     reference: "a QPP group naming p"
@@ -2525,7 +2521,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { pattern }"]
     reference: "a QPP group naming p"
@@ -2545,7 +2541,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { MATCH … RETURN }"]
     reference: "a QPP group naming p"
@@ -2565,7 +2561,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["a pattern comprehension"]
     reference: "a QPP group naming p"
@@ -2584,8 +2580,6 @@ cells:
     cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->() WHERE p.name IS NOT NULL | 1]) > 0 RETURN q.name ORDER BY q.name"
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
-    error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["a list comprehension's WHERE"]
     reference: "a QPP group naming p"
@@ -2604,8 +2598,6 @@ cells:
     cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE p.name IS NOT NULL]) > 0 RETURN q.name ORDER BY q.name"
     neo4j: "rows"
     rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
-    error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { pattern }", "EXISTS { pattern }"]
     reference: "a QPP group naming p"
@@ -2624,8 +2616,6 @@ cells:
     cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE EXISTS { (m1)-->() WHERE p.name IS NOT NULL } } RETURN q.name ORDER BY q.name"
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
-    error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { pattern }", "EXISTS { MATCH … RETURN }"]
     reference: "a QPP group naming p"
@@ -2645,7 +2635,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { pattern }", "COUNT { pattern }"]
     reference: "a QPP group naming p"
@@ -2665,7 +2655,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { pattern }", "COUNT { MATCH … RETURN }"]
     reference: "a QPP group naming p"
@@ -2685,7 +2675,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { pattern }", "a pattern comprehension"]
     reference: "a QPP group naming p"
@@ -2704,8 +2694,6 @@ cells:
     cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 } RETURN q.name ORDER BY q.name"
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
-    error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { pattern }", "a list comprehension's WHERE"]
     reference: "a QPP group naming p"
@@ -2724,8 +2712,6 @@ cells:
     cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE size([w2 IN [m1] WHERE p.name IS NOT NULL]) > 0 } RETURN q.name ORDER BY q.name"
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
-    error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { MATCH … RETURN }", "EXISTS { pattern }"]
     reference: "a QPP group naming p"
@@ -2745,7 +2731,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { MATCH … RETURN }", "EXISTS { MATCH … RETURN }"]
     reference: "a QPP group naming p"
@@ -2765,7 +2751,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { MATCH … RETURN }", "COUNT { pattern }"]
     reference: "a QPP group naming p"
@@ -2785,7 +2771,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { MATCH … RETURN }", "COUNT { MATCH … RETURN }"]
     reference: "a QPP group naming p"
@@ -2805,7 +2791,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { MATCH … RETURN }", "a pattern comprehension"]
     reference: "a QPP group naming p"
@@ -2825,7 +2811,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { MATCH … RETURN }", "a list comprehension's WHERE"]
     reference: "a QPP group naming p"
@@ -2845,7 +2831,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { MATCH … RETURN }", "CALL with an import list"]
     reference: "a QPP group naming p"
@@ -2919,7 +2905,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { MATCH … RETURN }", "a subquery's WITH that groups, in its ORDER BY"]
     reference: "a QPP group naming p"
@@ -2939,7 +2925,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { MATCH … RETURN }", "a subquery's WITH that groups, after it"]
     reference: "a QPP group naming p"
@@ -2959,7 +2945,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { MATCH … RETURN }", "a subquery's WITH that doesn't group, in its WHERE"]
     reference: "a QPP group naming p"
@@ -2979,7 +2965,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { MATCH … RETURN }", "a subquery's WITH that doesn't group, in its ORDER BY"]
     reference: "a QPP group naming p"
@@ -2999,7 +2985,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { MATCH … RETURN }", "a subquery's WITH that doesn't group, after it"]
     reference: "a QPP group naming p"
@@ -3019,7 +3005,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { MATCH … RETURN }", "a subquery's ORDER BY"]
     reference: "a QPP group naming p"
@@ -3039,7 +3025,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { MATCH … RETURN }", "a subquery's RETURN items"]
     reference: "a QPP group naming p"
@@ -3059,7 +3045,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["EXISTS { MATCH … RETURN }", "UNION inside CALL"]
     reference: "a QPP group naming p"
@@ -3097,7 +3083,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { pattern }", "EXISTS { MATCH … RETURN }"]
     reference: "a QPP group naming p"
@@ -3117,7 +3103,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { pattern }", "COUNT { pattern }"]
     reference: "a QPP group naming p"
@@ -3137,7 +3123,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { pattern }", "COUNT { MATCH … RETURN }"]
     reference: "a QPP group naming p"
@@ -3157,7 +3143,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { pattern }", "a pattern comprehension"]
     reference: "a QPP group naming p"
@@ -3177,7 +3163,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { pattern }", "a list comprehension's WHERE"]
     reference: "a QPP group naming p"
@@ -3197,7 +3183,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { MATCH … RETURN }", "EXISTS { pattern }"]
     reference: "a QPP group naming p"
@@ -3217,7 +3203,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { MATCH … RETURN }", "EXISTS { MATCH … RETURN }"]
     reference: "a QPP group naming p"
@@ -3237,7 +3223,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { MATCH … RETURN }", "COUNT { pattern }"]
     reference: "a QPP group naming p"
@@ -3257,7 +3243,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { MATCH … RETURN }", "COUNT { MATCH … RETURN }"]
     reference: "a QPP group naming p"
@@ -3277,7 +3263,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { MATCH … RETURN }", "a pattern comprehension"]
     reference: "a QPP group naming p"
@@ -3297,7 +3283,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { MATCH … RETURN }", "a list comprehension's WHERE"]
     reference: "a QPP group naming p"
@@ -3317,7 +3303,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { MATCH … RETURN }", "CALL with an import list"]
     reference: "a QPP group naming p"
@@ -3391,7 +3377,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { MATCH … RETURN }", "a subquery's WITH that groups, in its ORDER BY"]
     reference: "a QPP group naming p"
@@ -3411,7 +3397,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { MATCH … RETURN }", "a subquery's WITH that groups, after it"]
     reference: "a QPP group naming p"
@@ -3431,7 +3417,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { MATCH … RETURN }", "a subquery's WITH that doesn't group, in its WHERE"]
     reference: "a QPP group naming p"
@@ -3451,7 +3437,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { MATCH … RETURN }", "a subquery's WITH that doesn't group, in its ORDER BY"]
     reference: "a QPP group naming p"
@@ -3471,7 +3457,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { MATCH … RETURN }", "a subquery's WITH that doesn't group, after it"]
     reference: "a QPP group naming p"
@@ -3491,7 +3477,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { MATCH … RETURN }", "a subquery's ORDER BY"]
     reference: "a QPP group naming p"
@@ -3511,7 +3497,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { MATCH … RETURN }", "a subquery's RETURN items"]
     reference: "a QPP group naming p"
@@ -3531,7 +3517,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["COUNT { MATCH … RETURN }", "UNION inside CALL"]
     reference: "a QPP group naming p"
@@ -3568,8 +3554,6 @@ cells:
     cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE EXISTS { (m1)-->() WHERE p.name IS NOT NULL } | 1]) > 0 RETURN q.name ORDER BY q.name"
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
-    error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["a pattern comprehension", "EXISTS { MATCH … RETURN }"]
     reference: "a QPP group naming p"
@@ -3589,7 +3573,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["a pattern comprehension", "COUNT { pattern }"]
     reference: "a QPP group naming p"
@@ -3609,7 +3593,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["a pattern comprehension", "COUNT { MATCH … RETURN }"]
     reference: "a QPP group naming p"
@@ -3629,7 +3613,7 @@ cells:
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["a pattern comprehension", "a pattern comprehension"]
     reference: "a QPP group naming p"
@@ -3648,8 +3632,6 @@ cells:
     cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
     neo4j: "rows"
     rows: ["Keanu", "Laurence"]
-    error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["a pattern comprehension", "a list comprehension's WHERE"]
     reference: "a QPP group naming p"
@@ -3668,8 +3650,6 @@ cells:
     cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE size([w2 IN [m1] WHERE p.name IS NOT NULL]) > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
-    error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["a list comprehension's WHERE", "EXISTS { pattern }"]
     reference: "a QPP group naming p"
@@ -3688,8 +3668,6 @@ cells:
     cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE EXISTS { (w1)-->() WHERE p.name IS NOT NULL }]) > 0 RETURN q.name ORDER BY q.name"
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
-    error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["a list comprehension's WHERE", "EXISTS { MATCH … RETURN }"]
     reference: "a QPP group naming p"
@@ -3709,7 +3687,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["a list comprehension's WHERE", "COUNT { pattern }"]
     reference: "a QPP group naming p"
@@ -3729,7 +3707,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["a list comprehension's WHERE", "COUNT { MATCH … RETURN }"]
     reference: "a QPP group naming p"
@@ -3749,7 +3727,7 @@ cells:
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
     error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
+    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["a list comprehension's WHERE", "a pattern comprehension"]
     reference: "a QPP group naming p"
@@ -3768,8 +3746,6 @@ cells:
     cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE size([(w1)-->() WHERE p.name IS NOT NULL | 1]) > 0]) > 0 RETURN q.name ORDER BY q.name"
     neo4j: "rows"
     rows: ["Carrie", "Keanu", "Laurence"]
-    error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
   - context: "a WITH that drops p, in its WHERE"
     nesting: ["a list comprehension's WHERE", "a list comprehension's WHERE"]
     reference: "a QPP group naming p"
@@ -3788,8 +3764,6 @@ cells:
     cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE size([w2 IN [w1] WHERE p.name IS NOT NULL]) > 0]) > 0 RETURN q.name ORDER BY q.name"
     neo4j: "rows"
     rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
-    error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
   - context: "a WITH that drops p, in its ORDER BY"
     nesting: []
     reference: "a QPP group naming p"
@@ -10073,8 +10047,6 @@ canary:
       cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE size([w2 IN [m1] WHERE size([w3 IN [w2] WHERE p.name IS NOT NULL]) > 0]) > 0 } RETURN q.name ORDER BY q.name"
       neo4j: "rows"
       rows: ["Carrie", "Keanu", "Laurence"]
-      error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-      note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it, as they refuse a value read from it there (drivine4j#426, #504)."
     - context: "no WITH, in a RETURN's ORDER BY"
       nesting: ["COUNT { pattern }", "EXISTS { pattern }", "COUNT { pattern }"]
       reference: "a QPP group naming p"

@@ -127,6 +127,16 @@ class WithWhereReadsBeforeTest {
     }
 
     @Test
+    fun `a name a comprehension in the WHERE binds of its own is no variable before the WITH that it reads`() {
+        // As it compiled before: the same SQL as where no x is bound before the WITH.
+        val cypher = "UNWIND [1, 2] AS x MATCH (c) WITH c WHERE any(x IN c.l WHERE x > 1) RETURN c"
+        val none = "UNWIND [1, 2] AS y MATCH (c) WITH c WHERE any(x IN c.l WHERE x > 1) RETURN c"
+        compilers.forEach { compiler ->
+            assertEquals(compiler.compile(none).sql, compiler.compile(cypher).sql, "${compiler::class.simpleName}: $cypher")
+        }
+    }
+
+    @Test
     fun `each store compiles the triadic selection`() {
         compilers.forEach { it.compile("MATCH (a:A)-[:KNOWS]->(b)-->(c) OPTIONAL MATCH (a)-[r:KNOWS]->(c) WITH c WHERE r IS NULL RETURN c.name") }
     }
