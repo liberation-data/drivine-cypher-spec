@@ -355,7 +355,7 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN [n.k, n.num]"
         rows: [["u", null]]
-      - note: "An item by an index worked out, counted from the end or not, is deleted. On Oracle the index is written out where it is read: bound in a subquery of its own, Oracle read it as more than one row where the ids were read, and failed the statement."
+      - note: "An item by an index worked out, counted from the end or not, is deleted. Each id is read from the list alone, not from the item's row too: on Oracle that row, of an index bound in a subquery of its own, was read as more than one row where the ids were read, and failed the statement."
         only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {k: 'a'}), (:CyWrite {k: 'b'}), (:CyWrite {k: 'c'})"
       - only: [neo4j, sql]

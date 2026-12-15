@@ -5306,10 +5306,13 @@ abstract class SqlCypherCompiler(
         private fun deleteValues(delete: Clause.Delete) {
             val relationships = mutableListOf<String>()
             val nodeIds = mutableListOf<String>()
-            // Each value written out with no value bound in a subquery ([unshared]): Oracle (23.26) read an index bound so, one
-            // worked out (`l[-1]`, `l[0 + 1]`), as more than one row where the ids were read under `IN`, and failed the
-            // statement (ORA-01427), in range or not. Read as a query of its own, the same ids were right.
-            unshared { delete.expressions.forEach { expression ->
+            // The id of the node or the relationship a list's item gives ([entityAt]), read from the list alone, as a DELETE by id
+            // needs, not from the item's row too: where the index was bound in a subquery ([shared]), as one worked out is
+            // (`l[-1]`, `l[0 + 1]`), Oracle (23.26) read the row as more than one row under the `IN` the ids are deleted by, and
+            // failed the statement (ORA-01427), in range or not. Read as a query of its own, the same ids were right.
+            fun listed(read: String, table: String, id: String) =
+                Regex("\\(SELECT (\\w+)\\.$id FROM ${Regex.escape(table)} \\1 WHERE \\1\\.$id = (.*)\\)", RegexOption.DOT_MATCHES_ALL).matchEntire(read)?.groupValues?.get(2) ?: read
+            delete.expressions.forEach { expression ->
                 if (expression is Expression.HasLabels) throw CompilerException(labelDeleted(expression))
                 val select = Select(emptyMap())
                 val r = alias("r")
@@ -5349,6 +5352,9 @@ abstract class SqlCypherCompiler(
                     }
                     else -> {}
                 }
+                // Each read of the value, of its ids as a node's and as a relationship's and, for a plain DELETE, to test its nodes for
+                // relationships, works it out again: rand() there gave each its own, where Neo4j works out one for the row.
+                if (holdsAnew(expression)) unsupported(MADE_ANEW_DELETED)
                 val shape = entityShape(expression, select.scope)
                 val identity = (value as? Value.Json)?.identity
                 when {
@@ -5361,8 +5367,8 @@ abstract class SqlCypherCompiler(
                     // reads it, is refused below.
                     shape == ANY_SHAPE && (expression is Expression.Literal || expression is Expression.Variable) -> {}
                     shape != "" -> unsupported(NOT_ENTITY_BUILT)
-                    value is Value.Node -> nodeIds += query(value.nid)
-                    value is Value.Relationship -> relationships += query(value.eid)
+                    value is Value.Node -> nodeIds += query(listed(value.nid, nodes, "nid"))
+                    value is Value.Relationship -> relationships += query(listed(value.eid, edges, "eid"))
                     // Built of nodes and relationships, a value holds them by its identity: one that has none lost it on the way.
                     identity == null -> unsupported(NOT_ENTITY_BUILT)
                     else -> {
@@ -5373,7 +5379,7 @@ abstract class SqlCypherCompiler(
                         relationships += query(id(" relationship"))
                     }
                 }
-            } }
+            }
             deleteIds(relationships.ifEmpty { null }?.joinToString(" UNION ALL "), nodeIds.ifEmpty { null }?.joinToString(" UNION ALL "), delete.detach)
         }
 
@@ -12552,6 +12558,9 @@ abstract class SqlCypherCompiler(
 
         /** What a `DELETE` of a value not built of nodes and relationships alone is refused as: see `deleteValues`. */
         const val NOT_ENTITY_BUILT = "A DELETE of a value not built of nodes and relationships alone"
+
+        /** What a `DELETE` of a value that calls rand() or randomUUID() is refused as: see `deleteValues`. */
+        const val MADE_ANEW_DELETED = "A DELETE of a value that calls rand() or randomUUID()"
 
         /** What a null written is built as, as [Value.Json.entityShape] writes it: built alike with a value built as anything. */
         const val ANY_SHAPE = "*"

@@ -412,18 +412,55 @@ class DeleteExpressionTest {
     }
 
     @Test
-    fun `on Oracle a DELETE's index worked out is written out where it is read, not bound in a subquery of its own`() {
-        // Bound so under the IN the ids are read from, Oracle (23.26) read it as more than one row (ORA-01427).
+    fun `on Oracle a DELETE's index worked out reads the item's id from the list alone, not from the item's row`() {
+        // Read from the row, of an index bound in a subquery of its own, under the IN the ids are read from, Oracle (23.26) read
+        // the row as more than one row (ORA-01427).
         for (cypher in listOf(
             "MATCH (n) WITH n ORDER BY n.k WITH collect(n) AS l DETACH DELETE l[-10], l[4]",
             "MATCH (n) WITH n ORDER BY n.k WITH collect(n) AS l DETACH DELETE l[-1], l[0 + 1]",
+            "MATCH ()-[r]->() WITH collect(r) AS l DELETE l[-1], l[0 + 1]",
         )) {
-            val delete = OracleCypherCompiler("g").compile(cypher).sql.let { it.substring(it.indexOf("DELETE FROM g_node ")).substringBefore(";\n") }
+            val sql = OracleCypherCompiler("g").compile(cypher).sql
+            val delete = sql.substring(sql.indexOf("DELETE FROM g_")).substringBefore(";\n")
             assertContains(delete, "'\$[\$i]' PASSING CASE WHEN ", message = cypher)
-            assertFalse(delete.contains(Regex("\\) sh\\d+\\)")) || delete.contains("NO_MERGE"), "$cypher: $delete")
+            assertContains(delete, Regex("\\) sh\\d+\\)"), cypher)
+            assertFalse(sql.contains(Regex("\\(SELECT (\\w+)\\.(nid|eid) FROM g_(node|edge) \\1 WHERE")), "$cypher: $delete")
         }
-        // Elsewhere such an index is still bound once.
-        assertTrue(OracleCypherCompiler("g").compile("MATCH (n) WITH collect(n) AS l RETURN l[-1]").sql.contains(Regex("\\) sh\\d+\\)")))
+    }
+
+    @Test
+    fun `a DELETE of an index worked out of the list compiles to a statement of tens of kilobytes on each store`() {
+        // Each value written out where it was read, with none bound in a subquery, Oracle's was 600 kB, and 1.1 MB in a map.
+        for (cypher in listOf(
+            "MATCH (n) WITH collect(n) AS l DETACH DELETE l[size(l) - 1]",
+            "MATCH (n) WITH {k: collect(n)} AS m DETACH DELETE m.k[size(m.k) - 1]",
+        )) for (compiler in compilers) {
+            val size = compiler.compile(cypher).sql.length
+            assertTrue(size < 60_000, "${compiler::class.simpleName}: $cypher is $size characters")
+        }
+    }
+
+    @Test
+    fun `a DELETE of a value that calls rand() or randomUUID() is refused as not compiled yet`() {
+        // Each read of the value worked it out anew: [b, r] gave its node's ids and its relationship's each their own index, so
+        // deleted neither or, with DETACH, both; and a plain DELETE tested one node for relationships and deleted another,
+        // relationships and all, or none.
+        for (cypher in listOf(
+            "MATCH (u:User) WITH collect(u) AS l DETACH DELETE l[toInteger(rand() * 8) - 4]",
+            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[toInteger(rand() * 2)]",
+            "MATCH (u:User) WITH u ORDER BY u.k WITH collect(u) AS l DELETE l[toInteger(rand() * 2)]",
+            "MATCH (u:User) WITH {k: collect(u)} AS m DETACH DELETE m.k[CASE WHEN randomUUID() < 'g' THEN 0 END]",
+        )) for (compiler in compilers) assertEquals(
+            "A DELETE of a value that calls rand() or randomUUID() is Cypher, and is not compiled to SQL yet.",
+            assertThrows<CompilerException> { compiler.compile(cypher) }.message, "${compiler::class.simpleName}: $cypher",
+        )
+        // Made first in a WITH, it is one value for the row, and one node is deleted.
+        val pair = listOf("CREATE (:User {k: 'a'})-[:R]->(:Other), (:User {k: 'b'})")
+        repeat(10) {
+            val (given, left) = deleting(pair, "MATCH (u:User) WITH u ORDER BY u.k WITH collect(u) AS l WITH l, toInteger(rand() * 2) AS i DETACH DELETE l[i]")
+            assertEquals("[]", given)
+            assertContains(setOf("[[2,0]]", "[[2,1]]"), left)
+        }
     }
 
     @Test
