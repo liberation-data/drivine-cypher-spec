@@ -1267,7 +1267,7 @@ cases:
         error: "A DELETE of a value not built of nodes and relationships alone is Cypher, and is not compiled to SQL yet."
 
   - name: "DELETE of a value that calls rand(), randomUUID() or a clock"
-    description: "A DELETE of an expression that calls rand() or randomUUID(), or reads a clock (timestamp(), a temporal function of no argument, or one of .statement, .transaction or .realtime), anywhere in it, in a subquery too, is refused as not compiled yet, though Neo4j works the value out once for the row and deletes what it gives: each read of the value, of a node's ids, of a relationship's and, for a plain DELETE, to test its nodes for relationships, would work it out anew, and on Postgres in a statement of its own, at its own time. Made first in a WITH, the value is one for the row, and is deleted."
+    description: "A DELETE of an expression that calls rand() or randomUUID(), or reads a clock (timestamp(), a temporal function of no argument, or one of .statement, .transaction or .realtime), anywhere in it, in a subquery too, is refused as not compiled yet, though Neo4j works the value out once for the row and deletes what it gives: each read of the value, of a node's ids, of a relationship's and, for a plain DELETE, to test its nodes for relationships, would work it out anew. A clock, which each store reads once for the statement, is refused with them, as a SKIP or a LIMIT of one is. Made first in a WITH, the value is one for the row, and is deleted."
     steps:
       - cypher: "MATCH (a)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[toInteger(rand() * 2)]"
         error: "A DELETE of a value that calls rand(), randomUUID() or a clock is Cypher, and is not compiled to SQL yet."

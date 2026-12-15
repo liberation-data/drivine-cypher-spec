@@ -5357,9 +5357,9 @@ abstract class SqlCypherCompiler(
                     else -> {}
                 }
                 // Each read of the value, of its ids as a node's and as a relationship's and, for a plain DELETE, to test its nodes for
-                // relationships, works it out again, in a statement of its own on Postgres: rand() or a clock there gave each its own,
-                // where Neo4j works out one for the row. Looked for anywhere in it, in a subquery's and a pattern's own expressions
-                // too, where [holdsAnew] does not look.
+                // relationships, works it out again: rand() there gave each its own, where Neo4j works out one for the row. A clock,
+                // which each store reads once for the statement, is refused with them, as a SKIP or a LIMIT of one is ([fixedCount]).
+                // Looked for anywhere in it, in a subquery's and a pattern's own expressions too, where [holdsAnew] does not look.
                 var anew = false
                 Texts(mutableSetOf()) { if (variesEachRead(it)) anew = true }.expression(expression)
                 if (anew) unsupported(MADE_ANEW_DELETED)
@@ -7110,7 +7110,7 @@ abstract class SqlCypherCompiler(
         /**
          * Whether [e] may give another value each time the query is read: a function made anew each call ([isAnew]), or a
          * clock (`timestamp()`, a `.statement`/`.transaction`/`.realtime` temporal ([TEMPORAL_NOW]), or a temporal constructor
-         * of no argument), which Postgres reads again in each statement a write runs.
+         * of no argument).
          */
         private fun variesEachRead(e: Expression): Boolean =
             isAnew(e) || (e is Expression.Function && e.name.lowercase().let { name ->
