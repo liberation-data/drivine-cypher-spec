@@ -190,15 +190,23 @@ class ArithmeticOfKindWriteTest {
     }
 
     @Test
-    fun `a read is as it was, null where Neo4j fails`() {
+    fun `a read's arithmetic is as it was, null where Neo4j fails, but a conversion fails as Neo4j does`() {
         SqliteStore().use { store ->
             store.run(seed)
-            assertEquals("[[null,null,null,null,null]]", store.run("MATCH (n:T) RETURN [n.vs * 2, -n.vs, n.ls[0] % 2, toInteger(n.ls), toFloat(n.vb)]").replace(" ", ""))
-            assertEquals("[true]", store.run("MATCH (n:T) RETURN toBoolean(n.f)"))
+            // Arithmetic of a kind it can't take still reads null in a statement that only reads (#453), unchanged by #738.
+            assertEquals("[[null,null,null]]", store.run("MATCH (n:T) RETURN [n.vs * 2, -n.vs, n.ls[0] % 2]").replace(" ", ""))
+            // toInteger(), toFloat() and toBoolean() of a kind they can't take now fail in a read too, as Neo4j does (drivine-cypher-spec#738).
+            assertTrue(store.run("MATCH (n:T) RETURN toInteger(n.ls)").startsWith("fails: "))
+            assertTrue(store.run("MATCH (n:T) RETURN toFloat(n.vb)").startsWith("fails: "))
+            assertTrue(store.run("MATCH (n:T) RETURN toBoolean(n.f)").startsWith("fails: "))
         }
         listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
-            val sql = compiler.compile("MATCH (n:T) RETURN [n.vs * 2, -n.vs, n.vs % 2, toInteger(n.ls), toBoolean(n.f)]").sql
-            assertTrue(listOf("IN ('string', 'array'", "IN ('array', 'object'", "Arithmetic takes numbers").none { it in sql }, sql)
+            // Arithmetic in a read still carries no kind test.
+            val arithmetic = compiler.compile("MATCH (n:T) RETURN [n.vs * 2, -n.vs, n.vs % 2]").sql
+            assertTrue(listOf("IN ('string', 'array'", "IN ('array', 'object'", "Arithmetic takes numbers").none { it in arithmetic }, arithmetic)
+            // A conversion in a read now carries its kind test, failing a kind it can't take.
+            val converted = compiler.compile("MATCH (n:T) RETURN toInteger(n.ls)").sql
+            assertTrue("IN ('array', 'object'" in converted, converted)
         }
     }
 

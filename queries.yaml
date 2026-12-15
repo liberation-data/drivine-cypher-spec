@@ -9488,6 +9488,53 @@ cases:
         cypher: "RETURN toInteger(CASE WHEN false THEN [1] END)"
         rows: [null]
 
+  - name: "toBoolean(), toInteger() and toFloat() of an un-coercible value a row makes"
+    description: "Neo4j 2026.10 raises a TypeError (InvalidArgumentValue) for toBoolean(), toInteger() or toFloat() of a value it reaches that is of a kind it can't take — a list, a map, a node or a relationship, and for toBoolean() a float, for toFloat() a truth value — even where the value's kind is only a row's, as in a list comprehension over a list of several kinds; earlier the SQL stores gave null there, in a read (liberation-data/drivine-cypher-spec#738). openCypher TCK TypeConversion1 to TypeConversion3, 'Fail … on invalid types'. A coercible value of the wrong text, or null, is still null, not an error; toString() is not among these, as Cypher 25 gives a list or a map its text (see 'toString() of a list or a map')."
+    steps:
+      - cypher: "RETURN [x IN [true, []] | toBoolean(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN [x IN [true, {}] | toBoolean(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN [x IN [true, 1.0] | toBoolean(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:Person) WITH n LIMIT 1 RETURN [x IN [true, n] | toBoolean(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH ()-[r:ACTED_IN]->() WITH r LIMIT 1 RETURN [x IN [true, r] | toBoolean(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN [x IN [1, []] | toInteger(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN [x IN [1, {}] | toInteger(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:Person) WITH n LIMIT 1 RETURN [x IN [1, n] | toInteger(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN [x IN [1.0, true] | toFloat(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN [x IN [1.0, []] | toFloat(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:Person) WITH n LIMIT 1 RETURN [x IN [1.0, n] | toFloat(x)]"
+        only: [neo4j, sql]
+        error: true
+      - note: "A coercible value a row makes is still read: a text that is no truth value or no number is null, a good one converts, and null is null — the kind test fails nothing it shouldn't."
+        cypher: "RETURN [x IN [true, 'maybe', ' TRUE ', null] | toBoolean(x)]"
+        only: [neo4j, sql]
+        rows: [[true, null, true, null]]
+      - cypher: "RETURN [x IN [1, '2', 'x', null] | toInteger(x)]"
+        only: [neo4j, sql]
+        rows: [[1, 2, null, null]]
+      - cypher: "RETURN [x IN [1.0, '2.5', 'x', null] | toFloat(x)]"
+        only: [neo4j, sql]
+        rows: [[1.0, 2.5, null, null]]
+
   - name: "Round by a mode"
     description: "round(value, precision, mode) rounds in decimal by one of Java's rounding modes, as Neo4j does, so 2.345 is halfway; a null gives null."
     steps:
