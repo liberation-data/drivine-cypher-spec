@@ -239,6 +239,16 @@ cases:
       - cypher: "MATCH ()-[r]->() RETURN toBoolean(r)"
         error: "toBoolean() takes a truth value, an integer or a text, not a relationship, as in Neo4j."
 
+  - name: "percentileCont() and percentileDisc() on SQLite"
+    description: "percentileCont() and percentileDisc() compile to the native ordered-set aggregates on Postgres and Oracle, but SQLite has no such aggregate, and it can't be written as one in the grouped query the compiler emits, so SQLite refuses them (drivine-cypher-spec#736). Tracked for a window-function emulation in a follow-up."
+    steps:
+      - cypher: "MATCH (n) RETURN percentileCont(n.born, 0.5)"
+        only: [sqlite]
+        error: "On SQLite, percentileCont() is Cypher, and is not compiled to SQL yet, as SQLite has no ordered-set aggregate for it."
+      - cypher: "MATCH (n) RETURN percentileDisc(n.born, 0.5)"
+        only: [sqlite]
+        error: "On SQLite, percentileDisc() is Cypher, and is not compiled to SQL yet, as SQLite has no ordered-set aggregate for it."
+
   - name: "Arithmetic of the variable of a quantifier, a list comprehension or reduce() over a list written of one kind that isn't a number"
     description: "The variable of none(), any(), all(), single(), a list comprehension or reduce() over a list the statement writes, each of whose items is of one known kind, is of that kind, as Neo4j types it, so arithmetic of it is refused as arithmetic of that kind is (reduce()'s accumulator is left open); it gave null (liberation-data/drivine4j#420). The first four are openCypher's TCK Quantifier1 to Quantifier4, scenarios 15 and 16, which Neo4j refuses when it plans them. A list of items of two kinds, an empty list, a list holding a value whose kind is left open (a parameter, a property, a node) and a list given as a parameter are compiled as before."
     steps:
