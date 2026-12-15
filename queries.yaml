@@ -3516,23 +3516,20 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q) ((a)-->(b))+ () RETURN q AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->() WHERE p.name IS NOT NULL RETURN q AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->() WHERE p.name IS NOT NULL RETURN q AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q) ((a)-->(b))+ () } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->() WHERE p.name IS NOT NULL } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->() WHERE p.name IS NOT NULL } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q) ((a)-->(b))+ () RETURN q AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->() WHERE p.name IS NOT NULL RETURN q AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->() WHERE p.name IS NOT NULL RETURN q AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->() WHERE p.name IS NOT NULL | 1]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
@@ -3552,23 +3549,20 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE EXISTS { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE COUNT { (m1) ((a)-->(b))+ () } > 0 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE COUNT { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } > 0 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
@@ -3582,41 +3576,35 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE EXISTS { (m1)-->() WHERE p.name IS NOT NULL } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE EXISTS { (m1)-->() WHERE p.name IS NOT NULL } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE EXISTS { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE COUNT { (m1) ((a)-->(b))+ () } > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE COUNT { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE size([w2 IN [m1] WHERE EXISTS { (w2) ((a)-->(b))+ () }]) > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE size([w2 IN [m1] WHERE p.name IS NOT NULL]) > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE size([w2 IN [m1] WHERE p.name IS NOT NULL]) > 0 RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) CALL (m1) { MATCH (m1) ((p)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
@@ -3639,58 +3627,51 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS c2 WHERE EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS c2 WHERE p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS c2 WHERE p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS c2 ORDER BY EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
+      - note: "Neo4j reads a variable from outside the subquery in the order of its WITH that groups, where the SQL stores don't yet, and refuse it."
         cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS c2 ORDER BY p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS c2 MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS c2 MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS c2 MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1 WHERE EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1 WHERE p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1 WHERE p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1 ORDER BY EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1 ORDER BY p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1 ORDER BY p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1 MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1 MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WITH m1 MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY EXISTS { (m1) ((a)-->(b))+ () } } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY p.name IS NOT NULL } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY p.name IS NOT NULL } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) RETURN EXISTS { (m1) ((a)-->(b))+ () } AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) RETURN p.name IS NOT NULL AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) RETURN p.name IS NOT NULL AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) CALL (m1) { RETURN m1 AS x2 UNION MATCH (m1) ((p)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
@@ -3701,80 +3682,68 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE EXISTS { (m1) ((a)-->(b))+ () } } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE EXISTS { (m1)-->() WHERE p.name IS NOT NULL } } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE EXISTS { (m1)-->() WHERE p.name IS NOT NULL } } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE EXISTS { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE COUNT { (m1) ((a)-->(b))+ () } > 0 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE COUNT { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } > 0 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE size([w2 IN [m1] WHERE EXISTS { (w2) ((a)-->(b))+ () }]) > 0 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE size([w2 IN [m1] WHERE p.name IS NOT NULL]) > 0 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE size([w2 IN [m1] WHERE p.name IS NOT NULL]) > 0 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE EXISTS { (m1)-->() WHERE p.name IS NOT NULL } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE EXISTS { (m1)-->() WHERE p.name IS NOT NULL } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE EXISTS { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE COUNT { (m1) ((a)-->(b))+ () } > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE COUNT { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE size([w2 IN [m1] WHERE EXISTS { (w2) ((a)-->(b))+ () }]) > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE size([w2 IN [m1] WHERE p.name IS NOT NULL]) > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE size([w2 IN [m1] WHERE p.name IS NOT NULL]) > 0 RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) CALL (m1) { MATCH (m1) ((p)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
@@ -3797,58 +3766,51 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1, count(*) AS c2 WHERE EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1, count(*) AS c2 WHERE p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1, count(*) AS c2 WHERE p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1, count(*) AS c2 ORDER BY EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
+      - note: "Neo4j reads a variable from outside the subquery in the order of its WITH that groups, where the SQL stores don't yet, and refuse it."
         cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1, count(*) AS c2 ORDER BY p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1, count(*) AS c2 MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1, count(*) AS c2 MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1, count(*) AS c2 MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 WHERE EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 WHERE p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 WHERE p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 ORDER BY EXISTS { (m1) ((a)-->(b))+ () } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 ORDER BY p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 ORDER BY p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY EXISTS { (m1) ((a)-->(b))+ () } } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY p.name IS NOT NULL } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY p.name IS NOT NULL } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) RETURN EXISTS { (m1) ((a)-->(b))+ () } AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) RETURN p.name IS NOT NULL AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) RETURN p.name IS NOT NULL AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) CALL (m1) { RETURN m1 AS x2 UNION MATCH (m1) ((p)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
@@ -3865,23 +3827,20 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE EXISTS { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } | 1]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } | 1]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } | 1]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE COUNT { (m1) ((a)-->(b))+ () } > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS NOT NULL } > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE COUNT { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE size([(q)-->(m1) WHERE size([(m1)-->() WHERE p.name IS NOT NULL | 1]) > 0 | 1]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
@@ -3898,23 +3857,20 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE EXISTS { MATCH (w1) ((a)-->(b))+ () RETURN w1 AS x2 }]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE EXISTS { MATCH (w1)-->() WHERE p.name IS NOT NULL RETURN w1 AS x2 }]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE EXISTS { MATCH (w1)-->() WHERE p.name IS NOT NULL RETURN w1 AS x2 }]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE COUNT { (w1) ((a)-->(b))+ () } > 0]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE COUNT { (w1)-->() WHERE p.name IS NOT NULL } > 0]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE COUNT { (w1)-->() WHERE p.name IS NOT NULL } > 0]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE COUNT { MATCH (w1) ((a)-->(b))+ () RETURN w1 AS x2 } > 0]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE COUNT { MATCH (w1)-->() WHERE p.name IS NOT NULL RETURN w1 AS x2 } > 0]) > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE COUNT { MATCH (w1)-->() WHERE p.name IS NOT NULL RETURN w1 AS x2 } > 0]) > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE size([(w1)-->() WHERE p.name IS NOT NULL | 1]) > 0]) > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
@@ -6260,30 +6216,26 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) CALL (*) { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) CALL (*) { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) CALL (*) { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) CALL (*) { RETURN m1 AS x2 UNION MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) CALL (*) { RETURN m1 AS x2 UNION MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) CALL (*) { RETURN m1 AS x2 UNION MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) CALL (*) { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) CALL (*) { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) CALL (*) { MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) CALL (*) { RETURN m1 AS x2 UNION MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
         only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
-        cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) CALL (*) { RETURN m1 AS x2 UNION MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
-        only: [neo4j]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) CALL (*) { RETURN m1 AS x2 UNION MATCH (m1)-->() WHERE p.name IS NOT NULL RETURN m1 AS x2 } RETURN m1 AS x1 } > 0 RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
         rows: ["Carrie", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q ORDER BY EXISTS { MATCH (q)-->(m1) CALL (*) { MATCH (m1) ((a)-->(b))+ () RETURN m1 AS x2 } RETURN m1 AS x1 }, q.name RETURN q.name"
         only: [neo4j, sql]
@@ -6504,19 +6456,19 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q RETURN q.name AS name, count(*) AS c ORDER BY COUNT { MATCH (n0:Person {name: name})-->(m1) WITH n0 ORDER BY COUNT { CALL (m1) { MATCH (m1)<--(x) RETURN x } RETURN x } RETURN n0 } DESC, name"
         only: [neo4j, sql]
         rows: [["Keanu", 1], ["Carrie", 1], ["Laurence", 1], ["Hugo", 1]]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
+      - note: "Neo4j reads a variable the WITH drops in a pattern in its WHERE, a subquery's there among them, where the SQL stores refuse a pattern that names one (drivine4j#504)."
         cypher: "MATCH (p:Person) WITH p AS q RETURN q.name AS name, count(*) AS c ORDER BY COUNT { MATCH (n0:Person {name: name})-->(m1) WITH n0 WHERE COUNT { CALL (m1) { MATCH (m1)<--(x) RETURN x } RETURN x } > 1 RETURN n0 } DESC, name"
         only: [neo4j]
         rows: [["Carrie", 1], ["Keanu", 1], ["Laurence", 1], ["Hugo", 1]]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
+      - note: "Neo4j reads a variable the WITH drops in a pattern in its WHERE, a subquery's there among them, where the SQL stores refuse a pattern that names one (drivine4j#504)."
         cypher: "MATCH (p:Person) WITH p AS q RETURN q.name AS name, count(*) AS c ORDER BY COUNT { MATCH (n0:Person {name: name})-->(m1) WITH n0 WHERE COUNT { CALL (*) { MATCH (m1)<--(x) RETURN x } RETURN x } > 1 RETURN n0 } DESC, name"
         only: [neo4j]
         rows: [["Carrie", 1], ["Keanu", 1], ["Laurence", 1], ["Hugo", 1]]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
+      - note: "Neo4j reads a variable the WITH drops in a pattern in its WHERE, a subquery's there among them, where the SQL stores refuse a pattern that names one (drivine4j#504)."
         cypher: "MATCH (p:Person) WITH p AS q RETURN q.name AS name, count(*) AS c ORDER BY COUNT { MATCH (n0:Person {name: name})-->(m1) WITH n0 WHERE COUNT { MATCH (m1)<--(x) RETURN x } > 1 RETURN n0 } DESC, name"
         only: [neo4j]
         rows: [["Carrie", 1], ["Keanu", 1], ["Laurence", 1], ["Hugo", 1]]
-      - note: "Neo4j reads a variable the WITH drops in its WHERE, where the SQL stores refuse it within a COUNT { … }, or an EXISTS { … } with clauses of its own, there, though they read it elsewhere in the WHERE (drivine4j#426)."
+      - note: "Neo4j reads a variable the WITH drops in a pattern in its WHERE, a subquery's there among them, where the SQL stores refuse a pattern that names one (drivine4j#504)."
         cypher: "MATCH (p:Person) WITH p.name AS name, count(*) AS c WHERE EXISTS { MATCH (n0:Person {name: name})-->(m1) WITH n0 WHERE COUNT { CALL (m1) { MATCH (m1)<--(x) RETURN x } RETURN x } > 1 RETURN n0 } RETURN name, c ORDER BY name"
         only: [neo4j]
         rows: [["Carrie", 1], ["Keanu", 1], ["Laurence", 1]]
@@ -7466,6 +7418,10 @@ cases:
         rows: ["Carrie"]
       - cypher: "MATCH (p:Person) OPTIONAL MATCH (p)-[r:KNOWS]->(q) WITH p, q WHERE r IS NULL WITH q WHERE p.name = 'Hugo' RETURN q"
         rows: [null]
+      - cypher: "MATCH (p:Person) WITH p AS q WHERE EXISTS { CALL { WITH p MATCH (p)-->() RETURN 1 AS x } RETURN x } RETURN q.name ORDER BY q.name"
+        only: [neo4j, sql]
+        note: "Within a subquery there, a CALL that imports the variable with a WITH of its own reads it as Neo4j reads it, in a pattern too."
+        rows: ["Carrie", "Keanu", "Laurence"]
 
   - name: "Variable-length ranges"
     description: "A variable-length relationship matches each length in its range."
