@@ -961,8 +961,6 @@ cases:
       - note: One not compiled is named whatever it is given, not taken for one of a single argument.
         cypher: "RETURN apoc.text.join(['a', 'b'], ',')"
         error: "The function apoc.text.join() is Cypher, and is not compiled to SQL yet."
-      - cypher: "RETURN rand()"
-        error: "The function rand() is Cypher, and is not compiled to SQL yet."
       - cypher: "MATCH (a)-[r]->(b) MATCH (b)-[r]->(c) RETURN c"
         error: "A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet."
       - note: "A variable-length relationship's too, a list of relationships bound before it, which Neo4j walks as it is, in order (drivine4j#427): not walked as any walk."

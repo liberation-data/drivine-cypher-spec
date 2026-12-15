@@ -826,6 +826,9 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     override fun uuid() = "${SqliteFunctions.UUID}()"
 
+    /** Of 53 of the bits of SQLite's random 64-bit integer, so the double is exact and never 1. */
+    override fun random() = "((random() & 9007199254740991) / 9007199254740992.0)"
+
     /** Materialized, as SQLite otherwise flattens the query into the one that reads it, and makes a `randomUUID()` again for each read. */
     override fun once(query: String) = "WITH once AS MATERIALIZED (\n${indent(query)}\n)\nSELECT * FROM once"
 

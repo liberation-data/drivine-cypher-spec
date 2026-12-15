@@ -8583,7 +8583,7 @@ cases:
         rows: [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]]
 
   - name: "Functions of numbers"
-    description: "exp, log, log10, sqrt, e, pi, the trigonometric functions, degrees, radians and haversin give the floats Neo4j gives, and null for null."
+    description: "exp, log, log10, sqrt, e, pi, the trigonometric functions, degrees, radians and haversin give the floats Neo4j gives, and null for null. randomUUID() and rand() give a value made anew for each row, and for each item of a comprehension."
     steps:
       - note: Rounded to 10 places, as a store's library and Java's may differ in a double's last digit.
         cypher: |
@@ -8606,6 +8606,32 @@ cases:
         rows: [[true, true, true]]
       - note: Sorted by, it is sorted by the value given, not one made again.
         cypher: "UNWIND range(1, 20) AS i WITH randomUUID() AS u ORDER BY u WITH collect(u) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
+        rows: [true]
+      - note: "rand() is a float from 0 to 1, never 1, made anew for each row: of 2,000 rows, 2,000 values."
+        cypher: "UNWIND range(1, 2000) AS i WITH collect(rand()) AS rs RETURN all(r IN rs WHERE r >= 0.0 AND r < 1.0)"
+        rows: [true]
+      - cypher: "UNWIND range(1, 2000) AS i RETURN count(DISTINCT rand())"
+        rows: [2000]
+      - note: rand() bound by a WITH is one value however often it is read, a float, and sorted by as it is given; two calls are two values.
+        cypher: "UNWIND range(1, 3) AS i WITH rand() AS r RETURN [r = r, r * 2 = r + r, r - r]"
+        rows: [[true, true, 0.0], [true, true, 0.0], [true, true, 0.0]]
+      - cypher: "UNWIND range(1, 20) AS i WITH rand() AS r ORDER BY r WITH collect(r) AS rs RETURN all(k IN range(1, size(rs) - 1) WHERE rs[k - 1] <= rs[k])"
+        rows: [true]
+      - cypher: "UNWIND range(1, 50) AS i WITH collect(rand() = rand()) AS same RETURN any(s IN same WHERE NOT s)"
+        rows: [true]
+      - note: "Made again for each item of a comprehension, in its WHERE and in what it gives, of a quantifier and of a reduce, for each row: not once for all the items, which would keep every item or none."
+        cypher: "UNWIND [x IN range(1, 200) | rand()] AS r RETURN count(DISTINCT r)"
+        rows: [200]
+      - cypher: "UNWIND range(1, 5) AS i WITH i, size([x IN range(1, 200) WHERE rand() < 0.5]) AS n RETURN collect(n > 0 AND n < 200)"
+        rows: [[true, true, true, true, true]]
+      - cypher: "UNWIND range(1, 5) AS i RETURN collect(any(x IN range(1, 200) WHERE rand() < 0.5) AND NOT all(x IN range(1, 200) WHERE rand() < 0.5))"
+        rows: [[true, true, true, true, true]]
+      - cypher: "RETURN reduce(s = 0, x IN range(1, 200) | s + CASE WHEN rand() < 0.5 THEN 1 ELSE 0 END) IN range(1, 199)"
+        rows: [true]
+      - note: In a CASE, and in a WHERE over the rows, made for each row.
+        cypher: "UNWIND range(1, 200) AS i WITH CASE WHEN rand() < 0.5 THEN 'a' ELSE 'b' END AS c RETURN count(DISTINCT c)"
+        rows: [2]
+      - cypher: "UNWIND range(1, 200) AS i WITH i WHERE rand() < 0.5 WITH count(*) AS n RETURN n > 0 AND n < 200"
         rows: [true]
       - note: As Java works them out in doubles, the cancellation in haversin of a small angle and all.
         cypher: "RETURN [round(haversin(0.00001) * 100000000000, 8), degrees(0.5)]"

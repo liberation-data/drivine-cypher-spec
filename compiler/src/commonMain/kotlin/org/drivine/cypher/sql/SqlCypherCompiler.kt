@@ -2476,6 +2476,9 @@ abstract class SqlCypherCompiler(
     /** `randomUUID()`: a new UUID, as SQL text in its usual form. */
     protected abstract fun uuid(): String
 
+    /** `rand()`: a new float from 0, inclusive, to 1, exclusive, as Java's `Math.random()` gives it, as the store's float is written ([float]). */
+    protected abstract fun random(): String
+
     /**
      * One of openCypher's functions of numbers, [name], one of [MATH_FUNCTIONS] or `atan2`, of [numbers], the store's
      * SQL numbers, as a SQL float: null where one is null. Neo4j works these out as Java's doubles, and gives NaN or
@@ -11244,6 +11247,7 @@ abstract class SqlCypherCompiler(
                 "sign" -> numericTested(function, arguments, scope, Value.Json(scalar(signOfJson(comparable(json(one()))))))
                 "ltrim", "rtrim" -> Value.Json(madeText(comparable(json(one()))) { (t) -> scalar("${name.uppercase()}($t)") }, text = true)
                 "randomuuid" -> if (arguments.isEmpty()) Value.Json(scalar(uuid())) else throw CompilerException("randomUUID() takes no argument.")
+                "rand" -> if (arguments.isEmpty()) Value.Json(scalar(random())) else throw CompilerException("rand() takes no argument.")
                 // A position is counted from 0, as Cypher counts it, and SQL from 1.
                 "substring" -> {
                     if (arguments.size !in 2..3) throw CompilerException("substring() takes a text, a start and a length.")
@@ -12611,7 +12615,7 @@ abstract class SqlCypherCompiler(
         /** The functions whose value, null aside, is a number, a text, a truth value or a temporal value: no list or map. */
         val SCALAR_FUNCTIONS = setOf(
             "size", "length", "count", "sum", "avg", "tostring", "tointeger", "tofloat", "toboolean", "tolower", "toupper", "trim", "ltrim", "rtrim",
-            "substring", "left", "right", "replace", "id", "elementid", "type", "round", "floor", "ceil", "sign", "atan2", "e", "pi", "randomuuid",
+            "substring", "left", "right", "replace", "id", "elementid", "type", "round", "floor", "ceil", "sign", "atan2", "e", "pi", "randomuuid", "rand",
             "timestamp", "isempty", "date", "localtime", "time", "localdatetime", "datetime", "duration",
             "duration.between", "duration.inmonths", "duration.indays", "duration.inseconds",
         ) + MATH_FUNCTIONS + TEMPORAL_NOW + TEMPORAL_TRUNCATE
@@ -12643,8 +12647,15 @@ abstract class SqlCypherCompiler(
         const val RADIANS_TO_DEGREES = "57.29577951308232"
         const val DEGREES_TO_RADIANS = "0.017453292519943295"
 
-        /** Whether [expression] is a call of `randomUUID()`, the one function compiled here that gives a value anew each time it is called. */
-        fun isAnew(expression: Expression): Boolean = expression is Expression.Function && expression.name.equals("randomUUID", ignoreCase = true)
+        /**
+         * Whether [expression] is a call of `randomUUID()` or `rand()`, the functions compiled here that give a value anew each time
+         * they are called. Where randomUUID() is named below, of a value made anew, rand() is meant too.
+         */
+        fun isAnew(expression: Expression): Boolean =
+            expression is Expression.Function && expression.arguments.isEmpty() && expression.name.lowercase() in ANEW_FUNCTIONS
+
+        /** The functions [isAnew] tells, lowercase. */
+        private val ANEW_FUNCTIONS = setOf("randomuuid", "rand")
 
         /** What the name of a variable begins with that holds a randomUUID() made first, for each row: see `anewFirst`. Named as no variable is, unless quoted so. */
         const val ANEW = "#anew"
@@ -12656,7 +12667,7 @@ abstract class SqlCypherCompiler(
          * read again ([Writer.oneRowColumns]). Read from the SQL as a word wherever it is, so one in a label or a text keeps
          * a list from being read again too, as it may.
          */
-        val MAY_READ_OTHER_ROWS = Regex("\\b(LIMIT|OFFSET|FETCH|TABLESAMPLE|ROWNUM|ROW_NUMBER|SAMPLE|random\\w*|gen_random_uuid|SYS_GUID|clock_timestamp|timeofday|nextval|setval)\\b", RegexOption.IGNORE_CASE)
+        val MAY_READ_OTHER_ROWS = Regex("\\b(LIMIT|OFFSET|FETCH|TABLESAMPLE|ROWNUM|ROW_NUMBER|SAMPLE|random\\w*|DBMS_RANDOM|gen_random_uuid|SYS_GUID|clock_timestamp|timeofday|nextval|setval)\\b", RegexOption.IGNORE_CASE)
 
         /**
          * Whether [expression] holds a call of randomUUID() anywhere: in a comprehension's, a quantifier's, a reduce's or a

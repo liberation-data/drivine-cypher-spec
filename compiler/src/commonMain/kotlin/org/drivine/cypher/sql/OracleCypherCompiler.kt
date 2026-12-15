@@ -3671,6 +3671,9 @@ class OracleCypherCompiler(
      * consecutive values share all but a counter's digits, which left a stamp's token about 16 bits that changed, in order.
      * Short enough not to be bound once for the statement (see [SHARED_ABOVE]), so each row gets a UUID of its own.
      */
+    /** `DBMS_RANDOM.VALUE`, a `NUMBER` of 38 digits, cut to 53 bits, so the double is exact and never rounds to 1. */
+    override fun random() = float("(TRUNC(DBMS_RANDOM.VALUE * 9007199254740992) / 9007199254740992)")
+
     override fun uuid() = "LOWER(REGEXP_REPLACE(RAWTOHEX(UUID()), '(.{8})(.{4})(.{4})(.{4})(.{12})', '\\1-\\2-\\3-\\4-\\5'))"
 
     /**

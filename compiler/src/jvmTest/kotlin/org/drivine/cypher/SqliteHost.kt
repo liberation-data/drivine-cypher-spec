@@ -19,6 +19,10 @@ internal object SqliteHost {
         Function.create(c, org.drivine.cypher.store.SqliteFunctions.FAIL, object : Function() {
             override fun xFunc() = error(value_text(0) ?: "failed")
         }, 1, 0)
+        // drivine_uuid, which each library registers itself, as randomUUID() calls it, and a rand() read for each item of a comprehension's.
+        Function.create(c, org.drivine.cypher.store.SqliteFunctions.UUID, object : Function() {
+            override fun xFunc() = result(java.util.UUID.randomUUID().toString())
+        }, 0, 0)
     }
 
     /** [function] registered on [connection], as drivine4j's `SqliteHostFunction` registers each. */
