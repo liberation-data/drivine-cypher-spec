@@ -364,6 +364,33 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN n.k ORDER BY n.k"
         rows: ["a", "c"]
+      - note: "So is a relationship."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}), (c:CyWrite {k: 'c'}) CREATE (a)-[:R {i: 1}]->(c), (a)-[:R {i: 2}]->(c), (c)-[:R {i: 3}]->(a)"
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r]->() WITH r ORDER BY r.i WITH collect(r) AS l DELETE l[-1], l[0 + 1]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r]->() RETURN r.i"
+        rows: [1]
+      - note: "Items by an index worked out are found by IN, and unwound and deleted, as an item a DELETE takes is."
+        only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 'd'}), (:CyWrite {k: 'e'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n) AS l MATCH (m:CyWrite) WHERE m IN [l[-1], l[0 + 1]] SET m.x = 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.x] ORDER BY n.k"
+        rows: [["a", null], ["c", 1], ["d", null], ["e", 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n) AS l UNWIND [l[-1], l[0 + 1]] AS x DETACH DELETE x"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.k ORDER BY n.k"
+        rows: ["a", "d"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r]-() RETURN count(r)"
+        rows: [0]
 
   - name: "DELETE of a path"
     description: "DELETE of a named path deletes its relationships and its nodes, as Neo4j deletes them (openCypher's TCK, Delete3 [1] and [2]), where each was refused, as no node or relationship. DETACH DELETE takes the nodes' other relationships with them; a plain DELETE of a path a node of which has another relationship fails, leaving the graph as it was. A null path deletes nothing."

@@ -412,9 +412,28 @@ class DeleteExpressionTest {
     }
 
     @Test
-    fun `on Oracle a DELETE's index worked out reads the item's id from the list alone, not from the item's row`() {
+    fun `each store's DELETE of a list's item reads its id from the list alone, not from the item's row`() {
         // Read from the row, of an index bound in a subquery of its own, under the IN the ids are read from, Oracle (23.26) read
         // the row as more than one row (ORA-01427).
+        val rowRead = Regex("\\(SELECT (\\w+)\\.(nid|eid) FROM g_(node|edge) \\1 WHERE")
+        for (cypher in listOf(
+            // Of nodes and of relationships, by an index worked out, from the end, past either end and by a parameter.
+            "MATCH (n) WITH n ORDER BY n.k WITH collect(n) AS l DETACH DELETE l[-10], l[4]",
+            "MATCH (n) WITH n ORDER BY n.k WITH collect(n) AS l DETACH DELETE l[-1], l[0 + 1]",
+            "MATCH ()-[r]->() WITH collect(r) AS l DELETE l[-1], l[0 + 1]",
+            "MATCH (n) WITH collect(n) AS l DETACH DELETE l[size(l) - 1]",
+            "MATCH (n) WITH collect(n) AS l DETACH DELETE l[\$i]",
+            "MATCH ()-[r]->() WITH collect(r) AS l DELETE l[\$i]",
+            "MATCH p = ()-[r]->() WITH nodes(p) AS ns, relationships(p) AS rs DELETE rs[0], ns[1], ns[0]",
+            // Nested in a map and in a list, read by its identity.
+            "MATCH (n) WITH {k: collect(n)} AS m DETACH DELETE m.k[size(m.k) - 1]",
+            "MATCH ()-[r]->() WITH {k: [collect(r)]} AS m DELETE m.k[0][-1]",
+        )) for (compiler in compilers) {
+            val sql = compiler.compile(cypher, mapOf("i" to 1L)).sql
+            assertContains(sql, "DELETE FROM g_", message = "${compiler::class.simpleName}: $cypher")
+            assertFalse(rowRead.containsMatchIn(sql), "${compiler::class.simpleName}: $cypher")
+        }
+        // On Oracle, an index worked out is still bound once, in a subquery of its own.
         for (cypher in listOf(
             "MATCH (n) WITH n ORDER BY n.k WITH collect(n) AS l DETACH DELETE l[-10], l[4]",
             "MATCH (n) WITH n ORDER BY n.k WITH collect(n) AS l DETACH DELETE l[-1], l[0 + 1]",
@@ -424,8 +443,17 @@ class DeleteExpressionTest {
             val delete = sql.substring(sql.indexOf("DELETE FROM g_")).substringBefore(";\n")
             assertContains(delete, "'\$[\$i]' PASSING CASE WHEN ", message = cypher)
             assertContains(delete, Regex("\\) sh\\d+\\)"), cypher)
-            assertFalse(sql.contains(Regex("\\(SELECT (\\w+)\\.(nid|eid) FROM g_(node|edge) \\1 WHERE")), "$cypher: $delete")
         }
+        // The id of a parameter's index, as Postgres reads it from the list.
+        val postgres = PostgresCypherCompiler("g")
+        assertContains(
+            postgres.compile("MATCH (n) WITH collect(n) AS l DETACH DELETE l[\$i]", mapOf("i" to 1L)).sql,
+            "DELETE FROM g_node WHERE nid IN (SELECT CAST((NULLIF((r4.item -> 'v1'), 'null'::jsonb) -> CAST(NULLIF((cy_params -> 'i'), 'null'::jsonb) #>> '{}' AS int)) #>> '{}' AS bigint)\n",
+        )
+        assertContains(
+            postgres.compile("MATCH ()-[r]->() WITH collect(r) AS l DELETE l[\$i]", mapOf("i" to 1L)).sql,
+            "DELETE FROM g_edge WHERE eid IN (SELECT CAST((NULLIF((r6.item -> 'v1'), 'null'::jsonb) -> CAST(NULLIF((cy_params -> 'i'), 'null'::jsonb) #>> '{}' AS int)) #>> '{}' AS bigint)\n",
+        )
     }
 
     @Test
@@ -450,6 +478,14 @@ class DeleteExpressionTest {
             "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[toInteger(rand() * 2)]",
             "MATCH (u:User) WITH u ORDER BY u.k WITH collect(u) AS l DELETE l[toInteger(rand() * 2)]",
             "MATCH (u:User) WITH {k: collect(u)} AS m DETACH DELETE m.k[CASE WHEN randomUUID() < 'g' THEN 0 END]",
+            "MATCH (u:User) WITH {a: u} AS m DETACH DELETE m[CASE WHEN rand() < 0.5 THEN 'a' END]",
+            "MATCH (u:User) WITH collect(u) AS l DETACH DELETE {k: l[toInteger(rand() * 2)]}.k",
+            "MATCH (u:User) WITH collect(u) AS l DETACH DELETE l[size([x IN l WHERE rand() < 0.5])]",
+            // In a subquery, and in a pattern's own properties, where holdsAnew() does not look: COUNT { … } gave the node's ids
+            // and the relationship's each their own count, and deleted neither.
+            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[COUNT { MATCH (x:User) WHERE rand() < 0.5 }]",
+            "MATCH (u:User) WITH collect(u) AS l DETACH DELETE l[CASE WHEN EXISTS { MATCH (x) WHERE rand() < 0.5 } THEN 0 END]",
+            "MATCH (u:User) WITH collect(u) AS l DETACH DELETE l[size([(x)-->(y {k: toInteger(rand() * 2)}) | y])]",
         )) for (compiler in compilers) assertEquals(
             "A DELETE of a value that calls rand() or randomUUID() is Cypher, and is not compiled to SQL yet.",
             assertThrows<CompilerException> { compiler.compile(cypher) }.message, "${compiler::class.simpleName}: $cypher",
