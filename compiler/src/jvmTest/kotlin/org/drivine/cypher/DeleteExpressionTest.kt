@@ -381,6 +381,16 @@ class DeleteExpressionTest {
     }
 
     @Test
+    fun `a node or a relationship whose property is named as an identity's key is still deleted by its id`() {
+        for ((setup, cypher) in listOf(
+            "CREATE (:User {` node`: 1})" to "MATCH (u:User) WITH {key: u} AS m DELETE m.key",
+            "CREATE (:User {` relationship`: 1})" to "MATCH (u:User) WITH {key: [u]} AS m DELETE m.key[0]",
+            "CREATE ()-[:R {` relationship`: 1}]->()" to "MATCH ()-[r]->() WITH {key: r} AS m DELETE m.key",
+            "CREATE ()-[:R {` node`: 1}]->()" to "MATCH ()-[r]->() WITH [{key: r}] AS l DELETE l[0].key",
+        )) assertEquals("[] leaving ${if ("-[" in setup) "[[2,0]]" else "[[0,0]]"}", deleting(listOf(setup), cypher).let { (g, l) -> "$g leaving $l" }, cypher)
+    }
+
+    @Test
     fun `a list of paths is still refused as not compiled yet`() {
         // Delete5 [7]: a list of paths waits for typed paths (liberation-data/drivine-cypher-spec#163).
         val cypher = "MATCH p = (:User)-[r]->(:User) WITH {key: collect(p)} AS pathColls DELETE pathColls.key[0], pathColls.key[1]"

@@ -169,7 +169,8 @@ sealed interface Value {
          * relationships alone ([SqlCypherCompiler]'s `entityShape`): what it is built as, outermost first, each `L` a list and each
          * `M` a map, around `""`, a node or a relationship, or `*`, a null written. `{key: collect(n)}` is `ML`, and `m.key[0]` of it
          * a node. A `DELETE` deletes such a value by its [identity] where it is a node or a relationship, and refuses any other value
-         * as not compiled yet. Null where it may hold any other value, as `[n, 1]` and `head(collect(n))` may.
+         * as not compiled yet. Null where it may hold any other value, as `[n, 1]` and `head(collect(n))` may, and in a statement no
+         * `DELETE` of which takes an expression, where it isn't read (`holdsIdentities`).
          */
         val entityShape: String? = null,
     ) : Value

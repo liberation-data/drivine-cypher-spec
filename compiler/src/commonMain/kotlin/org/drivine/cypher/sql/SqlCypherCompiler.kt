@@ -5363,11 +5363,10 @@ abstract class SqlCypherCompiler(
                     identity == null -> unsupported(NOT_ENTITY_BUILT)
                     else -> {
                         // The id of a map alone: Oracle's lax path reads a key of each item of a list, so gave a list of one node its id.
-                        // And of no map the value [v] itself holds the key in, as `{` node`: 1}` does, which is a map and no node.
-                        fun id(i: String, v: String, key: String) = "CASE WHEN ${typeOf(i)} = 'object' AND ${propertyOf(v, key)} IS NULL THEN ${idOf(i, key)} END"
-                        val held = comparable(json(value))
-                        nodeIds += query(shared(identity, held) { (i, v) -> id(i, v, " node") })
-                        relationships += query(shared(identity, held) { (i, v) -> id(i, v, " relationship") })
+                        // Not of the value itself, which is the node's or the relationship's properties, one of which may be named ` node`.
+                        fun id(key: String) = shared(identity) { (i) -> "CASE WHEN ${typeOf(i)} = 'object' THEN ${idOf(i, key)} END" }
+                        nodeIds += query(id(" node"))
+                        relationships += query(id(" relationship"))
                     }
                 }
             }
