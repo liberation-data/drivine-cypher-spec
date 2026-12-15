@@ -209,6 +209,10 @@ cases:
       - cypher: "MATCH (k:Person {name: 'Keanu'}) OPTIONAL MATCH (k)-[r:NONE]->() OPTIONAL MATCH (k)-[s:KNOWS]->() WITH coalesce(r, s) AS x MATCH (a)-[x]->(b) RETURN [type(x), b.name]"
         only: [neo4j, sql]
         rows: [["KNOWS", "Carrie"]]
+      - note: "Grouped, beside an aggregate: the null one a group of its own, which matches nothing."
+        cypher: "MATCH (k:Person) OPTIONAL MATCH (k)-[:NONE]->(b) OPTIONAL MATCH (k)<-[:KNOWS]-(c) WITH coalesce(b, c) AS x, count(*) AS n MATCH (x)-->(d) RETURN [x.name + ' > ' + coalesce(d.name, d.title), n] AS s ORDER BY s"
+        only: [neo4j, sql]
+        rows: [["Keanu > Carrie", 1], ["Keanu > Johnny Mnemonic", 1], ["Keanu > The Matrix", 1], ["Keanu > The Matrix Reloaded", 1], ["Laurence > Keanu", 1], ["Laurence > The Matrix", 1]]
 
   - name: "Optional match"
     description: "OPTIONAL MATCH keeps the row, with null where it finds nothing."
