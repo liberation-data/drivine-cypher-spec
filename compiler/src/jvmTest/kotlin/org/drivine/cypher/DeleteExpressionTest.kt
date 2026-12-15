@@ -412,6 +412,21 @@ class DeleteExpressionTest {
     }
 
     @Test
+    fun `on Oracle a DELETE's index worked out is written out where it is read, not bound in a subquery of its own`() {
+        // Bound so under the IN the ids are read from, Oracle (23.26) read it as more than one row (ORA-01427).
+        for (cypher in listOf(
+            "MATCH (n) WITH n ORDER BY n.k WITH collect(n) AS l DETACH DELETE l[-10], l[4]",
+            "MATCH (n) WITH n ORDER BY n.k WITH collect(n) AS l DETACH DELETE l[-1], l[0 + 1]",
+        )) {
+            val delete = OracleCypherCompiler("g").compile(cypher).sql.let { it.substring(it.indexOf("DELETE FROM g_node ")).substringBefore(";\n") }
+            assertContains(delete, "'\$[\$i]' PASSING CASE WHEN ", message = cypher)
+            assertFalse(delete.contains(Regex("\\) sh\\d+\\)")) || delete.contains("NO_MERGE"), "$cypher: $delete")
+        }
+        // Elsewhere such an index is still bound once.
+        assertTrue(OracleCypherCompiler("g").compile("MATCH (n) WITH collect(n) AS l RETURN l[-1]").sql.contains(Regex("\\) sh\\d+\\)")))
+    }
+
+    @Test
     fun `writes yaml's cases of a DELETE of an expression and of a path give the spec's rows on SQLite`() {
         val json = ObjectMapper()
         for (name in listOf("DELETE of an expression", "DELETE of a path")) SqliteStore().use { store ->

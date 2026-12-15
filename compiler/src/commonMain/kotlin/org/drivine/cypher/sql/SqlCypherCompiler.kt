@@ -5306,7 +5306,10 @@ abstract class SqlCypherCompiler(
         private fun deleteValues(delete: Clause.Delete) {
             val relationships = mutableListOf<String>()
             val nodeIds = mutableListOf<String>()
-            delete.expressions.forEach { expression ->
+            // Each value written out with no value bound in a subquery ([unshared]): Oracle (23.26) read an index bound so, one
+            // worked out (`l[-1]`, `l[0 + 1]`), as more than one row where the ids were read under `IN`, and failed the
+            // statement (ORA-01427), in range or not. Read as a query of its own, the same ids were right.
+            unshared { delete.expressions.forEach { expression ->
                 if (expression is Expression.HasLabels) throw CompilerException(labelDeleted(expression))
                 val select = Select(emptyMap())
                 val r = alias("r")
@@ -5370,7 +5373,7 @@ abstract class SqlCypherCompiler(
                         relationships += query(id(" relationship"))
                     }
                 }
-            }
+            } }
             deleteIds(relationships.ifEmpty { null }?.joinToString(" UNION ALL "), nodeIds.ifEmpty { null }?.joinToString(" UNION ALL "), delete.detach)
         }
 

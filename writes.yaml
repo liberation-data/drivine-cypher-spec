@@ -355,6 +355,15 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN [n.k, n.num]"
         rows: [["u", null]]
+      - note: "An item by an index worked out, counted from the end or not, is deleted. On Oracle the index is written out where it is read: bound in a subquery of its own, Oracle read it as more than one row where the ids were read, and failed the statement."
+        only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 'a'}), (:CyWrite {k: 'b'}), (:CyWrite {k: 'c'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n) AS l DETACH DELETE l[-1], l[0 + 1]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.k ORDER BY n.k"
+        rows: ["a", "c"]
 
   - name: "DELETE of a path"
     description: "DELETE of a named path deletes its relationships and its nodes, as Neo4j deletes them (openCypher's TCK, Delete3 [1] and [2]), where each was refused, as no node or relationship. DETACH DELETE takes the nodes' other relationships with them; a plain DELETE of a path a node of which has another relationship fails, leaving the graph as it was. A null path deletes nothing."
