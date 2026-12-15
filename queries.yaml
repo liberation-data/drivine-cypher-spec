@@ -639,6 +639,54 @@ cases:
           RETURN titles
         rows: [["The Matrix Reloaded", "The Matrix", "Johnny Mnemonic"]]
 
+  - name: "Percentiles"
+    description: "percentileCont() interpolates the percentile of a group's numbers and gives a float; percentileDisc() gives one of the group's numbers as it is, keeping whether it is a float. Neo4j, Postgres and Oracle compile to the native ordered-set aggregates; SQLite has none and refuses them. The three Persons with a born year are 1961, 1964 and 1967, where the two agree at 0.0, 0.5 and 1.0 (drivine-cypher-spec#736)."
+    steps:
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(p.born, 0.0) AS p"
+        only: [neo4j, postgres, oracle]
+        rows: [1961]
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(p.born, 0.5) AS p"
+        only: [neo4j, postgres, oracle]
+        rows: [1964]
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(p.born, 1.0) AS p"
+        only: [neo4j, postgres, oracle]
+        rows: [1967]
+      - note: "percentileCont() interpolates, so it gives a float, as SQL's percentile_cont does; the group is read as floats here, where Neo4j gives a float too. (Neo4j gives an integer group's exact percentile as an integer, where the SQL stores give a float: a store difference like avg()'s.)"
+        cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(toFloat(p.born), 0.0) AS p"
+        only: [neo4j, postgres, oracle]
+        rows: [1961.0]
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(toFloat(p.born), 0.5) AS p"
+        only: [neo4j, postgres, oracle]
+        rows: [1964.0]
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(toFloat(p.born), 1.0) AS p"
+        only: [neo4j, postgres, oracle]
+        rows: [1967.0]
+      - note: "percentileDisc() of floats gives a float, kept as one; the percentile may be bound to a parameter."
+        cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(toFloat(p.born), $pct) AS p"
+        parameters: {pct: 0.5}
+        only: [neo4j, postgres, oracle]
+        rows: [1964.0]
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(toFloat(p.born), $pct) AS p"
+        parameters: {pct: 0.0}
+        only: [neo4j, postgres, oracle]
+        rows: [1961.0]
+      - note: "A percentile a literal or a parameter gives that is out of [0, 1] is refused as the statement compiles, with one message on every SQL store, as Neo4j fails it (ArgumentError/NumberOutOfRange)."
+        cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(p.born, 1000)"
+        only: [sql]
+        error: "percentileCont() takes a percentile from 0.0 to 1.0, not 1000, as in Neo4j."
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(p.born, $param)"
+        parameters: {param: -1}
+        only: [sql]
+        error: "percentileDisc() takes a percentile from 0.0 to 1.0, not -1, as in Neo4j."
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(p.born, $param)"
+        parameters: {param: 1.1}
+        only: [sql]
+        error: "percentileCont() takes a percentile from 0.0 to 1.0, not 1.1, as in Neo4j."
+      - note: "A percentile only a grouped value gives, out of range, fails as the statement runs, as Neo4j does: Postgres and Oracle raise it in the store."
+        cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL WITH p.born AS b WITH b RETURN percentileCont(1.0, b)"
+        only: [postgres, oracle]
+        error: true
+
   - name: "Grouping by maps and lists"
     description: "RETURN groups by a map, list or pattern comprehension, and orders by an aggregate or expression it doesn't return."
     steps:
