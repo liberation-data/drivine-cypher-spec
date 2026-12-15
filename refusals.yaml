@@ -961,6 +961,20 @@ cases:
         parameters: {t: "hello", n: 2147483648}
         error: "left() takes a length from 0 to 2147483647, as in Neo4j."
 
+  - name: "A value made anew in an aggregate's argument"
+    description: "An aggregate whose argument calls rand() or randomUUID(), at any depth but a subquery's own query, a pattern comprehension's, a pattern's or EXISTS { … }'s, which Neo4j plans apart, is refused, as Neo4j refuses it (\"Can't use non-deterministic (random) functions inside of aggregate functions\", liberation-data/drivine-cypher-spec#735): made first in a WITH, what it gives is aggregated."
+    steps:
+      - cypher: "UNWIND range(1, 3) AS i RETURN collect(rand())"
+        error: "rand() makes a value anew each time it is called, and an aggregate's argument calls none, as in Neo4j: make it first in a WITH, and aggregate what it gives, as in WITH rand() AS r RETURN collect(r)."
+      - cypher: "UNWIND range(1, 3) AS i RETURN count(DISTINCT randomUUID())"
+        error: "randomUUID() makes a value anew each time it is called, and an aggregate's argument calls none, as in Neo4j: make it first in a WITH, and aggregate what it gives, as in WITH rand() AS r RETURN collect(r)."
+      - note: In a comprehension in its argument too.
+        cypher: "UNWIND range(1, 3) AS i RETURN collect([x IN range(1, 3) WHERE rand() < 0.5])"
+        error: "rand() makes a value anew each time it is called, and an aggregate's argument calls none, as in Neo4j: make it first in a WITH, and aggregate what it gives, as in WITH rand() AS r RETURN collect(r)."
+      - note: In a WITH's WHERE that filters its groups, or an ORDER BY.
+        cypher: "UNWIND range(1, 3) AS i WITH i % 2 AS k, count(*) AS c WHERE max(rand()) > 2 RETURN k"
+        error: "rand() makes a value anew each time it is called, and an aggregate's argument calls none, as in Neo4j: make it first in a WITH, and aggregate what it gives, as in WITH rand() AS r RETURN collect(r)."
+
   - name: "Read not compiled yet"
     description: "Read syntax the compiler doesn't handle yet is refused, naming what it is."
     steps:
@@ -971,8 +985,6 @@ cases:
       - note: One not compiled is named whatever it is given, not taken for one of a single argument.
         cypher: "RETURN apoc.text.join(['a', 'b'], ',')"
         error: "The function apoc.text.join() is Cypher, and is not compiled to SQL yet."
-      - cypher: "RETURN rand()"
-        error: "The function rand() is Cypher, and is not compiled to SQL yet."
       - cypher: "MATCH (a)-[r]->(b) MATCH (b)-[r]->(c) RETURN c"
         error: "A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet."
       - note: "A variable-length relationship's too, a list of relationships bound before it, which Neo4j walks as it is, in order (drivine4j#427): not walked as any walk."

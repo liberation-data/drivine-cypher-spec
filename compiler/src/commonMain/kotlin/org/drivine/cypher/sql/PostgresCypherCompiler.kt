@@ -1244,6 +1244,9 @@ class PostgresCypherCompiler(
 
     override fun uuid() = "CAST(gen_random_uuid() AS text)"
 
+    /** Postgres's own, a `double precision` from 0 to 1, written back as the text of that double, as [math] writes one. */
+    override fun random() = float("CAST(random() AS text)")
+
     /**
      * Worked out as a `double precision`, as Neo4j works it out as a Java double, and written back as the text of that
      * double: a cast to `numeric` would keep 15 of its digits. Postgres fails where Neo4j gives NaN or an infinity,

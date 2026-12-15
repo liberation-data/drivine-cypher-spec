@@ -3683,6 +3683,9 @@ class OracleCypherCompiler(
     /** `ROW_NUMBER()` takes an order of its own; `ROWNUM` counts the rows as the query gives them. */
     override val rowNumber = "ROWNUM"
 
+    /** `DBMS_RANDOM.VALUE`, a `NUMBER` of 38 digits, cut to 53 bits, so the double is exact and never rounds to 1. */
+    override fun random() = float("(TRUNC(DBMS_RANDOM.VALUE * 9007199254740992) / 9007199254740992)")
+
     /**
      * Oracle's `UUID()`, a random version 4 UUID, as Neo4j's is, written in lower case with hyphens (#401). Oracle added it
      * in 23.9, which is why Drivine needs 23.9 or later: see `JdbcConnectionProvider.oracleRefusal`. Not `SYS_GUID()`, whose
