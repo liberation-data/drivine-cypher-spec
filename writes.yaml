@@ -295,6 +295,17 @@ cases:
     description: "DELETE takes an expression, not only a variable: a node or a relationship that is an item of a list, by a parameter's index too, or a key's value of a map, nested or not, is deleted, as Neo4j deletes it (openCypher's TCK, Delete5 [1] to [6]), where each was refused as not compiled yet. DETACH DELETE takes a node's relationships with it, and a DELETE of a node that still has one fails, leaving the graph as it was. A null deletes nothing. A value of a kind the statement knows that is no node, relationship or path, a property of a node or a relationship among them, is refused as it compiles, as Neo4j refuses it (refusals.yaml's \"DELETE of what is no node, relationship or path\"). Only a value built of nodes and relationships alone is deleted so: a list or a map of values of many kinds, and any other value that may give a node, are refused as not compiled yet (refusals.yaml's \"DELETE of a value not built of nodes and relationships alone\")."
     steps:
       - cypher: "CREATE (u:CyWrite {k: 'u'}) CREATE (u)-[:FRIEND {i: 1}]->(:CyWrite {k: 'f1'}) CREATE (u)-[:FRIEND {i: 2}]->(:CyWrite {k: 'f2'}) CREATE (u)-[:FRIEND {i: 3}]->(:CyWrite {k: 'f3'})"
+      - note: "An index past either end of a list of four nodes, written or a parameter's, gives null and deletes nothing. On Oracle one before the front is read by a JSON path's index below 0."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n) AS l DETACH DELETE l[-10], l[4]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n) AS l DETACH DELETE l[$i], l[$j]"
+        parameters: {i: -5, j: 10}
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) OPTIONAL MATCH (n)-[r]->() RETURN [count(DISTINCT n), count(r)]"
+        rows: [[4, 3]]
       - note: "A list's item, by a parameter's index, with its relationships."
         only: [neo4j, sql]
         cypher: "MATCH (:CyWrite {k: 'u'})-[:FRIEND]->(n) WITH n ORDER BY n.k WITH collect(n) AS friends DETACH DELETE friends[$i]"

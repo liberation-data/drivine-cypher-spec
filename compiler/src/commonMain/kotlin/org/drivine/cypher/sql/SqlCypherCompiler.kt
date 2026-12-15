@@ -5281,7 +5281,7 @@ abstract class SqlCypherCompiler(
                 return
             }
             val targets = delete.expressions.map { expression ->
-                val variable = (expression as? Expression.Variable)?.name ?: unsupported("A DELETE of anything but a variable")
+                val variable = (expression as Expression.Variable).name
                 variable to target(variable, "DELETE").first
             }
             fun ids(table: String) = targets.filter { it.second == table }.map { it.first }.distinct().ifEmpty { null }?.joinToString(" UNION ALL ") { variable ->
@@ -5353,8 +5353,9 @@ abstract class SqlCypherCompiler(
                         relationships += ids(value.eids)
                         nodeIds += ids(value.nids)
                     }
-                    // A null written, or a variable bound to one, deletes nothing. A key or an index of nulls written alone, which may
-                    // still fail as the row reads it, is refused below.
+                    // A null written deletes nothing, and so does a variable bound to one where the statement [holdsIdentities]: elsewhere
+                    // it has no shape, and is refused below. A key or an index of nulls written alone, which may still fail as the row
+                    // reads it, is refused below.
                     shape == ANY_SHAPE && (expression is Expression.Literal || expression is Expression.Variable) -> {}
                     shape != "" -> unsupported(NOT_ENTITY_BUILT)
                     value is Value.Node -> nodeIds += query(value.nid)

@@ -182,6 +182,9 @@ class DeleteExpressionTest {
             "MATCH (u:User) WITH [u, null] AS l DELETE l[1] RETURN 1",
             "MATCH (u:User) WITH [u] AS l DELETE l[5] RETURN 1",
             "MATCH (u:User) WITH [u] AS l DELETE l[-2] RETURN 1",
+            "MATCH (u:User) WITH collect(u) AS l DELETE l[-2], l[1] RETURN 1",
+            // A variable a WITH binds to null, beside an expression, so the statement carries shapes.
+            "MATCH (u:User) WITH [u] AS l, null AS x DELETE x, l[5] RETURN 1",
             "MATCH (u:User) OPTIONAL MATCH (u)-->(v) WITH {k: v} AS m DETACH DELETE m.k RETURN 1",
             "MATCH (u:User) OPTIONAL MATCH (u)-[r]->() WITH [r] AS l DELETE l[0] RETURN 1",
             // A missing key, an index that is null and a FOREACH's index past the list's end.
