@@ -1698,6 +1698,22 @@ cases:
       - cypher: "MATCH (n:CyWrite) RETURN n.u = n.v"
         rows: [true]
 
+  - name: "rand() in a write"
+    description: "rand() is made anew for each node a write makes, sets or merges, and for each item FOREACH reads; bound by a WITH, it is one value however often a write after reads it."
+    steps:
+      - cypher: "UNWIND range(1, 50) AS i CREATE (n:CyWrite {x: rand()}) RETURN count(DISTINCT n.x)"
+        rows: [50]
+      - cypher: "MATCH (n:CyWrite) WITH n, rand() AS r SET n.y = r, n.z = r RETURN count(DISTINCT n.y), sum(CASE WHEN n.y = r AND n.z = r THEN 1 ELSE 0 END)"
+        rows: [[50, 50]]
+      - cypher: "MATCH (n:CyWrite) SET n.w = rand() RETURN count(DISTINCT n.w)"
+        rows: [50]
+      - cypher: "UNWIND range(1, 10) AS i MERGE (n:CyWrite {m: rand()}) RETURN count(DISTINCT n.m)"
+        rows: [10]
+      - cypher: "FOREACH (i IN range(1, 20) | CREATE (:CyWrite {f: rand()}))"
+        rows: []
+      - cypher: "MATCH (n:CyWrite) WITH collect(n.x) + collect(n.m) + collect(n.f) AS vs RETURN [size(vs), all(v IN vs WHERE v >= 0.0 AND v < 1.0)]"
+        rows: [[80, true]]
+
   - name: "Values that hold a null in a statement that writes"
     description: "A statement that writes compares a list or a map that holds a null, or a null node, item by item too."
     steps:

@@ -16,14 +16,18 @@ import org.drivine.cypher.ast.SetItem
  * subquery's own query, `COUNT { MATCH … RETURN count(*) }`, aggregates in its own projections. The `WHERE` of a `WITH`
  * that aggregates, or is `DISTINCT`, filters its groups, and holds an aggregate as Neo4j has it (#497). An aggregate in a
  * list comprehension's `WHERE` or projection, a quantifier's `WHERE` or a reduce's step, anywhere, is refused as Neo4j
- * refuses it there (its 42I24, #686), before any `WHERE` that holds it is refused as one.
+ * refuses it there (its 42I24, #686), before any `WHERE` that holds it is refused as one. An aggregate whose argument
+ * calls `rand()` or `randomUUID()`, at any depth but a subquery's own query, a pattern comprehension's, a pattern's or
+ * `EXISTS { … }`'s, which Neo4j plans apart, is refused, as Neo4j refuses it (its runtime's AggregationExpression: "Can't
+ * use non-deterministic (random) functions inside of aggregate functions", #735).
  *
- * [isAggregate] and [children] are the compiler's, passed in so that its companion, part of what a subclass outside
+ * [isAggregate], [children] and [isAnew] are the compiler's, passed in so that its companion, part of what a subclass outside
  * Drivine sees, stays as it is.
  */
 internal class Aggregates(
     private val isAggregate: (Expression) -> Boolean,
     private val children: (Expression) -> List<Expression>,
+    private val isAnew: (Expression) -> Boolean,
 ) {
 
     /** Refuses [query] where it aggregates as Cypher does not. */
@@ -159,8 +163,9 @@ internal class Aggregates(
         }
     }
 
-    /** Reads [expression] for the `WHERE`s and subqueries it holds. */
+    /** Reads [expression] for the `WHERE`s and subqueries it holds, and each aggregate's argument for a value made anew. */
     private fun expression(expression: Expression?) {
+        if (expression != null && isAggregate(expression)) parts(expression).firstNotNullOfOrNull(::anewIn)?.let(::refuseAnew)
         when (expression) {
             null -> {}
             is Expression.Subquery -> query(expression.query)
@@ -174,6 +179,21 @@ internal class Aggregates(
             else -> parts(expression).forEach(::expression)
         }
     }
+
+    /**
+     * The first call of `rand()` or `randomUUID()` [expression] holds, at any depth, but not in a subquery's own query, nor
+     * a pattern comprehension's, a pattern's or `EXISTS { … }`'s, which Neo4j plans as subqueries too, so its check never sees them.
+     */
+    private fun anewIn(expression: Expression): Expression? = when {
+        isAnew(expression) -> expression
+        expression is Expression.PatternComprehension || expression is Expression.PatternPredicate || expression is Expression.Exists -> null
+        else -> parts(expression).firstNotNullOfOrNull(::anewIn)
+    }
+
+    private fun refuseAnew(call: Expression): Nothing = throw CompilerException(
+        "${(call as Expression.Function).name}() makes a value anew each time it is called, and an aggregate's argument calls none, as in Neo4j: " +
+            "make it first in a WITH, and aggregate what it gives, as in WITH rand() AS r RETURN collect(r)."
+    )
 
     /** Each expression [expression] holds directly: a comprehension's, a quantifier's, a reduce's and a pattern's parts too. */
     private fun parts(expression: Expression): List<Expression> = when (expression) {

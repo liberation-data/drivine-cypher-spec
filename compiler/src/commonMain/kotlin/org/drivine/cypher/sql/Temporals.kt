@@ -1428,7 +1428,8 @@ class Temporals(
 
         /**
          * The canonical text of [kind] of the text [text], worked out as the store's SQL would work it out, for a
-         * value the statement writes: null where the text is of no temporal kind.
+         * value the statement writes: null where the text is of no temporal kind. A text the statement writes in another
+         * form Neo4j reads is made the extended form first, by [IsoTemporalText] (#737).
          */
         fun canonical(text: String, kind: Temporal): String? {
             // A duration's seconds to more than nine places, which Neo4j fails to parse, is none (#491).
@@ -1557,17 +1558,17 @@ class Temporals(
         const val OFFSET_BIAS = 64_800L
 
         /** A year as ISO 8601 writes it, as java.time does: past 9999 signed, before 0 with its sign, four digits at least. */
-        private fun isoYear(y: Long): String = when {
+        internal fun isoYear(y: Long): String = when {
             y > 9999 -> "+$y"
             y < 0 -> "-" + (-y).toString().padStart(4, '0')
             else -> y.toString().padStart(4, '0')
         }
 
         /** The year of a text that opens with one past four digits, signed: see [canonical]. */
-        private val EXTENDED_YEAR = Regex("^([+-][0-9]{5,10})-[0-9]{2}-[0-9]{2}")
+        internal val EXTENDED_YEAR = Regex("^([+-][0-9]{5,10})-[0-9]{2}-[0-9]{2}")
 
         /** SPIKE: ISO 8601's date, as java.time writes it: a year past 9999 signed, one before 0 with its sign, four digits at least. */
-        private fun isoDate(date: kotlinx.datetime.LocalDate): String {
+        internal fun isoDate(date: kotlinx.datetime.LocalDate): String {
             val year = isoYear(date.year.toLong())
             return "$year-${date.month.number.toString().padStart(2, '0')}-${date.day.toString().padStart(2, '0')}"
         }

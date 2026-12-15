@@ -424,6 +424,58 @@ cases:
       - cypher: "MATCH (n:CyTemporal) WITH datetime(n.at) AS t RETURN {timezone: t.timezone, offsetMinutes: t.offsetMinutes, hour: t.hour, epochMillis: t.epochMillis}"
         rows: [{timezone: "+02:00", offsetMinutes: 120, hour: 10, epochMillis: 1710491400000}]
 
+  - name: "A temporal text in the other forms Neo4j reads"
+    description: "A date, a time, a moment or a duration made of a text the statement writes reads it in each form Neo4j reads, as the openCypher TCK's Temporal2 has them: ISO 8601's basic form, a year and month, a year alone, a week date, an ordinal date, an hour alone, an offset of hours alone, and a duration in the alternative form (#737). Each kind is read by its own grammar, so localtime('2015') is 20:15. The SQL stores refused each but the extended form. A named zone is #255's. A text of these forms that a parameter gives or the store holds is read in the extended form alone on the SQL stores, and gives null there (#739)."
+    steps:
+      - cypher: |
+          RETURN [toString(date('20150721')), toString(date('2015-07')), toString(date('201507')), toString(date('2015-W30-2')),
+                  toString(date('2015W302')), toString(date('2015-W30')), toString(date('2015W30')), toString(date('2015-202')),
+                  toString(date('2015202')), toString(date('2015'))]
+        only: [neo4j, sql]
+        rows: [["2015-07-21", "2015-07-01", "2015-07-01", "2015-07-21", "2015-07-21", "2015-07-20", "2015-07-20", "2015-07-21", "2015-07-21", "2015-01-01"]]
+      - cypher: "RETURN [toString(localtime('214032.142')), toString(localtime('214032')), toString(localtime('2140')), toString(localtime('21')), toString(localtime('2015'))]"
+        only: [neo4j, sql]
+        rows: [["21:40:32.142", "21:40:32", "21:40:00", "21:00:00", "20:15:00"]]
+      - cypher: "RETURN [toString(time('214032.142Z')), toString(time('214032-0100')), toString(time('2140-00:00')), toString(time('2140-02')), toString(time('22+18:00'))]"
+        only: [neo4j, sql]
+        rows: [["21:40:32.142Z", "21:40:32-01:00", "21:40:00Z", "21:40:00-02:00", "22:00:00+18:00"]]
+      - cypher: |
+          RETURN [toString(localdatetime('2015-W30-2T214032.142')), toString(localdatetime('2015-202T21:40:32')), toString(localdatetime('2015T214032')),
+                  toString(localdatetime('20150721T21:40')), toString(localdatetime('2015-W30T2140')), toString(localdatetime('2015202T21'))]
+        only: [neo4j, sql]
+        rows: [["2015-07-21T21:40:32.142", "2015-07-21T21:40:32", "2015-01-01T21:40:32", "2015-07-21T21:40:00", "2015-07-20T21:40:00", "2015-07-21T21:00:00"]]
+      - cypher: |
+          RETURN [toString(datetime('2015-W30-2T214032.142Z')), toString(datetime('2015-202T21:40:32+01:00')), toString(datetime('2015T214032-0100')),
+                  toString(datetime('20150721T21:40-01:30')), toString(datetime('2015-W30T2140-00:00')), toString(datetime('2015-W30T2140-02')),
+                  toString(datetime('2015202T21+18:00'))]
+        only: [neo4j, sql]
+        rows: [["2015-07-21T21:40:32.142Z", "2015-07-21T21:40:32+01:00", "2015-01-01T21:40:32-01:00", "2015-07-21T21:40:00-01:30", "2015-07-20T21:40:00Z", "2015-07-20T21:40:00-02:00", "2015-07-21T21:00:00+18:00"]]
+      - cypher: "RETURN toString(duration('P2012-02-02T14:37:21.545'))"
+        only: [neo4j, sql]
+        rows: ["P2012Y2M2DT14H37M21.545S"]
+      - note: "A month or a day of one digit in the long form, a comma before a fraction, an hour of one digit, week 53 of a year that has it, the last day of a leap year, and a quarter date."
+        cypher: |
+          RETURN [toString(date('2015-7-2')), toString(localtime('21:40:32,142')), toString(localtime('9:5')), toString(date('2015-W53-7')),
+                  toString(date('2016-366')), toString(date('2015-Q3-21'))]
+        only: [neo4j, sql]
+        rows: [["2015-07-02", "21:40:32.142", "09:05:00", "2016-01-03", "2016-12-31", "2015-07-21"]]
+      - note: "A year and month of a month of one digit, which reads as a day of the year too: Neo4j fails it."
+        cypher: "RETURN date('2015-2')"
+        only: [neo4j, sql]
+        error: true
+      - note: "Week 53 of a year that has 52: Neo4j fails it."
+        cypher: "RETURN date('2016-W53')"
+        only: [neo4j, sql]
+        error: true
+      - note: "Day 366 of a year that isn't a leap year: Neo4j fails it."
+        cypher: "RETURN date('2015-366')"
+        only: [neo4j, sql]
+        error: true
+      - note: "Month 13 in the basic form: Neo4j fails it."
+        cypher: "RETURN date('20151301')"
+        only: [neo4j, sql]
+        error: true
+
   - name: "Zero offset is UTC"
     description: "A zero offset, however it's written, is UTC's Z."
     steps:

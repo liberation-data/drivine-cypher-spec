@@ -692,7 +692,7 @@ abstract class SqlCypherCompiler(
     /** [query] compiled, once [VariableKinds] has checked it. */
     private fun checked(query: Query, parameters: Map<String, Any?>): CompiledCypher {
         // An aggregate in a WHERE, or in the ORDER BY of a projection that neither aggregates nor is DISTINCT, too.
-        Aggregates(::isAggregate, ::children).check(query)
+        Aggregates(::isAggregate, ::children, ::isAnew).check(query)
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
         val writes = query.unions.isEmpty() && query.clauses.any(::writes)
         nonFinite = given || (nonFiniteWorkedOut(writes) && (worksOutNonFinite(query, parameters) || (infinitiesStored && worksOutNaN(query, parameters))))
@@ -2485,6 +2485,9 @@ abstract class SqlCypherCompiler(
     /** `randomUUID()`: a new UUID, as SQL text in its usual form. */
     protected abstract fun uuid(): String
 
+    /** `rand()`: a new float from 0, inclusive, to 1, exclusive, as Java's `Math.random()` gives it, as the store's float is written ([float]). */
+    protected abstract fun random(): String
+
     /**
      * One of openCypher's functions of numbers, [name], one of [MATH_FUNCTIONS] or `atan2`, of [numbers], the store's
      * SQL numbers, as a SQL float: null where one is null. Neo4j works these out as Java's doubles, and gives NaN or
@@ -4123,10 +4126,21 @@ abstract class SqlCypherCompiler(
                 "CASE WHEN ${integral(a)} OR ${isJsonNull(a)} THEN ${element(entities.ids, a)} ELSE ${scalar(textFailure(TEXT_INDEX_OF_LIST, typeOf(a)))} END"
             }
             val id = idOf(item, null)
-            val row = alias(if (entities.relationships) "e" else "n")
-            fun column(name: String) = "(SELECT $row.$name FROM ${if (entities.relationships) edges else nodes} $row WHERE $row.${if (entities.relationships) "eid" else "nid"} = $id)"
-            return if (entities.relationships) Value.Relationship(column("eid"), column("src"), column("dst"), column("type"), column("props"))
-            else Value.Node(column("nid"), column("labels"), column("props"), column("stamp"))
+            if (!entities.relationships) return nodeOf(id)
+            val row = alias("e")
+            fun column(name: String) = "(SELECT $row.$name FROM $edges $row WHERE $row.eid = $id)"
+            return Value.Relationship(column("eid"), column("src"), column("dst"), column("type"), column("props"))
+        }
+
+        /**
+         * The node whose id is [id], its columns read from the node table: as [entityAt] builds one from a list's id, and
+         * startNode()/endNode() from a relationship's endpoint id. An id that names no node, as a null relationship's endpoint
+         * is, gives a row of nulls, which is null.
+         */
+        private fun nodeOf(id: String): Value.Node {
+            val row = alias("n")
+            fun column(name: String) = "(SELECT $row.$name FROM $nodes $row WHERE $row.nid = $id)"
+            return Value.Node(column("nid"), column("labels"), column("props"), column("stamp"))
         }
 
         /**
@@ -7033,8 +7047,18 @@ abstract class SqlCypherCompiler(
          * a value of another kind, `${'$'}m.a * 2` of `{a: 'x'}`, is tested, as Neo4j fails it for each row that
          * reaches it, where a SQL store gave null.
          */
-        private fun rowKind(value: Value, written: Expression, scope: Map<String, Value>, taken: (JsonNode) -> Boolean): Boolean {
-            if (!checking || value !is Value.Json || value.temporal != null || value.known != null) return false
+        private fun rowKind(value: Value, written: Expression, scope: Map<String, Value>, taken: (JsonNode) -> Boolean): Boolean =
+            checking && rowKindTold(value, written, scope, taken)
+
+        /**
+         * Whether [value], written [written], has a kind only the row tells, which [taken] may not take: as [rowKind] asks in a
+         * statement that writes, and [conversionTested] asks in one that only reads too (#738). A value of a kind known when
+         * compiling, a literal, a parameter or a key whose given value [taken] takes (or null), and an item or key of given rows
+         * each of which it takes (or null) are not: their kinds are settled. A comprehension's variable over a list of several
+         * kinds, and a store's property, are, so a conversion of one the row makes a kind it can't take fails there, as Neo4j fails it.
+         */
+        private fun rowKindTold(value: Value, written: Expression, scope: Map<String, Value>, taken: (JsonNode) -> Boolean): Boolean {
+            if (value !is Value.Json || value.temporal != null || value.known != null) return false
             if (written is Expression.Literal) return false
             var root = written
             while (root is Expression.Property) root = root.subject
@@ -7136,11 +7160,17 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * [sql], `toInteger()`, `toFloat()` or `toBoolean()` ([name]) of [value], written [written] and read [x]: in a statement that
-         * writes, tested that a value whose kind only the row tells is of a kind the function takes, as Neo4j fails another as it
-         * runs where a SQL store gave null, or for `toBoolean()` of a float, true (drivine4j#420): `toInteger()` takes a truth value,
-         * a number or a text, `toFloat()` a number or a text, and `toBoolean()` a truth value, an integer or a text. Null is null.
-         * Where the statement only reads, [sql] as it was (#453).
+         * [sql], `toInteger()`, `toFloat()` or `toBoolean()` ([name]) of [value], written [written] and read [x]: tested that a
+         * value whose kind only the row tells is of a kind the function takes, as Neo4j fails another as it runs where a SQL store
+         * gave null, or for `toBoolean()` of a float, true (drivine4j#420): `toInteger()` takes a truth value, a number or a text,
+         * `toFloat()` a number or a text, and `toBoolean()` a truth value, an integer or a text. Null is null.
+         *
+         * The test is made in a statement that only reads as well as one that writes (drivine-cypher-spec#738): Neo4j 2026.10 raises
+         * a TypeError (InvalidArgumentValue) for a conversion of a kind it can't take wherever it reaches one, such as a list
+         * comprehension's `[x IN [true, []] | toBoolean(x)]`, not only where it writes. Earlier the test was made in writes alone,
+         * and a read gave null (#453); the row-told kind is settled the same way in either ([rowKindTold]). `toString()` is not among
+         * these: in Cypher 25 it gives a list or a map its text, as Drivine does, so the openCypher TCK's "Fail toString()" cases are
+         * stale, not Drivine bugs.
          */
         private fun conversionTested(name: String, value: Value, written: Expression, x: String, scope: Map<String, Value>, sql: String): String {
             val taken: (JsonNode) -> Boolean = when (name) {
@@ -7151,7 +7181,7 @@ abstract class SqlCypherCompiler(
             }
             // A temporal value the statement makes or is given, which none of them takes, is tested too (`toInteger(${'$'}d)` of a date).
             val temporal = checking && (value as? Value.Json)?.temporal != null
-            if (!temporal && !rowKind(value, written, scope, taken) || isText(value)) return sql
+            if (!temporal && !rowKindTold(value, written, scope, taken) || isText(value)) return sql
             if (name != "toboolean" && value is Value.Json && summedNumber(value, written, scope)) return sql
             val type = typeOf(x)
             val test = truly(
@@ -9156,7 +9186,13 @@ abstract class SqlCypherCompiler(
                 // An offset with seconds, which Neo4j takes, is refused as such, not as no value of the kind (drivine4j#424).
                 Regex("[+-][0-9]{2}:[0-9]{2}:[0-9]{2}$").find(written.value as String)?.let { unsupported("The offset with seconds '${it.value}'") }
                 val canonical = try {
-                    Temporals.canonical(written.value as String, kind) ?: throw CompilerException("'${written.value}' is no ${function.name}.")
+                    // A text in another form Neo4j reads, ISO 8601's basic form, a week date or an ordinal day among them, is read
+                    // as the extended form it is (#737). A text a parameter gives, or the store holds, is read in that form alone (#739).
+                    val text = IsoTemporalText.extended(written.value as String, kind)
+                    Temporals.canonical(text, kind) ?: throw CompilerException("'${written.value}' is no ${function.name}.")
+                } catch (e: IsoTemporalText.OffsetWithSeconds) {
+                    // And one in a form the extended form doesn't write it in, `+020559` (#737).
+                    unsupported("The offset with seconds '${e.offset}'")
                 } catch (e: NumberFormatException) {
                     throw CompilerException("'${written.value}' is no ${function.name}.", e)
                 } catch (e: IllegalArgumentException) {
@@ -11137,6 +11173,10 @@ abstract class SqlCypherCompiler(
                 }
                 "labels" -> (one() as? Value.Node)?.let { Value.Json(readOfDeleted(it, it.labels)) } ?: throw CompilerException("labels() takes a node.")
                 "type" -> (one() as? Value.Relationship)?.let { Value.Json(scalar(it.type), text = true) } ?: throw CompilerException("type() takes a relationship.")
+                // The relationship's source node (startNode) or destination node (endNode), read from the node table by the id the
+                // relationship row holds: a null relationship's endpoint names no node, which is null, as in Neo4j.
+                "startnode" -> (one() as? Value.Relationship)?.let { nodeOf(it.src) } ?: throw CompilerException("startNode() takes a relationship.")
+                "endnode" -> (one() as? Value.Relationship)?.let { nodeOf(it.dst) } ?: throw CompilerException("endNode() takes a relationship.")
                 "id", "elementid" -> when (val subject = one()) {
                     is Value.Node -> Value.Json(scalar(subject.nid), integer = true)
                     is Value.Relationship -> Value.Json(scalar(subject.eid), integer = true)
@@ -11307,6 +11347,7 @@ abstract class SqlCypherCompiler(
                 "sign" -> numericTested(function, arguments, scope, Value.Json(scalar(signOfJson(comparable(json(one()))))))
                 "ltrim", "rtrim" -> Value.Json(madeText(comparable(json(one()))) { (t) -> scalar("${name.uppercase()}($t)") }, text = true)
                 "randomuuid" -> if (arguments.isEmpty()) Value.Json(scalar(uuid())) else throw CompilerException("randomUUID() takes no argument.")
+                "rand" -> if (arguments.isEmpty()) Value.Json(scalar(random())) else throw CompilerException("rand() takes no argument.")
                 // A position is counted from 0, as Cypher counts it, and SQL from 1.
                 "substring" -> {
                     if (arguments.size !in 2..3) throw CompilerException("substring() takes a text, a start and a length.")
@@ -12689,7 +12730,7 @@ abstract class SqlCypherCompiler(
         /** The functions whose value, null aside, is a number, a text, a truth value or a temporal value: no list or map. */
         val SCALAR_FUNCTIONS = setOf(
             "size", "length", "count", "sum", "avg", "tostring", "tointeger", "tofloat", "toboolean", "tolower", "toupper", "trim", "ltrim", "rtrim",
-            "substring", "left", "right", "replace", "id", "elementid", "type", "round", "floor", "ceil", "sign", "atan2", "e", "pi", "randomuuid",
+            "substring", "left", "right", "replace", "id", "elementid", "type", "round", "floor", "ceil", "sign", "atan2", "e", "pi", "randomuuid", "rand",
             "timestamp", "isempty", "date", "localtime", "time", "localdatetime", "datetime", "duration",
             "duration.between", "duration.inmonths", "duration.indays", "duration.inseconds",
         ) + MATH_FUNCTIONS + TEMPORAL_NOW + TEMPORAL_TRUNCATE
@@ -12721,8 +12762,15 @@ abstract class SqlCypherCompiler(
         const val RADIANS_TO_DEGREES = "57.29577951308232"
         const val DEGREES_TO_RADIANS = "0.017453292519943295"
 
-        /** Whether [expression] is a call of `randomUUID()`, the one function compiled here that gives a value anew each time it is called. */
-        fun isAnew(expression: Expression): Boolean = expression is Expression.Function && expression.name.equals("randomUUID", ignoreCase = true)
+        /**
+         * Whether [expression] is a call of `randomUUID()` or `rand()`, the functions compiled here that give a value anew each time
+         * they are called. Where randomUUID() is named below, of a value made anew, rand() is meant too.
+         */
+        fun isAnew(expression: Expression): Boolean =
+            expression is Expression.Function && expression.arguments.isEmpty() && expression.name.lowercase() in ANEW_FUNCTIONS
+
+        /** The functions [isAnew] tells, lowercase. */
+        private val ANEW_FUNCTIONS = setOf("randomuuid", "rand")
 
         /** What the name of a variable begins with that holds a randomUUID() made first, for each row: see `anewFirst`. Named as no variable is, unless quoted so. */
         const val ANEW = "#anew"
@@ -12734,7 +12782,7 @@ abstract class SqlCypherCompiler(
          * read again ([Writer.oneRowColumns]). Read from the SQL as a word wherever it is, so one in a label or a text keeps
          * a list from being read again too, as it may.
          */
-        val MAY_READ_OTHER_ROWS = Regex("\\b(LIMIT|OFFSET|FETCH|TABLESAMPLE|ROWNUM|ROW_NUMBER|SAMPLE|random\\w*|gen_random_uuid|SYS_GUID|clock_timestamp|timeofday|nextval|setval)\\b", RegexOption.IGNORE_CASE)
+        val MAY_READ_OTHER_ROWS = Regex("\\b(LIMIT|OFFSET|FETCH|TABLESAMPLE|ROWNUM|ROW_NUMBER|SAMPLE|random\\w*|DBMS_RANDOM|gen_random_uuid|SYS_GUID|UUID|drivine_uuid|clock_timestamp|timeofday|nextval|setval)\\b", RegexOption.IGNORE_CASE)
 
         /**
          * Whether [expression] holds a call of randomUUID() anywhere: in a comprehension's, a quantifier's, a reduce's or a
