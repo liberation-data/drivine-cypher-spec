@@ -137,6 +137,27 @@ cases:
       - cypher: "MATCH (p:Person)-[:KNOWS|ACTED_IN]->(:Person) RETURN DISTINCT p.name ORDER BY p.name"
         rows: ["Keanu", "Laurence"]
 
+  - name: "startNode() and endNode()"
+    description: "startNode(r) gives the node a relationship goes from, endNode(r) the node it goes to, read from the node table by the ids the relationship holds, as whole nodes: Keanu KNOWS Carrie, and Laurence KNOWS Keanu. openCypher TCK Merge5 (drivine-cypher-spec#747)."
+    steps:
+      - cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS]->() RETURN startNode(r).name AS s, endNode(r).name AS e"
+        only: [neo4j, sql]
+        rows: [["Keanu", "Carrie"]]
+      - note: "The nodes come back whole: equal to the pattern's nodes, with their labels and properties."
+        cypher: "MATCH (a:Person {name: 'Keanu'})-[r:KNOWS]->(b) RETURN startNode(r) = a AS sa, endNode(r) = b AS eb"
+        only: [neo4j, sql]
+        rows: [[true, true]]
+      - cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS]->() RETURN [labels(startNode(r)), startNode(r).born, endNode(r).born]"
+        only: [neo4j, sql]
+        rows: [[["Person", "CyTest"], 1964, 1967]]
+      - cypher: "MATCH ()-[r:KNOWS]->(:Person {name: 'Keanu'}) RETURN startNode(r).name AS s, endNode(r).name AS e"
+        only: [neo4j, sql]
+        rows: [["Laurence", "Keanu"]]
+      - note: "A null relationship, as an OPTIONAL MATCH leaves, gives null; startNode()/endNode() of a node is refused."
+        cypher: "MATCH (p:Person {name: 'Hugo'}) OPTIONAL MATCH (p)-[r:KNOWS]->() RETURN startNode(r)"
+        only: [neo4j, sql]
+        rows: [null]
+
   - name: "Distinct relationships in one match"
     description: "Two relationships in one pattern never match the same relationship."
     steps:
