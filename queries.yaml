@@ -194,6 +194,28 @@ cases:
       - cypher: "MATCH ()-[r:ACTED_IN]->() RETURN DISTINCT r.role ORDER BY r.role"
         rows: ["Johnny", "Morpheus", "Neo", "Trinity"]
 
+  - name: "SKIP and LIMIT of a deterministic expression"
+    description: "SKIP and LIMIT take any value that reads no variable, is no aggregate and is the same each time Neo4j reads it (so Neo4j works it out once, before the rows), not only a written whole number or a parameter: Neo4j, Postgres and SQLite worked it out, where the SQL stores refused such a value before (drivine-cypher-spec#749). Oracle refuses it, as its row-limiting clause takes no subquery (refusals.yaml); a value that reads a variable or holds an aggregate is refused on every store (refusals.yaml), and one that may differ each read (rand()) is left refused."
+    steps:
+      - cypher: "MATCH (p:Person) RETURN p.name ORDER BY p.name SKIP toInteger(ceil(1.7)) LIMIT 1 + 1"
+        only: [neo4j, postgres, sqlite]
+        rows: ["Keanu", "Laurence"]
+      - cypher: "MATCH (p:Person) RETURN p.name ORDER BY p.name SKIP abs(-1) LIMIT toInteger(1.9)"
+        only: [neo4j, postgres, sqlite]
+        rows: ["Hugo"]
+      - note: "A WITH takes them too, worked out once before its rows."
+        cypher: "MATCH (p:Person) WITH p ORDER BY p.name SKIP 4 / 2 RETURN p.name"
+        only: [neo4j, postgres, sqlite]
+        rows: ["Keanu", "Laurence"]
+      - note: "An expression below 0, which Neo4j works out only as the query runs, fails then, not refused as a literal or a parameter is (refusals.yaml)."
+        cypher: "MATCH (p:Person) RETURN p.name ORDER BY p.name LIMIT toInteger(ceil(-1.7))"
+        only: [neo4j, postgres, sqlite]
+        error: true
+      - note: "A negation of a non-literal is worked out as any other expression is, not refused as a value yet to compile: -abs(1) is -1, which fails as the query runs."
+        cypher: "MATCH (p:Person) RETURN p.name ORDER BY p.name LIMIT -abs(1)"
+        only: [neo4j, postgres, sqlite]
+        error: true
+
   - name: "WITH groups by kept variables"
     description: "A WITH that aggregates groups by the other variables it keeps."
     steps:

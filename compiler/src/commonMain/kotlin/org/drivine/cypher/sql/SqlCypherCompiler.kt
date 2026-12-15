@@ -2310,6 +2310,14 @@ abstract class SqlCypherCompiler(
     protected abstract fun page(skip: String?, limit: String?): List<String>
 
     /**
+     * Whether the store's `OFFSET`/`LIMIT` ([page]) takes a value worked out from an expression, not only a written whole
+     * number or a bound parameter: true but for Oracle, whose row-limiting clause forbids a subquery (ORA-62550), which the
+     * value a `SKIP` or a `LIMIT` of an expression reads JSON through. A `SKIP` or `LIMIT` of an expression is refused on a
+     * store that answers false ([count]), as Neo4j, Postgres and SQLite take it.
+     */
+    protected open val rowLimitTakesExpression = true
+
+    /**
      * Told, as a statement starts to compile, the most ids one of its lists of ids may hold ([mostIds]), null where a walk of
      * it has no bound: a store whose list has a limit holds them so that it fits (see Oracle's). By default, a list has none.
      */
@@ -6797,8 +6805,12 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * A `SKIP` or `LIMIT`: a whole number of 0 or more, written or bound to a parameter. Neo4j refuses any other, a float
-         * such as 2.0 among them, so one is refused here rather than taken as it was, as no limit or the whole of a float (#420).
+         * A `SKIP` or `LIMIT`: a whole number of 0 or more, written, bound to a parameter, or worked out once from a
+         * deterministic, variable-free, non-aggregate expression ([fixedCount]) that Neo4j evaluates before the rows,
+         * compiled into the `OFFSET`/`LIMIT`. A written or bound value of any other whole-number form, a float such as 2.0
+         * among them, is refused rather than taken as it was, as no limit or the whole of a float (#420), as Neo4j refuses
+         * it; so is an expression whose value is a float or another non-integer. An expression that reads a variable or
+         * aggregates is refused as the semantic error it is, and a non-deterministic one is left uncompiled (drivine-cypher-spec#749).
          */
         private fun count(expression: Expression): String = when (expression) {
             is Expression.Literal -> when (val value = expression.value) {
@@ -6806,12 +6818,12 @@ abstract class SqlCypherCompiler(
                 is Long -> value.takeIf { it >= 0 }?.toString() ?: throw CompilerException("SKIP and LIMIT take a whole number of 0 or more, not $value, as in Neo4j.")
                 else -> throw CompilerException("SKIP and LIMIT take a whole number, not ${org.drivine.cypher.text.JavaText.of(value)}.")
             }
-            // `-1` is a negated number.
-            is Expression.Unary -> {
-                val negated = known(expression)?.takeIf { it is Number } ?: unsupported("SKIP or LIMIT of an expression")
+            // `-1` is a negated number; a negation of anything else is worked out as any other value is ([compiledCount]).
+            is Expression.Unary -> when (val negated = known(expression)?.takeIf { it is Number }) {
+                null -> compiledCount(expression)
                 // `-0` is 0, which Neo4j takes.
-                if (negated == 0L) "0"
-                else throw CompilerException("SKIP and LIMIT take a whole number of 0 or more, not -${org.drivine.cypher.text.JavaText.of(negated)}, as in Neo4j.")
+                0L -> "0"
+                else -> throw CompilerException("SKIP and LIMIT take a whole number of 0 or more, not -${org.drivine.cypher.text.JavaText.of(negated)}, as in Neo4j.")
             }
             is Expression.Parameter -> {
                 val value = parameters.value(expression.name)
@@ -6827,7 +6839,43 @@ abstract class SqlCypherCompiler(
                 }
                 parameters.count(expression.name)
             }
-            else -> unsupported("SKIP or LIMIT of an expression")
+            else -> compiledCount(expression)
+        }
+
+        /**
+         * A `SKIP` or `LIMIT` that is no literal, negated number or parameter ([count]): any other value Neo4j works out
+         * once, before the rows, in a scope with no variables. One that reads a variable or holds an aggregate is a value
+         * only the rows would give: Neo4j fails it when it plans, so it is refused here with a message that is no "not
+         * compiled yet" (so it reads as the semantic error it is, not a gap), as in Neo4j.
+         */
+        private fun compiledCount(expression: Expression): String {
+            if (variablesIn(expression).isNotEmpty()) throw CompilerException("SKIP and LIMIT take a value that reads no variable, as in Neo4j.")
+            if (contains(expression) { isAggregate(it) }) throw CompilerException("SKIP and LIMIT take a value that is no aggregate, as in Neo4j.")
+            // A value that may differ each time the query is read (rand(), randomUUID(), timestamp() or a clock),
+            // which a store may work out per row or cache unlike Neo4j's single evaluation, is left refused rather
+            // than read unstably.
+            if (!fixedCount(expression)) unsupported("SKIP or LIMIT of a value that may differ each time the query is read")
+            val value = expression(expression, emptyMap())
+            requireKind(value, Value.Known.INTEGER) { kind -> "SKIP and LIMIT take a whole number, not $kind, as in Neo4j." }
+            // Oracle's OFFSET/FETCH takes no subquery (ORA-62550), which the value reads JSON through, so an expression
+            // is left refused there, where Neo4j, Postgres and SQLite take it ([rowLimitTakesExpression]).
+            if (!rowLimitTakesExpression) unsupported("On Oracle, a SKIP or LIMIT worked out from an expression")
+            val n = number(comparable(json(value)))
+            // Neo4j fails a negative SKIP or LIMIT, worked out only as the query runs: so where the value is below 0.
+            // The value is read as the store's whole number ([parameterCount]), as the OFFSET and the LIMIT take one.
+            return parameterCount("CASE WHEN $n >= 0 THEN $n ELSE ${failure("SKIP and LIMIT take a whole number of 0 or more, not", n)} END")
+        }
+
+        /**
+         * Whether [expression]'s value is the same each time the query is read: it calls no function made anew each call
+         * ([isAnew]: `rand()`, `randomUUID()`) and reads no clock (`timestamp()`, a `.statement`/`.transaction`/`.realtime`
+         * temporal ([TEMPORAL_NOW]), or a temporal constructor of no argument), so a `SKIP` or a `LIMIT` of it is worked out
+         * once, as Neo4j works one out, and compiled into the `OFFSET`/`LIMIT` ([count]).
+         */
+        private fun fixedCount(expression: Expression): Boolean = !contains(expression) { e ->
+            isAnew(e) || (e is Expression.Function && e.name.lowercase().let { name ->
+                name == "timestamp" || name in TEMPORAL_NOW || (e.arguments.isEmpty() && Temporal.ofFunction(name) != null)
+            })
         }
 
         // ----- Expressions -----

@@ -15,6 +15,9 @@ cases:
     steps:
       - cypher: "MATCH (n) RETURN n SKIP 1.5"
         error: "SKIP and LIMIT take a whole number, not 1.5."
+      - note: "A deterministic expression Neo4j works out once is refused too where its value is a float, not only a written one (ceil() gives a float; toInteger() of it is taken, queries.yaml), as in Neo4j."
+        cypher: "MATCH (n) RETURN n LIMIT ceil(1.7)"
+        error: "SKIP and LIMIT take a whole number, not a float, as in Neo4j."
 
   - name: "SKIP or LIMIT that isn't a whole number of 0 or more"
     description: "SKIP and LIMIT take a whole number of 0 or more, written or bound to a parameter, as Neo4j does. A negative one bound to a parameter was taken as no SKIP or LIMIT, and a float bound to one was cut to a whole number (liberation-data/drivine4j#420). Neo4j 2026.10.1 refuses each of these."
@@ -42,6 +45,35 @@ cases:
       - cypher: "UNWIND [1, 2, 3] AS x RETURN x LIMIT $s"
         parameters: {s: null}
         error: "SKIP and LIMIT take a whole number of 0 or more, and $s is null, as in Neo4j."
+
+  - name: "SKIP or LIMIT that reads a variable, aggregates, or may differ each read"
+    description: "SKIP and LIMIT take a value Neo4j works out once, before the rows, in a scope with no variables (drivine-cypher-spec#749): one that reads a variable or holds an aggregate is a value only the rows would give, which Neo4j fails when it plans, so it is refused as the semantic error it is, not as a value Drivine has yet to compile. A value that reads no variable but may differ each time the query is read (rand(), randomUUID(), timestamp()) is left refused: a store may work it out per row or cache it, unlike Neo4j's one evaluation."
+    steps:
+      - cypher: "MATCH (n) RETURN n SKIP n.count"
+        error: "SKIP and LIMIT take a value that reads no variable, as in Neo4j."
+      - cypher: "MATCH (n) RETURN n LIMIT n.count"
+        error: "SKIP and LIMIT take a value that reads no variable, as in Neo4j."
+      - cypher: "MATCH (n) WITH n LIMIT toInteger(rand() * n.count) RETURN n"
+        error: "SKIP and LIMIT take a value that reads no variable, as in Neo4j."
+      - note: "An aggregate reads other rows, which Neo4j refuses here too."
+        cypher: "MATCH (n) RETURN n SKIP count(*)"
+        error: "SKIP and LIMIT take a value that is no aggregate, as in Neo4j."
+      - note: "A value that reads no variable but may differ each read is left refused rather than read unstably."
+        cypher: "MATCH (n) WITH n SKIP toInteger(rand() * 9) RETURN count(*) AS c"
+        error: "SKIP or LIMIT of a value that may differ each time the query is read is Cypher, and is not compiled to SQL yet."
+      - cypher: "MATCH (n) RETURN n LIMIT timestamp()"
+        error: "SKIP or LIMIT of a value that may differ each time the query is read is Cypher, and is not compiled to SQL yet."
+      - note: "A clock, written with no argument or as a .statement/.transaction/.realtime one, and randomUUID(), are left refused too."
+        cypher: "MATCH (n) RETURN n LIMIT date().day"
+        error: "SKIP or LIMIT of a value that may differ each time the query is read is Cypher, and is not compiled to SQL yet."
+      - cypher: "MATCH (n) RETURN n LIMIT datetime.realtime().day"
+        error: "SKIP or LIMIT of a value that may differ each time the query is read is Cypher, and is not compiled to SQL yet."
+      - cypher: "MATCH (n) RETURN n LIMIT size(randomUUID())"
+        error: "SKIP or LIMIT of a value that may differ each time the query is read is Cypher, and is not compiled to SQL yet."
+      - note: "On Oracle alone, a deterministic expression Neo4j, Postgres and SQLite work out once (queries.yaml) is refused too: Oracle's row-limiting clause takes no subquery, which the value reads JSON through (ORA-62550)."
+        only: [oracle]
+        cypher: "MATCH (n) RETURN n LIMIT toInteger(ceil(1.7))"
+        error: "On Oracle, a SKIP or LIMIT worked out from an expression is Cypher, and is not compiled to SQL yet."
 
   - name: "Arithmetic of a value that isn't a number"
     description: "-, *, /, % and ^ take numbers, and -, * and / temporal values where the store takes them (see temporal.yaml). Where a side is a text, a truth value, a list or a map the statement writes, makes or binds, the statement is refused, as Neo4j refuses it; it gave null (liberation-data/drivine4j#420). + takes numbers, texts, lists and temporal values too, and puts a truth value together with a text or a list alone (queries.yaml's \"A truth value put together with a text or a list\"): where a side is a truth value the statement writes, makes or binds (a condition among them), and the other a number, a truth value, a map or a temporal value, or a side is a map and the other a number, the statement is refused, where it gave null (liberation-data/drivine-cypher-spec#341); so is a map beside a text or a temporal value, either side, and * or / of a temporal value other than a duration (liberation-data/drivine-cypher-spec#345). Neo4j 2026.10.1 refuses each of the -, *, /, % and ^, and Neo4j 2026.10.2 each of the + and true - 1, and each of #345's: Type mismatch: expected String or List<T> but was Integer, and so on. A side whose kind is left open is compiled as before in a statement that only reads; in one that writes, a truth value read beside a number fails as it runs (queries.yaml's \"A truth value put together with a text or a list\"; drivine-cypher-spec#455), and so does a text, a list, a map or a truth value read in -, *, /, % or ^ (writes.yaml's \"Arithmetic of a text, a list or a map the row tells writes nothing\"; liberation-data/drivine4j#420)."
@@ -996,8 +1028,8 @@ cases:
   - name: "Read not compiled yet"
     description: "Read syntax the compiler doesn't handle yet is refused, naming what it is."
     steps:
-      - cypher: "MATCH (n) RETURN n LIMIT 1 + 1"
-        error: "SKIP or LIMIT of an expression is Cypher, and is not compiled to SQL yet."
+      - cypher: "MATCH (n) RETURN n LIMIT toInteger(rand() * 9)"
+        error: "SKIP or LIMIT of a value that may differ each time the query is read is Cypher, and is not compiled to SQL yet."
       - cypher: "RETURN nope(1)"
         error: "The function nope() is Cypher, and is not compiled to SQL yet."
       - note: One not compiled is named whatever it is given, not taken for one of a single argument.
