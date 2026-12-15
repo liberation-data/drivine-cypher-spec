@@ -4099,10 +4099,21 @@ abstract class SqlCypherCompiler(
                 "CASE WHEN ${integral(a)} OR ${isJsonNull(a)} THEN ${element(entities.ids, a)} ELSE ${scalar(textFailure(TEXT_INDEX_OF_LIST, typeOf(a)))} END"
             }
             val id = idOf(item, null)
-            val row = alias(if (entities.relationships) "e" else "n")
-            fun column(name: String) = "(SELECT $row.$name FROM ${if (entities.relationships) edges else nodes} $row WHERE $row.${if (entities.relationships) "eid" else "nid"} = $id)"
-            return if (entities.relationships) Value.Relationship(column("eid"), column("src"), column("dst"), column("type"), column("props"))
-            else Value.Node(column("nid"), column("labels"), column("props"), column("stamp"))
+            if (!entities.relationships) return nodeOf(id)
+            val row = alias("e")
+            fun column(name: String) = "(SELECT $row.$name FROM $edges $row WHERE $row.eid = $id)"
+            return Value.Relationship(column("eid"), column("src"), column("dst"), column("type"), column("props"))
+        }
+
+        /**
+         * The node whose id is [id], its columns read from the node table: as [entityAt] builds one from a list's id, and
+         * startNode()/endNode() from a relationship's endpoint id. An id that names no node, as a null relationship's endpoint
+         * is, gives a row of nulls, which is null.
+         */
+        private fun nodeOf(id: String): Value.Node {
+            val row = alias("n")
+            fun column(name: String) = "(SELECT $row.$name FROM $nodes $row WHERE $row.nid = $id)"
+            return Value.Node(column("nid"), column("labels"), column("props"), column("stamp"))
         }
 
         /**
@@ -11111,6 +11122,10 @@ abstract class SqlCypherCompiler(
                 }
                 "labels" -> (one() as? Value.Node)?.let { Value.Json(readOfDeleted(it, it.labels)) } ?: throw CompilerException("labels() takes a node.")
                 "type" -> (one() as? Value.Relationship)?.let { Value.Json(scalar(it.type), text = true) } ?: throw CompilerException("type() takes a relationship.")
+                // The relationship's source node (startNode) or destination node (endNode), read from the node table by the id the
+                // relationship row holds: a null relationship's endpoint names no node, which is null, as in Neo4j.
+                "startnode" -> (one() as? Value.Relationship)?.let { nodeOf(it.src) } ?: throw CompilerException("startNode() takes a relationship.")
+                "endnode" -> (one() as? Value.Relationship)?.let { nodeOf(it.dst) } ?: throw CompilerException("endNode() takes a relationship.")
                 "id", "elementid" -> when (val subject = one()) {
                     is Value.Node -> Value.Json(scalar(subject.nid), integer = true)
                     is Value.Relationship -> Value.Json(scalar(subject.eid), integer = true)
