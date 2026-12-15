@@ -252,6 +252,8 @@ class DeleteExpressionTest {
             "MATCH (n:User) WITH n, collect(n) AS ns WITH [n] + ns AS l DETACH DELETE l[1]",
             "MATCH (n:User) WITH n, collect(n) AS ns WITH [n, [x IN ns | x]] AS l DETACH DELETE l[1][0]",
             "MATCH p = (n:User) WITH [n, nodes(p)] AS l DETACH DELETE l[1][0]",
+            // A UNION in CALL { … } one query of which holds a node by its id, and the other a value written that holds none.
+            "MATCH (n:User) CALL (n) { RETURN {k: n} AS l UNION RETURN {k: null} AS l } DETACH DELETE l.k",
         )) assertEquals("[] leaving [[1,0]]", deleting(related, cypher).let { (g, l) -> "$g leaving $l" }, cypher)
     }
 
@@ -271,6 +273,12 @@ class DeleteExpressionTest {
             "MATCH (n) WITH coalesce({k: n}) AS x MATCH (m) WITH [m, x {.k}] AS l DETACH DELETE l[1].k" to
                 "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
             "MATCH (n) WITH coalesce({k: n}) AS x MATCH (m) WITH [m, CASE WHEN m.k = 1 THEN x {.k} END] AS l DETACH DELETE l[1].k" to
+                "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
+            // Of a UNION in CALL { … } too, beside a query that holds a node by its id: the query's scope that tells x a map is gone
+            // there, and its value was taken as its identity, so a DELETE of it failed as no node where Neo4j deletes the node.
+            "MATCH (u) CALL (u) { WITH coalesce({k: u}) AS x RETURN x {.k} AS l UNION MATCH (v) RETURN {k: v} AS l } DETACH DELETE l.k" to
+                "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
+            "MATCH (u) CALL (u) { WITH coalesce({k: u}) AS x RETURN [x {.k}] AS l UNION MATCH (v) RETURN [{k: v}] AS l } DETACH DELETE l[0].k" to
                 "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
             "MATCH (n) WITH head(collect(n)) AS h MATCH (m) DETACH DELETE CASE WHEN m.k = 1 THEN m ELSE h END" to
                 "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",

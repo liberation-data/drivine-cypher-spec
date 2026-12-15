@@ -3567,7 +3567,9 @@ abstract class SqlCypherCompiler(
             // has none, as `{x: c}` beside `{x: 1}`, the other gives its value as its identity, which it is, so their columns match
             // and what they return compares by identity, as on a graph engine (drivine4j#213). Where the other's may hold a node without
             // its identity, as `head(collect(n))` does, each gives its value as its identity, and it compares by its properties.
-            val byProperties = comparedByProperties(returns.map { it.projection }, projected)
+            // Where the rows carry identities ([holdsIdentities]), not by a map projection's `.key`, as `x {.k}` of a map may be a node:
+            // its value as its identity would be its properties, so a DELETE of it would fail as no node where Neo4j deletes the node.
+            val byProperties = comparedByProperties(returns.map { it.projection }, projected, selected = !holdsIdentities)
             val identified = projected.first().scope.keys.filter { variable -> projected.any { (it.scope.getValue(variable) as? Value.Json)?.identity != null } }
             // Of each such variable whose value [part] gives with no identity, the column its value is in, and that value.
             fun unidentified(part: Projected) = identified.mapNotNull { variable ->
@@ -9954,16 +9956,17 @@ abstract class SqlCypherCompiler(
 
         /**
          * Whether [expression] is written out or given all the way down, so it holds no node or relationship: see [compared].
-         * `{a: ms[0]}` and `n {.*, x: r}` hold what may be a node without its identity.
+         * `{a: ms[0]}` and `n {.*, x: r}` hold what may be a node without its identity. A map projection's `.key` counts only
+         * where [selected]: it is a property of a node or a relationship, but of a map, as `x {.k}`, it may be a node.
          */
-        private fun writtenOut(expression: Expression): Boolean = when (expression) {
+        private fun writtenOut(expression: Expression, selected: Boolean = true): Boolean = when (expression) {
             is Expression.Literal, is Expression.Parameter -> true
-            is Expression.MapLiteral -> expression.entries.all { writtenOut(it.second) }
-            is Expression.ListLiteral -> expression.items.all(::writtenOut)
+            is Expression.MapLiteral -> expression.entries.all { writtenOut(it.second, selected) }
+            is Expression.ListLiteral -> expression.items.all { writtenOut(it, selected) }
             is Expression.MapProjection -> expression.elements.all {
-                it is Expression.MapProjection.Element.Selected || it is Expression.MapProjection.Element.Entry && writtenOut(it.value)
+                it is Expression.MapProjection.Element.Selected && selected || it is Expression.MapProjection.Element.Entry && writtenOut(it.value, selected)
             }
-            is Expression.Case -> (expression.alternatives.map { it.second } + listOfNotNull(expression.otherwise)).all(::writtenOut)
+            is Expression.Case -> (expression.alternatives.map { it.second } + listOfNotNull(expression.otherwise)).all { writtenOut(it, selected) }
             else -> false
         }
 
@@ -9972,14 +9975,16 @@ abstract class SqlCypherCompiler(
          * properties, not by identity (drivine4j#213): where one query's item holds a node or a relationship by its identity
          * ([identityOf]) and another's may hold one without it, as `head(collect(n))` does, as [compared] compares the two. An
          * item holds none where it is written out all the way down ([writtenOut]) or is a value of one kind, as `{x: 1}` or `count(*)` is.
+         * A map projection's `.key` is written out only where [selected] ([writtenOut]): the query's scope that tells a node's from
+         * a map's is gone here.
          */
-        fun comparedByProperties(returns: List<Projection>, parts: List<Projected>): Set<String> =
+        fun comparedByProperties(returns: List<Projection>, parts: List<Projected>, selected: Boolean = true): Set<String> =
             parts.first().scope.keys.filterTo(mutableSetOf()) { name ->
                 val held = parts.map { part -> part.scope[name]?.let { identityOf(it) != null } }
                 held.any { it == true } && parts.indices.any { i ->
                     val value = parts[i].scope[name]
                     val expression = returns[i].items.firstOrNull { it.name == name }?.expression
-                    held[i] == false && !(value is Value.Bool || expression != null && (writtenOut(expression) || scalar(expression, emptyMap())) ||
+                    held[i] == false && !(value is Value.Bool || expression != null && (writtenOut(expression, selected) || scalar(expression, emptyMap())) ||
                         (value as? Value.Json)?.let { it.text || it.temporal != null || (it.known != null && it.known != Value.Known.LIST && it.known != Value.Known.MAP) } == true)
                 }
             }
