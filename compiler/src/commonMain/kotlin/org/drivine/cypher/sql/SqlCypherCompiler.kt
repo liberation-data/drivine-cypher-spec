@@ -6042,7 +6042,8 @@ abstract class SqlCypherCompiler(
             // A value that may be NaN, equal to nothing, is kept apart for each row, as before: by its text it would be one.
             var nan = false
             fun valueOf(expression: Expression) = unshared { expression(expression, select.scope) } as? Value.Json
-            fun keyed(expression: Expression) = valueOf(expression)?.let { value ->
+            // A coalesce of nodes or of relationships is one ([coalescedEntity]), grouped by its columns as a node is.
+            fun keyed(expression: Expression) = coalescedEntity(expression, select.scope) == null && valueOf(expression)?.let { value ->
                 if (mayBeFloat(value) && bareNaN(value.sql) != null) nan = true
                 value.groupedByValue()
             } == true

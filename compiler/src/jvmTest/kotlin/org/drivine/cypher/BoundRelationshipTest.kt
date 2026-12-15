@@ -77,6 +77,11 @@ class BoundRelationshipTest {
             "MATCH ()-[r]->() WITH r MATCH (x:B) WHERE EXISTS { (x)-[r]->() } RETURN r.w" to "2",
             "MATCH ()-[r]->() WITH r RETURN COUNT { (:B)-[r]->() } AS c" to "0, 0, 1",
             "MATCH ()-[r]->() WITH r RETURN [(x)-[r]->(y) | x.name + y.name] AS c" to "[\"ab\"], [\"bc\"], [\"cc\"]",
+            // As it is now, after a SET, and none once deleted; through a path's list, and into a subquery.
+            "MATCH ()-[r:T {w: 1}]->() SET r.w = 10 WITH r MATCH ()-[r]->() WHERE r.w = 10 RETURN r.w" to "10",
+            "MATCH ()-[r:T {w: 1}]->() DELETE r WITH r MATCH (x)-[r]-() RETURN x.name" to "",
+            "MATCH p = ()-[:Y]->() UNWIND relationships(p) AS r MATCH (x)-[r]->(y) RETURN x.name" to "\"b\"",
+            "MATCH ()-[r]->() CALL (r) { MATCH (x)-[r]->(:C) RETURN x.name AS n } RETURN n" to "\"b\", \"c\"",
         ).forEach { (cypher, expected) -> assertEquals(expected, rows(graph, cypher), cypher) }
     }
 
@@ -89,6 +94,8 @@ class BoundRelationshipTest {
             "MATCH (a:Single) OPTIONAL MATCH (a)-->(b:NonExistent) OPTIONAL MATCH (a)-->(c:A) WITH coalesce(b, c) AS x MATCH (x)-->(d) RETURN labels(d)" to "[\"C\"]",
             "MATCH (a:Single) OPTIONAL MATCH (a)-->(b:NonExistent) OPTIONAL MATCH (a)-->(c:A) WITH coalesce(b, c) AS x RETURN [labels(x), x.num, id(x) IS NULL]" to "[[\"A\"],42,false]",
             "MATCH (a:Single) OPTIONAL MATCH (a)-[r:NONE]->() OPTIONAL MATCH (a)-[s:REL]->(:B) WITH coalesce(r, s) AS x MATCH (y)-[x]->(z) RETURN [type(x), labels(z)]" to "[\"REL\",[\"B\"]]",
+            // Kept distinct, as a node is: Postgres read it as its properties' text there, and refused it in a pattern.
+            "MATCH (s:Single)-->(m) OPTIONAL MATCH (m)-[:NONE]->(b) WITH DISTINCT coalesce(b, s) AS x MATCH (x)-->(d) RETURN labels(d)" to "[\"A\"], [\"B\"]",
         ).forEach { (cypher, expected) -> assertEquals(expected, rows(graph, cypher), cypher) }
     }
 
