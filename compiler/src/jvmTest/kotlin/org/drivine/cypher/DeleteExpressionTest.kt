@@ -340,6 +340,9 @@ class DeleteExpressionTest {
             "MATCH (n) CALL (n) { RETURN {k: n} AS l UNION RETURN {k: 1} AS l } DETACH DELETE l.k",
             "MATCH (n) CALL (n) { RETURN {k: n} AS l UNION RETURN {k: [n]} AS l } DETACH DELETE l.k",
             "MATCH (n) CALL (n) { RETURN {k: n} AS l UNION WITH coalesce({k: n}) AS x RETURN x AS l } DETACH DELETE l.k",
+            // A list of nodes that may give what is no node: a coalesce() of one, and a comprehension of their properties.
+            "OPTIONAL MATCH p = (n)-->() WITH coalesce(nodes(p), [1]) AS l DELETE l[0]",
+            "MATCH (n) WITH collect(n) AS ns WITH [x IN ns | x.k] AS l DELETE l[0]",
             // An UNWIND of a list that holds lists or maps of nodes, which carries no identity.
             "MATCH (n) UNWIND [[n]] AS l DETACH DELETE l[0]",
             // A WITH that carries a value built of nodes alone, where no DELETE takes an expression.
@@ -365,6 +368,16 @@ class DeleteExpressionTest {
             val message = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message!!
             assertFalse(message.contains("is not compiled to SQL yet"), "${compiler::class.simpleName}: $cypher: $message")
         }
+    }
+
+    @Test
+    fun `nodes of equal properties in a list or a map are told apart by DISTINCT, grouping and collect(DISTINCT), and each deleted`() {
+        val twins = listOf("CREATE (:User {k: 1}), (:User {k: 1})")
+        for (cypher in listOf(
+            "MATCH (u:User) WITH DISTINCT {k: u} AS m DELETE m.k",
+            "MATCH (u:User) WITH [u] AS l, count(*) AS c DELETE l[0]",
+            "MATCH (u:User) WITH collect(DISTINCT {k: u}) AS l DELETE l[0].k, l[1].k",
+        )) assertEquals("[] leaving [[0,0]]", deleting(twins, cypher).let { (g, l) -> "$g leaving $l" }, cypher)
     }
 
     @Test

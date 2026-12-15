@@ -5379,8 +5379,8 @@ abstract class SqlCypherCompiler(
          * it, and null where it may hold any other value. A variable bound to a node or a relationship is `""`, to a list of them
          * (a [Value.Entities], which holds nothing else however it is made) `L`, and to a value so built what that value was built
          * as; a null written is [ANY_SHAPE]. A list or a map written of
-         * values built alike, and `collect()` of one, are `L` or `M` before what they hold; an item of such a list, by any index, or
-         * a key's value of such a map, by `.k`, `['k']` or any key, is what is past that. Nothing else is: not a `CASE`, a function
+         * values built alike, and `collect()` of one, are `L` or `M` before what they hold; an item of such a list, by any index but a text
+         * written, or a key's value of such a map, by `.k` or any key but a number written, is what is past that. Nothing else is: not a `CASE`, a function
          * but `collect()`, a parameter, a property, a map projection, a slice, a `+` or a comprehension, though it may give a node,
          * nor a list or a map of values built apart, as `[n, 1]` and `[n, [n]]` are, nor a map with a key `" node"` or
          * `" relationship"`, at which a node's or a relationship's identity is held.
