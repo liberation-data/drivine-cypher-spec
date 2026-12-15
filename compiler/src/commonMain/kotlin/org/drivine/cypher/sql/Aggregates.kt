@@ -179,9 +179,15 @@ internal class Aggregates(
         }
     }
 
-    /** The first call of `rand()` or `randomUUID()` [expression] holds, at any depth, but not in a subquery's own query. */
-    private fun anewIn(expression: Expression): Expression? =
-        if (isAnew(expression)) expression else parts(expression).firstNotNullOfOrNull(::anewIn)
+    /**
+     * The first call of `rand()` or `randomUUID()` [expression] holds, at any depth, but not in a subquery's own query, nor
+     * a pattern comprehension's, a pattern's or `EXISTS { … }`'s, which Neo4j plans as subqueries too, so its check never sees them.
+     */
+    private fun anewIn(expression: Expression): Expression? = when {
+        isAnew(expression) -> expression
+        expression is Expression.PatternComprehension || expression is Expression.PatternPredicate || expression is Expression.Exists -> null
+        else -> parts(expression).firstNotNullOfOrNull(::anewIn)
+    }
 
     private fun refuseAnew(call: Expression): Nothing = throw CompilerException(
         "${(call as Expression.Function).name}() makes a value anew each time it is called, and an aggregate's argument calls none, as in Neo4j: " +

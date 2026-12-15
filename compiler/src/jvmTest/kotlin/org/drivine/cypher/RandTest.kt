@@ -93,6 +93,18 @@ class RandTest {
             "UNWIND [1, 2] AS i WITH rand() AS r RETURN collect(r)",
             "RETURN collect(COUNT { UNWIND [1, 2] AS i WITH rand() AS r WHERE r < 2 RETURN r })",
         ).forEach { cypher -> compilers.forEach { compiler -> assertTrue(compiler.compile(cypher).sql.isNotEmpty(), cypher) } }
+        // A pattern comprehension's, a pattern's and EXISTS { … }'s too, which Neo4j plans as subqueries; drawn for each item.
+        SqliteStore().use { store ->
+            store.rows("CREATE (a:A) WITH a UNWIND range(1, 200) AS i CREATE (a)-[:R]->(:B)", emptyMap())
+            mapOf(
+                "MATCH (a:A) RETURN collect(size([(a)-->(m) WHERE rand() < 0.5 | m]))[0] IN range(1, 199)" to "true",
+                "MATCH (a:A) RETURN count(DISTINCT [(a)-->(m) | rand()][0])" to "1",
+                "MATCH (a:A) RETURN collect(EXISTS { (a)-->(m) WHERE rand() < 2 })" to "[true]",
+            ).forEach { (cypher, expected) ->
+                assertEquals(expected, store.rows(cypher, emptyMap()).joinToString(", "), cypher)
+                compilers.forEach { compiler -> assertTrue(compiler.compile(cypher).sql.isNotEmpty(), cypher) }
+            }
+        }
     }
 
     @Test
