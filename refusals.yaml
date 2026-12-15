@@ -1164,7 +1164,7 @@ cases:
         error: "A relationship that CREATE or MERGE makes has one type."
 
   - name: "DELETE of what is no node, relationship or path"
-    description: "DELETE takes a node, a relationship or a path. A label's or a type's test, and a value the statement makes or is given of another kind, are refused as the statement compiles, as Neo4j refuses them when it plans the statement (openCypher's TCK, Delete1 [8], Delete2 [5], Delete5 [9]), where each was refused as not compiled yet. A value whose kind only the row tells, as a property's, fails as the statement runs (writes.yaml's \"DELETE of an expression\")."
+    description: "DELETE takes a node, a relationship or a path. A label's or a type's test, a property of a node or a relationship, which Neo4j types as a property value even where it is missing, and a value the statement makes or is given of another kind, are refused as the statement compiles, as Neo4j refuses them when it plans the statement (openCypher's TCK, Delete1 [8], Delete2 [5], Delete5 [9]), where each was refused as not compiled yet. A value whose kind only the row tells, as an item of a list of values of many kinds, fails as the statement runs (writes.yaml's \"DELETE of an expression\")."
     steps:
       - cypher: "MATCH (n) DELETE n:Person"
         error: "DELETE removes a node or a relationship, not a label or a type: use REMOVE n:Person, as in Neo4j."
@@ -1180,6 +1180,10 @@ cases:
         error: "DELETE takes a node, a relationship or a path, not a list, as in Neo4j."
       - cypher: "MATCH (n) WITH collect(n) AS ns DETACH DELETE ns"
         error: "DELETE takes a node, a relationship or a path, not a list, as in Neo4j."
+      - cypher: "MATCH (n) DELETE n.x"
+        error: "DELETE takes a node, a relationship or a path, not a property value, as in Neo4j."
+      - cypher: "MATCH ()-[r]->() DETACH DELETE r.x"
+        error: "DELETE takes a node, a relationship or a path, not a property value, as in Neo4j."
       - cypher: "MATCH (n) DELETE n.x > 1"
         error: "DELETE takes a node, a relationship or a path, not a truth value, as in Neo4j."
       - cypher: "MATCH (n) DELETE $p"

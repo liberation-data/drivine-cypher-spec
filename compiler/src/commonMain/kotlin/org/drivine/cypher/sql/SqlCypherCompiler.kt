@@ -5256,10 +5256,10 @@ abstract class SqlCypherCompiler(
 
         /**
          * A `DELETE` of values, not only of variables a node or a relationship is bound to, over all the rows in [ROWS] at once,
-         * as [delete] deletes: an item of a list, a key's value of a map, a path, a property. A node is deleted by its id, a
-         * relationship by its id, and a path as its relationships and its nodes, as Neo4j deletes a path; a null deletes nothing. A value of a kind the statement knows that is none of them, a label's test among them, is
-         * refused as it compiles, as Neo4j refuses it when it plans the statement; one whose kind only the row tells, as a
-         * property's, fails the statement as it runs where it is not null, as in Neo4j. A node or a relationship a list or a map
+         * as [delete] deletes: an item of a list, a key's value of a map, a path. A node is deleted by its id, a
+         * relationship by its id, and a path as its relationships and its nodes, as Neo4j deletes a path; a null deletes nothing. A value of a kind the statement knows that is none of them, a label's test and a property of a node or a
+         * relationship among them, is refused as it compiles, as Neo4j refuses it when it plans the statement; one whose kind only
+         * the row tells, as an item of a list of many kinds, fails the statement as it runs where it is not null, as in Neo4j. A node or a relationship a list or a map
          * holds is read by its identity, which a row carries where the statement [holdsIdentities]. Only what [delete] refuses
          * is deleted so: what it deletes compiles as before.
          */
@@ -5274,22 +5274,30 @@ abstract class SqlCypherCompiler(
                 select.source(elements(ROWS, r))
                 select.afterRows = r
                 bindRow(select, item(r), if (holdsSubquery(expression)) null else variablesIn(expression))
+                // Neo4j types a property of a node or a relationship as a property value, which is never one, even where it is missing.
+                if (expression is Expression.Property && (expression.subject as? Expression.Variable)?.let { select.scope[it.name] }.let { it is Value.Node || it is Value.Relationship }) {
+                    throw CompilerException(notDeleted("a property value"))
+                }
                 val (value, tests) = guardedBy(select) { expression(expression, select.scope) }
                 guarded(select, tests)
                 guard(select)
-                // The query of [column] over the rows, with [source] joined to them and [condition] among its conditions.
-                fun query(column: String, source: String? = null, condition: String? = null): String {
+                // The query of [column] over the rows, with [condition] among its conditions.
+                fun query(column: String, condition: String? = null): String {
                     val where = (select.where + listOfNotNull(condition)).takeIf { it.isNotEmpty() }?.joinToString("\n  AND ", "WHERE ")
-                    return predicateQuery((listOf(select.head(column)) + from(select) + listOfNotNull(source?.let(::crossJoin), where)).joinToString("\n"))
+                    return predicateQuery((listOf(select.head(column)) + from(select) + listOfNotNull(where)).joinToString("\n"))
+                }
+                // The ids of the list [list] of each row, listed first and then read out of the list: a subquery in Oracle's
+                // `JSON_TABLE`'s argument, as a path's ids carried in a row are, reads no table beside it (ORA-00904).
+                fun ids(list: String): String {
+                    val (q, u) = alias("q") to alias("u")
+                    return predicateQuery("SELECT ${rowId(u)} FROM (\n${query("$list AS l")}\n) $q\n${crossJoin(idRows("$q.l", u))}")
                 }
                 when (value) {
                     is Value.Node -> nodeIds += query(value.nid)
                     is Value.Relationship -> relationships += query(value.eid)
                     is Value.Path -> {
-                        val e = alias("u")
-                        relationships += query(rowId(e), idRows(value.eids, e))
-                        val n = alias("u")
-                        nodeIds += query(rowId(n), idRows(value.nids, n))
+                        relationships += ids(value.eids)
+                        nodeIds += ids(value.nids)
                     }
                     is Value.Entities -> throw CompilerException(notDeleted(Value.Known.LIST.noun))
                     is Value.Bool -> throw CompilerException(notDeleted(Value.Known.BOOLEAN.noun))
@@ -5309,10 +5317,12 @@ abstract class SqlCypherCompiler(
                             if (!holdsNoEntity(expression, select.scope)) unsupported("A DELETE of a value that may be a node or a relationship without its id")
                             others += query("1", condition = shared(comparable(json(value))) { (v) -> "CASE WHEN $v IS NOT NULL AND NOT ${isJsonNull(v)} THEN 1 END" } + " = 1")
                         } else {
-                            nodeIds += query(idOf(identity, " node"))
-                            relationships += query(idOf(identity, " relationship"))
+                            // The id of a map alone: Oracle's lax path reads a key of each item of a list, so gave a list of one node its id.
+                            fun id(i: String, key: String) = "CASE WHEN ${typeOf(i)} = 'object' THEN ${idOf(i, key)} END"
+                            nodeIds += query(shared(identity) { (i) -> id(i, " node") })
+                            relationships += query(shared(identity) { (i) -> id(i, " relationship") })
                             others += query("1", condition = shared(identity) { (i) ->
-                                "CASE WHEN $i IS NOT NULL AND NOT ${isJsonNull(i)} AND ${idOf(i, " node")} IS NULL AND ${idOf(i, " relationship")} IS NULL THEN 1 END"
+                                "CASE WHEN $i IS NOT NULL AND NOT ${isJsonNull(i)} AND ${id(i, " node")} IS NULL AND ${id(i, " relationship")} IS NULL THEN 1 END"
                             } + " = 1")
                         }
                     }

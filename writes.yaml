@@ -292,7 +292,7 @@ cases:
         rows: []
 
   - name: "DELETE of an expression"
-    description: "DELETE takes an expression, not only a variable: a node or a relationship that is an item of a list, by a parameter's index too, or a key's value of a map, nested or not, is deleted, as Neo4j deletes it (openCypher's TCK, Delete5 [1] to [6]), where each was refused as not compiled yet. DETACH DELETE takes a node's relationships with it, and a DELETE of a node that still has one fails, leaving the graph as it was. A null deletes nothing. A value whose kind only the row tells that is no node, relationship or path, as a property's or an item of a list of values of many kinds, fails the statement as it runs, as Neo4j fails it; one whose kind the statement knows is refused as it compiles (refusals.yaml's \"DELETE of what is no node, relationship or path\")."
+    description: "DELETE takes an expression, not only a variable: a node or a relationship that is an item of a list, by a parameter's index too, or a key's value of a map, nested or not, is deleted, as Neo4j deletes it (openCypher's TCK, Delete5 [1] to [6]), where each was refused as not compiled yet. DETACH DELETE takes a node's relationships with it, and a DELETE of a node that still has one fails, leaving the graph as it was. A null deletes nothing. A value whose kind only the row tells that is no node, relationship or path, as an item of a list of values of many kinds, fails the statement as it runs, as Neo4j fails it; one whose kind the statement knows, a property of a node or a relationship among them, is refused as it compiles (refusals.yaml's \"DELETE of what is no node, relationship or path\")."
     steps:
       - cypher: "CREATE (u:CyWrite {k: 'u'}) CREATE (u)-[:FRIEND {i: 1}]->(:CyWrite {k: 'f1'}) CREATE (u)-[:FRIEND {i: 2}]->(:CyWrite {k: 'f2'}) CREATE (u)-[:FRIEND {i: 3}]->(:CyWrite {k: 'f3'})"
       - note: "A list's item, by a parameter's index, with its relationships."
@@ -330,19 +330,24 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN n.k"
         rows: ["u"]
-      - note: "A null, an item of a list or a property, deletes nothing."
+      - note: "A null, an item of a list, deletes nothing."
         only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) OPTIONAL MATCH (n)-[:NONE]->(x) WITH n, [x] AS l DELETE l[0] RETURN n.k"
         rows: ["u"]
-      - only: [neo4j, sql]
-        cypher: "MATCH (n:CyWrite) DELETE n.missing RETURN n.k"
-        rows: ["u"]
-      - note: "A property that holds an integer, or a list's item that is one, is no node: the statement fails, and writes nothing."
+      - note: "A property of a node is a property value, never a node, even where it is missing: Neo4j refuses it as it plans the statement, and so does the compiler (refusals.yaml's \"DELETE of what is no node, relationship or path\")."
         only: [neo4j, sql]
-        cypher: "MATCH (n:CyWrite) SET n.num = 1 DELETE n.num"
+        cypher: "MATCH (n:CyWrite) DELETE n.missing RETURN n.k"
         error: true
       - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.num = 1 DELETE n.num"
+        error: true
+      - note: "A list's item that is an integer is no node: the statement fails as it runs, and writes nothing."
+        only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) WITH n, [n, 1] AS l DETACH DELETE l[1]"
+        error: true
+      - note: "A list that holds a node is no node, a list of one too."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n, {key: [n]} AS m DETACH DELETE m.key"
         error: true
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN [n.k, n.num]"

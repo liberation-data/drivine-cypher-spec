@@ -87,6 +87,10 @@ class DeleteExpressionTest {
             "MATCH (n) DELETE [n]" to "DELETE takes a node, a relationship or a path, not a list, as in Neo4j.",
             "MATCH (n) WITH collect(n) AS ns DETACH DELETE ns" to "DELETE takes a node, a relationship or a path, not a list, as in Neo4j.",
             "MATCH (n) DELETE n.x > 1" to "DELETE takes a node, a relationship or a path, not a truth value, as in Neo4j.",
+            // Neo4j types a property of a node or a relationship as a property value, even where it is missing or set first.
+            "MATCH (n) DELETE n.x" to "DELETE takes a node, a relationship or a path, not a property value, as in Neo4j.",
+            "MATCH (n) SET n.y = 2 DELETE n.y" to "DELETE takes a node, a relationship or a path, not a property value, as in Neo4j.",
+            "MATCH ()-[r]->() DETACH DELETE r.x" to "DELETE takes a node, a relationship or a path, not a property value, as in Neo4j.",
             "MATCH (n) DELETE toString(n.x)" to "DELETE takes a node, a relationship or a path, not a text, as in Neo4j.",
             "MATCH (n) DELETE date('2024-01-01')" to "DELETE takes a node, a relationship or a path, not a temporal value, as in Neo4j.",
         )) for (compiler in compilers) {
@@ -128,17 +132,22 @@ class DeleteExpressionTest {
     fun `a value whose kind only the row tells that is no node, relationship or path fails the statement, which then writes nothing`() {
         val one = listOf("CREATE (:User {x: 1, l: [1, 2]})")
         for (cypher in listOf(
-            "MATCH (u:User) DELETE u.x",
             "MATCH (u:User) DELETE u.l[0]",
             "MATCH (u:User) DELETE u['x']",
-            "MATCH (u:User) SET u.y = 2 DELETE u.y",
             "MATCH (u:User) WITH u, [u, 1] AS l DETACH DELETE l[1]",
             "MATCH (u:User) WITH u, {a: u, b: 'b'} AS m DELETE m.b",
+            // A list of one node, which Oracle's lax JSON path read the node's id of.
+            "MATCH (u:User) WITH u, {key: [u]} AS m DETACH DELETE m.key",
+            "MATCH (u:User) WITH u, [u, [u]] AS l DETACH DELETE l[1]",
         )) {
             val (given, left) = deleting(one, cypher)
             assertContains(given, "DELETE takes a node, a relationship or a path, and a row gives it a value that is none of them, as in Neo4j.", message = cypher)
             assertEquals("[[1,0]]", left, cypher)
         }
+        // Where one row gives a node and the next an integer, nothing is deleted.
+        val (failed, kept) = deleting(listOf("CREATE (:User {k: 1}), (:User {k: 2})"), "MATCH (u:User) WITH u, [u, 5] AS l DETACH DELETE l[u.k - 1]")
+        assertContains(failed, "a row gives it a value that is none of them")
+        assertEquals("[[2,0]]", kept)
         // A parameter's key, which Neo4j fails only as a row reads it.
         val (given, _) = deleting(one, "MATCH (u:User) DELETE \$m.k", mapOf("m" to mapOf("k" to 1L)))
         assertContains(given, "a row gives it a value that is none of them")
@@ -148,14 +157,21 @@ class DeleteExpressionTest {
     fun `a null deletes nothing`() {
         val one = listOf("CREATE (:User)")
         for (cypher in listOf(
-            "MATCH (u:User) DELETE u.missing RETURN 1",
             "MATCH (u:User) DELETE null RETURN 1",
             "MATCH (u:User) DELETE \$p RETURN 1",
             "MATCH (u:User) WITH [u, null] AS l DELETE l[1] RETURN 1",
             "MATCH (u:User) WITH [u] AS l DELETE l[5] RETURN 1",
+            "MATCH (u:User) WITH [u] AS l DELETE l[-2] RETURN 1",
             "MATCH (u:User) OPTIONAL MATCH (u)-->(v) WITH {k: v} AS m DETACH DELETE m.k RETURN 1",
             "MATCH (u:User) OPTIONAL MATCH (u)-[r]->() WITH [r] AS l DELETE l[0] RETURN 1",
         )) assertEquals("[1] leaving [[1,0]]", deleting(one, cypher, mapOf("p" to null)).let { (g, l) -> "$g leaving $l" }, cypher)
+    }
+
+    @Test
+    fun `each store's DELETE of a path reads its ids out of a list the rows give, not of a subquery in JSON_TABLE's argument`() {
+        // Oracle's JSON_TABLE reads no table beside it from a subquery in its argument, which failed with ORA-00904 "R6"."ITEM".
+        val sql = OracleCypherCompiler("g").compile("MATCH p = (:X)-->()-->() DETACH DELETE p").sql
+        assertFalse(Regex("""JSON_TABLE\(JSON\('\[' \|\| TRIM\(BOTH ',' FROM \(SELECT""").containsMatchIn(sql), sql)
     }
 
     @Test
@@ -165,6 +181,10 @@ class DeleteExpressionTest {
             "MATCH (u:User)-[r]->(v) WITH u, v, {key: r} AS m DELETE m.key, u, v",
             "MATCH (u:User)-[r]->(v) WITH [u, v, r] AS l DELETE l[2], l[0], l[1]",
             "MATCH (u:User)-[r]->(v) WITH u, v, [u, u] AS l DETACH DELETE l[0], l[1], u, v",
+            "MATCH (u:User)-[r]->(v) WITH u, v, [r] AS rels DELETE u, rels[0], v",
+            "MATCH (u:User)-[r]->(v) WITH u, v, [u, v] AS l DETACH DELETE l[-1], u",
+            // A relationship deleted already is deleted again as nothing, as in Neo4j.
+            "MATCH (u:User)-[r]->(v) DELETE r WITH u, v, [r] AS l DELETE l[0], u, v",
         )) assertEquals("[] leaving [[0,0]]", deleting(related, cypher).let { (g, l) -> "$g leaving $l" }, cypher)
     }
 
@@ -177,6 +197,11 @@ class DeleteExpressionTest {
         assertEquals("[[3,2]]", left)
         assertEquals("[] leaving [[1,0]]", deleting(chain, "MATCH p = (:X)-->() DETACH DELETE p").let { (g, l) -> "$g leaving $l" })
         assertEquals("[] leaving [[3,2]]", deleting(chain, "OPTIONAL MATCH p = (:X)-[:NONE]->() DELETE p").let { (g, l) -> "$g leaving $l" })
+        // A path through a node twice, and one of a variable length.
+        val cycle = listOf("CREATE (a:X)-[:R]->(:N)-[:R]->(c:N) CREATE (c)-[:R]->(a)")
+        assertEquals("[] leaving [[0,0]]", deleting(cycle, "MATCH p = (:X)-->()-->()-->() DELETE p").let { (g, l) -> "$g leaving $l" })
+        assertEquals("[] leaving [[0,0]]", deleting(cycle, "MATCH p = (:X)-[*2]->() DETACH DELETE p").let { (g, l) -> "$g leaving $l" })
+        assertContains(deleting(cycle, "MATCH p = (:X)-[*2]->() DELETE p").first, "A node is deleted that still has relationships")
         // A path of one node, and one carried past a write.
         assertEquals("[] leaving [[2,1]]", deleting(chain, "MATCH p = (:X) DETACH DELETE p").let { (g, l) -> "$g leaving $l" })
         assertEquals("[] leaving [[0,0]]", deleting(chain, "MATCH p = (x:X)-->()-->() SET x.k = 1 WITH p DELETE p").let { (g, l) -> "$g leaving $l" })
@@ -195,6 +220,20 @@ class DeleteExpressionTest {
             assertEquals("[]", given, cypher)
             assertTrue(left.endsWith(",0]]"), "$cypher left $left")
         }
+    }
+
+    @Test
+    fun `a DELETE of an expression that gives a node, a CASE, startNode(), an item of a list written or made, is no refusal`() {
+        val related = listOf("CREATE (:User {k: 1})-[:R]->(:V)")
+        for (cypher in listOf(
+            "MATCH (n:User), (m:V) DETACH DELETE CASE WHEN n.k = 1 THEN n ELSE m END",
+            "MATCH (n:User) DETACH DELETE CASE WHEN true THEN n ELSE null END",
+            "MATCH ()-[r]->() DETACH DELETE startNode(r)",
+            "MATCH (n:User) DETACH DELETE [n][0]",
+            "MATCH (n:User) DETACH DELETE [x IN [n] | x][0]",
+            "MATCH (n) WITH collect(n) AS ns UNWIND ns AS x WITH x WHERE x.k = 1 DETACH DELETE x",
+            "MATCH (n:User) WITH [n] AS l FOREACH (i IN [0] | DETACH DELETE l[i])",
+        )) assertEquals("[] leaving [[1,0]]", deleting(related, cypher).let { (g, l) -> "$g leaving $l" }, cypher)
     }
 
     @Test
