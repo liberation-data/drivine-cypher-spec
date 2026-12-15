@@ -91,6 +91,9 @@ class IsoTemporalTextTest {
             Triple("date", "+2015-07-21", "2015-07-21"),
             // A year of four digits or fewer written with more, which the extended form refuses.
             Triple("date", "+02015-07-21", "2015-07-21"),
+            // Either side of the year the extended form reads past four digits: 9999 padded is read here, and -10000 padded there.
+            Triple("date", "+09999-12-31", "9999-12-31"),
+            Triple("date", "-010000-01-01", "-10000-01-01"),
             Triple("datetime", "-00044-03-15T12:00Z", "-0044-03-15T12:00:00Z"),
             Triple("date", "-44-3-15", "-0044-03-15"),
             Triple("date", "+12345-W01-1", "+12345-01-01"),
@@ -166,6 +169,8 @@ class IsoTemporalTextTest {
             Triple("date", "20150721T2140", "'20150721T2140' is no date."),
             Triple("localtime", "2140Z", "'2140Z' is no localtime."),
             Triple("datetime", "2015-07-21+01:00", "'2015-07-21+01:00' is no datetime."),
+            // A year padded to ten digits, past the nine Neo4j reads.
+            Triple("date", "+0000002015-07-21", "'+0000002015-07-21' is no date."),
             // A named zone, as before (#255).
             Triple("datetime", "2015-07-21T21:40:32.142+02:00[Europe/Stockholm]", "'2015-07-21T21:40:32.142+02:00[Europe/Stockholm]' is no datetime."),
             Triple("datetime", "2015-07-21T21:40:32.142-04[America/New_York]", "'2015-07-21T21:40:32.142-04[America/New_York]' is no datetime."),

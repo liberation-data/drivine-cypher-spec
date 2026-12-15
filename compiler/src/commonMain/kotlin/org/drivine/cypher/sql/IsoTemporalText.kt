@@ -9,7 +9,8 @@ import org.drivine.cypher.time.CommonTime.TemporalException
  * A temporal text in the other forms Neo4j reads, written again in the extended form [Temporals.canonical] reads
  * (drivine-cypher-spec#737): ISO 8601's basic form (`20150721`, `214032.142`), a year and month (`2015-07`), a year
  * alone (`2015`), a week date (`2015-W30-2`), an ordinal date (`2015-202`), a quarter date (`2015-Q3-21`), a time of an
- * hour alone (`21`), an offset of hours alone (`-02`), and a duration in the alternative form (`P2012-02-02T14:37:21.545`).
+ * hour alone (`21`), an offset of hours alone (`-02`), a comma before a second's fraction (`21:40:32,5`), a year signed or padded
+ * past four digits (`+02015-07-21`), and a duration in the alternative form (`P2012-02-02T14:37:21.545`).
  * Each kind is read by its own grammar, as Neo4j reads it (`DateValue.DATE_PATTERN`, `LocalTimeValue.TIME_PATTERN`,
  * `TimeValue.TIME_PATTERN`, `DurationValue.DATE_BASED_PATTERN`): `localtime('2015')` is 20:15, and `date('2015')` the first
  * of January. Its fields are worked out here, a week date or an ordinal day as the calendar date it is, and the checks the
