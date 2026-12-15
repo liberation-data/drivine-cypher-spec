@@ -469,7 +469,7 @@ class DeleteExpressionTest {
     }
 
     @Test
-    fun `a DELETE of a value that calls rand() or randomUUID() is refused as not compiled yet`() {
+    fun `a DELETE of a value that calls rand(), randomUUID() or a clock is refused as not compiled yet`() {
         // Each read of the value worked it out anew: [b, r] gave its node's ids and its relationship's each their own index, so
         // deleted neither or, with DETACH, both; and a plain DELETE tested one node for relationships and deleted another,
         // relationships and all, or none.
@@ -486,8 +486,15 @@ class DeleteExpressionTest {
             "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[COUNT { MATCH (x:User) WHERE rand() < 0.5 }]",
             "MATCH (u:User) WITH collect(u) AS l DETACH DELETE l[CASE WHEN EXISTS { MATCH (x) WHERE rand() < 0.5 } THEN 0 END]",
             "MATCH (u:User) WITH collect(u) AS l DETACH DELETE l[size([(x)-->(y {k: toInteger(rand() * 2)}) | y])]",
+            // A clock, which Postgres reads again in each statement the DELETE runs: its node's ids and its relationship's could
+            // each be read at another microsecond.
+            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[datetime().microsecond % 2]",
+            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[toInteger(timestamp()) % 2]",
+            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[date().day % 2]",
+            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[localtime.statement().nanosecond % 2]",
+            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[COUNT { MATCH (x:User) WHERE datetime.realtime().microsecond < 500000 }]",
         )) for (compiler in compilers) assertEquals(
-            "A DELETE of a value that calls rand() or randomUUID() is Cypher, and is not compiled to SQL yet.",
+            "A DELETE of a value that calls rand(), randomUUID() or a clock is Cypher, and is not compiled to SQL yet.",
             assertThrows<CompilerException> { compiler.compile(cypher) }.message, "${compiler::class.simpleName}: $cypher",
         )
         // Made first in a WITH, it is one value for the row, and one node is deleted.
@@ -497,6 +504,11 @@ class DeleteExpressionTest {
             assertEquals("[]", given)
             assertContains(setOf("[[2,0]]", "[[2,1]]"), left)
         }
+        // And so is a clock, and a temporal built of arguments, which reads none.
+        for (cypher in listOf(
+            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l, datetime().microsecond % 2 AS i DETACH DELETE l[i]",
+            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[date('2026-12-15').day % 2]",
+        )) for (compiler in compilers) compiler.compile(cypher)
     }
 
     @Test
