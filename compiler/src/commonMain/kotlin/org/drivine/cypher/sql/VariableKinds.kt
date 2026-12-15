@@ -289,6 +289,120 @@ internal class VariableKinds(
 
     companion object {
         /**
+         * Each variable [query] names, in its patterns and its expressions, a subquery's within among them, whether it binds it
+         * anew or not, but a comprehension's, a quantifier's or `reduce()`'s variable where they bind it: as much as Neo4j may
+         * read from outside it. It reads a variable a clause within binds, `UNWIND [1] AS a RETURN a`, as the one outside.
+         * [scoped], of a `CALL { … }` within only what it imports ([imports]), as a name it doesn't import is a new variable
+         * in it: what the SQL step reads from outside, which binds only those.
+         */
+        internal fun namedIn(query: Query, scoped: Boolean = false): Set<String> {
+            val names = LinkedHashSet<String>()
+            fun expression(expression: Expression, bound: Set<String> = emptySet()) {
+                fun name(name: String) { if (name !in bound) names += name }
+                when (expression) {
+                    is Expression.Variable -> name(expression.name)
+                    is Expression.MapProjection -> {
+                        name(expression.variable)
+                        expression.elements.forEach { if (it is Expression.MapProjection.Element.Variable) name(it.name) }
+                    }
+                    is Expression.PatternPredicate -> named(expression.pattern).forEach(::name)
+                    // What its pattern names it binds anew, as at the top of a write's properties (drivine4j#814); its WHERE and projection are read below.
+                    is Expression.PatternComprehension -> {}
+                    is Expression.Exists -> expression.patterns.forEach { named(it).forEach(::name) }
+                    is Expression.Subquery -> namedIn(expression.query, scoped).forEach(::name)
+                    is Expression.ListComprehension -> {
+                        expression(expression.list, bound)
+                        listOfNotNull(expression.where, expression.projection).forEach { expression(it, bound + expression.variable) }
+                        return
+                    }
+                    is Expression.Quantifier -> {
+                        expression(expression.list, bound)
+                        expression.where?.let { expression(it, bound + expression.variable) }
+                        return
+                    }
+                    is Expression.Reduce -> {
+                        expression(expression.initial, bound)
+                        expression(expression.list, bound)
+                        expression(expression.expression, bound + expression.accumulator + expression.variable)
+                        return
+                    }
+                    else -> {}
+                }
+                parts(expression).forEach { expression(it, bound) }
+            }
+            fun pattern(pattern: Pattern) {
+                names += named(pattern)
+                pattern.nodes.forEach { node -> node.properties?.let(::expression) }
+                pattern.relationships.forEach { relationship -> relationship.properties?.let(::expression) }
+                // A quantified path pattern's own pattern and its WHERE.
+                pattern.relationships.forEach { relationship -> relationship.group?.let { group -> pattern(group.pattern); group.where?.let(::expression) } }
+            }
+            fun projection(projection: Projection) {
+                projection.items.forEach { expression(it.expression) }
+                projection.orderBy.forEach { expression(it.expression) }
+                listOfNotNull(projection.skip, projection.limit).forEach(::expression)
+            }
+            fun clauses(clauses: List<Clause>) {
+                clauses.forEach { clause ->
+                    when (clause) {
+                        is Clause.Match -> { clause.patterns.forEach(::pattern); clause.where?.let(::expression) }
+                        is Clause.Unwind -> expression(clause.list)
+                        is Clause.With -> { projection(clause.projection); clause.where?.let(::expression) }
+                        is Clause.Return -> projection(clause.projection)
+                        is Clause.Create -> clause.patterns.forEach(::pattern)
+                        is Clause.Merge -> { pattern(clause.pattern); (clause.onCreate + clause.onMatch).mapNotNull { setValue(it) }.forEach(::expression) }
+                        is Clause.Set -> clause.items.mapNotNull { setValue(it) }.forEach(::expression)
+                        is Clause.Remove -> {}
+                        is Clause.Delete -> clause.expressions.forEach(::expression)
+                        is Clause.VectorSearch -> { expression(clause.k); expression(clause.vector); clause.where?.let(::expression) }
+                        is Clause.Foreach -> { expression(clause.list); clauses(clause.clauses) }
+                        is Clause.Call -> {
+                            val within = clause.imports.orEmpty() + namedIn(clause.query, scoped)
+                            // A call whose importing WITH imports as no WITH may is refused when it is compiled; here it imports nothing.
+                            names += if (!scoped) within else try { imports(clause, clause.query.clauses, within) } catch (_: CompilerException) { emptySet() }
+                        }
+                    }
+                }
+            }
+            clauses(query.clauses)
+            query.unions.forEach { clauses(it.clauses) }
+            return names
+        }
+
+        /** The variables [pattern] names, its nodes' and its relationships', in the order written. */
+        private fun named(pattern: Pattern) =
+            pattern.nodes.indices.flatMap { i -> listOfNotNull(pattern.nodes[i].variable, pattern.relationships.getOrNull(i)?.variable) }
+
+        /** The expressions directly within [expression], but those of a pattern or a subquery's query. */
+        internal fun parts(expression: Expression): List<Expression> = when (expression) {
+            is Expression.Literal, is Expression.Parameter, is Expression.Variable, Expression.CountStar, is Expression.PatternPredicate, is Expression.Subquery -> emptyList()
+            is Expression.Property -> listOf(expression.subject)
+            is Expression.HasLabels -> listOf(expression.subject)
+            is Expression.ListLiteral -> expression.items
+            is Expression.MapLiteral -> expression.entries.map { it.second }
+            is Expression.MapProjection -> expression.elements.mapNotNull { (it as? Expression.MapProjection.Element.Entry)?.value }
+            is Expression.Binary -> listOf(expression.left, expression.right)
+            is Expression.Unary -> listOf(expression.operand)
+            is Expression.Index -> listOf(expression.subject, expression.index)
+            is Expression.Slice -> listOfNotNull(expression.subject, expression.from, expression.to)
+            is Expression.Function -> expression.arguments
+            is Expression.Case -> listOfNotNull(expression.subject, expression.otherwise) + expression.alternatives.flatMap { listOf(it.first, it.second) }
+            is Expression.ListComprehension -> listOfNotNull(expression.list, expression.where, expression.projection)
+            is Expression.Quantifier -> listOfNotNull(expression.list, expression.where)
+            is Expression.Reduce -> listOf(expression.initial, expression.list, expression.expression)
+            is Expression.PatternComprehension -> listOfNotNull(expression.where, expression.projection)
+            is Expression.Exists -> listOfNotNull(expression.where)
+        }
+
+        /** A `SET` item's value, or none for one that sets labels. */
+        private fun setValue(item: SetItem): Expression? = when (item) {
+            is SetItem.Property -> item.value
+            is SetItem.Replace -> item.value
+            is SetItem.Add -> item.value
+            is SetItem.Labels -> null
+        }
+
+        /**
          * The refusal of [function], a function of numbers, of a value Neo4j types as [noun] when it plans the statement: `abs()
          * takes a number, not a text, as in Neo4j.` (liberation-data/drivine-cypher-spec#607, #632).
          */
@@ -771,81 +885,6 @@ internal class VariableKinds(
     }
 
     /**
-     * Each variable [query] names, in its patterns and its expressions, a subquery's within among them, whether it binds it
-     * anew or not, but a comprehension's, a quantifier's or `reduce()`'s variable where they bind it: as much as Neo4j may
-     * read from outside it. It reads a variable a clause within binds, `UNWIND [1] AS a RETURN a`, as the one outside.
-     */
-    private fun namedIn(query: Query): Set<String> {
-        val names = LinkedHashSet<String>()
-        fun expression(expression: Expression, bound: Set<String> = emptySet()) {
-            fun name(name: String) { if (name !in bound) names += name }
-            when (expression) {
-                is Expression.Variable -> name(expression.name)
-                is Expression.MapProjection -> {
-                    name(expression.variable)
-                    expression.elements.forEach { if (it is Expression.MapProjection.Element.Variable) name(it.name) }
-                }
-                is Expression.PatternPredicate -> named(expression.pattern).forEach(::name)
-                // What its pattern names it binds anew, as at the top of a write's properties (drivine4j#814); its WHERE and projection are read below.
-                is Expression.PatternComprehension -> {}
-                is Expression.Exists -> expression.patterns.forEach { named(it).forEach(::name) }
-                is Expression.Subquery -> namedIn(expression.query).forEach(::name)
-                is Expression.ListComprehension -> {
-                    expression(expression.list, bound)
-                    listOfNotNull(expression.where, expression.projection).forEach { expression(it, bound + expression.variable) }
-                    return
-                }
-                is Expression.Quantifier -> {
-                    expression(expression.list, bound)
-                    expression.where?.let { expression(it, bound + expression.variable) }
-                    return
-                }
-                is Expression.Reduce -> {
-                    expression(expression.initial, bound)
-                    expression(expression.list, bound)
-                    expression(expression.expression, bound + expression.accumulator + expression.variable)
-                    return
-                }
-                else -> {}
-            }
-            parts(expression).forEach { expression(it, bound) }
-        }
-        fun pattern(pattern: Pattern) {
-            names += named(pattern)
-            pattern.nodes.forEach { node -> node.properties?.let(::expression) }
-            pattern.relationships.forEach { relationship -> relationship.properties?.let(::expression) }
-            // A quantified path pattern's own pattern and its WHERE.
-            pattern.relationships.forEach { relationship -> relationship.group?.let { group -> pattern(group.pattern); group.where?.let(::expression) } }
-        }
-        fun projection(projection: Projection) {
-            projection.items.forEach { expression(it.expression) }
-            projection.orderBy.forEach { expression(it.expression) }
-            listOfNotNull(projection.skip, projection.limit).forEach(::expression)
-        }
-        fun clauses(clauses: List<Clause>) {
-            clauses.forEach { clause ->
-                when (clause) {
-                    is Clause.Match -> { clause.patterns.forEach(::pattern); clause.where?.let(::expression) }
-                    is Clause.Unwind -> expression(clause.list)
-                    is Clause.With -> { projection(clause.projection); clause.where?.let(::expression) }
-                    is Clause.Return -> projection(clause.projection)
-                    is Clause.Create -> clause.patterns.forEach(::pattern)
-                    is Clause.Merge -> { pattern(clause.pattern); (clause.onCreate + clause.onMatch).mapNotNull { setValue(it) }.forEach(::expression) }
-                    is Clause.Set -> clause.items.mapNotNull { setValue(it) }.forEach(::expression)
-                    is Clause.Remove -> {}
-                    is Clause.Delete -> clause.expressions.forEach(::expression)
-                    is Clause.VectorSearch -> { expression(clause.k); expression(clause.vector); clause.where?.let(::expression) }
-                    is Clause.Foreach -> { expression(clause.list); clauses(clause.clauses) }
-                    is Clause.Call -> { names += clause.imports.orEmpty(); names += namedIn(clause.query) }
-                }
-            }
-        }
-        clauses(query.clauses)
-        query.unions.forEach { clauses(it.clauses) }
-        return names
-    }
-
-    /**
      * Refuses a pattern in [properties], a property of a node a `CREATE` or a `MERGE` makes with no relationship, that names
      * a variable bound before it, of [before] or a comprehension's within, as Neo4j refuses it (its 42N59, which reads such a
      * pattern as declaring the variable again): `MATCH (n) CREATE (m {f: NOT (n)-->()})`, and a pattern comprehension's
@@ -887,14 +926,6 @@ internal class VariableKinds(
     }
 
     private fun subquery(expression: Expression) = expression is Expression.Exists || expression is Expression.Subquery
-
-    /** A `SET` item's value, or none for one that sets labels. */
-    private fun setValue(item: SetItem): Expression? = when (item) {
-        is SetItem.Property -> item.value
-        is SetItem.Replace -> item.value
-        is SetItem.Add -> item.value
-        is SetItem.Labels -> null
-    }
 
     /**
      * A `SET` item's value, over [scope]: a pattern is no value to set, as Neo4j refuses it (see [valued]); nor is a node, a
@@ -1100,10 +1131,6 @@ internal class VariableKinds(
     private fun undefined(variable: String) =
         CompilerException("$variable is not defined: a pattern used as an expression binds no new variable, as in Neo4j. Bind it in a MATCH, or test the pattern with EXISTS { … }.")
 
-    /** The variables [pattern] names, its nodes' and its relationships', in the order written. */
-    private fun named(pattern: Pattern) =
-        pattern.nodes.indices.flatMap { i -> listOfNotNull(pattern.nodes[i].variable, pattern.relationships.getOrNull(i)?.variable) }
-
     /**
      * Each pattern within [expression], to [visit]: a pattern used as a condition, and a pattern comprehension's
      * (`comprehension`), each with the names bound within [expression] around it (`inner`), from [bound]: a comprehension's or
@@ -1140,27 +1167,6 @@ internal class VariableKinds(
 
     /** Whether [expression], or any expression within it, a comprehension's and a subquery's `WHERE` among them, is one [test] takes. */
     private fun holds(expression: Expression, test: (Expression) -> Boolean): Boolean = test(expression) || parts(expression).any { holds(it, test) }
-
-    /** The expressions directly within [expression], but those of a pattern or a subquery's query. */
-    private fun parts(expression: Expression): List<Expression> = when (expression) {
-        is Expression.Literal, is Expression.Parameter, is Expression.Variable, Expression.CountStar, is Expression.PatternPredicate, is Expression.Subquery -> emptyList()
-        is Expression.Property -> listOf(expression.subject)
-        is Expression.HasLabels -> listOf(expression.subject)
-        is Expression.ListLiteral -> expression.items
-        is Expression.MapLiteral -> expression.entries.map { it.second }
-        is Expression.MapProjection -> expression.elements.mapNotNull { (it as? Expression.MapProjection.Element.Entry)?.value }
-        is Expression.Binary -> listOf(expression.left, expression.right)
-        is Expression.Unary -> listOf(expression.operand)
-        is Expression.Index -> listOf(expression.subject, expression.index)
-        is Expression.Slice -> listOfNotNull(expression.subject, expression.from, expression.to)
-        is Expression.Function -> expression.arguments
-        is Expression.Case -> listOfNotNull(expression.subject, expression.otherwise) + expression.alternatives.flatMap { listOf(it.first, it.second) }
-        is Expression.ListComprehension -> listOfNotNull(expression.list, expression.where, expression.projection)
-        is Expression.Quantifier -> listOfNotNull(expression.list, expression.where)
-        is Expression.Reduce -> listOf(expression.initial, expression.list, expression.expression)
-        is Expression.PatternComprehension -> listOfNotNull(expression.where, expression.projection)
-        is Expression.Exists -> listOfNotNull(expression.where)
-    }
 
     /**
      * Refuses a pattern used as a value in [expression], an item of a `WITH` or a `RETURN`, an order term, an `UNWIND`'s or a

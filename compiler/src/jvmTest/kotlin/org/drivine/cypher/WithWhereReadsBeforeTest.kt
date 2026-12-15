@@ -6,6 +6,7 @@ import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * drivine-cypher-spec#729: the `WHERE` of a `WITH` that neither groups nor is `DISTINCT` reads a variable bound before the
@@ -167,6 +168,42 @@ class WithWhereReadsBeforeTest {
         // As it compiled before: the same SQL as where no x is bound before the WITH.
         val cypher = "UNWIND [1, 2] AS x MATCH (c) WITH c WHERE any(x IN c.l WHERE x > 1) RETURN c"
         val none = "UNWIND [1, 2] AS y MATCH (c) WITH c WHERE any(x IN c.l WHERE x > 1) RETURN c"
+        compilers.forEach { compiler ->
+            assertEquals(compiler.compile(none).sql, compiler.compile(cypher).sql, "${compiler::class.simpleName}: $cypher")
+        }
+    }
+
+    @Test
+    fun `a COUNT or an EXISTS with clauses of its own in the WHERE reads what the WITH drops (#732)`() {
+        // a -> b -> c; d alone. Each row's p is read within the subquery, as Neo4j reads it.
+        val graph = "CREATE (:P {name: 'a'})-[:R]->(:P {name: 'b'})-[:R]->(:P {name: 'c'}), (:P {name: 'd'})"
+        mapOf(
+            "MATCH (p:P) WITH p.name AS n WHERE EXISTS { MATCH (x:P) WHERE x.name > p.name WITH x RETURN x.name AS m } RETURN n" to "\"a\", \"b\", \"c\"",
+            "MATCH (p:P) WITH p.name AS n WHERE COUNT { MATCH (x:P) WHERE x.name > p.name RETURN x } = 1 RETURN n" to "\"c\"",
+            // Within a comprehension's WHERE, and a subquery's subquery.
+            "MATCH (p:P) WITH p.name AS n WHERE any(k IN [1] WHERE COUNT { MATCH (x:P) WHERE x.name > p.name RETURN x } = k) RETURN n" to "\"c\"",
+            "MATCH (p:P) WITH p.name AS n WHERE EXISTS { MATCH (x:P) WHERE COUNT { MATCH (y:P) WHERE y.name > p.name RETURN y } = 2 RETURN x } RETURN n" to "\"b\"",
+            // A CALL within that imports it, by * or by a WITH of its own, in a pattern too.
+            "MATCH (p:P) WITH p.name AS n WHERE EXISTS { CALL (*) { MATCH (x:P) WHERE x.name < p.name RETURN x } RETURN x } RETURN n" to "\"b\", \"c\", \"d\"",
+            "MATCH (p:P) WITH p.name AS n WHERE EXISTS { CALL { WITH p MATCH (p)-->(x) RETURN x } RETURN x } RETURN n" to "\"a\", \"b\"",
+        ).forEach { (cypher, names) -> assertEquals(names, rows(graph, cypher), cypher) }
+        // A pattern naming it is still refused, in the subquery or in a CALL whose brackets import it (drivine4j#504).
+        listOf(
+            "MATCH (p:P) WITH p.name AS n WHERE COUNT { MATCH (p)-->(x) RETURN x } = 1 RETURN n",
+            "MATCH (p:P) WITH p.name AS n WHERE EXISTS { CALL (p) { MATCH (p)-->(x) RETURN x } RETURN x } RETURN n",
+        ).forEach { cypher ->
+            compilers.forEach { compiler ->
+                val refused = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message!!
+                assertTrue(refused.startsWith("p is not defined"), "$cypher: $refused")
+            }
+        }
+    }
+
+    @Test
+    fun `a name a CALL within a subquery binds anew is no variable before the WITH that it reads (#732)`() {
+        // CALL () imports nothing, so its p is its own: the same SQL as where no p is bound before the WITH, as it compiled before.
+        val cypher = "MATCH (p:P), (q:P) WITH q WHERE EXISTS { CALL () { MATCH (p:P) RETURN p.name AS m } RETURN m } RETURN q"
+        val none = "MATCH (o:P), (q:P) WITH q WHERE EXISTS { CALL () { MATCH (p:P) RETURN p.name AS m } RETURN m } RETURN q"
         compilers.forEach { compiler ->
             assertEquals(compiler.compile(none).sql, compiler.compile(cypher).sql, "${compiler::class.simpleName}: $cypher")
         }
