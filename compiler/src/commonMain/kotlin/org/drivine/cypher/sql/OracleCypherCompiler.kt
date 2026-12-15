@@ -3093,6 +3093,9 @@ class OracleCypherCompiler(
     /** Oracle's recursive queries read nothing of the row they are in. */
     override val walksReadRow = false
 
+    /** Oracle's row-limiting clause (`OFFSET … ROWS FETCH NEXT … ROWS ONLY`) forbids a subquery (ORA-62550), which a SKIP or LIMIT of an expression reads JSON through, so one is refused. */
+    override val rowLimitTakesExpression = false
+
     /**
      * A recursive query from each node that meets the seed, each row carrying the node it started from, and the lists of the
      * ids of the nodes it reached and the relationships it took, in the form [idsAsJson] says.

@@ -650,15 +650,17 @@ class CompilerRefusalTest {
                 "MATCH (a) MATCH p = (a)-->() RETURN nodes(p)",
                 "MATCH ()-[r*]->() RETURN size(r)",
                 "MATCH (a) WITH collect(a) AS ns UNWIND ns AS n MATCH (n)-->(m) RETURN m",
+                // A relationship bound before its pattern, which Neo4j matches as that relationship (drivine4j#427).
+                "MATCH ()-[r]->() WITH r MATCH ()-[r]->() RETURN r",
+                "MATCH (a)-[r]->() RETURN EXISTS { (a)-[r]->() } AS e",
                 // A quantified path pattern's group in a subquery's WITH naming what a WITH before dropped already (#681).
                 "MATCH (p) WITH DISTINCT p AS q WHERE EXISTS { MATCH (q)-->(m) WITH m WHERE EXISTS { (m) ((p)-->(b))+ () } RETURN m } RETURN q",
                 "MATCH (p) WITH p AS q, count(*) AS c WHERE EXISTS { MATCH (q)-->(m) WITH m WHERE EXISTS { (m) ((p)-->(b))+ () } RETURN m } RETURN q",
             ).forEach { compiler().compile(it) }
-            // Neo4j takes these too, and the compiler refuses them for what it does not compile yet, as before. So it refuses a
-            // relationship bound before a CREATE or a MERGE that makes it again, as the spec has it, which Neo4j refuses as bound already.
+            // Neo4j takes these too, and the compiler refuses them for what it does not compile yet, as before: a list of
+            // relationships bound before a variable-length one. So it refuses a relationship bound before a CREATE or a MERGE that
+            // makes it again, as the spec has it, which Neo4j refuses as bound already.
             listOf(
-                "MATCH ()-[r]->() WITH r MATCH ()-[r]->() RETURN r" to "A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet.",
-                "MATCH (a)-[r]->() RETURN EXISTS { (a)-[r]->() } AS e" to "A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet.",
                 // A variable-length one's too, a list of relationships that Neo4j walks as it is (drivine4j#427).
                 "MATCH (a)-[r*]->() WITH r MATCH ()-[r*]->() RETURN r" to "A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet.",
                 "WITH [] AS r MATCH ()-[r*]-() RETURN r" to "A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet.",

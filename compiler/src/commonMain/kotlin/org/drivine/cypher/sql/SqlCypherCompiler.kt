@@ -2310,6 +2310,14 @@ abstract class SqlCypherCompiler(
     protected abstract fun page(skip: String?, limit: String?): List<String>
 
     /**
+     * Whether the store's `OFFSET`/`LIMIT` ([page]) takes a value worked out from an expression, not only a written whole
+     * number or a bound parameter: true but for Oracle, whose row-limiting clause forbids a subquery (ORA-62550), which the
+     * value a `SKIP` or a `LIMIT` of an expression reads JSON through. A `SKIP` or `LIMIT` of an expression is refused on a
+     * store that answers false ([count]), as Neo4j, Postgres and SQLite take it.
+     */
+    protected open val rowLimitTakesExpression = true
+
+    /**
      * Told, as a statement starts to compile, the most ids one of its lists of ids may hold ([mostIds]), null where a walk of
      * it has no bound: a store whose list has a limit holds them so that it fits (see Oracle's). By default, a list has none.
      */
@@ -3835,7 +3843,11 @@ abstract class SqlCypherCompiler(
                     }
                     return@forEachIndexed
                 }
-                if (relationship.variable != null && select.scope[relationship.variable] != null) unsupported("A relationship variable bound before its pattern")
+                relationship.variable?.let { select.scope[it] }?.let { existing ->
+                    deferred.remove(i + 1)?.let(select::source)
+                    hops += boundRelationship(select, relationship, existing, bound[i].nid, bound[i + 1].nid)
+                    return@forEachIndexed
+                }
                 val name = alias("e")
                 val from = bound[i].nid
                 val to = bound[i + 1].nid
@@ -3878,6 +3890,29 @@ abstract class SqlCypherCompiler(
                 val eids = mine.map { if (it.many) it.eids else ids(it.eids) }.let { if (it.isEmpty()) noIds else joinIds(it) }
                 select.bind(variable, Value.Path(nids, eids))
             }
+        }
+
+        /**
+         * A relationship of a pattern whose variable is bound already, [existing], before the pattern or earlier in it, as Neo4j
+         * matches it: that relationship, read as it is bound, as a node bound before is, its type, its direction and its properties
+         * conditions on it, from the node [from] to the node [to]. An end bound before must be the relationship's, and one not
+         * bound is bound by the condition to it; undirected, either way, so both rows where both fit, one for a relationship from
+         * a node to itself. A null one, as an `OPTIONAL MATCH` before may bind, matches nothing, and an `OPTIONAL MATCH` it does
+         * not fit keeps its row, its other variables null. It is still a relationship of the pattern's, so no other relationship
+         * of it is the same one, as in Neo4j: `(a)-[r]->()-[r]->(a)` matches nothing (drivine4j#427).
+         */
+        private fun boundRelationship(select: Select, relationship: RelationshipPattern, existing: Value, from: String, to: String): Hop {
+            val value = existing as? Value.Relationship ?: throw CompilerException("${relationship.variable} is not a relationship, and is used as one in a pattern.")
+            anchor(select, from)
+            anchor(select, to)
+            select.where += when (relationship.direction) {
+                RelationshipPattern.Direction.OUTGOING -> "${value.src} = $from AND ${value.dst} = $to"
+                RelationshipPattern.Direction.INCOMING -> "${value.dst} = $from AND ${value.src} = $to"
+                RelationshipPattern.Direction.EITHER -> "((${value.src} = $from AND ${value.dst} = $to) OR (${value.dst} = $from AND ${value.src} = $to))"
+            }
+            types(value.type, relationship.types)?.let { select.where += it }
+            relationship.properties?.let { select.where += patternCondition(select) { propertiesMatch(value.props, it, select.scope) } }
+            return Hop(value.eid, false, relationship.types, ids(to))
         }
 
         /**
@@ -4735,8 +4770,8 @@ abstract class SqlCypherCompiler(
             pattern.relationships.forEachIndexed { i, relationship ->
                 if (relationship.group != null) unsupported("A quantified path pattern in CREATE or MERGE")
                 if (relationship.range != null) unsupported("A variable-length relationship in CREATE or MERGE")
-                val type = relationship.types.singleOrNull() ?: throw CompilerException("A relationship that CREATE or MERGE makes has one type.")
                 if (relationship.variable != null && relationship.variable in kinds) unsupported("A relationship variable bound before its pattern")
+                val type = relationship.types.singleOrNull() ?: throw CompilerException("A relationship that CREATE or MERGE makes has one type.")
                 val (src, dst) = when (relationship.direction) {
                     RelationshipPattern.Direction.OUTGOING -> ids[i] to ids[i + 1]
                     RelationshipPattern.Direction.INCOMING -> ids[i + 1] to ids[i]
@@ -5535,7 +5570,7 @@ abstract class SqlCypherCompiler(
             val kindTests = mutableListOf<String>()
             fun <T> tested(body: () -> T): T = if (!guardable(select)) body() else gathered(body).let { (value, tests) -> kindTests += tests; value }
             val compiled = countingBeside(select) { items.map { item ->
-                item.name to tested { aggregating(item.expression) { item(item.expression, select) } }.let { value ->
+                item.name to tested { aggregating(item.expression) { (if (final) null else coalescedEntity(item.expression, select.scope)) ?: item(item.expression, select) } }.let { value ->
                     // Typed as Neo4j types what it is bound to, for a truth value written beside it ([plannedAsAny]).
                     if (value !is Value.Json) value
                     else regroupedTypes[item.name]?.takeIf { !item.name.startsWith("#") }?.let { (planned, itemsPlanned) -> value.copy(planned = planned, itemsPlanned = itemsPlanned) }
@@ -6172,7 +6207,8 @@ abstract class SqlCypherCompiler(
             // A value that may be NaN, equal to nothing, is kept apart for each row, as before: by its text it would be one.
             var nan = false
             fun valueOf(expression: Expression) = unshared { expression(expression, select.scope) } as? Value.Json
-            fun keyed(expression: Expression) = valueOf(expression)?.let { value ->
+            // A coalesce of nodes or of relationships is one ([coalescedEntity]), grouped by its columns as a node is.
+            fun keyed(expression: Expression) = coalescedEntity(expression, select.scope) == null && valueOf(expression)?.let { value ->
                 if (mayBeFloat(value) && bareNaN(value.sql) != null) nan = true
                 value.groupedByValue()
             } == true
@@ -6940,8 +6976,12 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * A `SKIP` or `LIMIT`: a whole number of 0 or more, written or bound to a parameter. Neo4j refuses any other, a float
-         * such as 2.0 among them, so one is refused here rather than taken as it was, as no limit or the whole of a float (#420).
+         * A `SKIP` or `LIMIT`: a whole number of 0 or more, written, bound to a parameter, or worked out once from a
+         * deterministic, variable-free, non-aggregate expression ([fixedCount]) that Neo4j evaluates before the rows,
+         * compiled into the `OFFSET`/`LIMIT`. A written or bound value of any other whole-number form, a float such as 2.0
+         * among them, is refused rather than taken as it was, as no limit or the whole of a float (#420), as Neo4j refuses
+         * it; so is an expression whose value is a float or another non-integer. An expression that reads a variable or
+         * aggregates is refused as the semantic error it is, and a non-deterministic one is left uncompiled (drivine-cypher-spec#749).
          */
         private fun count(expression: Expression): String = when (expression) {
             is Expression.Literal -> when (val value = expression.value) {
@@ -6949,12 +6989,12 @@ abstract class SqlCypherCompiler(
                 is Long -> value.takeIf { it >= 0 }?.toString() ?: throw CompilerException("SKIP and LIMIT take a whole number of 0 or more, not $value, as in Neo4j.")
                 else -> throw CompilerException("SKIP and LIMIT take a whole number, not ${org.drivine.cypher.text.JavaText.of(value)}.")
             }
-            // `-1` is a negated number.
-            is Expression.Unary -> {
-                val negated = known(expression)?.takeIf { it is Number } ?: unsupported("SKIP or LIMIT of an expression")
+            // `-1` is a negated number; a negation of anything else is worked out as any other value is ([compiledCount]).
+            is Expression.Unary -> when (val negated = known(expression)?.takeIf { it is Number }) {
+                null -> compiledCount(expression)
                 // `-0` is 0, which Neo4j takes.
-                if (negated == 0L) "0"
-                else throw CompilerException("SKIP and LIMIT take a whole number of 0 or more, not -${org.drivine.cypher.text.JavaText.of(negated)}, as in Neo4j.")
+                0L -> "0"
+                else -> throw CompilerException("SKIP and LIMIT take a whole number of 0 or more, not -${org.drivine.cypher.text.JavaText.of(negated)}, as in Neo4j.")
             }
             is Expression.Parameter -> {
                 val value = parameters.value(expression.name)
@@ -6970,7 +7010,43 @@ abstract class SqlCypherCompiler(
                 }
                 parameters.count(expression.name)
             }
-            else -> unsupported("SKIP or LIMIT of an expression")
+            else -> compiledCount(expression)
+        }
+
+        /**
+         * A `SKIP` or `LIMIT` that is no literal, negated number or parameter ([count]): any other value Neo4j works out
+         * once, before the rows, in a scope with no variables. One that reads a variable or holds an aggregate is a value
+         * only the rows would give: Neo4j fails it when it plans, so it is refused here with a message that is no "not
+         * compiled yet" (so it reads as the semantic error it is, not a gap), as in Neo4j.
+         */
+        private fun compiledCount(expression: Expression): String {
+            if (variablesIn(expression).isNotEmpty()) throw CompilerException("SKIP and LIMIT take a value that reads no variable, as in Neo4j.")
+            if (contains(expression) { isAggregate(it) }) throw CompilerException("SKIP and LIMIT take a value that is no aggregate, as in Neo4j.")
+            // A value that may differ each time the query is read (rand(), randomUUID(), timestamp() or a clock),
+            // which a store may work out per row or cache unlike Neo4j's single evaluation, is left refused rather
+            // than read unstably.
+            if (!fixedCount(expression)) unsupported("SKIP or LIMIT of a value that may differ each time the query is read")
+            val value = expression(expression, emptyMap())
+            requireKind(value, Value.Known.INTEGER) { kind -> "SKIP and LIMIT take a whole number, not $kind, as in Neo4j." }
+            // Oracle's OFFSET/FETCH takes no subquery (ORA-62550), which the value reads JSON through, so an expression
+            // is left refused there, where Neo4j, Postgres and SQLite take it ([rowLimitTakesExpression]).
+            if (!rowLimitTakesExpression) unsupported("On Oracle, a SKIP or LIMIT worked out from an expression")
+            val n = number(comparable(json(value)))
+            // Neo4j fails a negative SKIP or LIMIT, worked out only as the query runs: so where the value is below 0.
+            // The value is read as the store's whole number ([parameterCount]), as the OFFSET and the LIMIT take one.
+            return parameterCount("CASE WHEN $n >= 0 THEN $n ELSE ${failure("SKIP and LIMIT take a whole number of 0 or more, not", n)} END")
+        }
+
+        /**
+         * Whether [expression]'s value is the same each time the query is read: it calls no function made anew each call
+         * ([isAnew]: `rand()`, `randomUUID()`) and reads no clock (`timestamp()`, a `.statement`/`.transaction`/`.realtime`
+         * temporal ([TEMPORAL_NOW]), or a temporal constructor of no argument), so a `SKIP` or a `LIMIT` of it is worked out
+         * once, as Neo4j works one out, and compiled into the `OFFSET`/`LIMIT` ([count]).
+         */
+        private fun fixedCount(expression: Expression): Boolean = !contains(expression) { e ->
+            isAnew(e) || (e is Expression.Function && e.name.lowercase().let { name ->
+                name == "timestamp" || name in TEMPORAL_NOW || (e.arguments.isEmpty() && Temporal.ofFunction(name) != null)
+            })
         }
 
         // ----- Expressions -----
@@ -8600,6 +8676,29 @@ abstract class SqlCypherCompiler(
             }
             if (subject !is Expression.Parameter || givenParameters?.containsKey(subject.name) == true) return null
             return parameters.json(subject.name, keys)
+        }
+
+        /**
+         * `coalesce()` of variables each bound to a node, or each to a relationship, as a `WITH` or a subquery's `RETURN` binds it: the
+         * first of them that is not null, a node or a relationship still, as Neo4j types it, so a pattern after matches it as one, and
+         * nothing where it is null, as `WITH coalesce(b, c) AS x MATCH (x)-->(d)` does (the openCypher TCK's Match7 #22). Null for
+         * anything else, which is compiled as before, and the statement's own `RETURN` of it gives its properties, as it did.
+         */
+        private fun coalescedEntity(expression: Expression, scope: Map<String, Value>): Value? {
+            if (expression !is Expression.Function || expression.name.lowercase() != "coalesce" || expression.distinct || expression.arguments.size < 2) return null
+            val values = expression.arguments.map { (it as? Expression.Variable)?.let { variable -> scope[variable.name] } ?: return null }
+            // Each column of the first whose id is not null.
+            fun <T : Value> first(of: List<T>, id: (T) -> String, column: (T) -> String) = "CASE ${of.joinToString(" ") { "WHEN ${id(it)} IS NOT NULL THEN ${column(it)}" }} END"
+            values.filterIsInstance<Value.Node>().takeIf { all -> all.size == values.size && all.none { it.deletable } }?.let { all ->
+                return Value.Node("COALESCE(${all.joinToString(", ") { it.nid }})", first(all, { it.nid }, { it.labels }), first(all, { it.nid }, { it.props }), first(all, { it.nid }, { it.stamp }))
+            }
+            values.filterIsInstance<Value.Relationship>().takeIf { all -> all.size == values.size && all.none { it.deletable || it.made != null } }?.let { all ->
+                return Value.Relationship(
+                    "COALESCE(${all.joinToString(", ") { it.eid }})", first(all, { it.eid }, { it.src }), first(all, { it.eid }, { it.dst }),
+                    first(all, { it.eid }, { it.type }), first(all, { it.eid }, { it.props }),
+                )
+            }
+            return null
         }
 
         /**
