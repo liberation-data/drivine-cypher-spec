@@ -609,6 +609,29 @@ cases:
         note: "A millisecond or a microsecond makes the whole fraction, but a microsecond given a value cut to the millisecond is added to it."
         rows: [{second: [3, 645000], hour: [12, 6], millisecond: 5000, carried: 645007, microsecond: 7, both: 7000, bothFromSecond: 7008}]
       - cypher: |
+          WITH localdatetime('1984-10-11T12:31:14.645876123') AS t
+          RETURN {day: toString(localdatetime.truncate('day', t, {nanosecond: 2})),
+                  millisecond: toString(localdatetime.truncate('millisecond', t, {nanosecond: 2})),
+                  microsecond: toString(localdatetime.truncate('microsecond', t, {nanosecond: 2})),
+                  carried: toString(localdatetime.truncate('millisecond', t, {microsecond: 7, nanosecond: 3})),
+                  millisecondGiven: toString(localdatetime.truncate('millisecond', t, {millisecond: 7, microsecond: 8, nanosecond: 3})),
+                  microsecondGiven: toString(localdatetime.truncate('microsecond', t, {microsecond: 5, nanosecond: 3})),
+                  fromSecond: toString(localdatetime.truncate('second', t, {millisecond: 1, microsecond: 2, nanosecond: 3})),
+                  time: toString(time.truncate('hour', datetime('1984-10-11T12:31:14.645876123-01:00'), {nanosecond: 999999999})),
+                  zoned: toString(datetime.truncate('day', date('1984-10-11'), {timezone: '+05:00', nanosecond: 2})),
+                  none: toString(localtime.truncate('second', t, {nanosecond: null}))}
+        only: [neo4j, sql]
+        note: "A nanosecond is added to the millisecond kept by a cut to the millisecond, or to the microsecond kept by a cut to the microsecond, as a microsecond is; a millisecond given there makes the whole fraction, and so does a millisecond or a microsecond given a value cut to the microsecond. Cut to a second or more, what is given is the whole fraction."
+        rows: [{day: "1984-10-11T00:00:00.000000002", millisecond: "1984-10-11T12:31:14.645000002", microsecond: "1984-10-11T12:31:14.645876002", carried: "1984-10-11T12:31:14.645007003", millisecondGiven: "1984-10-11T12:31:14.007", microsecondGiven: "1984-10-11T12:31:14.000005", fromSecond: "1984-10-11T12:31:14.001002003", time: "12:00:00.999999999-01:00", zoned: "1984-10-11T00:00:00.000000002+05:00", none: "12:31:14"}]
+      - cypher: "WITH 7 AS n CREATE (x:CyTemporal {t: time.truncate('second', time('12:31:14.6+01:00'), {nanosecond: n})}) WITH x RETURN [toString(x.t), x.t.nanosecond, x.t > time('12:31:14.000000001+01:00')] AS kept"
+        only: [neo4j, sql]
+        note: "A nanosecond an expression gives, kept as the value is written, read and compared."
+        rows: [{kept: ["12:31:14.000000007+01:00", 7, true]}]
+      - cypher: "RETURN localtime.truncate('microsecond', localtime('12:31:14'), {nanosecond: 1000})"
+        only: [neo4j, sql]
+        note: "Beside the microsecond a cut to the microsecond keeps, a nanosecond runs to 999."
+        error: true
+      - cypher: |
           RETURN {hour: datetime.truncate('second', datetime('2017-10-11T12:31:14+01:00'), {hour: null}).hour,
                   month: date.truncate('day', date('1984-10-11'), {month: null}).month,
                   monday: date.truncate('day', date('1984-10-11'), {dayOfWeek: null}).day,

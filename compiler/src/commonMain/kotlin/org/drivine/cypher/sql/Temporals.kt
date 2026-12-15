@@ -864,8 +864,8 @@ class Temporals(
 
     /**
      * The fields the third argument of a truncation gives the value cut short, in place of its own: SQL numbers by
-     * Cypher's names (`year`, `month`, `day`, `hour`, `minute`, `second`, `millisecond`, `microsecond`), `dayOfWeek`,
-     * and [timezone], an offset's text.
+     * Cypher's names (`year`, `month`, `day`, `hour`, `minute`, `second`, `millisecond`, `microsecond`, `nanosecond`),
+     * `dayOfWeek`, and [timezone], an offset's text.
      */
     class Overrides(val fields: Map<String, String>, val timezone: String?)
 
@@ -879,7 +879,9 @@ class Temporals(
             // A truncation of a year from 1000 on is of one too, so is written as such.
             return written(shared(listOf(toMicros(text))) { (t) -> sql.truncate(unit, sql.local(t, from))!!.let { cut -> sql.asAd(t, listOf(cut)) { format(cut, to, offset(t, from, to)) } } })
         }
-        return written(shared(listOf(toMicros(text))) { (t) ->
+        // A `nanosecond` given may write one past the microsecond, so the value is not [written], as [of]'s is not.
+        val mark: (String) -> String = if ("nanosecond" in overrides.fields) { made -> made } else ::written
+        return mark(shared(listOf(toMicros(text))) { (t) ->
             shared(listOf(sql.truncate(unit, sql.local(t, from))!!)) { (cut) -> overridden(cut, unit, to, overrides, overrides.timezone ?: offset(t, from, to)) }
         })
     }
@@ -889,6 +891,7 @@ class Temporals(
      * and the offset [offset], as Neo4j lays a truncation's fields over the value: the year, month and day, then the time,
      * then the day of the week, which moves the value within its ISO week. A millisecond or a microsecond given makes the
      * whole fraction of the second, but a microsecond given a value cut to the millisecond is added to the millisecond kept.
+     * A nanosecond is too, as [nanosecondsOver] lays it.
      */
     private fun overridden(cut: String, unit: String, kind: Temporal, overrides: Overrides, offset: String?): String {
         val given = overrides.fields
@@ -897,6 +900,10 @@ class Temporals(
             "hour" to sql.extract("HOUR", cut), "minute" to sql.extract("MINUTE", cut), "second" to wholeSecond(cut),
         )
         val micros = sql.number(sql.micros(cut))
+        given["nanosecond"]?.let { nanos ->
+            val fields = own.mapValues { (name, value) -> given[name] ?: value } + ("nanosecond" to nanosecondsOver(unit, micros, given, nanos))
+            return of(fields, offset, kind, givenYear = "year" in given)
+        }
         val carried = unit == "millisecond" && "microsecond" in given
         val kept = if (carried) "($micros + ${given["microsecond"]})" else micros
         val fraction = when {
@@ -910,6 +917,27 @@ class Temporals(
             shared(listOf(local(m, kind))) { (clock) ->
                 format(sql.addTime(clock, "$day - ${sql.dayOfWeek(clock)}", "0"), kind, if (kind.zoned) offset(m) else null)
             }
+        }
+    }
+
+    /**
+     * The nanoseconds into its second of a value cut short to [unit], its microseconds into the second being [micros], with
+     * the fields [given] laid over it, among them the `nanosecond` [nanos], as Neo4j lays them (`TemporalValue`'s
+     * `updateFieldMapWithConflictingSubseconds`): a value cut to the millisecond keeps its millisecond, the microsecond and
+     * the nanosecond given added to it, and one cut to the microsecond its microsecond, the nanosecond added. What is added
+     * is left out where a field Neo4j lays over the value after makes the whole fraction: a millisecond given a value cut to
+     * the millisecond, alone, or a millisecond or a microsecond given a value cut to the microsecond. A value cut to a second
+     * or more has no fraction, so what is given is the whole of it.
+     */
+    private fun nanosecondsOver(unit: String, micros: String, given: Map<String, String>, nanos: String): String {
+        val (millisecond, microsecond) = given["millisecond"] to given["microsecond"]
+        val fraction = "${millisecond ?: "0"} * 1000000 + ${microsecond ?: "0"} * 1000"
+        return when {
+            unit == "millisecond" && millisecond == null -> "(($micros + ${microsecond ?: "0"}) * 1000 + $nanos)"
+            unit == "microsecond" && millisecond == null && microsecond == null -> "($micros * 1000 + $nanos)"
+            unit == "millisecond" -> "($millisecond * 1000000)"
+            unit == "microsecond" -> "($fraction)"
+            else -> "($fraction + $nanos)"
         }
     }
 
