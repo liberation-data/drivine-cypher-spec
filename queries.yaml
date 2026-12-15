@@ -145,7 +145,7 @@ cases:
         rows: ["Carrie", "Carrie", "Laurence"]
 
   - name: "A relationship bound before its pattern"
-    description: "A relationship variable bound before its pattern, by a MATCH before or earlier in the same pattern, matches that relationship, its type, direction, ends and properties met by it, as in Neo4j: an end bound before is the relationship's, one not bound is bound to it, and undirected it fits either way. A null one matches nothing, an OPTIONAL MATCH it does not fit keeps its row, and no other relationship of the pattern is it; one variable named for two relationships of one MATCH is refused, as Neo4j refuses it. coalesce() of nodes, or of relationships, that a WITH binds is one, which a pattern after matches as one. The SQL stores refused each before (drivine4j#427)."
+    description: "A relationship variable bound before its pattern, by a MATCH before or earlier in the same pattern, matches that relationship, its type, direction, ends and properties met by it, as in Neo4j: an end bound before is the relationship's, one not bound is bound to it, and undirected it fits either way. A null one matches nothing, an OPTIONAL MATCH it does not fit keeps its row, and no other relationship of the pattern is it, so one variable named for two relationships of one MATCH matches nothing. coalesce() of nodes, or of relationships, that a WITH binds is one, which a pattern after matches as one. The SQL stores refused each before (drivine4j#427)."
     steps:
       - cypher: "MATCH (a)-[r]->(b) MATCH (b)-[r]->(c) RETURN c"
         only: [neo4j, sql]
@@ -178,16 +178,16 @@ cases:
       - cypher: "MATCH (h:Person {name: 'Hugo'}) OPTIONAL MATCH (h)-[r]->() WITH h, r OPTIONAL MATCH (a)-[r]->(b) RETURN [h.name, a.name]"
         only: [neo4j, sql]
         rows: [["Hugo", null]]
-      - note: "One variable for two relationships of one MATCH is refused, in a pattern or across its patterns, bound before or not (the openCypher TCK's Match3 #29); refusals.yaml holds the message."
+      - note: "One variable for two relationships of one MATCH, in a pattern or across its patterns, bound before or not, matches nothing: no relationship is two of a match's. The openCypher TCK's Match3 #29 expects an error here, and Neo4j 2026.10 gives no rows (liberation-data/drivine-cypher-spec#751)."
         cypher: "MATCH (a)-[r]->()-[r]->(a) RETURN r"
         only: [neo4j, sql]
-        error: true
+        rows: []
       - cypher: "MATCH (a)-[r]->(b), (x)-[r]->(y) RETURN r"
         only: [neo4j, sql]
-        error: true
+        rows: []
       - cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS]->() WITH r MATCH (a)-[r]->(b)-[r]->(c) RETURN a.name"
         only: [neo4j, sql]
-        error: true
+        rows: []
       - note: "No other relationship of the pattern is it."
         cypher: "MATCH (:Person {name: 'Laurence'})-[r:KNOWS]->() WITH r MATCH (a)-[r]->(b)-[t]->(c) RETURN coalesce(c.name, c.title) AS s ORDER BY s"
         only: [neo4j, sql]

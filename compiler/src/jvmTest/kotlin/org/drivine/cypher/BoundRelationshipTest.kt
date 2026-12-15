@@ -111,24 +111,25 @@ class BoundRelationshipTest {
     }
 
     @Test
-    fun `one variable for two relationships of one MATCH is refused, as Neo4j refuses it`() {
-        // Match3 [29], across patterns, bound before, in an OPTIONAL MATCH, a subquery's MATCH and of walks.
-        listOf(
-            "MATCH (a)-[r]->()-[r]->(a) RETURN r",
-            "MATCH (a)-[r]->(b), (x)-[r]->(y) RETURN r",
-            "MATCH ()-[r]->() WITH r MATCH (a)-[r]->(b)-[r]->(c) RETURN a",
-            "MATCH (n) OPTIONAL MATCH (n)-[r]->(), ()-[r]->(n) RETURN r",
-            "MATCH (n) WHERE EXISTS { MATCH (n)-[r]->()-[r]->() } RETURN n",
-            "MATCH (x)-[r*]->(y), (a)-[r*]->(b) RETURN a",
-        ).forEach { cypher ->
-            compilers.forEach { compiler ->
-                val refused = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message
-                assertEquals("r is used for more than one relationship of one MATCH, which Neo4j refuses.", refused, cypher)
-            }
-        }
-        // Named once in each of two clauses, it is matched again; a CREATE that names it twice is refused as before.
-        assertEquals("1, 2, 3", rows("CREATE ()-[:T {w: 1}]->()-[:T {w: 2}]->()-[:T {w: 3}]->()", "MATCH ()-[r]->() MATCH (a)-[r]->(b) RETURN r.w"))
+    fun `one variable for two relationships of one MATCH matches nothing, as in Neo4j`() {
+        // Match3 [29], which the TCK expects refused and Neo4j 2026.10 answers with no rows (drivine-cypher-spec#751): over a
+        // relationship from a node to itself, which would fit both, in one pattern, across patterns, bound before, in an
+        // OPTIONAL MATCH, which keeps its row, and in a subquery's MATCH.
+        val graph = "CREATE (a:A {name: 'a'})-[:T]->(a), (a)-[:T]->(:B {name: 'b'})"
+        mapOf(
+            "MATCH (a)-[r]->()-[r]->(a) RETURN type(r)" to "",
+            "MATCH (a)-[r]->(b), (x)-[r]->(y) RETURN type(r)" to "",
+            "MATCH ()-[r]->() WITH r MATCH (a)-[r]->(b)-[r]->(c) RETURN a.name" to "",
+            "MATCH (n:A) OPTIONAL MATCH (n)-[r]->(), ()-[r]->(n) RETURN r" to "null",
+            "MATCH (n:A) WHERE EXISTS { MATCH (n)-[r]->()-[r]->() } RETURN n.name" to "",
+            // Named once in each of two clauses, it is matched again.
+            "MATCH ()-[r]->() MATCH (x)-[r]->(y) RETURN y.name" to "\"a\", \"b\"",
+        ).forEach { (cypher, expected) -> assertEquals(expected, rows(graph, cypher), cypher) }
         compilers.forEach { compiler ->
+            // A walk named twice is still refused, as a list of relationships bound before a walk is (drivine4j#427).
+            val walked = assertThrows<CompilerException> { compiler.compile("MATCH (x)-[r*]->(y), (a)-[r*]->(b) RETURN a") }.message
+            assertEquals("A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet.", walked)
+            // A CREATE that names it twice is refused as before.
             val refused = assertThrows<CompilerException> { compiler.compile("CREATE (a)-[r:T]->(b)-[r:T]->(c)") }.message
             assertEquals("r is bound already, so a CREATE makes no relationship of it, as in Neo4j.", refused)
         }

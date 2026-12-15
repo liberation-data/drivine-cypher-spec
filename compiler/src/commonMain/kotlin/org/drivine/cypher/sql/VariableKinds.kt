@@ -154,19 +154,6 @@ internal class VariableKinds(
     }
 
     /**
-     * Refuses [match] where one relationship variable names two of its relationships, in one pattern or in two of its patterns,
-     * `(a)-[r]->()-[r]->(a)` or `(a)-[r]->(b), (x)-[r]->(y)`, as Neo4j refuses it (the openCypher TCK's Match3 #29,
-     * RelationshipUniquenessViolation): no relationship is two of one match's. One bound by a clause before and named once in
-     * this one is that relationship, matched again (drivine4j#427). A quantified path pattern's own variables are its group's.
-     */
-    private fun reusedRelationship(match: Clause.Match) {
-        val named = match.patterns.flatMap { pattern -> pattern.relationships.filter { it.group == null }.mapNotNull { it.variable } }
-        named.groupingBy { it }.eachCount().entries.firstOrNull { it.value > 1 }?.let { (variable, _) ->
-            throw CompilerException("$variable is used for more than one relationship of one MATCH, which Neo4j refuses.")
-        }
-    }
-
-    /**
      * [clauses] in turn, over [scope]: what their `RETURN` returns, of the kinds it returns. Within a `FOREACH`, [foreach],
      * a `CREATE` or a `MERGE` may name a variable bound already, as Neo4j takes it there. [kept] stay in scope after each
      * `WITH` that does not name them, as what a `CALL`'s brackets import does, and a subquery's variables from outside it.
@@ -181,7 +168,6 @@ internal class VariableKinds(
         for (clause in clauses) {
             when (clause) {
                 is Clause.Match -> {
-                    reusedRelationship(clause)
                     clause.patterns.forEach { matched(it, current) }
                     clause.where?.let { expression(it, current) }
                 }
