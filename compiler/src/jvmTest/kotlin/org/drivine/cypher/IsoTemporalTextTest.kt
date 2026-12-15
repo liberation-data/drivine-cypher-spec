@@ -89,6 +89,9 @@ class IsoTemporalTextTest {
             // A month and a day of one digit in the long form, a signed year, and a year of more than four digits.
             Triple("date", "2015-7-2", "2015-07-02"),
             Triple("date", "+2015-07-21", "2015-07-21"),
+            // A year of four digits or fewer written with more, which the extended form refuses.
+            Triple("date", "+02015-07-21", "2015-07-21"),
+            Triple("datetime", "-00044-03-15T12:00Z", "-0044-03-15T12:00:00Z"),
             Triple("date", "-44-3-15", "-0044-03-15"),
             Triple("date", "+12345-W01-1", "+12345-01-01"),
             Triple("date", "-12345-200", "-12345-07-19"),

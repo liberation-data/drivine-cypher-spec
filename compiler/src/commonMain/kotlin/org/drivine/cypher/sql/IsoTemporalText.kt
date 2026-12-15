@@ -34,10 +34,14 @@ internal object IsoTemporalText {
 
     /**
      * Whether [Temporals.canonical] reads [text] as it is: a year past four digits as one of four, as it reads it, so that
-     * such a year's time in another form, `+12345-07-21T2140`, is read here.
+     * such a year's time in another form, `+12345-07-21T2140`, is read here. A year it refuses, of four digits or fewer
+     * written with more (`+02015-07-21`), is read here, as Neo4j reads it.
      */
     private fun extendedInstant(text: String): Boolean {
-        val stand = Temporals.EXTENDED_YEAR.find(text)?.let { "2000" + text.substring(it.groupValues[1].length) } ?: text
+        val stand = Temporals.EXTENDED_YEAR.find(text)?.let {
+            if (it.groupValues[1].toLong() in -9999L..9999L) return false
+            "2000" + text.substring(it.groupValues[1].length)
+        } ?: text
         return Temporal.instants.any { it.regex.matches(stand) }
     }
 
@@ -197,8 +201,8 @@ internal object IsoTemporalText {
     private const val OFFSET = "([Zz]|[+-]([0-9]{2})(?::?([0-9]{2})(?::?([0-9]{2}))?)?)"
 
     /**
-     * The text of each kind of instant as Neo4j reads it, the whole text: a date, a local time, case alone, and a zoned time,
-     * a local moment and a moment in either case. A named zone, which Neo4j reads after an offset, is left out (#255).
+     * The text of each kind of instant as Neo4j reads it, the whole text: a date and a local time in upper case alone, and a
+     * zoned time, a local moment and a moment in either case. A named zone, which Neo4j reads after an offset, is left out (#255).
      */
     private val PATTERNS = mapOf(
         Temporal.DATE to Regex("^${datePattern(false)}$"),

@@ -416,7 +416,7 @@ cases:
         error: "'2024-03-15T10:30:00[Europe/Paris]' is no datetime."
       - cypher: "RETURN duration('1 day')"
         error: "'1 day' is no duration."
-      - note: "A text in a form Neo4j reads but past the calendar's days or a part's range (#737): a year and month of a month of one digit, which reads as a day of the year too, week 53 of a year that has 52, day 366 of a year that isn't a leap year, and month 13 in the basic form, refused as its extended form is."
+      - note: "A text in a form Neo4j reads but past the calendar's days or a part's range (#737): a year and month of a month of one digit, which reads as a day of the year too, week 53 of a year that has 52, day 366 of a year that isn't a leap year, month 13 in the basic form, refused as its extended form is, and a duration's month past 12 in the alternative form."
         cypher: "RETURN date('2015-2')"
         error: "'2015-2' is no date: Text '2015-2' could not be parsed: a year and month write the month in two digits, as Neo4j reads them"
       - cypher: "RETURN date('2016-W53')"

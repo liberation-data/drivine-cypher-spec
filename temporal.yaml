@@ -459,19 +459,19 @@ cases:
                   toString(date('2016-366')), toString(date('2015-Q3-21'))]
         only: [neo4j, sql]
         rows: [["2015-07-02", "21:40:32.142", "09:05:00", "2016-01-03", "2016-12-31", "2015-07-21"]]
-      - note: "Neo4j fails it: A year and month of a month of one digit, which reads as a day of the year too."
+      - note: "A year and month of a month of one digit, which reads as a day of the year too: Neo4j fails it."
         cypher: "RETURN date('2015-2')"
         only: [neo4j, sql]
         error: true
-      - note: "Neo4j fails it: Week 53 of a year that has 52."
+      - note: "Week 53 of a year that has 52: Neo4j fails it."
         cypher: "RETURN date('2016-W53')"
         only: [neo4j, sql]
         error: true
-      - note: "Neo4j fails it: Day 366 of a year that isn't a leap year."
+      - note: "Day 366 of a year that isn't a leap year: Neo4j fails it."
         cypher: "RETURN date('2015-366')"
         only: [neo4j, sql]
         error: true
-      - note: "Neo4j fails it: Month 13 in the basic form."
+      - note: "Month 13 in the basic form: Neo4j fails it."
         cypher: "RETURN date('20151301')"
         only: [neo4j, sql]
         error: true
@@ -830,23 +830,23 @@ cases:
         rows: [[12, 31, 2024, 12, 31], [1, 1, 2023, 4, 1], [1, 1, 2023, 1, 1]]
       - cypher: "RETURN date({year: 2020, week: 54})"
         only: [neo4j, sql]
-        note: "Neo4j fails it: data exception - invalid date, time, or datetime format. A week runs to 53, a day of the week to 7, a quarter to 4."
+        note: "Neo4j: 22007: data exception - invalid date, time, or datetime format. A week runs to 53, a day of the week to 7, a quarter to 4."
         error: true
       - cypher: "RETURN date({year: 2023, ordinalDay: 366})"
         only: [neo4j, sql]
-        note: "Neo4j fails it: A day of the year runs to the year's last, 365 in a common year."
+        note: "Neo4j: 22007. A day of the year runs to the year's last, 365 in a common year."
         error: true
       - cypher: "UNWIND [1500] AS y RETURN date({year: y, ordinalDay: 366})"
         only: [neo4j, sql]
-        note: "Neo4j fails it: 1500 is a common year by the proleptic Gregorian calendar, where Oracle's Julian one gave its 366th day as December 31st (#543)."
+        note: "Neo4j: 22007. 1500 is a common year by the proleptic Gregorian calendar, where Oracle's Julian one gave its 366th day as December 31st (#543)."
         error: true
       - cypher: "RETURN date({year: 2024, quarter: 4, dayOfQuarter: 93})"
         only: [neo4j, sql]
-        note: "Neo4j fails it: A day of the quarter runs to 92."
+        note: "Neo4j: 22007. A day of the quarter runs to 92."
         error: true
       - cypher: "UNWIND [[2023, 366]] AS p RETURN date({year: p[0], ordinalDay: p[1]})"
         only: [neo4j, sql]
-        note: "Neo4j fails it: A field past its range that an expression gives fails as the statement runs."
+        note: "Neo4j: 22007. A field past its range that an expression gives fails as the statement runs."
         error: true
       - cypher: "UNWIND [[2024, 5]] AS p RETURN date({year: p[0], quarter: p[1]})"
         only: [neo4j, sql]
@@ -1065,11 +1065,11 @@ cases:
     steps:
       - cypher: "RETURN date({date: date('2024-01-31'), month: 2})"
         only: [neo4j, sql]
-        note: "Neo4j fails it: data exception - invalid date, time, or datetime format. February 31st: the month isn't moved to its last day."
+        note: "Neo4j: 22007: data exception - invalid date, time, or datetime format. February 31st: the month isn't moved to its last day."
         error: true
       - cypher: "RETURN date({date: date('2024-02-29'), year: 2023})"
         only: [neo4j, sql]
-        note: "Neo4j fails it: February 29th of a common year."
+        note: "Neo4j: 22007. February 29th of a common year."
         error: true
       - cypher: "RETURN date({date: date('2023-12-31'), ordinalDay: 366})"
         only: [neo4j, sql]
@@ -1077,7 +1077,7 @@ cases:
         error: true
       - cypher: "RETURN date({date: date('2024-02-29'), year: 2023, quarter: 1})"
         only: [neo4j, sql]
-        note: "Neo4j fails it: The year is laid over the date before the quarter moves it."
+        note: "Neo4j: 22007. The year is laid over the date before the quarter moves it."
         error: true
       - cypher: "UNWIND [date('2024-01-31')] AS d RETURN date({date: d, month: 2})"
         only: [neo4j, sql]
@@ -1085,7 +1085,7 @@ cases:
         error: true
       - cypher: "RETURN localdatetime({date: date('2024-01-31'), month: 2, hour: 1})"
         only: [neo4j, sql]
-        note: "Neo4j fails it: A moment's too, which Oracle reads as a JSON value's, null where it is no moment."
+        note: "Neo4j: 22007. A moment's too, which Oracle reads as a JSON value's, null where it is no moment."
         error: true
       - cypher: "RETURN datetime({datetime: datetime('2024-01-31T10:00Z'), month: 2})"
         only: [neo4j, sql]
@@ -1097,7 +1097,7 @@ cases:
         error: true
       - cypher: "UNWIND [[date('2024-03-15'), 5]] AS p RETURN date({date: p[0], quarter: p[1]})"
         only: [neo4j, sql]
-        note: "Neo4j fails it: A field past its range that an expression gives."
+        note: "Neo4j: 22007. A field past its range that an expression gives."
         error: true
 
   - name: "Temporal values from another that an expression gives as none"
@@ -1109,7 +1109,7 @@ cases:
         error: true
       - cypher: "OPTIONAL MATCH (n:CyNothing) RETURN date({date: n.at})"
         only: [neo4j, sql]
-        note: "Neo4j fails it: A property of a node that isn't there."
+        note: "Neo4j: 22007. A property of a node that isn't there."
         error: true
       - cypher: "UNWIND [null] AS t RETURN datetime({date: date('2024-03-15'), time: t})"
         only: [neo4j, sql]
@@ -1125,7 +1125,7 @@ cases:
         error: true
       - cypher: "UNWIND ['hello'] AS t RETURN localtime({time: t})"
         only: [neo4j, sql]
-        note: "Neo4j fails it: A text that is no temporal value."
+        note: "Neo4j: 22007. A text that is no temporal value."
         error: true
       - cypher: "UNWIND [null] AS z RETURN datetime({datetime: datetime('2024-03-15T10:00Z'), timezone: z})"
         only: [neo4j, sql]
