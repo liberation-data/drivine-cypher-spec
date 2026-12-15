@@ -144,6 +144,72 @@ cases:
         cypher: "MATCH (a:Person {name: 'Keanu'})-[:ACTED_IN]->(m)<-[:ACTED_IN]-(other) RETURN other.name ORDER BY other.name"
         rows: ["Carrie", "Carrie", "Laurence"]
 
+  - name: "A relationship bound before its pattern"
+    description: "A relationship variable bound before its pattern, by a MATCH before or earlier in the same pattern, matches that relationship, its type, direction, ends and properties met by it, as in Neo4j: an end bound before is the relationship's, one not bound is bound to it, and undirected it fits either way. A null one matches nothing, an OPTIONAL MATCH it does not fit keeps its row, and no other relationship of the pattern is it; one variable named for two relationships of one MATCH is refused, as Neo4j refuses it. coalesce() of nodes, or of relationships, that a WITH binds is one, which a pattern after matches as one. The SQL stores refused each before (drivine4j#427)."
+    steps:
+      - cypher: "MATCH (a)-[r]->(b) MATCH (b)-[r]->(c) RETURN c"
+        only: [neo4j, sql]
+        rows: []
+      - cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS]->() WITH r MATCH (a)-[r]->(b) RETURN [a.name, type(r), b.name]"
+        only: [neo4j, sql]
+        rows: [["Keanu", "KNOWS", "Carrie"]]
+      - note: "Of another type, nothing; of a type among several, it."
+        cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS]->() WITH r MATCH (a)-[r:ACTED_IN]->(b) RETURN b.name"
+        only: [neo4j, sql]
+        rows: []
+      - cypher: "MATCH ()-[r:KNOWS]->() WITH r MATCH (a)-[r:ACTED_IN|KNOWS]->(b) RETURN a.name + '>' + b.name AS s ORDER BY s"
+        only: [neo4j, sql]
+        rows: ["Keanu>Carrie", "Laurence>Keanu"]
+      - note: "Undirected, a row each way."
+        cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS]->() WITH r MATCH (a)-[r]-(b) RETURN a.name + '-' + b.name AS s ORDER BY s"
+        only: [neo4j, sql]
+        rows: ["Carrie-Keanu", "Keanu-Carrie"]
+      - note: "An end bound before that is not the relationship's at that end: nothing, and an OPTIONAL MATCH keeps the row."
+        cypher: "MATCH (k:Person {name: 'Keanu'})-[r:KNOWS]->() WITH k, r MATCH (k)<-[r]-(b) RETURN b.name"
+        only: [neo4j, sql]
+        rows: []
+      - cypher: "MATCH (k:Person {name: 'Keanu'})-[r:KNOWS]->() WITH k, r OPTIONAL MATCH (k)<-[r]-(b) RETURN [k.name, type(r), b.name]"
+        only: [neo4j, sql]
+        rows: [["Keanu", "KNOWS", null]]
+      - note: "A null one matches nothing."
+        cypher: "MATCH (h:Person {name: 'Hugo'}) OPTIONAL MATCH (h)-[r]->() WITH h, r MATCH (a)-[r]->(b) RETURN a.name"
+        only: [neo4j, sql]
+        rows: []
+      - cypher: "MATCH (h:Person {name: 'Hugo'}) OPTIONAL MATCH (h)-[r]->() WITH h, r OPTIONAL MATCH (a)-[r]->(b) RETURN [h.name, a.name]"
+        only: [neo4j, sql]
+        rows: [["Hugo", null]]
+      - note: "One variable for two relationships of one MATCH is refused, in a pattern or across its patterns, bound before or not (the openCypher TCK's Match3 #29); refusals.yaml holds the message."
+        cypher: "MATCH (a)-[r]->()-[r]->(a) RETURN r"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (a)-[r]->(b), (x)-[r]->(y) RETURN r"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS]->() WITH r MATCH (a)-[r]->(b)-[r]->(c) RETURN a.name"
+        only: [neo4j, sql]
+        error: true
+      - note: "No other relationship of the pattern is it."
+        cypher: "MATCH (:Person {name: 'Laurence'})-[r:KNOWS]->() WITH r MATCH (a)-[r]->(b)-[t]->(c) RETURN coalesce(c.name, c.title) AS s ORDER BY s"
+        only: [neo4j, sql]
+        rows: ["Carrie", "Johnny Mnemonic", "The Matrix", "The Matrix Reloaded"]
+      - note: "Its properties met in a WHERE, and in the pattern."
+        cypher: "MATCH (:Person {name: 'Keanu'})-[r:ACTED_IN]->() WITH r MATCH (a)-[r]->(m) WHERE r.role = 'Neo' RETURN m.title ORDER BY m.title"
+        only: [neo4j, sql]
+        rows: ["The Matrix", "The Matrix Reloaded"]
+      - cypher: "MATCH ()-[r:ACTED_IN]->() WITH r MATCH (a)-[r {role: 'Trinity'}]->(m) RETURN a.name + ': ' + m.title AS s ORDER BY s"
+        only: [neo4j, sql]
+        rows: ["Carrie: The Matrix", "Carrie: The Matrix Reloaded"]
+      - note: "coalesce() of nodes, null, matches nothing; else the first not null."
+        cypher: "MATCH (h:Person {name: 'Hugo'}) OPTIONAL MATCH (h)-->(b) OPTIONAL MATCH (h)<--(c) WITH coalesce(b, c) AS x MATCH (x)-->(d) RETURN d"
+        only: [neo4j, sql]
+        rows: []
+      - cypher: "MATCH (k:Person {name: 'Keanu'}) OPTIONAL MATCH (k)-[:NONE]->(b) OPTIONAL MATCH (k)<-[:KNOWS]-(c) WITH coalesce(b, c) AS x MATCH (x)-[:ACTED_IN]->(m) RETURN [x.name, m.title]"
+        only: [neo4j, sql]
+        rows: [["Laurence", "The Matrix"]]
+      - cypher: "MATCH (k:Person {name: 'Keanu'}) OPTIONAL MATCH (k)-[r:NONE]->() OPTIONAL MATCH (k)-[s:KNOWS]->() WITH coalesce(r, s) AS x MATCH (a)-[x]->(b) RETURN [type(x), b.name]"
+        only: [neo4j, sql]
+        rows: [["KNOWS", "Carrie"]]
+
   - name: "Optional match"
     description: "OPTIONAL MATCH keeps the row, with null where it finds nothing."
     steps:
