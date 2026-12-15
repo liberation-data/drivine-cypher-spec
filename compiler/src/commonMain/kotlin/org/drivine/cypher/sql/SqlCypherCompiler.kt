@@ -3843,7 +3843,11 @@ abstract class SqlCypherCompiler(
                     }
                     return@forEachIndexed
                 }
-                if (relationship.variable != null && select.scope[relationship.variable] != null) unsupported("A relationship variable bound before its pattern")
+                relationship.variable?.let { select.scope[it] }?.let { existing ->
+                    deferred.remove(i + 1)?.let(select::source)
+                    hops += boundRelationship(select, relationship, existing, bound[i].nid, bound[i + 1].nid)
+                    return@forEachIndexed
+                }
                 val name = alias("e")
                 val from = bound[i].nid
                 val to = bound[i + 1].nid
@@ -3886,6 +3890,29 @@ abstract class SqlCypherCompiler(
                 val eids = mine.map { if (it.many) it.eids else ids(it.eids) }.let { if (it.isEmpty()) noIds else joinIds(it) }
                 select.bind(variable, Value.Path(nids, eids))
             }
+        }
+
+        /**
+         * A relationship of a pattern whose variable is bound already, [existing], before the pattern or earlier in it, as Neo4j
+         * matches it: that relationship, read as it is bound, as a node bound before is, its type, its direction and its properties
+         * conditions on it, from the node [from] to the node [to]. An end bound before must be the relationship's, and one not
+         * bound is bound by the condition to it; undirected, either way, so both rows where both fit, one for a relationship from
+         * a node to itself. A null one, as an `OPTIONAL MATCH` before may bind, matches nothing, and an `OPTIONAL MATCH` it does
+         * not fit keeps its row, its other variables null. It is still a relationship of the pattern's, so no other relationship
+         * of it is the same one, as in Neo4j: `(a)-[r]->()-[r]->(a)` matches nothing (drivine4j#427).
+         */
+        private fun boundRelationship(select: Select, relationship: RelationshipPattern, existing: Value, from: String, to: String): Hop {
+            val value = existing as? Value.Relationship ?: throw CompilerException("${relationship.variable} is not a relationship, and is used as one in a pattern.")
+            anchor(select, from)
+            anchor(select, to)
+            select.where += when (relationship.direction) {
+                RelationshipPattern.Direction.OUTGOING -> "${value.src} = $from AND ${value.dst} = $to"
+                RelationshipPattern.Direction.INCOMING -> "${value.dst} = $from AND ${value.src} = $to"
+                RelationshipPattern.Direction.EITHER -> "((${value.src} = $from AND ${value.dst} = $to) OR (${value.dst} = $from AND ${value.src} = $to))"
+            }
+            types(value.type, relationship.types)?.let { select.where += it }
+            relationship.properties?.let { select.where += patternCondition(select) { propertiesMatch(value.props, it, select.scope) } }
+            return Hop(value.eid, false, relationship.types, ids(to))
         }
 
         /**
@@ -4719,8 +4746,8 @@ abstract class SqlCypherCompiler(
             pattern.relationships.forEachIndexed { i, relationship ->
                 if (relationship.group != null) unsupported("A quantified path pattern in CREATE or MERGE")
                 if (relationship.range != null) unsupported("A variable-length relationship in CREATE or MERGE")
-                val type = relationship.types.singleOrNull() ?: throw CompilerException("A relationship that CREATE or MERGE makes has one type.")
                 if (relationship.variable != null && relationship.variable in kinds) unsupported("A relationship variable bound before its pattern")
+                val type = relationship.types.singleOrNull() ?: throw CompilerException("A relationship that CREATE or MERGE makes has one type.")
                 val (src, dst) = when (relationship.direction) {
                     RelationshipPattern.Direction.OUTGOING -> ids[i] to ids[i + 1]
                     RelationshipPattern.Direction.INCOMING -> ids[i + 1] to ids[i]
@@ -5400,7 +5427,7 @@ abstract class SqlCypherCompiler(
             val kindTests = mutableListOf<String>()
             fun <T> tested(body: () -> T): T = if (!guardable(select)) body() else gathered(body).let { (value, tests) -> kindTests += tests; value }
             val compiled = countingBeside(select) { items.map { item ->
-                item.name to tested { aggregating(item.expression) { item(item.expression, select) } }.let { value ->
+                item.name to tested { aggregating(item.expression) { (if (final) null else coalescedEntity(item.expression, select.scope)) ?: item(item.expression, select) } }.let { value ->
                     // Typed as Neo4j types what it is bound to, for a truth value written beside it ([plannedAsAny]).
                     if (value !is Value.Json) value
                     else regroupedTypes[item.name]?.takeIf { !item.name.startsWith("#") }?.let { (planned, itemsPlanned) -> value.copy(planned = planned, itemsPlanned = itemsPlanned) }
@@ -6037,7 +6064,8 @@ abstract class SqlCypherCompiler(
             // A value that may be NaN, equal to nothing, is kept apart for each row, as before: by its text it would be one.
             var nan = false
             fun valueOf(expression: Expression) = unshared { expression(expression, select.scope) } as? Value.Json
-            fun keyed(expression: Expression) = valueOf(expression)?.let { value ->
+            // A coalesce of nodes or of relationships is one ([coalescedEntity]), grouped by its columns as a node is.
+            fun keyed(expression: Expression) = coalescedEntity(expression, select.scope) == null && valueOf(expression)?.let { value ->
                 if (mayBeFloat(value) && bareNaN(value.sql) != null) nan = true
                 value.groupedByValue()
             } == true
@@ -8505,6 +8533,29 @@ abstract class SqlCypherCompiler(
             }
             if (subject !is Expression.Parameter || givenParameters?.containsKey(subject.name) == true) return null
             return parameters.json(subject.name, keys)
+        }
+
+        /**
+         * `coalesce()` of variables each bound to a node, or each to a relationship, as a `WITH` or a subquery's `RETURN` binds it: the
+         * first of them that is not null, a node or a relationship still, as Neo4j types it, so a pattern after matches it as one, and
+         * nothing where it is null, as `WITH coalesce(b, c) AS x MATCH (x)-->(d)` does (the openCypher TCK's Match7 #22). Null for
+         * anything else, which is compiled as before, and the statement's own `RETURN` of it gives its properties, as it did.
+         */
+        private fun coalescedEntity(expression: Expression, scope: Map<String, Value>): Value? {
+            if (expression !is Expression.Function || expression.name.lowercase() != "coalesce" || expression.distinct || expression.arguments.size < 2) return null
+            val values = expression.arguments.map { (it as? Expression.Variable)?.let { variable -> scope[variable.name] } ?: return null }
+            // Each column of the first whose id is not null.
+            fun <T : Value> first(of: List<T>, id: (T) -> String, column: (T) -> String) = "CASE ${of.joinToString(" ") { "WHEN ${id(it)} IS NOT NULL THEN ${column(it)}" }} END"
+            values.filterIsInstance<Value.Node>().takeIf { all -> all.size == values.size && all.none { it.deletable } }?.let { all ->
+                return Value.Node("COALESCE(${all.joinToString(", ") { it.nid }})", first(all, { it.nid }, { it.labels }), first(all, { it.nid }, { it.props }), first(all, { it.nid }, { it.stamp }))
+            }
+            values.filterIsInstance<Value.Relationship>().takeIf { all -> all.size == values.size && all.none { it.deletable || it.made != null } }?.let { all ->
+                return Value.Relationship(
+                    "COALESCE(${all.joinToString(", ") { it.eid }})", first(all, { it.eid }, { it.src }), first(all, { it.eid }, { it.dst }),
+                    first(all, { it.eid }, { it.type }), first(all, { it.eid }, { it.props }),
+                )
+            }
+            return null
         }
 
         /**

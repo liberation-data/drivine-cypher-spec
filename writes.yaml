@@ -8417,3 +8417,83 @@ cases:
       - cypher: "MATCH (a:CyWrite:A) OPTIONAL MATCH (a)-[r:T]->(b) WITH b WHERE r IS NOT NULL DETACH DELETE b"
       - cypher: "MATCH (b:CyWrite:B) RETURN b.name"
         rows: ["b2"]
+
+  - name: "A relationship bound before its pattern, as the openCypher TCK has it"
+    description: "A relationship variable bound before its pattern matches that relationship, its type, direction and ends met by it, as Neo4j matches it, and an OPTIONAL MATCH it does not fit keeps its row: the openCypher TCK's Match2 #7, Match3 #24 to #26, Match7 #4 to #6 and MatchWhere6 #5, each node named. The SQL stores refused each before (drivine4j#427)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite:A {name: 'a'})-[:T]->(:CyWrite:B {name: 'b'})"
+      - note: "Match2 #7."
+        only: [neo4j, sql]
+        cypher: "MATCH (a1)-[r:T]->() WITH r, a1 MATCH (a1)-[r:Y]->(b2) RETURN [a1.name, type(r), b2.name]"
+        rows: []
+      - note: "Match3 #24."
+        only: [neo4j, sql]
+        cypher: "MATCH (a1)-[r:T]->() WITH r, a1 MATCH (a1)-[r:T]->(b2) RETURN [a1.name, type(r), b2.name]"
+        rows: [["a", "T", "b"]]
+      - note: "Match3 #25."
+        only: [neo4j, sql]
+        cypher: "MATCH (a1)-[r]->() WITH r, a1 MATCH (a1:X)-[r]->(b2) RETURN [a1.name, type(r), b2.name]"
+        rows: []
+      - note: "Match7 #4."
+        only: [neo4j, sql]
+        cypher: "MATCH (a1)-[r]->() WITH r, a1 LIMIT 1 OPTIONAL MATCH (a1)<-[r]-(b2) RETURN [a1.name, type(r), b2.name]"
+        rows: [["a", "T", null]]
+      - note: "Match7 #5."
+        only: [neo4j, sql]
+        cypher: "MATCH ()-[r]->() WITH r LIMIT 1 OPTIONAL MATCH (a2)-[r]->(b2) RETURN [a2.name, type(r), b2.name]"
+        rows: [["a", "T", "b"]]
+      - note: "Match7 #6."
+        only: [neo4j, sql]
+        cypher: "MATCH (a1)-[r]->() WITH r, a1 LIMIT 1 OPTIONAL MATCH (a1)-[r]->(b2) RETURN [a1.name, type(r), b2.name]"
+        rows: [["a", "T", "b"]]
+      - note: "MatchWhere6 #5."
+        only: [neo4j, sql]
+        cypher: "MATCH (a1)-[r]->() WITH r, a1 LIMIT 1 OPTIONAL MATCH (a2)<-[r]-(b2) WHERE a1 = a2 RETURN [a1.name, type(r), b2.name, a2.name]"
+        rows: [["a", "T", null, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n) DETACH DELETE n"
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite:X:Y {name: 'xy'})-[:T]->(:CyWrite {name: 'z'})"
+      - note: "Match3 #26."
+        only: [neo4j, sql]
+        cypher: "MATCH (a1:X:Y)-[r]->() WITH r, a1 MATCH (a1:Y)-[r]->(b2) RETURN [a1.name, type(r), b2.name]"
+        rows: [["xy", "T", "z"]]
+
+  - name: "A relationship bound before its pattern, between two walks"
+    description: "A relationship bound before its pattern, undirected, between two walks of up to one relationship, which take no relationship it is: the openCypher TCK's Match4 #7, 32 paths. The SQL stores refused it before (drivine4j#427)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (n0:CyWrite:Node), (n1:CyWrite:Node), (n2:CyWrite:Node), (n3:CyWrite:Node), (n0)-[:EDGE]->(n1), (n1)-[:EDGE]->(n2), (n2)-[:EDGE]->(n3)"
+      - only: [neo4j, sql]
+        cypher: "MATCH ()-[r:EDGE]-() MATCH p = (n)-[*0..1]-()-[r]-()-[*0..1]-(m) RETURN count(p) AS c"
+        rows: [32]
+
+  - name: "coalesce() of nodes, null, in a pattern"
+    description: "coalesce() of nodes that a WITH binds is a node, which a pattern after matches as one, and null matches nothing: the openCypher TCK's Match7 #22. The SQL stores refused it before, as no node used as one (drivine4j#427)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (s:CyWrite:Single), (a:CyWrite:A {num: 42}), (b:CyWrite:B {num: 46}), (c:CyWrite:C) CREATE (s)-[:REL]->(a), (s)-[:REL]->(b), (a)-[:REL]->(c), (b)-[:LOOP]->(b)"
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:Single) OPTIONAL MATCH (a)-->(b:NonExistent) OPTIONAL MATCH (a)-->(c:NonExistent) WITH coalesce(b, c) AS x MATCH (x)-->(d) RETURN d"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:Single) OPTIONAL MATCH (a)-->(b:NonExistent) OPTIONAL MATCH (a)-->(c:A) WITH coalesce(b, c) AS x MATCH (x)-->(d) RETURN labels(d)"
+        unorderedLists: true
+        rows: [["CyWrite", "C"]]
+
+  - name: "A write through a relationship bound before its pattern"
+    description: "A SET and a DELETE of a relationship bound before the pattern that matches it again write that relationship, where the pattern fits it. The SQL stores refused it before (drivine4j#427)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite:A)-[:T]->(:CyWrite:B), (:CyWrite:A)-[:T]->(:CyWrite:C)"
+      - only: [neo4j, sql]
+        cypher: "MATCH ()-[r:T]->() WITH r MATCH (a)-[r]->(b:B) SET r.x = 1"
+      - only: [neo4j, sql]
+        cypher: "MATCH ()-[r:T]->(b) RETURN [b:B, r.x] ORDER BY b:B"
+        rows: [[false, null], [true, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH ()-[r:T]->() WITH r MATCH (a)-[r]->(b:C) DELETE r"
+      - only: [neo4j, sql]
+        cypher: "MATCH ()-[r:T]->(b) RETURN b:B"
+        rows: [true]
