@@ -124,8 +124,8 @@ class SetBasedDeleteTest {
                 name,
             )
             assertEquals(
-                "A DELETE of anything but a variable is Cypher, and is not compiled to SQL yet.",
-                assertFailsWith<CompilerException>(name) { compiler.compile("MATCH (n) DETACH DELETE n.x") }.message,
+                "DELETE removes a node or a relationship, not a label or a type: use REMOVE n:Person, as in Neo4j.",
+                assertFailsWith<CompilerException>(name) { compiler.compile("MATCH (n) DETACH DELETE n:Person") }.message,
                 name,
             )
         }
