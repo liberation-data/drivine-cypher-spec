@@ -96,6 +96,7 @@ class IsoTemporalTextTest {
             Triple("date", "2015-W01-1", "2014-12-29"),
             Triple("date", "2015-W53-7", "2016-01-03"),
             Triple("date", "2020-W53", "2020-12-28"),
+            Triple("date", "2020-W53-7", "2021-01-03"),
             Triple("date", "2015W1-3", "2014-12-31"),
             // The last day of a leap year, a day of the year in the basic form, and a quarter date, which Neo4j reads (`QUARTER_DATES` is on).
             Triple("date", "2016-366", "2016-12-31"),
@@ -120,6 +121,9 @@ class IsoTemporalTextTest {
             Triple("datetime", "2015-Q3-21T21+01", "2015-07-21T21:00:00+01:00"),
             Triple("localdatetime", "2015-07-21t21:40", "2015-07-21T21:40:00"),
             Triple("localdatetime", "201507", "2015-07-01T00:00:00"),
+            // A year past four digits in the extended form, and its time in another.
+            Triple("localdatetime", "+12345-07-21T2140", "+12345-07-21T21:40:00"),
+            Triple("datetime", "-12345-07-21T21:40:32,5+01", "-12345-07-21T21:40:32.500+01:00"),
             // A duration in the alternative form: its date or its time alone, in the basic form, signed, in either case.
             Triple("duration", "P20120202T143721,5", "P2012Y2M2DT14H37M21.5S"),
             Triple("duration", "-P2012-02-02", "P-2012Y-2M-2D"),

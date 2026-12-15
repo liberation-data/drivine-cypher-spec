@@ -28,8 +28,17 @@ internal object IsoTemporalText {
     /** [text], a text of [kind], as the extended form writes it: itself where it is of that form, or of no form Neo4j reads. */
     fun extended(text: String, kind: Temporal): String = when {
         kind == Temporal.DURATION -> if (Temporal.DURATION.regex.matches(text)) text else duration(text) ?: text
-        Temporal.instants.any { it.regex.matches(text) } || Temporals.EXTENDED_YEAR.containsMatchIn(text) -> text
+        extendedInstant(text) -> text
         else -> instant(text, kind) ?: text
+    }
+
+    /**
+     * Whether [Temporals.canonical] reads [text] as it is: a year past four digits as one of four, as it reads it, so that
+     * such a year's time in another form, `+12345-07-21T2140`, is read here.
+     */
+    private fun extendedInstant(text: String): Boolean {
+        val stand = Temporals.EXTENDED_YEAR.find(text)?.let { "2000" + text.substring(it.groupValues[1].length) } ?: text
+        return Temporal.instants.any { it.regex.matches(stand) }
     }
 
     private fun instant(text: String, kind: Temporal): String? {
