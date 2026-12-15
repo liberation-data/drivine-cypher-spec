@@ -3062,18 +3062,21 @@ abstract class SqlCypherCompiler(
          * A `WITH` that neither groups nor is `DISTINCT`, [with], whose `WHERE` reads a variable bound before it that it does not
          * pass on, as Neo4j reads it there, as in `OPTIONAL MATCH (a)-[r]->(c) WITH c WHERE r IS NULL` (#729): each such variable
          * made an item of the `WITH`, of its own, named as no variable is ([hidden]), which the `WHERE` reads it by ([readingBefore]).
-         * The items made are no variables of the statement's: the `WITH` is read, then they are left out of what it binds, as
-         * [having]'s are. Gives [with] with the items added, and each item by the variable it is made of. Gives [with] as it is, and
-         * none, where the `WHERE` reads no such variable, or [with] groups, is `DISTINCT` or passes on `*`, where the `WHERE` reads
-         * only its items. None is made of a variable of [read], which the `WHERE` reads without one: one the `WITH` reads around it,
-         * or one a `CALL`'s brackets import and bind again after it.
+         * Read there by its expressions, or by a `COUNT { … }` or an `EXISTS { … }` with clauses of its own in them, as much as
+         * its query reads from outside it, but a name a `CALL { … }` within binds anew ([subqueriesIn], #732). The items made are
+         * no variables of the statement's: the `WITH` is read, then they are left out of what it binds, as [having]'s are. Gives
+         * [with] with the items added, and each item by the variable it is made of. Gives [with] as it is, and none, where the
+         * `WHERE` reads no such variable, or [with] groups, is `DISTINCT` or passes on `*`, where the `WHERE` reads only its
+         * items. None is made of a variable of [read], which the `WHERE` reads without one: one the `WITH` reads around it, or
+         * one a `CALL`'s brackets import and bind again after it.
          */
         private fun readsBefore(select: Select, with: Clause.With, read: Set<String>): Pair<Clause.With, Map<String, String>> {
             val where = with.where ?: return with to emptyMap()
             val projection = with.projection
             if (projection.star || projection.distinct || projection.items.any { contains(it.expression, ::isAggregate) }) return with to emptyMap()
             val names = projection.items.map { it.name }.toSet()
-            val dropped = variablesReadIn(where).filter { it !in names && it !in read && it in select.scope }
+            val dropped = (variablesReadIn(where) + subqueriesIn(where).flatMap { VariableKinds.namedIn(it.query, scoped = true) })
+                .filter { it !in names && it !in read && it in select.scope }
             if (dropped.isEmpty()) return with to emptyMap()
             val before = dropped.associateWith { hidden("#before") }
             val items = projection.items + before.map { (variable, item) -> Projection.Item(Expression.Variable(variable), item) }
@@ -12899,6 +12902,14 @@ abstract class SqlCypherCompiler(
             is Expression.Exists -> expression.patterns.flatMap(::variablesIn).toSet() + expression.where?.let(::variablesReadIn).orEmpty()
             else -> children(expression).flatMap(::variablesReadIn).toSet()
         }
+
+        /**
+         * Each `COUNT { … }` and `EXISTS { … }` with clauses of its own within [expression], at any depth, a comprehension's and
+         * a quantifier's `WHERE` among them, but within another's query, which the one around it reads as its own
+         * ([VariableKinds.namedIn], scoped).
+         */
+        fun subqueriesIn(expression: Expression): List<Expression.Subquery> =
+            if (expression is Expression.Subquery) listOf(expression) else VariableKinds.parts(expression).flatMap(::subqueriesIn)
 
         /** Every parameter [expression] names, in any expression it holds. */
         fun parametersIn(expression: Expression): Set<String> = when (expression) {
