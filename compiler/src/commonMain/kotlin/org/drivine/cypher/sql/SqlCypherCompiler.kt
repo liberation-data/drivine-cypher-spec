@@ -3754,7 +3754,10 @@ abstract class SqlCypherCompiler(
          */
         private fun patterns(select: Select, patterns: List<Pattern>, shortestWhere: Expression? = null, probingEnds: Boolean = false) {
             val hops = mutableListOf<Hop>()
-            patterns.forEachIndexed { i, pattern -> pattern(select, pattern, hops, shortestWhere.takeIf { i == patterns.lastIndex }, probingEnds) }
+            // The scope before any of the patterns: a relationship variable it holds is one bound before the MATCH, which a
+            // pattern is matched to, not one a sibling pattern of the same MATCH binds, which may not be named twice.
+            val before = select.scope
+            patterns.forEachIndexed { i, pattern -> pattern(select, pattern, hops, shortestWhere.takeIf { i == patterns.lastIndex }, probingEnds, before) }
             for (i in hops.indices) for (j in i + 1 until hops.size) {
                 val (a, b) = hops[i] to hops[j]
                 // Relationships of types no relationship has both of cannot be one.
@@ -3770,7 +3773,7 @@ abstract class SqlCypherCompiler(
         private fun plainStep(relationship: RelationshipPattern, probingEnds: Boolean) =
             relationship.group == null && relationship.range == null && !probingEnds
 
-        private fun pattern(select: Select, pattern: Pattern, hops: MutableList<Hop>, shortestWhere: Expression? = null, probingEnds: Boolean = false) {
+        private fun pattern(select: Select, pattern: Pattern, hops: MutableList<Hop>, shortestWhere: Expression? = null, probingEnds: Boolean = false, boundBeforeMatch: Map<String, Value> = select.scope) {
             if (pattern.relationships.isNotEmpty()) select.related = true
             if (pattern.shortest != null) return shortest(select, pattern, shortestWhere)
             // A node bound before the pattern, or given properties, is where a walk starts best.
@@ -3835,39 +3838,53 @@ abstract class SqlCypherCompiler(
                     }
                     return@forEachIndexed
                 }
-                if (relationship.variable != null && select.scope[relationship.variable] != null) unsupported("A relationship variable bound before its pattern")
-                val name = alias("e")
+                // A relationship variable bound before the MATCH ([boundBeforeMatch], the scope before any of its patterns) is
+                // matched where it was bound, the pattern constrained to it, as Neo4j matches it: no new edge row. One bound by
+                // another relationship of the same MATCH, not in [boundBeforeMatch], is refused, as Neo4j refuses a relationship
+                // named twice in one MATCH (its 42N26). A variable-length one bound before is refused in [walk] (drivine4j#427).
+                val existingRelationship = relationship.variable?.let { boundBeforeMatch[it] }
+                if (existingRelationship == null && relationship.variable?.let { select.scope[it] } != null) {
+                    throw CompilerException("${relationship.variable} is used for two relationships of one MATCH, as Neo4j refuses: a relationship variable matches one relationship.")
+                }
+                if (existingRelationship != null && existingRelationship !is Value.Relationship) {
+                    throw CompilerException("${relationship.variable} is not a relationship, and is used as one in a pattern.")
+                }
                 val from = bound[i].nid
                 val to = bound[i + 1].nid
-                val rows = edgesFor(relationship.direction)
-                // The end's columns of the rows read, of the near end and of the far one: the far one is probed where the
-                // node the walk starts from ([toward]) is past this relationship, reached through it.
-                val ends = when (relationship.direction) {
-                    RelationshipPattern.Direction.OUTGOING -> "src" to "dst"
-                    RelationshipPattern.Direction.INCOMING -> "dst" to "src"
-                    RelationshipPattern.Direction.EITHER -> ("a" to "b").takeIf { undirectedBothWays }
+                // Null for one bound before: its row is read where it was bound, so no alias of this pattern's own names it.
+                var name: String? = null
+                val value = (existingRelationship as? Value.Relationship)?.also { deferred.remove(i + 1)?.let(select::source) } ?: run {
+                    val e = alias("e").also { name = it }
+                    val rows = edgesFor(relationship.direction)
+                    // The end's columns of the rows read, of the near end and of the far one: the far one is probed where the
+                    // node the walk starts from ([toward]) is past this relationship, reached through it.
+                    val ends = when (relationship.direction) {
+                        RelationshipPattern.Direction.OUTGOING -> "src" to "dst"
+                        RelationshipPattern.Direction.INCOMING -> "dst" to "src"
+                        RelationshipPattern.Direction.EITHER -> ("a" to "b").takeIf { undirectedBothWays }
+                    }
+                    val probe = ends?.takeIf { probingEnds }?.let { (near, far) ->
+                        if (i < toward) endProbe(rows, e, far, to) else endProbe(rows, e, near, from)
+                    }
+                    if (probe != null) select.join(probe) else select.source("$rows $e")
+                    deferred.remove(i + 1)?.let(select::source)
+                    Value.Relationship("$e.eid", "$e.src", "$e.dst", "$e.type", "$e.props").also { v -> relationship.variable?.let { select.bind(it, v) } }
                 }
-                val probe = ends?.takeIf { probingEnds }?.let { (near, far) ->
-                    if (i < toward) endProbe(rows, name, far, to) else endProbe(rows, name, near, from)
-                }
-                if (probe != null) select.join(probe) else select.source("$rows $name")
-                deferred.remove(i + 1)?.let(select::source)
-                val value = Value.Relationship("$name.eid", "$name.src", "$name.dst", "$name.type", "$name.props")
-                relationship.variable?.let { select.bind(it, value) }
                 anchor(select, from)
                 anchor(select, to)
                 select.where += when (relationship.direction) {
                     RelationshipPattern.Direction.OUTGOING -> "${value.src} = $from AND ${value.dst} = $to"
                     RelationshipPattern.Direction.INCOMING -> "${value.dst} = $from AND ${value.src} = $to"
-                    // Either way, and a relationship from a node to itself once: read from [bothWays], or with an OR.
+                    // Either way, and a relationship from a node to itself once: read from [bothWays] (a fresh edge view has the
+                    // a/b columns), or with an OR, which one bound before, read without that view, always takes.
                     RelationshipPattern.Direction.EITHER ->
-                        if (undirectedBothWays) "$name.a = $from AND $name.b = $to AND ${selfLoopOnce(name)}"
-                        else "((${value.src} = $from AND ${value.dst} = $to) OR (${value.dst} = $from AND ${value.src} = $to))"
+                        name?.takeIf { undirectedBothWays }?.let { "$it.a = $from AND $it.b = $to AND ${selfLoopOnce(it)}" }
+                            ?: "((${value.src} = $from AND ${value.dst} = $to) OR (${value.dst} = $from AND ${value.src} = $to))"
                 }
                 types(value.type, relationship.types)?.let { select.where += it }
                 relationship.properties?.let { select.where += patternCondition(select) { propertiesMatch(value.props, it, select.scope) } }
                 keyedEnd(
-                    select, from, to, both = relationship.direction == RelationshipPattern.Direction.EITHER && undirectedBothWays,
+                    select, from, to, both = relationship.direction == RelationshipPattern.Direction.EITHER && undirectedBothWays && name != null,
                     given = (pattern.nodes[i].properties != null) to (pattern.nodes[i + 1].properties != null),
                 )
                 hops += Hop(value.eid, false, relationship.types, ids(to))
@@ -4711,8 +4728,9 @@ abstract class SqlCypherCompiler(
             pattern.relationships.forEachIndexed { i, relationship ->
                 if (relationship.group != null) unsupported("A quantified path pattern in CREATE or MERGE")
                 if (relationship.range != null) unsupported("A variable-length relationship in CREATE or MERGE")
-                val type = relationship.types.singleOrNull() ?: throw CompilerException("A relationship that CREATE or MERGE makes has one type.")
+                // Before the type is read: a relationship bound before, which CREATE or MERGE does not write yet, needs none.
                 if (relationship.variable != null && relationship.variable in kinds) unsupported("A relationship variable bound before its pattern")
+                val type = relationship.types.singleOrNull() ?: throw CompilerException("A relationship that CREATE or MERGE makes has one type.")
                 val (src, dst) = when (relationship.direction) {
                     RelationshipPattern.Direction.OUTGOING -> ids[i] to ids[i + 1]
                     RelationshipPattern.Direction.INCOMING -> ids[i + 1] to ids[i]

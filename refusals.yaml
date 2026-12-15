@@ -993,6 +993,15 @@ cases:
         cypher: "UNWIND range(1, 3) AS i WITH i % 2 AS k, count(*) AS c WHERE max(rand()) > 2 RETURN k"
         error: "rand() makes a value anew each time it is called, and an aggregate's argument calls none, as in Neo4j: make it first in a WITH, and aggregate what it gives, as in WITH rand() AS r RETURN collect(r)."
 
+  - name: "The same relationship variable twice in one pattern"
+    description: "A relationship variable may be matched once in a pattern: Neo4j refuses the same one named for two of its relationships (its 42N26, \"The variable is already bound\"). A relationship variable bound before the pattern, in an earlier MATCH or a WITH, is matched again and the pattern constrained to it (see queries.yaml, \"A relationship variable bound before its pattern\"); only a second mention within one pattern is refused."
+    steps:
+      - cypher: "MATCH (a)-[r]->(b)-[r]->(c) RETURN c"
+        error: "r is used for two relationships of one MATCH, as Neo4j refuses: a relationship variable matches one relationship."
+      - note: "Across the comma-separated patterns of one MATCH too, not only within one pattern."
+        cypher: "MATCH (a)-[r]->(b), (c)-[r]->(d) RETURN a"
+        error: "r is used for two relationships of one MATCH, as Neo4j refuses: a relationship variable matches one relationship."
+
   - name: "Read not compiled yet"
     description: "Read syntax the compiler doesn't handle yet is refused, naming what it is."
     steps:
@@ -1003,9 +1012,7 @@ cases:
       - note: One not compiled is named whatever it is given, not taken for one of a single argument.
         cypher: "RETURN apoc.text.join(['a', 'b'], ',')"
         error: "The function apoc.text.join() is Cypher, and is not compiled to SQL yet."
-      - cypher: "MATCH (a)-[r]->(b) MATCH (b)-[r]->(c) RETURN c"
-        error: "A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet."
-      - note: "A variable-length relationship's too, a list of relationships bound before it, which Neo4j walks as it is, in order (drivine4j#427): not walked as any walk."
+      - note: "A variable-length relationship bound before its pattern, a list of relationships Neo4j walks as it is, in order (drivine4j#427), is refused: not walked as any walk. A fixed-length relationship bound before its pattern is compiled (see queries.yaml, \"A relationship variable bound before its pattern\")."
         cypher: "MATCH ()-[r1]->()-[r2]->() WITH [r1, r2] AS rs LIMIT 1 MATCH (first)-[rs*]->(second) RETURN labels(first), labels(second)"
         error: "A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet."
       - cypher: "MATCH ()-[r1]->()-[r2]->() WITH [r1, r2] AS rs LIMIT 1 MATCH (first)-[rs*2]->(second) RETURN labels(first), labels(second)"

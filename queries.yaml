@@ -165,6 +165,25 @@ cases:
         cypher: "MATCH (a:Person {name: 'Keanu'})-[:ACTED_IN]->(m)<-[:ACTED_IN]-(other) RETURN other.name ORDER BY other.name"
         rows: ["Carrie", "Carrie", "Laurence"]
 
+  - name: "A relationship variable bound before its pattern"
+    description: "A relationship variable bound before a pattern, in an earlier MATCH or a WITH, is matched again where it was bound, the pattern constrained to it, as Neo4j matches it (drivine4j#427, the TCK's Match2/3/7, MatchWhere6, With1/3/6/7). The relationship's ends must be the pattern's nodes, the right way round for its direction, and its type and properties must meet the pattern's. A variable-length one bound before, and one named twice in one MATCH, are refused (see refusals.yaml)."
+    steps:
+      - note: "Re-matched with the same ends: the KNOWS relationships, each constrained to itself."
+        cypher: "MATCH (a)-[r:KNOWS]->(b) WITH r, a, b MATCH (a)-[r]->(b) RETURN a.name, b.name ORDER BY a.name"
+        rows: [["Keanu", "Carrie"], ["Laurence", "Keanu"]]
+      - note: "Its ends are read from the relationship where the pattern's nodes are new."
+        cypher: "MATCH ()-[r:KNOWS]->() WITH r MATCH (x)-[r]->(y) RETURN x.name, y.name ORDER BY x.name"
+        rows: [["Keanu", "Carrie"], ["Laurence", "Keanu"]]
+      - note: "Constrained to an end it does not have, it matches nothing: no KNOWS relationship starts at Carrie."
+        cypher: "MATCH (a)-[r:KNOWS]->(b) WITH r MATCH (x)-[r]->(y) WHERE x.name = 'Carrie' RETURN y.name"
+        rows: []
+      - note: "The direction is the pattern's: read the other way, in an OPTIONAL MATCH, it finds nothing and the row is kept."
+        cypher: "MATCH (a:Person {name: 'Keanu'})-[r:KNOWS]->(b) WITH r, a LIMIT 1 OPTIONAL MATCH (a)<-[r]-(c) RETURN a.name, c.name"
+        rows: [["Keanu", null]]
+      - note: "Each of the six ACTED_IN relationships re-matched to itself, its type meeting the pattern's."
+        cypher: "MATCH (a)-[r:ACTED_IN]->(m) WITH r, a, m MATCH (a)-[r:ACTED_IN]->(m) RETURN count(*)"
+        rows: [6]
+
   - name: "Optional match"
     description: "OPTIONAL MATCH keeps the row, with null where it finds nothing."
     steps:

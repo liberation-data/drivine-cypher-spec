@@ -653,13 +653,15 @@ class CompilerRefusalTest {
                 // A quantified path pattern's group in a subquery's WITH naming what a WITH before dropped already (#681).
                 "MATCH (p) WITH DISTINCT p AS q WHERE EXISTS { MATCH (q)-->(m) WITH m WHERE EXISTS { (m) ((p)-->(b))+ () } RETURN m } RETURN q",
                 "MATCH (p) WITH p AS q, count(*) AS c WHERE EXISTS { MATCH (q)-->(m) WITH m WHERE EXISTS { (m) ((p)-->(b))+ () } RETURN m } RETURN q",
+                // A fixed-length relationship bound before its pattern is matched again, the pattern constrained to it, as Neo4j
+                // matches it (drivine4j#427; see queries.yaml, "A relationship variable bound before its pattern"), in an EXISTS too.
+                "MATCH ()-[r]->() WITH r MATCH ()-[r]->() RETURN r",
+                "MATCH (a)-[r]->() RETURN EXISTS { (a)-[r]->() } AS e",
             ).forEach { compiler().compile(it) }
-            // Neo4j takes these too, and the compiler refuses them for what it does not compile yet, as before. So it refuses a
-            // relationship bound before a CREATE or a MERGE that makes it again, as the spec has it, which Neo4j refuses as bound already.
+            // Neo4j takes these too, and the compiler refuses them for what it does not compile yet, as before: a variable-length
+            // relationship bound before its pattern (a list Neo4j walks as it is, drivine4j#427), and one a CREATE or a MERGE makes again.
             listOf(
-                "MATCH ()-[r]->() WITH r MATCH ()-[r]->() RETURN r" to "A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet.",
-                "MATCH (a)-[r]->() RETURN EXISTS { (a)-[r]->() } AS e" to "A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet.",
-                // A variable-length one's too, a list of relationships that Neo4j walks as it is (drivine4j#427).
+                // A variable-length one, a list of relationships that Neo4j walks as it is (drivine4j#427).
                 "MATCH (a)-[r*]->() WITH r MATCH ()-[r*]->() RETURN r" to "A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet.",
                 "WITH [] AS r MATCH ()-[r*]-() RETURN r" to "A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet.",
                 "MATCH (a)-[r]->(b) MERGE (a)-[r]->(b)" to "A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet.",
