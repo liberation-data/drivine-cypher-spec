@@ -164,6 +164,14 @@ sealed interface Value {
          * it and grew the statement with the square of its length (liberation-data/drivine-cypher-spec#608).
          */
         val rowTested: RowTested? = null,
+        /**
+         * Where a variable holds it, a `WITH`'s, a `CALL`'s `RETURN`'s or a row's a write carries on, and it is built of nodes and
+         * relationships alone ([SqlCypherCompiler]'s `entityShape`): what it is built as, outermost first, each `L` a list and each
+         * `M` a map, around `""`, a node or a relationship, or `*`, a null written. `{key: collect(n)}` is `ML`, and `m.key[0]` of it
+         * a node. A `DELETE` deletes such a value by its [identity] where it is a node or a relationship, and refuses any other value
+         * as not compiled yet. Null where it may hold any other value, as `[n, 1]` and `head(collect(n))` may.
+         */
+        val entityShape: String? = null,
     ) : Value
 
     /**

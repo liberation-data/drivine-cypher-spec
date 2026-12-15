@@ -15,11 +15,12 @@ import kotlin.test.fail
 
 /**
  * A `DELETE` of an expression, not only of a variable: a list's item, a map's value, nested or not, a path, a property. What
- * Neo4j deletes is deleted, by its id; a value that is no node, relationship or path is refused as the statement compiles
- * where its kind is known, and fails it as it runs where only the row tells, as Neo4j fails it (openCypher's TCK, Delete1 [8],
- * Delete2 [5], Delete3 [1] and [2], Delete5 [1] to [6] and [9]). Run on SQLite in memory, through the procedure a write
- * compiles to; what each store gives is the spec's, in `writes.yaml` ("DELETE of an expression", "DELETE of a path") and
- * `refusals.yaml` ("DELETE of what is no node, relationship or path").
+ * Neo4j deletes is deleted, by its id, where the value is built of nodes and relationships alone (`entityShape`); a value
+ * that is no node, relationship or path is refused as the statement compiles where its kind is known, as Neo4j refuses it, and
+ * any other value as not compiled yet (openCypher's TCK, Delete1 [8], Delete2 [5], Delete3 [1] and [2], Delete5 [1] to [6]
+ * and [9]). Run on SQLite in memory, through the procedure a write compiles to; what each store gives is the spec's, in
+ * `writes.yaml` ("DELETE of an expression", "DELETE of a path") and `refusals.yaml` ("DELETE of what is no node, relationship
+ * or path", "DELETE of a value not built of nodes and relationships alone").
  */
 class DeleteExpressionTest {
     private val compilers = listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g"))
@@ -126,35 +127,51 @@ class DeleteExpressionTest {
             assertEquals("[[2,1]]", left, cypher)
         }
         assertEquals("[] leaving [[1,0]]", deleting(related, "MATCH (u:User) WITH [u] AS l DETACH DELETE l[0]").let { (g, l) -> "$g leaving $l" })
+        // Where one row's node has no relationship and the next's has one, neither is deleted.
+        val (failed, kept) = deleting(listOf("CREATE (:User {k: 1}), (:User {k: 2})-[:R]->(:V)"), "MATCH (u:User) WITH u ORDER BY u.k WITH {k: u} AS m DELETE m.k")
+        assertContains(failed, "A node is deleted that still has relationships")
+        assertEquals("[[3,1]]", kept)
+    }
+
+    /** The message a value not built of nodes and relationships alone is refused with, as not compiled yet. */
+    private val notBuilt = "A DELETE of a value not built of nodes and relationships alone is Cypher, and is not compiled to SQL yet."
+
+    /** That each store refuses [cypher], given [parameters], as a DELETE of a value not built of nodes and relationships alone. */
+    private fun refused(cypher: String, parameters: Map<String, Any?> = emptyMap()) {
+        for (compiler in compilers) {
+            assertEquals(notBuilt, assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher, parameters) }.message, "${compiler::class.simpleName}: $cypher")
+        }
     }
 
     @Test
-    fun `a value whose kind only the row tells that is no node, relationship or path fails the statement, which then writes nothing`() {
-        val one = listOf("CREATE (:User {x: 1, l: [1, 2]})")
+    fun `a value that may hold what is no node or relationship is refused as not compiled yet, and writes nothing`() {
         for (cypher in listOf(
+            // A property, or an item or a key of one, of a node.
             "MATCH (u:User) DELETE u.l[0]",
             "MATCH (u:User) DELETE u['x']",
+            // A list or a map of values of many kinds, which Neo4j fails as it runs where the row gives no node.
             "MATCH (u:User) WITH u, [u, 1] AS l DETACH DELETE l[1]",
+            "MATCH (u:User) WITH u, [u, 1] AS l DETACH DELETE l[0]",
             "MATCH (u:User) WITH u, {a: u, b: 'b'} AS m DELETE m.b",
-            // A list of one node, which Oracle's lax JSON path read the node's id of.
+            // A list of one node, which Oracle's lax JSON path read the node's id of, and a list beside a node.
             "MATCH (u:User) WITH u, {key: [u]} AS m DETACH DELETE m.key",
             "MATCH (u:User) WITH u, [u, [u]] AS l DETACH DELETE l[1]",
             // A map whose key is the one a node's or a relationship's identity is held at, which deleted the node of that id.
             "MATCH (u:User) WITH u, [u, {` node`: id(u)}] AS l DETACH DELETE l[1]",
             "MATCH (u:User) WITH u, {a: u, b: {` relationship`: 1}} AS m DETACH DELETE m.b",
             "MATCH (u:User) WITH u, [u, {` node`: u}] AS l DETACH DELETE l[1]",
+            "MATCH (u:User) WITH {` node`: u} AS m DETACH DELETE m.` node`",
+            "MATCH (u:User) WITH [{` relationship`: u}] AS l DETACH DELETE l[0].` relationship`",
+            // A parameter, and a parameter's key.
+            "MATCH (u:User) DELETE \$m.k",
+            "MATCH (u:User) DELETE \$p",
+            // A value whose kind only the row tells carried by a WITH.
+            "MATCH (u:User) WITH u, [u, 5] AS l DETACH DELETE l[u.k - 1]",
+            "MATCH (u:User) WITH u.l AS l DELETE l[0]",
         )) {
-            val (given, left) = deleting(one, cypher)
-            assertContains(given, "DELETE takes a node, a relationship or a path, and a row gives it a value that is none of them, as in Neo4j.", message = cypher)
-            assertEquals("[[1,0]]", left, cypher)
+            refused(cypher, mapOf("m" to mapOf("k" to 1L), "p" to null))
+            assertEquals("[[1,0]]", deleting(listOf("CREATE (:User {k: 1, x: 1, l: [1, 2]})"), cypher, mapOf("m" to mapOf("k" to 1L), "p" to null)).second, cypher)
         }
-        // Where one row gives a node and the next an integer, nothing is deleted.
-        val (failed, kept) = deleting(listOf("CREATE (:User {k: 1}), (:User {k: 2})"), "MATCH (u:User) WITH u, [u, 5] AS l DETACH DELETE l[u.k - 1]")
-        assertContains(failed, "a row gives it a value that is none of them")
-        assertEquals("[[2,0]]", kept)
-        // A parameter's key, which Neo4j fails only as a row reads it.
-        val (given, _) = deleting(one, "MATCH (u:User) DELETE \$m.k", mapOf("m" to mapOf("k" to 1L)))
-        assertContains(given, "a row gives it a value that is none of them")
     }
 
     @Test
@@ -162,18 +179,18 @@ class DeleteExpressionTest {
         val one = listOf("CREATE (:User)")
         for (cypher in listOf(
             "MATCH (u:User) DELETE null RETURN 1",
-            "MATCH (u:User) DELETE \$p RETURN 1",
             "MATCH (u:User) WITH [u, null] AS l DELETE l[1] RETURN 1",
             "MATCH (u:User) WITH [u] AS l DELETE l[5] RETURN 1",
             "MATCH (u:User) WITH [u] AS l DELETE l[-2] RETURN 1",
             "MATCH (u:User) OPTIONAL MATCH (u)-->(v) WITH {k: v} AS m DETACH DELETE m.k RETURN 1",
             "MATCH (u:User) OPTIONAL MATCH (u)-[r]->() WITH [r] AS l DELETE l[0] RETURN 1",
-            // A guard that is null, a missing key and a FOREACH's index past the list's end.
-            "MATCH (u:User) WITH u, [u] AS l DETACH DELETE CASE WHEN u.missing = 1 THEN l[0] END RETURN 1",
+            // A missing key, an index that is null and a FOREACH's index past the list's end.
             "MATCH (u:User) WITH u, [u] AS l DETACH DELETE l[u.missing] RETURN 1",
             "MATCH (u:User) WITH u, {k: u} AS m DETACH DELETE m['other'] RETURN 1",
+            "MATCH (u:User) WITH u, {k: u} AS m DETACH DELETE m.other RETURN 1",
+            "MATCH (u:User) WITH u, {k: u, j: null} AS m DETACH DELETE m.j RETURN 1",
             "MATCH (u:User) WITH collect(u) AS l FOREACH (i IN [7] | DETACH DELETE l[i]) RETURN 1",
-        )) assertEquals("[1] leaving [[1,0]]", deleting(one, cypher, mapOf("p" to null)).let { (g, l) -> "$g leaving $l" }, cypher)
+        )) assertEquals("[1] leaving [[1,0]]", deleting(one, cypher).let { (g, l) -> "$g leaving $l" }, cypher)
     }
 
     @Test
@@ -235,61 +252,129 @@ class DeleteExpressionTest {
     }
 
     @Test
-    fun `a DELETE of an expression that gives a node, a CASE, startNode(), an item of a list written or made, is no refusal`() {
+    fun `each value built of nodes and relationships alone is deleted by its id`() {
         val related = listOf("CREATE (:User {k: 1})-[:R]->(:V)")
-        for (cypher in listOf(
-            "MATCH (n:User), (m:V) DETACH DELETE CASE WHEN n.k = 1 THEN n ELSE m END",
-            "MATCH (n:User) DETACH DELETE CASE WHEN true THEN n ELSE null END",
-            "MATCH ()-[r]->() DETACH DELETE startNode(r)",
-            "MATCH (n:User) DETACH DELETE [n][0]",
-            "MATCH (n:User) DETACH DELETE [x IN [n] | x][0]",
-            "MATCH (n) WITH collect(n) AS ns UNWIND ns AS x WITH x WHERE x.k = 1 DETACH DELETE x",
-            "MATCH (n:User) WITH [n] AS l FOREACH (i IN [0] | DETACH DELETE l[i])",
-            // Beside values that are no node: a property, a function's scalar or list, a list or a map written of them.
-            "MATCH (n:User) WITH {node: n, k: n.k, id: id(n), keys: keys(n), l: [n.k, 1, {a: n.k}], m: n {.k}} AS x DETACH DELETE x.node",
-            "MATCH (n:User) WITH [n, CASE WHEN n.k = 1 THEN n.k ELSE 'a' END] AS l DETACH DELETE l[0]",
-            // Beside a list of nodes by their ids: concatenated, of a comprehension, of a path.
-            "MATCH (n:User) WITH n, collect(n) AS ns WITH [n] + ns AS l DETACH DELETE l[1]",
-            "MATCH (n:User) WITH n, collect(n) AS ns WITH [n, [x IN ns | x]] AS l DETACH DELETE l[1][0]",
-            "MATCH p = (n:User) WITH [n, nodes(p)] AS l DETACH DELETE l[1][0]",
-            // A UNION in CALL { … } one query of which holds a node by its id, and the other a value written that holds none.
-            "MATCH (n:User) CALL (n) { RETURN {k: n} AS l UNION RETURN {k: null} AS l } DETACH DELETE l.k",
-        )) assertEquals("[] leaving [[1,0]]", deleting(related, cypher).let { (g, l) -> "$g leaving $l" }, cypher)
+        for ((cypher, left) in listOf(
+            // A variable bound to a node or a relationship, beside an expression.
+            "MATCH (u:User)-[r]->(v) WITH u, v, [r] AS l DELETE l[0], u, v" to "[[0,0]]",
+            // A list written, of nodes, of a node and a relationship, and with a null written.
+            "MATCH (u:User)-[r]->(v) DETACH DELETE [u][0]" to "[[1,0]]",
+            "MATCH (u:User)-[r]->(v) DETACH DELETE {k: v}.k" to "[[1,0]]",
+            "MATCH (u:User)-[r]->(v) WITH r, [u, v] AS l DETACH DELETE l[0]" to "[[1,0]]",
+            "MATCH (u:User)-[r]->(v) WITH [u, r, v] AS l DELETE l[1]" to "[[2,0]]",
+            "MATCH (u:User)-[r]->(v) WITH [null, r] AS l DELETE l[1]" to "[[2,0]]",
+            // A map written, and nested in a list and in a map.
+            "MATCH (u:User)-[r]->(v) WITH {a: u, b: v, c: null} AS m DETACH DELETE m.b" to "[[1,0]]",
+            "MATCH (u:User)-[r]->(v) WITH [{a: r}, {a: null}] AS l DELETE l[0].a" to "[[2,0]]",
+            "MATCH (u:User)-[r]->(v) WITH {a: [u, v]} AS m DETACH DELETE m['a'][1]" to "[[1,0]]",
+            // collect(), DISTINCT or not, of a node, of a relationship and of a map of one.
+            "MATCH (u:User)-[r]->(v) WITH collect(r) AS l DELETE l[0]" to "[[2,0]]",
+            "MATCH (u:User)-[r]->(v) WITH collect(DISTINCT u) AS l DETACH DELETE l[0]" to "[[1,0]]",
+            "MATCH (u:User)-[r]->(v) WITH collect({k: v}) AS l DETACH DELETE l[0].k" to "[[1,0]]",
+            "MATCH (u:User)-[r]->(v) WITH collect(DISTINCT {k: v}) AS l DETACH DELETE l[0]['k']" to "[[1,0]]",
+            "MATCH (u:User)-[r]->(v) WITH {k: collect([u, v])} AS m DETACH DELETE m.k[0][1]" to "[[1,0]]",
+            // An index by a parameter, by an expression and from the end, and a key by a parameter.
+            "MATCH (u:User)-[r]->(v) WITH u, [u, v] AS l DETACH DELETE l[\$i]" to "[[1,0]]",
+            "MATCH (u:User)-[r]->(v) WITH u, [u, v] AS l DETACH DELETE l[u.k]" to "[[1,0]]",
+            "MATCH (u:User)-[r]->(v) WITH [u, v] AS l DETACH DELETE l[-1]" to "[[1,0]]",
+            "MATCH (u:User)-[r]->(v) WITH {a: u, b: v} AS m DETACH DELETE m[\$k]" to "[[1,0]]",
+            // Carried by a WITH again, by a CALL's RETURN, and by a UNION in CALL { … } whose queries build it alike.
+            "MATCH (u:User)-[r]->(v) WITH {a: u, b: v} AS m WITH m.b AS x, m DETACH DELETE m.a" to "[[1,0]]",
+            "MATCH (u:User)-[r]->(v) WITH {k: [v]} AS m WITH m AS n DETACH DELETE n.k[0]" to "[[1,0]]",
+            "MATCH (u:User)-[r]->(v) CALL (v) { RETURN {k: [v]} AS m } DETACH DELETE m.k[0]" to "[[1,0]]",
+            "MATCH (u:User)-[r]->(v) CALL (u, v) { RETURN {k: u} AS m UNION RETURN {k: v} AS m } DETACH DELETE m.k" to "[[0,0]]",
+            "MATCH (u:User)-[r]->(v) CALL (v) { RETURN {k: [v]} AS m UNION RETURN {k: [null]} AS m } DETACH DELETE m.k[0]" to "[[1,0]]",
+            // A list of nodes or relationships, however it is made, holds nothing else, by its kind: a WITH carries it so.
+            "MATCH (u:User)-[r]->(v) WITH collect(v) AS ns WITH ns + ns AS l DETACH DELETE l[0]" to "[[1,0]]",
+            "MATCH p = (u:User)-[r]->(v) WITH nodes(p) AS ns, relationships(p) AS rs DELETE rs[0], ns[1], ns[0]" to "[[0,0]]",
+            "MATCH (u:User)-[r]->(v) WITH collect(v) AS ns WITH [x IN ns WHERE x.k IS NULL] AS l DETACH DELETE l[0]" to "[[1,0]]",
+            // An UNWIND of a list of nodes binds a node, deleted as a variable is.
+            "MATCH (n) WITH collect(n) AS ns UNWIND ns AS x WITH x WHERE x.k = 1 DETACH DELETE x" to "[[1,0]]",
+        )) {
+            val (given, counts) = deleting(related, cypher, mapOf("i" to 1L, "k" to "b"))
+            assertEquals("[] leaving $left", "$given leaving $counts", cypher)
+        }
     }
 
     @Test
-    fun `a value that may be a node held by its properties alone, or a list of paths, is still refused as not compiled yet`() {
-        for ((cypher, message) in listOf(
-            "MATCH (n) WITH head(collect(n)) AS h DELETE h" to "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
-            // Beside a node held by its id, in a list, a map, a map projection or a CASE, such a value was held as its properties, so
-            // a DELETE of it failed as no node where Neo4j deletes the node.
-            "MATCH (n) WITH collect(n) AS ns MATCH (m) WITH [head(ns), m] AS l DETACH DELETE l[0]" to
-                "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
-            "MATCH (n) WITH head(collect(n)) AS h MATCH (m) WITH {a: h, b: m} AS x DETACH DELETE x.b" to
-                "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
-            "MATCH (n) WITH head(collect(n)) AS h MATCH (m) WITH m {.name, j: h, k: m} AS x DETACH DELETE x.j" to
-                "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
-            // A map projection's `.k` of a map, which may be a node, alone or in a CASE.
-            "MATCH (n) WITH coalesce({k: n}) AS x MATCH (m) WITH [m, x {.k}] AS l DETACH DELETE l[1].k" to
-                "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
-            "MATCH (n) WITH coalesce({k: n}) AS x MATCH (m) WITH [m, CASE WHEN m.k = 1 THEN x {.k} END] AS l DETACH DELETE l[1].k" to
-                "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
-            // Of a UNION in CALL { … } too, beside a query that holds a node by its id: the query's scope that tells x a map is gone
-            // there, and its value was taken as its identity, so a DELETE of it failed as no node where Neo4j deletes the node.
-            "MATCH (u) CALL (u) { WITH coalesce({k: u}) AS x RETURN x {.k} AS l UNION MATCH (v) RETURN {k: v} AS l } DETACH DELETE l.k" to
-                "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
-            "MATCH (u) CALL (u) { WITH coalesce({k: u}) AS x RETURN [x {.k}] AS l UNION MATCH (v) RETURN [{k: v}] AS l } DETACH DELETE l[0].k" to
-                "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
-            "MATCH (n) WITH head(collect(n)) AS h MATCH (m) DETACH DELETE CASE WHEN m.k = 1 THEN m ELSE h END" to
-                "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
-            "MATCH (n) WITH head(collect(n)) AS h MATCH (m) WITH m, h, [m] AS x, [h] AS y WITH CASE WHEN m.k = 1 THEN y ELSE x END AS z DETACH DELETE z[0]" to
-                "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
-            // Delete5 [7]: a list of paths waits for typed paths (liberation-data/drivine-cypher-spec#163).
-            "MATCH p = (:User)-[r]->(:User) WITH {key: collect(p)} AS pathColls DELETE pathColls.key[0], pathColls.key[1]" to
-                "A path is not a value drivine gives the same on each store: use nodes(p), relationships(p) and length(p).",
-        )) for (compiler in compilers) {
-            assertEquals(message, assertThrows<CompilerException> { compiler.compile(cypher) }.message, "${compiler::class.simpleName}: $cypher")
+    fun `each expression that builds no value of nodes and relationships alone is refused as not compiled yet`() {
+        for (cypher in listOf(
+            // Expression.Parameter, a list given and a map given.
+            "MATCH (n) DELETE \$l[0]",
+            "MATCH (n) DELETE \$m.k",
+            // Expression.Property of a node, read further, and of a value of open kind.
+            "MATCH (n) WITH {k: n} AS m DELETE m.k.x",
+            "MATCH (n) WITH n.m AS m DELETE m.k",
+            // Expression.MapProjection.
+            "MATCH (n) WITH n {k: n} AS m DETACH DELETE m.k",
+            "MATCH (n) WITH {k: n} AS x WITH x {.k} AS m DETACH DELETE m.k",
+            // Expression.Binary: a list's +.
+            "MATCH (n) DETACH DELETE ([n] + [n])[0]",
+            // Expression.Unary.
+            "MATCH (n) DETACH DELETE -n.x",
+            // Expression.Index of what is built of no nodes and relationships alone, as of a slice.
+            "MATCH (n) DETACH DELETE [n, 1][0]",
+            // Expression.Slice.
+            "MATCH (n) WITH collect(n) AS ns DETACH DELETE ns[0..1][0]",
+            // Expression.Function but collect(): head(), last(), coalesce(), startNode() and others that may give a node.
+            "MATCH (n) WITH head(collect(n)) AS h DELETE h",
+            "MATCH (n) WITH collect(n) AS ns DETACH DELETE head(ns)",
+            "MATCH (n) WITH collect(n) AS ns DETACH DELETE last(ns)",
+            "MATCH (n) DETACH DELETE coalesce(n)",
+            "MATCH ()-[r]->() DETACH DELETE startNode(r)",
+            "MATCH (n) WITH collect([n]) AS l DETACH DELETE head(l)[0]",
+            // Expression.Case.
+            "MATCH (n) DETACH DELETE CASE WHEN true THEN n END",
+            "MATCH (n) WITH n, [n] AS l DETACH DELETE CASE WHEN n.k = 1 THEN l[0] END",
+            "MATCH (n) WITH CASE WHEN n.k = 1 THEN {k: n} END AS m DETACH DELETE m.k",
+            // Expression.ListComprehension.
+            "MATCH (n) DETACH DELETE [x IN [n] | x][0]",
+            // Expression.Subquery's COUNT, an integer Neo4j refuses as it plans the statement.
+            "MATCH (n) DELETE COUNT { (n)-->() }",
+            "MATCH (n) DELETE COUNT { MATCH (n)-->(m) RETURN m }",
+            // Expression.PatternComprehension.
+            "MATCH (n) DETACH DELETE [(n)-->(m) | m][0]",
+            // A value built of no nodes and relationships alone that a WITH, a CALL's RETURN or a UNION carries.
+            "MATCH (n) WITH [n, 1] AS l WITH l AS x DETACH DELETE x[0]",
+            "MATCH (n) CALL (n) { RETURN [n, 1] AS l } DETACH DELETE l[0]",
+            "MATCH (n) CALL (n) { RETURN {k: n} AS l UNION RETURN {k: 1} AS l } DETACH DELETE l.k",
+            "MATCH (n) CALL (n) { RETURN {k: n} AS l UNION RETURN {k: [n]} AS l } DETACH DELETE l.k",
+            "MATCH (n) CALL (n) { RETURN {k: n} AS l UNION WITH coalesce({k: n}) AS x RETURN x AS l } DETACH DELETE l.k",
+            // An UNWIND of a list that holds lists or maps of nodes, which carries no identity.
+            "MATCH (n) UNWIND [[n]] AS l DETACH DELETE l[0]",
+            // A WITH that carries a value built of nodes alone, where no DELETE takes an expression.
+            "MATCH (n) WITH {k: n} AS m WITH m.k AS x DETACH DELETE x",
+            "MATCH (n) WITH n, null AS x DELETE x",
+        )) refused(cypher, mapOf("l" to listOf(1L), "m" to mapOf("k" to 1L)))
+        // Expression.Reduce, which Oracle refuses in a statement that writes in any case.
+        val reduced = "MATCH (n) DETACH DELETE reduce(a = [], x IN [n] | a + [x])[0]"
+        for (compiler in compilers) assertContains(
+            listOf(notBuilt, "reduce() does not run on Oracle in a statement that writes: its block calls no function of its own from SQL."),
+            assertThrows<CompilerException> { compiler.compile(reduced) }.message, "${compiler::class.simpleName}: $reduced",
+        )
+        // Of known kinds, refused as Neo4j refuses them, not as not compiled yet: Expression.HasLabels, a property of a node,
+        // Expression.PatternPredicate, Expression.Exists, Expression.Quantifier and Expression.Subquery's EXISTS.
+        for (compiler in compilers) for (cypher in listOf(
+            "MATCH (n) DELETE n:Person",
+            "MATCH (n) DELETE n.x",
+            "MATCH (n) DELETE (n)-->()",
+            "MATCH (n) DELETE exists { (n)-->() }",
+            "MATCH (n) DELETE any(x IN [n] WHERE x.k = 1)",
+            "MATCH (n) DELETE EXISTS { MATCH (n)-->() }",
+        )) {
+            val message = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message!!
+            assertFalse(message.contains("is not compiled to SQL yet"), "${compiler::class.simpleName}: $cypher: $message")
         }
+    }
+
+    @Test
+    fun `a list of paths is still refused as not compiled yet`() {
+        // Delete5 [7]: a list of paths waits for typed paths (liberation-data/drivine-cypher-spec#163).
+        val cypher = "MATCH p = (:User)-[r]->(:User) WITH {key: collect(p)} AS pathColls DELETE pathColls.key[0], pathColls.key[1]"
+        for (compiler in compilers) assertEquals(
+            "A path is not a value drivine gives the same on each store: use nodes(p), relationships(p) and length(p).",
+            assertThrows<CompilerException> { compiler.compile(cypher) }.message, "${compiler::class.simpleName}: $cypher",
+        )
     }
 
     @Test

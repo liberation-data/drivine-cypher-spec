@@ -3567,9 +3567,7 @@ abstract class SqlCypherCompiler(
             // has none, as `{x: c}` beside `{x: 1}`, the other gives its value as its identity, which it is, so their columns match
             // and what they return compares by identity, as on a graph engine (drivine4j#213). Where the other's may hold a node without
             // its identity, as `head(collect(n))` does, each gives its value as its identity, and it compares by its properties.
-            // Where the rows carry identities ([holdsIdentities]), not by a map projection's `.key`, as `x {.k}` of a map may be a node:
-            // its value as its identity would be its properties, so a DELETE of it would fail as no node where Neo4j deletes the node.
-            val byProperties = comparedByProperties(returns.map { it.projection }, projected, selected = !holdsIdentities)
+            val byProperties = comparedByProperties(returns.map { it.projection }, projected)
             val identified = projected.first().scope.keys.filter { variable -> projected.any { (it.scope.getValue(variable) as? Value.Json)?.identity != null } }
             // Of each such variable whose value [part] gives with no identity, the column its value is in, and that value.
             fun unidentified(part: Projected) = identified.mapNotNull { variable ->
@@ -3678,6 +3676,8 @@ abstract class SqlCypherCompiler(
                     integer = all.all { it?.integer == true },
                     // Its identity is the column beside it where any query gives one, the first query's own or its value's.
                     identity = if (variable in byProperties) null else value.identity ?: first[variable]?.let { (column, _) -> "$PENDING.${column}_identity" },
+                    // Built of nodes and relationships alone where each query's is, alike ([alike]).
+                    entityShape = if (variable in byProperties || all.any { it?.entityShape == null }) null else alike(all.map { it?.entityShape }),
                     tagText = null, tagKey = null, rowTested = null,
                 )
             }
@@ -4524,6 +4524,7 @@ abstract class SqlCypherCompiler(
                             // Where the row holds it, so a DELETE of what the value holds deletes it by its id.
                             identity = values[variable]?.identity?.takeIf { holdsIdentities && !written }
                                 ?.let { comparable(Value.Json(propertyOf(row, identityKey(variable)), ordered = true)) },
+                            entityShape = values[variable]?.entityShape?.takeIf { !written },
                         ),
                     )
                     // A list or a path that is null is held as JSON's null, and read as SQL's.
@@ -5293,17 +5294,18 @@ abstract class SqlCypherCompiler(
 
         /**
          * A `DELETE` of values, not only of variables a node or a relationship is bound to, over all the rows in [ROWS] at once,
-         * as [delete] deletes: an item of a list, a key's value of a map, a path. A node is deleted by its id, a
-         * relationship by its id, and a path as its relationships and its nodes, as Neo4j deletes a path; a null deletes nothing. A value of a kind the statement knows that is none of them, a label's test and a property of a node or a
-         * relationship among them, is refused as it compiles, as Neo4j refuses it when it plans the statement; one whose kind only
-         * the row tells, as an item of a list of many kinds, fails the statement as it runs where it is not null, as in Neo4j. A node or a relationship a list or a map
-         * holds is read by its identity, which a row carries where the statement [holdsIdentities]. Only what [delete] refuses
-         * is deleted so: what it deletes compiles as before.
+         * as [delete] deletes: an item of a list, a key's value of a map, a path. A node is deleted by its id, a relationship by
+         * its id, and a path as its relationships and its nodes, as Neo4j deletes a path; a null deletes nothing. A value of a
+         * kind the statement knows that is none of them, a label's test and a property of a node or a relationship among them, is
+         * refused as it compiles, as Neo4j refuses it when it plans the statement. Of the rest, only a value built of nodes and
+         * relationships alone ([entityShape]) that is one of them is deleted, so what each row gives is a node, a relationship or
+         * null: a node or a relationship a list or a map holds is read by its identity, which a row carries where the statement
+         * [holdsIdentities]. Any other value is refused as not compiled yet, though Neo4j may delete what it gives. Only what
+         * [delete] refuses is deleted so: what it deletes compiles as before.
          */
         private fun deleteValues(delete: Clause.Delete) {
             val relationships = mutableListOf<String>()
             val nodeIds = mutableListOf<String>()
-            val others = mutableListOf<String>()
             delete.expressions.forEach { expression ->
                 if (expression is Expression.HasLabels) throw CompilerException(labelDeleted(expression))
                 val select = Select(emptyMap())
@@ -5318,9 +5320,9 @@ abstract class SqlCypherCompiler(
                 val (value, tests) = guardedBy(select) { expression(expression, select.scope) }
                 guarded(select, tests)
                 guard(select)
-                // The query of [column] over the rows, with [condition] among its conditions.
-                fun query(column: String, condition: String? = null): String {
-                    val where = (select.where + listOfNotNull(condition)).takeIf { it.isNotEmpty() }?.joinToString("\n  AND ", "WHERE ")
+                // The query of [column] over the rows.
+                fun query(column: String): String {
+                    val where = select.where.takeIf { it.isNotEmpty() }?.joinToString("\n  AND ", "WHERE ")
                     return predicateQuery((listOf(select.head(column)) + from(select) + listOfNotNull(where)).joinToString("\n"))
                 }
                 // The ids of the list [list] of each row, listed first and then read out of the list: a subquery in Oracle's
@@ -5330,17 +5332,10 @@ abstract class SqlCypherCompiler(
                     return predicateQuery("SELECT ${rowId(u)} FROM (\n${query("$list AS l")}\n) $q\n${crossJoin(idRows("$q.l", u))}")
                 }
                 when (value) {
-                    is Value.Node -> nodeIds += query(value.nid)
-                    is Value.Relationship -> relationships += query(value.eid)
-                    is Value.Path -> {
-                        relationships += ids(value.eids)
-                        nodeIds += ids(value.nids)
-                    }
                     is Value.Entities -> throw CompilerException(notDeleted(Value.Known.LIST.noun))
                     is Value.Bool -> throw CompilerException(notDeleted(Value.Known.BOOLEAN.noun))
                     is Value.Json -> {
-                        // A parameter given a value of another kind is refused, as Neo4j types it when it plans the statement; a
-                        // parameter's key fails only as a row reads it, as in Neo4j.
+                        // A parameter given a value of another kind is refused, as Neo4j types it when it plans the statement.
                         val kind = (value.known ?: if (expression is Expression.Parameter) givenKindOf(expression, value) else null)?.noun ?: when {
                             value.temporal != null -> "a temporal value"
                             value.text -> Value.Known.TEXT.noun
@@ -5348,66 +5343,92 @@ abstract class SqlCypherCompiler(
                             else -> null
                         }
                         if (kind != null) throw CompilerException(notDeleted(kind))
-                        val identity = value.identity
-                        if (identity == null) {
-                            // A value that may hold a node or a relationship by its properties alone, as head(collect(n)) does, can't be deleted by its id.
-                            if (!holdsNoEntity(expression, select.scope)) unsupported("A DELETE of a value that may be a node or a relationship without its id")
-                            others += query("1", condition = shared(comparable(json(value))) { (v) -> "CASE WHEN $v IS NOT NULL AND NOT ${isJsonNull(v)} THEN 1 END" } + " = 1")
-                        } else {
-                            // The id of a map alone: Oracle's lax path reads a key of each item of a list, so gave a list of one node its id.
-                            // And of no map the value [v] itself holds the key in, as `{` node`: 1}` does, which is a map and no node.
-                            fun id(i: String, v: String, key: String) = "CASE WHEN ${typeOf(i)} = 'object' AND ${propertyOf(v, key)} IS NULL THEN ${idOf(i, key)} END"
-                            val held = comparable(json(value))
-                            nodeIds += query(shared(identity, held) { (i, v) -> id(i, v, " node") })
-                            relationships += query(shared(identity, held) { (i, v) -> id(i, v, " relationship") })
-                            others += query("1", condition = shared(identity, held) { (i, v) ->
-                                "CASE WHEN $i IS NOT NULL AND NOT ${isJsonNull(i)} AND ${id(i, v, " node")} IS NULL AND ${id(i, v, " relationship")} IS NULL THEN 1 END"
-                            } + " = 1")
-                        }
+                    }
+                    else -> {}
+                }
+                val shape = entityShape(expression, select.scope)
+                val identity = (value as? Value.Json)?.identity
+                when {
+                    value is Value.Path && expression is Expression.Variable -> {
+                        relationships += ids(value.eids)
+                        nodeIds += ids(value.nids)
+                    }
+                    // A null written, or a variable bound to one, deletes nothing. A key or an index of nulls written alone, which may
+                    // still fail as the row reads it, is refused below.
+                    shape == ANY_SHAPE && (expression is Expression.Literal || expression is Expression.Variable) -> {}
+                    shape != "" -> unsupported(NOT_ENTITY_BUILT)
+                    value is Value.Node -> nodeIds += query(value.nid)
+                    value is Value.Relationship -> relationships += query(value.eid)
+                    // Built of nodes and relationships, a value holds them by its identity: one that has none lost it on the way.
+                    identity == null -> unsupported(NOT_ENTITY_BUILT)
+                    else -> {
+                        // The id of a map alone: Oracle's lax path reads a key of each item of a list, so gave a list of one node its id.
+                        // And of no map the value [v] itself holds the key in, as `{` node`: 1}` does, which is a map and no node.
+                        fun id(i: String, v: String, key: String) = "CASE WHEN ${typeOf(i)} = 'object' AND ${propertyOf(v, key)} IS NULL THEN ${idOf(i, key)} END"
+                        val held = comparable(json(value))
+                        nodeIds += query(shared(identity, held) { (i, v) -> id(i, v, " node") })
+                        relationships += query(shared(identity, held) { (i, v) -> id(i, v, " relationship") })
                     }
                 }
-            }
-            if (others.isNotEmpty()) {
-                step(ProcedureStep.Select(COUNT, "CASE WHEN ${others.joinToString(" OR ") { "EXISTS ($it)" }} THEN 1 ELSE 0 END", ""))
-                branch("$COUNT = 1") { step(ProcedureStep.Raise(NOT_DELETED_OF_ROW)) }
             }
             deleteIds(relationships.ifEmpty { null }?.joinToString(" UNION ALL "), nodeIds.ifEmpty { null }?.joinToString(" UNION ALL "), delete.detach)
         }
 
         /**
-         * Whether [expression] is a value that is never a node or a relationship, where its kind is left open: a parameter, null
-         * written, or a property or an item of one, a node's or a relationship's property among them. Any other value of open
-         * kind with no identity may be a node or a relationship held by its properties alone.
+         * What [expression] is built as, where it is built of nodes and relationships alone, as [Value.Json.entityShape] writes
+         * it, and null where it may hold any other value. A variable bound to a node or a relationship is `""`, to a list of them
+         * (a [Value.Entities], which holds nothing else however it is made) `L`, and to a value so built what that value was built
+         * as; a null written is [ANY_SHAPE]. A list or a map written of
+         * values built alike, and `collect()` of one, are `L` or `M` before what they hold; an item of such a list, by any index, or
+         * a key's value of such a map, by `.k`, `['k']` or any key, is what is past that. Nothing else is: not a `CASE`, a function
+         * but `collect()`, a parameter, a property, a map projection, a slice, a `+` or a comprehension, though it may give a node,
+         * nor a list or a map of values built apart, as `[n, 1]` and `[n, [n]]` are, nor a map with a key `" node"` or
+         * `" relationship"`, at which a node's or a relationship's identity is held.
          */
-        private fun holdsNoEntity(expression: Expression, scope: Map<String, Value>): Boolean {
-            fun entity(e: Expression) = e is Expression.Variable && (scope[e.name] is Value.Node || scope[e.name] is Value.Relationship)
-            return when (expression) {
-                is Expression.Parameter -> true
-                is Expression.Literal -> expression.value == null
-                is Expression.Property -> entity(expression.subject) || holdsNoEntity(expression.subject, scope)
-                is Expression.Index -> entity(expression.subject) || holdsNoEntity(expression.subject, scope)
-                else -> false
+        private fun entityShape(expression: Expression, scope: Map<String, Value>): String? = when (expression) {
+            is Expression.Variable -> when (val value = scope[expression.name]) {
+                is Value.Node, is Value.Relationship -> ""
+                is Value.Entities -> "L"
+                is Value.Json -> value.entityShape
+                else -> null
             }
+            is Expression.Literal -> ANY_SHAPE.takeIf { expression.value == null }
+            is Expression.ListLiteral -> alike(expression.items.map { entityShape(it, scope) })?.let { "L$it" }
+            // Not a map with a key a node's or a relationship's identity is held at ([identityOf]), which its identity can't tell from one.
+            is Expression.MapLiteral -> expression.entries.takeIf { entries -> entries.none { it.first == " node" || it.first == " relationship" } }
+                ?.let { entries -> alike(entries.map { entityShape(it.second, scope) }) }?.let { "M$it" }
+            // collect(DISTINCT …) is read as DISTINCT_ITEMS of a collect() (see aggregatesFirst).
+            is Expression.Function -> expression.arguments.singleOrNull()?.let { entityShape(it, scope) }?.let { shape ->
+                when (expression.name.lowercase()) {
+                    "collect" -> "L$shape"
+                    DISTINCT_ITEMS -> shape.takeIf { it.startsWith("L") }
+                    else -> null
+                }
+            }
+            is Expression.Index -> entityShape(expression.subject, scope)?.let { shape ->
+                val index = (expression.index as? Expression.Literal)?.value
+                when {
+                    shape == ANY_SHAPE -> shape
+                    shape.startsWith("L") && index !is String || shape.startsWith("M") && index !is Number -> shape.drop(1)
+                    else -> null
+                }
+            }
+            is Expression.Property -> entityShape(expression.subject, scope)?.let { shape ->
+                if (shape == ANY_SHAPE) shape else shape.takeIf { it.startsWith("M") }?.drop(1)
+            }
+            else -> null
         }
 
-        /**
-         * Refuses, where the rows carry identities ([holdsIdentities]), a list, a map or a `CASE` of [items] that holds a node or a
-         * relationship by its identity beside an item that may hold one without it, as `[head(collect(n)), m]` does: its identity
-         * holds that item as its properties, so a `DELETE` of it would fail as no node where Neo4j deletes the node.
-         */
-        private fun identifiedThroughout(items: List<Pair<Expression, Value>>, scope: Map<String, Value>) {
-            if (!holdsIdentities || items.none { identityOf(it.second) != null }) return
-            // A map projection's `.key` is a property only of a node or a relationship: of a map, as `x {.k}`, it may be a node.
-            fun none(e: Expression): Boolean = e is Expression.Literal || holdsNoEntity(e, scope) || e is Expression.Function && e.name.lowercase() in FLAT_FUNCTIONS ||
-                e is Expression.ListLiteral && e.items.all(::none) || e is Expression.MapLiteral && e.entries.all { none(it.second) } ||
-                e is Expression.Case && (e.alternatives.map { it.second } + listOfNotNull(e.otherwise)).all(::none) ||
-                e is Expression.MapProjection && scope[e.variable].let { it is Value.Node || it is Value.Relationship } &&
-                e.elements.all { it is Expression.MapProjection.Element.Selected || it is Expression.MapProjection.Element.Entry && none(it.value) }
-            val unidentified = items.any { (e, v) ->
-                identityOf(v) == null && v !is Value.Bool && !none(e) &&
-                    (v as? Value.Json)?.let { it.text || it.temporal != null || it.known != null && it.known != Value.Known.LIST && it.known != Value.Known.MAP } != true
+        /** What values built as [shapes] are built as together ([entityShape]): null where any is not so built, or two are built apart. */
+        private fun alike(shapes: List<String?>): String? {
+            fun together(a: String, b: String): String? = when {
+                a == ANY_SHAPE -> b
+                b == ANY_SHAPE -> a
+                a.isEmpty() || b.isEmpty() -> a.takeIf { a == b }
+                a[0] == b[0] -> together(a.drop(1), b.drop(1))?.let { a[0] + it }
+                else -> null
             }
-            if (unidentified) unsupported("A DELETE of a value that may be a node or a relationship without its id")
+            return shapes.fold(ANY_SHAPE as String?) { a, b -> if (a == null || b == null) null else together(a, b) }
         }
 
         /** Why `DELETE n:Person` is refused, as Neo4j refuses it: it tests labels, and deletes nothing. */
@@ -5595,8 +5616,10 @@ abstract class SqlCypherCompiler(
                 item.name to tested { aggregating(item.expression) { (if (final) null else coalescedEntity(item.expression, select.scope)) ?: item(item.expression, select) } }.let { value ->
                     // Typed as Neo4j types what it is bound to, for a truth value written beside it ([plannedAsAny]).
                     if (value !is Value.Json) value
-                    else regroupedTypes[item.name]?.takeIf { !item.name.startsWith("#") }?.let { (planned, itemsPlanned) -> value.copy(planned = planned, itemsPlanned = itemsPlanned) }
-                        ?: value.copy(planned = plannedAsAny(item.expression, select.scope), itemsPlanned = itemsPlannedAsAny(item.expression, select.scope))
+                    else (regroupedTypes[item.name]?.takeIf { !item.name.startsWith("#") }?.let { (planned, itemsPlanned) -> value.copy(planned = planned, itemsPlanned = itemsPlanned) }
+                        ?: value.copy(planned = plannedAsAny(item.expression, select.scope), itemsPlanned = itemsPlannedAsAny(item.expression, select.scope)))
+                        // Built of nodes and relationships alone as what it is bound to is, for a DELETE of what it holds ([deleteValues]).
+                        .let { it.copy(entityShape = if (holdsIdentities) entityShape(item.expression, select.scope) else null) }
                 }
             } }
             val aggregating = groupsRows(projection, items)
@@ -7676,7 +7699,6 @@ abstract class SqlCypherCompiler(
                     }
                     return Value.Entities(comparable(Value.Json(jsonArray(listed), ordered = true)), relationships)
                 }
-                identifiedThroughout(expression.items.zip(items), scope)
                 when {
                     entities.isNotEmpty() && entities.all { it is Value.Node } -> ids(relationships = false)
                     entities.isNotEmpty() && entities.all { it is Value.Relationship } -> ids(relationships = true)
@@ -7699,7 +7721,6 @@ abstract class SqlCypherCompiler(
             is Expression.MapLiteral -> literal(expression) {
                 val routed = membersRouted()
                 val entries = expression.entries.map { (key, value) -> key to member(value, scope, routed) }
-                identifiedThroughout(expression.entries.map { it.second }.zip(entries.map { it.second }), scope)
                 Value.Json(
                     jsonObject(entries.map { (key, value) -> key to json(value).sql }),
                     ordered = true,
@@ -9933,15 +9954,6 @@ abstract class SqlCypherCompiler(
                     Expression.MapProjection.Element.All -> error("filtered")
                 }
             }
-            val written = projection.elements.mapNotNull { element ->
-                when (element) {
-                    is Expression.MapProjection.Element.Selected -> Expression.Property(Expression.Variable(projection.variable), element.key)
-                    is Expression.MapProjection.Element.Entry -> element.value
-                    is Expression.MapProjection.Element.Variable -> Expression.Variable(element.name)
-                    Expression.MapProjection.Element.All -> null
-                }
-            }
-            identifiedThroughout(written.zip(values.map { it.second }), scope)
             val entries = values.map { (key, value) -> key to json(value).sql }
             // A projection of null is null, as in Cypher, and not a map of nulls.
             fun present(map: String) = "CASE WHEN NOT (${isNull(subject)}) THEN $map END"
@@ -9956,17 +9968,16 @@ abstract class SqlCypherCompiler(
 
         /**
          * Whether [expression] is written out or given all the way down, so it holds no node or relationship: see [compared].
-         * `{a: ms[0]}` and `n {.*, x: r}` hold what may be a node without its identity. A map projection's `.key` counts only
-         * where [selected]: it is a property of a node or a relationship, but of a map, as `x {.k}`, it may be a node.
+         * `{a: ms[0]}` and `n {.*, x: r}` hold what may be a node without its identity.
          */
-        private fun writtenOut(expression: Expression, selected: Boolean = true): Boolean = when (expression) {
+        private fun writtenOut(expression: Expression): Boolean = when (expression) {
             is Expression.Literal, is Expression.Parameter -> true
-            is Expression.MapLiteral -> expression.entries.all { writtenOut(it.second, selected) }
-            is Expression.ListLiteral -> expression.items.all { writtenOut(it, selected) }
+            is Expression.MapLiteral -> expression.entries.all { writtenOut(it.second) }
+            is Expression.ListLiteral -> expression.items.all(::writtenOut)
             is Expression.MapProjection -> expression.elements.all {
-                it is Expression.MapProjection.Element.Selected && selected || it is Expression.MapProjection.Element.Entry && writtenOut(it.value, selected)
+                it is Expression.MapProjection.Element.Selected || it is Expression.MapProjection.Element.Entry && writtenOut(it.value)
             }
-            is Expression.Case -> (expression.alternatives.map { it.second } + listOfNotNull(expression.otherwise)).all { writtenOut(it, selected) }
+            is Expression.Case -> (expression.alternatives.map { it.second } + listOfNotNull(expression.otherwise)).all(::writtenOut)
             else -> false
         }
 
@@ -9975,16 +9986,14 @@ abstract class SqlCypherCompiler(
          * properties, not by identity (drivine4j#213): where one query's item holds a node or a relationship by its identity
          * ([identityOf]) and another's may hold one without it, as `head(collect(n))` does, as [compared] compares the two. An
          * item holds none where it is written out all the way down ([writtenOut]) or is a value of one kind, as `{x: 1}` or `count(*)` is.
-         * A map projection's `.key` is written out only where [selected] ([writtenOut]): the query's scope that tells a node's from
-         * a map's is gone here.
          */
-        fun comparedByProperties(returns: List<Projection>, parts: List<Projected>, selected: Boolean = true): Set<String> =
+        fun comparedByProperties(returns: List<Projection>, parts: List<Projected>): Set<String> =
             parts.first().scope.keys.filterTo(mutableSetOf()) { name ->
                 val held = parts.map { part -> part.scope[name]?.let { identityOf(it) != null } }
                 held.any { it == true } && parts.indices.any { i ->
                     val value = parts[i].scope[name]
                     val expression = returns[i].items.firstOrNull { it.name == name }?.expression
-                    held[i] == false && !(value is Value.Bool || expression != null && (writtenOut(expression, selected) || scalar(expression, emptyMap())) ||
+                    held[i] == false && !(value is Value.Bool || expression != null && (writtenOut(expression) || scalar(expression, emptyMap())) ||
                         (value as? Value.Json)?.let { it.text || it.temporal != null || (it.known != null && it.known != Value.Known.LIST && it.known != Value.Known.MAP) } == true)
                 }
             }
@@ -11332,7 +11341,6 @@ abstract class SqlCypherCompiler(
                 return "CASE $alternatives$otherwise END"
             }
             // Where a result holds a node or a relationship, the CASE holds it by identity too.
-            identifiedThroughout(results, scope)
             val identity = if (results.any { identityOf(it.second) != null }) written(::identified) else null
             // On Oracle a list of nodes or relationships, read from their rows in a subquery, beside a result that reads the row, as
             // `CASE WHEN … THEN [r] ELSE [m.title] END`, closes the session (ORA-03113): its results are worked out in a subquery first.
@@ -12539,8 +12547,11 @@ abstract class SqlCypherCompiler(
         /** What a read of a property of a relationship the statement deleted fails with, before its id, as Neo4j fails it (drivine4j#420). */
         const val DELETED_RELATIONSHIP = "A relationship the statement deleted has no properties to read, as in Neo4j: its id is"
 
-        /** A `DELETE` of a value whose kind only the row tells, which turns out no node, relationship or path: see `deleteValues`. */
-        const val NOT_DELETED_OF_ROW = "DELETE takes a node, a relationship or a path, and a row gives it a value that is none of them, as in Neo4j."
+        /** What a `DELETE` of a value not built of nodes and relationships alone is refused as: see `deleteValues`. */
+        const val NOT_ENTITY_BUILT = "A DELETE of a value not built of nodes and relationships alone"
+
+        /** What a null written is built as, as [Value.Json.entityShape] writes it: built alike with a value built as anything. */
+        const val ANY_SHAPE = "*"
 
         /** The functions that give one of their arguments, so may give a list where one is ([mayHoldList]). */
         val LIST_PASSING = setOf("coalesce", "head", "last")
