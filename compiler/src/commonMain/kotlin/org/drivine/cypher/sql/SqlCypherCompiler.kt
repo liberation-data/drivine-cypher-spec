@@ -5318,11 +5318,13 @@ abstract class SqlCypherCompiler(
                             others += query("1", condition = shared(comparable(json(value))) { (v) -> "CASE WHEN $v IS NOT NULL AND NOT ${isJsonNull(v)} THEN 1 END" } + " = 1")
                         } else {
                             // The id of a map alone: Oracle's lax path reads a key of each item of a list, so gave a list of one node its id.
-                            fun id(i: String, key: String) = "CASE WHEN ${typeOf(i)} = 'object' THEN ${idOf(i, key)} END"
-                            nodeIds += query(shared(identity) { (i) -> id(i, " node") })
-                            relationships += query(shared(identity) { (i) -> id(i, " relationship") })
-                            others += query("1", condition = shared(identity) { (i) ->
-                                "CASE WHEN $i IS NOT NULL AND NOT ${isJsonNull(i)} AND ${id(i, " node")} IS NULL AND ${id(i, " relationship")} IS NULL THEN 1 END"
+                            // And of no map the value [v] itself holds the key in, as `{` node`: 1}` does, which is a map and no node.
+                            fun id(i: String, v: String, key: String) = "CASE WHEN ${typeOf(i)} = 'object' AND ${propertyOf(v, key)} IS NULL THEN ${idOf(i, key)} END"
+                            val held = comparable(json(value))
+                            nodeIds += query(shared(identity, held) { (i, v) -> id(i, v, " node") })
+                            relationships += query(shared(identity, held) { (i, v) -> id(i, v, " relationship") })
+                            others += query("1", condition = shared(identity, held) { (i, v) ->
+                                "CASE WHEN $i IS NOT NULL AND NOT ${isJsonNull(i)} AND ${id(i, v, " node")} IS NULL AND ${id(i, v, " relationship")} IS NULL THEN 1 END"
                             } + " = 1")
                         }
                     }

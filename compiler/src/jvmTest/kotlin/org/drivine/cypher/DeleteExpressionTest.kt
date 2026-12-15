@@ -139,6 +139,10 @@ class DeleteExpressionTest {
             // A list of one node, which Oracle's lax JSON path read the node's id of.
             "MATCH (u:User) WITH u, {key: [u]} AS m DETACH DELETE m.key",
             "MATCH (u:User) WITH u, [u, [u]] AS l DETACH DELETE l[1]",
+            // A map whose key is the one a node's or a relationship's identity is held at, which deleted the node of that id.
+            "MATCH (u:User) WITH u, [u, {` node`: id(u)}] AS l DETACH DELETE l[1]",
+            "MATCH (u:User) WITH u, {a: u, b: {` relationship`: 1}} AS m DETACH DELETE m.b",
+            "MATCH (u:User) WITH u, [u, {` node`: u}] AS l DETACH DELETE l[1]",
         )) {
             val (given, left) = deleting(one, cypher)
             assertContains(given, "DELETE takes a node, a relationship or a path, and a row gives it a value that is none of them, as in Neo4j.", message = cypher)
@@ -164,6 +168,11 @@ class DeleteExpressionTest {
             "MATCH (u:User) WITH [u] AS l DELETE l[-2] RETURN 1",
             "MATCH (u:User) OPTIONAL MATCH (u)-->(v) WITH {k: v} AS m DETACH DELETE m.k RETURN 1",
             "MATCH (u:User) OPTIONAL MATCH (u)-[r]->() WITH [r] AS l DELETE l[0] RETURN 1",
+            // A guard that is null, a missing key and a FOREACH's index past the list's end.
+            "MATCH (u:User) WITH u, [u] AS l DETACH DELETE CASE WHEN u.missing = 1 THEN l[0] END RETURN 1",
+            "MATCH (u:User) WITH u, [u] AS l DETACH DELETE l[u.missing] RETURN 1",
+            "MATCH (u:User) WITH u, {k: u} AS m DETACH DELETE m['other'] RETURN 1",
+            "MATCH (u:User) WITH collect(u) AS l FOREACH (i IN [7] | DETACH DELETE l[i]) RETURN 1",
         )) assertEquals("[1] leaving [[1,0]]", deleting(one, cypher, mapOf("p" to null)).let { (g, l) -> "$g leaving $l" }, cypher)
     }
 
@@ -215,6 +224,9 @@ class DeleteExpressionTest {
             "MATCH (u:User)-[r]->(v) WITH u, {key: r} AS m CREATE (:W) WITH m DELETE m.key",
             "MATCH (u:User)-[r]->(v) WITH collect(r) AS l FOREACH (x IN [1] | DELETE l[0])",
             "MATCH (u:User)-[r]->(v) WITH {key: r} AS m CALL (m) { DELETE m.key }",
+            // A list or a map a CALL returns.
+            "MATCH (u:User)-[r]->(v) CALL (r) { RETURN {k: r} AS m } DELETE m.k",
+            "MATCH (u:User)-[r]->(v) CALL (r) { RETURN [r] AS l } DELETE l[0]",
         )) {
             val (given, left) = deleting(related, cypher)
             assertEquals("[]", given, cypher)
