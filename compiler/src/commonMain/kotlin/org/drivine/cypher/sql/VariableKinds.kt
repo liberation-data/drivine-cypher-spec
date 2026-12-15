@@ -358,8 +358,11 @@ internal class VariableKinds(
                         is Clause.Foreach -> { expression(clause.list); clauses(clause.clauses) }
                         is Clause.Call -> {
                             val within = clause.imports.orEmpty() + namedIn(clause.query, scoped)
-                            // A call whose importing WITH imports as no WITH may is refused when it is compiled; here it imports nothing.
-                            names += if (!scoped) within else try { imports(clause, clause.query.clauses, within) } catch (_: CompilerException) { emptySet() }
+                            // Each query of a UNION imports by its own leading WITH. One whose importing WITH imports as no WITH may
+                            // is refused when it is compiled; here it imports nothing.
+                            names += if (!scoped) within else (listOf(clause.query.clauses) + clause.query.unions.map { it.clauses }).flatMap { clauses ->
+                                try { imports(clause, clauses, within) } catch (_: CompilerException) { emptySet() }
+                            }
                         }
                     }
                 }

@@ -186,7 +186,22 @@ class WithWhereReadsBeforeTest {
             // A CALL within that imports it, by * or by a WITH of its own, in a pattern too.
             "MATCH (p:P) WITH p.name AS n WHERE EXISTS { CALL (*) { MATCH (x:P) WHERE x.name < p.name RETURN x } RETURN x } RETURN n" to "\"b\", \"c\", \"d\"",
             "MATCH (p:P) WITH p.name AS n WHERE EXISTS { CALL { WITH p MATCH (p)-->(x) RETURN x } RETURN x } RETURN n" to "\"a\", \"b\"",
+            // Each query of a UNION in the CALL imports by its own WITH.
+            "MATCH (p:P), (q:P {name: 'd'}) WITH q WHERE EXISTS { CALL { WITH q MATCH (x:P) WHERE x.name > q.name RETURN x UNION WITH p MATCH (x:P) " +
+                "WHERE x.name > p.name RETURN x } RETURN x } RETURN q.name" to "\"d\", \"d\", \"d\"",
+            // A UNION within the subquery, and a CALL within a CALL that imports it by *.
+            "MATCH (p:P) WITH p.name AS n WHERE EXISTS { MATCH (x:P) WHERE x.name > p.name RETURN x UNION MATCH (x:P) WHERE x.name < p.name AND x.name > 'a' " +
+                "RETURN x } RETURN n" to "\"a\", \"b\", \"c\", \"d\"",
+            "MATCH (p:P) WITH p.name AS n WHERE EXISTS { CALL (*) { CALL (*) { MATCH (x:P) WHERE x.name < p.name RETURN x } RETURN x } RETURN x } RETURN n" to
+                "\"b\", \"c\", \"d\"",
         ).forEach { (cypher, names) -> assertEquals(names, rows(graph, cypher), cypher) }
+        // A write it guards writes only the rows it keeps: q once, for p = c.
+        SqliteStore().use { store ->
+            store.rows(graph)
+            val write = "MATCH (p:P), (q:P {name: 'a'}) WITH q WHERE COUNT { MATCH (x:P) WHERE x.name > p.name RETURN x } = 1 SET q.hit = coalesce(q.hit, 0) + 1"
+            store.rows(write)
+            assertEquals(listOf("1"), store.rows("MATCH (q:P {name: 'a'}) RETURN q.hit"))
+        }
         // A pattern naming it is still refused, in the subquery or in a CALL whose brackets import it (drivine4j#504).
         listOf(
             "MATCH (p:P) WITH p.name AS n WHERE COUNT { MATCH (p)-->(x) RETURN x } = 1 RETURN n",
@@ -202,10 +217,13 @@ class WithWhereReadsBeforeTest {
     @Test
     fun `a name a CALL within a subquery binds anew is no variable before the WITH that it reads (#732)`() {
         // CALL () imports nothing, so its p is its own: the same SQL as where no p is bound before the WITH, as it compiled before.
-        val cypher = "MATCH (p:P), (q:P) WITH q WHERE EXISTS { CALL () { MATCH (p:P) RETURN p.name AS m } RETURN m } RETURN q"
-        val none = "MATCH (o:P), (q:P) WITH q WHERE EXISTS { CALL () { MATCH (p:P) RETURN p.name AS m } RETURN m } RETURN q"
-        compilers.forEach { compiler ->
-            assertEquals(compiler.compile(none).sql, compiler.compile(cypher).sql, "${compiler::class.simpleName}: $cypher")
+        // So is a CALL (*)'s within it.
+        listOf("CALL () { MATCH (p:P) RETURN p.name AS m }", "CALL () { CALL (*) { MATCH (p:P) RETURN p.name AS m } RETURN m }").forEach { call ->
+            val cypher = "MATCH (p:P), (q:P) WITH q WHERE EXISTS { $call RETURN m } RETURN q"
+            val none = "MATCH (o:P), (q:P) WITH q WHERE EXISTS { $call RETURN m } RETURN q"
+            compilers.forEach { compiler ->
+                assertEquals(compiler.compile(none).sql, compiler.compile(cypher).sql, "${compiler::class.simpleName}: $cypher")
+            }
         }
     }
 
