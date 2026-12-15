@@ -5395,8 +5395,12 @@ abstract class SqlCypherCompiler(
          */
         private fun identifiedThroughout(items: List<Pair<Expression, Value>>, scope: Map<String, Value>) {
             if (!holdsIdentities || items.none { identityOf(it.second) != null }) return
-            fun none(e: Expression): Boolean = writtenOut(e) || holdsNoEntity(e, scope) || e is Expression.Function && e.name.lowercase() in FLAT_FUNCTIONS ||
-                e is Expression.ListLiteral && e.items.all(::none) || e is Expression.MapLiteral && e.entries.all { none(it.second) }
+            // A map projection's `.key` is a property only of a node or a relationship: of a map, as `x {.k}`, it may be a node.
+            fun none(e: Expression): Boolean = e is Expression.Literal || holdsNoEntity(e, scope) || e is Expression.Function && e.name.lowercase() in FLAT_FUNCTIONS ||
+                e is Expression.ListLiteral && e.items.all(::none) || e is Expression.MapLiteral && e.entries.all { none(it.second) } ||
+                e is Expression.Case && (e.alternatives.map { it.second } + listOfNotNull(e.otherwise)).all(::none) ||
+                e is Expression.MapProjection && scope[e.variable].let { it is Value.Node || it is Value.Relationship } &&
+                e.elements.all { it is Expression.MapProjection.Element.Selected || it is Expression.MapProjection.Element.Entry && none(it.value) }
             val unidentified = items.any { (e, v) ->
                 identityOf(v) == null && v !is Value.Bool && !none(e) &&
                     (v as? Value.Json)?.let { it.text || it.temporal != null || it.known != null && it.known != Value.Known.LIST && it.known != Value.Known.MAP } != true

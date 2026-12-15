@@ -247,6 +247,11 @@ class DeleteExpressionTest {
             "MATCH (n:User) WITH [n] AS l FOREACH (i IN [0] | DETACH DELETE l[i])",
             // Beside values that are no node: a property, a function's scalar or list, a list or a map written of them.
             "MATCH (n:User) WITH {node: n, k: n.k, id: id(n), keys: keys(n), l: [n.k, 1, {a: n.k}], m: n {.k}} AS x DETACH DELETE x.node",
+            "MATCH (n:User) WITH [n, CASE WHEN n.k = 1 THEN n.k ELSE 'a' END] AS l DETACH DELETE l[0]",
+            // Beside a list of nodes by their ids: concatenated, of a comprehension, of a path.
+            "MATCH (n:User) WITH n, collect(n) AS ns WITH [n] + ns AS l DETACH DELETE l[1]",
+            "MATCH (n:User) WITH n, collect(n) AS ns WITH [n, [x IN ns | x]] AS l DETACH DELETE l[1][0]",
+            "MATCH p = (n:User) WITH [n, nodes(p)] AS l DETACH DELETE l[1][0]",
         )) assertEquals("[] leaving [[1,0]]", deleting(related, cypher).let { (g, l) -> "$g leaving $l" }, cypher)
     }
 
@@ -261,6 +266,11 @@ class DeleteExpressionTest {
             "MATCH (n) WITH head(collect(n)) AS h MATCH (m) WITH {a: h, b: m} AS x DETACH DELETE x.b" to
                 "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
             "MATCH (n) WITH head(collect(n)) AS h MATCH (m) WITH m {.name, j: h, k: m} AS x DETACH DELETE x.j" to
+                "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
+            // A map projection's `.k` of a map, which may be a node, alone or in a CASE.
+            "MATCH (n) WITH coalesce({k: n}) AS x MATCH (m) WITH [m, x {.k}] AS l DETACH DELETE l[1].k" to
+                "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
+            "MATCH (n) WITH coalesce({k: n}) AS x MATCH (m) WITH [m, CASE WHEN m.k = 1 THEN x {.k} END] AS l DETACH DELETE l[1].k" to
                 "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
             "MATCH (n) WITH head(collect(n)) AS h MATCH (m) DETACH DELETE CASE WHEN m.k = 1 THEN m ELSE h END" to
                 "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
