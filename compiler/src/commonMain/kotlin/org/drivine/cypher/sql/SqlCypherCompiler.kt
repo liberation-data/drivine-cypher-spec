@@ -9541,11 +9541,12 @@ abstract class SqlCypherCompiler(
          * The fields the map [written], the third argument of [function], gives the value of [kind] it truncates, in place
          * of its own, as Neo4j takes them. A field of no such value, a day or a month beside a day of the week, a number
          * that is not whole, or a number written past its field's range (see [TRUNCATION_RANGES]; a microsecond beside a
-         * millisecond given or kept by a cut to [unit] runs to 999), fails, where a store would carry it into the next
-         * field or fail on it at its own time. A field that is null is given as its least, as a map that leaves
+         * millisecond given or kept by a cut to [unit] runs to 999, and a nanosecond to 999 beside a microsecond so given or
+         * kept or in a cut to the millisecond, else to 999999 beside a millisecond given), fails, where a store would carry it
+         * into the next field or fail on it at its own time. A field that is null is given as its least, as a map that leaves
          * it out makes a value: the year 0, the first month, day or day of the week, and no time; a time zone that is null
-         * fails. Fields the stores have no SQL for yet (nanoseconds, the fields of a week or a quarter, a time zone by
-         * name) are refused.
+         * fails. Fields the stores have no SQL for yet (a nanosecond beside a day of the week, the fields of a week or a
+         * quarter, a time zone by name) are refused.
          */
         private fun truncationFields(function: Expression.Function, unit: String, kind: Temporal, written: Expression, scope: Map<String, Value>): Temporals.Overrides {
             // Null gives no fields, as Neo4j has it.
@@ -9560,7 +9561,19 @@ abstract class SqlCypherCompiler(
             val keys = entries.map { it.first }.toSet()
             if ("day" in keys && "dayOfWeek" in keys) throw CompilerException("${function.name}() takes a day or a day of the week, not both.")
             if ("month" in keys && "dayOfWeek" in keys) throw CompilerException("${function.name}() takes a month or a day of the week, not both.")
+            // The day of the week moves the value through the store's timestamp, which keeps no nanosecond past the microsecond.
+            if ("nanosecond" in keys && "dayOfWeek" in keys) unsupported("${function.name}() of a map with nanosecond and dayOfWeek")
             val millis = "millisecond" in keys || unit == "millisecond"
+            // A nanosecond is of fewer than a microsecond beside one given or kept by a cut to the microsecond, else of fewer than
+            // a millisecond beside one given, else of fewer than a second, as Neo4j's `validNano` takes it. A cut to the
+            // millisecond hands `validNano` the map's microsecond as the map reads it, `NO_VALUE` where it has none, never Java's
+            // null, so its nanosecond runs to 999 whether a microsecond is given or not.
+            val (nanosecondRange, nanosecondBeside) = when {
+                "microsecond" in keys || unit == "microsecond" -> 0L..999L to " beside a microsecond"
+                unit == "millisecond" -> 0L..999L to " in a cut to the millisecond"
+                "millisecond" in keys -> 0L..999_999L to " beside a millisecond"
+                else -> 0L..999_999_999L to ""
+            }
             val timezone = entries.firstOrNull { it.first == "timezone" }?.let { (_, value) ->
                 if (value == Expression.Literal(null)) throw CompilerException("${function.name}() takes a time zone, not null.")
                 zone((value as? Expression.Literal)?.value as? String ?: unsupported("A truncation to a time zone an expression gives"))
@@ -9570,10 +9583,18 @@ abstract class SqlCypherCompiler(
                 val number = when (val literal = writtenLiteral(value)?.value) {
                     null -> if (value is Expression.Literal) "$least" else wholeRead(function.name, key, comparable(json(expression(value, scope))), "$least")
                     is Long, is Int -> {
-                        val range = if (key == "microsecond" && millis) 0L..999L else TRUNCATION_RANGES[key]
+                        val range = when {
+                            key == "microsecond" && millis -> 0L..999L
+                            key == "nanosecond" -> nanosecondRange
+                            else -> TRUNCATION_RANGES[key]
+                        }
                         if (range != null && (literal as Number).toLong() !in range) {
                             val name = mapOf("dayOfWeek" to "a day of the week", "hour" to "an hour")[key] ?: "a $key"
-                            val beside = if (key == "microsecond" && millis) " beside a millisecond" else ""
+                            val beside = when {
+                                key == "microsecond" && millis -> " beside a millisecond"
+                                key == "nanosecond" -> nanosecondBeside
+                                else -> ""
+                            }
                             throw CompilerException("${function.name}() takes $name from ${range.first} to ${range.last}$beside, not $literal.")
                         }
                         "$literal"
@@ -12481,8 +12502,8 @@ abstract class SqlCypherCompiler(
         /** The fields of a time of day a truncation's map may give, as Neo4j takes them. */
         val TRUNCATION_TIME_FIELDS = setOf("hour", "minute", "second", "millisecond", "microsecond", "nanosecond")
 
-        /** The fields a truncation's map may give that the stores have no SQL for yet: nanoseconds, and the fields of a week or a quarter. */
-        val TRUNCATION_FIELDS_NOT_COMPILED = setOf("nanosecond", "week", "weekYear", "quarter", "dayOfQuarter", "ordinalDay")
+        /** The fields a truncation's map may give that the stores have no SQL for yet: the fields of a week or a quarter. */
+        val TRUNCATION_FIELDS_NOT_COMPILED = setOf("week", "weekYear", "quarter", "dayOfQuarter", "ordinalDay")
 
         /** The values each field a truncation's map gives may take, as Neo4j takes them, but for the year, which runs past what a store's text holds. */
         val TRUNCATION_RANGES = mapOf(
