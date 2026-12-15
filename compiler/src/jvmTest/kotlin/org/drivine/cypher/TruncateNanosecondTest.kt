@@ -110,6 +110,7 @@ class TruncateNanosecondTest {
             "'millisecond', $t, {millisecond: 7, microsecond: 8, nanosecond: 3}" to "1984-10-11T12:31:14.007",
             // A cut to the microsecond keeps it, and adds the nanosecond; a millisecond or a microsecond given makes the whole fraction.
             "'microsecond', $t, {nanosecond: 999}" to "1984-10-11T12:31:14.645876999",
+            "'millisecond', $t, {nanosecond: 999}" to "1984-10-11T12:31:14.645000999",
             "'microsecond', $t, {microsecond: 5, nanosecond: 3}" to "1984-10-11T12:31:14.000005",
             "'microsecond', $t, {millisecond: 5, nanosecond: 3}" to "1984-10-11T12:31:14.005",
             // Cut to a second or more, the fields given are the whole fraction.
@@ -117,6 +118,10 @@ class TruncateNanosecondTest {
             "'second', $t, {millisecond: 1, nanosecond: 999999}" to "1984-10-11T12:31:14.001999999",
             "'hour', $t, {nanosecond: 999999999}" to "1984-10-11T12:00:00.999999999",
             "'hour', $t, {nanosecond: 5000}" to "1984-10-11T12:00:00.000005",
+            // Each unit past the day cuts the date, and the nanosecond is the whole fraction there too.
+            "'millennium', $t, {nanosecond: 2}" to "1000-01-01T00:00:00.000000002",
+            "'quarter', $t, {nanosecond: 2}" to "1984-10-01T00:00:00.000000002",
+            "'week', $t, {nanosecond: 2}" to "1984-10-08T00:00:00.000000002",
             // Null is the least, and the value's own field beside it.
             "'second', $t, {nanosecond: null}" to "1984-10-11T12:31:14",
             "'day', $t, {hour: 3, nanosecond: 2}" to "1984-10-11T03:00:00.000000002",
@@ -139,7 +144,10 @@ class TruncateNanosecondTest {
         mapOf(
             "'microsecond', localtime('12:31:14'), {nanosecond: 1000}" to "localtime.truncate() takes a nanosecond from 0 to 999 beside a microsecond, not 1000.",
             "'second', localtime('12:31:14'), {microsecond: 1, nanosecond: 1000}" to "localtime.truncate() takes a nanosecond from 0 to 999 beside a microsecond, not 1000.",
-            "'millisecond', localtime('12:31:14'), {nanosecond: 1000000}" to "localtime.truncate() takes a nanosecond from 0 to 999999 beside a millisecond, not 1000000.",
+            // A cut to the millisecond hands Neo4j's `validNano` a microsecond, given or not, so its nanosecond runs to 999 too.
+            "'millisecond', localtime('12:31:14'), {nanosecond: 1000}" to "localtime.truncate() takes a nanosecond from 0 to 999 in a cut to the millisecond, not 1000.",
+            "'millisecond', localtime('12:31:14'), {millisecond: 1, nanosecond: 1000}" to "localtime.truncate() takes a nanosecond from 0 to 999 in a cut to the millisecond, not 1000.",
+            "'second', localtime('12:31:14'), {millisecond: 1, nanosecond: 1000000}" to "localtime.truncate() takes a nanosecond from 0 to 999999 beside a millisecond, not 1000000.",
             "'second', localtime('12:31:14'), {nanosecond: 1000000000}" to "localtime.truncate() takes a nanosecond from 0 to 999999999, not 1000000000.",
             "'second', localtime('12:31:14'), {nanosecond: -1}" to "localtime.truncate() takes a nanosecond from 0 to 999999999, not -1.",
         ).forEach { (arguments, message) ->

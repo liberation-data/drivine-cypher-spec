@@ -9506,11 +9506,11 @@ abstract class SqlCypherCompiler(
          * of its own, as Neo4j takes them. A field of no such value, a day or a month beside a day of the week, a number
          * that is not whole, or a number written past its field's range (see [TRUNCATION_RANGES]; a microsecond beside a
          * millisecond given or kept by a cut to [unit] runs to 999, and a nanosecond to 999 beside a microsecond so given or
-         * kept, else to 999999 beside such a millisecond), fails, where a store would carry it into the next field or fail on
-         * it at its own time. A field that is null is given as its least, as a map that leaves it out makes a value: the year
-         * 0, the first month, day or day of the week, and no time; a time zone that is null fails. Fields the stores have no
-         * SQL for yet (a nanosecond beside a day of the week, the fields of a week or a quarter, a time zone by name) are
-         * refused.
+         * kept or in a cut to the millisecond, else to 999999 beside a millisecond given), fails, where a store would carry it
+         * into the next field or fail on it at its own time. A field that is null is given as its least, as a map that leaves
+         * it out makes a value: the year 0, the first month, day or day of the week, and no time; a time zone that is null
+         * fails. Fields the stores have no SQL for yet (a nanosecond beside a day of the week, the fields of a week or a
+         * quarter, a time zone by name) are refused.
          */
         private fun truncationFields(function: Expression.Function, unit: String, kind: Temporal, written: Expression, scope: Map<String, Value>): Temporals.Overrides {
             // Null gives no fields, as Neo4j has it.
@@ -9528,12 +9528,15 @@ abstract class SqlCypherCompiler(
             // The day of the week moves the value through the store's timestamp, which keeps no nanosecond past the microsecond.
             if ("nanosecond" in keys && "dayOfWeek" in keys) unsupported("${function.name}() of a map with nanosecond and dayOfWeek")
             val millis = "millisecond" in keys || unit == "millisecond"
-            // A nanosecond is of fewer than the microsecond given or kept by a cut to the microsecond, else of fewer than the
-            // millisecond given or kept by a cut to the millisecond, else of fewer than a second, as Neo4j's `validNano` takes it.
-            val nanosecondRange = when {
-                "microsecond" in keys || unit == "microsecond" -> 0L..999L
-                millis -> 0L..999_999L
-                else -> 0L..999_999_999L
+            // A nanosecond is of fewer than a microsecond beside one given or kept by a cut to the microsecond, else of fewer than
+            // a millisecond beside one given, else of fewer than a second, as Neo4j's `validNano` takes it. A cut to the
+            // millisecond hands `validNano` the map's microsecond as the map reads it, `NO_VALUE` where it has none, never Java's
+            // null, so its nanosecond runs to 999 whether a microsecond is given or not.
+            val (nanosecondRange, nanosecondBeside) = when {
+                "microsecond" in keys || unit == "microsecond" -> 0L..999L to " beside a microsecond"
+                unit == "millisecond" -> 0L..999L to " in a cut to the millisecond"
+                "millisecond" in keys -> 0L..999_999L to " beside a millisecond"
+                else -> 0L..999_999_999L to ""
             }
             val timezone = entries.firstOrNull { it.first == "timezone" }?.let { (_, value) ->
                 if (value == Expression.Literal(null)) throw CompilerException("${function.name}() takes a time zone, not null.")
@@ -9553,8 +9556,7 @@ abstract class SqlCypherCompiler(
                             val name = mapOf("dayOfWeek" to "a day of the week", "hour" to "an hour")[key] ?: "a $key"
                             val beside = when {
                                 key == "microsecond" && millis -> " beside a millisecond"
-                                key == "nanosecond" && nanosecondRange.last == 999L -> " beside a microsecond"
-                                key == "nanosecond" && nanosecondRange.last == 999_999L -> " beside a millisecond"
+                                key == "nanosecond" -> nanosecondBeside
                                 else -> ""
                             }
                             throw CompilerException("${function.name}() takes $name from ${range.first} to ${range.last}$beside, not $literal.")

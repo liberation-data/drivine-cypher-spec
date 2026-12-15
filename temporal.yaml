@@ -631,6 +631,10 @@ cases:
         only: [neo4j, sql]
         note: "Beside the microsecond a cut to the microsecond keeps, a nanosecond runs to 999."
         error: true
+      - cypher: "RETURN localtime.truncate('millisecond', localtime('12:31:14'), {nanosecond: 1000})"
+        only: [neo4j, sql]
+        note: "A cut to the millisecond lays a microsecond beside the millisecond it keeps, given or not, so a nanosecond there runs to 999 too."
+        error: true
       - cypher: |
           RETURN {hour: datetime.truncate('second', datetime('2017-10-11T12:31:14+01:00'), {hour: null}).hour,
                   month: date.truncate('day', date('1984-10-11'), {month: null}).month,
