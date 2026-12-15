@@ -3050,8 +3050,41 @@ abstract class SqlCypherCompiler(
 
         /** A `WITH`: a query of its own, which the rest of the statement reads from, as it reads [outer]. */
         private fun with(select: Select, clause: Clause.With, outer: Map<String, Value> = emptyMap(), apart: Boolean = false, orderSeen: Boolean = true, keysAfter: Boolean = true): Select {
-            val (with, hidden) = having(clause)
-            return withHaving(select, with, outer, apart, orderSeen, keysAfter).also { next -> hidden.forEach { next.bound.remove(it) } }
+            val (grouped, hidden) = having(clause)
+            val (with, before) = readsBefore(select, grouped, outer.keys)
+            return withHaving(select, with, outer, apart, orderSeen, keysAfter, before).also { next -> (hidden + before.values).forEach { next.bound.remove(it) } }
+        }
+
+        /**
+         * A `WITH` that neither groups nor is `DISTINCT`, [with], whose `WHERE` reads a variable bound before it that it does not
+         * pass on, as Neo4j reads it there, as in `OPTIONAL MATCH (a)-[r]->(c) WITH c WHERE r IS NULL` (#729): each such variable
+         * made an item of the `WITH`, of its own, named as no variable is ([hidden]), which the `WHERE` reads it by ([readingBefore]).
+         * The items made are no variables of the statement's: the `WITH` is read, then they are left out of what it binds, as
+         * [having]'s are. Gives [with] with the items added, and each item by the variable it is made of. Gives [with] as it is, and
+         * none, where the `WHERE` reads no such variable, or [with] groups, is `DISTINCT` or passes on `*`, where the `WHERE` reads
+         * only its items. None is made of a variable of [read], which the `WHERE` reads without one: one the `WITH` reads around it,
+         * or one a `CALL`'s brackets import and bind again after it.
+         */
+        private fun readsBefore(select: Select, with: Clause.With, read: Set<String>): Pair<Clause.With, Map<String, String>> {
+            val where = with.where ?: return with to emptyMap()
+            val projection = with.projection
+            if (projection.star || projection.distinct || projection.items.any { contains(it.expression, ::isAggregate) }) return with to emptyMap()
+            val names = projection.items.map { it.name }.toSet()
+            val dropped = variablesReadIn(where).filter { it !in names && it !in read && it in select.scope }
+            if (dropped.isEmpty()) return with to emptyMap()
+            val before = dropped.associateWith { hidden("#before") }
+            val items = projection.items + before.map { (variable, item) -> Projection.Item(Expression.Variable(variable), item) }
+            return with.copy(projection = projection.copy(items = items)) to before
+        }
+
+        /**
+         * What [filter] gives, with each variable of [before]'s ([readsBefore]) bound in [select] to the item made of it while
+         * it reads them, where nothing is bound to that name there; then left out again, so no clause after reads it.
+         */
+        private fun readingBefore(select: Select, before: Map<String, String>, filter: () -> Select): Select {
+            val bound = before.filter { (variable, item) -> variable !in select.scope && select.scope[item] != null }
+            bound.forEach { (variable, item) -> select.bind(variable, select.scope.getValue(item)) }
+            return filter().also { kept -> bound.keys.forEach { kept.bound.remove(it); select.bound.remove(it) } }
         }
 
         /**
@@ -3089,7 +3122,7 @@ abstract class SqlCypherCompiler(
         }
 
         /** A `WITH` [having] has read: see [with]. */
-        private fun withHaving(select: Select, with: Clause.With, outer: Map<String, Value>, apart: Boolean, orderSeen: Boolean = true, keysAfter: Boolean = true): Select {
+        private fun withHaving(select: Select, with: Clause.With, outer: Map<String, Value>, apart: Boolean, orderSeen: Boolean = true, keysAfter: Boolean = true, before: Map<String, String> = emptyMap()): Select {
             val projected = project(select, with.projection, final = false, keysAfter = keysAfter, orderSeen = orderSeen)
             val name = alias("w")
             val next = Select(outer)
@@ -3126,7 +3159,7 @@ abstract class SqlCypherCompiler(
             if (!fence) projected.costly.forEach { item -> (next.scope[item] as? Value.Json)?.let { costlyColumns += it.sql } }
             passedGiven(select, with.projection, next)
             projected.order.forEach { (column, descending) -> next.order += "$name.$column" to descending }
-            return with.where?.let { filtered(next, it) } ?: next
+            return with.where?.let { where -> readingBefore(next, before) { filtered(next, where) } } ?: next
         }
 
         /**
@@ -4496,11 +4529,12 @@ abstract class SqlCypherCompiler(
                         // read again from the row the call is written for, so `CALL (a) { WITH 1 AS one CREATE (a)-[:R]->() }` joins
                         // the row's a, not a new node. Its WHERE reads them too, so it is met after; one that filters groups reads
                         // the aggregates [having] made items of the WITH.
-                        clause is Clause.With && rebound -> having(clause).let { (with, hidden) ->
+                        clause is Clause.With && rebound -> having(clause).let { (grouped, hidden) ->
+                            val (with, read) = readsBefore(select, grouped, imported)
                             withHaving(select, with.copy(where = null), emptyMap(), apart = false, keysAfter = !carriedNext(clauses, i)).also { w ->
                                 bindRow(w, caller, imported - w.scope.keys, held = before, values = carriedBefore)
-                                with.where?.let { filter(w, it) }
-                                hidden.forEach { w.bound.remove(it) }
+                                with.where?.let { where -> readingBefore(w, read) { filter(w, where); w } }
+                                (hidden + read.values).forEach { w.bound.remove(it) }
                             }
                         }
                         else -> next(select, clause, keysAfter = !carriedNext(clauses, i))
