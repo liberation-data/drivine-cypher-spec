@@ -9124,7 +9124,13 @@ abstract class SqlCypherCompiler(
                 // An offset with seconds, which Neo4j takes, is refused as such, not as no value of the kind (drivine4j#424).
                 Regex("[+-][0-9]{2}:[0-9]{2}:[0-9]{2}$").find(written.value as String)?.let { unsupported("The offset with seconds '${it.value}'") }
                 val canonical = try {
-                    Temporals.canonical(written.value as String, kind) ?: throw CompilerException("'${written.value}' is no ${function.name}.")
+                    // A text in another form Neo4j reads, ISO 8601's basic form, a week date or an ordinal day among them, is read
+                    // as the extended form it is (#737). A text a parameter gives, or the store holds, is read in that form alone (#739).
+                    val text = IsoTemporalText.extended(written.value as String, kind)
+                    Temporals.canonical(text, kind) ?: throw CompilerException("'${written.value}' is no ${function.name}.")
+                } catch (e: IsoTemporalText.OffsetWithSeconds) {
+                    // And one in a form the extended form doesn't write it in, `+020559` (#737).
+                    unsupported("The offset with seconds '${e.offset}'")
                 } catch (e: NumberFormatException) {
                     throw CompilerException("'${written.value}' is no ${function.name}.", e)
                 } catch (e: IllegalArgumentException) {
