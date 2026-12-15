@@ -2145,6 +2145,15 @@ abstract class SqlCypherCompiler(
     protected open fun avg(json: String, distinct: String) = scalar(float("avg($distinct${number(json)})"))
 
     /**
+     * `percentileCont` ([cont]) or `percentileDisc` of the JSON values [json] of a group at the fraction [fraction], a JSON
+     * number in [0, 1]: the store's ordered-set aggregate, `percentile_cont`/`percentile_disc` WITHIN GROUP, over the group's
+     * numbers in order. `percentileCont` interpolates, so it gives a float; `percentileDisc` gives one of the group's values as
+     * it is, keeping whether it is a float. A store that works out a fraction out of range as the statement runs fails it there,
+     * as Neo4j does (drivine-cypher-spec#736). Null where the store has no such aggregate (SQLite), which refuses it instead.
+     */
+    protected open fun percentile(cont: Boolean, fraction: String, json: String): String? = null
+
+    /**
      * Whether a `sum` of the SQL numbers [numbers], [distinct] each once where it is `DISTINCT `, is past a long's
      * range (#339): on a store that sums integers exactly, the sum is a double there, as Neo4j's is. Neo4j goes on as a
      * double from the row where a long would overflow, so its answer follows the order the rows come in:
@@ -3059,18 +3068,21 @@ abstract class SqlCypherCompiler(
          * A `WITH` that neither groups nor is `DISTINCT`, [with], whose `WHERE` reads a variable bound before it that it does not
          * pass on, as Neo4j reads it there, as in `OPTIONAL MATCH (a)-[r]->(c) WITH c WHERE r IS NULL` (#729): each such variable
          * made an item of the `WITH`, of its own, named as no variable is ([hidden]), which the `WHERE` reads it by ([readingBefore]).
-         * The items made are no variables of the statement's: the `WITH` is read, then they are left out of what it binds, as
-         * [having]'s are. Gives [with] with the items added, and each item by the variable it is made of. Gives [with] as it is, and
-         * none, where the `WHERE` reads no such variable, or [with] groups, is `DISTINCT` or passes on `*`, where the `WHERE` reads
-         * only its items. None is made of a variable of [read], which the `WHERE` reads without one: one the `WITH` reads around it,
-         * or one a `CALL`'s brackets import and bind again after it.
+         * Read there by its expressions, or by a `COUNT { … }` or an `EXISTS { … }` with clauses of its own in them, as much as
+         * its query reads from outside it, but a name a `CALL { … }` within binds anew ([subqueriesIn], #732). The items made are
+         * no variables of the statement's: the `WITH` is read, then they are left out of what it binds, as [having]'s are. Gives
+         * [with] with the items added, and each item by the variable it is made of. Gives [with] as it is, and none, where the
+         * `WHERE` reads no such variable, or [with] groups, is `DISTINCT` or passes on `*`, where the `WHERE` reads only its
+         * items. None is made of a variable of [read], which the `WHERE` reads without one: one the `WITH` reads around it, or
+         * one a `CALL`'s brackets import and bind again after it.
          */
         private fun readsBefore(select: Select, with: Clause.With, read: Set<String>): Pair<Clause.With, Map<String, String>> {
             val where = with.where ?: return with to emptyMap()
             val projection = with.projection
             if (projection.star || projection.distinct || projection.items.any { contains(it.expression, ::isAggregate) }) return with to emptyMap()
             val names = projection.items.map { it.name }.toSet()
-            val dropped = variablesReadIn(where).filter { it !in names && it !in read && it in select.scope }
+            val dropped = (variablesReadIn(where) + subqueriesIn(where).flatMap { VariableKinds.namedIn(it.query, scoped = true) })
+                .filter { it !in names && it !in read && it in select.scope }
             if (dropped.isEmpty()) return with to emptyMap()
             val before = dropped.associateWith { hidden("#before") }
             val items = projection.items + before.map { (variable, item) -> Projection.Item(Expression.Variable(variable), item) }
@@ -11338,6 +11350,21 @@ abstract class SqlCypherCompiler(
                     // Known as costly where the store marks such a value: see [marksInlineTemporalArithmetic].
                     markedCostly(tagged(Temporal.DURATION, between))
                 }
+                // The continuous or discrete percentile of a group's numbers at a fraction in [0, 1]: a native ordered-set
+                // aggregate on Postgres and Oracle, none on SQLite (refused). Neo4j fails a fraction out of range as it runs
+                // (ArgumentError/NumberOutOfRange); a fraction a literal or parameter gives, the compiler knows and fails as it
+                // compiles, and one only a grouped value gives, the store fails as it runs, as Neo4j does (drivine-cypher-spec#736).
+                "percentilecont", "percentiledisc" -> {
+                    if (arguments.size != 2) throw CompilerException("${function.name}() takes a number and a percentile from 0.0 to 1.0, as in Neo4j.")
+                    if (function.distinct) throw CompilerException("${function.name}() takes no DISTINCT, as in Neo4j.")
+                    known(function.arguments[1])?.let { p ->
+                        val value = (p as? Number)?.toDouble() ?: throw CompilerException("${function.name}() takes a number for its percentile, as in Neo4j.")
+                        if (value < 0.0 || value > 1.0) throw CompilerException("${function.name}() takes a percentile from 0.0 to 1.0, not $p, as in Neo4j.")
+                    }
+                    val aggregate = percentile(name == "percentilecont", comparable(json(arguments[1])), comparable(json(arguments[0])))
+                        ?: throw CompilerException("On SQLite, ${function.name}() is Cypher, and is not compiled to SQL yet, as SQLite has no ordered-set aggregate for it.")
+                    Value.Json(aggregate)
+                }
                 else -> {
                     // A function the store has no SQL for is named before its arguments are counted: asked of a value that is no
                     // text, which reads no text and so names no function of the store's, nor tells the store it is called (#650).
@@ -12544,13 +12571,13 @@ abstract class SqlCypherCompiler(
         /** The least of each field a truncation's map gives that is not 0, which a field given as null is. */
         val TRUNCATION_LEAST = mapOf("month" to 1, "day" to 1, "dayOfWeek" to 1)
 
-        val AGGREGATES = setOf("count", "collect", "sum", "avg", "min", "max", FIRST_ROW)
+        val AGGREGATES = setOf("count", "collect", "sum", "avg", "min", "max", "percentilecont", "percentiledisc", FIRST_ROW)
 
         /** What the names of textGroupedFirst's columns begin with, as no variable's does unless quoted so. */
         const val TEXT_GROUPED = "#grouped"
 
         /** The [AGGREGATES] whose value is the same in any order of their rows: see `orderSeenAfter`. */
-        val ORDER_BLIND_AGGREGATES = setOf("count", "sum", "avg", "min", "max", FIRST_ROW)
+        val ORDER_BLIND_AGGREGATES = setOf("count", "sum", "avg", "min", "max", "percentilecont", "percentiledisc", FIRST_ROW)
 
         /**
          * The compiler's own aggregate, which the statement can't name, as no function's name begins with '#': the least of the rows'
@@ -12904,6 +12931,14 @@ abstract class SqlCypherCompiler(
             is Expression.Exists -> expression.patterns.flatMap(::variablesIn).toSet() + expression.where?.let(::variablesReadIn).orEmpty()
             else -> children(expression).flatMap(::variablesReadIn).toSet()
         }
+
+        /**
+         * Each `COUNT { … }` and `EXISTS { … }` with clauses of its own within [expression], at any depth, a comprehension's and
+         * a quantifier's `WHERE` among them, but within another's query, which the one around it reads as its own
+         * ([VariableKinds.namedIn], scoped).
+         */
+        fun subqueriesIn(expression: Expression): List<Expression.Subquery> =
+            if (expression is Expression.Subquery) listOf(expression) else VariableKinds.parts(expression).flatMap(::subqueriesIn)
 
         /** Every parameter [expression] names, in any expression it holds. */
         fun parametersIn(expression: Expression): Set<String> = when (expression) {

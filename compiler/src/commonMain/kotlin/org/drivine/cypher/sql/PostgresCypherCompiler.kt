@@ -359,6 +359,16 @@ class PostgresCypherCompiler(
     }
 
     /**
+     * Postgres's ordered-set aggregates: `percentile_cont` interpolates and gives a float; `percentile_disc` gives one of the
+     * group's numbers as it is. The fraction is the direct argument, a `double precision`; a value out of [0, 1] fails the
+     * statement as it runs (Postgres's 2201X), as Neo4j does.
+     */
+    override fun percentile(cont: Boolean, fraction: String, json: String): String {
+        val aggregate = "percentile_${if (cont) "cont" else "disc"}(CAST(${number(fraction)} AS double precision)) WITHIN GROUP (ORDER BY ${number(json)})"
+        return if (cont) scalar(float(aggregate)) else scalar(aggregate)
+    }
+
+    /**
      * As any store works it out, in `numeric`, and a quotient without the zeros `numeric`'s division leaves after its digits:
      * `4.0 / 2` is `2.0`, not `2.0000000000000000`. Postgres works a float out exactly, so a result may differ from a double's
      * in the last digits: `0.1 * 3` is `0.3`, where Cypher gives `0.30000000000000004` (#188). Where the statement may work NaN or
