@@ -64,6 +64,9 @@ class BoundRelationshipTest {
             // Both ends bound, each way.
             "MATCH (a)-[r]->(b) WITH a, b, r MATCH (b)<-[r]-(a) RETURN type(r) + r.w" to "\"T1\", \"T3\", \"Y2\"",
             "MATCH (a)-[r]->(b) WITH a, b, r MATCH (b)-[r]->(a) RETURN type(r) + r.w" to "\"T3\"",
+            // An OPTIONAL MATCH whose WHERE reads it and the pattern's new variables keeps each row it does not fit.
+            "MATCH ()-[r]->() WITH r OPTIONAL MATCH (x)-[r]->(y)-[s]->(z) WHERE s.w > r.w RETURN [r.w, x.name, s.w, z.name]" to "[1,\"a\",2,\"c\"], [2,\"b\",3,\"c\"], [3,null,null,null]",
+            "MATCH ()-[r]->() WITH r OPTIONAL MATCH (x)-[r]->(y) WHERE x = y RETURN [r.w, x.name]" to "[1,null], [2,null], [3,\"c\"]",
             // Another relationship of the pattern is not it.
             "MATCH (a)-[r]->(b) MATCH (x)-[r]->(y)-[s]->(z) RETURN [r.w, s.w]" to "[1,2], [2,3]",
             "MATCH (a)-[r]->(b)-[s]->(c) WITH r, s MATCH (x)-[r]->(y)-[s]->(z) RETURN [r.w, s.w]" to "[1,2], [2,3]",
@@ -97,6 +100,38 @@ class BoundRelationshipTest {
             // Kept distinct, as a node is: Postgres read it as its properties' text there, and refused it in a pattern.
             "MATCH (s:Single)-->(m) OPTIONAL MATCH (m)-[:NONE]->(b) WITH DISTINCT coalesce(b, s) AS x MATCH (x)-->(d) RETURN labels(d)" to "[\"A\"], [\"B\"]",
         ).forEach { (cypher, expected) -> assertEquals(expected, rows(graph, cypher), cypher) }
+    }
+
+    @Test
+    fun `coalesce of nodes or of relationships gives what the one it is gives, whatever the projections after it`() {
+        // Each statement, with x a coalesce whose first is null, gives on SQLite what it gives with x the variable itself: grouped
+        // beside an aggregate, ordered and limited, through WITH * and another name, in a UNION, a CALL's RETURN and an
+        // OPTIONAL MATCH, read, compared and written through.
+        val graph = "CREATE (s:S {name: 's'})-[:R {w: 1}]->(a:A {name: 'a'}), (s)-[:R {w: 2}]->(b:B {name: 'b'}), (a)-[:R {w: 3}]->(b)"
+        val nodes = "MATCH (n) OPTIONAL MATCH (n)-[:NONE]->(z) "
+        listOf(
+            "WITH {x} AS x, count(*) AS c MATCH (x)-->(d) RETURN x.name + d.name + c",
+            "WITH {x} AS x, collect(n.name) AS c RETURN [x.name, c]",
+            "WITH {x} AS x ORDER BY x.name SKIP 1 LIMIT 2 MATCH (x)-->(d) RETURN d.name",
+            "WITH {x} AS x WITH * MATCH (x)-->(d) RETURN d.name",
+            "WITH {x} AS x WITH x AS y MATCH (y)-->(d) RETURN d.name",
+            "WITH {x} AS x MATCH (x)-->(d) RETURN d.name AS v UNION MATCH (m:A) RETURN m.name AS v",
+            "CALL () { MATCH (n) OPTIONAL MATCH (n)-[:NONE]->(z) RETURN {x} AS x } MATCH (x)-->(d) RETURN d.name",
+            "WITH {x} AS x OPTIONAL MATCH (x)-->(d) RETURN [x.name, d.name]",
+            "WITH {x} AS x, n RETURN [labels(x), id(x) = id(n), elementId(x) = elementId(n), x = n, x]",
+            "WITH {x} AS x, n SET x.k = x.name RETURN n.k",
+        ).forEach { cypher ->
+            assertEquals(rows(graph, nodes + cypher.replace("{x}", "n")), rows(graph, nodes + cypher.replace("{x}", "coalesce(z, n)")), cypher)
+        }
+        val relationships = "MATCH ()-[r]->() OPTIONAL MATCH (:NONE)-[q]->() "
+        listOf(
+            "WITH {x} AS x, count(*) AS c MATCH (y)-[x]->(d) RETURN [type(x), x.w, y.name, d.name, c]",
+            "WITH {x} AS x ORDER BY x.w DESC LIMIT 2 RETURN [type([x][0]), [x]]",
+            "WITH DISTINCT {x} AS x MATCH ()-[e]->() WHERE e = x RETURN [e.w, x]",
+            "WITH {x} AS x, r SET x.k = x.w RETURN r.k",
+        ).forEach { cypher ->
+            assertEquals(rows(graph, relationships + cypher.replace("{x}", "r")), rows(graph, relationships + cypher.replace("{x}", "coalesce(q, r)")), cypher)
+        }
     }
 
     @Test
