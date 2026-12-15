@@ -5388,6 +5388,22 @@ abstract class SqlCypherCompiler(
             }
         }
 
+        /**
+         * Refuses, where the rows carry identities ([holdsIdentities]), a list, a map or a `CASE` of [items] that holds a node or a
+         * relationship by its identity beside an item that may hold one without it, as `[head(collect(n)), m]` does: its identity
+         * holds that item as its properties, so a `DELETE` of it would fail as no node where Neo4j deletes the node.
+         */
+        private fun identifiedThroughout(items: List<Pair<Expression, Value>>, scope: Map<String, Value>) {
+            if (!holdsIdentities || items.none { identityOf(it.second) != null }) return
+            fun none(e: Expression): Boolean = writtenOut(e) || holdsNoEntity(e, scope) || e is Expression.Function && e.name.lowercase() in FLAT_FUNCTIONS ||
+                e is Expression.ListLiteral && e.items.all(::none) || e is Expression.MapLiteral && e.entries.all { none(it.second) }
+            val unidentified = items.any { (e, v) ->
+                identityOf(v) == null && v !is Value.Bool && !none(e) &&
+                    (v as? Value.Json)?.let { it.text || it.temporal != null || it.known != null && it.known != Value.Known.LIST && it.known != Value.Known.MAP } != true
+            }
+            if (unidentified) unsupported("A DELETE of a value that may be a node or a relationship without its id")
+        }
+
         /** Why `DELETE n:Person` is refused, as Neo4j refuses it: it tests labels, and deletes nothing. */
         private fun labelDeleted(expression: Expression.HasLabels): String {
             val name = (expression.subject as? Expression.Variable)?.name
@@ -7654,6 +7670,7 @@ abstract class SqlCypherCompiler(
                     }
                     return Value.Entities(comparable(Value.Json(jsonArray(listed), ordered = true)), relationships)
                 }
+                identifiedThroughout(expression.items.zip(items), scope)
                 when {
                     entities.isNotEmpty() && entities.all { it is Value.Node } -> ids(relationships = false)
                     entities.isNotEmpty() && entities.all { it is Value.Relationship } -> ids(relationships = true)
@@ -7676,6 +7693,7 @@ abstract class SqlCypherCompiler(
             is Expression.MapLiteral -> literal(expression) {
                 val routed = membersRouted()
                 val entries = expression.entries.map { (key, value) -> key to member(value, scope, routed) }
+                identifiedThroughout(expression.entries.map { it.second }.zip(entries.map { it.second }), scope)
                 Value.Json(
                     jsonObject(entries.map { (key, value) -> key to json(value).sql }),
                     ordered = true,
@@ -9909,6 +9927,15 @@ abstract class SqlCypherCompiler(
                     Expression.MapProjection.Element.All -> error("filtered")
                 }
             }
+            val written = projection.elements.mapNotNull { element ->
+                when (element) {
+                    is Expression.MapProjection.Element.Selected -> Expression.Property(Expression.Variable(projection.variable), element.key)
+                    is Expression.MapProjection.Element.Entry -> element.value
+                    is Expression.MapProjection.Element.Variable -> Expression.Variable(element.name)
+                    Expression.MapProjection.Element.All -> null
+                }
+            }
+            identifiedThroughout(written.zip(values.map { it.second }), scope)
             val entries = values.map { (key, value) -> key to json(value).sql }
             // A projection of null is null, as in Cypher, and not a map of nulls.
             fun present(map: String) = "CASE WHEN NOT (${isNull(subject)}) THEN $map END"
@@ -11296,6 +11323,7 @@ abstract class SqlCypherCompiler(
                 return "CASE $alternatives$otherwise END"
             }
             // Where a result holds a node or a relationship, the CASE holds it by identity too.
+            identifiedThroughout(results, scope)
             val identity = if (results.any { identityOf(it.second) != null }) written(::identified) else null
             // On Oracle a list of nodes or relationships, read from their rows in a subquery, beside a result that reads the row, as
             // `CASE WHEN … THEN [r] ELSE [m.title] END`, closes the session (ORA-03113): its results are worked out in a subquery first.

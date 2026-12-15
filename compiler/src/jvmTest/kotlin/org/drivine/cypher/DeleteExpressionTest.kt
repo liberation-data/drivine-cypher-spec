@@ -245,6 +245,8 @@ class DeleteExpressionTest {
             "MATCH (n:User) DETACH DELETE [x IN [n] | x][0]",
             "MATCH (n) WITH collect(n) AS ns UNWIND ns AS x WITH x WHERE x.k = 1 DETACH DELETE x",
             "MATCH (n:User) WITH [n] AS l FOREACH (i IN [0] | DETACH DELETE l[i])",
+            // Beside values that are no node: a property, a function's scalar or list, a list or a map written of them.
+            "MATCH (n:User) WITH {node: n, k: n.k, id: id(n), keys: keys(n), l: [n.k, 1, {a: n.k}], m: n {.k}} AS x DETACH DELETE x.node",
         )) assertEquals("[] leaving [[1,0]]", deleting(related, cypher).let { (g, l) -> "$g leaving $l" }, cypher)
     }
 
@@ -252,6 +254,18 @@ class DeleteExpressionTest {
     fun `a value that may be a node held by its properties alone, or a list of paths, is still refused as not compiled yet`() {
         for ((cypher, message) in listOf(
             "MATCH (n) WITH head(collect(n)) AS h DELETE h" to "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
+            // Beside a node held by its id, in a list, a map, a map projection or a CASE, such a value was held as its properties, so
+            // a DELETE of it failed as no node where Neo4j deletes the node.
+            "MATCH (n) WITH collect(n) AS ns MATCH (m) WITH [head(ns), m] AS l DETACH DELETE l[0]" to
+                "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
+            "MATCH (n) WITH head(collect(n)) AS h MATCH (m) WITH {a: h, b: m} AS x DETACH DELETE x.b" to
+                "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
+            "MATCH (n) WITH head(collect(n)) AS h MATCH (m) WITH m {.name, j: h, k: m} AS x DETACH DELETE x.j" to
+                "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
+            "MATCH (n) WITH head(collect(n)) AS h MATCH (m) DETACH DELETE CASE WHEN m.k = 1 THEN m ELSE h END" to
+                "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
+            "MATCH (n) WITH head(collect(n)) AS h MATCH (m) WITH m, h, [m] AS x, [h] AS y WITH CASE WHEN m.k = 1 THEN y ELSE x END AS z DETACH DELETE z[0]" to
+                "A DELETE of a value that may be a node or a relationship without its id is Cypher, and is not compiled to SQL yet.",
             // Delete5 [7]: a list of paths waits for typed paths (liberation-data/drivine-cypher-spec#163).
             "MATCH p = (:User)-[r]->(:User) WITH {key: collect(p)} AS pathColls DELETE pathColls.key[0], pathColls.key[1]" to
                 "A path is not a value drivine gives the same on each store: use nodes(p), relationships(p) and length(p).",
