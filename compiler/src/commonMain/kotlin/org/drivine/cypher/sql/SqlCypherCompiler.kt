@@ -692,7 +692,7 @@ abstract class SqlCypherCompiler(
     /** [query] compiled, once [VariableKinds] has checked it. */
     private fun checked(query: Query, parameters: Map<String, Any?>): CompiledCypher {
         // An aggregate in a WHERE, or in the ORDER BY of a projection that neither aggregates nor is DISTINCT, too.
-        Aggregates(::isAggregate, ::children).check(query)
+        Aggregates(::isAggregate, ::children, ::isAnew).check(query)
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
         val writes = query.unions.isEmpty() && query.clauses.any(::writes)
         nonFinite = given || (nonFiniteWorkedOut(writes) && (worksOutNonFinite(query, parameters) || (infinitiesStored && worksOutNaN(query, parameters))))
@@ -12667,7 +12667,7 @@ abstract class SqlCypherCompiler(
          * read again ([Writer.oneRowColumns]). Read from the SQL as a word wherever it is, so one in a label or a text keeps
          * a list from being read again too, as it may.
          */
-        val MAY_READ_OTHER_ROWS = Regex("\\b(LIMIT|OFFSET|FETCH|TABLESAMPLE|ROWNUM|ROW_NUMBER|SAMPLE|random\\w*|DBMS_RANDOM|gen_random_uuid|SYS_GUID|clock_timestamp|timeofday|nextval|setval)\\b", RegexOption.IGNORE_CASE)
+        val MAY_READ_OTHER_ROWS = Regex("\\b(LIMIT|OFFSET|FETCH|TABLESAMPLE|ROWNUM|ROW_NUMBER|SAMPLE|random\\w*|DBMS_RANDOM|gen_random_uuid|SYS_GUID|UUID|drivine_uuid|clock_timestamp|timeofday|nextval|setval)\\b", RegexOption.IGNORE_CASE)
 
         /**
          * Whether [expression] holds a call of randomUUID() anywhere: in a comprehension's, a quantifier's, a reduce's or a
