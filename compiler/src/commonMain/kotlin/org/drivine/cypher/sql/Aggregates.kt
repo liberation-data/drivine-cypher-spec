@@ -17,8 +17,9 @@ import org.drivine.cypher.ast.SetItem
  * that aggregates, or is `DISTINCT`, filters its groups, and holds an aggregate as Neo4j has it (#497). An aggregate in a
  * list comprehension's `WHERE` or projection, a quantifier's `WHERE` or a reduce's step, anywhere, is refused as Neo4j
  * refuses it there (its 42I24, #686), before any `WHERE` that holds it is refused as one. An aggregate whose argument
- * calls `rand()` or `randomUUID()`, at any depth but a subquery's own query, is refused, as Neo4j refuses it (its
- * runtime's AggregationExpression: "Can't use non-deterministic (random) functions inside of aggregate functions", #735).
+ * calls `rand()` or `randomUUID()`, at any depth but a subquery's own query, a pattern comprehension's, a pattern's or
+ * `EXISTS { … }`'s, which Neo4j plans apart, is refused, as Neo4j refuses it (its runtime's AggregationExpression: "Can't
+ * use non-deterministic (random) functions inside of aggregate functions", #735).
  *
  * [isAggregate], [children] and [isAnew] are the compiler's, passed in so that its companion, part of what a subclass outside
  * Drivine sees, stays as it is.

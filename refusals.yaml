@@ -952,7 +952,7 @@ cases:
         error: "left() takes a length from 0 to 2147483647, as in Neo4j."
 
   - name: "A value made anew in an aggregate's argument"
-    description: "An aggregate whose argument calls rand() or randomUUID(), at any depth but a subquery's own query, is refused, as Neo4j refuses it (\"Can't use non-deterministic (random) functions inside of aggregate functions\", liberation-data/drivine-cypher-spec#735): made first in a WITH, what it gives is aggregated."
+    description: "An aggregate whose argument calls rand() or randomUUID(), at any depth but a subquery's own query, a pattern comprehension's, a pattern's or EXISTS { … }'s, which Neo4j plans apart, is refused, as Neo4j refuses it (\"Can't use non-deterministic (random) functions inside of aggregate functions\", liberation-data/drivine-cypher-spec#735): made first in a WITH, what it gives is aggregated."
     steps:
       - cypher: "UNWIND range(1, 3) AS i RETURN collect(rand())"
         error: "rand() makes a value anew each time it is called, and an aggregate's argument calls none, as in Neo4j: make it first in a WITH, and aggregate what it gives, as in WITH rand() AS r RETURN collect(r)."
