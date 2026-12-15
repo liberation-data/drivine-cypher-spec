@@ -657,6 +657,10 @@ class CompilerRefusalTest {
                 // matches it (drivine4j#427; see queries.yaml, "A relationship variable bound before its pattern"), in an EXISTS too.
                 "MATCH ()-[r]->() WITH r MATCH ()-[r]->() RETURN r",
                 "MATCH (a)-[r]->() RETURN EXISTS { (a)-[r]->() } AS e",
+                // Undirected, constrained to the bound relationship's ends either way round (its OR-form, no bothWays view).
+                "MATCH ()-[r]-() WITH r MATCH (x)-[r]-(y) RETURN x, y",
+                // Rebound through a WITH that renames it, then reused in a pattern.
+                "MATCH ()-[r]->() WITH r AS s MATCH (a)-[s]->(b) RETURN a, b",
             ).forEach { compiler().compile(it) }
             // Neo4j takes these too, and the compiler refuses them for what it does not compile yet, as before: a variable-length
             // relationship bound before its pattern (a list Neo4j walks as it is, drivine4j#427), and one a CREATE or a MERGE makes again.
