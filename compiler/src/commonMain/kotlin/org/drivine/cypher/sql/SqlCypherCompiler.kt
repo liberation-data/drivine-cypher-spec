@@ -7008,8 +7008,18 @@ abstract class SqlCypherCompiler(
          * a value of another kind, `${'$'}m.a * 2` of `{a: 'x'}`, is tested, as Neo4j fails it for each row that
          * reaches it, where a SQL store gave null.
          */
-        private fun rowKind(value: Value, written: Expression, scope: Map<String, Value>, taken: (JsonNode) -> Boolean): Boolean {
-            if (!checking || value !is Value.Json || value.temporal != null || value.known != null) return false
+        private fun rowKind(value: Value, written: Expression, scope: Map<String, Value>, taken: (JsonNode) -> Boolean): Boolean =
+            checking && rowKindTold(value, written, scope, taken)
+
+        /**
+         * Whether [value], written [written], has a kind only the row tells, which [taken] may not take: as [rowKind] asks in a
+         * statement that writes, and [conversionTested] asks in one that only reads too (#738). A value of a kind known when
+         * compiling, a literal, a parameter or a key whose given value [taken] takes (or null), and an item or key of given rows
+         * each of which it takes (or null) are not: their kinds are settled. A comprehension's variable over a list of several
+         * kinds, and a store's property, are, so a conversion of one the row makes a kind it can't take fails there, as Neo4j fails it.
+         */
+        private fun rowKindTold(value: Value, written: Expression, scope: Map<String, Value>, taken: (JsonNode) -> Boolean): Boolean {
+            if (value !is Value.Json || value.temporal != null || value.known != null) return false
             if (written is Expression.Literal) return false
             var root = written
             while (root is Expression.Property) root = root.subject
@@ -7111,11 +7121,17 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * [sql], `toInteger()`, `toFloat()` or `toBoolean()` ([name]) of [value], written [written] and read [x]: in a statement that
-         * writes, tested that a value whose kind only the row tells is of a kind the function takes, as Neo4j fails another as it
-         * runs where a SQL store gave null, or for `toBoolean()` of a float, true (drivine4j#420): `toInteger()` takes a truth value,
-         * a number or a text, `toFloat()` a number or a text, and `toBoolean()` a truth value, an integer or a text. Null is null.
-         * Where the statement only reads, [sql] as it was (#453).
+         * [sql], `toInteger()`, `toFloat()` or `toBoolean()` ([name]) of [value], written [written] and read [x]: tested that a
+         * value whose kind only the row tells is of a kind the function takes, as Neo4j fails another as it runs where a SQL store
+         * gave null, or for `toBoolean()` of a float, true (drivine4j#420): `toInteger()` takes a truth value, a number or a text,
+         * `toFloat()` a number or a text, and `toBoolean()` a truth value, an integer or a text. Null is null.
+         *
+         * The test is made in a statement that only reads as well as one that writes (drivine-cypher-spec#738): Neo4j 2026.10 raises
+         * a TypeError (InvalidArgumentValue) for a conversion of a kind it can't take wherever it reaches one, such as a list
+         * comprehension's `[x IN [true, []] | toBoolean(x)]`, not only where it writes. Earlier the test was made in writes alone,
+         * and a read gave null (#453); the row-told kind is settled the same way in either ([rowKindTold]). `toString()` is not among
+         * these: in Cypher 25 it gives a list or a map its text, as Drivine does, so the openCypher TCK's "Fail toString()" cases are
+         * stale, not Drivine bugs.
          */
         private fun conversionTested(name: String, value: Value, written: Expression, x: String, scope: Map<String, Value>, sql: String): String {
             val taken: (JsonNode) -> Boolean = when (name) {
@@ -7126,7 +7142,7 @@ abstract class SqlCypherCompiler(
             }
             // A temporal value the statement makes or is given, which none of them takes, is tested too (`toInteger(${'$'}d)` of a date).
             val temporal = checking && (value as? Value.Json)?.temporal != null
-            if (!temporal && !rowKind(value, written, scope, taken) || isText(value)) return sql
+            if (!temporal && !rowKindTold(value, written, scope, taken) || isText(value)) return sql
             if (name != "toboolean" && value is Value.Json && summedNumber(value, written, scope)) return sql
             val type = typeOf(x)
             val test = truly(
