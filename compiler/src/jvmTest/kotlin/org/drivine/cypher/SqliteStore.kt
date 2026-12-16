@@ -15,7 +15,7 @@ import java.sql.SQLException
  */
 internal class SqliteStore(vectorIndexes: List<org.drivine.schema.VectorIndexSpec> = emptyList()) : AutoCloseable {
     private val connection: Connection = SqliteHost.connection().also { c ->
-        // As each library's SQLite connection has them: a DETACH DELETE of a node takes its relationships by ON DELETE CASCADE.
+        // As each library's SQLite connection has it on: a DETACH DELETE of a node takes its relationships by ON DELETE CASCADE.
         c.createStatement().use { s -> s.execute("PRAGMA foreign_keys = ON") }
         c.createStatement().use { s -> SqliteDdl(GRAPH).ddl.forEach { s.execute(it.trimIndent()) } }
         Function.create(c, "drivine_cypher", Procedure(c))

@@ -4163,7 +4163,7 @@ abstract class SqlCypherCompiler(
          * The endpoint of [relationship] whose id is [id], as startNode() and endNode() read it. Once the statement has deleted
          * the relationship, its row, and with it the endpoint's id, is gone, and Neo4j gives a node of no identity, whether the
          * statement made the relationship or found it, and whether or not it deleted the node too: `id()` -1, no labels, no
-         * properties, not null and equal to no node in the store (nodes are equal by their id, so to another such node it is), so a `MATCH` from it finds nothing and a `SET` on it writes nothing
+         * properties, not null, equal to itself and to another such node (nodes are equal by their id) but to no node in the store, so a `MATCH` from it finds nothing and a `SET` on it writes nothing
          * (drivine-cypher-spec#765). This reproduces Neo4j on purpose. No node's id is -1, as each store's node table numbers
          * them from 1. A null relationship has a null endpoint.
          */
