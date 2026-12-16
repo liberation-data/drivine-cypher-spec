@@ -54,6 +54,11 @@ class EntityOfAnyTest {
         assertEquals("fails: labels() takes a node.", run("MATCH (a:P) WHERE false RETURN labels([a, 1])"))
         assertEquals("fails: labels() takes a node.", run("MATCH (a:P) WITH {k: a} AS m WHERE false RETURN labels(m)"))
         assertEquals("fails: type() takes a relationship.", run("MATCH ()-[r]->() WHERE false RETURN type({x: r})"))
+        // So is a list the statement makes otherwise: a slice, collect(), an item of a list of lists.
+        assertEquals("fails: labels() takes a node.", run("MATCH (a:P) WHERE false RETURN labels([a, 1][0..1])"))
+        assertEquals("fails: labels() takes a node.", run("MATCH (a:P) WHERE false WITH a, collect([a, 1]) AS l RETURN labels(l)"))
+        assertEquals("fails: labels() takes a node.", run("MATCH (a:P) WHERE false RETURN labels([[a, 1], [a]][0])"))
+        assertEquals("fails: type() takes a relationship.", run("MATCH ()-[r]->() WHERE false WITH r, collect([r, 1]) AS l RETURN type(head(l))"))
     }
 
     @Test

@@ -4170,13 +4170,14 @@ abstract class SqlCypherCompiler(
          * kind a failure of the statement, in a statement that only reads too ("Invalid input for function 'labels()': Expected a
          * Node, got: Long(1)"), which [other] begins. Any other value is refused, as Neo4j refuses one of a kind it knows when it
          * plans the statement (drivine-cypher-spec#772), a list or a map written that holds a node among its values too
-         * ([Value.Json.known]); and so is one read after a `DELETE` ([deleted]), whose node or relationship the id may no longer
+         * ([Value.Json.known]), and a list the statement makes otherwise ([Value.Json.list]: a slice, `collect()`, an item of a
+         * list of lists); and so is one read after a `DELETE` ([deleted]), whose node or relationship the id may no longer
          * read: null there, where Neo4j fails labels() of a node deleted (drivine4j#420) and gives the type of a relationship it
          * found (drivine4j#970).
          */
         private fun entityRead(function: Expression.Function, subject: Value, key: String, other: String, read: (String) -> String): Value.Json? {
             if ((function.arguments.single() as? Expression.Literal)?.let { it.value == null } == true) return Value.Json("NULL")
-            val identity = (subject as? Value.Json)?.takeIf { it.known == null }?.identity ?: return null
+            val identity = (subject as? Value.Json)?.takeIf { it.known == null && !it.list }?.identity ?: return null
             if (deleted) unsupported("labels() or type() of a value of any kind, read after a DELETE,")
             return Value.Json(
                 shared(identity) { (i) ->
