@@ -54,14 +54,11 @@ class PercentileNeo4jTest {
      * Where SQLite gives other than Neo4j, by design, each named: what SQLite gives, or that it refuses.
      * - A percentile each row works out is refused as the statement compiles, where Neo4j takes the first row's, and gives
      *   null over none.
-     * - A parameter out of [0, 1] is refused as the statement compiles, as it was, where Neo4j fails it as a row is read, and
-     *   gives null over none.
      * - No SQL store holds a negative zero (drivine4j#552): -0.0 is 0.0, written or worked out.
      */
     private val differs = mapOf(
         "p-row" to "refused: percentileCont() takes a percentile the same for every row, as a literal, a parameter or an expression of them gives it, not one each row works out, as Neo4j reads only the first row's.",
         "p-row-empty" to "refused: percentileCont() takes a percentile the same for every row, as a literal, a parameter or an expression of them gives it, not one each row works out, as Neo4j reads only the first row's.",
-        "p-param-out" to "refused: percentileDisc() takes a percentile from 0.0 to 1.0, not 1.5, as in Neo4j.",
         "negzero" to "[[0.0, 0.0]]",
     )
 
@@ -101,15 +98,17 @@ class PercentileNeo4jTest {
     }
 
     @Test
-    fun `a value read from the store that is no number, and a null percentile given, fail as a row is read, and over no row give null`() {
+    fun `a value read from the store that is no number, and a percentile given null or out of range, fail as a row is read, and over no row give null`() {
         val failures = cases.filter { it.fails && !it.planRefused && it.id !in differs }.associate { it.id to sqlite(it) }
-        assertEquals(setOf("stored-mixed", "stored-mixed-cont", "p-param-null"), failures.keys)
+        assertEquals(setOf("stored-mixed", "stored-mixed-cont", "p-param-null", "p-param-out"), failures.keys)
         assertTrue(failures["stored-mixed"]!!.contains("percentileDisc() takes integers and floats alone, as in Neo4j: \"a\""), failures["stored-mixed"])
         assertTrue(failures["stored-mixed-cont"]!!.contains("percentileCont() takes integers and floats alone, as in Neo4j"), failures["stored-mixed-cont"])
         assertTrue(failures["p-param-null"]!!.contains("percentileDisc() takes a percentile from 0.0 to 1.0, not null, as in Neo4j"), failures["p-param-null"])
+        assertTrue(failures["p-param-out"]!!.contains("percentileDisc() takes a percentile from 0.0 to 1.0, as in Neo4j"), failures["p-param-out"])
         SqliteStore().use { store ->
             assertEquals(listOf(listOf("null")), store.table("UNWIND [] AS x RETURN percentileDisc(x, \$n) AS r", mapOf("n" to null)))
             assertEquals(listOf(listOf("[null,null]")), store.table("UNWIND [null] AS x RETURN percentileDisc(x, \$n) AS r, percentileCont(x, 0.5) AS c", mapOf("n" to null)))
+            assertEquals(listOf(listOf("[null,null]")), store.table("UNWIND [] AS x RETURN percentileDisc(x, \$p) AS d, percentileCont(x, \$q) AS c", mapOf("p" to 1.5, "q" to -1L)))
             store.run("CREATE (:Q {v: 'a'})")
             assertEquals(listOf(listOf("null")), store.table("MATCH (q:Q) WHERE q.v = 'b' RETURN percentileCont(q.v, 0.5) AS r"))
         }
@@ -205,6 +204,17 @@ class PercentileNeo4jTest {
     fun `DISTINCT keeps each value once, 1 and 1_0 as one, as Neo4j does`() {
         SqliteStore().use { store ->
             assertEquals(listOf(listOf("[1,3.0]")), store.table("UNWIND [1, 1.0, 1, 5, 5] AS x RETURN percentileDisc(DISTINCT x, 0.5) AS d, percentileCont(DISTINCT x, 0.5) AS c"))
+        }
+    }
+
+    @Test
+    fun `after a DISTINCT, numbers equal as doubles are still picked in the order they came, as int-float-tie is`() {
+        // The DISTINCT's rows are read in their order, as collect() reads them: 2 before 2.0, so the median is the integer 2.
+        SqliteStore().use { store ->
+            assertEquals(
+                listOf(listOf("[2,2.0]")),
+                store.table("UNWIND [2, 2.0, 1] AS x WITH DISTINCT x, toString(x) AS s RETURN percentileDisc(x, 0.5) AS a, percentileDisc(x, 1.0) AS b"),
+            )
         }
     }
 

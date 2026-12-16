@@ -29,10 +29,8 @@ class PercentileRefusalTextTest {
                 "percentileCont() takes a percentile from 0.0 to 1.0, not 1000, as in Neo4j.",
                 refusal(store, "MATCH (n) RETURN percentileCont(n.born, 1000)"), "$store",
             )
-            assertEquals(
-                "percentileCont() takes a percentile from 0.0 to 1.0, not 1.0E7, as in Neo4j.",
-                refusal(store, "MATCH (n) RETURN percentileCont(n.born, \$p)", mapOf("p" to 1e7)), "$store",
-            )
+            // One a parameter gives is tested as the statement runs, as Neo4j tests it as a row is read (drivine-cypher-spec#784).
+            assertEquals(null, refusal(store, "MATCH (n) RETURN percentileCont(n.born, \$p)", mapOf("p" to 1e7)), "$store")
         }
     }
 

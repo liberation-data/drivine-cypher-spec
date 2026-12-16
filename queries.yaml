@@ -790,18 +790,23 @@ cases:
         parameters: {pct: 0.0}
         only: [neo4j, sql]
         rows: [1961.0]
-      - note: "A percentile a literal or a parameter gives that is out of [0, 1] is refused as the statement compiles, with one message on every SQL store, as Neo4j fails it (ArgumentError/NumberOutOfRange)."
+      - note: "A percentile written out of [0, 1] is refused as the statement compiles, with one message on every SQL store, as Neo4j refuses it as it plans the statement (42N31)."
         cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(p.born, 1000)"
         only: [sql]
         error: "percentileCont() takes a percentile from 0.0 to 1.0, not 1000, as in Neo4j."
-      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(p.born, $param)"
+      - note: "One a parameter gives out of [0, 1] fails the statement as a row is read, as Neo4j fails it (22N03), and over no rows gives null."
+        cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(p.born, $param)"
         parameters: {param: -1}
-        only: [sql]
-        error: "percentileDisc() takes a percentile from 0.0 to 1.0, not -1, as in Neo4j."
+        only: [neo4j, sql]
+        error: true
       - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(p.born, $param)"
         parameters: {param: 1.1}
-        only: [sql]
-        error: "percentileCont() takes a percentile from 0.0 to 1.0, not 1.1, as in Neo4j."
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (p:Person) WHERE p.born > 3000 RETURN percentileCont(p.born, $param)"
+        parameters: {param: 1.1}
+        only: [neo4j, sql]
+        rows: [null]
       - note: "A percentile a grouped value gives, the same for no two rows, is refused as the statement compiles: Neo4j reads the first row's, here out of range, which it fails as it runs. Postgres and Oracle failed it in the store."
         cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL WITH p.born AS b WITH b RETURN percentileCont(1.0, b)"
         only: [sql]

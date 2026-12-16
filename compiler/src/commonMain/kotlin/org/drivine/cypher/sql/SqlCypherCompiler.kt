@@ -11940,9 +11940,10 @@ abstract class SqlCypherCompiler(
                 // percentileCont() and percentileDisc() gather their values as collect() does, then pick from them: see aggregatesFirst.
                 "percentilecont", "percentiledisc" -> error("${function.name}() is gathered by aggregatesFirst")
                 // The percentile of the values a collect() gathered, picked or interpolated as Neo4j does ([percentileOf]). The
-                // percentile is the same for every row ([percentileIn]): one written or given out of [0, 1], or null written, is
-                // refused as the statement compiles, as Neo4j refuses one written (its 42N31); any other is tested as it runs,
-                // over a group of values, as Neo4j tests it at the first (drivine-cypher-spec#736, #784).
+                // percentile is the same for every row ([percentileIn]): one written out of [0, 1], or null written, is refused as
+                // the statement compiles, as Neo4j refuses one written (its 42N31); any other, one given out of [0, 1] among them,
+                // is tested as it runs, over a group of values, as Neo4j tests it at the first, so over none it is null (its 22N03,
+                // drivine-cypher-spec#736, #784). NaN given is still refused, as Neo4j's answer for it is not measured.
                 PERCENTILE_CONT, PERCENTILE_DISC -> {
                     val cont = name == PERCENTILE_CONT
                     val named = if (cont) "percentileCont" else "percentileDisc"
@@ -11952,8 +11953,9 @@ abstract class SqlCypherCompiler(
                         // `known` of `-0.5` is its operand's value, 0.5: the sign is read here.
                         val p = if (written !is Expression.Unary) given else when (given) { is Long -> -given; is Int -> -given.toLong(); is Double -> -given; else -> given }
                         val value = (p as? Number)?.toDouble() ?: throw CompilerException("$named() takes a number for its percentile, as in Neo4j.")
-                        if (!(value >= 0.0 && value <= 1.0)) throw CompilerException("$named() takes a percentile from 0.0 to 1.0, not ${org.drivine.cypher.text.JavaText.of(p)}, as in Neo4j.")
-                        false
+                        val outside = value < 0.0 || value > 1.0
+                        if (value.isNaN() || outside && written !is Expression.Parameter) throw CompilerException("$named() takes a percentile from 0.0 to 1.0, not ${org.drivine.cypher.text.JavaText.of(p)}, as in Neo4j.")
+                        outside
                     } ?: true
                     Value.Json(percentileOf(named, cont, comparable(json(arguments[0])), comparable(json(arguments[1])), tested))
                 }
@@ -13183,8 +13185,12 @@ abstract class SqlCypherCompiler(
         /** What the names of textGroupedFirst's columns begin with, as no variable's does unless quoted so. */
         const val TEXT_GROUPED = "#grouped"
 
-        /** The [AGGREGATES] whose value is the same in any order of their rows: see `orderSeenAfter`. */
-        val ORDER_BLIND_AGGREGATES = setOf("count", "sum", "avg", "min", "max", "percentilecont", "percentiledisc", FIRST_ROW)
+        /**
+         * The [AGGREGATES] whose value is the same in any order of their rows: see `orderSeenAfter`. Not `collect`, nor the
+         * percentiles, which keep numbers equal as doubles in the order they came, so `percentileDisc` of 2, 2.0 and 1 at 0.5 is
+         * the integer 2 and of 2.0, 2 and 1 the float 2.0 (drivine-cypher-spec#741).
+         */
+        val ORDER_BLIND_AGGREGATES = setOf("count", "sum", "avg", "min", "max", FIRST_ROW)
 
         /**
          * The compiler's own aggregate, which the statement can't name, as no function's name begins with '#': the least of the rows'
@@ -13399,7 +13405,7 @@ abstract class SqlCypherCompiler(
         fun isAggregate(expression: Expression): Boolean =
             expression == Expression.CountStar || (expression is Expression.Function && expression.name.lowercase() in AGGREGATES)
 
-        /** Whether [aggregate] gives the same value whatever the order of its rows: all but `collect`. */
+        /** Whether [aggregate] gives the same value whatever the order of its rows: all but `collect` and the percentiles. */
         fun isOrderBlind(aggregate: Expression): Boolean =
             aggregate == Expression.CountStar || (aggregate is Expression.Function && aggregate.name.lowercase() in ORDER_BLIND_AGGREGATES)
 
