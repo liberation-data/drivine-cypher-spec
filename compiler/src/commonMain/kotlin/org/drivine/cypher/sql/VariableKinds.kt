@@ -584,7 +584,9 @@ internal class VariableKinds(
      * written that holds one. One that only may be, as a `coalesce()`'s or an item unwound beside values of other kinds, is not.
      */
     private fun temporal(expression: Expression, scope: Scope): Boolean = when (expression) {
-        is Expression.Function -> expression.name.lowercase().let { Temporal.ofFunction(it) != null || it.removeSuffix(".truncate").let { kind -> kind != it && Temporal.ofFunction(kind) != null } }
+        is Expression.Function -> expression.name.lowercase().let {
+            Temporal.ofFunction(it) != null || it == "datetime.fromepoch" || it == "datetime.fromepochmillis" || it.removeSuffix(".truncate").let { kind -> kind != it && Temporal.ofFunction(kind) != null }
+        }
         is Expression.Variable -> scope[expression.name] == Kind.TEMPORAL
         is Expression.Index -> (expression.subject as? Expression.ListLiteral)?.items?.let { items -> items.isNotEmpty() && items.all { temporal(it, scope) } } == true
         is Expression.Property -> (expression.subject as? Expression.MapLiteral)?.entries?.firstOrNull { it.first == expression.key }?.let { temporal(it.second, scope) } == true

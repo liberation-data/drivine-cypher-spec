@@ -2214,6 +2214,96 @@ cases:
         only: [neo4j, sql]
         rows: ["a", "b"]
 
+  - name: "A moment of seconds or milliseconds since 1970"
+    description: "datetime.fromepoch(seconds, nanoseconds) and datetime.fromepochmillis(milliseconds) make the moment at Z that long after 1970-01-01T00:00Z, or before it, as Neo4j 2026.11 makes it, of numbers written, given or read from the store, a row at a time (the openCypher TCK's Temporal1, Should construct date time from epoch). They were refused as not compiled to SQL. A float, a whole one too, or null as either argument, and nanoseconds outside 0 to 999999999, Neo4j fails as a row reaches them (42I51, 22N03), and the SQL stores fail them by name as they run; another kind of argument the statement makes is refused (refusals.yaml). A year past 9999 fails on the SQL stores, as any moment worked out past it does (\"A year past 9999 or before -9999\")."
+    steps:
+      - note: "The TCK's Temporal1."
+        only: [neo4j, sql]
+        cypher: "RETURN [toString(datetime.fromepoch(416779, 999999999)), toString(datetime.fromepochmillis(237821673987))]"
+        rows: [["1970-01-05T19:46:19.999999999Z", "1977-07-15T13:34:33.987Z"]]
+      - note: "Before 1970, and at 0: a DATE_TIME at Z, equal to the epoch written."
+        only: [neo4j, sql]
+        cypher: "RETURN [toString(datetime.fromepoch(-1, 5)), toString(datetime.fromepochmillis(-1)), datetime.fromepoch(0, 0) = datetime('1970-01-01T00:00Z'), datetime.fromepochmillis(0) = datetime('1970-01-01T00:00Z'), datetime.fromepoch(0, 0).timezone, datetime.fromepoch(0, 0).offset]"
+        rows: [["1969-12-31T23:59:59.000000005Z", "1969-12-31T23:59:59.999Z", true, true, "Z", "Z"]]
+      - note: "The year before 1, which every SQL store holds."
+        only: [neo4j, sql]
+        cypher: "RETURN toString(datetime.fromepoch(-62167219201, 0))"
+        rows: ["-0001-12-31T23:59:59Z"]
+      - note: "Given as parameters."
+        only: [neo4j, sql]
+        cypher: "RETURN [toString(datetime.fromepoch($s, $n)), toString(datetime.fromepochmillis($m))]"
+        parameters: {s: 5, n: 7, m: 237821673987}
+        rows: [["1970-01-01T00:00:05.000000007Z", "1977-07-15T13:34:33.987Z"]]
+      - note: "A row at a time."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1, 2] AS x RETURN [toString(datetime.fromepochmillis(x)), toString(datetime.fromepoch(x, x))]"
+        rows: [["1970-01-01T00:00:00.001Z", "1970-01-01T00:00:01.000000001Z"], ["1970-01-01T00:00:00.002Z", "1970-01-01T00:00:02.000000002Z"]]
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyTemporal {id: 'e', s: 416779, n: 999999999, m: 237821673987, f: 1.0, k: 'x'})"
+      - note: "Read from the store."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'e'}) RETURN [toString(datetime.fromepoch(n.s, n.n)), toString(datetime.fromepochmillis(n.m)), datetime.fromepochmillis(n.m) = datetime('1977-07-15T13:34:33.987Z')]"
+        rows: [["1970-01-05T19:46:19.999999999Z", "1977-07-15T13:34:33.987Z", true]]
+      - note: "A float, whole or not, or null, in either place, fails as the row reaches it: written, given, or read from a row or the store."
+        only: [neo4j, sql]
+        cypher: "RETURN datetime.fromepoch(1.5, 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN datetime.fromepoch(1, 1.0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN datetime.fromepoch(null, 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN datetime.fromepoch(0, null)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN datetime.fromepochmillis(1.0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN datetime.fromepochmillis(null)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN datetime.fromepochmillis($m)"
+        parameters: {m: 1.5}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1, null] AS x RETURN datetime.fromepochmillis(x)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'e'}) RETURN datetime.fromepoch(n.f, 0)"
+        error: true
+      - note: "A text read from the store, which Neo4j types as any value when it plans the statement."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'e'}) RETURN datetime.fromepochmillis(n.k)"
+        error: true
+      - note: "A property the node doesn't have is null."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'e'}) RETURN datetime.fromepochmillis(n.none)"
+        error: true
+      - note: "Nanoseconds outside 0 to 999999999 fail as the row reaches them (22N03)."
+        only: [neo4j, sql]
+        cypher: "RETURN datetime.fromepoch(0, 1500000000)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN datetime.fromepoch(0, -1)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [0, 1000000000] AS n RETURN datetime.fromepoch(0, n)"
+        error: true
+      - note: "No row reaches them: no failure."
+        only: [neo4j, sql]
+        cypher: "UNWIND [] AS x RETURN datetime.fromepoch(1.5, null)"
+        rows: []
+      - note: "Past 9999: Neo4j gives it."
+        only: [neo4j]
+        cypher: "RETURN toString(datetime.fromepoch(253402300800, 0))"
+        rows: ["+10000-01-01T00:00Z"]
+      - note: "The SQL stores fail on it, as on any moment worked out past 9999 (liberation-data/drivine-cypher-spec#264 works them out)."
+        only: [sql]
+        cypher: "RETURN toString(datetime.fromepoch(253402300800, 0))"
+        error: true
+
   - name: "A sort key worked out as the statement runs"
     description: "A temporal value the statement works out, of its fields or by arithmetic, is held as the one written as text is, its sort key worked out of its text as Temporals.key works it out (see host.yaml, Temporal values' sort keys): so the two are equal, one under DISTINCT, and found by each other in the store, across a day and a year in UTC and at the offsets' limits."
     steps:
