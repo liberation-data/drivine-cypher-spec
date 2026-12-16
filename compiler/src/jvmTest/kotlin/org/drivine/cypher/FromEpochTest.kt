@@ -36,7 +36,7 @@ class FromEpochTest {
                 }
             }.size
         }
-        assertEquals(23, checked)
+        assertEquals(25, checked)
     }
 
     @Test
@@ -93,11 +93,28 @@ class FromEpochTest {
     }
 
     @Test
+    fun `on Postgres the whole seconds and their fraction reach make_interval apart, so eleven digits of seconds keep the microsecond`() {
+        // make_interval takes its seconds as a float8, whose 53 bits make 253402300799.999999 seconds 253402300800, a year past 9999.
+        val sql = PostgresCypherCompiler("g").compile("RETURN toString(datetime.fromepoch(253402300799, 999999999))", emptyMap()).sql
+        val seconds = Regex("""secs => CAST\((.*?) AS double precision\)\)""").findAll(sql).map { it.groupValues[1] }.toList()
+        assertTrue(seconds.isNotEmpty(), sql)
+        seconds.forEach { s -> assertTrue(s.toDoubleOrNull() != null || s.startsWith("trunc(") || Regex("""^(\S+) - trunc\(\1\)$""").matches(s), "$s\n$sql") }
+    }
+
+    @Test
     fun `the value is a moment the statement knows, so its fields and its order are read as a moment's`() {
         SqliteStore().use { store ->
             assertEquals(listOf("[1977,7,15,987,\"Z\"]"), store.rows("WITH datetime.fromepochmillis(237821673987) AS d RETURN [d.year, d.month, d.day, d.millisecond, d.offset]"))
             assertEquals(listOf("[\"1969-12-31T23:59:59.999Z\",\"1970-01-01T00:00:00.001Z\"]"),
                 store.rows("UNWIND [1, -1] AS x WITH datetime.fromepochmillis(x) AS d ORDER BY d RETURN collect(toString(d))"))
+        }
+    }
+
+    @Test
+    fun `a relationship is refused as it compiles, as a node is`() {
+        compilers.forEach { compiler ->
+            val refused = runCatching { compiler.compile("MATCH ()-[r]->() RETURN datetime.fromepochmillis(r)", emptyMap()) }.exceptionOrNull()
+            assertEquals("datetime.fromepochmillis() takes numbers, not a relationship, as in Neo4j.", refused?.message, compiler::class.simpleName)
         }
     }
 

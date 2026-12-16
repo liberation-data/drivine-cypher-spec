@@ -803,7 +803,8 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
          * 17 makes the `_list_text` function `toString()` of a list of open kind calls, a property's among them, and writes a
          * temporal value in a list as its text (drivine-cypher-spec#346); 18 makes the `_to_float` function `toFloat()` of a text
          * that is no plain decimal calls, which reads it as Neo4j does (drivine4j#696); 19 scales a duration by a float, and divides
-         * one by any number, in doubles, as Neo4j does (drivine-cypher-spec#254).
+         * one by any number, in doubles, as Neo4j does (drivine-cypher-spec#254), and moves a moment by a duration's whole seconds
+         * and their fraction apart, so ten digits of seconds keep the microsecond (#769).
          */
         const val VERSION = "drivine:19"
 

@@ -2229,6 +2229,10 @@ cases:
         only: [neo4j, sql]
         cypher: "RETURN toString(datetime.fromepoch(-62167219201, 0))"
         rows: ["-0001-12-31T23:59:59Z"]
+      - note: "Eleven digits of seconds with nanoseconds, and the last nanosecond of 9999: measured on Neo4j 2026.11."
+        only: [neo4j, sql]
+        cypher: "RETURN [toString(datetime.fromepoch(62167219201, 123456789)), toString(datetime.fromepoch(253402300799, 999999999))]"
+        rows: [["3940-01-02T00:00:01.123456789Z", "9999-12-31T23:59:59.999999999Z"]]
       - note: "Given as parameters."
         only: [neo4j, sql]
         cypher: "RETURN [toString(datetime.fromepoch($s, $n)), toString(datetime.fromepochmillis($m))]"
@@ -2294,6 +2298,10 @@ cases:
       - note: "No row reaches them: no failure."
         only: [neo4j, sql]
         cypher: "UNWIND [] AS x RETURN datetime.fromepoch(1.5, null)"
+        rows: []
+      - note: "A value that may be a number or a text, as the row has it: Neo4j plans it, measured on Neo4j 2026.11, and no row reaches it."
+        only: [neo4j, sql]
+        cypher: "UNWIND [] AS x RETURN datetime.fromepochmillis(CASE WHEN x = 1 THEN 'a' ELSE 1 END) AS r"
         rows: []
       - note: "Past 9999: Neo4j gives it."
         only: [neo4j]

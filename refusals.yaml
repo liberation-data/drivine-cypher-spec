@@ -1054,6 +1054,12 @@ cases:
         cypher: "RETURN datetime.fromepochmillis($m)"
         parameters: {m: "1"}
         error: "datetime.fromepochmillis() takes numbers, not a text, as in Neo4j."
+      - cypher: "RETURN datetime.fromepochmillis($m)"
+        parameters: {m: true}
+        error: "datetime.fromepochmillis() takes numbers, not a truth value, as in Neo4j."
+      - cypher: "RETURN datetime.fromepoch(0, $n)"
+        parameters: {n: [1]}
+        error: "datetime.fromepoch() takes numbers, not a list, as in Neo4j."
 
   - name: "Wrong number of arguments"
     description: "A function given the wrong number of arguments is refused."

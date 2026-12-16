@@ -158,8 +158,18 @@ class PostgresTemporalSql(
 
     override fun addMonths(timestamp: String, months: String) = "($timestamp + make_interval(months => CAST($months AS int)))"
 
-    override fun addTime(timestamp: String, days: String, seconds: String) =
+    /**
+     * The whole seconds and their fraction given `make_interval` apart: it takes its seconds as a `float8`, whose 53 bits keep
+     * no microsecond past some ten digits of seconds, so `datetime.fromepoch(253402300799, 999999999)` was a moment of 10000
+     * (#769). A whole number of seconds and a fraction are each a double exactly enough. A number written is given as it is.
+     */
+    override fun addTime(timestamp: String, days: String, seconds: String) = if (seconds.toDoubleOrNull() != null) {
         "($timestamp + make_interval(days => CAST($days AS int), secs => CAST($seconds AS double precision)))"
+    } else {
+        shared(listOf(seconds)) { (s) ->
+            "($timestamp + make_interval(days => CAST($days AS int), secs => CAST(trunc($s) AS double precision)) + make_interval(secs => CAST($s - trunc($s) AS double precision)))"
+        }
+    }
 
     /** `age` counts in calendar months, then days, then time, as Cypher's `duration.between` does. */
     override fun monthsBetween(from: String, to: String) =
