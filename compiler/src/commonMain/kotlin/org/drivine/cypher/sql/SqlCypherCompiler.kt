@@ -11692,9 +11692,11 @@ abstract class SqlCypherCompiler(
                 "percentilecont", "percentiledisc" -> {
                     if (arguments.size != 2) throw CompilerException("${function.name}() takes a number and a percentile from 0.0 to 1.0, as in Neo4j.")
                     if (function.distinct) throw CompilerException("${function.name}() takes no DISTINCT, as in Neo4j.")
-                    known(function.arguments[1])?.let { p ->
+                    known(function.arguments[1])?.let { written ->
+                        // `known` of `-0.5` is its operand's value, 0.5: the sign is read here.
+                        val p = if (function.arguments[1] !is Expression.Unary) written else when (written) { is Long -> -written; is Int -> -written.toLong(); is Double -> -written; else -> written }
                         val value = (p as? Number)?.toDouble() ?: throw CompilerException("${function.name}() takes a number for its percentile, as in Neo4j.")
-                        if (value < 0.0 || value > 1.0) throw CompilerException("${function.name}() takes a percentile from 0.0 to 1.0, not $p, as in Neo4j.")
+                        if (value < 0.0 || value > 1.0) throw CompilerException("${function.name}() takes a percentile from 0.0 to 1.0, not ${org.drivine.cypher.text.JavaText.of(p)}, as in Neo4j.")
                     }
                     val aggregate = percentile(name == "percentilecont", comparable(json(arguments[1])), comparable(json(arguments[0])))
                         ?: throw CompilerException("On SQLite, ${function.name}() is Cypher, and is not compiled to SQL yet, as SQLite has no ordered-set aggregate for it.")
