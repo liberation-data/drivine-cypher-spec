@@ -57,6 +57,23 @@ class EntityOfAnyTest {
             assertContains(compiler.compile("MATCH (a:P) WITH [a, 1] AS list RETURN labels(list[0])").sql, "labels() takes a node, as in Neo4j, not a", message = compiler::class.simpleName)
             assertContains(compiler.compile("MATCH ()-[r]->() WITH [r, 1] AS list RETURN type(list[0])").sql, "type() takes a relationship, as in Neo4j, not a", message = compiler::class.simpleName)
         }
+        // The failure is JSON, as the labels and the type beside it in the CASE are: a whole number there fails the statement on
+        // Postgres ("CASE types jsonb and integer cannot be matched") and on Oracle (ORA-00932) before any row.
+        for ((compiler, failure) in listOf(PostgresCypherCompiler("g") to "ELSE to_jsonb(CAST(concat('", OracleCypherCompiler("g") to "ELSE JSON_SCALAR(TO_NUMBER('")) {
+            assertContains(compiler.compile("MATCH (a:P) WITH [a, 1] AS list RETURN labels(list[0])").sql, "${failure}labels() takes a node", message = compiler::class.simpleName)
+            assertContains(compiler.compile("MATCH ()-[r]->() WITH [r, 1] AS list RETURN type(list[0])").sql, "${failure}type() takes a relationship", message = compiler::class.simpleName)
+        }
+    }
+
+    @Test
+    fun `labels() and type() of an item of any kind are refused after a DELETE, whose node or relationship the id no longer reads`() {
+        // labels(a) of a node deleted fails, and type(r) of a relationship found and deleted gives its type: read by its id, each was null.
+        val refused = "fails: labels() or type() of a value of any kind, read after a DELETE, is Cypher, and is not compiled to SQL yet."
+        assertEquals(refused, run("MATCH (a:P {k: 'a'}) DETACH DELETE a RETURN labels([a, 1][0])"))
+        assertEquals(refused, run("MATCH (:P {k: 'a'})-[r]->() DELETE r RETURN type([r, 1][0])"))
+        assertEquals(refused, run("MATCH (:P {k: 'a'})-[r]->() WITH {x: r} AS m, [r, 1] AS l DELETE m.x RETURN type(l[0])"))
+        assertEquals("[[\"P\"]]", run("MATCH (a:P {k: 'a'}) WITH a, labels([a, 1][0]) AS x DETACH DELETE a RETURN x"))
+        assertEquals("[[\"P\"]]", run("MATCH (a:P {k: 'a'}) SET a.z = 1 RETURN labels([a, 1][0])"))
     }
 
     @Test

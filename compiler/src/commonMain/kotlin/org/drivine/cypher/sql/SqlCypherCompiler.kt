@@ -4165,19 +4165,22 @@ abstract class SqlCypherCompiler(
         /**
          * labels() or type() of [subject], where it is no node or relationship the statement binds: null written gives null, as
          * in Neo4j, and so does a value of any kind that holds a node or a relationship by its [Value.Json.identity] (an item of
-         * a list written, as `[a, 1]`, by an index or an `UNWIND`), whose kind only the row tells. Neo4j reads such a value as the
-         * row has it: the node's labels or the relationship's type by its id under [key], read by [read], null for null, and
-         * for any other kind a failure of the statement, in a statement that only reads too ("Invalid input for function
-         * 'labels()': Expected a Node, got: Long(1)"), which [other] begins. Any other value is refused, as Neo4j refuses one of
-         * a kind it knows when it plans the statement (drivine-cypher-spec#772).
+         * a list written, as `[a, 1]`, by an index), whose kind only the row tells. Neo4j reads such a value as the row has it:
+         * the node's labels or the relationship's type by its id under [key], read by [read], null for null, and for any other
+         * kind a failure of the statement, in a statement that only reads too ("Invalid input for function 'labels()': Expected a
+         * Node, got: Long(1)"), which [other] begins. Any other value is refused, as Neo4j refuses one of a kind it knows when it
+         * plans the statement (drivine-cypher-spec#772); and so is one read after a `DELETE` ([deleted]), whose node or
+         * relationship the id may no longer read: null there, where Neo4j fails labels() of a node deleted (drivine4j#420) and
+         * gives the type of a relationship it found (drivine4j#970).
          */
         private fun entityRead(function: Expression.Function, subject: Value, key: String, other: String, read: (String) -> String): Value.Json? {
             if ((function.arguments.single() as? Expression.Literal)?.let { it.value == null } == true) return Value.Json("NULL")
             val identity = (subject as? Value.Json)?.identity ?: return null
+            if (deleted) unsupported("labels() or type() of a value of any kind, read after a DELETE,")
             return Value.Json(
                 shared(identity) { (i) ->
                     "CASE WHEN ${isJsonNull(i)} THEN NULL WHEN ${typeOf(i)} = 'object' AND ${propertyOf(i, key)} IS NOT NULL " +
-                        "THEN ${read(idOf(i, key))} ELSE ${failureOf(other, entityNoun(i), i)} END"
+                        "THEN ${read(idOf(i, key))} ELSE ${failed(failureOf(other, entityNoun(i), i))} END"
                 },
             )
         }
