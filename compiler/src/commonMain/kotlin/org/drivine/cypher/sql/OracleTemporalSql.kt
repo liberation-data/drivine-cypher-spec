@@ -141,6 +141,23 @@ class OracleTemporalSql(
 
     override fun number(text: String) = "TO_NUMBER($text)"
 
+    override fun double(number: String) = "TO_BINARY_DOUBLE($number)"
+
+    /**
+     * A `BINARY_DOUBLE` divided by zero is an infinity, where a `NUMBER`'s division fails: so `0 / k`, a `NUMBER`'s, fails the
+     * statement where the divisor is zero, as dividing a duration by it did, and is zero otherwise.
+     */
+    override fun doubleDivisor(number: String) = shared(listOf(number)) { (k) -> "TO_BINARY_DOUBLE($k + 0 / $k)" }
+
+    override fun doubleOf(n: Long) = "${n}d"
+
+    override fun truncDouble(double: String) = "TRUNC($double)"
+
+    /** One past a Long is the Long nearest it, where the cast of an infinity, or one past `NUMBER`'s range, fails. */
+    override fun wholeOfDouble(double: String) = shared(listOf(double)) { (d) ->
+        "CASE WHEN $d >= 9223372036854775807d THEN 9223372036854775807 WHEN $d <= -9223372036854775808d THEN -9223372036854775808 ELSE CAST($d AS NUMBER) END"
+    }
+
     override fun sortable(timestamp: String) = "TO_CHAR($timestamp, 'YYYY-MM-DD\"T\"HH24:MI:SS.FF6')"
 
     override fun micros(timestamp: String) = "TO_CHAR($timestamp, 'FF6')"

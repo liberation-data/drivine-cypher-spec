@@ -138,6 +138,18 @@ class PostgresTemporalSql(
      */
     override fun quotient(dividend: String, divisor: String) = "ROUND($dividend, 20) / $divisor"
 
+    /** `float8`, which divides by zero failing, as `numeric` does. */
+    override fun double(number: String) = "CAST($number AS double precision)"
+
+    override fun doubleOf(n: Long) = "CAST($n AS double precision)"
+
+    override fun truncDouble(double: String) = "trunc($double)"
+
+    /** As `bigint`, exactly, where a cast to `numeric` keeps 15 digits: one past a Long is the Long nearest it, where the cast fails. */
+    override fun wholeOfDouble(double: String) = shared(listOf(double)) { (d) ->
+        "CASE WHEN $d >= 9223372036854775807 THEN CAST(9223372036854775807 AS bigint) WHEN $d <= -9223372036854775808 THEN CAST(-9223372036854775808 AS bigint) ELSE CAST($d AS bigint) END"
+    }
+
     override fun sortable(timestamp: String) = "to_char($timestamp, 'YYYY-MM-DD\"T\"HH24:MI:SS.US')"
 
     override fun micros(timestamp: String) = "to_char($timestamp, 'US')"

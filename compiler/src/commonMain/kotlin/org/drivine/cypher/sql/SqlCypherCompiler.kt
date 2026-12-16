@@ -262,7 +262,7 @@ abstract class SqlCypherCompiler(
     /**
      * The duration text of the duration text [duration] times, with [operator] `*`, or divided by, with `/`, the SQL number
      * [number], where the store works it out otherwise than [Temporals.times] and [Temporals.divided]: see SQLite's. Null
-     * where the store's SQL works it out exactly.
+     * where the store's SQL works it out as Neo4j does, in its own doubles (#254).
      */
     protected open fun scaled(operator: String, duration: String, number: String): String? = null
 
@@ -9187,8 +9187,9 @@ abstract class SqlCypherCompiler(
                     })
                 }
                 Operator.MULTIPLY -> when {
-                    l == duration -> number(comparable(json(right))).let { k -> tagged(duration, scaled("*", a, k) ?: temporals.times(a, k)) }
-                    r == duration -> number(comparable(json(left))).let { k -> tagged(duration, scaled("*", b, k) ?: temporals.times(b, k)) }
+                    // By a whole number exactly, by a float in doubles, as Neo4j scales a duration (#254).
+                    l == duration -> comparable(json(right)).let { k -> tagged(duration, scaled("*", a, number(k)) ?: temporals.times(a, number(k), integral(k))) }
+                    r == duration -> comparable(json(left)).let { k -> tagged(duration, scaled("*", b, number(k)) ?: temporals.times(b, number(k), integral(k))) }
                     else -> null
                 }
                 // Each part divided, as Cypher divides a duration: times `1.0 / k` lost a month on Postgres (P1Y / 3, #260).

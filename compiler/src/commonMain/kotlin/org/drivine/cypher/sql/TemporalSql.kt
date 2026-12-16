@@ -117,6 +117,27 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     /** [dividend] divided by [divisor], numbers each, with its fraction kept where both are whole numbers. */
     open fun quotient(dividend: String, divisor: String) = "$dividend / $divisor"
 
+    /**
+     * The number [number] as the store's IEEE double, nearest it, as Java's `(double)` makes one of a long: a duration scaled
+     * by a number is worked out in doubles, as Neo4j works it out (`Temporals.approximated`, #254).
+     */
+    abstract fun double(number: String): String
+
+    /** The divisor [number] as [double] makes it, and the statement failing where it is zero, as the store's division fails. */
+    open fun doubleDivisor(number: String): String = double(number)
+
+    /** The whole number [n] as a double literal of the store's. */
+    abstract fun doubleOf(n: Long): String
+
+    /** The double [double] cut toward zero, a double still, as Java's `(long)` cuts one. */
+    abstract fun truncDouble(double: String): String
+
+    /**
+     * The whole double [double], cut already ([truncDouble]), as a number of the store's exact type, as Java's `(long)` makes
+     * one: past a Long, the Long nearest it, not a failure (the statement fails such a part by name, `Temporals.approximated`).
+     */
+    abstract fun wholeOfDouble(double: String): String
+
     /** The field [field] (`YEAR`, `MONTH`, `DAY`, `HOUR`, `MINUTE`, `SECOND` with its fraction) of the timestamp [timestamp], a number. */
     open fun extract(field: String, timestamp: String) = "EXTRACT($field FROM $timestamp)"
 

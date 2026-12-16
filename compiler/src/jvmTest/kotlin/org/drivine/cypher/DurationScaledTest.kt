@@ -1,0 +1,218 @@
+package org.drivine.cypher
+
+import com.ionspin.kotlin.bignum.decimal.BigDecimal
+import com.fasterxml.jackson.databind.ObjectMapper
+import org.drivine.cypher.json.CypherJson
+import org.drivine.cypher.spec.CypherSpec
+import org.drivine.cypher.sql.OracleCypherCompiler
+import org.drivine.cypher.sql.PostgresCypherCompiler
+import org.drivine.cypher.sql.SqliteCypherCompiler
+import org.drivine.cypher.sql.SqliteTemporalSql
+import org.drivine.cypher.sql.Temporal
+import org.drivine.cypher.sql.TemporalArithmeticFunction
+import org.drivine.cypher.sql.Temporals
+import org.drivine.cypher.store.ValueLayout
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestInstance
+import java.sql.Connection
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * #254: a duration multiplied or divided by a number gives what Neo4j gives, on every SQL store. Neo4j multiplies each part of a
+ * duration by a whole number exactly, and scales it by a float, or divides it by any number, in doubles
+ * (`DurationValue.approximate`): each part scaled, the months cut toward zero and what they leave carried into the days, the days
+ * cut and carried into the seconds, the seconds into the nanoseconds. The SQL stores worked it out in exact decimals, so
+ * `duration('P1M') / 2.5` was `P12DT4H11M38.4S` where Neo4j gives `…38.399999999S`.
+ *
+ * Each case of `duration/neo4j-scaled.tsv` was measured on Neo4j 2026.11: 80 durations of random parts times or divided by a whole
+ * number or a float, and 18 edges (a nanosecond halved, either way of zero; a month over 7; the openCypher TCK's Temporal8). Each
+ * is checked on SQLite, whose statement scales a duration by the host function ([SqliteCypherCompiler.scaled]), and on the host
+ * function given the duration as the store holds it; and the doubles the inline SQL of Postgres and Oracle work out, the shared
+ * builder's ([Temporals.approximated]), are worked out by SQLite's own IEEE doubles, as those stores' are. Postgres and Oracle
+ * aren't run here: what their SQL is made of is checked instead.
+ */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class DurationScaledTest {
+
+    private val connection: Connection = SqliteHost.connection()
+
+    @AfterAll
+    fun close() = connection.close()
+
+    /** A case: the statement, the duration's Cypher, the operator, the number's Cypher, and Neo4j's months, days and seconds. */
+    private class Case(val cypher: String, val duration: String, val operator: String, val number: String, val want: Triple<BigDecimal, BigDecimal, BigDecimal>) {
+        val float get() = number.any { it == '.' || it == 'e' || it == 'E' }
+        override fun toString() = cypher
+    }
+
+    private val cases: List<Case> = javaClass.getResource("/duration/neo4j-scaled.tsv")!!.readText().lines()
+        .filter { it.isNotBlank() && !it.startsWith("#") }
+        .map { line ->
+            val (cypher, neo4j) = line.split('\t')
+            val (duration, operator, number) = STATEMENT.matchEntire(cypher)!!.destructured
+            val (m, d, s) = ISO_DURATION.matchEntire(neo4j)!!.destructured
+            Case(cypher, duration, operator, number, Triple(BigDecimal.parseString(m), BigDecimal.parseString(d), BigDecimal.parseString(s)))
+        }
+
+    @Test
+    fun `each case measured on Neo4j is read`() {
+        assertEquals(98, cases.size)
+        assertTrue(cases.count { it.operator == "*" && !it.float } > 5 && cases.count { it.float } > 20 && cases.count { it.operator == "/" && !it.float } > 20)
+    }
+
+    @Test
+    fun `a duration the statement scales gives Neo4j's answer on SQLite, by the host function`() {
+        val differ = cases.mapNotNull { case ->
+            val got = runCatching { parts(value("RETURN ${case.duration} ${case.operator} ${case.number} AS r")) }.getOrElse { "fails: ${it.message}" }
+            if (got == case.want) null else "$case: got $got, Neo4j ${case.want}"
+        }
+        assertTrue(differ.isEmpty(), "${differ.size} of ${cases.size} differ:\n${differ.joinToString("\n")}")
+    }
+
+    @Test
+    fun `the host function gives Neo4j's answer for a duration read from the store, the number given as SQL's or as JSON`() {
+        val differ = cases.flatMap { case ->
+            val tag = CypherJson.writeValueAsString(ValueLayout.tag(Temporal.DURATION, canonical(case.duration)))
+            val sql: Any = if (case.float) case.number.toDouble() else case.number.toLong()
+            listOf(sql, case.number).mapNotNull { number ->
+                val got = runCatching { parts(call(case.operator, tag, number)!!) }.getOrElse { "fails: ${it.message}" }
+                if (got == case.want) null else "$case, ${number::class.simpleName} $number: got $got, Neo4j ${case.want}"
+            }
+        }
+        assertTrue(differ.isEmpty(), "${differ.size} differ:\n${differ.joinToString("\n")}")
+    }
+
+    @Test
+    fun `the doubles of the inline SQL of Postgres and Oracle, worked out in a store's IEEE doubles, give Neo4j's answer`() {
+        val inline: (List<String>, (List<String>) -> String) -> String = { texts, body -> body(texts) }
+        val sqlite = SqliteTemporalSql(inline)
+        val temporals = Temporals(sqlite, inline)
+        // Times a whole number, each part is multiplied exactly, in decimals: no doubles to check.
+        val scaled = cases.filter { it.operator == "/" || it.float }
+        val differ = scaled.mapNotNull { case ->
+            val (months, days, seconds, nanos) = held(canonical(case.duration))
+            val sql = temporals.approximated("$months", "$days", "$seconds", "$nanos", sqlite.double("?1"), case.operator) { a ->
+                "SELECT ${a.months}, ${a.days}, ${a.seconds}, ${a.nanos}, ${a.past}"
+            }
+            val got = connection.prepareStatement(sql).use { s ->
+                s.setDouble(1, case.number.toDouble())
+                s.executeQuery().use { r ->
+                    r.next()
+                    assertEquals(0, r.getInt(5), "$case is within a Long")
+                    val nanosOf = BigDecimal.fromLong(r.getLong(3)) + BigDecimal.fromLong(r.getLong(4)) * NANO
+                    Triple(BigDecimal.fromLong(r.getLong(1)), BigDecimal.fromLong(r.getLong(2)), nanosOf)
+                }
+            }
+            if (got == case.want) null else "$case: got $got, Neo4j ${case.want}"
+        }
+        assertTrue(differ.isEmpty(), "${differ.size} of ${scaled.size} differ:\n${differ.joinToString("\n")}")
+        assertTrue(scaled.size > 70, "${scaled.size}")
+    }
+
+    @Test
+    fun `times a whole number, each part is multiplied exactly, past the 53 bits a double holds, as Neo4j multiplies longs`() {
+        // 9007199254740993 nanoseconds: 2^53 + 1, which no double holds.
+        assertEquals("\"PT2501H59M59.254740993S\"", value("RETURN toString(duration('PT0.000000001S') * 9007199254740993) AS r"))
+        // Divided, by a whole number too, in doubles: a nanosecond over 2 is half of one, cut to none.
+        assertEquals("\"PT0S\"", value("RETURN toString(duration('PT0.000000001S') / 2) AS r"))
+        // A float that is whole is a float still: in doubles.
+        assertEquals("\"PT1.5S\"", value("RETURN toString(duration('PT0.5S') * 3.0) AS r"))
+    }
+
+    @Test
+    fun `a part past a Long, scaled in doubles, fails by name, and so does one times a whole number`() {
+        listOf(
+            "RETURN duration('PT1S') * 1e19 AS r", "RETURN duration('P1M') / 1e-13 AS r", "RETURN duration('PT0.5S') * 20000000000 AS r",
+        ).forEach { cypher ->
+            val failure = runCatching { value(cypher) }.exceptionOrNull()
+            assertTrue(failure?.message?.contains(Temporals.PAST_LONG) == true, "$cypher: $failure")
+        }
+        assertTrue(runCatching { value("RETURN duration('P1D') / 0 AS r") }.exceptionOrNull()?.message?.contains("/ by zero") == true)
+    }
+
+    @Test
+    fun `Postgres works the scaled parts out in float8, and casts them back whole by bigint, which keeps all their digits`() {
+        val sql = PostgresCypherCompiler("g").compile("RETURN duration('P1M') / 7 AS r", emptyMap()).sql
+        assertTrue("CAST(2629746000000000 AS double precision)" in sql && "CAST(86400000000000 AS double precision)" in sql, sql)
+        assertTrue(Regex("""CAST\(trunc\(sh\d+\.v1\) AS bigint\)""").containsMatchIn(sql), sql)
+        // Not numeric's division, to 20 places, which was exact.
+        assertFalse(", 20) / " in sql, sql)
+    }
+
+    @Test
+    fun `Oracle works them out in BINARY_DOUBLE, and fails a division by zero as NUMBER's division does`() {
+        val sql = OracleCypherCompiler("g").compile("RETURN duration('P1M') / \$k AS r", mapOf("k" to 2.5)).sql
+        assertTrue("2629746000000000d * (" in sql && "TO_BINARY_DOUBLE(" in sql, sql)
+        assertTrue(Regex("""TO_BINARY_DOUBLE\((sh\d+\.v\d+) \+ 0 / \1\)""").containsMatchIn(sql), sql)
+    }
+
+    @Test
+    fun `times a number, the SQL tests whether it is whole as the statement runs, so a number read from the store is scaled as Neo4j scales it`() {
+        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g")).forEach { compiler ->
+            val sql = compiler.compile("RETURN duration('P1M') * \$k AS r", mapOf("k" to 2L)).sql
+            assertTrue("CASE WHEN (" in sql && "THEN (" in sql, "${compiler::class.simpleName}:\n$sql")
+        }
+        // The function each keeps for a value read from the store is the inline SQL: it scales in doubles too.
+        assertTrue("CAST(2629746000000000 AS double precision)" in TemporalArithmeticFunction.postgres("g"))
+        assertTrue("2629746000000000d" in TemporalArithmeticFunction.oracle("g"))
+    }
+
+    @Test
+    fun `the spec's steps of a duration scaled give Neo4j's rows on SQLite, written in the statement and read from the store`() {
+        val names = listOf("A duration multiplied or divided by a number, as Neo4j works it out", "A duration divided, and its seconds written")
+        val spec = CypherSpec.load("temporal.yaml")
+        val checked = names.sumOf { name ->
+            val case = spec.cases.single { it.name == name }
+            SqliteStore().use { store ->
+                case.steps.filter { it.runsOn("sqlite") }.onEach { step ->
+                    if (step.error != null) {
+                        assertTrue(runCatching { store.rows(step.cypher, step.parameters) }.isFailure, step.cypher)
+                    } else {
+                        val rows = store.rows(step.cypher, step.parameters)
+                        if (step.rows != null) assertEquals(step.rows.map { ObjectMapper().writeValueAsString(it) }, rows, "$name: ${step.cypher}")
+                    }
+                }.size
+            }
+        }
+        assertTrue(checked >= 11, "$checked")
+    }
+
+    /** The duration of the Cypher [duration], a call of `duration`, as the statement makes it: its canonical text. */
+    private fun canonical(duration: String): String = CypherJson.readTree(value("RETURN $duration AS r"))[ValueLayout.TEXT]!!.textValue()!!
+
+    /** The duration text [text] as Neo4j holds it: whole months, days, whole seconds, floored, and nanoseconds of the second. */
+    private fun held(text: String): List<Long> {
+        val (m, d, s) = Temporals.durationParts(text)
+        val whole = s.roundToDigitPositionAfterDecimalPoint(0, com.ionspin.kotlin.bignum.decimal.RoundingMode.FLOOR)
+        return listOf(m, d, whole, (s - whole) * BigDecimal.fromInt(1000000000)).map { it.longValue(exactRequired = true) }
+    }
+
+    /** The months, days and seconds of the duration [json], a tag or its text, as JSON. */
+    private fun parts(json: String): Triple<BigDecimal, BigDecimal, BigDecimal> {
+        val node = CypherJson.readTree(json)
+        val text = if (node.isTextual) node.textValue()!! else node[ValueLayout.TEXT]!!.textValue()!!
+        return Temporals.durationParts(text).let { (m, d, s) -> Triple(m, d, s) }
+    }
+
+    /** What the statement [cypher] gives on SQLite, its one value as JSON text. */
+    private fun value(cypher: String): String {
+        val compiled = SqliteCypherCompiler("g").compile(cypher, emptyMap())
+        return connection.createStatement().use { s -> s.executeQuery(compiled.sql).use { r -> r.next(); r.getString(1) } }
+    }
+
+    /** The host function of [op], [x] and [y], each a text, a SQL number ([Long] or [Double]), or null. */
+    private fun call(op: String, x: Any?, y: Any?): String? =
+        connection.prepareStatement("SELECT ${TemporalArithmeticFunction.HOST}(?, ?, ?)").use { s ->
+            s.setString(1, op); s.setObject(2, x); s.setObject(3, y)
+            s.executeQuery().use { r -> r.next(); r.getString(1) }
+        }
+
+    private companion object {
+        val STATEMENT = Regex("""RETURN (duration\(.*\)) ([*/]) (\S+) AS r""")
+        val ISO_DURATION = Regex("""P(-?\d+)M(-?\d+)DT(-?\d+(?:\.\d+)?)S""")
+        val NANO: BigDecimal = BigDecimal.parseString("0.000000001")
+    }
+}

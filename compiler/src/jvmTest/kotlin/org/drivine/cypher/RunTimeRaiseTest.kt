@@ -207,18 +207,17 @@ class RunTimeRaiseTest {
     }
 
     @Test
-    fun `each store makes the function, Postgres's volatile, and the layout stays drivine 18`() {
+    fun `each store makes the function, Postgres's volatile, apart from the layout's version`() {
         val postgres = PostgresDdl("g")
         val made = FailFunction.postgres("g")
         assertTrue(made.startsWith("CREATE OR REPLACE FUNCTION g_fail(p text) RETURNS integer LANGUAGE plpgsql VOLATILE PARALLEL SAFE AS '"), made)
         assertFalse("IMMUTABLE" in made || "STABLE" in made, made)
         assertTrue("RAISE EXCEPTION ''%'', p USING ERRCODE = ''22000'';" in made, made)
-        // Apart from the version's DDL, so a store made at drivine:18 gains it, where the session finds none.
-        assertEquals("drivine:18", PostgresDdl.VERSION)
+        // Apart from the version's DDL, so a store made at an earlier version gains it, where the session finds none.
         assertTrue(postgres.ddl.none { "g_fail" in it })
         val ensuring = postgres.ensuring
         val at = ensuring.indexOf("IF to_regprocedure('g_fail(text)') IS NULL THEN")
-        assertTrue(at > ensuring.indexOf("COMMENT ON TABLE g_node IS 'drivine:18'"), ensuring.takeLast(1500))
+        assertTrue(at > ensuring.indexOf("COMMENT ON TABLE g_node IS '${PostgresDdl.VERSION}'"), ensuring.takeLast(1500))
         val inBlock = ensuring.substring(at).lines().map(String::trim).dropWhile { !it.startsWith("CREATE OR REPLACE FUNCTION g_fail(") }
         assertEquals("$made;".lines().map(String::trim), inBlock.take(made.lines().size))
         // Made under the graph's lock, as the DDL is, looked for again once held, and left unmade where the session may not
