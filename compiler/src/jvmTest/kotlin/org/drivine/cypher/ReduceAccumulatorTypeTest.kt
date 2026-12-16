@@ -112,7 +112,7 @@ class ReduceAccumulatorTypeTest {
             "RETURN reduce(a = '', x IN ['a'] | a + x)", "RETURN reduce(a = '', x IN [1] | a + x)", "RETURN reduce(a = '', x IN [1] | a + 1)",
             "RETURN reduce(a = true, x IN [1] | a AND x > 0)", "RETURN reduce(a = date(), x IN [1] | a + duration('P1D'))",
             "RETURN reduce(a = duration('P1D'), x IN [1] | a * 2)",
-            // A step, or a first value, of any type: a property, a parameter's key, null, a CASE of a number and a text.
+            // A step, or a first value, of any type: a property, a parameter's key, null; and a CASE of a number and a text beside a number (#715).
             "RETURN reduce(a = 0, x IN [1] | n.x)", "RETURN reduce(a = 0, x IN [1] | null)", "RETURN reduce(a = 0, x IN [1] | \$m.k)",
             "RETURN reduce(a = 0, x IN [1] | CASE WHEN x > 0 THEN 'a' ELSE 1 END)", "RETURN reduce(a = 0, x IN [1] | coalesce(n.x, 'b'))",
             "RETURN reduce(a = null, x IN [1] | 'b')", "RETURN reduce(a = n.x, x IN [1] | 'b')", "RETURN reduce(a = 0, x IN \$l | x)",

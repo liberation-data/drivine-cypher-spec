@@ -143,8 +143,8 @@ internal class VariableKinds(
 
     /**
      * The first refusal [check] found that the compiler's own tests may name better, where they know the kind of the value
-     * refused: IN a number, a text or a truth value, `+` of a map and a value that is no map or list, and `-` of a temporal value
-     * taken away ([subtracted]). The compiler throws it once it has compiled the statement, so `1 IN 1 + 1` is refused as "not an integer" there, and `1 IN size(n.l)` as
+     * refused: IN a number, a text or a truth value, `+` of a map and a value that is no map or list, a temporal value beside a
+     * number ([temporalBesideNumber]), and `-` of a temporal value taken away ([subtracted]). The compiler throws it once it has compiled the statement, so `1 IN 1 + 1` is refused as "not an integer" there, and `1 IN size(n.l)` as
      * "not a number" here (liberation-data/drivine-cypher-spec#715).
      */
     var deferred: CompilerException? = null
@@ -1418,7 +1418,8 @@ internal class VariableKinds(
      * (liberation-data/drivine-cypher-spec#653): `reduce(a = 0, x IN [1] | a + 'b')`, `reduce(a = [1], x IN [1] | ['a'])`,
      * `reduce(a = date(), x IN [1] | datetime())`. The SQL stores ran it. Neo4j types the accumulator by its first value, and
      * takes an integer for a float as a step, and a map for a map whatever their entries; a first value or a step of any type,
-     * a property, null written, or a `CASE` of a number and a text, is compiled as before (all measured on Neo4j 2026.10).
+     * a property or null written, is compiled as before, and a `CASE` of a number and a text is taken for either (all measured
+     * on Neo4j 2026.10; #715 measured it refused for a list on 2026.11).
      * A parameter is told apart as Neo4j types it there ([accumulable]).
      */
     private fun accumulated(first: Planned?, step: Planned?) {
