@@ -9793,6 +9793,10 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN type(p)"
         error: true
+      - note: "So is a list written that holds a node, over no rows too."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) WHERE p.name = 'Nobody' RETURN labels([p, 1])"
+        error: true
 
   - name: "Lists and maps that hold a null"
     description: "A list or a map is compared item by item: false where a pair is false, else null where a pair is null, else true."

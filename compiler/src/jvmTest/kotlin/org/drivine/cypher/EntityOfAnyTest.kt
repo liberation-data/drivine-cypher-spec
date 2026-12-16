@@ -49,6 +49,11 @@ class EntityOfAnyTest {
         assertEquals("fails: type() takes a relationship.", run("RETURN type(1)"))
         assertEquals("fails: type() takes a relationship.", run("MATCH (a:P {k: 'a'}) RETURN type(a)"))
         assertEquals("fails: labels() takes a node.", run("MATCH (a:P {k: 'a'}) RETURN labels(a.k)"))
+        // A list or a map written is of a kind known too, though it holds a node or a relationship: refused over no rows, where it
+        // failed only as a row read it, and gave no rows.
+        assertEquals("fails: labels() takes a node.", run("MATCH (a:P) WHERE false RETURN labels([a, 1])"))
+        assertEquals("fails: labels() takes a node.", run("MATCH (a:P) WITH {k: a} AS m WHERE false RETURN labels(m)"))
+        assertEquals("fails: type() takes a relationship.", run("MATCH ()-[r]->() WHERE false RETURN type({x: r})"))
     }
 
     @Test
