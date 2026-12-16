@@ -64,7 +64,7 @@ class PercentileNeo4jTest {
 
     @Test
     fun `each case measured on Neo4j is read`() {
-        assertEquals(81, cases.size)
+        assertEquals(86, cases.size)
         assertEquals(cases.size, cases.map { it.id }.toSet().size)
         assertTrue(differs.keys.all { id -> cases.any { it.id == id } })
     }
@@ -269,6 +269,29 @@ class PercentileNeo4jTest {
         }
         listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g")).forEach { compiler ->
             statements.forEach { compiler.compile(it, mapOf("p" to Double.NaN)) }
+        }
+    }
+
+    @Test
+    fun `in a CALL subquery, beside a pattern comprehension or COUNT, and grouped by a list or a map, of two values, nulls passed by`() {
+        SqliteStore().use { store ->
+            store.run("CREATE (:G {k: 'a', v: 1, w: 1.0}), (:G {k: 'a', v: 2, w: 3}), (:G {k: 'b', v: 10}), (:G {k: 'b', v: 30, w: 5})")
+            assertEquals(
+                listOf(listOf("[\"a\",1.5]"), listOf("[\"a\",1.5]"), listOf("[\"b\",20.0]"), listOf("[\"b\",20.0]")),
+                store.table("MATCH (g:G) CALL (g) { MATCH (h:G) WHERE h.k = g.k RETURN percentileCont(h.v, 0.5) AS d } RETURN g.k AS k, d ORDER BY k, d"),
+            )
+            assertEquals(listOf(listOf("2.5")), store.table("CALL { UNWIND [1, 2, 3, 4] AS x RETURN percentileCont(x, 0.5) AS d } RETURN d"))
+            assertEquals(listOf(listOf("[\"a\",[],1]"), listOf("[\"b\",[],10]")), store.table("MATCH (g:G) RETURN g.k AS k, [(g)-->(h) | h.v] AS l, percentileDisc(g.v, 0.5) AS d ORDER BY k"))
+            assertEquals(listOf(listOf("[3,2]")), store.table("MATCH (g:G) RETURN COUNT { MATCH (h:G) WHERE h.v > 1 } AS c, percentileDisc(g.v, 0.5) AS d"))
+            // b's w is 5 alone, the other passed by: an integer, as it is.
+            assertEquals(
+                listOf(listOf("[[\"a\"],1,1.0,2.0]"), listOf("[[\"b\"],10,5,5]")),
+                store.table("MATCH (g:G) RETURN [g.k] AS k, percentileDisc(g.v, 0.5) AS d, percentileDisc(g.w, 0.5) AS e, percentileCont(g.w, 0.5) AS c ORDER BY k"),
+            )
+            assertEquals(
+                listOf(listOf("[{\"k\":\"a\"},1.5,2.0]"), listOf("[{\"k\":\"b\"},20.0,5]")),
+                store.table("MATCH (g:G) RETURN {k: g.k} AS k, percentileCont(g.v, 0.5) AS d, percentileCont(g.w, 0.5) AS c ORDER BY k.k"),
+            )
         }
     }
 

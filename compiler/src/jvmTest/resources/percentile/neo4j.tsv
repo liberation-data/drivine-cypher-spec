@@ -83,3 +83,8 @@ subnormal-zero	UNWIND [0.0, 5e-324] AS x RETURN percentileCont(x, 0.5) AS r	OK r
 max-max	UNWIND [1.7976931348623157e308, 1.7976931348623157e308] AS x RETURN percentileCont(x, 0.3) AS r	OK rows=1 [1.7976931348623155E308]	explain=OK rows=0 []
 max-neg-max	UNWIND [-1.7976931348623157e308, 1.7976931348623157e308] AS x RETURN percentileCont(x, 0.5) AS r	OK rows=1 [0.0]	explain=OK rows=0 []
 neg-inf-inf	UNWIND [-1.0/0.0, 1.0/0.0] AS x RETURN percentileCont(x, 0.5) AS r	OK rows=1 [NaN]	explain=OK rows=0 []
+big-tie	UNWIND [9007199254740993, 9007199254740992] AS x RETURN percentileDisc(x, 0.5) AS a, percentileDisc(x, 1.0) AS b	OK rows=1 [[9007199254740993, 9007199254740992]]	explain=OK rows=0 []
+big-tie-swapped	UNWIND [9007199254740992, 9007199254740993] AS x RETURN percentileDisc(x, 0.5) AS a, percentileDisc(x, 1.0) AS b	OK rows=1 [[9007199254740992, 9007199254740993]]	explain=OK rows=0 []
+big-tie-float	UNWIND [9007199254740993, 9007199254740992.0, 9007199254740992] AS x RETURN percentileDisc(x, 0.34) AS a, percentileDisc(x, 0.67) AS b, percentileDisc(x, 1.0) AS c	OK rows=1 [[9.007199254740992E15, 9007199254740992, 9007199254740992]]	explain=OK rows=0 []
+big-tie-cont	UNWIND [9007199254740993, 9007199254740992] AS x RETURN percentileCont(x, 0.0) AS a, percentileCont(x, 1.0) AS b	OK rows=1 [[9007199254740993, 9007199254740992]]	explain=OK rows=0 []
+whole-floats	UNWIND [2.0, 3.0, 4.0] AS x RETURN percentileDisc(x, 0.5) AS d, percentileCont(x, 0.5) AS c	OK rows=1 [[3.0, 3.0]]	explain=OK rows=0 []

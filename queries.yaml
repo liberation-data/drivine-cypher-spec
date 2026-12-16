@@ -828,6 +828,23 @@ cases:
         cypher: "UNWIND [9007199254740993, 9007199254740995] AS x RETURN percentileCont(x, 0.5) AS c, percentileDisc(x, 0.5) AS d"
         only: [neo4j, sql]
         rows: [[9.007199254740994e15, 9007199254740993]]
+      - note: "Integers equal as doubles in the order they came, as Neo4j orders them, not by their exact values: each store orders by the double, Postgres by the float8 and not the exact numeric."
+        cypher: "UNWIND [9007199254740993, 9007199254740992] AS x RETURN percentileDisc(x, 0.5) AS a, percentileDisc(x, 1.0) AS b"
+        only: [neo4j, sql]
+        rows: [[9007199254740993, 9007199254740992]]
+      - cypher: "UNWIND [9007199254740992, 9007199254740993] AS x RETURN percentileDisc(x, 0.5) AS a, percentileDisc(x, 1.0) AS b"
+        only: [neo4j, sql]
+        rows: [[9007199254740992, 9007199254740993]]
+      - cypher: "UNWIND [9007199254740993, 9007199254740992.0, 9007199254740992] AS x RETURN percentileDisc(x, 0.34) AS a, percentileDisc(x, 0.67) AS b, percentileDisc(x, 1.0) AS c"
+        only: [neo4j, sql]
+        rows: [[9.007199254740992e15, 9007199254740992, 9007199254740992]]
+      - cypher: "UNWIND [9007199254740993, 9007199254740992] AS x RETURN percentileCont(x, 0.0) AS a, percentileCont(x, 1.0) AS b"
+        only: [neo4j, sql]
+        rows: [[9007199254740993, 9007199254740992]]
+      - note: "Whole floats stay floats, picked or at a whole place."
+        cypher: "UNWIND [2.0, 3.0, 4.0] AS x RETURN percentileDisc(x, 0.5) AS d, percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [[3.0, 3.0]]
       - note: "At a whole place, the number as it is: an integer still one."
         cypher: "UNWIND [10, 20, 30, 40, 50] AS x RETURN percentileCont(x, 0.25) AS a, percentileCont(x, 0.75) AS b"
         only: [neo4j, sql]
