@@ -675,10 +675,13 @@ abstract class SqlCypherCompiler(
 
     private fun compiled(query: Query, parameters: Map<String, Any?>): CompiledCypher {
         // A variable used as two kinds, or made where it is bound already, is refused for that, before what is not compiled yet.
-        val inaccessible = VariableKinds(
+        val kinds = VariableKinds(
             { contains(it, ::isAggregate) }, { parameters[it] is String }, { noMapGiven(parameters, it) }, { parameters[it] },
             { it.name.lowercase() in NUMBER_ARGUMENTS }, { TEMPORAL_NOUNS.getValue(it).replaceFirstChar(Char::lowercase) },
-        ).check(query) ?: return checked(query, parameters)
+        )
+        // A refusal the compiler's own tests may name better, where they know the value's kind, is thrown once they have passed
+        // it ([VariableKinds.deferred], liberation-data/drivine-cypher-spec#715).
+        val inaccessible = kinds.check(query) ?: return checked(query, parameters).also { kinds.deferred?.let { throw it } }
         // One a CALL's brackets name that the projection that groups it can't read is refused after a variable not defined
         // anywhere, as Neo4j refuses them (its 42N62 before its 42N44), and before anything else (drivine4j#681).
         try {
@@ -8596,7 +8599,7 @@ abstract class SqlCypherCompiler(
             val known = l ?: r!!
             val (made, other, written) = if (l != null) Triple(left, right, binary.right) else Triple(right, left, binary.left)
             // Beside a temporal value Neo4j types as any value, a side of known kind is tested too: Neo4j plans it, and fails it as it runs.
-            if (!(made as Value.Json).anyTyped && tagFree(other, written)) return worked
+            if (!(made as Value.Json).anyTyped && tagFree(other, written) && !floatParameter(written)) return worked
             val y = comparable(json(other))
             val tag = tagKind(y)
             val duration = "$tag = '${Temporal.DURATION.function}'"
@@ -8649,8 +8652,9 @@ abstract class SqlCypherCompiler(
             val (l, r) = listOf(left, right).map { (it as? Value.Json)?.takeUnless { json -> json.anyTyped }?.temporal }
             if (l == null && r == null) return
             val symbol = NUMERIC_SYMBOLS[binary.operator] ?: "+"
+            // A parameter given a float is not among them: Neo4j types it as any value ([floatParameter]).
             fun number(value: Value, written: Expression) = (givenKind(written, scope) ?: (value as? Value.Json)?.known)
-                ?.takeIf { it == Value.Known.INTEGER || it == Value.Known.FLOAT }
+                ?.takeIf { (it == Value.Known.INTEGER || it == Value.Known.FLOAT) && !floatParameter(written) }
             val (numberLeft, numberRight) = number(left, binary.left) to number(right, binary.right)
             val duration = Temporal.DURATION
             fun refuse(message: String): Nothing = throw CompilerException("$message, as in Neo4j.")
@@ -10202,8 +10206,9 @@ abstract class SqlCypherCompiler(
                     }
                 )
             }
-            // A parameter is of its value's kind too, as Neo4j refuses `1 IN ${'$'}l` of 123 when it plans the statement (drivine4j#420).
-            if (binary.operator == Operator.IN) givenKind(binary.right, scope)?.takeIf { it != Value.Known.LIST }?.let { kind ->
+            // A parameter is of its value's kind too, as Neo4j refuses `1 IN ${'$'}l` of 123 when it plans the statement (drivine4j#420),
+            // but a float, which it types as any value then, and runs `1 IN ${'$'}f` of 1.5 (liberation-data/drivine-cypher-spec#715, measured).
+            if (binary.operator == Operator.IN) givenKind(binary.right, scope)?.takeIf { it != Value.Known.LIST && !floatParameter(binary.right) }?.let { kind ->
                 throw CompilerException("IN takes a list, not ${kind.noun}, as in Neo4j.")
             }
             if (binary.operator in NUMERIC_ONLY) numbersOfKind(binary, scope)
@@ -11320,6 +11325,14 @@ abstract class SqlCypherCompiler(
         private fun scalarKnown(value: Value, expression: Expression?): Boolean = value is Value.Json &&
             (value.known.let { it == Value.Known.TEXT || it == Value.Known.BOOLEAN } || value.text || value.temporal != null) ||
             expression?.let(::given).let { it is String || it is Boolean }
+
+        /**
+         * Whether [written] is a parameter given a float, which Neo4j types as any value when it plans the statement: it runs
+         * `date() + ${'$'}f`, `${'$'}f + date()`, `date() - ${'$'}f` and `duration('P1D') + ${'$'}f` of 1.5 over no rows, and fails
+         * each as a row reads it (22N01), as of a property (liberation-data/drivine-cypher-spec#715, measured on Neo4j 2026.11).
+         * So [temporalOfKind] refuses none of them, and [temporalRowTested] tests it as the row runs, as of a property.
+         */
+        private fun floatParameter(written: Expression): Boolean = written is Expression.Parameter && given(written).let { it is Double || it is Float }
 
         /** The value [expression] is where the statement gives it: written, or bound to a parameter or a parameter's key; null where it is not given, or is null. */
         private fun given(expression: Expression): Any? = when (expression) {

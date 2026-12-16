@@ -48,6 +48,9 @@ class ReduceAccumulatorTypeTest {
             "RETURN [y IN [1] | reduce(a = 0, x IN [1] | 'b')]",
         )
         assertRefused(message("a text", "a number"), "RETURN reduce(a = '', x IN [1] | 1)", "RETURN reduce(a = \$s, x IN [1] | 1)", "RETURN reduce(a = CASE WHEN n.x THEN 'a' END, x IN [1] | 1)")
+        // A number a function gives too (22N27, "Invalid input 'INTEGER' for accumulator. Expected to be STRING.", or
+        // 'INTEGER | FLOAT' of abs(), over no rows and with EXPLAIN too, measured on Neo4j 2026.11).
+        assertRefused(message("a text", "a number"), "RETURN reduce(a = '', x IN [1] | size('a'))", "RETURN reduce(a = '', x IN [1] | abs(x))")
         assertRefused(message("a number", "a truth value"), "RETURN reduce(a = 0, x IN [1] | x > 0)", "RETURN reduce(a = 0, x IN [1] | \$f)")
         assertRefused(message("a number", "a text or a truth value"), "RETURN reduce(a = 0, x IN [1] | CASE WHEN x > 0 THEN 'a' ELSE true END)")
         assertRefused(message("a text or a truth value", "a number"), "RETURN reduce(a = CASE WHEN n.x THEN 'a' ELSE true END, x IN [1] | 1)")
@@ -112,7 +115,7 @@ class ReduceAccumulatorTypeTest {
             "RETURN reduce(a = '', x IN ['a'] | a + x)", "RETURN reduce(a = '', x IN [1] | a + x)", "RETURN reduce(a = '', x IN [1] | a + 1)",
             "RETURN reduce(a = true, x IN [1] | a AND x > 0)", "RETURN reduce(a = date(), x IN [1] | a + duration('P1D'))",
             "RETURN reduce(a = duration('P1D'), x IN [1] | a * 2)",
-            // A step, or a first value, of any type: a property, a parameter's key, null, a CASE of a number and a text.
+            // A step, or a first value, of any type: a property, a parameter's key, null; and a CASE of a number and a text beside a number (#715).
             "RETURN reduce(a = 0, x IN [1] | n.x)", "RETURN reduce(a = 0, x IN [1] | null)", "RETURN reduce(a = 0, x IN [1] | \$m.k)",
             "RETURN reduce(a = 0, x IN [1] | CASE WHEN x > 0 THEN 'a' ELSE 1 END)", "RETURN reduce(a = 0, x IN [1] | coalesce(n.x, 'b'))",
             "RETURN reduce(a = null, x IN [1] | 'b')", "RETURN reduce(a = n.x, x IN [1] | 'b')", "RETURN reduce(a = 0, x IN \$l | x)",
@@ -130,6 +133,17 @@ class ReduceAccumulatorTypeTest {
     }
 
     /** Each measured on Neo4j 2026.10 as the others are. */
+    @Test
+    fun `a CASE of a number and a text is told from a list, as either`() {
+        // Neo4j 2026.11 refuses each over no rows and with EXPLAIN too (22N27, "Invalid input 'ANY' for accumulator. Expected to
+        // be LIST", "Invalid input 'LIST<INTEGER>' for accumulator. Expected to be INTEGER or STRING"), and runs either beside a
+        // number (above), measured (#715).
+        assertRefused(message("a list", "a text or a number"), "RETURN reduce(a = [], x IN [1] | CASE WHEN x > 0 THEN 'a' ELSE 1 END)")
+        assertRefused(message("a list of numbers", "a number or a text"), "RETURN reduce(a = [0], x IN [1] | CASE WHEN n.x THEN 1 ELSE 'a' END)")
+        assertRefused(message("a number or a text", "a list of numbers"), "RETURN reduce(a = CASE WHEN n.x THEN 1 ELSE 'a' END, x IN [1] | [x])")
+        assertRefused(message("a list of numbers or texts", "a list of truth values"), "RETURN reduce(a = collect(CASE WHEN n.x THEN 1 ELSE 'a' END), x IN [1] | [true])")
+    }
+
     @Test
     fun `a list or a map a parameter gives is loosely typed as a first value, carried by a WITH or a reduce() too`() {
         compiles(

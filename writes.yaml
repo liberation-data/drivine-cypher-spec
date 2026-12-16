@@ -4779,6 +4779,31 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN n.z"
         rows: ["kept"]
+      # A parameter given a float Neo4j types as any value: it fails it beside a temporal value only as a row reads it, and
+      # runs the statement over no rows (liberation-data/drivine-cypher-spec#715, measured on Neo4j 2026.11).
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = date('2024-01-01') + $f"
+        parameters: {f: 1.5}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = $f + date('2024-01-01')"
+        parameters: {f: 1.5}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = date('2024-01-01') - $f"
+        parameters: {f: 1.5}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.z = duration('P1D') + $f"
+        parameters: {f: 1.5}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.z"
+        rows: ["kept"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWriteNone) SET n.z = date('2024-01-01') + $f, n.y = date('2024-01-01') - $f RETURN count(*) AS c"
+        parameters: {f: 1.5}
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) SET n.z = n.i - duration('P1D')"
         error: true

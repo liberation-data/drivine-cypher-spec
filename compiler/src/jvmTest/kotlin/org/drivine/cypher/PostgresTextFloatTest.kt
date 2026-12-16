@@ -87,7 +87,7 @@ class PostgresTextFloatTest {
             "WITH \$l AS l RETURN toFloat(l[0])" to mapOf("l" to listOf("1_000")), "WITH \$m AS m RETURN toFloat(m.a)" to mapOf("m" to mapOf("a" to "1_000")),
             "WITH \$i AS v WITH \$s AS v RETURN toFloat(v)" to mapOf("i" to 3L, "s" to "1_000"),
             "CALL { RETURN \$i AS v UNION RETURN \$s AS v } RETURN toFloat(v)" to mapOf("i" to 3L, "s" to "1_000"),
-            "WITH \$i AS s RETURN reduce(s = '1_000', v IN [1] | toFloat(s))" to mapOf("i" to 3L),
+            "WITH \$i AS s RETURN reduce(s = '1_000', v IN [1] | s + toString(toFloat(s)))" to mapOf("i" to 3L),
             "WITH \$i AS v FOREACH (v IN ['1_000'] | CREATE (:A {f: toFloat(v)}))" to mapOf("i" to 3L),
         )) assertTrue("g_to_float" in sql(cypher, parameters), cypher)
     }

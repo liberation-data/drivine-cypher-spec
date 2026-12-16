@@ -206,9 +206,9 @@ class ListOfNoListTest {
         )
         // Neo4j refuses abs() of it (22N27) when it plans the statement.
         assertRefused("abs() takes a number, not a map, as in Neo4j.", "MATCH (n:T) RETURN abs(properties(n)) AS r")
-        // Neo4j refuses these when it plans them too (22NB1, 22N27), but their tests (#341, size()) read a kind of their own,
-        // which no properties() is of: compiled as before.
-        compiles("MATCH (n:T) RETURN properties(n) + 1 AS r", "MATCH (n:T) RETURN size(properties(n)) AS r")
+        // Neo4j refuses these when it plans them too (22NB1, 22N27): see ValueOfPlannedTypeTest (#715).
+        assertRefused("+ of a map takes a map or a list, not a number, as in Neo4j.", "MATCH (n:T) RETURN properties(n) + 1 AS r")
+        assertRefused("size() takes a list or a text, not a map, as in Neo4j.", "MATCH (n:T) RETURN size(properties(n)) AS r")
     }
 
     @Test
