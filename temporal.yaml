@@ -1839,6 +1839,56 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {id: 's'}) RETURN [toString(n.month / n.ratio), toString(n.d / n.two), toString(n.d * n.half), toString(n.d * n.two), toString(n.two * n.d), toString(n.d / n.half), toString(n.month / n.seven)]"
         rows: [["P12DT4H11M38.399999999S", "P6Y2M22DT13H21M8S", "P6Y2M22DT13H21M8S", "P24Y10M28DT32H26M20.000000002S", "P24Y10M28DT32H26M20.000000002S", "P24Y10M28DT32H26M20.000000002S", "P4DT8H21M17.999999999S"]]
+      - note: "Whole parts of 19 digits, worked out in doubles: 2^60 + 1 seconds times 1.0 are 2^60, and 2^62 - 1 divided by 1 are 2^62, as Neo4j 2026.11 gives. Oracle cast each double to a NUMBER, which keeps 17 digits, and was 24 seconds over and 4 short."
+        only: [neo4j, sql]
+        cypher: "RETURN [toString(duration({seconds: 1152921504606846977}) * 1.0), toString(duration({seconds: 4611686018427387903}) / 1)]"
+        rows: [["PT320255973501901H56M16S", "PT1281023894007607H45M4S"]]
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyTemporal {id: 'z', d: duration('P1D'), m: duration('P1M'), z: 0.0, w: 2.0, one: 1, big: duration({seconds: 1152921504606846977}), top: duration({seconds: 4611686018427387903})})"
+      - note: "Read from the store and scaled by a float zero, NaN or an infinity, by the store's function, as written in the statement (Neo4j 2026.11). Oracle's function read the number as JSON that keeps no double, so 0.0 was an integer zero, which failed by zero, and NaN and the infinities were null; Postgres's read the numbers that stand for NaN and the infinities as doubles, and failed out of range."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN toString(n.d / n.z)"
+        rows: ["PT0S"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN toString(n.d / 0.0)"
+        rows: ["PT0S"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN toString(n.d / $x)"
+        parameters: {x: 0.0}
+        rows: ["PT0S"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN toString(n.d * $x)"
+        parameters: {x: {$float: "NaN"}}
+        rows: ["PT0S"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN toString(n.d / $x)"
+        parameters: {x: {$float: "Infinity"}}
+        rows: ["PT0S"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN toString(n.d * (0.0 / 0.0))"
+        rows: ["PT0S"]
+      - note: "A month times an infinity passes a Long, and fails as the row runs, as Neo4j fails it; Oracle gave null."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN toString(n.m * $x)"
+        parameters: {x: {$float: "Infinity"}}
+        error: true
+      - note: "And as before: by a whole float and by a half, read from the store or given; written, a day times NaN, and a month times an infinity, which fails."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN [toString(n.d * n.w), toString(n.d * $x)]"
+        parameters: {x: 0.5}
+        rows: [["P2D", "PT12H"]]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(duration('P1D') * $x)"
+        parameters: {x: {$float: "NaN"}}
+        rows: ["PT0S"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(duration('P1M') * $x)"
+        parameters: {x: {$float: "Infinity"}}
+        error: true
+      - note: "Whole parts of 19 digits read from the store, by the store's function, as written in the statement."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN [toString(n.big * 1.0), toString(n.top / n.one)]"
+        rows: [["PT320255973501901H56M16S", "PT1281023894007607H45M4S"]]
 
   - name: "Temporal functions on stored values"
     description: "A temporal value read from the store truncates, becomes a duration, and gives the duration between it and another."

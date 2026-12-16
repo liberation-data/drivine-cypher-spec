@@ -11,6 +11,7 @@ import org.drivine.cypher.sql.SqliteTemporalSql
 import org.drivine.cypher.sql.Temporal
 import org.drivine.cypher.sql.TemporalArithmeticFunction
 import org.drivine.cypher.sql.Temporals
+import org.drivine.cypher.store.OracleSql
 import org.drivine.cypher.store.ValueLayout
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
@@ -244,6 +245,61 @@ class DurationScaledTest {
     }
 
     @Test
+    fun `Oracle makes a whole double a NUMBER by halves at 2^32, exactly past the 17 digits its cast keeps`() {
+        val sql = OracleCypherCompiler("g").compile("RETURN duration('P1M') / \$k AS r", mapOf("k" to 2.5)).sql
+        // Each part whole: past the NaN and past-a-Long tests, by its halves, never the double cast whole.
+        assertTrue(Regex("""THEN -9223372036854775808 ELSE CAST\(FLOOR\(.+? / 4294967296\) AS NUMBER\) \* 4294967296 \+ CAST\(""").containsMatchIn(sql), sql)
+        assertFalse(Regex("""THEN -9223372036854775808 ELSE CAST\((?!FLOOR)""").containsMatchIn(sql), sql)
+        assertTrue("CAST(FLOOR(" in TemporalArithmeticFunction.oracle("g"))
+        // The split's arithmetic in IEEE doubles, SQLite's, as Oracle's BINARY_DOUBLE works it, and its halves put together
+        // exactly, as NUMBER puts them, here as SQLite's 64-bit INTEGER: every whole double from -2^63 up to 2^63, 2^60 and 2^62
+        // among them, which `CAST` made 1152921504606847000 and 4611686018427387900 (#254).
+        val random = java.util.Random(254)
+        val doubles = listOf(
+            0.0, 1.0, -1.0, 4294967296.0, -4294967297.0, 9007199254740994.0, 1152921504606846976.0, 4611686018427387904.0, -4611686018427387904.0,
+            Math.nextDown(9.223372036854775807E18), -9.223372036854775807E18, -Math.nextDown(9.223372036854775807E18),
+        ) + List(2000) { random.nextLong().toDouble() } + List(2000) { (random.nextLong() shr random.nextInt(63)).toDouble() }
+        connection.prepareStatement("SELECT ${OracleSql.wholeNumber("?1").replace("AS NUMBER)", "AS INTEGER)")}, typeof(${OracleSql.wholeNumber("?1").replace("AS NUMBER)", "AS INTEGER)")})").use { s ->
+            doubles.forEach { d ->
+                s.setDouble(1, d)
+                val (whole, type) = s.executeQuery().use { r -> r.next(); r.getString(1) to r.getString(2) }
+                assertEquals(java.math.BigDecimal(d).toBigIntegerExact().toString() to "integer", whole to type, "$d")
+            }
+        }
+    }
+
+    @Test
+    fun `the function each store keeps reads a number it is given as a statement given NaN or an infinity reads one`() {
+        // Postgres reads the numbers that stand for NaN and the infinities as numeric's, which float8 keeps, not as numbers out of
+        // its range; on either side of a times, as either is the number.
+        val postgres = TemporalArithmeticFunction.postgres("g")
+        listOf("cy_x", "cy_y").forEach { side ->
+            assertTrue("WHEN CAST($side AS jsonb) = to_jsonb(2e309 + 0.5) THEN ''NaN''::numeric WHEN CAST($side AS jsonb) >= ''1e309''::jsonb THEN ''Infinity''::numeric" in postgres, side)
+        }
+        // Oracle gives the body each side as extended JSON, which it reads as such, so a double stays a double: 0.0 is no
+        // integer zero, and NaN and the infinities are no null.
+        val oracle = TemporalArithmeticFunction.oracle("g")
+        assertTrue("JSON(JSON_SERIALIZE(cy_y EXTENDED) EXTENDED)" in oracle && "JSON(JSON_SERIALIZE(cy_x EXTENDED) EXTENDED)" in oracle)
+        assertFalse(Regex("""JSON_SERIALIZE\(cy_[xy]\)""").containsMatchIn(oracle))
+    }
+
+    @Test
+    fun `read from the store, a duration scaled by a float zero, NaN or an infinity, and past 17 digits, gives Neo4j's answer on SQLite`() {
+        SqliteStore().use { store ->
+            store.run("CREATE (:T {d: duration('P1D'), m: duration('P1M'), z: 0.0, w: 2.0, big: duration({seconds: 1152921504606846977})})")
+            mapOf(
+                "MATCH (n:T) RETURN toString(n.d / n.z) AS r" to emptyMap(), "MATCH (n:T) RETURN toString(n.d / 0.0) AS r" to emptyMap(),
+                "MATCH (n:T) RETURN toString(n.d / \$x) AS r" to mapOf("x" to 0.0), "MATCH (n:T) RETURN toString(n.d * \$x) AS r" to mapOf("x" to Double.NaN),
+                "MATCH (n:T) RETURN toString(n.d / \$x) AS r" to mapOf("x" to Double.POSITIVE_INFINITY), "MATCH (n:T) RETURN toString(n.d * (0.0 / 0.0)) AS r" to emptyMap(),
+            ).forEach { (cypher, parameters) -> assertEquals(listOf("\"PT0S\""), store.rows(cypher, parameters), "$cypher $parameters") }
+            assertEquals(listOf("\"PT320255973501901H56M16S\""), store.rows("MATCH (n:T) RETURN toString(n.big * 1.0) AS r"))
+            assertEquals(listOf("\"PT1281023894007607H45M4S\""), store.rows("RETURN toString(duration({seconds: 4611686018427387903}) / 1) AS r"))
+            val failure = runCatching { store.rows("MATCH (n:T) RETURN toString(n.m * \$x) AS r", mapOf("x" to Double.POSITIVE_INFINITY)) }.exceptionOrNull()
+            assertTrue(failure?.message?.contains(Temporals.PAST_LONG) == true, "$failure")
+        }
+    }
+
+    @Test
     fun `the spec's steps of a duration scaled give Neo4j's rows on SQLite, written in the statement and read from the store`() {
         val names = listOf("A duration multiplied or divided by a number, as Neo4j works it out", "A duration divided, and its seconds written")
         val spec = CypherSpec.load("temporal.yaml")
@@ -251,16 +307,18 @@ class DurationScaledTest {
             val case = spec.cases.single { it.name == name }
             SqliteStore().use { store ->
                 case.steps.filter { it.runsOn("sqlite") }.onEach { step ->
+                    // NaN and the infinities, which the spec writes as `{$float: …}`.
+                    val parameters = step.parameters.mapValues { (_, v) -> if (v is Map<*, *> && v.containsKey("\$float")) (v["\$float"] as String).toDouble() else v }
                     if (step.error != null) {
-                        assertTrue(runCatching { store.rows(step.cypher, step.parameters) }.isFailure, step.cypher)
+                        assertTrue(runCatching { store.rows(step.cypher, parameters) }.isFailure, step.cypher)
                     } else {
-                        val rows = store.rows(step.cypher, step.parameters)
+                        val rows = store.rows(step.cypher, parameters)
                         if (step.rows != null) assertEquals(step.rows.map { ObjectMapper().writeValueAsString(it) }, rows, "$name: ${step.cypher}")
                     }
                 }.size
             }
         }
-        assertTrue(checked >= 11, "$checked")
+        assertTrue(checked >= 25, "$checked")
     }
 
     /** The duration of the Cypher [duration], a call of `duration`, as the statement makes it: its canonical text. */

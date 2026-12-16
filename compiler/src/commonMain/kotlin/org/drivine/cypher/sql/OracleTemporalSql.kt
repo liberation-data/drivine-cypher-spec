@@ -1,5 +1,6 @@
 package org.drivine.cypher.sql
 
+import org.drivine.cypher.store.OracleSql
 import kotlin.math.abs
 
 /**
@@ -151,10 +152,12 @@ class OracleTemporalSql(
 
     /**
      * One past a Long is the Long nearest it, where the cast of an infinity, or one past `NUMBER`'s range, fails; NaN, which the
-     * cast fails too, and which Oracle orders past every number, is 0, as Java's `(long)` makes it.
+     * cast fails too, and which Oracle orders past every number, is 0, as Java's `(long)` makes it. Any other by halves at 2^32
+     * ([OracleSql.wholeNumber]): `CAST` of a `BINARY_DOUBLE` keeps 17 digits, so `duration({seconds: 1152921504606846977}) * 1.0`
+     * was 24 seconds over (#254).
      */
     override fun wholeOfDouble(double: String) = shared(listOf(double)) { (d) ->
-        "CASE WHEN $d IS NAN THEN 0 WHEN $d >= 9223372036854775807d THEN 9223372036854775807 WHEN $d <= -9223372036854775808d THEN -9223372036854775808 ELSE CAST($d AS NUMBER) END"
+        "CASE WHEN $d IS NAN THEN 0 WHEN $d >= 9223372036854775807d THEN 9223372036854775807 WHEN $d <= -9223372036854775808d THEN -9223372036854775808 ELSE ${OracleSql.wholeNumber(d)} END"
     }
 
     /** NaN, which Oracle orders past every number, passes none, as Java compares it. */
