@@ -141,7 +141,9 @@ JavaScript registers each as a call of the module's own, rather than keeping a c
 `store` is `postgres`, `oracle` or `sqlite`. `graph` has the graph's `name`; the rest of it is Oracle's, and may be left
 out: `nullsEqualStored`, `eraStored` and `temporalArithmeticStored` (true where left out), `indexedProperties`, `oracleRowsAsText`, `oracleReencodeJson` and
 `oracleReadsAsText` (false where left out, see [Oracle's rows as text](#oracles-rows-as-text),
-[Oracle's documents encoded again](#oracles-documents-encoded-again) and [Oracle's reads as text](#oracles-reads-as-text)). On every store, `bindLiterals`, true
+[Oracle's documents encoded again](#oracles-documents-encoded-again) and [Oracle's reads as text](#oracles-reads-as-text)). On Postgres,
+`listTextStored`, false where left out, has `toString()` of a list of open kind call the graph's `<graph>_list_text` where
+it writes the text out: a library sets it only where `storeStatements`' `storedFunctions` probe gives a row (#566). On every store, `bindLiterals`, true
 where left out, binds a long constant literal as a parameter: see [Long constant literals](#long-constant-literals).
 `indexedProperties` lists the graph's labelled indexes, a range index's or a uniqueness constraint's over one property, each
 as `[label, property]`, or `[label, property, kind]` with its kind, `"range"` or `"unique"`, as the store's catalog records it;
@@ -170,7 +172,7 @@ Values are plain JSON, tagged only where JSON, or a host's reading of it, loses 
 | Value | Written |
 |---|---|
 | a whole number (Long, or past a Long a big integer) | a JSON integer: `2` |
-| a float | `{"$float": "2.0"}` (or `{"$float": 2}`), or in a request a JSON number with a fraction or an exponent (`2.5`, `1e-7`). A host whose JSON writer drops a whole float's fraction (JavaScript writes `2.0` as `2`) tags its floats |
+| a float | `{"$float": "2.0"}` (or `{"$float": 2}`), or in a request a JSON number with a fraction or an exponent (`2.5`, `1e-7`). A host whose JSON writer drops a whole float's fraction (JavaScript writes `2.0` as `2`) tags its floats. A Kotlin host's 32-bit `Float` is the double of its value, compared, keyed and written as that double is (#687) |
 | NaN, the infinities | `{"$float": "NaN"}`, `{"$float": "Infinity"}`, `{"$float": "-Infinity"}` |
 | a temporal value | `{"$temporal": "DATE", "text": "2026-11-07"}`: `DATE`, `LOCAL_TIME`, `TIME`, `LOCAL_DATE_TIME`, `DATE_TIME` or `DURATION`, and its ISO 8601 text, refused by name where it is no value of its kind, an offset with seconds (`-00:44:30`) among them, which the store layout holds none of ("A value given as a DATE_TIME isn't one: …"; a JVM caller's java.time value too). Untagged, its ISO text is a text: as in Neo4j, it is equal to no temporal value the statement makes and is not ordered beside one (`date('2026-11-07') = $d` is false for `"2026-11-07"`) |
 | bytes | `{"$bytes": "<base64>"}`, bound as the list of their signed values, `[1, 2, -1]`, as the store layout holds them |
@@ -537,6 +539,34 @@ one, `{"$numberDouble": 2}`. A statement that writes, one compiled typed, and ev
 compiled alike either way. With `oracleReencodeJson` too, the value encoded again is the one serialized. A host on
 node-oracledb sets it; drivine4j's JDBC keeps a number's digits, and leaves it false.
 
+### A refusal as a statement runs
+
+Some statements are refused only as a row reaches the refusal: temporal arithmetic of kinds Cypher has none of, `date()` of
+a number, a key of a list, a read of a node the statement deleted, `keys()` of a value only the row tells is a number
+(#706). By default Postgres and Oracle raise such a refusal by casting its message to a number. Postgres's error then reads
+`invalid input syntax for type integer: "<message> …"`, and Oracle's `ORA-01722` names only the first character it couldn't
+convert, so the message is lost (#400). SQLite's host function `FAIL` gives the message alone.
+
+A host that sets `"failStored": true` in `graph` (`GraphOptions.failStored` in Kotlin) has such a refusal call the
+function the store keeps for it, `<graph>_fail('<message> ' || …)` (`FailFunction`):
+
+- On Postgres, `<graph>_fail(p text) RETURNS integer`, PL/pgSQL, `RAISE EXCEPTION '%', p USING ERRCODE = '22000'`, so
+  the error's text is the message alone. It is `VOLATILE`: Postgres works out an immutable function of constants as it
+  plans, and a stable one as it estimates a comparison, which would fail a statement over a row it never reaches (#399,
+  #453). No comparison an index serves holds the call: a value matched against a property is worked out in a subquery
+  of its own, or read out of an earlier `WITH`'s, which Postgres then plans on its own rather than flattening it.
+- On Oracle, `<graph>_fail(p VARCHAR2) RETURN NUMBER`, `RAISE_APPLICATION_ERROR(-20419, SUBSTRB(p, 1, 2000))`: the error
+  reads `ORA-20419: <message>`, then Oracle's `ORA-06512` lines. `RAISE_APPLICATION_ERROR` takes at most 2048 bytes, so
+  a longer message is cut to 2000.
+
+Each gives null of null, so a session finds whether it may call it by calling it: on Oracle, `storedFunctions`' probe
+`failStored`, and a statement that calls it says `"fail": true` in its `storedFunctions`, so a host whose session may not
+call it compiles again without the flag, as for the others. The function is optional, and the cast stays the fallback: it
+fails the same statements at the same rows. It adds to the store layout, which stays at `drivine:18`: Oracle's `ensuring`
+makes it where it is missing, as it does each function of another version, and Postgres's makes it after the version's
+DDL, where the session finds none, so a store made before gains it when it is next ensured. A user who may not make a
+function leaves it unmade. Without the flag, every statement compiles as before, byte for byte, on every store.
+
 ### The parser's caches
 
 ANTLR keeps what it learns of the grammar as it parses, its DFA states and the prediction contexts they share, for the
@@ -670,15 +700,17 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
   store, its graph. Its answer:
   - `engine`, the store as a stamp names it, and `layout`, the layout a stamp of it records;
   - on a SQL store, `ddl`, the statements that make the graph's tables, indexes and functions, and `ensuring`, the block
-    that makes them where the store's version is not the module's (null on SQLite);
+    that makes them where the store's version is not the module's, and on Postgres then `<graph>_fail` where the session
+    finds none, which `ddl` doesn't hold (null on SQLite; see [A refusal as a statement runs](#a-refusal-as-a-statement-runs));
   - on Oracle, `functions` and `versions` (each function's `-- drivine:<hash>`), and `storedFunctions`, `{"probes": {…}, "functions": {…}, "noFunction": […]}`:
-    in `probes`, by each compiler flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`), the statement
+    in `probes`, by each compiler flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`, `failStored`), the statement
     that finds whether the session may call the functions the flag names (`nullsEqualStored`'s calls `<graph>_nulls_equal`
     and `<graph>_text_float`, which `toFloat()` reads a text by on the same flag, drivine4j#696; `temporalArithmeticStored`'s calls the function of
-    temporal arithmetic and `<graph>_list_text`, which `toString()` of a list of open kind calls on the same flag, #346); in `functions`, by the same flag's name, each function it gates by its name and the
+    temporal arithmetic and `<graph>_list_text`, which `toString()` of a list of open kind calls on the same flag, #346;
+    `failStored`'s calls `<graph>_fail(NULL)`, which gives null, #400); in `functions`, by the same flag's name, each function it gates by its name and the
     statement that calls that one alone, so a library whose flag's probe fails names the function the session may not call; and in `noFunction`, the Oracle error numbers that
     mean it may not (904, 942, 1031, 6575).
-    A library compiles with every flag it may call (drivine4j#808, #811); and `session`, the statements a library runs once
+    A library compiles with every flag it may call (drivine4j#808, #811), and `failStored` only where it opts in; and `session`, the statements a library runs once
     on each connection as it opens it, before any other, so text is compared and sorted by its code points whatever the
     session's `NLS_COMP` and `NLS_SORT` (`["ALTER SESSION SET NLS_COMP = BINARY NLS_SORT = BINARY"]`, #372); and
     `labelled`, the query that lists the graph's labelled indexes, one JSON row each of `kind`, `label` and `properties`,
@@ -686,6 +718,25 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     `indexedProperties`, so a key equality in a statement is read through the index (drivine4j#805), and with it the index's
     kind, `range` for a row's `RANGE_INDEX` and `unique` for its `UNIQUENESS_CONSTRAINT`, so the statement compares only that
     index's expressions (#306);
+  - on Postgres, `storedFunctions` alike (#566), for the one flag `listTextStored`: its probe calls `<graph>_list_text` and
+    gives a row only where JIT won't fire on it (`jit` off, `pg_jit_available()` false, or `jit_above_cost` negative or at
+    least 10000000), since Postgres plans that `LANGUAGE sql` function on every call, and where JIT fires compiles it on
+    every call too, some 17 ms a row; `noFunction` is the SQLSTATEs `42883` and `42501`. A library compiles with the flag
+    only where the probe gives a row, asked once for a pool; no row, or any error, leaves it off, and the text written out;
+  - on Postgres, `session` (#697), `{"options": "-c jit_above_cost=10000000", "statements": ["SET jit_above_cost =
+    10000000"]}`: a library opens each connection of its own with `options` as its startup options, before any of the
+    user's own, which come after and so win; and runs `statements` each time it takes a connection the application opened,
+    which reach only the plans made after them. Postgres JIT-compiles a statement whose planned cost passes
+    `jit_above_cost`, 100,000 by default, and the compiled SQL's untaken branches count in that cost: a join of two labels
+    of 50,000 nodes took 422 ms with JIT and 102 ms without, and aggregates over 1,000,000 nodes ran 3% to 12% slower with
+    it. At 10 million JIT ran for none, nor for any of Graph Bench's statements. Postgres decides JIT when it plans, and a
+    prepared statement keeps its plan, so the threshold is in place before a connection prepares anything; a startup
+    option, unlike a `SET`, holds through a pool's `DISCARD ALL` or `RESET ALL`.
+    **Behind PgBouncer** a startup `options` is refused (SQLSTATE `08P01`, "unsupported startup parameter: options") unless
+    its `ignore_startup_parameters` names it, and then dropped unheard, and a pooler in transaction mode keeps no session for
+    a `SET`: a library that is refused so connects again without `options` and sets nothing, and the threshold is the
+    database's to hold, with `ALTER ROLE … SET jit_above_cost = 10000000` or `ALTER DATABASE`. A startup option is taken over a role's or a database's
+    setting, so each library lets a user who sets it there turn its own off;
   - on Postgres and Oracle, `gate` (#623): `declaration`, how each connection declares the store layout it writes, which a
     version gate on the graph's tables is to read to refuse an older client's write (the module makes no gate yet): its `setting`
     (`drivine.layout`), its `layout` and its `statement`, and on Postgres its startup `options` (`-c drivine.layout=2`, which a pool's `DISCARD
@@ -924,7 +975,8 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 | `drivine_sort_key(json)` | of a JSON list, a text that orders, as SQLite orders text, as Cypher orders lists; of any other value its JSON text as given, null of null. Deterministic. |
 | `drivine_list_order(a, b)` | -1, 0 or 1, where the JSON list `a` comes beside the list `b` in a comparison (`<`, `>=` …); null where either is no list or the pair that decides isn't ordered. Deterministic. |
 | `drivine_list_text(json)` | the text of the JSON list as `toString()` writes it, item by item, as Neo4j writes a list (`[1, a]`), where SQLite gave its JSON text: a text without quotes, null as `null`, an integer as its digits, a float as Java writes a double, NaN and an infinity by Java's names, a temporal value's tag as its text, a list within as this writes one; as the compiler's SQL writes it on Postgres and Oracle, in the function each keeps (`<graph>_list_text`, #346). A list that holds a map, or a list three deep, fails the statement by name, as that SQL does. Null of null, of JSON's null and of a value that is no list. Deterministic. |
-| `drivine_to_float(text)` | the text as Neo4j's `toFloat()` reads it, as JSON: Java's `Double.parseDouble`, a decimal with a type's letter (`1.5F`) or a hexadecimal float (`0x1p3`), else a number Cypher writes, with a `_` between digits, in hexadecimal or octal, with Cypher's spaces and comments around it; an infinity past a double's range; null where it reads no number. Java's names of NaN and the infinities are null here, as the compiled SQL reads those, and a plain decimal, itself. Postgres calls a function the store keeps, `<graph>_to_float`, and Oracle `<graph>_text_float` (or the `cy_text_float` the query declares), that read alike (drivine4j#696), only where the value may be a text: one the statement writes or is given as no text names none, as Postgres finds a function a statement names as it plans it, and an Oracle store made before `drivine:18` keeps none (#650). Deterministic. |
+| `drivine_to_float(text)` | the text as Neo4j's `toFloat()` reads it, as JSON: Java's `Double.parseDouble`, a decimal with a type's letter (`1.5F`) or a hexadecimal float (`0x1p3`), else a number Cypher writes, with a `_` between digits, in hexadecimal or octal, with Cypher's spaces and comments around it; an infinity past a double's range; null where it reads no number. Java's names of NaN and the infinities are null here, as the compiled SQL reads those, and a plain decimal of 17 digits or fewer, itself; it calls this for a longer one, which SQLite's `CAST` may round to the double beside Java's (#635). Postgres calls a function the store keeps, `<graph>_to_float`, and Oracle `<graph>_text_float` (or the `cy_text_float` the query declares), that read alike (drivine4j#696), only where the value may be a text: one the statement writes or is given as no text names none, as Postgres finds a function a statement names as it plans it, and an Oracle store made before `drivine:18` keeps none (#650). Deterministic. |
+| `drivine_to_integer(text)` | a whole number or a decimal, with ASCII's spaces around it, as Neo4j's `toInteger()` reads it, as JSON: as Java's `Long.parseLong`, else its exact value as Java's `BigDecimal` reads it, cut toward zero; past a long's ends, a fraction past them too, it fails the statement, `integer, <text>, is too large`, the text trimmed; where `BigDecimal` reads no number, its scale, the places of its fraction less its exponent, past a 32-bit integer's range, the text's double cast as Java casts it, the long's ends past them. Null of null, and of a text that is no decimal. The compiled SQL casts a whole number of 18 characters at most and a decimal of 15 with no exponent itself, and calls this for any other (#668). Postgres cuts the store's decimal and Oracle the text's digits, and each fails one past a long's range, in the SQL. Deterministic. |
 | `drivine_round(number, precision, mode)` | the number rounded to as many decimal places by the mode (`HALF_UP`, `HALF_EVEN` … as Java names them), in decimal as Neo4j rounds, so 2.345 to 2 places `HALF_UP` is 2.35; a float. An infinity is itself; null where the number or the precision is. Deterministic. |
 | `regexp(pattern, text)` | 1 where the regular expression matches somewhere in the text, 0 where it matches nowhere; null where either is null. SQLite calls it for `text REGEXP pattern`. The pattern is Java's: see [Regular expressions](#regular-expressions). Deterministic. |
 | `drivine_regex_group(text, pattern, group)` | the text the group of that number matches where the pattern first matches (0 the whole match), as Postgres's `regexp_match` gives it; null where it matches nowhere, the group takes no part or is past the pattern's, or the text or pattern is null. A null group is 0; a negative one fails the statement. Deterministic. |
@@ -943,7 +995,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 The compiled SQL calls the host functions in the forms the spec's `host.yaml` pins, which change now and then
 (`drivine_temporal`'s `add_time` took a float of seconds before version 1; version 2 adds `drivine_temporal_arithmetic`;
 version 3 adds `drivine_temporal`'s `duration`, and fails a duration past a 64-bit integer's length in both, #498; version 4
-adds `drivine_value_key`, #315; version 5 adds `drivine_list_text`, #346; version 6 adds `drivine_to_float`, drivine4j#696).
+adds `drivine_value_key`, #315; version 5 adds `drivine_list_text`, #346; version 6 adds `drivine_to_float`, drivine4j#696; version 7 adds `drivine_to_integer`, #668).
 `SqliteFunctions.HOST_VERSION` is the version of the forms the compiler's SQL calls, bumped with each change to them, in the same change as their `host.yaml` steps;
 `drivine_host_version()` gives the version of the functions registered. A host that registers the functions itself
 (drivine4j on xerial, the TypeScript and Python libraries) checks the two agree once on each connection, right after
@@ -1775,11 +1827,15 @@ the change that syncs the tag bringing it: the next is `host.yaml`, the host fun
 - Publishing beyond Maven Central: the npm package, Python wheels and an iOS XCFramework, from this repository's tags.
 - A host's reading of schema DDL: `compile` refuses it with drivine4j's schema-command message, and no entry gives a
   host the spec a DDL statement reads as.
-- `Float` text off the JVM is the platform's own: only a JVM host binds a `Float`.
+- `Float` text off the JVM, in a refusal that names one, is the platform's own: only a JVM host gives a `Float`, bound as
+  the double it widens to (#687).
 - On Oracle, where JSON finds two lists or maps equal and either holds a double, they are walked by the store's
   `_nulls_equal`, or where the store keeps none by `cy_nulls_equal`, which the query declares with the same body: it
   compares each pair of numbers in them by its double and, past 2^53, exactly (#315, #537), and in a fragment's terms too
-  (#574). A procedure's block and a `reduce()`'s function call no function the query declares, nor does a library's SQL
+  (#574). Beside a list or a map the statement writes, builds or is given that may hold a whole number past 2^53, JSON is
+  not asked first, as it finds `[2^60]` and `[2^60 as a float]` unequal where Neo4j finds them equal: the walk alone decides
+  where either holds a double (#684). Two values of no kind known as the statement compiles, two properties among them,
+  are still compared as JSON first. A procedure's block and a `reduce()`'s function call no function the query declares, nor does a library's SQL
   that holds a fragment's terms: there, where the store keeps no `_nulls_equal` (a user who may not make a function made
   it), two such values have their numbers compared as JSON compares them, through a decimal `NUMBER`, which holds no
   double nearer 0 than 1e-130 or past 1e126, so `[1.0e-200] = [0]` is true.

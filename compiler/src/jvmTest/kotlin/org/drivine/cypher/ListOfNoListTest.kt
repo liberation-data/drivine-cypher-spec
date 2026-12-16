@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * liberation-data/drivine-cypher-spec#688: a list comprehension, a quantifier or `reduce()` over a value Neo4j types as no
@@ -146,15 +147,15 @@ class ListOfNoListTest {
 
     @Test
     fun `one over reduce() of a number's start, an item of a list of maps or nodes, a text's reverse() or a map's sum is refused`() {
-        // Neo4j refuses each when it plans the statement, with EXPLAIN too: 22NB1, "expected to be LIST but was 'INTEGER'", or
-        // 'ANY' of a reduce() whose step adds a list to its start, 'MAP', 'NODE' or 'STRING', or of a map's sum with a text
-        // "expected to be MAP or LIST but was 'STRING'".
+        // Neo4j refuses each when it plans the statement, with EXPLAIN too: 22NB1, "expected to be LIST but was 'INTEGER'"
+        // (a reduce() whose step adds a list to a number's start is refused itself, 22N27, before what's over it), 'MAP',
+        // 'NODE' or 'STRING', or of a map's sum with a text "expected to be MAP or LIST but was 'STRING'".
+        assertRefused("A list comprehension takes a list, not a number, as in Neo4j.", "RETURN [x IN reduce(s = 0, y IN [1] | s + y) | x] AS r")
         assertRefused(
-            "A list comprehension takes a list, not a number, as in Neo4j.",
-            "RETURN [x IN reduce(s = 0, y IN [1] | s + y) | x] AS r",
+            "reduce()'s expression is of its accumulator's first value's type, a number, not a list, as in Neo4j.",
             "RETURN [x IN reduce(s = 0, y IN [[1]] | s + y) | x] AS r",
+            "RETURN head(reduce(s = 0, y IN [[1]] | s + y)) AS r",
         )
-        assertRefused("head() takes a list, not a number, as in Neo4j.", "RETURN head(reduce(s = 0, y IN [[1]] | s + y)) AS r")
         assertRefused("A list comprehension takes a list, not a map, as in Neo4j.", "RETURN [x IN [{a: 1}][0] | x] AS r")
         assertRefused("A list comprehension takes a list, not a node, as in Neo4j.", "MATCH (n:T) RETURN [x IN collect(n)[0] | x] AS r")
         assertRefused("IN takes a list, not a map, as in Neo4j.", "RETURN 1 IN [{a: 1}][0] AS r")
@@ -301,6 +302,20 @@ class ListOfNoListTest {
             compiles("MATCH (n:T) RETURN ${shape.replace("\$p", "\$f")} AS r")
             refused("MATCH (n:T) RETURN ${shape.replace("\$p", "\$i")} AS r")
         }
+    }
+
+    @Test
+    fun `a temporal value plus a parameter given a float is no number, as one plus a property is`() {
+        // Neo4j 2026.10 refuses each in abs() when it plans the statement, over no rows and with EXPLAIN too (22N27), as it does
+        // abs(n.x + date()) (#714, measured): a float given, of any type there, keeps a temporal sum no number.
+        val shapes = mapOf(
+            "abs(date() + \$f)" to "date", "abs(\$f + date())" to "date", "abs(datetime() + \$f)" to "datetime",
+            "abs(duration('P1D') + \$f)" to "duration", "abs(n.x + date())" to "date",
+        )
+        shapes.forEach { (shape, kind) ->
+            assertTrue(refused("MATCH (n:Nothing) RETURN $shape AS r").startsWith("abs() takes a number, not a $kind"), shape)
+        }
+        assertTrue(refused("MATCH (n:Nothing) WITH \$f AS v RETURN abs(v + date()) AS r").startsWith("abs() takes a number, not a date"))
     }
 
     @Test

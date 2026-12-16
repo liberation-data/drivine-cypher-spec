@@ -15,7 +15,9 @@ import kotlin.test.assertTrue
  */
 class CompiledSizeTest {
 
-    private val compilers = listOf(OracleCypherCompiler("g"), PostgresCypherCompiler("g"), SqliteCypherCompiler("g"))
+    // Postgres as a library compiles where its probe finds the list-text function there and JIT not to fire on it (#566):
+    // elsewhere toString() of a list of open kind is written out, some 5,000 characters, at a statement's JIT compile.
+    private val compilers = listOf(OracleCypherCompiler("g"), PostgresCypherCompiler("g", null, listTextStored = true), SqliteCypherCompiler("g"))
 
     @Test
     fun `the clause that stamps a node compiles to a statement of a few kilobytes on each store`() {
@@ -59,6 +61,22 @@ class CompiledSizeTest {
             // the bound is Oracle's, about 26,400.
             assertTrue(one < 33_000, "${compiler::class.simpleName}: $one characters")
             assertTrue(four < 3 * two, "${compiler::class.simpleName}: $two, then $four characters")
+        }
+    }
+
+    @Test
+    fun `a write of durations taken from and added to a value read from the store in turn compiles to a statement that grows with each, not with the square of their number`() {
+        // liberation-data/drivine-cypher-spec#608: in a statement that writes, each `-` or `+` tested that its side read from the
+        // store was of a kind it takes, and a test reads the whole of its side: tested at each level, the chain below each was read
+        // again: on Postgres eight levels compiled to 146,000 characters, and on Oracle to 1.9 million.
+        // Tested once, each pair of levels, a `-` and a `+`, adds as much as the pair before it: 4,000 characters on Postgres.
+        fun chain(times: Int, base: String) =
+            "MATCH (n:T) SET n.x = $base " + (1..times).joinToString(" ") { if (it % 2 == 1) "- duration('P1D')" else "+ duration('PT1H')" }
+        compilers.forEach { compiler ->
+            for (base in listOf("n.d", "n.du")) {
+                val (two, four, six, eight) = listOf(2, 4, 6, 8).map { compiler.compile(chain(it, base)).sql.length }
+                assertTrue(eight - six < 3 * (four - two) / 2, "${compiler::class.simpleName}, $base: $two, $four, $six, then $eight characters")
+            }
         }
     }
 
@@ -352,7 +370,7 @@ class CompiledSizeTest {
         // statement past a few dozen rows. A text sorts by its code points (#273), and a temporal value's tag by its kind and its
         // key (#161), in the same row, with no subquery; a list, by its items read in one pass, not walked (drivine4j#271), by the
         // store's function, whose cost the planner takes as declared (#284).
-        val compiler = PostgresCypherCompiler("g")
+        val compiler = PostgresCypherCompiler("g", null, listTextStored = true)
         val property = compiler.compile("MATCH (c:Claim) RETURN c.name ORDER BY c.name").sql.substringAfter("ORDER BY ")
         // The kind read once (#284): a number reaches its own value with one test, not three.
         val flatList = Regex("""WHEN 'array' THEN jsonb_build_array\(2, CAST\(g_list_key\(p2\.s1\) AS jsonb\)\) """)

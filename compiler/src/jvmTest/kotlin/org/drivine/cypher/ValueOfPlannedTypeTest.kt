@@ -95,18 +95,12 @@ class ValueOfPlannedTypeTest {
     fun `a temporal value added to a number is refused`() {
         // Neo4j refuses each as it plans the statement, over no rows and with EXPLAIN too (22NB1, "expected to be STRING,
         // DURATION or LIST but was 'INTEGER'", or 'FLOAT', or of a number first "expected to be FLOAT, INTEGER, STRING or LIST
-        // but was 'DATE'"; 22N27 of an integer given, "Invalid input 'INTEGER' for parameter: i").
+        // but was 'DATE'"; 22N27 of an integer given, "Invalid input 'INTEGER' for parameter: i"). A number of a kind the
+        // compiler knows, written, given or worked out of such, is refused by its own test, which names the kind (#608).
         assertRefused(
-            "+ of a date takes a duration, a text or a list, not a number, as in Neo4j.",
+            "+ of a date takes a duration, a text or a list, not an integer, as in Neo4j.",
             "RETURN date() + 1 AS r",
-            "MATCH (n:Nope) RETURN date() + 1.5 AS r",
             "RETURN 1 + date() AS r",
-            "MATCH (n:T) RETURN date() + size(n.l) AS r",
-            "MATCH (n:T) RETURN date() + count(*) AS r",
-            "MATCH (n:T) RETURN date() + COUNT { MATCH (m:T) } AS r",
-            "MATCH (n:T) RETURN date() + toInteger(n.vs) AS r",
-            "MATCH (n:T) RETURN date() + abs(n.vn) AS r",
-            "RETURN date() + round(1.5) AS r",
             "RETURN date() + (1 + 2) AS r",
             "RETURN date() + -1 AS r",
             "MATCH (n:Nope) RETURN date() + \$i AS r",
@@ -115,28 +109,40 @@ class ValueOfPlannedTypeTest {
             "WITH date() AS d RETURN d + 1 AS r",
             "MATCH (n:T) SET n.z = date() + 1 RETURN n.z AS r",
             // Neo4j names the + first, as here, though not of an integer given, where it names abs()'s 'ANY' (refused either way).
-            "MATCH (n:T) RETURN abs(date() + size(n.l)) AS r",
-            "MATCH (n:T) RETURN abs(date() + count(*)) AS r",
             "RETURN abs(date() + 1) AS r",
             "RETURN abs(date() + \$i) AS r",
             // Within a list comprehension too (measured).
             "MATCH (n:Nope) RETURN [x IN [1] | date() + x] AS r",
         )
-        assertRefused("+ of a time takes a duration, a text or a list, not a number, as in Neo4j.", "RETURN time() + 1 AS r")
-        assertRefused("+ of a local time takes a duration, a text or a list, not a number, as in Neo4j.", "RETURN localtime() + 1 AS r")
-        assertRefused("+ of a datetime takes a duration, a text or a list, not a number, as in Neo4j.", "RETURN datetime() + 1 AS r")
-        assertRefused("+ of a local datetime takes a duration, a text or a list, not a number, as in Neo4j.", "RETURN localdatetime() + 1 AS r")
+        assertRefused("+ of a date takes a duration, a text or a list, not a float, as in Neo4j.", "MATCH (n:Nope) RETURN date() + 1.5 AS r", "RETURN date() + round(1.5) AS r")
+        // A number Neo4j types as one whose kind the compiler doesn't know, a function's or a count's, is refused here.
+        assertRefused(
+            "+ of a date takes a duration, a text or a list, not a number, as in Neo4j.",
+            "MATCH (n:T) RETURN date() + size(n.l) AS r",
+            "MATCH (n:T) RETURN date() + count(*) AS r",
+            "MATCH (n:T) RETURN date() + COUNT { MATCH (m:T) } AS r",
+            "MATCH (n:T) RETURN date() + toInteger(n.vs) AS r",
+            "MATCH (n:T) RETURN date() + abs(n.vn) AS r",
+            // For the +, not abs(), as Neo4j names it.
+            "MATCH (n:T) RETURN abs(date() + size(n.l)) AS r",
+            "MATCH (n:T) RETURN abs(date() + count(*)) AS r",
+        )
+        assertRefused("+ of a time takes a duration, a text or a list, not an integer, as in Neo4j.", "RETURN time() + 1 AS r")
+        assertRefused("+ of a localtime takes a duration, a text or a list, not an integer, as in Neo4j.", "RETURN localtime() + 1 AS r")
+        assertRefused("+ of a datetime takes a duration, a text or a list, not an integer, as in Neo4j.", "RETURN datetime() + 1 AS r")
+        assertRefused("+ of a localdatetime takes a duration, a text or a list, not an integer, as in Neo4j.", "RETURN localdatetime() + 1 AS r")
+        assertRefused("+ of a duration takes a temporal value, a text or a list, not an integer, as in Neo4j.", "RETURN duration('P1D') + 1 AS r")
+        assertRefused("+ of a duration takes a temporal value, a text or a list, not a float, as in Neo4j.", "RETURN duration('P1D') + 1.5 AS r")
         assertRefused(
             "+ of a duration takes a temporal value, a text or a list, not a number, as in Neo4j.",
-            "RETURN duration('P1D') + 1 AS r",
-            "RETURN duration('P1D') + 1.5 AS r",
             "MATCH (n:T) RETURN duration('P1D') + size(n.l) AS r",
             "MATCH (n:T) RETURN abs(duration('P1D') + size(n.l)) AS r",
         )
         // A value Neo4j types as any value it fails only as a row reads it, and runs over no rows: a property, a parameter given a
         // float, a CASE of a number and a text. A duration times or divided by a number, and a temporal value plus a duration, it runs.
         compiles(
-            "MATCH (n:Nope) RETURN datetime() + n.vn, n.vn + date(), date() + \$f AS r",
+            "MATCH (n:Nope) RETURN datetime() + n.vn, n.vn + date(), date() + \$f, \$f + date(), duration('P1D') + \$f AS r",
+            "MATCH (n:Nope) SET n.z = date() + \$f, n.y = \$f + date(), n.x = duration('P1D') + \$f",
             "MATCH (n:Nope) RETURN date() + CASE WHEN n.vn > 1 THEN 1 ELSE 'a' END AS r",
             // The other way round it runs, giving a text of the date, `a2026-12-13` (measured).
             "MATCH (n:T) RETURN CASE WHEN n.vn > 1 THEN 'a' ELSE 1 END + date() AS r",
@@ -150,12 +156,10 @@ class ValueOfPlannedTypeTest {
     fun `a temporal value and a number taken away are refused`() {
         // Neo4j refuses each as it plans the statement, over no rows and with EXPLAIN too (22NB1, "expected to be DURATION but
         // was 'INTEGER'", or of a number first "expected to be FLOAT or INTEGER but was 'DURATION'"; 22N27 of an integer given).
+        // A number of a kind the compiler knows is refused by its own test, which names the kind (#608).
         assertRefused(
-            "- of a date takes a duration, not a number, as in Neo4j.",
+            "- takes a duration from a date, not an integer, as in Neo4j.",
             "RETURN date() - 1 AS r",
-            "MATCH (n:Nope) RETURN date() - size(n.l) AS r",
-            "MATCH (n:T) RETURN date() - count(*) AS r",
-            "MATCH (n:T) RETURN date() - toInteger(n.vs) AS r",
             "MATCH (n:Nope) RETURN date() - \$i AS r",
             "RETURN \$d - 1 AS r",
             "WITH date() AS d RETURN d - 1 AS r",
@@ -164,28 +168,35 @@ class ValueOfPlannedTypeTest {
             // Within a list comprehension too (measured).
             "MATCH (n:Nope) RETURN [x IN [1] | date() - x] AS r",
         )
-        assertRefused("- of a local time takes a duration, not a number, as in Neo4j.", "RETURN localtime() - 1 AS r")
-        assertRefused("- of a time takes a duration, not a number, as in Neo4j.", "RETURN time() - 1 AS r")
-        assertRefused("- of a datetime takes a duration, not a number, as in Neo4j.", "RETURN datetime() - 1 AS r")
-        assertRefused("- of a local datetime takes a duration, not a number, as in Neo4j.", "RETURN localdatetime() - 1 AS r")
-        assertRefused("- of a duration takes a duration, not a number, as in Neo4j.", "RETURN duration('P1D') - 1 AS r", "RETURN duration('P1D') - 1.5 AS r", "RETURN 1 - duration('P1D') AS r")
-        // A temporal value other than a duration taken away Neo4j refuses from any value, a property or a float given too ("expected
-        // to be FLOAT, INTEGER or DURATION but was 'DATE'"), over no rows too.
+        // A number Neo4j types as one whose kind the compiler doesn't know is refused here.
         assertRefused(
-            "- takes a number or a duration to take away, not a date, as in Neo4j.",
+            "- of a date takes a duration, not a number, as in Neo4j.",
+            "MATCH (n:Nope) RETURN date() - size(n.l) AS r",
+            "MATCH (n:T) RETURN date() - count(*) AS r",
+            "MATCH (n:T) RETURN date() - toInteger(n.vs) AS r",
+        )
+        assertRefused("- takes a duration from a localtime, not an integer, as in Neo4j.", "RETURN localtime() - 1 AS r")
+        assertRefused("- takes a duration from a time, not an integer, as in Neo4j.", "RETURN time() - 1 AS r")
+        assertRefused("- takes a duration from a datetime, not an integer, as in Neo4j.", "RETURN datetime() - 1 AS r")
+        assertRefused("- takes a duration from a localdatetime, not an integer, as in Neo4j.", "RETURN localdatetime() - 1 AS r")
+        assertRefused("- takes a duration from a duration, not an integer, as in Neo4j.", "RETURN duration('P1D') - 1 AS r")
+        assertRefused("- takes a duration from a duration, not a float, as in Neo4j.", "RETURN duration('P1D') - 1.5 AS r")
+        assertRefused("- takes a duration from a temporal value, not from an integer, as in Neo4j.", "RETURN 1 - duration('P1D') AS r")
+        // A temporal value other than a duration taken away Neo4j refuses from any value, a property or a float given too ("expected
+        // to be FLOAT, INTEGER or DURATION but was 'DATE'"), over no rows too; from a number too, and from a CASE of a number and a
+        // text (measured), each refused by the compiler's own test (#608).
+        assertRefused(
+            "- takes a duration from a temporal value, not a date, as in Neo4j.",
             "RETURN date() - date() AS r",
             "RETURN duration('P1D') - date() AS r",
             "MATCH (n:Nope) RETURN n.vn - date() AS r",
             "MATCH (n:Nope) RETURN \$f - date() AS r",
-            // From a number too, which Neo4j names as the date taken away ("expected to be FLOAT or INTEGER but was 'DATE'"), not
-            // as a date that takes a duration, as no duration taken from it would compile either.
             "RETURN 1 - date() AS r",
             "MATCH (n:Nope) RETURN \$i - date() AS r",
-            // From a CASE of a number and a text too, which Neo4j names as from a number (measured).
             "MATCH (n:Nope) RETURN CASE WHEN n.vn > 1 THEN 1 ELSE 'a' END - date() AS r",
             "MATCH (n:T) RETURN CASE WHEN n.vn > 1 THEN 'a' ELSE 1 END - date() AS r",
         )
-        assertRefused("- takes a number or a duration to take away, not a datetime, as in Neo4j.", "RETURN datetime() - datetime() AS r")
+        assertRefused("- takes a duration from a temporal value, not a datetime, as in Neo4j.", "RETURN datetime() - datetime() AS r")
         // A text, a truth value, a list or a map before it keeps the compiler's own message, which names that side (#420).
         assertRefused("- takes numbers, not a text, as in Neo4j.", "RETURN 'a' - date() AS r")
         assertRefused("- takes numbers, not a truth value, as in Neo4j.", "UNWIND [true] AS b RETURN b - date() AS r")
@@ -194,6 +205,7 @@ class ValueOfPlannedTypeTest {
         // value less a duration, and a duration less one, it runs.
         compiles(
             "MATCH (n:Nope) RETURN date() - n.vn, date() - \$f AS r",
+            "MATCH (n:Nope) SET n.z = date() - \$f",
             "MATCH (n:T) RETURN date() - duration('P1D'), datetime() - duration('P1D'), duration('P1D') - duration('P1D') AS r",
         )
     }
@@ -213,9 +225,13 @@ class ValueOfPlannedTypeTest {
             "MATCH p = (n:T) RETURN 1 IN length(p) AS r",
             "RETURN 1 IN min(1) AS r",
             "RETURN 1 IN reduce(s = 0, y IN [1] | s + y) AS r",
-            "RETURN 1 IN reduce(s = 0, y IN [[1]] | s + y) AS r",
             // A WITH carries its type: Neo4j refuses it as 22N27, "Invalid input 'INTEGER' for `s`".
             "MATCH (n:T) WITH size(n.l) AS s RETURN 1 IN s AS r",
+        )
+        // A reduce() whose step adds a list to a number's start is refused itself first, as Neo4j refuses it bare (22N27, #653).
+        assertRefused(
+            "reduce()'s expression is of its accumulator's first value's type, a number, not a list, as in Neo4j.",
+            "RETURN 1 IN reduce(s = 0, y IN [[1]] | s + y) AS r",
         )
         assertRefused(
             "IN takes a list, not a text, as in Neo4j.",
@@ -248,7 +264,7 @@ class ValueOfPlannedTypeTest {
         )
         // So is a temporal value beside a number, in a node's properties or a map projection too.
         assertRefused(
-            "+ of a date takes a duration, a text or a list, not a number, as in Neo4j.",
+            "+ of a date takes a duration, a text or a list, not an integer, as in Neo4j.",
             "CREATE (n:T {z: date() + 1})",
             "MATCH (n:T) RETURN n {.vs, z: date() + 1} AS r",
         )
@@ -317,15 +333,16 @@ class ValueOfPlannedTypeTest {
         )
         assertRefused("+ of a map takes a map or a list, not a truth value, as in Neo4j.", "MATCH (n:T) RETURN properties(n) + true AS r")
         assertRefused("+ of a map takes a map or a list, not a temporal value, as in Neo4j.", "MATCH (n:T) RETURN properties(n) + date() AS r")
-        // A node or a relationship on either side (22NB1, "expected to be MAP or LIST but was 'NODE'", or "LIST but was 'MAP'").
+        // A node or a relationship on either side (22NB1, "expected to be MAP or LIST but was 'NODE'", or "LIST but was 'MAP'"),
+        // refused by the compiler's own test, which names the node first (#681).
         assertRefused(
-            "+ of a map takes a map or a list, not a node, as in Neo4j.",
+            "+ of a node takes a list, not a map, as in Neo4j.",
             "MATCH (n:T) RETURN properties(n) + n AS r",
             "MATCH (n:T) RETURN n + properties(n) AS r",
             "MATCH (n:T) RETURN {a: 1} + n AS r",
         )
         assertRefused(
-            "+ of a map takes a map or a list, not a relationship, as in Neo4j.",
+            "+ of a relationship takes a list, not a map, as in Neo4j.",
             "MATCH (n:T)-[e]->() RETURN properties(n) + e AS r",
             "MATCH (n:T)-[e]->() RETURN e + properties(n) AS r",
         )

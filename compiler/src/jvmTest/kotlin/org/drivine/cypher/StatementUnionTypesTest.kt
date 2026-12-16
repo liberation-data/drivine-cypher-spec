@@ -21,8 +21,8 @@ class StatementUnionTypesTest {
         assertEquals(2, Regex("""CAST\(q\.result AS json\) AS result""").findAll(all).count(), all)
         val distinct = PostgresCypherCompiler("g").compile("RETURN [10] AS v UNION RETURN 10 AS v").sql
         assertEquals(2, Regex("""CAST\(q\.result AS jsonb\) AS result""").findAll(distinct).count(), distinct)
-        // Compared as each query gives it, not cast to json and back.
-        assertTrue("GROUP BY u.result" in distinct, distinct)
+        // Compared as each query gives it, not cast to json and back: by its exact value, a list too (drivine-cypher-spec#683).
+        assertTrue("PARTITION BY CASE WHEN (jsonb_typeof(u.result)" in distinct, distinct)
     }
 
     @Test

@@ -120,14 +120,15 @@ class CompilerRefusalTest {
     }
 
     @Test
-    fun `a CALL in a WITH's WHERE imports what the WITH passes on, and refuses a pattern naming what it drops`() {
+    fun `a CALL in a WITH's WHERE imports what the WITH passes on, and refuses a pattern naming what it drops but through a WITH of its own`() {
         // drivine4j#504: CALL (*) imports a variable the WITH drops still dropped, so a pattern in the call reads none as a new node.
         listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
             compiler.compile("MATCH (p:Person) WITH p AS q WHERE EXISTS { CALL (*) { MATCH (q)-->() RETURN 1 AS x } RETURN x } RETURN q.name")
+            // A CALL that imports it with a WITH of its own reads the variable from before the WITH, as Neo4j does (#732).
+            compiler.compile("MATCH (p:Person) WITH p AS q WHERE EXISTS { CALL { WITH p MATCH (p)-->() RETURN 1 AS x } RETURN x } RETURN q.name")
             listOf(
                 "MATCH (p:Person) WITH p AS q WHERE EXISTS { CALL (*) { MATCH (p)-->() RETURN 1 AS x } RETURN x } RETURN q.name",
                 "MATCH (p:Person) WITH p AS q WHERE EXISTS { CALL (p) { MATCH (p)-->() RETURN 1 AS x } RETURN x } RETURN q.name",
-                "MATCH (p:Person) WITH p AS q WHERE EXISTS { CALL { WITH p MATCH (p)-->() RETURN 1 AS x } RETURN x } RETURN q.name",
             ).forEach { cypher ->
                 val refused = assertThrows<CompilerException>(cypher) { compiler.compile(cypher) }.message!!
                 assertTrue(refused.startsWith("p is not defined"), "$cypher: $refused")
@@ -239,7 +240,8 @@ class CompilerRefusalTest {
     fun `toString of a list or a map the statement makes is its text, as Neo4j's Cypher 25 writes it`() {
         // #349: Postgres and SQLite gave the list's JSON text, each spaced its own way, and Oracle null, so it was refused, as Neo4j's
         // Cypher 5 refuses it. Its Cypher 25 takes it (drivine4j#420): what each store gives is the spec's, in queries.yaml.
-        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
+        // Postgres where it calls the list-text function, as a library compiles where its probe finds JIT won't fire on it (#566).
+        listOf(PostgresCypherCompiler("g", null, listTextStored = true), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
             // Written out of texts, integers, truth values and null alone, the text is worked out when compiling.
             listOf(
                 "RETURN toString({a: 1, b: 'x'})" to "{a: 1, b: x}",
@@ -651,15 +653,17 @@ class CompilerRefusalTest {
                 "MATCH (a) MATCH p = (a)-->() RETURN nodes(p)",
                 "MATCH ()-[r*]->() RETURN size(r)",
                 "MATCH (a) WITH collect(a) AS ns UNWIND ns AS n MATCH (n)-->(m) RETURN m",
+                // A relationship bound before its pattern, which Neo4j matches as that relationship (drivine4j#427).
+                "MATCH ()-[r]->() WITH r MATCH ()-[r]->() RETURN r",
+                "MATCH (a)-[r]->() RETURN EXISTS { (a)-[r]->() } AS e",
                 // A quantified path pattern's group in a subquery's WITH naming what a WITH before dropped already (#681).
                 "MATCH (p) WITH DISTINCT p AS q WHERE EXISTS { MATCH (q)-->(m) WITH m WHERE EXISTS { (m) ((p)-->(b))+ () } RETURN m } RETURN q",
                 "MATCH (p) WITH p AS q, count(*) AS c WHERE EXISTS { MATCH (q)-->(m) WITH m WHERE EXISTS { (m) ((p)-->(b))+ () } RETURN m } RETURN q",
             ).forEach { compiler().compile(it) }
-            // Neo4j takes these too, and the compiler refuses them for what it does not compile yet, as before. So it refuses a
-            // relationship bound before a CREATE or a MERGE that makes it again, as the spec has it, which Neo4j refuses as bound already.
+            // Neo4j takes these too, and the compiler refuses them for what it does not compile yet, as before: a list of
+            // relationships bound before a variable-length one. So it refuses a relationship bound before a CREATE or a MERGE that
+            // makes it again, as the spec has it, which Neo4j refuses as bound already.
             listOf(
-                "MATCH ()-[r]->() WITH r MATCH ()-[r]->() RETURN r" to "A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet.",
-                "MATCH (a)-[r]->() RETURN EXISTS { (a)-[r]->() } AS e" to "A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet.",
                 // A variable-length one's too, a list of relationships that Neo4j walks as it is (drivine4j#427).
                 "MATCH (a)-[r*]->() WITH r MATCH ()-[r*]->() RETURN r" to "A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet.",
                 "WITH [] AS r MATCH ()-[r*]-() RETURN r" to "A relationship variable bound before its pattern is Cypher, and is not compiled to SQL yet.",
@@ -829,19 +833,23 @@ class CompilerRefusalTest {
         // Oracle gave rows. The spec's refusals hold the rest.
         fun where(aggregate: String) = "$aggregate aggregates, and a WHERE holds no aggregate unless its WITH aggregates, as in Neo4j: aggregate in a WITH first, " +
             "and filter what it gives in that WITH's WHERE, as in WITH x, count(*) AS c WHERE c > 1."
+        // #686: in a list comprehension's WHERE or projection, a quantifier's WHERE or a reduce's step, Neo4j's 42I24 of an aggregate there.
+        fun overList(aggregate: String) = "$aggregate aggregates, and a list comprehension's WHERE or projection, a quantifier's WHERE or a reduce()'s step holds no aggregate, " +
+            "as in Neo4j: aggregate in a WITH first, and read the list it gives, " +
+            "as in WITH collect(x) AS l RETURN [y IN l | y * 2]."
         fun undefined(variable: String) = "$variable is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
         val refused = listOf(
             "MATCH (n) RETURN COUNT { MATCH (n)-->(m) WHERE count(m) > 1 RETURN m } AS c" to where("count()"),
             "UNWIND [1, 2] AS i CALL (i) { CALL (i) { UNWIND [1, 2] AS x WITH x WHERE sum(x) > i RETURN x } RETURN x } RETURN x" to where("sum()"),
             "MATCH (p:Person) RETURN p.name AS n UNION MATCH (m:Movie) WHERE count(*) > 1 RETURN m.title AS n" to where("count(*)"),
-            "UNWIND [x IN [1, 2] WHERE count(x) > 0 | x] AS y RETURN y" to where("count()"),
-            "MATCH (n) SET n.v = [x IN [1, 2] WHERE sum(x) > 0 | x]" to where("sum()"),
-            "MERGE (n:N) ON CREATE SET n.v = [x IN [1, 2] WHERE min(x) > 0 | x]" to where("min()"),
-            "CREATE (n:N {v: [x IN [1, 2] WHERE avg(x) > 0 | x]})" to where("avg()"),
-            "FOREACH (i IN [1] | CREATE (:N {v: [x IN [1, 2] WHERE max(x) > 0 | x]}))" to where("max()"),
+            "UNWIND [x IN [1, 2] WHERE count(x) > 0 | x] AS y RETURN y" to overList("count()"),
+            "MATCH (n) SET n.v = [x IN [1, 2] WHERE sum(x) > 0 | x]" to overList("sum()"),
+            "MERGE (n:N) ON CREATE SET n.v = [x IN [1, 2] WHERE min(x) > 0 | x]" to overList("min()"),
+            "CREATE (n:N {v: [x IN [1, 2] WHERE avg(x) > 0 | x]})" to overList("avg()"),
+            "FOREACH (i IN [1] | CREATE (:N {v: [x IN [1, 2] WHERE max(x) > 0 | x]}))" to overList("max()"),
             // #497: in the WHERE of a WITH that groups, a comprehension's, a quantifier's or a pattern's own WHERE or body holds no
             // aggregate either.
-            "UNWIND [1, 1, 2] AS i WITH DISTINCT i WHERE reduce(s = 0, x IN [1] | s + count(*)) > 0 RETURN i" to where("count(*)"),
+            "UNWIND [1, 1, 2] AS i WITH DISTINCT i WHERE reduce(s = 0, x IN [1] | s + count(*)) > 0 RETURN i" to overList("count(*)"),
             "MATCH (p)-[:ACTED_IN]->(m) WITH p, count(*) AS c WHERE size([(p)-[:ACTED_IN]->(x) WHERE count(x) > 1 | x]) > 0 RETURN p.name" to where("count()"),
             "MATCH (p)-[:ACTED_IN]->(m) WITH p, count(*) AS c WHERE EXISTS { (p)-[:KNOWS]->(q) WHERE count(q) > 0 } RETURN p.name" to where("count()"),
             "UNWIND [1, 2] AS i CALL (i) { UNWIND [i, i] AS x WITH x WHERE count(*) > 1 RETURN x } RETURN x" to where("count(*)"),
