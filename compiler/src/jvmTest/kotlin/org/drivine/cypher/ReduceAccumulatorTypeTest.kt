@@ -48,6 +48,9 @@ class ReduceAccumulatorTypeTest {
             "RETURN [y IN [1] | reduce(a = 0, x IN [1] | 'b')]",
         )
         assertRefused(message("a text", "a number"), "RETURN reduce(a = '', x IN [1] | 1)", "RETURN reduce(a = \$s, x IN [1] | 1)", "RETURN reduce(a = CASE WHEN n.x THEN 'a' END, x IN [1] | 1)")
+        // A number a function gives too (22N27, "Invalid input 'INTEGER' for accumulator. Expected to be STRING.", or
+        // 'INTEGER | FLOAT' of abs(), over no rows and with EXPLAIN too, measured on Neo4j 2026.11).
+        assertRefused(message("a text", "a number"), "RETURN reduce(a = '', x IN [1] | size('a'))", "RETURN reduce(a = '', x IN [1] | abs(x))")
         assertRefused(message("a number", "a truth value"), "RETURN reduce(a = 0, x IN [1] | x > 0)", "RETURN reduce(a = 0, x IN [1] | \$f)")
         assertRefused(message("a number", "a text or a truth value"), "RETURN reduce(a = 0, x IN [1] | CASE WHEN x > 0 THEN 'a' ELSE true END)")
         assertRefused(message("a text or a truth value", "a number"), "RETURN reduce(a = CASE WHEN n.x THEN 'a' ELSE true END, x IN [1] | 1)")

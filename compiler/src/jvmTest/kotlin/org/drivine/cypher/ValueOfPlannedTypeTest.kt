@@ -43,6 +43,9 @@ class ValueOfPlannedTypeTest {
         assertRefused("size() takes a list or a text, not a number, as in Neo4j.", "RETURN size(1) AS r", "MATCH (n:T) RETURN size(size(n.l)) AS r")
         assertRefused("size() takes a list or a text, not a truth value, as in Neo4j.", "RETURN size(true) AS r")
         assertRefused("size() takes a list or a text, not a date, as in Neo4j.", "RETURN size(date()) AS r")
+        // A date given too (22N27, "Invalid input 'DATE' for argument at index 0 of function size() parameter: d", measured on
+        // Neo4j 2026.11).
+        assertRefused("size() takes a list or a text, not a date, as in Neo4j.", "RETURN size(\$d) AS r", "MATCH (n:Nope) RETURN size(\$d) AS r")
         // A point too (22N27, "Invalid input 'POINT'"), and a path a list's item gives keeps the hint of a path bound to a variable.
         assertRefused("size() takes a list or a text, not a point, as in Neo4j.", "RETURN size(point({x: 1, y: 2})) AS r")
         assertRefused(
@@ -137,6 +140,13 @@ class ValueOfPlannedTypeTest {
             "+ of a duration takes a temporal value, a text or a list, not a number, as in Neo4j.",
             "MATCH (n:T) RETURN duration('P1D') + size(n.l) AS r",
             "MATCH (n:T) RETURN abs(duration('P1D') + size(n.l)) AS r",
+        )
+        // A CASE of an integer and a float is a number (22NB1, "expected to be STRING, DURATION or LIST but was 'INTEGER | FLOAT'",
+        // over no rows and with EXPLAIN too, measured on Neo4j 2026.11).
+        assertRefused(
+            "+ of a date takes a duration, a text or a list, not a number, as in Neo4j.",
+            "MATCH (n:T) RETURN date() + CASE WHEN n.vn > 1 THEN 1 ELSE 2.5 END AS r",
+            "MATCH (n:Nope) RETURN date() + CASE WHEN n.vn > 1 THEN 1 ELSE 2.5 END AS r",
         )
         // A value Neo4j types as any value it fails only as a row reads it, and runs over no rows: a property, a parameter given a
         // float, a CASE of a number and a text. A duration times or divided by a number, and a temporal value plus a duration, it runs.
@@ -238,6 +248,15 @@ class ValueOfPlannedTypeTest {
             "MATCH (n:T) RETURN 1 IN toString(n.vn) AS r",
             "MATCH (n:T) RETURN 1 IN toUpper(n.vs) AS r",
             "MATCH (n:T) SET n.z = 1 IN toString(n.vn) RETURN n.z AS r",
+            // A text plus a CASE of a number and a text is a text (22NB1, "expected to be LIST but was 'STRING'", over no rows and
+            // with EXPLAIN too, measured on Neo4j 2026.11).
+            "MATCH (n:T) RETURN 1 IN 'a' + CASE WHEN n.vn > 1 THEN 1 ELSE 'b' END AS r",
+            "MATCH (n:Nope) RETURN 1 IN 'a' + CASE WHEN n.vn > 1 THEN 1 ELSE 'b' END AS r",
+        )
+        assertRefused(
+            "A list comprehension takes a list, not a text, as in Neo4j.",
+            "MATCH (n:T) RETURN [x IN 'a' + CASE WHEN n.vn > 1 THEN 1 ELSE 'b' END | x] AS r",
+            "MATCH (n:Nope) RETURN [x IN 'a' + CASE WHEN n.vn > 1 THEN 1 ELSE 'b' END | x] AS r",
         )
         assertRefused(
             "IN takes a list, not a truth value, as in Neo4j.",
@@ -301,6 +320,13 @@ class ValueOfPlannedTypeTest {
         )
         assertRefused("IN takes a list, not a text or a number, as in Neo4j.", "MATCH (n:T) RETURN 1 IN CASE WHEN n.vn > 1 THEN 'a' ELSE 1 END AS r")
         assertRefused("IN takes a list, not a date or a number, as in Neo4j.", "MATCH (n:T) RETURN 1 IN CASE WHEN n.vn > 1 THEN date() ELSE 1 END AS r")
+        // An item of a list collected of one keeps its type (22N27, "Invalid input 'ANY' for `x`. Expected to be LIST.", over no
+        // rows and with EXPLAIN too, measured on Neo4j 2026.11).
+        assertRefused(
+            "IN takes a list, not a number or a text, as in Neo4j.",
+            "MATCH (n:T) WITH collect(CASE WHEN n.vn > 1 THEN 1 ELSE 'a' END) AS l UNWIND l AS x RETURN 1 IN x AS r",
+            "MATCH (n:Nope) WITH collect(CASE WHEN n.vn > 1 THEN 1 ELSE 'a' END) AS l UNWIND l AS x RETURN 1 IN x AS r",
+        )
         // One that may be a path keeps the path's own message, as a path does (22NB1 of 'ANY' on Neo4j).
         assertRefused(
             "A path is not a value drivine gives the same on each store: use nodes(p), relationships(p) and length(p).",
