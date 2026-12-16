@@ -2769,6 +2769,12 @@ abstract class SqlCypherCompiler(
         private val madeAnew = mutableSetOf<String>()
 
         /**
+         * The id each node's or relationship's id column [nodeOf] and [entityAt] write was read by, by that column's SQL: the id a
+         * list or a relationship gives, which a `DELETE` deletes by, read so with no row around it ([deleteValues]).
+         */
+        private val idsRead = mutableMapOf<String, String>()
+
+        /**
          * Whether the query compiled is a part of a `UNION` without ALL, whose rows are compared as a whole: there a value that may
          * be JSON's null ([Value.Json.jsonNull]) is given as SQL's, as Cypher has one null (#500).
          */
@@ -3676,6 +3682,8 @@ abstract class SqlCypherCompiler(
                     integer = all.all { it?.integer == true },
                     // Its identity is the column beside it where any query gives one, the first query's own or its value's.
                     identity = if (variable in byProperties) null else value.identity ?: first[variable]?.let { (column, _) -> "$PENDING.${column}_identity" },
+                    // Built of nodes and relationships alone where each query's is, alike ([alike]).
+                    entityShape = if (variable in byProperties || all.any { it?.entityShape == null }) null else alike(all.map { it?.entityShape }),
                     tagText = null, tagKey = null, rowTested = null,
                 )
             }
@@ -4137,7 +4145,7 @@ abstract class SqlCypherCompiler(
             if (!entities.relationships) return nodeOf(id)
             val row = alias("e")
             fun column(name: String) = "(SELECT $row.$name FROM $edges $row WHERE $row.eid = $id)"
-            return Value.Relationship(column("eid"), column("src"), column("dst"), column("type"), column("props"))
+            return Value.Relationship(column("eid").also { idsRead[it] = id }, column("src"), column("dst"), column("type"), column("props"))
         }
 
         /**
@@ -4148,7 +4156,7 @@ abstract class SqlCypherCompiler(
         private fun nodeOf(id: String): Value.Node {
             val row = alias("n")
             fun column(name: String) = "(SELECT $row.$name FROM $nodes $row WHERE $row.nid = $id)"
-            return Value.Node(column("nid"), column("labels"), column("props"), column("stamp"))
+            return Value.Node(column("nid").also { idsRead[it] = id }, column("labels"), column("props"), column("stamp"))
         }
 
         /**
@@ -4307,10 +4315,19 @@ abstract class SqlCypherCompiler(
          */
         private var holdsTypes = false
 
+        /**
+         * Whether a row holds, beside each value that holds a node or a relationship by its identity ([Value.Json.identity]),
+         * that identity, at [identityKey]: in a statement a `DELETE` of which takes an expression, not a variable, so a node or a
+         * relationship a list or a map holds is deleted by its id, as Neo4j deletes `friends[0]` and `m.key` ([deleteValues]).
+         * No other row holds it.
+         */
+        private var holdsIdentities = false
+
         /** The steps of the procedure [query] is: its reads, a loop over its rows for each write, and what it returns. */
         fun procedure(query: Query): List<ProcedureStep> {
             give(query)
             holdsTypes = typesRead(query)
+            holdsIdentities = deletesValues(query)
             checking = true
             var select = Select(emptyMap())
             val clauses = creates(query.clauses)
@@ -4381,6 +4398,18 @@ abstract class SqlCypherCompiler(
         /** The key a row holds at, where it [holdsTypes], whether the statement made the relationship [variable]: see [Value.Relationship.made]. */
         private fun madeKey(variable: String) = "${key(variable)}m"
 
+        /** The key a row holds the identity of the value [variable] at, where it [holdsIdentities]. */
+        private fun identityKey(variable: String) = "${key(variable)}i"
+
+        /** [holdsIdentities] of [query]: whether a `DELETE` anywhere in it takes an expression that is no variable. */
+        private fun deletesValues(query: Query): Boolean {
+            fun deletes(clauses: List<Clause>): Boolean = clauses.any { clause ->
+                clause is Clause.Delete && clause.expressions.any { it !is Expression.Variable } || clause is Clause.Foreach && deletes(clause.clauses) ||
+                    clause is Clause.Call && (clause.query.clauses + clause.query.unions.flatMap { it.clauses }).let(::deletes)
+            }
+            return deletes(query.clauses + query.unions.flatMap { it.clauses })
+        }
+
         /** [holdsTypes] of [query]: whether it deletes anywhere, and reads `type()` or returns. */
         private fun typesRead(query: Query): Boolean {
             fun deletes(clauses: List<Clause>): Boolean = clauses.any { clause ->
@@ -4412,7 +4441,7 @@ abstract class SqlCypherCompiler(
                 }
                 listOf(key(variable) to held(value)) + ((value as? Value.Relationship)?.takeIf { holdsTypes }?.let { relationship ->
                     listOfNotNull(typeKey(variable) to scalar(relationship.type), relationship.made?.let { madeKey(variable) to scalar(it) })
-                } ?: emptyList())
+                } ?: emptyList()) + listOfNotNull((value as? Value.Json)?.identity?.takeIf { holdsIdentities }?.let { identityKey(variable) to it })
             }.flatten()
             val list = comparable(Value.Json(aggregateList(jsonObject(entries), orderOf(select)), ordered = true))
             // Its hints ([Select.head]) stand before the list: the step is written `SELECT <list> INTO …`.
@@ -4498,6 +4527,10 @@ abstract class SqlCypherCompiler(
                             text = values[variable]?.text == true, texts = values[variable]?.texts == true,
                             rowKeys = if (written) listOf(key) else null, fromList = !written, known = values[variable]?.known, given = values[variable]?.given,
                             itemsKnown = values[variable]?.itemsKnown, integer = values[variable]?.integer == true,
+                            // Where the row holds it, so a DELETE of what the value holds deletes it by its id.
+                            identity = values[variable]?.identity?.takeIf { holdsIdentities && !written }
+                                ?.let { comparable(Value.Json(propertyOf(row, identityKey(variable)), ordered = true)) },
+                            entityShape = values[variable]?.entityShape?.takeIf { !written },
                         ),
                     )
                     // A list or a path that is null is held as JSON's null, and read as SQL's.
@@ -5244,11 +5277,17 @@ abstract class SqlCypherCompiler(
          * A `DELETE` over all the rows in [ROWS] at once, which it leaves as they are (#587): one statement for each table,
          * the ids of every row's relationships, then of its nodes, each with its relationships where it is `DETACH`, as the
          * edge table's foreign keys cascade. A node or a relationship on many rows, or named twice, is deleted once. Nothing
-         * the clause writes is read before it is done, so it deletes what a statement for each row in turn would.
+         * the clause writes is read before it is done, so it deletes what a statement for each row in turn would. A `DELETE` of
+         * anything else, an expression or a variable bound to a path or a value, is [deleteValues]'s.
          */
         private fun delete(delete: Clause.Delete) {
+            if (delete.expressions.any { it !is Expression.Variable || kinds[it.name].let { kind -> kind != null && kind != Kind.NODE && kind != Kind.RELATIONSHIP } }) {
+                deleteValues(delete)
+                deleted = true
+                return
+            }
             val targets = delete.expressions.map { expression ->
-                val variable = (expression as? Expression.Variable)?.name ?: unsupported("A DELETE of anything but a variable")
+                val variable = (expression as Expression.Variable).name
                 variable to target(variable, "DELETE").first
             }
             fun ids(table: String) = targets.filter { it.second == table }.map { it.first }.distinct().ifEmpty { null }?.joinToString(" UNION ALL ") { variable ->
@@ -5258,6 +5297,170 @@ abstract class SqlCypherCompiler(
             deleteIds(ids(edges), ids(nodes), delete.detach)
             deleted = true
         }
+
+        /**
+         * A `DELETE` of values, not only of variables a node or a relationship is bound to, over all the rows in [ROWS] at once,
+         * as [delete] deletes: an item of a list, a key's value of a map, a path. A node is deleted by its id, a relationship by
+         * its id, and a path as its relationships and its nodes, as Neo4j deletes a path; a null deletes nothing. A value of a
+         * kind the statement knows that is none of them, a label's test and a property of a node or a relationship among them, is
+         * refused as it compiles, as Neo4j refuses it when it plans the statement. Of the rest, only a value built of nodes and
+         * relationships alone ([entityShape]) that is one of them is deleted, so what each row gives is a node, a relationship or
+         * null: a node or a relationship a list or a map holds is read by its identity, which a row carries where the statement
+         * [holdsIdentities]. Any other value is refused as not compiled yet, though Neo4j may delete what it gives. Only what
+         * [delete] refuses is deleted so: what it deletes compiles as before.
+         */
+        private fun deleteValues(delete: Clause.Delete) {
+            val relationships = mutableListOf<String>()
+            val nodeIds = mutableListOf<String>()
+            // The id of the node or the relationship a list's item gives ([entityAt]), read from the list alone ([idsRead]), as a
+            // DELETE by id needs, not from the item's row too: where the index was bound in a subquery ([shared]), as one worked out
+            // is (`l[-1]`, `l[0 + 1]`), Oracle (23.26) read the row as more than one row under the `IN` the ids are deleted by, and
+            // failed the statement (ORA-01427), in range or not. Read as a query of its own, the same ids were right.
+            delete.expressions.forEach { expression ->
+                if (expression is Expression.HasLabels) throw CompilerException(labelDeleted(expression))
+                val select = Select(emptyMap())
+                val r = alias("r")
+                select.source(elements(ROWS, r))
+                select.afterRows = r
+                bindRow(select, item(r), if (holdsSubquery(expression)) null else variablesIn(expression))
+                // Neo4j types a property of a node or a relationship as a property value, which is never one, even where it is missing.
+                if (expression is Expression.Property && (expression.subject as? Expression.Variable)?.let { select.scope[it.name] }.let { it is Value.Node || it is Value.Relationship }) {
+                    throw CompilerException(notDeleted("a property value"))
+                }
+                val (value, tests) = guardedBy(select) { expression(expression, select.scope) }
+                guarded(select, tests)
+                guard(select)
+                // The query of [column] over the rows.
+                fun query(column: String): String {
+                    val where = select.where.takeIf { it.isNotEmpty() }?.joinToString("\n  AND ", "WHERE ")
+                    return predicateQuery((listOf(select.head(column)) + from(select) + listOfNotNull(where)).joinToString("\n"))
+                }
+                // The ids of the list [list] of each row, listed first and then read out of the list: a subquery in Oracle's
+                // `JSON_TABLE`'s argument, as a path's ids carried in a row are, reads no table beside it (ORA-00904).
+                fun ids(list: String): String {
+                    val (q, u) = alias("q") to alias("u")
+                    return predicateQuery("SELECT ${rowId(u)} FROM (\n${query("$list AS l")}\n) $q\n${crossJoin(idRows("$q.l", u))}")
+                }
+                when (value) {
+                    is Value.Entities -> throw CompilerException(notDeleted(Value.Known.LIST.noun))
+                    is Value.Bool -> throw CompilerException(notDeleted(Value.Known.BOOLEAN.noun))
+                    is Value.Json -> {
+                        // A parameter given a value of another kind is refused, as Neo4j types it when it plans the statement.
+                        val kind = (value.known ?: if (expression is Expression.Parameter) givenKindOf(expression, value) else null)?.noun ?: when {
+                            value.temporal != null -> "a temporal value"
+                            value.text -> Value.Known.TEXT.noun
+                            value.list -> Value.Known.LIST.noun
+                            else -> null
+                        }
+                        if (kind != null) throw CompilerException(notDeleted(kind))
+                    }
+                    else -> {}
+                }
+                // Each read of the value, of its ids as a node's and as a relationship's and, for a plain DELETE, to test its nodes for
+                // relationships, works it out again: rand() there gave each its own, where Neo4j works out one for the row. A clock,
+                // which each store reads once for the statement, is refused with them, as a SKIP or a LIMIT of one is ([fixedCount]).
+                // Looked for anywhere in it, in a subquery's and a pattern's own expressions too, where [holdsAnew] does not look.
+                var anew = false
+                Texts(mutableSetOf()) { if (variesEachRead(it)) anew = true }.expression(expression)
+                if (anew) unsupported(MADE_ANEW_DELETED)
+                val shape = entityShape(expression, select.scope)
+                val identity = (value as? Value.Json)?.identity
+                when {
+                    value is Value.Path && expression is Expression.Variable -> {
+                        relationships += ids(value.eids)
+                        nodeIds += ids(value.nids)
+                    }
+                    // A null written deletes nothing, and so does a variable bound to one where the statement [holdsIdentities]: elsewhere
+                    // it has no shape, and is refused below. A key or an index of nulls written alone, which may still fail as the row
+                    // reads it, is refused below.
+                    shape == ANY_SHAPE && (expression is Expression.Literal || expression is Expression.Variable) -> {}
+                    shape != "" -> unsupported(NOT_ENTITY_BUILT)
+                    value is Value.Node -> nodeIds += query(idsRead[value.nid] ?: value.nid)
+                    value is Value.Relationship -> relationships += query(idsRead[value.eid] ?: value.eid)
+                    // Built of nodes and relationships, a value holds them by its identity: one that has none lost it on the way.
+                    identity == null -> unsupported(NOT_ENTITY_BUILT)
+                    else -> {
+                        // The id of a map alone: Oracle's lax path reads a key of each item of a list, so gave a list of one node its id.
+                        // Not of the value itself, which is the node's or the relationship's properties, one of which may be named ` node`.
+                        fun id(key: String) = shared(identity) { (i) -> "CASE WHEN ${typeOf(i)} = 'object' THEN ${idOf(i, key)} END" }
+                        nodeIds += query(id(" node"))
+                        relationships += query(id(" relationship"))
+                    }
+                }
+            }
+            deleteIds(relationships.ifEmpty { null }?.joinToString(" UNION ALL "), nodeIds.ifEmpty { null }?.joinToString(" UNION ALL "), delete.detach)
+        }
+
+        /**
+         * What [expression] is built as, where it is built of nodes and relationships alone, as [Value.Json.entityShape] writes
+         * it, and null where it may hold any other value. A variable bound to a node or a relationship is `""`, to a list of them
+         * (a [Value.Entities], which holds nothing else however it is made) `L`, and to a value so built what that value was built
+         * as; a null written is [ANY_SHAPE]. A list or a map written of
+         * values built alike, and `collect()` of one, are `L` or `M` before what they hold; an item of such a list, by any index but a text
+         * written, or a key's value of such a map, by `.k` or any key but a number written, is what is past that. Nothing else is: not a `CASE`, a function
+         * but `collect()`, a parameter, a property, a map projection, a slice, a `+` or a comprehension, though it may give a node,
+         * nor a list or a map of values built apart, as `[n, 1]` and `[n, [n]]` are, nor a map with a key `" node"` or
+         * `" relationship"`, at which a node's or a relationship's identity is held.
+         */
+        private fun entityShape(expression: Expression, scope: Map<String, Value>): String? = when (expression) {
+            is Expression.Variable -> when (val value = scope[expression.name]) {
+                is Value.Node, is Value.Relationship -> ""
+                is Value.Entities -> "L"
+                is Value.Json -> value.entityShape
+                else -> null
+            }
+            is Expression.Literal -> ANY_SHAPE.takeIf { expression.value == null }
+            is Expression.ListLiteral -> alike(expression.items.map { entityShape(it, scope) })?.let { "L$it" }
+            // Not a map with a key a node's or a relationship's identity is held at ([identityOf]), which its identity can't tell from one.
+            is Expression.MapLiteral -> expression.entries.takeIf { entries -> entries.none { it.first == " node" || it.first == " relationship" } }
+                ?.let { entries -> alike(entries.map { entityShape(it.second, scope) }) }?.let { "M$it" }
+            // collect(DISTINCT …) is read as DISTINCT_ITEMS of a collect() (see aggregatesFirst).
+            is Expression.Function -> expression.arguments.singleOrNull()?.let { entityShape(it, scope) }?.let { shape ->
+                when (expression.name.lowercase()) {
+                    "collect" -> "L$shape"
+                    DISTINCT_ITEMS -> shape.takeIf { it.startsWith("L") }
+                    else -> null
+                }
+            }
+            is Expression.Index -> entityShape(expression.subject, scope)?.let { shape ->
+                val index = (expression.index as? Expression.Literal)?.value
+                when {
+                    shape == ANY_SHAPE -> shape
+                    shape.startsWith("L") && index !is String || shape.startsWith("M") && index !is Number -> shape.drop(1)
+                    else -> null
+                }
+            }
+            is Expression.Property -> entityShape(expression.subject, scope)?.let { shape ->
+                if (shape == ANY_SHAPE) shape else shape.takeIf { it.startsWith("M") }?.drop(1)
+            }
+            else -> null
+        }
+
+        /** What values built as [shapes] are built as together ([entityShape]): null where any is not so built, or two are built apart. */
+        private fun alike(shapes: List<String?>): String? {
+            fun together(a: String, b: String): String? = when {
+                a == ANY_SHAPE -> b
+                b == ANY_SHAPE -> a
+                a.isEmpty() || b.isEmpty() -> a.takeIf { a == b }
+                a[0] == b[0] -> together(a.drop(1), b.drop(1))?.let { a[0] + it }
+                else -> null
+            }
+            return shapes.fold(ANY_SHAPE as String?) { a, b -> if (a == null || b == null) null else together(a, b) }
+        }
+
+        /** Why `DELETE n:Person` is refused, as Neo4j refuses it: it tests labels, and deletes nothing. */
+        private fun labelDeleted(expression: Expression.HasLabels): String {
+            val name = (expression.subject as? Expression.Variable)?.name
+            return when {
+                name != null && kinds[name] == Kind.RELATIONSHIP ->
+                    "DELETE removes a node or a relationship, not a label or a type, as in Neo4j: DELETE $name removes $name with its type."
+                name != null -> "DELETE removes a node or a relationship, not a label or a type: use REMOVE $name:${expression.labels.joinToString(":")}, as in Neo4j."
+                else -> "DELETE removes a node or a relationship, not a label or a type, as in Neo4j."
+            }
+        }
+
+        /** Why a `DELETE` of [noun], a value of a kind the statement knows, is refused, as Neo4j refuses it when it plans the statement. */
+        private fun notDeleted(noun: String) = "DELETE takes a node, a relationship or a path, not $noun, as in Neo4j."
 
         /**
          * The relationships whose ids the query [relationships] gives deleted, then the nodes whose ids [nodeIds] gives:
@@ -5430,8 +5633,10 @@ abstract class SqlCypherCompiler(
                 item.name to tested { aggregating(item.expression) { (if (final) null else coalescedEntity(item.expression, select.scope)) ?: item(item.expression, select) } }.let { value ->
                     // Typed as Neo4j types what it is bound to, for a truth value written beside it ([plannedAsAny]).
                     if (value !is Value.Json) value
-                    else regroupedTypes[item.name]?.takeIf { !item.name.startsWith("#") }?.let { (planned, itemsPlanned) -> value.copy(planned = planned, itemsPlanned = itemsPlanned) }
-                        ?: value.copy(planned = plannedAsAny(item.expression, select.scope), itemsPlanned = itemsPlannedAsAny(item.expression, select.scope))
+                    else (regroupedTypes[item.name]?.takeIf { !item.name.startsWith("#") }?.let { (planned, itemsPlanned) -> value.copy(planned = planned, itemsPlanned = itemsPlanned) }
+                        ?: value.copy(planned = plannedAsAny(item.expression, select.scope), itemsPlanned = itemsPlannedAsAny(item.expression, select.scope)))
+                        // Built of nodes and relationships alone as what it is bound to is, for a DELETE of what it holds ([deleteValues]).
+                        .let { it.copy(entityShape = if (holdsIdentities) entityShape(item.expression, select.scope) else null) }
                 }
             } }
             val aggregating = groupsRows(projection, items)
@@ -6900,11 +7105,17 @@ abstract class SqlCypherCompiler(
          * temporal ([TEMPORAL_NOW]), or a temporal constructor of no argument), so a `SKIP` or a `LIMIT` of it is worked out
          * once, as Neo4j works one out, and compiled into the `OFFSET`/`LIMIT` ([count]).
          */
-        private fun fixedCount(expression: Expression): Boolean = !contains(expression) { e ->
+        private fun fixedCount(expression: Expression): Boolean = !contains(expression, ::variesEachRead)
+
+        /**
+         * Whether [e] may give another value each time the query is read: a function made anew each call ([isAnew]), or a
+         * clock (`timestamp()`, a `.statement`/`.transaction`/`.realtime` temporal ([TEMPORAL_NOW]), or a temporal constructor
+         * of no argument).
+         */
+        private fun variesEachRead(e: Expression): Boolean =
             isAnew(e) || (e is Expression.Function && e.name.lowercase().let { name ->
                 name == "timestamp" || name in TEMPORAL_NOW || (e.arguments.isEmpty() && Temporal.ofFunction(name) != null)
             })
-        }
 
         // ----- Expressions -----
 
@@ -12360,6 +12571,15 @@ abstract class SqlCypherCompiler(
 
         /** What a read of a property of a relationship the statement deleted fails with, before its id, as Neo4j fails it (drivine4j#420). */
         const val DELETED_RELATIONSHIP = "A relationship the statement deleted has no properties to read, as in Neo4j: its id is"
+
+        /** What a `DELETE` of a value not built of nodes and relationships alone is refused as: see `deleteValues`. */
+        const val NOT_ENTITY_BUILT = "A DELETE of a value not built of nodes and relationships alone"
+
+        /** What a `DELETE` of a value that calls rand(), randomUUID() or a clock is refused as: see `deleteValues`. */
+        const val MADE_ANEW_DELETED = "A DELETE of a value that calls rand(), randomUUID() or a clock"
+
+        /** What a null written is built as, as [Value.Json.entityShape] writes it: built alike with a value built as anything. */
+        const val ANY_SHAPE = "*"
 
         /** The functions that give one of their arguments, so may give a list where one is ([mayHoldList]). */
         val LIST_PASSING = setOf("coalesce", "head", "last")

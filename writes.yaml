@@ -291,6 +291,136 @@ cases:
       - cypher: "MATCH (:CyWrite)-[r]-() RETURN r"
         rows: []
 
+  - name: "DELETE of an expression"
+    description: "DELETE takes an expression, not only a variable: a node or a relationship that is an item of a list, by a parameter's index too, or a key's value of a map, nested or not, is deleted, as Neo4j deletes it (openCypher's TCK, Delete5 [1] to [6]), where each was refused as not compiled yet. DETACH DELETE takes a node's relationships with it, and a DELETE of a node that still has one fails, leaving the graph as it was. A null deletes nothing. A value of a kind the statement knows that is no node, relationship or path, a property of a node or a relationship among them, is refused as it compiles, as Neo4j refuses it (refusals.yaml's \"DELETE of what is no node, relationship or path\"). Only a value built of nodes and relationships alone is deleted so: a list or a map of values of many kinds, and any other value that may give a node, are refused as not compiled yet (refusals.yaml's \"DELETE of a value not built of nodes and relationships alone\")."
+    steps:
+      - cypher: "CREATE (u:CyWrite {k: 'u'}) CREATE (u)-[:FRIEND {i: 1}]->(:CyWrite {k: 'f1'}) CREATE (u)-[:FRIEND {i: 2}]->(:CyWrite {k: 'f2'}) CREATE (u)-[:FRIEND {i: 3}]->(:CyWrite {k: 'f3'})"
+      - note: "An index past either end of a list of four nodes, written or a parameter's, gives null and deletes nothing. On Oracle one before the front is read by a JSON path's index below 0."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n) AS l DETACH DELETE l[-10], l[4]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n) AS l DETACH DELETE l[$i], l[$j]"
+        parameters: {i: -5, j: 10}
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) OPTIONAL MATCH (n)-[r]->() RETURN [count(DISTINCT n), count(r)]"
+        rows: [[4, 3]]
+      - note: "A list's item, by a parameter's index, with its relationships."
+        only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite {k: 'u'})-[:FRIEND]->(n) WITH n ORDER BY n.k WITH collect(n) AS friends DETACH DELETE friends[$i]"
+        parameters: {i: 1}
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) OPTIONAL MATCH (n)-[r]->() RETURN [n.k, r.i] ORDER BY n.k, r.i"
+        rows: [["f1", null], ["f3", null], ["u", 1], ["u", 3]]
+      - note: "A relationship that is a list's item, DETACH or not."
+        only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite {k: 'u'})-[r:FRIEND]->() WITH r ORDER BY r.i WITH collect(r) AS friendships DETACH DELETE friendships[0]"
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r]->() RETURN r.i"
+        rows: [3]
+      - note: "A node that still has a relationship fails, and the statement deletes nothing."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH {key: n} AS m DELETE m.key"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN count(n)"
+        rows: [3]
+      - note: "A relationship that is a map's value."
+        only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r]->() WITH {key: r} AS m DELETE m.key"
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r]->() RETURN count(r)"
+        rows: [0]
+      - note: "A node that is a map's value, and one that is an item of a list that is a map's value that is another map's value."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {k: 'f1'}) WITH {key: n} AS m DELETE m.key"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH {key: {key: collect(n)}} AS m DETACH DELETE m.key.key[0]"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.k"
+        rows: ["u"]
+      - note: "A null, an item of a list, deletes nothing."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) OPTIONAL MATCH (n)-[:NONE]->(x) WITH n, [x] AS l DELETE l[0] RETURN n.k"
+        rows: ["u"]
+      - note: "A property of a node is a property value, never a node, even where it is missing: Neo4j refuses it as it plans the statement, and so does the compiler (refusals.yaml's \"DELETE of what is no node, relationship or path\")."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) DELETE n.missing RETURN n.k"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.num = 1 DELETE n.num"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.num]"
+        rows: [["u", null]]
+      - note: "An item by an index worked out, counted from the end or not, is deleted. Each id is read from the list alone, not from the item's row too: on Oracle that row, of an index bound in a subquery of its own, was read as more than one row where the ids were read, and failed the statement."
+        only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 'a'}), (:CyWrite {k: 'b'}), (:CyWrite {k: 'c'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n) AS l DETACH DELETE l[-1], l[0 + 1]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.k ORDER BY n.k"
+        rows: ["a", "c"]
+      - note: "So is a relationship."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}), (c:CyWrite {k: 'c'}) CREATE (a)-[:R {i: 1}]->(c), (a)-[:R {i: 2}]->(c), (c)-[:R {i: 3}]->(a)"
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r]->() WITH r ORDER BY r.i WITH collect(r) AS l DELETE l[-1], l[0 + 1]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r]->() RETURN r.i"
+        rows: [1]
+      - note: "Items by an index worked out are found by IN, and unwound and deleted, as an item a DELETE takes is."
+        only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 'd'}), (:CyWrite {k: 'e'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n) AS l MATCH (m:CyWrite) WHERE m IN [l[-1], l[0 + 1]] SET m.x = 1"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN [n.k, n.x] ORDER BY n.k"
+        rows: [["a", null], ["c", 1], ["d", null], ["e", 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n) AS l UNWIND [l[-1], l[0 + 1]] AS x DETACH DELETE x"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.k ORDER BY n.k"
+        rows: ["a", "d"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite)-[r]-() RETURN count(r)"
+        rows: [0]
+
+  - name: "DELETE of a path"
+    description: "DELETE of a named path deletes its relationships and its nodes, as Neo4j deletes them (openCypher's TCK, Delete3 [1] and [2]), where each was refused, as no node or relationship. DETACH DELETE takes the nodes' other relationships with them; a plain DELETE of a path a node of which has another relationship fails, leaving the graph as it was. A null path deletes nothing."
+    steps:
+      - cypher: "CREATE (:CyWrite:X {k: 'x'})-[:R]->(:CyWrite {k: 'n1'})-[:R]->(:CyWrite {k: 'n2'})-[:R]->(:CyWrite {k: 'n3'})"
+      - cypher: "CREATE (:CyWrite {k: 'a'})-[:R]->(:CyWrite {k: 'b'})"
+      - note: "n2 has a relationship from n1 that the path doesn't hold."
+        only: [neo4j, sql]
+        cypher: "MATCH p = (:CyWrite {k: 'n2'})-->(:CyWrite {k: 'n3'}) DELETE p"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) OPTIONAL MATCH (n)-[r]->() RETURN [count(DISTINCT n), count(r)]"
+        rows: [[6, 4]]
+      - only: [neo4j, sql]
+        cypher: "MATCH p = (:CyWrite {k: 'a'})-->() DELETE p"
+      - only: [neo4j, sql]
+        cypher: "MATCH p = (:X)-->()-->() DETACH DELETE p"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) OPTIONAL MATCH (n)-[r]->() WITH n, count(r) AS c RETURN [n.k, c]"
+        rows: [["n3", 0]]
+      - only: [neo4j, sql]
+        cypher: "OPTIONAL MATCH p = (:CyWrite)-[:NONE]->() DETACH DELETE p"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "OPTIONAL MATCH p = (:CyWrite)-[:NONE]->() DELETE p"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.k"
+        rows: ["n3"]
+
   - name: "A write whose returned rows fail as they are read"
     description: "A statement that writes and returns a row that fails as the statement runs keeps nothing it wrote or deleted. On Oracle a compiled write's block returned its rows by a cursor whose query ran only as the host read it, after the block's writes were done, and so kept them (liberation-data/drivine-cypher-spec#292)."
     steps:
