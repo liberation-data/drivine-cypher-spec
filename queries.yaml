@@ -9758,6 +9758,64 @@ cases:
         cypher: "WITH 1 AS label CALL { CALL db.labels() YIELD label RETURN count(label) AS n } RETURN label, n"
         rows: [[1, 4]]
 
+  - name: "labels() and type() of null, and of a value of any kind"
+    description: "labels() and type() of null give null, as of a node or a relationship an OPTIONAL MATCH didn't find. Of an item of a list written that holds a node or a relationship among values of other kinds, which Neo4j types as any value, they read the row's value: a node's labels, a relationship's type, null for null, and for any other kind a failure of the statement, which only reads, as Neo4j fails it (\"Invalid input for function 'labels()': Expected a Node, got: Long(1)\"). A value of a kind known as the statement compiles is refused, as Neo4j refuses it when it plans the statement. The SQL stores refused each of these (liberation-data/drivine-cypher-spec#772)."
+    steps:
+      - cypher: "OPTIONAL MATCH (n:Nowhere) RETURN [labels(n), labels(null)]"
+        rows: [[null, null]]
+      - cypher: "MATCH (p:Person {name: 'Hugo'}) OPTIONAL MATCH (p)-[r:NOWHERE]->() RETURN [type(r), type(null)]"
+        rows: [[null, null]]
+      - cypher: "MATCH (p:Person {name: 'Keanu'}) WITH [p, 1] AS list RETURN ['Person' IN labels(list[0]), size(labels(list[0]))]"
+        rows: [[true, 2]]
+      - cypher: "MATCH (:Person {name: 'Laurence'})-[r]->(:Movie) WITH [r, 1] AS list RETURN type(list[0])"
+        rows: ["ACTED_IN"]
+      - cypher: "MATCH (p:Person {name: 'Keanu'}) WITH [p, null] AS list RETURN labels(list[1])"
+        rows: [null]
+      - cypher: "MATCH (p:Person {name: 'Keanu'}) WITH p, [p, 1] AS list WHERE size(labels(list[0])) > 0 RETURN p.name"
+        rows: ["Keanu"]
+      - note: "Of any other kind, the statement fails as the row reads it."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) WITH [p, 1] AS list RETURN labels(list[1])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (:Person {name: 'Laurence'})-[r]->(:Movie) WITH [r, 1] AS list RETURN type(list[1])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Laurence'})-[r]->(:Movie) WITH [r, p] AS list RETURN labels(list[0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Laurence'})-[r]->(:Movie) WITH [r, p] AS list RETURN type(list[1])"
+        error: true
+      - note: "Of a kind known as the statement compiles, it is refused."
+        only: [neo4j, sql]
+        cypher: "RETURN labels(1)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN type(p)"
+        error: true
+      - note: "So is a list written that holds a node, over no rows too."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) WHERE p.name = 'Nobody' RETURN labels([p, 1])"
+        error: true
+      - note: "Neo4j types the value when it plans the statement: one it may type as a node is read as the row has it, an item of a list of two kinds, an entry of a map, head() of a list, a CASE with a node among its values."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN ['Person' IN labels(CASE WHEN true THEN p ELSE 1 END), 'Person' IN labels({k: p}.k), 'Person' IN labels(head([p, 1]))]"
+        rows: [[true, true, true]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Laurence'})-[r]->(:Movie) RETURN type(CASE WHEN true THEN r ELSE p END)"
+        rows: ["ACTED_IN"]
+      - note: "An item of a list of a list and an integer is of any kind too, and fails as the row reads it."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN labels([[p], 1][0])"
+        error: true
+      - note: "One whose type rules a node out is refused, over no rows too: an entry of a map written that is a list, a CASE of a list and an integer."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person) WHERE false RETURN labels({k: [p, 1]}.k)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person) WHERE false RETURN labels(CASE WHEN true THEN [p, 1] ELSE 1 END)"
+        error: true
+
   - name: "Lists and maps that hold a null"
     description: "A list or a map is compared item by item: false where a pair is false, else null where a pair is null, else true."
     steps:

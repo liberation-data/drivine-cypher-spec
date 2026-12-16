@@ -4167,6 +4167,33 @@ abstract class SqlCypherCompiler(
         }
 
         /**
+         * labels() or type() of [subject], where it is no node or relationship the statement binds: null written gives null, as
+         * in Neo4j, and so does a value of any kind that holds a node or a relationship by its [Value.Json.identity] (an item of
+         * a list written, as `[a, 1]`, by an index), whose kind only the row tells. Neo4j reads such a value as the row has it:
+         * the node's labels or the relationship's type by its id under [key], read by [read], null for null, and for any other
+         * kind a failure of the statement, in a statement that only reads too ("Invalid input for function 'labels()': Expected a
+         * Node, got: Long(1)"), which [other] begins. Neo4j's rule is its type when it plans the statement: it takes a value it
+         * types as any value, or as a choice of kinds a node is among, and refuses one whose type rules a node out, whatever the
+         * row holds (drivine-cypher-spec#772). So is it refused here: a value of no identity, and one of a kind the statement makes
+         * ([Value.Json.known]) or a list; one Neo4j's type rules a node or a relationship out of otherwise (`a {x: a}`, `{k: [a,
+         * 1]}.k`, `CASE WHEN … THEN [a, 1] ELSE 1 END`, through a `WITH` too) is refused once the statement compiles, by its planned
+         * type (see VariableKinds' `entity`). So is one read after a `DELETE` ([deleted]), whose node or relationship the id may no
+         * longer read: null there, where Neo4j fails labels() of a node deleted (drivine4j#420) and gives the type of a
+         * relationship it found (drivine4j#970).
+         */
+        private fun entityRead(function: Expression.Function, subject: Value, key: String, other: String, read: (String) -> String): Value.Json? {
+            if ((function.arguments.single() as? Expression.Literal)?.let { it.value == null } == true) return Value.Json("NULL")
+            val identity = (subject as? Value.Json)?.takeIf { it.known == null && !it.list }?.identity ?: return null
+            if (deleted) unsupported("labels() or type() of a value of any kind, read after a DELETE,")
+            return Value.Json(
+                shared(identity) { (i) ->
+                    "CASE WHEN ${isJsonNull(i)} THEN NULL WHEN ${typeOf(i)} = 'object' AND ${propertyOf(i, key)} IS NOT NULL " +
+                        "THEN ${read(idOf(i, key))} ELSE ${failed(failureOf(other, entityNoun(i), i))} END"
+                },
+            )
+        }
+
+        /**
          * The endpoint of [relationship] whose id is [id], as startNode() and endNode() read it. Once the statement has deleted
          * the relationship, its row, and with it the endpoint's id, is gone, and Neo4j gives a node of no identity, whether the
          * statement made the relationship or found it, and whether or not it deleted the node too: `id()` -1, no labels, no
@@ -7410,6 +7437,11 @@ abstract class SqlCypherCompiler(
             val named = "${kindNoun(subject)} || ' by a ' || CASE WHEN $fraction THEN 'number with a fraction' ELSE ${kindNoun(key)} END"
             return "CASE WHEN ${indexTest(subject, key)} THEN ${failed(failureOf(INDEX_OF_KIND, named, subject))} ELSE $read END"
         }
+
+        /** [kindNoun] of [json], or `node` or `relationship` where it holds one by its identity ([identityOf]). */
+        private fun entityNoun(json: String): String =
+            "CASE WHEN ${typeOf(json)} = 'object' AND ${propertyOf(json, " node")} IS NOT NULL THEN 'node' " +
+                "WHEN ${typeOf(json)} = 'object' AND ${propertyOf(json, " relationship")} IS NOT NULL THEN 'relationship' ELSE ${kindNoun(json)} END"
 
         /**
          * The kind of the JSON [json], a SQL text, as a message names it: a list, a map, a temporal value, a text, a number or a
@@ -11575,8 +11607,15 @@ abstract class SqlCypherCompiler(
                     is Value.Relationship -> json(subject).let { if (subject.deletable) Value.Json(readOfDeleted(subject, it.sql)) else it }
                     else -> subject.also { requireKind(it, Value.Known.MAP) { kind -> "properties() takes a node, a relationship or a map, not $kind, as in Neo4j." } }
                 }
-                "labels" -> (one() as? Value.Node)?.let { Value.Json(readOfDeleted(it, it.labels)) } ?: throw CompilerException("labels() takes a node.")
-                "type" -> (one() as? Value.Relationship)?.let { Value.Json(scalar(typeOf(it)), text = true) } ?: throw CompilerException("type() takes a relationship.")
+                "labels" -> when (val subject = one()) {
+                    is Value.Node -> Value.Json(readOfDeleted(subject, subject.labels))
+                    else -> entityRead(function, subject, " node", LABELS_OF_OTHER) { id -> nodeOf(id).labels } ?: throw CompilerException("labels() takes a node.")
+                }
+                "type" -> when (val subject = one()) {
+                    is Value.Relationship -> Value.Json(scalar(typeOf(subject)), text = true)
+                    else -> entityRead(function, subject, " relationship", TYPE_OF_OTHER) { id -> scalar("(SELECT e.type FROM $edges e WHERE e.eid = $id)") }
+                        ?.copy(text = true) ?: throw CompilerException("type() takes a relationship.")
+                }
                 // The relationship's source node (startNode) or destination node (endNode), read from the node table by the id the
                 // relationship row holds: a null relationship's endpoint names no node, which is null, as in Neo4j. One the
                 // statement deleted is a node of no identity ([endpointOf]).
@@ -12873,6 +12912,12 @@ abstract class SqlCypherCompiler(
 
         /** What a list read by a text fails with, before its kind: see mapEntry. */
         const val TEXT_INDEX_OF_LIST = "A list is indexed by an integer, as in Neo4j, not a"
+
+        /** Why labels() fails of a value of any kind that is no node, as Neo4j fails it as the row reads it: see entityRead. */
+        const val LABELS_OF_OTHER = "labels() takes a node, as in Neo4j, not a"
+
+        /** Why type() fails of a value of any kind that is no relationship, as Neo4j fails it as the row reads it: see entityRead. */
+        const val TYPE_OF_OTHER = "type() takes a relationship, as in Neo4j, not a"
 
         /** Why a node's or a relationship's property read by a text key is refused, as Neo4j refuses it when it plans the statement: see indexOfKind. */
         const val TEXT_KEY_OF_PROPERTY =
