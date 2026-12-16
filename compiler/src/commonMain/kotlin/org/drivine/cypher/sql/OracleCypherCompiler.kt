@@ -1389,6 +1389,22 @@ class OracleCypherCompiler(
     override fun firstRow(value: String, first: String) = "MIN($value) KEEP (DENSE_RANK FIRST ORDER BY $first)"
 
     /**
+     * A group's first row's kind, where a `DISTINCT` or a group finds `1` and `1.0` equal, as Neo4j keeps it: a number is the
+     * `NUMBER` of the first row where that one is an integer, else the double, both of its keys ([numberItem] by [first]), not
+     * the least `NUMBER` of the group, by which any integer of it won (drivine-cypher-spec#721). No JSON is aggregated, as
+     * [groupedItem] aggregates none. A value whose keys aren't read cheaply ([carriesNumberKeys]) is its JSON, its key.
+     */
+    override val keepsFirstOfKind = true
+
+    override fun firstOfKind(json: String, first: String) = if (!carriesNumberKeys(json)) json else numberItem(json, first).second
+
+    /**
+     * A list or a map the statement makes is its group's first row's, as a numbered `DISTINCT` read one (#587): Oracle's JSON
+     * `MIN` finds `[1]` and `[1.0]` equal, so the least JSON, [groupedContainerItem], kept either.
+     */
+    override fun firstOfKindContainer(json: String, first: String) = firstRow(json, first)
+
+    /**
      * The keys a `UNION` or `collect(DISTINCT …)` keeps the JSON [item] once by, and what it gives of each group, by the place
      * [first]: where it may be a number ([number]), its [numberItem], as a group keys and works one out; where it is a list or a
      * map ([container]), its [containerKeys]; where it may be either, a value of a kind the statement does not know, each where

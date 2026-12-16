@@ -1,6 +1,7 @@
 package org.drivine.cypher
 
 import org.drivine.cypher.sql.OracleCypherCompiler
+import org.drivine.cypher.sql.OracleRowsNumbered
 import org.junit.jupiter.api.Test
 import kotlin.test.assertTrue
 
@@ -22,6 +23,18 @@ class OracleGroupedDistinctTest {
             val from = (head..at).first { lines[it].indexOfFirst { c -> c != ' ' } == indent && lines[it].trim().startsWith("FROM ") }
             lines.subList(head, from).joinToString("\n") to groupBy
         }
+    }
+
+    /**
+     * That [sql]'s rows are numbered as they come, by `ROWNUM` in a `WITH *` of their own, every `KEEP` orders by that number,
+     * and no `GROUP BY` holds it (drivine-cypher-spec#721); the `WITH *`'s alias.
+     */
+    private fun assertRowsNumberedAsTheyCome(sql: String): String {
+        val numbered = OracleRowsNumbered.numbered(sql)
+        assertTrue(numbered != null && numbered.numbering == "ROWNUM", sql)
+        assertTrue(OracleRowsNumbered.keepsOnlyBy(sql, OracleRowsNumbered.number(numbered!!.column)), sql)
+        for ((_, groupBy) in grouped(sql)) assertTrue(numbered.column !in groupBy, sql)
+        return numbered.column.substringBefore('.')
     }
 
     @Test
@@ -53,7 +66,10 @@ class OracleGroupedDistinctTest {
     @Test
     fun `a DISTINCT of values that may be numbers is a GROUP BY where it may be`() {
         val sql = compiler.compile("MATCH (n:K) RETURN DISTINCT n.k, n.j ORDER BY n.k").sql
-        assertTrue("GROUP BY " in sql && "ROWNUM" !in sql && "ROW_NUMBER" !in sql, sql)
+        assertTrue("GROUP BY " in sql && "ROW_NUMBER" !in sql, sql)
+        // Its rows numbered as they come, in a WITH * of their own, each key read of its group's first row by that number
+        // (drivine-cypher-spec#721), which no GROUP BY holds.
+        assertRowsNumberedAsTheyCome(sql)
         // An order term over an aggregate worked out first: numbered and grouped, the term read of the first row.
         val numbered = compiler.compile("MATCH (me:Person)--(you:Person) RETURN DISTINCT me.born + you.born AS s ORDER BY me.born + you.born + count(*)").sql
         assertTrue(Regex("""MIN\((q\d+)\.s1\) KEEP \(DENSE_RANK FIRST ORDER BY \1\.rn\) AS s1""").containsMatchIn(numbered), numbered)
@@ -65,9 +81,12 @@ class OracleGroupedDistinctTest {
         // (ORA-00979): its rows are numbered and grouped, as a group's item holding one is worked out first (heldFirst).
         val held = compiler.compile("MATCH (n:K) RETURN DISTINCT n.k, \$p AS x", mapOf("p" to 1)).sql
         for ((_, groupBy) in grouped(held)) assertTrue("\$_cy_p" !in groupBy, held)
-        // A property whose name holds SELECT is read by its path, no subquery: a GROUP BY of its items, its rows numbered none.
+        // A property whose name holds SELECT is read by its path, no subquery: a GROUP BY of its items, its rows not numbered
+        // and grouped as the parameter's are, but numbered as they come, each key read of its group's first row by that number,
+        // as any GROUP BY of a value that may be a number reads it (drivine-cypher-spec#721).
         val word = compiler.compile("MATCH (n:K) RETURN DISTINCT n.selected").sql
-        assertTrue("ROWNUM" !in word && "ROW_NUMBER" !in word && "SELECT DISTINCT" !in word, word)
+        assertTrue("ROW_NUMBER" !in word && "SELECT DISTINCT" !in word && "GROUP BY " in word, word)
+        assertRowsNumberedAsTheyCome(word)
     }
 
     @Test
@@ -83,7 +102,9 @@ class OracleGroupedDistinctTest {
     fun `a variable an aggregating item reads beside its aggregates is a key as it is, beside its value's keys`() {
         // `k + count(*)` reads k as it is, not as the item k is worked out of its group: so its column is a key too.
         val sql = compiler.compile("MATCH (n:K) WITH n.k AS k RETURN k, k + count(*) AS t").sql
+        // The rows numbered first (drivine-cypher-spec#721), the carried columns are read through their WITH *.
+        val w = assertRowsNumberedAsTheyCome(sql)
         val groupBy = sql.lines().single { it.trim().startsWith("GROUP BY ") }.trim()
-        assertTrue(groupBy.startsWith("GROUP BY CASE WHEN w3.c1k1 IS NULL THEN w3.c1 END, w3.c1k1, ") && groupBy.endsWith(", w3.c1"), sql)
+        assertTrue(groupBy.startsWith("GROUP BY CASE WHEN $w.c1k1 IS NULL THEN $w.c1 END, $w.c1k1, ") && groupBy.endsWith(", $w.c1"), sql)
     }
 }

@@ -1,6 +1,7 @@
 package org.drivine.cypher
 
 import org.drivine.cypher.sql.OracleCypherCompiler
+import org.drivine.cypher.sql.OracleRowsNumbered
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
@@ -31,6 +32,13 @@ class OracleUnnamedKeyedLabelsTest {
      */
     private fun testedByIndex(sql: String, alias: String, label: String = "Person") =
         Regex("""(WHERE|\n\s+AND) ${Regex.escape(byIndex(alias, label))}""").containsMatchIn(sql)
+
+    /** The query that finds [sql]'s rows: from its first node's table to the close of the query, its joins and conditions. */
+    private fun match(sql: String): String {
+        val from = sql.indexOf("FROM g_node n1\n")
+        assertTrue(from >= 0, sql)
+        return sql.substring(from, Regex("""\n *\) p\d+\n""").find(sql, from)!!.range.first)
+    }
 
     /** [unnamed] compiles as [named] does, and its unnamed node, [alias], is tested for its labels by their text. */
     private fun keyedAsNamed(unnamed: String, named: String, alias: String) {
@@ -74,8 +82,10 @@ class OracleUnnamedKeyedLabelsTest {
             "MATCH (p:Person {id: \$id})-[:FOLLOWS]->(m:Person)-[:FOLLOWS]->(x:Person) RETURN count(*)", "n2",
         )
         // An unnamed node beside the keyed one left every node past it found through the index over labels too, named or not:
-        // an org's top topics took 391 s on Oracle. Each of the bench's walks from a keyed node, as it runs them, compiles as it
-        // would with every node named, and tests every node past the keyed one by its text.
+        // an org's top topics took 391 s on Oracle. Each of the bench's walks from a keyed node, as it runs them, finds its rows
+        // as it would with every node named, and tests every node past the keyed one by its text. Its group's rows are numbered
+        // first in a WITH * of their own, which carries a named node and no unnamed one, so only the match is the same text
+        // (drivine-cypher-spec#721); the key, which may be a number, is read of its group's first row by that number.
         val indexed = setOf("Org" to "id", "Repo" to "id", "Issue" to "id", "Topic" to "id", "Person" to "id")
         fun bench(cypher: String) = OracleCypherCompiler("g", indexedProperties = indexed).compile(cypher, mapOf("id" to "k1")).sql
         for ((walk, named, past) in listOf(
@@ -96,8 +106,10 @@ class OracleUnnamedKeyedLabelsTest {
             ),
         )) {
             val sql = bench(walk)
-            assertEquals(bench(named.fold(walk) { cypher, (from, to) -> cypher.replace(from, to) }), sql, walk)
+            assertEquals(match(bench(named.fold(walk) { cypher, (from, to) -> cypher.replace(from, to) })), match(sql), walk)
             for ((alias, label) in past) assertTrue(byText(alias, label) in sql && !testedByIndex(sql, alias, label), sql)
+            val numbered = OracleRowsNumbered.numbered(sql)
+            assertTrue(numbered != null && OracleRowsNumbered.keepsOnlyBy(sql, OracleRowsNumbered.number(numbered.column)), sql)
         }
     }
 
