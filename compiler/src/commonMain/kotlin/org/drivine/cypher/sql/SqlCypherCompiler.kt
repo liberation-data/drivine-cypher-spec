@@ -6222,7 +6222,8 @@ abstract class SqlCypherCompiler(
             }
             // Named as no variable is, unless quoted so.
             val names = arguments.associateWith { "#case${++counter}" }
-            val with = Projection(false, true, names.map { (argument, name) -> Projection.Item(argument, name) }, emptyList(), null, null)
+            // Each UUID made first is carried too, as the star gives none: `toUpper(randomUUID())` beside a CASE worked out first was refused (drivine-cypher-spec#768).
+            val with = Projection(false, true, madeCarried(select) + names.map { (argument, name) -> Projection.Item(argument, name) }, emptyList(), null, null)
             fun cased(expression: Expression) = replaced(expression) { names[it]?.let(Expression::Variable) }
             val kept = projection.copy(
                 star = false,
@@ -6514,7 +6515,8 @@ abstract class SqlCypherCompiler(
             // Named as no variable is, unless quoted so.
             val names = arguments.associateWith { "#shared${++counter}" }
             names.forEach { (argument, name) -> sharedArguments[name] = argument }
-            val with = Projection(false, true, names.map { (argument, name) -> Projection.Item(argument, name) }, emptyList(), null, null)
+            // Each UUID made first is carried too, as the star gives none: `toUpper(randomUUID())` beside an argument worked out first was refused (drivine-cypher-spec#768).
+            val with = Projection(false, true, madeCarried(select) + names.map { (argument, name) -> Projection.Item(argument, name) }, emptyList(), null, null)
             fun shared(expression: Expression) = replaced(expression) { term ->
                 if (isAggregate(term) && term is Expression.Function) term.copy(arguments = term.arguments.map { names[it]?.let(Expression::Variable) ?: it }) else null
             }
@@ -6636,7 +6638,8 @@ abstract class SqlCypherCompiler(
             // items read none of each other; the projection, compiled again, reads it and works the term out over its column.
             // Worked out in the term, it would be made again, and the rows sorted by a value none of them is given.
             if (made.isNotEmpty()) {
-                val with = Projection(false, true, made.map { (name, column) -> Projection.Item(named.getValue(name), column) }, emptyList(), null, null)
+                // Each other UUID made first is carried too, as the star gives none (drivine-cypher-spec#768).
+                val with = Projection(false, true, madeCarried(select) + made.map { (name, column) -> Projection.Item(named.getValue(name), column) }, emptyList(), null, null)
                 // A term that is such an item as written is sorted by that item, by its name, as `project` sorts it: the item now reads
                 // its column, which the term, written out again, would work out again.
                 val kept = projection.copy(
@@ -6654,7 +6657,8 @@ abstract class SqlCypherCompiler(
             val worked = terms.map { (term, read) -> Projection.Item(read, names.getValue(term)) } +
                 parts.filter { it !in whole }.map { Projection.Item(it, columns.getValue(it)) }
             fun overColumns(term: Expression) = replaced(term) { e -> columns[e]?.let(Expression::Variable) ?: e.takeIf { strictOperands(it) == null } }
-            val with = Projection(false, true, worked, emptyList(), null, null)
+            // Each UUID made first is carried too, as the star gives none: `toUpper(randomUUID())` beside a term worked out first was refused (drivine-cypher-spec#768).
+            val with = Projection(false, true, madeCarried(select) + worked, emptyList(), null, null)
             val kept = projection.copy(
                 star = false,
                 items = items,
