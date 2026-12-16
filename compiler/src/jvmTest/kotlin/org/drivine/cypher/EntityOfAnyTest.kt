@@ -1,0 +1,69 @@
+package org.drivine.cypher
+
+import org.drivine.cypher.sql.OracleCypherCompiler
+import org.drivine.cypher.sql.PostgresCypherCompiler
+import org.drivine.cypher.sql.SqliteCypherCompiler
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+
+/**
+ * labels() and type() of null and of a value of any kind, and a property of a variable in parentheses written, as Neo4j
+ * gives them (drivine-cypher-spec#772). The answers are Neo4j's, measured.
+ */
+class EntityOfAnyTest {
+    /** What [cypher] gives over `(:P {k: 'a'})-[:K]->(:P {k: 'b'})`. */
+    private fun run(cypher: String): String = SqliteStore().use { store ->
+        store.run("CREATE (:P {k: 'a'})-[:K]->(:P {k: 'b'})")
+        store.run(cypher)
+    }
+
+    @Test
+    fun `labels() and type() of null are null`() {
+        assertEquals("[[null,null]]", run("OPTIONAL MATCH (n:Nope) RETURN [labels(n), labels(null)]"))
+        assertEquals("[[null,null]]", run("MATCH (a:P {k: 'a'}) OPTIONAL MATCH (a)-[r:NOT_THERE]->() RETURN [type(r), type(null)]"))
+    }
+
+    @Test
+    fun `labels() and type() of an item of a list of any kind read the row's node or relationship`() {
+        assertEquals("[[\"P\"]]", run("MATCH (a:P {k: 'a'}) WITH [a, 1] AS list RETURN labels(list[0])"))
+        assertEquals("[\"K\"]", run("MATCH (a:P {k: 'a'})-[r]->() WITH [r, 1] AS list RETURN type(list[0])"))
+        assertEquals("[null]", run("MATCH (a:P {k: 'a'}) WITH [a, null] AS list RETURN labels(list[1])"))
+        assertEquals("[1]", run("MATCH (a:P {k: 'a'}) WITH [a, 1] AS list WHERE size(labels(list[0])) > 0 RETURN 1"))
+    }
+
+    @Test
+    fun `labels() and type() of an item of any other kind fail the statement, which only reads, as Neo4j fails it`() {
+        for ((cypher, message) in listOf(
+            "MATCH (a:P {k: 'a'}) WITH [a, 1] AS list RETURN labels(list[1])" to "labels() takes a node, as in Neo4j, not a number",
+            "MATCH (a:P {k: 'a'})-[r]->() WITH [r, 1] AS list RETURN type(list[1])" to "type() takes a relationship, as in Neo4j, not a number",
+            "MATCH (a:P {k: 'a'})-[r]->() WITH [r, a] AS list RETURN labels(list[0])" to "labels() takes a node, as in Neo4j, not a relationship",
+            "MATCH (a:P {k: 'a'})-[r]->() WITH [r, a] AS list RETURN type(list[1])" to "type() takes a relationship, as in Neo4j, not a node",
+            "MATCH (a:P {k: 'a'}) WITH [a, 'x'] AS list RETURN labels(list[1])" to "labels() takes a node, as in Neo4j, not a text",
+        )) assertContains(run(cypher), message, message = cypher)
+    }
+
+    @Test
+    fun `labels() and type() of a kind known as the statement compiles are refused, as Neo4j refuses them when it plans the statement`() {
+        assertEquals("fails: labels() takes a node.", run("RETURN labels(1)"))
+        assertEquals("fails: type() takes a relationship.", run("RETURN type(1)"))
+        assertEquals("fails: type() takes a relationship.", run("MATCH (a:P {k: 'a'}) RETURN type(a)"))
+        assertEquals("fails: labels() takes a node.", run("MATCH (a:P {k: 'a'}) RETURN labels(a.k)"))
+    }
+
+    @Test
+    fun `each store reads a node's labels and a relationship's type by the id an item of any kind holds`() {
+        for (compiler in listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g"))) {
+            assertContains(compiler.compile("MATCH (a:P) WITH [a, 1] AS list RETURN labels(list[0])").sql, "labels() takes a node, as in Neo4j, not a", message = compiler::class.simpleName)
+            assertContains(compiler.compile("MATCH ()-[r]->() WITH [r, 1] AS list RETURN type(list[0])").sql, "type() takes a relationship, as in Neo4j, not a", message = compiler::class.simpleName)
+        }
+    }
+
+    @Test
+    fun `a property of a variable in parentheses is set and removed`() {
+        assertEquals("[\"neo4j\"]", run("MATCH (n:P {k: 'a'}) SET (n).name = 'neo4j' RETURN n.name"))
+        assertEquals("[\"neo4j\"]", run("MATCH ()-[r:K]->() SET (r).name = 'neo4j' RETURN r.name"))
+        assertEquals("[[\"x\",null]]", run("MATCH (n:P {k: 'a'}) SET ((n)).name = 'x' REMOVE (n).k RETURN [n.name, n.k]"))
+        assertEquals("fails: A write to a property of anything but a variable is Cypher, and is not compiled to SQL yet.", run("MATCH (n:P {k: 'a'}) SET (n.k).name = 'x'"))
+    }
+}

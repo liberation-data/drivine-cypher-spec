@@ -662,6 +662,21 @@ cases:
         cypher: "MATCH (a:CyWrite {k: 'a'}) CREATE (b:CyWrite {x: 1}) DELETE b RETURN [properties(b), keys(b)]"
         rows: [[{}, []]]
 
+  - name: "A property of a variable in parentheses, set or removed"
+    description: "SET (n).name = … and REMOVE (n).name write the property of the variable in parentheses, as of n.name, as Neo4j writes it. The SQL stores refused them as a write to a property of anything but a variable (liberation-data/drivine-cypher-spec#772)."
+    steps:
+      - cypher: "CREATE (:CyWrite {k: 'p'})-[:K]->(:CyWrite {k: 'q'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {k: 'p'}) SET (n).name = 'neo4j' RETURN n.name"
+        rows: ["neo4j"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite {k: 'p'})-[r:K]->() SET (r).name = 'neo4j' RETURN r.name"
+        rows: ["neo4j"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite {k: 'p'}) REMOVE (n).name RETURN n.name"
+        rows: [null]
+      - cypher: "MATCH (n:CyWrite) DETACH DELETE n"
+
   - name: "The endpoints of a relationship the statement deleted"
     description: "Neo4j gives startNode() and endNode() of a relationship the statement deleted as a node with no identity, whether it made the relationship or found it, and whether or not the node was deleted too. That node has id() -1, no labels and no properties, is not null, is equal to itself and to another such node (nodes are equal by their id) but to no node in the store, and a MATCH from it finds nothing. The row is kept. The SQL stores gave null. This reproduces Neo4j on purpose (liberation-data/drivine-cypher-spec#765)."
     steps:
