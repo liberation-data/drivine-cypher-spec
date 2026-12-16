@@ -59,6 +59,33 @@ class EntityOfAnyTest {
         assertEquals("fails: labels() takes a node.", run("MATCH (a:P) WHERE false WITH a, collect([a, 1]) AS l RETURN labels(l)"))
         assertEquals("fails: labels() takes a node.", run("MATCH (a:P) WHERE false RETURN labels([[a, 1], [a]][0])"))
         assertEquals("fails: type() takes a relationship.", run("MATCH ()-[r]->() WHERE false WITH r, collect([r, 1]) AS l RETURN type(head(l))"))
+        // So is any value whose type, as Neo4j plans it, rules a node out: a list in an entry of a map written, a CASE of a list
+        // and an integer ("Integer or List<T>"), head() of a list of lists. Each answered, or failed only as a row read it.
+        assertEquals("fails: labels() takes a node.", run("MATCH (a:P) WHERE false RETURN labels({k: [a, 1]}.k)"))
+        assertEquals("fails: labels() takes a node.", run("MATCH (a:P) WHERE false RETURN labels(CASE WHEN true THEN [a, 1] ELSE 1 END)"))
+        assertEquals("fails: labels() takes a node.", run("MATCH (a:P) WHERE false RETURN labels(head(collect([a, 1])))"))
+        assertEquals("fails: labels() takes a node.", run("MATCH (a:P) WHERE false RETURN labels(collect([a, 1]))"))
+        assertEquals("fails: type() takes a relationship.", run("MATCH ()-[r]->() WHERE false RETURN type({k: {x: r}}.k)"))
+    }
+
+    @Test
+    fun `labels() and type() of a value Neo4j may type as a node read the row, as Neo4j reads it`() {
+        for (cypher in listOf(
+            "MATCH (a:P {k: 'a'}) RETURN labels([a, 1][0])",
+            "MATCH (a:P {k: 'a'}) RETURN labels(CASE WHEN true THEN a ELSE 1 END)",
+            "MATCH (a:P {k: 'a'}) RETURN labels({k: a}.k)",
+            "MATCH (a:P {k: 'a'}) WITH {k: a} AS m RETURN labels(m.k)",
+            "MATCH (a:P {k: 'a'}) RETURN labels(head([a, 1]))",
+            "MATCH (a:P {k: 'a'}) RETURN labels(last([1, a]))",
+            "MATCH (a:P {k: 'a'}) RETURN labels([a, 1][0..1][0])",
+            "MATCH (a:P {k: 'a'}) WITH collect([a, 1]) AS ls RETURN labels(ls[0][0])",
+            "MATCH (a:P {k: 'a'}) CALL { WITH a RETURN [a, 1] AS l } RETURN labels(l[0])",
+            "MATCH (a:P {k: 'a'}) WITH collect(a) AS l RETURN labels(l[0])",
+            "MATCH (a:P {k: 'a'}), (b:P {k: 'b'}) RETURN labels([a, b][0])",
+        )) assertEquals("[[\"P\"]]", run(cypher), cypher)
+        assertEquals("[\"K\"]", run("MATCH (a:P {k: 'a'})-[r]->() RETURN type(CASE WHEN true THEN r ELSE a END)"))
+        assertContains(run("MATCH (a:P {k: 'a'}) RETURN labels([[a], 1][0])"), "labels() takes a node, as in Neo4j, not a list")
+        assertEquals("[]", run("MATCH (a:P {k: 'a'}) RETURN labels([a, 1][1]) LIMIT 0"))
     }
 
     @Test

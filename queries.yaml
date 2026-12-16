@@ -9797,6 +9797,24 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (p:Person {name: 'Keanu'}) WHERE p.name = 'Nobody' RETURN labels([p, 1])"
         error: true
+      - note: "Neo4j types the value when it plans the statement: one it may type as a node is read as the row has it, an item of a list of two kinds, an entry of a map, head() of a list, a CASE with a node among its values."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN ['Person' IN labels(CASE WHEN true THEN p ELSE 1 END), 'Person' IN labels({k: p}.k), 'Person' IN labels(head([p, 1]))]"
+        rows: [[true, true, true]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Laurence'})-[r]->(:Movie) RETURN type(CASE WHEN true THEN r ELSE p END)"
+        rows: ["ACTED_IN"]
+      - note: "An item of a list of a list and an integer is of any kind too, and fails as the row reads it."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN labels([[p], 1][0])"
+        error: true
+      - note: "One whose type rules a node out is refused, over no rows too: an entry of a map written that is a list, a CASE of a list and an integer."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person) WHERE false RETURN labels({k: [p, 1]}.k)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:Person) WHERE false RETURN labels(CASE WHEN true THEN [p, 1] ELSE 1 END)"
+        error: true
 
   - name: "Lists and maps that hold a null"
     description: "A list or a map is compared item by item: false where a pair is false, else null where a pair is null, else true."
