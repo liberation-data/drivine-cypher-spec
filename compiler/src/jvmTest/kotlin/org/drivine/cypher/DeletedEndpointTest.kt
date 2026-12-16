@@ -34,6 +34,10 @@ class DeletedEndpointTest {
             "MATCH (a:A {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH a, startNode(r) AS s SET s.k = 'x' RETURN [s IS NULL, id(s), labels(s), keys(s), properties(s), s.k, s = a]" to "[[false,-1,[],[],{},null,false]]",
             "MATCH (a:A {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH startNode(r) AS s SET s += {k: 'y'} RETURN properties(s)" to "[{}]",
             "MATCH (a:A {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH startNode(r) AS s REMOVE s.k RETURN s.k" to "[null]",
+            // Past a second write, in a CALL { … } that writes, and unwound after the write.
+            "MATCH (a:A {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH startNode(r) AS s SET s.k = 'x' WITH s SET s.j = 1 RETURN [id(s), labels(s), s.k]" to "[[-1,[],null]]",
+            "MATCH (a:A {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH startNode(r) AS s CALL { WITH s SET s.k = 'z' } RETURN [id(s), labels(s), s.k]" to "[[-1,[],null]]",
+            "MATCH (a:A {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH startNode(r) AS s SET s.k = 'x' WITH s UNWIND [1, 2] AS i RETURN [i, id(s)]" to "[[1,-1], [2,-1]]",
             // Carried by a WITH, the node is read from the row by its id, -1, which names no node.
             "MATCH (a:A {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH startNode(r) AS s, a RETURN [s IS NULL, id(s), labels(s), properties(s), s.k, s = a]" to "[[false,-1,[],{},null,false]]",
             "MATCH (a:A {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH startNode(r) AS s SET s.k = 'x' RETURN s" to "[{}]",
@@ -43,6 +47,15 @@ class DeletedEndpointTest {
             "[[-1,[],{},null]] leaving [\"a\", \"b\", null]",
             run("MATCH (a:A {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH a, startNode(r) AS s CREATE (:B) RETURN [id(s), labels(s), properties(s), s.k]"),
         )
+    }
+
+    @Test
+    fun `a label set on a deleted relationship's endpoint sets nothing, where Neo4j fails`() {
+        SqliteStore().use { store ->
+            store.run("CREATE (:A {k: 'a'})-[:K]->(:A {k: 'b'})")
+            assertEquals("[[]]", store.run("MATCH (a:A {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH startNode(r) AS s SET s:L RETURN labels(s)"))
+            assertEquals("[0]", store.run("MATCH (n:L) RETURN count(n)"))
+        }
     }
 
     @Test
