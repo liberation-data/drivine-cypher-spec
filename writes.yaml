@@ -663,7 +663,7 @@ cases:
         rows: [[{}, []]]
 
   - name: "The endpoints of a relationship the statement deleted"
-    description: "Neo4j gives startNode() and endNode() of a relationship the statement deleted as a node with no identity, whether it made the relationship or found it, and whether or not the node was deleted too. That node has id() -1, no labels and no properties, is not null, is equal to itself and to no other node, and a MATCH from it finds nothing. The row is kept. The SQL stores gave null. This reproduces Neo4j on purpose (liberation-data/drivine-cypher-spec#765)."
+    description: "Neo4j gives startNode() and endNode() of a relationship the statement deleted as a node with no identity, whether it made the relationship or found it, and whether or not the node was deleted too. That node has id() -1, no labels and no properties, is not null, is equal to itself and to another such node (nodes are equal by their id) but to no node in the store, and a MATCH from it finds nothing. The row is kept. The SQL stores gave null. This reproduces Neo4j on purpose (liberation-data/drivine-cypher-spec#765)."
     steps:
       - cypher: "CREATE (:CyWrite {k: 'a'})-[:K]->(:CyWrite {k: 'b'})"
       - note: "A relationship the statement made."
