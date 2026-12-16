@@ -7847,6 +7847,10 @@ cases:
         note: "A group of a number keyed by a UUID made for each of its rows too, each row a group of its own (Postgres refused it: drivine-cypher-spec#767)"
         only: [neo4j, sql]
         rows: [[2, 30], [1, 40]]
+      - cypher: "MATCH (a:CyWrite683) WITH a.n AS k, toUpper(randomUUID()) AS id, count(datetime('2024-03-15T09:00:00Z') + duration({minutes: a.w})) AS c, sum(a.w) AS s WITH k, count(DISTINCT id) AS d, sum(c) AS n, sum(s) AS t RETURN d, n, t ORDER BY t"
+        note: "Beside an aggregate's argument worked out first, a group keyed by a UUID made for each of its rows too, each row a group of its own (refused: drivine-cypher-spec#768)"
+        only: [neo4j, sql]
+        rows: [[2, 2, 30], [1, 1, 40]]
       - cypher: "MATCH (a:CyWrite683) WITH a.l AS k, count(*) AS c, sum(a.w) AS s, min(a.w) AS mn, max(a.w) AS mx RETURN c, s, mn, mx ORDER BY s"
         note: "A group of a list (Oracle keeps [the float 2^60] apart from [2^60]: drivine-cypher-spec#684)"
         only: [neo4j, postgres, sqlite]
