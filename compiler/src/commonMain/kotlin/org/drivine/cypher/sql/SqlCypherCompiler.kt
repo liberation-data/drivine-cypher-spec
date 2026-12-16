@@ -7751,7 +7751,8 @@ abstract class SqlCypherCompiler(
                         temporals = items.any(::hasTemporals),
                         list = true,
                         itemLists = entities.isNotEmpty() && entities.all(::isList),
-                        texts = items.all(::isText),
+                        // An empty list holds no text, as no list of lists: Neo4j types its items as any (`UNWIND [] AS x`).
+                        texts = items.isNotEmpty() && items.all(::isText),
                     )
                 }
             }

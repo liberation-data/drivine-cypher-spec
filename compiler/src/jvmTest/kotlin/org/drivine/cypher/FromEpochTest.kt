@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test
 import java.time.LocalDate
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -37,7 +38,7 @@ class FromEpochTest {
                 }
             }.size
         }
-        assertEquals(25, checked)
+        assertEquals(26, checked)
     }
 
     @Test
@@ -151,6 +152,26 @@ class FromEpochTest {
             }
         }
         compilers.forEach { compiler -> compiler.compile("UNWIND [] AS x RETURN datetime.fromepochmillis(CASE WHEN x = 1 THEN 'a' ELSE 1 END) AS r", emptyMap()) }
+    }
+
+    @Test
+    fun `Oracle adds the whole days of the seconds apart, as its interval of seconds fails past some ten digits`() {
+        // ORA-01873 on NUMTODSINTERVAL(62167219201, 'SECOND'), measured on Oracle; the days and the seconds under a day are each held.
+        val split = Regex("""NUMTODSINTERVAL\(.+? \+ FLOOR\((sh\d+\.v\d+) / 86400\), 'DAY'\) \+ NUMTODSINTERVAL\(\1 - 86400 \* FLOOR\(\1 / 86400\), 'SECOND'\)""")
+        listOf("RETURN toString(datetime.fromepoch(\$s, 0)) AS r", "RETURN toString(datetime('1970-01-01T00:00Z') + duration({seconds: \$s})) AS r").forEach { cypher ->
+            val sql = OracleCypherCompiler("g").compile(cypher, mapOf("s" to 62167219201L)).sql
+            assertTrue(split.containsMatchIn(sql), "$cypher: $sql")
+            assertFalse(Regex("""NUMTODSINTERVAL\(sh\d+\.v\d+, 'SECOND'\)""").containsMatchIn(sql), "$cypher: $sql")
+        }
+    }
+
+    @Test
+    fun `an item of an empty list is no text as it compiles, as Neo4j types it as any value`() {
+        val cyphers = listOf(
+            "UNWIND [] AS x RETURN datetime.fromepochmillis(x) AS r", "WITH [] AS l UNWIND l AS x RETURN datetime.fromepoch(x, x + 1) AS r",
+        )
+        cyphers.forEach { cypher -> compilers.forEach { compiler -> compiler.compile(cypher, emptyMap()) } }
+        SqliteStore().use { store -> cyphers.forEach { assertEquals(emptyList<String>(), store.rows(it), it) } }
     }
 
     @Test

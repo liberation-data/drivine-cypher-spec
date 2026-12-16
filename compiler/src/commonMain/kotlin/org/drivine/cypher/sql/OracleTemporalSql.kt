@@ -1,5 +1,7 @@
 package org.drivine.cypher.sql
 
+import kotlin.math.abs
+
 /**
  * Oracle's SQL for temporal values: see [TemporalSql]. Oracle reads ISO 8601 text as a JSON value's moment,
  * and has no time of day apart from a day, so a time of day is read on 1970-01-01. Its intervals keep months
@@ -176,8 +178,20 @@ class OracleTemporalSql(
         }
     }
 
-    override fun addTime(timestamp: String, days: String, seconds: String) =
-        "($timestamp + NUMTODSINTERVAL($days, 'DAY') + NUMTODSINTERVAL($seconds, 'SECOND'))"
+    /**
+     * The whole days of the seconds added with [days], and the seconds left, under a day: `NUMTODSINTERVAL` of seconds past some
+     * ten digits fails (ORA-01873), so `datetime.fromepoch(62167219201, 0)` failed (#769). A number written under 10^9 seconds is
+     * given as it is.
+     */
+    override fun addTime(timestamp: String, days: String, seconds: String): String {
+        fun split(s: String) = "($timestamp + NUMTODSINTERVAL($days + FLOOR($s / 86400), 'DAY') + NUMTODSINTERVAL($s - 86400 * FLOOR($s / 86400), 'SECOND'))"
+        val written = seconds.toDoubleOrNull()
+        return when {
+            written != null && abs(written) < 1e9 -> "($timestamp + NUMTODSINTERVAL($days, 'DAY') + NUMTODSINTERVAL($seconds, 'SECOND'))"
+            written != null -> split(seconds)
+            else -> shared(listOf(seconds)) { (s) -> split(s) }
+        }
+    }
 
     /** The months between the calendar months, less one where [to]'s day and time of the month are short of [from]'s. */
     override fun monthsBetween(from: String, to: String) = shared(listOf(from, to)) { (f, t) ->

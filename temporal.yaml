@@ -2269,6 +2269,10 @@ cases:
         only: [neo4j, sql]
         cypher: "RETURN [toString(datetime.fromepoch(62167219201, 123456789)), toString(datetime.fromepoch(253402300799, 999999999))]"
         rows: [["3940-01-02T00:00:01.123456789Z", "9999-12-31T23:59:59.999999999Z"]]
+      - note: "The same instant as a moment moved by a duration of those seconds: Oracle's interval of seconds failed past some ten digits (ORA-01873), so it adds their whole days apart."
+        only: [neo4j, sql]
+        cypher: "RETURN toString(datetime('1970-01-01T00:00Z') + duration({seconds: 62167219201}))"
+        rows: ["3940-01-02T00:00:01Z"]
       - note: "Given as parameters."
         only: [neo4j, sql]
         cypher: "RETURN [toString(datetime.fromepoch($s, $n)), toString(datetime.fromepochmillis($m))]"
@@ -2342,7 +2346,7 @@ cases:
       - note: "Past 9999: Neo4j gives it."
         only: [neo4j]
         cypher: "RETURN toString(datetime.fromepoch(253402300800, 0))"
-        rows: ["+10000-01-01T00:00Z"]
+        rows: ["+10000-01-01T00:00:00Z"]
       - note: "The SQL stores fail on it, as on any moment worked out past 9999 (liberation-data/drivine-cypher-spec#264 works them out)."
         only: [sql]
         cypher: "RETURN toString(datetime.fromepoch(253402300800, 0))"
