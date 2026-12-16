@@ -40,7 +40,8 @@ object HostPercentile {
             percentile.isNumber -> percentile.doubleValue()
             else -> throw Refused("$name() takes a percentile from 0.0 to 1.0, as in Neo4j: ${SqliteCypherValues.write(percentile)}")
         }
-        if (!(p >= 0.0 && p <= 1.0)) throw Refused("$name() takes a percentile from 0.0 to 1.0, as in Neo4j: ${SqliteCypherValues.write(percentile)}")
+        // NaN is no failure: Neo4j casts its places to int, NaN to 0, as Java does, so it picks the first value.
+        if (p < 0.0 || p > 1.0) throw Refused("$name() takes a percentile from 0.0 to 1.0, as in Neo4j: ${SqliteCypherValues.write(percentile)}")
         // sortedWith is stable: values equal as doubles keep the order they came in.
         val sorted = values.sortedWith { a, b -> double(a).compareTo(double(b)) }
         val n = sorted.size

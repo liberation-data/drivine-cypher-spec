@@ -169,7 +169,7 @@ object HostFunctions {
      * a group's values at the percentile, a JSON number, as Neo4j works it out ([HostPercentile]), as JSON text: a value picked
      * as it is, an integer still one, and one interpolated a float. Null where the list holds no value but null. A value that is
      * no number, or a percentile that is null or out of [0, 1] beside a value, fails the statement, as in Neo4j
-     * (liberation-data/drivine-cypher-spec#741, #782).
+     * (liberation-data/drivine-cypher-spec#741, #782); a percentile of NaN picks the first value, as Neo4j does.
      */
     val percentile = HostFunction(SqliteFunctions.PERCENTILE, 3, deterministic = true) { args, _, result ->
         val list = SqliteCypherValues.read(args.text(0))

@@ -34,6 +34,27 @@ class PercentileRefusalTextTest {
         }
     }
 
+    /**
+     * A percentile of NaN, given or written, is taken, as Neo4j takes it, casting its places to `int`, NaN to 0: it was refused
+     * as the statement compiled. Postgres worked a written one out for each row, as an aggregate's argument, and refused it
+     * as one each row works out. One given as a text or a truth value is refused, over no rows too, as Neo4j refuses it.
+     */
+    @Test
+    fun aPercentileOfNaNIsTakenAndOneOfAnotherKindRefused() {
+        for (store in listOf(Store.POSTGRES, Store.ORACLE, Store.SQLITE)) {
+            assertEquals(null, refusal(store, "UNWIND [1, 2, 3] AS x RETURN percentileDisc(x, \$p) AS d, percentileCont(x, \$p) AS c", mapOf("p" to Double.NaN)), "$store")
+            assertEquals(null, refusal(store, "UNWIND [1, 2, 3] AS x RETURN percentileDisc(x, 0.0 / 0.0) AS d, percentileCont(x, 0.0 / 0.0) AS c"), "$store")
+            assertEquals(
+                "percentileDisc() takes a number, not a text, as in Neo4j.",
+                refusal(store, "UNWIND [] AS x RETURN percentileDisc(x, \$t) AS d", mapOf("t" to "0.5")), "$store",
+            )
+            assertEquals(
+                "percentileCont() takes a number, not a truth value, as in Neo4j.",
+                refusal(store, "UNWIND [] AS x RETURN percentileCont(x, \$b) AS c", mapOf("b" to true)), "$store",
+            )
+        }
+    }
+
     /** A negated literal is refused with its sign, where its operand alone was checked: `-2` was named `2`, and `-0.5` let through. */
     @Test
     fun aNegatedPercentileIsRefusedWithItsSign() {

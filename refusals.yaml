@@ -357,6 +357,16 @@ cases:
         error: "percentileDisc() takes a number, not a date, as in Neo4j."
       - cypher: "UNWIND [1, 2] AS x RETURN percentileDisc(x, '0.5') AS d"
         error: "percentileDisc() takes a number, not a text, as in Neo4j."
+      - note: "A percentile given as a text or a truth value too, over no rows as well, as Neo4j refuses it as it plans the statement."
+        cypher: "UNWIND [] AS x RETURN percentileDisc(x, $t) AS d"
+        parameters: {t: "0.5"}
+        error: "percentileDisc() takes a number, not a text, as in Neo4j."
+      - cypher: "UNWIND [1, 2] AS x RETURN percentileCont(x, $b) AS c"
+        parameters: {b: true}
+        error: "percentileCont() takes a number, not a truth value, as in Neo4j."
+      - cypher: "UNWIND [] AS x RETURN percentileDisc(x, $b) AS d"
+        parameters: {b: true}
+        error: "percentileDisc() takes a number, not a truth value, as in Neo4j."
       - cypher: "UNWIND [1, 2, 3, 4] AS x RETURN percentileCont(x, null) AS c"
         error: "percentileCont() takes a percentile from 0.0 to 1.0, not null, as in Neo4j."
       - cypher: "UNWIND [1, 2, 3, 4] AS x RETURN percentileCont(x, x / 10.0) AS c"

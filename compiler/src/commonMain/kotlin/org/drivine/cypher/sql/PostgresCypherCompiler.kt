@@ -365,6 +365,11 @@ class PostgresCypherCompiler(
      */
     override fun percentileDouble(json: String) = "CAST(${number(json)} AS double precision)"
 
+    override fun percentileNaN(double: String) = "$double = 'NaN'::float8"
+
+    /** Each product as IEEE's, where `float8`'s `*` fails one that rounds to 0 ([PercentileSql.interpolatedExactly]). */
+    override fun percentileInterpolated(lo: String, hi: String, i: String) = PercentileSql.interpolatedExactly(lo, hi, i)
+
     override fun percentileSorted(item: String, order: String) = "COALESCE(jsonb_agg($item ORDER BY $order), '[]'::jsonb)"
 
     override fun percentileItem(list: String, place: String) = "($list -> CAST($place AS integer))"

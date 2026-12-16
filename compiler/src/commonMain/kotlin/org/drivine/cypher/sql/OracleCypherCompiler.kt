@@ -2453,6 +2453,8 @@ class OracleCypherCompiler(
      */
     override fun percentileDouble(json: String) = "JSON_VALUE($json, '\$?(@.type() != \"string\")' RETURNING BINARY_DOUBLE)"
 
+    override fun percentileNaN(double: String) = "$double IS NAN"
+
     /** Empty, `JSON_ARRAYAGG` gives null, which [percentileOf] never reads: it gives null where there are no values. */
     override fun percentileSorted(item: String, order: String) = "JSON_ARRAYAGG($item ORDER BY $order RETURNING JSON)"
 

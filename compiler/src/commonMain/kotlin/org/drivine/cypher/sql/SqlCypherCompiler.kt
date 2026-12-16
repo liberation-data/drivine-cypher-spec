@@ -2160,6 +2160,8 @@ abstract class SqlCypherCompiler(
      * in doubles, as Neo4j writes it ([PercentileSql]). A value picked is given as it is, an integer still one. A value that is
      * no number fails the statement, as Neo4j fails it (22N01); where [tested], the percentile, which the statement doesn't
      * give, is tested too, null or out of [0, 1] failing, but only where there are values, as Neo4j tests it at the first.
+     * A percentile of NaN is no failure: Neo4j casts its places to `int`, as Java casts NaN, to 0, so it picks the first
+     * value, as it is, as at 0, which it is taken as here ([percentileNaN]).
      *
      * Each SQL store's own `percentile_cont` and `percentile_disc` pick and interpolate otherwise (Oracle's `percentile_disc`
      * of 1 to 10 at 0.1 is 2, where Neo4j's is 1). Here, the values are ordered in a list of their own, by their doubles
@@ -2170,13 +2172,14 @@ abstract class SqlCypherCompiler(
         val (e, q) = "pct_e" to "pct_q"
         val (n, p) = "$q.n" to "$q.p"
         val gathered = "SELECT ${percentileSorted("$e.item", "${percentileDouble("$e.item")}, $e.item_no")} AS s, count(*) AS n, " +
-            "max(CASE WHEN ${notNumber("$e.item")} THEN 1 ELSE 0 END) AS bad, ${percentileDouble(fraction)} AS p " +
+            "max(CASE WHEN ${notNumber("$e.item")} THEN 1 ELSE 0 END) AS bad, " +
+            "CASE WHEN ${percentileNaN(percentileDouble(fraction))} THEN 0 ELSE ${percentileDouble(fraction)} END AS p " +
             "FROM ${elements(list, e)} WHERE NOT ${isJsonNull("$e.item")}"
         fun at(place: String) = percentileItem("$q.s", place)
         val picked = if (!cont) at(PercentileSql.discPlace(p, n)) else {
             val i = PercentileSql.contPlace(p, n)
             "CASE WHEN ${PercentileSql.contLast(p, n)} THEN ${at("$n - 1")} WHEN ${PercentileSql.contWhole(i)} THEN ${at("FLOOR($i)")} " +
-                "ELSE ${percentileFloat(PercentileSql.interpolated(percentileDouble(at("FLOOR($i)")), percentileDouble(at("CEIL($i)")), i))} END"
+                "ELSE ${percentileFloat(percentileInterpolated(percentileDouble(at("FLOOR($i)")), percentileDouble(at("CEIL($i)")), i))} END"
         }
         fun failing(message: String) = failed(failureOf(message, "''", n))
         val percentileTests = if (!tested) "" else
@@ -2188,6 +2191,15 @@ abstract class SqlCypherCompiler(
 
     /** The JSON number [json] as the store's IEEE double, which orders as Java's `Double.compare` does, NaN last: see [percentileOf]. */
     protected open fun percentileDouble(json: String): String = error("percentileOf is the store's own")
+
+    /** Whether the store's double [double] is NaN, which the store compares as equal to itself and past every number: see [percentileOf]. */
+    protected open fun percentileNaN(double: String): String = error("percentileOf is the store's own")
+
+    /**
+     * The doubles [lo] and [hi] interpolated at the place [i], as Neo4j writes it, in the store's doubles: see
+     * [PercentileSql.interpolated].
+     */
+    protected open fun percentileInterpolated(lo: String, hi: String, i: String): String = PercentileSql.interpolated(lo, hi, i)
 
     /** The JSON values [item] of the rows, as a JSON list, in the [order] given: see [percentileOf]. */
     protected open fun percentileSorted(item: String, order: String): String = error("percentileOf is the store's own")
@@ -6568,10 +6580,13 @@ abstract class SqlCypherCompiler(
             // Order terms too, beside a variable-length walk as well: there `project` binds no value in one that is none of the
             // items, so worked out here, in a WITH's item, is the only place its aggregate's argument binds one.
             val terms = items.map { it.expression } + projection.orderBy.map { it.expression }
+            // A percentile's percentile is the same for every row, and is read where its values are picked from ([percentileIn]):
+            // worked out for each row, it would be refused as one each row works out, `0.0 / 0.0` on Postgres among them.
+            fun aggregated(e: Expression.Function) = if (e.name.lowercase() in PERCENTILES) e.arguments.take(1) else e.arguments
             val arguments = linkedSetOf<Expression>()
             terms.forEach { term ->
                 contains(term) { e ->
-                    if (isAggregate(e) && e is Expression.Function) e.arguments.filter { it !in arguments && bindsOrCostly(it, select) }.forEach { arguments += it }
+                    if (isAggregate(e) && e is Expression.Function) aggregated(e).filter { it !in arguments && bindsOrCostly(it, select) }.forEach { arguments += it }
                     false
                 }
             }
@@ -6581,7 +6596,9 @@ abstract class SqlCypherCompiler(
             names.forEach { (argument, name) -> sharedArguments[name] = argument }
             val with = Projection(false, true, names.map { (argument, name) -> Projection.Item(argument, name) }, emptyList(), null, null)
             fun shared(expression: Expression) = replaced(expression) { term ->
-                if (isAggregate(term) && term is Expression.Function) term.copy(arguments = term.arguments.map { names[it]?.let(Expression::Variable) ?: it }) else null
+                if (isAggregate(term) && term is Expression.Function) {
+                    term.copy(arguments = term.arguments.mapIndexed { i, it -> if (i < aggregated(term).size) names[it]?.let(Expression::Variable) ?: it else it })
+                } else null
             }
             val kept = projection.copy(
                 star = false,
@@ -11943,7 +11960,7 @@ abstract class SqlCypherCompiler(
                 // percentile is the same for every row ([percentileIn]): one written out of [0, 1], or null written, is refused as
                 // the statement compiles, as Neo4j refuses one written (its 42N31); any other, one given out of [0, 1] among them,
                 // is tested as it runs, over a group of values, as Neo4j tests it at the first, so over none it is null (its 22N03,
-                // drivine-cypher-spec#736, #784). NaN given is still refused, as Neo4j's answer for it is not measured.
+                // drivine-cypher-spec#736, #784). NaN, written or given, is taken, as Neo4j takes it: see [percentileOf].
                 PERCENTILE_CONT, PERCENTILE_DISC -> {
                     val cont = name == PERCENTILE_CONT
                     val named = if (cont) "percentileCont" else "percentileDisc"
@@ -11954,7 +11971,7 @@ abstract class SqlCypherCompiler(
                         val p = if (written !is Expression.Unary) given else when (given) { is Long -> -given; is Int -> -given.toLong(); is Double -> -given; else -> given }
                         val value = (p as? Number)?.toDouble() ?: throw CompilerException("$named() takes a number for its percentile, as in Neo4j.")
                         val outside = value < 0.0 || value > 1.0
-                        if (value.isNaN() || outside && written !is Expression.Parameter) throw CompilerException("$named() takes a percentile from 0.0 to 1.0, not ${org.drivine.cypher.text.JavaText.of(p)}, as in Neo4j.")
+                        if (outside && written !is Expression.Parameter) throw CompilerException("$named() takes a percentile from 0.0 to 1.0, not ${org.drivine.cypher.text.JavaText.of(p)}, as in Neo4j.")
                         outside
                     } ?: true
                     Value.Json(percentileOf(named, cont, comparable(json(arguments[0])), comparable(json(arguments[1])), tested))
@@ -13215,6 +13232,9 @@ abstract class SqlCypherCompiler(
          */
         const val PERCENTILE_CONT = "#percentile cont"
         const val PERCENTILE_DISC = "#percentile disc"
+
+        /** `percentileCont()` and `percentileDisc()`, as Cypher names them, lowered. */
+        val PERCENTILES = setOf("percentilecont", "percentiledisc")
 
 
         /** openCypher's functions of one number that [math] works out, as Neo4j names them, lowered. */
