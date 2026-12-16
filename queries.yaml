@@ -753,52 +753,227 @@ cases:
         rows: [["The Matrix Reloaded", "The Matrix", "Johnny Mnemonic"]]
 
   - name: "Percentiles"
-    description: "percentileCont() interpolates the percentile of a group's numbers and gives a float; percentileDisc() gives one of the group's numbers as it is, keeping whether it is a float. Neo4j, Postgres and Oracle compile to the native ordered-set aggregates; SQLite has none and refuses them. The three Persons with a born year are 1961, 1964 and 1967, where the two agree at 0.0, 0.5 and 1.0 (drivine-cypher-spec#736)."
+    description: "percentileDisc() gives one of a group's numbers as it is, keeping whether it is a float; percentileCont() gives the number at the percentile's place where that place is whole, as it is too, an integer still one, and else the two either side interpolated, a float. Each SQL store works them out as Neo4j does: it gathers the group's numbers as collect() does, orders them and picks or interpolates in doubles, where Postgres's and Oracle's own percentile_disc and percentile_cont picked and interpolated otherwise, and SQLite had none (drivine-cypher-spec#736, #741, #742, #782). The three Persons with a born year are 1961, 1964 and 1967; Hugo has none, which is passed by."
     steps:
       - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(p.born, 0.0) AS p"
-        only: [neo4j, postgres, oracle]
+        only: [neo4j, sql]
         rows: [1961]
       - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(p.born, 0.5) AS p"
-        only: [neo4j, postgres, oracle]
+        only: [neo4j, sql]
         rows: [1964]
       - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(p.born, 1.0) AS p"
-        only: [neo4j, postgres, oracle]
+        only: [neo4j, sql]
         rows: [1967]
-      - note: "percentileCont() interpolates, so it gives a float, as SQL's percentile_cont does; the group is read as floats here, where Neo4j gives a float too. (Neo4j gives an integer group's exact percentile as an integer, where the SQL stores give a float: a store difference like avg()'s.)"
+      - note: "Of integers at a whole place, the integer, as Neo4j gives it, where the SQL stores gave a float (drivine-cypher-spec#742); a null is passed by."
+        cypher: "MATCH (p:Person) RETURN percentileCont(p.born, 0.5) AS p"
+        only: [neo4j, sql]
+        rows: [1964]
+      - cypher: "MATCH (p:Person) RETURN percentileCont(p.born, 0.0) AS a, percentileCont(p.born, 1.0) AS b, percentileCont(p.born, 0.25) AS c"
+        only: [neo4j, sql]
+        rows: [[1961, 1967, 1962.5]]
+      - note: "Of floats, a float."
         cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(toFloat(p.born), 0.0) AS p"
-        only: [neo4j, postgres, oracle]
+        only: [neo4j, sql]
         rows: [1961.0]
       - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(toFloat(p.born), 0.5) AS p"
-        only: [neo4j, postgres, oracle]
+        only: [neo4j, sql]
         rows: [1964.0]
       - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(toFloat(p.born), 1.0) AS p"
-        only: [neo4j, postgres, oracle]
+        only: [neo4j, sql]
         rows: [1967.0]
       - note: "percentileDisc() of floats gives a float, kept as one; the percentile may be bound to a parameter."
         cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(toFloat(p.born), $pct) AS p"
         parameters: {pct: 0.5}
-        only: [neo4j, postgres, oracle]
+        only: [neo4j, sql]
         rows: [1964.0]
       - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(toFloat(p.born), $pct) AS p"
         parameters: {pct: 0.0}
-        only: [neo4j, postgres, oracle]
+        only: [neo4j, sql]
         rows: [1961.0]
-      - note: "A percentile a literal or a parameter gives that is out of [0, 1] is refused as the statement compiles, with one message on every SQL store, as Neo4j fails it (ArgumentError/NumberOutOfRange)."
+      - note: "A percentile written out of [0, 1] is refused as the statement compiles, with one message on every SQL store, as Neo4j refuses it as it plans the statement (42N31)."
         cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(p.born, 1000)"
         only: [sql]
         error: "percentileCont() takes a percentile from 0.0 to 1.0, not 1000, as in Neo4j."
-      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(p.born, $param)"
+      - note: "One a parameter gives out of [0, 1] fails the statement as a row is read, as Neo4j fails it (22N03), and over no rows gives null."
+        cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(p.born, $param)"
         parameters: {param: -1}
-        only: [sql]
-        error: "percentileDisc() takes a percentile from 0.0 to 1.0, not -1, as in Neo4j."
+        only: [neo4j, sql]
+        error: true
       - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(p.born, $param)"
         parameters: {param: 1.1}
-        only: [sql]
-        error: "percentileCont() takes a percentile from 0.0 to 1.0, not 1.1, as in Neo4j."
-      - note: "A percentile only a grouped value gives, out of range, fails as the statement runs, as Neo4j does: Postgres and Oracle raise it in the store."
-        cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL WITH p.born AS b WITH b RETURN percentileCont(1.0, b)"
-        only: [postgres, oracle]
+        only: [neo4j, sql]
         error: true
+      - cypher: "MATCH (p:Person) WHERE p.born > 3000 RETURN percentileCont(p.born, $param)"
+        parameters: {param: 1.1}
+        only: [neo4j, sql]
+        rows: [null]
+      - note: "A percentile a grouped value gives, the same for no two rows, is refused as the statement compiles: Neo4j reads the first row's, here out of range, which it fails as it runs. Postgres and Oracle failed it in the store."
+        cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL WITH p.born AS b WITH b RETURN percentileCont(1.0, b)"
+        only: [sql]
+        error: "percentileCont() takes its percentile as a literal, a parameter or an expression of them, not from a variable or a subquery, which Neo4j reads at the first row: that is not compiled to SQL yet (drivine-cypher-spec#789)."
+
+  - name: "Percentiles as Neo4j orders, picks and interpolates them"
+    description: "Each SQL store orders a group's numbers by their doubles, NaN last and those equal in the order they came, and picks or interpolates in IEEE doubles as Neo4j does, to the last digit: percentileDisc() is the number at ceil(p * n) - 1, and percentileCont() is lo * (ceil(i) - i) + hi * (i - floor(i)) at i = p * (n - 1), or the number at i as it is where i is whole. Oracle's own percentile_disc gave 2 for the 10th percentile of 1 to 10, and Postgres's percentile_cont 2.6 for [1, 1, 1, 5, 5] at 0.6; SQLite had none (drivine-cypher-spec#741, #742, #782). DISTINCT takes each number once, 1 and 1.0 as one, where the SQL stores refused it (#783). Measured on Neo4j 2026.11."
+    steps:
+      - cypher: "UNWIND range(1, 10) AS x RETURN percentileDisc(x, 0.1) AS a, percentileDisc(x, 0.9) AS b, percentileCont(x, 0.1) AS c, percentileCont(x, 0.33) AS d, percentileCont(x, 0.99) AS e"
+        only: [neo4j, sql]
+        rows: [[1, 9, 1.9, 3.97, 9.91]]
+      - cypher: "UNWIND range(1, 100) AS x RETURN percentileDisc(x, 0.07) AS a, percentileDisc(x, 0.29) AS b, percentileCont(x, 0.07) AS c"
+        only: [neo4j, sql]
+        rows: [[8, 29, 7.930000000000001]]
+      - cypher: "UNWIND [1, 1, 1, 5, 5] AS x RETURN percentileDisc(x, 0.5) AS d, percentileCont(x, 0.6) AS c"
+        only: [neo4j, sql]
+        rows: [[1, 2.5999999999999996]]
+      - note: "Integers past 2^53, interpolated as the doubles nearest them, and picked as they are."
+        cypher: "UNWIND [9007199254740993, 9007199254740995] AS x RETURN percentileCont(x, 0.5) AS c, percentileDisc(x, 0.5) AS d"
+        only: [neo4j, sql]
+        rows: [[9.007199254740994e15, 9007199254740993]]
+      - note: "Integers equal as doubles in the order they came, as Neo4j orders them, not by their exact values: each store orders by the double, Postgres by the float8 and not the exact numeric."
+        cypher: "UNWIND [9007199254740993, 9007199254740992] AS x RETURN percentileDisc(x, 0.5) AS a, percentileDisc(x, 1.0) AS b"
+        only: [neo4j, sql]
+        rows: [[9007199254740993, 9007199254740992]]
+      - cypher: "UNWIND [9007199254740992, 9007199254740993] AS x RETURN percentileDisc(x, 0.5) AS a, percentileDisc(x, 1.0) AS b"
+        only: [neo4j, sql]
+        rows: [[9007199254740992, 9007199254740993]]
+      - cypher: "UNWIND [9007199254740993, 9007199254740992.0, 9007199254740992] AS x RETURN percentileDisc(x, 0.34) AS a, percentileDisc(x, 0.67) AS b, percentileDisc(x, 1.0) AS c"
+        only: [neo4j, sql]
+        rows: [[9.007199254740992e15, 9007199254740992, 9007199254740992]]
+      - cypher: "UNWIND [9007199254740993, 9007199254740992] AS x RETURN percentileCont(x, 0.0) AS a, percentileCont(x, 1.0) AS b"
+        only: [neo4j, sql]
+        rows: [[9007199254740993, 9007199254740992]]
+      - note: "Whole floats stay floats, picked or at a whole place."
+        cypher: "UNWIND [2.0, 3.0, 4.0] AS x RETURN percentileDisc(x, 0.5) AS d, percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [[3.0, 3.0]]
+      - note: "At a whole place, the number as it is: an integer still one."
+        cypher: "UNWIND [10, 20, 30, 40, 50] AS x RETURN percentileCont(x, 0.25) AS a, percentileCont(x, 0.75) AS b"
+        only: [neo4j, sql]
+        rows: [[20, 40]]
+      - cypher: "UNWIND [1, 2] AS x RETURN percentileCont(x, 0.5) AS a, percentileCont(x, 1.0) AS b, percentileDisc(x, 0) AS c, percentileDisc(x, 1) AS d"
+        only: [neo4j, sql]
+        rows: [[1.5, 2, 1, 2]]
+      - cypher: "UNWIND [-3, -1, 2, 8] AS x RETURN percentileCont(x, 0.5) AS c, percentileDisc(x, 0.5) AS d"
+        only: [neo4j, sql]
+        rows: [[0.5, -1]]
+      - cypher: "UNWIND [3, 1.5, 2, 0.5] AS x RETURN percentileDisc(x, 0.5) AS a, percentileCont(x, 0.5) AS b"
+        only: [neo4j, sql]
+        rows: [[1.5, 1.75]]
+      - note: "Numbers equal as doubles in the order they came: the median of 2, 2.0 and 1 is the integer 2, and the last the float 2.0."
+        cypher: "UNWIND [2, 2.0, 1] AS x RETURN percentileDisc(x, 0.5) AS a, percentileDisc(x, 1.0) AS b"
+        only: [neo4j, sql]
+        rows: [[2, 2.0]]
+      - note: "NaN last, and an interpolation beside it NaN."
+        cypher: "UNWIND [-1.0, 0.0 / 0.0, -5.0, 2.0] AS x RETURN percentileDisc(x, 1.0) AS hi, percentileDisc(x, 0.0) AS lo, percentileCont(x, 0.9) AS c"
+        only: [neo4j, sql]
+        rows: [[{$float: NaN}, -5.0, {$float: NaN}]]
+      - cypher: "UNWIND [1.0, 0.0 / 0.0, 3.0] AS x RETURN percentileDisc(x, 0.5) AS d, percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [[3.0, 3.0]]
+      - note: "The infinities in their places."
+        cypher: "UNWIND [1.0, 1.0 / 0.0, -1.0 / 0.0, 2.0] AS x RETURN percentileDisc(x, 0.0) AS lo, percentileDisc(x, 1.0) AS hi, percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [[{$float: -Infinity}, {$float: Infinity}, 1.5]]
+      - cypher: "UNWIND [1.0, 1.0 / 0.0] AS x RETURN percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [{$float: Infinity}]
+      - note: "Neo4j orders -0.0 before 0.0; no SQL store holds a negative zero (drivine4j#552, see \"A zero keeps the sign\"), so each gives 0.0 for both."
+        cypher: "UNWIND [0.0, -0.0] AS x RETURN percentileDisc(x, 0.0) AS lo, percentileDisc(x, 1.0) AS hi"
+        only: [neo4j]
+        rows: [[-0.0, 0.0]]
+      - cypher: "UNWIND [0.0, -0.0] AS x RETURN percentileDisc(x, 0.0) AS lo, percentileDisc(x, 1.0) AS hi"
+        only: [sql]
+        rows: [[0.0, 0.0]]
+      - note: "Nulls passed by; of no number, or none at all, null; of one, that one."
+        cypher: "UNWIND [1, null, 3, null, 5] AS x RETURN percentileDisc(x, 0.5) AS d, percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [[3, 3]]
+      - cypher: "UNWIND [null, null] AS x RETURN percentileDisc(x, 0.5) AS d, percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [[null, null]]
+      - cypher: "UNWIND [] AS x RETURN percentileDisc(x, 0.5) AS d, percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [[null, null]]
+      - cypher: "UNWIND [7] AS x RETURN percentileDisc(x, 0.3) AS d, percentileCont(x, 0.3) AS c"
+        only: [neo4j, sql]
+        rows: [[7, 7]]
+      - note: "DISTINCT takes each number once, as Neo4j does, where the SQL stores refused it (drivine-cypher-spec#783)."
+        cypher: "UNWIND [1, 1, 1, 5, 5] AS x RETURN percentileDisc(DISTINCT x, 0.5) AS d, percentileCont(DISTINCT x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [[1, 3.0]]
+      - note: "Of each group, beside count() and the key; read past a WITH; in a list."
+        cypher: "UNWIND [[1, 'a'], [2, 'a'], [3, 'a'], [10, 'b'], [20, 'b']] AS r RETURN r[1] AS k, count(*) AS n, percentileDisc(r[0], 0.5) AS d, percentileCont(r[0], 0.5) AS c ORDER BY k"
+        only: [neo4j, sql]
+        rows: [["a", 3, 2, 2], ["b", 2, 10, 15.0]]
+      - cypher: "UNWIND [3, 1, 2] AS x WITH percentileDisc(x, 0.5) AS m RETURN m * 10 AS r"
+        only: [neo4j, sql]
+        rows: [20]
+      - cypher: "UNWIND [3, 1, 2] AS x RETURN [percentileDisc(x, 0.5), percentileCont(x, 0.25)] AS r"
+        only: [neo4j, sql]
+        rows: [[2, 1.5]]
+      - cypher: "UNWIND [1, 2, 3, 4] AS x RETURN percentileDisc(x * 2, 0.5) AS d"
+        only: [neo4j, sql]
+        rows: [4]
+
+  - name: "A percentile's values and its percentile, tested as the statement runs"
+    description: "A value read from the store that is no number fails the statement as a row is read, as Neo4j fails it (22N01); so does a percentile given as null, or worked out out of [0, 1], beside a number (22N37, 22N03): Neo4j reads the percentile at a group's first number, so over no number each gives null. A percentile worked out of constants alone is read as any other (drivine-cypher-spec#784). A percentile of NaN picks the first number, as Neo4j casts NaN to 0, where the SQL stores refused or failed it; and a product of the interpolation that rounds to 0 is 0, where Postgres failed it."
+    steps:
+      - cypher: "MATCH (c:Code) RETURN percentileDisc(c.code, 0.5) AS d"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (c:Code) RETURN percentileCont(c.code, 0.5) AS c"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (c:Code) WHERE c.code = 8 RETURN percentileDisc(c.code, 0.5) AS d"
+        only: [neo4j, sql]
+        rows: [null]
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(p.born, $pct) AS d"
+        parameters: {pct: null}
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (p:Person) WHERE p.born > 3000 RETURN percentileDisc(p.born, $pct) AS d"
+        parameters: {pct: null}
+        only: [neo4j, sql]
+        rows: [null]
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileDisc(p.born, 0.25 + 0.25) AS d, percentileCont(p.born, $a * 2) AS c"
+        parameters: {a: 0.125}
+        only: [neo4j, sql]
+        rows: [[1964, 1962.5]]
+      - cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(p.born, $a * 2) AS c"
+        parameters: {a: 0.75}
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (p:Person) WHERE p.born > 3000 RETURN percentileCont(p.born, $a * 2) AS c"
+        parameters: {a: 0.75}
+        only: [neo4j, sql]
+        rows: [null]
+      - note: "A percentile of NaN is no failure: Neo4j casts its places to int, NaN to 0, so it picks the first number, as it is."
+        cypher: "UNWIND [3, 1, 2] AS x RETURN percentileDisc(x, $p) AS d, percentileCont(x, $p) AS c"
+        parameters: {p: {$float: "NaN"}}
+        only: [neo4j, sql]
+        rows: [[1, 1]]
+      - cypher: "UNWIND [] AS x RETURN percentileDisc(x, $p) AS d"
+        parameters: {p: {$float: "NaN"}}
+        only: [neo4j, sql]
+        rows: [null]
+      - cypher: "UNWIND [1, 2, 3] AS x RETURN percentileDisc(x, 0.0 / 0.0) AS d"
+        only: [neo4j, sql]
+        rows: [1]
+      - note: "Interpolated past a product that rounds to 0, which Postgres's float8 fails, as Java's doubles give it; and at a double's ends."
+        cypher: "UNWIND [5e-324, 1e-323] AS x RETURN percentileCont(x, 0.5) AS a, percentileCont(x, 0.3) AS b"
+        only: [neo4j, sql]
+        rows: [[4.9E-324, 9.9E-324]]
+      - cypher: "UNWIND [0.0, 5e-324] AS x RETURN percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [0.0]
+      - cypher: "UNWIND [1.7976931348623157e308, 1.7976931348623157e308] AS x RETURN percentileCont(x, 0.3) AS c"
+        only: [neo4j, sql]
+        rows: [1.7976931348623155E308]
+      - cypher: "UNWIND [-1.7976931348623157e308, 1.7976931348623157e308] AS x RETURN percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [0.0]
+      - cypher: "UNWIND [-1.0 / 0.0, 1.0 / 0.0] AS x RETURN percentileCont(x, 0.5) AS c"
+        only: [neo4j, sql]
+        rows: [{$float: "NaN"}]
 
   - name: "Grouping by maps and lists"
     description: "RETURN groups by a map, list or pattern comprehension, and orders by an aggregate or expression it doesn't return."

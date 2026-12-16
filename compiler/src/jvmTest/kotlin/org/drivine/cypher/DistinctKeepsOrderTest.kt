@@ -108,6 +108,8 @@ class DistinctKeepsOrderTest {
             "$ordered WITH DISTINCT i % 37 AS k RETURN [x IN collect(k) WHERE x > 30]",
             "$ordered WITH DISTINCT i % 37 AS k RETURN collect(DISTINCT k)",
             "$ordered WITH DISTINCT i % 37 AS k RETURN count(*), collect(k)",
+            // A percentile keeps numbers equal as doubles in the order they came, so its pick sees the order (drivine-cypher-spec#741).
+            "$ordered WITH DISTINCT i % 37 AS k RETURN percentileDisc(k, 0.5), percentileCont(k, 0.5)",
             "$ordered WITH DISTINCT i % 37 AS k WITH collect(k) AS ks UNWIND ks AS x RETURN x",
             "$ordered WITH DISTINCT i % 37 AS k OPTIONAL MATCH (n {k: k}) RETURN k",
             "$ordered RETURN DISTINCT i % 37 AS k UNION ALL RETURN 99 AS k",

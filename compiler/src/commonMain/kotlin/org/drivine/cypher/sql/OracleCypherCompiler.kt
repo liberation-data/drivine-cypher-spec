@@ -2467,22 +2467,19 @@ class OracleCypherCompiler(
     }
 
     /**
-     * Oracle's ordered-set aggregates: `PERCENTILE_CONT` interpolates and gives a float; `PERCENTILE_DISC` gives one of the
-     * group's numbers as it is, so it is read as a `BINARY_DOUBLE` where the group holds a float, to keep whether it is one,
-     * and else as a `NUMBER`, as [sum] and [avg] read one (#295). The fraction, Oracle's direct argument, is read as a
-     * `BINARY_DOUBLE`; a value out of [0, 1], or one no constant gives, fails the statement as it runs (ORA-30493), as Neo4j does.
+     * A number as a `BINARY_DOUBLE`: a double as it is, NaN and the infinities among them, NaN ordered last, and a `NUMBER` as
+     * the double nearest it, as Java's `(double)` of a long is. A text is none.
      */
-    override fun percentile(cont: Boolean, fraction: String, json: String): String {
-        fun dbl(j: String) = "JSON_VALUE($j, '\$?(@.type() != \"string\")' RETURNING BINARY_DOUBLE)"
-        fun num(j: String) = "JSON_VALUE($j, '\$?(@.type() != \"string\")' RETURNING NUMBER)"
-        val fn = "percentile_${if (cont) "cont" else "disc"}"
-        fun aggregate(reading: String) = "$fn(${dbl(fraction)}) WITHIN GROUP (ORDER BY $reading)"
-        if (cont) return scalar(float(aggregate(dbl(json))))
-        // A float, so disc keeps one: a double, or a number written with a fraction or a negative exponent, as [sum] reads one (#295).
-        val fraction2 = "@.string() has substring \".\" || @.string() has substring \"E-\""
-        val float = "MAX(JSON_VALUE($json, '\$?(@.type() == \"double\" || (@.type() == \"number\" && ($fraction2)))')) IS NOT NULL"
-        return "CASE WHEN $float THEN JSON_SCALAR(${aggregate(dbl(json))}) ELSE JSON_SCALAR(${aggregate(num(json))}) END"
-    }
+    override fun percentileDouble(json: String) = "JSON_VALUE($json, '\$?(@.type() != \"string\")' RETURNING BINARY_DOUBLE)"
+
+    override fun percentileNaN(double: String) = "$double IS NAN"
+
+    /** Empty, `JSON_ARRAYAGG` gives null, which [percentileOf] never reads: it gives null where there are no values. */
+    override fun percentileSorted(item: String, order: String) = "JSON_ARRAYAGG($item ORDER BY $order RETURNING JSON)"
+
+    override fun percentileItem(list: String, place: String) = "JSON_QUERY($list, '\$[\$i]' PASSING CAST($place AS NUMBER) AS \"i\" RETURNING JSON)"
+
+    override fun percentileFloat(double: String) = scalar(double)
 
     /** Oracle's floats hold NaN and the infinities, so it compiles no statement as given one: wherever one may be worked out. */
     override fun foldsWrittenDivisor() = nanWorkedOut
