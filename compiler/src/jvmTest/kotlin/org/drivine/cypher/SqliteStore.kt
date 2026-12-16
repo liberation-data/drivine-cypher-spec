@@ -43,6 +43,17 @@ internal class SqliteStore(vectorIndexes: List<org.drivine.schema.VectorIndexSpe
         }
     }
 
+    /** The rows [cypher] gives, given [parameters], each its values as JSON text; it throws where the statement fails. */
+    fun table(cypher: String, parameters: Map<String, Any?> = emptyMap()): List<List<String>> {
+        val compiled = compiler.compile(cypher, parameters)
+        return connection.prepareStatement(compiled.sql).use { statement ->
+            names(compiled.sql).forEachIndexed { i, name -> statement.setObject(i + 1, compiled.parameters[name]) }
+            statement.executeQuery().use { r ->
+                generateSequence { if (r.next()) (1..r.metaData.columnCount).map { r.getString(it) ?: "null" } else null }.toList()
+            }
+        }
+    }
+
     /** Makes the range index over [property] of the nodes of [label], as the store's DDL makes it. */
     fun rangeIndex(label: String, property: String) = connection.createStatement().use { s ->
         SqliteDdl(GRAPH).createIndex(org.drivine.schema.RangeIndexSpec(label, property), null)

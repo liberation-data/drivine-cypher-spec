@@ -529,6 +529,97 @@ cases:
         args: [null]
         result: null
 
+  - name: "drivine_percentile"
+    description: "drivine_percentile(list, percentile, name) is Neo4j's percentileDisc() or percentileCont(), by its name, of a JSON list of a group's values at a percentile, a JSON number, as JSON text. The values that are not null are ordered as Java's Double.compare orders their doubles, -0.0 before 0.0 and NaN, as SQLite's JSON writes it, last, those equal (2 and 2.0) in the order they came. percentileDisc is the last value where the percentile is 1 or there is one value, else the value at p * n cut to a whole number, less 1 where it was whole already and not 0, worked out in doubles: ceil(p * n) - 1, but 0 for 0. percentileCont is the last value likewise, else the value at i = p * (n - 1) where i is whole, and else the values either side of it as doubles, lo * (ceil(i) - i) + hi * (i - floor(i)), as Neo4j writes it. A value picked is given as it is, an integer still one (liberation-data/drivine-cypher-spec#742), and one interpolated is a float. Null where the list holds no value but null, or is null, whatever the percentile. A value that is no number fails, as does a percentile that is null, or out of 0 to 1, beside a value, as Neo4j fails them as a row is read. A percentile of NaN is no failure: Neo4j casts its places to int, as Java casts NaN, to 0, so it picks the first value, as it is. Compiled SQL calls it for percentileDisc() and percentileCont() on SQLite, which has no percentile of its own (liberation-data/drivine-cypher-spec#741); Postgres and Oracle work it out alike in SQL, in their own IEEE doubles."
+    pairs:
+      queries.yaml: ["Percentiles", "Percentiles as Neo4j orders, picks and interpolates them", "A percentile's values and its percentile, tested as the statement runs"]
+    steps:
+      - note: "The 10th percentile of 1 to 10: 1, where p * n is 1.0, and 1.9 between 1 and 2."
+        function: "drivine_percentile"
+        args: ['[1,2,3,4,5,6,7,8,9,10]', '0.1', 'percentileDisc']
+        result: '1'
+      - function: "drivine_percentile"
+        args: ['[1,2,3,4,5,6,7,8,9,10]', '0.1', 'percentileCont']
+        result: '1.9'
+      - function: "drivine_percentile"
+        args: ['[1,2,3,4,5,6,7,8,9,10]', '0.33', 'percentileCont']
+        result: '3.97'
+      - note: "Ordered first: the 25th percentile of 4, 3, 2, 1 is 1, and p * n of 0 is the first."
+        function: "drivine_percentile"
+        args: ['[4,3,2,1]', '0.25', 'percentileDisc']
+        result: '1'
+      - function: "drivine_percentile"
+        args: ['[4,3,2,1]', '0', 'percentileDisc']
+        result: '1'
+      - note: "Interpolated in doubles as Neo4j writes it, to the last digit."
+        function: "drivine_percentile"
+        args: ['[1,1,1,5,5]', '0.6', 'percentileCont']
+        result: '2.5999999999999996'
+      - function: "drivine_percentile"
+        args: ['[9007199254740993,9007199254740995]', '0.5', 'percentileCont']
+        result: '9.007199254740994E15'
+      - note: "At a whole place, the value as it is: an integer still one (liberation-data/drivine-cypher-spec#742)."
+        function: "drivine_percentile"
+        args: ['[10,20,30,40,50]', '0.25', 'percentileCont']
+        result: '20'
+      - function: "drivine_percentile"
+        args: ['[1,2]', '1', 'percentileCont']
+        result: '2'
+      - note: "Equal values in the order they came: the median of 2, 2.0, 1 is the integer 2, the last the float 2.0."
+        function: "drivine_percentile"
+        args: ['[2,2.0,1]', '0.5', 'percentileDisc']
+        result: '2'
+      - function: "drivine_percentile"
+        args: ['[2,2.0,1]', '1.0', 'percentileDisc']
+        result: '2.0'
+      - note: "-0.0 before 0.0, as Java orders them."
+        function: "drivine_percentile"
+        args: ['[0.0,-0.0]', '0.0', 'percentileDisc']
+        result: '-0.0'
+      - note: "NaN last, and NaN interpolated beside a number; the infinities in their places."
+        function: "drivine_percentile"
+        args: ['[-1.0,{"$numberDouble":"NaN"},-5.0,2.0]', '1.0', 'percentileDisc']
+        result: '{"$numberDouble":"NaN"}'
+      - function: "drivine_percentile"
+        args: ['[-1.0,{"$numberDouble":"NaN"},-5.0,2.0]', '0.9', 'percentileCont']
+        result: '{"$numberDouble":"NaN"}'
+      - function: "drivine_percentile"
+        args: ['[1.0,9e999,-9e999,2.0]', '0.0', 'percentileDisc']
+        result: '-9e999'
+      - function: "drivine_percentile"
+        args: ['[1.0,9e999]', '0.5', 'percentileCont']
+        result: '9e999'
+      - note: "Nulls are passed by; with no value, null, whatever the percentile."
+        function: "drivine_percentile"
+        args: ['[1,null,3,null,5]', '0.5', 'percentileCont']
+        result: '3'
+      - function: "drivine_percentile"
+        args: ['[null,null]', null, 'percentileCont']
+        result: null
+      - function: "drivine_percentile"
+        args: ['[]', '1.5', 'percentileDisc']
+        result: null
+      - function: "drivine_percentile"
+        args: [null, '0.5', 'percentileDisc']
+        result: null
+      - note: "A value that is no number, and a percentile null or out of 0 to 1 beside a value, fail, as in Neo4j."
+        function: "drivine_percentile"
+        args: ['[1,"a",3]', '0.5', 'percentileDisc']
+        error: "percentileDisc() takes integers and floats alone, as in Neo4j: \"a\""
+      - function: "drivine_percentile"
+        args: ['[1,2]', null, 'percentileCont']
+        error: "percentileCont() takes a percentile from 0.0 to 1.0, not null, as in Neo4j"
+      - function: "drivine_percentile"
+        args: ['[1,2]', '1.5', 'percentileCont']
+        error: "percentileCont() takes a percentile from 0.0 to 1.0, as in Neo4j: 1.5"
+      - note: "A percentile of NaN picks the first value, as it is, as Neo4j's casts to int take NaN as 0."
+        function: "drivine_percentile"
+        args: ['[3,1,2]', '{"$numberDouble":"NaN"}', 'percentileDisc']
+        result: '1'
+      - function: "drivine_percentile"
+        args: ['[3,1,2]', '{"$numberDouble":"NaN"}', 'percentileCont']
+        result: '1'
+
   - name: "drivine_round"
     description: "drivine_round(number, precision, mode) rounds a SQL number to as many decimal places by the rounding mode, in decimal, as Neo4j's round(value, precision, mode) does; an infinity, which SQLite stores, is itself. Null where the number or the precision is."
     pairs:
@@ -1498,4 +1589,4 @@ cases:
     steps:
       - function: "drivine_host_version"
         args: []
-        result: 7
+        result: 8

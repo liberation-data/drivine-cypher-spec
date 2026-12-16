@@ -165,6 +165,24 @@ object HostFunctions {
     }
 
     /**
+     * `drivine_percentile(list, percentile, name)`: `percentileCont()` or `percentileDisc()`, by its [name], of the JSON list of
+     * a group's values at the percentile, a JSON number, as Neo4j works it out ([HostPercentile]), as JSON text: a value picked
+     * as it is, an integer still one, and one interpolated a float. Null where the list holds no value but null. A value that is
+     * no number, or a percentile that is null or out of [0, 1] beside a value, fails the statement, as in Neo4j
+     * (liberation-data/drivine-cypher-spec#741, #782); a percentile of NaN picks the first value, as Neo4j does.
+     */
+    val percentile = HostFunction(SqliteFunctions.PERCENTILE, 3, deterministic = true) { args, _, result ->
+        val list = SqliteCypherValues.read(args.text(0))
+        val name = args.text(2) ?: "percentileCont"
+        val value = try {
+            HostPercentile.of(list as? ArrayNode, SqliteCypherValues.read(args.text(1)), name)
+        } catch (e: HostPercentile.Refused) {
+            return@HostFunction result.error(e.message!!)
+        }
+        if (value == null) result.nullValue() else result.text(SqliteCypherValues.write(value))
+    }
+
+    /**
      * `drivine_round(number, precision, mode)`: the number rounded to as many decimal places by the mode, in decimal, as
      * Neo4j's `round(value, precision, mode)` does ([DecimalRound]): 2.345 is halfway between 2.34 and 2.35, where SQLite's
      * binary arithmetic finds it just below. A float, as a REAL. Null where the number or the precision is. An infinity,
@@ -267,6 +285,6 @@ object HostFunctions {
 
     /** Every host function the module implements, in the order each host registers them. */
     val all: List<HostFunction> = listOf(
-        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, hostVersion,
+        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, hostVersion,
     )
 }
