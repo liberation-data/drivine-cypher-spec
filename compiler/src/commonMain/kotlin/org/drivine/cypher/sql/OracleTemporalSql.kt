@@ -143,20 +143,20 @@ class OracleTemporalSql(
 
     override fun double(number: String) = "TO_BINARY_DOUBLE($number)"
 
-    /**
-     * A `BINARY_DOUBLE` divided by zero is an infinity, where a `NUMBER`'s division fails: so `0 / k`, a `NUMBER`'s, fails the
-     * statement where the divisor is zero, as dividing a duration by it did, and is zero otherwise.
-     */
-    override fun doubleDivisor(number: String) = shared(listOf(number)) { (k) -> "TO_BINARY_DOUBLE($k + 0 / $k)" }
-
     override fun doubleOf(n: Long) = "${n}d"
 
     override fun truncDouble(double: String) = "TRUNC($double)"
 
-    /** One past a Long is the Long nearest it, where the cast of an infinity, or one past `NUMBER`'s range, fails. */
+    /**
+     * One past a Long is the Long nearest it, where the cast of an infinity, or one past `NUMBER`'s range, fails; NaN, which the
+     * cast fails too, and which Oracle orders past every number, is 0, as Java's `(long)` makes it.
+     */
     override fun wholeOfDouble(double: String) = shared(listOf(double)) { (d) ->
-        "CASE WHEN $d >= 9223372036854775807d THEN 9223372036854775807 WHEN $d <= -9223372036854775808d THEN -9223372036854775808 ELSE CAST($d AS NUMBER) END"
+        "CASE WHEN $d IS NAN THEN 0 WHEN $d >= 9223372036854775807d THEN 9223372036854775807 WHEN $d <= -9223372036854775808d THEN -9223372036854775808 ELSE CAST($d AS NUMBER) END"
     }
+
+    /** NaN, which Oracle orders past every number, passes none, as Java compares it. */
+    override fun pastLong(double: String) = "$double > $TWO_TO_63 AND $double IS NOT NAN OR $double < -$TWO_TO_63"
 
     override fun sortable(timestamp: String) = "TO_CHAR($timestamp, 'YYYY-MM-DD\"T\"HH24:MI:SS.FF6')"
 

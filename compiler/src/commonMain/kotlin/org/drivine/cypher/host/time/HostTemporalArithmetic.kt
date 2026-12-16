@@ -39,7 +39,8 @@ internal object HostTemporalArithmetic {
 
     /**
      * A side: a temporal value's kind and text, or a number, as its exact decimal, and as Neo4j scales a duration by it: [whole]
-     * where it is a whole number, an integer of SQL's or JSON's, and [double] nearest it.
+     * where it is a whole number, an integer of SQL's or JSON's, and [double] nearest it, NaN or an infinity too, which has no
+     * decimal.
      */
     private class Side(val kind: Temporal?, val v: String?, val number: BigDecimal?, val word: String, val whole: Long? = null, val double: Double? = null)
 
@@ -53,9 +54,9 @@ internal object HostTemporalArithmetic {
             operator == "+" && x.kind == Temporal.DURATION && y.kind.moment -> y.kind!! to moved(y, x, 1)
             operator == "-" && x.kind.moment && y.kind == Temporal.DURATION -> x.kind!! to moved(x, y, -1)
             (operator == "+" || operator == "-") && x.kind == Temporal.DURATION && y.kind == Temporal.DURATION -> Temporal.DURATION to sum(x, y, if (operator == "+") 1 else -1)
-            operator == "*" && x.kind == Temporal.DURATION && y.number != null -> Temporal.DURATION to times(x, y)
-            operator == "*" && x.number != null && y.kind == Temporal.DURATION -> Temporal.DURATION to times(y, x)
-            operator == "/" && x.kind == Temporal.DURATION && y.number != null -> Temporal.DURATION to divided(x, y)
+            operator == "*" && x.kind == Temporal.DURATION && y.double != null -> Temporal.DURATION to times(x, y)
+            operator == "*" && x.double != null && y.kind == Temporal.DURATION -> Temporal.DURATION to times(y, x)
+            operator == "/" && x.kind == Temporal.DURATION && y.double != null -> Temporal.DURATION to divided(x, y)
             else -> return result.error("${TemporalArithmeticFunction.UNDEFINED} $operator, ${x.word} and ${y.word}")
         }
         result.text(CypherJson.writeValueAsString(ValueLayout.tag(kind, v)))
@@ -91,13 +92,15 @@ internal object HostTemporalArithmetic {
     private fun side(args: HostArgs, i: Int): Side? = when (args.type(i)) {
         SqlType.NULL -> null
         SqlType.INTEGER -> args.long(i).let { Side(null, null, BigDecimal.fromLong(it), "number", it, it.toDouble()) }
-        // NaN or an infinity has no decimal: it is no number a duration is scaled by, and fails by name.
-        SqlType.FLOAT -> args.double(i).let { if (it.isFinite()) Side(null, null, BigDecimal.parseString(DoubleText.of(it)), "number", double = it) else Side(null, null, null, it.toString()) }
+        // NaN or an infinity has no decimal: a duration is scaled by its double, as Java's doubles scale one, and a map's field fails.
+        SqlType.FLOAT -> args.double(i).let { Side(null, null, if (it.isFinite()) BigDecimal.parseString(DoubleText.of(it)) else null, "number", double = it) }
         else -> {
             // As the module's other functions of JSON values read one: an empty text is no value.
             val node = SqliteCypherValues.read(args.text(i)) ?: return null
             when {
+                node.isNumber && !node.doubleValue().isFinite() && !node.isIntegralNumber -> Side(null, null, null, "number", double = node.doubleValue())
                 node.isNumber -> Side(null, null, BigDecimal.parseString(node.asText()), "number", node.longValue().takeIf { node.isIntegralNumber }, node.doubleValue())
+                SqliteCypherValues.isNaN(node) -> Side(null, null, null, "number", double = Double.NaN)
                 node is ObjectNode && node[ValueLayout.KIND]?.isTextual == true -> {
                     val word = node[ValueLayout.KIND]!!.textValue()!!
                     Side(ValueLayout.kindOf(word), node[ValueLayout.TEXT]?.textValue(), null, word)
@@ -267,12 +270,13 @@ internal object HostTemporalArithmetic {
 
     /**
      * The duration text of [duration] divided by [divisor], each part of it divided, as Cypher divides a duration, in doubles, a
-     * whole number's too, as Neo4j's `DurationValue.div` divides one ([approximated], #254); by zero it fails, in Neo4j's words,
-     * as the other stores fail.
+     * whole number's too, as Neo4j's `DurationValue.div` divides one ([approximated], #254); by an integer zero it fails, in
+     * Neo4j's words, as the other stores fail; by a float zero, as Java divides doubles, so a part is an infinity, which fails
+     * as past a Long, or NaN where it is 0, which is 0 and makes the parts after it NaN, as Neo4j gives.
      */
     private fun divided(duration: Side, divisor: Side): String {
+        if (divisor.whole == 0L) throw IllegalArgumentException(SqliteCypherCompiler.BY_ZERO)
         val k = divisor.double!!
-        if (k == 0.0) throw IllegalArgumentException(SqliteCypherCompiler.BY_ZERO)
         return approximated(neo4jParts(duration).map { it.toDouble() / k })
     }
 
@@ -281,8 +285,9 @@ internal object HostTemporalArithmetic {
      * `DurationValue.approximate` works them out, each step in Java's order, so Kotlin's IEEE doubles, the same on every
      * target, give Neo4j's: the months cut toward zero and what they leave carried into the days as nanoseconds of an average
      * month (2,629,746 seconds), the days cut and carried into the seconds, the seconds cut and carried into the nanoseconds,
-     * and those cut. A part whose double passes a Long fails by name ([Temporals.PAST_LONG]), as Neo4j's `safeDoubleToLong`
-     * fails it, as `Temporals.approximated` does on Postgres and Oracle.
+     * and those cut. A part whose double passes a Long, an infinity among them, fails by name ([Temporals.PAST_LONG]), as Neo4j's
+     * `safeDoubleToLong` fails it, as `Temporals.approximated` does on Postgres and Oracle; NaN, which Java compares as no
+     * number, is 0, as Java's `(long)` makes it, and Kotlin's `toLong()` on every target.
      */
     private fun approximated(scaled: List<Double>): String {
         val (nanosPerSecond, nanosPerDay, nanosPerMonth) = Triple(1_000_000_000.0, 86_400_000_000_000.0, Temporals.MONTH_SECONDS * 1_000_000_000.0)

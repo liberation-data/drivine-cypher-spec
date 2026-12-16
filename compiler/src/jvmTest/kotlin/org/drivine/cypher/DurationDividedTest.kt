@@ -35,7 +35,7 @@ class DurationDividedTest {
     @Test
     fun `on Postgres each part is divided in float8, as Neo4j divides it in doubles (#254), not numeric's 20 places`() {
         val sql = PostgresCypherCompiler("g").compile(cypher, emptyMap()).sql
-        assertTrue(Regex("""\(CAST\(FLOOR\(sh\d+\.v\d+\) AS double precision\) / """).containsMatchIn(sql), sql)
+        assertTrue(Regex("""ELSE CAST\(FLOOR\(sh\d+\.v\d+\) AS double precision\) / """).containsMatchIn(sql), sql)
         assertFalse(", 20) / " in sql, sql)
     }
 

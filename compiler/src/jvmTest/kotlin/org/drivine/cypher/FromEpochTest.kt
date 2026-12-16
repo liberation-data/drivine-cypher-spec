@@ -142,6 +142,18 @@ class FromEpochTest {
     }
 
     @Test
+    fun `toString() of a value is a text as it compiles, refused over no rows too, but not a value that may be a number`() {
+        // Measured on Neo4j 2026.11: refused as it plans the statement (22NB1), and the CASE planned and run.
+        listOf("RETURN datetime.fromepochmillis(toString(1))", "UNWIND [] AS x RETURN datetime.fromepochmillis(toString(x))", "RETURN datetime.fromepoch(0, toString(1))").forEach { cypher ->
+            compilers.forEach { compiler ->
+                val refused = runCatching { compiler.compile(cypher, emptyMap()) }.exceptionOrNull()
+                assertContains(refused?.message.orEmpty(), "takes numbers, not a text, as in Neo4j.", message = "${compiler::class.simpleName}: $cypher")
+            }
+        }
+        compilers.forEach { compiler -> compiler.compile("UNWIND [] AS x RETURN datetime.fromepochmillis(CASE WHEN x = 1 THEN 'a' ELSE 1 END) AS r", emptyMap()) }
+    }
+
+    @Test
     fun `the name is read whatever its case, as Cypher reads a function's`() {
         SqliteStore().use { store ->
             assertEquals(listOf("\"1970-01-01T00:00:01Z\""), store.rows("RETURN toString(DateTime.FromEpochMillis(1000))"))

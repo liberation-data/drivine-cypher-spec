@@ -2482,6 +2482,9 @@ class OracleCypherCompiler(
         "CASE ${kind(x)} WHEN 'double' THEN JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) WHEN 'float' THEN JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) ELSE TO_BINARY_DOUBLE(${number(x)}) END"
     }
 
+    /** A double as it is, NaN and the infinities among them, which [number], a `NUMBER`, reads as null. */
+    override fun scaleDouble(json: String) = binaryDouble(json)
+
     /**
      * A side that is a property is read from the properties by its own path: see [direct]. Two sides the statement gives or
      * makes as texts ([MadeText]) are only put together as texts, or null where either is null: a sum read as a number or a

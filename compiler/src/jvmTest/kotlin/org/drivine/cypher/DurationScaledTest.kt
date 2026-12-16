@@ -164,6 +164,8 @@ class DurationScaledTest {
             // Neo4j compares with the double of Long.MAX_VALUE, 2^63: a part of exactly that is no failure there.
             Triple(listOf(0L, 0L, 1L, 0L), "*", 9.223372036854775808E18) to 0,
             Triple(listOf(0L, 0L, -1L, 0L), "*", 9.223372036854775808E18) to 0,
+            // An infinity passes a Long, as Java compares it.
+            Triple(listOf(14L, 0L, 0L, 0L), "*", Double.POSITIVE_INFINITY) to 1,
         ).forEach { (case, want) ->
             val (parts, operator, factor) = case
             val (months, days, seconds, nanos) = parts
@@ -186,10 +188,48 @@ class DurationScaledTest {
     }
 
     @Test
-    fun `Oracle works them out in BINARY_DOUBLE, and fails a division by zero as NUMBER's division does`() {
+    fun `Oracle works them out in BINARY_DOUBLE, and fails a division by an integer zero as NUMBER's division does`() {
         val sql = OracleCypherCompiler("g").compile("RETURN duration('P1M') / \$k AS r", mapOf("k" to 2.5)).sql
         assertTrue("2629746000000000d * (" in sql && "TO_BINARY_DOUBLE(" in sql, sql)
-        assertTrue(Regex("""TO_BINARY_DOUBLE\((sh\d+\.v\d+) \+ 0 / \1\)""").containsMatchIn(sql), sql)
+        assertTrue(Regex("""THEN TO_BINARY_DOUBLE\((sh\d+\.v\d+) \+ 0 / \1\) ELSE """).containsMatchIn(sql), sql)
+        // The divisor is read as a double, NaN and the infinities among them, which a NUMBER holds none of; NaN is a long's 0, and
+        // passes none, where Oracle orders it past every number.
+        assertTrue("RETURNING BINARY_DOUBLE" in sql, sql)
+        assertTrue(Regex("""CASE WHEN TRUNC\(.+?\) IS NAN THEN 0 WHEN""").containsMatchIn(sql), sql)
+        assertTrue(Regex("""> 9223372036854775808 AND \S+ IS NOT NAN OR""").containsMatchIn(sql), sql)
+    }
+
+    @Test
+    fun `Postgres divides a double by a float zero as Java does, where float8 fails, and reads NaN as no part past a Long, and as a long's 0`() {
+        val sql = PostgresCypherCompiler("g").compile("RETURN duration('P1M') / 0.0 AS r", emptyMap()).sql
+        assertTrue(Regex(""" = 0 THEN CAST\(sh\d+\.v\d+ AS double precision\) \* 'Infinity'::float8 ELSE """).containsMatchIn(sql), sql)
+        assertTrue(Regex("""> 9223372036854775808 AND \S+ <> 'NaN'::float8 OR""").containsMatchIn(sql), sql)
+        assertTrue(Regex("""CASE WHEN trunc\(sh\d+\.v\d+\) = 'NaN'::float8 THEN CAST\(0 AS bigint\)""").containsMatchIn(sql), sql)
+        // Only an integer zero fails, by numeric's division.
+        assertTrue(Regex("""THEN CAST\((sh\d+\.v\d+) \+ 0 / \1 AS double precision\) ELSE""").containsMatchIn(sql), sql)
+    }
+
+    @Test
+    fun `by a float zero, NaN or an infinity, a duration is scaled as Java scales doubles, and by an integer zero it fails, on SQLite`() {
+        SqliteStore().use { store ->
+            // Measured on Neo4j 2026.11: months of 0 are NaN, which makes each part after them NaN, 0 as a long.
+            listOf(
+                "RETURN toString(duration('P1D') / \$k) AS r" to 0.0, "RETURN toString(duration('P1D') / \$k) AS r" to -0.0,
+                "RETURN toString(duration('P1D') * \$k) AS r" to Double.NaN, "RETURN toString(duration('P1D') * \$k) AS r" to Double.POSITIVE_INFINITY,
+                "RETURN toString(\$k * duration('PT1S')) AS r" to Double.NEGATIVE_INFINITY, "RETURN toString(duration('P1D') / \$k) AS r" to Double.NaN,
+            ).forEach { (cypher, k) -> assertEquals(listOf("\"PT0S\""), store.rows(cypher, mapOf("k" to k)), "$cypher, $k") }
+            store.run("CREATE (:T {d: duration('P1D'), y: duration('P1Y'), zero: 0.0, none: 0})")
+            assertEquals(listOf("\"PT0S\""), store.rows("MATCH (n:T) RETURN toString(n.d / n.zero) AS r"))
+            // Months that aren't 0 are an infinity: past a Long.
+            listOf("RETURN duration('P1Y') / \$k AS r" to 0.0, "RETURN duration('P1Y') * \$k AS r" to Double.POSITIVE_INFINITY, "MATCH (n:T) RETURN n.y / n.zero AS r" to null).forEach { (cypher, k) ->
+                val failure = runCatching { store.rows(cypher, if (k == null) emptyMap() else mapOf("k" to k)) }.exceptionOrNull()
+                assertTrue(failure?.message?.contains(Temporals.PAST_LONG) == true, "$cypher, $k: $failure")
+            }
+            listOf("RETURN duration('P1D') / \$k AS r" to mapOf("k" to 0L), "MATCH (n:T) RETURN n.d / n.none AS r" to emptyMap()).forEach { (cypher, parameters) ->
+                val failure = runCatching { store.rows(cypher, parameters) }.exceptionOrNull()
+                assertTrue(failure?.message?.contains("/ by zero") == true, "$cypher: $failure")
+            }
+        }
     }
 
     @Test

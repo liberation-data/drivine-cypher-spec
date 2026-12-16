@@ -1175,34 +1175,38 @@ class Temporals(
     /**
      * The duration text of the duration text [duration] times [factor], a SQL number, as Neo4j scales one (#254): by a whole
      * number, where [integral], a SQL condition, holds, each of its parts times it exactly, as Neo4j multiplies longs; by a
-     * float, in doubles ([approximated]).
+     * float, in doubles ([approximated]), [double] its double of the store's ([TemporalSql.double]), NaN and the infinities among
+     * them, as Java's are.
      */
-    fun times(duration: String, factor: String, integral: String): String = scaled(duration, factor, "*", integral)
+    fun times(duration: String, factor: String, integral: String, double: String): String = scaled(duration, factor, "*", integral, double)
 
     /**
      * The duration text of the duration text [duration] divided by [divisor], a SQL number: each part divided, as Cypher divides
      * a duration, not times its reciprocal, whose rounding lost a whole month on Postgres (`P1Y / 3`, #260), and in doubles, a
-     * whole number's too, as Neo4j divides one ([approximated], #254). By zero it fails, as the store's division fails.
+     * whole number's too, as Neo4j divides one ([approximated], #254), [double] its double, as [times] takes one. By an integer
+     * zero, where [integral] holds, it fails, as the store's division fails; by a float zero, as Java divides doubles, so each
+     * part is an infinity, or NaN where it is 0, which a part of NaN makes all those after it: so the duration is `PT0S` where
+     * its months are 0, and fails as past a Long where they aren't, as Neo4j gives (`TemporalSql.doubleDivisor`).
      */
-    fun divided(duration: String, divisor: String): String = scaled(duration, divisor, "/", null)
+    fun divided(duration: String, divisor: String, integral: String, double: String): String = scaled(duration, divisor, "/", integral, double)
 
     /**
      * The duration text of the duration text [duration] times, with [operator] `*`, or divided by, with `/`, the SQL number
      * [number], as Neo4j's `DurationValue.mul` and `div` work it out (#254). The duration is first held as Neo4j holds one: whole
      * months, whole days, whole seconds, floored, and nanoseconds of the second, 0 up to one, a fraction of a month or a day
      * gone to the parts below it as [text] takes it. Times a whole number, where [integral] holds, each of those parts is
-     * multiplied exactly; otherwise each is scaled in doubles ([approximated]). A part past a Long fails by name ([PAST_LONG]),
-     * as Neo4j fails it (#498).
+     * multiplied exactly; otherwise each is scaled in doubles ([approximated]), by [double], the number's double. A part past a
+     * Long fails by name ([PAST_LONG]), as Neo4j fails it (#498).
      */
-    private fun scaled(duration: String, number: String, operator: String, integral: String?): String = shared(listOf(duration, number)) { (d, k) ->
+    private fun scaled(duration: String, number: String, operator: String, integral: String, double: String): String = shared(listOf(duration, number, double)) { (d, k, kd) ->
         val p = parts(d)
         shared(listOf(sql.exact(p.months), p.days, p.seconds)) { (m0, d0, s0) ->
             shared(listOf("${sql.trunc}($m0)", "($d0 + ($m0 - ${sql.trunc}($m0)) * 30.436875)")) { (months, d1) ->
                 shared(listOf("${sql.trunc}($d1)", sql.round("($s0 + ($d1 - ${sql.trunc}($d1)) * 86400)", 9))) { (days, s1) ->
                     shared(listOf(sql.floor(s1))) { (seconds) ->
                         shared(listOf("(($s1 - $seconds) * 1000000000)")) { (nanos) ->
-                            val factor = if (operator == "/") sql.doubleDivisor(k) else sql.double(k)
-                            approximated(months, days, seconds, nanos, factor, operator) { inDoubles -> if (integral == null) {
+                            val factor = if (operator == "/") sql.doubleDivisor(kd, k, integral) else kd
+                            approximated(months, days, seconds, nanos, factor, operator) { inDoubles -> if (operator == "/") {
                                 text(Parts(inDoubles.months, inDoubles.days, "(${inDoubles.seconds} + ${inDoubles.nanos} * 0.000000001)"), inDoubles.past)
                             } else {
                                 // Neo4j multiplies each part, its whole seconds and its nanoseconds among them, as a long, and fails one that
@@ -1231,23 +1235,24 @@ class Temporals(
     /**
      * The whole [months], [days], [seconds] and [nanos] of a duration, SQL numbers each, times, with [operator] `*`, or divided
      * by, with `/`, [factor], a double of the store's ([TemporalSql.double]), as Neo4j's `DurationValue.approximate` works them
-     * out, each step in doubles in its order, so the store's IEEE doubles give Neo4j's: each part scaled, the months cut toward
-     * zero and what they leave carried into the days as nanoseconds of an average month (2,629,746 seconds), the days cut and
-     * carried into the seconds, the seconds cut and carried into the nanoseconds, and those cut. Each part whole, a number of
-     * the store's exact type ([TemporalSql.wholeOfDouble]); a part whose double passes a Long fails it ([Approximated.past]), as
-     * Neo4j's `safeDoubleToLong` does. The nanoseconds may be a second or more, or below zero: the duration's text takes them
-     * as they are, beside the seconds, as Neo4j's carries them.
+     * out, each step in doubles in its order, so the store's IEEE doubles give Neo4j's: each part scaled, divided as Java divides
+     * doubles ([TemporalSql.quotientOfDoubles]), the months cut toward zero and what they leave carried into the days as
+     * nanoseconds of an average month (2,629,746 seconds), the days cut and carried into the seconds, the seconds cut and carried
+     * into the nanoseconds, and those cut. Each part whole, a number of the store's exact type ([TemporalSql.wholeOfDouble]), NaN
+     * 0 as Java's `(long)` makes it; a part whose double passes a Long, an infinity among them, fails it ([Approximated.past]), as
+     * Neo4j's `safeDoubleToLong` does ([TemporalSql.pastLong]). The nanoseconds may be a second or more, or below zero: the
+     * duration's text takes them as they are, beside the seconds, as Neo4j's carries them.
      */
     internal fun approximated(months: String, days: String, seconds: String, nanos: String, factor: String, operator: String, body: (Approximated) -> String): String {
         val trunc = sql::truncDouble
         val (nanosPerSecond, nanosPerDay, nanosPerMonth) = listOf(1_000_000_000L, 86_400_000_000_000L, MONTH_SECONDS * 1_000_000_000L).map(sql::doubleOf)
         return shared(listOf(factor)) { (k) ->
-            fun scaled(part: String) = "(${sql.double(part)} $operator $k)"
+            fun scaled(part: String) = if (operator == "/") sql.quotientOfDoubles(sql.double(part), k) else "(${sql.double(part)} $operator $k)"
             shared(listOf(scaled(months))) { (m) ->
                 shared(listOf("(${scaled(days)} + $nanosPerMonth * ($m - ${trunc(m)}) / $nanosPerDay)")) { (d) ->
                     shared(listOf("(${scaled(seconds)} + $nanosPerDay * ($d - ${trunc(d)}) / $nanosPerSecond)")) { (s) ->
                         shared(listOf("(${scaled(nanos)} + $nanosPerSecond * ($s - ${trunc(s)}))")) { (n) ->
-                            val past = listOf(m, d, s, n).joinToString(" OR ", "(", ")") { "$it > $TWO_TO_63 OR $it < -$TWO_TO_63" }
+                            val past = listOf(m, d, s, n).joinToString(" OR ", "(", ")") { sql.pastLong(it) }
                             val (wm, wd, ws, wn) = listOf(m, d, s, n).map { sql.wholeOfDouble(trunc(it)) }
                             body(Approximated(wm, wd, ws, wn, past))
                         }
@@ -1662,9 +1667,6 @@ class Temporals(
 
         /** A month's average length in seconds, as Neo4j reckons a duration's: 365.2425 days a year, over twelve. */
         const val MONTH_SECONDS = 2629746L
-
-        /** 2^63, the double Java compares a double with where it is given `Long.MAX_VALUE`: a double past it, or below its negative, passes a Long. */
-        private const val TWO_TO_63 = "9223372036854775808"
 
         /** Why a duration the statement writes, [written] as the refusal quotes it, is refused where its length passes a Long ([pastLongLength]). */
         fun pastRange(written: String) =

@@ -260,11 +260,17 @@ abstract class SqlCypherCompiler(
         Writer(Parameters(emptyMap(), ::parameterJson, ::parameterCount, text = ::parameterText, asPath = parameterPath)).writtenListText(list)
 
     /**
-     * The duration text of the duration text [duration] times, with [operator] `*`, or divided by, with `/`, the SQL number
-     * [number], where the store works it out otherwise than [Temporals.times] and [Temporals.divided]: see SQLite's. Null
+     * The duration text of the duration text [duration] times, with [operator] `*`, or divided by, with `/`, the JSON number
+     * [json], where the store works it out otherwise than [Temporals.times] and [Temporals.divided]: see SQLite's. Null
      * where the store's SQL works it out as Neo4j does, in its own doubles (#254).
      */
-    protected open fun scaled(operator: String, duration: String, number: String): String? = null
+    protected open fun scaled(operator: String, duration: String, json: String): String? = null
+
+    /**
+     * The JSON number [json] as the store's double, which [Temporals.times] and [Temporals.divided] scale a duration by: of
+     * [number] where the store reads NaN and the infinities so, as Postgres reads the numbers that stand for them.
+     */
+    protected open fun scaleDouble(json: String): String = temporalSql.double(number(json))
 
     /**
      * The duration text of the duration texts [a] and [b] added, or with [sign] -1 [b] taken from [a], where the store works it
@@ -9188,12 +9194,13 @@ abstract class SqlCypherCompiler(
                 }
                 Operator.MULTIPLY -> when {
                     // By a whole number exactly, by a float in doubles, as Neo4j scales a duration (#254).
-                    l == duration -> comparable(json(right)).let { k -> tagged(duration, scaled("*", a, number(k)) ?: temporals.times(a, number(k), integral(k))) }
-                    r == duration -> comparable(json(left)).let { k -> tagged(duration, scaled("*", b, number(k)) ?: temporals.times(b, number(k), integral(k))) }
+                    l == duration -> comparable(json(right)).let { k -> tagged(duration, scaled("*", a, k) ?: temporals.times(a, number(k), integral(k), scaleDouble(k))) }
+                    r == duration -> comparable(json(left)).let { k -> tagged(duration, scaled("*", b, k) ?: temporals.times(b, number(k), integral(k), scaleDouble(k))) }
                     else -> null
                 }
-                // Each part divided, as Cypher divides a duration: times `1.0 / k` lost a month on Postgres (P1Y / 3, #260).
-                Operator.DIVIDE -> if (l == duration) number(comparable(json(right))).let { k -> tagged(duration, scaled("/", a, k) ?: temporals.divided(a, k)) } else null
+                // Each part divided, as Cypher divides a duration: times `1.0 / k` lost a month on Postgres (P1Y / 3, #260). By an
+                // integer zero it fails, and by a float zero is as Java divides doubles, as Neo4j divides it.
+                Operator.DIVIDE -> if (l == duration) comparable(json(right)).let { k -> tagged(duration, scaled("/", a, k) ?: temporals.divided(a, number(k), integral(k), scaleDouble(k))) } else null
                 Operator.EQUALS, Operator.NOT_EQUALS, Operator.LESS_THAN, Operator.GREATER_THAN, Operator.LESS_THAN_OR_EQUAL, Operator.GREATER_THAN_OR_EQUAL -> {
                     val sql = mapOf(
                         Operator.EQUALS to "=", Operator.NOT_EQUALS to "<>", Operator.LESS_THAN to "<", Operator.GREATER_THAN to ">",
@@ -9849,7 +9856,8 @@ abstract class SqlCypherCompiler(
          * the moment at `Z` that long after 1970-01-01T00:00Z, or before it, as Neo4j makes it, worked out as that moment plus
          * the duration of those seconds and nanoseconds, or milliseconds, so a year the store doesn't hold fails as any moment's
          * does ([Temporals.LONG_YEAR]). A text, a truth value, a list, a map, a node or a temporal value the statement makes an
-         * argument is refused, as Neo4j refuses it when it plans the statement (22NB1); a float, whole too, and null, it fails
+         * argument, `toString()` of a value of open kind among them, is refused, as Neo4j refuses it when it plans the statement
+         * (22NB1), but not one that may be a number, as a `CASE` of a text or a number; a float, whole too, and null, it fails
          * as a row reaches it (42I51), and nanoseconds outside 0 to 999999999 too (22N03), so each is failed by name as it
          * runs here, whether written, given or read from the store.
          */
@@ -9867,6 +9875,8 @@ abstract class SqlCypherCompiler(
                     value is Value.Json && value.temporal != null -> "a temporal value"
                     else -> givenKind(written, scope)?.takeIf { it != Value.Known.INTEGER && it != Value.Known.FLOAT }?.noun
                         ?: (value as? Value.Json)?.known?.takeIf { it != Value.Known.INTEGER && it != Value.Known.FLOAT }?.noun
+                        // A text or a list the statement makes of a value of open kind, as `toString(x)`, as [numberless] tells it.
+                        ?: (value as? Value.Json)?.let { if (it.text) Value.Known.TEXT.noun else if (it.list) Value.Known.LIST.noun else null }
                 }
                 if (kind != null) throw CompilerException("$name() takes numbers, not $kind, as in Neo4j.")
             }

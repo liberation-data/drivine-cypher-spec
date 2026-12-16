@@ -1024,7 +1024,7 @@ cases:
         error: "duration.between() takes two temporal values."
 
   - name: "datetime.fromepoch() given what Neo4j refuses when it plans the statement"
-    description: "datetime.fromepoch() takes seconds and nanoseconds, and datetime.fromepochmillis() milliseconds, each a number: Neo4j 2026.11 refuses another count of arguments (42I13), and a text, a truth value, a list, a map, a node or a temporal value the statement makes an argument (22NB1, \"Type mismatch: expected to be INTEGER | FLOAT but was 'STRING'\"), with EXPLAIN too. A float or null it fails only as a row reaches it, and so do the SQL stores (temporal.yaml)."
+    description: "datetime.fromepoch() takes seconds and nanoseconds, and datetime.fromepochmillis() milliseconds, each a number: Neo4j 2026.11 refuses another count of arguments (42I13), and a text, a truth value, a list, a map, a node or a temporal value the statement makes an argument, toString() of any value among them (22NB1, \"Type mismatch: expected to be INTEGER | FLOAT but was 'STRING'\"), with EXPLAIN too. A float or null it fails only as a row reaches it, and so do the SQL stores (temporal.yaml)."
     steps:
       - cypher: "RETURN datetime.fromepoch(1)"
         error: "datetime.fromepoch() takes seconds and nanoseconds, as in Neo4j."
@@ -1050,6 +1050,11 @@ cases:
         error: "datetime.fromepochmillis() takes numbers, not a temporal value, as in Neo4j."
       - cypher: "MATCH (n) RETURN datetime.fromepochmillis(n)"
         error: "datetime.fromepochmillis() takes numbers, not a node, as in Neo4j."
+      - note: "toString() of a value, a text as Neo4j types it when it plans the statement, over no rows too: measured on Neo4j 2026.11."
+        cypher: "RETURN datetime.fromepochmillis(toString(1))"
+        error: "datetime.fromepochmillis() takes numbers, not a text, as in Neo4j."
+      - cypher: "UNWIND [] AS x RETURN datetime.fromepochmillis(toString(x))"
+        error: "datetime.fromepochmillis() takes numbers, not a text, as in Neo4j."
       - note: "A parameter given a text, as Neo4j types it when it plans the statement."
         cypher: "RETURN datetime.fromepochmillis($m)"
         parameters: {m: "1"}

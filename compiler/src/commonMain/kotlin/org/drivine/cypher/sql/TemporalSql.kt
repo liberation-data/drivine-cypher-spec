@@ -124,12 +124,26 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     abstract fun double(number: String): String
 
     /**
-     * The divisor [number] as [double] makes it, where the store's division of a double by zero fails the statement, as
-     * Postgres's `float8` does: a store whose double divided by zero is an infinity, as Oracle's `BINARY_DOUBLE` is, fails it
-     * here. SQLite's `REAL` divided by zero is null, but SQLite never divides here: it scales a duration
-     * by its host function (`SqliteCypherCompiler.scaled`), which fails a division by zero.
+     * The divisor [double], the double of the SQL number [number], where [integral], a SQL condition, says whether it is an
+     * integer: an integer zero fails the statement, by the store's division of a number by zero, as Neo4j fails one (`/ by
+     * zero`); a float zero is a double still, which a part is divided by as Java divides doubles ([quotientOfDoubles]), as Neo4j's
+     * `DurationValue.div` divides by it. SQLite never divides here: it scales a duration by its host function
+     * (`SqliteCypherCompiler.scaled`), which does the same.
      */
-    open fun doubleDivisor(number: String): String = double(number)
+    open fun doubleDivisor(double: String, number: String, integral: String): String = "CASE WHEN $integral THEN ${double("$number + 0 / $number")} ELSE $double END"
+
+    /**
+     * The double [dividend] divided by the double [divisor] as Java divides doubles, IEEE's: by zero an infinity of the
+     * dividend's sign, or NaN for zero or NaN. As the store divides doubles, where it does so (Oracle's `BINARY_DOUBLE`).
+     */
+    open fun quotientOfDoubles(dividend: String, divisor: String) = "($dividend / $divisor)"
+
+    /**
+     * Whether the double [double] passes a Long, as Java's `safeDoubleToLong` tells it in Neo4j: past 2^63 or below its negative;
+     * an infinity does, and NaN, which Java compares as no number, doesn't. A store that orders NaN past every number, as
+     * Postgres's and Oracle's do, tests for it.
+     */
+    open fun pastLong(double: String) = "$double > $TWO_TO_63 OR $double < -$TWO_TO_63"
 
     /** The whole number [n] as a double literal of the store's. */
     abstract fun doubleOf(n: Long): String
@@ -139,7 +153,8 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
 
     /**
      * The whole double [double], cut already ([truncDouble]), as a number of the store's exact type, as Java's `(long)` makes
-     * one: past a Long, the Long nearest it, not a failure (the statement fails such a part by name, `Temporals.approximated`).
+     * one: past a Long, the Long nearest it, not a failure (the statement fails such a part by name, `Temporals.approximated`),
+     * and NaN 0.
      */
     abstract fun wholeOfDouble(double: String): String
 
@@ -338,6 +353,9 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     protected fun unzoned(text: String) = replace(text, "'${regex(Temporal.OFFSET)}'", "''")
 
     companion object {
+        /** 2^63, the double Java compares a double with where it is given `Long.MAX_VALUE`: a double past it, or below its negative, passes a Long. */
+        internal const val TWO_TO_63 = "9223372036854775808"
+
         /**
          * The code of `1`: an ISO text whose first character's code is below it starts with `-` or `0`, as one with a year
          * BC does, so a store's [era] rewrites it ([bcOnly]), and reads any other, an ordinary date, as it is.

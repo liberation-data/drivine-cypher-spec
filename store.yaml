@@ -1414,7 +1414,7 @@ tables:
           RETURN digits(y + 1000000000, 10) || digits(m, 2) || digits(d, 2) || digits(TRUNC(u / 3600), 2) || digits(MOD(TRUNC(u / 60), 60), 2) || digits(MOD(u, 60), 2) || f || digits(o + 64800, 6);
       END;');
                   END IF;
-                  SELECT COUNT(*) INTO v_made FROM user_objects o WHERE o.object_type = 'FUNCTION' AND o.object_name = 'DRIVINE_TEMPORAL_ARITH' AND o.status = 'VALID' AND EXISTS (SELECT 1 FROM user_source s WHERE s.name = o.object_name AND s.type = 'FUNCTION' AND s.line = 1 AND INSTR(s.text, '-- drivine:896b8023f161') > 0);
+                  SELECT COUNT(*) INTO v_made FROM user_objects o WHERE o.object_type = 'FUNCTION' AND o.object_name = 'DRIVINE_TEMPORAL_ARITH' AND o.status = 'VALID' AND EXISTS (SELECT 1 FROM user_source s WHERE s.name = o.object_name AND s.type = 'FUNCTION' AND s.line = 1 AND INSTR(s.text, '-- drivine:c54b852c1411') > 0);
                   IF v_made = 0 THEN
                       compile('DRIVINE_TEMPORAL_ARITH', <TemporalArithmeticFunction.oracleClob(drivine)>);
                   END IF;
@@ -1530,10 +1530,10 @@ generated:
   # The digests of what each marker of a generated function stands for (GeneratedFunctions; see README.md, The store
   # layout), the Postgres DDL's digest at each PostgresDdl.VERSION, and each Oracle function's version comment.
   digests:
-    postgres: "a1951a5c999c1b7947b1e1f2ea60be0479a09b4a0acb0849616657420f39eec7"
-    postgresEnsuring: "eeec4cce6ae7e4ee0e283b3477884782a97b77bfbd38ce569881cb5dc8252c6f"
-    oracle: "e9d8fea1d747be819b3beca99d0c587b7c6eb7675c15e28fb2025ff12b27eab5"
-    oracleClob: "ab8db8dfbf596001a133419edd270b17a3001f58a35a8c4ff4c8f06cf2e0afe4"
+    postgres: "a59131532b502c2376428bd200040858b3948d9951bcb7b2aa8cc6ad6840b055"
+    postgresEnsuring: "be815190925ac63468aadb401d3c72b7163bd979f5960d0ed61d264f4bfbe582"
+    oracle: "8dd12cbc1427be4ec7241e8d445f859f4dc626be959ecb44aeb7c69a07a61856"
+    oracleClob: "f951d46737569374e420bfe69372e68b019c3250a53200cbde6fe7067cf8327e"
   postgresVersions:
     "drivine:10": "b67fab8ec3349fa482c2dac7ffdc6ddfcf66da2ba3b158197a0a954058170471"
     "drivine:11": "9a9e9d7954125ce6d6e0a3fd3477ddf23d65bb3febd290400d9e340145cb2618"
@@ -1544,14 +1544,14 @@ generated:
     "drivine:16": "8d929eb4a1709a2fc70c7d894d7d46c855324ffb9143172fb52d5437673114ad"
     "drivine:17": "1c1c795dbd2c1e41657529bc239a207ecf991bccb4538611b38f0b99dc528090"
     "drivine:18": "91497626dd58e3954a144f63d25ad0112a8c0844dc8c55a71227157b51f3e32b"
-    "drivine:19": "1348292e3bb87ad384516130cdb00d32767a078c0b59e6cfaef654fce0ddcd39"
+    "drivine:19": "46215937b00b5e08bb28b9cd0f4563aedac914c78d58236ce646e97f5d2cb061"
   oracleVersions:
     drivine_nulls_equal: "492bf8d78528"
     drivine_text_float: "378160077ccf"
     drivine_era: "09f7d49aa2ed"
     drivine_era_date: "5447820123db"
     drivine_temporal_key: "98bc9deef4c7"
-    drivine_temporal_arith: "896b8023f161"
+    drivine_temporal_arith: "c54b852c1411"
     drivine_list_text: "a1640e6313bf"
     drivine_fail: "067891b6ba3f"
 catalog:
