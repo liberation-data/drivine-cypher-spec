@@ -693,8 +693,8 @@ cases:
         cypher: "MATCH (a:CyWrite {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH a, startNode(r) AS s RETURN [s IS NULL, id(s), labels(s), properties(s), s.k, s = a]"
         rows: [[false, -1, [], {}, null, false]]
       - only: [neo4j, sql]
-        cypher: "MATCH (a:CyWrite {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH startNode(r) AS s SET s.k = 'x' RETURN s.k"
-        rows: [null]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH a, startNode(r) AS s SET s.k = 'x' RETURN [s IS NULL, id(s), labels(s), keys(s), properties(s), s.k, s = a]"
+        rows: [[false, -1, [], [], {}, null, false]]
       - only: [neo4j, sql]
         cypher: "MATCH (a:CyWrite {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH startNode(r) AS s CREATE (s)-[:Q]->(:CyWrite {k: 'q'}) RETURN 1"
         error: true

@@ -30,11 +30,19 @@ class DeletedEndpointTest {
             "MATCH (a:A {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH r, count(*) AS c RETURN [id(endNode(r)), c]" to "[[-1,1]]",
             "MATCH (a:A {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) DELETE r RETURN [i, id(startNode(r))]" to "[[1,-1], [2,-1]]",
             "MATCH (a:A {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r RETURN count(DISTINCT startNode(r))" to "[1]",
+            // After a write the row's nodes are read again by their ids, and it is still a node with no identity, as on Neo4j.
+            "MATCH (a:A {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH a, startNode(r) AS s SET s.k = 'x' RETURN [s IS NULL, id(s), labels(s), keys(s), properties(s), s.k, s = a]" to "[[false,-1,[],[],{},null,false]]",
+            "MATCH (a:A {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH startNode(r) AS s SET s += {k: 'y'} RETURN properties(s)" to "[{}]",
+            "MATCH (a:A {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH startNode(r) AS s REMOVE s.k RETURN s.k" to "[null]",
             // Carried by a WITH, the node is read from the row by its id, -1, which names no node.
             "MATCH (a:A {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH startNode(r) AS s, a RETURN [s IS NULL, id(s), labels(s), properties(s), s.k, s = a]" to "[[false,-1,[],{},null,false]]",
             "MATCH (a:A {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH startNode(r) AS s SET s.k = 'x' RETURN s" to "[{}]",
             "MATCH ()-[r:K]->() CALL { WITH r DELETE r } RETURN [id(startNode(r)), endNode(r).k]" to "[[-1,null]]",
         )) assertEquals("$rows leaving [\"a\", \"b\"]", run(cypher), cypher)
+        assertEquals(
+            "[[-1,[],{},null]] leaving [\"a\", \"b\", null]",
+            run("MATCH (a:A {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH a, startNode(r) AS s CREATE (:B) RETURN [id(s), labels(s), properties(s), s.k]"),
+        )
     }
 
     @Test

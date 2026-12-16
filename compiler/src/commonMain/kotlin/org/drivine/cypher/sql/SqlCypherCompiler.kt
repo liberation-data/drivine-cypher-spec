@@ -4516,7 +4516,16 @@ abstract class SqlCypherCompiler(
                     Kind.NODE -> {
                         val n = alias("n")
                         select.join(keyJoin(nodes, n, "nid", idOf(row, key)))
-                        select.bind(variable, Value.Node(if (deleted) idOf(row, key) else "$n.nid", "$n.labels", "$n.props", "$n.stamp", deletable = deleted))
+                        // The id -1 is the endpoint of a relationship the statement deleted ([endpointOf]), which no row of the node
+                        // table holds: it is still a node with no labels and no properties, after a write too, as Neo4j gives it.
+                        fun orNone(none: String, column: String) = if (deleted) "CASE WHEN ${idOf(row, key)} = -1 THEN $none ELSE $column END" else column
+                        select.bind(
+                            variable,
+                            Value.Node(
+                                if (deleted) idOf(row, key) else "$n.nid", orNone(literalJson(emptyList<Any>()), "$n.labels"),
+                                orNone(literalJson(emptyMap<String, Any>()), "$n.props"), "$n.stamp", deletable = deleted,
+                            ),
+                        )
                     }
                     Kind.RELATIONSHIP -> {
                         val e = alias("e")
