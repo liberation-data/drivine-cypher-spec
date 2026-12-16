@@ -4163,6 +4163,23 @@ abstract class SqlCypherCompiler(
         }
 
         /**
+         * The endpoint of [relationship] whose id is [id], as startNode() and endNode() read it. Once the statement has deleted
+         * the relationship, its row, and with it the endpoint's id, is gone, and Neo4j gives a node of no identity, whether the
+         * statement made the relationship or found it, and whether or not it deleted the node too: `id()` -1, no labels, no
+         * properties, not null, equal to itself and to another such node (nodes are equal by their id) but to no node in the store, so a `MATCH` from it finds nothing and a `SET` on it writes nothing
+         * (drivine-cypher-spec#765). This reproduces Neo4j on purpose. No node's id is -1, as each store's node table numbers
+         * them from 1. A null relationship has a null endpoint.
+         */
+        private fun endpointOf(relationship: Value.Relationship, id: String): Value.Node {
+            val node = nodeOf(id)
+            val gone = "${relationship.eid} IS NOT NULL AND $id IS NULL"
+            fun or(none: String, column: String) = "CASE WHEN $gone THEN $none ELSE $column END"
+            // A DELETE of it deletes nothing, as on Neo4j.
+            val nid = or("-1", node.nid).also { idsRead[it] = "CASE WHEN $gone THEN NULL ELSE $id END" }
+            return Value.Node(nid, or(literalJson(emptyList<Any>()), node.labels), or(literalJson(emptyMap<String, Any>()), node.props), node.stamp)
+        }
+
+        /**
          * The rows of the list of ids [ids], as a `FROM` names them under [name], each joined to the row of its node or, of
          * [relationships], its relationship; and the item each row is, that node or relationship.
          */
@@ -4502,7 +4519,16 @@ abstract class SqlCypherCompiler(
                     Kind.NODE -> {
                         val n = alias("n")
                         select.join(keyJoin(nodes, n, "nid", idOf(row, key)))
-                        select.bind(variable, Value.Node(if (deleted) idOf(row, key) else "$n.nid", "$n.labels", "$n.props", "$n.stamp", deletable = deleted))
+                        // The id -1 is the endpoint of a relationship the statement deleted ([endpointOf]), which no row of the node
+                        // table holds: it is still a node with no labels and no properties, after a write too, as Neo4j gives it.
+                        fun orNone(none: String, column: String) = if (deleted) "CASE WHEN ${idOf(row, key)} = -1 THEN $none ELSE $column END" else column
+                        select.bind(
+                            variable,
+                            Value.Node(
+                                if (deleted) idOf(row, key) else "$n.nid", orNone(literalJson(emptyList<Any>()), "$n.labels"),
+                                orNone(literalJson(emptyMap<String, Any>()), "$n.props"), "$n.stamp", deletable = deleted,
+                            ),
+                        )
                     }
                     Kind.RELATIONSHIP -> {
                         val e = alias("e")
@@ -11462,9 +11488,10 @@ abstract class SqlCypherCompiler(
                 "labels" -> (one() as? Value.Node)?.let { Value.Json(readOfDeleted(it, it.labels)) } ?: throw CompilerException("labels() takes a node.")
                 "type" -> (one() as? Value.Relationship)?.let { Value.Json(scalar(typeOf(it)), text = true) } ?: throw CompilerException("type() takes a relationship.")
                 // The relationship's source node (startNode) or destination node (endNode), read from the node table by the id the
-                // relationship row holds: a null relationship's endpoint names no node, which is null, as in Neo4j.
-                "startnode" -> (one() as? Value.Relationship)?.let { nodeOf(it.src) } ?: throw CompilerException("startNode() takes a relationship.")
-                "endnode" -> (one() as? Value.Relationship)?.let { nodeOf(it.dst) } ?: throw CompilerException("endNode() takes a relationship.")
+                // relationship row holds: a null relationship's endpoint names no node, which is null, as in Neo4j. One the
+                // statement deleted is a node of no identity ([endpointOf]).
+                "startnode" -> (one() as? Value.Relationship)?.let { endpointOf(it, it.src) } ?: throw CompilerException("startNode() takes a relationship.")
+                "endnode" -> (one() as? Value.Relationship)?.let { endpointOf(it, it.dst) } ?: throw CompilerException("endNode() takes a relationship.")
                 "id", "elementid" -> when (val subject = one()) {
                     is Value.Node -> Value.Json(scalar(subject.nid), integer = true)
                     is Value.Relationship -> Value.Json(scalar(subject.eid), integer = true)
