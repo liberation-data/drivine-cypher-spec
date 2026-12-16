@@ -130,6 +130,23 @@ class DeletedMadeRelationshipTest {
     }
 
     @Test
+    fun `each store holds a made relationship's type in the row as JSON written`() {
+        // As a typed JSON literal: Postgres can't take to_jsonb() of a literal whose type it doesn't know, and failed every
+        // statement that made a relationship and deleted (drivine-cypher-spec#692).
+        for (compiler in listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g"))) {
+            for (cypher in listOf(
+                "MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN count(*)",
+                "MATCH (a:A) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) DELETE r WITH r, count(*) AS c RETURN c",
+                "MATCH (a:A) CREATE (a)-[r:T]->(b:B)-[s:U]->(a) DELETE r, s RETURN type(s)",
+            )) {
+                val sql = compiler.compile(cypher).sql
+                if (compiler !is SqliteCypherCompiler) assertContains(sql, "'\"T\"'", message = "${compiler::class.simpleName}: $cypher")
+                assertFalse(sql.contains("to_jsonb('"), "${compiler::class.simpleName}: $cypher")
+            }
+        }
+    }
+
+    @Test
     fun `a statement that deletes and holds no types marks nothing`() {
         for (cypher in listOf("MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r", "MATCH (a:A) MERGE (a)-[r:T]->(a) WITH a, r DELETE r SET a.x = 1")) {
             for (compiler in listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g"))) {

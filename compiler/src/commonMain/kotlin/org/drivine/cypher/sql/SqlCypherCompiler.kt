@@ -5127,7 +5127,7 @@ abstract class SqlCypherCompiler(
             val key = variable?.let(::key) ?: "a${++counter}"
             // A relationship the statement made is marked so, where its type is held, for a read of it once deleted (drivine4j#970).
             val marked = if (kind == Kind.RELATIONSHIP && variable != null && holdsTypes)
-                listOfNotNull(type?.let { typeKey(variable) to scalar(literal(it)) }, madeKey(variable) to literalJson(true)) else emptyList()
+                listOfNotNull(type?.let { typeKey(variable) to literalJson(it) }, madeKey(variable) to literalJson(true)) else emptyList()
             assign(ROW, withEntries(ROW, listOf(key to scalar(ID)) + marked))
             variable?.let { kinds[it] = kind }
             return idOf(ROW, key)
