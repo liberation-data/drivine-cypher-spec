@@ -3,6 +3,7 @@ package org.drivine.cypher
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.drivine.cypher.spec.CypherSpec
 import org.drivine.cypher.sql.OracleCypherCompiler
+import org.drivine.cypher.sql.OracleTemporalSql
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.drivine.cypher.sql.Temporals
@@ -163,6 +164,16 @@ class FromEpochTest {
             assertTrue(split.containsMatchIn(sql), "$cypher: $sql")
             assertFalse(Regex("""NUMTODSINTERVAL\(sh\d+\.v\d+, 'SECOND'\)""").containsMatchIn(sql), "$cypher: $sql")
         }
+    }
+
+    @Test
+    fun `Oracle gives a number of seconds written under 10^9 as it is, and splits one past it inline`() {
+        val sql = OracleTemporalSql({ _, _ -> error("A number written is not shared.") }, { false })
+        assertEquals("(t + NUMTODSINTERVAL(1, 'DAY') + NUMTODSINTERVAL(-0.000001, 'SECOND'))", sql.addTime("t", "1", "-0.000001"))
+        assertEquals(
+            "(t + NUMTODSINTERVAL(1 + FLOOR(-62167219201 / 86400), 'DAY') + NUMTODSINTERVAL(-62167219201 - 86400 * FLOOR(-62167219201 / 86400), 'SECOND'))",
+            sql.addTime("t", "1", "-62167219201"),
+        )
     }
 
     @Test
