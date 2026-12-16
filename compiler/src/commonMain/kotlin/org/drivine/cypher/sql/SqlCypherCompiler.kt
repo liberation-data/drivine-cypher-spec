@@ -386,6 +386,12 @@ abstract class SqlCypherCompiler(
     protected open fun storedArithmeticCalled(sql: String): Boolean = false
 
     /**
+     * Whether the query that carries [sql], a term the query after it sorts by, is kept apart from that query ([fenced]), so the
+     * store doesn't write the term out again in each place the sort key reads it. Never here: see Oracle's.
+     */
+    protected open fun sortsApart(sql: String): Boolean = false
+
+    /**
      * The query [query] kept apart from the query that reads it, where the store would merge the two and write each of its values
      * out again wherever that query reads it: see [costly]. As it is here.
      */
@@ -5913,8 +5919,11 @@ abstract class SqlCypherCompiler(
             // An item made anew for each row, randomUUID(), is sorted by of its column, as it is given, not made again: see [once].
             val anew = items.filter { contains(it.expression, ::isAnew) }.map { it.name }.toSet()
             var sortsAnew = false
+            // Whether a term the query after sorts by is carried here as the store keeps apart from that query ([sortsApart]).
+            var sortsApart = false
             fun carried(column: String, value: () -> Value, aggregates: Expression) {
                 val (carried, numbered, sorts) = aggregating(aggregates) { sortTerm(value()) }
+                if (sortsApart(carried)) sortsApart = true
                 selectList += "$carried AS $column"
                 // The value's number keys (see numberKeys) carried beside it, each read once, where the value is read, where
                 // the store reads them so ([carriesNumberKeys]): read again of the column in the query after, a property read
@@ -6131,7 +6140,11 @@ abstract class SqlCypherCompiler(
             }
             val outer = buildList {
                 add("SELECT $outerColumns")
-                add("FROM (\n${indent(if (sortsAnew) once(inner) else inner)}\n) $name")
+                // Kept apart where a term it carries for the sort would be written out again in each place the sort key reads it
+                // ([sortsApart]): on Oracle, merged, `RETURN me.born + you.born, count(*) ORDER BY me.born + you.born + count(*)`
+                // took about 1 GB of PGA to parse, and failed in drivine4j's live suite with ORA-04036 (drivine-cypher-spec#774).
+                val kept = if (sortsAnew) once(inner) else if (sortsApart) fenced(inner) else inner
+                add("FROM (\n${indent(kept)}\n) $name")
                 sortViews.forEach { add(crossJoin(it)) }
                 if (sorts.isNotEmpty()) {
                     add("ORDER BY ${sorts.flatMap { (column, descending) -> sortedBy(column).map { (_, term) -> orderTerm(term, descending) } }.joinToString(", ")}")
