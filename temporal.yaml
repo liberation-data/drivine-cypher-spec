@@ -1453,14 +1453,10 @@ cases:
         only: [neo4j]
         cypher: "MATCH (n:CyTemporal) RETURN n.at + n.at"
         error: true
-      - note: "A duration divided by a float: Neo4j works it out in binary floating point (liberation-data/drivine-cypher-spec#254)."
-        only: [neo4j]
+      - note: "A duration divided by a float, in doubles, as Neo4j works it out, on every store: the SQL stores gave the exact answer, P12DT4H11M38.4S (#254)."
+        only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal) RETURN toString(n.month / n.ratio)"
         rows: ["P12DT4H11M38.399999999S"]
-      - note: "The SQL stores work it out exactly, and keep the exact answer: a known difference (README.md, Values)."
-        only: [sql]
-        cypher: "MATCH (n:CyTemporal) RETURN toString(n.month / n.ratio)"
-        rows: ["P12DT4H11M38.4S"]
       - note: "Arithmetic Cypher has none of, of values read from the store: Neo4j fails it as it runs (two moments added, above). A SQL store gives null in a statement that only reads, as it may work it out for a row another condition excludes (#455)."
         only: [sql]
         cypher: "MATCH (n:CyTemporal) RETURN [n.at + n.at, n.newYear - 1, 1 + n.newYear, n.at * 2, n.newYear - n.at, n.month * n.month]"
@@ -1763,10 +1759,10 @@ cases:
       - only: [neo4j, sql]
         cypher: "RETURN [toString(duration('P1Y') / 3), toString(duration('P1Y') / 1.5), toString(duration('P1W') / 3), toString(duration('P1M') / 3)]"
         rows: [["P4M", "P8M", "P2DT8H", "P10DT3H29M42S"]]
-      - note: "Exactly, on every SQL store: SQLite worked a duration the statement scales out in doubles, which left a tail of a nanosecond or two (…16.800000002S), and now works it out by its host function as one read from the store (#262). Neo4j's float tails are a known difference (#254)."
-        only: [sql]
+      - note: "In doubles, as Neo4j works it out, on every store: SQLite wrote a duration the statement scales out in doubles of its own, which left a tail of a nanosecond or two (…16.800000002S, #262), and the SQL stores then worked it out exactly (…16.8S), where Neo4j gives its doubles' tail (#254)."
+        only: [neo4j, sql]
         cypher: "RETURN [toString(duration('P1Y') / 2.5), toString(duration('P1Y2M3DT4H5M6.789S') / 3), toString(duration('-P1Y2M3W4DT5H6M7.5S') / 1.5), toString(duration('P1Y2M3DT4H5M6.789S') / 2.5), toString(duration('P1Y2M3DT4H5M6.789S') * 0.4), toString(0.4 * duration('P1Y2M3DT4H5M6.789S'))]"
-        rows: [["P4M24DT8H23M16.8S", "P4M21DT8H21M6.263S", "P-9M-26DT-22H-53M-47S", "P5M19DT12H43M30.3156S", "P5M19DT12H43M30.3156S", "P5M19DT12H43M30.3156S"]]
+        rows: [["P4M24DT8H23M16.799999999S", "P4M21DT8H21M6.263S", "P-9M-26DT-22H-53M-47.000000001S", "P5M19DT12H43M30.315599998S", "P5M19DT12H43M30.315600001S", "P5M19DT12H43M30.315600001S"]]
       - note: "Divided by zero, it fails on every store, as Neo4j fails it: SQLite gave null (#262)."
         only: [neo4j, sql]
         cypher: "RETURN duration('P1D') / $k"
@@ -1778,6 +1774,36 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {id: 'q'}) RETURN [toString(n.y / n.k), toString(n.y / n.k15), toString(n.w / n.k)]"
         rows: [["P4M", "P8M", "P2DT8H"]]
+
+  - name: "A duration multiplied or divided by a number, as Neo4j works it out"
+    description: "Neo4j multiplies each part of a duration, its months, days, whole seconds and nanoseconds, by a whole number exactly, and scales it by a float, or divides it by any number, in doubles: each part scaled, the months cut toward zero and what they leave carried into the days, a month as 2,629,746 seconds, the days cut and carried into the seconds, the seconds into the nanoseconds, and those cut. Each SQL store works it out so, in its own doubles, written in the statement or read from the store; they worked it out exactly, so `duration('P1M') / 2.5` was P12DT4H11M38.4S where Neo4j gives P12DT4H11M38.399999999S (#254). The duration scaled is held as Neo4j holds one, its seconds floored and its nanoseconds from 0 up to a second, so a nanosecond below zero is a second less and 999999999 nanoseconds."
+    steps:
+      - note: "The openCypher TCK's Temporal8, Should multiply or divide durations by numbers: halved, and doubled, by a whole number and by a float."
+        only: [neo4j, sql]
+        cypher: "WITH duration({years: 12, months: 5, days: 14, hours: 16, minutes: 13, seconds: 10, nanoseconds: 1}) AS d RETURN [toString(d / 2), toString(d * 0.5), toString(d * 2), toString(d / 0.5)]"
+        rows: [["P6Y2M22DT13H21M8S", "P6Y2M22DT13H21M8S", "P24Y10M28DT32H26M20.000000002S", "P24Y10M28DT32H26M20.000000002S"]]
+      - note: "A month by a float: Neo4j's doubles' tail, and none where the double is exact."
+        only: [neo4j, sql]
+        cypher: "RETURN [toString(duration('P1M') / 2.5), toString(duration('P1M') * 1.5), toString(duration('P1M') * 0.5), toString(duration('P1D') * 1.5), toString(duration('P1W') / 2.5)]"
+        rows: [["P12DT4H11M38.399999999S", "P1M15DT5H14M33S", "P15DT5H14M33S", "P1DT12H", "P2DT19H11M59.999999999S"]]
+      - note: "Divided by a whole number, in doubles too: the nanoseconds cut toward zero, either side of it."
+        only: [neo4j, sql]
+        cypher: "RETURN [toString(duration('P1M') / 7), toString(duration('P1Y') / 5), toString(duration('PT2S') / 3), toString(duration('PT0.000000003S') / 2), toString(duration('-PT0.000000003S') / 2), toString(duration('PT0.000000001S') / 2)]"
+        rows: [["P4DT8H21M17.999999999S", "P2M12DT4H11M38.399999999S", "PT0.666666666S", "PT0.000000001S", "PT-0.000000001S", "PT0S"]]
+      - note: "Times a whole number, exactly: each part, a nanosecond's too, past the 53 bits a double holds."
+        only: [neo4j, sql]
+        cypher: "RETURN [toString(duration('PT0.000000001S') * 9007199254740993), toString(duration({months: -7, days: 14, seconds: 58390, nanoseconds: 3}) * 7)]"
+        rows: [["PT2501H59M59.254740993S", "P-4Y-1M98DT113H32M10.000000021S"]]
+      - note: "Of a duration whose nanoseconds are below zero, held as a second less: measured on Neo4j 2026.11."
+        only: [neo4j, sql]
+        cypher: "RETURN [toString(duration({months: 13, days: 0, seconds: 1, nanoseconds: -5}) / 3), toString(duration({months: 13, days: 29, seconds: 1, nanoseconds: 999999999}) * -2.5), toString(duration({months: 0, days: -2, seconds: 58390, nanoseconds: -5}) / 1e-3)]"
+        rows: [["P4M10DT3H29M42.33333333S", "P-2Y-8M-87DT-17H-14M-37.999999996S", "P-2000DT16219H26M39.999995S"]]
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyTemporal {id: 's', month: duration('P1M'), d: duration({years: 12, months: 5, days: 14, hours: 16, minutes: 13, seconds: 10, nanoseconds: 1}), two: 2, half: 0.5, ratio: 2.5, seven: 7})"
+      - note: "Read from the store, by the store's function, or SQLite's host function: a whole number exactly, a float in doubles."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 's'}) RETURN [toString(n.month / n.ratio), toString(n.d / n.two), toString(n.d * n.half), toString(n.d * n.two), toString(n.two * n.d), toString(n.d / n.half), toString(n.month / n.seven)]"
+        rows: [["P12DT4H11M38.399999999S", "P6Y2M22DT13H21M8S", "P6Y2M22DT13H21M8S", "P24Y10M28DT32H26M20.000000002S", "P24Y10M28DT32H26M20.000000002S", "P24Y10M28DT32H26M20.000000002S", "P4DT8H21M17.999999999S"]]
 
   - name: "Temporal functions on stored values"
     description: "A temporal value read from the store truncates, becomes a duration, and gives the duration between it and another."
