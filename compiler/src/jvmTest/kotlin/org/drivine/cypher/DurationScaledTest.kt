@@ -296,6 +296,16 @@ class DurationScaledTest {
             assertEquals(listOf("\"PT1281023894007607H45M4S\""), store.rows("RETURN toString(duration({seconds: 4611686018427387903}) / 1) AS r"))
             val failure = runCatching { store.rows("MATCH (n:T) RETURN toString(n.m * \$x) AS r", mapOf("x" to Double.POSITIVE_INFINITY)) }.exceptionOrNull()
             assertTrue(failure?.message?.contains(Temporals.PAST_LONG) == true, "$failure")
+            // The infinities stored, which SQLite holds, on either side, as the spec's steps of them stored on Oracle: a day times
+            // either has NaN months, so PT0S; a month times one passes a Long. And NaN given beside a month: PT0S.
+            store.run("CREATE (:I {d: duration('P1D'), m: duration('P1M'), inf: 1.0 / 0.0, ninf: -1.0 / 0.0})")
+            listOf("n.d * n.inf", "n.d / n.inf", "n.d * n.ninf", "n.ninf * n.d", "n.m * \$x").forEach { scaled ->
+                assertEquals(listOf("\"PT0S\""), store.rows("MATCH (n:I) RETURN toString($scaled) AS r", mapOf("x" to Double.NaN)), scaled)
+            }
+            listOf("n.m * n.inf", "n.ninf * n.m").forEach { scaled ->
+                val past = runCatching { store.rows("MATCH (n:I) RETURN toString($scaled) AS r") }.exceptionOrNull()
+                assertTrue(past?.message?.contains(Temporals.PAST_LONG) == true, "$scaled: $past")
+            }
         }
     }
 

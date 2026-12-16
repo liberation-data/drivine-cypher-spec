@@ -1889,6 +1889,22 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN [toString(n.big * 1.0), toString(n.top / n.one)]"
         rows: [["PT320255973501901H56M16S", "PT1281023894007607H45M4S"]]
+      - note: "Times a whole number read from the store, on either side, each part exactly, not in doubles, which make 2^60 + 1 seconds 2^60: the store's function reads an integer as one."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {id: 'z'}) RETURN [toString(n.big * n.one), toString(n.one * n.big)]"
+        rows: [["PT320255973501901H56M17S", "PT320255973501901H56M17S"]]
+      - note: "Scaled by NaN and the infinities read from the store, which Neo4j and Oracle store (writes.yaml, \"NaN and the infinities worked out and written\"), by the store's function: a day times either infinity has NaN months, which make every part after them 0, as Neo4j gives; a month times one passes a Long and fails."
+        only: [neo4j, oracle]
+        cypher: "CREATE (:CyTemporal {id: 'nan', d: duration('P1D'), m: duration('P1M'), nan: 0.0 / 0.0, inf: 1.0 / 0.0, ninf: -1.0 / 0.0})"
+      - only: [neo4j, oracle]
+        cypher: "MATCH (n:CyTemporal {id: 'nan'}) RETURN [toString(n.d * n.nan), toString(n.d / n.nan), toString(n.nan * n.d), toString(n.d * n.inf), toString(n.d / n.inf), toString(n.d * n.ninf), toString(n.ninf * n.d), toString(n.m * n.nan)]"
+        rows: [["PT0S", "PT0S", "PT0S", "PT0S", "PT0S", "PT0S", "PT0S", "PT0S"]]
+      - only: [neo4j, oracle]
+        cypher: "MATCH (n:CyTemporal {id: 'nan'}) RETURN toString(n.m * n.inf)"
+        error: true
+      - only: [neo4j, oracle]
+        cypher: "MATCH (n:CyTemporal {id: 'nan'}) RETURN toString(n.ninf * n.m)"
+        error: true
 
   - name: "Temporal functions on stored values"
     description: "A temporal value read from the store truncates, becomes a duration, and gives the duration between it and another."
