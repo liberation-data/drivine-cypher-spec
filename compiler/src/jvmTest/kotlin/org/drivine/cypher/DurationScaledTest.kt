@@ -120,6 +120,23 @@ class DurationScaledTest {
         assertEquals("\"PT0S\"", value("RETURN toString(duration('PT0.000000001S') / 2) AS r"))
         // A float that is whole is a float still: in doubles.
         assertEquals("\"PT1.5S\"", value("RETURN toString(duration('PT0.5S') * 3.0) AS r"))
+        // Where the two differ: 2^53 + 1 seconds times 1 are kept, times 1.0 are a double's, 2^53, as Neo4j's approximate gives.
+        // Written, given and read from the store alike, the host function telling SQLite's INTEGER from its REAL.
+        val exact = "PT2501999792983H36M33S"
+        val inDoubles = "PT2501999792983H36M32S"
+        SqliteStore().use { store ->
+            store.run("CREATE (:T {d: duration({seconds: 9007199254740993}), one: 1, whole: 1.0})")
+            mapOf(
+                "RETURN toString(duration({seconds: 9007199254740993}) * 1) AS r" to exact,
+                "RETURN toString(duration({seconds: 9007199254740993}) * 1.0) AS r" to inDoubles,
+                "MATCH (n:T) RETURN toString(n.d * n.one) AS r" to exact,
+                "MATCH (n:T) RETURN toString(n.d * n.whole) AS r" to inDoubles,
+                "MATCH (n:T) RETURN toString(n.whole * duration({seconds: 9007199254740993})) AS r" to inDoubles,
+            ).forEach { (cypher, want) -> assertEquals(listOf("\"$want\""), store.rows(cypher), cypher) }
+            mapOf(1L to exact, 1.0 to inDoubles).forEach { (k, want) ->
+                assertEquals(listOf("\"$want\""), store.rows("RETURN toString(duration({seconds: 9007199254740993}) * \$k) AS r", mapOf("k" to k)), "$k")
+            }
+        }
     }
 
     @Test

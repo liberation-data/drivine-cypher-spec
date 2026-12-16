@@ -111,6 +111,16 @@ class FromEpochTest {
     }
 
     @Test
+    fun `the value is a temporal value as the statement plans it, so a text key of it is refused, as of any moment`() {
+        listOf("RETURN datetime.fromepochmillis(0)['year']", "WITH datetime.fromepoch(1, 0) AS d RETURN d['year']").forEach { cypher ->
+            compilers.forEach { compiler ->
+                val refused = runCatching { compiler.compile(cypher, emptyMap()) }.exceptionOrNull()
+                assertContains(refused?.message.orEmpty(), "A temporal value is not a map, a node or a relationship, and has no key", message = "${compiler::class.simpleName}: $cypher")
+            }
+        }
+    }
+
+    @Test
     fun `a relationship is refused as it compiles, as a node is`() {
         compilers.forEach { compiler ->
             val refused = runCatching { compiler.compile("MATCH ()-[r]->() RETURN datetime.fromepochmillis(r)", emptyMap()) }.exceptionOrNull()
