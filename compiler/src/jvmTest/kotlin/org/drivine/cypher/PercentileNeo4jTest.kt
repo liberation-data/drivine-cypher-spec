@@ -1,0 +1,343 @@
+package org.drivine.cypher
+
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
+import org.drivine.cypher.sql.OracleCypherCompiler
+import org.drivine.cypher.sql.PercentileSql
+import org.drivine.cypher.sql.PostgresCypherCompiler
+import org.drivine.cypher.sql.SqliteCypherCompiler
+import org.drivine.cypher.spec.CypherSpec
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestInstance
+import java.sql.Connection
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * percentileDisc() and percentileCont() give what Neo4j gives, on every SQL store (drivine-cypher-spec#741, #742, #782, #783,
+ * #784). Postgres's and Oracle's own `percentile_disc` and `percentile_cont` picked and interpolated otherwise, and SQLite had
+ * none. Now each store gathers a group's values as `collect()` does, orders them by their doubles, and picks or interpolates
+ * as Neo4j's `PercentileDiscFunction` and `PercentileContFunction` do, in doubles.
+ *
+ * Each case of `percentile/neo4j.tsv` was measured on Neo4j 2026.11. Each is run on SQLite, whose statement calls the host
+ * function `drivine_percentile`, and its rows compared with Neo4j's, each value's kind too, an integer apart from a float (#742).
+ * Postgres and Oracle aren't run here: the doubles their SQL works out ([PercentileSql]) are worked out by SQLite's own IEEE
+ * doubles, as those stores' are, and what their SQL is made of is checked.
+ */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class PercentileNeo4jTest {
+
+    private val connection: Connection = SqliteHost.connection()
+
+    @AfterAll
+    fun close() = connection.close()
+
+    /** A case: its id, the statement, Neo4j's answer and whether Neo4j refuses it as it plans the statement (EXPLAIN fails). */
+    private class Case(val id: String, val cypher: String, val neo4j: String, val planRefused: Boolean) {
+        val fails get() = neo4j.startsWith("FAIL")
+        override fun toString() = "$id: $cypher"
+    }
+
+    private val cases: List<Case> = javaClass.getResource("/percentile/neo4j.tsv")!!.readText().lines()
+        .filter { it.isNotBlank() && !it.startsWith("#") }
+        .map { line ->
+            val (id, cypher, neo4j, explain) = line.split('\t')
+            Case(id, cypher, neo4j, explain.startsWith("explain=FAIL"))
+        }
+
+    /** The parameters bound for each case, as they were on Neo4j. */
+    private val bound = mapOf("w" to 0.5, "z" to 0.0, "n" to null, "z2" to 1.5, "one" to 1L)
+
+    /**
+     * Where SQLite gives other than Neo4j, by design, each named: what SQLite gives, or that it refuses.
+     * - A percentile each row works out is refused as the statement compiles, where Neo4j takes the first row's, and gives
+     *   null over none.
+     * - A parameter out of [0, 1] is refused as the statement compiles, as it was, where Neo4j fails it as a row is read, and
+     *   gives null over none.
+     * - No SQL store holds a negative zero (drivine4j#552): -0.0 is 0.0, written or worked out.
+     */
+    private val differs = mapOf(
+        "p-row" to "refused: percentileCont() takes a percentile the same for every row, as a literal, a parameter or an expression of them gives it, not one each row works out, as Neo4j reads only the first row's.",
+        "p-row-empty" to "refused: percentileCont() takes a percentile the same for every row, as a literal, a parameter or an expression of them gives it, not one each row works out, as Neo4j reads only the first row's.",
+        "p-param-out" to "refused: percentileDisc() takes a percentile from 0.0 to 1.0, not 1.5, as in Neo4j.",
+        "negzero" to "[[0.0, 0.0]]",
+    )
+
+    @Test
+    fun `each case measured on Neo4j is read`() {
+        assertEquals(68, cases.size)
+        assertEquals(cases.size, cases.map { it.id }.toSet().size)
+        assertTrue(differs.keys.all { id -> cases.any { it.id == id } })
+    }
+
+    @Test
+    fun `each case gives Neo4j's rows on SQLite, each value of its kind, or fails where Neo4j fails, as it compiles where Neo4j refuses it as it plans`() {
+        val wrong = cases.mapNotNull { case ->
+            val got = sqlite(case)
+            val want = differs[case.id] ?: when {
+                !case.fails -> case.neo4j.removePrefix("OK rows=").substringAfter(' ')
+                case.planRefused -> "refused"
+                else -> "fails"
+            }
+            val same = got == want || (want == "refused" && got.startsWith("refused: ")) || (want == "fails" && got.startsWith("fails: "))
+            if (same) null else "$case\n  Neo4j ${case.neo4j}\n  SQLite $got"
+        }
+        assertTrue(wrong.isEmpty(), "${wrong.size} of ${cases.size} differ:\n${wrong.joinToString("\n")}")
+    }
+
+    @Test
+    fun `a refusal names why, as Neo4j refuses it`() {
+        val refusals = cases.filter { it.planRefused }.associate { it.id to sqlite(it) }
+        assertEquals("refused: percentileDisc() takes a percentile from 0.0 to 1.0, not 1.5, as in Neo4j.", refusals["p-out"])
+        assertEquals("refused: percentileCont() takes a percentile from 0.0 to 1.0, not -0.1, as in Neo4j.", refusals["p-neg"])
+        assertEquals("refused: percentileCont() takes a percentile from 0.0 to 1.0, not null, as in Neo4j.", refusals["p-null"])
+        assertEquals("refused: percentileDisc() takes a number, not a text, as in Neo4j.", refusals["text"])
+        assertEquals("refused: percentileDisc() takes a number, not a text, as in Neo4j.", refusals["p-text"])
+        assertEquals("refused: percentileDisc() takes a number, not a list, as in Neo4j.", refusals["list-arg"])
+        assertEquals("refused: percentileDisc() takes a number, not a truth value, as in Neo4j.", refusals["bool-arg"])
+        assertTrue(refusals["temporal"]!!.startsWith("refused: percentileDisc() takes a number, not a date"), refusals["temporal"])
+    }
+
+    @Test
+    fun `a value read from the store that is no number, and a null percentile given, fail as a row is read, and over no row give null`() {
+        val failures = cases.filter { it.fails && !it.planRefused && it.id !in differs }.associate { it.id to sqlite(it) }
+        assertEquals(setOf("stored-mixed", "stored-mixed-cont", "p-param-null"), failures.keys)
+        assertTrue(failures["stored-mixed"]!!.contains("percentileDisc() takes integers and floats alone, as in Neo4j: \"a\""), failures["stored-mixed"])
+        assertTrue(failures["stored-mixed-cont"]!!.contains("percentileCont() takes integers and floats alone, as in Neo4j"), failures["stored-mixed-cont"])
+        assertTrue(failures["p-param-null"]!!.contains("percentileDisc() takes a percentile from 0.0 to 1.0, not null, as in Neo4j"), failures["p-param-null"])
+        SqliteStore().use { store ->
+            assertEquals(listOf(listOf("null")), store.table("UNWIND [] AS x RETURN percentileDisc(x, \$n) AS r", mapOf("n" to null)))
+            assertEquals(listOf(listOf("[null,null]")), store.table("UNWIND [null] AS x RETURN percentileDisc(x, \$n) AS r, percentileCont(x, 0.5) AS c", mapOf("n" to null)))
+            store.run("CREATE (:Q {v: 'a'})")
+            assertEquals(listOf(listOf("null")), store.table("MATCH (q:Q) WHERE q.v = 'b' RETURN percentileCont(q.v, 0.5) AS r"))
+        }
+    }
+
+    @Test
+    fun `a percentile worked out of constants is tested as the statement runs, out of range failing`() {
+        SqliteStore().use { store ->
+            assertEquals(listOf(listOf("2")), store.table("UNWIND [1, 2, 3, 4] AS x RETURN percentileDisc(x, \$a + \$b) AS r", mapOf("a" to 0.25, "b" to 0.25)))
+            val failure = runCatching { store.table("UNWIND [1, 2] AS x RETURN percentileCont(x, \$a + \$b) AS r", mapOf("a" to 1.0, "b" to 0.5)) }.exceptionOrNull()
+            assertTrue(failure?.message?.contains("percentileCont() takes a percentile from 0.0 to 1.0, as in Neo4j") == true, "$failure")
+        }
+    }
+
+    @Test
+    fun `grouped, beside other aggregates, ordered by and read past a WITH, as Neo4j gives them`() {
+        SqliteStore().use { store ->
+            store.run("CREATE (:G {k: 'a', v: 1}), (:G {k: 'a', v: 2}), (:G {k: 'a', v: 4}), (:G {k: 'b', v: 10}), (:G {k: 'b', v: 10.0}), (:G {k: 'b', v: 30})")
+            assertEquals(
+                // b's 10 and 10.0 are equal, kept in the order they came: the second is the float.
+                listOf(listOf("[\"a\",3,2,1.5,1]"), listOf("[\"b\",3,10.0,10.0,10]")),
+                store.table("MATCH (g:G) RETURN g.k AS k, count(*) AS c, percentileDisc(g.v, 0.5) AS d, percentileCont(g.v, 0.25) AS q, percentileCont(DISTINCT g.v, 0.0) AS z ORDER BY k"),
+            )
+            assertEquals(listOf(listOf("[\"b\",3]"), listOf("[\"a\",3]")), store.table("MATCH (g:G) RETURN g.k AS k, count(*) AS c ORDER BY percentileCont(g.v, 0.5) DESC"))
+            assertEquals(listOf(listOf("4")), store.table("MATCH (g:G) WHERE g.k = 'a' WITH percentileDisc(g.v, 0.5) AS m RETURN m * 2 AS r"))
+        }
+    }
+
+    @Test
+    fun `the doubles of the inline SQL of Postgres and Oracle, worked out in a store's IEEE doubles, pick and interpolate as Neo4j does`() {
+        val checked = cases.filter { !it.fails && it.id !in differs }.flatMap { case ->
+            val values = unwound(case.cypher) ?: return@flatMap emptyList()
+            val want = rowValues(case.neo4j)
+            val calls = CALL.findAll(case.cypher.substringAfter(" RETURN ")).toList()
+            // A row of the percentiles alone, each its own value.
+            if (calls.size != want.size) return@flatMap emptyList()
+            calls.mapIndexedNotNull { i, call ->
+                val (function, distinct, argument, percentile) = call.destructured
+                // Only a percentile of the value unwound as it is, at a number written or given: the rest the SQLite run checks.
+                if (argument != "x") return@mapIndexedNotNull null
+                val p = percentile.toDoubleOrNull() ?: (bound[percentile.removePrefix("$")] as? Number)?.toDouble() ?: return@mapIndexedNotNull null
+                val kept = values.filterNotNull().let { if (distinct.isEmpty()) it else it.distinctBy { v -> v.toDouble() } }
+                if (kept.isEmpty()) return@mapIndexedNotNull null
+                // As Postgres and Oracle order them, by their doubles, NaN last, then in the order they came.
+                val sorted = kept.sortedWith { a, b -> a.toDouble().compareTo(b.toDouble()) }
+                // SQLite's REAL holds no NaN: a case that interpolates one is left to the SQLite run.
+                if (sorted.any { it.toDouble().isNaN() } && function == "Cont") return@mapIndexedNotNull null
+                val got = if (function == "Disc") show(sorted[place(PercentileSql.discPlace("?1", "?2"), p, sorted.size)]) else cont(sorted, p)
+                Triple(case, want[i], got)
+            }
+        }
+        val wrong = checked.filter { (_, want, got) -> want != got }.map { (case, want, got) -> "$case: Neo4j $want, inline $got" }
+        assertTrue(wrong.isEmpty(), "${wrong.size} of ${checked.size} differ:\n${wrong.joinToString("\n")}")
+        assertTrue(checked.size >= 40, "${checked.size}")
+    }
+
+    @Test
+    fun `the interpolation's last digit is Neo4j's, where in decimals, or as lo plus the step, it was not`() {
+        // [1, 1, 1, 5, 5] at 0.6: place 2.4 between 1 and 5.
+        assertEquals("2.5999999999999996", show(interpolated(1.0, 5.0, 0.6, 5)))
+        // 1..100 at 0.07: place 6.93 between 7 and 8.
+        assertEquals("7.930000000000001", show(interpolated(7.0, 8.0, 0.07, 100)))
+        // The doubles nearest 2^53 + 1 and 2^53 + 3, halved each and added.
+        assertEquals("9.007199254740994E15", show(interpolated(9007199254740993L.toDouble(), 9007199254740995L.toDouble(), 0.5, 2)))
+        assertEquals("Infinity", show(interpolated(1.0, Double.POSITIVE_INFINITY, 0.5, 2)))
+    }
+
+    @Test
+    fun `Postgres gathers the values in float8's order and picks by place, with no percentile_cont of its own`() {
+        val sql = PostgresCypherCompiler("g").compile("UNWIND [1, 2, 3] AS x RETURN percentileCont(x, 0.4) AS c, percentileDisc(DISTINCT x, 0.4) AS d", emptyMap()).sql
+        assertFalse("percentile_cont" in sql || "percentile_disc" in sql, sql)
+        assertTrue("jsonb_agg(pct_e.item ORDER BY CAST(" in sql && " AS double precision), pct_e.item_no)" in sql, sql)
+        assertTrue("(pct_q.s -> CAST(FLOOR((pct_q.p * (pct_q.n - 1))) AS integer))" in sql, sql)
+        assertTrue(" * (CEIL((pct_q.p * (pct_q.n - 1))) - (pct_q.p * (pct_q.n - 1))) + " in sql, sql)
+        // The double interpolated, written by its text, every digit kept.
+        assertTrue(Regex("""trim_scale\(CAST\(CAST\(\(.+ AS text\) AS numeric\)\) \+ 0\.0""").containsMatchIn(sql), sql)
+        // A percentile written in range is tested as the statement compiles, not as it runs.
+        assertFalse("takes a percentile from 0.0 to 1.0" in sql, sql)
+        val given = PostgresCypherCompiler("g").compile("UNWIND [1, 2, 3] AS x RETURN percentileDisc(x, \$p) AS d", mapOf("p" to null)).sql
+        assertTrue("percentileDisc() takes a percentile from 0.0 to 1.0, not null, as in Neo4j:" in given, given)
+    }
+
+    @Test
+    fun `Oracle gathers them in BINARY_DOUBLE's order and picks by place, with no PERCENTILE_DISC of its own`() {
+        val sql = OracleCypherCompiler("g").compile("UNWIND [1, 2, 3] AS x RETURN percentileCont(x, 0.4) AS c, percentileDisc(x, 0.1) AS d", emptyMap()).sql
+        assertFalse("percentile_cont" in sql.lowercase() || "percentile_disc" in sql.lowercase(), sql)
+        assertTrue("JSON_ARRAYAGG(pct_e.item ORDER BY JSON_VALUE(pct_e.item, '\$?(@.type() != \"string\")' RETURNING BINARY_DOUBLE), pct_e.item_no RETURNING JSON)" in sql, sql)
+        assertTrue("JSON_QUERY(pct_q.s, '\$[\$i]' PASSING CAST(" in sql, sql)
+        assertTrue("JSON_SCALAR((JSON_VALUE(JSON_QUERY(pct_q.s" in sql, sql)
+    }
+
+    @Test
+    fun `DISTINCT keeps each value once, 1 and 1_0 as one, as Neo4j does`() {
+        SqliteStore().use { store ->
+            assertEquals(listOf(listOf("[1,3.0]")), store.table("UNWIND [1, 1.0, 1, 5, 5] AS x RETURN percentileDisc(DISTINCT x, 0.5) AS d, percentileCont(DISTINCT x, 0.5) AS c"))
+        }
+    }
+
+    @Test
+    fun `the spec's percentile cases give Neo4j's rows on SQLite, each value of its kind, and fail where they say`() {
+        val names = setOf(
+            "Percentiles", "Percentiles as Neo4j orders, picks and interpolates them", "A percentile's values and its percentile, tested as the statement runs",
+        )
+        val spec = CypherSpec.load("queries.yaml").let { it.copy(cases = it.cases.filter { case -> case.name in names }) }
+        assertEquals(names, spec.cases.map { it.name }.toSet())
+        var steps = 0
+        SqliteStore().use { store ->
+            store.run(spec.graph!!)
+            spec.tests("sqlite", before = {}) { step ->
+                steps++
+                store.table(step.cypher, step.parameters).map { row -> value(json.readTree(row.single())) }
+            }.forEach { it.executable.execute() }
+        }
+        assertTrue(steps >= 40, "$steps")
+    }
+
+    @Test
+    fun `the spec's percentile refusals are refused alike on every SQL store`() {
+        val case = CypherSpec.load("refusals.yaml").cases.single { it.name == "percentileCont() and percentileDisc() of what Neo4j refuses as it plans the statement" }
+        listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g")).forEach { compiler ->
+            case.steps.forEach { step ->
+                val failure = runCatching { compiler.compile(step.cypher, step.parameters) }.exceptionOrNull()
+                assertEquals(step.error, failure?.message, "${compiler::class.simpleName}: ${step.cypher}")
+            }
+        }
+    }
+
+    /** A JSON value of a row as the spec writes it: an integer a Long, NaN and the infinities as doubles, a list a list. */
+    private fun value(node: JsonNode): Any? = when {
+        node.isNull -> null
+        node.isObject && node["\$numberDouble"] != null -> node["\$numberDouble"].asText().toDouble()
+        node.isIntegralNumber -> node.longValue()
+        node.isNumber -> node.doubleValue()
+        node.isTextual && node.asText() in setOf("NaN", "Infinity", "-Infinity") -> node.asText().toDouble()
+        node.isTextual -> node.asText()
+        node.isArray -> node.map { value(it) }
+        else -> error("$node")
+    }
+
+    /** What SQLite gives for [case], as Neo4j's driver writes its rows, or why it refuses or fails. */
+    private fun sqlite(case: Case): String = SqliteStore().use { store ->
+        val parameters = bound.filterKeys { "\$$it" in case.cypher }
+        val (write, read) = case.cypher.split(" WITH 1 AS one ").let { if (it.size == 2) it[0] to it[1] else null to case.cypher }
+        try {
+            write?.let { store.rows(it) }
+            rows(store.table(read, parameters))
+        } catch (e: CompilerException) {
+            "refused: ${e.message}"
+        } catch (e: Exception) {
+            "fails: ${e.message}"
+        }
+    }
+
+    /**
+     * Rows of JSON values as Neo4j's driver writes them: a row of one value as that value, of more as a list. SQLite gives a
+     * row of more than one value as one JSON list of them, which is written alike.
+     */
+    private fun rows(table: List<List<String>>) = table.joinToString(", ", "[", "]") { row -> show(json.readTree(row.single())) }
+
+    /** A JSON value as Java writes it: an integer's digits, a float as a double, NaN and the infinities by name, a text bare. */
+    private fun show(node: JsonNode): String = when {
+        node.isNull -> "null"
+        node.isObject && node["\$numberDouble"] != null -> node["\$numberDouble"].asText()
+        node.isIntegralNumber -> node.asText()
+        node.isNumber -> node.doubleValue().toString()
+        node.isTextual -> node.asText()
+        node.isArray -> node.joinToString(", ", "[", "]") { show(it) }
+        else -> node.toString()
+    }
+
+    private fun show(value: Number): String = if (value is Long) value.toString() else value.toDouble().toString()
+
+    /** The values `UNWIND` gives in [cypher], where it unwinds a list of numbers written or a range: else null. */
+    private fun unwound(cypher: String): List<Number?>? {
+        RANGE.find(cypher)?.destructured?.let { (from, to) -> return (from.toLong()..to.toLong()).toList() }
+        val list = LIST.find(cypher)?.groupValues?.get(1) ?: return null
+        return list.split(", ").map { item ->
+            when {
+                item == "null" -> null
+                item == "0.0/0.0" -> Double.NaN
+                item == "1.0/0.0" -> Double.POSITIVE_INFINITY
+                item == "-1.0/0.0" -> Double.NEGATIVE_INFINITY
+                item.contains('.') -> item.toDouble()
+                else -> item.toLongOrNull() ?: return null
+            }
+        }
+    }
+
+    /** The values of a row Neo4j gave, one for each percentile of the statement. */
+    private fun rowValues(neo4j: String): List<String> {
+        val row = neo4j.removePrefix("OK rows=1 [").removeSuffix("]")
+        return (if (row.startsWith("[")) row.removePrefix("[").removeSuffix("]") else row).split(", ")
+    }
+
+    /** [PercentileSql]'s place at [p] among [n] values, worked out by SQLite's doubles. */
+    private fun place(sql: String, p: Double, n: Int): Int = connection.prepareStatement("SELECT CAST($sql AS INTEGER)").use { s ->
+        s.setDouble(1, p)
+        s.setLong(2, n.toLong())
+        s.executeQuery().use { r -> r.next(); r.getInt(1) }
+    }
+
+    /** percentileCont() as [PercentileSql] works it out, by SQLite's doubles: the value as it is where its place is whole. */
+    private fun cont(sorted: List<Number>, p: Double, n: Int = sorted.size): String {
+        val i = PercentileSql.contPlace("?1", "?2")
+        val (last, whole) = connection.prepareStatement("SELECT ${PercentileSql.contLast("?1", "?2")}, ${PercentileSql.contWhole(i)}, CAST(FLOOR($i) AS INTEGER)").use { s ->
+            s.setDouble(1, p)
+            s.setLong(2, n.toLong())
+            s.executeQuery().use { r -> r.next(); Triple(r.getInt(1) == 1, r.getInt(2) == 1, r.getInt(3)) }
+        }.let { (last, whole, floor) -> (if (last) n - 1 else floor) to (last || whole) }
+        if (whole) return show(sorted[last])
+        val floor = last
+        return show(interpolated(sorted[floor].toDouble(), sorted[floor + 1].toDouble(), p, n))
+    }
+
+    /** [PercentileSql.interpolated] of [lo] and [hi] at [p] among [n] values, by SQLite's doubles. */
+    private fun interpolated(lo: Double, hi: Double, p: Double, n: Int): Double =
+        connection.prepareStatement("SELECT ${PercentileSql.interpolated("?3", "?4", PercentileSql.contPlace("?1", "?2"))}").use { s ->
+            s.setDouble(1, p)
+            s.setLong(2, n.toLong())
+            s.setDouble(3, lo)
+            s.setDouble(4, hi)
+            s.executeQuery().use { r -> r.next(); r.getDouble(1) }
+        }
+
+    private companion object {
+        val json = ObjectMapper()
+        val RANGE = Regex("""UNWIND range\((\d+), (\d+)\) AS x """)
+        val LIST = Regex("""^UNWIND \[([^\[\]]*)] AS x """)
+        val CALL = Regex("""percentile(Disc|Cont)\((DISTINCT )?([^,]+), ([^)]+)\)""")
+    }
+}

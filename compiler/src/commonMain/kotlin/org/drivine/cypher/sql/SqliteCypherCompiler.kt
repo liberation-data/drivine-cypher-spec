@@ -451,6 +451,13 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     /** NaN where [sum] is. */
     override fun avg(json: String, distinct: String) = nanOfGroup(json, super.avg(json, distinct))
 
+    /**
+     * By [SqliteFunctions.PERCENTILE], which orders, picks and interpolates as Neo4j does, in Kotlin's doubles, Java's, and tests the
+     * values and the percentile itself, whether [tested] or not: SQLite has no ordered-set aggregate (drivine-cypher-spec#741).
+     */
+    override fun percentileOf(name: String, cont: Boolean, list: String, fraction: String, tested: Boolean) =
+        "${SqliteFunctions.PERCENTILE}($list, $fraction, ${literal(name)})"
+
     /** [summed], of the JSON values [json] of a group, or NaN as [sum] gives it. */
     private fun nanOfGroup(json: String, summed: String) = "(CASE WHEN " + (if (nonFinite) "max(${isNaN(json)}) = 1 OR " else "") +
         "max(${number(json)}) = $INFINITY AND min(${number(json)}) = -$INFINITY THEN $NAN_JSON ELSE $summed END)"

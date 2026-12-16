@@ -359,14 +359,18 @@ class PostgresCypherCompiler(
     }
 
     /**
-     * Postgres's ordered-set aggregates: `percentile_cont` interpolates and gives a float; `percentile_disc` gives one of the
-     * group's numbers as it is. The fraction is the direct argument, a `double precision`; a value out of [0, 1] fails the
-     * statement as it runs (Postgres's 2201X), as Neo4j does.
+     * A number as `float8`, from its `numeric`, which Postgres reads as the double nearest it, as Java's `(double)` of a long
+     * is; NaN and the infinities, where the statement may hold them ([number]), as `float8`'s own, NaN ordered last. No
+     * `numeric` is a negative zero, so Neo4j's -0.0 before 0.0 is none here (drivine4j#552).
      */
-    override fun percentile(cont: Boolean, fraction: String, json: String): String {
-        val aggregate = "percentile_${if (cont) "cont" else "disc"}(CAST(${number(fraction)} AS double precision)) WITHIN GROUP (ORDER BY ${number(json)})"
-        return if (cont) scalar(float(aggregate)) else scalar(aggregate)
-    }
+    override fun percentileDouble(json: String) = "CAST(${number(json)} AS double precision)"
+
+    override fun percentileSorted(item: String, order: String) = "COALESCE(jsonb_agg($item ORDER BY $order), '[]'::jsonb)"
+
+    override fun percentileItem(list: String, place: String) = "($list -> CAST($place AS integer))"
+
+    /** By its text, every digit the double holds, as [sum] writes a double, where `numeric` of a `float8` keeps 15. */
+    override fun percentileFloat(double: String) = scalar(float("CAST($double AS text)"))
 
     /**
      * As any store works it out, in `numeric`, and a quotient without the zeros `numeric`'s division leaves after its digits:

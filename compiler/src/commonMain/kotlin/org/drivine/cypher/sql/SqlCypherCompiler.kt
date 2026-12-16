@@ -2152,13 +2152,51 @@ abstract class SqlCypherCompiler(
     protected open fun avg(json: String, distinct: String) = scalar(float("avg($distinct${number(json)})"))
 
     /**
-     * `percentileCont` ([cont]) or `percentileDisc` of the JSON values [json] of a group at the fraction [fraction], a JSON
-     * number in [0, 1]: the store's ordered-set aggregate, `percentile_cont`/`percentile_disc` WITHIN GROUP, over the group's
-     * numbers in order. `percentileCont` interpolates, so it gives a float; `percentileDisc` gives one of the group's values as
-     * it is, keeping whether it is a float. A store that works out a fraction out of range as the statement runs fails it there,
-     * as Neo4j does (drivine-cypher-spec#736). Null where the store has no such aggregate (SQLite), which refuses it instead.
+     * `percentileCont` ([cont]) or `percentileDisc`, named [name], of the JSON list [list] of a group's values, as `collect`
+     * gathered them, at the percentile [fraction], a JSON value, as Neo4j works it out (drivine-cypher-spec#741, #742, #782):
+     * the values that are not null, ordered as Java's `Double.compare` orders their doubles (NaN last), those equal in the
+     * order they came; none is null. `percentileDisc` is the value at `ceil(p * n) - 1`, with `p * n` worked out in doubles;
+     * `percentileCont` the value at `p * (n - 1)` where that place is whole, and else the two either side of it interpolated
+     * in doubles, as Neo4j writes it ([PercentileSql]). A value picked is given as it is, an integer still one. A value that is
+     * no number fails the statement, as Neo4j fails it (22N01); where [tested], the percentile, which the statement doesn't
+     * give, is tested too, null or out of [0, 1] failing, but only where there are values, as Neo4j tests it at the first.
+     *
+     * Each SQL store's own `percentile_cont` and `percentile_disc` pick and interpolate otherwise (Oracle's `percentile_disc`
+     * of 1 to 10 at 0.1 is 2, where Neo4j's is 1). Here, the values are ordered in a list of their own, by their doubles
+     * ([percentileDouble]), and picked from it by place ([percentileItem]), Postgres's in `float8` and Oracle's in `BINARY_DOUBLE`,
+     * IEEE doubles each, as Java's are; SQLite calls its host function, `drivine_percentile`.
      */
-    protected open fun percentile(cont: Boolean, fraction: String, json: String): String? = null
+    protected open fun percentileOf(name: String, cont: Boolean, list: String, fraction: String, tested: Boolean): String {
+        val (e, q) = "pct_e" to "pct_q"
+        val (n, p) = "$q.n" to "$q.p"
+        val gathered = "SELECT ${percentileSorted("$e.item", "${percentileDouble("$e.item")}, $e.item_no")} AS s, count(*) AS n, " +
+            "max(CASE WHEN ${notNumber("$e.item")} THEN 1 ELSE 0 END) AS bad, ${percentileDouble(fraction)} AS p " +
+            "FROM ${elements(list, e)} WHERE NOT ${isJsonNull("$e.item")}"
+        fun at(place: String) = percentileItem("$q.s", place)
+        val picked = if (!cont) at(PercentileSql.discPlace(p, n)) else {
+            val i = PercentileSql.contPlace(p, n)
+            "CASE WHEN ${PercentileSql.contLast(p, n)} THEN ${at("$n - 1")} WHEN ${PercentileSql.contWhole(i)} THEN ${at("FLOOR($i)")} " +
+                "ELSE ${percentileFloat(PercentileSql.interpolated(percentileDouble(at("FLOOR($i)")), percentileDouble(at("CEIL($i)")), i))} END"
+        }
+        fun failing(message: String) = failed(failureOf(message, "''", n))
+        val percentileTests = if (!tested) "" else
+            "WHEN $p IS NULL THEN ${failing("$name() takes a percentile from 0.0 to 1.0, not null, as in Neo4j:")} " +
+                "WHEN NOT ($p >= 0 AND $p <= 1) THEN ${failing("$name() takes a percentile from 0.0 to 1.0, as in Neo4j:")} "
+        return "(SELECT CASE WHEN $n = 0 THEN NULL WHEN $q.bad = 1 THEN ${failing("$name() takes integers and floats alone, as in Neo4j:")} " +
+            "${percentileTests}ELSE $picked END FROM ($gathered) $q)"
+    }
+
+    /** The JSON number [json] as the store's IEEE double, which orders as Java's `Double.compare` does, NaN last: see [percentileOf]. */
+    protected open fun percentileDouble(json: String): String = error("percentileOf is the store's own")
+
+    /** The JSON values [item] of the rows, as a JSON list, in the [order] given: see [percentileOf]. */
+    protected open fun percentileSorted(item: String, order: String): String = error("percentileOf is the store's own")
+
+    /** The item of the JSON list [list] at [place], a whole number the store's double holds, counted from 0: see [percentileOf]. */
+    protected open fun percentileItem(list: String, place: String): String = error("percentileOf is the store's own")
+
+    /** The store's double [double] as a JSON float: see [percentileOf]. */
+    protected open fun percentileFloat(double: String): String = error("percentileOf is the store's own")
 
     /**
      * Whether a `sum` of the SQL numbers [numbers], [distinct] each once where it is `DISTINCT `, is past a long's
@@ -6916,6 +6954,28 @@ abstract class SqlCypherCompiler(
         }
 
         /**
+         * [expression] where it is `percentileCont()` or `percentileDisc()`, else null. Its percentile is to be the same for every
+         * row: Neo4j reads it of the first row of a group, so one each row works out, `percentileCont(x, x / 10.0)`, is refused as
+         * the statement compiles, where Postgres and Oracle failed to group it. A literal, a parameter, or what they and a
+         * function of them work out is taken, `0.25 + 0.25` among them. Over no rows Neo4j gives null where this refuses.
+         */
+        private fun percentileIn(expression: Expression): Expression.Function? {
+            val function = expression as? Expression.Function ?: return null
+            if (function.name.lowercase() != "percentilecont" && function.name.lowercase() != "percentiledisc") return null
+            if (function.arguments.size != 2) throw CompilerException("${function.name}() takes a number and a percentile from 0.0 to 1.0, as in Neo4j.")
+            val percentile = function.arguments[1]
+            // rand() and randomUUID() in an aggregate's argument are refused before ([Aggregates]).
+            val varies = variablesReadIn(percentile).isNotEmpty() || contains(percentile) { part ->
+                isAggregate(part) || part is Expression.Subquery || part is Expression.Exists || part is Expression.PatternPredicate || part is Expression.PatternComprehension
+            }
+            if (varies) throw CompilerException(
+                "${function.name}() takes a percentile the same for every row, as a literal, a parameter or an expression of them gives it, " +
+                    "not one each row works out, as Neo4j reads only the first row's.",
+            )
+            return function
+        }
+
+        /**
          * Where a projection holds `collect(DISTINCT …)`, or reads an aggregate item by item (a comprehension, a quantifier
          * or a reduce over `collect(…)`, `IN collect(…)`, a slice of it…), the rows [select] reads grouped first, in a `WITH` of their own:
          * each item that does not aggregate a key of its own; each variable an aggregating item names beside its aggregates,
@@ -6938,12 +6998,15 @@ abstract class SqlCypherCompiler(
         private fun aggregatesFirst(select: Select, projection: Projection, items: List<Projection.Item>): Pair<Select, Projection>? {
             fun collectsDistinct(expression: Expression) = expression is Expression.Function && expression.distinct && expression.name.lowercase() == "collect"
             fun iteratesAggregate(expression: Expression) = iterated(expression).any { contains(it, ::isAggregate) }
+            // A percentile's values are gathered as collect() gathers them, DISTINCT or not, and picked from in the projection over
+            // them ([percentileOf]): one collect() for the percentiles of the same values (drivine-cypher-spec#741, #782, #783).
+            fun gathered(aggregate: Expression) = percentileIn(aggregate)?.let { Expression.Function("collect", it.distinct, listOf(it.arguments[0])) } ?: aggregate
             val terms = items.map { it.expression } + projection.orderBy.map { it.expression }
             // An order term reads an item by its name.
             val byName = items.associate { it.name to it.expression }
             // A key that is a property, read by an item that aggregates: grouped by as itself, not by its variable.
             val properties = items.map { it.expression }.filter { it is Expression.Property && !contains(it, ::isAggregate) }.toSet()
-            if (terms.none { contains(it, ::collectsDistinct) || contains(it, ::iteratesAggregate) } &&
+            if (terms.none { contains(it, ::collectsDistinct) || contains(it, ::iteratesAggregate) || contains(it) { part -> percentileIn(part) != null } } &&
                 items.none { bindsOverAggregates(it.expression, select) } &&
                 projection.orderBy.none { bindsOverAggregates(it.expression, select, byName) } &&
                 items.none { contains(it.expression, ::isAggregate) && readsOutsideAggregates(it.expression, properties) } &&
@@ -6953,7 +7016,7 @@ abstract class SqlCypherCompiler(
             // Named as no variable is, unless quoted so.
             val keys = items.filter { !contains(it.expression, ::isAggregate) }.associate { it.expression to "#group${++counter}" }
             val aggregates = linkedMapOf<Expression, String>()
-            terms.forEach { term -> contains(term) { if (isAggregate(it)) aggregates.getOrPut(it) { "#aggregate${++counter}" }; false } }
+            terms.forEach { term -> contains(term) { if (isAggregate(it)) aggregates.getOrPut(gathered(it)) { "#aggregate${++counter}" }; false } }
             // A variable a comprehension's, a quantifier's or a reduce's body names outside its own is kept, but where it is read
             // only in a key that `rekeyed` reads by its name; so is a pattern's or a subquery's. A subquery may name any variable:
             // each the projection groups by is kept.
@@ -6967,9 +7030,13 @@ abstract class SqlCypherCompiler(
                 is Expression.Subquery -> keys.keys.filterIsInstance<Expression.Variable>().map { it.name }
                 else -> emptySet()
             } + children(expression).flatMap(::named)
-            fun kept(term: Expression) = keys[term]?.let(Expression::Variable) ?: aggregates[term]?.let { name ->
+            fun gatheredOf(term: Expression) = aggregates[term]?.let { name ->
                 if (collectsDistinct(term)) Expression.Function(DISTINCT_ITEMS, false, listOf(Expression.Variable(name))) else Expression.Variable(name)
             }
+            fun kept(term: Expression) = keys[term]?.let(Expression::Variable) ?: percentileIn(term)?.let { percentile ->
+                val own = if (percentile.name.lowercase() == "percentilecont") PERCENTILE_CONT else PERCENTILE_DISC
+                Expression.Function(own, false, listOf(gatheredOf(gathered(percentile))!!, percentile.arguments[1]))
+            } ?: gatheredOf(term)
             // [term] with each key in it read as [key] reads it, in a comprehension's, a quantifier's or a reduce's body too, where
             // the body binds no variable the key reads.
             fun readingKeys(term: Expression, bound: Set<String>, key: (Expression) -> Expression?): Expression = replaced(term) { part ->
@@ -11870,22 +11937,25 @@ abstract class SqlCypherCompiler(
                     // Known as costly where the store marks such a value: see [marksInlineTemporalArithmetic].
                     markedCostly(tagged(Temporal.DURATION, between))
                 }
-                // The continuous or discrete percentile of a group's numbers at a fraction in [0, 1]: a native ordered-set
-                // aggregate on Postgres and Oracle, none on SQLite (refused). Neo4j fails a fraction out of range as it runs
-                // (ArgumentError/NumberOutOfRange); a fraction a literal or parameter gives, the compiler knows and fails as it
-                // compiles, and one only a grouped value gives, the store fails as it runs, as Neo4j does (drivine-cypher-spec#736).
-                "percentilecont", "percentiledisc" -> {
-                    if (arguments.size != 2) throw CompilerException("${function.name}() takes a number and a percentile from 0.0 to 1.0, as in Neo4j.")
-                    if (function.distinct) throw CompilerException("${function.name}() takes no DISTINCT, as in Neo4j.")
-                    known(function.arguments[1])?.let { written ->
+                // percentileCont() and percentileDisc() gather their values as collect() does, then pick from them: see aggregatesFirst.
+                "percentilecont", "percentiledisc" -> error("${function.name}() is gathered by aggregatesFirst")
+                // The percentile of the values a collect() gathered, picked or interpolated as Neo4j does ([percentileOf]). The
+                // percentile is the same for every row ([percentileIn]): one written or given out of [0, 1], or null written, is
+                // refused as the statement compiles, as Neo4j refuses one written (its 42N31); any other is tested as it runs,
+                // over a group of values, as Neo4j tests it at the first (drivine-cypher-spec#736, #784).
+                PERCENTILE_CONT, PERCENTILE_DISC -> {
+                    val cont = name == PERCENTILE_CONT
+                    val named = if (cont) "percentileCont" else "percentileDisc"
+                    val written = function.arguments[1]
+                    if (written == Expression.Literal(null)) throw CompilerException("$named() takes a percentile from 0.0 to 1.0, not null, as in Neo4j.")
+                    val tested = known(written)?.let { given ->
                         // `known` of `-0.5` is its operand's value, 0.5: the sign is read here.
-                        val p = if (function.arguments[1] !is Expression.Unary) written else when (written) { is Long -> -written; is Int -> -written.toLong(); is Double -> -written; else -> written }
-                        val value = (p as? Number)?.toDouble() ?: throw CompilerException("${function.name}() takes a number for its percentile, as in Neo4j.")
-                        if (value < 0.0 || value > 1.0) throw CompilerException("${function.name}() takes a percentile from 0.0 to 1.0, not ${org.drivine.cypher.text.JavaText.of(p)}, as in Neo4j.")
-                    }
-                    val aggregate = percentile(name == "percentilecont", comparable(json(arguments[1])), comparable(json(arguments[0])))
-                        ?: throw CompilerException("On SQLite, ${function.name}() is Cypher, and is not compiled to SQL yet, as SQLite has no ordered-set aggregate for it.")
-                    Value.Json(aggregate)
+                        val p = if (written !is Expression.Unary) given else when (given) { is Long -> -given; is Int -> -given.toLong(); is Double -> -given; else -> given }
+                        val value = (p as? Number)?.toDouble() ?: throw CompilerException("$named() takes a number for its percentile, as in Neo4j.")
+                        if (!(value >= 0.0 && value <= 1.0)) throw CompilerException("$named() takes a percentile from 0.0 to 1.0, not ${org.drivine.cypher.text.JavaText.of(p)}, as in Neo4j.")
+                        false
+                    } ?: true
+                    Value.Json(percentileOf(named, cont, comparable(json(arguments[0])), comparable(json(arguments[1])), tested))
                 }
                 else -> {
                     // A function the store has no SQL for is named before its arguments are counted: asked of a value that is no
@@ -13133,6 +13203,13 @@ abstract class SqlCypherCompiler(
         /** The function that keeps each item of a list once, where it is first: see [Writer.aggregatesFirst]. No statement can name it. */
         const val DISTINCT_ITEMS = "#distinct items"
 
+        /**
+         * The compiler's own functions of the list of values `percentileCont()` and `percentileDisc()` gathered, and their
+         * percentile, which pick from it as Neo4j does ([percentileOf]): see [Writer.aggregatesFirst]. No statement can name them.
+         */
+        const val PERCENTILE_CONT = "#percentile cont"
+        const val PERCENTILE_DISC = "#percentile disc"
+
 
         /** openCypher's functions of one number that [math] works out, as Neo4j names them, lowered. */
         val MATH_FUNCTIONS = setOf("exp", "log", "log10", "sqrt", "sin", "cos", "tan", "cot", "asin", "acos", "atan", "degrees", "radians", "haversin")
@@ -13145,9 +13222,11 @@ abstract class SqlCypherCompiler(
 
         /**
          * The functions that take numbers alone, as Neo4j types them, and refuse a value of another kind the statement knows
-         * ([numberArguments]): `round()`'s first two arguments, its mode aside, and each of the others'.
+         * ([numberArguments]): `round()`'s first two arguments, its mode aside, and each of the others'. A percentile's value and
+         * its percentile too, which Neo4j refuses of a text, a list, a truth value or a temporal value it types as one (its 22N27,
+         * drivine-cypher-spec#784).
          */
-        val NUMBER_ARGUMENTS = MATH_FUNCTIONS + setOf("abs", "sign", "round", "floor", "ceil", "atan2")
+        val NUMBER_ARGUMENTS = MATH_FUNCTIONS + setOf("abs", "sign", "round", "floor", "ceil", "atan2", "percentilecont", "percentiledisc")
 
         /** The functions whose value is a number, or null: no temporal value, which `temporalRefused` need not test for. */
         val NUMBER_FUNCTIONS = FLOAT_FUNCTIONS + setOf("count", "size", "length", "tointeger", "tointegerornull", "abs", "sign", "timestamp")
