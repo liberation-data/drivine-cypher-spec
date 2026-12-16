@@ -6974,12 +6974,15 @@ abstract class SqlCypherCompiler(
          * [expression] where it is `percentileCont()` or `percentileDisc()`, else null. Its percentile is to be the same for every
          * row: Neo4j reads it of the first row of a group, so one each row works out, `percentileCont(x, x / 10.0)`, is refused as
          * the statement compiles, where Postgres and Oracle failed to group it. A literal, a parameter, or what they and a
-         * function of them work out is taken, `0.25 + 0.25` among them. Over no rows Neo4j gives null where this refuses.
+         * function of them work out is taken, `0.25 + 0.25` among them. Over no rows Neo4j gives null where this refuses. A value
+         * that holds an aggregate, `percentileDisc(count(x), 0.5)`, is refused, as Neo4j refuses an aggregate in an aggregate's
+         * argument: gathered as `collect(count(x))`, it gave a value.
          */
         private fun percentileIn(expression: Expression): Expression.Function? {
             val function = expression as? Expression.Function ?: return null
-            if (function.name.lowercase() != "percentilecont" && function.name.lowercase() != "percentiledisc") return null
+            if (function.name.lowercase() !in PERCENTILES) return null
             if (function.arguments.size != 2) throw CompilerException("${function.name}() takes a number and a percentile from 0.0 to 1.0, as in Neo4j.")
+            if (contains(function.arguments[0], ::isAggregate)) throw CompilerException(nestedAggregate(function.name))
             val percentile = function.arguments[1]
             // rand() and randomUUID() in an aggregate's argument are refused before ([Aggregates]).
             val varies = variablesReadIn(percentile).isNotEmpty() || contains(percentile) { part ->
@@ -11955,7 +11958,8 @@ abstract class SqlCypherCompiler(
                     markedCostly(tagged(Temporal.DURATION, between))
                 }
                 // percentileCont() and percentileDisc() gather their values as collect() does, then pick from them: see aggregatesFirst.
-                "percentilecont", "percentiledisc" -> error("${function.name}() is gathered by aggregatesFirst")
+                // One left here is in another aggregate's argument, `collect(percentileDisc(x, 0.5))`, which Neo4j refuses.
+                "percentilecont", "percentiledisc" -> throw CompilerException(nestedAggregate(function.name))
                 // The percentile of the values a collect() gathered, picked or interpolated as Neo4j does ([percentileOf]). The
                 // percentile is the same for every row ([percentileIn]): one written out of [0, 1], or null written, is refused as
                 // the statement compiles, as Neo4j refuses one written (its 42N31); any other, one given out of [0, 1] among them,
@@ -13235,6 +13239,9 @@ abstract class SqlCypherCompiler(
 
         /** `percentileCont()` and `percentileDisc()`, as Cypher names them, lowered. */
         val PERCENTILES = setOf("percentilecont", "percentiledisc")
+
+        /** Why an aggregate's argument, [name]'s or the one that holds it, holding an aggregate is refused, as Neo4j refuses it. */
+        private fun nestedAggregate(name: String) = "$name() aggregates, and no aggregate's argument holds an aggregate, as in Neo4j."
 
 
         /** openCypher's functions of one number that [math] works out, as Neo4j names them, lowered. */

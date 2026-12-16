@@ -74,7 +74,37 @@ class PercentileRefusalTextTest {
         }
     }
 
-    private fun refusal(store: Store, cypher: String, parameters: Map<String, Any?> = emptyMap()) = when (val result = CypherCompiler.compile(store, GraphOptions("g"), cypher, parameters)) {
+    /**
+     * A percentile of other than two arguments is refused, and so is one in an aggregate's argument or holding one in its value,
+     * as Neo4j refuses an aggregate in an aggregate: the compiler failed `collect(percentileDisc(x, 0.5))` with an error of its
+     * own, and gave a value of `percentileDisc(count(x), 0.5)`.
+     */
+    @Test
+    fun aPercentileOfOtherThanTwoArgumentsOrInAnAggregateIsRefused() {
+        for (store in listOf(Store.POSTGRES, Store.ORACLE, Store.SQLITE)) {
+            val arity = "percentileDisc() takes a number and a percentile from 0.0 to 1.0, as in Neo4j."
+            assertEquals(arity, refusal(store, "UNWIND [1, 2, 3] AS x RETURN percentileDisc(x) AS r"), "$store")
+            assertEquals(arity, refusal(store, "UNWIND [1, 2, 3] AS x RETURN percentileDisc(x, 0.5, 1) AS r"), "$store")
+            assertEquals(
+                "percentileDisc() aggregates, and no aggregate's argument holds an aggregate, as in Neo4j.",
+                refusal(store, "UNWIND [1, 2, 3] AS x RETURN collect(percentileDisc(x, 0.5)) AS r"), "$store",
+            )
+            assertEquals(
+                "percentileCont() aggregates, and no aggregate's argument holds an aggregate, as in Neo4j.",
+                refusal(store, "UNWIND [1, 2, 3] AS x RETURN max(percentileCont(x, 0.5)) AS r"), "$store",
+            )
+            assertEquals(
+                "percentileDisc() aggregates, and no aggregate's argument holds an aggregate, as in Neo4j.",
+                refusal(store, "UNWIND [1, 2, 3] AS x RETURN percentileDisc(count(x), 0.5) AS r"), "$store",
+            )
+            assertEquals(
+                "percentileCont() aggregates, and no aggregate's argument holds an aggregate, as in Neo4j.",
+                refusal(store, "UNWIND [1, 2, 3] AS x RETURN percentileDisc(percentileCont(x, 0.5), 0.5) AS r"), "$store",
+            )
+        }
+    }
+
+    private fun refusal(store: Store,cypher: String, parameters: Map<String, Any?> = emptyMap()) = when (val result = CypherCompiler.compile(store, GraphOptions("g"), cypher, parameters)) {
         is Refusal -> result.message
         is Compiled -> null
     }
