@@ -10,6 +10,8 @@ import org.drivine.cypher.store.ddl.OracleDdl
 import org.drivine.cypher.store.ddl.OracleFunctionProbes
 import org.drivine.cypher.store.ddl.OracleSession
 import org.drivine.cypher.store.ddl.PostgresDdl
+import org.drivine.cypher.store.ddl.PostgresSession
+import org.drivine.cypher.store.ddl.PostgresFunctionProbes
 import org.drivine.cypher.store.ddl.SqliteDdl
 import org.drivine.cypher.store.ddl.StoreDdl
 import org.drivine.cypher.store.marker.LayoutGate
@@ -32,15 +34,20 @@ import org.drivine.schema.made
  *   - `engine`, the store as a stamp names it ([StoreStamp.engine]), and `layout`, the layout a stamp of it records
  *     ([StoreLayout.current]);
  *   - on a SQL store, `ddl`, the statements that make the graph's tables, indexes and functions, in order; `ensuring`, the
- *     block that makes them only where the store's version is not the module's (null on SQLite, whose `ddl` is all
+ *     block that makes them only where the store's version is not the module's, and on Postgres then the function of
+ *     failure where the session finds none (`PostgresDdl.fail`, not in `ddl`) (null on SQLite, whose `ddl` is all
  *     `IF NOT EXISTS`); and on Oracle, `functions`, each function's own statement, and `versions`, each function's
  *     `-- drivine:<hash>` by name, which `ensuring` reads to make again a function of another version; and `storedFunctions`, `{"probes": {…}, "noFunction": […]}`:
  *     in `probes`, the statement that finds whether the session may call the functions each compiler flag names, by the
- *     flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`); in `functions`, for each flag, each function
+ *     flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`, `failStored`); in `functions`, for each flag, each function
  *     it gates by its name and a statement that calls that one alone, so a library names the one a session may not call; and
  *     in `noFunction`, the error numbers a probe fails with where it finds none
- *     ([OracleFunctionProbes]); and on Oracle, `session`, the statements each connection runs once as it opens, so text is
- *     compared by its code points whatever the session's NLS settings ([OracleSession]); and on Oracle, `labelled`, the
+ *     ([OracleFunctionProbes]); on Postgres, `storedFunctions` alike, for the flag `listTextStored`, with `noFunction` the
+ *     SQLSTATEs `42883` and `42501` ([PostgresFunctionProbes], drivine-cypher-spec#566); and on Oracle, `session`, the statements each connection runs once as it opens, so text is
+ *     compared by its code points whatever the session's NLS settings ([OracleSession]); on Postgres, `session`,
+ *     `{"options", "statements"}`: the startup options each connection the library opens is opened with, and the
+ *     statements it runs on a connection the application opened, so JIT compiles no statement below a high threshold
+ *     ([PostgresSession]); and on Oracle, `labelled`, the
  *     query that lists the graph's labelled indexes, a row of `kind`, `label` and `properties` each, whose labels and first
  *     properties a library gives the compiler as `indexedProperties`, each with its kind, `range` for a `RANGE_INDEX` and
  *     `unique` for a `UNIQUENESS_CONSTRAINT` (`GraphOptions.indexKinds`, #306) ([OracleDdl.labelledIndexesQuery]);
@@ -111,7 +118,15 @@ internal object StoreJson {
         val marker = MarkerStatements.of(ddl)
         val answer = linkedMapOf<String, Any?>("engine" to engine, "layout" to StoreLayout.current(engine))
         when (ddl) {
-            is PostgresDdl -> { answer["ddl"] = ddl.ddl; answer["ensuring"] = ddl.ensuring }
+            is PostgresDdl -> {
+                answer["ddl"] = ddl.ddl; answer["ensuring"] = ddl.ensuring
+                answer["storedFunctions"] = linkedMapOf(
+                    "probes" to PostgresFunctionProbes.probes(ddl.name),
+                    "functions" to PostgresFunctionProbes.functions(ddl.name),
+                    "noFunction" to PostgresFunctionProbes.NO_FUNCTION,
+                )
+                answer["session"] = linkedMapOf("options" to PostgresSession.OPTIONS, "statements" to PostgresSession.STATEMENTS)
+            }
             is OracleDdl -> {
                 answer["ddl"] = ddl.ddl; answer["ensuring"] = ddl.ensuring; answer["functions"] = ddl.functions; answer["versions"] = ddl.versions
                 answer["storedFunctions"] = linkedMapOf(

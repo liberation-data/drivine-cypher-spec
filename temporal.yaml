@@ -424,6 +424,58 @@ cases:
       - cypher: "MATCH (n:CyTemporal) WITH datetime(n.at) AS t RETURN {timezone: t.timezone, offsetMinutes: t.offsetMinutes, hour: t.hour, epochMillis: t.epochMillis}"
         rows: [{timezone: "+02:00", offsetMinutes: 120, hour: 10, epochMillis: 1710491400000}]
 
+  - name: "A temporal text in the other forms Neo4j reads"
+    description: "A date, a time, a moment or a duration made of a text the statement writes reads it in each form Neo4j reads, as the openCypher TCK's Temporal2 has them: ISO 8601's basic form, a year and month, a year alone, a week date, an ordinal date, an hour alone, an offset of hours alone, and a duration in the alternative form (#737). Each kind is read by its own grammar, so localtime('2015') is 20:15. The SQL stores refused each but the extended form. A named zone is #255's. A text of these forms that a parameter gives or the store holds is read in the extended form alone on the SQL stores, and gives null there (#739)."
+    steps:
+      - cypher: |
+          RETURN [toString(date('20150721')), toString(date('2015-07')), toString(date('201507')), toString(date('2015-W30-2')),
+                  toString(date('2015W302')), toString(date('2015-W30')), toString(date('2015W30')), toString(date('2015-202')),
+                  toString(date('2015202')), toString(date('2015'))]
+        only: [neo4j, sql]
+        rows: [["2015-07-21", "2015-07-01", "2015-07-01", "2015-07-21", "2015-07-21", "2015-07-20", "2015-07-20", "2015-07-21", "2015-07-21", "2015-01-01"]]
+      - cypher: "RETURN [toString(localtime('214032.142')), toString(localtime('214032')), toString(localtime('2140')), toString(localtime('21')), toString(localtime('2015'))]"
+        only: [neo4j, sql]
+        rows: [["21:40:32.142", "21:40:32", "21:40:00", "21:00:00", "20:15:00"]]
+      - cypher: "RETURN [toString(time('214032.142Z')), toString(time('214032-0100')), toString(time('2140-00:00')), toString(time('2140-02')), toString(time('22+18:00'))]"
+        only: [neo4j, sql]
+        rows: [["21:40:32.142Z", "21:40:32-01:00", "21:40:00Z", "21:40:00-02:00", "22:00:00+18:00"]]
+      - cypher: |
+          RETURN [toString(localdatetime('2015-W30-2T214032.142')), toString(localdatetime('2015-202T21:40:32')), toString(localdatetime('2015T214032')),
+                  toString(localdatetime('20150721T21:40')), toString(localdatetime('2015-W30T2140')), toString(localdatetime('2015202T21'))]
+        only: [neo4j, sql]
+        rows: [["2015-07-21T21:40:32.142", "2015-07-21T21:40:32", "2015-01-01T21:40:32", "2015-07-21T21:40:00", "2015-07-20T21:40:00", "2015-07-21T21:00:00"]]
+      - cypher: |
+          RETURN [toString(datetime('2015-W30-2T214032.142Z')), toString(datetime('2015-202T21:40:32+01:00')), toString(datetime('2015T214032-0100')),
+                  toString(datetime('20150721T21:40-01:30')), toString(datetime('2015-W30T2140-00:00')), toString(datetime('2015-W30T2140-02')),
+                  toString(datetime('2015202T21+18:00'))]
+        only: [neo4j, sql]
+        rows: [["2015-07-21T21:40:32.142Z", "2015-07-21T21:40:32+01:00", "2015-01-01T21:40:32-01:00", "2015-07-21T21:40:00-01:30", "2015-07-20T21:40:00Z", "2015-07-20T21:40:00-02:00", "2015-07-21T21:00:00+18:00"]]
+      - cypher: "RETURN toString(duration('P2012-02-02T14:37:21.545'))"
+        only: [neo4j, sql]
+        rows: ["P2012Y2M2DT14H37M21.545S"]
+      - note: "A month or a day of one digit in the long form, a comma before a fraction, an hour of one digit, week 53 of a year that has it, the last day of a leap year, and a quarter date."
+        cypher: |
+          RETURN [toString(date('2015-7-2')), toString(localtime('21:40:32,142')), toString(localtime('9:5')), toString(date('2015-W53-7')),
+                  toString(date('2016-366')), toString(date('2015-Q3-21'))]
+        only: [neo4j, sql]
+        rows: [["2015-07-02", "21:40:32.142", "09:05:00", "2016-01-03", "2016-12-31", "2015-07-21"]]
+      - note: "A year and month of a month of one digit, which reads as a day of the year too: Neo4j fails it."
+        cypher: "RETURN date('2015-2')"
+        only: [neo4j, sql]
+        error: true
+      - note: "Week 53 of a year that has 52: Neo4j fails it."
+        cypher: "RETURN date('2016-W53')"
+        only: [neo4j, sql]
+        error: true
+      - note: "Day 366 of a year that isn't a leap year: Neo4j fails it."
+        cypher: "RETURN date('2015-366')"
+        only: [neo4j, sql]
+        error: true
+      - note: "Month 13 in the basic form: Neo4j fails it."
+        cypher: "RETURN date('20151301')"
+        only: [neo4j, sql]
+        error: true
+
   - name: "Zero offset is UTC"
     description: "A zero offset, however it's written, is UTC's Z."
     steps:
@@ -608,6 +660,33 @@ cases:
         only: [neo4j, sql]
         note: "A millisecond or a microsecond makes the whole fraction, but a microsecond given a value cut to the millisecond is added to it."
         rows: [{second: [3, 645000], hour: [12, 6], millisecond: 5000, carried: 645007, microsecond: 7, both: 7000, bothFromSecond: 7008}]
+      - cypher: |
+          WITH localdatetime('1984-10-11T12:31:14.645876123') AS t
+          RETURN {day: toString(localdatetime.truncate('day', t, {nanosecond: 2})),
+                  millisecond: toString(localdatetime.truncate('millisecond', t, {nanosecond: 2})),
+                  microsecond: toString(localdatetime.truncate('microsecond', t, {nanosecond: 2})),
+                  carried: toString(localdatetime.truncate('millisecond', t, {microsecond: 7, nanosecond: 3})),
+                  millisecondGiven: toString(localdatetime.truncate('millisecond', t, {millisecond: 7, microsecond: 8, nanosecond: 3})),
+                  microsecondGiven: toString(localdatetime.truncate('microsecond', t, {microsecond: 5, nanosecond: 3})),
+                  fromSecond: toString(localdatetime.truncate('second', t, {millisecond: 1, microsecond: 2, nanosecond: 3})),
+                  time: toString(time.truncate('hour', datetime('1984-10-11T12:31:14.645876123-01:00'), {nanosecond: 999999999})),
+                  zoned: toString(datetime.truncate('day', date('1984-10-11'), {timezone: '+05:00', nanosecond: 2})),
+                  none: toString(localtime.truncate('second', t, {nanosecond: null}))}
+        only: [neo4j, sql]
+        note: "A nanosecond is added to the millisecond kept by a cut to the millisecond, or to the microsecond kept by a cut to the microsecond, as a microsecond is; a millisecond given there makes the whole fraction, and so does a millisecond or a microsecond given a value cut to the microsecond. Cut to a second or more, what is given is the whole fraction."
+        rows: [{day: "1984-10-11T00:00:00.000000002", millisecond: "1984-10-11T12:31:14.645000002", microsecond: "1984-10-11T12:31:14.645876002", carried: "1984-10-11T12:31:14.645007003", millisecondGiven: "1984-10-11T12:31:14.007", microsecondGiven: "1984-10-11T12:31:14.000005", fromSecond: "1984-10-11T12:31:14.001002003", time: "12:00:00.999999999-01:00", zoned: "1984-10-11T00:00:00.000000002+05:00", none: "12:31:14"}]
+      - cypher: "WITH 7 AS n CREATE (x:CyTemporal {t: time.truncate('second', time('12:31:14.6+01:00'), {nanosecond: n})}) WITH x RETURN [toString(x.t), x.t.nanosecond, x.t > time('12:31:14.000000001+01:00')]"
+        only: [neo4j, sql]
+        note: "A nanosecond an expression gives, kept as the value is written, read and compared."
+        rows: [["12:31:14.000000007+01:00", 7, true]]
+      - cypher: "RETURN localtime.truncate('microsecond', localtime('12:31:14'), {nanosecond: 1000})"
+        only: [neo4j, sql]
+        note: "Beside the microsecond a cut to the microsecond keeps, a nanosecond runs to 999."
+        error: true
+      - cypher: "RETURN localtime.truncate('millisecond', localtime('12:31:14'), {nanosecond: 1000})"
+        only: [neo4j, sql]
+        note: "A cut to the millisecond lays a microsecond beside the millisecond it keeps, given or not, so a nanosecond there runs to 999 too."
+        error: true
       - cypher: |
           RETURN {hour: datetime.truncate('second', datetime('2017-10-11T12:31:14+01:00'), {hour: null}).hour,
                   month: date.truncate('day', date('1984-10-11'), {month: null}).month,
@@ -2339,6 +2418,49 @@ cases:
         parameters: {l: [{days: 1}]}
         error: true
 
+  - name: "A duration of a map with quarters"
+    description: "Neo4j refuses quarters in a duration's map, written or worked out as the statement runs (22G0I, Unknown field: quarters), as it refuses a name of no field; the SQL stores took it as three months (#533), and now refuse a map they see written, or a parameter or an expression gives, as it compiles (refusals.yaml, \"A duration of a map with quarters\"), and fail the statement on one read only as it runs. quarters that is null is left out. A quarter is still read where Neo4j reads one: a date's quarter, a truncation to one, a date of a year's quarter, and a duration's quarters and quartersOfYear. Captured from Neo4j 2026.10.1. Memgraph and FalkorDB aren't pinned."
+    steps:
+      - only: [neo4j]
+        cypher: "RETURN duration({quarters: 1})"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration({quarters: 1, months: 1})"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration({quarters: 0})"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration({Quarters: 1})"
+        error: true
+      - only: [neo4j]
+        cypher: "WITH 1 AS x RETURN duration({quarters: x})"
+        error: true
+      - only: [neo4j]
+        cypher: "WITH {quarters: 1} AS m RETURN duration(m)"
+        error: true
+      - only: [neo4j]
+        cypher: "UNWIND [{quarters: 1}] AS m RETURN duration(m)"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration($m)"
+        parameters: {m: {quarters: 1}}
+        error: true
+      - note: "A map read only as the statement runs fails it, on every store."
+        only: [neo4j, sql]
+        cypher: "UNWIND $l AS m RETURN duration(m)"
+        parameters: {l: [{quarters: 1}]}
+        error: true
+      - note: "A field that is null is left out, quarters among them."
+        only: [neo4j, sql]
+        cypher: "RETURN toString(duration({years: 1, quarters: null}))"
+        rows: ["P1Y"]
+      - only: [neo4j, sql]
+        cypher: |
+          RETURN [toString(date.truncate('quarter', date('2020-05-05'))), date('2020-05-05').quarter, toString(date({year: 2020, quarter: 2})),
+                  duration('P1D').quarters, duration('P7M').quartersOfYear]
+        rows: [["2020-04-01", 2, "2020-04-01", 0, 2]]
+
   - name: "A temporal value of a list, a number or a truth value"
     description: "Neo4j fails a temporal function of a list, a number or a truth value as the statement runs, as no text and no map of its fields. The SQL stores gave null (drivine-cypher-spec#331); they refuse one the compiler knows by name (refusals.yaml, \"A temporal value of a list, a number or a truth value\"). One only read as the statement runs gives null in a statement that only reads, as Neo4j fails it only for a row its other conditions leave, where a SQL engine orders conditions as it likes, so a failure failed statements Neo4j runs for rows they exclude (#455); in a statement that writes it fails the statement, as Neo4j fails it. Captured from Neo4j 2026.10.2."
     steps:
@@ -2717,3 +2839,61 @@ cases:
       - note: "Each field of its own kind is still read, on every store."
         cypher: "RETURN [time('12:31:14.5+01:00').hour, time('12:31:14.5+01:00').offsetMinutes, date('1984-10-11').dayOfQuarter, localdatetime('1984-10-11T12:31:14.5').hour, datetime('1984-10-11T12:31:14.5+01:00').epochSeconds, duration('P1Y2M3DT4H5M6.5S').days]"
         rows: [[12, 60, 11, 12, 466342274, 3]]
+
+  - name: "A name no temporal value has a field of"
+    description: "Neo4j fails a temporal value's field by a name no temporal value has a field of, \"No such field: foo\" (22N15), as the statement runs, in a WHERE too. The SQL stores gave null (liberation-data/drivine-cypher-spec#641); they refuse one the statement makes of its kind as it compiles (refusals.yaml, \"A name no temporal value has a field of\"), so those steps that run here are Neo4j's. Of a stored value, whose kind only the row tells, a statement that only reads gives null on the SQL stores, as for a field its kind has none of (#453), and one that writes fails. Neo4j reads a field's name whatever its case."
+    steps:
+      - only: [neo4j]
+        cypher: "RETURN date('2020-01-01').foo"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN time('12:31Z').foo"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN duration('P1D').foo"
+        error: true
+      - only: [neo4j]
+        cypher: "WITH date('2020-01-01') AS d RETURN d.foo"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN date($s).foo"
+        parameters: {s: "2020-01-01"}
+        error: true
+      - note: "A field's name in any case is the field, on Neo4j and the SQL stores."
+        only: [neo4j, sql]
+        cypher: "RETURN date('2020-01-01').Year"
+        rows: [2020]
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyTemporal {k: 't', t: date('2020-01-01'), tm: time('12:31Z'), d: duration('P1D'), z: 'kept'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) RETURN n.t.year"
+        rows: [2020]
+      - note: "Of a stored value, Neo4j fails a read and a write, in a WHERE too; the SQL stores fail a write, and give null in a read."
+        only: [neo4j]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) RETURN n.t.foo"
+        error: true
+      - only: [neo4j]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) RETURN n.tm.foo"
+        error: true
+      - only: [neo4j]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) RETURN n.d.foo"
+        error: true
+      - only: [neo4j]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) WHERE n.t.foo IS NULL RETURN 1"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) RETURN [n.t.foo, n.tm.foo, n.d.foo]"
+        rows: [[null, null, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) SET n.z = n.t.foo"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) SET n.z = n.d.foo"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) RETURN n.z"
+        rows: ["kept"]
+      - note: "A name of no temporal field of a map or a node is null, as before."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyTemporal {k: 't'}) WITH n, {a: 1} AS m RETURN [n.foo, m.foo]"
+        rows: [[null, null]]

@@ -283,9 +283,128 @@ internal class VariableKinds(
         }
         return parts.first().kinds.mapValues { (name, kind) -> if (parts.all { it[name] == kind }) kind else Kind.ANY } to
             parts.first().planned.filter { (name, type) -> parts.all { it.planned[name] == type } }
+                // Given where any part's is, whichever is written first ([Planned.given]).
+                .mapValues { (name, type) -> type.copy(given = parts.any { it.planned[name]?.given == true }) }
     }
 
     companion object {
+        /**
+         * Each variable [query] names, in its patterns and its expressions, a subquery's within among them, whether it binds it
+         * anew or not, but a comprehension's, a quantifier's or `reduce()`'s variable where they bind it: as much as Neo4j may
+         * read from outside it. It reads a variable a clause within binds, `UNWIND [1] AS a RETURN a`, as the one outside.
+         * [scoped], of a `CALL { … }` within only what it imports ([imports]), as a name it doesn't import is a new variable
+         * in it: what the SQL step reads from outside, which binds only those.
+         */
+        internal fun namedIn(query: Query, scoped: Boolean = false): Set<String> {
+            val names = LinkedHashSet<String>()
+            fun expression(expression: Expression, bound: Set<String> = emptySet()) {
+                fun name(name: String) { if (name !in bound) names += name }
+                when (expression) {
+                    is Expression.Variable -> name(expression.name)
+                    is Expression.MapProjection -> {
+                        name(expression.variable)
+                        expression.elements.forEach { if (it is Expression.MapProjection.Element.Variable) name(it.name) }
+                    }
+                    is Expression.PatternPredicate -> named(expression.pattern).forEach(::name)
+                    // What its pattern names it binds anew, as at the top of a write's properties (drivine4j#814); its WHERE and projection are read below.
+                    is Expression.PatternComprehension -> {}
+                    is Expression.Exists -> expression.patterns.forEach { named(it).forEach(::name) }
+                    is Expression.Subquery -> namedIn(expression.query, scoped).forEach(::name)
+                    is Expression.ListComprehension -> {
+                        expression(expression.list, bound)
+                        listOfNotNull(expression.where, expression.projection).forEach { expression(it, bound + expression.variable) }
+                        return
+                    }
+                    is Expression.Quantifier -> {
+                        expression(expression.list, bound)
+                        expression.where?.let { expression(it, bound + expression.variable) }
+                        return
+                    }
+                    is Expression.Reduce -> {
+                        expression(expression.initial, bound)
+                        expression(expression.list, bound)
+                        expression(expression.expression, bound + expression.accumulator + expression.variable)
+                        return
+                    }
+                    else -> {}
+                }
+                parts(expression).forEach { expression(it, bound) }
+            }
+            fun pattern(pattern: Pattern) {
+                names += named(pattern)
+                pattern.nodes.forEach { node -> node.properties?.let(::expression) }
+                pattern.relationships.forEach { relationship -> relationship.properties?.let(::expression) }
+                // A quantified path pattern's own pattern and its WHERE.
+                pattern.relationships.forEach { relationship -> relationship.group?.let { group -> pattern(group.pattern); group.where?.let(::expression) } }
+            }
+            fun projection(projection: Projection) {
+                projection.items.forEach { expression(it.expression) }
+                projection.orderBy.forEach { expression(it.expression) }
+                listOfNotNull(projection.skip, projection.limit).forEach(::expression)
+            }
+            fun clauses(clauses: List<Clause>) {
+                clauses.forEach { clause ->
+                    when (clause) {
+                        is Clause.Match -> { clause.patterns.forEach(::pattern); clause.where?.let(::expression) }
+                        is Clause.Unwind -> expression(clause.list)
+                        is Clause.With -> { projection(clause.projection); clause.where?.let(::expression) }
+                        is Clause.Return -> projection(clause.projection)
+                        is Clause.Create -> clause.patterns.forEach(::pattern)
+                        is Clause.Merge -> { pattern(clause.pattern); (clause.onCreate + clause.onMatch).mapNotNull { setValue(it) }.forEach(::expression) }
+                        is Clause.Set -> clause.items.mapNotNull { setValue(it) }.forEach(::expression)
+                        is Clause.Remove -> {}
+                        is Clause.Delete -> clause.expressions.forEach(::expression)
+                        is Clause.VectorSearch -> { expression(clause.k); expression(clause.vector); clause.where?.let(::expression) }
+                        is Clause.Foreach -> { expression(clause.list); clauses(clause.clauses) }
+                        is Clause.Call -> {
+                            val within = clause.imports.orEmpty() + namedIn(clause.query, scoped)
+                            // Each query of a UNION imports by its own leading WITH. One whose importing WITH imports as no WITH may
+                            // is refused when it is compiled; here it imports nothing.
+                            names += if (!scoped) within else (listOf(clause.query.clauses) + clause.query.unions.map { it.clauses }).flatMap { clauses ->
+                                try { imports(clause, clauses, within) } catch (_: CompilerException) { emptySet() }
+                            }
+                        }
+                    }
+                }
+            }
+            clauses(query.clauses)
+            query.unions.forEach { clauses(it.clauses) }
+            return names
+        }
+
+        /** The variables [pattern] names, its nodes' and its relationships', in the order written. */
+        private fun named(pattern: Pattern) =
+            pattern.nodes.indices.flatMap { i -> listOfNotNull(pattern.nodes[i].variable, pattern.relationships.getOrNull(i)?.variable) }
+
+        /** The expressions directly within [expression], but those of a pattern or a subquery's query. */
+        internal fun parts(expression: Expression): List<Expression> = when (expression) {
+            is Expression.Literal, is Expression.Parameter, is Expression.Variable, Expression.CountStar, is Expression.PatternPredicate, is Expression.Subquery -> emptyList()
+            is Expression.Property -> listOf(expression.subject)
+            is Expression.HasLabels -> listOf(expression.subject)
+            is Expression.ListLiteral -> expression.items
+            is Expression.MapLiteral -> expression.entries.map { it.second }
+            is Expression.MapProjection -> expression.elements.mapNotNull { (it as? Expression.MapProjection.Element.Entry)?.value }
+            is Expression.Binary -> listOf(expression.left, expression.right)
+            is Expression.Unary -> listOf(expression.operand)
+            is Expression.Index -> listOf(expression.subject, expression.index)
+            is Expression.Slice -> listOfNotNull(expression.subject, expression.from, expression.to)
+            is Expression.Function -> expression.arguments
+            is Expression.Case -> listOfNotNull(expression.subject, expression.otherwise) + expression.alternatives.flatMap { listOf(it.first, it.second) }
+            is Expression.ListComprehension -> listOfNotNull(expression.list, expression.where, expression.projection)
+            is Expression.Quantifier -> listOfNotNull(expression.list, expression.where)
+            is Expression.Reduce -> listOf(expression.initial, expression.list, expression.expression)
+            is Expression.PatternComprehension -> listOfNotNull(expression.where, expression.projection)
+            is Expression.Exists -> listOfNotNull(expression.where)
+        }
+
+        /** A `SET` item's value, or none for one that sets labels. */
+        private fun setValue(item: SetItem): Expression? = when (item) {
+            is SetItem.Property -> item.value
+            is SetItem.Replace -> item.value
+            is SetItem.Add -> item.value
+            is SetItem.Labels -> null
+        }
+
         /**
          * The refusal of [function], a function of numbers, of a value Neo4j types as [noun] when it plans the statement: `abs()
          * takes a number, not a text, as in Neo4j.` (liberation-data/drivine-cypher-spec#607, #632).
@@ -301,6 +420,22 @@ internal class VariableKinds(
             "tostring", "tostringornull", "toupper", "tolower", "upper", "lower", "trim", "ltrim", "rtrim", "btrim", "replace",
             "substring", "left", "right", "type", "elementid", "randomuuid", "normalize", "valuetype",
         )
+
+        /**
+         * The [Type]s [iterated] leaves to the compiler, though they are no list: a path and a point, which it refuses as values
+         * drivine gives on no store alike, with a message that says what to use.
+         */
+        private val REFUSED_ELSEWHERE = setOf(Type.PATH, Type.POINT)
+
+        /**
+         * A map, a node and a relationship: what `properties()` takes, and what IN is refused here ([expression]), as are a temporal
+         * value and a union of no list. IN a number, a text or a truth value is refused by the compiler's own test, which names a
+         * number's kind (drivine4j#420).
+         */
+        private val ENTITIES = setOf(Type.MAP, Type.NODE, Type.RELATIONSHIP)
+
+        /** Functions of a list alone, which Neo4j refuses of a value that is no list when it plans the statement ([iterated]). */
+        private val LIST_FUNCTIONS = setOf("head", "last", "tail")
 
         /** Functions whose value Neo4j types as a truth value ([planned]). */
         private val BOOLEAN_FUNCTIONS = setOf("toboolean", "tobooleanornull", "isempty", "isnan", "exists")
@@ -753,81 +888,6 @@ internal class VariableKinds(
     }
 
     /**
-     * Each variable [query] names, in its patterns and its expressions, a subquery's within among them, whether it binds it
-     * anew or not, but a comprehension's, a quantifier's or `reduce()`'s variable where they bind it: as much as Neo4j may
-     * read from outside it. It reads a variable a clause within binds, `UNWIND [1] AS a RETURN a`, as the one outside.
-     */
-    private fun namedIn(query: Query): Set<String> {
-        val names = LinkedHashSet<String>()
-        fun expression(expression: Expression, bound: Set<String> = emptySet()) {
-            fun name(name: String) { if (name !in bound) names += name }
-            when (expression) {
-                is Expression.Variable -> name(expression.name)
-                is Expression.MapProjection -> {
-                    name(expression.variable)
-                    expression.elements.forEach { if (it is Expression.MapProjection.Element.Variable) name(it.name) }
-                }
-                is Expression.PatternPredicate -> named(expression.pattern).forEach(::name)
-                // What its pattern names it binds anew, as at the top of a write's properties (drivine4j#814); its WHERE and projection are read below.
-                is Expression.PatternComprehension -> {}
-                is Expression.Exists -> expression.patterns.forEach { named(it).forEach(::name) }
-                is Expression.Subquery -> namedIn(expression.query).forEach(::name)
-                is Expression.ListComprehension -> {
-                    expression(expression.list, bound)
-                    listOfNotNull(expression.where, expression.projection).forEach { expression(it, bound + expression.variable) }
-                    return
-                }
-                is Expression.Quantifier -> {
-                    expression(expression.list, bound)
-                    expression.where?.let { expression(it, bound + expression.variable) }
-                    return
-                }
-                is Expression.Reduce -> {
-                    expression(expression.initial, bound)
-                    expression(expression.list, bound)
-                    expression(expression.expression, bound + expression.accumulator + expression.variable)
-                    return
-                }
-                else -> {}
-            }
-            parts(expression).forEach { expression(it, bound) }
-        }
-        fun pattern(pattern: Pattern) {
-            names += named(pattern)
-            pattern.nodes.forEach { node -> node.properties?.let(::expression) }
-            pattern.relationships.forEach { relationship -> relationship.properties?.let(::expression) }
-            // A quantified path pattern's own pattern and its WHERE.
-            pattern.relationships.forEach { relationship -> relationship.group?.let { group -> pattern(group.pattern); group.where?.let(::expression) } }
-        }
-        fun projection(projection: Projection) {
-            projection.items.forEach { expression(it.expression) }
-            projection.orderBy.forEach { expression(it.expression) }
-            listOfNotNull(projection.skip, projection.limit).forEach(::expression)
-        }
-        fun clauses(clauses: List<Clause>) {
-            clauses.forEach { clause ->
-                when (clause) {
-                    is Clause.Match -> { clause.patterns.forEach(::pattern); clause.where?.let(::expression) }
-                    is Clause.Unwind -> expression(clause.list)
-                    is Clause.With -> { projection(clause.projection); clause.where?.let(::expression) }
-                    is Clause.Return -> projection(clause.projection)
-                    is Clause.Create -> clause.patterns.forEach(::pattern)
-                    is Clause.Merge -> { pattern(clause.pattern); (clause.onCreate + clause.onMatch).mapNotNull { setValue(it) }.forEach(::expression) }
-                    is Clause.Set -> clause.items.mapNotNull { setValue(it) }.forEach(::expression)
-                    is Clause.Remove -> {}
-                    is Clause.Delete -> clause.expressions.forEach(::expression)
-                    is Clause.VectorSearch -> { expression(clause.k); expression(clause.vector); clause.where?.let(::expression) }
-                    is Clause.Foreach -> { expression(clause.list); clauses(clause.clauses) }
-                    is Clause.Call -> { names += clause.imports.orEmpty(); names += namedIn(clause.query) }
-                }
-            }
-        }
-        clauses(query.clauses)
-        query.unions.forEach { clauses(it.clauses) }
-        return names
-    }
-
-    /**
      * Refuses a pattern in [properties], a property of a node a `CREATE` or a `MERGE` makes with no relationship, that names
      * a variable bound before it, of [before] or a comprehension's within, as Neo4j refuses it (its 42N59, which reads such a
      * pattern as declaring the variable again): `MATCH (n) CREATE (m {f: NOT (n)-->()})`, and a pattern comprehension's
@@ -869,14 +929,6 @@ internal class VariableKinds(
     }
 
     private fun subquery(expression: Expression) = expression is Expression.Exists || expression is Expression.Subquery
-
-    /** A `SET` item's value, or none for one that sets labels. */
-    private fun setValue(item: SetItem): Expression? = when (item) {
-        is SetItem.Property -> item.value
-        is SetItem.Replace -> item.value
-        is SetItem.Add -> item.value
-        is SetItem.Labels -> null
-    }
 
     /**
      * A `SET` item's value, over [scope]: a pattern is no value to set, as Neo4j refuses it (see [valued]); nor is a node, a
@@ -998,6 +1050,14 @@ internal class VariableKinds(
             is Expression.Binary -> {
                 expression(expression.left, scope)
                 expression(expression.right, scope)
+                // IN a node, a relationship, or a map Neo4j types as one, `properties(n)`, `head([{a: 1}])` or a parameter a WITH
+                // carries, is refused, as Neo4j refuses it when it plans the statement, where Postgres failed with a raw SQL error
+                // and Oracle and SQLite gave false or true (#688). See [ENTITIES]. So is IN a union of no list, `coalesce({a: 1}, n)`
+                // or a `CASE` of a node and a map, or of a text and a truth value, and IN a temporal value, `1 IN date()` or one a
+                // WITH carries, which Neo4j refuses too (measured).
+                if (expression.operator == Operator.IN) planned(expression.right, scope)?.takeIf { it.type in ENTITIES || it.type.temporal != null || it.type == Type.UNION && !listed(it) }?.let {
+                    throw CompilerException("IN takes a list, not ${nounOf(it)}, as in Neo4j.")
+                }
             }
             is Expression.Unary -> expression(expression.operand, scope)
             is Expression.Index -> {
@@ -1008,7 +1068,10 @@ internal class VariableKinds(
                     throw CompilerException("A temporal value is not a map, a node or a relationship, and has no key, as in Neo4j: read its parts by name, as d.days.")
                 }
             }
-            is Expression.Slice -> listOfNotNull(expression.subject, expression.from, expression.to).forEach { expression(it, scope) }
+            is Expression.Slice -> {
+                listOfNotNull(expression.subject, expression.from, expression.to).forEach { expression(it, scope) }
+                iterated(expression.subject, scope, "A slice")
+            }
             is Expression.Function -> {
                 expression.arguments.forEach { expression(it, scope) }
                 function(expression, scope)
@@ -1022,19 +1085,24 @@ internal class VariableKinds(
             }
             is Expression.ListComprehension -> {
                 expression(expression.list, scope)
+                iterated(expression.list, scope, "A list comprehension")
                 val inner = scope.binding(expression.variable, itemOf(expression.list, scope))
                 listOfNotNull(expression.where, expression.projection).forEach { expression(it, inner) }
             }
             is Expression.Quantifier -> {
                 expression(expression.list, scope)
+                iterated(expression.list, scope, "${expression.kind.name.lowercase()}()")
                 val inner = scope.binding(expression.variable, itemOf(expression.list, scope))
                 expression.where?.let { expression(it, inner) }
             }
             is Expression.Reduce -> {
                 expression(expression.initial, scope)
                 expression(expression.list, scope)
-                val inner = scope.binding(expression.accumulator, expression.variable)
+                iterated(expression.list, scope, "reduce()")
+                val first = planned(expression.initial, scope)
+                val inner = scope.binding(expression.accumulator, first).binding(expression.variable, itemOf(expression.list, scope))
                 expression(expression.expression, inner)
+                accumulated(accumulable(first), accumulable(planned(expression.expression, inner)))
             }
             is Expression.PatternComprehension -> {
                 val inner = scope.copy()
@@ -1065,10 +1133,6 @@ internal class VariableKinds(
 
     private fun undefined(variable: String) =
         CompilerException("$variable is not defined: a pattern used as an expression binds no new variable, as in Neo4j. Bind it in a MATCH, or test the pattern with EXISTS { … }.")
-
-    /** The variables [pattern] names, its nodes' and its relationships', in the order written. */
-    private fun named(pattern: Pattern) =
-        pattern.nodes.indices.flatMap { i -> listOfNotNull(pattern.nodes[i].variable, pattern.relationships.getOrNull(i)?.variable) }
 
     /**
      * Each pattern within [expression], to [visit]: a pattern used as a condition, and a pattern comprehension's
@@ -1106,27 +1170,6 @@ internal class VariableKinds(
 
     /** Whether [expression], or any expression within it, a comprehension's and a subquery's `WHERE` among them, is one [test] takes. */
     private fun holds(expression: Expression, test: (Expression) -> Boolean): Boolean = test(expression) || parts(expression).any { holds(it, test) }
-
-    /** The expressions directly within [expression], but those of a pattern or a subquery's query. */
-    private fun parts(expression: Expression): List<Expression> = when (expression) {
-        is Expression.Literal, is Expression.Parameter, is Expression.Variable, Expression.CountStar, is Expression.PatternPredicate, is Expression.Subquery -> emptyList()
-        is Expression.Property -> listOf(expression.subject)
-        is Expression.HasLabels -> listOf(expression.subject)
-        is Expression.ListLiteral -> expression.items
-        is Expression.MapLiteral -> expression.entries.map { it.second }
-        is Expression.MapProjection -> expression.elements.mapNotNull { (it as? Expression.MapProjection.Element.Entry)?.value }
-        is Expression.Binary -> listOf(expression.left, expression.right)
-        is Expression.Unary -> listOf(expression.operand)
-        is Expression.Index -> listOf(expression.subject, expression.index)
-        is Expression.Slice -> listOfNotNull(expression.subject, expression.from, expression.to)
-        is Expression.Function -> expression.arguments
-        is Expression.Case -> listOfNotNull(expression.subject, expression.otherwise) + expression.alternatives.flatMap { listOf(it.first, it.second) }
-        is Expression.ListComprehension -> listOfNotNull(expression.list, expression.where, expression.projection)
-        is Expression.Quantifier -> listOfNotNull(expression.list, expression.where)
-        is Expression.Reduce -> listOf(expression.initial, expression.list, expression.expression)
-        is Expression.PatternComprehension -> listOfNotNull(expression.where, expression.projection)
-        is Expression.Exists -> listOfNotNull(expression.where)
-    }
 
     /**
      * Refuses a pattern used as a value in [expression], an item of a `WITH` or a `RETURN`, an order term, an `UNWIND`'s or a
@@ -1194,6 +1237,7 @@ internal class VariableKinds(
      */
     private fun function(function: Expression.Function, scope: Scope) {
         numbers(function, scope)
+        if (function.name.lowercase() in LIST_FUNCTIONS) function.arguments.singleOrNull()?.let { iterated(it, scope, "${function.name}()") }
         if (!function.name.equals("size", ignoreCase = true)) return
         val argument = function.arguments.singleOrNull() ?: return
         if (argument is Expression.PatternPredicate) {
@@ -1203,6 +1247,22 @@ internal class VariableKinds(
         if (kind == Kind.PATH) throw CompilerException("size() takes a list or a text, not a path, as in Neo4j: length() takes a path.")
         if (kind == Kind.MAP || kind == Kind.SIZED_MAP) throw CompilerException("size() takes a list or a text, not a map, as in Neo4j.")
         if (kind == Kind.NODE || kind == Kind.RELATIONSHIP) throw CompilerException("size() takes a list or a text, not ${kind.noun}, as in Neo4j.")
+    }
+
+    /**
+     * Refuses [list], what a list comprehension, a quantifier, `reduce()`, `head()`, `last()`, `tail()` or a slice ([what])
+     * takes as a list, where Neo4j types it when it plans the statement ([planned]) as a value that can be no list ([listed]):
+     * a map written, `[x IN {a: n.vs} | x]`, or one a list written of maps gives, `[x IN head([{a: n.vs}]) | x]`, `properties()`'s,
+     * a node, a relationship, a map given as a parameter or bound by a `WITH` or an `UNWIND`, a number, a text, a truth value,
+     * a temporal value, or a `CASE` of a text and a truth value. Neo4j refuses each (22NB1, "expected to be LIST but was 'MAP'",
+     * or 22N27 of a variable or a parameter), in a read as in a write, with EXPLAIN too, where the SQL stores gave a raw SQL
+     * error, the map whole, its values or null, and wrote (liberation-data/drivine-cypher-spec#688, each kind measured on
+     * Neo4j 2026.10). A value Neo4j types as any value, a property, a sum with one (`n.vs + 'a'`, `n.vn + 1`), a `coalesce()`
+     * or a `CASE` that may be a list, or null written, is compiled as before; so are a path and a point ([REFUSED_ELSEWHERE]).
+     */
+    private fun iterated(list: Expression, scope: Scope, what: String) {
+        val type = planned(list, scope)?.takeIf { !listed(it) && it.type !in REFUSED_ELSEWHERE } ?: return
+        throw CompilerException("$what takes a list, not ${nounOf(type)}, as in Neo4j.")
     }
 
     /**
@@ -1221,9 +1281,77 @@ internal class VariableKinds(
         }
     }
 
+    /**
+     * Refuses a `reduce()` whose expression gives a value of a [Planned] type, [step], other than [first], its accumulator's
+     * first value's, as Neo4j refuses it when it plans the statement, in a read as in a write, of no row too
+     * (liberation-data/drivine-cypher-spec#653): `reduce(a = 0, x IN [1] | a + 'b')`, `reduce(a = [1], x IN [1] | ['a'])`,
+     * `reduce(a = date(), x IN [1] | datetime())`. The SQL stores ran it. Neo4j types the accumulator by its first value, and
+     * takes an integer for a float as a step, and a map for a map whatever their entries; a first value or a step of any type,
+     * a property, null written, or a `CASE` of a number and a text, is compiled as before (all measured on Neo4j 2026.10).
+     * A parameter is told apart as Neo4j types it there ([accumulable]).
+     */
+    private fun accumulated(first: Planned?, step: Planned?) {
+        if (first == null || step == null || !differs(first, step)) return
+        throw CompilerException("reduce()'s expression is of its accumulator's first value's type, ${listedNoun(first)}, not ${listedNoun(step)}, as in Neo4j.")
+    }
+
+    /**
+     * Whether a value of [step] differs in its type from [first], as Neo4j tells a `reduce()`'s step from its accumulator: of
+     * another [Type], but a map for a node or a relationship, one a union does not hold, and of a list the type of its items, where both are known (`[]` and
+     * `[x, 'a']` have none); a union is not told from a union. A number is not told from a number, in a list too, though
+     * Neo4j refuses a list of integers for a list of floats, which the plan here does not tell.
+     */
+    private fun differs(first: Planned, step: Planned, item: Boolean = false): Boolean = when {
+        first.type == Type.UNION -> step.type != Type.UNION && step.type !in first.union
+        step.type == Type.UNION -> first.type !in step.union
+        // A map for a node or a relationship, as `reduce(a = n, x IN [1] | {k: 1})` runs, where a node for a map is refused; as
+        // a list's items, either for the other, as `reduce(a = [{k: 1}], x IN [1] | [n])` runs.
+        (first.type == Type.NODE || first.type == Type.RELATIONSHIP) && step.type == Type.MAP -> false
+        item && first.type == Type.MAP && (step.type == Type.NODE || step.type == Type.RELATIONSHIP) -> false
+        first.type != step.type -> true
+        first.type == Type.LIST -> first.item != null && step.item != null && differs(first.item, step.item, item = true)
+        else -> false
+    }
+
+    /**
+     * [type] as Neo4j types it as a `reduce()`'s first value or step: a list a parameter gives ([Planned.given]) as a list of any
+     * value, and a map one gives as a map, a node or a relationship, whether a `WITH`, a `reduce()`, `tail()`, a slice, a
+     * `CASE` or a `coalesce()` carries it or not, as an item of a list written, at any depth (`[$ls]`, `[$m]`), and a `+` of
+     * two such lists; a `+` of one and a list written is typed as before, so `reduce(a = $ls + ['b'], x IN [1] | [1])` is
+     * refused, as Neo4j refuses it. As
+     * `reduce(a = $ls, x IN [1] | [1])` and `WITH $ls AS l RETURN reduce(a = l, x IN [1] | [1])` run where `$ls` is a list of
+     * texts, and `reduce(a = $m, x IN [1] | 1)` is refused as no map, node or relationship (measured).
+     */
+    private fun accumulable(type: Planned?): Planned? = when {
+        type == null -> null
+        type.given && type.type == Type.LIST -> Planned(Type.LIST)
+        // A list of a list given's items, a comprehension's or `collect()`'s, as `reduce(a = [y IN $ls | y], x IN [1] | [1])` runs,
+        // and so of a list or a map given itself, `[$ls]` or `[$m]`, which is a list of any value here.
+        type.type == Type.LIST && type.item?.given == true -> Planned(Type.LIST)
+        type.given && type.type == Type.MAP -> union(setOf(Type.MAP, Type.NODE, Type.RELATIONSHIP))
+        // A union with a map given among its values, `CASE WHEN c THEN $m ELSE 'a' END`, takes a node or a relationship too.
+        type.given && type.type == Type.UNION && Type.MAP in type.union -> union(type.union + setOf(Type.NODE, Type.RELATIONSHIP))
+        // An item of a list written below the first, `[[$ls]]`, at any depth, as `reduce(a = [[$ls]], x IN [1] | [[[1]]])` compiles.
+        type.type == Type.LIST && type.item != null -> type.copy(item = accumulable(type.item))
+        else -> type
+    }
+
+    /** [type] named, as [accumulated] names it: a list by the type of its items, where it has one, `a list of texts`. */
+    private fun listedNoun(type: Planned): String = if (type.type == Type.LIST && type.item != null) "a list of " + plural(type.item) else nounOf(type)
+
+    /** Values of [type], named as [listedNoun] names a list's items: `texts`, `lists of numbers`, `texts or truth values`. */
+    private fun plural(type: Planned): String = when {
+        type.type == Type.LIST && type.item != null -> "lists of " + plural(type.item)
+        type.type == Type.UNION -> type.union.map { plural(Planned(it)) }.let(::alternatives)
+        else -> nounOf(type).removePrefix("a ").removePrefix("an ") + "s"
+    }
+
+    /** [nouns] as alternatives: `a text`, `a text or a number`, `a text, a number or a node`. */
+    private fun alternatives(nouns: List<String>): String = if (nouns.size == 1) nouns.single() else nouns.dropLast(1).joinToString(", ") + " or " + nouns.last()
+
     /** [type] named, as a refusal names it: a temporal value by its kind ([temporalNoun]), and a union by each of its types. */
     private fun nounOf(type: Planned): String =
-        if (type.type == Type.UNION) type.union.map { nounOf(Planned(it)) }.let { nouns -> if (nouns.size == 1) nouns.single() else nouns.dropLast(1).joinToString(", ") + " or " + nouns.last() }
+        if (type.type == Type.UNION) type.union.map { nounOf(Planned(it)) }.let(::alternatives)
         else type.type.temporal?.let(temporalNoun) ?: type.type.noun
 
     /**
@@ -1253,13 +1381,27 @@ internal class VariableKinds(
      * Of a [Type.UNION], the types it may be, none a number: `CASE WHEN c THEN 'a' ELSE true END` is a text or a truth value,
      * which Neo4j refuses as no number, where `CASE WHEN c THEN 'a' ELSE 1 END` is any value.
      */
-    private data class Planned(val type: Type, val item: Planned? = null, val entries: Map<String, Planned?> = emptyMap(), val union: Set<Type> = emptySet())
+    private data class Planned(
+        val type: Type,
+        val item: Planned? = null,
+        val entries: Map<String, Planned?> = emptyMap(),
+        val union: Set<Type> = emptySet(),
+        /**
+         * Whether a parameter gives the list or the map, which Neo4j types more loosely as a `reduce()`'s accumulator ([accumulable]).
+         * Left out of equality: a list given is alike one written of items of its type, in a `CASE`, a `coalesce()`, a `+` or a `UNION`.
+         */
+        val given: Boolean = false,
+    ) {
+        override fun equals(other: Any?) = other is Planned && type == other.type && item == other.item && entries == other.entries && union == other.union
+        override fun hashCode() = listOf(type, item, entries, union).hashCode()
+    }
 
     /**
      * The [Planned] type of [expression] over [scope], as Neo4j 2026.10 types it when it plans the statement (each form measured,
      * liberation-data/drivine-cypher-spec#632); null where Neo4j types it as any value, as a property, a parameter's key, a
      * null written, a number's arithmetic with any of them ([arithmetic]), a `CASE` or a `coalesce()` of a number and a value
-     * of another type, and a function not named here. A parameter is of its value's type, as the statement is compiled for each call ([given]).
+     * of another type, and a function not named here. A parameter is of its value's type, as the statement is compiled for
+     * each call ([given]), but one given a float is any value ([givenType]).
      */
     private fun planned(expression: Expression, scope: Scope): Planned? = when (expression) {
         is Expression.Literal -> when (expression.value) {
@@ -1315,17 +1457,20 @@ internal class VariableKinds(
 
     /**
      * The one [Planned] type of [types], the values of a list, a `CASE` or a `coalesce()`: theirs where it is the same, of a
-     * list or a map with no type of its items or entries where they differ there, and a [Type.UNION] of theirs where they are
-     * of several, none a number. Null where one is of any type, as null written is, or one is a number and another not.
+     * list or a map with no type of its items or entries where they differ there ([Planned.given], either way, where one is, so
+     * `coalesce($m, {k: 1})` is as loose a first value as `$m`), and a
+     * [Type.UNION] of theirs where they are of several, none a number. Null where one is of any type, as null written is, or
+     * one is a number and another not.
      */
     private fun joined(types: List<Planned?>): Planned? {
         if (types.isEmpty() || types.any { it == null }) return null
-        types.distinct().singleOrNull()?.let { return it }
+        types.distinct().singleOrNull()?.let { return it.copy(given = types.any { type -> type!!.given }) }
         val all = types.flatMapTo(LinkedHashSet()) { if (it!!.type == Type.UNION) it.union else setOf(it.type) }
         return when {
-            all.size == 1 -> Planned(all.single())
+            all.size == 1 -> Planned(all.single(), given = types.any { it!!.given })
             Type.NUMBER in all -> null
-            else -> union(all)
+            // Given where a map given is among them, which takes a node or a relationship ([accumulable]); a list given is not.
+            else -> union(all).copy(given = types.any { it!!.given && (it.type == Type.MAP || it.type == Type.UNION) })
         }
     }
 
@@ -1339,8 +1484,8 @@ internal class VariableKinds(
 
     /** [type] with a map's entries dropped, of it and of a list's items at any depth: see [items]. */
     private fun entriesDropped(type: Planned): Planned = when (type.type) {
-        Type.MAP -> Planned(Type.MAP)
-        Type.LIST -> Planned(Type.LIST, type.item?.let(::entriesDropped))
+        Type.MAP -> Planned(Type.MAP, given = type.given)
+        Type.LIST -> Planned(Type.LIST, type.item?.let(::entriesDropped), given = type.given)
         else -> type
     }
 
@@ -1372,7 +1517,7 @@ internal class VariableKinds(
         fun temporal(of: Planned?) = of?.type?.temporal != null
         return when (operator) {
             Operator.ADD -> when {
-                Type.LIST in types -> Planned(Type.LIST, left?.item?.takeIf { left.type == Type.LIST && right?.type == Type.LIST && it == right.item })
+                Type.LIST in types -> Planned(Type.LIST, left?.item?.takeIf { left.type == Type.LIST && right?.type == Type.LIST && it == right.item }?.copy(given = left?.item?.given == true && right?.item?.given == true), given = left?.given == true && right?.given == true)
                 Type.TEXT in types -> if (sides.any { it?.type != Type.TEXT && listed(it) }) textOrList else Planned(Type.TEXT)
                 sides.any { it?.type == Type.UNION && it.union.all { type -> type == Type.TEXT || type == Type.LIST } } -> textOrList
                 temporal(left) && temporal(right) -> when {
@@ -1409,7 +1554,7 @@ internal class VariableKinds(
      * `relationships()`, a list of its argument's type of `collect()`, a list of its list's items of `tail()`, its argument's of `min()`
      * and `max()`, the type of its list's items of
      * `head()` and `last()`, its argument's of `reverse()`, its values' of `coalesce()` ([joined]), a temporal value of a
-     * temporal function, and a point of `point()`. Null of any other.
+     * temporal function, a point of `point()`, and a map of `properties()` of a map, a node or a relationship. Null of any other.
      */
     private fun functionType(function: Expression.Function, scope: Scope): Planned? {
         val name = function.name.lowercase()
@@ -1423,26 +1568,33 @@ internal class VariableKinds(
             name == "relationships" -> Planned(Type.LIST, Planned(Type.RELATIONSHIP))
             name == "collect" -> Planned(Type.LIST, argument)
             name == "min" || name == "max" -> argument
-            name == "tail" -> Planned(Type.LIST, argument?.takeIf { it.type == Type.LIST }?.item)
+            name == "tail" -> argument?.takeIf { it.type == Type.LIST }.let { list -> Planned(Type.LIST, list?.item, given = list?.given == true) }
             name == "head" || name == "last" -> argument?.takeIf { it.type == Type.LIST }?.item
             name == "reverse" -> argument?.takeIf { it.type == Type.TEXT || it.type == Type.LIST }
             name == "coalesce" -> joined(function.arguments.map { planned(it, scope) })
             name == "point" -> Planned(Type.POINT)
+            // A map of a node's, a relationship's or a map's properties, as Neo4j types it (#688, measured).
+            name == "properties" && argument?.type in ENTITIES -> Planned(Type.MAP)
             else -> Temporal.ofFunction(name.substringBefore('.'))?.let { Planned(Type.of(it)) }
         }
     }
 
     /**
-     * The [Planned] type of a parameter given [value], null of null. A list's items are texts where each is one, and else of any
-     * type: Neo4j refuses `UNWIND $l AS x RETURN abs(x)` of `['a']`, but runs it of a list of temporal values, of truth values,
-     * of maps, or of texts beside another value or a null (measured).
+     * The [Planned] type of a parameter given [value], null of null and of a float, which Neo4j types as any value when it plans
+     * the statement: it runs `[x IN $f | x]`, `$f[0..1]`, `any(x IN $f WHERE true)`, `reduce(s = 0, x IN $f | s)` and `tail($f)`
+     * of 1.5, as of a list of it, and fails `head($f)` and `last($f)` only as a row reads them, where it refuses each of an
+     * integer given when it plans the statement (liberation-data/drivine-cypher-spec#715, measured on Neo4j 2026.10). So a float
+     * given is compiled as a property is. A list's items are texts where each is one, and else of any type: Neo4j refuses
+     * `UNWIND $l AS x RETURN abs(x)` of `['a']`, but runs it of a list of temporal values, of truth values, of maps, or of texts
+     * beside another value or a null (measured).
      */
     private fun givenType(value: Any?): Planned? = Temporal.ofValue(value)?.let { Planned(Type.of(it)) } ?: when (value) {
         is String -> Planned(Type.TEXT)
         is Boolean -> Planned(Type.BOOLEAN)
+        is Double, is Float -> null
         is Number -> Planned(Type.NUMBER)
-        is List<*> -> Planned(Type.LIST, Planned(Type.TEXT).takeIf { value.isNotEmpty() && value.all { it is String } })
-        is Map<*, *> -> Planned(Type.MAP)
+        is List<*> -> Planned(Type.LIST, Planned(Type.TEXT, given = true).takeIf { value.isNotEmpty() && value.all { it is String } }, given = true)
+        is Map<*, *> -> Planned(Type.MAP, given = true)
         else -> null
     }
 }

@@ -1,5 +1,6 @@
 package org.drivine.cypher.store.ddl
 
+import org.drivine.cypher.sql.FailFunction
 import org.drivine.cypher.sql.TemporalArithmeticFunction
 import org.drivine.DrivineInternalApi
 import org.drivine.cypher.sql.OracleCypherCompiler
@@ -162,6 +163,12 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
     val listText: String = OracleCypherCompiler.listTextName(name)
 
     /**
+     * The function a statement compiled with `GraphOptions.failStored` fails by, with its message, as it runs ([FailFunction],
+     * drivine-cypher-spec#400): it calls nothing of the store's, so it may be made in any order.
+     */
+    val fail: String = FailFunction.name(name)
+
+    /**
      * Each function the store keeps beside the graph's tables, by name, and its text, as `CREATE OR REPLACE` makes it. Made
      * where it is first read, as what reads it is: [temporalArithmetic]'s takes some milliseconds to compile, and a search
      * makes the DDL for its names alone, on every call.
@@ -174,6 +181,7 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         temporalKey to OracleCypherCompiler.temporalKeyFunction(temporalKey),
         temporalArithmetic to TemporalArithmeticFunction.oracle(name),
         listText to OracleCypherCompiler.listTextFunction(name),
+        fail to FailFunction.oracle(name),
     ) }
 
     /**
@@ -191,7 +199,7 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         }
     }
 
-    /** What makes each function the store keeps, [nullsEqual], [textFloat], [era], [eraDate], [temporalKey], [temporalArithmetic] and [listText]: safe to run again. */
+    /** What makes each function the store keeps, [nullsEqual], [textFloat], [era], [eraDate], [temporalKey], [temporalArithmetic], [listText] and [fail]: safe to run again. */
     val functions: List<String> by lazy { made.values.toList() }
 
     /**

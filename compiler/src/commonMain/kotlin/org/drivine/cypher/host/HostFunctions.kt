@@ -8,6 +8,7 @@ import org.drivine.cypher.json.JsonNodeFactory
 import org.drivine.cypher.number.DecimalRound
 import org.drivine.cypher.number.DoubleText
 import org.drivine.cypher.number.TextFloat
+import org.drivine.cypher.number.TextInteger
 import org.drivine.cypher.sql.RoundingMode
 import org.drivine.cypher.store.SqliteCypherValues
 import org.drivine.cypher.store.SqliteFunctions
@@ -47,7 +48,8 @@ object HostFunctions {
 
     /**
      * `drivine_add(a, b)`: Cypher's `a + b` of the JSON values, as JSON text ([SqliteCypherValues.add]). A list takes a null
-     * as an item; any other value added to null is null, as are two values Cypher does not add.
+     * as an item, as `host.yaml` pins it, though the compiled SQL gives null for a list and a null without asking it, as Neo4j
+     * does (drivine-cypher-spec#472); any other value added to null is null, as are two values Cypher does not add.
      */
     val add = HostFunction(SqliteFunctions.ADD, 2, deterministic = true) { args, _, result ->
         val a = SqliteCypherValues.read(args.text(0)) ?: SqliteCypherValues.NULL
@@ -132,9 +134,10 @@ object HostFunctions {
     /**
      * `drivine_to_float(text)`: the text as Neo4j's `toFloat()` reads it ([TextFloat]), Java's `Double.parseDouble` then a number
      * Cypher writes, as a JSON number, an infinity as SQLite's JSON writes one ([SqliteCypherValues.INFINITY]); null where it
-     * reads none, where the text is Java's name of NaN or an infinity, or where the argument is null (drivine4j#696). The compiler's SQL reads a plain decimal and Java's names of
+     * reads none, where the text is Java's name of NaN or an infinity, or where the argument is null (drivine4j#696). The compiler's SQL reads a plain decimal of 17 digits or fewer and Java's names of
      * NaN and the infinities itself, and calls this for any other text, so a text with a `_`, a hexadecimal or octal number,
-     * a type's letter, or Cypher's spaces or comments around it is read as Neo4j reads it, where SQLite gave null.
+     * a type's letter, or Cypher's spaces or comments around it is read as Neo4j reads it, where SQLite gave null, and a plain
+     * decimal of more than 17 digits as Java rounds it, where SQLite's `CAST` may round it to the double beside (#635).
      */
     val toFloat = HostFunction(SqliteFunctions.TO_FLOAT, 1, deterministic = true) { args, _, result ->
         val text = args.text(0)
@@ -143,6 +146,22 @@ object HostFunctions {
         val name = text?.trim { it <= ' ' }?.trimStart('+', '-').let { it == "NaN" || it == "Infinity" }
         if (value == null || value.isNaN() || name) result.nullValue()
         else result.text(SqliteCypherValues.write(JsonNodeFactory.instance.numberNode(value)))
+    }
+
+    /**
+     * `drivine_to_integer(text)`: a whole number or a decimal, with ASCII's spaces around it, as Neo4j's `toInteger()` reads
+     * it ([TextInteger]), as a JSON integer: cut toward zero exactly, where SQLite's `CAST` cut the nearest double, a whole
+     * number off past 2^53; past a long's ends it fails the statement, `integer, <text>, is too large`, as Neo4j does, where
+     * `CAST` gave the long's end (liberation-data/drivine-cypher-spec#668). Null of null, and of a text that is no decimal.
+     * The compiler's SQL `CAST`s a text too short to go wrong itself, and calls this for any other.
+     */
+    val toInteger = HostFunction(SqliteFunctions.TO_INTEGER, 1, deterministic = true) { args, _, result ->
+        val value = try {
+            args.text(0)?.let(TextInteger::of)
+        } catch (e: TextInteger.TooLarge) {
+            return@HostFunction result.error(e.message!!)
+        }
+        if (value == null) result.nullValue() else result.text(value.toString())
     }
 
     /**
@@ -248,6 +267,6 @@ object HostFunctions {
 
     /** Every host function the module implements, in the order each host registers them. */
     val all: List<HostFunction> = listOf(
-        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, hostVersion,
+        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, hostVersion,
     )
 }

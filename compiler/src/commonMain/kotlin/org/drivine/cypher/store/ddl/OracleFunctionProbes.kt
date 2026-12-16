@@ -2,6 +2,7 @@ package org.drivine.cypher.store.ddl
 
 import org.drivine.DrivineInternalApi
 import org.drivine.cypher.sql.OracleCypherCompiler
+import org.drivine.cypher.sql.FailFunction
 import org.drivine.cypher.sql.TemporalArithmeticFunction
 
 /**
@@ -21,7 +22,8 @@ object OracleFunctionProbes {
      * `eraStored` (the era functions and the temporal key, which the compiler calls on the one flag, drivine4j#808) and
      * `temporalArithmeticStored` (which calls the era functions and the key in turn, so where they are missing it is there
      * but not valid, drivine4j#811, and the list's text, `toString()`'s, which the compiler calls on the same flag,
-     * drivine-cypher-spec#346). Each gives a row where the session may call them all.
+     * drivine-cypher-spec#346), and `failStored` (the function a refusal as the statement runs calls, which gives null of
+     * null, drivine-cypher-spec#400). Each gives a row where the session may call them all.
      */
     fun probes(graph: String): Map<String, String> =
         calls(graph).mapValues { (_, each) -> "SELECT ${each.values.joinToString(", ")} FROM DUAL" }
@@ -44,6 +46,7 @@ object OracleFunctionProbes {
         val textFloat = OracleCypherCompiler.textFloatName(graph)
         val arithmetic = TemporalArithmeticFunction.name(graph)
         val listText = OracleCypherCompiler.listTextName(graph)
+        val fail = FailFunction.name(graph)
         return linkedMapOf(
             "nullsEqualStored" to linkedMapOf(nullsEqual to "$nullsEqual(JSON('[1]'), JSON('[1]'))", textFloat to "$textFloat('1')"),
             "eraStored" to linkedMapOf(
@@ -56,6 +59,7 @@ object OracleFunctionProbes {
                     "JSON('{\"\$t\":\"duration\",\"v\":\"P1D\"}')))",
                 listText to "$listText(JSON('[1]'))",
             ),
+            "failStored" to linkedMapOf(fail to "$fail(NULL)"),
         )
     }
 

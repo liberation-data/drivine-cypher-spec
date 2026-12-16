@@ -81,13 +81,13 @@ class IndexKeyKindTest {
             // A list of nodes, in the step of a reduce() too, where it was read as it ran.
             "MATCH (n) WITH collect(n) AS l, \$k AS k RETURN l[k]" to mapOf("k" to "a"),
             "MATCH (n) WITH collect(n) AS l, \$k AS k RETURN l[k]" to mapOf("k" to true),
-            "MATCH (n) WITH collect(n) AS l, \$k AS k RETURN reduce(s = 0, x IN [1] | l[k])" to mapOf("k" to "a"),
+            "MATCH (n) WITH collect(n) AS l, \$k AS k RETURN reduce(s = null, x IN [1] | l[k])" to mapOf("k" to "a"),
             // A node, or its property, in the step of a reduce(), which Oracle's function was given as JSON of no kind.
             "WITH \$k AS k MATCH (n) RETURN reduce(s = 0, x IN [1] | n.x[k])" to mapOf("k" to true),
             "WITH \$k AS k MATCH (n) RETURN reduce(s = 0, x IN [1] | n.x[k])" to mapOf("k" to "a"),
             "WITH \$k AS k MATCH (n) RETURN reduce(s = 0, x IN [1] | n[k])" to mapOf("k" to 0),
             "MATCH (n) RETURN reduce(s = 0, x IN [1] | n.x[\$k])" to mapOf("k" to true),
-            "MATCH (n) WITH n, 0 AS k RETURN reduce(s = 0, x IN [1] | [y IN [1] | n[k]])" to emptyMap(),
+            "MATCH (n) WITH n, 0 AS k RETURN reduce(s = [], x IN [1] | [y IN [1] | n[k]])" to emptyMap(),
             "MATCH (n) RETURN reduce(s = 0, x IN [1] | n.x[\$k])" to mapOf("k" to "a"),
             "MATCH (n) WITH n, 0 AS k RETURN reduce(s = 0, x IN [1] | n[k])" to emptyMap(),
             // By the step's own item, of the kind of the list's items.
@@ -116,11 +116,11 @@ class IndexKeyKindTest {
             "WITH coalesce(\$l, {a: 1}) AS x RETURN x['a']" to l,
             "CALL { RETURN \$l AS x UNION RETURN \$m AS x } RETURN x['a']" to l + ("m" to mapOf("a" to 1)),
             "WITH \$l AS l RETURN l['a']" to mapOf("l" to null),
-            "MATCH (n) WITH collect(n) AS l, \$k AS k RETURN l[k], reduce(s = 0, x IN [1] | l[k])" to mapOf("k" to 0),
+            "MATCH (n) WITH collect(n) AS l, \$k AS k RETURN l[k], reduce(s = null, x IN [1] | l[k])" to mapOf("k" to 0),
             "MATCH (n) WITH collect(n) AS l, \$k AS k RETURN l[k]" to mapOf("k" to 1.5),
-            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, k IN [0] | l[k])" to emptyMap(),
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = null, k IN [0] | l[k])" to emptyMap(),
             "WITH \$k AS k MATCH (n) RETURN reduce(s = 0, x IN [1] | n.x[k] + size(n['a']))" to mapOf("k" to 1.5),
-            "MATCH (n) WITH n, 0 AS k RETURN reduce(s = 0, k IN ['a'] | n[k]), reduce(s = 0, x IN [1] | [k IN ['a'] | n[k]])" to emptyMap(),
+            "MATCH (n) WITH n, 0 AS k RETURN reduce(s = 0, k IN ['a'] | n[k]), reduce(s = [], x IN [1] | [k IN ['a'] | n[k]])" to emptyMap(),
         ).forEach { (cypher, parameters) -> compilers.forEach { it.compile(cypher, parameters) } }
         // A list carried so is read as a list, with no test of its kind as it runs: from the end, past it, and null among its items.
         SqliteStore().use { store ->
@@ -143,11 +143,11 @@ class IndexKeyKindTest {
         listOf(
             "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | l.v)",
             "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1, 2] | l['a'].v)",
-            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | [y IN [1] | l.v])",
-            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | any(y IN [1] WHERE l.v = y))",
-            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | l {.v})",
-            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | [(a)-->(b) | l.v])",
-            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | [(a)-->(b) WHERE l.v = 1 | b])",
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = [], x IN [1] | [y IN [1] | l.v])",
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = false, x IN [1] | any(y IN [1] WHERE l.v = y))",
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = {}, x IN [1] | l {.v})",
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = [], x IN [1] | [(a)-->(b) | l.v])",
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = [], x IN [1] | [(a)-->(b) WHERE l.v = 1 | b])",
         ).forEach { cypher ->
             compilers.forEach { compiler ->
                 val refused = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message!!
@@ -158,10 +158,10 @@ class IndexKeyKindTest {
         listOf(
             "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | l[0].v)",
             "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, l IN [{v: 1}] | l.v)",
-            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | [l IN [{v: 1}] | l.v])",
-            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | any(l IN [{v: 1}] WHERE l.v = 1))",
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = [], x IN [1] | [l IN [{v: 1}] | l.v])",
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = false, x IN [1] | any(l IN [{v: 1}] WHERE l.v = 1))",
             "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | size(l) + l[0].v + head(l).v)",
-            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = 0, x IN [1] | [(a)-->(b) | b.v + size(l)])",
+            "MATCH (n) WITH collect(n) AS l RETURN reduce(s = [], x IN [1] | [(a)-->(b) | b.v + size(l)])",
         ).forEach { cypher -> compilers.forEach { it.compile(cypher) } }
     }
 
@@ -366,6 +366,40 @@ class IndexKeyKindTest {
         assertEquals("5", sqlite("RETURN \$l[1][0]", mixed))
         // A temporal value given is no map.
         each("RETURN \$l[0][0]", mapOf("l" to listOf(mapOf("\$t" to "date", "v" to "2024-01-02")))) { sql -> assertFalse(numberKeyOfMap in sql) }
+    }
+
+    @Test
+    fun `a text, a number or a truth value read by a number is read only where it is a list, on Postgres and Oracle`() {
+        // #644: Postgres keeps a text, a number or a truth value as a list of one, and `->` of a number read it so, the value
+        // itself, where SQLite gives null; Oracle's lax path read it so too, by an index the row tells and by head() and last().
+        val reads = listOf(
+            "UNWIND [0, 1] AS i WITH ['ab', [5, 6]] AS l, i RETURN l[i][0]",
+            "UNWIND ['ab', [5, 6]] AS x RETURN x[0]",
+            "UNWIND ['ab', [5, 6]] AS x RETURN head(x)",
+            "UNWIND ['ab', [5, 6]] AS x RETURN last(x)",
+        )
+        val postgres = PostgresCypherCompiler("g")
+        reads.forEach { cypher -> postgres.compile(cypher).sql.let { assertTrue(Regex("""jsonb_typeof\(([^()]+)\) = 'array' THEN \(\1 -> """).containsMatchIn(it), "$cypher: $it") } }
+        // The read's own guard, of a name the value is bound to: the UNWIND's of the list written tests its kind too.
+        val oracle = OracleCypherCompiler("g")
+        reads.forEach { cypher -> oracle.compile(cypher).sql.let { assertTrue(Regex("""JSON_VALUE\([^()' ]+, '\$\.type\(\)'\) = 'array' THEN""").containsMatchIn(it), "$cypher: $it") } }
+        // A list the statement makes is read with no test.
+        postgres.compile("WITH [5, 6] AS l RETURN l[0]").sql.let { assertFalse("jsonb_typeof" in it, it) }
+    }
+
+    @Test
+    fun `the identity of an item taken out of another value is read by a number only where it is a list`() {
+        // #644: a comparison reads an item's identity, which is read as the item is; Oracle's lax `$[0]` of a map gave the map's.
+        val postgres = PostgresCypherCompiler("g")
+        fun guarded(sql: String) = Regex("""jsonb_typeof\(([^()]+)\) = 'array' THEN \(\1 -> """).findAll(sql).count()
+        val oracle = OracleCypherCompiler("g")
+        fun oracleGuarded(sql: String) = Regex("""JSON_VALUE\(([^()' ]+), '\$\.type\(\)'\) = 'array' THEN """).findAll(sql).count()
+        // The item and its identity, each guarded; the read of `l`, a list, isn't.
+        listOf("0", "i").forEach { at ->
+            val cypher = "MATCH (n:Person) UNWIND [0, 1] AS i WITH [{`0`: n}, [n]] AS l, i, n RETURN l[i][$at] = n"
+            postgres.compile(cypher).sql.let { assertEquals(2, guarded(it), "$cypher: $it") }
+            oracle.compile(cypher).sql.let { assertEquals(2, oracleGuarded(it), "$cypher: $it") }
+        }
     }
 
     @Test

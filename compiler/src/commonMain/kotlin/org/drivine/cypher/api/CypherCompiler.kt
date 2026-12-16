@@ -76,6 +76,20 @@ enum class Store(val id: String) {
  *   parameter of the statement rather than written into its SQL (`SqlCypherCompiler.bindLiterals`, liberation-data/drivine4j#955):
  *   true where left out. Statements that differ only in such a literal are then one SQL text, which a store parses once. False
  *   writes every literal into the SQL, as before: a host's way out, should a store read a bound literal otherwise.
+ * @param listTextStored on Postgres, whether `toString()` of a list of open kind calls the graph's function that writes a list's
+ *   text, which a store made at layout 17 or later keeps: false where left out, which writes the text out where it is read, as
+ *   the function's body does (liberation-data/drivine-cypher-spec#566). Postgres plans the function's query on every call, and on
+ *   a server that JIT-compiles at the default `jit_above_cost` compiles it on every call too, some 17 ms a row; the text written
+ *   out costs at most one compile of the statement, some 0.3 s. True only where the probe in `storeStatements`' `storedFunctions`
+ *   (`PostgresFunctionProbes`) gives a row: the function is there and JIT won't fire on it. A library asks once for a pool.
+ * @param failStored on Postgres and Oracle, whether the store keeps the graph's function that fails a statement with a message
+ *   of the compiler's as it runs ([org.drivine.cypher.sql.FailFunction], liberation-data/drivine-cypher-spec#400): false where
+ *   left out, and every statement compiles as before, a refusal raised as a row reaches it casting its message to a number,
+ *   which Postgres names in its cast's error and Oracle's ORA-01722 loses. True, such a refusal calls `<graph>_fail`, and the
+ *   error's text is the message alone on Postgres, and `ORA-20419: <message>` on Oracle. A store an earlier version made gains
+ *   the function when it is next ensured, where its user may make a function: on Oracle compile again with false where
+ *   [Compiled.storedFunctions] says the statement calls it and the session may not, as for [nullsEqualStored]. SQLite's
+ *   failure gives the message alone already, and is compiled alike either way.
  */
 data class GraphOptions(
     val name: String,
@@ -89,6 +103,8 @@ data class GraphOptions(
     val temporalArithmeticStored: Boolean = true,
     val indexKinds: Set<Triple<String, String, IndexKind>> = emptySet(),
     val bindLiterals: Boolean = true,
+    val listTextStored: Boolean = false,
+    val failStored: Boolean = false,
 )
 
 /** What compiling a statement gives: the SQL, or the compiler's refusal of the statement. */
@@ -120,8 +136,11 @@ data class Compiled(
     val columns: List<ResultColumn> = emptyList(),
 ) : CompileResult
 
-/** Which of the graph's stored functions an Oracle statement calls: see [GraphOptions]. */
-data class StoredFunctions(val nullsEqual: Boolean, val era: Boolean, val temporalArithmetic: Boolean = false)
+/**
+ * Which of the graph's stored functions an Oracle statement calls: see [GraphOptions]. [fail] is the function a refusal as the
+ * statement runs calls, only where compiled with [GraphOptions.failStored].
+ */
+data class StoredFunctions(val nullsEqual: Boolean, val era: Boolean, val temporalArithmetic: Boolean = false, val fail: Boolean = false)
 
 /**
  * The compiler refuses the statement, with [message]: what each library throws, as the spec's refusals pin it. Or a
@@ -181,7 +200,7 @@ object CypherCompiler {
             setup = setup,
             warnings = compiler.warnings.toList(),
             nonFinite = compiled.nonFinite,
-            storedFunctions = storedFunctions(compiler),
+            storedFunctions = storedFunctions(compiler, setup + sql),
             columns = compiled.columns,
         )
     }
@@ -189,23 +208,30 @@ object CypherCompiler {
     /** The store's compiler of [graph], as a statement and a fragment ([org.drivine.cypher.sql.SqlFragment]) are compiled by. */
     internal fun compiler(store: Store, graph: GraphOptions): SqlCypherCompiler {
         val compiler: SqlCypherCompiler = when (store) {
-            Store.POSTGRES -> PostgresCypherCompiler(graph.name)
+            Store.POSTGRES -> PostgresCypherCompiler(graph.name, null, listTextStored = graph.listTextStored).apply { failStored = graph.failStored }
             // A property given only with its kind is indexed too.
             Store.ORACLE -> OracleCypherCompiler(graph.name, graph.nullsEqualStored, graph.eraStored, graph.indexedProperties + graph.indexKinds.map { (label, property) -> label to property }, encoder = null, rowsAsText = graph.oracleRowsAsText, reencodeJson = graph.oracleReencodeJson, readsAsText = graph.oracleReadsAsText, temporalArithmeticStored = graph.temporalArithmeticStored)
             Store.SQLITE -> SqliteCypherCompiler(graph.name)
         }
         compiler.vectorIndexes = graph.vectorIndexes
         compiler.bindLiterals = graph.bindLiterals
-        (compiler as? OracleCypherCompiler)?.indexKinds = graph.indexKinds
+        (compiler as? OracleCypherCompiler)?.apply {
+            indexKinds = graph.indexKinds
+            failStored = graph.failStored
+        }
         return compiler
     }
 
     /**
-     * Whether a statement or a fragment [compiler] compiled calls each function the store keeps beside the graph, on Oracle:
-     * null elsewhere.
+     * Whether a statement or a fragment [compiler] compiled, as the SQL texts [written], calls each function the store keeps
+     * beside the graph, on Oracle: null elsewhere. The function of failure is said to be called only where [written] calls it,
+     * as the compiler may write a failure into SQL it then sets aside.
      */
-    internal fun storedFunctions(compiler: SqlCypherCompiler): StoredFunctions? =
-        (compiler as? OracleCypherCompiler)?.let { StoredFunctions(it.callsStoredNullsEqual, it.callsStoredEra, it.callsStoredTemporalArithmetic) }
+    internal fun storedFunctions(compiler: SqlCypherCompiler, written: List<String>): StoredFunctions? =
+        (compiler as? OracleCypherCompiler)?.let {
+            val fail = it.callsStoredFail && written.any { text -> "${it.storedFail}(" in text }
+            StoredFunctions(it.callsStoredNullsEqual, it.callsStoredEra, it.callsStoredTemporalArithmetic, fail)
+        }
 
     /**
      * A Postgres statement that writes, split into the function it makes and the call of it. The compiler writes them as one
