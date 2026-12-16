@@ -151,6 +151,32 @@ class DurationScaledTest {
     }
 
     @Test
+    fun `the inline SQL of Postgres and Oracle finds a part past a Long as Neo4j's safeDoubleToLong does, 2^63 itself within`() {
+        val inline: (List<String>, (List<String>) -> String) -> String = { texts, body -> body(texts) }
+        val sqlite = SqliteTemporalSql(inline)
+        val temporals = Temporals(sqlite, inline)
+        // Months, days, seconds and nanoseconds, the operator and the factor: whether a part scaled passes a Long.
+        mapOf(
+            Triple(listOf(0L, 0L, 1L, 0L), "*", 1e19) to 1,
+            Triple(listOf(0L, 0L, 0L, 500000000L), "*", 1e11) to 1,
+            Triple(listOf(0L, 1L, 0L, 0L), "/", 1e-19) to 1,
+            Triple(listOf(0L, 0L, -1L, 0L), "*", 1e19) to 1,
+            // Neo4j compares with the double of Long.MAX_VALUE, 2^63: a part of exactly that is no failure there.
+            Triple(listOf(0L, 0L, 1L, 0L), "*", 9.223372036854775808E18) to 0,
+            Triple(listOf(0L, 0L, -1L, 0L), "*", 9.223372036854775808E18) to 0,
+        ).forEach { (case, want) ->
+            val (parts, operator, factor) = case
+            val (months, days, seconds, nanos) = parts
+            val sql = temporals.approximated("$months", "$days", "$seconds", "$nanos", sqlite.double("?1"), operator) { a -> "SELECT ${a.past}" }
+            val past = connection.prepareStatement(sql).use { s ->
+                s.setDouble(1, factor)
+                s.executeQuery().use { r -> r.next(); r.getInt(1) }
+            }
+            assertEquals(want, past, "$parts $operator $factor")
+        }
+    }
+
+    @Test
     fun `Postgres works the scaled parts out in float8, and casts them back whole by bigint, which keeps all their digits`() {
         val sql = PostgresCypherCompiler("g").compile("RETURN duration('P1M') / 7 AS r", emptyMap()).sql
         assertTrue("CAST(2629746000000000 AS double precision)" in sql && "CAST(86400000000000 AS double precision)" in sql, sql)
