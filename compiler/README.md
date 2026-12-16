@@ -539,6 +539,28 @@ one, `{"$numberDouble": 2}`. A statement that writes, one compiled typed, and ev
 compiled alike either way. With `oracleReencodeJson` too, the value encoded again is the one serialized. A host on
 node-oracledb sets it; drivine4j's JDBC keeps a number's digits, and leaves it false.
 
+### Oracle's PGA and a sort term merged
+
+A `+`, `-`, `*` or `/` of values whose kinds the statement leaves open compiles to some 10 KB of SQL on Oracle: the store's
+temporal arithmetic, or with `temporalArithmeticStored = false` a failure by name, beside the inline arithmetic of numbers,
+lists and texts. Where a projection carries such a term for the query after it to sort by, Oracle merges the projection's
+query into the one that sorts, and writes the term out again in each place the sort key reads it, 25 of them. So the projection's query is kept apart (`NO_MERGE`; `sortsApart` in
+`OracleCypherCompiler`) (#774).
+
+Over the spec's graph, `MATCH (me:Person)--(you:Person) RETURN me.born + you.born, count(*) AS cnt ORDER BY me.born +
+you.born + count(*)`, on gvenzl/oracle-free 23, each SQL on a session of its own, its "session pga memory max" read from
+`v$sesstat`:
+
+| The projection's query | PGA to hard-parse | Time |
+|---|---|---|
+| Merged (`… FROM (SELECT w7.c1 AS c1, w7.c2 AS c2, <the term> AS s1 FROM (…) w7) p8 ORDER BY <25 reads of p8.s1>`) | 1,026 MB | 8.7 s |
+| Kept apart (`… FROM (SELECT /*+ NO_MERGE */ * FROM (SELECT w7.c1 AS c1, …) ) p8 ORDER BY …`) | 60 MB | 1.8 s |
+
+The rows are the same. drivine4j's live suite runs the case on a session that already holds about 0.7 GB of the statements
+before it, so its two such parses brought the instance within tens of MB of `PGA_AGGREGATE_LIMIT` (2 GB), and the few MB
+more that numbering a group's rows first added to those statements (#721) failed the case with ORA-04036. Measure a
+statement's PGA before taking the hint out.
+
 ### A refusal as a statement runs
 
 Some statements are refused only as a row reaches the refusal: temporal arithmetic of kinds Cypher has none of, `date()` of
