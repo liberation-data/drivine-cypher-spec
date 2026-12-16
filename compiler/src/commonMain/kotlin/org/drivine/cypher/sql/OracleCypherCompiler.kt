@@ -176,6 +176,25 @@ class OracleCypherCompiler(
     var callsStoredTemporalArithmetic = false
         private set
 
+    /**
+     * A term carried for the query after to sort by that works out `+`, `-`, `*` or `/` of values of kinds the statement leaves
+     * open: it calls the store's temporal arithmetic ([storedArithmetic]) beside the inline arithmetic of numbers, lists and
+     * texts, some 10 KB of SQL for each operator. Merged into the query that sorts, Oracle (23.26) wrote it out again in each of
+     * the 25 places the sort key reads it: `MATCH (me:Person)--(you:Person) RETURN me.born + you.born, count(*) AS cnt ORDER BY
+     * me.born + you.born + count(*)` took 1,026 MB of PGA and 8.7 s to hard-parse over the spec's four people, and 60 MB and
+     * 1.8 s kept apart (`NO_MERGE`), its rows the same; measured as `v$sesstat`'s "session pga memory max" of a session of its
+     * own (gvenzl/oracle-free 23). In drivine4j's live suite the session already held about 0.7 GB of the statements before,
+     * and two such parses brought the instance to within tens of MB of `PGA_AGGREGATE_LIMIT` (2 GB): a few MB more of those
+     * statements, as numbering rows first gave (drivine-cypher-spec#721), failed the case with ORA-04036
+     * (drivine-cypher-spec#774). README, "Oracle's PGA and a sort term merged". Don't let it merge again.
+     * Told by the term calling the store's function, or, compiled with `temporalArithmeticStored = false`, where it calls none
+     * but is as long, by the failure it names for the temporal kinds ([TEMPORAL_ARITHMETIC]). Not by the arithmetic's SQL as it
+     * was written: binding its sides may rewrite it (a side's kind read of a column bound beside it), and a term so rewritten,
+     * `a.name + '-' + b.name`, was merged as before.
+     */
+    override fun sortsApart(sql: String) =
+        storedTemporalArithmetic?.let { "$it(" in sql } == true || literal("$TEMPORAL_ARITHMETIC ") in sql
+
     override fun storedArithmetic(operator: String, x: String, y: String) =
         storedTemporalArithmetic?.let { name -> callsStoredTemporalArithmetic = true; "$name('$operator', $x, $y)" }
 
