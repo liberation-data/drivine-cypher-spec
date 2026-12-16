@@ -392,6 +392,12 @@ abstract class SqlCypherCompiler(
     protected open fun storedArithmeticCalled(sql: String): Boolean = false
 
     /**
+     * Whether the query that carries [sql], a term the query after it sorts by, is kept apart from that query ([fenced]), so the
+     * store doesn't write the term out again in each place the sort key reads it. Never here: see Oracle's.
+     */
+    protected open fun sortsApart(sql: String): Boolean = false
+
+    /**
      * The query [query] kept apart from the query that reads it, where the store would merge the two and write each of its values
      * out again wherever that query reads it: see [costly]. As it is here.
      */
@@ -1768,8 +1774,9 @@ abstract class SqlCypherCompiler(
      * that may hold one, of the first row of its kind ([firstOfKind], by the rows' numbers), as Neo4j keeps `1` before `1.0` and
      * `[1]` before `[1.0]`, not as a group reads it ([groupedItem]), which gives any row's; and so does a group's key that
      * [textGroupedFirst] reads again over the groups of its texts, by the number of each one's first row: on Postgres at scale, the plan sorts
-     * each group by its key alone, and keeps no order of rows equal by it (drivine-cypher-spec#683). Not on Oracle yet
-     * (drivine-cypher-spec#721).
+     * each group by its key alone, and keeps no order of rows equal by it (drivine-cypher-spec#683); and so does the key of any
+     * other group, of rows numbered first ([rowsNumberedFirst]): on Postgres one [textGroupedFirst] doesn't group by its texts,
+     * and on Oracle each, whose group read a number key as its least `NUMBER` (drivine-cypher-spec#721).
      * "First" is as the rows come: where nothing orders them, Cypher gives no first, and the kind kept follows the order the store
      * gives the rows, which on Postgres under a parallel scan may differ from run to run, as the result's order does (README, "The
      * first of equal values").
@@ -1924,6 +1931,9 @@ abstract class SqlCypherCompiler(
      * `DISTINCT`'s item of the first row of its kind ([keepsFirstOfKind]): there it may be read as cheaply as the store can.
      */
     protected open fun firstOfKind(json: String, first: String): String = firstRow(json, first)
+
+    /** A list or a map the statement makes, of a group's rows, read of its first row by the place [first]: as [firstOfKind] by default. */
+    protected open fun firstOfKindContainer(json: String, first: String): String = firstOfKind(json, first)
 
     /**
      * Whether a query carries the [numberKeys] of the JSON value [json] beside it to the query after, where that reads it: where
@@ -4169,6 +4179,50 @@ abstract class SqlCypherCompiler(
         }
 
         /**
+         * labels() or type() of [subject], where it is no node or relationship the statement binds: null written gives null, as
+         * in Neo4j, and so does a value of any kind that holds a node or a relationship by its [Value.Json.identity] (an item of
+         * a list written, as `[a, 1]`, by an index), whose kind only the row tells. Neo4j reads such a value as the row has it:
+         * the node's labels or the relationship's type by its id under [key], read by [read], null for null, and for any other
+         * kind a failure of the statement, in a statement that only reads too ("Invalid input for function 'labels()': Expected a
+         * Node, got: Long(1)"), which [other] begins. Neo4j's rule is its type when it plans the statement: it takes a value it
+         * types as any value, or as a choice of kinds a node is among, and refuses one whose type rules a node out, whatever the
+         * row holds (drivine-cypher-spec#772). So is it refused here: a value of no identity, and one of a kind the statement makes
+         * ([Value.Json.known]) or a list; one Neo4j's type rules a node or a relationship out of otherwise (`a {x: a}`, `{k: [a,
+         * 1]}.k`, `CASE WHEN … THEN [a, 1] ELSE 1 END`, through a `WITH` too) is refused once the statement compiles, by its planned
+         * type (see VariableKinds' `entity`). So is one read after a `DELETE` ([deleted]), whose node or relationship the id may no
+         * longer read: null there, where Neo4j fails labels() of a node deleted (drivine4j#420) and gives the type of a
+         * relationship it found (drivine4j#970).
+         */
+        private fun entityRead(function: Expression.Function, subject: Value, key: String, other: String, read: (String) -> String): Value.Json? {
+            if ((function.arguments.single() as? Expression.Literal)?.let { it.value == null } == true) return Value.Json("NULL")
+            val identity = (subject as? Value.Json)?.takeIf { it.known == null && !it.list }?.identity ?: return null
+            if (deleted) unsupported("labels() or type() of a value of any kind, read after a DELETE,")
+            return Value.Json(
+                shared(identity) { (i) ->
+                    "CASE WHEN ${isJsonNull(i)} THEN NULL WHEN ${typeOf(i)} = 'object' AND ${propertyOf(i, key)} IS NOT NULL " +
+                        "THEN ${read(idOf(i, key))} ELSE ${failed(failureOf(other, entityNoun(i), i))} END"
+                },
+            )
+        }
+
+        /**
+         * The endpoint of [relationship] whose id is [id], as startNode() and endNode() read it. Once the statement has deleted
+         * the relationship, its row, and with it the endpoint's id, is gone, and Neo4j gives a node of no identity, whether the
+         * statement made the relationship or found it, and whether or not it deleted the node too: `id()` -1, no labels, no
+         * properties, not null, equal to itself and to another such node (nodes are equal by their id) but to no node in the store, so a `MATCH` from it finds nothing and a `SET` on it writes nothing
+         * (drivine-cypher-spec#765). This reproduces Neo4j on purpose. No node's id is -1, as each store's node table numbers
+         * them from 1. A null relationship has a null endpoint.
+         */
+        private fun endpointOf(relationship: Value.Relationship, id: String): Value.Node {
+            val node = nodeOf(id)
+            val gone = "${relationship.eid} IS NOT NULL AND $id IS NULL"
+            fun or(none: String, column: String) = "CASE WHEN $gone THEN $none ELSE $column END"
+            // A DELETE of it deletes nothing, as on Neo4j.
+            val nid = or("-1", node.nid).also { idsRead[it] = "CASE WHEN $gone THEN NULL ELSE $id END" }
+            return Value.Node(nid, or(literalJson(emptyList<Any>()), node.labels), or(literalJson(emptyMap<String, Any>()), node.props), node.stamp)
+        }
+
+        /**
          * The rows of the list of ids [ids], as a `FROM` names them under [name], each joined to the row of its node or, of
          * [relationships], its relationship; and the item each row is, that node or relationship.
          */
@@ -4508,7 +4562,16 @@ abstract class SqlCypherCompiler(
                     Kind.NODE -> {
                         val n = alias("n")
                         select.join(keyJoin(nodes, n, "nid", idOf(row, key)))
-                        select.bind(variable, Value.Node(if (deleted) idOf(row, key) else "$n.nid", "$n.labels", "$n.props", "$n.stamp", deletable = deleted))
+                        // The id -1 is the endpoint of a relationship the statement deleted ([endpointOf]), which no row of the node
+                        // table holds: it is still a node with no labels and no properties, after a write too, as Neo4j gives it.
+                        fun orNone(none: String, column: String) = if (deleted) "CASE WHEN ${idOf(row, key)} = -1 THEN $none ELSE $column END" else column
+                        select.bind(
+                            variable,
+                            Value.Node(
+                                if (deleted) idOf(row, key) else "$n.nid", orNone(literalJson(emptyList<Any>()), "$n.labels"),
+                                orNone(literalJson(emptyMap<String, Any>()), "$n.props"), "$n.stamp", deletable = deleted,
+                            ),
+                        )
                     }
                     Kind.RELATIONSHIP -> {
                         val e = alias("e")
@@ -5633,6 +5696,13 @@ abstract class SqlCypherCompiler(
                     regroupedHeld.retainAll(outerHeld)
                 }
             }
+            rowsNumberedFirst(select, projection, items, orderSeen)?.let { (numbered, first) ->
+                val outerRows = rowsFirst
+                rowsFirst = numbered to first
+                // A star as it gave its items here: over the rows numbered, it would give their number too, a key of each row.
+                val kept = if (projection.star) projection.copy(star = false, items = items) else projection
+                try { return project(numbered, kept, final, statement, keysAfter, orderSeen) } finally { rowsFirst = outerRows }
+            }
             if (final && items.size > 1) {
                 warn(
                     "The statement returns ${items.size} items (${items.joinToString { it.name }}). Prefer returning a single map or value, such as RETURN { key1: val1, key2: val2 }: " +
@@ -5703,6 +5773,10 @@ abstract class SqlCypherCompiler(
             // in the projection it keeps, whose keys alone it reads again ([regroupedKey]), not in a subquery's.
             // Read as a SQL number: a group's rows' least ([FIRST_ROW]) is JSON, which no store's MIN() takes.
             val firstOfGroups = regroupedFirst?.takeIf { items.any { regroupedKey(it.expression) } }?.let { (select.scope[it] as? Value.Json)?.let { first -> number(comparable(first)) } }
+            // Over the rows [rowsNumberedFirst] numbered, each row's number's SQL, by which each key is read of its group's first row.
+            // Not of a subquery's rows, an item's COUNT { … } or EXISTS { … }, compiled meanwhile, whose scope may hold the number too:
+            // its rows aren't the ones numbered, and the number of the row it is in orders none of them (drivine-cypher-spec#721).
+            val firstOfRows = rowsFirst?.takeIf { it.first === select }?.let { (select.scope[it.second] as? Value.Json)?.let { first -> number(comparable(first)) } }
             // Only where each item may be a key of a GROUP BY, holding no subquery (ORA-22818), told by the word, so a property
             // `n.selected` read by its path is grouped by, nor a parameter, each mention of which the driver binds as a marker of
             // its own, so the item read is not the one grouped by (ORA-00979, as heldFirst holds one); and each order term is
@@ -5711,10 +5785,7 @@ abstract class SqlCypherCompiler(
             // rows are numbered and grouped, as on SQLite.
             val groupable = items.none { item -> contains(item.expression) { it is Expression.Parameter } } &&
                 columns.all { (_, value) -> value.groupKeys().none(SUBQUERY::containsMatchIn) } &&
-                projection.orderBy.all { sort ->
-                    items.any { it.expression == sort.expression } ||
-                        !contains(sort.expression) { isAggregate(it) || it is Expression.Variable && it.name.startsWith("#aggregate") }
-                }
+                !ordersOverRows(projection, items)
             val groupedDistinct = keptByValue && distinctGrouped && !numbered && groupable
             val byValue = keptByValue && !groupedDistinct
             // Whether the query groups its rows: where it aggregates, or keeps them distinct by a GROUP BY of its items.
@@ -5749,6 +5820,7 @@ abstract class SqlCypherCompiler(
                 val value = pair.second
                 if (!keyedItems[i] || value !is Value.Json || contains(items[i].expression, ::isAggregate)) pair
                 else if (firstOfGroups != null && regroupedKey(items[i].expression)) pair.first to value.copy(sql = firstOfKind(value.sql, firstOfGroups))
+                else if (firstOfRows != null && value.inflight == null) pair.first to value.copy(sql = value.firstRead(value.sql, firstOfRows))
                 else pair.first to (value.inflight?.let { value.copy(inflight = value.groupedRead(it)) } ?: value.copy(sql = value.groupedRead(value.sql)))
             }
             val selectList = read.flatMap { (column, value) -> (if (compared) markedOnce(value, grouping) else value).columns(column) }.toMutableList()
@@ -5803,8 +5875,11 @@ abstract class SqlCypherCompiler(
             // An item made anew for each row, randomUUID(), is sorted by of its column, as it is given, not made again: see [once].
             val anew = items.filter { contains(it.expression, ::isAnew) }.map { it.name }.toSet()
             var sortsAnew = false
+            // Whether a term the query after sorts by is carried here as the store keeps apart from that query ([sortsApart]).
+            var sortsApart = false
             fun carried(column: String, value: () -> Value, aggregates: Expression) {
                 val (carried, numbered, sorts) = aggregating(aggregates) { sortTerm(value()) }
+                if (sortsApart(carried)) sortsApart = true
                 selectList += "$carried AS $column"
                 // The value's number keys (see numberKeys) carried beside it, each read once, where the value is read, where
                 // the store reads them so ([carriesNumberKeys]): read again of the column in the query after, a property read
@@ -5981,7 +6056,7 @@ abstract class SqlCypherCompiler(
                         // A list or a map keyed by its numbers' values is no key, and is read of the first row of its kind, as
                         // Neo4j keeps it: `[1]` before `[1.0]` is `[1]` (drivine-cypher-spec#587).
                         column in keyedColumns -> (columns.first { it.first == column }.second as Value.Json).let { value ->
-                            if (keepsFirstOfKind) "${firstOfKind("$q.$column", "$q.rn")} AS $column"
+                            if (keepsFirstOfKind) "${value.firstRead("$q.$column", "$q.rn")} AS $column"
                             else if (!value.mayBeNumber() && groupsContainers && value.mayHoldNumberWithin()) "${first(column)} AS $column"
                             else "${value.groupedRead("$q.$column")} AS $column"
                         }
@@ -6021,7 +6096,11 @@ abstract class SqlCypherCompiler(
             }
             val outer = buildList {
                 add("SELECT $outerColumns")
-                add("FROM (\n${indent(if (sortsAnew) once(inner) else inner)}\n) $name")
+                // Kept apart where a term it carries for the sort would be written out again in each place the sort key reads it
+                // ([sortsApart]): on Oracle, merged, `RETURN me.born + you.born, count(*) ORDER BY me.born + you.born + count(*)`
+                // took about 1 GB of PGA to parse, and failed in drivine4j's live suite with ORA-04036 (drivine-cypher-spec#774).
+                val kept = if (sortsAnew) once(inner) else if (sortsApart) fenced(inner) else inner
+                add("FROM (\n${indent(kept)}\n) $name")
                 sortViews.forEach { add(crossJoin(it)) }
                 if (sorts.isNotEmpty()) {
                     add("ORDER BY ${sorts.flatMap { (column, descending) -> sortedBy(column).map { (_, term) -> orderTerm(term, descending) } }.joinToString(", ")}")
@@ -6225,7 +6304,7 @@ abstract class SqlCypherCompiler(
         /** The name [textGroupedFirst] gave that column, for its caller to set [regroupedFirst] to while it compiles the projection. */
         private var firstNumbered: String? = null
 
-        /** While [textGroupedFirst] numbers the rows it groups, as they come, the SQL that numbers them: `#rownumber()`'s. */
+        /** While [numberedAsTheyCome] numbers the rows a projection groups, as they come, the SQL that numbers them: `#rownumber()`'s. */
         private var rowNumbering: String? = null
 
         /** Whether [expression] is a key [textGroupedFirst] reads again over its groups: `#keyvalue(…)`, or the variable [heldFirst] holds it as. */
@@ -6234,6 +6313,79 @@ abstract class SqlCypherCompiler(
 
         /** The names [heldFirst] holds a key [textGroupedFirst] reads again as ([regroupedKey]). */
         private val regroupedHeld = mutableSetOf<String>()
+
+        /**
+         * While a projection [rowsNumberedFirst] numbered the rows of is compiled, those rows and the name of the column that holds
+         * each row's number: each key of its groups that may be a number is read of its group's first row by it ([firstOfKind]).
+         */
+        private var rowsFirst: Pair<Select, String>? = null
+
+        /**
+         * The rows [select] reads numbered as they come, in a `WITH *` of their own, and the name of the number, where the store
+         * keeps the first row's kind of a group ([keepsFirstOfKind]) and [projection] groups its rows by a key that may be a
+         * number, or a list or a map that may hold one ([Value.Json.groupedByValue]), which [textGroupedFirst] doesn't group by
+         * its text first: so a group of `1` and `1.0` is read as the first of them came, as Neo4j reads it, not as the plan
+         * leaves the group's rows (drivine-cypher-spec#721). Grouped, a key is read of its group by an aggregate, which takes
+         * no row's place by itself: on Postgres any row's, on Oracle the least `NUMBER`, so `1.0` then `1` gave `1`. Where
+         * nothing orders the rows, the first is as the store gives them, as the rows' own order is (README, "The first of equal
+         * values"). Null where the projection groups nothing, as a `DISTINCT` the store numbers itself ([distinctGrouped]), or
+         * where it reads no such key, or the rows already numbered so (a star, `WITH *, count(*) AS c`, is numbered as its items); where [project] would not group them either, as
+         * it decides: a procedure's rows, a `DISTINCT` it numbers in the order it sees ([orderSeenHere]) or that holds a parameter or a subquery,
+         * or is ordered by an aggregate worked out first ([ordersOverRows]) (not [groupable][project]), a key it compares as it is (no [groupedBy]); and where the rows read no source, one row,
+         * whose first is itself: a query of a `UNION` in `CALL { … }`, numbered, would be joined a view of its keys beside.
+         */
+        private fun rowsNumberedFirst(select: Select, projection: Projection, items: List<Projection.Item>, orderSeen: Boolean): Pair<Select, String>? {
+            if (!keepsFirstOfKind || select.sources.isEmpty()) return null
+            // A procedure's rows, labels and types, are texts, as [project] has them.
+            if (items.any { item -> variablesIn(item.expression).any(Procedure::reads) }) return null
+            // Not again over rows numbered, or grouped by their texts first, here: by what the rows bind, not what they read, as a
+            // subquery's rows read the number of the row it is in, which numbers none of its own.
+            if (select.bound.keys.any { it.startsWith(TEXT_GROUPED) }) return null
+            val aggregating = groupsRows(projection, items)
+            if (!aggregating) {
+                // As [project] groups a DISTINCT: not one it numbers in the order it sees, nor one that holds a parameter.
+                if (!projection.distinct || !distinctGrouped) return null
+                if (projection.orderBy.isEmpty() && orderSeenHere(select, projection, items, orderSeen)) return null
+                if (items.any { item -> contains(item.expression) { it is Expression.Parameter } }) return null
+                // Nor one ordered by a term that reads an aggregate worked out first, `RETURN DISTINCT a.v ORDER BY size(collect(DISTINCT a.w))`.
+                if (ordersOverRows(projection, items)) return null
+            }
+            // Each item as [project] compares it, its rows grouped.
+            val values = items.map { item -> if (contains(item.expression, ::isAggregate)) null else probed { compared(expression(item.expression, select.scope)) } }
+            // Nor one whose item holds a subquery, `RETURN DISTINCT a.v, COUNT { … }`, which no GROUP BY keys (ORA-22818): [project]
+            // numbers its rows itself, and reads each key of the first of them.
+            if (!aggregating && values.any { value -> value != null && value.groupKeys().any(SUBQUERY::containsMatchIn) }) return null
+            val keyed = values.any { value ->
+                (value as? Value.Json)?.let { it.groupedByValue() && it.groupedBy(it.inflight ?: it.sql) != null } == true
+            }
+            if (!keyed) return null
+            return numberedAsTheyCome(select)
+        }
+
+        /**
+         * The rows [select] reads, each numbered as it comes ([rowNumbering]) in a `WITH *` of their own, and the name of its number:
+         * in the order [select] gives them where it has one, else as the store gives them. In no order of its own: the rows' order
+         * is read by the numbers alone, not sorted by again. What a call imports, `CALL (r) { WITH DISTINCT r … }`, is read from the
+         * row the call is in, as the rows [select] reads are. For [textGroupedFirst] and [rowsNumberedFirst].
+         * Each UUID made first ([madeAnew]) that the rows bind is carried by name, as the star gives none: the projection reads it,
+         * a key `toUpper(randomUUID())`'s, and was refused as not defined (drivine-cypher-spec#721).
+         */
+        private fun numberedAsTheyCome(select: Select): Pair<Select, String> {
+            val number = "$TEXT_GROUPED${++counter}"
+            val made = madeCarried(select)
+            rowNumbering = orderOf(select)?.let { "ROW_NUMBER() OVER (ORDER BY $it)" } ?: rowNumber
+            try {
+                return with(select, Clause.With(Projection(false, true, made + Projection.Item(Expression.Function("#rownumber", false, emptyList()), number), emptyList(), null, null), null), select.reads, apart = true, orderSeen = false) to number
+            } finally {
+                rowNumbering = null
+            }
+        }
+
+        /**
+         * Each UUID made first ([madeAnew]) that the rows [select] reads bind, as an item of its own name: for a `WITH *` the
+         * compiler makes over them to carry, as the star gives none ([project]), so the projection after reads it still.
+         */
+        private fun madeCarried(select: Select) = select.bound.keys.filter { it in madeAnew }.sorted().map { Projection.Item(Expression.Variable(it), it) }
 
         /** [value] as the statement had the value it is read again as ([regroupedValues]): its kind, with [value]'s SQL. */
         private fun regrouped(name: String, value: Value.Json): Value.Json =
@@ -6366,15 +6518,8 @@ abstract class SqlCypherCompiler(
             var rows = select
             var numbered: String? = null
             if (keepsFirstOfKind && kept.any { regroupedKey(it.expression) }) {
-                val number = "$TEXT_GROUPED${++counter}"
-                rowNumbering = orderOf(select)?.let { "ROW_NUMBER() OVER (ORDER BY $it)" } ?: rowNumber
-                rows = try {
-                    // In no order of its own: the rows' order is read by the numbers alone, not sorted by again. What a call imports,
-                    // `CALL (r) { WITH DISTINCT r … }`, is read from the row the call is in, as the rows [select] reads are.
-                    with(select, Clause.With(Projection(false, true, listOf(Projection.Item(Expression.Function("#rownumber", false, emptyList()), number)), emptyList(), null, null), null), select.reads, apart = true, orderSeen = false)
-                } finally {
-                    rowNumbering = null
-                }
+                val (numberedRows, number) = numberedAsTheyCome(select)
+                rows = numberedRows
                 val first = "$TEXT_GROUPED${++counter}"
                 stage += Projection.Item(Expression.Function(FIRST_ROW, false, listOf(Expression.Variable(number))), first)
                 numbered = first
@@ -6740,6 +6885,16 @@ abstract class SqlCypherCompiler(
         private fun groupsRows(projection: Projection, items: List<Projection.Item>) = items.any { contains(it.expression, ::isAggregate) } ||
             projection.distinct && projection.orderBy.any { contains(it.expression, ::isAggregate) }
 
+        /**
+         * Whether a term of [projection]'s `ORDER BY` that is none of its [items] reads an aggregate, or one [aggregatesFirst] worked
+         * out first (`#aggregate…`): worked out where the rows are, which a `GROUP BY` reads no column of but its keys (ORA-00979),
+         * so [project] keeps such a `DISTINCT` by numbering its rows, not by a `GROUP BY` of its items (not `groupable`).
+         */
+        private fun ordersOverRows(projection: Projection, items: List<Projection.Item>) = projection.orderBy.any { sort ->
+            items.none { it.expression == sort.expression } &&
+                contains(sort.expression) { isAggregate(it) || it is Expression.Variable && it.name.startsWith("#aggregate") }
+        }
+
         /** Whether the rows [projection] reads come in an order that is seen ([project]'s `numbered`): not a procedure's. */
         private fun orderSeenHere(select: Select, projection: Projection, items: List<Projection.Item>, orderSeen: Boolean): Boolean =
             select.order.isNotEmpty() && (orderSeen || projection.skip != null || projection.limit != null) &&
@@ -6766,7 +6921,8 @@ abstract class SqlCypherCompiler(
             val names = held.associate { it.expression to "#key${++counter}" }
             // A key textGroupedFirst reads again, held, is still one ([regroupedKey]).
             names.forEach { (expression, name) -> if (regroupedKey(expression)) regroupedHeld += name }
-            val with = Projection(false, true, held.map { Projection.Item(it.expression, names.getValue(it.expression)) }, emptyList(), null, null)
+            // Each UUID made first is carried too, as the star gives none: `toUpper(randomUUID())` beside a key held was refused (drivine-cypher-spec#767).
+            val with = Projection(false, true, madeCarried(select) + held.map { Projection.Item(it.expression, names.getValue(it.expression)) }, emptyList(), null, null)
             fun keyed(expression: Expression) = names[expression]?.let(Expression::Variable) ?: expression
             val keyed = projection.copy(
                 star = false,
@@ -7300,6 +7456,11 @@ abstract class SqlCypherCompiler(
             val named = "${kindNoun(subject)} || ' by a ' || CASE WHEN $fraction THEN 'number with a fraction' ELSE ${kindNoun(key)} END"
             return "CASE WHEN ${indexTest(subject, key)} THEN ${failed(failureOf(INDEX_OF_KIND, named, subject))} ELSE $read END"
         }
+
+        /** [kindNoun] of [json], or `node` or `relationship` where it holds one by its identity ([identityOf]). */
+        private fun entityNoun(json: String): String =
+            "CASE WHEN ${typeOf(json)} = 'object' AND ${propertyOf(json, " node")} IS NOT NULL THEN 'node' " +
+                "WHEN ${typeOf(json)} = 'object' AND ${propertyOf(json, " relationship")} IS NOT NULL THEN 'relationship' ELSE ${kindNoun(json)} END"
 
         /**
          * The kind of the JSON [json], a SQL text, as a message names it: a list, a map, a temporal value, a text, a number or a
@@ -11520,12 +11681,20 @@ abstract class SqlCypherCompiler(
                     is Value.Relationship -> json(subject).let { if (subject.deletable) Value.Json(readOfDeleted(subject, it.sql)) else it }
                     else -> subject.also { requireKind(it, Value.Known.MAP) { kind -> "properties() takes a node, a relationship or a map, not $kind, as in Neo4j." } }
                 }
-                "labels" -> (one() as? Value.Node)?.let { Value.Json(readOfDeleted(it, it.labels)) } ?: throw CompilerException("labels() takes a node.")
-                "type" -> (one() as? Value.Relationship)?.let { Value.Json(scalar(typeOf(it)), text = true) } ?: throw CompilerException("type() takes a relationship.")
+                "labels" -> when (val subject = one()) {
+                    is Value.Node -> Value.Json(readOfDeleted(subject, subject.labels))
+                    else -> entityRead(function, subject, " node", LABELS_OF_OTHER) { id -> nodeOf(id).labels } ?: throw CompilerException("labels() takes a node.")
+                }
+                "type" -> when (val subject = one()) {
+                    is Value.Relationship -> Value.Json(scalar(typeOf(subject)), text = true)
+                    else -> entityRead(function, subject, " relationship", TYPE_OF_OTHER) { id -> scalar("(SELECT e.type FROM $edges e WHERE e.eid = $id)") }
+                        ?.copy(text = true) ?: throw CompilerException("type() takes a relationship.")
+                }
                 // The relationship's source node (startNode) or destination node (endNode), read from the node table by the id the
-                // relationship row holds: a null relationship's endpoint names no node, which is null, as in Neo4j.
-                "startnode" -> (one() as? Value.Relationship)?.let { nodeOf(it.src) } ?: throw CompilerException("startNode() takes a relationship.")
-                "endnode" -> (one() as? Value.Relationship)?.let { nodeOf(it.dst) } ?: throw CompilerException("endNode() takes a relationship.")
+                // relationship row holds: a null relationship's endpoint names no node, which is null, as in Neo4j. One the
+                // statement deleted is a node of no identity ([endpointOf]).
+                "startnode" -> (one() as? Value.Relationship)?.let { endpointOf(it, it.src) } ?: throw CompilerException("startNode() takes a relationship.")
+                "endnode" -> (one() as? Value.Relationship)?.let { endpointOf(it, it.dst) } ?: throw CompilerException("endNode() takes a relationship.")
                 "id", "elementid" -> when (val subject = one()) {
                     is Value.Node -> Value.Json(scalar(subject.nid), integer = true)
                     is Value.Relationship -> Value.Json(scalar(subject.eid), integer = true)
@@ -12819,6 +12988,12 @@ abstract class SqlCypherCompiler(
         /** What a list read by a text fails with, before its kind: see mapEntry. */
         const val TEXT_INDEX_OF_LIST = "A list is indexed by an integer, as in Neo4j, not a"
 
+        /** Why labels() fails of a value of any kind that is no node, as Neo4j fails it as the row reads it: see entityRead. */
+        const val LABELS_OF_OTHER = "labels() takes a node, as in Neo4j, not a"
+
+        /** Why type() fails of a value of any kind that is no relationship, as Neo4j fails it as the row reads it: see entityRead. */
+        const val TYPE_OF_OTHER = "type() takes a relationship, as in Neo4j, not a"
+
         /** Why a node's or a relationship's property read by a text key is refused, as Neo4j refuses it when it plans the statement: see indexOfKind. */
         const val TEXT_KEY_OF_PROPERTY =
             "A property is a list or a single value, never a map, and is indexed by an integer, not a text, as in Neo4j: read a node's or a relationship's property by its name, as n[k]."
@@ -13875,6 +14050,13 @@ abstract class SqlCypherCompiler(
         groupsContainers && mayHoldNumberWithin() -> groupedContainer(json)
         else -> groupedValue(json)
     }
+
+    /**
+     * This value, read as [json], of its group's first row by the number [first], where the store keeps it ([keepsFirstOfKind]):
+     * [firstOfKind], or [firstOfKindContainer] for a list or a map the statement makes, as [groupedRead] reads it otherwise.
+     */
+    private fun Value.Json.firstRead(json: String, first: String): String =
+        if (!mayBeNumber() && groupsContainers && mayHoldNumberWithin()) firstOfKindContainer(json, first) else firstOfKind(json, first)
 
     /** This value, read as [json], as the query that groups by its [groupedBy] reads it: [groupedItem], or [groupedContainerItem]. */
     private fun Value.Json.groupedRead(json: String): String =

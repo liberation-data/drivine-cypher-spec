@@ -176,6 +176,25 @@ class OracleCypherCompiler(
     var callsStoredTemporalArithmetic = false
         private set
 
+    /**
+     * A term carried for the query after to sort by that works out `+`, `-`, `*` or `/` of values of kinds the statement leaves
+     * open: it calls the store's temporal arithmetic ([storedArithmetic]) beside the inline arithmetic of numbers, lists and
+     * texts, some 10 KB of SQL for each operator. Merged into the query that sorts, Oracle (23.26) wrote it out again in each of
+     * the 25 places the sort key reads it: `MATCH (me:Person)--(you:Person) RETURN me.born + you.born, count(*) AS cnt ORDER BY
+     * me.born + you.born + count(*)` took 1,026 MB of PGA and 8.7 s to hard-parse over the spec's four people, and 60 MB and
+     * 1.8 s kept apart (`NO_MERGE`), its rows the same; measured as `v$sesstat`'s "session pga memory max" of a session of its
+     * own (gvenzl/oracle-free 23). In drivine4j's live suite the session already held about 0.7 GB of the statements before,
+     * and two such parses brought the instance to within tens of MB of `PGA_AGGREGATE_LIMIT` (2 GB): a few MB more of those
+     * statements, as numbering rows first gave (drivine-cypher-spec#721), failed the case with ORA-04036
+     * (drivine-cypher-spec#774). README, "Oracle's PGA and a sort term merged". Don't let it merge again.
+     * Told by the term calling the store's function, or, compiled with `temporalArithmeticStored = false`, where it calls none
+     * but is as long, by the failure it names for the temporal kinds ([TEMPORAL_ARITHMETIC]). Not by the arithmetic's SQL as it
+     * was written: binding its sides may rewrite it (a side's kind read of a column bound beside it), and a term so rewritten,
+     * `a.name + '-' + b.name`, was merged as before.
+     */
+    override fun sortsApart(sql: String) =
+        storedTemporalArithmetic?.let { "$it(" in sql } == true || literal("$TEMPORAL_ARITHMETIC ") in sql
+
     override fun storedArithmetic(operator: String, x: String, y: String) =
         storedTemporalArithmetic?.let { name -> callsStoredTemporalArithmetic = true; "$name('$operator', $x, $y)" }
 
@@ -1387,6 +1406,22 @@ class OracleCypherCompiler(
     private fun firstOf(value: String, first: String?) = if (first == null) "MIN($value)" else firstRow(value, first)
 
     override fun firstRow(value: String, first: String) = "MIN($value) KEEP (DENSE_RANK FIRST ORDER BY $first)"
+
+    /**
+     * A group's first row's kind, where a `DISTINCT` or a group finds `1` and `1.0` equal, as Neo4j keeps it: a number is the
+     * `NUMBER` of the first row where that one is an integer, else the double, both of its keys ([numberItem] by [first]), not
+     * the least `NUMBER` of the group, by which any integer of it won (drivine-cypher-spec#721). No JSON is aggregated, as
+     * [groupedItem] aggregates none. A value whose keys aren't read cheaply ([carriesNumberKeys]) is its JSON, its key.
+     */
+    override val keepsFirstOfKind = true
+
+    override fun firstOfKind(json: String, first: String) = if (!carriesNumberKeys(json)) json else numberItem(json, first).second
+
+    /**
+     * A list or a map the statement makes is its group's first row's, as a numbered `DISTINCT` read one (#587): Oracle's JSON
+     * `MIN` finds `[1]` and `[1.0]` equal, so the least JSON, [groupedContainerItem], kept either.
+     */
+    override fun firstOfKindContainer(json: String, first: String) = firstRow(json, first)
 
     /**
      * The keys a `UNION` or `collect(DISTINCT …)` keeps the JSON [item] once by, and what it gives of each group, by the place

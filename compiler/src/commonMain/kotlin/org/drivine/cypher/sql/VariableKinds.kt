@@ -1274,6 +1274,7 @@ internal class VariableKinds(
      */
     private fun function(function: Expression.Function, scope: Scope) {
         numbers(function, scope)
+        entity(function, scope)
         if (function.name.lowercase() in LIST_FUNCTIONS) function.arguments.singleOrNull()?.let { iterated(it, scope, "${function.name}()") }
         if (!function.name.equals("size", ignoreCase = true)) return
         val argument = function.arguments.singleOrNull() ?: return
@@ -1293,6 +1294,23 @@ internal class VariableKinds(
         planned(argument, scope)?.takeIf { !sized(it) }?.let {
             throw CompilerException("size() takes a list or a text, not ${nounOf(it)}, as in Neo4j${if (it.type == Type.PATH) ": length() takes a path" else ""}.")
         }
+    }
+
+    /**
+     * Refuses labels() of a value Neo4j types as no node when it plans the statement ([planned]), and type() of one it types as
+     * no relationship: a map projection, `a {x: a}`, a list (`[a] + [1]`, `reverse([a, 1])`), a map, or a union of none,
+     * `CASE WHEN c THEN [a, 1] ELSE 1 END`, through a `WITH` too, whatever the row holds, over no rows too, as Neo4j refuses it
+     * (drivine-cypher-spec#772). A value it types as any value, `[a, 1][0]`, or as a union with a node among it, is read as the
+     * row has it. After the compiler's own tests ([deferred]), which refuse a kind they know alike.
+     */
+    private fun entity(function: Expression.Function, scope: Scope) {
+        val (wanted, refusal) = when (function.name.lowercase()) {
+            "labels" -> Type.NODE to "labels() takes a node."
+            "type" -> Type.RELATIONSHIP to "type() takes a relationship."
+            else -> return
+        }
+        val type = planned(function.arguments.singleOrNull() ?: return, scope) ?: return
+        if (type.type != wanted && !(type.type == Type.UNION && wanted in type.union)) defer(CompilerException(refusal))
     }
 
     /** Whether [type] may be a list or a text, as `size()` takes: a list, a text, or a union of either. */
