@@ -4,6 +4,7 @@ import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -150,11 +151,13 @@ class TextGroupedFirstTest {
     }
 
     @Test
-    fun `Oracle and SQLite read a DISTINCT's item kept by value as before`() {
+    fun `Oracle and SQLite read a DISTINCT's item kept by value as each keeps it`() {
         val cypher = "UNWIND [1, 1.0, 2.0, 2] AS x WITH x WITH DISTINCT x LIMIT 4 RETURN x"
-        // Oracle's is worked out of the group's keys (drivine-cypher-spec#721), SQLite's read as it is, beside MIN(rn).
+        // Oracle's is worked out of the group's keys, its NUMBER the first row's by rn (drivine-cypher-spec#721), not its JSON
+        // read of the first row; SQLite's read as it is, beside MIN(rn).
         val oracle = OracleCypherCompiler("g").compile(cypher, emptyMap()).sql
         assertFalse(Regex("""KEEP \(DENSE_RANK FIRST ORDER BY q\d+\.rn\) AS c1""").containsMatchIn(oracle), oracle)
+        assertTrue(Regex("""MIN\((q\d+)\.c1g2\) KEEP \(DENSE_RANK FIRST ORDER BY \1\.rn\)""").containsMatchIn(oracle), oracle)
         val sqlite = SqliteCypherCompiler("g").compile(cypher, emptyMap()).sql
         assertTrue(Regex("""SELECT q\d+\.c1 AS c1, MIN\(q\d+\.rn\) AS o1""").containsMatchIn(sqlite), sqlite)
     }
@@ -187,6 +190,31 @@ class TextGroupedFirstTest {
             val sql = compiled(cypher)
             assertTrue(textGrouped(sql), "$cypher\n$sql")
             assertTrue("min(lpad(" in sql, "$cypher\n$sql")
+        }
+    }
+
+    @Test
+    fun `a key held first carries each UUID made first, made once for each row`() {
+        // Postgres holds a key read by a subquery first, in a WITH * of its own, which gave no UUID made first: the
+        // key that reads it, `toUpper(#anew2)`, was refused as not defined (drivine-cypher-spec#767). An aggregate's
+        // argument calls none, refused as in Neo4j.
+        val uuid = mapOf("postgres" to Regex("""gen_random_uuid\("""), "oracle" to Regex("""\bUUID\("""), "sqlite" to Regex("""drivine_uuid\("""))
+        listOf(
+            "MATCH (a:A) WITH a.v AS v, toUpper(randomUUID()) AS id, count(*) AS c RETURN v, id, c",
+            "MATCH (a:A) WITH a.v AS v, randomUUID() + 'a' AS id, count(*) AS c RETURN v, c",
+            "MATCH (a:A) WITH a.n AS k, toUpper(randomUUID()) AS id, sum(a.w) AS s RETURN size(id), s ORDER BY s",
+            "MATCH (a:A) WITH a.v AS v, toUpper(randomUUID()) AS id, count(*) AS c RETURN v, c",
+        ).forEach { cypher ->
+            listOf("postgres" to postgres, "oracle" to OracleCypherCompiler("g"), "sqlite" to SqliteCypherCompiler("g")).forEach { (store, compiler) ->
+                val sql = compiler.compile(cypher, emptyMap()).sql
+                // One UUID, made in the query that reads each node, not again in a group. Not Oracle's key of a NaN, a UUID of
+                // its own in a GROUP BY, as NaN is equal to nothing.
+                val lines = sql.lines().filterNot { it.trim().startsWith("GROUP BY ") }
+                assertEquals(1, lines.sumOf { uuid.getValue(store).findAll(it).count() }, "$store: $cypher\n$sql")
+                val made = lines.indexOfFirst { uuid.getValue(store).containsMatchIn(it) }
+                assertTrue(lines.drop(made).first { it.trim().startsWith("FROM") }.contains("node"), "$store: $cypher\n$sql")
+            }
+            assertTrue(textGrouped(compiled(cypher)), cypher)
         }
     }
 }

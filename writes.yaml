@@ -7828,6 +7828,10 @@ cases:
       - cypher: "MATCH (a:CyWrite683) WITH a.n AS k, count(*) AS c, count(a.w) AS cw, sum(a.w) AS s, min(a.w) AS mn, max(a.w) AS mx, size(collect(a.w)) AS cl RETURN c, cw, s, mn, mx, cl ORDER BY s"
         note: "A group of a number: each aggregate over its group's rows"
         rows: [[2, 2, 30, 10, 20, 2], [1, 1, 40, 40, 40, 1]]
+      - cypher: "MATCH (a:CyWrite683) WITH a.n AS k, toUpper(randomUUID()) AS id, sum(a.w) AS s WITH k, count(DISTINCT id) AS d, sum(s) AS t RETURN d, t ORDER BY t"
+        note: "A group of a number keyed by a UUID made for each of its rows too, each row a group of its own (Postgres refused it: drivine-cypher-spec#767)"
+        only: [neo4j, sql]
+        rows: [[2, 30], [1, 40]]
       - cypher: "MATCH (a:CyWrite683) WITH a.l AS k, count(*) AS c, sum(a.w) AS s, min(a.w) AS mn, max(a.w) AS mx RETURN c, s, mn, mx ORDER BY s"
         note: "A group of a list (Oracle keeps [the float 2^60] apart from [2^60]: drivine-cypher-spec#684)"
         only: [neo4j, postgres, sqlite]
@@ -7859,16 +7863,28 @@ cases:
         rows: [[2, 2]]
       - cypher: "UNWIND [1.0, 1, 2, 2.0] AS x WITH DISTINCT x ORDER BY x RETURN toString(x)"
         note: "A DISTINCT whose rows' order isn't seen keeps the first row of each kind too, 1.0 before 1 and 2 before 2.0"
-        only: [neo4j, postgres, sqlite]
+        only: [neo4j, sql]
         rows: ["1.0", "2"]
       - cypher: "UNWIND [1.0, 1, 2, 2.0] AS x WITH x, count(*) AS c RETURN toString(x) AS t, c ORDER BY t"
         note: "A group keyed by a number is the first row's kind, as Neo4j keeps it"
-        only: [neo4j, postgres, sqlite]
+        only: [neo4j, sql]
         rows: [["1.0", 2], ["2", 2]]
       - cypher: "UNWIND [1, 1.0, 2.0, 2] AS x WITH x WITH DISTINCT x LIMIT 4 RETURN toString(x)"
-        note: "A DISTINCT keeps the first row of each kind, 1 before 1.0 and 2.0 before 2 (Oracle may give the other: drivine-cypher-spec#721)"
-        only: [neo4j, postgres, sqlite]
+        note: "A DISTINCT keeps the first row of each kind, 1 before 1.0 and 2.0 before 2 (Oracle kept the least NUMBER's: drivine-cypher-spec#721)"
+        only: [neo4j, sql]
         rows: ["1", "2.0"]
+      - cypher: "UNWIND [1.0, 1, 2, 2.0] AS x WITH x, collect(x) AS c RETURN toString(x) AS t, size(c) AS n ORDER BY t"
+        note: "A group that collects rows that come in an order is the first row's kind too (Postgres read it of any row: drivine-cypher-spec#721)"
+        only: [neo4j, sql]
+        rows: [["1.0", 2], ["2", 2]]
+      - cypher: "UNWIND [1.0, 1, 2, 2.0] AS x WITH x, sum(DISTINCT x) AS s RETURN toString(x) AS t ORDER BY t"
+        note: "A group beside a DISTINCT aggregate is the first row's kind too (Postgres read it of any row: drivine-cypher-spec#721)"
+        only: [neo4j, sql]
+        rows: ["1.0", "2"]
+      - cypher: "UNWIND [1.0, 1, 2, 2.0] AS x WITH *, count(*) AS c RETURN toString(x) AS t, c ORDER BY t"
+        note: "A star's group is the first row's kind too (drivine-cypher-spec#721)"
+        only: [neo4j, sql]
+        rows: [["1.0", 2], ["2", 2]]
       - cypher: "MATCH (a:CyWrite683) WITH DISTINCT a.n AS n RETURN count(*)"
         note: "DISTINCT of a number"
         rows: [2]
