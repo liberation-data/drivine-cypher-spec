@@ -6971,9 +6971,10 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * [expression] where it is `percentileCont()` or `percentileDisc()`, else null. Its percentile is to be the same for every
-         * row: Neo4j reads it of the first row of a group, so one each row works out, `percentileCont(x, x / 10.0)`, is refused as
-         * the statement compiles, where Postgres and Oracle failed to group it. A literal, a parameter, or what they and a
+         * [expression] where it is `percentileCont()` or `percentileDisc()`, else null. Neo4j reads its percentile at the first row
+         * of a group, so one read from a variable or a subquery is refused as the statement compiles, one each row works out
+         * (`percentileCont(x, x / 10.0)`, which Postgres and Oracle failed to group) and one the same on each (`WITH 0.5 AS p`)
+         * alike, until it is read so here (drivine-cypher-spec#789). A literal, a parameter, or what they and a
          * function of them work out is taken, `0.25 + 0.25` among them. Over no rows Neo4j gives null where this refuses. A value
          * that holds an aggregate, `percentileDisc(count(x), 0.5)`, is refused, as Neo4j refuses an aggregate in an aggregate's
          * argument: gathered as `collect(count(x))`, it gave a value.
@@ -6989,8 +6990,8 @@ abstract class SqlCypherCompiler(
                 isAggregate(part) || part is Expression.Subquery || part is Expression.Exists || part is Expression.PatternPredicate || part is Expression.PatternComprehension
             }
             if (varies) throw CompilerException(
-                "${function.name}() takes a percentile the same for every row, as a literal, a parameter or an expression of them gives it, " +
-                    "not one each row works out, as Neo4j reads only the first row's.",
+                "${function.name}() takes its percentile as a literal, a parameter or an expression of them, not from a variable or a subquery, " +
+                    "which Neo4j reads at the first row: that is not compiled to SQL yet (drivine-cypher-spec#789).",
             )
             return function
         }

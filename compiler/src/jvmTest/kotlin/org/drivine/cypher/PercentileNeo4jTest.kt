@@ -52,13 +52,13 @@ class PercentileNeo4jTest {
 
     /**
      * Where SQLite gives other than Neo4j, by design, each named: what SQLite gives, or that it refuses.
-     * - A percentile each row works out is refused as the statement compiles, where Neo4j takes the first row's, and gives
-     *   null over none.
+     * - A percentile read from a variable is refused as the statement compiles, where Neo4j takes the first row's, and gives
+     *   null over none (drivine-cypher-spec#789).
      * - No SQL store holds a negative zero (drivine4j#552): -0.0 is 0.0, written or worked out.
      */
     private val differs = mapOf(
-        "p-row" to "refused: percentileCont() takes a percentile the same for every row, as a literal, a parameter or an expression of them gives it, not one each row works out, as Neo4j reads only the first row's.",
-        "p-row-empty" to "refused: percentileCont() takes a percentile the same for every row, as a literal, a parameter or an expression of them gives it, not one each row works out, as Neo4j reads only the first row's.",
+        "p-row" to "refused: percentileCont() takes its percentile as a literal, a parameter or an expression of them, not from a variable or a subquery, which Neo4j reads at the first row: that is not compiled to SQL yet (drivine-cypher-spec#789).",
+        "p-row-empty" to "refused: percentileCont() takes its percentile as a literal, a parameter or an expression of them, not from a variable or a subquery, which Neo4j reads at the first row: that is not compiled to SQL yet (drivine-cypher-spec#789).",
         "negzero" to "[[0.0, 0.0]]",
     )
 

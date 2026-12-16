@@ -104,6 +104,23 @@ class PercentileRefusalTextTest {
         }
     }
 
+    /**
+     * A percentile read from a variable is refused with one text, whether it is the same on every row (`WITH 0.5 AS p`, `WITH
+     * $p AS p`) or each row works it out (`x / 10.0`): Neo4j reads the first row's, not compiled to SQL yet (drivine-cypher-spec#789).
+     * The text said it was one each row works out, which the first two are not.
+     */
+    @Test
+    fun aPercentileReadFromAVariableIsRefusedAlikeWhetherItVariesOrNot() {
+        val refused = "takes its percentile as a literal, a parameter or an expression of them, not from a variable or a subquery, " +
+            "which Neo4j reads at the first row: that is not compiled to SQL yet (drivine-cypher-spec#789)."
+        for (store in listOf(Store.POSTGRES, Store.ORACLE, Store.SQLITE)) {
+            assertEquals("percentileCont() $refused", refusal(store, "WITH 0.5 AS p UNWIND [1, 2, 3] AS x RETURN percentileCont(x, p)"), "$store")
+            assertEquals("percentileDisc() $refused", refusal(store, "WITH \$p AS p UNWIND [1, 2, 3] AS x RETURN percentileDisc(x, p) AS d", mapOf("p" to 0.5)), "$store")
+            assertEquals("percentileCont() $refused", refusal(store, "UNWIND [1, 2, 3] AS x RETURN percentileCont(x, x / 10.0)"), "$store")
+            assertEquals("percentileCont() $refused", refusal(store, "UNWIND [1, 2, 3] AS x RETURN percentileCont(x, COUNT { MATCH (n) } / 10.0)"), "$store")
+        }
+    }
+
     private fun refusal(store: Store,cypher: String, parameters: Map<String, Any?> = emptyMap()) = when (val result = CypherCompiler.compile(store, GraphOptions("g"), cypher, parameters)) {
         is Refusal -> result.message
         is Compiled -> null

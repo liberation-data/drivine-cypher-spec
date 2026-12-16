@@ -810,7 +810,7 @@ cases:
       - note: "A percentile a grouped value gives, the same for no two rows, is refused as the statement compiles: Neo4j reads the first row's, here out of range, which it fails as it runs. Postgres and Oracle failed it in the store."
         cypher: "MATCH (p:Person) WHERE p.born IS NOT NULL WITH p.born AS b WITH b RETURN percentileCont(1.0, b)"
         only: [sql]
-        error: "percentileCont() takes a percentile the same for every row, as a literal, a parameter or an expression of them gives it, not one each row works out, as Neo4j reads only the first row's."
+        error: "percentileCont() takes its percentile as a literal, a parameter or an expression of them, not from a variable or a subquery, which Neo4j reads at the first row: that is not compiled to SQL yet (drivine-cypher-spec#789)."
 
   - name: "Percentiles as Neo4j orders, picks and interpolates them"
     description: "Each SQL store orders a group's numbers by their doubles, NaN last and those equal in the order they came, and picks or interpolates in IEEE doubles as Neo4j does, to the last digit: percentileDisc() is the number at ceil(p * n) - 1, and percentileCont() is lo * (ceil(i) - i) + hi * (i - floor(i)) at i = p * (n - 1), or the number at i as it is where i is whole. Oracle's own percentile_disc gave 2 for the 10th percentile of 1 to 10, and Postgres's percentile_cont 2.6 for [1, 1, 1, 5, 5] at 0.6; SQLite had none (drivine-cypher-spec#741, #742, #782). DISTINCT takes each number once, 1 and 1.0 as one, where the SQL stores refused it (#783). Measured on Neo4j 2026.11."

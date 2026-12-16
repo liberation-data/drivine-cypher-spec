@@ -345,7 +345,7 @@ cases:
         error: "toBoolean() takes a truth value, an integer or a text, not a relationship, as in Neo4j."
 
   - name: "percentileCont() and percentileDisc() of what Neo4j refuses as it plans the statement"
-    description: "A value the statement makes a text, a list, a truth value or a temporal value, and a percentile it makes a text, are refused, as Neo4j refuses them when it plans the statement (its 22N27), where the SQL stores gave null; so is a percentile written as null (its 42N31), where Postgres gave null and Oracle failed (drivine-cypher-spec#784). A percentile that each row works out, as one a grouped value gives, is refused: Neo4j reads only the first row's, and Postgres and Oracle failed to group it. Over no rows Neo4j gives null for that one."
+    description: "A value the statement makes a text, a list, a truth value or a temporal value, and a percentile it makes a text, are refused, as Neo4j refuses them when it plans the statement (its 22N27), where the SQL stores gave null; so is a percentile written as null (its 42N31), where Postgres gave null and Oracle failed (drivine-cypher-spec#784). A percentile read from a variable is refused, whether each row works it out, as one a grouped value gives, or it is the same on every row, as a WITH of a literal or a parameter gives it: Neo4j reads the first row's, which isn't compiled to SQL yet (drivine-cypher-spec#789), and Postgres and Oracle failed to group the first. Over no rows Neo4j gives null for those."
     steps:
       - cypher: "UNWIND ['a', 'b'] AS x RETURN percentileDisc(x, 0.5) AS d"
         error: "percentileDisc() takes a number, not a text, as in Neo4j."
@@ -370,9 +370,15 @@ cases:
       - cypher: "UNWIND [1, 2, 3, 4] AS x RETURN percentileCont(x, null) AS c"
         error: "percentileCont() takes a percentile from 0.0 to 1.0, not null, as in Neo4j."
       - cypher: "UNWIND [1, 2, 3, 4] AS x RETURN percentileCont(x, x / 10.0) AS c"
-        error: "percentileCont() takes a percentile the same for every row, as a literal, a parameter or an expression of them gives it, not one each row works out, as Neo4j reads only the first row's."
+        error: "percentileCont() takes its percentile as a literal, a parameter or an expression of them, not from a variable or a subquery, which Neo4j reads at the first row: that is not compiled to SQL yet (drivine-cypher-spec#789)."
       - cypher: "MATCH (n) WITH n.born AS b RETURN percentileDisc(1.0, b) AS d"
-        error: "percentileDisc() takes a percentile the same for every row, as a literal, a parameter or an expression of them gives it, not one each row works out, as Neo4j reads only the first row's."
+        error: "percentileDisc() takes its percentile as a literal, a parameter or an expression of them, not from a variable or a subquery, which Neo4j reads at the first row: that is not compiled to SQL yet (drivine-cypher-spec#789)."
+      - note: "A percentile read from a variable the same on every row, a literal's or a parameter's, is refused alike."
+        cypher: "WITH 0.5 AS p UNWIND [1, 2, 3] AS x RETURN percentileCont(x, p) AS c"
+        error: "percentileCont() takes its percentile as a literal, a parameter or an expression of them, not from a variable or a subquery, which Neo4j reads at the first row: that is not compiled to SQL yet (drivine-cypher-spec#789)."
+      - cypher: "WITH $p AS p UNWIND [1, 2, 3] AS x RETURN percentileDisc(x, p) AS d"
+        parameters: {p: 0.5}
+        error: "percentileDisc() takes its percentile as a literal, a parameter or an expression of them, not from a variable or a subquery, which Neo4j reads at the first row: that is not compiled to SQL yet (drivine-cypher-spec#789)."
 
   - name: "Arithmetic of the variable of a quantifier, a list comprehension or reduce() over a list written of one kind that isn't a number"
     description: "The variable of none(), any(), all(), single(), a list comprehension or reduce() over a list the statement writes, each of whose items is of one known kind, is of that kind, as Neo4j types it, so arithmetic of it is refused as arithmetic of that kind is (reduce()'s accumulator is left open); it gave null (liberation-data/drivine4j#420). The first four are openCypher's TCK Quantifier1 to Quantifier4, scenarios 15 and 16, which Neo4j refuses when it plans them. A list of items of two kinds, an empty list, a list holding a value whose kind is left open (a parameter, a property, a node) and a list given as a parameter are compiled as before."
