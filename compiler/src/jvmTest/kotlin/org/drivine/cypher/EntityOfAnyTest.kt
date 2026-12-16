@@ -93,6 +93,13 @@ class EntityOfAnyTest {
             "MATCH (a:P {k: 'a'}) CALL { WITH a RETURN [a, 1] AS l } RETURN labels(l[0])",
             "MATCH (a:P {k: 'a'}) WITH collect(a) AS l RETURN labels(l[0])",
             "MATCH (a:P {k: 'a'}), (b:P {k: 'b'}) RETURN labels([a, b][0])",
+            "MATCH (a:P {k: 'a'}) RETURN labels(CASE a WHEN a THEN a ELSE 1 END)",
+            // A node bound otherwise than by a pattern is read as before: the planned type is a node's.
+            "MATCH (a:P {k: 'a'}) WITH collect(a) AS l UNWIND l AS x RETURN labels(x)",
+            "MATCH (a:P {k: 'a'}) CALL (a) { RETURN a AS c } RETURN labels(c)",
+            "MATCH (a:P {k: 'a'}) WITH CASE WHEN true THEN a END AS x RETURN labels(x)",
+            "MATCH (a:P {k: 'a'}) RETURN [x IN [a] | labels(x)][0]",
+            "MATCH (a:P {k: 'a'}) ((x)-[:K]->(y))+ (b) RETURN labels(x[0])",
         )) assertEquals("[[\"P\"]]", run(cypher), cypher)
         assertEquals("[\"K\"]", run("MATCH (a:P {k: 'a'})-[r]->() RETURN type(CASE WHEN true THEN r ELSE a END)"))
         assertContains(run("MATCH (a:P {k: 'a'}) RETURN labels([[a], 1][0])"), "labels() takes a node, as in Neo4j, not a list")
@@ -111,6 +118,14 @@ class EntityOfAnyTest {
             assertContains(compiler.compile("MATCH (a:P) WITH [a, 1] AS list RETURN labels(list[0])").sql, "${failure}labels() takes a node", message = compiler::class.simpleName)
             assertContains(compiler.compile("MATCH ()-[r]->() WITH [r, 1] AS list RETURN type(list[0])").sql, "${failure}type() takes a relationship", message = compiler::class.simpleName)
         }
+    }
+
+    @Test
+    fun `labels() and type() of an item unwound, or carried past a write, are refused`() {
+        // Neo4j reads each as the row has it: an accepted gap, refused, not answered otherwise.
+        assertEquals("fails: labels() takes a node.", run("MATCH (a:P {k: 'a'}) UNWIND [a, 1] AS x RETURN labels(x)"))
+        assertEquals("fails: labels() takes a node.", run("MATCH (a:P {k: 'a'}) WITH a, [a, 1] AS l SET a.z = 1 RETURN labels(l[0])"))
+        assertEquals("[[\"P\"]]", run("MATCH (a:P {k: 'a'}) SET a.z = 1 WITH a, [a, 1] AS l RETURN labels(l[0])"))
     }
 
     @Test
