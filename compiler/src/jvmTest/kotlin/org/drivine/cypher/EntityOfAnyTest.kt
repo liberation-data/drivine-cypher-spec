@@ -66,6 +66,17 @@ class EntityOfAnyTest {
         assertEquals("fails: labels() takes a node.", run("MATCH (a:P) WHERE false RETURN labels(head(collect([a, 1])))"))
         assertEquals("fails: labels() takes a node.", run("MATCH (a:P) WHERE false RETURN labels(collect([a, 1]))"))
         assertEquals("fails: type() takes a relationship.", run("MATCH ()-[r]->() WHERE false RETURN type({k: {x: r}}.k)"))
+        // So is a map projection, a + of a list, reverse() of one, and such a value a WITH binds: Neo4j keeps its type there.
+        for (cypher in listOf(
+            "MATCH (a:P) WHERE false RETURN labels(a {x: a})",
+            "MATCH (a:P) WHERE false RETURN labels(CASE WHEN true THEN a {x: a} ELSE 1 END)",
+            "MATCH (a:P) WHERE false RETURN labels([a] + [1])",
+            "MATCH (a:P) WHERE false RETURN labels(reverse([a, 1]))",
+            "MATCH (a:P) WHERE false WITH a {x: a} AS m RETURN labels(m)",
+            "MATCH (a:P) WHERE false WITH CASE WHEN true THEN [a, 1] ELSE 1 END AS v RETURN labels(v)",
+            "MATCH (a:P {k: 'a'}) WITH CASE WHEN true THEN [a, 1] ELSE 1 END AS v RETURN labels(v)",
+        )) assertEquals("fails: labels() takes a node.", run(cypher), cypher)
+        assertEquals("fails: type() takes a relationship.", run("MATCH ()-[r]->() WHERE false WITH r {x: r} AS m RETURN type(m)"))
     }
 
     @Test

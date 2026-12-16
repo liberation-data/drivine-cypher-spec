@@ -4170,15 +4170,16 @@ abstract class SqlCypherCompiler(
          * kind a failure of the statement, in a statement that only reads too ("Invalid input for function 'labels()': Expected a
          * Node, got: Long(1)"), which [other] begins. Neo4j's rule is its type when it plans the statement: it takes a value it
          * types as any value, or as a choice of kinds a node is among, and refuses one whose type rules a node out, whatever the
-         * row holds (drivine-cypher-spec#772). So is it refused here: a value of no identity, and one [typedApart] types apart
-         * from a node or a relationship; and so is one read after a `DELETE` ([deleted]), whose node or relationship the id may no
+         * row holds (drivine-cypher-spec#772). So is it refused here: a value of no identity, and one of a kind the statement makes
+         * ([Value.Json.known]) or a list; one Neo4j's type rules a node or a relationship out of otherwise (`a {x: a}`, `{k: [a,
+         * 1]}.k`, `CASE WHEN … THEN [a, 1] ELSE 1 END`, through a `WITH` too) is refused once the statement compiles, by its planned
+         * type (see VariableKinds' `entity`). So is one read after a `DELETE` ([deleted]), whose node or relationship the id may no
          * longer read: null there, where Neo4j fails labels() of a node deleted (drivine4j#420) and gives the type of a
          * relationship it found (drivine4j#970).
          */
-        private fun entityRead(function: Expression.Function, scope: Map<String, Value>, subject: Value, key: String, other: String, read: (String) -> String): Value.Json? {
-            val argument = function.arguments.single()
-            if ((argument as? Expression.Literal)?.let { it.value == null } == true) return Value.Json("NULL")
-            val identity = (subject as? Value.Json)?.takeIf { it.known == null && !it.list && !typedApart(argument, scope) }?.identity ?: return null
+        private fun entityRead(function: Expression.Function, subject: Value, key: String, other: String, read: (String) -> String): Value.Json? {
+            if ((function.arguments.single() as? Expression.Literal)?.let { it.value == null } == true) return Value.Json("NULL")
+            val identity = (subject as? Value.Json)?.takeIf { it.known == null && !it.list }?.identity ?: return null
             if (deleted) unsupported("labels() or type() of a value of any kind, read after a DELETE,")
             return Value.Json(
                 shared(identity) { (i) ->
@@ -4187,22 +4188,6 @@ abstract class SqlCypherCompiler(
                 },
             )
         }
-
-        /**
-         * Whether Neo4j types [expression] apart from a node or a relationship when it plans the statement, as one kind or a choice
-         * of kinds none of them a node or a relationship: a kind the statement makes ([knownKind]: a number, a text, a truth value,
-         * a list or a map written, `CASE WHEN … THEN [a, 1] ELSE [a] END`), a list [listItems] knows the items of (`collect()`, a
-         * slice), an entry of a map written that is so typed (`{k: [a, 1]}.k`), and a `CASE` each of whose values is (`CASE WHEN …
-         * THEN [a, 1] ELSE 1 END`, which Neo4j types as "Integer or List<T>"). Not a value Neo4j types as any value, as an item of
-         * a list of two kinds is, `[a, 1][0]`, nor a `CASE` with one, or with a node, among its values: labels() and type() of
-         * those read the row ([entityRead]). A null written is of any kind.
-         */
-        private fun typedApart(expression: Expression, scope: Map<String, Value>): Boolean = knownKind(expression, scope) != null ||
-            listItems(expression, scope) != null || when (expression) {
-                is Expression.Property -> (expression.subject as? Expression.MapLiteral)?.entries?.lastOrNull { it.first == expression.key }?.second?.let { typedApart(it, scope) } == true
-                is Expression.Case -> (expression.alternatives.map { it.second } + listOfNotNull(expression.otherwise)).all { typedApart(it, scope) }
-                else -> false
-            }
 
         /**
          * The endpoint of [relationship] whose id is [id], as startNode() and endNode() read it. Once the statement has deleted
@@ -11534,11 +11519,11 @@ abstract class SqlCypherCompiler(
                 }
                 "labels" -> when (val subject = one()) {
                     is Value.Node -> Value.Json(readOfDeleted(subject, subject.labels))
-                    else -> entityRead(function, scope, subject, " node", LABELS_OF_OTHER) { id -> nodeOf(id).labels } ?: throw CompilerException("labels() takes a node.")
+                    else -> entityRead(function, subject, " node", LABELS_OF_OTHER) { id -> nodeOf(id).labels } ?: throw CompilerException("labels() takes a node.")
                 }
                 "type" -> when (val subject = one()) {
                     is Value.Relationship -> Value.Json(scalar(typeOf(subject)), text = true)
-                    else -> entityRead(function, scope, subject, " relationship", TYPE_OF_OTHER) { id -> scalar("(SELECT e.type FROM $edges e WHERE e.eid = $id)") }
+                    else -> entityRead(function, subject, " relationship", TYPE_OF_OTHER) { id -> scalar("(SELECT e.type FROM $edges e WHERE e.eid = $id)") }
                         ?.copy(text = true) ?: throw CompilerException("type() takes a relationship.")
                 }
                 // The relationship's source node (startNode) or destination node (endNode), read from the node table by the id the
