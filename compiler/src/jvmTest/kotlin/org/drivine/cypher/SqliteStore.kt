@@ -15,6 +15,8 @@ import java.sql.SQLException
  */
 internal class SqliteStore(vectorIndexes: List<org.drivine.schema.VectorIndexSpec> = emptyList()) : AutoCloseable {
     private val connection: Connection = SqliteHost.connection().also { c ->
+        // As each library's SQLite connection has them: a DETACH DELETE of a node takes its relationships by ON DELETE CASCADE.
+        c.createStatement().use { s -> s.execute("PRAGMA foreign_keys = ON") }
         c.createStatement().use { s -> SqliteDdl(GRAPH).ddl.forEach { s.execute(it.trimIndent()) } }
         Function.create(c, "drivine_cypher", Procedure(c))
         // drivine_similarity, which each library registers itself, for a vector search to compile against: no test reads a score yet.
@@ -113,9 +115,10 @@ internal class SqliteStore(vectorIndexes: List<org.drivine.schema.VectorIndexSpe
         private fun bind(statement: java.sql.PreparedStatement, step: JsonNode, variables: Map<String, Any?>) =
             step["variables"].forEachIndexed { i, name -> statement.setObject(i + 1, variables[name.asText()].let { if (it is Kept) it.json() else it }) }
 
+        /** The step's rows, each its first value: every row, a null among them. */
         private fun query(step: JsonNode, variables: Map<String, Any?>): List<Any?> = connection.prepareStatement(step["sql"].asText()).use { s ->
             bind(s, step, variables)
-            s.executeQuery().use { r -> generateSequence { if (r.next()) r.getObject(1).let { if (it is Int) it.toLong() else it } else null }.toList() }
+            s.executeQuery().use { r -> buildList { while (r.next()) add(r.getObject(1).let { if (it is Int) it.toLong() else it }) } }
         }
 
         private class Kept : ArrayList<Any?>() {
