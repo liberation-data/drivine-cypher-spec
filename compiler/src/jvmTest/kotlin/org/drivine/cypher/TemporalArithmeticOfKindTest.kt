@@ -297,6 +297,22 @@ class TemporalArithmeticOfKindTest {
     }
 
     @Test
+    fun `a temporal value beside a float given, or carried by a WITH, fails a write as a row reads it, and runs over no rows`() {
+        // Neo4j 2026.11 types a parameter given a float as any value: it runs each over no rows, and fails it as a row reads it
+        // (22N01), as of a property (liberation-data/drivine-cypher-spec#715, measured).
+        val float = date + ("f" to 1.5)
+        for (e in listOf("date('2024-01-01') + \$f", "\$f + date('2024-01-01')", "date('2024-01-01') - \$f", "duration('P1D') + \$f")) {
+            for (cypher in listOf("MATCH (n:T) SET n.z = $e", "WITH \$f AS f MATCH (n:T) SET n.z = ${e.replace("\$f", "f")}")) {
+                val (gave, left) = written(cypher, float)
+                assertTrue(gave.startsWith("fails: "), "$cypher: $gave")
+                assertEquals("[\"kept\"]", left, cypher)
+                compilers.forEach { it.compile(cypher.replace(":T", ":Nope"), float) }
+            }
+            assertEquals("[null]", written("MATCH (n:T) RETURN $e", float).first, e)
+        }
+    }
+
+    @Test
     fun `a temporal value the statement makes that is null as it runs gives null beside any value, in a write too`() {
         for (e in listOf("date(n.missing) - n.d", "date(n.missing) + n.i", "n.i - duration(n.missing)", "[date('2024-01-01'), null][1] - n.d")) {
             assertEquals("[[null]]", written("MATCH (n:T) SET n.z = $e RETURN [n.z]").first, e)
