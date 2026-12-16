@@ -8899,6 +8899,10 @@ cases:
       - note: Sorted by, it is sorted by the value given, not one made again.
         cypher: "UNWIND range(1, 20) AS i WITH randomUUID() AS u ORDER BY u WITH collect(u) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
         rows: [true]
+      - note: "Returned and sorted by a term that reads it beside what is no item, it is sorted by the value each row is given too. The SQL stores made it again in the term, and sorted the rows by values none was given (#776)."
+        cypher: "CALL () { UNWIND range(1, 20) AS i RETURN randomUUID() AS u ORDER BY u + toString(i) } WITH collect(u) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
+        rows: [true]
+        only: [neo4j, sql]
       - note: "rand() is a float from 0 to 1, never 1, made anew for each row: of 2,000 rows, 2,000 values."
         cypher: "UNWIND range(1, 2000) AS i WITH rand() AS r WITH collect(r) AS rs RETURN all(r IN rs WHERE r >= 0.0 AND r < 1.0)"
         rows: [true]
@@ -8909,6 +8913,9 @@ cases:
         rows: [[true, true, 0.0], [true, true, 0.0], [true, true, 0.0]]
       - cypher: "UNWIND range(1, 20) AS i WITH rand() AS r ORDER BY r WITH collect(r) AS rs RETURN all(k IN range(1, size(rs) - 1) WHERE rs[k - 1] <= rs[k])"
         rows: [true]
+      - cypher: "CALL () { UNWIND range(1, 20) AS i RETURN rand() AS r ORDER BY r + i * 0 } WITH collect(r) AS rs RETURN all(k IN range(1, size(rs) - 1) WHERE rs[k - 1] <= rs[k])"
+        rows: [true]
+        only: [neo4j, sql]
       - cypher: "UNWIND range(1, 50) AS i WITH rand() = rand() AS same WITH collect(same) AS sames RETURN any(s IN sames WHERE NOT s)"
         rows: [true]
       - note: "Made again for each item of a comprehension, in its WHERE and in what it gives, of a quantifier and of a reduce, for each row: not once for all the items, which would keep every item or none."
