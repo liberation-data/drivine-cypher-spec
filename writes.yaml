@@ -688,6 +688,16 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (a:CyWrite {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r RETURN count(DISTINCT startNode(r))"
         rows: [1]
+      - note: "Carried by a WITH, it is the same node; a SET on it writes nothing, and a relationship made from it fails, as Neo4j finds its node missing."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH a, startNode(r) AS s RETURN [s IS NULL, id(s), labels(s), properties(s), s.k, s = a]"
+        rows: [[false, -1, [], {}, null, false]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH startNode(r) AS s SET s.k = 'x' RETURN s.k"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH startNode(r) AS s CREATE (s)-[:Q]->(:CyWrite {k: 'q'}) RETURN 1"
+        error: true
       - note: "A relationship the statement found."
         only: [neo4j, sql]
         cypher: "MATCH (:CyWrite {k: 'a'})-[r:K]->() DELETE r RETURN [startNode(r).k, endNode(r).k, id(startNode(r)), id(endNode(r))]"
