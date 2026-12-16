@@ -9771,7 +9771,7 @@ cases:
         rows: ["ACTED_IN"]
       - cypher: "MATCH (p:Person {name: 'Keanu'}) WITH [p, null] AS list RETURN labels(list[1])"
         rows: [null]
-      - cypher: "MATCH (p:Person {name: 'Keanu'}) WITH [p, 1] AS list WHERE size(labels(list[0])) > 0 RETURN p.name"
+      - cypher: "MATCH (p:Person {name: 'Keanu'}) WITH p, [p, 1] AS list WHERE size(labels(list[0])) > 0 RETURN p.name"
         rows: ["Keanu"]
       - note: "Of any other kind, the statement fails as the row reads it."
         only: [neo4j, sql]
