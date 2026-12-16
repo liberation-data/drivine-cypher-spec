@@ -1794,6 +1794,11 @@ cases:
         only: [neo4j, sql]
         cypher: "RETURN [toString(duration('PT0.000000001S') * 9007199254740993), toString(duration({months: -7, days: 14, seconds: 58390, nanoseconds: 3}) * 7)]"
         rows: [["PT2501H59M59.254740993S", "P-4Y-1M98DT113H32M10.000000021S"]]
+      - note: "2^53 + 1 seconds, which no double holds: times 1 kept exactly; times 1.0, written or given, and divided by 1, a double's, 2^53, as Neo4j 2026.11 gives."
+        only: [neo4j, sql]
+        cypher: "RETURN [toString(duration({seconds: 9007199254740993}) * 1), toString(duration({seconds: 9007199254740993}) * 1.0), toString(duration({seconds: 9007199254740993}) * $w), toString(duration({seconds: 9007199254740993}) / 1)]"
+        parameters: {w: 1.0}
+        rows: [["PT2501999792983H36M33S", "PT2501999792983H36M32S", "PT2501999792983H36M32S", "PT2501999792983H36M32S"]]
       - note: "Of a duration whose nanoseconds are below zero, held as a second less: measured on Neo4j 2026.11."
         only: [neo4j, sql]
         cypher: "RETURN [toString(duration({months: 13, days: 0, seconds: 1, nanoseconds: -5}) / 3), toString(duration({months: 13, days: 29, seconds: 1, nanoseconds: 999999999}) * -2.5), toString(duration({months: 0, days: -2, seconds: 58390, nanoseconds: -5}) / 1e-3)]"

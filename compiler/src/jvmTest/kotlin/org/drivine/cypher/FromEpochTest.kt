@@ -7,6 +7,7 @@ import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.drivine.cypher.sql.Temporals
 import org.junit.jupiter.api.Test
+import java.time.LocalDate
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -125,6 +126,18 @@ class FromEpochTest {
         compilers.forEach { compiler ->
             val refused = runCatching { compiler.compile("MATCH ()-[r]->() RETURN datetime.fromepochmillis(r)", emptyMap()) }.exceptionOrNull()
             assertEquals("datetime.fromepochmillis() takes numbers, not a relationship, as in Neo4j.", refused?.message, compiler::class.simpleName)
+        }
+    }
+
+    @Test
+    fun `a parameter given a date is refused as it compiles, over no rows too, as Neo4j refuses it when it plans the statement`() {
+        // Measured on Neo4j 2026.11. A spec step can't give a date: refusals.yaml has the map's steps.
+        val date = mapOf("d" to LocalDate.of(2024, 3, 15))
+        listOf("RETURN datetime.fromepochmillis(\$d)", "UNWIND [] AS x RETURN datetime.fromepochmillis(\$d)", "RETURN datetime.fromepoch(0, \$d)").forEach { cypher ->
+            compilers.forEach { compiler ->
+                val refused = runCatching { compiler.compile(cypher, date) }.exceptionOrNull()
+                assertContains(refused?.message.orEmpty(), "takes numbers, not a temporal value, as in Neo4j.", message = "${compiler::class.simpleName}: $cypher")
+            }
         }
     }
 

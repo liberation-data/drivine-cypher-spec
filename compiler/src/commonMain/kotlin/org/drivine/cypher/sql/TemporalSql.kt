@@ -123,7 +123,12 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
      */
     abstract fun double(number: String): String
 
-    /** The divisor [number] as [double] makes it, and the statement failing where it is zero, as the store's division fails. */
+    /**
+     * The divisor [number] as [double] makes it, where the store's division of a double by zero fails the statement, as
+     * Postgres's `float8` does: a store whose double divided by zero is an infinity, as Oracle's `BINARY_DOUBLE` is, fails it
+     * here. SQLite's `REAL` divided by zero is null, but SQLite never divides here: it scales a duration
+     * by its host function (`SqliteCypherCompiler.scaled`), which fails a division by zero.
+     */
     open fun doubleDivisor(number: String): String = double(number)
 
     /** The whole number [n] as a double literal of the store's. */

@@ -1060,6 +1060,13 @@ cases:
       - cypher: "RETURN datetime.fromepoch(0, $n)"
         parameters: {n: [1]}
         error: "datetime.fromepoch() takes numbers, not a list, as in Neo4j."
+      - note: "A parameter given a map, over no rows too: measured on Neo4j 2026.11. A parameter given a date is refused alike, which a step here can't give (the module's FromEpochTest)."
+        cypher: "RETURN datetime.fromepochmillis($m)"
+        parameters: {m: {a: 1}}
+        error: "datetime.fromepochmillis() takes numbers, not a map, as in Neo4j."
+      - cypher: "UNWIND [] AS x RETURN datetime.fromepochmillis($m)"
+        parameters: {m: {a: 1}}
+        error: "datetime.fromepochmillis() takes numbers, not a map, as in Neo4j."
 
   - name: "Wrong number of arguments"
     description: "A function given the wrong number of arguments is refused."
