@@ -6120,8 +6120,6 @@ cells:
     cypher: "MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY p.name IS NOT NULL, q.name RETURN q.name"
     neo4j: "rows"
     rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
-    error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads the WITH's grouping key here by the expression it groups by, p, where the SQL stores don't yet, and refuse it."
   - context: "a WITH that drops p and groups, in its ORDER BY"
     nesting: ["EXISTS { pattern }"]
     reference: "a QPP group naming p"
@@ -8556,8 +8554,6 @@ cells:
     cypher: "MATCH (p:Person) WITH DISTINCT p AS q ORDER BY p.name IS NOT NULL, q.name RETURN q.name"
     neo4j: "rows"
     rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
-    error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
-    note: "Neo4j reads the WITH's grouping key here by the expression it groups by, p, where the SQL stores don't yet, and refuse it."
   - context: "a DISTINCT WITH that drops p, in its ORDER BY"
     nesting: ["EXISTS { pattern }"]
     reference: "a QPP group naming p"

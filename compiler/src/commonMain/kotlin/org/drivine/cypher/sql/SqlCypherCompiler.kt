@@ -6000,9 +6000,17 @@ abstract class SqlCypherCompiler(
                     else items.indexOfFirst { it.name == name }.takeIf { it >= 0 } ?: found
                 }
                 // A variable an item is named after is that item, not the variable of that name before it.
-                val overItems = if (!aggregating) null else replaced(sort.expression) { part ->
+                fun readOverItems() = replaced(sort.expression) { part ->
                     if (part is Expression.Variable && part.name in itemColumns) part else items.firstOrNull { it.expression == part }?.let { Expression.Variable(it.name) }
                 }
+                val overItems = if (!aggregating) null else readOverItems()
+                // Where rows are compared, a term that reads what is none of the items' names reads each part written as an item by
+                // that item's name, the group's key or the DISTINCT's value, as Neo4j does: so `a.name + 'x'` after `a.name AS n`
+                // reads `n`, and `p.name` after `p AS q` reads `q.name`. Read over the items' columns alone, `a` was not defined on
+                // Oracle and SQLite; Postgres, which groups by the text first ([textGroupedFirst]), read the term so already, but
+                // refused a node under a name of its own (drivine-cypher-spec#803).
+                // A term over the items' names alone is as it was.
+                val overColumns = if (variablesIn(sort.expression).all { it in itemColumns }) sort.expression else readOverItems()
                 when {
                     contains(sort.expression) { it is Expression.Variable && it.name in anew } && variablesIn(sort.expression).all { it in itemColumns } -> {
                         after[column] = sortable(expression(sort.expression, itemColumns), sortViewOf(sort.expression))
@@ -6018,7 +6026,7 @@ abstract class SqlCypherCompiler(
                         }, sort.expression)
                     }
                     compared && !contains(sort.expression) { isAggregate(it) || it is Expression.Variable && it.name.startsWith("#aggregate") } ->
-                        after[column] = sortable(expression(sort.expression, itemColumns), sortViewOf(sort.expression))
+                        after[column] = sortable(expression(overColumns, itemColumns), sortViewOf(overColumns))
                     // Where rows are grouped, so is one whose every aggregate and key is an item, each such part read by its item's
                     // name, as aggregatesFirst reads it: worked out in the query, each key is read again as the GROUP BY reads it
                     // ([keysRead]), on Oracle through its text ([itemProperty]), at each level of an operation over it, and
