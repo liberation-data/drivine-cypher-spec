@@ -8611,6 +8611,11 @@ cases:
         cypher: "RETURN [$n ^ $i, $n ^ 9007199254740991.0, $n ^ 9007199254740993.0, $n ^ (-$i), $n ^ 3, $n ^ 2]"
         parameters: {i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
         rows: [[{$float: "Infinity"}, {$float: "-Infinity"}, {$float: "Infinity"}, 0.0, {$float: "-Infinity"}, {$float: "Infinity"}]]
+      - note: "Each side read as a double where NaN or an infinity is raised: 1.0 or -1.0 to an infinity is NaN, a negative number past -1 to ∞ is ∞ and within it 0.0, an integer past 2^53 is the even double it is read as, and null is null."
+        only: [neo4j, sql]
+        cypher: "RETURN [$o ^ $i, $o ^ $n, $m ^ $i, (-2.0) ^ $i, (-0.5) ^ $i, (-2) ^ $n, (-0.5) ^ $n, $n ^ 9007199254740993, $n ^ $b, $n ^ -9007199254740993, $n ^ 9007199254740991, $i ^ null, null ^ $n]"
+        parameters: {o: 1.0, m: -1.0, b: 9007199254740993, i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "Infinity"}, 0.0, 0.0, {$float: "Infinity"}, {$float: "Infinity"}, {$float: "Infinity"}, 0.0, {$float: "-Infinity"}, null, null]]
 
   - name: "Remainder of floats"
     description: "% of two integers is an integer, and where either side is a float, a float, whole or not, as Java's % of doubles gives it: 64.0 % 8.0 is 0.0, not 0 (drivine4j#427)."
