@@ -642,8 +642,9 @@ class CompiledSizeTest {
             val size = compiler.compile(distinct, emptyMap()).sql.length
             // On SQLite, its items, which may be numbers, are kept distinct by value in a query of their own (drivine-cypher-spec#315);
             // on Oracle, each is keyed as a list or a map by its numbers' values too (drivine-cypher-spec#587). Since #779 Oracle
-            // writes a moment's date of it moved into 2000 to 2399, by the proleptic Gregorian calendar, about 7,000 more (65,100 before).
-            assertTrue(size < 74_000, "${compiler::class.simpleName}: $distinct: $size characters")
+            // writes a moment's date of it moved into 2000 to 2399, by the proleptic Gregorian calendar, about 7,000 more (65,100 before),
+            // and puts right each moment's arithmetic where it is of 1 BC, which Oracle counts a year early, about 8,000 more.
+            assertTrue(size < 82_000, "${compiler::class.simpleName}: $distinct: $size characters")
         }
     }
 

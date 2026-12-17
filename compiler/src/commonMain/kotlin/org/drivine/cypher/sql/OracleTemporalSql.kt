@@ -64,11 +64,11 @@ class OracleTemporalSql(
      * nanosecond past the microsecond (drivine4j#421) and numbers a year BC as Oracle does, with no year 0.
      */
     private fun gregorian(text: String, read: (String) -> String): String {
-        if (readsAd(text)) return read(text)
+        if (readsAd(text)) return read(text).also { readFrom1600 += it }
         // A text the statement writes is moved as it compiles. Its fraction was tested then too (`Temporals.held`).
         LITERAL_YEAR.matchEntire(text)?.let { literal ->
             val year = literal.groupValues[1].toLong()
-            if (year in 1600..9999) return read(text)
+            if (year in 1600..9999) return read(text).also { readFrom1600 += it }
             val cycles = (year + YEARS_BELOW).floorDiv(400) - CYCLES_BELOW
             return "(${read("'${year - 400 * cycles}${literal.groupValues[2]}'")} + NUMTODSINTERVAL(${CYCLE * cycles}, 'DAY'))"
         }
@@ -86,14 +86,37 @@ class OracleTemporalSql(
      * [body] of the timestamp [timestamp] moved by whole 400-year cycles of the Gregorian calendar to a moment from 2000 to
      * 2399, where Oracle's calendar is Gregorian, and the cycles it was moved back by, a SQL number (the year it names is
      * 400 years later a cycle): or of [timestamp] itself, and null, where it is [knownAd], from 1600 on. A cycle is 146,097
-     * days, a whole number of weeks, so the date moved has the same month, day, weekday, week and day of the year.
+     * days, a whole number of weeks, so the date moved has the same month, day, weekday, week and day of the year. Oracle's
+     * count of a timestamp of 1 BC is put right as it is moved ([earlyIn1Bc]), which takes it into 2400.
      */
     private fun cycled(timestamp: String, body: (moved: String, cycles: String?) -> String): String {
-        if (readsAd(timestamp)) return body(timestamp, null)
+        if (from1600(timestamp)) return body(timestamp, null)
         return shared(listOf(timestamp)) { (t) ->
-            shared(listOf("FLOOR((CAST($t AS DATE) - DATE '2000-01-01') / $CYCLE)")) { (k) -> body("($t - NUMTODSINTERVAL($CYCLE * $k, 'DAY'))", k) }
+            // Counted a year early, a timestamp of 1 BC is moved a cycle more, into 2400, and its year is that many cycles less.
+            shared(listOf("FLOOR((CAST($t AS DATE) - DATE '2000-01-01') / $CYCLE)")) { (k) -> body("($t - NUMTODSINTERVAL($CYCLE * $k - ${earlyIn1Bc(t)}, 'DAY'))", k) }
         }
     }
+
+    /**
+     * The days Oracle's arithmetic counts the timestamp [timestamp] early by, a SQL number: where it is of 1 BC, Oracle's year
+     * -1, Oracle counts it as the same day of 2 BC, as though it numbered 1 BC the year 0, so 365 days early in January and
+     * February and 366 from March, past 1 BC's leap day; 0 of any other year. A timestamp Oracle works out into 1 BC it names
+     * rightly. So a timestamp `+` or `-` an interval, or a date less another, is put right by these days: else `date({year:
+     * 0})`, moved into 2000 to 2399 and back, was written `-0001-01-01`, and the day of the week of 0001-01-01, of the Monday
+     * before it in 1 BC, 372 (#779). [timestamp] is read once: its year and month, `SYYYYMM`, is -112 in December of 1 BC and
+     * -101 in its January, the 1st and the 12th of `WIDTH_BUCKET`'s buckets of one from -112, and any other year's in neither.
+     */
+    private fun earlyIn1Bc(timestamp: String) =
+        "DECODE(WIDTH_BUCKET(TO_NUMBER(TO_CHAR($timestamp, 'SYYYYMM')), -112, -100, 12), 0, 0, 13, 0, 11, 365, 12, 365, 366)"
+
+    /**
+     * The timestamps [gregorian] reads of a text of a year from 1600 on as it is, and [truncate]'s of those to a year or less,
+     * of none before 1599: Oracle names each by the Gregorian calendar, and none is of 1 BC.
+     */
+    private val readFrom1600 = HashSet<String>()
+
+    /** Whether [timestamp] is of a year from 1600 on: [knownAd], or one of [readFrom1600]. */
+    private fun from1600(timestamp: String) = readsAd(timestamp) || timestamp in readFrom1600
 
     /** The year Cypher numbers of [moved]'s, where [cycled] moved it back by [cycles]. */
     private fun movedYear(moved: String, cycles: String?) = cycles?.let { "(EXTRACT(YEAR FROM $moved) + 400 * $it)" } ?: "EXTRACT(YEAR FROM $moved)"
@@ -101,10 +124,12 @@ class OracleTemporalSql(
     /**
      * The timestamp of the date [year]-[month]-[day] at midnight, SQL numbers each, as the proleptic Gregorian calendar names it:
      * see [gregorian]. Its digits are written as one number, so the date is null where a number is, where Oracle's `||` would
-     * have joined the rest.
+     * have joined the rest. [plus], an interval, is added with the cycles, in one step from a timestamp of 2000 to 2399: added
+     * to the date moved back, which may be of 1 BC, Oracle would count from a year early ([earlyIn1Bc]).
      */
-    private fun dateOf(year: String, month: String, day: String): String = shared(listOf("($year + $YEARS_BELOW)")) { (y) ->
-        "(TO_TIMESTAMP(TO_CHAR((2000 + MOD($y, 400)) * 10000 + $month * 100 + $day), 'YYYYMMDD') + NUMTODSINTERVAL($CYCLE * (FLOOR($y / 400) - $CYCLES_BELOW), 'DAY'))"
+    private fun dateOf(year: String, month: String, day: String, plus: String? = null): String = shared(listOf("($year + $YEARS_BELOW)")) { (y) ->
+        val cycles = "NUMTODSINTERVAL($CYCLE * (FLOOR($y / 400) - $CYCLES_BELOW), 'DAY')"
+        "(TO_TIMESTAMP(TO_CHAR((2000 + MOD($y, 400)) * 10000 + $month * 100 + $day), 'YYYYMMDD') + ${plus?.let { "($cycles + $it)" } ?: cycles})"
     }
 
     /** The days of the month [month] of the year [year], SQL numbers each, by the proleptic Gregorian calendar. */
@@ -230,8 +255,13 @@ class OracleTemporalSql(
 
     override fun micros(timestamp: String) = "TO_CHAR($timestamp, 'FF6')"
 
-    /** Of the days since 1970-01-01, a Thursday, as Oracle counts them alike either side of 1582: 2,800,003 is 3 more than a multiple of 7, and keeps any day of its range past 0. */
-    override fun dayOfWeek(timestamp: String) = "(MOD(TRUNC(CAST($timestamp AS DATE)) - DATE '1970-01-01' + 2800003, 7) + 1)"
+    /**
+     * Of the days since 1970-01-01, a Thursday, as Oracle counts them alike either side of 1582, put right in 1 BC ([earlyIn1Bc]):
+     * 2,800,003 is 3 more than a multiple of 7, and keeps any day of its range past 0.
+     */
+    override fun dayOfWeek(timestamp: String) =
+        if (from1600(timestamp)) "(MOD(TRUNC(CAST($timestamp AS DATE)) - DATE '1970-01-01' + 2800003, 7) + 1)"
+        else shared(listOf(timestamp)) { (t) -> "(MOD(TRUNC(CAST($t AS DATE)) - DATE '1970-01-01' + ${earlyIn1Bc(t)} + 2800003, 7) + 1)" }
 
     /**
      * The year and month [months] later, of the date [cycled] reads, by numbers; then the day of the month, or the month's last
@@ -244,7 +274,7 @@ class OracleTemporalSql(
             shared(listOf("(${movedYear(moved, cycles)} * 12 + EXTRACT(MONTH FROM $moved) - 1 + $m)", "EXTRACT(DAY FROM $moved)")) { (n, d) ->
                 shared(listOf("FLOOR($n / 12)")) { (y) ->
                     shared(listOf("($n - 12 * $y + 1)")) { (month) ->
-                        "(${dateOf(y, month, "LEAST($d, ${daysIn(y, month)})")} + ($t - CAST(TRUNC(CAST($t AS DATE)) AS TIMESTAMP)))"
+                        dateOf(y, month, "LEAST($d, ${daysIn(y, month)})", "($t - CAST(TRUNC(CAST($t AS DATE)) AS TIMESTAMP))")
                     }
                 }
             }
@@ -254,13 +284,20 @@ class OracleTemporalSql(
     /**
      * The whole days of the seconds added with [days], and the seconds left, under a day: `NUMTODSINTERVAL` of seconds past some
      * ten digits fails (ORA-01873), so `datetime.fromepoch(62167219201, 0)` failed (#769). A number written under 10^9 seconds is
-     * given as it is.
+     * given as it is. The days and the seconds are added in one step, put right where the timestamp is of 1 BC ([earlyIn1Bc]):
+     * Oracle counts from 1 BC a year early, a timestamp it works out into 1 BC among them.
      */
     override fun addTime(timestamp: String, days: String, seconds: String): String {
-        fun split(s: String) = "($timestamp + NUMTODSINTERVAL($days + FLOOR($s / 86400), 'DAY') + NUMTODSINTERVAL($s - 86400 * FLOOR($s / 86400), 'SECOND'))"
+        if (from1600(timestamp)) return added(timestamp, days, seconds)
+        return shared(listOf(timestamp)) { (t) -> added(t, "$days + ${earlyIn1Bc(t)}", seconds) }
+    }
+
+    /** [addTime], of [timestamp] that is of no year of 1 BC, or put right in [days]. */
+    private fun added(timestamp: String, days: String, seconds: String): String {
+        fun split(s: String) = "($timestamp + (NUMTODSINTERVAL($days + FLOOR($s / 86400), 'DAY') + NUMTODSINTERVAL($s - 86400 * FLOOR($s / 86400), 'SECOND')))"
         val written = seconds.toDoubleOrNull()
         return when {
-            written != null && abs(written) < 1e9 -> "($timestamp + NUMTODSINTERVAL($days, 'DAY') + NUMTODSINTERVAL($seconds, 'SECOND'))"
+            written != null && abs(written) < 1e9 -> "($timestamp + (NUMTODSINTERVAL($days, 'DAY') + NUMTODSINTERVAL($seconds, 'SECOND')))"
             written != null -> split(seconds)
             else -> shared(listOf(seconds)) { (s) -> split(s) }
         }
@@ -274,9 +311,13 @@ class OracleTemporalSql(
         }
     }
 
+    /** The time from [from] to [to], put right where either is of 1 BC ([earlyIn1Bc]). */
     override fun secondsBetween(from: String, to: String) = shared(listOf(from, to)) { (f, t) ->
         val interval = "($t - $f)"
-        "(EXTRACT(DAY FROM $interval) * 86400 + EXTRACT(HOUR FROM $interval) * 3600 + EXTRACT(MINUTE FROM $interval) * 60 + EXTRACT(SECOND FROM $interval))"
+        // The epoch and a value from 1600 on are of no year 1 BC.
+        fun early(of: String) = if (from1600(of) || of == epoch) null else earlyIn1Bc(of)
+        val put = listOfNotNull(early(t)?.let { " + $it * 86400" }, early(f)?.let { " - $it * 86400" }).joinToString("")
+        "(EXTRACT(DAY FROM $interval) * 86400 + EXTRACT(HOUR FROM $interval) * 3600 + EXTRACT(MINUTE FROM $interval) * 60 + EXTRACT(SECOND FROM $interval)$put)"
     }
 
     /**
@@ -285,7 +326,11 @@ class OracleTemporalSql(
      * alike in either calendar. A millennium, a century and a decade are the first day of the year less its years into
      * the span (see [YEARS_OF]).
      */
-    override fun truncate(unit: String, timestamp: String): String? {
+    override fun truncate(unit: String, timestamp: String): String? =
+        truncated(unit, timestamp)?.also { if (unit !in YEARS_OF && from1600(timestamp)) readFrom1600 += it }
+
+    /** [truncate], of no timestamp it notes. */
+    private fun truncated(unit: String, timestamp: String): String? {
         val dated = mapOf("year" to "YYYY", "weekYear" to "IYYY", "quarter" to "Q", "month" to "MM", "week" to "IW")[unit]
         val timed = mapOf("day" to "DD", "hour" to "HH24", "minute" to "MI")[unit]
         return when {

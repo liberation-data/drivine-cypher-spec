@@ -136,6 +136,100 @@ class OracleGregorianCalendarTest {
         }
     }
 
+    /** The Julian calendar's date, its year astronomical, of the epoch day [day]: as Oracle names a day before 15 October 1582. */
+    private fun julian(day: Long): Triple<Long, Long, Long> {
+        val c = day + 2440588 + 32082
+        val d = Math.floorDiv(4 * c + 3, 1461L)
+        val e = c - Math.floorDiv(1461 * d, 4L)
+        val m = Math.floorDiv(5 * e + 2, 153L)
+        return Triple(d - 4800 + Math.floorDiv(m, 10L), m + 3 - 12 * Math.floorDiv(m, 10L), e - Math.floorDiv(153 * m + 2, 5L) + 1)
+    }
+
+    /** The epoch day of the Julian date [year]-[month]-[day], its year astronomical; a day past the month's end the next month's. */
+    private fun ofJulian(year: Long, month: Long, day: Long): Long {
+        val a = Math.floorDiv(14 - month, 12L)
+        val y = year + 4800 - a
+        val m = month + 12 * a - 3
+        return day + Math.floorDiv(153 * m + 2, 5L) + 365 * y + Math.floorDiv(y, 4L) - 32083 - 2440588
+    }
+
+    /**
+     * The epoch day Oracle's arithmetic counts a timestamp of the epoch day [day] as: of 1 BC, Oracle's year -1, the same month
+     * and day of 2 BC, as the store run of #779 measured (`date({year: 0})` written -0001-01-01, `datetime.fromepoch(-62167219201,
+     * 0)` -0002-12-31T23:59:59Z, a week date of the year 0 a year and a day early) and Oracle's day of the week of 0001-01-01,
+     * 372, before it. Any other day as it is.
+     */
+    private fun oracleCount(day: Long): Long = julian(day).let { (year, month, dayOf) -> if (year == 0L) ofJulian(-1, month, dayOf) else day }
+
+    /**
+     * `earlyIn1Bc`, as the SQL writes it, of the timestamp Oracle names by the epoch day [day]: `WIDTH_BUCKET` of its `SYYYYMM`,
+     * Oracle numbering 1 BC -1, read as `DECODE` reads it.
+     */
+    private fun earlyIn1Bc(day: Long): Long = julian(day).let { (year, month, _) ->
+        val oracleYear = if (year <= 0) year - 1 else year
+        val v = if (oracleYear < 0) oracleYear * 100 - month else oracleYear * 100 + month
+        // WIDTH_BUCKET(v, -112, -100, 12): 0 below, 13 from -100, else 1 + the whole steps of one past -112.
+        when (if (v < -112) 0L else if (v >= -100) 13L else v + 112 + 1) { 0L, 13L -> 0L; 11L, 12L -> 365L; else -> 366L }
+    }
+
+    /**
+     * The date `cycled` reads of the epoch day [day], Oracle counting it as [oracleCount] does, its cycles of that count, and
+     * moved by them and put right by [early], or not. Moved so, it is of 2000 to 2400, where Oracle's calendar is Gregorian.
+     */
+    private fun cycledDate(day: Long, early: Long): Triple<Long, Int, Int> {
+        val cycles = Math.floorDiv(oracleCount(day) - y2000, CYCLE)
+        val moved = LocalDate.ofEpochDay(oracleCount(day) + early - CYCLE * cycles)
+        assertTrue(moved.year in 1999..2400, "$moved")
+        return Triple(moved.year + 400 * cycles, moved.monthValue, moved.dayOfMonth)
+    }
+
+    @Test
+    fun `a timestamp of 1 BC, the year 0, is counted as Oracle counts it and put right, and the years about it`() {
+        // As the store run gave them, uncorrected.
+        fun uncorrected(date: LocalDate) = cycledDate(date.toEpochDay(), 0)
+        assertEquals(Triple(-1L, 1, 1), uncorrected(LocalDate.of(0, 1, 1)))
+        assertEquals(Triple(-2L, 12, 31), uncorrected(LocalDate.of(-1, 12, 31)))
+        // Oracle's Julian 0001-01-01, a Saturday, less its ISO week's Monday, Julian 1 BC December 27th, as the day of its week.
+        val julianFirst = ofJulian(1, 1, 1)
+        assertEquals(Triple(0L, 12L, 27L), julian(julianFirst - 5))
+        assertEquals(372L, julianFirst - oracleCount(julianFirst - 5) + 1)
+        // Every day from 3 BC to AD 2, put right: its date, its day of the week, days added, and the time between two.
+        var date = LocalDate.of(-2, 1, 1)
+        while (date.isBefore(LocalDate.of(3, 1, 1))) {
+            val day = date.toEpochDay()
+            val early = earlyIn1Bc(day)
+            assertEquals(Triple(date.year.toLong(), date.monthValue, date.dayOfMonth), cycledDate(day, early), "$date")
+            assertEquals(date.dayOfWeek.value.toLong(), (oracleCount(day) + early + 2800003) % 7 + 1, "$date")
+            for (days in listOf(-800L, -366L, -1L, 1L, 365L, 800L)) assertEquals(day + days, oracleCount(day) + days + early, "$date + $days")
+            for (other in listOf(LocalDate.of(1970, 1, 1), LocalDate.of(0, 6, 30), LocalDate.of(-1, 2, 28))) {
+                val o = other.toEpochDay()
+                assertEquals(day - o, (oracleCount(day) + early) - (oracleCount(o) + earlyIn1Bc(o)), "$date - $other")
+            }
+            date = date.plusDays(1)
+        }
+    }
+
+    @Test
+    fun `Oracle's arithmetic of a timestamp that may be of 1 BC is put right in one step`() {
+        for (cypher in listOf(
+            "RETURN toString(date({year: 0}))",
+            "RETURN toString(datetime.fromepoch(-62167219201, 0))",
+            "UNWIND [[0, 2, 1]] AS p RETURN toString(date({year: p[0], week: p[1], dayOfWeek: p[2]}))",
+            "RETURN toString(duration.between(date(\$a), date(\$b)))",
+            "RETURN toString(date(\$a) + duration({months: 1, days: 1}))",
+        )) for (eraStored in listOf(true, false)) {
+            val sql = oracle(cypher, eraStored, mapOf("a" to "-0001-06-15", "b" to "0000-06-15"))
+            assertTrue("WIDTH_BUCKET(TO_NUMBER(TO_CHAR(" in sql, "$cypher: $sql")
+            // No timestamp has an interval added to it twice over: the second step would be of one that may be of 1 BC.
+            assertFalse(Regex("""\+ NUMTODSINTERVAL\([^']*'DAY'\) \+ NUMTODSINTERVAL\(""").containsMatchIn(sql), "$cypher: $sql")
+        }
+        // A value from 1600 on is no year 1 BC.
+        for (cypher in listOf("RETURN date('2024-01-01').dayOfWeek", "RETURN datetime('2024-01-01T10:00Z').epochSeconds", "RETURN date('1600-01-01').week")) {
+            val sql = oracle(cypher)
+            assertFalse("WIDTH_BUCKET(" in sql || "146097" in sql, "$cypher: $sql")
+        }
+    }
+
     private fun oracle(cypher: String, eraStored: Boolean = true, parameters: Map<String, Any?> = emptyMap()) =
         OracleCypherCompiler("g", eraStored = eraStored).compile(cypher, parameters).sql
 
