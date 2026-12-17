@@ -14030,7 +14030,9 @@ abstract class SqlCypherCompiler(
             fun compared(projection: Projection): Boolean {
                 val grouped = projection.items.any { contains(it.expression, ::isAggregate) }
                 val keys = projection.items.filter { projection.distinct || (grouped && !contains(it.expression, ::isAggregate)) }
-                return keys.any { worked(it.expression) } || projection.orderBy.any { worked(it.expression) }
+                // A star carries each name in scope as a key too, as `WITH x * 10 AS y RETURN DISTINCT *` compares y.
+                val starred = projection.star && (projection.distinct || grouped) && worksOut.isNotEmpty()
+                return starred || keys.any { worked(it.expression) } || projection.orderBy.any { worked(it.expression) }
             }
             // A pattern's property map, as `(n {a: x * x})`, is compared with what is stored: written, but read again.
             fun matched(pattern: Pattern) = pattern.nodes.any { it.properties?.let(::worked) == true } ||

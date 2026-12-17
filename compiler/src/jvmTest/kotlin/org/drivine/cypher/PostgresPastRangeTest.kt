@@ -31,6 +31,8 @@ class PostgresPastRangeTest {
             "UNWIND [1e308, 1.5e308] AS x RETURN x * 10 AS k, count(*) AS c", "UNWIND [1e308] AS x WITH DISTINCT x * 10 AS y RETURN count(*)",
             "MATCH (n) RETURN n.name ORDER BY n.a * 10, n.name", "UNWIND [1e308] AS x RETURN DISTINCT [x * 10]", "UNWIND [1e308] AS x WITH [x * 10] AS l RETURN l",
             "UNWIND [1e308] AS x UNWIND [x * 10] AS y RETURN y / 10", "MATCH (n) UNWIND [n.a * 10] AS y RETURN y / 10",
+            // A name a star carries, compared by DISTINCT, as each name in scope is.
+            "UNWIND [1e308, 1.5e308] AS x WITH x * 10 AS y RETURN DISTINCT *", "UNWIND [1e308, 1.5e308] AS x WITH x * 10 AS y WITH DISTINCT * RETURN count(*)",
         ).forEach { cypher ->
             assertTrue(compiled(cypher, mapOf("a" to 1e200, "b" to 1e200, "c" to 1e300)).nonFinite, cypher)
         }
