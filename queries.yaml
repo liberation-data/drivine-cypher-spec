@@ -8943,6 +8943,17 @@ cases:
         rows: [2]
       - cypher: "UNWIND range(1, 200) AS i WITH i WHERE rand() < 0.5 WITH count(*) AS n RETURN n > 0 AND n < 200"
         rows: [true]
+      - note: "Made again for each row in a COUNT { … } or an EXISTS { … } that reads nothing of the row: the SQL stores worked such a subquery out once, and gave every row the same answer (#797). That all 30 counts of 20 items, each kept with chance one half, are equal has a chance below 1e-22, and that all 60 truths are, below 1e-17."
+        cypher: "UNWIND range(1, 30) AS i WITH COUNT { UNWIND range(1, 20) AS z WITH z WHERE rand() < 0.5 RETURN z } AS c RETURN count(DISTINCT c) > 1"
+        rows: [true]
+        only: [neo4j, sql]
+      - cypher: "UNWIND range(1, 60) AS i WITH EXISTS { UNWIND [1] AS z WITH z WHERE rand() < 0.5 RETURN z } AS b RETURN count(DISTINCT b)"
+        rows: [2]
+        only: [neo4j, sql]
+      - note: "The same in a reduce's step (#797). Each t is a count of 60 items kept with chance one half, whose likeliest value has chance under 0.11, so that all 30 are equal has a chance below 1e-27."
+        cypher: "UNWIND range(1, 30) AS n WITH reduce(s = 0, i IN range(1, 3) | s + COUNT { UNWIND range(1, 20) AS z WITH z WHERE rand() < 0.5 RETURN z }) AS t RETURN count(DISTINCT t) > 1"
+        rows: [true]
+        only: [neo4j, sql]
       - note: "An aggregate whose argument calls rand() or randomUUID(), at any depth but a subquery's, a pattern comprehension's, a pattern's or EXISTS { … }'s, fails, as in Neo4j: it is made first in a WITH, as above."
         cypher: "UNWIND range(1, 3) AS i RETURN collect(rand())"
         error: true
