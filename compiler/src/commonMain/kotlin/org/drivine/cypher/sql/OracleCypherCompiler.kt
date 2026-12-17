@@ -164,6 +164,13 @@ class OracleCypherCompiler(
     var callsStoredEra = false
         private set
 
+    /**
+     * How many timestamps the statements compiled read by the days Oracle counts from 2000, neither from 1600 on nor worked
+     * out moved into 2000 to 2399: a test holds a statement that may work out a year about 1 BC to none (#779). See
+     * `OracleTemporalSql.cycled`.
+     */
+    internal val unmovedReads get() = temporalSql.unmovedReads
+
     /** The function the store keeps that works out temporal arithmetic of a value read from it, where it keeps one: see [storedArithmetic]. */
     private val storedTemporalArithmetic = if (temporalArithmeticStored) TemporalArithmeticFunction.name(graph) else null
 

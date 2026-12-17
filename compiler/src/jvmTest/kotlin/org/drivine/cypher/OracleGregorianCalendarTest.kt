@@ -1,9 +1,11 @@
 package org.drivine.cypher
 
+import org.drivine.cypher.spec.CypherSpec
 import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.OracleTemporalSql.Companion.CYCLE
 import org.drivine.cypher.sql.OracleTemporalSql.Companion.CYCLES_BELOW
 import org.drivine.cypher.sql.OracleTemporalSql.Companion.YEARS_BELOW
+import org.drivine.cypher.sql.TemporalArithmeticFunction
 import org.junit.jupiter.api.Test
 import java.time.LocalDate
 import java.time.temporal.IsoFields
@@ -14,14 +16,14 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * Oracle's calendar is the Julian one before 15 October 1582, where Cypher's is the proleptic Gregorian one (#779). Its
- * timestamp holds the moment a value is, as Oracle counts days alike either side, and the date Oracle names it by is read
- * only from 1600 on: a text before is read in the year of the same place in the Gregorian 400-year cycle from 2000 to
- * 2399 and moved back by whole cycles, and a timestamp's date, fields and truncations are read of it moved into 2000 to
- * 2399 (`OracleTemporalSql`). No store runs here, so the arithmetic the SQL writes is worked out in Kotlin, by the same
- * numbers, and checked against java.time for every day Oracle holds; and the SQL is checked to read Oracle's calendar only
- * of a moved timestamp. The spec's case "Dates before 1582 as the proleptic Gregorian calendar has them" holds the store to
- * Neo4j's answers.
+ * Oracle's calendar is the Julian one before 15 October 1582, where Cypher's is the proleptic Gregorian one (#779), and
+ * about 1 BC it follows no rule. A value that may be of a year before 1600 is held as a timestamp from 2000 to 2399 and the
+ * whole 400-year cycles it is after it: a text before is read in the year of the same place in the cycle, and a
+ * timestamp's date, fields, truncations and arithmetic are worked out of it moved so, never of the moment itself
+ * (`OracleTemporalSql`). No store runs here, so the arithmetic the SQL writes is worked out in Kotlin, by the same numbers,
+ * and checked against java.time for every day Oracle holds; and the SQL is checked to read Oracle's calendar only of a
+ * moved timestamp, and to work out no moment of its own. The spec's cases "Dates before 1582 as the proleptic Gregorian
+ * calendar has them" and "Years before 1" hold the store to Neo4j's answers.
  */
 class OracleGregorianCalendarTest {
 
@@ -153,82 +155,113 @@ class OracleGregorianCalendarTest {
         return day + Math.floorDiv(153 * m + 2, 5L) + 365 * y + Math.floorDiv(y, 4L) - 32083 - 2440588
     }
 
-    /**
-     * The epoch day Oracle's arithmetic counts a timestamp of the epoch day [day] as: of 1 BC, Oracle's year -1, the same month
-     * and day of 2 BC, as the store run of #779 measured (`date({year: 0})` written -0001-01-01, `datetime.fromepoch(-62167219201,
-     * 0)` -0002-12-31T23:59:59Z, a week date of the year 0 a year and a day early) and Oracle's day of the week of 0001-01-01,
-     * 372, before it. Any other day as it is.
-     */
-    private fun oracleCount(day: Long): Long = julian(day).let { (year, month, dayOf) -> if (year == 0L) ofJulian(-1, month, dayOf) else day }
-
-    /**
-     * `earlyIn1Bc`, as the SQL writes it, of the timestamp Oracle names by the epoch day [day]: `WIDTH_BUCKET` of its `SYYYYMM`,
-     * Oracle numbering 1 BC -1, read as `DECODE` reads it.
-     */
-    private fun earlyIn1Bc(day: Long): Long = julian(day).let { (year, month, _) ->
-        val oracleYear = if (year <= 0) year - 1 else year
-        val v = if (oracleYear < 0) oracleYear * 100 - month else oracleYear * 100 + month
-        // WIDTH_BUCKET(v, -112, -100, 12): 0 below, 13 from -100, else 1 + the whole steps of one past -112.
-        when (if (v < -112) 0L else if (v >= -100) 13L else v + 112 + 1) { 0L, 13L -> 0L; 11L, 12L -> 365L; else -> 366L }
-    }
-
-    /**
-     * The date `cycled` reads of the epoch day [day], Oracle counting it as [oracleCount] does, its cycles of that count, and
-     * moved by them and put right by [early], or not. Moved so, it is of 2000 to 2400, where Oracle's calendar is Gregorian.
-     */
-    private fun cycledDate(day: Long, early: Long): Triple<Long, Int, Int> {
-        val cycles = Math.floorDiv(oracleCount(day) - y2000, CYCLE)
-        val moved = LocalDate.ofEpochDay(oracleCount(day) + early - CYCLE * cycles)
-        assertTrue(moved.year in 1999..2400, "$moved")
-        return Triple(moved.year + 400 * cycles, moved.monthValue, moved.dayOfMonth)
-    }
-
     @Test
-    fun `a timestamp of 1 BC, the year 0, is counted as Oracle counts it and put right, and the years about it`() {
-        // As the store run gave them, uncorrected.
-        fun uncorrected(date: LocalDate) = cycledDate(date.toEpochDay(), 0)
-        assertEquals(Triple(-1L, 1, 1), uncorrected(LocalDate.of(0, 1, 1)))
-        assertEquals(Triple(-2L, 12, 31), uncorrected(LocalDate.of(-1, 12, 31)))
-        // Oracle's Julian 0001-01-01, a Saturday, less its ISO week's Monday, Julian 1 BC December 27th, as the day of its week.
-        val julianFirst = ofJulian(1, 1, 1)
-        assertEquals(Triple(0L, 12L, 27L), julian(julianFirst - 5))
-        assertEquals(372L, julianFirst - oracleCount(julianFirst - 5) + 1)
-        // Every day from 3 BC to AD 2, put right: its date, its day of the week, days added, and the time between two.
-        var date = LocalDate.of(-2, 1, 1)
-        while (date.isBefore(LocalDate.of(3, 1, 1))) {
-            val day = date.toEpochDay()
-            val early = earlyIn1Bc(day)
-            assertEquals(Triple(date.year.toLong(), date.monthValue, date.dayOfMonth), cycledDate(day, early), "$date")
-            assertEquals(date.dayOfWeek.value.toLong(), (oracleCount(day) + early + 2800003) % 7 + 1, "$date")
-            for (days in listOf(-800L, -366L, -1L, 1L, 365L, 800L)) assertEquals(day + days, oracleCount(day) + days + early, "$date + $days")
-            for (other in listOf(LocalDate.of(1970, 1, 1), LocalDate.of(0, 6, 30), LocalDate.of(-1, 2, 28))) {
-                val o = other.toEpochDay()
-                assertEquals(day - o, (oracleCount(day) + early) - (oracleCount(o) + earlyIn1Bc(o)), "$date - $other")
-            }
+    fun `Oracle names no day of the year about 1 BC by a rule, as measured, so none is worked out`() {
+        // Oracle 23ai, `TO_TIMESTAMP(d, 'SYYYY-MM-DD')`, and its `TO_CHAR(…, 'J')`: each text Oracle reads is the Julian day of
+        // the year it writes read as astronomical, so its `-0001`, which it names 1 BC, is counted as 2 BC.
+        val read = mapOf(
+            "-0003-12-31" to 1720327L, "-0002-01-01" to 1720328L, "-0002-12-31" to 1720692L, "-0001-01-01" to 1720693L, "-0001-02-28" to 1720751L,
+            "-0001-03-01" to 1720752L, "-0001-06-15" to 1720858L, "-0001-12-31" to 1721057L, "0001-01-01" to 1721424L, "0001-02-28" to 1721482L,
+            "0001-03-01" to 1721483L, "0001-12-31" to 1721788L, "0002-01-01" to 1721789L,
+        )
+        for ((text, j) in read) {
+            val (year, month, day) = Regex("(-?[0-9]{4})-([0-9]{2})-([0-9]{2})").matchEntire(text)!!.destructured
+            assertEquals(j, ofJulian(year.toLong(), month.toLong(), day.toLong()) + 2440588, text)
+        }
+        // So the 366 days between its -0001-12-31 and its 0001-01-01, the Julian year 0, have no text it reads: it refuses `0000`
+        // and `-0001-02-29`. A day worked out into them it writes `0001` or `-0001` by the way it came, and counts on as such a
+        // day: `-0001-12-31` + 1 day is written 0001-01-01, `-0001-03-01` + 365 days 0001-02-29, and 0001-02-28 - 365 days
+        // -0001-02-29, a text it refuses. No correction of its count fits each.
+        val unnamed = (read.getValue("-0001-12-31") + 1 until read.getValue("0001-01-01")).map { it - 2440588 }
+        assertEquals(366, unnamed.size)
+        assertTrue(unnamed.all { julian(it).first == 0L })
+        // Cypher's year 0 is a day from them at most: a timestamp of it, or of the days about it, is never worked out (`moved`).
+        var date = LocalDate.of(-1, 12, 30)
+        while (date.isBefore(LocalDate.of(0, 12, 30))) {
+            assertTrue(date.toEpochDay() in unnamed, "$date")
             date = date.plusDays(1)
         }
     }
 
+    /** The date of the timestamp of the epoch day [day] and [seconds] past its midnight. */
+    private fun at(day: Long, seconds: Double) = LocalDate.ofEpochDay(day + Math.floorDiv(Math.floor(seconds).toLong(), 86400L))
+
     @Test
-    fun `Oracle's arithmetic of a timestamp that may be of 1 BC is put right in one step`() {
-        for (cypher in listOf(
-            "RETURN toString(date({year: 0}))",
-            "RETURN toString(datetime.fromepoch(-62167219201, 0))",
-            "UNWIND [[0, 2, 1]] AS p RETURN toString(date({year: p[0], week: p[1], dayOfWeek: p[2]}))",
-            "RETURN toString(duration.between(date(\$a), date(\$b)))",
-            "RETURN toString(date(\$a) + duration({months: 1, days: 1}))",
-        )) for (eraStored in listOf(true, false)) {
-            val sql = oracle(cypher, eraStored, mapOf("a" to "-0001-06-15", "b" to "0000-06-15"))
-            assertTrue("WIDTH_BUCKET(TO_NUMBER(TO_CHAR(" in sql, "$cypher: $sql")
-            // No timestamp has an interval added to it twice over: the second step would be of one that may be of 1 BC.
-            assertFalse(Regex("""\+ NUMTODSINTERVAL\([^']*'DAY'\) \+ NUMTODSINTERVAL\(""").containsMatchIn(sql), "$cypher: $sql")
-        }
-        // A value from 1600 on is no year 1 BC.
-        for (cypher in listOf("RETURN date('2024-01-01').dayOfWeek", "RETURN datetime('2024-01-01T10:00Z').epochSeconds", "RETURN date('1600-01-01').week")) {
-            val sql = oracle(cypher)
-            assertFalse("WIDTH_BUCKET(" in sql || "146097" in sql, "$cypher: $sql")
+    fun `days and seconds added move a timestamp within 2000 to 2399, or a few years about, and the cycles count the rest`() {
+        val random = Random(7790)
+        // Each start is moved (2000-01-01 to 2400-01-01, as `decoded` and `dateOf` give it) or one from 1600 on, at 0 cycles.
+        val starts = listOf(LocalDate.of(1999, 12, 31), LocalDate.of(2000, 1, 1), LocalDate.of(2399, 12, 31), LocalDate.of(2400, 1, 1), LocalDate.of(1600, 1, 1), last) +
+            List(2_000) { LocalDate.ofEpochDay(random.nextLong(LocalDate.of(1600, 1, 1).toEpochDay(), last.toEpochDay())) }
+        val span = last.toEpochDay() - first.toEpochDay()
+        for (start in starts) for (days in listOf(0L, -1L, 1L, -719528L, CYCLE, -CYCLE, span, -span) + List(20) { random.nextLong(-span, span) }) {
+            for (seconds in listOf(0.0, -0.000001, 86399.999999, -999_999_999.0, 999_999_999.0, 62167219201.0, -62167219201.0)) {
+                val m = start.toEpochDay()
+                // As `split` writes them: seconds past 10^9 are whole days and the seconds left, under a day.
+                val (d, s) = if (kotlin.math.abs(seconds) < 1e9) days to seconds
+                    else (days + Math.floorDiv(seconds.toLong(), 86400L)) to (seconds - 86400 * Math.floor(seconds / 86400))
+                val q = Math.floorDiv(m - y2000 + d, CYCLE)
+                val moved = at(m + d - CYCLE * q, s)
+                assertTrue(moved.year in 1968..2432, "$start + $days d $seconds s: $moved")
+            }
         }
     }
+
+    @Test
+    fun `an interval from 2000 read back is a moment of 2000 to 2399, or a day about, and its cycles`() {
+        val random = Random(77900)
+        val span = (last.toEpochDay() - first.toEpochDay()) * 86400
+        for (seconds in listOf(0L, -1L, 1L, -86399L, -86400L, -CYCLE * 86400, -CYCLE * 86400 - 1, CYCLE * 86400 - 1) + List(100_000) { random.nextLong(-span, span) }) {
+            // `EXTRACT(DAY …)` of an interval is its whole days toward 0, of its sign.
+            val days = seconds / 86400
+            val cycles = Math.floorDiv(days, CYCLE)
+            val moved = y2000 * 86400 + seconds - CYCLE * 86400 * cycles
+            val date = LocalDate.ofEpochDay(Math.floorDiv(moved, 86400L))
+            assertTrue(!date.isBefore(LocalDate.of(1999, 12, 31)) && date.isBefore(LocalDate.of(2400, 1, 1)), "$seconds: $date")
+            assertEquals(y2000 * 86400 + seconds, moved + CYCLE * 86400 * cycles)
+        }
+    }
+
+    /** Statements whose answers Oracle gave wrong about 1 BC on #779's store runs. */
+    private val aboutYear0 = listOf(
+        "RETURN [toString(date({year: 0})), toString(date({year: -1})), toString(date({year: -44, month: 3, day: 15})), toString(localdatetime({year: 0, month: 1, day: 1}))]",
+        "WITH null AS n RETURN toString(date({year: n, week: 2}))",
+        "UNWIND [[0, 2, 1], [-44, 11, 5]] AS p RETURN toString(date({year: p[0], week: p[1], dayOfWeek: p[2]}))",
+        "RETURN toString(datetime.fromepoch(-62167219201, 0))",
+        "RETURN toString(datetime('1970-01-01T00:00Z') + duration({days: -719528}))",
+        "RETURN [toString(date('0001-01-01') - duration('P1D')), toString(date('-0001-12-31') + duration('P1D')), toString(duration.between(date('0000-01-01'), date('0001-01-01')))]",
+        "RETURN [date('0001-01-01').dayOfWeek, date('0001-01-01').week, date('0001-01-01').weekYear, toString(date.truncate('millennium', date('-0001-06-01')))]",
+        "UNWIND [0, -1] AS y CREATE (n:CyTemporal {day: date({year: y, month: 3, day: 15}), at: datetime({year: y, month: 3, day: 15, hour: 12, timezone: '+02:00'})})",
+        "MATCH (n:CyTemporal) RETURN [n.day.year, n.at.year, toString(n.day + duration('P1D')), n.day < date('0001-01-01'), toString(duration.between(n.day, n.at))]",
+        "RETURN toString(duration.between(date(\$a), date(\$b)))",
+    )
+
+    @Test
+    fun `no timestamp that may be of a year about 1 BC is worked out, nor read unmoved, by any statement of the spec`() {
+        val parameters = mapOf("a" to "-0001-06-15", "b" to "0000-06-15")
+        val spec = listOf("queries.yaml", "writes.yaml", "temporal.yaml", "refusals.yaml").flatMap { file -> CypherSpec.load(file).cases.flatMap { it.steps } }
+            .map { it.cypher to it.parameters }
+        var temporal = 0
+        for ((cypher, given) in aboutYear0.map { it to parameters } + spec) for (eraStored in listOf(true, false)) {
+            val compiler = OracleCypherCompiler("g", eraStored = eraStored)
+            val sql = try {
+                compiler.compile(cypher, given).sql
+            } catch (e: Exception) {
+                if (cypher in aboutYear0) throw e
+                continue
+            }
+            if ("146097" in sql) temporal++
+            // A value moved back by its cycles, the moment it is, is written nowhere: each function reads it moved.
+            assertFalse(MOMENT in sql, "$cypher: $sql")
+            assertEquals(0, compiler.unmovedReads, cypher)
+            if (cypher in aboutYear0) assertTrue("146097" in sql, cypher)
+        }
+        assertTrue(temporal > 500, "$temporal")
+        // Nor by the store's function of temporal arithmetic.
+        assertFalse(MOMENT in TemporalArithmeticFunction.oracle("g"))
+    }
+
+    /** A timestamp moved back by its cycles, as `OracleTemporalSql.moved` writes it. */
+    private val MOMENT = " + NUMTODSINTERVAL(146097 * "
 
     private fun oracle(cypher: String, eraStored: Boolean = true, parameters: Map<String, Any?> = emptyMap()) =
         OracleCypherCompiler("g", eraStored = eraStored).compile(cypher, parameters).sql
@@ -265,15 +298,17 @@ class OracleGregorianCalendarTest {
             i++
         }
         columns += list.substring(start)
-        return columns.map { it.trim().substringBeforeLast(" AS v") }
+        // A binding in two steps reads its columns of the first's, `FROM (…) shNi`.
+        return columns.map { it.trim().substringBefore(" FROM (SELECT /*+ NO_MERGE */ ").substringBeforeLast(" AS v") }
     }
 
-    /** The time between two timestamps bound to names, as `secondsBetween` reads it. */
-    private val INTERVAL = Regex("""\([A-Za-z0-9_.]+ - [A-Za-z0-9_.]+\)""")
+    /** The time between two timestamps bound to names, as `secondsBetween` reads it, or the interval a moved one is bound as. */
+    private val INTERVAL = Regex("""\([A-Za-z0-9_.]+ - [A-Za-z0-9_.]+\)|sh[0-9]+i\.v[0-9]+""")
 
     /**
-     * Whether [timestamp], SQL in [sql], is one [OracleTemporalSql]'s `cycled` moved into 2000 to 2399: written there, or a
-     * name `shN.vM` bound to it, the column `vM` of the subquery `shN`.
+     * Whether [timestamp], SQL in [sql], is one [OracleTemporalSql] moved into 2000 to 2399: a text read in its year of the
+     * cycle, a date of fields made there, the moment of an interval from 2000 read back, days added to one, or one of those
+     * truncated; or a name `shN.vM` bound to it, the column `vM` of the subquery `shN`.
      */
     private fun moved(timestamp: String, sql: String): Boolean {
         val read = timestamp.trim()
@@ -298,8 +333,23 @@ class OracleGregorianCalendarTest {
             val bound = columns.getOrNull(column.toInt() - 1) ?: return false
             return moved(bound, sql)
         }
-        return read.startsWith("(") && "- NUMTODSINTERVAL(146097 * " in read
+        TRUNCATED.matchEntire(read)?.let { return moved(it.groupValues[1], sql) }
+        return MOVED.any { it.containsMatchIn(read) }
     }
+
+    /** A timestamp truncated, as `OracleTemporalSql.truncate` writes it. */
+    private val TRUNCATED = Regex("""CAST\(TRUNC\(CAST\((.*) AS DATE\), '[A-Z0-9]+'\) AS TIMESTAMP\)""")
+
+    /** The ways [moved] reads a timestamp of 2000 to 2399 written there. */
+    private val MOVED = listOf(
+        // A text read in its year of the cycle: written in the statement, or worked out as it runs.
+        Regex("""^TO_TIMESTAMP\('2[0-3][0-9]{2}-"""), Regex("""^(TO_TIMESTAMP|JSON_VALUE|CAST\(SYS_EXTRACT_UTC)\(.*'\^-\?\[0-9\]\+', TO_CHAR\(2000 \+ MOD\("""),
+        // A date of fields, the interval from 2000 read back, and days added to one moved back into the cycle.
+        Regex("""^\(?TO_TIMESTAMP\(TO_CHAR\(\(2000 \+ MOD\("""), Regex("""^\(TIMESTAMP '2000-01-01 00:00:00' \+ \("""),
+        Regex("""^\(.* \+ \(NUMTODSINTERVAL\(.* - 146097 \* """),
+        // A time of day, read on 1970-01-01.
+        Regex("""^JSON_VALUE\(JSON_SCALAR\('1970-01-01T' \|\| """),
+    )
 
     /** The statements of the spec's case, and some of their values given or stored. */
     private val statements = listOf(
@@ -341,7 +391,7 @@ class OracleGregorianCalendarTest {
     fun `a text written in the statement before 1600 is read in its year of the cycle as it compiles`() {
         // -44: 5156 years lifted, the 356th of a cycle, 12 cycles: 2356, and 6 cycles of 146,097 days before it.
         val sql = oracle("RETURN toString(date('-0044-03-15') + duration('P1D'))")
-        assertTrue("TO_TIMESTAMP('2356-03-15', 'SYYYY-MM-DD') + NUMTODSINTERVAL(-876582, 'DAY')" in sql, sql)
+        assertTrue("TO_TIMESTAMP('2356-03-15', 'SYYYY-MM-DD')" in sql && "(-6 + " in sql, sql)
         assertFalse("g_era(" in sql, sql)
         // One from 1600 on is read as it is.
         assertTrue("TO_TIMESTAMP('1970-01-01', 'SYYYY-MM-DD')" in oracle("RETURN date('1970-01-01').week"))

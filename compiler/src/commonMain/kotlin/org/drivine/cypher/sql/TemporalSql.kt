@@ -37,6 +37,34 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     /** The microseconds of the second of the timestamp [timestamp], as six digits. */
     abstract fun micros(timestamp: String): String
 
+    /** The time of day of the timestamp [timestamp] to the second, `10:30:00`. */
+    open fun clock(timestamp: String): String = "$toChar($timestamp, 'HH24:MI:SS')"
+
+    /** Whether the timestamp [timestamp] is not null, a SQL condition. */
+    open fun present(timestamp: String): String = "$timestamp IS NOT NULL"
+
+    /** The timestamp [timestamp] as text of the store's [textType], as a refusal names it. */
+    open fun asText(timestamp: String): String = "CAST($timestamp AS $textType)"
+
+    /**
+     * Where the store binds [value], which the compiler binds in a subquery, in two steps: the column of the first step, and
+     * the columns of the second, of the first's name. Null where it binds it as it is, as a store that holds a timestamp as
+     * SQL's does (see Oracle's).
+     */
+    open fun stepped(value: String): Pair<String, (String) -> List<String>>? = null
+
+    /** The SQL the subquery's body reads [value] by, of the names [names] of its columns: see [stepped]. */
+    open fun named(value: String, names: List<String>): String = names.single()
+
+    /**
+     * The timestamp a `CASE` [case] writes of timestamps, each its argument's: as it writes it, where the store holds a
+     * timestamp as SQL's (see Oracle's).
+     */
+    open fun case(case: ((String) -> String) -> String): String = case { it }
+
+    /** Whether the timestamp [x] is later than [y], a SQL condition. */
+    open fun later(x: String, y: String): String = "$x > $y"
+
     /** The ISO day of the week of [timestamp], from 1 for Monday to 7. */
     abstract fun dayOfWeek(timestamp: String): String
 

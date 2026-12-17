@@ -1414,7 +1414,7 @@ tables:
           RETURN digits(y + 1000000000, 10) || digits(m, 2) || digits(d, 2) || digits(TRUNC(u / 3600), 2) || digits(MOD(TRUNC(u / 60), 60), 2) || digits(MOD(u, 60), 2) || f || digits(o + 64800, 6);
       END;');
                   END IF;
-                  SELECT COUNT(*) INTO v_made FROM user_objects o WHERE o.object_type = 'FUNCTION' AND o.object_name = 'DRIVINE_TEMPORAL_ARITH' AND o.status = 'VALID' AND EXISTS (SELECT 1 FROM user_source s WHERE s.name = o.object_name AND s.type = 'FUNCTION' AND s.line = 1 AND INSTR(s.text, '-- drivine:47a747473f57') > 0);
+                  SELECT COUNT(*) INTO v_made FROM user_objects o WHERE o.object_type = 'FUNCTION' AND o.object_name = 'DRIVINE_TEMPORAL_ARITH' AND o.status = 'VALID' AND EXISTS (SELECT 1 FROM user_source s WHERE s.name = o.object_name AND s.type = 'FUNCTION' AND s.line = 1 AND INSTR(s.text, '-- drivine:661007be2d26') > 0);
                   IF v_made = 0 THEN
                       compile('DRIVINE_TEMPORAL_ARITH', <TemporalArithmeticFunction.oracleClob(drivine)>);
                   END IF;
@@ -1532,8 +1532,8 @@ generated:
   digests:
     postgres: "dca1b66a9e4ad3a900e94279dba8928e9207752a9b921e59cd16032a0f239015"
     postgresEnsuring: "4cd24659222690500dcdb57744567c8589bf56c62fa4ae83b9d713212dd641ea"
-    oracle: "b4cbda2d3842da72154476a944599140de77a3fb2cfa5ec77eeaac699aaba0b0"
-    oracleClob: "3b91a47e8c40aeccf9af893d8156da255904b96362e36e2dd3d63734eb4ca315"
+    oracle: "b889e6c87eb3748b3311bf90af95b18046b2e2525ab213c637be7240855c39af"
+    oracleClob: "7a3e5852a44fd6e5fb380c1d91a6c218c3c96015ca0c5ef172e1aa470112fe64"
   postgresVersions:
     "drivine:10": "b67fab8ec3349fa482c2dac7ffdc6ddfcf66da2ba3b158197a0a954058170471"
     "drivine:11": "9a9e9d7954125ce6d6e0a3fd3477ddf23d65bb3febd290400d9e340145cb2618"
@@ -1551,7 +1551,7 @@ generated:
     drivine_era: "09f7d49aa2ed"
     drivine_era_date: "5447820123db"
     drivine_temporal_key: "98bc9deef4c7"
-    drivine_temporal_arith: "47a747473f57"
+    drivine_temporal_arith: "661007be2d26"
     drivine_list_text: "a1640e6313bf"
     drivine_fail: "067891b6ba3f"
 catalog:

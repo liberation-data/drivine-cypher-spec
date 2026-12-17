@@ -753,7 +753,10 @@ abstract class SqlCypherCompiler(
 
     /** [body] over [values] [bound] as [shared] binds them, and counted so: see [sharedBindings]. */
     protected fun sharedBound(vararg values: String, body: (List<String>) -> String): String {
-        if (probing) return (values.toList() + body(values.indices.map { "probed.v${it + 1}" })).joinToString(" ")
+        if (probing) return (values.toList() + body(values.mapIndexed { i, value ->
+            val columns = temporalSql.stepped(value)?.second?.invoke("probed.i")?.size ?: 1
+            temporalSql.named(value, List(columns) { "probed.v${i + 1}" })
+        })).joinToString(" ")
         sharedBindings++
         return bound(*values, body = body)
     }
@@ -781,11 +784,20 @@ abstract class SqlCypherCompiler(
     /** [body] over [values], each bound in a subquery and read by name whatever its length: see [shared]. */
     protected fun bound(vararg values: String, body: (List<String>) -> String): String {
         val alias = "sh${++shares}"
-        val columns = values.withIndex().joinToString(", ") { (i, value) -> "$value AS v${i + 1}" }
-        val names = values.indices.map { "$alias.v${it + 1}" }
+        // A store's timestamp of its own may be bound in two steps, the second's columns read of the first's: see [TemporalSql.stepped].
+        val first = mutableListOf<String>()
+        val columns = mutableListOf<String>()
+        val names = values.map { value ->
+            val stepped = temporalSql.stepped(value)
+            val of = stepped?.let { (column, then) -> first += column; then("${alias}i.v${first.size}") } ?: listOf(value)
+            columns += of
+            temporalSql.named(value, of.indices.map { "$alias.v${columns.size - of.size + it + 1}" })
+        }
         // A temporal text the compiler wrote is one by name too, so it isn't tested again where it is read (drivine4j#421).
         temporals.carry(values.toList(), names)
-        return "(SELECT ${body(names)} FROM (${boundSelect(columns)}) $alias)"
+        val select = columns.withIndex().joinToString(", ") { (i, column) -> "$column AS v${i + 1}" } +
+            if (first.isEmpty()) "" else " FROM (${boundSelect(first.withIndex().joinToString(", ") { (i, column) -> "$column AS v${i + 1}" })}) ${alias}i"
+        return "(SELECT ${body(names)} FROM (${boundSelect(select)}) $alias)"
     }
 
     /**

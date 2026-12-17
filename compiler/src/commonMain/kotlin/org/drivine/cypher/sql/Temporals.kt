@@ -240,7 +240,7 @@ class Temporals(
     private fun formatPast(timestamp: String, kind: Temporal, offset: String?, past: String): String = formatted(timestamp, kind, offset, past)
 
     private fun formatted(timestamp: String, kind: Temporal, offset: String? = null, past: String? = null): String = shared(listOf(timestamp)) { (t) -> sql.asAd(timestamp, listOf(t)) {
-        val time = "${sql.toChar}($t, 'HH24:MI:SS') || ${fraction(t, past)}"
+        val time = "${sql.clock(t)} || ${fraction(t, past)}"
         val text = when (kind) {
             Temporal.DATE -> sql.date(t)
             Temporal.LOCAL_DATE_TIME -> "${sql.date(t, "\"T\"")} || $time"
@@ -249,14 +249,14 @@ class Temporals(
             Temporal.TIME -> "$time || ${offset ?: "'Z'"}"
             Temporal.DURATION -> error("a duration is no moment")
         }
-        val written = if (kind == Temporal.DATE) text else "CASE WHEN $t IS NOT NULL THEN $text END"
+        val written = if (kind == Temporal.DATE) text else "CASE WHEN ${sql.present(t)} THEN $text END"
         // A year past four digits, which a store whose timestamp holds it writes wrong (Postgres's `####`, SQLite's year
         // unsigned), fails by name, as no SQL store works such a year out yet (#263, #264). Oracle's timestamp holds none, so
         // it fails there as the year is worked out, before its text is written.
         val refusing = refuse
         val long = sql.longYear(t)
         if (refusing == null || long == null || kind == Temporal.LOCAL_TIME || kind == Temporal.TIME) written
-        else "CASE WHEN $long THEN ${refusing(LONG_YEAR, "CAST($t AS ${sql.textType})")} ELSE $written END"
+        else "CASE WHEN $long THEN ${refusing(LONG_YEAR, sql.asText(t))} ELSE $written END"
     } }
 
     /** A second's fraction as Java writes one: none for a whole second, else three digits, six, or nine where [past] nanoseconds follow its microsecond. */
@@ -516,7 +516,7 @@ class Temporals(
                 // so that a store can't fail on it where it isn't reached.
                 shared(listOf(made)) { (value) ->
                     // The time zone too, which Oracle's `||` would drop where it is null, not make the text null.
-                    val given = (bound + listOfNotNull(timezone) + value).joinToString(" AND ") { "$it IS NOT NULL" }
+                    val given = (bound.map(sql::present) + (listOfNotNull(timezone) + value).map { "$it IS NOT NULL" }).joinToString(" AND ")
                     "CASE WHEN $given THEN $value ELSE ${of(mapOf("day" to "CASE WHEN $given THEN 1 ELSE 0 END"), null, Temporal.DATE)} END"
                 }
             }
@@ -526,7 +526,7 @@ class Temporals(
     /** The wall clock the text [text] reads, of the one of [kinds] it is: null where it is none. */
     private fun clock(text: String, kinds: List<Temporal>): String =
         kinds.singleOrNull()?.let { sql.local(text, it) }
-            ?: ofKinds(listOf(text), Temporal.instants.filter { it in kinds }) { kind -> sql.local(text, kind) }
+            ?: sql.case { each -> ofKinds(listOf(text), Temporal.instants.filter { it in kinds }) { kind -> each(sql.local(text, kind)) } }
 
     /**
      * [over]'s value of the wall clocks [day] and [clock] (null where none is given), laid over by [fields], with the offset
@@ -1336,7 +1336,7 @@ class Temporals(
     }
 
     /** [side] of a `CASE` of sides, one a pair of kinds: its timestamps in one `CASE`, and its nanoseconds past them in another. */
-    private fun sides(case: ((Side) -> String) -> String): Side = Side(case { it.timestamp }, case { it.past })
+    private fun sides(case: ((Side) -> String) -> String): Side = Side(sql.case { each -> case { each(it.timestamp) } }, case { it.past })
 
     /**
      * [between] of two sides, [from] and [to], read as [side] reads them, with the whole [months] between two timestamps.
@@ -1350,10 +1350,10 @@ class Temporals(
             fun micro(t: String, sign: String) = if (sql.exactTime) sql.addExactTime(t, "0", "0", "${sign}1000") else sql.addTime(t, "0", "${sign}0.000001")
             // Whether the timestamp [x] is later than [y]: SQLite's is a text, which sorts a year before 0 backwards
             // ('-0003-…' after '-0002-…'), so there it is the whole seconds from [x] to [y], floored, that are below 0.
-            fun later(x: String, y: String) = if (sql.exactTime) "${sql.exactBetween(x, y).first} < 0" else "$x > $y"
+            fun later(x: String, y: String) = if (sql.exactTime) "${sql.exactBetween(x, y).first} < 0" else sql.later(x, y)
             val none = from.past == "0" && to.past == "0"
             val end = if (none) b
-                else "CASE WHEN ${later(b, a)} AND $pb < $pa THEN ${micro(b, "-")} WHEN ${later(a, b)} AND $pb > $pa THEN ${micro(b, "")} ELSE $b END"
+                else sql.case { each -> "CASE WHEN ${later(b, a)} AND $pb < $pa THEN ${each(micro(b, "-"))} WHEN ${later(a, b)} AND $pb > $pa THEN ${each(micro(b, ""))} ELSE ${each(b)} END" }
             shared(listOf(months(a, end))) { (m) ->
                 val past = if (none) "0" else "($pb - $pa)"
                 if (sql.exactTime) exactBetween(a, b, m, past, unit) else {
