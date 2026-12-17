@@ -2521,8 +2521,8 @@ class OracleCypherCompiler(
      * `x ^ y` in `BINARY_DOUBLE`, as Java's `Math.pow` works it out, of two integers too: past a double's range an infinity,
      * within its least 0.0, NaN for a negative number to a fraction, and an infinity for 0 to a negative power, where `POWER` of
      * two `NUMBER`s fails, ORA-01426 or ORA-01428 (#805, #810). Measured on Oracle 23, it gives Java's double where `NUMBER`'s
-     * gave one an ulp off, `0.1 ^ 3` and `1.1 ^ 10` among them. It keeps no negative zero, as Oracle's doubles keep none:
-     * `(-10.0) ^ -401` is 0.0, where Java gives -0.0.
+     * gave one some ulps off, `0.1 ^ 3` and `1.1 ^ 10` among them (queries.yaml).
+     * It keeps no negative zero, as Oracle's doubles keep none: `(-10.0) ^ -401` is 0.0, where Java gives -0.0.
      */
     override fun power(x: String, y: String) = scalar("POWER(${binaryDouble(x)}, ${binaryDouble(y)})")
 
