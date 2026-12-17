@@ -158,21 +158,25 @@ class FromEpochTest {
     @Test
     fun `Oracle adds the whole days of the seconds apart, as its interval of seconds fails past some ten digits`() {
         // ORA-01873 on NUMTODSINTERVAL(62167219201, 'SECOND'), measured on Oracle; the days and the seconds under a day are each held.
-        val split = Regex("""NUMTODSINTERVAL\(.+? \+ FLOOR\((sh\d+\.v\d+) / 86400\), 'DAY'\) \+ NUMTODSINTERVAL\(\1 - 86400 \* FLOOR\(\1 / 86400\), 'SECOND'\)""")
+        // Since #779 the days are added to a moment moved into 2000 to 2399, and bound with the cycles they move it by.
+        val seconds = Regex("""NUMTODSINTERVAL\((sh\d+\.v\d+) - 86400 \* FLOOR\(\1 / 86400\), 'SECOND'\)""")
         listOf("RETURN toString(datetime.fromepoch(\$s, 0)) AS r", "RETURN toString(datetime('1970-01-01T00:00Z') + duration({seconds: \$s})) AS r").forEach { cypher ->
             val sql = OracleCypherCompiler("g").compile(cypher, mapOf("s" to 62167219201L)).sql
-            assertTrue(split.containsMatchIn(sql), "$cypher: $sql")
+            val s = seconds.find(sql)?.groupValues?.get(1)
+            assertTrue(s != null && " + FLOOR($s / 86400) AS v1" in sql, "$cypher: $sql")
             assertFalse(Regex("""NUMTODSINTERVAL\(sh\d+\.v\d+, 'SECOND'\)""").containsMatchIn(sql), "$cypher: $sql")
         }
     }
 
     @Test
     fun `Oracle gives a number of seconds written under 10^9 as it is, and splits one past it inline`() {
+        // Of the clock, which a number of days or seconds written that leaves it from 1600 on moves as it is (#779).
         val sql = OracleTemporalSql({ _, _ -> error("A number written is not shared.") }, { false })
-        assertEquals("(t + NUMTODSINTERVAL(1, 'DAY') + NUMTODSINTERVAL(-0.000001, 'SECOND'))", sql.addTime("t", "1", "-0.000001"))
+        val t = OracleTemporalSql.CLOCK
+        assertEquals("($t + (NUMTODSINTERVAL(1, 'DAY') + NUMTODSINTERVAL(-0.000001, 'SECOND')))", sql.addTime(t, "1", "-0.000001"))
         assertEquals(
-            "(t + NUMTODSINTERVAL(1 + FLOOR(-62167219201 / 86400), 'DAY') + NUMTODSINTERVAL(-62167219201 - 86400 * FLOOR(-62167219201 / 86400), 'SECOND'))",
-            sql.addTime("t", "1", "-62167219201"),
+            "($t + (NUMTODSINTERVAL(1 + FLOOR(62167219201 / 86400), 'DAY') + NUMTODSINTERVAL(62167219201 - 86400 * FLOOR(62167219201 / 86400), 'SECOND')))",
+            sql.addTime(t, "1", "62167219201"),
         )
     }
 

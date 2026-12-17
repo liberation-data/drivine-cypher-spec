@@ -58,8 +58,9 @@ class CompiledSizeTest {
             // beside the store's function (#161). 33,000: on Postgres drivine4j#421 reads the value through the store's _held
             // function, for a nanosecond past the microsecond, which writes about 1,000 more here (31,060 before). Since
             // drivine-cypher-spec#448 Postgres calls the store's function of temporal arithmetic for the sum, about 5,200, and
-            // the bound is Oracle's, about 26,400.
-            assertTrue(one < 33_000, "${compiler::class.simpleName}: $one characters")
+            // the bound is Oracle's, about 26,400. Since #779 Oracle works out a moment that may be before 1600 moved into 2000 to
+            // 2399, and a stored one from 1600 on in a branch of its own, read as it is: about 33,100.
+            assertTrue(one < 34_000, "${compiler::class.simpleName}: $one characters")
             assertTrue(four < 3 * two, "${compiler::class.simpleName}: $two, then $four characters")
         }
     }
@@ -547,9 +548,11 @@ class CompiledSizeTest {
         compilers.forEach { compiler ->
             statements.forEach { (over, first) ->
                 val (size, reference) = listOf(over, first).map { compiler.compile(it, emptyMap()).sql.length }
-                // Four sums of a stored value and a duration on Oracle are the most, some 141,000 characters: each a tag of the kind
-                // the stored one names, its sort key by the store's function (#161), and each duration's length tested (#498).
-                assertTrue(size < 150_000 && size < reference * 1.2, "${compiler::class.simpleName}: $over: $size characters, $reference with a WITH first")
+                // Four sums of a stored value and a duration on Oracle are the most, some 154,000 characters: each a tag of the kind
+                // the stored one names, its sort key by the store's function (#161), each duration's length tested (#498), and since
+                // #779 each sum worked out moved into 2000 to 2399 and its year tested by name, about 2,000 more a sum, and a stored
+                // moment from 1600 on moved later in a branch of its own, read as it is.
+                assertTrue(size < 157_000 && size < reference * 1.2, "${compiler::class.simpleName}: $over: $size characters, $reference with a WITH first")
             }
         }
     }
@@ -655,8 +658,10 @@ class CompiledSizeTest {
             }
             val size = compiler.compile(distinct, emptyMap()).sql.length
             // On SQLite, its items, which may be numbers, are kept distinct by value in a query of their own (drivine-cypher-spec#315);
-            // on Oracle, each is keyed as a list or a map by its numbers' values too (drivine-cypher-spec#587).
-            assertTrue(size < 66_000, "${compiler::class.simpleName}: $distinct: $size characters")
+            // on Oracle, each is keyed as a list or a map by its numbers' values too (drivine-cypher-spec#587). Since #779 Oracle
+            // works out a moment that may be before 1600 moved into 2000 to 2399, by the proleptic Gregorian calendar, and reads each
+            // field of it there: about 9,000 more (65,100 before).
+            assertTrue(size < 75_000, "${compiler::class.simpleName}: $distinct: $size characters")
         }
     }
 

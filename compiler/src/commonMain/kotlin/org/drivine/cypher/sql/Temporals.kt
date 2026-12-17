@@ -142,14 +142,14 @@ class Temporals(
         val first = mutableListOf<String>()
         val own = mutableListOf<String>()
         for (kind in kinds) {
-            val ad = kind.adPattern?.takeIf { sql.numbersBcFromOne }
+            val ad = sql.adPattern(kind)?.takeIf { sql.numbersBcFromOne }
             val (plain, read) = if (ad == null) body(kind) to false else sql.knownAd(texts) { body(kind) }
             // A tag's text is of its kind: the year's test alone tells it is from 1000 on.
             val tag = tagged?.let { "${it(kind)} AND " }.orEmpty()
             // A tag's canonical text is of its year from 1000 on where it opens with four digits, the first not 0: no pattern is read.
             // Nor of a nanosecond past the microsecond: a canonical fraction is of three, six or nine digits, so one of nine has a
             // digit 27th, and is read where the store's era function is, which refuses it (drivine4j#421).
-            val isAd: (String) -> String = if (tagged != null) { t -> "SUBSTR($t, 1, 1) IN ('1', '2', '3', '4', '5', '6', '7', '8', '9') AND SUBSTR($t, 5, 1) = '-' AND COALESCE(SUBSTR($t, 27, 1), 'x') NOT BETWEEN '0' AND '9'" }
+            val isAd: (String) -> String = if (tagged != null) { t -> "${sql.adYear(t)} AND SUBSTR($t, 5, 1) = '-' AND COALESCE(SUBSTR($t, 27, 1), 'x') NOT BETWEEN '0' AND '9'" }
                 else { t -> sql.matches(t, literal(sql.regex(ad ?: ""))) }
             if (read && ad != null && (binding() || plain.length <= TemporalSql.GUARDED_UP_TO)) first += "WHEN " + tag + whens(isAd, plain).removePrefix("WHEN ")
             own += if (tagged != null) "WHEN ${tagged(kind)} THEN ${if (read) body(kind) else plain}" else whens({ isKind(it, kind) }, if (read) body(kind) else plain)
@@ -197,13 +197,11 @@ class Temporals(
                 shared(listOf(int(sub(day, "1", "$p - 7")), int(sub(day, "$p - 5", "2")), int(sub(day, "$p - 2", "2")), "(${seconds(time)} - $o)")) { (y, m, d, u) ->
                     val carry = "CASE WHEN $u < 0 THEN -1 WHEN $u >= 86400 THEN 1 ELSE 0 END"
                     shared(listOf(carry)) { (c) ->
-                        fun daysIn(year: String, month: String) = "CASE WHEN $month IN (4, 6, 9, 11) THEN 30 WHEN $month = 2 THEN CASE WHEN ${sql.mod(year, "4")} = 0 AND " +
-                            "(${sql.mod(year, "100")} <> 0 OR ${sql.mod(year, "400")} = 0) THEN 29 ELSE 28 END ELSE 31 END"
                         val year = "CASE WHEN $c < 0 AND $m = 1 AND $d = 1 THEN $y - 1 WHEN $c > 0 AND $m = 12 AND $d = 31 THEN $y + 1 ELSE $y END"
                         val month = "CASE WHEN $c < 0 AND $d = 1 THEN CASE WHEN $m = 1 THEN 12 ELSE $m - 1 END " +
-                            "WHEN $c > 0 AND $d = ${daysIn(y, m)} THEN CASE WHEN $m = 12 THEN 1 ELSE $m + 1 END ELSE $m END"
-                        val dayOf = "CASE WHEN $c < 0 AND $d = 1 THEN CASE WHEN $m = 1 THEN 31 ELSE ${daysIn(y, "$m - 1")} END " +
-                            "WHEN $c > 0 AND $d = ${daysIn(y, m)} THEN 1 ELSE $d + $c END"
+                            "WHEN $c > 0 AND $d = ${sql.daysIn(y, m)} THEN CASE WHEN $m = 12 THEN 1 ELSE $m + 1 END ELSE $m END"
+                        val dayOf = "CASE WHEN $c < 0 AND $d = 1 THEN CASE WHEN $m = 1 THEN 31 ELSE ${sql.daysIn(y, "$m - 1")} END " +
+                            "WHEN $c > 0 AND $d = ${sql.daysIn(y, m)} THEN 1 ELSE $d + $c END"
                         val clock = "($u - $c * 86400)"
                         "${sql.digits("$year + $YEAR_BIAS", 10)} || ${sql.digits(month, 2)} || ${sql.digits(dayOf, 2)} || " +
                             "${sql.digits(sql.div(clock, "3600"), 2)} || ${sql.digits(sql.mod(sql.div(clock, "60"), "60"), 2)} || ${sql.digits(sql.mod(clock, "60"), 2)} || " +
@@ -239,8 +237,8 @@ class Temporals(
      */
     private fun formatPast(timestamp: String, kind: Temporal, offset: String?, past: String): String = formatted(timestamp, kind, offset, past)
 
-    private fun formatted(timestamp: String, kind: Temporal, offset: String? = null, past: String? = null): String = shared(listOf(timestamp)) { (t) -> sql.asAd(timestamp, listOf(t)) {
-        val time = "${sql.toChar}($t, 'HH24:MI:SS') || ${fraction(t, past)}"
+    private fun formatted(timestamp: String, kind: Temporal, offset: String? = null, past: String? = null): String = sql.textOf(timestamp, shared(listOf(timestamp)) { (t) -> sql.asAd(timestamp, listOf(t)) {
+        val time = "${sql.clock(t)} || ${fraction(t, past)}"
         val text = when (kind) {
             Temporal.DATE -> sql.date(t)
             Temporal.LOCAL_DATE_TIME -> "${sql.date(t, "\"T\"")} || $time"
@@ -249,15 +247,16 @@ class Temporals(
             Temporal.TIME -> "$time || ${offset ?: "'Z'"}"
             Temporal.DURATION -> error("a duration is no moment")
         }
-        val written = if (kind == Temporal.DATE) text else "CASE WHEN $t IS NOT NULL THEN $text END"
+        val written = if (kind == Temporal.DATE) text else "CASE WHEN ${sql.present(t)} THEN $text END"
         // A year past four digits, which a store whose timestamp holds it writes wrong (Postgres's `####`, SQLite's year
         // unsigned), fails by name, as no SQL store works such a year out yet (#263, #264). Oracle's timestamp holds none, so
-        // it fails there as the year is worked out, before its text is written.
+        // it fails there as the year is worked out, before its text is written; but one Oracle moved into 2000 to 2399, whose
+        // year is a number, is tested by name (#779).
         val refusing = refuse
         val long = sql.longYear(t)
         if (refusing == null || long == null || kind == Temporal.LOCAL_TIME || kind == Temporal.TIME) written
-        else "CASE WHEN $long THEN ${refusing(LONG_YEAR, "CAST($t AS ${sql.textType})")} ELSE $written END"
-    } }
+        else "CASE WHEN $long THEN ${refusing(LONG_YEAR, sql.asText(t))} ELSE $written END"
+    } })
 
     /** A second's fraction as Java writes one: none for a whole second, else three digits, six, or nine where [past] nanoseconds follow its microsecond. */
     private fun fraction(timestamp: String, past: String? = null): String = shared(listOf(sql.micros(timestamp))) { (f) ->
@@ -399,44 +398,32 @@ class Temporals(
     }
 
     /**
-     * [ofCalendar], its fields as they are. Where the store counts a year's days by the Julian calendar before 1583
-     * ([TemporalSql.julianBefore1583]), the date is worked out in the year of the same place in the Gregorian calendar's
-     * 400-year cycle, from 2000 on, and its year moved back: Oracle gave `date({year: 0, week: 2})` four days early, by
-     * the Julian weekday of January 4th, and an ordinal day past a Julian leap day the Gregorian calendar has none of a day
-     * early (drivine-cypher-spec#543).
+     * [ofCalendar], its fields as they are. A store's timestamp counts the days of every year by the proleptic Gregorian
+     * calendar, as Cypher does: Oracle's own counts them by the Julian one before 1582, and its [OracleTemporalSql] works its
+     * dates out in a year of the same place in the Gregorian 400-year cycle (drivine-cypher-spec#543, #779).
      */
     private fun calendar(fields: Map<String, String>, timezone: String?, kind: Temporal): String {
         val time = fields - CALENDAR_FIELDS - "year"
         fun given(name: String, least: Int) = fields[name]?.let { "COALESCE($it, $least)" } ?: "$least"
         fun january(y: String, day: Int) = sql.local("${sql.toChar}($y, 'FM0000') || '-01-0$day'", Temporal.DATE)
         fun whole(vararg values: String) = values.joinToString(" AND ") { "$it = ${sql.trunc}($it)" }
-        /** [made] of the year [y] as the store's calendar counts its days, and how many years to move the date it gives. */
-        fun cycled(y: String, made: (String, String?) -> String): String =
-            if (!sql.julianBefore1583) made(y, null)
-            else shared(listOf("(2000 + ${sql.mod("(${sql.mod(y, "400")} + 400)", "400")})")) { (stand) -> made(stand, "($y - $stand)") }
         val year = given("year", 0)
         return when {
             "week" in fields -> shared(listOf(year, given("week", 1), given("dayOfWeek", 1))) { (y, w, d) ->
-                cycled(y) { counted, moved ->
-                    shared(listOf(january(counted, 4))) { (january4) ->
-                        calendarDate(sql.addTime(january4, "($w - 1) * 7 + $d - ${sql.dayOfWeek(january4)}", "0"), time, timezone, kind, moved) {
-                            "${whole(y, w, d)} AND $w BETWEEN 1 AND 53 AND $d BETWEEN 1 AND 7"
-                        }
+                shared(listOf(january(y, 4))) { (january4) ->
+                    calendarDate(sql.addTime(january4, "($w - 1) * 7 + $d - ${sql.dayOfWeek(january4)}", "0"), time, timezone, kind) {
+                        "${whole(y, w, d)} AND $w BETWEEN 1 AND 53 AND $d BETWEEN 1 AND 7"
                     }
                 }
             }
             "ordinalDay" in fields -> shared(listOf(year, given("ordinalDay", 1))) { (y, n) ->
-                cycled(y) { counted, moved ->
-                    calendarDate(sql.addTime(january(counted, 1), "$n - 1", "0"), time, timezone, kind, moved) { day ->
-                        "${whole(y, n)} AND $n >= 1 AND ${sql.year(day)} = $counted"
-                    }
+                calendarDate(sql.addTime(january(y, 1), "$n - 1", "0"), time, timezone, kind) { day ->
+                    "${whole(y, n)} AND $n >= 1 AND ${sql.year(day)} = $y"
                 }
             }
             else -> shared(listOf(year, given("quarter", 1), given("dayOfQuarter", 1))) { (y, q, n) ->
-                cycled(y) { counted, moved ->
-                    calendarDate(sql.addTime(sql.addMonths(january(counted, 1), "($q - 1) * 3"), "$n - 1", "0"), time, timezone, kind, moved) {
-                        "${whole(y, q, n)} AND $q BETWEEN 1 AND 4 AND $n BETWEEN 1 AND 92"
-                    }
+                calendarDate(sql.addTime(sql.addMonths(january(y, 1), "($q - 1) * 3"), "$n - 1", "0"), time, timezone, kind) {
+                    "${whole(y, q, n)} AND $q BETWEEN 1 AND 4 AND $n BETWEEN 1 AND 92"
                 }
             }
         }
@@ -445,14 +432,12 @@ class Temporals(
     /**
      * [of] the date the timestamp [date] reads where [valid] holds of it, else of the day 0, and the fields of the time
      * [time]. A moment's date is read as a date first: every store fails on a date's day 0, where Oracle reads a moment's
-     * text as a JSON value's, null where it is no moment. [moved] is how many years to move the date by, where it was
-     * worked out in another year of the same place in the calendar's 400-year cycle (see [calendar]).
+     * text as a JSON value's, null where it is no moment.
      */
-    private fun calendarDate(date: String, time: Map<String, String>, timezone: String?, kind: Temporal, moved: String? = null, valid: (String) -> String): String =
+    private fun calendarDate(date: String, time: Map<String, String>, timezone: String?, kind: Temporal, valid: (String) -> String): String =
         shared(listOf(date)) { (day) ->
             val dayOfMonth = "CASE WHEN NOT (${valid(day)}) THEN 0 ELSE ${sql.extract("DAY", day)} END"
-            val year = moved?.let { "(${sql.year(day)} + $it)" } ?: sql.year(day)
-            dated(mapOf("year" to year, "month" to sql.extract("MONTH", day), "day" to dayOfMonth), time, timezone, kind)
+            dated(mapOf("year" to sql.year(day), "month" to sql.extract("MONTH", day), "day" to dayOfMonth), time, timezone, kind)
         }
 
     /**
@@ -530,7 +515,7 @@ class Temporals(
                 // so that a store can't fail on it where it isn't reached.
                 shared(listOf(made)) { (value) ->
                     // The time zone too, which Oracle's `||` would drop where it is null, not make the text null.
-                    val given = (bound + listOfNotNull(timezone) + value).joinToString(" AND ") { "$it IS NOT NULL" }
+                    val given = (bound.map(sql::present) + (listOfNotNull(timezone) + value).map { "$it IS NOT NULL" }).joinToString(" AND ")
                     "CASE WHEN $given THEN $value ELSE ${of(mapOf("day" to "CASE WHEN $given THEN 1 ELSE 0 END"), null, Temporal.DATE)} END"
                 }
             }
@@ -540,7 +525,7 @@ class Temporals(
     /** The wall clock the text [text] reads, of the one of [kinds] it is: null where it is none. */
     private fun clock(text: String, kinds: List<Temporal>): String =
         kinds.singleOrNull()?.let { sql.local(text, it) }
-            ?: ofKinds(listOf(text), Temporal.instants.filter { it in kinds }) { kind -> sql.local(text, kind) }
+            ?: sql.case { each -> ofKinds(listOf(text), Temporal.instants.filter { it in kinds }) { kind -> each(sql.local(text, kind)) } }
 
     /**
      * [over]'s value of the wall clocks [day] and [clock] (null where none is given), laid over by [fields], with the offset
@@ -686,11 +671,11 @@ class Temporals(
             "year" -> sql.year(t)
             "quarter" -> "${sql.trunc}((${sql.extract("MONTH", t)} + 2) / 3)"
             "month" -> sql.extract("MONTH", t)
-            "week" -> sql.number("${sql.toChar}($t, 'IW')")
+            "week" -> sql.week(t)
             "weekYear" -> sql.weekYear(t)
             "day" -> sql.extract("DAY", t)
-            "ordinalDay" -> sql.number("${sql.toChar}($t, 'DDD')")
-            "dayOfQuarter" -> "(${sql.number("${sql.toChar}($t, 'DDD')")} - ${sql.number("${sql.toChar}(${sql.truncate("quarter", t)!!}, 'DDD')")} + 1)"
+            "ordinalDay" -> sql.ordinalDay(t)
+            "dayOfQuarter" -> sql.dayOfQuarter(t)
             "dayOfWeek", "weekDay" -> sql.dayOfWeek(t)
             "hour" -> sql.extract("HOUR", t)
             "minute" -> sql.extract("MINUTE", t)
@@ -758,7 +743,7 @@ class Temporals(
         val knownDuration = durationPastOfLiteral(duration)
         // An ordinary moment is read as it is where the duration is a literal, whose parts are no SQL to speak of: beside one
         // that isn't, a branch of its own makes the SQL longer by a sixth, and what is taken of it longer (#448, #449).
-        val ordinary = sql.movesKnownAd && knownDuration != null && sql.readsAd(text)
+        val ordinary = sql.movesKnownAd(sign) && knownDuration != null && sql.readsAd(text)
         fun read(t: String) = if (ordinary) t else cut(t)
         val known = if (ordinary) "0" else pastKnown(text)
         if (known == "0" && knownDuration == "0") return written(shared(listOf(text, duration)) { (t, d) -> format(moved(sql.local(t, kind), d, sign), kind, offset(t, kind, kind)) })
@@ -877,7 +862,11 @@ class Temporals(
         if (sql.truncate(unit, "NULL") == null) return null
         if (overrides == null || (overrides.fields.isEmpty() && overrides.timezone == null)) {
             // A truncation of a year from 1000 on is of one too, so is written as such.
-            return written(shared(listOf(toMicros(text))) { (t) -> sql.truncate(unit, sql.local(t, from))!!.let { cut -> sql.asAd(t, listOf(cut)) { format(cut, to, offset(t, from, to)) } } })
+            return written(shared(listOf(toMicros(text))) { (t) ->
+                sql.truncate(unit, sql.local(t, from))!!.let { cut ->
+                    if (sql.truncatesAd(unit)) sql.asAd(t, listOf(cut)) { format(cut, to, offset(t, from, to)) } else format(cut, to, offset(t, from, to))
+                }
+            })
         }
         // A `nanosecond` given may write one past the microsecond, so the value is not [written], as [of]'s is not.
         val mark: (String) -> String = if ("nanosecond" in overrides.fields) { made -> made } else ::written
@@ -1000,10 +989,11 @@ class Temporals(
 
     /**
      * The SQL literal in [text] where it is one written with its type, as Postgres writes a text whose type a function would
-     * not tell ([SqlCypherCompiler.textLiteralOf]): else [text]. Unseen, it would be parsed as the statement runs, by a regular
-     * expression for each part wherever the duration is read.
+     * not tell ([SqlCypherCompiler.textLiteralOf]), or a name the compiler bound one to ([TemporalSql.boundLiteral]): else
+     * [text]. Unseen, it would be parsed as the statement runs, by a regular expression for each part wherever the duration
+     * is read.
      */
-    private fun literalIn(text: String): String =
+    private fun literalIn(text: String): String = sql.boundLiteral(text) ?:
         if (text.startsWith(TYPED_LITERAL) && text.endsWith(" AS text)")) text.removePrefix("CAST(").removeSuffix(" AS text)") else text
 
     private operator fun <T> List<T>.component6() = this[5]
@@ -1346,7 +1336,7 @@ class Temporals(
     }
 
     /** [side] of a `CASE` of sides, one a pair of kinds: its timestamps in one `CASE`, and its nanoseconds past them in another. */
-    private fun sides(case: ((Side) -> String) -> String): Side = Side(case { it.timestamp }, case { it.past })
+    private fun sides(case: ((Side) -> String) -> String): Side = Side(sql.case { each -> case { each(it.timestamp) } }, case { it.past })
 
     /**
      * [between] of two sides, [from] and [to], read as [side] reads them, with the whole [months] between two timestamps.
@@ -1360,10 +1350,10 @@ class Temporals(
             fun micro(t: String, sign: String) = if (sql.exactTime) sql.addExactTime(t, "0", "0", "${sign}1000") else sql.addTime(t, "0", "${sign}0.000001")
             // Whether the timestamp [x] is later than [y]: SQLite's is a text, which sorts a year before 0 backwards
             // ('-0003-…' after '-0002-…'), so there it is the whole seconds from [x] to [y], floored, that are below 0.
-            fun later(x: String, y: String) = if (sql.exactTime) "${sql.exactBetween(x, y).first} < 0" else "$x > $y"
+            fun later(x: String, y: String) = if (sql.exactTime) "${sql.exactBetween(x, y).first} < 0" else sql.later(x, y)
             val none = from.past == "0" && to.past == "0"
             val end = if (none) b
-                else "CASE WHEN ${later(b, a)} AND $pb < $pa THEN ${micro(b, "-")} WHEN ${later(a, b)} AND $pb > $pa THEN ${micro(b, "")} ELSE $b END"
+                else sql.case { each -> "CASE WHEN ${later(b, a)} AND $pb < $pa THEN ${each(micro(b, "-"))} WHEN ${later(a, b)} AND $pb > $pa THEN ${each(micro(b, ""))} ELSE ${each(b)} END" }
             shared(listOf(months(a, end))) { (m) ->
                 val past = if (none) "0" else "($pb - $pa)"
                 if (sql.exactTime) exactBetween(a, b, m, past, unit) else {

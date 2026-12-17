@@ -19,8 +19,10 @@ object OracleFunctionProbes {
     /**
      * The statement that calls every function the compiler flag names calls, by the flag's name: `nullsEqualStored` (the
      * function that compares values that may hold a null, and the one `toFloat` reads a text by, drivine4j#696),
-     * `eraStored` (the era functions and the temporal key, which the compiler calls on the one flag, drivine4j#808) and
-     * `temporalArithmeticStored` (which calls the era functions and the key in turn, so where they are missing it is there
+     * `eraStored` (the era functions and the temporal key, which the compiler calls on the one flag, drivine4j#808; it calls
+     * `<graph>_era_date` no more, #779, but the store still makes it and the probe still calls it, as the three libraries
+     * read the probe alike) and
+     * `temporalArithmeticStored` (which calls `<graph>_era` and the key in turn, so where they are missing it is there
      * but not valid, drivine4j#811, and the list's text, `toString()`'s, which the compiler calls on the same flag,
      * drivine-cypher-spec#346), and `failStored` (the function a refusal as the statement runs calls, which gives null of
      * null, drivine-cypher-spec#400). Each gives a row where the session may call them all.

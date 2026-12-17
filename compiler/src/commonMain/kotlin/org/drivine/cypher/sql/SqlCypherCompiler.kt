@@ -753,7 +753,10 @@ abstract class SqlCypherCompiler(
 
     /** [body] over [values] [bound] as [shared] binds them, and counted so: see [sharedBindings]. */
     protected fun sharedBound(vararg values: String, body: (List<String>) -> String): String {
-        if (probing) return (values.toList() + body(values.indices.map { "probed.v${it + 1}" })).joinToString(" ")
+        if (probing) return (values.toList() + body(values.mapIndexed { i, value ->
+            val columns = temporalSql.stepped(value)?.second?.invoke("probed.i")?.size ?: 1
+            temporalSql.named(value, List(columns) { "probed.v${i + 1}" })
+        })).joinToString(" ")
         sharedBindings++
         return bound(*values, body = body)
     }
@@ -773,14 +776,29 @@ abstract class SqlCypherCompiler(
     /** [shared], of a list of values, as [Temporals] and a store's [TemporalSql] take it. */
     protected val sharedList: (List<String>, (List<String>) -> String) -> String = { values, body -> shared(*values.toTypedArray(), body = body) }
 
+    /** [sharedBound], of a list of values, where values are bound here at all ([bindsHere]); else [body] of them as they are. */
+    protected val boundList: (List<String>, (List<String>) -> String) -> String = { values, body ->
+        if (bindsHere) sharedBound(*values.toTypedArray(), body = body) else body(values)
+    }
+
     /** [body] over [values], each bound in a subquery and read by name whatever its length: see [shared]. */
     protected fun bound(vararg values: String, body: (List<String>) -> String): String {
         val alias = "sh${++shares}"
-        val columns = values.withIndex().joinToString(", ") { (i, value) -> "$value AS v${i + 1}" }
-        val names = values.indices.map { "$alias.v${it + 1}" }
+        // A store's timestamp of its own may be bound in two steps, the second's columns read of the first's: see [TemporalSql.stepped].
+        val first = mutableListOf<String>()
+        val columns = mutableListOf<String>()
+        val names = values.map { value ->
+            val stepped = temporalSql.stepped(value)
+            val of = stepped?.let { (column, then) -> first += column; then("${alias}i.v${first.size}") } ?: listOf(value)
+            columns += of
+            temporalSql.named(value, of.indices.map { "$alias.v${columns.size - of.size + it + 1}" })
+        }
         // A temporal text the compiler wrote is one by name too, so it isn't tested again where it is read (drivine4j#421).
         temporals.carry(values.toList(), names)
-        return "(SELECT ${body(names)} FROM (${boundSelect(columns)}) $alias)"
+        val select = columns.withIndex().joinToString(", ") { (i, column) -> "$column AS v${i + 1}" } +
+            if (first.isEmpty()) "" else " FROM (${boundSelect(first.withIndex().joinToString(", ") { (i, column) -> "$column AS v${i + 1}" })}) ${alias}i"
+        val value = body(names)
+        return temporalSql.subquery(value, "(SELECT $value FROM (${boundSelect(select)}) $alias)")
     }
 
     /**
@@ -3307,9 +3325,16 @@ abstract class SqlCypherCompiler(
          * each is read beside a UUID made first for the row ([seededRows], [seeded]), so the lateral query reads the row, then
          * made for each row it finds. A shortest path's condition is met where its paths are found, in a lateral query too,
          * which Postgres worked out once where each row joins the same two nodes: each is read beside the row's UUID there as
-         * well, and made in the condition.
+         * well, and made in the condition. A property of a pattern's map given a value made anew is met as a condition of the
+         * `WHERE`, as Neo4j works it out for each node or relationship it tests ([anewUnmapped]): in the pattern, it was worked out
+         * once for the statement (drivine-cypher-spec#807). One that names none is named as no variable is, then left out of what
+         * the rows bind.
          */
         private fun match(select: Select, match: Clause.Match): Select {
+            val unnamed = mutableListOf<String>()
+            anewUnmapped(match.patterns, match.where) { hidden("#mapped").also { unnamed += it } }?.let { (patterns, where) ->
+                return match(select, match.copy(patterns = patterns, where = where)).also { next -> unnamed.forEach { next.bound.remove(it) } }
+            }
             // In a statement that writes, the rows read so far are guarded before a pattern may leave some out (#493).
             guard(select)
             // A shortest path is the shortest of the paths that meet the WHERE, as Cypher finds it: the WHERE is met where they are found.
@@ -4307,17 +4332,28 @@ abstract class SqlCypherCompiler(
             }
         }
 
+        /**
+         * [scope] with the place of [variable]'s item in its list, [itemNo], where a subquery of [bodies] reads it beside the row's
+         * UUID ([seeded]): its own for each item, so Oracle, which keeps a subquery's answer for the values it reads, gives each item
+         * an answer of its own, not one for all those that are equal (drivine-cypher-spec#807).
+         */
+        private fun placed(scope: Map<String, Value>, variable: String, bodies: List<Expression>, itemNo: String): Map<String, Value> {
+            val place = placeOf(variable)
+            val read = bodies.flatMap(::subqueriesIn).any { place in (it.query.clauses.firstOrNull() as? Clause.Unwind)?.list?.let(::variablesIn).orEmpty() }
+            return if (read) scope + (place to Value.Json(scalar(itemNo))) else scope
+        }
+
         /** A list comprehension over a list of values, its projection read as [member] reads one where [routed]. */
         private fun listComprehension(comprehension: Expression.ListComprehension, listed: Value, scope: Map<String, Value>, routed: Boolean): Value {
             val list = rowItems(listed, comparable(json(listed)))
             val name = alias("x")
-            val inner = scope + (
+            val inner = placed(scope + (
                 comprehension.variable to
                     Value.Json(
                         item(name), temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), items = itemItemsOf(listed), temporals = itemTemporalsOf(listed), list = holdsLists(listed),
                         known = itemsKind(comprehension.list, scope),
                     )
-                )
+                ), comprehension.variable, listOfNotNull(comprehension.where, comprehension.projection), itemNo(name))
             // In a statement that writes, where tests of kinds are gathered, those of its items' (#493): its condition's of each item,
             // its projection's of each item the condition keeps.
             var projectionTests = emptyList<String>()
@@ -4363,7 +4399,7 @@ abstract class SqlCypherCompiler(
             var kind: Value? = null
             val list = bindsUngathered(listed.ids) { (ids) ->
                 val (from, item) = entityItems(ids, listed.relationships, name)
-                val inner = scope + (comprehension.variable to item)
+                val inner = placed(scope + (comprehension.variable to item), comprehension.variable, listOfNotNull(comprehension.where, comprehension.projection), itemNo(name))
                 // In a statement that writes, the tests of kinds its items read, any item's, strictly (#493).
                 val (projected, filter) = itemsTested(from) {
                     (comprehension.projection?.let { member(it, inner, routed) } ?: item) to comprehension.where?.let { " WHERE ${condition(it, inner)}" }.orEmpty()
@@ -8241,8 +8277,10 @@ abstract class SqlCypherCompiler(
                 // Each item is of the kind of the list's items where the statement writes them so; the accumulator's is left open.
                 val known = itemsKind(expression.list, scope)
                 // What the step reads of the row and of the parameters, for a store that works it out where it reads neither.
-                // The UUID a subquery there unwinds first, made for the row ([seeded]), among them.
-                val seeds = subqueriesIn(expression.expression).flatMap { (it.query.clauses.firstOrNull() as? Clause.Unwind)?.list?.let(::variablesIn).orEmpty() }.filter { it in madeAnew }
+                // The UUID a subquery there unwinds first, made for the row ([seeded]), among them, and the place of each item of a
+                // comprehension or a quantifier it is within ([placeOf]), which Oracle's function was not given (drivine-cypher-spec#807).
+                val seeds = subqueriesIn(expression.expression).flatMap { (it.query.clauses.firstOrNull() as? Clause.Unwind)?.list?.let(::variablesIn).orEmpty() }
+                    .filter { it in madeAnew || it.startsWith(placeOf("")) }
                 val read = (variablesIn(expression.expression) + seeds - own).filter { it in scope }
                 val given = parametersIn(expression.expression)
                 val context = {
@@ -8344,7 +8382,7 @@ abstract class SqlCypherCompiler(
                 val listed = expression(expression.list, scope)
                 val name = alias("q")
                 fun quantified(from: String, item: Value, listNull: String, itemNo: String): String {
-                    val inner = scope + (expression.variable to item)
+                    val inner = placed(scope + (expression.variable to item), expression.variable, listOfNotNull(expression.where), itemNo)
                     fun exists(condition: String) = "EXISTS (${predicateQuery("SELECT 1 $from WHERE $condition")})"
                     val kind = expression.kind
                     // In a statement that writes, where tests of kinds are gathered, an item's that fails fails the statement, where no item
@@ -13566,6 +13604,9 @@ abstract class SqlCypherCompiler(
         /** What the name of a variable begins with that holds a randomUUID() made first, for each row: see `anewFirst`. Named as no variable is, unless quoted so. */
         const val ANEW = "#anew"
 
+        /** The variable a comprehension's or a quantifier's item's place in its list is bound to, where a subquery [seeded] reads it. Named as no variable is, unless quoted so. */
+        fun placeOf(variable: String) = "#place $variable"
+
         /**
          * What, in a query, may read other rows or values each time the query is read: a `SKIP` or a `LIMIT` of rows ordered
          * where they may tie, or not at all, the first of rows numbered where they may tie (one of a `shortestPath`'s shortest
@@ -13578,16 +13619,57 @@ abstract class SqlCypherCompiler(
         /**
          * Whether [expression] holds a call of randomUUID() anywhere: in a comprehension's, a quantifier's, a reduce's or a
          * pattern comprehension's own expressions too, where [contains] does not look, and in a subquery's, `EXISTS { … }`'s
-         * or `COUNT { … }`'s, condition or query.
+         * or `COUNT { … }`'s, condition, pattern's map or query.
          */
         fun holdsAnew(expression: Expression): Boolean = when (expression) {
             is Expression.ListComprehension -> listOfNotNull(expression.list, expression.where, expression.projection).any(::holdsAnew)
             is Expression.Quantifier -> listOfNotNull(expression.list, expression.where).any(::holdsAnew)
             is Expression.Reduce -> listOf(expression.initial, expression.list, expression.expression).any(::holdsAnew)
             is Expression.PatternComprehension -> listOfNotNull(expression.where, expression.projection).any(::holdsAnew)
-            is Expression.Exists -> expression.where?.let(::holdsAnew) == true
+            is Expression.Exists -> expression.patterns.any(::holdsAnew) || expression.where?.let(::holdsAnew) == true
             is Expression.Subquery -> holdsAnew(expression.query)
             else -> isAnew(expression) || children(expression).any(::holdsAnew)
+        }
+
+        /** Whether [pattern] holds a call of randomUUID() ([holdsAnew]) in its parts' properties or a quantified path pattern's condition. */
+        fun holdsAnew(pattern: Pattern): Boolean =
+            pattern.nodes.any { it.properties?.let(::holdsAnew) == true } ||
+                pattern.relationships.any { relationship ->
+                    relationship.properties?.let(::holdsAnew) == true ||
+                        relationship.group?.let { holdsAnew(it.pattern) || it.where?.let(::holdsAnew) == true } == true
+                }
+
+        /**
+         * [patterns], each property of a node's or a relationship's map whose value holds a randomUUID() ([holdsAnew]) taken out,
+         * and [where] with each such property's equality to its value before it, as Neo4j works the value out for each node or
+         * relationship it tests; null where there is none. A part that names none is named by [name]. Not a variable-length
+         * relationship's, a quantified path pattern's or a shortest path's, which those tests do not stand for alone; nor any where
+         * the last pattern is a shortest path, whose paths are found where they meet the WHERE ([match]): a test of another part
+         * there was met for each path, not once for each node or relationship.
+         */
+        fun anewUnmapped(patterns: List<Pattern>, where: Expression?, name: () -> String): Pair<List<Pattern>, Expression?>? {
+            if (patterns.lastOrNull()?.shortest != null) return null
+            val tests = mutableListOf<Expression>()
+            fun unmapped(variable: String?, properties: Expression?): Pair<String?, Expression?>? {
+                val entries = (properties as? Expression.MapLiteral)?.entries ?: return null
+                val (anew, kept) = entries.partition { (_, value) -> holdsAnew(value) }
+                if (anew.isEmpty()) return null
+                val named = variable ?: name()
+                anew.forEach { (key, value) -> tests += Expression.Binary(Expression.Binary.Operator.EQUALS, Expression.Property(Expression.Variable(named), key), value) }
+                return named to kept.ifEmpty { null }?.let(Expression::MapLiteral)
+            }
+            val unmapped = patterns.map { pattern ->
+                if (pattern.shortest != null) return@map pattern
+                pattern.copy(
+                    nodes = pattern.nodes.map { node -> unmapped(node.variable, node.properties)?.let { (v, p) -> node.copy(variable = v, properties = p) } ?: node },
+                    relationships = pattern.relationships.map { relationship ->
+                        if (relationship.range != null || relationship.group != null) relationship
+                        else unmapped(relationship.variable, relationship.properties)?.let { (v, p) -> relationship.copy(variable = v, properties = p) } ?: relationship
+                    },
+                )
+            }
+            if (tests.isEmpty()) return null
+            return unmapped to (tests + listOfNotNull(where)).reduce { a, b -> Expression.Binary(Expression.Binary.Operator.AND, a, b) }
         }
 
         /** Whether a clause of [query], or of a query it calls, holds a call of randomUUID() ([holdsAnew]) in its expressions. */
@@ -13597,7 +13679,7 @@ abstract class SqlCypherCompiler(
                 is Clause.With -> projected(clause.projection) || clause.where?.let(::holdsAnew) == true
                 is Clause.Return -> projected(clause.projection)
                 is Clause.Unwind -> holdsAnew(clause.list)
-                is Clause.Match -> clause.where?.let(::holdsAnew) == true
+                is Clause.Match -> clause.patterns.any(::holdsAnew) || clause.where?.let(::holdsAnew) == true
                 is Clause.Call -> holdsAnew(clause.query)
                 else -> false
             }
@@ -13616,9 +13698,10 @@ abstract class SqlCypherCompiler(
          * `EXISTS { … }` that holds one reads [seed] too, its query first, in an `UNWIND` of its own, a pattern's `EXISTS { … }`
          * read as `EXISTS { MATCH … }`: worked out once by each store otherwise, it gave every row the same answer (drivine-cypher-spec#797).
          */
-        fun seeded(expression: Expression, seed: String, made: Set<String>, inBody: Boolean = false, own: List<String> = emptyList()): Expression = replaced(expression) { e ->
-            fun body(part: Expression, variable: String) = seeded(part, seed, made, inBody = true, own = own + variable)
-            fun same(part: Expression) = seeded(part, seed, made, inBody, own)
+        fun seeded(expression: Expression, seed: String, made: Set<String>, inBody: Boolean = false, own: List<String> = emptyList(), placed: Set<String> = emptySet()): Expression = replaced(expression) { e ->
+            fun body(part: Expression, variable: String, place: Boolean = false) =
+                seeded(part, seed, made, inBody = true, own = own + variable, placed = if (place) placed + variable else placed - variable)
+            fun same(part: Expression) = seeded(part, seed, made, inBody, own, placed)
             when {
                 isSeeded(e, made) -> e
                 inBody && isAnew(e) -> {
@@ -13627,28 +13710,30 @@ abstract class SqlCypherCompiler(
                     Expression.Case(null, listOf(condition to Expression.Literal(null)), e)
                 }
                 e is Expression.ListComprehension ->
-                    e.copy(list = same(e.list), where = e.where?.let { body(it, e.variable) }, projection = e.projection?.let { body(it, e.variable) })
-                e is Expression.Quantifier -> e.copy(list = same(e.list), where = e.where?.let { body(it, e.variable) })
+                    e.copy(list = same(e.list), where = e.where?.let { body(it, e.variable, place = true) }, projection = e.projection?.let { body(it, e.variable, place = true) })
+                e is Expression.Quantifier -> e.copy(list = same(e.list), where = e.where?.let { body(it, e.variable, place = true) })
                 e is Expression.Reduce -> e.copy(initial = same(e.initial), list = same(e.list), expression = body(e.expression, e.variable))
                 // Named only where its body holds one, so a statement without randomUUID() is compiled as it was.
                 e is Expression.PatternComprehension && listOfNotNull(e.where, e.projection).any(::holdsAnew) -> {
                     val path = e.pattern.variable ?: "$seed path${own.size}"
                     e.copy(pattern = e.pattern.copy(variable = path), where = e.where?.let { body(it, path) }, projection = body(e.projection, path))
                 }
-                // A pattern's `EXISTS { (x) WHERE … }` is `EXISTS { MATCH (x) WHERE … }`, as the parser reads a pattern's
-                // `COUNT { … }`, and is seeded as that is: with its condition alone seeded as a body, Oracle at times worked the
+                // A pattern's `EXISTS { (x) WHERE … }`, or one whose pattern's map holds one, is `EXISTS { MATCH (x) WHERE … }`, as
+                // the parser reads a pattern's `COUNT { … }`, and is seeded as that is: with its condition alone seeded as a body, Oracle at times worked the
                 // pattern's subquery out once for every row, the seed read only in a CASE in its condition.
-                e is Expression.Exists && e.where?.let(::holdsAnew) == true ->
+                e is Expression.Exists && holdsAnew(e) ->
                     same(Expression.Subquery(Expression.Subquery.Kind.EXISTS, Query(listOf(Clause.Match(false, e.patterns, e.where)))))
                 // A subquery's query unwinds the seed, and whether each item's variable is null, to a row of its own before its
                 // clauses, as a `CALL { … }`'s does (`anewCall`): read once, it gives the query the one row it had. Whether it is
-                // null, as a body reads it: a pattern comprehension's path is no value a list may hold.
+                // null, as a body reads it: a pattern comprehension's path is no value a list may hold. A comprehension's or a
+                // quantifier's item by its place in the list ([placeOf]): Oracle keeps a subquery's answer for the values it reads,
+                // and gave equal items one (drivine-cypher-spec#807).
                 e is Expression.Subquery && holdsAnew(e.query) -> {
                     fun first(clauses: List<Clause>) = clauses.firstOrNull() as? Clause.Unwind
                     if (first(e.query.clauses)?.variable?.removeSuffix(" row") in made) e
                     else {
                         val row = "$seed row"
-                        val read = (listOf<Expression>(Expression.Variable(seed)) + own.map { Expression.Unary(Expression.Unary.Operator.IS_NULL, Expression.Variable(it)) })
+                        val read = (listOf<Expression>(Expression.Variable(seed)) + own.map { if (it in placed) Expression.Variable(placeOf(it)) else Expression.Unary(Expression.Unary.Operator.IS_NULL, Expression.Variable(it)) })
                             .let { if (it.size == 1) it.single() else Expression.ListLiteral(it) }
                         fun unwound(clauses: List<Clause>) = listOf(Clause.Unwind(Expression.ListLiteral(listOf(read)), row)) + clauses
                         e.copy(query = Query(unwound(e.query.clauses), e.query.unions.map { it.copy(clauses = unwound(it.clauses)) }))

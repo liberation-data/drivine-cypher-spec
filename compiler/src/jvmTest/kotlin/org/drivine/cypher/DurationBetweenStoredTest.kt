@@ -67,7 +67,8 @@ class DurationBetweenStoredTest {
         listOf(PostgresCypherCompiler("g").apply { inlineTemporalArithmetic = true }, OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
             val one = compiler.compile("MATCH (n:T) RETURN duration.between(n.a, n.b) AS r", emptyMap()).sql.length
             val two = compiler.compile("MATCH (n:T) RETURN [duration.between(n.a, n.b), duration.between(n.b, n.a)] AS r", emptyMap()).sql.length
-            assertTrue(one < 60_000, "${compiler::class.simpleName}: $one characters")
+            // 61,000: since #779 Oracle reads each field of a moment that may be before 1600 moved into 2000 to 2399, about 60,500.
+            assertTrue(one < 61_000, "${compiler::class.simpleName}: $one characters")
             assertTrue(two < 3 * one, "${compiler::class.simpleName}: $one, then $two characters")
         }
     }

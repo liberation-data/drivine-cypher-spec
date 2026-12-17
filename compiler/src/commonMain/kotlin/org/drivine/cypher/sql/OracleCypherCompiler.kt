@@ -33,8 +33,8 @@ import org.drivine.cypher.store.schema.SqlText
  * @param nullsEqualStored whether two values that may hold a null, and two lists or maps JSON finds equal where either holds
  * a double, are compared by the function the store keeps beside the graph's tables, [nullsEqualName]: see [nullsEqual] and
  * [containersEqual].
- * @param eraStored whether a text or a timestamp whose year may be BC is renumbered by the functions the store keeps beside
- * the graph's tables, [eraName] and [eraDateName]: see [OracleTemporalSql.era].
+ * @param eraStored whether a text whose year may be before 1600 is read through the function the store keeps beside the
+ * graph's tables, [eraName], which refuses a nanosecond past the microsecond: see `OracleTemporalSql.gregorian`.
  * @param temporalArithmeticStored whether `+`, `-`, `*` and `/` of a temporal value read from the store are worked out by the
  * function the store keeps beside the graph's tables, [TemporalArithmeticFunction.name]: where it is not, they fail by name
  * as the statement runs (drivine4j#418).
@@ -157,12 +157,19 @@ class OracleCypherCompiler(
         private set
 
     /**
-     * Whether the statement compiled calls [eraName]'s or [eraDateName]'s function, which a store made by an earlier
-     * version, or by a user who may not make a function, does not have: compiled again with `eraStored = false`, it calls
-     * neither, and renumbers a year BC inline, as it gives the same rows but takes Oracle longer to plan.
+     * Whether the statement compiled calls [eraName]'s function, which a store made by an earlier version, or by a user who
+     * may not make a function, does not have: compiled again with `eraStored = false`, it calls none, and its text past the
+     * microsecond is tested inline, as it gives the same rows but takes Oracle longer to plan.
      */
     var callsStoredEra = false
         private set
+
+    /**
+     * How many timestamps the statements compiled read by the days Oracle counts from 2000, neither from 1600 on nor worked
+     * out moved into 2000 to 2399: a test holds a statement that may work out a year about 1 BC to none (#779). See
+     * `OracleTemporalSql.cycled`.
+     */
+    internal val unmovedReads get() = temporalSql.unmovedReads
 
     /** The function the store keeps that works out temporal arithmetic of a value read from it, where it keeps one: see [storedArithmetic]. */
     private val storedTemporalArithmetic = if (temporalArithmeticStored) TemporalArithmeticFunction.name(graph) else null
@@ -3258,7 +3265,7 @@ class OracleCypherCompiler(
             "FROM (SELECT LEVEL n FROM DUAL CONNECT BY LEVEL <= GREATEST($count, 1)) r WHERE r.n <= $count)"
     }
 
-    override val temporalSql = OracleTemporalSql(sharedList, { procedural }, if (eraStored) graph else null, { callsStoredEra = true }) {
+    override val temporalSql = OracleTemporalSql(sharedList, { procedural }, if (eraStored) graph else null, { callsStoredEra = true }, boundList) {
         if (procedural || folding) null else TEMPORAL_KEY
     }
 
@@ -4582,9 +4589,9 @@ class OracleCypherCompiler(
          * that year, with no year 0: the year `0000` (1 BC) as `-0001`, and `-0044` (45 BC) as `-0045`. A text whose fraction of
          * a second goes past the microsecond, which Oracle's timestamp would drop, it refuses, raising -20421 with
          * [Temporals.SUB_MICRO] and the text (drivine4j#421). Any other text, and null, it gives as it is. A text whose first character's code is below [TemporalSql.BC_BELOW] starts with `-` or `0`,
-         * as one with a year BC does. See `OracleTemporalSql.era`, which calls it where the store keeps it: the text is
-         * written once, where the test and the regular expression it stands for wrote it four times, and Oracle's hard parse
-         * of a statement grows with each copy (drivine#572).
+         * as one with a year BC does. See `OracleTemporalSql.gregorian`, which reads a text through it where the store keeps
+         * it, for its test of the fraction, and writes the year it gives over with the Gregorian one's (#779): the text is
+         * written once, where the test wrote it twice, and Oracle's hard parse of a statement grows with each copy (drivine#572).
          *
          * The store's copy is part of the store layout the three libraries share (see AGENTS.md), as [nullsEqualFunction]'s
          * is: it is `CREATE OR REPLACE ` and this text with [name] as [eraName] gives it, the graph's name as written and then
@@ -4609,8 +4616,9 @@ class OracleCypherCompiler(
         /**
          * The function [name], which gives the text `t` that `LTRIM(TO_CHAR(…, 'SYYYY-MM-DD…'))` writes of a timestamp,
          * its year numbered as ISO 8601 numbers it where it is BC: Oracle's `-0001` (1 BC) as `0000`, and `-0045` (45 BC) as
-         * `-0044`. Any other text, and null, it gives as it is. See `OracleTemporalSql.date`, which calls it where the store
-         * keeps it: the timestamp is written once, where the test and the regular expression it stands for wrote it three times.
+         * `-0044`. Any other text, and null, it gives as it is. A statement compiled now calls it no more: `OracleTemporalSql.date`
+         * writes a date of its Gregorian year, read off a timestamp moved past 1600, and reads no year BC of Oracle's (#779). The
+         * store keeps it still, for a library's earlier version.
          *
          * The store's copy is part of the store layout the three libraries share (see AGENTS.md), as [nullsEqualFunction]'s
          * is: it is `CREATE OR REPLACE ` and this text with [name] as [eraDateName] gives it, the graph's name as written and
