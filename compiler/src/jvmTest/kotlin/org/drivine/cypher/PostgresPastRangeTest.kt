@@ -27,7 +27,9 @@ class PostgresPastRangeTest {
             "UNWIND [1e308] AS x RETURN x * 10 / 10", "UNWIND [1e-200] AS x RETURN x * x = 0.0", "UNWIND [1e308] AS x RETURN sum(x * 10)",
             "UNWIND [1e308] AS x WITH x * 10 AS y RETURN y", "MATCH (n) RETURN abs(n.a * n.b)", "MATCH (n) WHERE n.a * 2.0 > 1.0 RETURN n",
             "UNWIND [2] AS x RETURN x ^ 2000 + 1", "RETURN \$a * \$b / \$c", "RETURN -(1e308 * 10) + 1",
-            "UNWIND [1e308] AS x RETURN [x * 10][0] / 10", "UNWIND [1e308] AS x WITH [x * 10] AS l RETURN l",
+            "UNWIND [1e308] AS x RETURN [x * 10][0] / 10", "UNWIND [1e308, 1.5e308] AS x RETURN DISTINCT x * 10",
+            "UNWIND [1e308, 1.5e308] AS x RETURN x * 10 AS k, count(*) AS c", "UNWIND [1e308] AS x WITH DISTINCT x * 10 AS y RETURN count(*)",
+            "MATCH (n) RETURN n.name ORDER BY n.a * 10, n.name", "UNWIND [1e308] AS x RETURN DISTINCT [x * 10]", "UNWIND [1e308] AS x WITH [x * 10] AS l RETURN l",
             "UNWIND [1e308] AS x UNWIND [x * 10] AS y RETURN y / 10", "MATCH (n) UNWIND [n.a * 10] AS y RETURN y / 10",
         ).forEach { cypher ->
             assertTrue(compiled(cypher, mapOf("a" to 1e200, "b" to 1e200, "c" to 1e300)).nonFinite, cypher)
@@ -64,7 +66,8 @@ class PostgresPastRangeTest {
             "RETURN 1e300 % 1e-300", "MATCH (n) RETURN n.a + 1", "MATCH (n) RETURN [n.a * 2.0, toString(n.b)]",
             "MATCH (c) RETURN (c.day + duration('P1D')) + duration('P1D')", "MATCH (c) RETURN (c.s + 'a') + 'b'",
             "MATCH (c) RETURN (randomUUID() + c.s) + 'x'", "MATCH (n) RETURN max(n.t) + ': ' + max(n.f) + ' ' + max(n.l)",
-            "MATCH (n) RETURN toString(count(*) * 10 + 1)", "MATCH (c) RETURN (c.day + \$d) + \$d", "MATCH (c) RETURN (c.s + \$t) + \$t",
+            "MATCH (n) RETURN toString(count(*) * 10 + 1)", "MATCH (n) RETURN n.a AS k, count(*) AS c ORDER BY n.a + count(*)",
+            "MATCH (n) RETURN (n.a % 2.0) % 3.0", "MATCH (b) RETURN COUNT { MATCH (x) } * datetime(b.at).minute + 1", "MATCH (c) RETURN (c.day + \$d) + \$d", "MATCH (c) RETURN (c.s + \$t) + \$t",
         ).forEach { cypher ->
             assertFalse(compiled(cypher, mapOf("i" to 2L, "j" to 3L, "d" to TemporalValue(Temporal.DURATION, "P1D"), "t" to "x")).nonFinite, cypher)
         }
@@ -91,13 +94,16 @@ class PostgresPastRangeTest {
     }
 
     @Test
-    fun `a value made anew is made once, where the statement reads NaN and the infinities`() {
+    fun `a statement that makes a value anew compiles as before, each value made once for each row`() {
+        // Compiled so, a value made anew was read twice, two UUIDs; bound once, in a subquery that reads no row, Postgres made it
+        // once for the statement: a reduce of 200 coin flips was 0 or 200.
         listOf(
-            "MATCH (a:A) RETURN randomUUID() AS u, \$n AS n" to Regex("""gen_random_uuid\("""),
             "UNWIND [1.0] AS x RETURN toString(rand() * x * 2)" to Regex("""\brandom\("""),
+            "RETURN reduce(s = 0.5, x IN range(1, 200) | s + CASE WHEN rand() < 0.5 THEN 1.5 ELSE 0.5 END)" to Regex("""\brandom\("""),
+            "UNWIND [1e308] AS x RETURN randomUUID() AS u, x * 10 / 10 AS y" to Regex("""gen_random_uuid\("""),
         ).forEach { (cypher, call) ->
-            val compiled = compiled(cypher, mapOf("n" to Double.NaN))
-            assertTrue(compiled.nonFinite, cypher)
+            val compiled = compiled(cypher)
+            assertFalse(compiled.nonFinite, cypher)
             assertEquals(1, call.findAll(compiled.sql).count(), "$cypher:\n${compiled.sql}")
         }
     }

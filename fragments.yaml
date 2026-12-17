@@ -509,7 +509,7 @@ table:
     - form: "abs(n.age - 50) < $a"
       parameters: {"a": 20}
       rows: [["p1", "p3"], ["p2"], ["p1", "p3", "p5"], ["p1", "p3"]]
-      digests: {"postgres": ["b6b51b591abeee6e", "7f23573cf7fd6991", "5e6e4b944ea95a0e", "b406cbd80601d35d"], "oracle": ["f07e001799bd0b92", "acba404b1907c04c", "d784d95e3e9f49e3", "e8b80a4f3dc60d1b"], "sqlite": ["caf3a658942bb32d", "dce0bd747e0e1b9a", "1d8f93906b1bfbad", "5dc89cd7a63ab74f"]}
+      digests: {"postgres": ["3e01e45784c4650f", "ae4448d3889e6f31", "522f9128011fcfee", "8419581e874b0d44"], "oracle": ["f07e001799bd0b92", "acba404b1907c04c", "d784d95e3e9f49e3", "e8b80a4f3dc60d1b"], "sqlite": ["caf3a658942bb32d", "dce0bd747e0e1b9a", "1d8f93906b1bfbad", "5dc89cd7a63ab74f"]}
     - form: "toString(n.age) = $s"
       parameters: {"s": "36"}
       rows: [["p1"], ["p2", "p3"], ["p1", "p5"], ["p1"]]

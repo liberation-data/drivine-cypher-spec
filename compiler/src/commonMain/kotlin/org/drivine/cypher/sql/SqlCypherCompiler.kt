@@ -13936,14 +13936,20 @@ abstract class SqlCypherCompiler(
          * Whether [query], with its parameters' values [parameters], reads again a float it works out by `+`, `-`, `*`, `/`, `%` or
          * `^`, which may be past a double's range, or within its least, where a double is an infinity or 0.0 (#809): one that
          * another expression takes, as `x * 10 / 10` and `x * x = 0.0` do, or a projection binds to a name, as `WITH x * 10 AS y`
-         * does, or `UNWIND` of a list written that holds one, as `UNWIND [x * 10] AS y` does. Not where it is written straight
-         * out, as `RETURN x * 10` and `RETURN [x * 10]` are, whose value the rows give back as the double it is.
+         * does, or `UNWIND` of a list written that holds one, as `UNWIND [x * 10] AS y` does; or one Postgres compares, an item
+         * of a projection that is DISTINCT or aggregates, or an order term. Not where it is written straight out, as `RETURN x * 10`
+         * and `RETURN [x * 10]` are, whose value the rows give back as the double it is.
          * A value may be a float unless its form says it is an integer, or no number: an integer literal or parameter, a function
          * whose value is one ([INTEGER_FUNCTIONS]), arithmetic of such values but `^`, or a variable bound only to such values, as
          * [worksOutNaN] reads them. Anywhere in it, as [textsIn] reads it through.
          */
         fun worksOutPastRange(query: Query, parameters: Map<String, Any?>): Boolean {
             fun given(expression: Expression) = givenValue(expression, parameters)
+            // Not where it makes a value anew: compiled so, `scalar` reads its value twice, two UUIDs, and bound once, in a
+            // subquery that reads no row, Postgres makes it once for the statement, not once for each row.
+            var anew = false
+            Texts(mutableSetOf()) { expression -> anew = anew || isAnew(expression) }.query(query)
+            if (anew) return false
             val bindings = mutableMapOf<String, MutableList<Pair<Expression, Boolean>>>()
             Texts(mutableSetOf(), bind = { name, value, items -> bindings.getOrPut(name) { mutableListOf() } += value to items }).query(query)
             val floatNames = mutableSetOf<String>()
@@ -13970,6 +13976,8 @@ abstract class SqlCypherCompiler(
                     is Expression.Binary -> arithmetic(expression) && !noNumber(expression.left) && !noNumber(expression.right) &&
                         (expression.operator == Operator.POWER || float(expression.left) || float(expression.right))
                     is Expression.Function -> !noNumber(expression) && expression.name.lowercase() !in INTEGER_FUNCTIONS
+                    // A field of a temporal value made here, as `datetime(b.at).minute` is, is an integer.
+                    is Expression.Property -> !(expression.subject is Expression.Function && noNumber(expression.subject))
                     is Expression.Variable -> expression.name !in bindings || expression.name in floatNames
                     // A count, or a truth value, as `COUNT { … }`, `EXISTS { … }` and a label test give, is no float.
                     is Expression.ListLiteral, is Expression.MapLiteral, is Expression.MapProjection, is Expression.ListComprehension,
@@ -14002,13 +14010,27 @@ abstract class SqlCypherCompiler(
             } while (floatNames.size != before)
             // A list or a map written holds what it holds as it is: it is read where it is.
             fun written(expression: Expression) = expression is Expression.ListLiteral || expression is Expression.MapLiteral
-            fun worked(expression: Expression): Boolean =
-                (arithmetic(expression) && float(expression)) || (written(expression) && children(expression).any(::worked))
+            // Worked out past a double's range, or within its least: a product, a quotient or a power that may be a float, and a
+            // sum or a difference only of two that may be, as an integer added to a double leaves it within it; never a remainder,
+            // which is no greater than the number taken.
+            fun pastRange(expression: Expression) = expression is Expression.Binary && float(expression) && when (expression.operator) {
+                Operator.ADD, Operator.SUBTRACT -> float(expression.left) && float(expression.right)
+                Operator.MODULO -> false
+                else -> true
+            }
+            fun worked(expression: Expression): Boolean = pastRange(expression) || (written(expression) && children(expression).any(::worked))
             // A name bound to such a float, and read: a projection's name read past it, or an `UNWIND`'s of a list written that
             // holds one.
             val worksOut = bindings.filterValues { bound -> bound.any { (value, _) -> worked(value) } }.keys
             var found = false
-            Texts(mutableSetOf()) { expression ->
+            // An item compared with the others, by DISTINCT or as a grouping key beside an aggregate, and an order term, are
+            // read again too, as Postgres compares them as it groups and sorts: 1e309 and 1.5e309 are two values, two infinities one.
+            fun compared(projection: Projection): Boolean {
+                val grouped = projection.items.any { contains(it.expression, ::isAggregate) }
+                val keys = projection.items.filter { projection.distinct || (grouped && !contains(it.expression, ::isAggregate)) }
+                return keys.any { worked(it.expression) } || projection.orderBy.any { worked(it.expression) }
+            }
+            Texts(mutableSetOf(), projected = { found = found || compared(it) }) { expression ->
                 found = found || (!written(expression) && children(expression).any(::worked)) || (expression is Expression.Variable && expression.name in worksOut)
             }.query(query)
             return found
@@ -14181,6 +14203,7 @@ abstract class SqlCypherCompiler(
             val texts: MutableSet<String>,
             val bind: (String, Expression, Boolean) -> Unit = { _, _, _ -> },
             val patterned: (Pattern) -> Unit = {},
+            val projected: (Projection) -> Unit = {},
             // Last, as a statement's reads are given as a trailing lambda.
             val read: (Expression) -> Unit = {},
         ) {
@@ -14237,6 +14260,7 @@ abstract class SqlCypherCompiler(
             }
 
             fun projection(projection: Projection) {
+                projected(projection)
                 projection.items.forEach { expression(it.expression); text(it.name); bind(it.name, it.expression, false) }
                 projection.orderBy.forEach { expression(it.expression) }
                 expression(projection.skip)

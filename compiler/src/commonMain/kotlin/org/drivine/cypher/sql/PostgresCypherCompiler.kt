@@ -78,17 +78,12 @@ class PostgresCypherCompiler(
 
     /**
      * Where the statement is given NaN or an infinity, a `numeric` or a `double precision` that is one, which `to_jsonb` writes as
-     * a text, `"NaN"`, as the number that stands for it: see the class. A value that makes one anew, a UUID or `random()`'s, is
-     * read once, bound where values are bound here at all, as it is read twice: else it was made twice, two UUIDs (#809).
+     * a text, `"NaN"`, as the number that stands for it: see the class.
      */
-    override fun scalar(sql: String): String {
-        if (!nonFinite) return "to_jsonb($sql)"
-        val body: (List<String>) -> String = { (s) ->
-            "CASE WHEN pg_typeof($s) IN ('numeric'::regtype, 'double precision'::regtype) AND jsonb_typeof(to_jsonb($s)) = 'string' " +
-                "THEN CASE to_jsonb($s) #>> '{}' WHEN 'NaN' THEN $NOT_A_NUMBER_JSON WHEN 'Infinity' THEN $INFINITY_JSON ELSE $NEGATIVE_INFINITY_JSON END " +
-                "ELSE to_jsonb($s) END"
-        }
-        return if (MAKES_ANEW.containsMatchIn(sql) && bindsHere) sharedBound(sql, body = body) else shared(sql, body = body)
+    override fun scalar(sql: String) = if (!nonFinite) "to_jsonb($sql)" else shared(sql) { (s) ->
+        "CASE WHEN pg_typeof($s) IN ('numeric'::regtype, 'double precision'::regtype) AND jsonb_typeof(to_jsonb($s)) = 'string' " +
+            "THEN CASE to_jsonb($s) #>> '{}' WHEN 'NaN' THEN $NOT_A_NUMBER_JSON WHEN 'Infinity' THEN $INFINITY_JSON ELSE $NEGATIVE_INFINITY_JSON END " +
+            "ELSE to_jsonb($s) END"
     }
 
     override fun typeOf(json: String) = "jsonb_typeof($json)"
@@ -1748,9 +1743,6 @@ class PostgresCypherCompiler(
          */
         private const val DOUBLE_LEAST = "1e-307"
         private const val DOUBLE_MOST = "1e308"
-
-        /** A call that makes a value anew each time it is made: see [scalar]. */
-        private val MAKES_ANEW = Regex("""\b(gen_random_uuid|random)\(""")
 
         /**
          * The least magnitude past the greatest double, to 17 digits, just within 2^1024 − 2^970, from which Java rounds to an

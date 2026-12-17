@@ -8583,6 +8583,17 @@ cases:
         except: [oracle]
         cypher: "UNWIND [2.0] AS x RETURN x ^ 2000 / x"
         rows: [{$float: Infinity}]
+      - note: "Compared as an item of a DISTINCT, a grouping key or an order term, two floats past a double's range are one infinity, and two within its least one 0.0."
+        cypher: "UNWIND [1e308, 1.5e308] AS x RETURN DISTINCT x * 10"
+        rows: [{$float: Infinity}]
+      - cypher: "UNWIND [1e308, 1.5e308] AS x RETURN x * 10 AS k, count(*) AS c"
+        rows: [[{$float: Infinity}, 2]]
+      - cypher: "UNWIND [1e308, 1.5e308] AS x WITH DISTINCT x * 10 AS y RETURN count(*)"
+        rows: [1]
+      - cypher: "UNWIND [{a: 1.5e308, n: 'a'}, {a: 1e308, n: 'b'}] AS m RETURN m.n ORDER BY m.a * 10, m.n"
+        rows: ["a", "b"]
+      - cypher: "UNWIND [1e-200, 2e-200] AS x RETURN DISTINCT x * x"
+        rows: [0.0]
 
   - name: "Remainder of floats"
     description: "% of two integers is an integer, and where either side is a float, a float, whole or not, as Java's % of doubles gives it: 64.0 % 8.0 is 0.0, not 0 (drivine4j#427)."
