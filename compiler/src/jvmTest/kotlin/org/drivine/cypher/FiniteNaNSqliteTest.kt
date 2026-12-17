@@ -62,6 +62,8 @@ class FiniteNaNSqliteTest {
         assertTrue(compiled.nonFinite)
         assertTrue("'null') IS NULL THEN $nan ELSE NULLIF(json_quote((power(" in compiled.sql, compiled.sql)
         assertEquals("[$nan]".replace("'", ""), SqliteStore().use { it.run(cypher) })
+        // Null where an operand is null, as Neo4j gives it: only the power of two numbers is NaN.
+        assertEquals("[${nan.replace("'", "")}, null]", SqliteStore().use { it.run("UNWIND [-2.0, null] AS x RETURN x ^ 0.5") })
         assertFalse(PostgresCypherCompiler("g").compile(cypher).nonFinite)
         assertFalse(OracleCypherCompiler("g").compile(cypher).nonFinite)
     }
@@ -91,10 +93,23 @@ class FiniteNaNSqliteTest {
             "UNWIND [1, 2] AS x RETURN x * 2 - x * 3", "UNWIND range(1, 3) AS x RETURN x * x - x * x", "UNWIND \$i AS x RETURN x + x - (x + x)",
             "RETURN 1e300 * 10 - 1e300 * 10", "UNWIND [1, 2] AS x WITH x * 2 AS y RETURN y - y", "RETURN reduce(t = 0, x IN [1, 2] | t * x) - 1",
             "MATCH (n:A) RETURN size(n.l) * 2 - size(n.k) * 2", "MATCH (n:A) WITH count(n) AS c RETURN c * 2 - c * 2",
+            "UNWIND [x IN [1, 2] | x * 2] AS y RETURN y * 3 - y * 3",
         ).forEach { cypher ->
             val compiled = sqlite(cypher, mapOf("w" to 2L, "i" to listOf(1L, 2L)))
             assertFalse(compiled.nonFinite, cypher)
             assertFalse("'\$.\"\$numberDouble\"')" in compiled.sql, "$cypher: ${compiled.sql}")
+        }
+    }
+
+    @Test
+    fun `a statement that writes finite values it may take for an infinity stores them, refused only where it works NaN out`() {
+        SqliteStore().use { store ->
+            val written = "UNWIND [1.5, 2.5] AS x WITH x * 2 AS y CREATE (n:CyWrite {v: y - y, w: [y * 3, y + y], r: y ^ 0.5}) RETURN n.v"
+            assertTrue(sqlite(written).nonFinite)
+            assertEquals(listOf("0.0", "0.0"), store.rows(written))
+            store.rows("CREATE (:CyStored {x: 1.5})")
+            assertEquals(listOf("0.75"), store.rows("MATCH (s:CyStored) SET s.y = s.x * s.x - s.x RETURN s.y"))
+            assertTrue(store.run("UNWIND [1e308] AS x CREATE (n:CyWrite {v: x * 10 - x * 10})").startsWith("fails"))
         }
     }
 }

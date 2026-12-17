@@ -14059,7 +14059,7 @@ abstract class SqlCypherCompiler(
             fun signed(expression: Expression): Double? =
                 if (expression is Expression.Unary && expression.operator == Expression.Unary.Operator.NEGATE) signed(expression.operand)?.let { -it }
                 else (given(expression) as? Number)?.toDouble()
-            // The names bound only to integers, which `+`, `-` and `*` take past a long's range to a failure, never to an infinity: each
+            // The names bound only to integers, which Neo4j's `+`, `-` and `*` take past a long's range to a failure, never to an infinity: each
             // bound name to start with, less each bound to a value that may be no integer, until no more are.
             val wholeNames = bindings.keys.toMutableSet()
             fun whole(expression: Expression): Boolean = when (expression) {
