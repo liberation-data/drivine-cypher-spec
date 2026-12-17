@@ -416,11 +416,16 @@ class OracleGregorianCalendarTest {
             "MATCH (n:CyTemporal) WHERE n.at > datetime() - duration('P7D') RETURN n.at", "RETURN toString(date() - duration('P30D'))",
             "RETURN toString(localdatetime() + duration('PT1H'))", "RETURN toString(datetime() - duration('P146096D'))",
             "RETURN toString(datetime() - duration('P7DT36H'))", "RETURN toString(datetime() - duration('P7D') - duration('PT36H'))", "RETURN (datetime() - duration('P7D')).week",
+            // A time below 0 taken off, of a duration whose days are above it, takes the clock later.
+            "RETURN toString(datetime() - duration('P146096DT-48H'))",
         )) for (eraStored in listOf(true, false)) assertTrue(native(oracle(cypher, eraStored)), cypher)
         // One that may take it before 1600 is moved: 400 years of days or of months, or a duration not written.
         for (cypher in listOf(
             "RETURN toString(datetime() - duration('P146097D'))", "RETURN toString(datetime() - duration('P146096D') - duration('P1D'))",
             "RETURN toString(datetime() - duration('P400Y'))", "RETURN toString(datetime() - duration({days: \$n}))",
+            // A second or a nanosecond past those days, the nanosecond carried beside the timestamp, or months of either sign.
+            "RETURN toString(datetime() - duration('P146096DT1S'))", "RETURN toString(datetime() - duration('P146096DT0.000000001S'))",
+            "RETURN toString(datetime() - duration('P-1M1D'))",
         )) assertFalse(native(oracle(cypher, parameters = mapOf("n" to 7))), cypher)
     }
 
