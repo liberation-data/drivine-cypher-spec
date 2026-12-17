@@ -519,6 +519,13 @@ abstract class SqlCypherCompiler(
     protected open fun nonFiniteWorkedOut(writes: Boolean) = false
 
     /**
+     * Whether a statement given no NaN or infinity is compiled as one given one ([nonFinite]) where a float it works out is read
+     * again ([worksOutPastRange]), as one past a double's range is an infinity, and one within its least 0.0, to what reads it
+     * (#809). By default not: a store whose floats are doubles works them out as Neo4j does. Only where [nonFiniteWorkedOut].
+     */
+    protected open val pastRangeWorkedOut = false
+
+    /**
      * Whether a float written divided or taken % by an integer written is worked out as by a float, as Neo4j's planner does
      * (`divisor`): where the statement is compiled as one given NaN or an infinity ([nonFinite]). A store whose floats hold
      * them, which compiles none so, does it wherever the statement may work one out ([nanWorkedOut]).
@@ -605,8 +612,9 @@ abstract class SqlCypherCompiler(
         FragmentForms.check(item.expression, cypher, variables.keys)
         // As a statement that reads sets them, so the fragment is written as that statement's WHERE or ORDER BY would be.
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
-        nonFinite = given || (nonFiniteWorkedOut(false) && (worksOutNonFinite(query, parameters) || (infinitiesStored && worksOutNaN(query, parameters))))
-        nanWorkedOut = given || worksOutNonFinite(query, parameters) || worksOutNaN(query, parameters)
+        val pastRange = pastRangeWorkedOut && worksOutPastRange(query, parameters)
+        nonFinite = given || (nonFiniteWorkedOut(false) && (worksOutNonFinite(query, parameters) || pastRange || (infinitiesStored && worksOutNaN(query, parameters))))
+        nanWorkedOut = given || worksOutNonFinite(query, parameters) || pastRange || worksOutNaN(query, parameters)
         idsAtMost(mostIds(query))
         carriedKeys.clear()
         // A library names each fragment's parameters apart, and a bound literal's name is the compiler's own.
@@ -710,8 +718,9 @@ abstract class SqlCypherCompiler(
         Aggregates(::isAggregate, ::children, ::isAnew).check(query)
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
         val writes = query.unions.isEmpty() && query.clauses.any(::writes)
-        nonFinite = given || (nonFiniteWorkedOut(writes) && (worksOutNonFinite(query, parameters) || (infinitiesStored && worksOutNaN(query, parameters))))
-        nanWorkedOut = given || worksOutNonFinite(query, parameters) || worksOutNaN(query, parameters)
+        val pastRange = pastRangeWorkedOut && worksOutPastRange(query, parameters)
+        nonFinite = given || (nonFiniteWorkedOut(writes) && (worksOutNonFinite(query, parameters) || pastRange || (infinitiesStored && worksOutNaN(query, parameters))))
+        nanWorkedOut = given || worksOutNonFinite(query, parameters) || pastRange || worksOutNaN(query, parameters)
         idsAtMost(mostIds(query))
         carriedKeys.clear()
         // Each statement starts out of a procedure: a compiler reused after a statement that writes compiled the next that
@@ -13529,6 +13538,9 @@ abstract class SqlCypherCompiler(
         val NAN_OF_INFINITY = NonFiniteResults.OF.filterValues { it.infinity.isNaN() || it.negativeInfinity.isNaN() }.keys
 
         /** The functions whose value, null aside, is no number: a text, a list or a temporal value. See [worksOutNaN]. */
+        /** The functions that make a temporal value, each with its own, as `date.truncate`: see [worksOutPastRange]. */
+        private val TEMPORAL_KINDS = setOf("date", "datetime", "localdatetime", "time", "localtime", "duration")
+
         val NO_NUMBER_FUNCTIONS = TEXT_FUNCTIONS + setOf("collect", "keys", "labels", "nodes", "relationships", "range", "split")
 
         /** The functions whose value holds a null in a list or a map only where an argument does: see [Value.Json.flat]. */
@@ -13916,6 +13928,85 @@ abstract class SqlCypherCompiler(
                     expression is Expression.Function && expression.name.lowercase() == "tofloat" -> expression.arguments.any { !number(it) }
                     else -> false
                 }
+            }.query(query)
+            return found
+        }
+
+        /**
+         * Whether [query], with its parameters' values [parameters], reads again a float it works out by `+`, `-`, `*`, `/`, `%` or
+         * `^`, which may be past a double's range, or within its least, where a double is an infinity or 0.0 (#809): one that
+         * another expression takes, as `x * 10 / 10` and `x * x = 0.0` do, or a projection binds to a name, as `WITH x * 10 AS y`
+         * does. Not where it is written straight out, as `RETURN x * 10` and `RETURN [x * 10]` are, whose value the rows give back as the
+         * double it is.
+         * A value may be a float unless its form says it is an integer, or no number: an integer literal or parameter, a function
+         * whose value is one ([INTEGER_FUNCTIONS]), arithmetic of such values but `^`, or a variable bound only to such values, as
+         * [worksOutNaN] reads them. Anywhere in it, as [textsIn] reads it through.
+         */
+        fun worksOutPastRange(query: Query, parameters: Map<String, Any?>): Boolean {
+            fun given(expression: Expression) = givenValue(expression, parameters)
+            val bindings = mutableMapOf<String, MutableList<Pair<Expression, Boolean>>>()
+            Texts(mutableSetOf(), bind = { name, value, items -> bindings.getOrPut(name) { mutableListOf() } += value to items }).query(query)
+            val floatNames = mutableSetOf<String>()
+            val floats = HashMap<Expression, Boolean>()
+            // A value that is no number, so that `+` or `-` of it is none either: a text, a list, a map, a UUID, or a temporal
+            // value, as `c.day + duration('P1D')` is.
+            fun noNumber(expression: Expression): Boolean = when (expression) {
+                is Expression.Literal, is Expression.Parameter -> given(expression).let { it is String || it is Iterable<*> || it is Map<*, *> }
+                is Expression.ListLiteral, is Expression.MapLiteral, is Expression.MapProjection, is Expression.ListComprehension,
+                is Expression.PatternComprehension -> true
+                is Expression.Function -> expression.name.lowercase().let { name ->
+                    name in NO_NUMBER_FUNCTIONS || name == "randomuuid" || TEMPORAL_KINDS.any { name == it || name.startsWith("$it.") }
+                }
+                // Text added to, as `a + ': ' + b` is, all along it.
+                is Expression.Binary -> expression.operator == Operator.ADD && (noNumber(expression.left) || noNumber(expression.right))
+                else -> false
+            }
+            fun arithmetic(expression: Expression) = expression is Expression.Binary && expression.operator in ARITHMETIC
+            fun float(expression: Expression): Boolean = floats.getOrPut(expression) {
+                when (expression) {
+                    // One of the application's own class may be a float, as the host's encoder writes it (#334).
+                    is Expression.Literal, is Expression.Parameter -> given(expression).let { it is Double || it is Float || (it != null && !StoreValues.own(it)) }
+                    is Expression.Unary -> expression.operator == Expression.Unary.Operator.NEGATE && float(expression.operand)
+                    is Expression.Binary -> arithmetic(expression) && !noNumber(expression.left) && !noNumber(expression.right) &&
+                        (expression.operator == Operator.POWER || float(expression.left) || float(expression.right))
+                    is Expression.Function -> !noNumber(expression) && expression.name.lowercase() !in INTEGER_FUNCTIONS
+                    is Expression.Variable -> expression.name !in bindings || expression.name in floatNames
+                    // A count, or a truth value, as `COUNT { … }`, `EXISTS { … }` and a label test give, is no float.
+                    is Expression.ListLiteral, is Expression.MapLiteral, is Expression.MapProjection, is Expression.ListComprehension,
+                    is Expression.PatternComprehension, is Expression.Subquery, is Expression.Exists, is Expression.HasLabels,
+                    is Expression.Quantifier, Expression.CountStar -> false
+                    else -> true
+                }
+            }
+            fun itemsFloat(list: Expression): Boolean = when (list) {
+                is Expression.Literal, is Expression.Parameter -> (given(list) as? Iterable<*>)?.any { it is Double || it is Float } ?: (given(list) !is Iterable<*>)
+                is Expression.ListLiteral -> list.items.any(::float)
+                is Expression.ListComprehension -> list.projection?.let(::float) ?: itemsFloat(list.list)
+                is Expression.Function -> when (list.name.lowercase()) {
+                    "range" -> false
+                    "collect" -> list.arguments.any(::float)
+                    else -> true
+                }
+                else -> true
+            }
+            do {
+                val before = floatNames.size
+                bindings.forEach { (name, bound) ->
+                    if (name !in floatNames && bound.any { (value, items) -> if (items) itemsFloat(value) else float(value) }) {
+                        floatNames += name
+                        floats.clear()
+                    }
+                }
+            } while (floatNames.size != before)
+            // A list or a map written holds what it holds as it is: it is read where it is.
+            fun written(expression: Expression) = expression is Expression.ListLiteral || expression is Expression.MapLiteral
+            fun worked(expression: Expression): Boolean =
+                (arithmetic(expression) && float(expression)) || (written(expression) && children(expression).any(::worked))
+            // A name bound to such a float, and read: a projection's name read past it.
+            val worksOut = bindings.filterValues { bound -> bound.any { (value, items) -> !items && worked(value) } }.keys
+            var found = false
+            Texts(mutableSetOf()) { expression ->
+                found = found || (!written(expression) && children(expression).any(::worked)) || (expression is Expression.Variable && expression.name in worksOut)
             }.query(query)
             return found
         }

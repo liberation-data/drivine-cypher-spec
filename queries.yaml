@@ -8553,6 +8553,36 @@ cases:
         except: [oracle]
         cypher: "UNWIND [10.0] AS x RETURN [x ^ 400, x ^ -400, x ^ 0.5]"
         rows: [[{$float: Infinity}, 0.0, 3.1622776601683795]]
+      - note: "A float past a double's range, or within its least, read again, is the infinity or 0.0 it is to what reads it, as Java works it out: x * 10 / 10 of 1e308 is Infinity, not 1e308, and x * x = 0.0 of 1e-200 true (#809)."
+        cypher: "UNWIND [1e308] AS x RETURN [x * 10 / 10, -x * 10 / 10, x * 10 > 1e308]"
+        rows: [[{$float: Infinity}, {$float: -Infinity}, true]]
+      - note: "An infinity less itself is NaN. SQLite gives null (#811)."
+        except: [sqlite]
+        cypher: "UNWIND [1e308] AS x RETURN x * 10 - x * 10"
+        rows: [{$float: NaN}]
+      - cypher: "UNWIND [1e-200] AS x RETURN [x * x * 1e200, x * x = 0.0]"
+        rows: [[0.0, true]]
+      - note: "So repeated, each 0.0, where the exact product passed what Postgres's numeric holds."
+        cypher: "UNWIND [1e-300] AS x RETURN x * x * x * x"
+        rows: [0.0]
+      - note: "Below a double's normal range, the double nearest it, as Java's product rounds it."
+        cypher: "UNWIND [1e-160] AS x RETURN [x * x * 1e300, x * x * 1e300 < 1e-20]"
+        rows: [[9.99988867182683e-21, true]]
+      - note: "A double below the normal range is worked with as the double it is, not as the decimal written."
+        cypher: "UNWIND [1e-310] AS x RETURN x * 1e10"
+        rows: [9.999999999999969e-301]
+      - note: "Bound by WITH, given, and aggregated."
+        cypher: "UNWIND [1e308] AS x WITH x * 10 AS y RETURN [y > 1e308, y / 10]"
+        rows: [[true, {$float: Infinity}]]
+      - cypher: "RETURN $a * $b / $c"
+        parameters: {a: 1.0e+200, b: 1.0e+200, c: 1.0e+300}
+        rows: [{$float: Infinity}]
+      - cypher: "UNWIND [1e308, 1.0] AS x RETURN [sum(x * 10), max(x * 10)]"
+        rows: [[{$float: Infinity}, {$float: Infinity}]]
+      - note: "Oracle fails a power past a double's range, ORA-01426 (#805)."
+        except: [oracle]
+        cypher: "UNWIND [2.0] AS x RETURN x ^ 2000 / x"
+        rows: [{$float: Infinity}]
 
   - name: "Remainder of floats"
     description: "% of two integers is an integer, and where either side is a float, a float, whole or not, as Java's % of doubles gives it: 64.0 % 8.0 is 0.0, not 0 (drivine4j#427)."
@@ -8576,6 +8606,13 @@ cases:
         only: [neo4j, sql]
         cypher: "RETURN [1e300 % 7.0, 0.3 % 0.1, 1e17 % 3.0, 1e20 % 0.1, 1.0 % 0.1, 10 % 0.3]"
         rows: [[1.0, 0.09999999999999998, 1.0, 0.08487687421760604, 0.09999999999999995, 0.10000000000000037]]
+      - note: "Of doubles far apart, and of those below a double's normal range, exact too: 1e300 % 1e-300 is 4.891554850853602E-301, not 0.0 (#809)."
+        only: [neo4j, sql]
+        cypher: "RETURN [1e300 % 1e-300, 1.7976931348623157e308 % 1e-300, 1e-310 % 3e-320, 1e-300 % 5e-324]"
+        rows: [[4.891554850853602e-301, 2.589523889680434e-302, 4.125e-321, 0.0]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1e300] AS x RETURN x % 1e-300"
+        rows: [4.891554850853602e-301]
       - note: "Worked out as the statement runs, a remainder's sign the number's taken."
         only: [neo4j, sql]
         cypher: "UNWIND [0.3, 1.1, 2.5, -1e20] AS x RETURN x % 0.1"

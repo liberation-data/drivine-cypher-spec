@@ -45,8 +45,9 @@ class TextGroupedFirstTest {
             // An order its aggregates don't see.
             "MATCH (a:A) WITH a ORDER BY a.w WITH a.n AS k, count(*) AS c, sum(a.w) AS s RETURN k, c, s",
         ).forEach { cypher -> assertTrue(textGrouped(compiled(cypher)), "$cypher\n${compiled(cypher)}") }
-        // A key held first, a parameter's, read by its column in an order term that names it too ([heldFirst]).
-        val held = compiled("MATCH (a:A) RETURN a.n + \$p AS k, count(*) AS c ORDER BY a.n + \$p + count(*)", mapOf("p" to 1))
+        // A key held first, a parameter's, read by its column in an order term that names it too ([heldFirst]). A text: a number
+        // added to, and added to again, may be an infinity worked out, and NaN of it, which keeps no key by its text (#809).
+        val held = compiled("MATCH (a:A) RETURN a.n + \$p AS k, count(*) AS c ORDER BY a.n + \$p + count(*)", mapOf("p" to "x"))
         assertTrue(textGrouped(held), held)
     }
 

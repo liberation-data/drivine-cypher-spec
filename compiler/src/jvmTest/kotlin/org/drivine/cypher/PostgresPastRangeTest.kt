@@ -1,0 +1,84 @@
+package org.drivine.cypher
+
+import org.drivine.cypher.sql.PostgresCypherCompiler
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * On Postgres a float worked out past a double's range, or within its least, and read again, is read as the infinity or 0.0
+ * Java gives, so the statement is compiled as one that may work out NaN or an infinity (#809). The rows are queries.yaml's,
+ * run on each store by each library: this pins which statements are compiled so, and that none compiles that didn't.
+ */
+class PostgresPastRangeTest {
+
+    private fun compiled(cypher: String, parameters: Map<String, Any?> = emptyMap()) = PostgresCypherCompiler("g").compile(cypher, parameters)
+
+    @Test
+    fun `a float worked out and read again, by an operator, a comparison, a function, an aggregate or a name, reads NaN and the infinities`() {
+        listOf(
+            "UNWIND [1e308] AS x RETURN x * 10 / 10", "UNWIND [1e-200] AS x RETURN x * x = 0.0", "UNWIND [1e308] AS x RETURN sum(x * 10)",
+            "UNWIND [1e308] AS x WITH x * 10 AS y RETURN y", "MATCH (n) RETURN abs(n.a * n.b)", "MATCH (n) WHERE n.a * 2.0 > 1.0 RETURN n",
+            "UNWIND [2] AS x RETURN x ^ 2000 + 1", "RETURN \$a * \$b / \$c", "RETURN -(1e308 * 10) + 1",
+            "UNWIND [1e308] AS x RETURN [x * 10][0] / 10", "UNWIND [1e308] AS x WITH [x * 10] AS l RETURN l",
+        ).forEach { cypher ->
+            assertTrue(compiled(cypher, mapOf("a" to 1e200, "b" to 1e200, "c" to 1e300)).nonFinite, cypher)
+        }
+    }
+
+    @Test
+    fun `a float written straight out, and integers, compile as before`() {
+        listOf(
+            "UNWIND [1e308] AS x RETURN x * 10", "UNWIND range(1, 3) AS i RETURN i * 2 + 1", "MATCH (n) RETURN count(*) + 1",
+            "MATCH (n) RETURN size(n.l) * 2 - 1", "RETURN \$i * \$j + 1", "UNWIND [1, 2] AS x WITH x * 2 AS y RETURN y + 1",
+            "RETURN 1e300 % 1e-300", "MATCH (n) RETURN n.a + 1", "MATCH (n) RETURN [n.a * 2.0, toString(n.b)]",
+            "MATCH (c) RETURN (c.day + duration('P1D')) + duration('P1D')", "MATCH (c) RETURN (c.s + 'a') + 'b'",
+            "MATCH (c) RETURN (randomUUID() + c.s) + 'x'", "MATCH (n) RETURN max(n.t) + ': ' + max(n.f) + ' ' + max(n.l)",
+            "MATCH (n) RETURN toString(count(*) * 10 + 1)",
+        ).forEach { cypher ->
+            assertFalse(compiled(cypher, mapOf("i" to 2L, "j" to 3L)).nonFinite, cypher)
+        }
+    }
+
+    @Test
+    fun `a statement that writes compiles as before, as Postgres would store the number that stands for an infinity`() {
+        val write = compiled("UNWIND [1e308] AS x CREATE (:N {v: x * 10 / 10})")
+        assertFalse(write.nonFinite)
+    }
+
+    @Test
+    fun `a statement refused is refused still, with the same message, where a float it works out is read again`() {
+        listOf(
+            "MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY EXISTS { (q)-->() WHERE p.name IS NOT NULL }, q.name RETURN q.name" to
+                "MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY EXISTS { (q)-->() WHERE p.age * 1.5 / 2.0 > 1.0 }, q.name RETURN q.name",
+            "MATCH (n) RETURN n SKIP 1.5" to "MATCH (n) WITH n, n.a * 1.5 / 2.0 AS h RETURN n SKIP 1.5",
+            "MATCH (n) WHERE n.a = \$x RETURN n" to "MATCH (n) WHERE n.a * 1.5 / 2.0 = \$x RETURN n",
+        ).forEach { (plain, chained) ->
+            val before = assertFailsWith<CompilerException>(plain) { compiled(plain) }.message
+            val after = assertFailsWith<CompilerException>(chained) { compiled(chained) }.message
+            assertEquals(before, after, chained)
+        }
+    }
+
+    @Test
+    fun `a value made anew is made once, where the statement reads NaN and the infinities`() {
+        listOf(
+            "MATCH (a:A) RETURN randomUUID() AS u, \$n AS n" to Regex("""gen_random_uuid\("""),
+            "UNWIND [1.0] AS x RETURN toString(rand() * x * 2)" to Regex("""\brandom\("""),
+        ).forEach { (cypher, call) ->
+            val compiled = compiled(cypher, mapOf("n" to Double.NaN))
+            assertTrue(compiled.nonFinite, cypher)
+            assertEquals(1, call.findAll(compiled.sql).count(), "$cypher:\n${compiled.sql}")
+        }
+    }
+
+    @Test
+    fun `a float worked out past a double's range is cast to float8 only where it is within it, so Postgres casts no constant past it as it plans`() {
+        listOf("RETURN 1e308 * 10 / 10", "RETURN 1e-200 * 1e-200 = 0.0").forEach { cypher ->
+            val sql = compiled(cypher).sql
+            assertFalse(Regex("""CAST\((?!CASE WHEN)[^()]*\bAS float8\)""").containsMatchIn(sql), "$cypher:\n$sql")
+        }
+    }
+}

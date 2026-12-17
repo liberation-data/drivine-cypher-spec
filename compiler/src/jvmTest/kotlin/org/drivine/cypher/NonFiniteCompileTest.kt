@@ -58,7 +58,8 @@ class NonFiniteCompileTest {
         }
         assertFalse(postgres("RETURN [1.0 / \$z, toFloat(\$s)]", mapOf("z" to 4, "s" to "1e3")))
         // `%` of a stored infinity is NaN, which SQLite, whose JSON holds one, works out (drivine4j#668): Postgres's holds none.
-        assertFalse(postgres("MATCH (n:A) RETURN n.x / 3 + n.x % 2"))
+        // A float worked out and read again may be past a double's range, an infinity read so (#809).
+        assertTrue(postgres("MATCH (n:A) RETURN n.x / 3 + n.x % 2"))
         assertTrue(sqlite("MATCH (n:A) RETURN n.x / 3 + n.x % 2"))
         // A statement that writes on Postgres stores no such number, and fails as `numeric` does; SQLite stores an infinity.
         assertFalse(postgres("MATCH (n:A) SET n.q = n.x / n.y"))
