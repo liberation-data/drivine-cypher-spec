@@ -10656,17 +10656,17 @@ cases:
         cypher: "RETURN [(-2.0) ^ 0.5 + 1, abs((-2.0) ^ 0.5), round((-2.0) ^ 0.5), sign((-2.0) ^ 0.5), toInteger((-2.0) ^ 0.5)]"
         rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, 0, 0]]
       - note: "An infinity past a double's range, worked out in one expression, taken from itself."
-        only: [neo4j, sqlite]
+        only: [neo4j, oracle, sqlite]
         cypher: "UNWIND [1e308] AS x RETURN [x * 10 - x * 10, (x * 10 - x * 10) IS NULL, coalesce(x * 10 - x * 10, 7), toString(x * 10 - x * 10)]"
         rows: [[{$float: "NaN"}, false, {$float: "NaN"}, "NaN"]]
       - note: "And bound by WITH first."
-        only: [neo4j, sqlite]
+        only: [neo4j, oracle, sqlite]
         cypher: "UNWIND [1e308] AS x WITH x * 10 AS i RETURN [(i - i) IS NULL, coalesce(i - i, 7), toString(i - i), (i - i) = (i - i), (i - i) <> 0]"
         rows: [[false, {$float: "NaN"}, "NaN", false, true]]
-      - only: [neo4j, sqlite]
+      - only: [neo4j, oracle, sqlite]
         cypher: "UNWIND [1e308] AS x WITH x * 10 AS i RETURN [i - i, i + (-i), i * 0, 0 * i, i / i, -i / i, i % 2.0, 2.0 % i]"
         rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, 2.0]]
-      - only: [neo4j, sqlite]
+      - only: [neo4j, oracle, sqlite]
         cypher: "UNWIND [1e308] AS x WITH x * 10 AS i UNWIND [i, -i] AS v RETURN [sum(v), avg(v), count(v), collect(v)]"
         rows: [[{$float: "NaN"}, {$float: "NaN"}, 2, [{$float: "Infinity"}, {$float: "-Infinity"}]]]
 
