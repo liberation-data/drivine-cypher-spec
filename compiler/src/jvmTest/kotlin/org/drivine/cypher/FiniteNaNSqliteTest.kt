@@ -115,7 +115,13 @@ class FiniteNaNSqliteTest {
             assertEquals(listOf("0.0", "0.0"), store.rows(written))
             store.rows("CREATE (:CyStored {x: 1.5})")
             assertEquals(listOf("0.75"), store.rows("MATCH (s:CyStored) SET s.y = s.x * s.x - s.x RETURN s.y"))
-            assertTrue(store.run("UNWIND [1e308] AS x CREATE (n:CyWrite {v: x * 10 - x * 10})").startsWith("fails"))
+            // Failed with the words writes.yaml's step quotes, of NaN an overflow or a power works out.
+            listOf("UNWIND [1e308] AS x CREATE (n:CyWrite {v: x * 10 - x * 10})", "CREATE (n:CyWrite {v: (-2.0) ^ 0.5})").forEach {
+                assertTrue(SqliteCypherCompiler.NAN_WRITTEN in store.run(it), it)
+            }
+            val quoted = CypherSpec.load("writes.yaml").cases.single { it.name == "NaN worked out of finite numbers and stored" }
+                .steps.single { it.error != null }
+            assertTrue(SqliteCypherCompiler.NAN_WRITTEN in quoted.note.orEmpty())
         }
     }
 }
