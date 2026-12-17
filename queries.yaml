@@ -8560,10 +8560,40 @@ cases:
       - only: [neo4j, sql]
         cypher: "UNWIND [1.5E-323] AS x RETURN sum(x)"
         rows: [1.5e-323]
-      - note: "Oracle fails a power past a double's range, ORA-01426 (#805)."
-        except: [oracle]
+      - note: "Oracle failed a power past a double's range, ORA-01426 (#805); every store gives it now."
         cypher: "UNWIND [10.0] AS x RETURN [x ^ 400, x ^ -400, x ^ 0.5]"
         rows: [[{$float: Infinity}, 0.0, 3.1622776601683795]]
+      - note: "A power past a double's range is an infinity, and within its least 0.0, as Java's pow gives them: Oracle failed each, ORA-01426 (#805)."
+        only: [neo4j, sql]
+        cypher: "UNWIND [10.0] AS x RETURN [x ^ 400, x ^ -400, x ^ 0.5, x ^ 308, x ^ 309, x ^ -323, x ^ -324]"
+        rows: [[{$float: "Infinity"}, 0.0, 3.1622776601683795, 1.0e+308, {$float: "Infinity"}, 9.9e-324, 0.0]]
+      - note: "Of integers too, as ^ is always a float. Postgres gives 4.9E-324 for 2 ^ -1075, where Java rounds it to 0.0 (#810)."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [10] AS x RETURN [x ^ 400, x ^ -400, x ^ 2, 2 ^ 1023, 2 ^ 1024, 2 ^ -1074, 2 ^ -1075]"
+        rows: [[{$float: "Infinity"}, 0.0, 100.0, 8.98846567431158e+307, {$float: "Infinity"}, 4.9e-324, 0.0]]
+      - note: "0 to a negative power is an infinity, and a negative number to a fraction NaN, as Java's pow gives them: Oracle failed each, ORA-01426 and ORA-01428, and Postgres fails each still (#810)."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [0.0] AS x RETURN [x ^ -1, x ^ 0, x ^ 0.0, x ^ -0.5, (-x) ^ -1]"
+        rows: [[{$float: "Infinity"}, 1.0, 1.0, {$float: "Infinity"}, {$float: "Infinity"}]]
+      - note: "Postgres fails a negative number to a fraction (#810), and SQLite gives null for NaN (#811)."
+        only: [neo4j, oracle]
+        cypher: "UNWIND [-8.0] AS x RETURN [x ^ (1.0/3), x ^ 0.5, x ^ 3, x ^ -3, x ^ 401, x ^ 400]"
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, -512.0, -0.001953125, {$float: "-Infinity"}, {$float: "Infinity"}]]
+      - note: "Of properties, of parameters, and written in the statement, the same."
+        only: [neo4j, sql]
+        cypher: "CREATE (:P {f: 10.0, i: 10, e: 400, h: 0.5}) WITH 1 AS one MATCH (n:P) RETURN [n.f ^ n.e, n.i ^ n.e, n.f ^ -n.e, n.i ^ n.h, n.f ^ n.f]"
+        rows: [[{$float: "Infinity"}, {$float: "Infinity"}, 0.0, 3.1622776601683795, 1.0e+10]]
+      - only: [neo4j, sql]
+        cypher: "RETURN [$f ^ 400, $i ^ 400, 10 ^ $f]"
+        parameters: {f: 10.0, i: 10}
+        rows: [[{$float: "Infinity"}, {$float: "Infinity"}, 1.0e+10]]
+      - only: [neo4j, sql]
+        cypher: "RETURN [10.0 ^ 400, 10 ^ 400, 1e308 ^ 2, 1.5 ^ 2000, 0.5 ^ 2000]"
+        rows: [[{$float: "Infinity"}, {$float: "Infinity"}, {$float: "Infinity"}, {$float: "Infinity"}, 0.0]]
+      - note: "An infinity a power gives is a float like any other: worked out, written as text and compared. Postgres works it out exactly, past a double's range, and gives [0.0, 0.0, 1.0E400, true] (#809)."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [10.0] AS x RETURN [x ^ 400 - x ^ 400, x ^ 400 * 0, toString(x ^ 400), x ^ 400 > 1e308]"
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, "Infinity", true]]
 
   - name: "Remainder of floats"
     description: "% of two integers is an integer, and where either side is a float, a float, whole or not, as Java's % of doubles gives it: 64.0 % 8.0 is 0.0, not 0 (drivine4j#427)."

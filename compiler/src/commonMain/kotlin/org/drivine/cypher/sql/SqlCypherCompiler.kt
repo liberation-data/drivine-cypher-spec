@@ -2620,8 +2620,8 @@ abstract class SqlCypherCompiler(
      * Java's `Math.pow` gives, as Neo4j does (liberation-data/drivine-cypher-spec#647): 1.0 to the power 0, NaN or not; else NaN
      * where either is NaN; to an infinity, NaN where [x] is 1 or -1, and else an infinity or 0 as [x] is past 1 or within it;
      * and of an infinity, an infinity or 0 by the sign of [y], negative where [x] is the negative one and [y] a whole odd number,
-     * as a double reads it, so none past 2^53. Neither store's `power` gives these: SQLite's and Postgres's give 1.0 for `1 ^ ∞`,
-     * and Oracle's reads a `NUMBER`.
+     * as a double reads it, so none past 2^53. Neither SQLite's nor Postgres's `power` gives these: each gives 1.0
+     * for `1 ^ ∞`. Oracle's `POWER` of doubles does, but its JSON names NaN and the infinities as none of Java's.
      */
     private fun powerKept(x: String, y: String, finite: (String, String) -> String): String =
         if (!nonFiniteHeld) finite(x, y) else shared(x, y) { (a, b) ->
