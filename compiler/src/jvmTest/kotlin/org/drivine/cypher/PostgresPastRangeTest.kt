@@ -33,6 +33,12 @@ class PostgresPastRangeTest {
             "UNWIND [1e308] AS x UNWIND [x * 10] AS y RETURN y / 10", "MATCH (n) UNWIND [n.a * 10] AS y RETURN y / 10",
             // A name a star carries, compared by DISTINCT, as each name in scope is.
             "UNWIND [1e308, 1.5e308] AS x WITH x * 10 AS y RETURN DISTINCT *", "UNWIND [1e308, 1.5e308] AS x WITH x * 10 AS y WITH DISTINCT * RETURN count(*)",
+            // A comprehension's projection, and a reduce's step, held in the value they make, which is read again.
+            "UNWIND [x IN [1e308] | x * 10] AS y RETURN y / 10", "WITH [x IN [1e308] | x * 10] AS l RETURN l[0] / 10",
+            "MATCH (n) UNWIND [(n)-->(m) | m.a * 10] AS y RETURN y / 10", "WITH reduce(s = 0.0, x IN [1e308] | x * 10) AS y RETURN y / 10",
+            "RETURN reduce(s = 0.0, x IN [1e308] | x * 10) / 10",
+            // A sum of two that may be floats.
+            "MATCH (n) RETURN (n.a + n.b) + 1",
         ).forEach { cypher ->
             assertTrue(compiled(cypher, mapOf("a" to 1e200, "b" to 1e200, "c" to 1e300)).nonFinite, cypher)
         }
@@ -82,6 +88,8 @@ class PostgresPastRangeTest {
             "MATCH (n) RETURN (n.a % 2.0) % 3.0", "MATCH (b) RETURN COUNT { MATCH (x) } * datetime(b.at).minute + 1", "MATCH (c) RETURN (c.day + \$d) + \$d", "MATCH (c) RETURN (c.s + \$t) + \$t",
             // A temporal value made by a function of its kind, as `date.truncate` makes one, is no number.
             "MATCH (c) RETURN (date.truncate('month', c.day) + c.p) + c.p",
+            // A sum of a float and an integer stays within a double's range; a comprehension's or a reduce's written straight out.
+            "MATCH (n) RETURN (n.a + 1) - 1", "UNWIND [1e308] AS x RETURN [y IN [x] | y * 10]", "RETURN reduce(s = 0.0, x IN [1e308] | x * 10)",
         ).forEach { cypher ->
             assertFalse(compiled(cypher, mapOf("i" to 2L, "j" to 3L, "d" to TemporalValue(Temporal.DURATION, "P1D"), "t" to "x")).nonFinite, cypher)
         }

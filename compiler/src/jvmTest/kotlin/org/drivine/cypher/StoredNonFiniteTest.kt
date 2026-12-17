@@ -71,7 +71,7 @@ class StoredNonFiniteTest {
         "MATCH (n:A) RETURN reduce(t = 0.0, x IN n.l | t + x)", "MATCH (n:A) WHERE n.a - n.b > 0 RETURN n",
         "MATCH (n:A) RETURN reduce(t = 0.0, x IN collect(n.a) | t + x)", "MATCH (n:A) RETURN any(x IN [n.a, n.b] WHERE x - x = 0)",
         "MATCH (n:A) RETURN n.a / 2 - n.b / 2", "MATCH (n:A) RETURN n.a ^ 2 - n.b ^ 2", "MATCH (n:A) RETURN n ORDER BY n.a + n.b",
-        "MATCH (n:A) UNWIND n.l AS y RETURN DISTINCT 2 ^ y",
+        "MATCH (n:A) UNWIND n.l AS y RETURN DISTINCT 2 ^ y", "MATCH (n:A) UNWIND [x IN n.l | x * 2] AS y RETURN y - y",
     )
 
     @Test

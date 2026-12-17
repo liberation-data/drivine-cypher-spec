@@ -13537,9 +13537,6 @@ abstract class SqlCypherCompiler(
         /** The functions of one number that make NaN of an infinity, as `sqrt(-Infinity)` and `sin(Infinity)` do: see [worksOutNaN]. */
         val NAN_OF_INFINITY = NonFiniteResults.OF.filterValues { it.infinity.isNaN() || it.negativeInfinity.isNaN() }.keys
 
-        /** The functions that make a temporal value, each with its own, as `date.truncate`: see [worksOutPastRange]. */
-        private val TEMPORAL_KINDS = setOf("date", "datetime", "localdatetime", "time", "localtime", "duration")
-
         /** The functions whose value, null aside, is no number: a text, a list or a temporal value. See [worksOutNaN]. */
         val NO_NUMBER_FUNCTIONS = TEXT_FUNCTIONS + setOf("collect", "keys", "labels", "nodes", "relationships", "range", "split")
 
@@ -13937,7 +13934,8 @@ abstract class SqlCypherCompiler(
          * or `-` of two that may be floats (never by `%`, no greater than the number taken), which may be past a double's range, or
          * within its least, where a double is an infinity or 0.0 (#809): one that
          * another expression takes, as `x * 10 / 10` and `x * x = 0.0` do, or a projection binds to a name, as `WITH x * 10 AS y`
-         * does, or `UNWIND` of a list written that holds one, as `UNWIND [x * 10] AS y` does; or one Postgres compares, an item
+         * does, or `UNWIND` of a list written that holds one, as `UNWIND [x * 10] AS y` does, or of a comprehension's or a reduce's,
+         * as `UNWIND [x IN l | x * 10] AS y` does; or one Postgres compares, an item
          * of a projection that is DISTINCT or aggregates, an order term, or a value of a pattern's property map, as
          * `MATCH (n {a: x * x})` compares. Not where it is written straight out, as `RETURN x * 10`
          * and `RETURN [x * 10]` are, whose value the rows give back as the double it is.
@@ -13963,7 +13961,7 @@ abstract class SqlCypherCompiler(
                 is Expression.ListLiteral, is Expression.MapLiteral, is Expression.MapProjection, is Expression.ListComprehension,
                 is Expression.PatternComprehension -> true
                 is Expression.Function -> expression.name.lowercase().let { name ->
-                    name in NO_NUMBER_FUNCTIONS || TEMPORAL_KINDS.any { name == it || name.startsWith("$it.") }
+                    name in NO_NUMBER_FUNCTIONS || Temporal.ofFunction(name.substringBefore('.')) != null
                 }
                 // Text added to, as `a + ': ' + b` is, all along it.
                 is Expression.Binary -> expression.operator == Operator.ADD && (noNumber(expression.left) || noNumber(expression.right))
@@ -14020,7 +14018,15 @@ abstract class SqlCypherCompiler(
                 Operator.MODULO -> false
                 else -> true
             }
-            fun worked(expression: Expression): Boolean = pastRange(expression) || (written(expression) && children(expression).any(::worked))
+            fun worked(expression: Expression): Boolean = pastRange(expression) || when (expression) {
+                is Expression.ListLiteral, is Expression.MapLiteral -> children(expression).any(::worked)
+                // A comprehension's projection and a reduce's step, which [children] leaves out as their scope is their own, are
+                // held in the value they make, as `UNWIND [x IN l | x * 10] AS y` binds y to each.
+                is Expression.ListComprehension -> (expression.projection ?: expression.list).let(::worked)
+                is Expression.PatternComprehension -> worked(expression.projection)
+                is Expression.Reduce -> worked(expression.expression)
+                else -> false
+            }
             // A name bound to such a float, and read: a projection's name read past it, or an `UNWIND`'s of a list written that
             // holds one.
             val worksOut = bindings.filterValues { bound -> bound.any { (value, _) -> worked(value) } }.keys
