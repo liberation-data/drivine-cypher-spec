@@ -5727,13 +5727,19 @@ abstract class SqlCypherCompiler(
             if (items.isEmpty()) throw CompilerException("A projection has at least one item.")
             // An order term, or a part of one, written as an item but for its functions' names' case is that item, as Neo4j
             // names a function in any case: so `ORDER BY TOUPPER(x.a) + count(*)` after `toUpper(x.a)` reads the key.
-            // One written so as an item that makes a value anew reads that item by its name, the first written so, as Neo4j sorts by
-            // the item: worked out of the expression again, it made the value again, and sorted the rows by values none of them is
-            // given (drivine-cypher-spec#796).
+            // One written so as an item that makes a value anew, the whole term or a part of it, reads that item by its name, the first
+            // written so, as Neo4j sorts by the item: worked out of the expression again, it made the value again, and sorted the
+            // rows by values none of them is given (drivine-cypher-spec#796, #801). The largest part written so is read, as
+            // [replaced] looks at a part before its own. A term that then reads an item made anew by its name has it made first
+            // where it must be, once ([anewFirst]). A call written as no item is a value made anew for the row, as in Neo4j.
             val projection = written.copy(
                 orderBy = written.orderBy.map { sort ->
-                    val term = replaced(sort.expression) { part -> items.firstOrNull { it.expression != part && keyOf(it.expression) == keyOf(part) }?.expression }
-                    sort.copy(expression = items.firstOrNull { keyOf(it.expression) == keyOf(term) && holdsAnew(term) }?.let { Expression.Variable(it.name) } ?: term)
+                    sort.copy(
+                        expression = replaced(sort.expression) { part ->
+                            if (holdsAnew(part)) items.firstOrNull { keyOf(it.expression) == keyOf(part) }?.let { Expression.Variable(it.name) }
+                            else items.firstOrNull { it.expression != part && keyOf(it.expression) == keyOf(part) }?.expression
+                        },
+                    )
                 },
             )
             // Before aggregatesFirst, which names each variable it groups by as an item of its own.
@@ -6245,7 +6251,8 @@ abstract class SqlCypherCompiler(
          * The rows [select] reads with each randomUUID() that a term of the projection reads inside a larger expression made
          * first ([anewBefore]), and the projection with the term reading that UUID's column; null where there is none. A term
          * that is a randomUUID() alone is a column of the projection already. Two items written alike are given a UUID each,
-         * as in Neo4j; an order term written as such an item reads it by its name, as `project` has it (drivine-cypher-spec#796).
+         * as in Neo4j; an order term written as such an item, whole or in part, reads it by its name, as `project` has it
+         * (drivine-cypher-spec#796, #801).
          *
          * An item made anew that an order term reads by its name, beside what is none of the items or in a subquery, is made
          * first too, a randomUUID() alone as well: `project` sorts by a term over the items alone over their columns, but works
