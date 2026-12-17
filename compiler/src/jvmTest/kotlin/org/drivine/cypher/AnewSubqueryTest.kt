@@ -48,6 +48,13 @@ class AnewSubqueryTest {
             // One within a comprehension within the step, and one within a subquery there, which reads the outer one's UUID.
             "MATCH (a:A) RETURN reduce(s = 0, i IN range(1, 3) | s + size([j IN range(1, 2) | COUNT { MATCH (x:A) WHERE rand() < 0.5 }])) AS c" to 1,
             "MATCH (a:A) RETURN reduce(s = 0, i IN range(1, 3) | s + COUNT { MATCH (x:A) WHERE EXISTS { MATCH (y:A) WHERE rand() < 0.5 } }) AS c" to 2,
+            // A value made anew in a pattern's map, named or not, in a pattern's COUNT { … } or EXISTS { … } too (drivine-cypher-spec#807).
+            "MATCH (a:A) RETURN COUNT { MATCH (x:A {k: toInteger(rand() * 31) + 1}) } AS c" to 1,
+            "MATCH (a:A) RETURN COUNT { MATCH (:A {k: toInteger(rand() * 31) + 1}) } AS c" to 1,
+            "MATCH (a:A) RETURN COUNT { (x:A {k: toInteger(rand() * 31) + 1}) } AS c" to 1,
+            "MATCH (a:A) RETURN EXISTS { (:A {k: toInteger(rand() * 31) + 1}) } AS c" to 1,
+            "MATCH (h:H) RETURN COUNT { MATCH (h)-[:R {w: rand() < 0.5}]->(x) } AS c" to 1,
+            "MATCH (h:H) RETURN COUNT { MATCH (h)-[r:R {w: rand() < 0.5}]->(x) } AS c" to 1,
         ).forEach { (cypher, calls) ->
             compilers().forEach { (store, compiler) ->
                 val sql = compiler.compile(cypher, emptyMap()).sql
@@ -103,18 +110,76 @@ class AnewSubqueryTest {
     }
 
     @Test
-    fun `a subquery within a comprehension's body reads the item itself`() {
+    fun `a subquery within a comprehension's body reads the item's place in the list`() {
         // Oracle keeps a scalar subquery's answer for the outer values it reads, and Postgres works one out again only for
-        // new ones: the subquery reads the item's column, not the row's UUID alone, so each item of a row has its own count.
-        val cypher = "UNWIND range(1, 30) AS n RETURN [i IN range(1, 3) | COUNT { UNWIND range(1, 10) AS z WITH z WHERE rand() < 0.5 RETURN z }] AS c"
+        // new ones: the subquery reads the item's place, not the row's UUID alone, so each item of a row has its own count.
+        // Not the item's value: Oracle gave items that are equal one count, `[k IN [1, 1, 1] | …]` (drivine-cypher-spec#807).
         listOf(
-            OracleCypherCompiler("g") to Regex("""JSON_TABLE\(sh\d+\.v1, '\$\[\*\]' COLUMNS \(item_no FOR ORDINALITY, item JSON PATH '\$'\)\) (x\d+)"""),
-            PostgresCypherCompiler("g") to Regex("""jsonb_array_elements\(sh\d+\.v1\) WITH ORDINALITY (x\d+)"""),
-        ).forEach { (compiler, items) ->
-            val sql = compiler.compile(cypher, emptyMap()).sql
-            val item = items.find(sql)?.groupValues?.get(1) ?: error("no comprehension:\n$sql")
-            val subquery = sql.substringAfter("count(*) FROM (").substringBefore("ORDER BY $item.item_no")
-            assertTrue(Regex("""\b$item\.item\b""").containsMatchIn(subquery), sql)
+            "UNWIND range(1, 30) AS n RETURN [i IN range(1, 3) | COUNT { UNWIND range(1, 10) AS z WITH z WHERE rand() < 0.5 RETURN z }] AS c",
+            "UNWIND range(1, 30) AS n RETURN [k IN [1, 1, 1, 1] | COUNT { UNWIND range(1, 10) AS z WITH z WHERE rand() < 0.5 RETURN z }] AS c",
+        ).forEach { cypher ->
+            listOf(
+                OracleCypherCompiler("g") to Regex("""'\$\[\*\]' COLUMNS \(item_no FOR ORDINALITY, item JSON PATH '\$'\)\) (x\d+)"""),
+                PostgresCypherCompiler("g") to Regex("""\) WITH ORDINALITY (x\d+)"""),
+            ).forEach { (compiler, items) ->
+                val sql = compiler.compile(cypher, emptyMap()).sql
+                val item = items.find(sql)?.groupValues?.get(1) ?: error("no comprehension:\n$sql")
+                val subquery = sql.substringAfter("count(*) FROM (").substringBefore("ORDER BY $item.item_no")
+                assertTrue(Regex("""\b$item\.item_no\b""").containsMatchIn(subquery), sql)
+            }
+        }
+    }
+
+    @Test
+    fun `a subquery within a comprehension's or a quantifier's body unwinds the item's place beside the row's UUID`() {
+        // The row of the seed, on each store: the row's UUID, then the place of each item of a comprehension or a quantifier it is
+        // within, a comprehension's items `x`, a quantifier's `q`. Equal items have equal values, which Oracle's cache of a
+        // subquery's answers shared (drivine-cypher-spec#807).
+        val placed = mapOf(
+            "postgres" to Regex("""json_build_array\(w\d+\.c\d+, to_jsonb\([xq]\d+\.item_no\)"""),
+            "oracle" to Regex("""JSON_ARRAY\(w\d+\.c\d+, JSON_SCALAR\([xq]\d+\.item_no\)"""),
+            "sqlite" to Regex("""json_array\(json\(w\d+\.c\d+\), json\(NULLIF\(json_quote\(\([xq]\d+\.key \+ 1\)\)"""),
+        )
+        listOf(
+            "UNWIND range(1, 10) AS i RETURN [k IN [1, 1, 1, 1, 1, 1, 1, 1] | COUNT { UNWIND range(1, 20) AS z WITH z WHERE rand() < 0.5 RETURN z }] AS c",
+            "UNWIND range(1, 10) AS i RETURN [k IN [1, 1, 1, 1] WHERE COUNT { UNWIND range(1, 20) AS z WITH z WHERE rand() < 0.5 RETURN z } > 10] AS c",
+            "UNWIND range(1, 10) AS i RETURN any(k IN [1, 1, 1, 1] WHERE COUNT { UNWIND range(1, 20) AS z WITH z WHERE rand() < 0.5 RETURN z } > 12) AS c",
+            "MATCH (a:A) WITH collect(a) AS l RETURN [n IN l + l | COUNT { UNWIND range(1, 20) AS z WITH z WHERE rand() < 0.5 RETURN z }] AS c",
+        ).forEach { cypher ->
+            compilers().forEach { (store, compiler) ->
+                val sql = compiler.compile(cypher, emptyMap()).sql
+                assertTrue(placed.getValue(store).containsMatchIn(sql), "$store: $cypher\n$sql")
+            }
+        }
+    }
+
+    @Test
+    fun `a subquery within a reduce's step within a comprehension's body reads the comprehension's item's place`() {
+        // Oracle works the step out in a function given what it reads of the row: the place of the comprehension's item among it.
+        val cypher = "UNWIND range(1, 3) AS n RETURN [i IN [1, 1] | reduce(s = 0, j IN [1, 1] | s + COUNT { UNWIND range(1, 10) AS z WITH z WHERE rand() < 0.5 RETURN z })] AS c"
+        compilers().forEach { (store, compiler) -> compiler.compile(cypher, emptyMap()).sql.also { if (store == "oracle") assertTrue("'#place i' VALUE JSON_SCALAR(x" in it, it) } }
+    }
+
+    @Test
+    fun `a value made anew in a subquery's pattern's map is met as its WHERE is`() {
+        // As Neo4j works it out for each node or relationship it tests, the map's other properties kept, before any WHERE of its own.
+        listOf(
+            "COUNT { MATCH (x:A {k: toInteger(rand() * 31) + 1}) }" to "COUNT { MATCH (x:A) WHERE x.k = toInteger(rand() * 31) + 1 }",
+            "COUNT { (x:A {k: toInteger(rand() * 31) + 1}) }" to "COUNT { MATCH (x:A) WHERE x.k = toInteger(rand() * 31) + 1 }",
+            "COUNT { MATCH (x:A {j: 1, k: toInteger(rand() * 31) + 1}) WHERE x.k > 2 }" to "COUNT { MATCH (x:A {j: 1}) WHERE x.k = toInteger(rand() * 31) + 1 AND x.k > 2 }",
+            "EXISTS { (x:A {k: toInteger(rand() * 31) + 1}) }" to "EXISTS { MATCH (x:A) WHERE x.k = toInteger(rand() * 31) + 1 }",
+            "COUNT { MATCH (a)-[r:R {w: rand() < 0.5}]->(x) }" to "COUNT { MATCH (a)-[r:R]->(x) WHERE r.w = (rand() < 0.5) }",
+        ).forEach { (mapped, condition) ->
+            compilers().forEach { (store, compiler) ->
+                val sql = compiler.compile("MATCH (a:A) RETURN $mapped AS c", emptyMap()).sql
+                assertEquals(compiler.compile("MATCH (a:A) RETURN $condition AS c", emptyMap()).sql, sql, "$store: $mapped")
+            }
+        }
+        // Not where the last pattern is a shortest path, whose WHERE is met for each path it tries: x's test would be too.
+        compilers().forEach { (store, compiler) ->
+            val mapped = compiler.compile("MATCH (x:A {k: toInteger(rand() * 3)}), p = shortestPath((a:A)-[*]-(b:B)) RETURN x, length(p)", emptyMap()).sql
+            val tried = compiler.compile("MATCH (x:A), p = shortestPath((a:A)-[*]-(b:B)) WHERE x.k = toInteger(rand() * 3) RETURN x, length(p)", emptyMap()).sql
+            assertTrue(mapped != tried, store)
         }
     }
 
@@ -189,9 +254,30 @@ class AnewSubqueryTest {
             assertEquals(listOf("true"), store.rows("UNWIND range(1, 30) AS i WITH COUNT { UNWIND range(1, 20) AS z WITH z WHERE rand() < 0.5 RETURN z } AS c RETURN count(DISTINCT c) > 1", emptyMap()))
             assertEquals(listOf("2"), store.rows("UNWIND range(1, 60) AS i WITH EXISTS { UNWIND [1] AS z WITH z WHERE rand() < 0.5 RETURN z } AS b RETURN count(DISTINCT b)", emptyMap()))
             assertEquals(listOf("true"), store.rows("UNWIND range(1, 30) AS n WITH reduce(s = 0, i IN range(1, 3) | s + COUNT { UNWIND range(1, 20) AS z WITH z WHERE rand() < 0.5 RETURN z }) AS t RETURN count(DISTINCT t) > 1", emptyMap()))
+            // A value made anew in a pattern's map, worked out for each node it tests: a count of 0 to 4 or so, not 1 for every row
+            // (drivine-cypher-spec#807). Over 31 rows, that each has the same count is below 1e-13.
+            store.rows("MATCH (:H)-[r:R]->(a) SET r.w = a.k", emptyMap())
+            listOf(
+                "MATCH (a:A) RETURN COUNT { MATCH (x:A {k: toInteger(rand() * 31) + 1}) } AS c",
+                "MATCH (a:A) RETURN COUNT { MATCH (:A {k: toInteger(rand() * 31) + 1}) } AS c",
+                "MATCH (a:A) RETURN COUNT { (x:A {k: toInteger(rand() * 31) + 1}) } AS c",
+                "MATCH (a:A) RETURN EXISTS { (:A {k: toInteger(rand() * 62) + 1}) } AS c",
+                "MATCH (a:A) RETURN COUNT { MATCH (:H)-[:R {w: toInteger(rand() * 31) + 1}]->(x) } AS c",
+            ).forEach { cypher ->
+                val rows = store.rows(cypher, emptyMap())
+                assertTrue(rows.size == 31 && rows.toSet().size > 1, "$cypher: $rows")
+            }
+            // A node it names as no variable is, to test the map, is not among those `*` gives.
+            assertEquals(
+                store.rows("UNWIND range(1, 3) AS j OPTIONAL MATCH (:A {k: 0}) RETURN *", emptyMap()),
+                store.rows("UNWIND range(1, 3) AS j OPTIONAL MATCH (:A {k: toInteger(rand() * 0)}) RETURN *", emptyMap()),
+            )
             // Within a comprehension's body, an answer of its own for each item too.
             val lists = store.rows("MATCH (a:A) RETURN [i IN range(1, 3) | COUNT { MATCH (x:A) WHERE rand() < 0.5 }] AS c", emptyMap())
             assertTrue(lists.toSet().size > 1 && lists.any { it.trim('[', ']').split(",").toSet().size > 1 }, "$lists")
+            // Each of items that are equal too, read by its place in the list (drivine-cypher-spec#807).
+            val equal = store.rows("UNWIND range(1, 10) AS i RETURN [k IN [1, 1, 1, 1, 1, 1, 1, 1] | COUNT { UNWIND range(1, 20) AS z WITH z WHERE rand() < 0.5 RETURN z }] AS c", emptyMap())
+            assertTrue(equal.size == 10 && equal.all { it.trim('[', ']').split(",").let { counts -> counts.size == 8 && counts.toSet().size > 1 } }, "$equal")
             val paths = store.rows("MATCH (h:H) RETURN [(h)-[:R]->(a) | COUNT { MATCH (x:A) WHERE rand() < 0.5 }] AS c", emptyMap()).single()
             assertTrue(paths.trim('[', ']').split(",").let { it.size == 31 && it.toSet().size > 1 }, paths)
             val folded = store.rows("MATCH (a:A) RETURN reduce(s = 0, i IN range(1, 3) | s + COUNT { MATCH (x:A) WHERE x.k <= 10 AND rand() < 0.5 }) AS c", emptyMap())
