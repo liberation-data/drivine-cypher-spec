@@ -612,7 +612,10 @@ abstract class SqlCypherCompiler(
         FragmentForms.check(item.expression, cypher, variables.keys)
         // As a statement that reads sets them, so the fragment is written as that statement's WHERE or ORDER BY would be.
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
-        val pastRange = pastRangeWorkedOut && worksOutPastRange(query, parameters)
+        // The library's SQL sorts by a fragment, groups by it or compares it, as a statement compares a DISTINCT item: a float
+        // worked out in it is read again (#809).
+        val compared = Query(listOf(Clause.Return(projection!!.copy(distinct = true))))
+        val pastRange = pastRangeWorkedOut && worksOutPastRange(compared, parameters)
         nonFinite = given || (nonFiniteWorkedOut(false) && (worksOutNonFinite(query, parameters) || pastRange || (infinitiesStored && worksOutNaN(query, parameters))))
         nanWorkedOut = given || worksOutNonFinite(query, parameters) || pastRange || worksOutNaN(query, parameters)
         idsAtMost(mostIds(query))
