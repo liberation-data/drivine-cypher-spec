@@ -58,10 +58,15 @@ class OrderByAliasTest {
         val stores = listOf(PostgresCypherCompiler("g"))
         for ((projection, renamed) in listOf(
             "RETURN DISTINCT x AS y, y AS f" to "RETURN DISTINCT x AS z, y AS f",
+            "RETURN DISTINCT y AS f, x AS y" to "RETURN DISTINCT y AS f, x AS z",
             "RETURN x AS y, y AS f, count(*) AS c" to "RETURN x AS z, y AS f, count(*) AS c",
+            "RETURN x AS y, y AS f, sum(y) AS c" to "RETURN x AS z, y AS f, sum(y) AS c",
+            "RETURN x AS y, y AS f, count(DISTINCT y) AS c" to "RETURN x AS z, y AS f, count(DISTINCT y) AS c",
         )) {
+            val terms = listOf("y" to "z", "toInteger(y)" to "toInteger(z)", "y DESC" to "z DESC") +
+                if (" AS c" !in projection) emptyList() else listOf("y, c" to "z, c", "c, y" to "c, z", "toInteger(y) + c" to "toInteger(z) + c")
             for (store in stores) {
-                for ((alias, other) in listOf("y" to "z", "toInteger(y)" to "toInteger(z)", "y DESC" to "z DESC")) {
+                for ((alias, other) in terms) {
                     assertEquals(
                         store.compile(rows + "$renamed ORDER BY $other").sql,
                         store.compile(rows + "$projection ORDER BY $alias").sql,
