@@ -13933,8 +13933,9 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * Whether [query], with its parameters' values [parameters], reads again a float it works out by `+`, `-`, `*`, `/`, `%` or
-         * `^`, which may be past a double's range, or within its least, where a double is an infinity or 0.0 (#809): one that
+         * Whether [query], with its parameters' values [parameters], reads again a float it works out by `*`, `/` or `^`, or by `+`
+         * or `-` of two that may be floats (never by `%`, no greater than the number taken), which may be past a double's range, or
+         * within its least, where a double is an infinity or 0.0 (#809): one that
          * another expression takes, as `x * 10 / 10` and `x * x = 0.0` do, or a projection binds to a name, as `WITH x * 10 AS y`
          * does, or `UNWIND` of a list written that holds one, as `UNWIND [x * 10] AS y` does; or one Postgres compares, an item
          * of a projection that is DISTINCT or aggregates, an order term, or a value of a pattern's property map, as
@@ -13942,7 +13943,7 @@ abstract class SqlCypherCompiler(
          * and `RETURN [x * 10]` are, whose value the rows give back as the double it is.
          * A value may be a float unless its form says it is an integer, or no number: an integer literal or parameter, a function
          * whose value is one ([INTEGER_FUNCTIONS]), arithmetic of such values but `^`, or a variable bound only to such values, as
-         * [worksOutNaN] reads them. Anywhere in it, as [textsIn] reads it through.
+         * [worksOutNaN] reads them. Anywhere in it, as [textsIn] reads it through. Never where it makes a value anew ([isAnew]).
          */
         fun worksOutPastRange(query: Query, parameters: Map<String, Any?>): Boolean {
             fun given(expression: Expression) = givenValue(expression, parameters)
@@ -13955,14 +13956,14 @@ abstract class SqlCypherCompiler(
             Texts(mutableSetOf(), bind = { name, value, items -> bindings.getOrPut(name) { mutableListOf() } += value to items }).query(query)
             val floatNames = mutableSetOf<String>()
             val floats = HashMap<Expression, Boolean>()
-            // A value that is no number, so that `+` or `-` of it is none either: a text, a list, a map, a UUID, or a temporal
+            // A value that is no number, so that `+` or `-` of it is none either: a text, a list, a map, or a temporal
             // value, as `c.day + duration('P1D')` is, given too, as [worksOutNaN] reads one given.
             fun noNumber(expression: Expression): Boolean = when (expression) {
                 is Expression.Literal, is Expression.Parameter -> given(expression).let { it != null && it !is Number && StoreValues.own(it) }
                 is Expression.ListLiteral, is Expression.MapLiteral, is Expression.MapProjection, is Expression.ListComprehension,
                 is Expression.PatternComprehension -> true
                 is Expression.Function -> expression.name.lowercase().let { name ->
-                    name in NO_NUMBER_FUNCTIONS || name == "randomuuid" || TEMPORAL_KINDS.any { name == it || name.startsWith("$it.") }
+                    name in NO_NUMBER_FUNCTIONS || TEMPORAL_KINDS.any { name == it || name.startsWith("$it.") }
                 }
                 // Text added to, as `a + ': ' + b` is, all along it.
                 is Expression.Binary -> expression.operator == Operator.ADD && (noNumber(expression.left) || noNumber(expression.right))
@@ -14201,7 +14202,7 @@ abstract class SqlCypherCompiler(
 
         /**
          * What [textsIn] adds each text to, [texts], as it reads a statement through, what it gives each name it binds, with the value
-         * bound and whether to each item of it, a list, [bind], each pattern it reads, [patterned], and each expression, [read].
+         * bound and whether to each item of it, a list, [bind], each pattern it reads, [patterned], each projection, [projected], and each expression, [read].
          */
         private class Texts(
             val texts: MutableSet<String>,

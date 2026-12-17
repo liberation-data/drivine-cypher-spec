@@ -78,6 +78,8 @@ class PostgresPastRangeTest {
             "MATCH (c) RETURN (randomUUID() + c.s) + 'x'", "MATCH (n) RETURN max(n.t) + ': ' + max(n.f) + ' ' + max(n.l)",
             "MATCH (n) RETURN toString(count(*) * 10 + 1)", "MATCH (n) RETURN n.a AS k, count(*) AS c ORDER BY n.a + count(*)",
             "MATCH (n) RETURN (n.a % 2.0) % 3.0", "MATCH (b) RETURN COUNT { MATCH (x) } * datetime(b.at).minute + 1", "MATCH (c) RETURN (c.day + \$d) + \$d", "MATCH (c) RETURN (c.s + \$t) + \$t",
+            // A temporal value made by a function of its kind, as `date.truncate` makes one, is no number.
+            "MATCH (c) RETURN (date.truncate('month', c.day) + c.p) + c.p",
         ).forEach { cypher ->
             assertFalse(compiled(cypher, mapOf("i" to 2L, "j" to 3L, "d" to TemporalValue(Temporal.DURATION, "P1D"), "t" to "x")).nonFinite, cypher)
         }
