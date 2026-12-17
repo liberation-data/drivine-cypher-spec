@@ -1,6 +1,7 @@
 package org.drivine.cypher
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import org.drivine.DrivineInternalApi
 import org.drivine.cypher.spec.CypherSpec
 import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
@@ -105,6 +106,17 @@ class FiniteNaNSqliteTest {
             assertFalse(compiled.nonFinite, cypher)
             assertFalse("'\$.\"\$numberDouble\"')" in compiled.sql, "$cypher: ${compiled.sql}")
         }
+    }
+
+    @Test
+    @OptIn(DrivineInternalApi::class)
+    fun `a fragment that may work NaN out of finite numbers is compiled as one that may, on SQLite alone`() {
+        val cypher = "\$a * 10 - \$a * 10"
+        val sqliteFragment = SqliteCypherCompiler("g").value(cypher, emptyMap(), mapOf("a" to 1e308))
+        assertTrue(sqliteFragment.nonFinite)
+        assertTrue(nan in sqliteFragment.sql, sqliteFragment.sql)
+        assertFalse(SqliteCypherCompiler("g").value(cypher, emptyMap(), mapOf("a" to 1.5)).nonFinite)
+        assertFalse(PostgresCypherCompiler("g").value(cypher, emptyMap(), mapOf("a" to 1e308)).nonFinite)
     }
 
     @Test
