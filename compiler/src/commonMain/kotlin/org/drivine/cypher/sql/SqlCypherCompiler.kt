@@ -797,7 +797,8 @@ abstract class SqlCypherCompiler(
         temporals.carry(values.toList(), names)
         val select = columns.withIndex().joinToString(", ") { (i, column) -> "$column AS v${i + 1}" } +
             if (first.isEmpty()) "" else " FROM (${boundSelect(first.withIndex().joinToString(", ") { (i, column) -> "$column AS v${i + 1}" })}) ${alias}i"
-        return "(SELECT ${body(names)} FROM (${boundSelect(select)}) $alias)"
+        val value = body(names)
+        return temporalSql.subquery(value, "(SELECT $value FROM (${boundSelect(select)}) $alias)")
     }
 
     /**

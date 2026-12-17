@@ -403,6 +403,54 @@ class OracleGregorianCalendarTest {
         }
     }
 
+    /** Whether [sql] works out no timestamp moved into the cycle, nor a year's place in it. */
+    private fun native(sql: String) = "146097" !in sql && "2000 + MOD(" !in sql
+
+    @Test
+    fun `the clock, and a duration the statement writes taken off it within 400 years, are read and moved as they are`() {
+        // The clock is of a year from 2000 on: so its text is read back as it is, and a duration the statement writes added to it
+        // or taken off it, the commonest "the last 7 days", leaves it from 1600 on. A duration bound beside its long text is read
+        // as it compiles all the same.
+        for (cypher in listOf(
+            "RETURN toString(datetime() + duration('P7D'))", "RETURN toString(datetime() - duration('P7D'))",
+            "MATCH (n:CyTemporal) WHERE n.at > datetime() - duration('P7D') RETURN n.at", "RETURN toString(date() - duration('P30D'))",
+            "RETURN toString(localdatetime() + duration('PT1H'))", "RETURN toString(datetime() - duration('P146096D'))",
+            "RETURN toString(datetime() - duration('P7DT36H'))", "RETURN toString(datetime() - duration('P7D') - duration('PT36H'))", "RETURN (datetime() - duration('P7D')).week",
+        )) for (eraStored in listOf(true, false)) assertTrue(native(oracle(cypher, eraStored)), cypher)
+        // One that may take it before 1600 is moved: 400 years of days or of months, or a duration not written.
+        for (cypher in listOf(
+            "RETURN toString(datetime() - duration('P146097D'))", "RETURN toString(datetime() - duration('P146096D') - duration('P1D'))",
+            "RETURN toString(datetime() - duration('P400Y'))", "RETURN toString(datetime() - duration({days: \$n}))",
+        )) assertFalse(native(oracle(cypher, parameters = mapOf("n" to 7))), cypher)
+    }
+
+    @Test
+    fun `a moment from 1600 on and a duration the statement writes that leaves it so are moved as it is`() {
+        // `TO_NUMBER('1')`, as a duration's days are written, and a date's seconds, its whole days toward 0, are read as they
+        // compile: none below 0 leaves a moment from 1600 on so.
+        for (cypher in listOf(
+            "RETURN toString(date('2020-01-31') + duration('P1D'))", "RETURN toString(localdatetime('1600-01-01T00:00') + duration('PT1S'))",
+            "RETURN toString(datetime('2020-01-01T00:00Z') + duration('P1DT-1H'))", "RETURN toString(date('2020-01-31') - duration('-P1D'))",
+        )) assertTrue(native(oracle(cypher)), cypher)
+        // Taken back, or a moment that may be before 1600, it is moved.
+        for (cypher in listOf(
+            "RETURN toString(date('1600-01-01') - duration('P1D'))", "RETURN toString(date('1500-01-01') + duration('P1D'))", "RETURN toString(datetime('1599-12-31T23:59Z') + duration('PT1M'))",
+            "RETURN toString(date('2020-01-31') + duration('P1M'))",
+        )) assertFalse(native(oracle(cypher)), cypher)
+    }
+
+    @Test
+    fun `a stored moment from 1600 on moved later takes a branch that reads it as it is`() {
+        // The branch of a text of a year from 1600 on ([adPattern]) reads it as it is, and adds the duration as it is; any other
+        // text takes the moved one, which is written still.
+        val stored = "JSON_VALUE(n1.props, '\$.t.v')"
+        val later = oracle("MATCH (n:E) RETURN toString(n.t + duration('P1D'))")
+        assertTrue("(JSON_VALUE(JSON_SCALAR(REGEXP_REPLACE($stored, '(Z|[+-][0-9]{2}:?[0-9]{2})\$', '')), '\$' RETURNING TIMESTAMP) + (NUMTODSINTERVAL(" in later, later)
+        assertTrue("146097" in later, later)
+        // Taken earlier, it may be before 1600: no branch of its own, which would be the moved SQL again.
+        assertFalse("(JSON_VALUE(JSON_SCALAR(REGEXP_REPLACE($stored, " in oracle("MATCH (n:E) RETURN toString(n.t - duration('P1D'))"))
+    }
+
     @Test
     fun `a text written in the statement before 1600 is read in its year of the cycle as it compiles`() {
         // -44: 5156 years lifted, the 356th of a cycle, 12 cycles: 2356, and 6 cycles of 146,097 days before it.

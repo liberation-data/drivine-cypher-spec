@@ -2,6 +2,7 @@ package org.drivine.cypher.sql
 
 import org.drivine.cypher.store.OracleSql
 import kotlin.math.abs
+import kotlin.math.floor
 
 /** The SQL of a timestamp that works its moved timestamp and cycles out, and writes [body] of them: see `OracleTemporalSql.moved`. */
 private typealias Moved = (body: (moved: String, cycles: String) -> String) -> String
@@ -19,8 +20,8 @@ private typealias Moved = (body: (moved: String, cycles: String) -> String) -> S
  * fields and its truncations are read of it moved so into 2000 to 2399, its year moved back by 400 years a cycle
  * ([cycled]). Days and seconds are added to a timestamp so moved, and taken between two, and the cycles beside them. A
  * timestamp that may be of a year about 1 BC, where Oracle's own count of days is broken, is never worked out: its SQL
- * gives a function the timestamp moved and the cycles ([moved]). A value known to be of a year from 1600 on ([adPattern])
- * is read as it is.
+ * gives a function the timestamp moved and the cycles ([moved]). A value known to be of a year from 1600 on ([adPattern]),
+ * as the clock is, and what a duration the statement writes moves it to while it stays so ([pastDays]), is read as it is.
  *
  * @param procedural whether the statement is a block, which reads its own clock
  * @param storedEra the graph whose store keeps the era function a text before 1600 is read through ([gregorian], see
@@ -48,6 +49,12 @@ class OracleTemporalSql(
     private val storedTemporalKey = storedEra?.let(OracleCypherCompiler::temporalKeyName)
 
 
+    /**
+     * A moment of a year from 1600 on is read and moved later as it is ([addTime]), so a stored one takes a branch of its own: some
+     * 8% more SQL, where none of it but the branch is worked out. Moved earlier, it may be before 1600, so is moved as any other.
+     */
+    override fun movesKnownAd(sign: Int) = sign > 0
+
     /** Oracle holds no date before 4712 BC, as its timestamp is read. */
     override val firstYear = -4711
 
@@ -64,11 +71,12 @@ class OracleTemporalSql(
      * The timestamp [read] gives of the ISO 8601 text [text] of a date or a moment, as the proleptic Gregorian calendar names
      * its date: [read] of the text in the year of the same place in the calendar's 400-year cycle from 2000 to 2399, where
      * Oracle's calendar is Gregorian too, so a date it has none of (`1500-02-29`) fails as it does, [moved] by that many
-     * cycles of 146,097 days. A text [knownAd] is of a year from 1600 on, and [read] as it is. Where the store keeps the era
-     * function, the text is read through it first, which refuses a nanosecond past the microsecond (drivine4j#421).
+     * cycles of 146,097 days. A text [knownAd], or written of a timestamp from 1600 on ([textOf]), is of a year from 1600 on,
+     * and [read] as it is. Where the store keeps the era function, the text is read through it first, which refuses a
+     * nanosecond past the microsecond (drivine4j#421).
      */
     private fun gregorian(text: String, read: (String) -> String): String {
-        if (readsAd(text)) return read(text).also { readFrom1600 += it }
+        if (readsAd(text) || known1600(text)) return noted(read(text), daysPast1600(text))
         // A text the statement writes is moved as it compiles. Its fraction was tested then too (`Temporals.held`).
         LITERAL_YEAR.matchEntire(text)?.let { literal ->
             val year = literal.groupValues[1].toLong()
@@ -138,10 +146,35 @@ class OracleTemporalSql(
 
     /**
      * The timestamps [gregorian] reads of a text of a year from 1600 on as it is, [truncate]'s of those to a year or less, of
-     * none before 1599, those [addTime] moves later, a time of day's, and the names they are bound to: Oracle names each by
-     * the Gregorian calendar, and none is of a year about 1 BC.
+     * none before 1599, those [addTime] moves and leaves from 1600 on, a time of day's, the texts written of them ([textOf]),
+     * and the names they are bound to: Oracle names each by the Gregorian calendar, and none is of a year about 1 BC.
      */
     private val readFrom1600 = HashSet<String>()
+
+    /**
+     * The days past 1600-01-01 each of [readFrom1600] is known to be at least, where more than 0: the clock's, of a year
+     * from 2000 on, 400 years' ([CYCLE]), and of what is worked out of it ([addTime]) and written of it ([textOf]). So the
+     * days a duration the statement writes takes off the clock leave it from 1600 on, read and added to as it is.
+     */
+    private val pastDays = HashMap<String, Long>()
+
+    /** The days past 1600-01-01 [value], one of [readFrom1600], is known to be at least: see [pastDays]. */
+    private fun daysPast1600(value: String): Long = pastDays[value] ?: if (value == CLOCK || value == NOW) CYCLE else 0
+
+    /** [value], noted as one of [readFrom1600], [days] past 1600-01-01 at least. */
+    private fun noted(value: String, days: Long = 0): String = value.also {
+        readFrom1600 += it
+        if (days > 0) pastDays[it] = days else pastDays -= it
+    }
+
+    /**
+     * A text written of a timestamp from 1600 on is of a year from 1600 on too, a day less past it for its offset: so
+     * `datetime() - duration('P7D')` reads the clock's text back as it is ([gregorian]).
+     */
+    override fun textOf(timestamp: String, text: String): String = if (from1600(timestamp)) noted(text, daysPast1600(timestamp) - 1) else text
+
+    /** A subquery that gives a value from 1600 on, a timestamp or its text, gives one as many days past 1600-01-01. */
+    override fun subquery(value: String, subquery: String): String = if (known1600(value)) noted(subquery, daysPast1600(value)) else subquery
 
     /** Whether [timestamp] is of a year from 1600 on: [knownAd], one of [readFrom1600], the epoch or the clock. */
     private fun from1600(timestamp: String) = readsAd(timestamp) || known1600(timestamp)
@@ -161,9 +194,16 @@ class OracleTemporalSql(
     override fun named(value: String, names: List<String>): String {
         if (value in worked) return moved { body -> body(names[0], names[1]) }
         val name = names.single()
-        if (known1600(value)) readFrom1600 += name else readFrom1600 -= name
+        if (known1600(value)) noted(name, daysPast1600(value)) else { readFrom1600 -= name; pastDays -= name }
+        if (QUOTED.matches(value)) literals[name] = value else literals -= name
         return name
     }
+
+    /** The literal each name the compiler bound one to reads: see [boundLiteral]. */
+    private val literals = HashMap<String, String>()
+
+    /** A duration the statement writes, bound beside a long value, is read as it compiles all the same, so [addTime] knows its sign. */
+    override fun boundLiteral(name: String): String? = literals[name]
 
     /**
      * A `CASE` of timestamps one of which is [moved] is of the intervals from 2000-01-01 to each, read back as [column]'s is,
@@ -380,12 +420,13 @@ class OracleTemporalSql(
     /**
      * [timestamp] moved ([movedOrOwn]) the days and seconds later, and then by whole cycles back into 2000 to 2399, or a day
      * about, its cycles that many more: so Oracle adds to and works out no timestamp but one from 1600 on, whatever the
-     * days. A timestamp from 1600 on and days and seconds written as none below 0 are added as they are, the sum from 1600
-     * on too.
+     * days. A timestamp from 1600 on and days and seconds the statement writes that leave it from 1600 on ([daysPast1600]),
+     * as any none below 0 do, are added as they are, the sum from 1600 on too.
      */
     override fun addTime(timestamp: String, days: String, seconds: String): String {
-        if (from1600(timestamp) && NOT_BELOW_ZERO.matches(days) && NOT_BELOW_ZERO.matches(seconds)) {
-            return split(days, seconds) { d, s -> "($timestamp + (NUMTODSINTERVAL($d, 'DAY') + NUMTODSINTERVAL($s, 'SECOND')))" }.also { readFrom1600 += it }
+        val past = if (!from1600(timestamp)) null else least(days)?.let { d -> least(seconds)?.let { s -> floor(daysPast1600(timestamp) + d + s / 86400).toLong() } }
+        if (past != null && past >= 0) {
+            return noted(split(days, seconds) { d, s -> "($timestamp + (NUMTODSINTERVAL($d, 'DAY') + NUMTODSINTERVAL($s, 'SECOND')))" }, past)
         }
         return moved { body ->
             movedOrOwn(timestamp) { m, k ->
@@ -401,14 +442,29 @@ class OracleTemporalSql(
     }
 
     /**
+     * The least the number [n] is, where the statement writes it ([WRITTEN]): of a date's seconds ([DATE_SECONDS]), which are
+     * the seconds written or their whole days, toward 0, the seconds written where below 0, else 0. Null where only the store
+     * can tell.
+     */
+    private fun least(n: String): Double? {
+        fun value(match: MatchResult, from: Int) = (match.groupValues[from].ifEmpty { match.groupValues[from + 1] }).toDouble() * (if (match.groupValues[1] == "-") -1 else 1)
+        WRITTEN.matchEntire(n)?.let { return value(it, 2) }
+        return DATE_SECONDS.matchEntire(n)?.takeIf { it.groupValues[2] + it.groupValues[3] == it.groupValues[4] + it.groupValues[5] }?.let { minOf(value(it, 4), 0.0) }
+    }
+
+    /**
      * [body] of the whole days of the seconds added with [days], and the seconds left, under a day: `NUMTODSINTERVAL` of seconds
      * past some ten digits fails (ORA-01873), so `datetime.fromepoch(62167219201, 0)` failed (#769). A number written under 10^9
-     * seconds is given as it is.
+     * seconds is given as it is, and one past it split as written, bound to no name.
      */
     private fun split(days: String, seconds: String, body: (days: String, seconds: String) -> String): String {
         val written = seconds.toDoubleOrNull()
-        if (written != null && abs(written) < 1e9) return body(days, seconds)
-        return shared(listOf(seconds)) { (s) -> body("$days + FLOOR($s / 86400)", "$s - 86400 * FLOOR($s / 86400)") }
+        fun whole(s: String) = body("$days + FLOOR($s / 86400)", "$s - 86400 * FLOOR($s / 86400)")
+        return when {
+            written == null -> shared(listOf(seconds)) { (s) -> whole(s) }
+            abs(written) < 1e9 -> body(days, seconds)
+            else -> whole(seconds)
+        }
     }
 
     /** The months between the calendar months, less one where [to]'s day and time of the month are short of [from]'s. */
@@ -473,11 +529,20 @@ class OracleTemporalSql(
         /** `2000-01-01`, the moment a timestamp's cycles are counted from. */
         private const val Y2000 = "TIMESTAMP '2000-01-01 00:00:00'"
 
-        /** A number of days or seconds the statement writes as none below 0: see [addTime]. */
-        private val NOT_BELOW_ZERO = Regex("""\(*[0-9]+(\.[0-9]+)?\)*""")
+        /** A number the statement writes, of its sign, as [Temporals] writes a duration's days or seconds: see [least]. */
+        private const val NUMBER = """(?:TO_NUMBER\('(-?[0-9]+(?:\.[0-9]+)?)'\)|(-?[0-9]+(?:\.[0-9]+)?))"""
+
+        /** A number of days or seconds the statement writes: see [least]. */
+        private val WRITTEN = Regex("""(-?)\(*$NUMBER\)*""")
+
+        /** A date's seconds of a duration the statement writes, its whole days or its seconds as they are: see [least]. */
+        private val DATE_SECONDS = Regex("""(-?)\(CASE WHEN [^']* THEN TRUNC\($NUMBER / 86400\) \* 86400 ELSE $NUMBER END\)""")
 
         /** A number of months the statement writes as none: see [addMonths]. */
-        private val NO_MONTHS = Regex("""\(*(TO_NUMBER\('0'\)|0)\)*""")
+        private val NO_MONTHS = Regex("""-?\(*(TO_NUMBER\('0'\)|0)\)*""")
+
+        /** A SQL text literal, as a duration the statement writes is. */
+        private val QUOTED = Regex("""'(?:[^']|'')*'""")
 
         /** The days of the Gregorian calendar's 400-year cycle: 20,871 weeks. */
         const val CYCLE = 146097L

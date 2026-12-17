@@ -62,6 +62,15 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
      */
     open fun case(case: ((String) -> String) -> String): String = case { it }
 
+    /** The text [text] the compiler writes of the timestamp [timestamp]: as it is, where the store reads every text alike (see Oracle's). */
+    open fun textOf(timestamp: String, text: String): String = text
+
+    /** The subquery [subquery], which gives [value] of the names it binds: as it is (see Oracle's). */
+    open fun subquery(value: String, subquery: String): String = subquery
+
+    /** The SQL literal the compiler bound to the name [name], where the store reads it as the literal (see Oracle's): else null. */
+    open fun boundLiteral(name: String): String? = null
+
     /** Whether the timestamp [x] is later than [y], a SQL condition. */
     open fun later(x: String, y: String): String = "$x > $y"
 
@@ -101,10 +110,11 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     open val cutsPastMicros: Boolean = false
 
     /**
-     * Whether a moment moved by a duration the statement writes has a branch of its own for an ordinary text ([knownAd]), as a field read
-     * has: where the SQL of several moves has room for it, as Postgres's has and Oracle's hasn't (drivine-cypher-spec#449).
+     * Whether a moment moved by a duration the statement writes, later or with [sign] -1 earlier, has a branch of its own for an
+     * ordinary text ([knownAd]), as a field read has: where the SQL of several moves has room for it, as Postgres's has
+     * (drivine-cypher-spec#449), and where the branch reads the moment as it is (see Oracle's).
      */
-    open val movesKnownAd: Boolean = false
+    open fun movesKnownAd(sign: Int): Boolean = false
 
     /** Where [exactTime]: [timestamp] [days], [seconds] and [nanos] later, whole numbers each, the nanoseconds any number of them. */
     open fun addExactTime(timestamp: String, days: String, seconds: String, nanos: String): String =

@@ -237,7 +237,7 @@ class Temporals(
      */
     private fun formatPast(timestamp: String, kind: Temporal, offset: String?, past: String): String = formatted(timestamp, kind, offset, past)
 
-    private fun formatted(timestamp: String, kind: Temporal, offset: String? = null, past: String? = null): String = shared(listOf(timestamp)) { (t) -> sql.asAd(timestamp, listOf(t)) {
+    private fun formatted(timestamp: String, kind: Temporal, offset: String? = null, past: String? = null): String = sql.textOf(timestamp, shared(listOf(timestamp)) { (t) -> sql.asAd(timestamp, listOf(t)) {
         val time = "${sql.clock(t)} || ${fraction(t, past)}"
         val text = when (kind) {
             Temporal.DATE -> sql.date(t)
@@ -255,7 +255,7 @@ class Temporals(
         val long = sql.longYear(t)
         if (refusing == null || long == null || kind == Temporal.LOCAL_TIME || kind == Temporal.TIME) written
         else "CASE WHEN $long THEN ${refusing(LONG_YEAR, sql.asText(t))} ELSE $written END"
-    } }
+    } })
 
     /** A second's fraction as Java writes one: none for a whole second, else three digits, six, or nine where [past] nanoseconds follow its microsecond. */
     private fun fraction(timestamp: String, past: String? = null): String = shared(listOf(sql.micros(timestamp))) { (f) ->
@@ -742,7 +742,7 @@ class Temporals(
         val knownDuration = durationPastOfLiteral(duration)
         // An ordinary moment is read as it is where the duration is a literal, whose parts are no SQL to speak of: beside one
         // that isn't, a branch of its own makes the SQL longer by a sixth, and what is taken of it longer (#448, #449).
-        val ordinary = sql.movesKnownAd && knownDuration != null && sql.readsAd(text)
+        val ordinary = sql.movesKnownAd(sign) && knownDuration != null && sql.readsAd(text)
         fun read(t: String) = if (ordinary) t else cut(t)
         val known = if (ordinary) "0" else pastKnown(text)
         if (known == "0" && knownDuration == "0") return written(shared(listOf(text, duration)) { (t, d) -> format(moved(sql.local(t, kind), d, sign), kind, offset(t, kind, kind)) })
@@ -988,10 +988,11 @@ class Temporals(
 
     /**
      * The SQL literal in [text] where it is one written with its type, as Postgres writes a text whose type a function would
-     * not tell ([SqlCypherCompiler.textLiteralOf]): else [text]. Unseen, it would be parsed as the statement runs, by a regular
-     * expression for each part wherever the duration is read.
+     * not tell ([SqlCypherCompiler.textLiteralOf]), or a name the compiler bound one to ([TemporalSql.boundLiteral]): else
+     * [text]. Unseen, it would be parsed as the statement runs, by a regular expression for each part wherever the duration
+     * is read.
      */
-    private fun literalIn(text: String): String =
+    private fun literalIn(text: String): String = sql.boundLiteral(text) ?:
         if (text.startsWith(TYPED_LITERAL) && text.endsWith(" AS text)")) text.removePrefix("CAST(").removeSuffix(" AS text)") else text
 
     private operator fun <T> List<T>.component6() = this[5]
