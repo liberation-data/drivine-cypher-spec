@@ -455,7 +455,10 @@ class PostgresCypherCompiler(
         return scalar(shared(number(a), number(b)) { (x, y) ->
             val test = listOfNotNull(
                 floatsTest(x, y, known), "($x = 0 OR abs($x) BETWEEN $DOUBLE_LEAST AND $REMAINDER_MOST)",
-                "abs($y) BETWEEN $REMAINDER_LEAST AND $REMAINDER_MOST", "abs($x) < $EXACT_DOUBLES * abs($y)",
+                "abs($y) BETWEEN $REMAINDER_LEAST AND $REMAINDER_MOST",
+                // A quotient of at least 1: `float8`'s division fails one that is 0 ("value out of range: underflow"), where the
+                // remainder is the dividend, as the branches past these give it.
+                "abs($x) BETWEEN abs($y) AND $EXACT_DOUBLES * abs($y)",
             ).joinToString(" AND ")
             shared(test) { (ok) ->
                 val (t, d, m) = Triple("fm_t", "fm_d", "fm_m")
@@ -1714,10 +1717,13 @@ class PostgresCypherCompiler(
         private const val DOUBLE_MOST = "1e308"
 
         /**
-         * The places [sum] rounds a number to before `float8` reads it: a number under 5e-324, nearer 0 than a double's least,
-         * 4.9e-324, is 0, which `float8` reads, where it fails one it would round to 0 ("out of range"), as 1e-326.
+         * The places [sum] rounds a number to before `float8` reads it: enough that each double, a subnormal too, reads as
+         * itself, as its error, under 5e-325, is less than half a subnormal's step; and few enough that a number under 5e-325,
+         * as `numeric` works one out past a double's least (`1e-200 * 1e-200`), is 0, which `float8` reads, where it fails one it
+         * would round to 0 ("out of range"). One between, 5e-325 to half the least double, still fails: only a `numeric`
+         * worked out past a double's least is one.
          */
-        private const val DOUBLE_PLACES = 323
+        private const val DOUBLE_PLACES = 324
 
         /**
          * The bounds within which [remainder] works a float out in `float8`: a side past the most would pass a double's range

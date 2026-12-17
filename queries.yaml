@@ -8537,6 +8537,18 @@ cases:
         rows: [[{$float: Infinity}, {$float: Infinity}, {$float: -Infinity}, {$float: Infinity}]]
       - cypher: "UNWIND [1e-200] AS x RETURN [x * x, x / 1e200]"
         rows: [[0.0, 0.0]]
+      - note: "A remainder of a float smaller than its divisor is the float, however far apart they are."
+        cypher: "RETURN [1e-200 % 1e200, 1e-170 % 1e170, -1e-200 % 1e200]"
+        rows: [[1.0e-200, 1.0e-170, -1.0e-200]]
+      - cypher: "UNWIND [1e-300] AS x RETURN x % 1e30"
+        rows: [1.0e-300]
+      - note: "A sum of the least doubles is each as it is."
+        only: [neo4j, sql]
+        cypher: "UNWIND [4.9E-324] AS x RETURN sum(x)"
+        rows: [4.9e-324]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1.5E-323] AS x RETURN sum(x)"
+        rows: [1.5e-323]
       - note: "Oracle fails a power past a double's range, ORA-01426 (#805)."
         except: [oracle]
         cypher: "UNWIND [10.0] AS x RETURN [x ^ 400, x ^ -400, x ^ 0.5]"

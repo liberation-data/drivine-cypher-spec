@@ -90,9 +90,14 @@ class PostgresFloatArithmeticTest {
 
     @Test
     fun `a sum's doubles are rounded to a double's least places, so a number float8 would read as no double is read as 0`() {
-        // float8 fails a text that strtod rounds to 0 ("out of range"): 1e-326, the exact product of 1e-163 * 1e-163, under 330 places.
+        // float8 fails a text that strtod rounds to 0 ("out of range"): 1e-326, the exact product of 1e-163 * 1e-163, under 330
+        // places; and under 323, the least doubles were rounded off: 4.9e-324 was 0, 1.5e-323 was 2.0e-323. 324 keeps each double.
         val sql = sql("UNWIND [1e-163] AS x RETURN sum(x * x)")
-        assertTrue(", 323) AS float8)" in sql && ", 330)" !in sql, sql)
+        assertTrue(", 324) AS float8)" in sql, sql)
+        listOf(4.9e-324, 1.5e-323, 2.2250738585072014e-308, 1e-310).forEach { d ->
+            assertEquals(d, java.math.BigDecimal(d).setScale(324, java.math.RoundingMode.HALF_UP).toDouble(), "$d")
+        }
+        assertEquals(0.0, java.math.BigDecimal("1e-326").setScale(324, java.math.RoundingMode.HALF_UP).toDouble())
     }
 
     @Test
@@ -146,5 +151,14 @@ class PostgresFloatArithmeticTest {
             }
         }
         assertTrue(inBounds > 75_000 && wideOnes > 75_000, "$inBounds, $wideOnes")
+    }
+
+    @Test
+    fun `a remainder of floats works out a quotient in doubles only where it is at least 1, as float8 fails one that is 0`() {
+        // 1e-200 % 1e200: trunc(1e-200 / 1e200) in float8 failed ("value out of range: underflow"), where the remainder is 1e-200.
+        listOf("RETURN 1e-200 % 1e200", "UNWIND [1e-300] AS x RETURN x % 1e30", "MATCH (n) RETURN n.t % n.u").forEach { cypher ->
+            val sql = sql(cypher)
+            assertTrue(Regex("""\) BETWEEN abs\(.+\) AND 9007199254740992 \* abs\(""").containsMatchIn(sql), "$cypher:\n$sql")
+        }
     }
 }

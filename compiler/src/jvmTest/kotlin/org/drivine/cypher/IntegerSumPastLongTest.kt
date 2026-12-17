@@ -49,7 +49,7 @@ class IntegerSumPastLongTest {
                 "(SELECT CASE WHEN scale(sm.s) > 0 OR sm.s NOT BETWEEN -9223372036854775808 AND 9223372036854775807 " +
                     "THEN to_jsonb((trim_scale(CAST(CAST(CASE WHEN scale(sm.s) > 0 THEN sm.d ELSE sm.s END AS text) AS numeric)) + 0.0)) " +
                     "ELSE to_jsonb(COALESCE(sm.s, 0)) END " +
-                    "FROM (SELECT sum($number) AS s, sum(CAST(round($number, 323) AS float8)) AS d) sm)"
+                    "FROM (SELECT sum($number) AS s, sum(CAST(round($number, 324) AS float8)) AS d) sm)"
             ),
             postgres,
         )
