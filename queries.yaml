@@ -8493,7 +8493,9 @@ cases:
       - note: "A sum of floats is a double's, and of integers exact."
         cypher: "UNWIND [0.1, 0.2] AS x RETURN sum(x)"
         rows: [0.30000000000000004]
-      - cypher: "UNWIND [1, 2.5, 0.1, 0.2] AS x RETURN sum(x)"
+      - note: "SQLite's sum() is compensated, so it is 3.8 (#806)."
+        except: [sqlite]
+        cypher: "UNWIND [1, 2.5, 0.1, 0.2] AS x RETURN sum(x)"
         rows: [3.8000000000000003]
       - cypher: "UNWIND [1, 2] AS x RETURN sum(x)"
         rows: [3]
@@ -8535,7 +8537,9 @@ cases:
         rows: [[{$float: Infinity}, {$float: Infinity}, {$float: -Infinity}, {$float: Infinity}]]
       - cypher: "UNWIND [1e-200] AS x RETURN [x * x, x / 1e200]"
         rows: [[0.0, 0.0]]
-      - cypher: "UNWIND [10.0] AS x RETURN [x ^ 400, x ^ -400, x ^ 0.5]"
+      - note: "Oracle fails a power past a double's range, ORA-01426 (#805)."
+        except: [oracle]
+        cypher: "UNWIND [10.0] AS x RETURN [x ^ 400, x ^ -400, x ^ 0.5]"
         rows: [[{$float: Infinity}, 0.0, 3.1622776601683795]]
 
   - name: "Remainder of floats"
