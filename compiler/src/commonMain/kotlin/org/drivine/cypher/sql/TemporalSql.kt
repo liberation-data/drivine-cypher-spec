@@ -362,6 +362,10 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     /** The remainder of the whole numbers [a] by [b], of [a]'s sign. */
     open fun mod(a: String, b: String) = "MOD($a, $b)"
 
+    /** The days of the month [month] of the year [year], SQL numbers each, by the proleptic Gregorian calendar. */
+    fun daysIn(year: String, month: String) = "CASE WHEN $month IN (4, 6, 9, 11) THEN 30 WHEN $month = 2 THEN CASE WHEN ${mod(year, "4")} = 0 AND " +
+        "(${mod(year, "100")} <> 0 OR ${mod(year, "400")} = 0) THEN 29 ELSE 28 END ELSE 31 END"
+
     /**
      * The text [text] of one of [kinds], read so that the store's [local] or [utc] of it fails by name where its fraction of a
      * second goes past the microsecond, the text written once (drivine4j#421); null where the store can't, and [Temporals]

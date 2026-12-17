@@ -197,13 +197,11 @@ class Temporals(
                 shared(listOf(int(sub(day, "1", "$p - 7")), int(sub(day, "$p - 5", "2")), int(sub(day, "$p - 2", "2")), "(${seconds(time)} - $o)")) { (y, m, d, u) ->
                     val carry = "CASE WHEN $u < 0 THEN -1 WHEN $u >= 86400 THEN 1 ELSE 0 END"
                     shared(listOf(carry)) { (c) ->
-                        fun daysIn(year: String, month: String) = "CASE WHEN $month IN (4, 6, 9, 11) THEN 30 WHEN $month = 2 THEN CASE WHEN ${sql.mod(year, "4")} = 0 AND " +
-                            "(${sql.mod(year, "100")} <> 0 OR ${sql.mod(year, "400")} = 0) THEN 29 ELSE 28 END ELSE 31 END"
                         val year = "CASE WHEN $c < 0 AND $m = 1 AND $d = 1 THEN $y - 1 WHEN $c > 0 AND $m = 12 AND $d = 31 THEN $y + 1 ELSE $y END"
                         val month = "CASE WHEN $c < 0 AND $d = 1 THEN CASE WHEN $m = 1 THEN 12 ELSE $m - 1 END " +
-                            "WHEN $c > 0 AND $d = ${daysIn(y, m)} THEN CASE WHEN $m = 12 THEN 1 ELSE $m + 1 END ELSE $m END"
-                        val dayOf = "CASE WHEN $c < 0 AND $d = 1 THEN CASE WHEN $m = 1 THEN 31 ELSE ${daysIn(y, "$m - 1")} END " +
-                            "WHEN $c > 0 AND $d = ${daysIn(y, m)} THEN 1 ELSE $d + $c END"
+                            "WHEN $c > 0 AND $d = ${sql.daysIn(y, m)} THEN CASE WHEN $m = 12 THEN 1 ELSE $m + 1 END ELSE $m END"
+                        val dayOf = "CASE WHEN $c < 0 AND $d = 1 THEN CASE WHEN $m = 1 THEN 31 ELSE ${sql.daysIn(y, "$m - 1")} END " +
+                            "WHEN $c > 0 AND $d = ${sql.daysIn(y, m)} THEN 1 ELSE $d + $c END"
                         val clock = "($u - $c * 86400)"
                         "${sql.digits("$year + $YEAR_BIAS", 10)} || ${sql.digits(month, 2)} || ${sql.digits(dayOf, 2)} || " +
                             "${sql.digits(sql.div(clock, "3600"), 2)} || ${sql.digits(sql.mod(sql.div(clock, "60"), "60"), 2)} || ${sql.digits(sql.mod(clock, "60"), 2)} || " +

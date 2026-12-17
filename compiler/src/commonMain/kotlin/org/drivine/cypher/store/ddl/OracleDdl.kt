@@ -134,10 +134,11 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
     val textFloat: String = OracleCypherCompiler.textFloatName(name)
 
     /**
-     * The functions a compiled Cypher statement renumbers a year that may be BC by, as it reads an ISO text ([era]) and as
-     * it writes one ([eraDate]): each reads its text once, where the SQL it stands for read it three or four times, which
-     * Oracle took far longer to plan (see `OracleTemporalSql.era`). Drivine for TypeScript and for Python make them byte
-     * for byte alike.
+     * The functions that renumber a year that may be BC as Oracle numbers it, as an ISO text is read ([era]) and as one is
+     * written ([eraDate]): each reads its text once, where the SQL it stands for read it three or four times, which Oracle took
+     * far longer to plan. A statement compiled now reads a text that may be before 1600 through [era] alone, for its test of
+     * the fraction, and writes its year over with the Gregorian one's (`OracleTemporalSql.gregorian`, #779); [eraDate] is kept
+     * for a library's earlier version. Drivine for TypeScript and for Python make them byte for byte alike.
      */
     val era: String = OracleCypherCompiler.eraName(name)
 

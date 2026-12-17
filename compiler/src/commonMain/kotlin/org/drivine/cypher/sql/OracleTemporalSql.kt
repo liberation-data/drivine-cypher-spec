@@ -219,10 +219,6 @@ class OracleTemporalSql(
         }
     }
 
-    /** The days of the month [month] of the year [year], SQL numbers each, by the proleptic Gregorian calendar. */
-    private fun daysIn(year: String, month: String) = "CASE WHEN $month IN (4, 6, 9, 11) THEN 30 WHEN $month = 2 THEN CASE WHEN MOD($year, 4) = 0 AND " +
-        "(MOD($year, 100) <> 0 OR MOD($year, 400) = 0) THEN 29 ELSE 28 END ELSE 31 END"
-
     /** A text of a year from 1600 on, where Oracle's calendar is Gregorian from the year before on, so its ISO weeks are too. */
     override fun adPattern(kind: Temporal): String? = kind.adPattern?.let { "^(1[6-9]|[2-9][0-9])[0-9]{2}" + it.removePrefix("^[1-9][0-9]{3}") }
 
@@ -488,13 +484,15 @@ class OracleTemporalSql(
 
         /**
          * Years added to one before a year's place in the 400-year cycle is taken, so that it is a remainder of a number above 0
-         * for every year Oracle holds, from 4712 BC; a whole number of cycles, [CYCLES_BELOW], so the year from 2000 to 2399 of
-         * the same place is 2000 more than that remainder, and the year itself that many cycles less [CYCLES_BELOW] before it.
+         * for every year Cypher has, from -999,999,999: Oracle's `MOD` of a number below 0 is below 0, so a year before Oracle's
+         * first, read from a text as the statement runs or worked out, lifted by too few was moved 400 years off. A whole number
+         * of cycles, [CYCLES_BELOW], so the year from 2000 to 2399 of the same place is 2000 more than that remainder, and the
+         * year itself that many cycles less [CYCLES_BELOW] before it.
          */
-        const val YEARS_BELOW = 5200L
+        const val YEARS_BELOW = 1_000_000_000L
 
         /** [YEARS_BELOW]'s cycles, and the 5 from the year 0 to 2000. */
-        const val CYCLES_BELOW = 18L
+        const val CYCLES_BELOW = 2_500_005L
 
         /** An ISO 8601 text of a date or a moment written in the statement: its year, and what follows it. */
         private val LITERAL_YEAR = Regex("'(-?[0-9]{4})(-[0-9]{2}-[0-9]{2}[^']*)'")

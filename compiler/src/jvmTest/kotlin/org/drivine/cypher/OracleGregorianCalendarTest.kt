@@ -68,6 +68,22 @@ class OracleGregorianCalendarTest {
     }
 
     @Test
+    fun `a year before Oracle's first, read from a text as the statement runs or worked out, is moved by its own place in the cycle`() {
+        // A text read from the store or given, `-6001-06-15`, and a year worked out, as `date('-4711-06-15') - duration({years: 1000})`,
+        // are moved by the year as Oracle's `MOD` and `FLOOR` take it (`gregorian`, `dateOf`): `MOD` of a number below 0 is below
+        // 0, so a year lifted to no number above 0 was moved 400 years off, and its weekYear and the time to it with it, unrefused.
+        val random = Random(7791)
+        for (year in listOf(-4713L, -5199L, -5200L, -5201L, -6001L, -9999L, -10000L, -999_999L, -999_999_999L) + List(10_000) { random.nextLong(-999_999L, -4712L) }) {
+            val lifted = year + YEARS_BELOW
+            // Oracle's MOD, of the dividend's sign, as Kotlin's `%` is; and its FLOOR.
+            val stand = 2000 + lifted % 400
+            val cycles = Math.floorDiv(lifted, 400L) - CYCLES_BELOW
+            assertTrue(stand in 2000..2399, "$year: $stand")
+            assertEquals(year, stand + 400 * cycles, "$year")
+        }
+    }
+
+    @Test
     fun `a timestamp moved into 2000 to 2399 has the same fields, its years 400 a cycle, for every day Oracle holds`() {
         var date = first
         while (!date.isAfter(last)) {

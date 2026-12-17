@@ -592,7 +592,7 @@ table:
     - form: "n.seen.epochMillis / 1000.0 > $s"
       parameters: {"s": 0}
       rows: [["p2", "p3"], ["p1"], ["p2", "p3", "p5"], ["p2", "p3"]]
-      digests: {"postgres": ["656da74d664b425e", "0e5ee62ded0e1668", "baa882da5c53ce7b", "9b8de47516556c9b"], "oracle": ["63822b64b93d2ffa", "8bfe85c0fa519584", "509b0478570b080d", "18aaaeb4eb4c0024"], "sqlite": ["d1cb90c7d7b41c40", "1ae9135fe1009518", "608dba58505b98d9", "59e400ec285b9853"]}
+      digests: {"postgres": ["656da74d664b425e", "0e5ee62ded0e1668", "baa882da5c53ce7b", "9b8de47516556c9b"], "oracle": ["c2d94fb6b3a216d8", "98492b435d3604f0", "003eab03b097d6a9", "dbab0639b4bbad44"], "sqlite": ["d1cb90c7d7b41c40", "1ae9135fe1009518", "608dba58505b98d9", "59e400ec285b9853"]}
     - form: "n.age >= $a"
       parameters: {"a": 36}
       rows: [["p1", "p2", "p3"], [], ["p1", "p2", "p3", "p5"], ["p1", "p2", "p3"]]
@@ -661,7 +661,7 @@ table:
       digests: {"postgres": ["9e8491ee12069f9d", "0a552d04c8be5a93"], "oracle": ["95dbd8cd7272a831", "25eac85c080fa612"], "sqlite": ["8ef493d647602db1", "afdc3268b4985705"]}
     - value: "n.seen.epochMillis / 1000.0"
       rows: [["p1", "p2", "p3", "p4", "p5"], ["p4", "p5", "p3", "p2", "p1"]]
-      digests: {"postgres": ["210322c2f22e2882", "5a260194544ab00d"], "oracle": ["949fd38c09ef4f5c", "528fd8907673b74d"], "sqlite": ["b48e060940457ffb", "addb1f3d57408fcd"]}
+      digests: {"postgres": ["210322c2f22e2882", "5a260194544ab00d"], "oracle": ["8202ff306485f526", "a9913c098a387dfe"], "sqlite": ["b48e060940457ffb", "addb1f3d57408fcd"]}
     - value: "n.bio"
       rows: [["p1", "p2", "p3", "p4", "p5"], ["p3", "p4", "p5", "p2", "p1"]]
       digests: {"postgres": ["7312d6e6a26a5256", "6f30a717d7713ae9"], "oracle": ["67782e2ec931bf3a", "1eded9758022face"], "sqlite": ["4b0a2d8f891e8b60", "d55857a0441bc7a9"]}
