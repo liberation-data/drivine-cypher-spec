@@ -23,7 +23,7 @@ class FiniteNaNSqliteTest {
 
     private fun sqlite(cypher: String, parameters: Map<String, Any?> = emptyMap()) = SqliteCypherCompiler("g").compile(cypher, parameters)
 
-    /** [value], a spec row, as SQLite's rows give it: NaN as its tag, an infinity as a real past any double. */
+    /** [value], a spec row, as SQLite's rows give it: NaN as its tag, an infinity as a real past any double, which `power` writes `9.0e+999`. */
     private fun sqliteJson(value: Any?): String = when {
         value is Map<*, *> && value.keys == setOf("\$float") -> when (value["\$float"]) {
             "NaN" -> "{\"\$numberDouble\":\"NaN\"}"
@@ -36,23 +36,26 @@ class FiniteNaNSqliteTest {
 
     @Test
     fun `the spec's steps give Neo4j's rows on SQLite, or fail where they fail`() {
+        val queries = CypherSpec.load("queries.yaml").cases
         val cases = listOf(
-            CypherSpec.load("queries.yaml").cases.single { it.name == "NaN worked out of finite numbers" },
-            CypherSpec.load("writes.yaml").cases.single { it.name == "NaN worked out of finite numbers and stored" },
+            queries.single { it.name == "NaN worked out of finite numbers" }.steps,
+            CypherSpec.load("writes.yaml").cases.single { it.name == "NaN worked out of finite numbers and stored" }.steps,
+            // The power steps that name this issue, which SQLite was left out of before.
+            queries.single { it.name == "Float arithmetic as the statement runs" }.steps.filter { "(#811)" in it.note.orEmpty() },
         )
-        val checked = cases.sumOf { case ->
+        val checked = cases.sumOf { steps ->
             SqliteStore().use { store ->
-                case.steps.filter { it.runsOn("sqlite") }.onEach { step ->
+                steps.filter { it.runsOn("sqlite") }.onEach { step ->
                     if (step.error != null) {
                         assertTrue(runCatching { store.rows(step.cypher, step.parameters) }.isFailure, step.cypher)
                     } else {
-                        val rows = store.rows(step.cypher, step.parameters)
+                        val rows = store.rows(step.cypher, step.parameters).map { it.replace("9.0e+999", "9e999") }
                         if (step.rows != null) assertEquals(step.rows.map(::sqliteJson), rows, step.cypher)
                     }
                 }.size
             }
         }
-        assertEquals(11, checked)
+        assertEquals(12, checked)
     }
 
     @Test

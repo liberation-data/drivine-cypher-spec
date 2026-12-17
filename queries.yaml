@@ -8579,8 +8579,8 @@ cases:
         only: [neo4j, oracle, sqlite]
         cypher: "UNWIND [0.0] AS x RETURN [x ^ -1, x ^ 0, x ^ 0.0, x ^ -0.5, (-x) ^ -1]"
         rows: [[{$float: "Infinity"}, 1.0, 1.0, {$float: "Infinity"}, {$float: "Infinity"}]]
-      - note: "Postgres fails a negative number to a fraction (#810), and SQLite gives null for NaN (#811)."
-        only: [neo4j, oracle]
+      - note: "A negative number to a fraction is NaN, as Java's pow gives it: SQLite gave null (#811). Postgres fails it (#810)."
+        only: [neo4j, oracle, sqlite]
         cypher: "UNWIND [-8.0] AS x RETURN [x ^ (1.0/3), x ^ 0.5, x ^ 3, x ^ -3, x ^ 401, x ^ 400]"
         rows: [[{$float: "NaN"}, {$float: "NaN"}, -512.0, -0.001953125, {$float: "-Infinity"}, {$float: "Infinity"}]]
       - note: "Of properties, of parameters, and written in the statement, the same."

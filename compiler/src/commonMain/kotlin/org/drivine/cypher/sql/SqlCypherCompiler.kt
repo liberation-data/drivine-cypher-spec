@@ -528,7 +528,8 @@ abstract class SqlCypherCompiler(
 
     /**
      * Whether the store holds an infinity a statement may read, and so work NaN out of with no NaN or infinity given
-     * ([worksOutNaN]). By default not: Postgres's JSON holds none, and Oracle's floats hold NaN too.
+     * ([worksOutNaN]); and whether its own float math gives null where Java's gives NaN, as of finite numbers (`finiteMath`, #811).
+     * By default not: Postgres's JSON holds none, and Oracle's floats hold NaN too.
      */
     protected open val infinitiesStored = false
 
