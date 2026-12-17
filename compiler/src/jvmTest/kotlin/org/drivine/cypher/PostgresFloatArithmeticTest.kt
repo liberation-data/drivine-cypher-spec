@@ -24,6 +24,13 @@ class PostgresFloatArithmeticTest {
     }
 
     @Test
+    fun `integers the statement makes are divided exactly where it is given NaN or an infinity too`() {
+        // Given NaN, a quotient by a float zero is worked out as Java's: a quotient of integers is never a float's still.
+        val sql = sql("MATCH (n) RETURN size(n.l) / size(n.m) AS q, \$n AS n", mapOf("n" to Double.NaN))
+        assertFalse("float8" in sql, sql)
+    }
+
+    @Test
     fun `a float written is known as it is compiled, and a value read is told by its scale as the statement runs`() {
         val written = sql("RETURN 3 * 0.1")
         val scale = Regex("""\bscale\(""")

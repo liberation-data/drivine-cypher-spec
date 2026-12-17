@@ -402,7 +402,7 @@ class PostgresCypherCompiler(
         !nonFinite -> scalar(float(inDoubles(a, b, operator, floats = !integers, integers = integers)))
         else -> scalar(float(shared(number(a), number(b)) { (x, y) ->
             "CASE WHEN $y = 0 AND scale($y) > 0 THEN CASE WHEN $x = 'NaN' OR $x = 0 THEN 'NaN'::numeric WHEN $x > 0 THEN 'Infinity'::numeric " +
-                "WHEN $x < 0 THEN '-Infinity'::numeric END ${nanByIntegerZero(x, y, "/")}ELSE ${inDoubles(x, y, "($x / $y)", ranged(a) to ranged(b)) { p, q -> "$p / $q" }} END"
+                "WHEN $x < 0 THEN '-Infinity'::numeric END ${nanByIntegerZero(x, y, "/")}ELSE ${if (integers) "$x / $y" else inDoubles(x, y, "($x / $y)", ranged(a) to ranged(b)) { p, q -> "$p / $q" }} END"
         }))
     }
 
