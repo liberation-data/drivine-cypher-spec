@@ -74,6 +74,20 @@ class PostgresFloatArithmeticTest {
     }
 
     @Test
+    fun `a sum of a value of no column is written in the query, where a subquery would sum it over its own one row`() {
+        // Postgres puts an aggregate of no column in the subquery it is written in, so sum(0.5) over three rows was 0.5 for each.
+        listOf("UNWIND [1, 2, 3] AS x RETURN sum(0.5)", "UNWIND [1, 2, 3] AS x RETURN sum(\$p)", "MATCH (n) RETURN sum(1 + 2)").forEach { cypher ->
+            val sql = sql(cypher, mapOf("p" to 0.25))
+            assertTrue("CASE WHEN scale(sum(" in sql && "FROM (SELECT sum(" !in sql, "$cypher:\n$sql")
+        }
+        // A value of each row is summed once, in a subquery of its own, where the aggregate is the group's.
+        listOf("UNWIND [1, 2, 3] AS x RETURN sum(x * 0.5)", "UNWIND [1, 2, 3] AS x WITH 0.5 AS c, x RETURN sum(c)").forEach { cypher ->
+            val sql = sql(cypher)
+            assertTrue("FROM (SELECT sum(" in sql && "CASE WHEN scale(sum(" !in sql, "$cypher:\n$sql")
+        }
+    }
+
+    @Test
     fun `a sum's doubles are rounded to a double's least places, so a number float8 would read as no double is read as 0`() {
         // float8 fails a text that strtod rounds to 0 ("out of range"): 1e-326, the exact product of 1e-163 * 1e-163, under 330 places.
         val sql = sql("UNWIND [1e-163] AS x RETURN sum(x * x)")

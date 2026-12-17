@@ -2448,7 +2448,7 @@ class OracleCypherCompiler(
      * written. Integers are summed as `NUMBER`s, exactly, and as doubles where their sum is past a long's range: see
      * [passesLong].
      */
-    override fun sum(json: String, distinct: String): String {
+    override fun sum(json: String, distinct: String, rows: Boolean): String {
         fun summed(type: String) = "JSON_VALUE($json, '\$?(@.type() != \"string\")' RETURNING $type)"
         val fraction = "@.string() has substring \".\" || @.string() has substring \"E-\""
         val float = "MAX(JSON_VALUE($json, '\$?(@.type() == \"double\" || (@.type() == \"number\" && ($fraction)))')) IS NOT NULL"

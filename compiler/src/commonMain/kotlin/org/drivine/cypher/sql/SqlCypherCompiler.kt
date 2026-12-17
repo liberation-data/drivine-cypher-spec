@@ -2137,8 +2137,10 @@ abstract class SqlCypherCompiler(
     /**
      * `sum` of the JSON values [json] of a group, [distinct] each once where it is `DISTINCT `: 0 where there are none.
      * A store whose numbers keep whether they are floats sums them as they are: a float where any is one, as in Cypher.
+     * [rows] where [json] reads a variable of the query, so a value of each row: else it is a constant, a parameter or one
+     * worked out of them.
      */
-    protected open fun sum(json: String, distinct: String) = scalar("COALESCE(sum($distinct${number(json)}), 0)")
+    protected open fun sum(json: String, distinct: String, rows: Boolean = true) = scalar("COALESCE(sum($distinct${number(json)}), 0)")
 
     /**
      * [aggregate], a `sum` or an `avg` of the JSON values [json] of a group, or the statement failing by name where any of them is
@@ -11927,7 +11929,7 @@ abstract class SqlCypherCompiler(
                     refusedSum(name, raw, written, scope)?.let { throw CompilerException(it) }
                     val value = json(raw)
                     val items = comparable(value)
-                    val aggregate = if (name == "sum") sum(items, distinct) else avg(items, distinct)
+                    val aggregate = if (name == "sum") sum(items, distinct, variablesReadIn(written).any { it in scope }) else avg(items, distinct)
                     Value.Json(if (summedNumber(value, written, scope)) aggregate else ofNumbers(items, aggregate))
                 }
                 // Temporal values by their tags' sort keys, a zoned one as the moment it is, then its offset, and lists of them item by

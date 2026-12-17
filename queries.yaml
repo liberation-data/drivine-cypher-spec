@@ -8497,6 +8497,14 @@ cases:
         rows: [3.8000000000000003]
       - cypher: "UNWIND [1, 2] AS x RETURN sum(x)"
         rows: [3]
+      - note: "A sum of a number written or given is of each row's."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1, 2, 3] AS x RETURN [sum(0.5), sum(1), sum($p)]"
+        parameters: {p: 0.25}
+        rows: [[1.5, 3, 0.75]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [] AS x RETURN sum(0.5)"
+        rows: [0]
       - cypher: "UNWIND [0.1, 0.2] AS x WITH sum(x) AS s RETURN [s = 0.30000000000000004, s = 0.3]"
         rows: [[true, false]]
       - cypher: "UNWIND [0.1, 0.2, 0.3] AS x WITH x * 3 AS y RETURN y ORDER BY y"

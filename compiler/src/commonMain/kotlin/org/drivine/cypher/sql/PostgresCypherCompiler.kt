@@ -358,16 +358,19 @@ class PostgresCypherCompiler(
      * is, is summed as 0. A sum past a double's range fails, where Neo4j's is an infinity; so does one with a number past it,
      * as only a `numeric` worked out past one is.
      */
-    override fun sum(json: String, distinct: String): String {
+    override fun sum(json: String, distinct: String, rows: Boolean): String {
         val numbers = number(json)
         // Each number as a double, one within a double's least as 0, which `float8` reads, where it fails one past it.
         val double = "CAST(round($numbers, $DOUBLE_PLACES) AS float8)"
         // Both sums bound once, in a subquery of their own: an aggregate there of the outer query's values only is its group's.
-        val (sum, doubles) = "sm.s" to "sm.d"
+        // One of no column, as of a constant or a parameter ([rows] false), would be the subquery's own, of its one row:
+        // written in the query itself, each as often as it is read.
+        val (sum, doubles) = if (rows) "sm.s" to "sm.d" else "sum($distinct$numbers)" to "sum($distinct$double)"
         // The doubles' sum where any is a float, else the exact one's double: `float8`, as the CASE takes it of the two.
         val float = "CASE WHEN scale($sum) > 0 THEN $doubles ELSE $sum END"
-        return "(SELECT CASE WHEN scale($sum) > 0 OR $sum NOT BETWEEN ${Long.MIN_VALUE} AND ${Long.MAX_VALUE} THEN ${scalar(float("CAST($float AS text)"))} " +
-            "ELSE ${scalar("COALESCE($sum, 0)")} END FROM (SELECT sum($distinct$numbers) AS s, sum($distinct$double) AS d) sm)"
+        val result = "CASE WHEN scale($sum) > 0 OR $sum NOT BETWEEN ${Long.MIN_VALUE} AND ${Long.MAX_VALUE} THEN ${scalar(float("CAST($float AS text)"))} " +
+            "ELSE ${scalar("COALESCE($sum, 0)")} END"
+        return if (!rows) result else "(SELECT $result FROM (SELECT sum($distinct$numbers) AS s, sum($distinct$double) AS d) sm)"
     }
 
     /**

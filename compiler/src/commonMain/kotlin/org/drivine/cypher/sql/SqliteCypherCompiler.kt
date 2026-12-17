@@ -446,7 +446,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * statement is given NaN or an infinity, or may work one out, where a number of the group is NaN. SQLite's own `sum` passes
      * NaN by, and gives null for `∞ + -∞`, which `COALESCE` would make 0.
      */
-    override fun sum(json: String, distinct: String) = nanOfGroup(json, super.sum(json, distinct))
+    override fun sum(json: String, distinct: String, rows: Boolean) = nanOfGroup(json, super.sum(json, distinct, rows))
 
     /** NaN where [sum] is. */
     override fun avg(json: String, distinct: String) = nanOfGroup(json, super.avg(json, distinct))
