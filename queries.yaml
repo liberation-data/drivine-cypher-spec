@@ -10695,20 +10695,20 @@ cases:
         rows: [[{$float: "NaN"}, false, false, false], [{$float: "Infinity"}, true, true, true], [2.0, true, true, true]]
 
   - name: "NaN worked out of finite numbers"
-    description: "A negative number to a power not whole is NaN, as Java's pow gives it, and so is an infinity a product past a double's range makes, taken from itself or times 0: NaN is then a float like any other, counted, not null, kept by arithmetic, written by toString() as Java writes it, and equal to nothing. SQLite gave null for each, its own float math giving null where Java gives NaN, which count(), IS NULL and coalesce() then took for null (liberation-data/drivine-cypher-spec#811). Postgres fails `^` of a negative number to a power not whole until liberation-data/drivine-cypher-spec#810, and Oracle gives NaN for it once liberation-data/drivine-cypher-spec#819 is done, so neither runs those steps yet."
+    description: "A negative number to a power not whole is NaN, as Java's pow gives it, and so is an infinity a product past a double's range makes, taken from itself or times 0: NaN is then a float like any other, counted, not null, kept by arithmetic, written by toString() as Java writes it, and equal to nothing. SQLite gave null for each, its own float math giving null where Java gives NaN, which count(), IS NULL and coalesce() then took for null (liberation-data/drivine-cypher-spec#811). Postgres fails `^` of a negative number to a power not whole until liberation-data/drivine-cypher-spec#810, so it doesn't run those steps yet; nor does it run the infinity's, where it gives 0.0 (liberation-data/drivine-cypher-spec#809)."
     steps:
-      - only: [neo4j, sqlite]
+      - only: [neo4j, oracle, sqlite]
         cypher: "RETURN [(-2.0) ^ 0.5, (-8.0) ^ (1.0 / 3)]"
         rows: [[{$float: "NaN"}, {$float: "NaN"}]]
       - note: "Counted, and not null, as the statement runs."
-        only: [neo4j, sqlite]
+        only: [neo4j, oracle, sqlite]
         cypher: "UNWIND [(-2.0), 4.0] AS x RETURN count(x ^ 0.5)"
         rows: [2]
-      - only: [neo4j, sqlite]
+      - only: [neo4j, oracle, sqlite]
         cypher: "UNWIND [(-2.0), 4.0] AS x WITH x WHERE x ^ 0.5 IS NULL RETURN collect(x)"
         rows: [[]]
       - note: "Kept by arithmetic, abs() and round(), and sign() and toInteger() of it 0, as of NaN given."
-        only: [neo4j, sqlite]
+        only: [neo4j, oracle, sqlite]
         cypher: "RETURN [(-2.0) ^ 0.5 + 1, abs((-2.0) ^ 0.5), round((-2.0) ^ 0.5), sign((-2.0) ^ 0.5), toInteger((-2.0) ^ 0.5)]"
         rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, 0, 0]]
       - note: "An infinity past a double's range, worked out in one expression, taken from itself."
