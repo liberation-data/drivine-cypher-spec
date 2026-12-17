@@ -791,8 +791,8 @@ cases:
       - cypher: |
           UNWIND [-4, 0, -44] AS y
           RETURN [toString(date({year: y, ordinalDay: 60})), toString(date({year: y, quarter: 1, dayOfQuarter: 60})), toString(localdatetime({year: y, ordinalDay: 60, hour: 12}))]
-        only: [neo4j, postgres, sqlite]
-        note: "A February 29th of a leap year BC, by the ordinal day and the day of the quarter. Oracle refuses every such day (ORA-01839), as it refuses date({year: -4, month: 2, day: 29}): it numbers its leap years BC by its own year, a store limit of drivine4j#526."
+        only: [neo4j, sql]
+        note: "A February 29th of a leap year BC, by the ordinal day and the day of the quarter. Oracle refused every such day (ORA-01839), as it numbers its leap years BC by its own year (#779)."
         rows: [["-0004-02-29", "-0004-02-29", "-0004-02-29T12:00:00"], ["0000-02-29", "0000-02-29", "0000-02-29T12:00:00"], ["-0044-02-29", "-0044-02-29", "-0044-02-29T12:00:00"]]
       - cypher: |
           UNWIND [[1582, 53, 1], [-1, 53, 7], [-4711, 1, 1], [1500, 1, 1]] AS p
@@ -1618,8 +1618,8 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, n.w AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay] ORDER BY n.k"
         rows: [[7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365]]
-      - note: "Of a year before 1000, which no fast read takes. Oracle counts days before 1582 by the Julian calendar (drivine4j#526)."
-        only: [neo4j, postgres, sqlite]
+      - note: "Of a year before 1000, which no fast read takes. Oracle counted days before 1582 by the Julian calendar (#779)."
+        only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, n.o AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay] ORDER BY n.k"
         rows: [[2, 1, 4, 365], [2, 1, 4, 365], [2, 1, 4, 365], [2, 1, 4, 365], [2, 1, 4, 365]]
       - note: "Read of a text made a value as the statement runs."
@@ -1629,7 +1629,7 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, datetime(n.tz) AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay] ORDER BY n.k"
         rows: [[7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365], [7, 52, 4, 365]]
-      - only: [neo4j, postgres, sqlite]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {id: 'frac'}) WITH n, localdatetime(n.to) AS x RETURN [x.dayOfWeek, x.week, x.quarter, x.ordinalDay] ORDER BY n.k"
         rows: [[2, 1, 4, 365], [2, 1, 4, 365], [2, 1, 4, 365], [2, 1, 4, 365], [2, 1, 4, 365]]
       - only: [neo4j, sql]
@@ -2326,8 +2326,8 @@ cases:
         only: [neo4j, sql]
         cypher: "RETURN [toString(datetime.fromepoch(-1, 5)), toString(datetime.fromepochmillis(-1)), datetime.fromepoch(0, 0) = datetime('1970-01-01T00:00Z'), datetime.fromepochmillis(0) = datetime('1970-01-01T00:00Z'), datetime.fromepoch(0, 0).timezone, datetime.fromepoch(0, 0).offset]"
         rows: [["1969-12-31T23:59:59.000000005Z", "1969-12-31T23:59:59.999Z", true, true, "Z", "Z"]]
-      - note: "The year before 1. Oracle moves a moment across 1582 in the Julian calendar and gives 0000-01-02T23:59:59Z (#779)."
-        only: [neo4j, postgres, sqlite]
+      - note: "The year before 1. Oracle moved a moment across 1582 in the Julian calendar and gave 0000-01-02T23:59:59Z (#779)."
+        only: [neo4j, sql]
         cypher: "RETURN toString(datetime.fromepoch(-62167219201, 0))"
         rows: ["-0001-12-31T23:59:59Z"]
       - note: "Eleven digits of seconds with nanoseconds, and the last nanosecond of 9999: measured on Neo4j 2026.11."
@@ -3126,3 +3126,157 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (n:CyTemporal {k: 't'}) WITH n, {a: 1} AS m RETURN [n.foo, m.foo]"
         rows: [[null, null]]
+
+  - name: "Dates before 1582 as the proleptic Gregorian calendar has them"
+    description: "Dates and moments before 15 October 1582 are worked out in the proleptic Gregorian calendar, as Neo4j works them out: their arithmetic, the time between them, their seconds since 1970, their fields and their truncations, measured on Neo4j 2026.11. Oracle's own calendar is the Julian one before then, and its answers were days off (#779, drivine4j#526)."
+    steps:
+      - note: "Days and seconds added to a date, a local moment and a moment with an offset, across 1582 and back to the year 0, counted by the Gregorian calendar's days: Oracle added them by its own, ten days off past 1582 (#779)."
+        only: [neo4j, sql]
+        cypher: "RETURN toString(datetime('1970-01-01T00:00Z') + duration({days: -150000}))"
+        rows: ["1559-04-26T00:00:00Z"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(date('1970-01-01') + duration({days: -171000}))"
+        rows: ["1501-10-27"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime('1970-01-01T00:00Z') + duration({seconds: -15000000000}))"
+        rows: ["1494-09-01T21:20:00Z"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime('1970-01-01T00:00Z') + duration({days: -719528}))"
+        rows: ["0000-01-01T00:00:00Z"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(localdatetime('1600-01-01T12:00') + duration({days: -10000}))"
+        rows: ["1572-08-15T12:00:00"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime('1600-01-01T00:00+05:00') + duration({days: -10000, hours: 3}))"
+        rows: ["1572-08-15T03:00:00+05:00"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(date('1582-10-15') - duration({days: 1}))"
+        rows: ["1582-10-14"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(date('1582-10-04') + duration({days: 1}))"
+        rows: ["1582-10-05"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(date('1100-02-28') + duration({days: 1}))"
+        rows: ["1100-03-01"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(date('1104-02-28') + duration({days: 1}))"
+        rows: ["1104-02-29"]
+      - note: "Months and years added, to the month's last day where it has fewer by the Gregorian calendar: Oracle gave 1500 a February 29th."
+        only: [neo4j, sql]
+        cypher: "RETURN toString(date('1600-03-31') + duration({months: -240}))"
+        rows: ["1580-03-31"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(date('1582-10-15') + duration({months: -1}))"
+        rows: ["1582-09-15"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(date('2000-02-29') + duration({years: -500}))"
+        rows: ["1500-02-28"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(date('1500-01-31') + duration({months: 1}))"
+        rows: ["1500-02-28"]
+      - note: "The time between two values across 1582, in days, seconds, months and years."
+        only: [neo4j, sql]
+        cypher: "RETURN toString(duration.inDays(date('1500-01-01'), date('1700-01-01')))"
+        rows: ["P73049D"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(duration.between(date('1582-10-04'), date('1582-10-15')))"
+        rows: ["P11D"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(duration.between(datetime('1500-03-01T00:00Z'), datetime('1600-03-01T00:00Z')))"
+        rows: ["P100Y"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(duration.inSeconds(datetime('1500-01-01T00:00Z'), datetime('1700-01-01T00:00Z')))"
+        rows: ["PT1753176H"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(duration.between(date('1582-09-20'), date('1582-11-10')))"
+        rows: ["P1M21D"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(duration.inMonths(date('1500-01-31'), date('1600-03-01')))"
+        rows: ["P100Y1M"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(duration.between(datetime('1582-10-04T23:00Z'), datetime('1582-10-15T01:00Z')))"
+        rows: ["P10DT2H"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(duration.between(localdatetime('1500-01-01T00:00'), localdatetime('1600-01-01T00:00')))"
+        rows: ["P100Y"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(duration.inDays(date('1582-10-15'), date('1582-10-04')))"
+        rows: ["P-11D"]
+      - note: "The seconds and milliseconds since 1970 of a moment before 1582 and of the year 1."
+        only: [neo4j, sql]
+        cypher: "RETURN datetime('1500-01-01T00:00Z').epochSeconds"
+        rows: [-14831769600]
+      - only: [neo4j, sql]
+        cypher: "RETURN datetime('1500-06-15T10:00Z').epochMillis"
+        rows: [-14817477600000]
+      - only: [neo4j, sql]
+        cypher: "RETURN datetime('0001-01-01T00:00Z').epochSeconds"
+        rows: [-62135596800]
+      - note: "A date's day of the week, week, week-based year, day of the year and of the quarter, and a date of a year's week: Oracle gave 0001-01-01 the 372nd day of its week (drivine4j#526)."
+        only: [neo4j, sql]
+        cypher: "RETURN date('1582-10-04').dayOfWeek"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "RETURN date('0001-01-01').dayOfWeek"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "RETURN [date('1500-06-15').week, date('1500-06-15').weekYear, date('1500-06-15').ordinalDay, date('1500-06-15').dayOfQuarter, date('1500-06-15').quarter]"
+        rows: [[24, 1500, 166, 76, 2]]
+      - only: [neo4j, sql]
+        cypher: "RETURN [date('0001-01-01').week, date('0001-01-01').weekYear]"
+        rows: [[1, 1]]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(date({year: 1500, week: 2}))"
+        rows: ["1500-01-08"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(date({year: 1500, week: 10, dayOfWeek: 3}))"
+        rows: ["1500-03-07"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(date({date: date('1500-06-15'), week: 5}))"
+        rows: ["1500-02-02"]
+      - note: "A February 29th of a leap year BC, by the ordinal day and the day of the quarter: Oracle refused it (ORA-01839), by its own leap years BC."
+        only: [neo4j, sql]
+        cypher: "RETURN toString(date({year: -4, ordinalDay: 60}))"
+        rows: ["-0004-02-29"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(date({year: 0, quarter: 1, dayOfQuarter: 60}))"
+        rows: ["0000-02-29"]
+      - note: "A date and a moment truncated, to the week and the week-based year by the Gregorian calendar's weekdays."
+        only: [neo4j, sql]
+        cypher: "RETURN toString(date.truncate('week', date('1582-10-15')))"
+        rows: ["1582-10-11"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(date.truncate('month', date('1500-06-15')))"
+        rows: ["1500-06-01"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(date.truncate('quarter', date('1500-06-15')))"
+        rows: ["1500-04-01"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(date.truncate('year', date('1500-06-15')))"
+        rows: ["1500-01-01"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(date.truncate('weekYear', date('1500-06-15')))"
+        rows: ["1500-01-01"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(date.truncate('millennium', date('1500-06-15')))"
+        rows: ["1000-01-01"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime.truncate('week', datetime('1500-06-15T10:00Z')))"
+        rows: ["1500-06-11T00:00:00Z"]
+      - note: "A moment's date and its offset moved, and dates in order, which Oracle gave already."
+        only: [neo4j, sql]
+        cypher: "RETURN toString(date(datetime('1500-06-15T23:00-05:00')))"
+        rows: ["1500-06-15"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({datetime: datetime('1500-06-15T23:00-05:00'), timezone: '+05:00'}))"
+        rows: ["1500-06-16T09:00:00+05:00"]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [date('1582-10-04'), date('1582-10-15'), date('1500-01-01')] AS d WITH d ORDER BY d RETURN collect(toString(d))"
+        rows: [["1500-01-01", "1582-10-04", "1582-10-15"]]
+      - note: "Of values stored, read and moved."
+        only: [neo4j, sql]
+        cypher: "CREATE (n:CyTemporal {d: date('1500-06-15')}) RETURN [n.d.dayOfWeek, n.d.week, n.d.ordinalDay, toString(n.d + duration({days: 1})), n.d.year]"
+        rows: [[5, 24, 166, "1500-06-16", 1500]]
+      - only: [neo4j, sql]
+        cypher: "CREATE (n:CyTemporal {t: datetime('1500-06-15T10:00Z')}) RETURN [n.t.epochSeconds, n.t.dayOfWeek, toString(n.t - duration({days: 100}))]"
+        rows: [[-14817477600, 5, "1500-03-07T10:00:00Z"]]
