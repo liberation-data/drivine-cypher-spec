@@ -6964,9 +6964,11 @@ abstract class SqlCypherCompiler(
                                 is Value.Entities -> value.copy(ids = column, gathered = value.gathered?.let { column }).also { columns += column }
                                 else -> value
                             }
+                            if (integerMade(part)) integerStandIns += variable.name
                         }
                     }
-                    val sql = unshared { json(expression(over, select.scope + items + results)).sql }
+                    // As [bindsOverAggregates] reads an integer's stand-in: `count(*) % 2` reads no aggregate in a float's subquery.
+                    val sql = try { unshared { json(expression(over, select.scope + items + results)).sql } } finally { integerStandIns -= results.keys }
                     read = columns.any { readInSubquery(sql, it) }
                 }
             }
@@ -9599,12 +9601,12 @@ abstract class SqlCypherCompiler(
                     else -> false
                 }
 
-        /** The names [bindsOverAggregates] reads an aggregate that [integerMade] by, so an operation over it compiles as over the aggregate. */
+        /** The names [bindsOverAggregates] and [readsAggregateInSubquery] read an aggregate that [integerMade] by, so an operation over it compiles as over the aggregate. */
         private val integerStandIns = mutableSetOf<String>()
 
         /**
          * Whether the statement makes [expression] an integer, or null, by its form: an integer written or given, a count, or a
-         * function that gives one, and a sum, a difference or a product of such.
+         * function that gives one, and a sum, a difference, a product, a quotient or a remainder of such.
          */
         private fun integerMade(expression: Expression): Boolean = when (expression) {
             is Expression.Literal, is Expression.Parameter -> given(expression).let { it is Long || it is Int }
@@ -9613,7 +9615,7 @@ abstract class SqlCypherCompiler(
             is Expression.Subquery -> expression.kind == Expression.Subquery.Kind.COUNT
             is Expression.Function -> expression.name.lowercase() in INTEGER_FUNCTIONS
             is Expression.Unary -> expression.operator == Expression.Unary.Operator.NEGATE && integerMade(expression.operand)
-            is Expression.Binary -> expression.operator in setOf(Operator.ADD, Operator.SUBTRACT, Operator.MULTIPLY) &&
+            is Expression.Binary -> expression.operator in setOf(Operator.ADD, Operator.SUBTRACT, Operator.MULTIPLY, Operator.DIVIDE, Operator.MODULO) &&
                 integerMade(expression.left) && integerMade(expression.right)
             else -> false
         }

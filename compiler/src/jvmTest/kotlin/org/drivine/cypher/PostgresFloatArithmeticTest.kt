@@ -21,6 +21,7 @@ class PostgresFloatArithmeticTest {
         listOf(
             "RETURN 2 * 3", "RETURN 7 - 3", "RETURN 1 + 2", "RETURN 7 % 3", "MATCH (n) RETURN count(*) + 1", "MATCH (n) RETURN size(n.l) * 2",
             "RETURN \$a * \$b", "UNWIND [1] AS x RETURN -x", "MATCH (n) RETURN count(*) / 2", "MATCH (n) RETURN size(n.l) % \$b",
+            "MATCH (n) RETURN count(*) % 2", "MATCH (n) RETURN size(n.l) / 2 - 1",
         ).forEach { cypher ->
             assertFalse("float8" in sql(cypher, mapOf("a" to 2L, "b" to 3L)), "$cypher:\n${sql(cypher, mapOf("a" to 2L, "b" to 3L))}")
         }
