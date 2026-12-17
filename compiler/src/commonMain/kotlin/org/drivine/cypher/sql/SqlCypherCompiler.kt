@@ -13562,8 +13562,8 @@ abstract class SqlCypherCompiler(
          * nothing of the item, and Postgres and Oracle worked it out once for all of them, so `[x IN range(1, 20) WHERE left(randomUUID(), 1) < '8' | x]`
          * kept every item or none; and an aggregate of a pattern comprehension's body that reads only the row's columns is an
          * aggregate of the row's query, which Postgres refuses and SQLite works out over every row. A `COUNT { … }` or an
-         * `EXISTS { … }` that holds one reads [seed] too, its condition as a body does and its query first, in an `UNWIND` of
-         * its own: worked out once by each store otherwise, it gave every row the same answer (drivine-cypher-spec#797).
+         * `EXISTS { … }` that holds one reads [seed] too, its query first, in an `UNWIND` of its own, a pattern's `EXISTS { … }`
+         * read as `EXISTS { MATCH … }`: worked out once by each store otherwise, it gave every row the same answer (drivine-cypher-spec#797).
          */
         fun seeded(expression: Expression, seed: String, made: Set<String>, inBody: Boolean = false, own: List<String> = emptyList()): Expression = replaced(expression) { e ->
             fun body(part: Expression, variable: String) = seeded(part, seed, made, inBody = true, own = own + variable)
@@ -13584,10 +13584,14 @@ abstract class SqlCypherCompiler(
                     val path = e.pattern.variable ?: "$seed path${own.size}"
                     e.copy(pattern = e.pattern.copy(variable = path), where = e.where?.let { body(it, path) }, projection = body(e.projection, path))
                 }
-                // A subquery's own condition, as a body's; its query unwinds the seed, and whether each item's variable is null, to a
-                // row of its own before its clauses, as a `CALL { … }`'s does (`anewCall`): read once, it gives the query the one row
-                // it had. Whether it is null, as a body reads it: a pattern comprehension's path is no value a list may hold.
-                e is Expression.Exists && e.where?.let(::holdsAnew) == true -> e.copy(where = e.where?.let { seeded(it, seed, made, inBody = true, own = own) })
+                // A pattern's `EXISTS { (x) WHERE … }` is `EXISTS { MATCH (x) WHERE … }`, as the parser reads a pattern's
+                // `COUNT { … }`, and is seeded as that is: with its condition alone seeded as a body, Oracle at times worked the
+                // pattern's subquery out once for every row, the seed read only in a CASE in its condition.
+                e is Expression.Exists && e.where?.let(::holdsAnew) == true ->
+                    same(Expression.Subquery(Expression.Subquery.Kind.EXISTS, Query(listOf(Clause.Match(false, e.patterns, e.where)))))
+                // A subquery's query unwinds the seed, and whether each item's variable is null, to a row of its own before its
+                // clauses, as a `CALL { … }`'s does (`anewCall`): read once, it gives the query the one row it had. Whether it is
+                // null, as a body reads it: a pattern comprehension's path is no value a list may hold.
                 e is Expression.Subquery && holdsAnew(e.query) -> {
                     fun first(clauses: List<Clause>) = clauses.firstOrNull() as? Clause.Unwind
                     if (first(e.query.clauses)?.variable?.removeSuffix(" row") in made) e

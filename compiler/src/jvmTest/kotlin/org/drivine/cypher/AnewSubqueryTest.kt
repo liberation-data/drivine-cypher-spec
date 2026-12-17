@@ -57,6 +57,52 @@ class AnewSubqueryTest {
     }
 
     @Test
+    fun `a pattern's EXISTS that makes a value anew is compiled as EXISTS { MATCH … }, its query unwinding the row's UUID`() {
+        // With its condition alone reading the row's UUID, in a CASE, Oracle at times worked `EXISTS { (x:A) WHERE rand() < 0.03 }`
+        // out once and gave all 31 rows one truth. The query form, which unwinds the UUID to a row of its own first, held.
+        val seedRow = mapOf(
+            "postgres" to Regex("""json_build_array\(w\d+\.c\d+\)"""),
+            "oracle" to Regex("""JSON_ARRAY\(w\d+\.c\d+ NULL ON NULL"""),
+            "sqlite" to Regex("""json_array\(json\(w\d+\.c\d+\)\)"""),
+        )
+        listOf(
+            "EXISTS { (x:A) WHERE rand() < 0.5 }" to "EXISTS { MATCH (x:A) WHERE rand() < 0.5 }",
+            // A variable of the row's, bound in the pattern, still reads the row.
+            "EXISTS { (a)-[:R]->(x) WHERE rand() < 0.5 }" to "EXISTS { MATCH (a)-[:R]->(x) WHERE rand() < 0.5 }",
+            "EXISTS { (x:A) WHERE x.k = a.k AND left(randomUUID(), 1) < '8' }" to "EXISTS { MATCH (x:A) WHERE x.k = a.k AND left(randomUUID(), 1) < '8' }",
+        ).forEach { (pattern, query) ->
+            compilers().forEach { (store, compiler) ->
+                val sql = compiler.compile("MATCH (a:A) RETURN $pattern AS c", emptyMap()).sql
+                assertTrue(seedRow.getValue(store).containsMatchIn(sql), "$store: $pattern\n$sql")
+                assertEquals(compiler.compile("MATCH (a:A) RETURN $query AS c", emptyMap()).sql, sql, "$store: $pattern")
+            }
+        }
+    }
+
+    @Test
+    fun `a pattern's EXISTS that makes a value anew keeps its truth, its variables bound outside read from the row`() {
+        // A condition made anew that always holds, or never, gives what `true` or `false` gives: the pattern's nodes and
+        // relationship bound outside are the row's, not matched anew, wherever the EXISTS stands.
+        SqliteStore().use { store ->
+            store.rows("UNWIND range(1, 31) AS i CREATE (:A {k: i})", emptyMap())
+            store.rows("CREATE (h:H) WITH h MATCH (a:A) WHERE a.k <= 15 CREATE (h)-[:R]->(a)", emptyMap())
+            store.rows("MATCH (a:A) WHERE a.k <= 8 CREATE (a)-[:S]->(:B {k: a.k})", emptyMap())
+            listOf(
+                "MATCH (h:H), (a:A) RETURN a.k AS k, EXISTS { (h)-[:R]->(a) WHERE COND } AS e ORDER BY k",
+                "MATCH (h:H), (a:A) WHERE NOT EXISTS { (h)-[:R]->(a) WHERE COND } RETURN a.k AS k ORDER BY k",
+                "MATCH (h:H), (a:A) RETURN a.k AS k, CASE WHEN EXISTS { (h)-[:R]->(a) WHERE COND } THEN 'y' ELSE 'n' END AS e ORDER BY k",
+                "MATCH (h:H), (a:A) RETURN a.k AS k, [i IN range(1, 2) | EXISTS { (h)-[:R]->(a) WHERE i = 1 AND COND }] AS e ORDER BY k",
+                "MATCH (h:H)-[r:R]->(a:A) MATCH (b:A) RETURN a.k AS k, b.k AS bk, EXISTS { (h)-[r]->(b) WHERE COND } AS e ORDER BY k, bk",
+                "MATCH (h:H), (a:A) RETURN a.k AS k, EXISTS { (h)-[:R]->(x), (x)-[:S]->(y) WHERE x = a AND COND } AS e ORDER BY k",
+            ).forEach { form ->
+                listOf("true" to "rand() < 2", "false" to "rand() < -1").forEach { (plain, anew) ->
+                    assertEquals(store.rows(form.replace("COND", plain), emptyMap()), store.rows(form.replace("COND", anew), emptyMap()), "$form: $anew")
+                }
+            }
+        }
+    }
+
+    @Test
     fun `a subquery within a comprehension's body reads the item itself`() {
         // Oracle keeps a scalar subquery's answer for the outer values it reads, and Postgres works one out again only for
         // new ones: the subquery reads the item's column, not the row's UUID alone, so each item of a row has its own count.
@@ -110,6 +156,7 @@ class AnewSubqueryTest {
                 "MATCH (a:A) RETURN COUNT { MATCH (x:A) WHERE left(randomUUID(), 1) < '8' } AS c",
                 "MATCH (a:A) RETURN EXISTS { MATCH (x:A) WHERE x.k = 1 AND rand() < 0.5 } AS c",
                 "MATCH (a:A) RETURN EXISTS { (x:A) WHERE x.k = 1 AND rand() < 0.5 } AS c",
+                "MATCH (a:A) RETURN EXISTS { (:H)-[:R]->(a) WHERE rand() < 0.5 } AS c",
                 "MATCH (a:A) WITH a, COUNT { MATCH (x:A) WHERE rand() < 0.5 } AS c RETURN c",
                 "MATCH (a:A) RETURN COUNT { MATCH (x:A) WHERE rand() < 0.5 RETURN x UNION MATCH (x:A) WHERE rand() < 0.5 RETURN x } AS c",
                 "MATCH (a:A) RETURN COUNT { MATCH (x:A) WITH x, rand() AS r WHERE r < 0.5 RETURN x } AS c",
