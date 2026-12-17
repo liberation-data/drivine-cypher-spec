@@ -773,6 +773,11 @@ abstract class SqlCypherCompiler(
     /** [shared], of a list of values, as [Temporals] and a store's [TemporalSql] take it. */
     protected val sharedList: (List<String>, (List<String>) -> String) -> String = { values, body -> shared(*values.toTypedArray(), body = body) }
 
+    /** [sharedBound], of a list of values, where values are bound here at all ([bindsHere]); else [body] of them as they are. */
+    protected val boundList: (List<String>, (List<String>) -> String) -> String = { values, body ->
+        if (bindsHere) sharedBound(*values.toTypedArray(), body = body) else body(values)
+    }
+
     /** [body] over [values], each bound in a subquery and read by name whatever its length: see [shared]. */
     protected fun bound(vararg values: String, body: (List<String>) -> String): String {
         val alias = "sh${++shares}"

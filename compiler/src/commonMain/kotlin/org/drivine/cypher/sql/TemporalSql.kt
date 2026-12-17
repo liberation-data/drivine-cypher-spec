@@ -40,6 +40,15 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     /** The ISO day of the week of [timestamp], from 1 for Monday to 7. */
     abstract fun dayOfWeek(timestamp: String): String
 
+    /** The ISO week of [timestamp], from 1 to 53. */
+    open fun week(timestamp: String): String = number("$toChar($timestamp, 'IW')")
+
+    /** The day of the year of [timestamp], from 1. */
+    open fun ordinalDay(timestamp: String): String = number("$toChar($timestamp, 'DDD')")
+
+    /** The day of the quarter of [timestamp], from 1. */
+    open fun dayOfQuarter(timestamp: String): String = "(${ordinalDay(timestamp)} - ${ordinalDay(truncate("quarter", timestamp)!!)} + 1)"
+
     /** [timestamp] [months] later, a day past the month's end its last day. */
     abstract fun addMonths(timestamp: String, months: String): String
 
@@ -168,12 +177,19 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     open val numbersBcFromOne = true
 
     /**
-     * Whether the store counts the days of a year before 1583 by the Julian calendar, as Oracle does before 15 October 1582,
-     * where Cypher counts them by the proleptic Gregorian one: a date made of a year and its week, ordinal day or quarter is
-     * then worked out in the year of the same place in the Gregorian calendar's 400-year cycle, from 2000 on, which has the
-     * same days and weekdays, and its year moved back (drivine-cypher-spec#543). See [Temporals.ofCalendar].
+     * Where [kind] has a date, the regular expression for a text of it that the store reads as it is, as ISO 8601 writes it,
+     * where [knownAd] is told so: [Temporal.adPattern], of a year from 1000 on. Null for a kind of no date.
      */
-    open val julianBefore1583 = false
+    open fun adPattern(kind: Temporal): String? = kind.adPattern
+
+    /** The test of a tag's canonical text [text] that its year opens with the digits [adPattern] takes: the first not 0. */
+    open fun adYear(text: String): String = "SUBSTR($text, 1, 1) IN ('1', '2', '3', '4', '5', '6', '7', '8', '9')"
+
+    /**
+     * Whether a truncation to [unit] of a value [knownAd] is one the store reads and writes as it is too ([asAd]): of a year
+     * after 0, as every unit's of a year from 1000 on is.
+     */
+    open fun truncatesAd(unit: String): Boolean = true
 
     /**
      * Whether the timestamp [timestamp] is of a year the store's text can't write, a SQL condition: such a moment fails by name

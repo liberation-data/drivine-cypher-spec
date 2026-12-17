@@ -142,14 +142,14 @@ class Temporals(
         val first = mutableListOf<String>()
         val own = mutableListOf<String>()
         for (kind in kinds) {
-            val ad = kind.adPattern?.takeIf { sql.numbersBcFromOne }
+            val ad = sql.adPattern(kind)?.takeIf { sql.numbersBcFromOne }
             val (plain, read) = if (ad == null) body(kind) to false else sql.knownAd(texts) { body(kind) }
             // A tag's text is of its kind: the year's test alone tells it is from 1000 on.
             val tag = tagged?.let { "${it(kind)} AND " }.orEmpty()
             // A tag's canonical text is of its year from 1000 on where it opens with four digits, the first not 0: no pattern is read.
             // Nor of a nanosecond past the microsecond: a canonical fraction is of three, six or nine digits, so one of nine has a
             // digit 27th, and is read where the store's era function is, which refuses it (drivine4j#421).
-            val isAd: (String) -> String = if (tagged != null) { t -> "SUBSTR($t, 1, 1) IN ('1', '2', '3', '4', '5', '6', '7', '8', '9') AND SUBSTR($t, 5, 1) = '-' AND COALESCE(SUBSTR($t, 27, 1), 'x') NOT BETWEEN '0' AND '9'" }
+            val isAd: (String) -> String = if (tagged != null) { t -> "${sql.adYear(t)} AND SUBSTR($t, 5, 1) = '-' AND COALESCE(SUBSTR($t, 27, 1), 'x') NOT BETWEEN '0' AND '9'" }
                 else { t -> sql.matches(t, literal(sql.regex(ad ?: ""))) }
             if (read && ad != null && (binding() || plain.length <= TemporalSql.GUARDED_UP_TO)) first += "WHEN " + tag + whens(isAd, plain).removePrefix("WHEN ")
             own += if (tagged != null) "WHEN ${tagged(kind)} THEN ${if (read) body(kind) else plain}" else whens({ isKind(it, kind) }, if (read) body(kind) else plain)
@@ -399,44 +399,32 @@ class Temporals(
     }
 
     /**
-     * [ofCalendar], its fields as they are. Where the store counts a year's days by the Julian calendar before 1583
-     * ([TemporalSql.julianBefore1583]), the date is worked out in the year of the same place in the Gregorian calendar's
-     * 400-year cycle, from 2000 on, and its year moved back: Oracle gave `date({year: 0, week: 2})` four days early, by
-     * the Julian weekday of January 4th, and an ordinal day past a Julian leap day the Gregorian calendar has none of a day
-     * early (drivine-cypher-spec#543).
+     * [ofCalendar], its fields as they are. A store's timestamp counts the days of every year by the proleptic Gregorian
+     * calendar, as Cypher does: Oracle's own counts them by the Julian one before 1582, and its [OracleTemporalSql] works its
+     * dates out in a year of the same place in the Gregorian 400-year cycle (drivine-cypher-spec#543, #779).
      */
     private fun calendar(fields: Map<String, String>, timezone: String?, kind: Temporal): String {
         val time = fields - CALENDAR_FIELDS - "year"
         fun given(name: String, least: Int) = fields[name]?.let { "COALESCE($it, $least)" } ?: "$least"
         fun january(y: String, day: Int) = sql.local("${sql.toChar}($y, 'FM0000') || '-01-0$day'", Temporal.DATE)
         fun whole(vararg values: String) = values.joinToString(" AND ") { "$it = ${sql.trunc}($it)" }
-        /** [made] of the year [y] as the store's calendar counts its days, and how many years to move the date it gives. */
-        fun cycled(y: String, made: (String, String?) -> String): String =
-            if (!sql.julianBefore1583) made(y, null)
-            else shared(listOf("(2000 + ${sql.mod("(${sql.mod(y, "400")} + 400)", "400")})")) { (stand) -> made(stand, "($y - $stand)") }
         val year = given("year", 0)
         return when {
             "week" in fields -> shared(listOf(year, given("week", 1), given("dayOfWeek", 1))) { (y, w, d) ->
-                cycled(y) { counted, moved ->
-                    shared(listOf(january(counted, 4))) { (january4) ->
-                        calendarDate(sql.addTime(january4, "($w - 1) * 7 + $d - ${sql.dayOfWeek(january4)}", "0"), time, timezone, kind, moved) {
-                            "${whole(y, w, d)} AND $w BETWEEN 1 AND 53 AND $d BETWEEN 1 AND 7"
-                        }
+                shared(listOf(january(y, 4))) { (january4) ->
+                    calendarDate(sql.addTime(january4, "($w - 1) * 7 + $d - ${sql.dayOfWeek(january4)}", "0"), time, timezone, kind) {
+                        "${whole(y, w, d)} AND $w BETWEEN 1 AND 53 AND $d BETWEEN 1 AND 7"
                     }
                 }
             }
             "ordinalDay" in fields -> shared(listOf(year, given("ordinalDay", 1))) { (y, n) ->
-                cycled(y) { counted, moved ->
-                    calendarDate(sql.addTime(january(counted, 1), "$n - 1", "0"), time, timezone, kind, moved) { day ->
-                        "${whole(y, n)} AND $n >= 1 AND ${sql.year(day)} = $counted"
-                    }
+                calendarDate(sql.addTime(january(y, 1), "$n - 1", "0"), time, timezone, kind) { day ->
+                    "${whole(y, n)} AND $n >= 1 AND ${sql.year(day)} = $y"
                 }
             }
             else -> shared(listOf(year, given("quarter", 1), given("dayOfQuarter", 1))) { (y, q, n) ->
-                cycled(y) { counted, moved ->
-                    calendarDate(sql.addTime(sql.addMonths(january(counted, 1), "($q - 1) * 3"), "$n - 1", "0"), time, timezone, kind, moved) {
-                        "${whole(y, q, n)} AND $q BETWEEN 1 AND 4 AND $n BETWEEN 1 AND 92"
-                    }
+                calendarDate(sql.addTime(sql.addMonths(january(y, 1), "($q - 1) * 3"), "$n - 1", "0"), time, timezone, kind) {
+                    "${whole(y, q, n)} AND $q BETWEEN 1 AND 4 AND $n BETWEEN 1 AND 92"
                 }
             }
         }
@@ -445,14 +433,12 @@ class Temporals(
     /**
      * [of] the date the timestamp [date] reads where [valid] holds of it, else of the day 0, and the fields of the time
      * [time]. A moment's date is read as a date first: every store fails on a date's day 0, where Oracle reads a moment's
-     * text as a JSON value's, null where it is no moment. [moved] is how many years to move the date by, where it was
-     * worked out in another year of the same place in the calendar's 400-year cycle (see [calendar]).
+     * text as a JSON value's, null where it is no moment.
      */
-    private fun calendarDate(date: String, time: Map<String, String>, timezone: String?, kind: Temporal, moved: String? = null, valid: (String) -> String): String =
+    private fun calendarDate(date: String, time: Map<String, String>, timezone: String?, kind: Temporal, valid: (String) -> String): String =
         shared(listOf(date)) { (day) ->
             val dayOfMonth = "CASE WHEN NOT (${valid(day)}) THEN 0 ELSE ${sql.extract("DAY", day)} END"
-            val year = moved?.let { "(${sql.year(day)} + $it)" } ?: sql.year(day)
-            dated(mapOf("year" to year, "month" to sql.extract("MONTH", day), "day" to dayOfMonth), time, timezone, kind)
+            dated(mapOf("year" to sql.year(day), "month" to sql.extract("MONTH", day), "day" to dayOfMonth), time, timezone, kind)
         }
 
     /**
@@ -686,11 +672,11 @@ class Temporals(
             "year" -> sql.year(t)
             "quarter" -> "${sql.trunc}((${sql.extract("MONTH", t)} + 2) / 3)"
             "month" -> sql.extract("MONTH", t)
-            "week" -> sql.number("${sql.toChar}($t, 'IW')")
+            "week" -> sql.week(t)
             "weekYear" -> sql.weekYear(t)
             "day" -> sql.extract("DAY", t)
-            "ordinalDay" -> sql.number("${sql.toChar}($t, 'DDD')")
-            "dayOfQuarter" -> "(${sql.number("${sql.toChar}($t, 'DDD')")} - ${sql.number("${sql.toChar}(${sql.truncate("quarter", t)!!}, 'DDD')")} + 1)"
+            "ordinalDay" -> sql.ordinalDay(t)
+            "dayOfQuarter" -> sql.dayOfQuarter(t)
             "dayOfWeek", "weekDay" -> sql.dayOfWeek(t)
             "hour" -> sql.extract("HOUR", t)
             "minute" -> sql.extract("MINUTE", t)
@@ -877,7 +863,11 @@ class Temporals(
         if (sql.truncate(unit, "NULL") == null) return null
         if (overrides == null || (overrides.fields.isEmpty() && overrides.timezone == null)) {
             // A truncation of a year from 1000 on is of one too, so is written as such.
-            return written(shared(listOf(toMicros(text))) { (t) -> sql.truncate(unit, sql.local(t, from))!!.let { cut -> sql.asAd(t, listOf(cut)) { format(cut, to, offset(t, from, to)) } } })
+            return written(shared(listOf(toMicros(text))) { (t) ->
+                sql.truncate(unit, sql.local(t, from))!!.let { cut ->
+                    if (sql.truncatesAd(unit)) sql.asAd(t, listOf(cut)) { format(cut, to, offset(t, from, to)) } else format(cut, to, offset(t, from, to))
+                }
+            })
         }
         // A `nanosecond` given may write one past the microsecond, so the value is not [written], as [of]'s is not.
         val mark: (String) -> String = if ("nanosecond" in overrides.fields) { made -> made } else ::written
