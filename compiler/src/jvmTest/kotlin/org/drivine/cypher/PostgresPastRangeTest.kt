@@ -39,8 +39,10 @@ class PostgresPastRangeTest {
             "RETURN reduce(s = 0.0, x IN [1e308] | x * 10) / 10",
             // A sum of two that may be floats.
             "MATCH (n) RETURN (n.a + n.b) + 1",
+            // A value unwound that is no list, which is its one item.
+            "UNWIND \$s AS x RETURN x * 10 / 10",
         ).forEach { cypher ->
-            assertTrue(compiled(cypher, mapOf("a" to 1e200, "b" to 1e200, "c" to 1e300)).nonFinite, cypher)
+            assertTrue(compiled(cypher, mapOf("a" to 1e200, "b" to 1e200, "c" to 1e300, "s" to 1e308)).nonFinite, cypher)
         }
     }
 
@@ -92,6 +94,8 @@ class PostgresPastRangeTest {
             "MATCH (n) RETURN (n.a + 1) - 1", "UNWIND [1e308] AS x RETURN [y IN [x] | y * 10]", "RETURN reduce(s = 0.0, x IN [1e308] | x * 10)",
             // An integer negated is one still.
             "UNWIND [1, 2] AS x RETURN -x * 10 / 10",
+            // Text added to is text all along it, wherever the text is added, so what is added to it after is no sum of floats.
+            "MATCH (n) RETURN toUpper(n.name + ': ' + n.a + n.b)",
         ).forEach { cypher ->
             assertFalse(compiled(cypher, mapOf("i" to 2L, "j" to 3L, "d" to TemporalValue(Temporal.DURATION, "P1D"), "t" to "x")).nonFinite, cypher)
         }
@@ -149,6 +153,8 @@ class PostgresPastRangeTest {
         listOf("RETURN 1e308 * 10 / 10", "RETURN 1e-200 * 1e-200 = 0.0").forEach { cypher ->
             val sql = compiled(cypher).sql
             assertFalse(Regex("""CAST\((?!CASE WHEN)[^()]*\bAS float8\)""").containsMatchIn(sql), "$cypher:\n$sql")
+            // Each one, a sum or a product of what the statement writes too, which holds parentheses, is a CASE that gives null unless the test holds.
+            assertEquals(Regex("""\bAS float8\)""").findAll(sql).count(), Regex("""\bEND AS float8\)""").findAll(sql).count(), "$cypher:\n$sql")
         }
     }
 }

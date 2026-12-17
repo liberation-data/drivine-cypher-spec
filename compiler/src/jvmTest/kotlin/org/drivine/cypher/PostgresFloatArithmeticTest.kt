@@ -168,4 +168,16 @@ class PostgresFloatArithmeticTest {
             assertTrue(Regex("""\) BETWEEN abs\(.+\) AND 9007199254740992 \* abs\(""").containsMatchIn(sql), "$cypher:\n$sql")
         }
     }
+
+    @Test
+    fun `a remainder of floats past the bounds takes the exact values the model above works out, each double's from the least to the greatest`() {
+        // The steps the remainder's model ([exactValue] there) takes, in the SQL (#809): both sides from the least double, 2^-1074,
+        // to the greatest; the exponent clamped to -1074..1023 and put down only above -1074; and the scaling in two halves.
+        val sql = sql("MATCH (n) RETURN n.t % n.u")
+        val bounds = Regex("""BETWEEN (\S+) AND 1\.7976931348623158e308""").findAll(sql).map { it.groupValues[1] }.toList()
+        assertTrue(bounds.size >= 2 && bounds.all { it == "2.4703282292062328e-324" }, "$bounds:\n$sql")
+        assertTrue("LEAST(GREATEST(CAST(floor(ln(" in sql && "AS integer), -1074), 1023) AS e)" in sql, sql)
+        assertTrue(Regex("""WHEN (\w+)\.e > -1074 AND \1\.v / power\(""").containsMatchIn(sql), sql)
+        assertTrue(Regex("""power\(CAST\(2 AS float8\), \(52 - (\w+)\.e\) / 2\) \* power\(CAST\(2 AS float8\), 52 - \1\.e - \(52 - \1\.e\) / 2\)""").containsMatchIn(sql), sql)
+    }
 }
