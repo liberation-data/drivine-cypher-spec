@@ -8903,6 +8903,13 @@ cases:
         cypher: "CALL () { UNWIND range(1, 20) AS i RETURN randomUUID() AS u ORDER BY u + toString(i) } WITH collect(u) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
         rows: [true]
         only: [neo4j, sql]
+      - note: "Sorted by a term written as the item, it is sorted by the item, as Neo4j sorts by it: the SQL stores made the value again in the term (#796)."
+        cypher: "CALL () { UNWIND range(1, 20) AS i RETURN randomUUID() AS u ORDER BY randomUUID() } WITH collect(u) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
+        rows: [true]
+        only: [neo4j, sql]
+      - cypher: "CALL () { UNWIND range(1, 20) AS i RETURN [x IN [1] | randomUUID()] AS us ORDER BY [x IN [1] | randomUUID()] } WITH collect(us[0]) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
+        rows: [true]
+        only: [neo4j, sql]
       - note: "rand() is a float from 0 to 1, never 1, made anew for each row: of 2,000 rows, 2,000 values."
         cypher: "UNWIND range(1, 2000) AS i WITH rand() AS r WITH collect(r) AS rs RETURN all(r IN rs WHERE r >= 0.0 AND r < 1.0)"
         rows: [true]
