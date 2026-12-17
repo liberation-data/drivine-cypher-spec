@@ -5727,9 +5727,13 @@ abstract class SqlCypherCompiler(
             if (items.isEmpty()) throw CompilerException("A projection has at least one item.")
             // An order term, or a part of one, written as an item but for its functions' names' case is that item, as Neo4j
             // names a function in any case: so `ORDER BY TOUPPER(x.a) + count(*)` after `toUpper(x.a)` reads the key.
+            // One written so as an item that makes a value anew reads that item by its name, the first written so, as Neo4j sorts by
+            // the item: worked out of the expression again, it made the value again, and sorted the rows by values none of them is
+            // given (drivine-cypher-spec#796).
             val projection = written.copy(
                 orderBy = written.orderBy.map { sort ->
-                    sort.copy(expression = replaced(sort.expression) { part -> items.firstOrNull { it.expression != part && keyOf(it.expression) == keyOf(part) }?.expression })
+                    val term = replaced(sort.expression) { part -> items.firstOrNull { it.expression != part && keyOf(it.expression) == keyOf(part) }?.expression }
+                    sort.copy(expression = items.firstOrNull { keyOf(it.expression) == keyOf(term) && holdsAnew(term) }?.let { Expression.Variable(it.name) } ?: term)
                 },
             )
             // Before aggregatesFirst, which names each variable it groups by as an item of its own.
@@ -6235,7 +6239,7 @@ abstract class SqlCypherCompiler(
          * The rows [select] reads with each randomUUID() that a term of the projection reads inside a larger expression made
          * first ([anewBefore]), and the projection with the term reading that UUID's column; null where there is none. A term
          * that is a randomUUID() alone is a column of the projection already. Two items written alike are given a UUID each,
-         * as in Neo4j; an order term written as an item reads that item's, as Neo4j sorts by the item.
+         * as in Neo4j; an order term written as such an item reads it by its name, as `project` has it (drivine-cypher-spec#796).
          *
          * An item made anew that an order term reads by its name, beside what is none of the items or in a subquery, is made
          * first too, a randomUUID() alone as well: `project` sorts by a term over the items alone over their columns, but works
@@ -6282,12 +6286,9 @@ abstract class SqlCypherCompiler(
             if (whole.isEmpty()) return null
             // Each UUID made first is carried too, as the star gives none: one another item reads, made in the WITH before, was refused.
             val with = Projection(false, true, madeCarried(select) + whole.map { (i, name) -> Projection.Item(items[i].expression, name) }, emptyList(), null, null)
-            // An order term written as such an item reads the first item written so, as anewFirst reads it.
-            fun read(term: Expression) = whole.entries.firstOrNull { (i, _) -> items[i].expression == term }?.let { Expression.Variable(it.value) } ?: term
             val kept = projection.copy(
                 star = false,
                 items = items.mapIndexed { i, item -> whole[i]?.let { item.copy(expression = Expression.Variable(it)) } ?: item },
-                orderBy = projection.orderBy.map { it.copy(expression = read(it.expression)) },
             )
             return with(select, Clause.With(with, null), select.scope.filterKeys { it !in select.bound }, apart = true) to kept
         }

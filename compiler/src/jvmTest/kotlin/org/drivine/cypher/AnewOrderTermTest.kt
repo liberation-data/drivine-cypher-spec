@@ -10,7 +10,7 @@ import kotlin.test.assertEquals
  * An order term that reads an item made anew, `randomUUID() AS u` or `rand() AS r`, by its name, beside what is none of the
  * items, sorts by the value the item gives, as Neo4j does: the item is made first, and the term reads its column. Worked out
  * of the item's expression, the term made the value again, and the rows came back sorted by values none of them is given
- * (drivine-cypher-spec#776).
+ * (drivine-cypher-spec#776). One written as an item whole reads that item by its name too (#796).
  */
 class AnewOrderTermTest {
 
@@ -83,6 +83,79 @@ class AnewOrderTermTest {
             assertEquals(List(31) { "1" }, grouped.map { it.removePrefix("[").substringBefore(",") }, "$grouped")
             assertEquals(31, store.rows("MATCH (a:A) RETURN DISTINCT randomUUID() AS u ORDER BY COUNT { MATCH (x:A) WHERE x.name <= u }", emptyMap()).toSet().size)
             assertEquals(31, store.rows("MATCH (a:A) WITH DISTINCT randomUUID() AS u ORDER BY COUNT { MATCH (x:A) WHERE x.name <= u } RETURN u", emptyMap()).toSet().size)
+        }
+    }
+
+    @Test
+    fun `an order term written as an item made anew reads that item, and makes no value again`() {
+        // Each statement, and the calls it makes: one for each item that makes a value anew, none for the term.
+        listOf(
+            "UNWIND range(1, 30) AS i RETURN randomUUID() AS u ORDER BY randomUUID()" to 1,
+            "UNWIND range(1, 30) AS i RETURN randomUUID() AS u ORDER BY RANDOMUUID() DESC" to 1,
+            "UNWIND range(1, 30) AS i RETURN randomUUID() AS u ORDER BY randomUUID() SKIP 1 LIMIT 20" to 1,
+            "UNWIND range(1, 30) AS i WITH randomUUID() AS u ORDER BY randomUUID() RETURN u" to 1,
+            "UNWIND range(1, 30) AS i RETURN rand() AS r ORDER BY rand()" to 1,
+            "UNWIND range(1, 30) AS i RETURN rand() AS r ORDER BY rand() SKIP 1 LIMIT 20" to 1,
+            "UNWIND range(1, 30) AS i RETURN toUpper(randomUUID()) AS id ORDER BY toUpper(randomUUID())" to 1,
+            // Two items written alike are a UUID each; the term reads the first.
+            "UNWIND range(1, 30) AS i RETURN randomUUID() AS a, randomUUID() AS b ORDER BY randomUUID()" to 2,
+            // The list made first whole, beside the UUID made first for the row.
+            "UNWIND range(1, 30) AS i RETURN [x IN [1] | randomUUID()] AS us ORDER BY [x IN [1] | randomUUID()]" to 2,
+            "UNWIND range(1, 30) AS i RETURN [x IN [1] | randomUUID()] AS us ORDER BY [x IN [1] | randomUUID()] SKIP 1 LIMIT 20" to 2,
+            "UNWIND range(1, 30) AS i WITH [x IN [1] | randomUUID()] AS us ORDER BY [x IN [1] | randomUUID()] RETURN us" to 2,
+        ).forEach { (cypher, calls) ->
+            compilers().forEach { (store, compiler) ->
+                val sql = compiler.compile(cypher, emptyMap()).sql
+                val made = (if ("rand()" in cypher) rand else uuid).getValue(store)
+                assertEquals(calls, made.findAll(sql).count(), "$store: $cypher\n$sql")
+            }
+        }
+    }
+
+    @Test
+    fun `rows sorted by a term written as an item made anew come in the order of that item's values`() {
+        // The first value of each row, the item sorted by: a UUID's text, or rand()'s float.
+        val first = Regex(""""[^"]*"|-?[0-9][0-9.eE+-]*""")
+        SqliteStore().use { store ->
+            listOf(
+                "UNWIND range(1, 30) AS i RETURN randomUUID() AS u ORDER BY randomUUID()",
+                "UNWIND range(1, 30) AS i RETURN randomUUID() AS u ORDER BY RANDOMUUID()",
+                "UNWIND range(1, 30) AS i RETURN randomUUID() AS u ORDER BY randomUUID() SKIP 1 LIMIT 20",
+                "UNWIND range(1, 30) AS i WITH randomUUID() AS u ORDER BY randomUUID() RETURN u",
+                "UNWIND range(1, 30) AS i RETURN DISTINCT randomUUID() AS u ORDER BY randomUUID()",
+                "UNWIND range(1, 30) AS i RETURN randomUUID() AS u, count(*) AS c ORDER BY randomUUID()",
+                "UNWIND range(1, 30) AS i RETURN randomUUID() + 'x' AS id ORDER BY randomUUID() + 'x'",
+                "UNWIND range(1, 30) AS i RETURN rand() AS r ORDER BY rand()",
+                "UNWIND range(1, 30) AS i RETURN rand() AS r ORDER BY rand() SKIP 1 LIMIT 20",
+                // By the first of two items written alike.
+                "UNWIND range(1, 30) AS i RETURN randomUUID() AS a, randomUUID() AS b ORDER BY randomUUID()",
+                // Written alike but for the function name's case, the first is still the one sorted by.
+                "UNWIND range(1, 30) AS i RETURN randomUUID() AS a, RANDOMUUID() AS b ORDER BY randomUUID()",
+                "UNWIND range(1, 30) AS i RETURN [x IN [1] | randomUUID()] AS us ORDER BY [x IN [1] | randomUUID()]",
+                "UNWIND range(1, 30) AS i RETURN [x IN [1] | randomUUID()] AS us ORDER BY [x IN [1] | randomUUID()] SKIP 1 LIMIT 20",
+                "UNWIND range(1, 30) AS i WITH [x IN [1] | randomUUID()] AS us ORDER BY [x IN [1] | randomUUID()] RETURN us",
+                "UNWIND range(1, 30) AS i RETURN DISTINCT [x IN [1] | randomUUID()] AS us ORDER BY [x IN [1] | randomUUID()]",
+                "UNWIND range(1, 30) AS i RETURN randomUUID() AS u ORDER BY randomUUID() DESC",
+                // An item with no alias, named by its text.
+                "UNWIND range(1, 30) AS i RETURN randomUUID() ORDER BY randomUUID()",
+                "UNWIND range(1, 30) AS i RETURN DISTINCT randomUUID() ORDER BY randomUUID()",
+                "UNWIND range(1, 30) AS i RETURN [x IN [1] | randomUUID()] ORDER BY [x IN [1] | randomUUID()]",
+                // An item named as a variable before it: the term reads the item, not the variable.
+                "UNWIND range(1, 30) AS i RETURN randomUUID() AS i ORDER BY randomUUID()",
+                "UNWIND range(1, 30) AS i WITH randomUUID() AS i, i AS x ORDER BY randomUUID() RETURN i, x",
+                "UNWIND range(1, 30) AS i WITH count(*) AS c, randomUUID() AS u ORDER BY randomUUID() RETURN u, c",
+            ).forEach { cypher ->
+                val rows = store.rows(cypher, emptyMap())
+                val values = rows.map { first.find(it)!!.value }
+                val ascending = if ("rand()" in cypher) values.map(String::toDouble).let { it == it.sorted() } else values == values.sorted()
+                val descending = values == values.sortedDescending()
+                assertEquals(true, (if ("DESC" in cypher) descending else ascending) && rows.size >= 20, "$cypher: $rows")
+            }
+            // queries.yaml's steps, in a CALL { … } whose rows are gathered in their order.
+            listOf(
+                "CALL () { UNWIND range(1, 20) AS i RETURN randomUUID() AS u ORDER BY randomUUID() } WITH collect(u) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])",
+                "CALL () { UNWIND range(1, 20) AS i RETURN [x IN [1] | randomUUID()] AS us ORDER BY [x IN [1] | randomUUID()] } WITH collect(us[0]) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])",
+            ).forEach { cypher -> assertEquals(listOf("true"), store.rows(cypher, emptyMap()), cypher) }
         }
     }
 }
