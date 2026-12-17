@@ -90,6 +90,8 @@ class PostgresPastRangeTest {
             "MATCH (c) RETURN (date.truncate('month', c.day) + c.p) + c.p",
             // A sum of a float and an integer stays within a double's range; a comprehension's or a reduce's written straight out.
             "MATCH (n) RETURN (n.a + 1) - 1", "UNWIND [1e308] AS x RETURN [y IN [x] | y * 10]", "RETURN reduce(s = 0.0, x IN [1e308] | x * 10)",
+            // An integer negated is one still.
+            "UNWIND [1, 2] AS x RETURN -x * 10 / 10",
         ).forEach { cypher ->
             assertFalse(compiled(cypher, mapOf("i" to 2L, "j" to 3L, "d" to TemporalValue(Temporal.DURATION, "P1D"), "t" to "x")).nonFinite, cypher)
         }
