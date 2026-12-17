@@ -1152,13 +1152,24 @@ class PostgresCypherCompiler(
      * `toFloat` of the JSON [json]. Where it may be a text ([texts]), one that is no plain decimal is read by the store's
      * function ([storedToFloat]). Of a kind the statement knows to be no text, the function isn't named: Postgres finds a
      * function a statement names as it plans it, so on a store not yet ensured with it, a statement that names it fails,
-     * whatever the row holds (drivine4j#696).
+     * whatever the row holds (drivine4j#696). A number past 2^53 is the double nearest it ([nearestDouble]).
      */
-    private fun toFloat(json: String, texts: Boolean) = scalar(float(if (!nonFinite) numeric(json, cypher = true, texts = texts) else shared(json) { (x) ->
+    private fun toFloat(json: String, texts: Boolean) = scalar(float(nearestDouble(if (!nonFinite) numeric(json, cypher = true, texts = texts) else shared(json) { (x) ->
         "CASE WHEN jsonb_typeof($x) = 'string' THEN CASE WHEN ($x #>> '{}') ~ ${literal(JAVA_NAN)} THEN 'NaN'::numeric " +
             "WHEN ($x #>> '{}') ~ ${literal(JAVA_INFINITY)} THEN 'Infinity'::numeric WHEN ($x #>> '{}') ~ ${literal(JAVA_NEGATIVE_INFINITY)} " +
             "THEN '-Infinity'::numeric ELSE ${numeric(x, cypher = true, texts = texts)} END ELSE ${numeric(x)} END"
-    }))
+    })))
+
+    /**
+     * The `numeric` [n], from 2^53, past which not every whole number is a double, up to [DOUBLE_MOST], as the double nearest
+     * it, through `float8`'s text, as Java's `(double)` of a long and its `Double.parseDouble` give it: `toFloat(9007199254740993)`
+     * is `9007199254740992.0`, as `9007199254740993 * 1.0`, worked out in doubles, is ([inDoubles], #793). `float8` reads [n]
+     * only where the test holds, as [inDoubles] reads a side, so Postgres, working a constant out as it plans, reads none past it.
+     */
+    private fun nearestDouble(n: String) = shared(n) { (x) ->
+        val test = "abs($x) BETWEEN $EXACT_DOUBLES AND $DOUBLE_MOST"
+        "CASE WHEN $test THEN CAST(CAST(CAST(CASE WHEN $test THEN $x END AS float8) AS text) AS numeric) ELSE $x END"
+    }
 
     /**
      * The `numeric` [n] cut to a whole number, and past a long's range the long's end it is past, as Java casts a float to a

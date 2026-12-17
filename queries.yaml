@@ -8512,6 +8512,9 @@ cases:
       - note: "An integer past 2^53 with a float is the double nearest it."
         cypher: "UNWIND [9007199254740993] AS x RETURN [x * 1.0, x + 0.0, x - 1.5]"
         rows: [[9007199254740992.0, 9007199254740992.0, 9007199254740990.0]]
+      - note: "toFloat() of an integer past 2^53 is the double nearest it too, so equal to the integer worked out with a float."
+        cypher: "UNWIND [9007199254740993] AS x RETURN [toFloat(x), toFloat(-x), toFloat(x) = x * 1.0]"
+        rows: [[9007199254740992.0, -9007199254740992.0, true]]
       - note: "Past a double's range, an infinity, and within its least, 0.0, as Java gives them."
         cypher: "UNWIND [1e308] AS x RETURN [x * 10, x + x, -x - x, x / 1e-10]"
         rows: [[{$float: Infinity}, {$float: Infinity}, {$float: -Infinity}, {$float: Infinity}]]

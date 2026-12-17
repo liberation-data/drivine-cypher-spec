@@ -55,6 +55,15 @@ class PostgresFloatArithmeticTest {
     }
 
     @Test
+    fun `toFloat of a number past 2^53 is the double nearest it, as an integer worked out with a float is`() {
+        // 9007199254740993 * 1.0 is 9007199254740992.0 in doubles: toFloat(9007199254740993) kept the integer's digits.
+        listOf("UNWIND [9007199254740993] AS x RETURN toFloat(x)", "UNWIND ['9007199254740993'] AS x RETURN toFloat(x)").forEach { cypher ->
+            val sql = sql(cypher)
+            assertTrue(Regex("""CASE WHEN abs\((\S+)\) BETWEEN 9007199254740992 AND 1e308 THEN CAST\(CAST\(CAST\(CASE WHEN abs\(\1\) BETWEEN 9007199254740992 AND 1e308 THEN \1 END AS float8\) AS text\) AS numeric\)""").containsMatchIn(sql), "$cypher:\n$sql")
+        }
+    }
+
+    @Test
     fun `a sum's doubles are rounded to a double's least places, so a number float8 would read as no double is read as 0`() {
         // float8 fails a text that strtod rounds to 0 ("out of range"): 1e-326, the exact product of 1e-163 * 1e-163, under 330 places.
         val sql = sql("UNWIND [1e-163] AS x RETURN sum(x * x)")
