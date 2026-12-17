@@ -5494,7 +5494,7 @@ abstract class SqlCypherCompiler(
                 // Each read of the value, of its ids as a node's and as a relationship's and, for a plain DELETE, to test its nodes for
                 // relationships, works it out again: rand() there gave each its own, where Neo4j works out one for the row. A clock,
                 // which each store reads once for the statement, is refused with them, as a SKIP or a LIMIT of one is ([fixedCount]).
-                // Looked for anywhere in it, in a subquery's and a pattern's own expressions too, where [holdsAnew] does not look.
+                // Looked for anywhere in it, in a pattern's own expressions too, where [holdsAnew] does not look.
                 var anew = false
                 Texts(mutableSetOf()) { if (variesEachRead(it)) anew = true }.expression(expression)
                 if (anew) unsupported(MADE_ANEW_DELETED)
@@ -8212,7 +8212,9 @@ abstract class SqlCypherCompiler(
                 // Each item is of the kind of the list's items where the statement writes them so; the accumulator's is left open.
                 val known = itemsKind(expression.list, scope)
                 // What the step reads of the row and of the parameters, for a store that works it out where it reads neither.
-                val read = (variablesIn(expression.expression) - own).filter { it in scope }
+                // The UUID a subquery there unwinds first, made for the row ([seeded]), among them.
+                val seeds = subqueriesIn(expression.expression).flatMap { (it.query.clauses.firstOrNull() as? Clause.Unwind)?.list?.let(::variablesIn).orEmpty() }.filter { it in madeAnew }
+                val read = (variablesIn(expression.expression) + seeds - own).filter { it in scope }
                 val given = parametersIn(expression.expression)
                 val context = {
                     // A path is no JSON a function may be given.
@@ -13524,13 +13526,16 @@ abstract class SqlCypherCompiler(
 
         /**
          * Whether [expression] holds a call of randomUUID() anywhere: in a comprehension's, a quantifier's, a reduce's or a
-         * pattern comprehension's own expressions too, where [contains] does not look. Not in a subquery's query.
+         * pattern comprehension's own expressions too, where [contains] does not look, and in a subquery's, `EXISTS { … }`'s
+         * or `COUNT { … }`'s, condition or query.
          */
         fun holdsAnew(expression: Expression): Boolean = when (expression) {
             is Expression.ListComprehension -> listOfNotNull(expression.list, expression.where, expression.projection).any(::holdsAnew)
             is Expression.Quantifier -> listOfNotNull(expression.list, expression.where).any(::holdsAnew)
             is Expression.Reduce -> listOf(expression.initial, expression.list, expression.expression).any(::holdsAnew)
             is Expression.PatternComprehension -> listOfNotNull(expression.where, expression.projection).any(::holdsAnew)
+            is Expression.Exists -> expression.where?.let(::holdsAnew) == true
+            is Expression.Subquery -> holdsAnew(expression.query)
             else -> isAnew(expression) || children(expression).any(::holdsAnew)
         }
 
@@ -13556,7 +13561,9 @@ abstract class SqlCypherCompiler(
          * comprehension, named here where it has none: read beside the row's alone, a value bound in a subquery ([shared]) reads
          * nothing of the item, and Postgres and Oracle worked it out once for all of them, so `[x IN range(1, 20) WHERE left(randomUUID(), 1) < '8' | x]`
          * kept every item or none; and an aggregate of a pattern comprehension's body that reads only the row's columns is an
-         * aggregate of the row's query, which Postgres refuses and SQLite works out over every row.
+         * aggregate of the row's query, which Postgres refuses and SQLite works out over every row. A `COUNT { … }` or an
+         * `EXISTS { … }` that holds one reads [seed] too, its condition as a body does and its query first, in an `UNWIND` of
+         * its own: worked out once by each store otherwise, it gave every row the same answer (drivine-cypher-spec#797).
          */
         fun seeded(expression: Expression, seed: String, made: Set<String>, inBody: Boolean = false, own: List<String> = emptyList()): Expression = replaced(expression) { e ->
             fun body(part: Expression, variable: String) = seeded(part, seed, made, inBody = true, own = own + variable)
@@ -13576,6 +13583,21 @@ abstract class SqlCypherCompiler(
                 e is Expression.PatternComprehension && listOfNotNull(e.where, e.projection).any(::holdsAnew) -> {
                     val path = e.pattern.variable ?: "$seed path${own.size}"
                     e.copy(pattern = e.pattern.copy(variable = path), where = e.where?.let { body(it, path) }, projection = body(e.projection, path))
+                }
+                // A subquery's own condition, as a body's; its query unwinds the seed, and whether each item's variable is null, to a
+                // row of its own before its clauses, as a `CALL { … }`'s does (`anewCall`): read once, it gives the query the one row
+                // it had. Whether it is null, as a body reads it: a pattern comprehension's path is no value a list may hold.
+                e is Expression.Exists && e.where?.let(::holdsAnew) == true -> e.copy(where = e.where?.let { seeded(it, seed, made, inBody = true, own = own) })
+                e is Expression.Subquery && holdsAnew(e.query) -> {
+                    fun first(clauses: List<Clause>) = clauses.firstOrNull() as? Clause.Unwind
+                    if (first(e.query.clauses)?.variable?.removeSuffix(" row") in made) e
+                    else {
+                        val row = "$seed row"
+                        val read = (listOf<Expression>(Expression.Variable(seed)) + own.map { Expression.Unary(Expression.Unary.Operator.IS_NULL, Expression.Variable(it)) })
+                            .let { if (it.size == 1) it.single() else Expression.ListLiteral(it) }
+                        fun unwound(clauses: List<Clause>) = listOf(Clause.Unwind(Expression.ListLiteral(listOf(read)), row)) + clauses
+                        e.copy(query = Query(unwound(e.query.clauses), e.query.unions.map { it.copy(clauses = unwound(it.clauses)) }))
+                    }
                 }
                 else -> null
             }
