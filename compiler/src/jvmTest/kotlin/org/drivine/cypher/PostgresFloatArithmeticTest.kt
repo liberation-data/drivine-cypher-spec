@@ -114,10 +114,14 @@ class PostgresFloatArithmeticTest {
             return kotlin.math.sign(s) * (if (r < 0) r + y else if (r >= y) r - y else r)
         }
         // The wide branch: each double's exact value ([exactValue]), as the SQL works it out, and `numeric`'s mod of the two.
+        // Its exponent from the least double's, -1074, to the greatest's, and scaled in two halves, so no power of two passes a
+        // double's range, the doubles below its normal range among them (#809).
         fun exactValue(v: Double): BigDecimal {
-            val estimate = kotlin.math.floor(kotlin.math.ln(v) / kotlin.math.ln(2.0)).toInt()
-            val e = estimate + (if (v / Math.pow(2.0, estimate.toDouble()) >= 2) 1 else if (v / Math.pow(2.0, estimate.toDouble()) < 1) -1 else 0)
-            val whole = BigDecimal((v * Math.pow(2.0, (52 - e).toDouble())).toLong())
+            val estimate = kotlin.math.floor(kotlin.math.ln(v) / kotlin.math.ln(2.0)).toInt().coerceIn(-1074, 1023)
+            val scaled = v / Math.pow(2.0, estimate.toDouble())
+            val e = estimate + (if (scaled >= 2) 1 else if (estimate > -1074 && scaled < 1) -1 else 0)
+            val half = (52 - e) / 2
+            val whole = BigDecimal((v * Math.pow(2.0, half.toDouble()) * Math.pow(2.0, (52 - e - half).toDouble())).toLong())
             return whole * (if (e >= 52) BigDecimal(2).pow(e - 52) else BigDecimal(5).pow(52 - e) * BigDecimal("1e-${52 - e}"))
         }
         fun wide(x: Double, y: Double) = kotlin.math.sign(x) * exactValue(kotlin.math.abs(x)).remainder(exactValue(kotlin.math.abs(y))).toDouble()
@@ -125,6 +129,8 @@ class PostgresFloatArithmeticTest {
         fun double(least: Int, most: Int) = (if (random.nextBoolean()) -1 else 1) * (1 + random.nextDouble()) * Math.pow(2.0, random.nextInt(least, most).toDouble())
         val pairs = buildList {
             repeat(50_000) { add(double(-960, 960) to double(-960, 960)) }
+            // Across a double's whole range, those below its normal range among them, which only the wide branch takes.
+            repeat(20_000) { add(double(-1074, 1024) to double(-1074, 1024)) }
             // Near a multiple of the divisor, a quotient up to 2^53, where the division rounds to the next whole number.
             repeat(50_000) {
                 val y = double(-960, 900)
@@ -133,7 +139,8 @@ class PostgresFloatArithmeticTest {
                 repeat(random.nextInt(-3, 4).let { kotlin.math.abs(it) }) { x = if (random.nextBoolean()) Math.nextUp(x) else Math.nextDown(x) }
                 add(x to y)
             }
-            listOf(1e290, 1e-290, 1e-307, 0.3, 0.1, 1.0, Math.pow(2.0, 53.0), Math.nextDown(Math.pow(2.0, 53.0)), Math.nextUp(1.0), 1e-292, Double.MAX_VALUE / 2, Math.pow(2.0, -970.0))
+            listOf(1e290, 1e-290, 1e-307, 0.3, 0.1, 1.0, Math.pow(2.0, 53.0), Math.nextDown(Math.pow(2.0, 53.0)), Math.nextUp(1.0), 1e-292, Double.MAX_VALUE / 2, Math.pow(2.0, -970.0),
+                Double.MAX_VALUE, Double.MIN_VALUE, java.lang.Double.MIN_NORMAL, 1e-310, 3e-320)
                 .let { edges -> edges.forEach { a -> edges.forEach { b -> add(a to b); add(-a to b); add(Math.nextUp(a) to Math.nextDown(b)) } } }
         }
         var (inBounds, wideOnes) = 0 to 0
@@ -144,7 +151,7 @@ class PostgresFloatArithmeticTest {
                 inBounds++
                 assertEquals(x % y, inDoubles(x, y), "$x % $y")
             }
-            if (a in 1e-292..1e308 && b in 1e-292..1e308) {
+            if (a in Double.MIN_VALUE..Double.MAX_VALUE && b in Double.MIN_VALUE..Double.MAX_VALUE) {
                 wideOnes++
                 assertEquals(x % y, wide(x, y), "$x % $y")
                 assertEquals(0, BigDecimal(a).compareTo(exactValue(a)), "$a")

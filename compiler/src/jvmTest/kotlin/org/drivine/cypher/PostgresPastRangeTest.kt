@@ -46,6 +46,17 @@ class PostgresPastRangeTest {
     }
 
     @Test
+    fun `a name bound to each item of a list comprehension or of collect() is a float only where an item may be one`() {
+        mapOf(
+            "UNWIND [x IN [1.5, 2.5] WHERE x > 1] AS y RETURN y * 10 / 10" to true,
+            "UNWIND [x IN [1, 2] WHERE x > 1] AS y RETURN y * 10 / 10" to false,
+            "UNWIND [x IN range(1, 3) | x * 2] AS y RETURN y * 10 / 10" to false,
+            "MATCH (n) RETURN [x IN collect(n.a) | x * 10 / 10]" to true,
+            "MATCH (n) RETURN [x IN collect(size(n.l)) | x * 10 / 10]" to false,
+        ).forEach { (cypher, reads) -> assertEquals(reads, compiled(cypher).nonFinite, cypher) }
+    }
+
+    @Test
     fun `a float written straight out, and integers, compile as before`() {
         listOf(
             "UNWIND [1e308] AS x RETURN x * 10", "UNWIND range(1, 3) AS i RETURN i * 2 + 1", "MATCH (n) RETURN count(*) + 1",
