@@ -8572,7 +8572,7 @@ cases:
         cypher: "UNWIND [10] AS x RETURN [x ^ 400, x ^ -400, x ^ 2, 2 ^ 1023, 2 ^ 1024, 2 ^ -1074, 2 ^ -1075]"
         rows: [[{$float: "Infinity"}, 0.0, 100.0, 8.98846567431158e+307, {$float: "Infinity"}, 4.9e-324, 0.0]]
       - note: "In doubles, of each side's double, as Java's pow gives it: Oracle gave 1.0E-3 and 2.5937424601, the powers of the decimals, where it worked ^ out of NUMBERs (#805)."
-        only: [neo4j, oracle]
+        only: [neo4j, sql]
         cypher: "UNWIND [[0.1, 1.1]] AS x RETURN [x[0] ^ 3, x[1] ^ 10]"
         rows: [[1.0000000000000002e-3, 2.5937424601000023]]
       - note: "0 to a negative power is an infinity, and a negative number to a fraction NaN, as Java's pow gives them: Oracle failed each, ORA-01426 and ORA-01428, and Postgres fails each still (#810)."
