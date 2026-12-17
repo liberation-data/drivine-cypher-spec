@@ -61,9 +61,12 @@ class OraclePowerInDoublesTest {
     }
 
     @Test
-    fun `NaN and the infinities given or read are still Java's pow, before the double is worked out`() {
-        // #647's CASE stays around it, as Oracle's JSON writes NaN and the infinities by names of its own.
+    fun `NaN and the infinities given or read are still Java's pow, each side read as a double`() {
+        // #647's CASE stays around it: POWER of doubles gives -∞ for -∞ ^ ∞, and +∞ for -∞ to 2^53 - 1, an odd number.
         val sql = sql("MATCH (n:A) RETURN n.x ^ n.y")
         assertTrue("'Nan', 'NaN', 'Inf', 'Infinity'" in sql && inDoubles.containsMatchIn(sql), sql)
+        // A NUMBER reads 1e-200 as 0, so NaN or an infinity to it was 1.0, where Java's pow gives NaN, an infinity or 0 (#810).
+        assertTrue("'\$.y' RETURNING NUMBER) END) END AS " in sql, sql)
+        assertFalse("'\$.y' RETURNING NUMBER) END AS " in sql, sql)
     }
 }

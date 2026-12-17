@@ -8601,6 +8601,16 @@ cases:
       - only: [neo4j, oracle, sqlite]
         cypher: "UNWIND [1e200] AS e RETURN [1.0000001 ^ e, 0.5 ^ e, (-1.0) ^ e, 1.0 ^ e]"
         rows: [[{$float: "Infinity"}, 0.0, 1.0, 1.0]]
+      - note: "Of NaN or an infinity too: Oracle read 1e-200 as the NUMBER 0, and gave 1.0 for each."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1e-200] AS e RETURN [$i ^ e, $n ^ e, $p ^ e, $i ^ -e, $n ^ -e]"
+        parameters: {p: {$float: "NaN"}, i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
+        rows: [[{$float: "Infinity"}, {$float: "Infinity"}, {$float: "NaN"}, 0.0, 0.0]]
+      - note: "-∞ to ∞ is +∞, and to 2^53 - 1, an odd number, -∞, where Oracle's POWER of doubles gives -∞ and +∞."
+        only: [neo4j, sql]
+        cypher: "RETURN [$n ^ $i, $n ^ 9007199254740991.0, $n ^ 9007199254740993.0, $n ^ (-$i), $n ^ 3, $n ^ 2]"
+        parameters: {i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
+        rows: [[{$float: "Infinity"}, {$float: "-Infinity"}, {$float: "Infinity"}, 0.0, {$float: "-Infinity"}, {$float: "Infinity"}]]
 
   - name: "Remainder of floats"
     description: "% of two integers is an integer, and where either side is a float, a float, whole or not, as Java's % of doubles gives it: 64.0 % 8.0 is 0.0, not 0 (drivine4j#427)."

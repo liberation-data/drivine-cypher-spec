@@ -2615,17 +2615,21 @@ abstract class SqlCypherCompiler(
                 "WHEN '-Infinity' THEN ${floatJson(results.negativeInfinity)} ELSE ${finite(x)} END"
         }
 
+    /** The JSON number [json] as [powerKept] compares it with 0, 1 and -1 and tests it odd: [number], where it holds a double's range. */
+    protected open fun powerOperand(json: String): String = number(json)
+
     /**
      * `x ^ y` of the JSON values [x] and [y]: [finite] of them, or, where one is NaN or an infinity and the other a number, what
      * Java's `Math.pow` gives, as Neo4j does (liberation-data/drivine-cypher-spec#647): 1.0 to the power 0, NaN or not; else NaN
      * where either is NaN; to an infinity, NaN where [x] is 1 or -1, and else an infinity or 0 as [x] is past 1 or within it;
      * and of an infinity, an infinity or 0 by the sign of [y], negative where [x] is the negative one and [y] a whole odd number,
      * as a double reads it, so none past 2^53. Neither SQLite's nor Postgres's `power` gives these: each gives 1.0
-     * for `1 ^ ∞`. Oracle's `POWER` of doubles does, but its JSON names NaN and the infinities as none of Java's.
+     * for `1 ^ ∞`. Oracle's `POWER` of doubles gives the others, but -∞ for `-∞ ^ ∞` and +∞ for -∞ to 2^53 - 1. Each side
+     * is read by [powerOperand].
      */
     private fun powerKept(x: String, y: String, finite: (String, String) -> String): String =
         if (!nonFiniteHeld) finite(x, y) else shared(x, y) { (a, b) ->
-            shared(nonFiniteName(a), nonFiniteName(b), number(a), number(b)) { (nx, ny, base, exponent) ->
+            shared(nonFiniteName(a), nonFiniteName(b), powerOperand(a), powerOperand(b)) { (nx, ny, base, exponent) ->
                 val infinity = floatJson(Double.POSITIVE_INFINITY)
                 val zero = floatJson(0.0)
                 fun toInfinity(positive: String, negative: String) = "CASE $ny WHEN 'Infinity' THEN $positive ELSE $negative END"

@@ -2527,6 +2527,12 @@ class OracleCypherCompiler(
     override fun power(x: String, y: String) = scalar("POWER(${binaryDouble(x)}, ${binaryDouble(y)})")
 
     /**
+     * A side of `^` as a double, as `POWER` reads it: a `NUMBER` reads 1e-200 as 0, so NaN or an infinity to it was 1.0, where
+     * Java's pow gives NaN, an infinity or 0 (#810).
+     */
+    override fun powerOperand(json: String) = binaryDouble(json)
+
+    /**
      * A side that is a property is read from the properties by its own path: see [direct]. Two sides the statement gives or
      * makes as texts ([MadeText]) are only put together as texts, or null where either is null: a sum read as a number or a
      * list too, over `toString()` of aggregates of a moved moment, took Oracle over a minute to plan (drivine-cypher-spec#519).
