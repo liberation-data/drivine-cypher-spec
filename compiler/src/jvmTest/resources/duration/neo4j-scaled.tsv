@@ -1,0 +1,100 @@
+# A duration multiplied or divided by a number, measured on Neo4j 2026.11 (liberation-data/drivine-cypher-spec#254): the statement, then
+# Neo4j's answer as the Java driver's IsoDuration writes it, P<months>M<days>DT<seconds>S, the seconds with their nanoseconds.
+RETURN duration({months: 13, days: 0, seconds: 1, nanoseconds: -5}) / 3 AS r	P4M10DT12582.333333330S
+RETURN duration({months: 0, days: 29, seconds: 1, nanoseconds: 3}) * 3.3 AS r	P0M95DT60483.300000008S
+RETURN duration({months: 13, days: 29, seconds: 1, nanoseconds: 999999999}) * -2.5 AS r	P-32M-87DT-62077.999999996S
+RETURN duration({months: 1, days: 29, seconds: 0, nanoseconds: 0}) * 1.5 AS r	P1M58DT62073S
+RETURN duration({months: -7, days: 1, seconds: 3600, nanoseconds: 3}) / -2.5 AS r	P2M23DT80596.799999998S
+RETURN duration({months: 5, days: 3, seconds: 1, nanoseconds: 0}) * 0.4 AS r	P2M1DT17280.400000000S
+RETURN duration({months: -7, days: 14, seconds: 58390, nanoseconds: 3}) * 7 AS r	P-49M98DT408730.000000021S
+RETURN duration({months: -7, days: 1, seconds: 1, nanoseconds: 999999999}) / 2 AS r	P-3M-14DT-62072S
+RETURN duration({months: 0, days: 1, seconds: -17, nanoseconds: 1}) / 1e-3 AS r	P0M1000DT-16999.999999000S
+RETURN duration({months: 13, days: 3, seconds: -17, nanoseconds: 1}) / 3 AS r	P4M11DT12576.333333332S
+RETURN duration({months: 149, days: -2, seconds: 58390, nanoseconds: 123456789}) / 0.1 AS r	P1490M-20DT583901.234567890S
+RETURN duration({months: 0, days: -2, seconds: 58390, nanoseconds: -5}) / 1e-3 AS r	P0M-2000DT58389999.999995000S
+RETURN duration({months: 0, days: 1, seconds: 3600, nanoseconds: 999999999}) / 3.3 AS r	P0M0DT27273.030303030S
+RETURN duration({months: 0, days: 1, seconds: 0, nanoseconds: 7}) / 3.3 AS r	P0M0DT26181.818181820S
+RETURN duration({months: 149, days: 1, seconds: 0, nanoseconds: 1}) * 0.5 AS r	P74M15DT62073S
+RETURN duration({months: 1, days: 29, seconds: 58390, nanoseconds: -5}) / 0.1 AS r	P10M290DT583899.999999950S
+RETURN duration({months: 149, days: -2, seconds: 1, nanoseconds: 3}) / 1e-3 AS r	P149000M-2000DT1000.000003000S
+RETURN duration({months: 13, days: 14, seconds: 1, nanoseconds: -5}) / 3.3 AS r	P3M32DT72113.212121210S
+RETURN duration({months: -7, days: 3, seconds: 59, nanoseconds: 999999999}) / 0.5 AS r	P-14M6DT119.999999998S
+RETURN duration({months: 5, days: -2, seconds: 58390, nanoseconds: 123456789}) / 1e-3 AS r	P5000M-2000DT58390123.456789000S
+RETURN duration({months: 13, days: 3, seconds: 59, nanoseconds: 999999999}) * 0.4 AS r	P5M7DT24853.200000000S
+RETURN duration({months: -7, days: 3, seconds: 0, nanoseconds: 7}) / 1.5 AS r	P-4M-18DT-25163.999999997S
+RETURN duration({months: 13, days: 1, seconds: 3600, nanoseconds: 123456789}) * 3 AS r	P39M3DT10800.370370367S
+RETURN duration({months: 5, days: 1, seconds: 59, nanoseconds: 0}) * 7 AS r	P35M7DT413S
+RETURN duration({months: 5, days: 0, seconds: 59, nanoseconds: 0}) / 7 AS r	P0M21DT63998.428571428S
+RETURN duration({months: 149, days: 14, seconds: 3600, nanoseconds: 3}) / 0.5 AS r	P298M28DT7200.000000006S
+RETURN duration({months: -7, days: 14, seconds: 0, nanoseconds: 0}) * 3 AS r	P-21M42DT0S
+RETURN duration({months: 149, days: 29, seconds: 59, nanoseconds: 999999999}) * 1.5 AS r	P223M58DT62162.999999998S
+RETURN duration({months: 1, days: 14, seconds: -17, nanoseconds: 999999999}) * 3 AS r	P3M42DT-48.000000003S
+RETURN duration({months: -7, days: 3, seconds: 3600, nanoseconds: 123456789}) / 7 AS r	P-1M0DT37542.874779541S
+RETURN duration({months: -7, days: 1, seconds: -17, nanoseconds: 3}) * 2 AS r	P-14M2DT-33.999999994S
+RETURN duration({months: -7, days: 29, seconds: -17, nanoseconds: 1}) * 0.4 AS r	P-2M-12DT-64763.600000000S
+RETURN duration({months: 0, days: -2, seconds: 58390, nanoseconds: 7}) / 3.3 AS r	P0M0DT-34669.696969694S
+RETURN duration({months: 0, days: 0, seconds: 59, nanoseconds: 123456789}) * 2 AS r	P0M0DT118.246913578S
+RETURN duration({months: 0, days: 0, seconds: -17, nanoseconds: 1}) * 7 AS r	P0M0DT-118.999999993S
+RETURN duration({months: 5, days: 29, seconds: 59, nanoseconds: 999999999}) / 0.1 AS r	P50M290DT599.999999990S
+RETURN duration({months: 5, days: 1, seconds: 1, nanoseconds: 0}) * 7 AS r	P35M7DT7S
+RETURN duration({months: 0, days: -2, seconds: -17, nanoseconds: -5}) * 0.5 AS r	P0M-1DT-8.500000003S
+RETURN duration({months: 1, days: 1, seconds: 58390, nanoseconds: 0}) / 0.4 AS r	P2M17DT208048S
+RETURN duration({months: -7, days: 1, seconds: 1, nanoseconds: 7}) / 1e-3 AS r	P-7000M1000DT1000.000007000S
+RETURN duration({months: 0, days: 0, seconds: -17, nanoseconds: 3}) / 1.5 AS r	P0M0DT-11.333333331S
+RETURN duration({months: -7, days: 29, seconds: 59, nanoseconds: 123456789}) / 7 AS r	P-1M4DT12351.303350969S
+RETURN duration({months: 149, days: 29, seconds: -17, nanoseconds: 999999999}) * 7 AS r	P1043M203DT-112.000000007S
+RETURN duration({months: 149, days: 3, seconds: 3600, nanoseconds: 123456789}) * 1.5 AS r	P223M19DT67473.185185183S
+RETURN duration({months: 1, days: 3, seconds: 58390, nanoseconds: 0}) / 3.3 AS r	P0M10DT29132.121212121S
+RETURN duration({months: 0, days: 0, seconds: 0, nanoseconds: -5}) / 1.5 AS r	P0M0DT-0.000000003S
+RETURN duration({months: 149, days: 0, seconds: 58390, nanoseconds: 1}) / 1e-3 AS r	P149000M0DT58390000.000001000S
+RETURN duration({months: 13, days: 1, seconds: 58390, nanoseconds: 1}) * 0.5 AS r	P6M15DT91268S
+RETURN duration({months: 149, days: 14, seconds: -17, nanoseconds: -5}) * -2.5 AS r	P-372M-50DT-18830.499999987S
+RETURN duration({months: 0, days: 0, seconds: 3600, nanoseconds: 0}) / 3.3 AS r	P0M0DT1090.909090909S
+RETURN duration({months: 13, days: -2, seconds: 58390, nanoseconds: -5}) / 1e-3 AS r	P13000M-2000DT58389999.999995000S
+RETURN duration({months: -7, days: 3, seconds: 59, nanoseconds: -5}) / 1e-3 AS r	P-7000M3000DT58999.999995000S
+RETURN duration({months: 5, days: 1, seconds: -17, nanoseconds: 123456789}) * 7 AS r	P35M7DT-118.135802477S
+RETURN duration({months: -7, days: 14, seconds: 0, nanoseconds: 0}) / 3.3 AS r	P-2M0DT47788.363636363S
+RETURN duration({months: 5, days: 14, seconds: 1, nanoseconds: -5}) * 3 AS r	P15M42DT2.999999985S
+RETURN duration({months: 1, days: -2, seconds: -17, nanoseconds: 1}) * 0.5 AS r	P0M14DT18864.500000000S
+RETURN duration({months: 5, days: 3, seconds: 59, nanoseconds: 999999999}) / 2 AS r	P2M16DT62102.999999999S
+RETURN duration({months: 5, days: 29, seconds: 58390, nanoseconds: 999999999}) * -2.5 AS r	P-12M-87DT-208050.499999996S
+RETURN duration({months: -7, days: 1, seconds: -17, nanoseconds: 3}) * 7 AS r	P-49M7DT-118.999999979S
+RETURN duration({months: 149, days: 14, seconds: 58390, nanoseconds: 7}) * 3.3 AS r	P491M67DT236389.199999992S
+RETURN duration({months: 149, days: 14, seconds: -17, nanoseconds: 123456789}) / 1.5 AS r	P99M19DT41370.748971180S
+RETURN duration({months: 0, days: 29, seconds: 3600, nanoseconds: -5}) * 0.1 AS r	P0M2DT78119.999999999S
+RETURN duration({months: 13, days: 29, seconds: 3600, nanoseconds: 3}) / 0.5 AS r	P26M58DT7200.000000006S
+RETURN duration({months: -7, days: 1, seconds: 1, nanoseconds: 123456789}) / 3 AS r	P-2M-9DT-70181.625514403S
+RETURN duration({months: 5, days: 0, seconds: -17, nanoseconds: 7}) * 1e-3 AS r	P0M0DT13148.713000000S
+RETURN duration({months: 1, days: 1, seconds: 1, nanoseconds: 1}) / 7 AS r	P0M4DT42421S
+RETURN duration({months: 149, days: 29, seconds: 58390, nanoseconds: 999999999}) * 3 AS r	P447M87DT175172.999999997S
+RETURN duration({months: 1, days: 3, seconds: 59, nanoseconds: 0}) / 0.1 AS r	P10M30DT590S
+RETURN duration({months: 149, days: 3, seconds: 0, nanoseconds: 7}) / 7 AS r	P21M9DT10784.571428569S
+RETURN duration({months: 149, days: 1, seconds: 1, nanoseconds: 7}) / 0.5 AS r	P298M2DT2.000000014S
+RETURN duration({months: 0, days: 14, seconds: 58390, nanoseconds: 1}) / 1.5 AS r	P0M9DT67726.666666667S
+RETURN duration({months: 13, days: -2, seconds: 1, nanoseconds: 3}) * 0.4 AS r	P5M5DT24829.600000001S
+RETURN duration({months: -7, days: 29, seconds: 58390, nanoseconds: 7}) * 2 AS r	P-14M58DT116780.000000014S
+RETURN duration({months: 1, days: 3, seconds: 0, nanoseconds: 0}) / 1.5 AS r	P0M22DT25164S
+RETURN duration({months: 0, days: 1, seconds: 3600, nanoseconds: -5}) / 0.5 AS r	P0M2DT7199.999999990S
+RETURN duration({months: 5, days: 14, seconds: 0, nanoseconds: 123456789}) / 0.4 AS r	P12M50DT18873.308641972S
+RETURN duration({months: 13, days: 14, seconds: 3600, nanoseconds: 123456789}) / 3 AS r	P4M14DT71382.041152262S
+RETURN duration({months: -7, days: -2, seconds: 59, nanoseconds: 123456789}) * -2.5 AS r	P17M20DT18725.191358027S
+RETURN duration({months: 0, days: -2, seconds: 3600, nanoseconds: 123456789}) * 1.5 AS r	P0M-3DT5400.185185183S
+RETURN duration({months: 149, days: 0, seconds: 59, nanoseconds: 3}) * 0.5 AS r	P74M15DT18902.500000001S
+RETURN duration('PT0.000000001S') / 2 AS r	P0M0DT0S
+RETURN duration('PT0.000000003S') / 2 AS r	P0M0DT0.000000001S
+RETURN duration('PT0.000000005S') / 2 AS r	P0M0DT0.000000002S
+RETURN duration('PT0.000000002S') / 3 AS r	P0M0DT0S
+RETURN duration('-PT0.000000001S') / 2 AS r	P0M0DT0S
+RETURN duration('-PT0.000000003S') / 2 AS r	P0M0DT-0.000000001S
+RETURN duration('PT0.000000001S') * 0.5 AS r	P0M0DT0S
+RETURN duration('PT0.000000003S') * 0.5 AS r	P0M0DT0.000000001S
+RETURN duration('PT0.000000002S') * 0.4 AS r	P0M0DT0S
+RETURN duration('PT1S') / 3 AS r	P0M0DT0.333333333S
+RETURN duration('PT2S') / 3 AS r	P0M0DT0.666666666S
+RETURN duration('P1D') / 7 AS r	P0M0DT12342.857142857S
+RETURN duration('P1M') / 7 AS r	P0M4DT30077.999999999S
+RETURN duration('P1Y') / 5 AS r	P2M12DT15098.399999999S
+RETURN duration({years: 12, months: 5, days: 14, hours: 16, minutes: 13, seconds: 10, nanoseconds: 1}) / 2 AS r	P74M22DT48068S
+RETURN duration({years: 12, months: 5, days: 14, hours: 16, minutes: 13, seconds: 10, nanoseconds: 1}) * 0.5 AS r	P74M22DT48068S
+RETURN duration('P1D') * 1.5 AS r	P0M1DT43200S
+RETURN duration('P1M') * 0.5 AS r	P0M15DT18873S

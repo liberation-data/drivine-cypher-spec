@@ -890,13 +890,16 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun isArray(json: String) = "json_type($json) = 'array'"
 
     /**
-     * A duration scaled by a number, by the host function too: SQLite's SQL works its parts out in doubles, which left a tail of
-     * a nanosecond or two in its seconds (`P1Y / 2.5` was `…16.800000002S`), where the host function works them out in decimals
-     * as Postgres and Oracle do (drivine-cypher-spec#262). The duration is given as its tag, the number as SQL's; null where
-     * either is.
+     * A duration scaled by a number, by the host function too: SQLite's SQL wrote the scaled duration out in doubles, which left
+     * a tail of a nanosecond or two in its seconds (`P1Y / 2.5` was `…16.800000002S`, drivine-cypher-spec#262), where the host
+     * function scales it as Neo4j does, as Postgres and Oracle do (#254), and writes it exactly. The duration is given as its
+     * tag, the number as SQL's, a whole number as an `INTEGER` and a float as a `REAL`, an infinity among them, and NaN, which
+     * SQLite's JSON holds as no number, as its JSON ([nanOf]); null where either is.
      */
-    override fun scaled(operator: String, duration: String, number: String) =
-        "(${storedArithmetic(operator, tagged(Temporal.DURATION, duration).sql, number)} ->> '\$.v')"
+    override fun scaled(operator: String, duration: String, json: String): String {
+        val number = if (nanOf(json) == null) number(json) else shared(json) { (x) -> "CASE WHEN ${nanOf(x)} THEN $x ELSE ${number(x)} END" }
+        return "(${storedArithmetic(operator, tagged(Temporal.DURATION, duration).sql, number)} ->> '\$.v')"
+    }
 
     /**
      * Two durations added or taken one from the other, by the host function too: SQLite's SQL adds their parts in doubles, which

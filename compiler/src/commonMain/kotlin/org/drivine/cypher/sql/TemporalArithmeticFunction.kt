@@ -15,10 +15,12 @@ import org.drivine.cypher.json.TemporalValue
  * for `$x <op> $y` where x and y are given as values of those kinds, read over the function's arguments. A statement whose
  * sides the statement knows to be temporal is compiled to that same SQL inline (on Postgres, a `+` or `-` of them calls the
  * function: see below), so the two give the same answers by construction, and a fix to the one is a fix to the other. The SQL of two temporal values depends on their kinds alone, not
- * the values given, so one body serves each pair. Of a duration and a number it depends on the number too, and the body is
- * the one compiled for a whole number: on Postgres, a NaN, an infinity or a zero divisor given compiles to SQL that handles a
- * value that is not finite, which the body doesn't; on Oracle a float only serializes its answer otherwise. A pair whose
- * duration is first (`duration + date`, `2 * duration`) is the other way round.
+ * the values given, so one body serves each pair. Of a duration and a number it depends on whether the statement is given
+ * NaN or an infinity, and the body is the one compiled for NaN, which reads any number: on Postgres it reads the numbers that
+ * stand for NaN and the infinities as those, where one compiled for a whole number cast them to `float8` and failed out of
+ * range; on Oracle it reads its sides as extended JSON, so a double stays a double, NaN and the infinities among them, where
+ * the plain JSON of one compiled for a whole number made `0.0` an integer zero, which failed by zero, and NaN null (#254). A
+ * pair whose duration is first (`duration + date`, `2 * duration`) is the other way round.
  *
  * A body changes wherever the inline arithmetic changes. A store made before keeps the function it was made with until it is
  * made again: on Postgres when `PostgresDdl.VERSION` changes, on Oracle when the function's version, a hash of its DDL,
@@ -65,10 +67,11 @@ object TemporalArithmeticFunction {
 
     /**
      * The statement [compiler], made anew so its aliases start again, compiles for [pair]: its arithmetic inline, as the body of
-     * the function a statement calls for it ([SqlCypherCompiler.inlineTemporalArithmetic]).
+     * the function a statement calls for it ([SqlCypherCompiler.inlineTemporalArithmetic]). A number is given as NaN, so the body
+     * reads NaN and the infinities as a statement given one does, and any other number as one given none does (#254).
      */
     private fun compiled(compiler: () -> SqlCypherCompiler, pair: Pair): String {
-        val y: Any = pair.y?.let { TemporalValue(it, SAMPLE.getValue(it)) } ?: 2L
+        val y: Any = pair.y?.let { TemporalValue(it, SAMPLE.getValue(it)) } ?: Double.NaN
         return compiler().apply { inlineTemporalArithmetic = true }.compile("RETURN \$x ${pair.operator} \$y AS r", mapOf("x" to TemporalValue(pair.x, SAMPLE.getValue(pair.x)), "y" to y)).sql
     }
 
@@ -124,12 +127,13 @@ object TemporalArithmeticFunction {
 
     /**
      * The Oracle function of the graph [graph], with no `CREATE OR REPLACE`, as `OracleDdl` keeps its functions: PL/SQL, each
-     * body selected into the tag it gives. It calls the graph's era functions and `_temporal_key`, made before it: where the
+     * body selected into the tag it gives. Each side is given the body as its extended JSON, which the body reads as a statement
+     * reads a value given it, `JSON(… EXTENDED)`, so a double is a double, NaN and the infinities among them (#254). It calls the graph's era functions and `_temporal_key`, made before it: where the
      * store has not those, it is not valid, and a statement calls none of it (`GraphOptions.temporalArithmeticStored`).
      */
     fun oracle(graph: String): String {
         val number = "IN ('number', 'double', 'float')"
-        val tests = branches({ OracleCypherCompiler(graph, true, true) }, "JSON_SERIALIZE(cy_x)", "JSON_SERIALIZE(cy_y)", { op, x, y ->
+        val tests = branches({ OracleCypherCompiler(graph, true, true) }, "JSON_SERIALIZE(cy_x EXTENDED)", "JSON_SERIALIZE(cy_y EXTENDED)", { op, x, y ->
             "cy_op = '$op' AND ${x?.let { "kx = '$it'" } ?: "tx $number"} AND ${y?.let { "ky = '$it'" } ?: "ty $number"}"
         }) { "SELECT ($it) INTO r FROM DUAL;\n        RETURN r;" }
         return buildString {

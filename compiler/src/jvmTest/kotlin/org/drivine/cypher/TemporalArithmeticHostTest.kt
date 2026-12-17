@@ -153,12 +153,12 @@ class TemporalArithmeticHostTest {
     }
 
     @Test
-    fun `a duration the statement divides by zero fails in Neo4j's words and one scaled by an infinity fails by name (#262)`() {
-        listOf("duration('P1D') / 0", "duration('P1D') / 0.0").forEach { assertEquals("fails: / by zero", inline(it, failure = true), it) }
+    fun `a duration the statement divides by an integer zero fails in Neo4j's words, and by a float zero or an infinity is scaled in doubles (#262, #254)`() {
+        assertEquals("fails: / by zero", inline("duration('P1D') / 0", failure = true))
         assertEquals("fails: / by zero", inline("duration('P1D') / \$k", mapOf("k" to 0L), failure = true))
-        listOf("duration('P1D') * toFloat('Infinity')", "duration('P1D') / toFloat('-Infinity')").forEach {
-            val failed = inline(it, failure = true)
-            assertTrue(TemporalArithmeticFunction.UNDEFINED in failed && "Infinity" in failed, "$it: $failed")
+        // As Neo4j 2026.11 gives: months of 0 by a float zero or an infinity are NaN, or 0 by an infinity divided, so every part is 0.
+        listOf("duration('P1D') / 0.0", "duration('P1D') * toFloat('Infinity')", "duration('P1D') / toFloat('-Infinity')").forEach {
+            assertEquals(inline("duration('PT0S')"), inline(it, failure = true), it)
         }
     }
 

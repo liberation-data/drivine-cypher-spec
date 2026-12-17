@@ -1,5 +1,8 @@
 package org.drivine.cypher.sql
 
+import org.drivine.cypher.store.OracleSql
+import kotlin.math.abs
+
 /**
  * Oracle's SQL for temporal values: see [TemporalSql]. Oracle reads ISO 8601 text as a JSON value's moment,
  * and has no time of day apart from a day, so a time of day is read on 1970-01-01. Its intervals keep months
@@ -141,6 +144,25 @@ class OracleTemporalSql(
 
     override fun number(text: String) = "TO_NUMBER($text)"
 
+    override fun double(number: String) = "TO_BINARY_DOUBLE($number)"
+
+    override fun doubleOf(n: Long) = "${n}d"
+
+    override fun truncDouble(double: String) = "TRUNC($double)"
+
+    /**
+     * One past a Long is the Long nearest it, where the cast of an infinity, or one past `NUMBER`'s range, fails; NaN, which the
+     * cast fails too, and which Oracle orders past every number, is 0, as Java's `(long)` makes it. Any other by halves at 2^32
+     * ([OracleSql.wholeNumber]): `CAST` of a `BINARY_DOUBLE` keeps 17 digits, so `duration({seconds: 1152921504606846977}) * 1.0`
+     * was 24 seconds over (#254).
+     */
+    override fun wholeOfDouble(double: String) = shared(listOf(double)) { (d) ->
+        "CASE WHEN $d IS NAN THEN 0 WHEN $d >= 9223372036854775807d THEN 9223372036854775807 WHEN $d <= -9223372036854775808d THEN -9223372036854775808 ELSE ${OracleSql.wholeNumber(d)} END"
+    }
+
+    /** NaN, which Oracle orders past every number, passes none, as Java compares it. */
+    override fun pastLong(double: String) = "$double > $TWO_TO_63 AND $double IS NOT NAN OR $double < -$TWO_TO_63"
+
     override fun sortable(timestamp: String) = "TO_CHAR($timestamp, 'YYYY-MM-DD\"T\"HH24:MI:SS.FF6')"
 
     override fun micros(timestamp: String) = "TO_CHAR($timestamp, 'FF6')"
@@ -159,8 +181,20 @@ class OracleTemporalSql(
         }
     }
 
-    override fun addTime(timestamp: String, days: String, seconds: String) =
-        "($timestamp + NUMTODSINTERVAL($days, 'DAY') + NUMTODSINTERVAL($seconds, 'SECOND'))"
+    /**
+     * The whole days of the seconds added with [days], and the seconds left, under a day: `NUMTODSINTERVAL` of seconds past some
+     * ten digits fails (ORA-01873), so `datetime.fromepoch(62167219201, 0)` failed (#769). A number written under 10^9 seconds is
+     * given as it is.
+     */
+    override fun addTime(timestamp: String, days: String, seconds: String): String {
+        fun split(s: String) = "($timestamp + NUMTODSINTERVAL($days + FLOOR($s / 86400), 'DAY') + NUMTODSINTERVAL($s - 86400 * FLOOR($s / 86400), 'SECOND'))"
+        val written = seconds.toDoubleOrNull()
+        return when {
+            written != null && abs(written) < 1e9 -> "($timestamp + NUMTODSINTERVAL($days, 'DAY') + NUMTODSINTERVAL($seconds, 'SECOND'))"
+            written != null -> split(seconds)
+            else -> shared(listOf(seconds)) { (s) -> split(s) }
+        }
+    }
 
     /** The months between the calendar months, less one where [to]'s day and time of the month are short of [from]'s. */
     override fun monthsBetween(from: String, to: String) = shared(listOf(from, to)) { (f, t) ->

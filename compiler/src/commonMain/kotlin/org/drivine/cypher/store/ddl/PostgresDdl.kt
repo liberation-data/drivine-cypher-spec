@@ -802,9 +802,11 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
          * name, `__drivine.lower.$mail` for `$$mail`, as each lookup and the ignore-case index read it (drivine-cypher-spec#355);
          * 17 makes the `_list_text` function `toString()` of a list of open kind calls, a property's among them, and writes a
          * temporal value in a list as its text (drivine-cypher-spec#346); 18 makes the `_to_float` function `toFloat()` of a text
-         * that is no plain decimal calls, which reads it as Neo4j does (drivine4j#696).
+         * that is no plain decimal calls, which reads it as Neo4j does (drivine4j#696); 19 scales a duration by a float, and divides
+         * one by any number, in doubles, as Neo4j does (drivine-cypher-spec#254), and moves a moment by a duration's whole seconds
+         * and their fraction apart, so ten digits of seconds keep the microsecond (#769).
          */
-        const val VERSION = "drivine:18"
+        const val VERSION = "drivine:19"
 
         /** The function the store of the graph [graph] keeps that works out a temporal value's sort key: see [temporalKey]. */
         fun temporalKeyName(graph: String) = "${graph}_temporal_key"
