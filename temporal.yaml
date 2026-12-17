@@ -3264,13 +3264,13 @@ cases:
         cypher: "RETURN toString(datetime.truncate('week', datetime('1500-06-15T10:00Z')))"
         rows: ["1500-06-11T00:00:00Z"]
       - only: [neo4j, sql]
-        cypher: "UNWIND ['day', 'hour', 'minute', 'second', 'millisecond', 'microsecond'] AS u RETURN collect(toString(datetime.truncate(u, datetime('1500-06-15T10:30:45.123456789+05:00'))))"
+        cypher: "WITH datetime('1500-06-15T10:30:45.123456789+05:00') AS d RETURN [toString(datetime.truncate('day', d)), toString(datetime.truncate('hour', d)), toString(datetime.truncate('minute', d)), toString(datetime.truncate('second', d)), toString(datetime.truncate('millisecond', d)), toString(datetime.truncate('microsecond', d))]"
         rows: [["1500-06-15T00:00:00+05:00", "1500-06-15T10:00:00+05:00", "1500-06-15T10:30:00+05:00", "1500-06-15T10:30:45+05:00", "1500-06-15T10:30:45.123+05:00", "1500-06-15T10:30:45.123456+05:00"]]
       - only: [neo4j, sql]
-        cypher: "UNWIND ['day', 'hour', 'minute', 'second', 'millisecond', 'microsecond'] AS u RETURN collect(toString(datetime.truncate(u, datetime('0000-01-01T23:59:59.999999999Z'))))"
+        cypher: "WITH datetime('0000-01-01T23:59:59.999999999Z') AS d RETURN [toString(datetime.truncate('day', d)), toString(datetime.truncate('hour', d)), toString(datetime.truncate('minute', d)), toString(datetime.truncate('second', d)), toString(datetime.truncate('millisecond', d)), toString(datetime.truncate('microsecond', d))]"
         rows: [["0000-01-01T00:00:00Z", "0000-01-01T23:00:00Z", "0000-01-01T23:59:00Z", "0000-01-01T23:59:59Z", "0000-01-01T23:59:59.999Z", "0000-01-01T23:59:59.999999Z"]]
       - only: [neo4j, sql]
-        cypher: "UNWIND ['day', 'hour', 'minute', 'second', 'millisecond', 'microsecond'] AS u RETURN collect(toString(datetime.truncate(u, datetime('-0044-03-15T12:34:56.5-01:00'))))"
+        cypher: "WITH datetime('-0044-03-15T12:34:56.5-01:00') AS d RETURN [toString(datetime.truncate('day', d)), toString(datetime.truncate('hour', d)), toString(datetime.truncate('minute', d)), toString(datetime.truncate('second', d)), toString(datetime.truncate('millisecond', d)), toString(datetime.truncate('microsecond', d))]"
         rows: [["-0044-03-15T00:00:00-01:00", "-0044-03-15T12:00:00-01:00", "-0044-03-15T12:34:00-01:00", "-0044-03-15T12:34:56-01:00", "-0044-03-15T12:34:56.5-01:00", "-0044-03-15T12:34:56.5-01:00"]]
       - only: [neo4j, sql]
         cypher: "UNWIND [localdatetime('1500-06-15T10:30:45.123456789'), localdatetime('0000-12-31T23:59:59.999')] AS d RETURN [toString(localdatetime.truncate('day', d)), toString(localdatetime.truncate('hour', d)), toString(localdatetime.truncate('millisecond', d))]"
