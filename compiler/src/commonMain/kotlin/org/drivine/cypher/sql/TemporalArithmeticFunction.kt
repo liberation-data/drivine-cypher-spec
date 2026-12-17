@@ -128,7 +128,7 @@ object TemporalArithmeticFunction {
     /**
      * The Oracle function of the graph [graph], with no `CREATE OR REPLACE`, as `OracleDdl` keeps its functions: PL/SQL, each
      * body selected into the tag it gives. Each side is given the body as its extended JSON, which the body reads as a statement
-     * reads a value given it, `JSON(… EXTENDED)`, so a double is a double, NaN and the infinities among them (#254). It calls the graph's era functions and `_temporal_key`, made before it: where the
+     * reads a value given it, `JSON(… EXTENDED)`, so a double is a double, NaN and the infinities among them (#254). It calls the graph's era function and `_temporal_key`, made before it: where the
      * store has not those, it is not valid, and a statement calls none of it (`GraphOptions.temporalArithmeticStored`).
      */
     fun oracle(graph: String): String {
