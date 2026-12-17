@@ -6228,11 +6228,26 @@ abstract class SqlCypherCompiler(
          * first ([anewBefore]), and the projection with the term reading that UUID's column; null where there is none. A term
          * that is a randomUUID() alone is a column of the projection already. Two items written alike are given a UUID each,
          * as in Neo4j; an order term written as an item reads that item's, as Neo4j sorts by the item.
+         *
+         * An item made anew that an order term reads by its name, beside what is none of the items or in a subquery, is made
+         * first too, a randomUUID() alone as well: `project` sorts by a term over the items alone over their columns, but works
+         * any other out of the items' expressions, so the UUID was made again, and the rows sorted by values none of them is
+         * given (drivine-cypher-spec#776). One whose randomUUID() is in a comprehension's own expressions is made first whole,
+         * once those read the row's UUID ([bodiesFirst]), for a term over the items alone too, which `project` works out so.
          */
         private fun anewFirst(select: Select, projection: Projection, items: List<Projection.Item>): Pair<Select, Projection>? {
             val itemTerms = items.map { it.expression }
             val orderTerms = projection.orderBy.map { it.expression }.filter { it !in itemTerms }.distinct()
-            val (made, read) = anewBefore(select, itemTerms + orderTerms, whole = false) ?: return null
+            val names = items.map { it.name }.toSet()
+            // One whose randomUUID() is only in a comprehension's own expressions by any term that reads it: `project` works that
+            // term out of the item's expression, over the items alone too.
+            val readAnew = orderTerms.flatMap { term ->
+                val beside = holdsSubquery(term) || !names.containsAll(variablesIn(term))
+                items.indices.filter { i ->
+                    holdsAnew(itemTerms[i]) && (holdsSubquery(term) || items[i].name in variablesIn(term)) && (beside || !contains(itemTerms[i], ::isAnew))
+                }
+            }.toSet()
+            val (made, read) = anewBefore(select, itemTerms + orderTerms, whole = false, madeFirst = readAnew) ?: return bodiesFirst(select, projection, items, readAnew)
             val reads = itemTerms.zip(read).reversed().toMap() + orderTerms.zip(read.drop(items.size))
             val kept = projection.copy(
                 star = false,
@@ -6240,6 +6255,33 @@ abstract class SqlCypherCompiler(
                 orderBy = projection.orderBy.map { it.copy(expression = reads.getValue(it.expression)) },
             )
             return made to kept
+        }
+
+        /**
+         * The rows [select] reads with each item at [readAnew] whose randomUUID() is only in a comprehension's, a quantifier's, a
+         * reduce's or a pattern comprehension's own expressions, read beside a UUID made first for the row ([seeded]), made first
+         * whole, in a `WITH *` of its own, and the projection reading its column; null where there is none. [anewBefore] makes
+         * no such call first, as it is made again for each item there: an order term that read the item worked it out again, and
+         * sorted the rows by lists none of them is given (drivine-cypher-spec#776). Read beside the seed, made in the `WITH`
+         * before this one, the list is made once for each row.
+         */
+        private fun bodiesFirst(select: Select, projection: Projection, items: List<Projection.Item>, readAnew: Set<Int>): Pair<Select, Projection>? {
+            // Not one that aggregates, worked out over the groups. Two written alike are made a list each, as in Neo4j.
+            val whole = readAnew.sorted().filter { i ->
+                val item = items[i].expression
+                item !is Expression.Variable && !contains(item, ::isAggregate) && seeded(item, ANEW, madeAnew) == item
+            }.associateWith { anewVariable() }
+            if (whole.isEmpty()) return null
+            // Each UUID made first is carried too, as the star gives none: one another item reads, made in the WITH before, was refused.
+            val with = Projection(false, true, madeCarried(select) + whole.map { (i, name) -> Projection.Item(items[i].expression, name) }, emptyList(), null, null)
+            // An order term written as such an item reads the first item written so, as anewFirst reads it.
+            fun read(term: Expression) = whole.entries.firstOrNull { (i, _) -> items[i].expression == term }?.let { Expression.Variable(it.value) } ?: term
+            val kept = projection.copy(
+                star = false,
+                items = items.mapIndexed { i, item -> whole[i]?.let { item.copy(expression = Expression.Variable(it)) } ?: item },
+                orderBy = projection.orderBy.map { it.copy(expression = read(it.expression)) },
+            )
+            return with(select, Clause.With(with, null), select.scope.filterKeys { it !in select.bound }, apart = true) to kept
         }
 
         /**
@@ -6251,19 +6293,20 @@ abstract class SqlCypherCompiler(
          * row, as a `WITH`'s own randomUUID() is ([once]). One in a comprehension's, a quantifier's, a reduce's or a pattern
          * comprehension's own expressions is made again for each item there, as in Neo4j: it is read beside a UUID made first
          * for the row ([seeded]), so that subquery reads the row. Each call is a UUID of its own, in two terms written alike
-         * too, as in Neo4j, where `randomUUID() = randomUUID()` is false. [anew] tells a call: see [match] for another.
+         * too, as in Neo4j, where `randomUUID() = randomUUID()` is false. [anew] tells a call: see [match] for another. The
+         * terms at [madeFirst] are made first where they are a call alone, as where [whole].
          */
-        private fun anewBefore(select: Select, terms: List<Expression>, whole: Boolean, anew: (Expression) -> Boolean = ::isAnew): Pair<Select, List<Expression>>? {
+        private fun anewBefore(select: Select, terms: List<Expression>, whole: Boolean, anew: (Expression) -> Boolean = ::isAnew, madeFirst: Set<Int> = emptySet()): Pair<Select, List<Expression>>? {
             // A call read beside a row's UUID already ([isSeeded]) reads the row: left as it is, as a call alone is.
             fun seededHere(e: Expression) = isSeeded(e, madeAnew)
             fun alone(term: Expression) = anew(term) || seededHere(term)
             fun holds(e: Expression): Boolean = anew(e) || (!seededHere(e) && children(e).any(::holds))
             val inBodies = terms.any { seeded(it, ANEW, madeAnew) != it }
-            if (!inBodies && terms.none { (whole || !alone(it)) && holds(it) }) return null
+            if (!inBodies && terms.withIndex().none { (i, it) -> (whole || i in madeFirst || !alone(it)) && holds(it) }) return null
             val made = mutableListOf<Projection.Item>()
             val seed = if (!inBodies) null else anewVariable().also { made += Projection.Item(Expression.Function("randomUUID", false, emptyList()), it) }
-            val reads = terms.map { term ->
-                if (!whole && alone(term)) term
+            val reads = terms.mapIndexed { i, term ->
+                if (!whole && i !in madeFirst && alone(term)) term
                 else replaced(term) { e ->
                     if (anew(e)) Expression.Variable(anewVariable()).also { made += Projection.Item(e, it.name) } else e.takeIf(::seededHere)
                 }
