@@ -88,7 +88,7 @@ class PostgresCypherCompiler(
                 "THEN CASE to_jsonb($s) #>> '{}' WHEN 'NaN' THEN $NOT_A_NUMBER_JSON WHEN 'Infinity' THEN $INFINITY_JSON ELSE $NEGATIVE_INFINITY_JSON END " +
                 "ELSE to_jsonb($s) END"
         }
-        return if (MAKES_ANEW.containsMatchIn(sql) && bindsHere) bound(sql, body = body) else shared(sql, body = body)
+        return if (MAKES_ANEW.containsMatchIn(sql) && bindsHere) sharedBound(sql, body = body) else shared(sql, body = body)
     }
 
     override fun typeOf(json: String) = "jsonb_typeof($json)"
@@ -538,7 +538,10 @@ class PostgresCypherCompiler(
     private fun pastRange(r: String) = if (!nonFinite) r else shared("abs($r) BETWEEN $UNDERFLOWS AND $OVERFLOWS") { (double) ->
         // Null unless it is such a double, as [inDoubles]' sides are, so Postgres, which works out a CASE's branches as it plans
         // where they are constants, never casts one past a double's range.
-        "CASE WHEN $double THEN ${float("CAST(CAST(CASE WHEN $double THEN $r END AS float8) AS text)")} WHEN abs($r) < $UNDERFLOWS THEN 0.0 " +
+        // One within a double's normal range, or 0, as it is: an integer, which no `float8` is to make a float of, reaches here
+        // too, as [inDoubles] works integers out exactly.
+        "CASE WHEN $r = 0 OR abs($r) BETWEEN $DOUBLE_LEAST AND $DOUBLE_MOST THEN $r " +
+            "WHEN $double THEN ${float("CAST(CAST(CASE WHEN $double THEN $r END AS float8) AS text)")} WHEN abs($r) < $UNDERFLOWS THEN 0.0 " +
             "ELSE sign($r) * 'Infinity'::numeric END"
     }
 

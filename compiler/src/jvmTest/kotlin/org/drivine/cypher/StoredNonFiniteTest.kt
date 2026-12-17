@@ -36,8 +36,9 @@ class StoredNonFiniteTest {
         specCase.forEach { cypher ->
             assertTrue(sqlite(cypher).nonFinite, cypher)
             // Postgres stores no infinity, and Oracle's floats hold NaN: neither compiles anything more for one stored. Postgres
-            // does where a float worked out is read again, which may be past a double's range, x by name here (#809).
-            assertEquals(cypher.startsWith("MATCH (n:CyWrite) WITH"), PostgresCypherCompiler("g").compile(cypher).nonFinite, cypher)
+            // does where a float worked out is read again, which may be past a double's range, x or l by name here, bound by WITH
+            // or by UNWIND of a list written that holds it, in each statement that only reads (#809).
+            assertEquals(" SET " !in cypher && " CREATE " !in cypher, PostgresCypherCompiler("g").compile(cypher).nonFinite, cypher)
             assertFalse(OracleCypherCompiler("g").compile(cypher).nonFinite, cypher)
         }
     }

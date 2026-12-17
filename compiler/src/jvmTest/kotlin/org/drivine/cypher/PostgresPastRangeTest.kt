@@ -1,6 +1,11 @@
 package org.drivine.cypher
 
+import org.drivine.DrivineInternalApi
+import org.drivine.cypher.json.CypherEncoder
+import org.drivine.cypher.json.DoubleNode
+import org.drivine.cypher.json.TemporalValue
 import org.drivine.cypher.sql.PostgresCypherCompiler
+import org.drivine.cypher.sql.Temporal
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -23,9 +28,21 @@ class PostgresPastRangeTest {
             "UNWIND [1e308] AS x WITH x * 10 AS y RETURN y", "MATCH (n) RETURN abs(n.a * n.b)", "MATCH (n) WHERE n.a * 2.0 > 1.0 RETURN n",
             "UNWIND [2] AS x RETURN x ^ 2000 + 1", "RETURN \$a * \$b / \$c", "RETURN -(1e308 * 10) + 1",
             "UNWIND [1e308] AS x RETURN [x * 10][0] / 10", "UNWIND [1e308] AS x WITH [x * 10] AS l RETURN l",
+            "UNWIND [1e308] AS x UNWIND [x * 10] AS y RETURN y / 10", "MATCH (n) UNWIND [n.a * 10] AS y RETURN y / 10",
         ).forEach { cypher ->
             assertTrue(compiled(cypher, mapOf("a" to 1e200, "b" to 1e200, "c" to 1e300)).nonFinite, cypher)
         }
+    }
+
+    /** A value of the application's own class, which the host's encoder writes as a float. */
+    private class Amount(val value: Double)
+
+    @OptIn(DrivineInternalApi::class)
+    @Test
+    fun `items of the application's own class may be floats, as the host's encoder writes them, and the platform's integers are none`() {
+        val compiler = PostgresCypherCompiler("g", CypherEncoder { (it as? Amount)?.let { a -> DoubleNode(a.value) } }, false)
+        assertTrue(compiler.compile("UNWIND \$l AS x RETURN x * 10 / 10", mapOf("l" to listOf(Amount(1e308)))).nonFinite)
+        assertFalse(compiler.compile("UNWIND \$l AS x RETURN x * 10 / 10", mapOf("l" to listOf(1L, 2L))).nonFinite)
     }
 
     @Test
@@ -36,9 +53,9 @@ class PostgresPastRangeTest {
             "RETURN 1e300 % 1e-300", "MATCH (n) RETURN n.a + 1", "MATCH (n) RETURN [n.a * 2.0, toString(n.b)]",
             "MATCH (c) RETURN (c.day + duration('P1D')) + duration('P1D')", "MATCH (c) RETURN (c.s + 'a') + 'b'",
             "MATCH (c) RETURN (randomUUID() + c.s) + 'x'", "MATCH (n) RETURN max(n.t) + ': ' + max(n.f) + ' ' + max(n.l)",
-            "MATCH (n) RETURN toString(count(*) * 10 + 1)",
+            "MATCH (n) RETURN toString(count(*) * 10 + 1)", "MATCH (c) RETURN (c.day + \$d) + \$d", "MATCH (c) RETURN (c.s + \$t) + \$t",
         ).forEach { cypher ->
-            assertFalse(compiled(cypher, mapOf("i" to 2L, "j" to 3L)).nonFinite, cypher)
+            assertFalse(compiled(cypher, mapOf("i" to 2L, "j" to 3L, "d" to TemporalValue(Temporal.DURATION, "P1D"), "t" to "x")).nonFinite, cypher)
         }
     }
 
@@ -71,6 +88,18 @@ class PostgresPastRangeTest {
             val compiled = compiled(cypher, mapOf("n" to Double.NaN))
             assertTrue(compiled.nonFinite, cypher)
             assertEquals(1, call.findAll(compiled.sql).count(), "$cypher:\n${compiled.sql}")
+        }
+    }
+
+    @Test
+    fun `a result within a double's normal range, or 0, is kept as it is where it may be past it, so an integer worked out stays one`() {
+        // Given NaN, so worked out as one that may be past a double's range: `p.born + 1` may be an integer, which no `float8` is to make a float of.
+        listOf("MATCH (p) WITH p, p.born + 1 AS b RETURN b, \$n", "MATCH (p) RETURN p.born * 2 - 1, \$n").forEach { cypher ->
+            val sql = compiled(cypher, mapOf("n" to Double.NaN)).sql
+            val pastRange = Regex("""THEN 0\.0 ELSE sign\(""").findAll(sql).count()
+            val kept = Regex("""CASE WHEN (.+?) = 0 OR abs\(\1\) BETWEEN 1e-307 AND 1e308 THEN \1 WHEN""").findAll(sql).count()
+            assertTrue(pastRange > 0, "$cypher:\n$sql")
+            assertEquals(pastRange, kept, "$cypher:\n$sql")
         }
     }
 

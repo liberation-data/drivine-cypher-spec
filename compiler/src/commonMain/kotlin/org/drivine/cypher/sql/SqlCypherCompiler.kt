@@ -13537,10 +13537,10 @@ abstract class SqlCypherCompiler(
         /** The functions of one number that make NaN of an infinity, as `sqrt(-Infinity)` and `sin(Infinity)` do: see [worksOutNaN]. */
         val NAN_OF_INFINITY = NonFiniteResults.OF.filterValues { it.infinity.isNaN() || it.negativeInfinity.isNaN() }.keys
 
-        /** The functions whose value, null aside, is no number: a text, a list or a temporal value. See [worksOutNaN]. */
         /** The functions that make a temporal value, each with its own, as `date.truncate`: see [worksOutPastRange]. */
         private val TEMPORAL_KINDS = setOf("date", "datetime", "localdatetime", "time", "localtime", "duration")
 
+        /** The functions whose value, null aside, is no number: a text, a list or a temporal value. See [worksOutNaN]. */
         val NO_NUMBER_FUNCTIONS = TEXT_FUNCTIONS + setOf("collect", "keys", "labels", "nodes", "relationships", "range", "split")
 
         /** The functions whose value holds a null in a list or a map only where an argument does: see [Value.Json.flat]. */
@@ -13936,8 +13936,8 @@ abstract class SqlCypherCompiler(
          * Whether [query], with its parameters' values [parameters], reads again a float it works out by `+`, `-`, `*`, `/`, `%` or
          * `^`, which may be past a double's range, or within its least, where a double is an infinity or 0.0 (#809): one that
          * another expression takes, as `x * 10 / 10` and `x * x = 0.0` do, or a projection binds to a name, as `WITH x * 10 AS y`
-         * does. Not where it is written straight out, as `RETURN x * 10` and `RETURN [x * 10]` are, whose value the rows give back as the
-         * double it is.
+         * does, or `UNWIND` of a list written that holds one, as `UNWIND [x * 10] AS y` does. Not where it is written straight
+         * out, as `RETURN x * 10` and `RETURN [x * 10]` are, whose value the rows give back as the double it is.
          * A value may be a float unless its form says it is an integer, or no number: an integer literal or parameter, a function
          * whose value is one ([INTEGER_FUNCTIONS]), arithmetic of such values but `^`, or a variable bound only to such values, as
          * [worksOutNaN] reads them. Anywhere in it, as [textsIn] reads it through.
@@ -13949,9 +13949,9 @@ abstract class SqlCypherCompiler(
             val floatNames = mutableSetOf<String>()
             val floats = HashMap<Expression, Boolean>()
             // A value that is no number, so that `+` or `-` of it is none either: a text, a list, a map, a UUID, or a temporal
-            // value, as `c.day + duration('P1D')` is.
+            // value, as `c.day + duration('P1D')` is, given too, as [worksOutNaN] reads one given.
             fun noNumber(expression: Expression): Boolean = when (expression) {
-                is Expression.Literal, is Expression.Parameter -> given(expression).let { it is String || it is Iterable<*> || it is Map<*, *> }
+                is Expression.Literal, is Expression.Parameter -> given(expression).let { it != null && it !is Number && StoreValues.own(it) }
                 is Expression.ListLiteral, is Expression.MapLiteral, is Expression.MapProjection, is Expression.ListComprehension,
                 is Expression.PatternComprehension -> true
                 is Expression.Function -> expression.name.lowercase().let { name ->
@@ -13979,7 +13979,9 @@ abstract class SqlCypherCompiler(
                 }
             }
             fun itemsFloat(list: Expression): Boolean = when (list) {
-                is Expression.Literal, is Expression.Parameter -> (given(list) as? Iterable<*>)?.any { it is Double || it is Float } ?: (given(list) !is Iterable<*>)
+                // An item of the application's own class may be a float, as [float] reads one given.
+                is Expression.Literal, is Expression.Parameter -> (given(list) as? Iterable<*>)?.any { it is Double || it is Float || (it != null && !StoreValues.own(it)) }
+                    ?: (given(list) !is Iterable<*>)
                 is Expression.ListLiteral -> list.items.any(::float)
                 is Expression.ListComprehension -> list.projection?.let(::float) ?: itemsFloat(list.list)
                 is Expression.Function -> when (list.name.lowercase()) {
@@ -14002,8 +14004,9 @@ abstract class SqlCypherCompiler(
             fun written(expression: Expression) = expression is Expression.ListLiteral || expression is Expression.MapLiteral
             fun worked(expression: Expression): Boolean =
                 (arithmetic(expression) && float(expression)) || (written(expression) && children(expression).any(::worked))
-            // A name bound to such a float, and read: a projection's name read past it.
-            val worksOut = bindings.filterValues { bound -> bound.any { (value, items) -> !items && worked(value) } }.keys
+            // A name bound to such a float, and read: a projection's name read past it, or an `UNWIND`'s of a list written that
+            // holds one.
+            val worksOut = bindings.filterValues { bound -> bound.any { (value, _) -> worked(value) } }.keys
             var found = false
             Texts(mutableSetOf()) { expression ->
                 found = found || (!written(expression) && children(expression).any(::worked)) || (expression is Expression.Variable && expression.name in worksOut)
