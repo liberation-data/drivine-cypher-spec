@@ -427,11 +427,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * infinity, or a number is taken by a float zero, as in Java, which SQLite gives as null (#408). By an integer zero it fails
      * ([byIntegerZero]), as on Neo4j (drivine4j#554).
      */
-    override fun remainder(a: String, b: String): String {
-        if (!nonFinite) return super.remainder(a, b)
+    override fun remainder(a: String, b: String, integers: Boolean): String {
+        if (!nonFinite) return super.remainder(a, b, integers)
         return shared(a, b) { (x, y) ->
             "CASE ${byIntegerZero(x, y)}WHEN ${typeOf(x)} = 'number' AND ${typeOf(y)} = 'number' AND (${isNaN(x)} OR ${isNaN(y)} OR abs(${number(x)}) = $INFINITY " +
-                "OR (${number(y)} = 0 AND NOT ${integral(y)})) THEN $NAN_JSON ELSE ${super.remainder(x, y)} END"
+                "OR (${number(y)} = 0 AND NOT ${integral(y)})) THEN $NAN_JSON ELSE ${super.remainder(x, y, integers)} END"
         }
     }
 

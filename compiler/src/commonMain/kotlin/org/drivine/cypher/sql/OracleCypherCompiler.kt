@@ -2810,14 +2810,14 @@ class OracleCypherCompiler(
      * A number the statement writes ([writtenNumber]) is finite and of a kind known here, so it isn't tested for what it is not,
      * and `%` of two integers written, the divisor not zero, is `MOD`'s alone, as before.
      */
-    override fun remainder(a: String, b: String): String {
+    override fun remainder(a: String, b: String, integers: Boolean): String {
         val (left, right) = writtenNumber(a) to writtenNumber(b)
         // By an integer zero written: `NUMBER`'s division by zero, which fails as `1 / 0` does, where `MOD` would give the number
         // taken. A null taken % by zero is null.
         if (right == WrittenNumber.ZERO) return byZero(a, b)
         val floats = left == WrittenNumber.FLOAT || right == WrittenNumber.FLOAT
         val byFloatZero = right != WrittenNumber.INTEGER
-        if (left != null && right != null) return if (floats) "JSON_SCALAR(${floatRemainder(writtenDouble(a), writtenDouble(b), byFloatZero)})" else super.remainder(a, b)
+        if (left != null && right != null) return if (floats) "JSON_SCALAR(${floatRemainder(writtenDouble(a), writtenDouble(b), byFloatZero)})" else super.remainder(a, b, integers)
         val (dividend, divisor) = mayBeNonFinite(a) to mayBeNonFinite(b)
         return shared(a, b) { (x, y) ->
             fun double(json: String) = "JSON_VALUE($json, '\$' RETURNING BINARY_DOUBLE)"
@@ -2838,7 +2838,7 @@ class OracleCypherCompiler(
             ).joinToString(" AND ")
             val doubles = (if (left == null) binaryDouble(x) else writtenDouble(a)) to (if (right == null) binaryDouble(y) else writtenDouble(b))
             val float = "WHEN $tests THEN JSON_SCALAR(${floatRemainder(doubles.first, doubles.second, byFloatZero)}) "
-            "CASE $zero$nonFinite$infinite${float}ELSE ${super.remainder(x, y)} END"
+            "CASE $zero$nonFinite$infinite${float}ELSE ${super.remainder(x, y, integers)} END"
         }
     }
 

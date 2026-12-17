@@ -348,12 +348,15 @@ class PostgresCypherCompiler(
     override fun float(sql: String) = "(trim_scale(CAST($sql AS numeric)) + 0.0)"
 
     /**
-     * Integers summed as `numeric`, exactly. Where any is a float, summed as doubles, as Neo4j sums them, and written through
-     * `float8`'s text, which keeps the digits Java writes: `0.1` and `0.2` sum to `0.30000000000000004`, where `numeric` gave
-     * `0.3` (#793); so is a sum of integers past a long's range, a double as on Neo4j (#339), as Oracle sums it. A float is
-     * told by the exact sum's scale, which a sum of any float's `numeric` has. A number within a double's least, as only a
-     * `numeric` worked out past one is, is summed as 0. A sum past a double's range fails, where Neo4j's is an infinity, as it
-     * did; so does one with a number past it, as only a `numeric` worked out past one is.
+     * Integers summed as `numeric`, exactly, as Neo4j sums them as longs. Where any is a float, summed as doubles, as Neo4j
+     * sums them, and written through `float8`'s text, which keeps the digits Java writes: `0.1` and `0.2` sum to
+     * `0.30000000000000004`, where `numeric` gave `0.3` (#793). A float is told by the exact sum's scale, which a sum of any
+     * float's `numeric` has. A sum of integers past a long's range is the double of their exact sum, as Neo4j's is (#339):
+     * `sum(DISTINCT …)` of two longs that round to the same double keeps both. An integer past a double's precision summed
+     * with a float is summed as a double, as Oracle sums it, where Neo4j sums the longs before the first float exactly, so
+     * its sum depends on the order of the values. A number within a double's least, as only a `numeric` worked out past one
+     * is, is summed as 0. A sum past a double's range fails, where Neo4j's is an infinity; so does one with a number past it,
+     * as only a `numeric` worked out past one is.
      */
     override fun sum(json: String, distinct: String): String {
         val numbers = number(json)
@@ -361,7 +364,9 @@ class PostgresCypherCompiler(
         val double = "CAST(round($numbers, $DOUBLE_PLACES) AS float8)"
         // Both sums bound once, in a subquery of their own: an aggregate there of the outer query's values only is its group's.
         val (sum, doubles) = "sm.s" to "sm.d"
-        return "(SELECT CASE WHEN scale($sum) > 0 OR $sum NOT BETWEEN ${Long.MIN_VALUE} AND ${Long.MAX_VALUE} THEN ${scalar(float("CAST($doubles AS text)"))} " +
+        // The doubles' sum where any is a float, else the exact one's double: `float8`, as the CASE takes it of the two.
+        val float = "CASE WHEN scale($sum) > 0 THEN $doubles ELSE $sum END"
+        return "(SELECT CASE WHEN scale($sum) > 0 OR $sum NOT BETWEEN ${Long.MIN_VALUE} AND ${Long.MAX_VALUE} THEN ${scalar(float("CAST($float AS text)"))} " +
             "ELSE ${scalar("COALESCE($sum, 0)")} END FROM (SELECT sum($distinct$numbers) AS s, sum($distinct$double) AS d) sm)"
     }
 
@@ -387,13 +392,14 @@ class PostgresCypherCompiler(
     /**
      * Of two integers, exactly, in `numeric`; where either is a float, in doubles, as Neo4j works it out ([inDoubles]): `0.1 * 3`
      * is `0.30000000000000004`, where `numeric` gave `0.3` (#793). A quotient is of a float, as an integer divided by an integer
-     * is a whole number, worked out before this is reached. Where the statement may work NaN or an infinity out ([nonFinite]), a
+     * is a whole number, worked out before this is reached: of two the statement makes integers ([integers]), never reached, so
+     * written as before, with nothing bound. Where the statement may work NaN or an infinity out ([nonFinite]), a
      * number divided by a float zero is one, as in Java: NaN for zero or NaN, else the infinity of the dividend's sign, where
      * `numeric` fails (#408). A float zero has a scale, an integer none: by an integer zero it fails still, as on Neo4j.
      */
     override fun arithmetic(a: String, b: String, operator: String, integers: Boolean) = when {
         operator != "/" -> scalar(inDoubles(a, b, operator, integers = integers))
-        !nonFinite -> scalar(float(inDoubles(a, b, operator, floats = true)))
+        !nonFinite -> scalar(float(inDoubles(a, b, operator, floats = !integers, integers = integers)))
         else -> scalar(float(shared(number(a), number(b)) { (x, y) ->
             "CASE WHEN $y = 0 AND scale($y) > 0 THEN CASE WHEN $x = 'NaN' OR $x = 0 THEN 'NaN'::numeric WHEN $x > 0 THEN 'Infinity'::numeric " +
                 "WHEN $x < 0 THEN '-Infinity'::numeric END ${nanByIntegerZero(x, y, "/")}ELSE ${inDoubles(x, y, "($x / $y)", ranged(a) to ranged(b)) { p, q -> "$p / $q" }} END"
@@ -435,13 +441,13 @@ class PostgresCypherCompiler(
      * decimals written, was `0` (#793). Worked out in `float8` as `|x| - q·|y|`, `q` the whole quotient: `q·|y|` as the double
      * nearest it and its error, by Dekker's product of the two split by Veltkamp's 2^27 + 1, each exact, so the remainder, which a
      * double holds, is exact; a quotient that `float8`'s division rounds to the next whole number is put right by `|y|`.
-     * The remainder has [x]'s sign. Only where the quotient is below 2^53, so it is a whole double, and the sides within
-     * bounds no step passes ([REMAINDER_MOST], [REMAINDER_LEAST]): else as before ([modulo]), as of NaN, an infinity or a zero
+     * The remainder has [x]'s sign. Of two the statement makes integers ([integers]), as before. Only where the quotient is
+     * below 2^53, so it is a whole double, and the sides within bounds no step passes ([REMAINDER_MOST], [REMAINDER_LEAST]): else as before ([modulo]), as of NaN, an infinity or a zero
      * divisor.
      */
-    override fun remainder(a: String, b: String): String {
+    override fun remainder(a: String, b: String, integers: Boolean): String {
         val known = floatsKnown(a, b)
-        if (known == false) return super.remainder(a, b)
+        if (known == false || integers) return super.remainder(a, b, integers)
         return scalar(shared(number(a), number(b)) { (x, y) ->
             val test = listOfNotNull(
                 floatsTest(x, y, known), "($x = 0 OR abs($x) BETWEEN $DOUBLE_LEAST AND $REMAINDER_MOST)",
@@ -1692,8 +1698,11 @@ class PostgresCypherCompiler(
         private const val DOUBLE_LEAST = "1e-307"
         private const val DOUBLE_MOST = "1e308"
 
-        /** The places [sum] rounds a number to before `float8` reads it: past a double's least, 4.9e-324, so it reads 0 there, not fails. */
-        private const val DOUBLE_PLACES = 330
+        /**
+         * The places [sum] rounds a number to before `float8` reads it: a number under 5e-324, nearer 0 than a double's least,
+         * 4.9e-324, is 0, which `float8` reads, where it fails one it would round to 0 ("out of range"), as 1e-326.
+         */
+        private const val DOUBLE_PLACES = 323
 
         /**
          * The bounds within which [remainder] works a float out in `float8`: a side past the most would pass a double's range

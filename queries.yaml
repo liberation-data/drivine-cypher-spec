@@ -8619,6 +8619,10 @@ cases:
       - only: [neo4j, postgres, oracle]
         cypher: "UNWIND [9223372036854775807, 9223372036854775807, 1] AS x RETURN sum(DISTINCT x)"
         rows: [9.223372036854776e+18]
+      - note: "Two longs past a double's precision are two values a DISTINCT sum keeps, though they round to the same double (#793)."
+        only: [neo4j, postgres]
+        cypher: "UNWIND [9223372036854775807, 9223372036854775806] AS x RETURN sum(DISTINCT x)"
+        rows: [1.8446744073709552e+19]
       - note: "A sum that reaches a long's bounds, and no further, is still an integer."
         only: [neo4j, sql]
         cypher: "UNWIND [9223372036854775806, 1] AS x RETURN sum(x)"

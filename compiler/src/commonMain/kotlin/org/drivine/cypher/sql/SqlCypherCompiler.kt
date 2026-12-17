@@ -2321,8 +2321,8 @@ abstract class SqlCypherCompiler(
     /** The remainder of the SQL numbers [a] and [b]. */
     protected abstract fun modulo(a: String, b: String): String
 
-    /** `a % b` of the JSON numbers [a] and [b], as JSON, by [modulo]. */
-    protected open fun remainder(a: String, b: String): String = scalar(modulo(number(a), number(b)))
+    /** `a % b` of the JSON numbers [a] and [b], as JSON, by [modulo]. [integers] as [arithmetic] is told it. */
+    protected open fun remainder(a: String, b: String, integers: Boolean = false): String = scalar(modulo(number(a), number(b)))
 
     /** Whether the text [a] starts with the text [b]. */
     protected abstract fun startsWith(a: String, b: String): String
@@ -6927,7 +6927,8 @@ abstract class SqlCypherCompiler(
                         if (integerMade(part)) integerStandIns += it.name
                     }
                 }
-                expression(over, select.scope + items + results)
+                // An integer's stand-in is one only in this term: not in another's, nor in a variable a statement quotes so.
+                try { expression(over, select.scope + items + results) } finally { integerStandIns -= results.keys }
             }
         }
 
@@ -9596,25 +9597,13 @@ abstract class SqlCypherCompiler(
                     else -> false
                 }
 
-        /**
-         * Whether [value], written as [written], can't be a tag of a temporal value, so that [temporalRefused] need not test it as the
-         * statement runs. A closed set; every other side is tested, though a test costs: beside a walk on Oracle, a side tested
-         * was worked out again, and a statement took twice as long, past the store's PGA limit (drivine4j#809). It can't where:
-         * - its kind is known when compiling ([untemporal]): a value written, a parameter given as no temporal value, a function
-         *   that gives a float, arithmetic of known numbers, a `CASE` of one known kind, a variable bound to one, a text or a list
-         *   the statement makes, a truth value, a node or a relationship;
-         * - it is `count(*)`, a `COUNT` subquery, or a function that gives a number ([NUMBER_FUNCTIONS]);
-         * - it is a field of a temporal value the statement makes, by a function of a temporal kind ([Temporal.ofFunction]) or in its namespace
-         *   (`datetime(b.at).minute`, `duration.between(a, b).days`): a number or a text, as no field of a temporal value is one.
-         * A field of a value of open kind, `n.m.d`, may be a map's entry that is a tag, so it is tested.
-         */
+        /** The names [bindsOverAggregates] reads an aggregate that [integerMade] by, so an operation over it compiles as over the aggregate. */
+        private val integerStandIns = mutableSetOf<String>()
+
         /**
          * Whether the statement makes [expression] an integer, or null, by its form: an integer written or given, a count, or a
          * function that gives one, and a sum, a difference or a product of such.
          */
-        /** The names [bindsOverAggregates] reads an aggregate that [integerMade] by, so an operation over it compiles as over the aggregate. */
-        private val integerStandIns = mutableSetOf<String>()
-
         private fun integerMade(expression: Expression): Boolean = when (expression) {
             is Expression.Literal, is Expression.Parameter -> given(expression).let { it is Long || it is Int }
             is Expression.Variable -> expression.name in integerStandIns
@@ -9627,6 +9616,18 @@ abstract class SqlCypherCompiler(
             else -> false
         }
 
+        /**
+         * Whether [value], written as [written], can't be a tag of a temporal value, so that [temporalRefused] need not test it as the
+         * statement runs. A closed set; every other side is tested, though a test costs: beside a walk on Oracle, a side tested
+         * was worked out again, and a statement took twice as long, past the store's PGA limit (drivine4j#809). It can't where:
+         * - its kind is known when compiling ([untemporal]): a value written, a parameter given as no temporal value, a function
+         *   that gives a float, arithmetic of known numbers, a `CASE` of one known kind, a variable bound to one, a text or a list
+         *   the statement makes, a truth value, a node or a relationship;
+         * - it is `count(*)`, a `COUNT` subquery, or a function that gives a number ([NUMBER_FUNCTIONS]);
+         * - it is a field of a temporal value the statement makes, by a function of a temporal kind ([Temporal.ofFunction]) or in its namespace
+         *   (`datetime(b.at).minute`, `duration.between(a, b).days`): a number or a text, as no field of a temporal value is one.
+         * A field of a value of open kind, `n.m.d`, may be a map's entry that is a tag, so it is tested.
+         */
         private fun tagFree(value: Value, written: Expression): Boolean = untemporal(value, written) || when (written) {
             Expression.CountStar -> true
             is Expression.Subquery -> written.kind == Expression.Subquery.Kind.COUNT
@@ -10705,12 +10706,12 @@ abstract class SqlCypherCompiler(
                     numbered(binary, left, right, a, b, scope, truthsRead) {
                         shared(a, divisor(binary, b)) { (x, y) ->
                             temporalRefused(binary, left, right, x, y, truthsRead) {
-                                "CASE WHEN ${integral(x)} AND ${integral(y)} THEN ${scalar(wholeQuotient(number(x), number(y)))} ELSE ${arithmetic(x, y, "/")} END"
+                                "CASE WHEN ${integral(x)} AND ${integral(y)} THEN ${scalar(wholeQuotient(number(x), number(y)))} ELSE ${arithmetic(x, y, "/", integerMade(binary.left) && integerMade(binary.right))} END"
                             }
                         }
                     },
                 )
-                Operator.MODULO -> Value.Json(numbered(binary, left, right, a, b, scope) { remainder(a, divisor(binary, b)) })
+                Operator.MODULO -> Value.Json(numbered(binary, left, right, a, b, scope) { remainder(a, divisor(binary, b), integerMade(binary.left) && integerMade(binary.right)) })
                 // Of NaN or an infinity, what Java's pow gives, as Neo4j does (#647).
                 Operator.POWER -> Value.Json(numbered(binary, left, right, a, b, scope) { powerKept(a, b, ::power) })
                 Operator.IN -> {
@@ -13437,10 +13438,10 @@ abstract class SqlCypherCompiler(
         /** The functions whose value is a number, or null: no temporal value, which `temporalRefused` need not test for. */
         val NUMBER_FUNCTIONS = FLOAT_FUNCTIONS + setOf("count", "size", "length", "tointeger", "tointegerornull", "abs", "sign", "timestamp")
 
-        /** The operators of arithmetic, whose value is a number where both operands are: see [Value.Json.known]. */
-        /** The functions that give an integer, or null, whatever they are given. */
+        /** The functions that give an integer, or null, whatever they are given: see [Writer.integerMade]. */
         val INTEGER_FUNCTIONS = setOf("count", "size", "length", "char_length", "character_length", "tointeger", "id", "sign")
 
+        /** The operators of arithmetic, whose value is a number where both operands are: see [Value.Json.known]. */
         val ARITHMETIC = setOf(Operator.ADD, Operator.SUBTRACT, Operator.MULTIPLY, Operator.DIVIDE, Operator.MODULO, Operator.POWER)
 
         /** The arithmetic a side read as the statement runs is tested for a truth value in, beside a number: see [truthRead]. */
