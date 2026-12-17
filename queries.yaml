@@ -8594,6 +8594,13 @@ cases:
         only: [neo4j, oracle, sqlite]
         cypher: "UNWIND [10.0] AS x RETURN [x ^ 400 - x ^ 400, x ^ 400 * 0, toString(x ^ 400), x ^ 400 > 1e308]"
         rows: [[{$float: "NaN"}, {$float: "NaN"}, "Infinity", true]]
+      - note: "An exponent too small or too large for Oracle's NUMBER is a double's like any other: Oracle gave 1.0 for 0.0 ^ 1e-200 and null for 1e200, before it worked ^ out in doubles. Postgres fails both (#810)."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [1e-200] AS e RETURN [0.0 ^ e, 2.0 ^ e, 0.0 ^ -e, 10.0 ^ (e * 1e200), 1e-200 ^ 2, 1e-200 ^ 0.5]"
+        rows: [[0.0, 1.0, {$float: "Infinity"}, 10.0, 0.0, 1.0e-100]]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [1e200] AS e RETURN [1.0000001 ^ e, 0.5 ^ e, (-1.0) ^ e, 1.0 ^ e]"
+        rows: [[{$float: "Infinity"}, 0.0, 1.0, 1.0]]
 
   - name: "Remainder of floats"
     description: "% of two integers is an integer, and where either side is a float, a float, whole or not, as Java's % of doubles gives it: 64.0 % 8.0 is 0.0, not 0 (drivine4j#427)."
