@@ -652,7 +652,7 @@ table:
       digests: {"postgres": ["16792e9ebd519a69", "9105e96633e27907"], "oracle": ["010f4fb065e8ee81", "91104e7307ffe134"], "sqlite": ["27cc06e78bfa9026", "e734ca6ce0ee0242"]}
     - value: "CASE WHEN n.age IS NULL THEN 1 ELSE 0 END"
       rows: [["p1", "p2", "p3", "p4", "p5"], ["p4", "p5", "p1", "p2", "p3"]]
-      digests: {"postgres": ["114dc8c4e8be9626", "d3b1f2ecb41d4caa"], "oracle": ["36207bc1906102a6", "3f28370e3055031c"], "sqlite": ["5ef29c51ec8e72d2", "8ecf52523d3dd53f"]}
+      digests: {"postgres": ["f7757ec6c77cb44b", "3a3ae51e3b80383a"], "oracle": ["36207bc1906102a6", "3f28370e3055031c"], "sqlite": ["5ef29c51ec8e72d2", "8ecf52523d3dd53f"]}
     - value: "n.born"
       rows: [["p4", "p3", "p1", "p2", "p5"], ["p5", "p2", "p1", "p3", "p4"]]
       digests: {"postgres": ["6961a50147212ddd", "3f0a5555bebd2335"], "oracle": ["9cf6aade45c0245f", "d1355851a9385470"], "sqlite": ["69cefd4ee00e8b15", "431c56601a20fbb3"]}
