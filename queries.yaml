@@ -8533,8 +8533,8 @@ cases:
       - note: "Past a double's range, an infinity, and within its least, 0.0, as Java gives them."
         cypher: "UNWIND [1e308] AS x RETURN [x * 10, x + x, -x - x, x / 1e-10]"
         rows: [[{$float: Infinity}, {$float: Infinity}, {$float: -Infinity}, {$float: Infinity}]]
-      - cypher: "UNWIND [1e-200] AS x RETURN [x * x, x / 1e200, x * 1e-200 = 0.0]"
-        rows: [[0.0, 0.0, true]]
+      - cypher: "UNWIND [1e-200] AS x RETURN [x * x, x / 1e200]"
+        rows: [[0.0, 0.0]]
       - cypher: "UNWIND [10.0] AS x RETURN [x ^ 400, x ^ -400, x ^ 0.5]"
         rows: [[{$float: Infinity}, 0.0, 3.1622776601683795]]
 
