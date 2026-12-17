@@ -303,6 +303,20 @@ class CompiledSizeTest {
     }
 
     @Test
+    fun `arithmetic of floats nested in itself compiles to a statement that grows with each operation, not exponentially`() {
+        // #793: on Postgres a float is worked out in float8 under a test of its sides and its exact result, bound once.
+        fun nested(times: Int, operator: String, side: String) = "MATCH (c:Claim) RETURN " + "(".repeat(times) + "c.a" + (1..times).joinToString("") { " $operator $side)" }
+        compilers.forEach { compiler ->
+            listOf("*", "+", "-", "/", "%", "^").forEach { operator ->
+                listOf("0.1", "c.b").forEach { side ->
+                    val (two, four) = listOf(2, 4).map { compiler.compile(nested(it, operator, side)).sql.length }
+                    assertTrue(four < 3 * two, "${compiler::class.simpleName}: $operator $side: $two, then $four characters")
+                }
+            }
+        }
+    }
+
+    @Test
     fun `an IN of an IN compiles to a statement that grows with each, not exponentially`() {
         fun nested(times: Int, list: String) = "MATCH (c:Claim) RETURN " + "(".repeat(times) + "c.a" + (1..times).joinToString("") { " IN $list)" }
         compilers.forEach { compiler ->

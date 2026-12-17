@@ -2137,8 +2137,10 @@ abstract class SqlCypherCompiler(
     /**
      * `sum` of the JSON values [json] of a group, [distinct] each once where it is `DISTINCT `: 0 where there are none.
      * A store whose numbers keep whether they are floats sums them as they are: a float where any is one, as in Cypher.
+     * [rows] where [json] reads a variable of the query, so a value of each row: else it is a constant, a parameter or one
+     * worked out of them.
      */
-    protected open fun sum(json: String, distinct: String) = scalar("COALESCE(sum($distinct${number(json)}), 0)")
+    protected open fun sum(json: String, distinct: String, rows: Boolean = true) = scalar("COALESCE(sum($distinct${number(json)}), 0)")
 
     /**
      * [aggregate], a `sum` or an `avg` of the JSON values [json] of a group, or the statement failing by name where any of them is
@@ -2272,7 +2274,7 @@ abstract class SqlCypherCompiler(
      * them: the keys of both, a key both hold of [b]'s value, a nested map replaced and not merged into, a key whose value is
      * null kept (liberation-data/drivine-cypher-spec#681). A temporal value, a map tagged, is no map there.
      */
-    protected abstract fun add(a: String, b: String, given: Pair<Any?, Any?> = null to null, truths: Boolean = false, maps: Boolean = false): String
+    protected abstract fun add(a: String, b: String, given: Pair<Any?, Any?> = null to null, truths: Boolean = false, maps: Boolean = false, integers: Boolean = false): String
 
     /**
      * Whether `+` of two JSON values whose kinds are [x] and [y] (`number`, `string`, `boolean` …) puts them together as text: a
@@ -2309,14 +2311,20 @@ abstract class SqlCypherCompiler(
      */
     private fun isGivenNumber(value: Any?) = value is Long || value is Int || (value is Double && value.isFinite()) || (value is Float && value.isFinite())
 
-    /** `a op b` of the JSON numbers [a] and [b], as JSON: [operator] is `+`, `-`, `*` or `/`. */
-    protected open fun arithmetic(a: String, b: String, operator: String): String = scalar("(${number(a)} $operator ${number(b)})")
+    /**
+     * `a op b` of the JSON numbers [a] and [b], as JSON: [operator] is `+`, `-`, `*` or `/`. [integers] where the statement makes
+     * both sides integers ([integerMade]), as a store that works a float out otherwise than an integer reads it.
+     */
+    protected open fun arithmetic(a: String, b: String, operator: String, integers: Boolean = false): String = scalar("(${number(a)} $operator ${number(b)})")
+
+    /** `x ^ y` of the JSON numbers [x] and [y], as JSON: a float, as Cypher's `^` always is. */
+    protected open fun power(x: String, y: String): String = scalar(float("power(${number(x)}, ${number(y)})"))
 
     /** The remainder of the SQL numbers [a] and [b]. */
     protected abstract fun modulo(a: String, b: String): String
 
-    /** `a % b` of the JSON numbers [a] and [b], as JSON, by [modulo]. */
-    protected open fun remainder(a: String, b: String): String = scalar(modulo(number(a), number(b)))
+    /** `a % b` of the JSON numbers [a] and [b], as JSON, by [modulo]. [integers] as [arithmetic] is told it. */
+    protected open fun remainder(a: String, b: String, integers: Boolean = false): String = scalar(modulo(number(a), number(b)))
 
     /** Whether the text [a] starts with the text [b]. */
     protected abstract fun startsWith(a: String, b: String): String
@@ -6934,11 +6942,17 @@ abstract class SqlCypherCompiler(
                     aggregating(item) { expression(item, select.scope) }.also { sharedBindings = was }
                 }
                 val results = mutableMapOf<String, Value>()
+                val was = integerStandIns.toSet()
                 // Named as no variable is, unless quoted so.
                 val over = replaced(term) { part ->
-                    if (!isAggregate(part)) null else Expression.Variable("#over${results.size + 1}").also { results[it.name] = unshared { expression(part, select.scope) } }
+                    if (!isAggregate(part)) null else Expression.Variable("#over${results.size + 1}").also {
+                        results[it.name] = unshared { expression(part, select.scope) }
+                        if (integerMade(part)) integerStandIns += it.name else integerStandIns -= it.name
+                    }
                 }
-                expression(over, select.scope + items + results)
+                // An integer's stand-in is one only in this term: not in another's, a probe's within it or around it, nor in a
+                // variable a statement quotes so.
+                try { expression(over, select.scope + items + results) } finally { integerStandIns.clear(); integerStandIns += was }
             }
         }
 
@@ -6961,6 +6975,7 @@ abstract class SqlCypherCompiler(
                     val items = named.filterKeys { it in variablesIn(term) }.mapValues { (_, item) -> aggregating(item) { expression(item, select.scope) } }
                     val columns = mutableListOf<String>()
                     val results = mutableMapOf<String, Value>()
+                    val was = integerStandIns.toSet()
                     // Named as no variable is, unless quoted so; read as a column no alias the compiler gives is named as.
                     val over = replaced(term) { part ->
                         if (!isAggregate(part)) null else Expression.Variable("#over${results.size + 1}").also { variable ->
@@ -6972,9 +6987,11 @@ abstract class SqlCypherCompiler(
                                 is Value.Entities -> value.copy(ids = column, gathered = value.gathered?.let { column }).also { columns += column }
                                 else -> value
                             }
+                            if (integerMade(part)) integerStandIns += variable.name else integerStandIns -= variable.name
                         }
                     }
-                    val sql = unshared { json(expression(over, select.scope + items + results)).sql }
+                    // As [bindsOverAggregates] reads an integer's stand-in: `count(*) % 2` reads no aggregate in a float's subquery.
+                    val sql = try { unshared { json(expression(over, select.scope + items + results)).sql } } finally { integerStandIns.clear(); integerStandIns += was }
                     read = columns.any { readInSubquery(sql, it) }
                 }
             }
@@ -9609,6 +9626,25 @@ abstract class SqlCypherCompiler(
                     else -> false
                 }
 
+        /** The names [bindsOverAggregates] and [readsAggregateInSubquery] read an aggregate that [integerMade] by, so an operation over it compiles as over the aggregate. */
+        private val integerStandIns = mutableSetOf<String>()
+
+        /**
+         * Whether the statement makes [expression] an integer, or null, by its form: an integer written or given, a count, or a
+         * function that gives one, and a sum, a difference, a product, a quotient or a remainder of such.
+         */
+        private fun integerMade(expression: Expression): Boolean = when (expression) {
+            is Expression.Literal, is Expression.Parameter -> given(expression).let { it is Long || it is Int }
+            is Expression.Variable -> expression.name in integerStandIns
+            Expression.CountStar -> true
+            is Expression.Subquery -> expression.kind == Expression.Subquery.Kind.COUNT
+            is Expression.Function -> expression.name.lowercase() in INTEGER_FUNCTIONS
+            is Expression.Unary -> expression.operator == Expression.Unary.Operator.NEGATE && integerMade(expression.operand)
+            is Expression.Binary -> expression.operator in setOf(Operator.ADD, Operator.SUBTRACT, Operator.MULTIPLY, Operator.DIVIDE, Operator.MODULO) &&
+                integerMade(expression.left) && integerMade(expression.right)
+            else -> false
+        }
+
         /**
          * Whether [value], written as [written], can't be a tag of a temporal value, so that [temporalRefused] need not test it as the
          * statement runs. A closed set; every other side is tested, though a test costs: beside a walk on Oracle, a side tested
@@ -10682,7 +10718,7 @@ abstract class SqlCypherCompiler(
                     Value.Json(
                         sharedSum(a, b) { (x, y) ->
                             val given = (givenLeft ?: MadeText.takeIf { textLeft }) to (givenRight ?: MadeText.takeIf { textRight })
-                            temporalRefused(binary, left, right, x, y, truthsRead.zip(besideRead) { a, b -> a || b }, besideRead) { addTagged(x, left, y, right, textLeft, textRight) { p, q -> add(p, q, given, truths, maps) } }
+                            temporalRefused(binary, left, right, x, y, truthsRead.zip(besideRead) { a, b -> a || b }, besideRead) { addTagged(x, left, y, right, textLeft, textRight) { p, q -> add(p, q, given, truths, maps, integerMade(binary.left) && integerMade(binary.right)) } }
                         }.let { sum -> sumTested(binary, left, right, a, b, scope, sum) },
                         items = itemsOf(left)?.takeIf { it == itemsOf(right) }, anyTyped = itemAnyTyped(left) || itemAnyTyped(right), itemItems = itemItemsOf(left)?.takeIf { it == itemItemsOf(right) },
                         temporals = hasTemporals(left) || hasTemporals(right),
@@ -10692,21 +10728,21 @@ abstract class SqlCypherCompiler(
                     )
                 }
                 // In a statement that writes, a side only the row tells is a text, a list, a map or a truth value fails it, as in Neo4j (drivine4j#420).
-                Operator.SUBTRACT -> Value.Json(numbered(binary, left, right, a, b, scope, truthsRead) { shared(a, b) { (x, y) -> temporalRefused(binary, left, right, x, y, truthsRead) { arithmetic(x, y, "-") } } })
-                Operator.MULTIPLY -> Value.Json(numbered(binary, left, right, a, b, scope, truthsRead) { shared(a, b) { (x, y) -> temporalRefused(binary, left, right, x, y, truthsRead) { arithmetic(x, y, "*") } } })
+                Operator.SUBTRACT -> Value.Json(numbered(binary, left, right, a, b, scope, truthsRead) { shared(a, b) { (x, y) -> temporalRefused(binary, left, right, x, y, truthsRead) { arithmetic(x, y, "-", integerMade(binary.left) && integerMade(binary.right)) } } })
+                Operator.MULTIPLY -> Value.Json(numbered(binary, left, right, a, b, scope, truthsRead) { shared(a, b) { (x, y) -> temporalRefused(binary, left, right, x, y, truthsRead) { arithmetic(x, y, "*", integerMade(binary.left) && integerMade(binary.right)) } } })
                 // A whole number divided by one is a whole number, as in Cypher.
                 Operator.DIVIDE -> Value.Json(
                     numbered(binary, left, right, a, b, scope, truthsRead) {
                         shared(a, divisor(binary, b)) { (x, y) ->
                             temporalRefused(binary, left, right, x, y, truthsRead) {
-                                "CASE WHEN ${integral(x)} AND ${integral(y)} THEN ${scalar(wholeQuotient(number(x), number(y)))} ELSE ${arithmetic(x, y, "/")} END"
+                                "CASE WHEN ${integral(x)} AND ${integral(y)} THEN ${scalar(wholeQuotient(number(x), number(y)))} ELSE ${arithmetic(x, y, "/", integerMade(binary.left) && integerMade(binary.right))} END"
                             }
                         }
                     },
                 )
-                Operator.MODULO -> Value.Json(numbered(binary, left, right, a, b, scope) { remainder(a, divisor(binary, b)) })
+                Operator.MODULO -> Value.Json(numbered(binary, left, right, a, b, scope) { remainder(a, divisor(binary, b), integerMade(binary.left) && integerMade(binary.right)) })
                 // Of NaN or an infinity, what Java's pow gives, as Neo4j does (#647).
-                Operator.POWER -> Value.Json(numbered(binary, left, right, a, b, scope) { powerKept(a, b) { x, y -> scalar(float("power(${number(x)}, ${number(y)})")) } })
+                Operator.POWER -> Value.Json(numbered(binary, left, right, a, b, scope) { powerKept(a, b, ::power) })
                 Operator.IN -> {
                     val (value, list) = kindedIn(left, right, binary)
                     val within = overItems(
@@ -11920,7 +11956,7 @@ abstract class SqlCypherCompiler(
                     refusedSum(name, raw, written, scope)?.let { throw CompilerException(it) }
                     val value = json(raw)
                     val items = comparable(value)
-                    val aggregate = if (name == "sum") sum(items, distinct) else avg(items, distinct)
+                    val aggregate = if (name == "sum") sum(items, distinct, variablesReadIn(written).any { it in scope }) else avg(items, distinct)
                     Value.Json(if (summedNumber(value, written, scope)) aggregate else ofNumbers(items, aggregate))
                 }
                 // Temporal values by their tags' sort keys, a zoned one as the moment it is, then its offset, and lists of them item by
@@ -13430,6 +13466,9 @@ abstract class SqlCypherCompiler(
 
         /** The functions whose value is a number, or null: no temporal value, which `temporalRefused` need not test for. */
         val NUMBER_FUNCTIONS = FLOAT_FUNCTIONS + setOf("count", "size", "length", "tointeger", "tointegerornull", "abs", "sign", "timestamp")
+
+        /** The functions that give an integer, or null, whatever they are given: see [Writer.integerMade]. */
+        val INTEGER_FUNCTIONS = setOf("count", "size", "length", "char_length", "character_length", "tointeger", "id", "sign")
 
         /** The operators of arithmetic, whose value is a number where both operands are: see [Value.Json.known]. */
         val ARITHMETIC = setOf(Operator.ADD, Operator.SUBTRACT, Operator.MULTIPLY, Operator.DIVIDE, Operator.MODULO, Operator.POWER)

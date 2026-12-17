@@ -39,11 +39,20 @@ class IntegerSumPastLongTest {
     }
 
     @Test
-    fun `on Postgres the double is rounded through double precision's text, and SQLite's sum fails past the range as it did`() {
+    fun `on Postgres an integer sum past a long's range is the double of the exact sum, and SQLite's sum fails past the range as it did`() {
+        // #793: both sums bound once, the exact one and the doubles'; a float's written through float8's text, and integers past a
+        // long's range the double of their exact sum.
         val postgres = PostgresCypherCompiler("g").compile("UNWIND [1, 2] AS x RETURN sum(x)").sql
-        assertTrue(postgres.contains("CASE WHEN sum(CASE WHEN jsonb_typeof(u1.item) = 'number' THEN CAST(u1.item #>> '{}' AS numeric) END) NOT BETWEEN -9223372036854775808 AND 9223372036854775807 THEN"), postgres)
-        assertTrue(postgres.contains("THEN to_jsonb((trim_scale(CAST(CAST(CAST(sum("), postgres)
-        assertTrue(postgres.contains(") AS double precision) AS text) AS numeric)) + 0.0)) ELSE to_jsonb(COALESCE(sum("), postgres)
+        val number = "CASE WHEN jsonb_typeof(u1.item) = 'number' THEN CAST(u1.item #>> '{}' AS numeric) END"
+        assertTrue(
+            postgres.contains(
+                "(SELECT CASE WHEN scale(sm.s) > 0 OR sm.s NOT BETWEEN -9223372036854775808 AND 9223372036854775807 " +
+                    "THEN to_jsonb((trim_scale(CAST(CAST(CASE WHEN scale(sm.s) > 0 THEN sm.d ELSE sm.s END AS text) AS numeric)) + 0.0)) " +
+                    "ELSE to_jsonb(COALESCE(sm.s, 0)) END " +
+                    "FROM (SELECT sum($number) AS s, sum(CAST(round($number, 324) AS float8)) AS d) sm)"
+            ),
+            postgres,
+        )
         val sqlite = SqliteCypherCompiler("g").compile("UNWIND [1, 2] AS x RETURN sum(x)").sql
         assertFalse(sqlite.contains("NOT BETWEEN"), sqlite)
         assertTrue(sqlite.contains("COALESCE(sum("), sqlite)

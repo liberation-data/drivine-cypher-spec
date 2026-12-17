@@ -8464,25 +8464,95 @@ cases:
     steps:
       - cypher: "RETURN [4.0 / 2, 1.0 / 3, 1.5 - 0.2, 7 / 2.0, 2.0 * 3, 1.0 / 3 * 3, 1e10 * 1e10]"
         rows: [[2.0, 0.3333333333333333, 1.3, 3.5, 6.0, 1.0, 1.0e+20]]
-      - note: "Postgres works a float out in exact decimal, not a double (drivine4j#188): 0.1 + 0.2 is 0.3 there."
-        cypher: "RETURN [0.1 + 0.2, 0.1 * 3]"
-        except: [postgres]
+      - cypher: "RETURN [0.1 + 0.2, 0.1 * 3]"
         rows: [[0.30000000000000004, 0.30000000000000004]]
       - cypher: "RETURN [toString(4.0 / 2), toString(1.5 - 0.2), toString(7 / 2.0), toString(10.0 / 4)]"
         rows: [["2.0", "1.3", "3.5", "2.5"]]
-      - note: "Postgres works a float out in exact decimal, not a double (drivine4j#188), written without trailing zeros: 1.0 / 3 has twenty digits there, and 0.1 + 0.2 is 0.3."
-        cypher: "RETURN [toString(1.0 / 3), toString(0.1 + 0.2), toString(1.0 / 3 * 3)]"
-        except: [postgres]
+      - cypher: "RETURN [toString(1.0 / 3), toString(0.1 + 0.2), toString(1.0 / 3 * 3)]"
         rows: [["0.3333333333333333", "0.30000000000000004", "1.0"]]
       - note: "sqrt() and ^ work in doubles too, with a double's digits."
         cypher: "RETURN [sqrt(2), sqrt(2.0), 10 ^ -1, toString(sqrt(2))]"
         rows: [[1.4142135623730951, 1.4142135623730951, 0.1, "1.4142135623730951"]]
-      - note: "Postgres works ^ out in decimal, not a double (drivine4j#188): 2 ^ 0.5 is 1.414213562373095 there."
-        cypher: "RETURN [2 ^ 0.5, 2.0 ^ 0.5]"
-        except: [postgres]
+      - cypher: "RETURN [2 ^ 0.5, 2.0 ^ 0.5]"
         rows: [[1.4142135623730951, 1.4142135623730951]]
       - cypher: "MATCH (m:Movie) RETURN [toString(avg(m.released)), toString(sum(m.released * 1.5))]"
         rows: [["1999.0", "8995.5"]]
+
+  - name: "Float arithmetic as the statement runs"
+    description: "A float worked out of values the statement reads, is given or unwinds is a double's too, and so is what compares with it, sorts it, sums it or writes it as text; an integer's stays exact (#793)."
+    steps:
+      - cypher: "RETURN [0.3 - 0.1, 0.1 * 0.1, toFloat(3) * 0.1, 0.1 * 3 = 0.30000000000000004, 2 ^ 3, 1.5 * 2, 7 * 3]"
+        rows: [[0.19999999999999998, 0.010000000000000002, 0.30000000000000004, true, 8.0, 3.0, 21]]
+      - cypher: "RETURN [$a * $b, $a + $c, $a * $b = 0.30000000000000004, $b * $b]"
+        parameters: {a: 0.1, b: 3, c: 0.2}
+        rows: [[0.30000000000000004, 0.30000000000000004, true, 9]]
+      - cypher: "UNWIND [0.1, 0.2] AS x RETURN [x + x * 2, x * 3 - x]"
+        rows: [[0.30000000000000004, 0.20000000000000004], [0.6000000000000001, 0.4000000000000001]]
+      - cypher: "UNWIND range(1, 3) AS x RETURN collect(x * 0.1)"
+        rows: [[0.1, 0.2, 0.30000000000000004]]
+      - note: "A sum of floats is a double's, and of integers exact."
+        cypher: "UNWIND [0.1, 0.2] AS x RETURN sum(x)"
+        rows: [0.30000000000000004]
+      - note: "SQLite's sum() is compensated, so it is 3.8 (#806)."
+        except: [sqlite]
+        cypher: "UNWIND [1, 2.5, 0.1, 0.2] AS x RETURN sum(x)"
+        rows: [3.8000000000000003]
+      - cypher: "UNWIND [1, 2] AS x RETURN sum(x)"
+        rows: [3]
+      - note: "A sum of a number written or given is of each row's."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1, 2, 3] AS x RETURN [sum(0.5), sum(1), sum($p)]"
+        parameters: {p: 0.25}
+        rows: [[1.5, 3, 0.75]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [] AS x RETURN sum(0.5)"
+        rows: [0]
+      - note: "Arithmetic of a float over an aggregate is a double's too, and of integers exact."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1, 2, 3] AS x RETURN [count(*) * 0.1, count(*) % 0.5, sum(0.5) % 0.3, sum(x * 0.1) * 3, count(*) % 2, count(*) % 2 + 1]"
+        rows: [[0.30000000000000004, 0.0, 5.551115123125783e-17, 1.8000000000000003, 1, 2]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1, 2, 3, 4] AS x WITH x % 2 AS k, count(*) AS c WHERE c % 0.7 > 0.5 RETURN k, c ORDER BY k"
+        rows: [[0, 2], [1, 2]]
+      - cypher: "UNWIND [0.1, 0.2] AS x WITH sum(x) AS s RETURN [s = 0.30000000000000004, s = 0.3]"
+        rows: [[true, false]]
+      - cypher: "UNWIND [0.1, 0.2, 0.3] AS x WITH x * 3 AS y RETURN y ORDER BY y"
+        rows: [0.30000000000000004, 0.6000000000000001, 0.8999999999999999]
+      - cypher: "UNWIND [1, 2, 3] AS x WITH x * 0.1 AS y WHERE y = 0.30000000000000004 RETURN y"
+        rows: [0.30000000000000004]
+      - cypher: "UNWIND [0.1, 0.30000000000000004] AS x RETURN DISTINCT x * 1.0 = 0.1 * 3 AS e, count(*) AS c ORDER BY e"
+        rows: [[false, 1], [true, 1]]
+      - cypher: "UNWIND [0.1] AS x RETURN [toString(x * 3), toString(x * 3 + 1), x * 3 < 0.3, x * 3 > 0.3]"
+        rows: [["0.30000000000000004", "1.3", false, true]]
+      - cypher: "RETURN [0.1 + 0.2 + 0.3, 0.3 + 0.2 + 0.1, 1e16 + 1.0, 1e16 + 2.0]"
+        rows: [[0.6000000000000001, 0.6, 1.0e+16, 1.0000000000000002e+16]]
+      - note: "An integer past 2^53 with a float is the double nearest it."
+        cypher: "UNWIND [9007199254740993] AS x RETURN [x * 1.0, x + 0.0, x - 1.5]"
+        rows: [[9007199254740992.0, 9007199254740992.0, 9007199254740990.0]]
+      - note: "toFloat() of an integer past 2^53 is the double nearest it too, so equal to the integer worked out with a float."
+        cypher: "UNWIND [9007199254740993] AS x RETURN [toFloat(x), toFloat(-x), toFloat(x) = x * 1.0]"
+        rows: [[9007199254740992.0, -9007199254740992.0, true]]
+      - note: "Past a double's range, an infinity, and within its least, 0.0, as Java gives them."
+        cypher: "UNWIND [1e308] AS x RETURN [x * 10, x + x, -x - x, x / 1e-10]"
+        rows: [[{$float: Infinity}, {$float: Infinity}, {$float: -Infinity}, {$float: Infinity}]]
+      - cypher: "UNWIND [1e-200] AS x RETURN [x * x, x / 1e200]"
+        rows: [[0.0, 0.0]]
+      - note: "A remainder of a float smaller than its divisor is the float, however far apart they are."
+        cypher: "RETURN [1e-200 % 1e200, 1e-170 % 1e170, -1e-200 % 1e200]"
+        rows: [[1.0e-200, 1.0e-170, -1.0e-200]]
+      - cypher: "UNWIND [1e-300] AS x RETURN x % 1e30"
+        rows: [1.0e-300]
+      - note: "A sum of the least doubles is each as it is."
+        only: [neo4j, sql]
+        cypher: "UNWIND [4.9E-324] AS x RETURN sum(x)"
+        rows: [4.9e-324]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1.5E-323] AS x RETURN sum(x)"
+        rows: [1.5e-323]
+      - note: "Oracle fails a power past a double's range, ORA-01426 (#805)."
+        except: [oracle]
+        cypher: "UNWIND [10.0] AS x RETURN [x ^ 400, x ^ -400, x ^ 0.5]"
+        rows: [[{$float: Infinity}, 0.0, 3.1622776601683795]]
 
   - name: "Remainder of floats"
     description: "% of two integers is an integer, and where either side is a float, a float, whole or not, as Java's % of doubles gives it: 64.0 % 8.0 is 0.0, not 0 (drivine4j#427)."
@@ -8502,10 +8572,14 @@ cases:
         only: [neo4j, sql]
         cypher: "WITH 9007199254740993 AS x UNWIND [10] AS y RETURN [9007199254740993 % 10, x % 10, x % y, -9007199254740993 % y]"
         rows: [[3, 3, 3, -3]]
-      - note: "A double's remainder, exact, as Java works it out. Postgres works a float out in exact decimal, not a double (drivine4j#188): 0.3 % 0.1 is 0.0 there."
-        only: [neo4j, oracle, sqlite]
-        cypher: "RETURN [1e300 % 7.0, 0.3 % 0.1, 1e17 % 3.0]"
-        rows: [[1.0, 0.09999999999999998, 1.0]]
+      - note: "A double's remainder, exact, as Java works it out, of the doubles themselves, not of the decimals written: 0.3 % 0.1 is 0.09999999999999998, not 0.0, and 1e20 % 0.1, whose quotient is past 2^53, 0.08487687421760604 (#793)."
+        only: [neo4j, sql]
+        cypher: "RETURN [1e300 % 7.0, 0.3 % 0.1, 1e17 % 3.0, 1e20 % 0.1, 1.0 % 0.1, 10 % 0.3]"
+        rows: [[1.0, 0.09999999999999998, 1.0, 0.08487687421760604, 0.09999999999999995, 0.10000000000000037]]
+      - note: "Worked out as the statement runs, a remainder's sign the number's taken."
+        only: [neo4j, sql]
+        cypher: "UNWIND [0.3, 1.1, 2.5, -1e20] AS x RETURN x % 0.1"
+        rows: [0.09999999999999998, 2.7755575615628914e-17, 0.09999999999999987, -0.08487687421760604]
       - note: "A float's remainder keeps the sign of the number taken, as Java's does: -7.5 % 2 is -1.5."
         only: [neo4j, sql]
         cypher: "UNWIND [-7.5] AS x RETURN [-7.5 % 2, x % 2.0, x % $d, x % -2]"
@@ -8579,6 +8653,10 @@ cases:
       - only: [neo4j, postgres, oracle]
         cypher: "UNWIND [9223372036854775807, 9223372036854775807, 1] AS x RETURN sum(DISTINCT x)"
         rows: [9.223372036854776e+18]
+      - note: "Two longs past a double's precision are two values a DISTINCT sum keeps, though they round to the same double (#793)."
+        only: [neo4j, postgres]
+        cypher: "UNWIND [9223372036854775807, 9223372036854775806] AS x RETURN sum(DISTINCT x)"
+        rows: [1.8446744073709552e+19]
       - note: "A sum that reaches a long's bounds, and no further, is still an integer."
         only: [neo4j, sql]
         cypher: "UNWIND [9223372036854775806, 1] AS x RETURN sum(x)"
