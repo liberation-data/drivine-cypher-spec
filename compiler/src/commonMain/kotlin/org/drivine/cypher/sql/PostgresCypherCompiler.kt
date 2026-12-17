@@ -474,7 +474,7 @@ class PostgresCypherCompiler(
     }
 
     /**
-     * The exact value of the positive normal double [v], a `float8` at least 2^-970, as a `numeric`, where a cast keeps 15
+     * The exact value of the positive normal double [v], a `float8` at least 2^-971, as a `numeric`, where a cast keeps 15
      * digits: its 53 bits as a whole number, by [v] scaled by a power of two, exact, and times 2 to its exponent less 52, as
      * `5^k · 10^-k` where that is `2^-k`. Its exponent by its logarithm, put right where that rounds past a power of two.
      */
@@ -1722,7 +1722,7 @@ class PostgresCypherCompiler(
         private const val REMAINDER_MOST = "1e290"
         private const val REMAINDER_LEAST = "1e-290"
 
-        /** The least double [exactValue] reads, a little past 2^-970, so no power of two it scales one by passes a double's range. */
+        /** The least double [exactValue] reads, a little past 2^-971, so no power of two it scales one by, 2^1023 at most, passes a double's range. */
         private const val EXACT_LEAST = "1e-292"
 
         /** Veltkamp's splitter, 2^27 + 1: a double times it, less that less the double, is its high 26 bits. */

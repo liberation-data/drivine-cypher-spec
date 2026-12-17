@@ -2,6 +2,9 @@ package org.drivine.cypher
 
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.junit.jupiter.api.Test
+import java.math.BigDecimal
+import kotlin.random.Random
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -75,5 +78,58 @@ class PostgresFloatArithmeticTest {
         // float8 fails a text that strtod rounds to 0 ("out of range"): 1e-326, the exact product of 1e-163 * 1e-163, under 330 places.
         val sql = sql("UNWIND [1e-163] AS x RETURN sum(x * x)")
         assertTrue(", 323) AS float8)" in sql && ", 330)" !in sql, sql)
+    }
+
+    @Test
+    fun `a remainder of floats is worked out exactly, as Java's %, by each step the SQL takes, for every pair it admits`() {
+        // The remainder's SQL ([PostgresCypherCompiler.remainder]) step by step in Kotlin's doubles, which are float8's: the
+        // quotient, Dekker's product of it and the divisor split by Veltkamp's 2^27 + 1, and the correction by the divisor.
+        fun split(v: Double) = 134217729.0 * v - (134217729.0 * v - v)
+        fun inDoubles(x: Double, divisor: Double): Double {
+            val (s, y) = x to kotlin.math.abs(divisor)
+            val q = kotlin.math.truncate(kotlin.math.abs(s) / y)
+            val (p, yh, qh) = Triple(q * y, split(y), split(q))
+            val error = (((yh * qh - p) + yh * (q - qh)) + (y - yh) * qh) + (y - yh) * (q - qh)
+            val r = (kotlin.math.abs(s) - p) - error
+            return kotlin.math.sign(s) * (if (r < 0) r + y else if (r >= y) r - y else r)
+        }
+        // The wide branch: each double's exact value ([exactValue]), as the SQL works it out, and `numeric`'s mod of the two.
+        fun exactValue(v: Double): BigDecimal {
+            val estimate = kotlin.math.floor(kotlin.math.ln(v) / kotlin.math.ln(2.0)).toInt()
+            val e = estimate + (if (v / Math.pow(2.0, estimate.toDouble()) >= 2) 1 else if (v / Math.pow(2.0, estimate.toDouble()) < 1) -1 else 0)
+            val whole = BigDecimal((v * Math.pow(2.0, (52 - e).toDouble())).toLong())
+            return whole * (if (e >= 52) BigDecimal(2).pow(e - 52) else BigDecimal(5).pow(52 - e) * BigDecimal("1e-${52 - e}"))
+        }
+        fun wide(x: Double, y: Double) = kotlin.math.sign(x) * exactValue(kotlin.math.abs(x)).remainder(exactValue(kotlin.math.abs(y))).toDouble()
+        val random = Random(793)
+        fun double(least: Int, most: Int) = (if (random.nextBoolean()) -1 else 1) * (1 + random.nextDouble()) * Math.pow(2.0, random.nextInt(least, most).toDouble())
+        val pairs = buildList {
+            repeat(50_000) { add(double(-960, 960) to double(-960, 960)) }
+            // Near a multiple of the divisor, a quotient up to 2^53, where the division rounds to the next whole number.
+            repeat(50_000) {
+                val y = double(-960, 900)
+                val q = kotlin.math.floor(random.nextDouble() * Math.pow(2.0, random.nextInt(0, 54).toDouble()))
+                var x = q * y
+                repeat(random.nextInt(-3, 4).let { kotlin.math.abs(it) }) { x = if (random.nextBoolean()) Math.nextUp(x) else Math.nextDown(x) }
+                add(x to y)
+            }
+            listOf(1e290, 1e-290, 1e-307, 0.3, 0.1, 1.0, Math.pow(2.0, 53.0), Math.nextDown(Math.pow(2.0, 53.0)), Math.nextUp(1.0), 1e-292, Double.MAX_VALUE / 2, Math.pow(2.0, -970.0))
+                .let { edges -> edges.forEach { a -> edges.forEach { b -> add(a to b); add(-a to b); add(Math.nextUp(a) to Math.nextDown(b)) } } }
+        }
+        var (inBounds, wideOnes) = 0 to 0
+        pairs.forEach { (x, y) ->
+            val (a, b) = kotlin.math.abs(x) to kotlin.math.abs(y)
+            // The SQL tests the decimals written, which a double may be a part in 2^53 from: here a test a little wider than the SQL's.
+            if ((x == 0.0 || a in 1e-307..1e290) && b in 1e-290..1e290 && BigDecimal(a) < BigDecimal(Math.pow(2.0, 53.0)) * BigDecimal(b) * BigDecimal("1.0000000000000005")) {
+                inBounds++
+                assertEquals(x % y, inDoubles(x, y), "$x % $y")
+            }
+            if (a in 1e-292..1e308 && b in 1e-292..1e308) {
+                wideOnes++
+                assertEquals(x % y, wide(x, y), "$x % $y")
+                assertEquals(0, BigDecimal(a).compareTo(exactValue(a)), "$a")
+            }
+        }
+        assertTrue(inBounds > 75_000 && wideOnes > 75_000, "$inBounds, $wideOnes")
     }
 }
