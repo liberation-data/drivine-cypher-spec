@@ -1,0 +1,48 @@
+package org.drivine.cypher
+
+import org.drivine.cypher.sql.PostgresCypherCompiler
+import org.junit.jupiter.api.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * On Postgres a float is worked out in `float8`, as Neo4j works it out in doubles, and an integer exactly in `numeric` (#793).
+ * The rows are queries.yaml's and writes.yaml's, run on each store by each library: this pins what each form compiles to.
+ */
+class PostgresFloatArithmeticTest {
+
+    private fun sql(cypher: String, parameters: Map<String, Any?> = emptyMap()) = PostgresCypherCompiler("g").compile(cypher, parameters).sql
+
+    @Test
+    fun `integers the statement makes are worked out exactly, with no double`() {
+        listOf(
+            "RETURN 2 * 3", "RETURN 7 - 3", "RETURN 1 + 2", "RETURN 7 % 3", "MATCH (n) RETURN count(*) + 1", "MATCH (n) RETURN size(n.l) * 2",
+            "RETURN \$a * \$b", "UNWIND [1] AS x RETURN -x",
+        ).forEach { cypher ->
+            assertFalse("float8" in sql(cypher, mapOf("a" to 2L, "b" to 3L)), "$cypher:\n${sql(cypher, mapOf("a" to 2L, "b" to 3L))}")
+        }
+    }
+
+    @Test
+    fun `a float written is known as it is compiled, and a value read is told by its scale as the statement runs`() {
+        val written = sql("RETURN 3 * 0.1")
+        val scale = Regex("""\bscale\(""")
+        assertTrue("float8" in written && !scale.containsMatchIn(written), written)
+        val read = sql("MATCH (n) RETURN n.f * n.g")
+        assertTrue("float8" in read && scale.containsMatchIn(read), read)
+        // Of a float, ^ and % too, and a sum.
+        listOf("RETURN 2.0 ^ 0.5", "RETURN 0.3 % 0.1", "UNWIND [0.1] AS x RETURN sum(x)").forEach { assertTrue("float8" in sql(it), it) }
+    }
+
+    @Test
+    fun `each side float8 reads is null unless it is within a double's range, so Postgres works out none past it as it plans`() {
+        // Postgres works a CASE's branches out as it plans, where their sides are constants: 1e308 * 10 in float8 fails
+        // ("value out of range: overflow"), where the CASE would not take it.
+        listOf("RETURN 1e308 * 10", "RETURN 1e-200 * 1e-200", "RETURN \$a * \$b", "RETURN 1e300 % 0.7").forEach { cypher ->
+            val sql = sql(cypher, mapOf("a" to 1e308, "b" to 10.0))
+            // Each side read as `float8` is a CASE that gives null unless the test holds: none is cast as it is, bound or written.
+            assertTrue(Regex("""END AS float8\)""").findAll(sql).count() >= 2, "$cypher:\n$sql")
+            assertFalse(Regex("""CAST\((sh[0-9]+\.v[0-9]+|CASE WHEN jsonb_typeof\([^()]*\) = 'number' THEN [^()]*\([^()]*\)[^()]* END) AS float8\)""").containsMatchIn(sql), "$cypher:\n$sql")
+        }
+    }
+}

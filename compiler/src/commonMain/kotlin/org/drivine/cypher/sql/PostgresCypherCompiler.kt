@@ -348,14 +348,21 @@ class PostgresCypherCompiler(
     override fun float(sql: String) = "(trim_scale(CAST($sql AS numeric)) + 0.0)"
 
     /**
-     * Summed as `numeric`, exactly, and past a long's range ([passesLong]) a double: through `double precision` and its
-     * text, which keeps the digits Java writes, where a cast to `numeric` would keep 15.
+     * Integers summed as `numeric`, exactly. Where any is a float, summed as doubles, as Neo4j sums them, and written through
+     * `float8`'s text, which keeps the digits Java writes: `0.1` and `0.2` sum to `0.30000000000000004`, where `numeric` gave
+     * `0.3` (#793); so is a sum of integers past a long's range, a double as on Neo4j (#339), as Oracle sums it. A float is
+     * told by the exact sum's scale, which a sum of any float's `numeric` has. A number within a double's least, as only a
+     * `numeric` worked out past one is, is summed as 0. A sum past a double's range fails, where Neo4j's is an infinity, as it
+     * did; so does one with a number past it, as only a `numeric` worked out past one is.
      */
     override fun sum(json: String, distinct: String): String {
         val numbers = number(json)
-        val sum = "sum($distinct$numbers)"
-        return "CASE WHEN ${passesLong(numbers, distinct)} THEN ${scalar(float("CAST(CAST($sum AS double precision) AS text)"))} " +
-            "ELSE ${scalar("COALESCE($sum, 0)")} END"
+        // Each number as a double, one within a double's least as 0, which `float8` reads, where it fails one past it.
+        val double = "CAST(round($numbers, $DOUBLE_PLACES) AS float8)"
+        // Both sums bound once, in a subquery of their own: an aggregate there of the outer query's values only is its group's.
+        val (sum, doubles) = "sm.s" to "sm.d"
+        return "(SELECT CASE WHEN scale($sum) > 0 OR $sum NOT BETWEEN ${Long.MIN_VALUE} AND ${Long.MAX_VALUE} THEN ${scalar(float("CAST($doubles AS text)"))} " +
+            "ELSE ${scalar("COALESCE($sum, 0)")} END FROM (SELECT sum($distinct$numbers) AS s, sum($distinct$double) AS d) sm)"
     }
 
     /**
@@ -378,21 +385,138 @@ class PostgresCypherCompiler(
     override fun percentileFloat(double: String) = scalar(float("CAST($double AS text)"))
 
     /**
-     * As any store works it out, in `numeric`, and a quotient without the zeros `numeric`'s division leaves after its digits:
-     * `4.0 / 2` is `2.0`, not `2.0000000000000000`. Postgres works a float out exactly, so a result may differ from a double's
-     * in the last digits: `0.1 * 3` is `0.3`, where Cypher gives `0.30000000000000004` (#188). Where the statement may work NaN or
-     * an infinity out ([nonFinite]), a number divided by a float zero is one, as in Java: NaN for zero or NaN, else the infinity of
-     * the dividend's sign, where `numeric` fails (#408). A float zero has a scale, an integer none: by an integer zero it fails
-     * still, as on Neo4j.
+     * Of two integers, exactly, in `numeric`; where either is a float, in doubles, as Neo4j works it out ([inDoubles]): `0.1 * 3`
+     * is `0.30000000000000004`, where `numeric` gave `0.3` (#793). A quotient is of a float, as an integer divided by an integer
+     * is a whole number, worked out before this is reached. Where the statement may work NaN or an infinity out ([nonFinite]), a
+     * number divided by a float zero is one, as in Java: NaN for zero or NaN, else the infinity of the dividend's sign, where
+     * `numeric` fails (#408). A float zero has a scale, an integer none: by an integer zero it fails still, as on Neo4j.
      */
-    override fun arithmetic(a: String, b: String, operator: String) = when {
-        operator != "/" -> super.arithmetic(a, b, operator)
-        !nonFinite -> scalar(float("(${number(a)} / ${number(b)})"))
+    override fun arithmetic(a: String, b: String, operator: String, integers: Boolean) = when {
+        operator != "/" -> scalar(inDoubles(a, b, operator, integers = integers))
+        !nonFinite -> scalar(float(inDoubles(a, b, operator, floats = true)))
         else -> scalar(float(shared(number(a), number(b)) { (x, y) ->
             "CASE WHEN $y = 0 AND scale($y) > 0 THEN CASE WHEN $x = 'NaN' OR $x = 0 THEN 'NaN'::numeric WHEN $x > 0 THEN 'Infinity'::numeric " +
-                "WHEN $x < 0 THEN '-Infinity'::numeric END ${nanByIntegerZero(x, y, "/")}ELSE $x / $y END"
+                "WHEN $x < 0 THEN '-Infinity'::numeric END ${nanByIntegerZero(x, y, "/")}ELSE ${inDoubles(x, y, "($x / $y)", ranged(a) to ranged(b)) { p, q -> "$p / $q" }} END"
         }))
     }
+
+    /** Always a float, as Cypher's `^` is, and so in doubles ([inDoubles]): `2.0 ^ 0.5` is `1.4142135623730951`, where `numeric` gave `1.414213562373095` (#793). */
+    override fun power(x: String, y: String) = scalar(float(shared(number(x), number(y)) { (a, b) ->
+        inDoubles(a, b, "power($a, $b)", ranged(x) to ranged(y)) { p, q -> "power($p, $q)" }
+    }))
+
+    /**
+     * `x [operator] y` of the JSON numbers [x] and [y], a `numeric`: exactly, of two integers ([integers] where the statement
+     * makes both); and where either is a float ([floats], true where the caller knows one is), in doubles, as Neo4j works it
+     * out ([inDoubles]).
+     */
+    private fun inDoubles(x: String, y: String, operator: String, floats: Boolean = false, integers: Boolean = false): String {
+        val known = if (floats) true else if (integers) false else floatsKnown(x, y)
+        // An integer zero written beside a + or a -, as a negation is compiled (`0 - x`): exact, a double's as a decimal's.
+        val zero = operator in setOf("+", "-") && listOf(x, y).any { WRITTEN_NUMBER.matchEntire(it)?.groupValues?.get(1) == "0" }
+        if (known == false || zero) return "(${number(x)} $operator ${number(y)})"
+        return shared(number(x), number(y)) { (a, b) ->
+            inDoubles(a, b, "($a $operator $b)", ranged(x) to ranged(y), floatsTest(a, b, known)) { p, q -> "$p $operator $q" }
+        }
+    }
+
+    /** Whether either of the JSON numbers [x] and [y] is a float, where the statement writes both, or one a float: else null. */
+    private fun floatsKnown(x: String, y: String) = if (writtenIntegers(x, y)) false else if (writtenFloat(x) == true || writtenFloat(y) == true) true else null
+
+    /**
+     * The test that either of the `numeric`s [a] and [b], read from JSON numbers, is a float, as the statement runs: none where
+     * it is [known]. A float's text has a point and an integer's none ([integral]), as its `numeric` has a scale or none.
+     */
+    private fun floatsTest(a: String, b: String, known: Boolean?) = if (known == true) null else "(scale($a) > 0 OR scale($b) > 0)"
+
+    /**
+     * `x % y` of the JSON numbers [x] and [y]: of two integers, exactly; where either is a float, as Java's `%` of doubles,
+     * which is exact, the remainder of the doubles themselves: `0.3 % 0.1` is `0.09999999999999998`, where `numeric`'s, of the
+     * decimals written, was `0` (#793). Worked out in `float8` as `|x| - q·|y|`, `q` the whole quotient: `q·|y|` as the double
+     * nearest it and its error, by Dekker's product of the two split by Veltkamp's 2^27 + 1, each exact, so the remainder, which a
+     * double holds, is exact; a quotient that `float8`'s division rounds to the next whole number is put right by `|y|`.
+     * The remainder has [x]'s sign. Only where the quotient is below 2^53, so it is a whole double, and the sides within
+     * bounds no step passes ([REMAINDER_MOST], [REMAINDER_LEAST]): else as before ([modulo]), as of NaN, an infinity or a zero
+     * divisor.
+     */
+    override fun remainder(a: String, b: String): String {
+        val known = floatsKnown(a, b)
+        if (known == false) return super.remainder(a, b)
+        return scalar(shared(number(a), number(b)) { (x, y) ->
+            val test = listOfNotNull(
+                floatsTest(x, y, known), "($x = 0 OR abs($x) BETWEEN $DOUBLE_LEAST AND $REMAINDER_MOST)",
+                "abs($y) BETWEEN $REMAINDER_LEAST AND $REMAINDER_MOST", "abs($x) < $EXACT_DOUBLES * abs($y)",
+            ).joinToString(" AND ")
+            shared(test) { (ok) ->
+                val (t, d, m) = Triple("fm_t", "fm_d", "fm_m")
+                fun split(v: String) = "($VELTKAMP * $v - ($VELTKAMP * $v - $v))"
+                val error = "((($d.yh * $d.qh - $d.p) + $d.yh * ($d.q - $d.qh)) + ($d.y - $d.yh) * $d.qh) + ($d.y - $d.yh) * ($d.q - $d.qh)"
+                val remainder = "(SELECT sign($m.x) * CASE WHEN $m.r < 0 THEN $m.r + $m.y WHEN $m.r >= $m.y THEN $m.r - $m.y ELSE $m.r END " +
+                    "FROM (SELECT $d.s AS x, $d.y, (abs($d.s) - $d.p) - ($error) AS r " +
+                    "FROM (SELECT $t.s, $t.y, $t.q, $t.q * $t.y AS p, ${split("$t.y")} AS yh, ${split("$t.q")} AS qh " +
+                    "FROM (SELECT $t.s, $t.y, trunc(abs($t.s) / $t.y) AS q " +
+                    "FROM (SELECT CAST(CASE WHEN $ok THEN $x END AS float8) AS s, abs(CAST(CASE WHEN $ok THEN $y END AS float8)) AS y) $t) $t) $d) $m)"
+                // Past those bounds, a quotient past 2^53 among them, of the doubles' exact values, where both are normal doubles.
+                val wide = listOfNotNull(floatsTest(x, y, known), "abs($x) BETWEEN $EXACT_LEAST AND $DOUBLE_MOST", "abs($y) BETWEEN $EXACT_LEAST AND $DOUBLE_MOST").joinToString(" AND ")
+                shared(wide) { (exactly) ->
+                    fun double(n: String) = "abs(CAST(CASE WHEN $exactly THEN $n END AS float8))"
+                    val exact = "(sign($x) * mod(${exactValue(double(x))}, ${exactValue(double(y))}))"
+                    "CASE WHEN $ok THEN ${float("CAST($remainder AS text)")} WHEN $exactly THEN ${float("CAST(CAST($exact AS float8) AS text)")} ELSE ${modulo(x, y)} END"
+                }
+            }
+        })
+    }
+
+    /**
+     * The exact value of the positive normal double [v], a `float8` at least 2^-970, as a `numeric`, where a cast keeps 15
+     * digits: its 53 bits as a whole number, by [v] scaled by a power of two, exact, and times 2 to its exponent less 52, as
+     * `5^k · 10^-k` where that is `2^-k`. Its exponent by its logarithm, put right where that rounds past a power of two.
+     */
+    private fun exactValue(v: String): String {
+        val (e, f) = "ev_e" to "ev_f"
+        val two = "CAST(2 AS float8)"
+        return "(SELECT CAST(CAST($e.v * power($two, 52 - $e.e) AS bigint) AS numeric) * CASE WHEN $e.e >= 52 THEN power(CAST(2 AS numeric), $e.e - 52) " +
+            "ELSE power(CAST(5 AS numeric), 52 - $e.e) * CAST('1e-' || (52 - $e.e) AS numeric) END " +
+            "FROM (SELECT $f.v, $f.e + CASE WHEN $f.v / power($two, $f.e) >= 2 THEN 1 WHEN $f.v / power($two, $f.e) < 1 THEN -1 ELSE 0 END AS e " +
+            "FROM (SELECT $v AS v, CAST(floor(ln($v) / ln(2)) AS integer) AS e) $f) $e)"
+    }
+
+    /**
+     * [exact], a `numeric` of the `numeric`s [a] and [b]; where [floats] holds, or is null, [double] of them as `float8`, as Neo4j
+     * works a float out, and written through its text, which holds the fewest digits that read back as that double, as Java
+     * writes one: so a result, and what compares with it, sorts it or writes it, is Neo4j's to the last digit (#793). Only
+     * where both, and [exact], are 0 or within a double's normal range ([ranged]: false where a side is known to be): past it
+     * `float8`'s operators fail ("value out of range"), where Java gives an infinity or 0.0, and [exact] is written as before,
+     * a number past a double's, which is read as an infinity, or one within its least, which is read as 0.0. NaN and the
+     * infinities, which `numeric` holds where the statement may work one out, are past it too. Each side `float8` reads is
+     * null unless the test holds, so Postgres, which works out what it can as it plans, a `CASE`'s branches too, works out
+     * none past a double's range from sides the statement writes or gives.
+     */
+    private fun inDoubles(a: String, b: String, exact: String, ranged: Pair<Boolean, Boolean>, floats: String? = null, double: (String, String) -> String): String =
+        shared(exact) { (r) ->
+            fun inRange(n: String) = "($n = 0 OR abs($n) BETWEEN $DOUBLE_LEAST AND $DOUBLE_MOST)"
+            val test = listOfNotNull(floats, inRange(a).takeUnless { ranged.first }, inRange(b).takeUnless { ranged.second }, inRange(r)).joinToString(" AND ")
+            shared(test) { (ok) ->
+                fun side(n: String) = "CAST(CASE WHEN $ok THEN $n END AS float8)"
+                "CASE WHEN $ok THEN ${float("CAST(${double(side(a), side(b))} AS text)")} ELSE $r END"
+            }
+        }
+
+    /**
+     * Whether the JSON [json] is a number written in the statement that is 0 or within a double's normal range, as [inDoubles]
+     * tests one: a number it can't tell so is tested as the statement runs.
+     */
+    private fun ranged(json: String) = WRITTEN_NUMBER.matchEntire(json)?.groupValues?.get(1)?.let { text ->
+        val value = text.toDoubleOrNull() ?: return@let false
+        if (value == 0.0) text.substringBefore('e').substringBefore('E').none { it in '1'..'9' }
+        else kotlin.math.abs(value) in 1e-307..1e308
+    } == true
+
+    /** Whether the JSON [x] and [y] are both integers written in the statement, so [inDoubles] works them out exactly, as before. */
+    private fun writtenIntegers(x: String, y: String) = writtenFloat(x) == false && writtenFloat(y) == false
+
+    /** Whether the JSON [json] is a number written in the statement, and a float: null where it is no such number. */
+    private fun writtenFloat(json: String): Boolean? = WRITTEN_NUMBER.matchEntire(json)?.let { it.groupValues[1].any { c -> c == '.' || c == 'e' || c == 'E' } }
 
     override fun jsonArray(items: List<String>) = spliced(items, MOST_ARGUMENTS) { "json_build_array(${it.joinToString(", ")})" }
 
@@ -849,8 +973,8 @@ class PostgresCypherCompiler(
         "ROW(CASE WHEN jsonb_typeof($x) = 'string' THEN '\"\"'::jsonb ELSE ${nullIfJsonNull(x)} END, ${codePointText(x)})"
     }
 
-    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean) =
-        "CASE WHEN jsonb_typeof($a) = 'number' AND jsonb_typeof($b) = 'number' THEN ${scalar("${number(a)} + ${number(b)}")} " +
+    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean, integers: Boolean) =
+        "CASE WHEN jsonb_typeof($a) = 'number' AND jsonb_typeof($b) = 'number' THEN ${scalar(if (integers || writtenIntegers(a, b)) "${number(a)} + ${number(b)}" else inDoubles(a, b, "+"))} " +
             // Two maps: `||` of two objects is Neo4j's +, the keys of both, b's value at a key both hold, a null value kept (#681).
             (if (maps) "WHEN jsonb_typeof($a) = 'object' AND jsonb_typeof($b) = 'object' AND ${tagKind(a)} IS NULL AND ${tagKind(b)} IS NULL THEN $a || $b " else "") +
             "WHEN jsonb_typeof($a) = 'array' AND jsonb_typeof($b) = 'array' THEN $a || $b " +
@@ -864,8 +988,8 @@ class PostgresCypherCompiler(
     /**
      * The JSON [json], a text, a number or a truth value, as `toString` gives it: a float, a `numeric` with a fraction, without
      * the zeros `numeric`'s scale leaves after its digits (`trim_scale`), as Java writes a double: with no exponent from 10^-3 up
-     * to 10^7, a point and a digit after it at least, `2.0`, and else as `1.0E7`, `1.2E-4`. Postgres works a float out in
-     * `numeric`, exactly, so its digits may differ from a double's in the last places: `0.1 * 3` is `0.3`. NaN and the infinities,
+     * to 10^7, a point and a digit after it at least, `2.0`, and else as `1.0E7`, `1.2E-4`. A float worked out is a double's,
+     * to the last digit ([inDoubles]): `0.1 * 3` is `0.30000000000000004`. NaN and the infinities,
      * where the statement is given one, by Java's names, alone and in a list or a map.
      */
     private fun asText(json: String) = shared(json) { (x) ->
@@ -1552,6 +1676,32 @@ class PostgresCypherCompiler(
 
         /** 2^53, from which a whole float may be stored as another number than it is ([exactJson]). */
         private const val EXACT_DOUBLES = 9_007_199_254_740_992L
+
+        /**
+         * The bounds within which [inDoubles] works a number out in `float8`: a little within a double's least normal number,
+         * 2.2250738585072014e-308, and its most, 1.7976931348623157e308, so neither a result nor a side `float8` reads is past them.
+         */
+        private const val DOUBLE_LEAST = "1e-307"
+        private const val DOUBLE_MOST = "1e308"
+
+        /** The places [sum] rounds a number to before `float8` reads it: past a double's least, 4.9e-324, so it reads 0 there, not fails. */
+        private const val DOUBLE_PLACES = 330
+
+        /**
+         * The bounds within which [remainder] works a float out in `float8`: a side past the most would pass a double's range
+         * split ([VELTKAMP] times it); a divisor within the least would make a part of its product with the quotient no double.
+         */
+        private const val REMAINDER_MOST = "1e290"
+        private const val REMAINDER_LEAST = "1e-290"
+
+        /** The least double [exactValue] reads, a little past 2^-970, so no power of two it scales one by passes a double's range. */
+        private const val EXACT_LEAST = "1e-292"
+
+        /** Veltkamp's splitter, 2^27 + 1: a double times it, less that less the double, is its high 26 bits. */
+        private const val VELTKAMP = "CAST(134217729 AS float8)"
+
+        /** A JSON number as the statement writes it: its text. */
+        private val WRITTEN_NUMBER = Regex("""CAST\('(-?[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?)' AS jsonb\)""")
 
         /** 2^63, past a long's range. */
         private const val TWO_TO_63 = "9223372036854775808"

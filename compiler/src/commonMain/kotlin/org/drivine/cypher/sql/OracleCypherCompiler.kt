@@ -2494,7 +2494,7 @@ class OracleCypherCompiler(
      * statement out as it plans, as Java does (`1.0 / 0`), and fails on `pi() / 0`: the divisor of the first comes here a float
      * ([foldsWrittenDivisor], drivine4j#686). A divisor written as any other number isn't tested.
      */
-    override fun arithmetic(a: String, b: String, operator: String): String {
+    override fun arithmetic(a: String, b: String, operator: String, integers: Boolean): String {
         val result = "CASE WHEN ${kind(a)} = 'double' OR ${kind(b)} = 'double' " +
             "THEN JSON_SCALAR(${binaryDouble(a)} $operator ${binaryDouble(b)}) " +
             "ELSE JSON_SCALAR(${number(a)} $operator ${number(b)}) END"
@@ -2522,7 +2522,7 @@ class OracleCypherCompiler(
      * makes as texts ([MadeText]) are only put together as texts, or null where either is null: a sum read as a number or a
      * list too, over `toString()` of aggregates of a moved moment, took Oracle over a minute to plan (drivine-cypher-spec#519).
      */
-    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean) = if (listOf(given.first, given.second).all { it is String || it === MadeText }) {
+    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean, integers: Boolean) = if (listOf(given.first, given.second).all { it is String || it === MadeText }) {
         direct(direct("CASE WHEN ${typeOf(a)} = 'string' AND ${typeOf(b)} = 'string' THEN ${textSum(a, b, given)} END", a), b)
     } else direct(direct(
         "CASE WHEN ${typeOf(a)} = 'number' AND ${typeOf(b)} = 'number' THEN ${arithmetic(a, b, "+")} " +
