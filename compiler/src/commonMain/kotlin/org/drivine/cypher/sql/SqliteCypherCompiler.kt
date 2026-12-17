@@ -279,20 +279,46 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * and without), so a list is let through by its class alone, to be compared as JSON (liberation-data/drivine-cypher-spec#354).
      * The key is tested as a range, from the value's key to itself, or for a list from the empty text to the empty blob, which
      * holds every text: SQLite reads the index by a range as by an equality, where an `OR` beside the key had it read every node
-     * of the label for each row. Where the value is known to be no list or map ([scalar]) the key is compared as it is.
+     * of the label for each row. Where the value is known to be no list or map ([scalar]) the key is compared as it is, and a
+     * number's also with the one other number Neo4j finds equal to it ([pairedLow], [pairedHigh]).
      * A value [shared] would bind is bound beside each side of the test, in a subquery of its own, as in [indexedEquality]:
      * SQLite splits no row compared as a range, so the class and each end of the range are each read from the value apart.
      */
-    override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean, numbers: Boolean, paired: Boolean): String? {
-        if (scalar) return indexedEquality(property, value, of)
+    override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean, numbers: Boolean, paired: Boolean, containers: Boolean): String? {
+        if (scalar && !numbers) return indexedEquality(property, value, of)
         return SqlText.arrowRead(property)?.let { (props, path) ->
             val held = SqliteSql.indexKey(props, path)
             val side: (String, (String) -> String) -> String = { x, read -> if (binds(x)) sharedBound(x) { (v) -> read(v) } else read(x) }
-            val low: (String) -> String = { x -> "CASE WHEN json_type($x) = 'array' THEN '' ELSE ${SqliteSql.valueKey(x)} END" }
-            val high: (String) -> String = { x -> "CASE WHEN json_type($x) = 'array' THEN X'' ELSE ${SqliteSql.valueKey(x)} END" }
+            // A number's range takes in the one other number Neo4j finds equal to it, if any: Long max's reaches up to the
+            // float 2^63, and the float's down to Long max (drivine-cypher-spec#601). SQLite orders the two apart, with none between.
+            // A value known to be no list is compared by its key's equality, IN the key and its pair's, which SQLite reads the index by.
+            if (scalar) return@let "${SqliteSql.indexClass(props, path)} = ${side(value, SqliteSql::valueClass)} AND $held IN (${side(value, ::pairedLow)}, ${side(value, ::pairedHigh)})"
+            val low: (String) -> String = { x -> "CASE WHEN json_type($x) = 'array' THEN '' ELSE ${if (numbers) pairedLow(x) else SqliteSql.valueKey(x)} END" }
+            val high: (String) -> String = { x -> "CASE WHEN json_type($x) = 'array' THEN X'' ELSE ${if (numbers) pairedHigh(x) else SqliteSql.valueKey(x)} END" }
             "${SqliteSql.indexClass(props, path)} = ${side(value, SqliteSql::valueClass)} AND $held >= ${side(value, low)} AND $held <= ${side(value, high)}"
         }
     }
+
+    /**
+     * The low end of the range of index keys a value [x] of any kind is equal to ([indexedEqualityOfAny]): its key
+     * ([SqliteSql.valueKey]), or Long max where it is the float 2^63, which Neo4j finds equal to Long max (drivine-cypher-spec#601).
+     */
+    private fun pairedLow(x: String) =
+        "CASE WHEN json_type($x) = 'real' AND ($x ->> '$') = $FLOAT_2_63 THEN $LONG_MAX ELSE ${SqliteSql.valueKey(x)} END"
+
+    /** The high end, as [pairedLow]: the float 2^63 where [x] is Long max, else its key. */
+    private fun pairedHigh(x: String) =
+        "CASE WHEN json_type($x) = 'integer' AND ($x ->> '$') = $LONG_MAX THEN $FLOAT_2_63 ELSE ${SqliteSql.valueKey(x)} END"
+
+    /**
+     * Not Long max or the float 2^63, which Neo4j finds equal, though their index keys differ: the index's test of the one key
+     * would leave the other out of the answer (drivine-cypher-spec#601); the comparison finds both ([givenEquals]). So Postgres and
+     * Oracle answer too, though Neo4j's own index finds only the one.
+     */
+    override fun indexHolds(given: Any) = !paired(given)
+
+    /** Whether [given] is Long max or the float 2^63, which Neo4j finds equal, as it casts the float to a long, which saturates. */
+    private fun paired(given: Any) = given == Long.MAX_VALUE || given is Double && given == 9.223372036854775808E18
 
     /** SQLite compares an `INTEGER PRIMARY KEY` with a float by its value, so `5.0` reads the row whose key is `5`. */
     override fun keyValue(json: String) = shared(json) { (x) -> "(CASE WHEN json_type($x) IN ('integer', 'real') THEN $x ->> '\$' END)" }
@@ -356,7 +382,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     /** A text, a number or a truth value the statement gives is compared without the function that compares any two values. */
     override fun givenEquals(x: String, y: String, given: Any) = when (given) {
         is String -> shared(x, y) { (a, b) -> "(json_type($a) = 'text' AND ($a ->> '$') = ($b ->> '$'))" }
-        is Number -> shared(x, y) { (a, b) -> "(json_type($a) IN ('integer', 'real') AND ($a ->> '$') = ($b ->> '$'))" }
+        // Long max and the float 2^63 each equal to the other as to itself, as Neo4j finds them ([paired]).
+        is Number -> shared(x, y) { (a, b) ->
+            if (paired(given)) "(json_type($a) IN ('integer', 'real') AND (($a ->> '$') = ($b ->> '$') OR ($a ->> '$') IN ($LONG_MAX, $FLOAT_2_63)))"
+            else "(json_type($a) IN ('integer', 'real') AND ($a ->> '$') = ($b ->> '$'))"
+        }
         is Boolean -> "(json_type($x) = json_type($y))"
         else -> jsonEquals(x, y)
     }
@@ -420,6 +450,13 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     /** NaN where [sum] is. */
     override fun avg(json: String, distinct: String) = nanOfGroup(json, super.avg(json, distinct))
+
+    /**
+     * By [SqliteFunctions.PERCENTILE], which orders, picks and interpolates as Neo4j does, in Kotlin's doubles, Java's, and tests the
+     * values and the percentile itself, whether [tested] or not: SQLite has no ordered-set aggregate (drivine-cypher-spec#741).
+     */
+    override fun percentileOf(name: String, cont: Boolean, list: String, fraction: String, tested: Boolean) =
+        "${SqliteFunctions.PERCENTILE}($list, $fraction, ${literal(name)})"
 
     /** [summed], of the JSON values [json] of a group, or NaN as [sum] gives it. */
     private fun nanOfGroup(json: String, summed: String) = "(CASE WHEN " + (if (nonFinite) "max(${isNaN(json)}) = 1 OR " else "") +
@@ -509,7 +546,43 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         "CASE WHEN $x IS NOT NULL THEN (SELECT json_group_array(CASE WHEN t.type = 'null' THEN json('null') ELSE json_object(${literal(key)}, t.value) END ORDER BY t.key) FROM json_each($x) t) END"
     }
 
-    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean) = "${SqliteFunctions.ADD}($a, $b)"
+    /**
+     * [SqliteFunctions.ADD], which takes a null into a list as an item, as `host.yaml` pins it: a list and a null are null
+     * here, as Neo4j adds them, `[1] + null` and `null + [1]` (drivine-cypher-spec#472). Where each may be a map ([maps]), two
+     * maps are put together first ([mapsAdded], #681).
+     */
+    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean) =
+        if (!maps) listsNulled(a, b) else {
+            val merged: (List<String>) -> String = { (x, y) -> "CASE WHEN ${mapOf(x)} AND ${mapOf(y)} THEN ${mapsAdded(x, y)} ELSE ${listsNulled(x, y)} END" }
+            // Bound whatever their length, where values are bound at all, so the aggregate a map holds is worked out first, as any
+            // operation over an aggregate that binds is (`aggregatesFirst`): read in the merge's subqueries, it was a misuse of aggregate.
+            if (bindsHere) sharedBound(a, b, body = merged) else shared(a, b, body = merged)
+        }
+
+    /** [a] `+` [b] by [SqliteFunctions.ADD], a list and a null null (#472): see [add]. */
+    private fun listsNulled(a: String, b: String) =
+        "CASE WHEN (json_type($a) = 'array' AND ${isJsonNull(b)}) OR (json_type($b) = 'array' AND ${isJsonNull(a)}) THEN NULL " +
+            "ELSE ${SqliteFunctions.ADD}($a, $b) END"
+
+    /** Whether the JSON [json] is a map: an object no tag of a temporal value, nor of NaN where the statement may meet one ([nonFinite]; [isNaN] is null of a map, not false). */
+    private fun mapOf(json: String) = "(json_type($json) = 'object' AND ${tagKind(json)} IS NULL" +
+        (if (nonFinite) " AND json_extract($json, '\$.\"\$numberDouble\"') IS NULL)" else ")")
+
+    /**
+     * The maps [a] and [b] put together as Neo4j's `+` puts them (#681): [a]'s keys in its order, each of [b]'s value where [b]
+     * holds it, then [b]'s other keys in its order; a nested map replaced, not merged into, and a key whose value is null kept.
+     * The host's `drivine_add` gives null there, and `json_patch` merges nested maps and drops a null: so it is compiled here,
+     * and the host is as it was. `json_each` gives a truth value as 1 or 0 and a list or a map as its text: each is read back by
+     * its kind.
+     */
+    private fun mapsAdded(a: String, b: String): String {
+        val value = "CASE m.t WHEN 'true' THEN json('true') WHEN 'false' THEN json('false') WHEN 'null' THEN json('null') " +
+            "WHEN 'object' THEN json(m.v) WHEN 'array' THEN json(m.v) ELSE m.v END"
+        val left = "SELECT l.key AS k, CASE WHEN r.key IS NULL THEN l.value ELSE r.value END AS v, CASE WHEN r.key IS NULL THEN l.type ELSE r.type END AS t, " +
+            "0 AS s, l.id AS o FROM json_each($a) l LEFT JOIN json_each($b) r ON r.key = l.key"
+        val right = "SELECT r.key, r.value, r.type, 1, r.id FROM json_each($b) r WHERE r.key NOT IN (SELECT key FROM json_each($a))"
+        return "(SELECT json_group_object(m.k, $value ORDER BY m.s, m.o) FROM ($left UNION ALL $right) m)"
+    }
 
     /** `%` of two whole numbers, and of any other two `mod`, which keeps the fraction: SQLite's `%` takes whole numbers alone. */
     override fun modulo(a: String, b: String) = shared(a, b) { (x, y) -> "CASE WHEN typeof($x) = 'integer' AND typeof($y) = 'integer' THEN $x % $y ELSE mod($x, $y) END" }
@@ -533,12 +606,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
             "CASE json_type($x) WHEN 'text' THEN $x WHEN 'null' THEN NULL WHEN 'real' THEN json_quote(${SqliteFunctions.FLOAT_TEXT}($x ->> '$')) ELSE json_quote('' || $x) END" + if (nonFinite) " END" else ""
         }
         // NaN, where the statement is given it, as Java casts it to a long, as Neo4j does: 0. An infinity is cast so already.
+        // A text is read as Neo4j reads it: see [textInteger].
         "tointeger" -> shared(json) { (x) ->
             (if (nonFinite) "CASE WHEN ${isNaN(x)} THEN '0' ELSE " else "") +
             "CASE json_type($x) WHEN 'integer' THEN $x WHEN 'real' THEN json_quote(CAST($x ->> '$' AS INTEGER)) WHEN 'true' THEN '1' WHEN 'false' THEN '0' " +
-                "WHEN 'text' THEN CASE WHEN ($x ->> '$') REGEXP ${literal(WHOLE_TEXT)} THEN json_quote(CAST(($x ->> '$') AS INTEGER)) " +
-                "WHEN ($x ->> '$') REGEXP ${literal(DECIMAL_TEXT)} THEN json_quote(CAST(CAST(trim($x ->> '$') AS REAL) AS INTEGER)) " +
-                "WHEN ($x ->> '$') REGEXP ${literal(CYPHER_NUMBER_TEXT)} THEN json_quote(${cypherInteger("($x ->> '$')")}) END END" +
+                "WHEN 'text' THEN ${textInteger("($x ->> '$')")} END" +
                 if (nonFinite) " END" else ""
         }
         // A text is read first as Java reads it, then as a number Cypher writes, as Neo4j reads it: see [textFloat].
@@ -559,20 +631,42 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * characters up to a space taken off its ends, and else as a number written in Cypher, with Cypher's spaces around it.
      *
      * - **A decimal**, with ASCII's spaces around it, is read by SQLite's `CAST`, which skips those and no others: a text
-     *   with any other space before it `CAST` reads as 0.0 (drivine4j#693), so it is no decimal here.
+     *   with any other space before it `CAST` reads as 0.0 (drivine4j#693), so it is no decimal here. Not one of more than 17
+     *   digits ([LONG_DECIMAL_TEXT]), which `CAST` may round to the double beside Java's (#635): the host reads that.
      * - **A name of NaN or an infinity**, as Java writes it, is that float, where the statement may work one out (#545),
      *   with what Java takes off a text's ends around it ([JAVA_SPACE]), but no Unicode space, which leaves it no name.
      * - **Any other text** is read by the host's [SqliteFunctions.TO_FLOAT], which reads it as Neo4j does, a decimal with a
      *   type's letter, a hexadecimal float, and a number Cypher writes with a `_`, in hexadecimal or octal, or with Cypher's
      *   spaces and comments around it among them, and gives null for one it reads no number in (drivine4j#696).
      *
-     * The decimal is matched first, so a text that is one is read as cheaply as before, with no call to the host.
+     * The decimal is matched first, so a text that is one is read as cheaply as before, with no call to the host: one of fewer
+     * than 18 characters, which can hold no more than 17 digits, isn't matched against [LONG_DECIMAL_TEXT] too.
      */
     private fun textFloat(text: String) =
-        "CASE WHEN $text REGEXP ${literal(DECIMAL_TEXT)} THEN json_quote(CAST(trim($text) AS REAL)) " +
+        "CASE WHEN $text REGEXP ${literal(DECIMAL_TEXT)} AND (length($text) < 18 OR NOT $text REGEXP ${literal(LONG_DECIMAL_TEXT)}) THEN json_quote(CAST(trim($text) AS REAL)) " +
             (if (nonFinite) "WHEN $text REGEXP ${literal(NAN_TEXT)} THEN $NAN_JSON WHEN $text REGEXP ${literal(INFINITY_TEXT)} THEN json_quote($INFINITY) " +
                 "WHEN $text REGEXP ${literal(NEGATIVE_INFINITY_TEXT)} THEN json_quote(-$INFINITY) " else "") +
             "ELSE json(${SqliteFunctions.TO_FLOAT}($text)) END"
+
+    /**
+     * `toInteger` of the text [text], as JSON, as Neo4j reads it (liberation-data/drivine-cypher-spec#668):
+     *
+     * - **A whole number of 18 characters at most**, with ASCII's spaces around it ([WHOLE_TEXT]), is read by `CAST`, as
+     *   itself: no such text is past a long's range.
+     * - **A decimal of 15 characters at most, with no exponent** ([DECIMAL_TEXT]), is read by `CAST` as a double, cut: its
+     *   digits, 14 at most, are below 2^53, so the double is no whole number its decimal isn't.
+     * - **Any other whole number or decimal** is read by the host's [SqliteFunctions.TO_INTEGER], which cuts it exactly
+     *   and fails the statement past a long's range, as Neo4j does, where the double `CAST` cut was a whole number off
+     *   (`'9007199254740993.5'`, `'-0.99999999999999999999'`) and a text past a long's range was the long's end.
+     * - **A number Cypher writes**, with Cypher's spaces around it ([CYPHER_NUMBER_TEXT]), is read by [cypherInteger].
+     *
+     * A whole number's length is tested before its pattern, so a long one is matched once, as a decimal.
+     */
+    private fun textInteger(text: String) =
+        "CASE WHEN length($text) < 19 AND $text REGEXP ${literal(WHOLE_TEXT)} THEN json_quote(CAST($text AS INTEGER)) " +
+            "WHEN $text REGEXP ${literal(DECIMAL_TEXT)} THEN CASE WHEN length($text) < 16 AND $text NOT GLOB '*[eE]*' " +
+            "THEN json_quote(CAST(CAST(trim($text) AS REAL) AS INTEGER)) ELSE json(${SqliteFunctions.TO_INTEGER}($text)) END " +
+            "WHEN $text REGEXP ${literal(CYPHER_NUMBER_TEXT)} THEN json_quote(${cypherInteger(text)}) END"
 
     /**
      * `toInteger` of the text [text], a number Cypher writes with Cypher's spaces around it ([CYPHER_NUMBER_TEXT]), as SQL:
@@ -739,6 +833,9 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     override fun uuid() = "${SqliteFunctions.UUID}()"
 
+    /** Of 53 of the bits of SQLite's random 64-bit integer, so the double is exact and never 1. */
+    override fun random() = "((random() & 9007199254740991) / 9007199254740992.0)"
+
     /** Materialized, as SQLite otherwise flattens the query into the one that reads it, and makes a `randomUUID()` again for each read. */
     override fun once(query: String) = "WITH once AS MATERIALIZED (\n${indent(query)}\n)\nSELECT * FROM once"
 
@@ -793,13 +890,16 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun isArray(json: String) = "json_type($json) = 'array'"
 
     /**
-     * A duration scaled by a number, by the host function too: SQLite's SQL works its parts out in doubles, which left a tail of
-     * a nanosecond or two in its seconds (`P1Y / 2.5` was `…16.800000002S`), where the host function works them out in decimals
-     * as Postgres and Oracle do (drivine-cypher-spec#262). The duration is given as its tag, the number as SQL's; null where
-     * either is.
+     * A duration scaled by a number, by the host function too: SQLite's SQL wrote the scaled duration out in doubles, which left
+     * a tail of a nanosecond or two in its seconds (`P1Y / 2.5` was `…16.800000002S`, drivine-cypher-spec#262), where the host
+     * function scales it as Neo4j does, as Postgres and Oracle do (#254), and writes it exactly. The duration is given as its
+     * tag, the number as SQL's, a whole number as an `INTEGER` and a float as a `REAL`, an infinity among them, and NaN, which
+     * SQLite's JSON holds as no number, as its JSON ([nanOf]); null where either is.
      */
-    override fun scaled(operator: String, duration: String, number: String) =
-        "(${storedArithmetic(operator, tagged(Temporal.DURATION, duration).sql, number)} ->> '\$.v')"
+    override fun scaled(operator: String, duration: String, json: String): String {
+        val number = if (nanOf(json) == null) number(json) else shared(json) { (x) -> "CASE WHEN ${nanOf(x)} THEN $x ELSE ${number(x)} END" }
+        return "(${storedArithmetic(operator, tagged(Temporal.DURATION, duration).sql, number)} ->> '\$.v')"
+    }
 
     /**
      * Two durations added or taken one from the other, by the host function too: SQLite's SQL adds their parts in doubles, which
@@ -933,6 +1033,12 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     private fun path(key: String) = literal("$.${SqliteSql.quoted(key)}")
 
     internal companion object {
+        /** Long max, as SQLite reads an integer. */
+        private const val LONG_MAX = "9223372036854775807"
+
+        /** The float 2^63, as SQLite reads a real: one past Long max, which Neo4j finds equal to it (drivine-cypher-spec#601). */
+        private const val FLOAT_2_63 = "9.223372036854775808e18"
+
         /**
          * The most bytes of a statement SQLite takes, `SQLITE_LIMIT_SQL_LENGTH`, on a connection xerial's sqlite-jdbc opens
          * (3.53.2.1): it refuses a longer one with SQLITE_TOOBIG, "statement too long". The sqlite3 shell's and Python's take 1,000,000,000.
@@ -967,6 +1073,15 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
          * text too, and JavaScript's does not.
          */
         const val DECIMAL_TEXT = """^$ASCII_SPACE*[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$ASCII_SPACE*\z"""
+
+        /**
+         * A [DECIMAL_TEXT] of more than 17 digits: one SQLite's `CAST` may read as the double beside the one
+         * Java's `Double.parseDouble` gives, as it rounds such a decimal wrongly near a halfway point between two doubles
+         * (`1.00000000000000011102230246251565404236316680908203126` is 1.0 to it, 1.0000000000000002 to Java), where it reads
+         * one of 17 or fewer as Java does (#635). Zeros before or after its digits count, so it may take in a decimal that
+         * needs no more than `CAST`; the host reads that the same.
+         */
+        const val LONG_DECIMAL_TEXT = """^$ASCII_SPACE*[+-]?\.?([0-9]\.?){18}[0-9]*\.?[0-9]*([eE][+-]?[0-9]+)?$ASCII_SPACE*\z"""
 
         /** What [matches] puts around a pattern, so it matches the whole text, to its end: `^(?:` and `)\z`. */
         const val MATCHES_BEFORE = "^(?:"

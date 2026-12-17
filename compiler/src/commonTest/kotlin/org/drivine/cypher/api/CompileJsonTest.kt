@@ -303,6 +303,26 @@ class CompileJsonTest {
     }
 
     @Test
+    fun postgresListTextStoredIsABooleanFalseWhereLeftOutAndServesPostgresOnly() {
+        // drivine-cypher-spec#566: a host sets it only where storeStatements' probe gives a row.
+        fun compile(graph: String, store: String = "postgres") =
+            CompileJson.compile("{\"store\": \"$store\", \"graph\": $graph, \"cypher\": \"MATCH (n) RETURN toString(n.p)\"}")
+        assertEquals(
+            "{\"error\":\"A request's graph gives listTextStored as true or false.\"}",
+            compile("{\"name\": \"g\", \"listTextStored\": \"true\"}"),
+        )
+        val plain = compile("{\"name\": \"g\"}")
+        assertTrue("g_list_text(" !in plain, plain)
+        assertEquals(plain, compile("{\"name\": \"g\", \"listTextStored\": false}"))
+        assertEquals(plain, compile("{\"name\": \"g\", \"listTextStored\": null}"))
+        assertTrue("g_list_text(" in compile("{\"name\": \"g\", \"listTextStored\": true}"))
+        // Meaningful on Postgres only: the other stores compile alike either way.
+        for (store in listOf("oracle", "sqlite")) {
+            assertEquals(compile("{\"name\": \"g\"}", store), compile("{\"name\": \"g\", \"listTextStored\": true}", store), store)
+        }
+    }
+
+    @Test
     fun anAnswersTextEscapesNulAndALoneSurrogate() {
         assertEquals("\"a\\u0000\\u001Fb\\\"\\\\\u2028\uD83D\uDE00\"", written("a\u0000\u001Fb\"\\\u2028\uD83D\uDE00"))
         assertEquals("\"a\\uD800b\\uDFFF\"", written("a\uD800b\uDFFF"))

@@ -35,9 +35,17 @@ class DistinctKeepsOrderTest {
      * number, on SQLite its rows numbered as they come and grouped by the items' values (drivine-cypher-spec#315), and on Oracle
      * a GROUP BY of the items' values, each worked out of its group (#547).
      */
-    private fun distinctAsBefore(compiler: Any, sql: String) = "SELECT DISTINCT" in sql ||
+    private fun distinctAsBefore(compiler: Any, sql: String) = "SELECT DISTINCT" in sql || keepsFirstOfKind(compiler, sql) ||
         compiler is SqliteCypherCompiler && "ROW_NUMBER() OVER (" in sql && Regex("""GROUP BY CASE WHEN json_type\(q\d+\.c1\) IN \('integer', 'real'\)""").containsMatchIn(sql) ||
         compiler is OracleCypherCompiler && "ROW_NUMBER" !in sql && Regex("""COALESCE\(CASE WHEN .* IS NULL THEN .* END, CASE WHEN .* IS NOT NULL THEN CASE WHEN MIN\(""").containsMatchIn(sql)
+
+    /**
+     * Whether [sql], on Postgres, keeps each value distinct of the first row of its kind as the rows came, though their order is
+     * not seen: its rows numbered as they come, grouped by their text and then by their values, each read of the group's first row
+     * (drivine-cypher-spec#683), not numbered again in an order of the DISTINCT's own.
+     */
+    private fun keepsFirstOfKind(compiler: Any, sql: String) = compiler is PostgresCypherCompiler &&
+        Regex("""min\(lpad\(CAST\(q\d+\.rn AS text\), 20, '0'\)""").containsMatchIn(sql) && !Regex("""ROW_NUMBER\(\) OVER \([^)]*\) AS rn""").containsMatchIn(sql)
 
     /** Scrambled: 2,000 rows in an order no key sorts, so a store that hashes or sorts the distinct rows gives others. */
     private val ordered = "UNWIND range(1, 2000) AS i WITH i ORDER BY (i * 7919) % 2000"
@@ -100,6 +108,8 @@ class DistinctKeepsOrderTest {
             "$ordered WITH DISTINCT i % 37 AS k RETURN [x IN collect(k) WHERE x > 30]",
             "$ordered WITH DISTINCT i % 37 AS k RETURN collect(DISTINCT k)",
             "$ordered WITH DISTINCT i % 37 AS k RETURN count(*), collect(k)",
+            // A percentile keeps numbers equal as doubles in the order they came, so its pick sees the order (drivine-cypher-spec#741).
+            "$ordered WITH DISTINCT i % 37 AS k RETURN percentileDisc(k, 0.5), percentileCont(k, 0.5)",
             "$ordered WITH DISTINCT i % 37 AS k WITH collect(k) AS ks UNWIND ks AS x RETURN x",
             "$ordered WITH DISTINCT i % 37 AS k OPTIONAL MATCH (n {k: k}) RETURN k",
             "$ordered RETURN DISTINCT i % 37 AS k UNION ALL RETURN 99 AS k",
@@ -137,7 +147,7 @@ class DistinctKeepsOrderTest {
             compilers.forEach { compiler ->
                 val sql = compiler.compile(cypher).sql
                 if (compiler is SqliteCypherCompiler && "ORDER BY k" in cypher) assertFalse(Regex("""ORDER BY p\d+\.o1""").containsMatchIn(sql), sql)
-                else assertFalse(numbered(sql), "${compiler::class.simpleName}: $cypher\n$sql")
+                else assertFalse(numbered(sql) && !keepsFirstOfKind(compiler, sql), "${compiler::class.simpleName}: $cypher\n$sql")
                 assertTrue(distinctAsBefore(compiler, sql), "${compiler::class.simpleName}: $cypher\n$sql")
             }
         }
@@ -163,7 +173,7 @@ class DistinctKeepsOrderTest {
         ).forEach { cypher ->
             compilers.forEach { compiler ->
                 val sql = compiler.compile(cypher).sql
-                assertFalse(numbered(sql), "${compiler::class.simpleName}: $cypher\n$sql")
+                assertFalse(numbered(sql) && !keepsFirstOfKind(compiler, sql), "${compiler::class.simpleName}: $cypher\n$sql")
                 assertTrue(distinctAsBefore(compiler, sql), "${compiler::class.simpleName}: $cypher\n$sql")
             }
         }
@@ -173,7 +183,7 @@ class DistinctKeepsOrderTest {
     private fun numberedRows(sql: String): String {
         val lines = sql.lines()
         val from = lines.indexOfFirst { "ROW_NUMBER() OVER (ORDER BY" in it }
-        val to = lines.indexOfFirst { Regex("""^\s*GROUP BY (q\d+\.|CASE WHEN json_type\(q\d+\.|CASE WHEN q\d+\.)""").containsMatchIn(it) }
+        val to = lines.indexOfFirst { Regex("""^\s*GROUP BY (q\d+\.|CASE WHEN json_type\(q\d+\.|CASE WHEN q\d+\.|CASE WHEN \(?jsonb_typeof\()""").containsMatchIn(it) }
         return lines.subList(from, to).joinToString("\n")
     }
 
@@ -197,11 +207,16 @@ class DistinctKeepsOrderTest {
 
     @Test
     fun `a NaN is still kept apart in the order it came`() {
-        // Its d1, a number no other row has, is grouped by too (drivine4j#685); on SQLite beside the item's value (#315).
+        // Its d1, a number no other row has, is grouped by too (drivine4j#685); on SQLite and Postgres beside the item's value (#315,
+        // drivine-cypher-spec#683).
         val cypher = "UNWIND [0.0, 1.0, 0.0, 1.0] AS z RETURN DISTINCT z / z AS v"
         compilers.forEach { compiler ->
             val sql = compiler.compile(cypher).sql
-            val keys = if (compiler is SqliteCypherCompiler) """GROUP BY CASE WHEN json_type\(q\d+\.c1\) [^\n]* END, q\d+\.d1\n""" else """GROUP BY q\d+\.c1, q\d+\.d1"""
+            val keys = when (compiler) {
+                is SqliteCypherCompiler -> """GROUP BY CASE WHEN json_type\(q\d+\.c1\) [^\n]* END, q\d+\.d1\n"""
+                is PostgresCypherCompiler -> """GROUP BY CASE WHEN \(?jsonb_typeof\([^\n]* END, q\d+\.d1\n"""
+                else -> """GROUP BY q\d+\.c1, q\d+\.d1"""
+            }
             assertTrue(numbered(sql) && Regex(keys).containsMatchIn(sql), "${compiler::class.simpleName}\n$sql")
         }
         // SQLite gives NaN as a tagged JSON number.

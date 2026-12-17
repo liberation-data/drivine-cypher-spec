@@ -56,6 +56,15 @@ class SqliteTemporalSql(shared: (List<String>, (List<String>) -> String) -> Stri
 
     override fun number(text: String) = "CAST(NULLIF($text, '') AS NUMERIC)"
 
+    override fun double(number: String) = "CAST($number AS REAL)"
+
+    override fun doubleOf(n: Long) = "$n.0"
+
+    /** An `INTEGER`, which SQLite's `CAST` cuts toward zero, the Long nearest it past one, as Java's `(long)` does. */
+    override fun truncDouble(double: String) = "CAST($double AS INTEGER)"
+
+    override fun wholeOfDouble(double: String) = double
+
     /** A timestamp is such a text already. */
     override fun sortable(timestamp: String) = timestamp
 

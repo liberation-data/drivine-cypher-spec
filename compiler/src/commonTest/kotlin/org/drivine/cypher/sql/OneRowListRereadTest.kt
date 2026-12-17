@@ -89,7 +89,10 @@ class OneRowListRereadTest {
             // Rows a query may read otherwise each time: kept after a SKIP or a LIMIT, or beside a randomUUID().
             "MATCH (n:T) WITH n ORDER BY n.k LIMIT 5 WITH collect(n.k) AS ks MATCH (m:T) WHERE m.k IN ks RETURN m.k",
             "MATCH (n:T) WITH n SKIP 5 WITH collect(n.k) AS ks MATCH (m:T) WHERE m.k IN ks RETURN m.k",
-            "UNWIND range(1, 9) AS i WITH collect(randomUUID()) AS ks MATCH (m:T) WHERE m.k IN ks RETURN m.k",
+            // Or of UUIDs made before it, read again as Oracle writes one, UUID().
+            "UNWIND range(1, 9) AS i WITH randomUUID() AS u WITH collect(u) AS ks MATCH (m:T) WHERE m.k IN ks RETURN m.k",
+            // Or of rows a rand() before it kept, read again as Oracle writes it, DBMS_RANDOM, as well as random().
+            "UNWIND range(1, 9) AS i WITH i WHERE rand() < 0.5 WITH collect(i) AS ks MATCH (m:T) WHERE m.k IN ks RETURN m.k",
             // One of a shortestPath's shortest paths, which may be another each time it is read.
             "MATCH p = shortestPath((a:T)-[*]-(b:U)) WITH collect(nodes(p)[1].k) AS ks MATCH (m:T) WHERE m.k IN ks RETURN m.k",
             // A statement that writes.

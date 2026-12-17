@@ -15,6 +15,8 @@ import java.sql.SQLException
  */
 internal class SqliteStore(vectorIndexes: List<org.drivine.schema.VectorIndexSpec> = emptyList()) : AutoCloseable {
     private val connection: Connection = SqliteHost.connection().also { c ->
+        // As each library's SQLite connection has it on: a DETACH DELETE of a node takes its relationships by ON DELETE CASCADE.
+        c.createStatement().use { s -> s.execute("PRAGMA foreign_keys = ON") }
         c.createStatement().use { s -> SqliteDdl(GRAPH).ddl.forEach { s.execute(it.trimIndent()) } }
         Function.create(c, "drivine_cypher", Procedure(c))
         // drivine_similarity, which each library registers itself, for a vector search to compile against: no test reads a score yet.
@@ -39,6 +41,23 @@ internal class SqliteStore(vectorIndexes: List<org.drivine.schema.VectorIndexSpe
             names(compiled.sql).forEachIndexed { i, name -> statement.setObject(i + 1, compiled.parameters[name]) }
             statement.executeQuery().use { r -> generateSequence { if (r.next()) r.getString(1) ?: "null" else null }.toList() }
         }
+    }
+
+    /** The rows [cypher] gives, given [parameters], each its values as JSON text; it throws where the statement fails. */
+    fun table(cypher: String, parameters: Map<String, Any?> = emptyMap()): List<List<String>> {
+        val compiled = compiler.compile(cypher, parameters)
+        return connection.prepareStatement(compiled.sql).use { statement ->
+            names(compiled.sql).forEachIndexed { i, name -> statement.setObject(i + 1, compiled.parameters[name]) }
+            statement.executeQuery().use { r ->
+                generateSequence { if (r.next()) (1..r.metaData.columnCount).map { r.getString(it) ?: "null" } else null }.toList()
+            }
+        }
+    }
+
+    /** Makes the range index over [property] of the nodes of [label], as the store's DDL makes it. */
+    fun rangeIndex(label: String, property: String) = connection.createStatement().use { s ->
+        SqliteDdl(GRAPH).createIndex(org.drivine.schema.RangeIndexSpec(label, property), null)
+            .forEach { s.execute((it as org.drivine.cypher.store.ddl.DdlStatement.Text).statement) }
     }
 
     override fun close() = connection.close()
@@ -107,9 +126,10 @@ internal class SqliteStore(vectorIndexes: List<org.drivine.schema.VectorIndexSpe
         private fun bind(statement: java.sql.PreparedStatement, step: JsonNode, variables: Map<String, Any?>) =
             step["variables"].forEachIndexed { i, name -> statement.setObject(i + 1, variables[name.asText()].let { if (it is Kept) it.json() else it }) }
 
+        /** The step's rows, each its first value: every row, a null among them. */
         private fun query(step: JsonNode, variables: Map<String, Any?>): List<Any?> = connection.prepareStatement(step["sql"].asText()).use { s ->
             bind(s, step, variables)
-            s.executeQuery().use { r -> generateSequence { if (r.next()) r.getObject(1).let { if (it is Int) it.toLong() else it } else null }.toList() }
+            s.executeQuery().use { r -> buildList { while (r.next()) add(r.getObject(1).let { if (it is Int) it.toLong() else it }) } }
         }
 
         private class Kept : ArrayList<Any?>() {

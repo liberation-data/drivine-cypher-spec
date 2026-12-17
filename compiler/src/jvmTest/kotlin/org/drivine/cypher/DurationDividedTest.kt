@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 /**
  * A duration divided by a number is each of its parts divided (#260), and its seconds are rounded to nine places before they are
  * split (#261). What the stores give is the spec's, in `temporal.yaml` ("A duration divided, and its seconds written"): this is
- * what each is given where no case reaches, a dividend past the 16 significant digits Postgres's `numeric` division keeps.
+ * what each is given where no case reaches. Each part is divided in doubles, as Neo4j divides it (#254): see DurationScaledTest.
  */
 class DurationDividedTest {
 
@@ -26,16 +26,17 @@ class DurationDividedTest {
     }
 
     @Test
-    fun `on SQLite the host function divides it, in decimals, where its SQL worked in doubles (#262)`() {
+    fun `on SQLite the host function divides it, as Neo4j does, where its SQL wrote it out in doubles (#262, #254)`() {
         val sql = SqliteCypherCompiler("g").compile(cypher, emptyMap()).sql
         assertTrue("drivine_temporal_arithmetic('/', CASE WHEN 'PT1000000H' IS NOT NULL THEN json_object('\$t', " in sql, sql)
         assertFalse("(1.0 / " in sql, sql)
     }
 
     @Test
-    fun `on Postgres the dividend is given 20 places, so 3600000000 seconds over 7 keep the ninth, not numeric's 8`() {
+    fun `on Postgres each part is divided in float8, as Neo4j divides it in doubles (#254), not numeric's 20 places`() {
         val sql = PostgresCypherCompiler("g").compile(cypher, emptyMap()).sql
-        assertTrue(Regex("""\bROUND\(CAST\(NULLIF\('3600000000', ''\) AS numeric\), 20\) / """).containsMatchIn(sql), sql)
+        assertTrue(Regex("""ELSE CAST\(FLOOR\(sh\d+\.v\d+\) AS double precision\) / """).containsMatchIn(sql), sql)
+        assertFalse(", 20) / " in sql, sql)
     }
 
     @Test
