@@ -2000,6 +2000,14 @@ abstract class SqlCypherCompiler(
     protected open fun openSortKey(json: String): List<String> = listOf(sortKey(json))
 
     /**
+     * What an order sorts the JSON value [json] by where the statement makes it a number, or null ([Value.Json.known], an integer or
+     * a float): a `CASE` of numbers, a function that gives a float, arithmetic of numbers of known kinds. Null where a store sorts it
+     * as any value of open kind ([openSortKey]), as every store but Postgres does: there a number needs no rank of its kind before
+     * it, which cost an order by such a value a fifth as long again (liberation-data/drivine-cypher-spec#379).
+     */
+    protected open fun numberSortKey(json: String): String? = null
+
+    /**
      * [openSortKey] of a value that may be JSON's null ([Value.Json.jsonNull]): JSON's null ties with SQL's, as Cypher has one
      * null, so a term after it decides their order (#500). Where a store's [openSortKey] does not tie them already, it says so.
      */
@@ -12710,6 +12718,9 @@ abstract class SqlCypherCompiler(
             operator fun component3() = sorts
         }
 
+        /** Whether the statement makes [value] a number, or null: an integer or a float ([Value.Json.known]). */
+        private fun isKnownNumber(value: Value) = (value as? Value.Json)?.known.let { it == Value.Known.INTEGER || it == Value.Known.FLOAT }
+
         /** Whether [value] is sorted by the store's [numberKeys]: where it keeps any, and the value may be a number. */
         private fun numbered(value: Value.Json) = keepsNumberKeys && value.mayBeNumber()
 
@@ -12721,7 +12732,7 @@ abstract class SqlCypherCompiler(
          * A value whose kind the statement leaves open sorts as [openSortKey] has it, where its kind comes first; one it makes a
          * truth value, a temporal value, a text, a list or a node is of one kind, and sorts by one term alone: a zoned value or a
          * list of them by its moments, another list by [listSortKeys] (on Oracle a key, and the list where the key may tie), any
-         * other by [sortKey].
+         * other by [sortKey]. One it makes a number sorts by [numberSortKey] alone where the store gives one, and else as one of open kind.
          */
         private fun sortTerm(value: Value): SortTerm = when {
             value is Value.Bool -> sortTerm(value.sql) { listOf(it) }
@@ -12739,6 +12750,8 @@ abstract class SqlCypherCompiler(
             // A text has no tag whose key it is sorted by.
             isText(value) -> sortTerm(comparable(json(value))) { listOf(textSortKey(it)) }
             value !is Value.Json || value.temporal != null -> sortTerm(comparable(json(value))) { listOf(sortKey(it)) }
+            // A number the statement makes, where the store sorts one by itself (numberSortKey): no number key is kept where one is.
+            !keepsNumberKeys && isKnownNumber(value) && numberSortKey("x") != null -> sortTerm(comparable(json(value))) { listOf(numberSortKey(it)!!) }
             // A value that may be a number, by the store's number keys too, where it keeps any (see numberKeys).
             mayBeJsonNull(value) -> SortTerm(comparable(json(value)), numbered(value as Value.Json)) { column, keys -> jsonNullSortKey(column, keys) }
             else -> SortTerm(comparable(json(value)), numbered(value as Value.Json)) { column, keys -> openSortKey(column, keys) }
