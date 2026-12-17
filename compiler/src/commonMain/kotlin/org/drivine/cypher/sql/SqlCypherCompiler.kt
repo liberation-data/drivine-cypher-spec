@@ -13937,7 +13937,8 @@ abstract class SqlCypherCompiler(
          * `^`, which may be past a double's range, or within its least, where a double is an infinity or 0.0 (#809): one that
          * another expression takes, as `x * 10 / 10` and `x * x = 0.0` do, or a projection binds to a name, as `WITH x * 10 AS y`
          * does, or `UNWIND` of a list written that holds one, as `UNWIND [x * 10] AS y` does; or one Postgres compares, an item
-         * of a projection that is DISTINCT or aggregates, or an order term. Not where it is written straight out, as `RETURN x * 10`
+         * of a projection that is DISTINCT or aggregates, an order term, or a value of a pattern's property map, as
+         * `MATCH (n {a: x * x})` compares. Not where it is written straight out, as `RETURN x * 10`
          * and `RETURN [x * 10]` are, whose value the rows give back as the double it is.
          * A value may be a float unless its form says it is an integer, or no number: an integer literal or parameter, a function
          * whose value is one ([INTEGER_FUNCTIONS]), arithmetic of such values but `^`, or a variable bound only to such values, as
@@ -14030,7 +14031,10 @@ abstract class SqlCypherCompiler(
                 val keys = projection.items.filter { projection.distinct || (grouped && !contains(it.expression, ::isAggregate)) }
                 return keys.any { worked(it.expression) } || projection.orderBy.any { worked(it.expression) }
             }
-            Texts(mutableSetOf(), projected = { found = found || compared(it) }) { expression ->
+            // A pattern's property map, as `(n {a: x * x})`, is compared with what is stored: written, but read again.
+            fun matched(pattern: Pattern) = pattern.nodes.any { it.properties?.let(::worked) == true } ||
+                pattern.relationships.any { it.properties?.let(::worked) == true }
+            Texts(mutableSetOf(), patterned = { found = found || matched(it) }, projected = { found = found || compared(it) }) { expression ->
                 found = found || (!written(expression) && children(expression).any(::worked)) || (expression is Expression.Variable && expression.name in worksOut)
             }.query(query)
             return found

@@ -36,6 +36,16 @@ class PostgresPastRangeTest {
         }
     }
 
+    @Test
+    fun `a float worked out and matched by a pattern's property map is read again, as the store's value is compared with it`() {
+        listOf(
+            "UNWIND [1e-200] AS x MATCH (n {a: x * x}) RETURN n", "UNWIND [1e-200] AS x MATCH ()-[r {a: x * x}]->() RETURN r",
+            "UNWIND [1e-200] AS x MATCH (n) WHERE EXISTS { (n)-->({a: x * x}) } RETURN n",
+            "UNWIND [1e-200] AS x MATCH (n) RETURN [(n)-->(m {a: x * x}) | m]",
+        ).forEach { cypher -> assertTrue(compiled(cypher).nonFinite, cypher) }
+        assertFalse(compiled("UNWIND [1e-200] AS x MATCH (n {a: x}) RETURN n").nonFinite)
+    }
+
     /** A value of the application's own class, which the host's encoder writes as a float. */
     private class Amount(val value: Double)
 
