@@ -249,6 +249,10 @@ class OracleGregorianCalendarTest {
         "UNWIND [0, -1] AS y CREATE (n:CyTemporal {day: date({year: y, month: 3, day: 15}), at: datetime({year: y, month: 3, day: 15, hour: 12, timezone: '+02:00'})})",
         "MATCH (n:CyTemporal) RETURN [n.day.year, n.at.year, toString(n.day + duration('P1D')), n.day < date('0001-01-01'), toString(duration.between(n.day, n.at))]",
         "RETURN toString(duration.between(date(\$a), date(\$b)))",
+        // Truncated to a unit of a day or less: the time of day cut off the moved timestamp, its cycles kept.
+        "RETURN [toString(datetime.truncate('day', datetime('0000-06-15T10:30:45.123456Z'))), toString(datetime.truncate('hour', datetime('0000-06-15T10:30:45.123456Z'))), " +
+            "toString(datetime.truncate('second', datetime('0000-06-15T10:30:45.123456Z'))), toString(datetime.truncate('millisecond', datetime('0000-06-15T10:30:45.123456Z'))), " +
+            "toString(localdatetime.truncate('microsecond', localdatetime('0000-06-15T10:30:45.123456')))]",
     )
 
     @Test
@@ -379,6 +383,8 @@ class OracleGregorianCalendarTest {
         "RETURN toString(date({date: date('1500-06-15'), week: 5}))",
         "RETURN [toString(date.truncate('week', date('1582-10-15'))), toString(date.truncate('weekYear', date('1500-06-15'))), toString(date.truncate('millennium', date('1500-06-15')))]",
         "RETURN toString(datetime.truncate('week', datetime('1500-06-15T10:00Z')))",
+        "RETURN [toString(datetime.truncate('day', datetime('1500-06-15T10:30:45.123456Z'))), toString(datetime.truncate('minute', datetime('1500-06-15T10:30:45.123456Z'))), " +
+            "toString(datetime.truncate('second', datetime('1500-06-15T10:30:45.123456Z'))), toString(datetime.truncate('millisecond', datetime('1500-06-15T10:30:45.123456Z')))]",
         "RETURN [datetime('1500-06-15T10:00Z').epochMillis, datetime('0001-01-01T00:00Z').epochSeconds]",
         "CREATE (n:CyTemporal {d: date('1500-06-15')}) RETURN [n.d.dayOfWeek, n.d.week, n.d.ordinalDay, toString(n.d + duration({days: 1})), n.d.year]",
         "MATCH (n:CyTemporal) RETURN [n.d.dayOfWeek, n.d.week, n.d.weekYear, n.d.ordinalDay, n.d.dayOfQuarter, toString(n.d + duration({months: 1})), toString(date.truncate('quarter', n.d))]",
