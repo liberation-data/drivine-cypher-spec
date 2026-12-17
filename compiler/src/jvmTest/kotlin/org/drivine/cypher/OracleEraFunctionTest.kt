@@ -7,10 +7,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * On Oracle a text or a timestamp whose year may be BC is renumbered by the functions the store keeps beside the graph's
- * tables (see `OracleGraph.era`), each operand written once: the test and the regular expression they stand for wrote it
- * three or four times, and Oracle took up to a minute to plan a statement of temporal arithmetic in a subquery
- * (drivine#572). A store without them has each statement compiled as before.
+ * On Oracle a text whose year may be before 1600 is read through the era function the store keeps beside the graph's
+ * tables (see `OracleGraph.era`), the text written once, which refuses a nanosecond past the microsecond: the test it
+ * stands for wrote the text again, and Oracle took up to a minute to plan a statement of temporal arithmetic in a subquery
+ * (drivine#572). Its year is then written over with the Gregorian calendar's (#779). A store without it has the text
+ * tested inline. A text written in the statement is read as it compiles, and calls neither.
  */
 class OracleEraFunctionTest {
 
@@ -23,20 +24,24 @@ class OracleEraFunctionTest {
     private fun inline(cypher: String) =
         OracleCypherCompiler("g", true, false, emptySet(), null, false, false, false, temporalArithmeticStored = false).let { it.compile(cypher).sql to it.callsStoredEra }
 
+    /** A date of 45 BC the statement works out, as it runs. */
+    private val bc = "UNWIND ['-0044-03-15'] AS s RETURN toString(date(s) + duration('P1D'))"
+
     @Test
-    fun `a year that may be BC is read and written by the store's functions, with no test of its own`() {
-        val (sql, calls) = stored("RETURN toString(date('-0044-03-15') + duration('P1D'))")
+    fun `a year that may be BC is read through the store's function, with no test of its own`() {
+        val (sql, calls) = stored(bc)
         assertTrue(calls)
-        assertTrue("TO_TIMESTAMP(g_era(" in sql && "g_era_date(LTRIM(TO_CHAR(" in sql, sql)
-        assertFalse("ASCII(" in sql || "TIMESTAMP '0001-01-01 00:00:00'" in sql || "'^-?[0-9]{4}'" in sql || "REGEXP_REPLACE(LTRIM(" in sql, sql)
+        assertTrue("REGEXP_REPLACE(g_era(" in sql, sql)
+        // Its date is written of its Gregorian year, not by the function that renumbered Oracle's year BC.
+        assertFalse("g_era_date(" in sql || "ASCII(" in sql || "TIMESTAMP '0001-01-01 00:00:00'" in sql || "'^-?[0-9]{4}'" in sql || "REGEXP_REPLACE(LTRIM(" in sql, sql)
     }
 
     @Test
-    fun `a store without the functions has the year renumbered inline, as before`() {
-        val (sql, calls) = inline("RETURN toString(date('-0044-03-15') + duration('P1D'))")
+    fun `a store without the functions reads the year inline`() {
+        val (sql, calls) = inline(bc)
         assertFalse(calls)
         assertFalse("_era" in sql, sql)
-        assertTrue(") < 49 THEN REGEXP_REPLACE(" in sql && "REGEXP_REPLACE(LTRIM(TO_CHAR(" in sql, sql)
+        assertTrue("'^-?[0-9]+', TO_CHAR(2000 + MOD(" in sql && "ASCII(" !in sql, sql)
     }
 
     @Test
@@ -57,7 +62,9 @@ class OracleEraFunctionTest {
             // It calls no function such a store may not have.
             assertFalse(Regex("\\bg_[a-z_]+\\(").containsMatchIn(sql), file)
             assertEquals(expected, sql, file)
-            assertTrue(stored(cypher).second, file)
+            // A text the statement writes is read as it compiles, through no function.
+            val (storedSql, storedCalls) = stored(cypher)
+            if (file in setOf("bc-read", "date-write")) assertFalse("g_era(" in storedSql, file) else assertTrue(storedCalls && "g_era(" in storedSql, file)
         }
     }
 
@@ -89,11 +96,11 @@ class OracleEraFunctionTest {
     fun `a statement that writes, and the step of a reduce, call them too`() {
         // A schema function, unlike one a query declares, is called from a block's queries and from a reduce's own function.
         for (cypher in listOf(
-            "CREATE (n:CyTemporal {day: date('-0044-03-15') + duration('P1D')}) RETURN toString(n.day)",
-            "RETURN reduce(s = '', d IN [date('-0044-03-15')] | s + toString(d + duration('P1D')))",
+            "UNWIND ['-0044-03-15'] AS t CREATE (n:CyTemporal {day: date(t) + duration('P1D')}) RETURN toString(n.day)",
+            "UNWIND ['-0044-03-15'] AS t RETURN reduce(s = '', d IN [date(t)] | s + toString(d + duration('P1D')))",
         )) {
             val (sql, calls) = stored(cypher)
-            assertTrue(calls && "g_era(" in sql && "g_era_date(" in sql, sql)
+            assertTrue(calls && "g_era(" in sql && "g_era_date(" !in sql, sql)
             assertFalse("FUNCTION g_era" in sql || "ASCII(" in sql, sql)
             val (fallback, fallbackCalls) = inline(cypher)
             assertTrue(!fallbackCalls && "_era" !in fallback, fallback)

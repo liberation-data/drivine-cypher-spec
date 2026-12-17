@@ -127,7 +127,7 @@ class PostgresTemporalSql(
 
     override fun group(text: String, pattern: String, group: Int) = "(regexp_match($text, $pattern))[$group]"
 
-    override val movesKnownAd = true
+    override fun movesKnownAd(sign: Int) = true
 
     override fun number(text: String) = "CAST(NULLIF($text, '') AS numeric)"
 

@@ -59,12 +59,15 @@ class TemporalLongYearTest {
     }
 
     @Test
-    fun `a moment's text is tested for a long year on Postgres and SQLite, and not on Oracle, whose timestamp holds none`() {
+    fun `a moment's text is tested for a long year on Postgres and SQLite, and on Oracle where it was moved, whose timestamp holds none`() {
         val cypher = "UNWIND ['9999-12-01'] AS d RETURN toString(date(d) + duration('P1M'))"
         // Postgres's inline, as the store's function of temporal arithmetic holds it, which a statement calls (drivine-cypher-spec#448).
         assertTrue(">= TIMESTAMP '10000-01-01 00:00:00'" in sql(PostgresCypherCompiler("g").apply { inlineTemporalArithmetic = true }, cypher))
         assertTrue("GLOB '[-+][0-9][0-9][0-9][0-9][0-9]*'" in sql(SqliteCypherCompiler("g"), cypher))
-        assertFalse(refusal in sql(OracleCypherCompiler("g"), cypher))
+        // Oracle's year of a moment worked out moved into 2000 to 2399 is a number, tested by name (#779); one from 1600 on moved
+        // later as it is Oracle's own timestamp, which fails past 9999 as it is worked out.
+        assertTrue(refusal in sql(OracleCypherCompiler("g"), cypher))
+        assertFalse(refusal in sql(OracleCypherCompiler("g"), "RETURN toString(date('9999-12-01') + duration('P30D'))"))
         // A time of day has no year.
         compilers.forEach { compiler ->
             assertFalse(refusal in sql(compiler, "UNWIND ['10:00'] AS t RETURN toString(localtime(t) + duration('PT1H'))"), compiler::class.simpleName)

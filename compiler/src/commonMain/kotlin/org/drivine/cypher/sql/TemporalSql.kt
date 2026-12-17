@@ -37,8 +37,54 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     /** The microseconds of the second of the timestamp [timestamp], as six digits. */
     abstract fun micros(timestamp: String): String
 
+    /** The time of day of the timestamp [timestamp] to the second, `10:30:00`. */
+    open fun clock(timestamp: String): String = "$toChar($timestamp, 'HH24:MI:SS')"
+
+    /** Whether the timestamp [timestamp] is not null, a SQL condition. */
+    open fun present(timestamp: String): String = "$timestamp IS NOT NULL"
+
+    /** The timestamp [timestamp] as text of the store's [textType], as a refusal names it. */
+    open fun asText(timestamp: String): String = "CAST($timestamp AS $textType)"
+
+    /**
+     * Where the store binds [value], which the compiler binds in a subquery, in two steps: the column of the first step, and
+     * the columns of the second, of the first's name. Null where it binds it as it is, as a store that holds a timestamp as
+     * SQL's does (see Oracle's).
+     */
+    open fun stepped(value: String): Pair<String, (String) -> List<String>>? = null
+
+    /** The SQL the subquery's body reads [value] by, of the names [names] of its columns: see [stepped]. */
+    open fun named(value: String, names: List<String>): String = names.single()
+
+    /**
+     * The timestamp a `CASE` [case] writes of timestamps, each its argument's: as it writes it, where the store holds a
+     * timestamp as SQL's (see Oracle's).
+     */
+    open fun case(case: ((String) -> String) -> String): String = case { it }
+
+    /** The text [text] the compiler writes of the timestamp [timestamp]: as it is, where the store reads every text alike (see Oracle's). */
+    open fun textOf(timestamp: String, text: String): String = text
+
+    /** The subquery [subquery], which gives [value] of the names it binds: as it is (see Oracle's). */
+    open fun subquery(value: String, subquery: String): String = subquery
+
+    /** The SQL literal the compiler bound to the name [name], where the store reads it as the literal (see Oracle's): else null. */
+    open fun boundLiteral(name: String): String? = null
+
+    /** Whether the timestamp [x] is later than [y], a SQL condition. */
+    open fun later(x: String, y: String): String = "$x > $y"
+
     /** The ISO day of the week of [timestamp], from 1 for Monday to 7. */
     abstract fun dayOfWeek(timestamp: String): String
+
+    /** The ISO week of [timestamp], from 1 to 53. */
+    open fun week(timestamp: String): String = number("$toChar($timestamp, 'IW')")
+
+    /** The day of the year of [timestamp], from 1. */
+    open fun ordinalDay(timestamp: String): String = number("$toChar($timestamp, 'DDD')")
+
+    /** The day of the quarter of [timestamp], from 1. */
+    open fun dayOfQuarter(timestamp: String): String = "(${ordinalDay(timestamp)} - ${ordinalDay(truncate("quarter", timestamp)!!)} + 1)"
 
     /** [timestamp] [months] later, a day past the month's end its last day. */
     abstract fun addMonths(timestamp: String, months: String): String
@@ -64,10 +110,11 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     open val cutsPastMicros: Boolean = false
 
     /**
-     * Whether a moment moved by a duration the statement writes has a branch of its own for an ordinary text ([knownAd]), as a field read
-     * has: where the SQL of several moves has room for it, as Postgres's has and Oracle's hasn't (drivine-cypher-spec#449).
+     * Whether a moment moved by a duration the statement writes, later or with [sign] -1 earlier, has a branch of its own for an
+     * ordinary text ([knownAd]), as a field read has: where the SQL of several moves has room for it, as Postgres's has
+     * (drivine-cypher-spec#449), and where the branch reads the moment as it is (see Oracle's).
      */
-    open val movesKnownAd: Boolean = false
+    open fun movesKnownAd(sign: Int): Boolean = false
 
     /** Where [exactTime]: [timestamp] [days], [seconds] and [nanos] later, whole numbers each, the nanoseconds any number of them. */
     open fun addExactTime(timestamp: String, days: String, seconds: String, nanos: String): String =
@@ -168,17 +215,24 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     open val numbersBcFromOne = true
 
     /**
-     * Whether the store counts the days of a year before 1583 by the Julian calendar, as Oracle does before 15 October 1582,
-     * where Cypher counts them by the proleptic Gregorian one: a date made of a year and its week, ordinal day or quarter is
-     * then worked out in the year of the same place in the Gregorian calendar's 400-year cycle, from 2000 on, which has the
-     * same days and weekdays, and its year moved back (drivine-cypher-spec#543). See [Temporals.ofCalendar].
+     * Where [kind] has a date, the regular expression for a text of it that the store reads as it is, as ISO 8601 writes it,
+     * where [knownAd] is told so: [Temporal.adPattern], of a year from 1000 on. Null for a kind of no date.
      */
-    open val julianBefore1583 = false
+    open fun adPattern(kind: Temporal): String? = kind.adPattern
+
+    /** The test of a tag's canonical text [text] that its year opens with the digits [adPattern] takes: the first not 0. */
+    open fun adYear(text: String): String = "SUBSTR($text, 1, 1) IN ('1', '2', '3', '4', '5', '6', '7', '8', '9')"
+
+    /**
+     * Whether a truncation to [unit] of a value [knownAd] is one the store reads and writes as it is too ([asAd]): of a year
+     * after 0, as every unit's of a year from 1000 on is.
+     */
+    open fun truncatesAd(unit: String): Boolean = true
 
     /**
      * Whether the timestamp [timestamp] is of a year the store's text can't write, a SQL condition: such a moment fails by name
      * where its text is written (#263). Null where the store's timestamp holds no such year, as Oracle's, which fails as the
-     * year is worked out.
+     * year is worked out: but Oracle's of a moment moved into 2000 to 2399 (#779) is a year of numbers, tested so.
      */
     open fun longYear(timestamp: String): String? = null
 
@@ -203,9 +257,11 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
      */
     open fun durationOfFields(fields: Map<String, String>): String? = null
 
-    /** The year of [timestamp], a number, as Cypher numbers it: see [numbersBcFromOne]. */
-    open fun year(timestamp: String): String =
-        if (!numbersBcFromOne) extract("YEAR", timestamp) else shared(listOf(extract("YEAR", timestamp))) { (y) -> "($y + CASE WHEN $y < 0 THEN 1 ELSE 0 END)" }
+    /**
+     * The year of [timestamp], a number, as Cypher numbers it: the store's own, where it numbers years so. A store that
+     * [numbersBcFromOne] gives its own (Postgres's, Oracle's).
+     */
+    open fun year(timestamp: String): String = extract("YEAR", timestamp)
 
     /**
      * The year of the ISO 8601 text [text] of [kind], a date or a moment, a number, read off the text: the digits before
@@ -214,12 +270,8 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
      */
     open fun textYear(text: String, kind: Temporal): String? = null
 
-    /** The year of the ISO week of [timestamp], a number, as Cypher numbers a year: `to_char` writes one BC unsigned. */
-    open fun weekYear(timestamp: String): String {
-        fun week(t: String) = number("$toChar($t, 'IYYY')")
-        return if (!numbersBcFromOne) week(timestamp)
-        else shared(listOf(timestamp)) { (t) -> "CASE WHEN ${extract("YEAR", t)} < 0 THEN 1 - ${week(t)} ELSE ${week(t)} END" }
-    }
+    /** The year of the ISO week of [timestamp], a number, as Cypher numbers a year: a store that [numbersBcFromOne] gives its own. */
+    open fun weekYear(timestamp: String): String = number("$toChar($timestamp, 'IYYY')")
 
     /**
      * The date of [timestamp] as ISO 8601 writes it, `2024-03-15`, followed by the `to_char` pattern [then]: its year as
@@ -317,6 +369,10 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
 
     /** The remainder of the whole numbers [a] by [b], of [a]'s sign. */
     open fun mod(a: String, b: String) = "MOD($a, $b)"
+
+    /** The days of the month [month] of the year [year], SQL numbers each, by the proleptic Gregorian calendar. */
+    fun daysIn(year: String, month: String) = "CASE WHEN $month IN (4, 6, 9, 11) THEN 30 WHEN $month = 2 THEN CASE WHEN ${mod(year, "4")} = 0 AND " +
+        "(${mod(year, "100")} <> 0 OR ${mod(year, "400")} = 0) THEN 29 ELSE 28 END ELSE 31 END"
 
     /**
      * The text [text] of one of [kinds], read so that the store's [local] or [utc] of it fails by name where its fraction of a

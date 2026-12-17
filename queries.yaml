@@ -4933,9 +4933,9 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY EXISTS { (q) ((a)-->(b))+ () }, q.name RETURN q.name"
         only: [neo4j, sql]
         rows: ["Hugo", "Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads the WITH's grouping key here by the expression it groups by, p, where the SQL stores don't yet, and refuse it."
+      - note: "Neo4j reads the WITH's grouping key here by the expression it groups by, p, and so do the SQL stores, which refused it (#803)."
         cypher: "MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY p.name IS NOT NULL, q.name RETURN q.name"
-        only: [neo4j]
+        only: [neo4j, sql]
         rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY EXISTS { MATCH (q) ((p)-->(b))+ () RETURN q AS x1 }, q.name RETURN q.name"
         only: [neo4j, sql]
@@ -5598,9 +5598,9 @@ cases:
       - cypher: "MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { (q) ((a)-->(b))+ () }, q.name RETURN q.name"
         only: [neo4j, sql]
         rows: ["Hugo", "Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads the WITH's grouping key here by the expression it groups by, p, where the SQL stores don't yet, and refuse it."
+      - note: "Neo4j reads the WITH's grouping key here by the expression it groups by, p, and so do the SQL stores, which refused it (#803)."
         cypher: "MATCH (p:Person) WITH DISTINCT p AS q ORDER BY p.name IS NOT NULL, q.name RETURN q.name"
-        only: [neo4j]
+        only: [neo4j, sql]
         rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { MATCH (q) ((p)-->(b))+ () RETURN q AS x1 }, q.name RETURN q.name"
         only: [neo4j, sql]
@@ -7482,6 +7482,17 @@ cases:
         rows: [["CARRIE", 2], ["KEANU", 3], ["LAURENCE", 1]]
       - cypher: "MATCH (p:Person)-[:ACTED_IN]->(m) RETURN p.name AS n, count(*) AS c ORDER BY p.name + toString(count(*))"
         rows: [["Carrie", 2], ["Keanu", 3], ["Laurence", 1]]
+      - note: "A term that reads a key as written, with no aggregate, reads the key too: Oracle and SQLite refused it, p is not defined, where Neo4j and Postgres answer (#803)."
+        cypher: "MATCH (p:Person)-[:ACTED_IN]->(m) RETURN p.name AS n, count(*) AS c ORDER BY 'x' + p.name DESC"
+        rows: [["Laurence", 1], ["Keanu", 3], ["Carrie", 2]]
+        only: [neo4j, sql]
+      - cypher: "MATCH (p:Person)-[:ACTED_IN]->(m) RETURN DISTINCT p.name AS n ORDER BY p.name + 'x' DESC"
+        rows: ["Laurence", "Keanu", "Carrie"]
+        only: [neo4j, sql]
+      - note: "Beside an item made anew, the rows come sorted by u + n, so the UUIDs gathered in their order with the names are in order too (#803)."
+        cypher: "CALL () { MATCH (p:Person) RETURN randomUUID() AS u, p.name AS n, count(*) AS c ORDER BY u + p.name } WITH collect(u + n) AS ks RETURN all(k IN range(1, size(ks) - 1) WHERE ks[k - 1] <= ks[k])"
+        rows: [true]
+        only: [neo4j, sql]
       - cypher: "MATCH (p:Person)-[:ACTED_IN]->(m) RETURN p, count(*) AS c ORDER BY p.name + toString(count(*))"
         rows: [[{name: "Carrie", born: 1967}, 2], [{name: "Keanu", born: 1964}, 3], [{name: "Laurence", born: 1961}, 1]]
       - cypher: "MATCH (p:Person)-[:ACTED_IN]->(m) WITH p, count(*) AS c ORDER BY p.born + count(*) RETURN p.name, c"
@@ -8549,10 +8560,66 @@ cases:
       - only: [neo4j, sql]
         cypher: "UNWIND [1.5E-323] AS x RETURN sum(x)"
         rows: [1.5e-323]
-      - note: "Oracle fails a power past a double's range, ORA-01426 (#805)."
-        except: [oracle]
+      - note: "Oracle failed a power past a double's range, ORA-01426 (#805); every store gives it now."
         cypher: "UNWIND [10.0] AS x RETURN [x ^ 400, x ^ -400, x ^ 0.5]"
         rows: [[{$float: Infinity}, 0.0, 3.1622776601683795]]
+      - note: "A power past a double's range is an infinity, and within its least 0.0, as Java's pow gives them: Oracle failed each, ORA-01426 (#805)."
+        only: [neo4j, sql]
+        cypher: "UNWIND [10.0] AS x RETURN [x ^ 400, x ^ -400, x ^ 0.5, x ^ 308, x ^ 309, x ^ -323, x ^ -324]"
+        rows: [[{$float: "Infinity"}, 0.0, 3.1622776601683795, 1.0e+308, {$float: "Infinity"}, 9.9e-324, 0.0]]
+      - note: "Of integers too, as ^ is always a float. Postgres gives 4.9E-324 for 2 ^ -1075, where Java rounds it to 0.0 (#810)."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [10] AS x RETURN [x ^ 400, x ^ -400, x ^ 2, 2 ^ 1023, 2 ^ 1024, 2 ^ -1074, 2 ^ -1075]"
+        rows: [[{$float: "Infinity"}, 0.0, 100.0, 8.98846567431158e+307, {$float: "Infinity"}, 4.9e-324, 0.0]]
+      - note: "In doubles, of each side's double, as Java's pow gives it: Oracle gave 1.0E-3 and 2.5937424601, the powers of the decimals, where it worked ^ out of NUMBERs (#805)."
+        only: [neo4j, sql]
+        cypher: "UNWIND [[0.1, 1.1]] AS x RETURN [x[0] ^ 3, x[1] ^ 10]"
+        rows: [[1.0000000000000002e-3, 2.5937424601000023]]
+      - note: "0 to a negative power is an infinity, and a negative number to a fraction NaN, as Java's pow gives them: Oracle failed each, ORA-01426 and ORA-01428, and Postgres fails each still (#810)."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [0.0] AS x RETURN [x ^ -1, x ^ 0, x ^ 0.0, x ^ -0.5, (-x) ^ -1]"
+        rows: [[{$float: "Infinity"}, 1.0, 1.0, {$float: "Infinity"}, {$float: "Infinity"}]]
+      - note: "Postgres fails a negative number to a fraction (#810), and SQLite gives null for NaN (#811)."
+        only: [neo4j, oracle]
+        cypher: "UNWIND [-8.0] AS x RETURN [x ^ (1.0/3), x ^ 0.5, x ^ 3, x ^ -3, x ^ 401, x ^ 400]"
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, -512.0, -0.001953125, {$float: "-Infinity"}, {$float: "Infinity"}]]
+      - note: "Of properties, of parameters, and written in the statement, the same."
+        only: [neo4j, sql]
+        cypher: "CREATE (:P {f: 10.0, i: 10, e: 400, h: 0.5}) WITH 1 AS one MATCH (n:P) RETURN [n.f ^ n.e, n.i ^ n.e, n.f ^ -n.e, n.i ^ n.h, n.f ^ n.f]"
+        rows: [[{$float: "Infinity"}, {$float: "Infinity"}, 0.0, 3.1622776601683795, 1.0e+10]]
+      - only: [neo4j, sql]
+        cypher: "RETURN [$f ^ 400, $i ^ 400, 10 ^ $f]"
+        parameters: {f: 10.0, i: 10}
+        rows: [[{$float: "Infinity"}, {$float: "Infinity"}, 1.0e+10]]
+      - only: [neo4j, sql]
+        cypher: "RETURN [10.0 ^ 400, 10 ^ 400, 1e308 ^ 2, 1.5 ^ 2000, 0.5 ^ 2000]"
+        rows: [[{$float: "Infinity"}, {$float: "Infinity"}, {$float: "Infinity"}, {$float: "Infinity"}, 0.0]]
+      - note: "An infinity a power gives is a float like any other: worked out, written as text and compared (#809)."
+        only: [neo4j, sql]
+        cypher: "UNWIND [10.0] AS x RETURN [x ^ 400 - x ^ 400, x ^ 400 * 0, toString(x ^ 400), x ^ 400 > 1e308]"
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, "Infinity", true]]
+      - note: "An exponent too small or too large for Oracle's NUMBER is a double's like any other: Oracle gave 1.0 for 0.0 ^ 1e-200 and null for 1e200, before it worked ^ out in doubles. Postgres fails both (#810)."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [1e-200] AS e RETURN [0.0 ^ e, 2.0 ^ e, 0.0 ^ -e, 10.0 ^ (e * 1e200), 1e-200 ^ 2, 1e-200 ^ 0.5]"
+        rows: [[0.0, 1.0, {$float: "Infinity"}, 10.0, 0.0, 1.0e-100]]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [1e200] AS e RETURN [1.0000001 ^ e, 0.5 ^ e, (-1.0) ^ e, 1.0 ^ e]"
+        rows: [[{$float: "Infinity"}, 0.0, 1.0, 1.0]]
+      - note: "Of NaN or an infinity too: Oracle read 1e-200 as the NUMBER 0, and gave 1.0 for each."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1e-200] AS e RETURN [$i ^ e, $n ^ e, $p ^ e, $i ^ -e, $n ^ -e]"
+        parameters: {p: {$float: "NaN"}, i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
+        rows: [[{$float: "Infinity"}, {$float: "Infinity"}, {$float: "NaN"}, 0.0, 0.0]]
+      - note: "-∞ to ∞ is +∞, and to 2^53 - 1, an odd number, -∞, where Oracle's POWER of doubles gives -∞ and +∞."
+        only: [neo4j, sql]
+        cypher: "RETURN [$n ^ $i, $n ^ 9007199254740991.0, $n ^ 9007199254740993.0, $n ^ (-$i), $n ^ 3, $n ^ 2]"
+        parameters: {i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
+        rows: [[{$float: "Infinity"}, {$float: "-Infinity"}, {$float: "Infinity"}, 0.0, {$float: "-Infinity"}, {$float: "Infinity"}]]
+      - note: "Each side read as a double where NaN or an infinity is raised: 1.0 or -1.0 to an infinity is NaN, a negative number past -1 to ∞ is ∞ and within it 0.0, an integer past 2^53 is the even double it is read as, and null is null."
+        only: [neo4j, sql]
+        cypher: "RETURN [$o ^ $i, $o ^ $n, $m ^ $i, (-2.0) ^ $i, (-0.5) ^ $i, (-2) ^ $n, (-0.5) ^ $n, $n ^ 9007199254740993, $n ^ $b, $n ^ -9007199254740993, $n ^ 9007199254740991, $i ^ null, null ^ $n]"
+        parameters: {o: 1.0, m: -1.0, b: 9007199254740993, i: {$float: "Infinity"}, n: {$float: "-Infinity"}}
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "Infinity"}, 0.0, 0.0, {$float: "Infinity"}, {$float: "Infinity"}, {$float: "Infinity"}, 0.0, {$float: "-Infinity"}, null, null]]
       - note: "A float past a double's range, or within its least, read again, is the infinity or 0.0 it is to what reads it, as Java works it out: x * 10 / 10 of 1e308 is Infinity, not 1e308, and x * x = 0.0 of 1e-200 true (#809)."
         cypher: "UNWIND [1e308] AS x RETURN [x * 10 / 10, -x * 10 / 10, x * 10 > 1e308]"
         rows: [[{$float: Infinity}, {$float: -Infinity}, true]]
@@ -8579,9 +8646,7 @@ cases:
         rows: [{$float: Infinity}]
       - cypher: "UNWIND [1e308, 1.0] AS x RETURN [sum(x * 10), max(x * 10)]"
         rows: [[{$float: Infinity}, {$float: Infinity}]]
-      - note: "Oracle fails a power past a double's range, ORA-01426 (#805)."
-        except: [oracle]
-        cypher: "UNWIND [2.0] AS x RETURN x ^ 2000 / x"
+      - cypher: "UNWIND [2.0] AS x RETURN x ^ 2000 / x"
         rows: [{$float: Infinity}]
       - note: "Compared as an item of a DISTINCT, a grouping key or an order term, two floats past a double's range are one infinity, and two within its least one 0.0."
         cypher: "UNWIND [1e308, 1.5e308] AS x RETURN DISTINCT x * 10"
@@ -9078,6 +9143,14 @@ cases:
         only: [neo4j, sql]
       - note: "The same in a reduce's step (#797). Each t is a count of 60 items kept with chance one half, whose likeliest value has chance under 0.11, so that all 30 are equal has a chance below 1e-27."
         cypher: "UNWIND range(1, 30) AS n WITH reduce(s = 0, i IN range(1, 3) | s + COUNT { UNWIND range(1, 20) AS z WITH z WHERE rand() < 0.5 RETURN z }) AS t RETURN count(DISTINCT t) > 1"
+        rows: [true]
+        only: [neo4j, sql]
+      - note: "Made again for each node a subquery's pattern tests, in the pattern's map (#807): worked out once, it matched one Person for every row. Each count is of 3 Persons, each matched with chance one third, whose likeliest value has chance under 0.45, so that all 30 are equal has a chance below 1e-10."
+        cypher: "UNWIND range(1, 30) AS i WITH COUNT { MATCH (p:Person {born: 1961 + 3 * toInteger(rand() * 3)}) } AS c RETURN count(DISTINCT c) > 1"
+        rows: [true]
+        only: [neo4j, sql]
+      - note: "Made again for each item of a comprehension, items that are equal too (#807): Oracle gave equal items one count. That a row's 16 counts, each of 20 items kept with chance one half, are all equal has a chance below 1e-11."
+        cypher: "UNWIND range(1, 10) AS i WITH i, [k IN [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] | COUNT { UNWIND range(1, 20) AS z WITH z WHERE rand() < 0.5 RETURN z }] AS l UNWIND l AS c WITH i, count(DISTINCT c) AS d RETURN min(d) > 1"
         rows: [true]
         only: [neo4j, sql]
       - note: "An aggregate whose argument calls rand() or randomUUID(), at any depth but a subquery's, a pattern comprehension's, a pattern's or EXISTS { … }'s, fails, as in Neo4j: it is made first in a WITH, as above."

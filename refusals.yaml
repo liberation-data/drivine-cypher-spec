@@ -3093,9 +3093,6 @@ cases:
   - name: "Nesting of a dropped variable refused: a WITH that drops p and groups, in its ORDER BY"
     description: "nesting.yaml's cells in a WITH that drops p and groups, in its ORDER BY that the SQL stores refuse, each as Neo4j refuses it, but where a note says Neo4j gives rows (see queries.yaml, \"Nesting of a dropped variable: a WITH that drops p and groups, in its ORDER BY\"; drivine4j#681)."
     steps:
-      - note: "Neo4j reads the WITH's grouping key here by the expression it groups by, p, where the SQL stores don't yet, and refuse it."
-        cypher: "MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY p.name IS NOT NULL, q.name RETURN q.name"
-        error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
       - cypher: "MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY EXISTS { (q)-->() WHERE p.name IS NOT NULL }, q.name RETURN q.name"
         error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
       - cypher: "MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY EXISTS { MATCH (q)-->() WHERE p.name IS NOT NULL RETURN q AS x1 }, q.name RETURN q.name"
@@ -3476,9 +3473,6 @@ cases:
   - name: "Nesting of a dropped variable refused: a DISTINCT WITH that drops p, in its ORDER BY"
     description: "nesting.yaml's cells in a DISTINCT WITH that drops p, in its ORDER BY that the SQL stores refuse, each as Neo4j refuses it, but where a note says Neo4j gives rows (see queries.yaml, \"Nesting of a dropped variable: a DISTINCT WITH that drops p, in its ORDER BY\"; drivine4j#681)."
     steps:
-      - note: "Neo4j reads the WITH's grouping key here by the expression it groups by, p, where the SQL stores don't yet, and refuse it."
-        cypher: "MATCH (p:Person) WITH DISTINCT p AS q ORDER BY p.name IS NOT NULL, q.name RETURN q.name"
-        error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
       - cypher: "MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { (q)-->() WHERE p.name IS NOT NULL }, q.name RETURN q.name"
         error: "p is not defined: a variable is bound by a pattern, a WITH or an UNWIND before it is used."
       - cypher: "MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { MATCH (q)-->() WHERE p.name IS NOT NULL RETURN q AS x1 }, q.name RETURN q.name"
