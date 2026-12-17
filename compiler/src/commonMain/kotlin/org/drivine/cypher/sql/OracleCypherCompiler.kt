@@ -2525,6 +2525,21 @@ class OracleCypherCompiler(
     override fun scaleDouble(json: String) = binaryDouble(json)
 
     /**
+     * `x ^ y` in `BINARY_DOUBLE`, as Java's `Math.pow` works it out, of two integers too: past a double's range an infinity,
+     * within its least 0.0, NaN for a negative number to a fraction, and an infinity for 0 to a negative power, where `POWER` of
+     * two `NUMBER`s fails, ORA-01426 or ORA-01428 (#805, #810). Measured on Oracle 23, it gives Java's double where `NUMBER`'s
+     * gave one some ulps off, `0.1 ^ 3` and `1.1 ^ 10` among them (queries.yaml).
+     * It keeps no negative zero, as Oracle's doubles keep none: `(-10.0) ^ -401` is 0.0, where Java gives -0.0.
+     */
+    override fun power(x: String, y: String) = scalar("POWER(${binaryDouble(x)}, ${binaryDouble(y)})")
+
+    /**
+     * A side of `^` as a double, as `POWER` reads it: a `NUMBER` reads 1e-200 as 0, so NaN or an infinity to it was 1.0, where
+     * Java's pow gives NaN, an infinity or 0 (#810).
+     */
+    override fun powerOperand(json: String) = binaryDouble(json)
+
+    /**
      * A side that is a property is read from the properties by its own path: see [direct]. Two sides the statement gives or
      * makes as texts ([MadeText]) are only put together as texts, or null where either is null: a sum read as a number or a
      * list too, over `toString()` of aggregates of a moved moment, took Oracle over a minute to plan (drivine-cypher-spec#519).
