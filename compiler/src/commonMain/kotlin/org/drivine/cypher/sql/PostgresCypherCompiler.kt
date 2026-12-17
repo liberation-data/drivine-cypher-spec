@@ -439,14 +439,15 @@ class PostgresCypherCompiler(
     private fun floatsTest(a: String, b: String, known: Boolean?) = if (known == true) null else "(scale($a) > 0 OR scale($b) > 0)"
 
     /**
-     * `x % y` of the JSON numbers [x] and [y]: of two integers, exactly; where either is a float, as Java's `%` of doubles,
+     * `a % b` of the JSON numbers [a] and [b]: of two integers, exactly; where either is a float, as Java's `%` of doubles,
      * which is exact, the remainder of the doubles themselves: `0.3 % 0.1` is `0.09999999999999998`, where `numeric`'s, of the
      * decimals written, was `0` (#793). Worked out in `float8` as `|x| - q·|y|`, `q` the whole quotient: `q·|y|` as the double
      * nearest it and its error, by Dekker's product of the two split by Veltkamp's 2^27 + 1, each exact, so the remainder, which a
      * double holds, is exact; a quotient that `float8`'s division rounds to the next whole number is put right by `|y|`.
-     * The remainder has [x]'s sign. Of two the statement makes integers ([integers]), as before. Only where the quotient is
-     * below 2^53, so it is a whole double, and the sides within bounds no step passes ([REMAINDER_MOST], [REMAINDER_LEAST]): else as before ([modulo]), as of NaN, an infinity or a zero
-     * divisor.
+     * The remainder has [a]'s sign. Of two the statement makes integers ([integers]), as before. Only where the quotient is
+     * below 2^53, so it is a whole double, and the sides within bounds no step passes ([REMAINDER_MOST], [REMAINDER_LEAST]): else,
+     * where both are normal doubles from [EXACT_LEAST], `numeric`'s `mod` of the doubles' exact values ([exactValue]), and else
+     * as before ([modulo]), as of NaN, an infinity or a zero divisor.
      */
     override fun remainder(a: String, b: String, integers: Boolean): String {
         val known = floatsKnown(a, b)
@@ -494,7 +495,7 @@ class PostgresCypherCompiler(
      * [exact], a `numeric` of the `numeric`s [a] and [b]; where [floats] holds, or is null, [double] of them as `float8`, as Neo4j
      * works a float out, and written through its text, which holds the fewest digits that read back as that double, as Java
      * writes one: so a result, and what compares with it, sorts it or writes it, is Neo4j's to the last digit (#793). Only
-     * where both, and [exact], are 0 or within a double's normal range ([ranged]: false where a side is known to be): past it
+     * where both, and [exact], are 0 or within a double's normal range ([ranged]: not tested where a side is known to be): past it
      * `float8`'s operators fail ("value out of range"), where Java gives an infinity or 0.0, and [exact] is written as before,
      * a number past a double's, which is read as an infinity, or one within its least, which is read as 0.0. NaN and the
      * infinities, which `numeric` holds where the statement may work one out, are past it too. Each side `float8` reads is

@@ -6922,15 +6922,17 @@ abstract class SqlCypherCompiler(
                     aggregating(item) { expression(item, select.scope) }.also { sharedBindings = was }
                 }
                 val results = mutableMapOf<String, Value>()
+                val was = integerStandIns.toSet()
                 // Named as no variable is, unless quoted so.
                 val over = replaced(term) { part ->
                     if (!isAggregate(part)) null else Expression.Variable("#over${results.size + 1}").also {
                         results[it.name] = unshared { expression(part, select.scope) }
-                        if (integerMade(part)) integerStandIns += it.name
+                        if (integerMade(part)) integerStandIns += it.name else integerStandIns -= it.name
                     }
                 }
-                // An integer's stand-in is one only in this term: not in another's, nor in a variable a statement quotes so.
-                try { expression(over, select.scope + items + results) } finally { integerStandIns -= results.keys }
+                // An integer's stand-in is one only in this term: not in another's, a probe's within it or around it, nor in a
+                // variable a statement quotes so.
+                try { expression(over, select.scope + items + results) } finally { integerStandIns.clear(); integerStandIns += was }
             }
         }
 
@@ -6953,6 +6955,7 @@ abstract class SqlCypherCompiler(
                     val items = named.filterKeys { it in variablesIn(term) }.mapValues { (_, item) -> aggregating(item) { expression(item, select.scope) } }
                     val columns = mutableListOf<String>()
                     val results = mutableMapOf<String, Value>()
+                    val was = integerStandIns.toSet()
                     // Named as no variable is, unless quoted so; read as a column no alias the compiler gives is named as.
                     val over = replaced(term) { part ->
                         if (!isAggregate(part)) null else Expression.Variable("#over${results.size + 1}").also { variable ->
@@ -6964,11 +6967,11 @@ abstract class SqlCypherCompiler(
                                 is Value.Entities -> value.copy(ids = column, gathered = value.gathered?.let { column }).also { columns += column }
                                 else -> value
                             }
-                            if (integerMade(part)) integerStandIns += variable.name
+                            if (integerMade(part)) integerStandIns += variable.name else integerStandIns -= variable.name
                         }
                     }
                     // As [bindsOverAggregates] reads an integer's stand-in: `count(*) % 2` reads no aggregate in a float's subquery.
-                    val sql = try { unshared { json(expression(over, select.scope + items + results)).sql } } finally { integerStandIns -= results.keys }
+                    val sql = try { unshared { json(expression(over, select.scope + items + results)).sql } } finally { integerStandIns.clear(); integerStandIns += was }
                     read = columns.any { readInSubquery(sql, it) }
                 }
             }
