@@ -458,7 +458,7 @@ class OracleGregorianCalendarTest {
 
     @Test
     fun `a text written in the statement before 1600 is read in its year of the cycle as it compiles`() {
-        // -44: 5156 years lifted, the 356th of a cycle, 12 cycles: 2356, and 6 cycles of 146,097 days before it.
+        // -44: lifted by YEARS_BELOW, the 356th year of a cycle: 2356, and 6 cycles of 146,097 days before it.
         val sql = oracle("RETURN toString(date('-0044-03-15') + duration('P1D'))")
         assertTrue("TO_TIMESTAMP('2356-03-15', 'SYYYY-MM-DD')" in sql && "(-6 + " in sql, sql)
         assertFalse("g_era(" in sql, sql)

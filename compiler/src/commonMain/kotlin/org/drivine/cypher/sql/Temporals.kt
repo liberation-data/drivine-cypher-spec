@@ -250,7 +250,8 @@ class Temporals(
         val written = if (kind == Temporal.DATE) text else "CASE WHEN ${sql.present(t)} THEN $text END"
         // A year past four digits, which a store whose timestamp holds it writes wrong (Postgres's `####`, SQLite's year
         // unsigned), fails by name, as no SQL store works such a year out yet (#263, #264). Oracle's timestamp holds none, so
-        // it fails there as the year is worked out, before its text is written.
+        // it fails there as the year is worked out, before its text is written; but one Oracle moved into 2000 to 2399, whose
+        // year is a number, is tested by name (#779).
         val refusing = refuse
         val long = sql.longYear(t)
         if (refusing == null || long == null || kind == Temporal.LOCAL_TIME || kind == Temporal.TIME) written

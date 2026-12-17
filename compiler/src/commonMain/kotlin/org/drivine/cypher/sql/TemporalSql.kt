@@ -232,7 +232,7 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     /**
      * Whether the timestamp [timestamp] is of a year the store's text can't write, a SQL condition: such a moment fails by name
      * where its text is written (#263). Null where the store's timestamp holds no such year, as Oracle's, which fails as the
-     * year is worked out.
+     * year is worked out: but Oracle's of a moment moved into 2000 to 2399 (#779) is a year of numbers, tested so.
      */
     open fun longYear(timestamp: String): String? = null
 
@@ -257,9 +257,11 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
      */
     open fun durationOfFields(fields: Map<String, String>): String? = null
 
-    /** The year of [timestamp], a number, as Cypher numbers it: see [numbersBcFromOne]. */
-    open fun year(timestamp: String): String =
-        if (!numbersBcFromOne) extract("YEAR", timestamp) else shared(listOf(extract("YEAR", timestamp))) { (y) -> "($y + CASE WHEN $y < 0 THEN 1 ELSE 0 END)" }
+    /**
+     * The year of [timestamp], a number, as Cypher numbers it: the store's own, where it numbers years so. A store that
+     * [numbersBcFromOne] gives its own (Postgres's, Oracle's).
+     */
+    open fun year(timestamp: String): String = extract("YEAR", timestamp)
 
     /**
      * The year of the ISO 8601 text [text] of [kind], a date or a moment, a number, read off the text: the digits before
@@ -268,12 +270,8 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
      */
     open fun textYear(text: String, kind: Temporal): String? = null
 
-    /** The year of the ISO week of [timestamp], a number, as Cypher numbers a year: `to_char` writes one BC unsigned. */
-    open fun weekYear(timestamp: String): String {
-        fun week(t: String) = number("$toChar($t, 'IYYY')")
-        return if (!numbersBcFromOne) week(timestamp)
-        else shared(listOf(timestamp)) { (t) -> "CASE WHEN ${extract("YEAR", t)} < 0 THEN 1 - ${week(t)} ELSE ${week(t)} END" }
-    }
+    /** The year of the ISO week of [timestamp], a number, as Cypher numbers a year: a store that [numbersBcFromOne] gives its own. */
+    open fun weekYear(timestamp: String): String = number("$toChar($timestamp, 'IYYY')")
 
     /**
      * The date of [timestamp] as ISO 8601 writes it, `2024-03-15`, followed by the `to_char` pattern [then]: its year as
