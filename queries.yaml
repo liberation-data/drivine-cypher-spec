@@ -8965,6 +8965,17 @@ cases:
         cypher: "CALL () { UNWIND range(1, 20) AS i RETURN randomUUID() AS u ORDER BY u + toString(i) } WITH collect(u) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
         rows: [true]
         only: [neo4j, sql]
+      - note: "Sorted by a term written as the item, it is sorted by the item, as Neo4j sorts by it: the SQL stores made the value again in the term (#796)."
+        cypher: "CALL () { UNWIND range(1, 20) AS i RETURN randomUUID() AS u ORDER BY randomUUID() } WITH collect(u) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
+        rows: [true]
+        only: [neo4j, sql]
+      - cypher: "CALL () { UNWIND range(1, 20) AS i RETURN [x IN [1] | randomUUID()] AS us ORDER BY [x IN [1] | randomUUID()] } WITH collect(us[0]) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
+        rows: [true]
+        only: [neo4j, sql]
+      - note: "Sorted by a term written in part as the item, it is sorted by the item there too: every UUID is 36 characters, so the rows sorted by u + 'x' come sorted by u. The SQL stores made the value again in the term (#801)."
+        cypher: "CALL () { UNWIND range(1, 20) AS i RETURN randomUUID() AS u ORDER BY randomUUID() + 'x' } WITH collect(u) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
+        rows: [true]
+        only: [neo4j, sql]
       - note: "rand() is a float from 0 to 1, never 1, made anew for each row: of 2,000 rows, 2,000 values."
         cypher: "UNWIND range(1, 2000) AS i WITH rand() AS r WITH collect(r) AS rs RETURN all(r IN rs WHERE r >= 0.0 AND r < 1.0)"
         rows: [true]
@@ -10762,6 +10773,32 @@ cases:
         cypher: "UNWIND $rows AS x RETURN x.a"
         parameters: {rows: [{a: 1}, null, {a: [2]}]}
         rows: [1, null, [2]]
+
+  - name: "ORDER BY a name an alias reuses"
+    description: "An ORDER BY of a bare name that a projection's alias reuses sorts by the alias, as Neo4j sorts, where another item holds the variable of that name before it: the SQL stores sorted by that item (liberation-data/drivine-cypher-spec#638). A term that is an item's expression reads that item, as before."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y RETURN x AS y, y AS f ORDER BY y"
+        rows: [["1", 2], ["2", 1]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y RETURN y AS f, x AS y ORDER BY y DESC"
+        rows: [[1, "2"], [2, "1"]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y WITH x AS y, y AS f ORDER BY y LIMIT 1 RETURN y, f"
+        rows: [["1", 2]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y RETURN DISTINCT x AS y, y AS f ORDER BY y"
+        rows: [["1", 2], ["2", 1]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y RETURN x AS y, y AS f, count(*) AS c ORDER BY y"
+        rows: [["1", 2, 1], ["2", 1, 1]]
+      - note: "A term that is an item's expression reads that item, which sees the variable before the alias."
+        only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y RETURN x AS y, toFloat(y) AS f ORDER BY toFloat(y)"
+        rows: [["2", 1.0], ["1", 2.0]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y RETURN x AS y ORDER BY toFloat(y)"
+        rows: ["1", "2"]
 
   - name: "Ordered by a number the statement makes"
     description: "A value the statement makes a number, or null, orders as numbers order, not as their text, nulls last ascending and first descending, as any value does: a CASE of numbers, a function that gives a float, arithmetic of numbers of known kinds. Postgres sorts one by the number alone, with no rank of its kind (#379)."
