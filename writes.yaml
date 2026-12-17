@@ -27,6 +27,14 @@ cases:
       - cypher: "MATCH (n:CyWrite) RETURN properties(n)"
         rows: [{name: "Ada", age: 36}]
 
+  - name: "A float worked out and written"
+    description: "A float worked out of stored properties is a double's, as written and as read back: 0.1 * 3 is 0.30000000000000004 (#793)."
+    steps:
+      - cypher: "CREATE (n:CyWrite {f: 0.1, g: 3, h: 0.2}) SET n.p = n.f * n.g, n.q = n.f + n.h RETURN [n.p, n.q]"
+        rows: [[0.30000000000000004, 0.30000000000000004]]
+      - cypher: "MATCH (n:CyWrite) RETURN [n.p = 0.30000000000000004, toString(n.q), n.f * n.g = n.p, n.g * n.g]"
+        rows: [[true, "0.30000000000000004", true, 9]]
+
   - name: "coalesce() of one argument in a write"
     description: "coalesce() of one argument sets and returns that argument, null where it is null."
     steps:

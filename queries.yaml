@@ -4933,9 +4933,9 @@ cases:
       - cypher: "MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY EXISTS { (q) ((a)-->(b))+ () }, q.name RETURN q.name"
         only: [neo4j, sql]
         rows: ["Hugo", "Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads the WITH's grouping key here by the expression it groups by, p, where the SQL stores don't yet, and refuse it."
+      - note: "Neo4j reads the WITH's grouping key here by the expression it groups by, p, and so do the SQL stores, which refused it (#803)."
         cypher: "MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY p.name IS NOT NULL, q.name RETURN q.name"
-        only: [neo4j]
+        only: [neo4j, sql]
         rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY EXISTS { MATCH (q) ((p)-->(b))+ () RETURN q AS x1 }, q.name RETURN q.name"
         only: [neo4j, sql]
@@ -5598,9 +5598,9 @@ cases:
       - cypher: "MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { (q) ((a)-->(b))+ () }, q.name RETURN q.name"
         only: [neo4j, sql]
         rows: ["Hugo", "Carrie", "Keanu", "Laurence"]
-      - note: "Neo4j reads the WITH's grouping key here by the expression it groups by, p, where the SQL stores don't yet, and refuse it."
+      - note: "Neo4j reads the WITH's grouping key here by the expression it groups by, p, and so do the SQL stores, which refused it (#803)."
         cypher: "MATCH (p:Person) WITH DISTINCT p AS q ORDER BY p.name IS NOT NULL, q.name RETURN q.name"
-        only: [neo4j]
+        only: [neo4j, sql]
         rows: ["Carrie", "Hugo", "Keanu", "Laurence"]
       - cypher: "MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { MATCH (q) ((p)-->(b))+ () RETURN q AS x1 }, q.name RETURN q.name"
         only: [neo4j, sql]
@@ -7482,6 +7482,17 @@ cases:
         rows: [["CARRIE", 2], ["KEANU", 3], ["LAURENCE", 1]]
       - cypher: "MATCH (p:Person)-[:ACTED_IN]->(m) RETURN p.name AS n, count(*) AS c ORDER BY p.name + toString(count(*))"
         rows: [["Carrie", 2], ["Keanu", 3], ["Laurence", 1]]
+      - note: "A term that reads a key as written, with no aggregate, reads the key too: Oracle and SQLite refused it, p is not defined, where Neo4j and Postgres answer (#803)."
+        cypher: "MATCH (p:Person)-[:ACTED_IN]->(m) RETURN p.name AS n, count(*) AS c ORDER BY 'x' + p.name DESC"
+        rows: [["Laurence", 1], ["Keanu", 3], ["Carrie", 2]]
+        only: [neo4j, sql]
+      - cypher: "MATCH (p:Person)-[:ACTED_IN]->(m) RETURN DISTINCT p.name AS n ORDER BY p.name + 'x' DESC"
+        rows: ["Laurence", "Keanu", "Carrie"]
+        only: [neo4j, sql]
+      - note: "Beside an item made anew, the rows come sorted by u + n, so the UUIDs gathered in their order with the names are in order too (#803)."
+        cypher: "CALL () { MATCH (p:Person) RETURN randomUUID() AS u, p.name AS n, count(*) AS c ORDER BY u + p.name } WITH collect(u + n) AS ks RETURN all(k IN range(1, size(ks) - 1) WHERE ks[k - 1] <= ks[k])"
+        rows: [true]
+        only: [neo4j, sql]
       - cypher: "MATCH (p:Person)-[:ACTED_IN]->(m) RETURN p, count(*) AS c ORDER BY p.name + toString(count(*))"
         rows: [[{name: "Carrie", born: 1967}, 2], [{name: "Keanu", born: 1964}, 3], [{name: "Laurence", born: 1961}, 1]]
       - cypher: "MATCH (p:Person)-[:ACTED_IN]->(m) WITH p, count(*) AS c ORDER BY p.born + count(*) RETURN p.name, c"
@@ -8464,25 +8475,95 @@ cases:
     steps:
       - cypher: "RETURN [4.0 / 2, 1.0 / 3, 1.5 - 0.2, 7 / 2.0, 2.0 * 3, 1.0 / 3 * 3, 1e10 * 1e10]"
         rows: [[2.0, 0.3333333333333333, 1.3, 3.5, 6.0, 1.0, 1.0e+20]]
-      - note: "Postgres works a float out in exact decimal, not a double (drivine4j#188): 0.1 + 0.2 is 0.3 there."
-        cypher: "RETURN [0.1 + 0.2, 0.1 * 3]"
-        except: [postgres]
+      - cypher: "RETURN [0.1 + 0.2, 0.1 * 3]"
         rows: [[0.30000000000000004, 0.30000000000000004]]
       - cypher: "RETURN [toString(4.0 / 2), toString(1.5 - 0.2), toString(7 / 2.0), toString(10.0 / 4)]"
         rows: [["2.0", "1.3", "3.5", "2.5"]]
-      - note: "Postgres works a float out in exact decimal, not a double (drivine4j#188), written without trailing zeros: 1.0 / 3 has twenty digits there, and 0.1 + 0.2 is 0.3."
-        cypher: "RETURN [toString(1.0 / 3), toString(0.1 + 0.2), toString(1.0 / 3 * 3)]"
-        except: [postgres]
+      - cypher: "RETURN [toString(1.0 / 3), toString(0.1 + 0.2), toString(1.0 / 3 * 3)]"
         rows: [["0.3333333333333333", "0.30000000000000004", "1.0"]]
       - note: "sqrt() and ^ work in doubles too, with a double's digits."
         cypher: "RETURN [sqrt(2), sqrt(2.0), 10 ^ -1, toString(sqrt(2))]"
         rows: [[1.4142135623730951, 1.4142135623730951, 0.1, "1.4142135623730951"]]
-      - note: "Postgres works ^ out in decimal, not a double (drivine4j#188): 2 ^ 0.5 is 1.414213562373095 there."
-        cypher: "RETURN [2 ^ 0.5, 2.0 ^ 0.5]"
-        except: [postgres]
+      - cypher: "RETURN [2 ^ 0.5, 2.0 ^ 0.5]"
         rows: [[1.4142135623730951, 1.4142135623730951]]
       - cypher: "MATCH (m:Movie) RETURN [toString(avg(m.released)), toString(sum(m.released * 1.5))]"
         rows: [["1999.0", "8995.5"]]
+
+  - name: "Float arithmetic as the statement runs"
+    description: "A float worked out of values the statement reads, is given or unwinds is a double's too, and so is what compares with it, sorts it, sums it or writes it as text; an integer's stays exact (#793)."
+    steps:
+      - cypher: "RETURN [0.3 - 0.1, 0.1 * 0.1, toFloat(3) * 0.1, 0.1 * 3 = 0.30000000000000004, 2 ^ 3, 1.5 * 2, 7 * 3]"
+        rows: [[0.19999999999999998, 0.010000000000000002, 0.30000000000000004, true, 8.0, 3.0, 21]]
+      - cypher: "RETURN [$a * $b, $a + $c, $a * $b = 0.30000000000000004, $b * $b]"
+        parameters: {a: 0.1, b: 3, c: 0.2}
+        rows: [[0.30000000000000004, 0.30000000000000004, true, 9]]
+      - cypher: "UNWIND [0.1, 0.2] AS x RETURN [x + x * 2, x * 3 - x]"
+        rows: [[0.30000000000000004, 0.20000000000000004], [0.6000000000000001, 0.4000000000000001]]
+      - cypher: "UNWIND range(1, 3) AS x RETURN collect(x * 0.1)"
+        rows: [[0.1, 0.2, 0.30000000000000004]]
+      - note: "A sum of floats is a double's, and of integers exact."
+        cypher: "UNWIND [0.1, 0.2] AS x RETURN sum(x)"
+        rows: [0.30000000000000004]
+      - note: "SQLite's sum() is compensated, so it is 3.8 (#806)."
+        except: [sqlite]
+        cypher: "UNWIND [1, 2.5, 0.1, 0.2] AS x RETURN sum(x)"
+        rows: [3.8000000000000003]
+      - cypher: "UNWIND [1, 2] AS x RETURN sum(x)"
+        rows: [3]
+      - note: "A sum of a number written or given is of each row's."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1, 2, 3] AS x RETURN [sum(0.5), sum(1), sum($p)]"
+        parameters: {p: 0.25}
+        rows: [[1.5, 3, 0.75]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [] AS x RETURN sum(0.5)"
+        rows: [0]
+      - note: "Arithmetic of a float over an aggregate is a double's too, and of integers exact."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1, 2, 3] AS x RETURN [count(*) * 0.1, count(*) % 0.5, sum(0.5) % 0.3, sum(x * 0.1) * 3, count(*) % 2, count(*) % 2 + 1]"
+        rows: [[0.30000000000000004, 0.0, 5.551115123125783e-17, 1.8000000000000003, 1, 2]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1, 2, 3, 4] AS x WITH x % 2 AS k, count(*) AS c WHERE c % 0.7 > 0.5 RETURN k, c ORDER BY k"
+        rows: [[0, 2], [1, 2]]
+      - cypher: "UNWIND [0.1, 0.2] AS x WITH sum(x) AS s RETURN [s = 0.30000000000000004, s = 0.3]"
+        rows: [[true, false]]
+      - cypher: "UNWIND [0.1, 0.2, 0.3] AS x WITH x * 3 AS y RETURN y ORDER BY y"
+        rows: [0.30000000000000004, 0.6000000000000001, 0.8999999999999999]
+      - cypher: "UNWIND [1, 2, 3] AS x WITH x * 0.1 AS y WHERE y = 0.30000000000000004 RETURN y"
+        rows: [0.30000000000000004]
+      - cypher: "UNWIND [0.1, 0.30000000000000004] AS x RETURN DISTINCT x * 1.0 = 0.1 * 3 AS e, count(*) AS c ORDER BY e"
+        rows: [[false, 1], [true, 1]]
+      - cypher: "UNWIND [0.1] AS x RETURN [toString(x * 3), toString(x * 3 + 1), x * 3 < 0.3, x * 3 > 0.3]"
+        rows: [["0.30000000000000004", "1.3", false, true]]
+      - cypher: "RETURN [0.1 + 0.2 + 0.3, 0.3 + 0.2 + 0.1, 1e16 + 1.0, 1e16 + 2.0]"
+        rows: [[0.6000000000000001, 0.6, 1.0e+16, 1.0000000000000002e+16]]
+      - note: "An integer past 2^53 with a float is the double nearest it."
+        cypher: "UNWIND [9007199254740993] AS x RETURN [x * 1.0, x + 0.0, x - 1.5]"
+        rows: [[9007199254740992.0, 9007199254740992.0, 9007199254740990.0]]
+      - note: "toFloat() of an integer past 2^53 is the double nearest it too, so equal to the integer worked out with a float."
+        cypher: "UNWIND [9007199254740993] AS x RETURN [toFloat(x), toFloat(-x), toFloat(x) = x * 1.0]"
+        rows: [[9007199254740992.0, -9007199254740992.0, true]]
+      - note: "Past a double's range, an infinity, and within its least, 0.0, as Java gives them."
+        cypher: "UNWIND [1e308] AS x RETURN [x * 10, x + x, -x - x, x / 1e-10]"
+        rows: [[{$float: Infinity}, {$float: Infinity}, {$float: -Infinity}, {$float: Infinity}]]
+      - cypher: "UNWIND [1e-200] AS x RETURN [x * x, x / 1e200]"
+        rows: [[0.0, 0.0]]
+      - note: "A remainder of a float smaller than its divisor is the float, however far apart they are."
+        cypher: "RETURN [1e-200 % 1e200, 1e-170 % 1e170, -1e-200 % 1e200]"
+        rows: [[1.0e-200, 1.0e-170, -1.0e-200]]
+      - cypher: "UNWIND [1e-300] AS x RETURN x % 1e30"
+        rows: [1.0e-300]
+      - note: "A sum of the least doubles is each as it is."
+        only: [neo4j, sql]
+        cypher: "UNWIND [4.9E-324] AS x RETURN sum(x)"
+        rows: [4.9e-324]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1.5E-323] AS x RETURN sum(x)"
+        rows: [1.5e-323]
+      - note: "Oracle fails a power past a double's range, ORA-01426 (#805)."
+        except: [oracle]
+        cypher: "UNWIND [10.0] AS x RETURN [x ^ 400, x ^ -400, x ^ 0.5]"
+        rows: [[{$float: Infinity}, 0.0, 3.1622776601683795]]
 
   - name: "Remainder of floats"
     description: "% of two integers is an integer, and where either side is a float, a float, whole or not, as Java's % of doubles gives it: 64.0 % 8.0 is 0.0, not 0 (drivine4j#427)."
@@ -8502,10 +8583,14 @@ cases:
         only: [neo4j, sql]
         cypher: "WITH 9007199254740993 AS x UNWIND [10] AS y RETURN [9007199254740993 % 10, x % 10, x % y, -9007199254740993 % y]"
         rows: [[3, 3, 3, -3]]
-      - note: "A double's remainder, exact, as Java works it out. Postgres works a float out in exact decimal, not a double (drivine4j#188): 0.3 % 0.1 is 0.0 there."
-        only: [neo4j, oracle, sqlite]
-        cypher: "RETURN [1e300 % 7.0, 0.3 % 0.1, 1e17 % 3.0]"
-        rows: [[1.0, 0.09999999999999998, 1.0]]
+      - note: "A double's remainder, exact, as Java works it out, of the doubles themselves, not of the decimals written: 0.3 % 0.1 is 0.09999999999999998, not 0.0, and 1e20 % 0.1, whose quotient is past 2^53, 0.08487687421760604 (#793)."
+        only: [neo4j, sql]
+        cypher: "RETURN [1e300 % 7.0, 0.3 % 0.1, 1e17 % 3.0, 1e20 % 0.1, 1.0 % 0.1, 10 % 0.3]"
+        rows: [[1.0, 0.09999999999999998, 1.0, 0.08487687421760604, 0.09999999999999995, 0.10000000000000037]]
+      - note: "Worked out as the statement runs, a remainder's sign the number's taken."
+        only: [neo4j, sql]
+        cypher: "UNWIND [0.3, 1.1, 2.5, -1e20] AS x RETURN x % 0.1"
+        rows: [0.09999999999999998, 2.7755575615628914e-17, 0.09999999999999987, -0.08487687421760604]
       - note: "A float's remainder keeps the sign of the number taken, as Java's does: -7.5 % 2 is -1.5."
         only: [neo4j, sql]
         cypher: "UNWIND [-7.5] AS x RETURN [-7.5 % 2, x % 2.0, x % $d, x % -2]"
@@ -8579,6 +8664,10 @@ cases:
       - only: [neo4j, postgres, oracle]
         cypher: "UNWIND [9223372036854775807, 9223372036854775807, 1] AS x RETURN sum(DISTINCT x)"
         rows: [9.223372036854776e+18]
+      - note: "Two longs past a double's precision are two values a DISTINCT sum keeps, though they round to the same double (#793)."
+        only: [neo4j, postgres]
+        cypher: "UNWIND [9223372036854775807, 9223372036854775806] AS x RETURN sum(DISTINCT x)"
+        rows: [1.8446744073709552e+19]
       - note: "A sum that reaches a long's bounds, and no further, is still an integer."
         only: [neo4j, sql]
         cypher: "UNWIND [9223372036854775806, 1] AS x RETURN sum(x)"
@@ -8899,6 +8988,21 @@ cases:
       - note: Sorted by, it is sorted by the value given, not one made again.
         cypher: "UNWIND range(1, 20) AS i WITH randomUUID() AS u ORDER BY u WITH collect(u) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
         rows: [true]
+      - note: "Returned and sorted by a term that reads it beside what is no item, it is sorted by the value each row is given too. The SQL stores made it again in the term, and sorted the rows by values none was given (#776)."
+        cypher: "CALL () { UNWIND range(1, 20) AS i RETURN randomUUID() AS u ORDER BY u + toString(i) } WITH collect(u) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
+        rows: [true]
+        only: [neo4j, sql]
+      - note: "Sorted by a term written as the item, it is sorted by the item, as Neo4j sorts by it: the SQL stores made the value again in the term (#796)."
+        cypher: "CALL () { UNWIND range(1, 20) AS i RETURN randomUUID() AS u ORDER BY randomUUID() } WITH collect(u) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
+        rows: [true]
+        only: [neo4j, sql]
+      - cypher: "CALL () { UNWIND range(1, 20) AS i RETURN [x IN [1] | randomUUID()] AS us ORDER BY [x IN [1] | randomUUID()] } WITH collect(us[0]) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
+        rows: [true]
+        only: [neo4j, sql]
+      - note: "Sorted by a term written in part as the item, it is sorted by the item there too: every UUID is 36 characters, so the rows sorted by u + 'x' come sorted by u. The SQL stores made the value again in the term (#801)."
+        cypher: "CALL () { UNWIND range(1, 20) AS i RETURN randomUUID() AS u ORDER BY randomUUID() + 'x' } WITH collect(u) AS us RETURN all(k IN range(1, size(us) - 1) WHERE us[k - 1] <= us[k])"
+        rows: [true]
+        only: [neo4j, sql]
       - note: "rand() is a float from 0 to 1, never 1, made anew for each row: of 2,000 rows, 2,000 values."
         cypher: "UNWIND range(1, 2000) AS i WITH rand() AS r WITH collect(r) AS rs RETURN all(r IN rs WHERE r >= 0.0 AND r < 1.0)"
         rows: [true]
@@ -8909,6 +9013,9 @@ cases:
         rows: [[true, true, 0.0], [true, true, 0.0], [true, true, 0.0]]
       - cypher: "UNWIND range(1, 20) AS i WITH rand() AS r ORDER BY r WITH collect(r) AS rs RETURN all(k IN range(1, size(rs) - 1) WHERE rs[k - 1] <= rs[k])"
         rows: [true]
+      - cypher: "CALL () { UNWIND range(1, 20) AS i RETURN rand() AS r ORDER BY r + i * 0 } WITH collect(r) AS rs RETURN all(k IN range(1, size(rs) - 1) WHERE rs[k - 1] <= rs[k])"
+        rows: [true]
+        only: [neo4j, sql]
       - cypher: "UNWIND range(1, 50) AS i WITH rand() = rand() AS same WITH collect(same) AS sames RETURN any(s IN sames WHERE NOT s)"
         rows: [true]
       - note: "Made again for each item of a comprehension, in its WHERE and in what it gives, of a quantifier and of a reduce, for each row: not once for all the items, which would keep every item or none."
@@ -8925,6 +9032,17 @@ cases:
         rows: [2]
       - cypher: "UNWIND range(1, 200) AS i WITH i WHERE rand() < 0.5 WITH count(*) AS n RETURN n > 0 AND n < 200"
         rows: [true]
+      - note: "Made again for each row in a COUNT { … } or an EXISTS { … } that reads nothing of the row: the SQL stores worked such a subquery out once, and gave every row the same answer (#797). That all 30 counts of 20 items, each kept with chance one half, are equal has a chance below 1e-22, and that all 60 truths are, below 1e-17."
+        cypher: "UNWIND range(1, 30) AS i WITH COUNT { UNWIND range(1, 20) AS z WITH z WHERE rand() < 0.5 RETURN z } AS c RETURN count(DISTINCT c) > 1"
+        rows: [true]
+        only: [neo4j, sql]
+      - cypher: "UNWIND range(1, 60) AS i WITH EXISTS { UNWIND [1] AS z WITH z WHERE rand() < 0.5 RETURN z } AS b RETURN count(DISTINCT b)"
+        rows: [2]
+        only: [neo4j, sql]
+      - note: "The same in a reduce's step (#797). Each t is a count of 60 items kept with chance one half, whose likeliest value has chance under 0.11, so that all 30 are equal has a chance below 1e-27."
+        cypher: "UNWIND range(1, 30) AS n WITH reduce(s = 0, i IN range(1, 3) | s + COUNT { UNWIND range(1, 20) AS z WITH z WHERE rand() < 0.5 RETURN z }) AS t RETURN count(DISTINCT t) > 1"
+        rows: [true]
+        only: [neo4j, sql]
       - note: "An aggregate whose argument calls rand() or randomUUID(), at any depth but a subquery's, a pattern comprehension's, a pattern's or EXISTS { … }'s, fails, as in Neo4j: it is made first in a WITH, as above."
         cypher: "UNWIND range(1, 3) AS i RETURN collect(rand())"
         error: true
@@ -10693,3 +10811,67 @@ cases:
         cypher: "UNWIND $rows AS x RETURN x.a"
         parameters: {rows: [{a: 1}, null, {a: [2]}]}
         rows: [1, null, [2]]
+
+  - name: "ORDER BY a name an alias reuses"
+    description: "An ORDER BY of a bare name that a projection's alias reuses sorts by the alias, as Neo4j sorts, where another item holds the variable of that name before it: the SQL stores sorted by that item (liberation-data/drivine-cypher-spec#638). A term that is an item's expression reads that item, as before."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y RETURN x AS y, y AS f ORDER BY y"
+        rows: [["1", 2], ["2", 1]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y RETURN y AS f, x AS y ORDER BY y DESC"
+        rows: [[1, "2"], [2, "1"]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y WITH x AS y, y AS f ORDER BY y LIMIT 1 RETURN y, f"
+        rows: [["1", 2]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y RETURN DISTINCT x AS y, y AS f ORDER BY y"
+        rows: [["1", 2], ["2", 1]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y RETURN x AS y, y AS f, count(*) AS c ORDER BY y"
+        rows: [["1", 2, 1], ["2", 1, 1]]
+      - note: "A term that is an item's expression reads that item, which sees the variable before the alias."
+        only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y RETURN x AS y, toFloat(y) AS f ORDER BY toFloat(y)"
+        rows: [["2", 1.0], ["1", 2.0]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [['2', 1], ['1', 2]] AS p WITH p[0] AS x, p[1] AS y RETURN x AS y ORDER BY toFloat(y)"
+        rows: ["1", "2"]
+
+  - name: "Ordered by a number the statement makes"
+    description: "A value the statement makes a number, or null, orders as numbers order, not as their text, nulls last ascending and first descending, as any value does: a CASE of numbers, a function that gives a float, arithmetic of numbers of known kinds. Postgres sorts one by the number alone, with no rank of its kind (#379)."
+    steps:
+      - cypher: "UNWIND [3, 10, 9, -2, 2.5] AS x RETURN x ORDER BY toFloat(x)"
+        rows: [-2, 2.5, 3, 9, 10]
+      - cypher: "UNWIND [3, 10, 9, -2, 2.5] AS x RETURN x ORDER BY toFloat(x) DESC"
+        rows: [10, 9, 3, 2.5, -2]
+      - cypher: "UNWIND [3, null, 10, -2] AS x RETURN x ORDER BY toFloat(x)"
+        rows: [-2, 3, 10, null]
+      - cypher: "UNWIND [3, null, 10, -2] AS x RETURN x ORDER BY toFloat(x) DESC"
+        rows: [null, 10, 3, -2]
+      - note: "A CASE with no ELSE is null where no WHEN holds."
+        cypher: "UNWIND [1, 2, 3, 4] AS x RETURN x ORDER BY CASE WHEN x % 2 = 0 THEN x END, x"
+        rows: [2, 4, 1, 3]
+      - cypher: "UNWIND [1, 2, 3, 4] AS x RETURN x ORDER BY CASE WHEN x % 2 = 0 THEN x END DESC, x"
+        rows: [1, 3, 4, 2]
+      - note: "Integers past 2^53 keep their order."
+        cypher: "UNWIND [9007199254740993, 9007199254740992, -9007199254740993] AS x RETURN x ORDER BY x + 0"
+        rows: [-9007199254740993, 9007199254740992, 9007199254740993]
+      - cypher: "MATCH (p:Person) RETURN p.name ORDER BY CASE WHEN p.born > 1962 THEN 1 WHEN p.born <= 1962 THEN 0 END, p.name"
+        rows: ["Laurence", "Carrie", "Keanu", "Hugo"]
+      - cypher: "MATCH (p:Person) RETURN p.name ORDER BY CASE WHEN p.born > 1962 THEN 1 WHEN p.born <= 1962 THEN 0 END DESC, p.name"
+        rows: ["Hugo", "Carrie", "Keanu", "Laurence"]
+      - cypher: "MATCH (p:Person) RETURN p.name ORDER BY toFloat(p.born)"
+        rows: ["Laurence", "Keanu", "Carrie", "Hugo"]
+      - cypher: "MATCH (p:Person) RETURN p.name ORDER BY toFloat(p.born) DESC"
+        rows: ["Hugo", "Carrie", "Keanu", "Laurence"]
+      - note: "NaN orders after every other number."
+        cypher: "UNWIND [1.0, -1.0, 2.0] AS x RETURN x ORDER BY CASE WHEN x > 1.5 THEN 0.0 / 0.0 ELSE x END"
+        rows: [-1.0, 1.0, 2.0]
+      - cypher: "UNWIND [1.0, -1.0, 2.0] AS x RETURN x ORDER BY CASE WHEN x > 1.5 THEN 0.0 / 0.0 ELSE x END DESC"
+        rows: [2.0, 1.0, -1.0]
+      - note: "Negative infinity orders before every other number, infinity after them, and NaN after that."
+        cypher: "UNWIND [1.0, 2.0, 3.0, 4.0, 5.0] AS x RETURN x ORDER BY CASE x WHEN 2.0 THEN 1.0 / 0.0 WHEN 3.0 THEN -1.0 / 0.0 WHEN 4.0 THEN 0.0 / 0.0 ELSE -x END"
+        rows: [3.0, 5.0, 1.0, 2.0, 4.0]
+      - cypher: "UNWIND [1.0, 2.0, 3.0, 4.0, 5.0] AS x RETURN x ORDER BY CASE x WHEN 2.0 THEN 1.0 / 0.0 WHEN 3.0 THEN -1.0 / 0.0 WHEN 4.0 THEN 0.0 / 0.0 ELSE -x END DESC"
+        rows: [4.0, 2.0, 1.0, 5.0, 3.0]

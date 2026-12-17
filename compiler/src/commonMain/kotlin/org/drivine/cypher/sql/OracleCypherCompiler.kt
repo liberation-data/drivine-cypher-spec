@@ -2455,7 +2455,7 @@ class OracleCypherCompiler(
      * written. Integers are summed as `NUMBER`s, exactly, and as doubles where their sum is past a long's range: see
      * [passesLong].
      */
-    override fun sum(json: String, distinct: String): String {
+    override fun sum(json: String, distinct: String, rows: Boolean): String {
         fun summed(type: String) = "JSON_VALUE($json, '\$?(@.type() != \"string\")' RETURNING $type)"
         val fraction = "@.string() has substring \".\" || @.string() has substring \"E-\""
         val float = "MAX(JSON_VALUE($json, '\$?(@.type() == \"double\" || (@.type() == \"number\" && ($fraction)))')) IS NOT NULL"
@@ -2501,7 +2501,7 @@ class OracleCypherCompiler(
      * statement out as it plans, as Java does (`1.0 / 0`), and fails on `pi() / 0`: the divisor of the first comes here a float
      * ([foldsWrittenDivisor], drivine4j#686). A divisor written as any other number isn't tested.
      */
-    override fun arithmetic(a: String, b: String, operator: String): String {
+    override fun arithmetic(a: String, b: String, operator: String, integers: Boolean): String {
         val result = "CASE WHEN ${kind(a)} = 'double' OR ${kind(b)} = 'double' " +
             "THEN JSON_SCALAR(${binaryDouble(a)} $operator ${binaryDouble(b)}) " +
             "ELSE JSON_SCALAR(${number(a)} $operator ${number(b)}) END"
@@ -2529,7 +2529,7 @@ class OracleCypherCompiler(
      * makes as texts ([MadeText]) are only put together as texts, or null where either is null: a sum read as a number or a
      * list too, over `toString()` of aggregates of a moved moment, took Oracle over a minute to plan (drivine-cypher-spec#519).
      */
-    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean) = if (listOf(given.first, given.second).all { it is String || it === MadeText }) {
+    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean, integers: Boolean) = if (listOf(given.first, given.second).all { it is String || it === MadeText }) {
         direct(direct("CASE WHEN ${typeOf(a)} = 'string' AND ${typeOf(b)} = 'string' THEN ${textSum(a, b, given)} END", a), b)
     } else direct(direct(
         "CASE WHEN ${typeOf(a)} = 'number' AND ${typeOf(b)} = 'number' THEN ${arithmetic(a, b, "+")} " +
@@ -2817,14 +2817,14 @@ class OracleCypherCompiler(
      * A number the statement writes ([writtenNumber]) is finite and of a kind known here, so it isn't tested for what it is not,
      * and `%` of two integers written, the divisor not zero, is `MOD`'s alone, as before.
      */
-    override fun remainder(a: String, b: String): String {
+    override fun remainder(a: String, b: String, integers: Boolean): String {
         val (left, right) = writtenNumber(a) to writtenNumber(b)
         // By an integer zero written: `NUMBER`'s division by zero, which fails as `1 / 0` does, where `MOD` would give the number
         // taken. A null taken % by zero is null.
         if (right == WrittenNumber.ZERO) return byZero(a, b)
         val floats = left == WrittenNumber.FLOAT || right == WrittenNumber.FLOAT
         val byFloatZero = right != WrittenNumber.INTEGER
-        if (left != null && right != null) return if (floats) "JSON_SCALAR(${floatRemainder(writtenDouble(a), writtenDouble(b), byFloatZero)})" else super.remainder(a, b)
+        if (left != null && right != null) return if (floats) "JSON_SCALAR(${floatRemainder(writtenDouble(a), writtenDouble(b), byFloatZero)})" else super.remainder(a, b, integers)
         val (dividend, divisor) = mayBeNonFinite(a) to mayBeNonFinite(b)
         return shared(a, b) { (x, y) ->
             fun double(json: String) = "JSON_VALUE($json, '\$' RETURNING BINARY_DOUBLE)"
@@ -2845,7 +2845,7 @@ class OracleCypherCompiler(
             ).joinToString(" AND ")
             val doubles = (if (left == null) binaryDouble(x) else writtenDouble(a)) to (if (right == null) binaryDouble(y) else writtenDouble(b))
             val float = "WHEN $tests THEN JSON_SCALAR(${floatRemainder(doubles.first, doubles.second, byFloatZero)}) "
-            "CASE $zero$nonFinite$infinite${float}ELSE ${super.remainder(x, y)} END"
+            "CASE $zero$nonFinite$infinite${float}ELSE ${super.remainder(x, y, integers)} END"
         }
     }
 

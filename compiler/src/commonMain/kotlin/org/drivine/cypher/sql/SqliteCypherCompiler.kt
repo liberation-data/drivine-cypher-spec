@@ -402,10 +402,10 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * gives as null too, is NaN for zero, and else the infinity of the dividend's sign, as in Java (#408). By an integer zero it
      * fails ([byIntegerZero]), a float, NaN or an infinity too, as on Neo4j, where SQLite gives null (drivine4j#554).
      */
-    override fun arithmetic(a: String, b: String, operator: String): String {
-        if (!nonFinite) return super.arithmetic(a, b, operator)
+    override fun arithmetic(a: String, b: String, operator: String, integers: Boolean): String {
+        if (!nonFinite) return super.arithmetic(a, b, operator, integers)
         return shared(a, b) { (x, y) ->
-            val result = super.arithmetic(x, y, operator)
+            val result = super.arithmetic(x, y, operator, integers)
             val infinite = "(abs(${number(x)}) = $INFINITY OR abs(${number(y)}) = $INFINITY)" + if (operator == "/") " AND ${number(y)} <> 0" else ""
             val byZero = if (operator != "/") "" else "WHEN ${typeOf(x)} = 'number' AND ${number(y)} = 0 AND NOT ${integral(y)} THEN CASE WHEN ${number(x)} > 0 THEN json_quote($INFINITY) " +
                 "WHEN ${number(x)} < 0 THEN json_quote(-$INFINITY) ELSE $NAN_JSON END "
@@ -427,11 +427,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * infinity, or a number is taken by a float zero, as in Java, which SQLite gives as null (#408). By an integer zero it fails
      * ([byIntegerZero]), as on Neo4j (drivine4j#554).
      */
-    override fun remainder(a: String, b: String): String {
-        if (!nonFinite) return super.remainder(a, b)
+    override fun remainder(a: String, b: String, integers: Boolean): String {
+        if (!nonFinite) return super.remainder(a, b, integers)
         return shared(a, b) { (x, y) ->
             "CASE ${byIntegerZero(x, y)}WHEN ${typeOf(x)} = 'number' AND ${typeOf(y)} = 'number' AND (${isNaN(x)} OR ${isNaN(y)} OR abs(${number(x)}) = $INFINITY " +
-                "OR (${number(y)} = 0 AND NOT ${integral(y)})) THEN $NAN_JSON ELSE ${super.remainder(x, y)} END"
+                "OR (${number(y)} = 0 AND NOT ${integral(y)})) THEN $NAN_JSON ELSE ${super.remainder(x, y, integers)} END"
         }
     }
 
@@ -446,7 +446,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * statement is given NaN or an infinity, or may work one out, where a number of the group is NaN. SQLite's own `sum` passes
      * NaN by, and gives null for `∞ + -∞`, which `COALESCE` would make 0.
      */
-    override fun sum(json: String, distinct: String) = nanOfGroup(json, super.sum(json, distinct))
+    override fun sum(json: String, distinct: String, rows: Boolean) = nanOfGroup(json, super.sum(json, distinct, rows))
 
     /** NaN where [sum] is. */
     override fun avg(json: String, distinct: String) = nanOfGroup(json, super.avg(json, distinct))
@@ -551,7 +551,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * here, as Neo4j adds them, `[1] + null` and `null + [1]` (drivine-cypher-spec#472). Where each may be a map ([maps]), two
      * maps are put together first ([mapsAdded], #681).
      */
-    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean) =
+    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean, integers: Boolean) =
         if (!maps) listsNulled(a, b) else {
             val merged: (List<String>) -> String = { (x, y) -> "CASE WHEN ${mapOf(x)} AND ${mapOf(y)} THEN ${mapsAdded(x, y)} ELSE ${listsNulled(x, y)} END" }
             // Bound whatever their length, where values are bound at all, so the aggregate a map holds is worked out first, as any
