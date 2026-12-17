@@ -32,6 +32,14 @@ class OraclePowerInDoublesTest {
         "RETURN [10.0 ^ 400, 10 ^ 400, 1e308 ^ 2, 1.5 ^ 2000, 0.5 ^ 2000]" to emptyMap(),
         "UNWIND [10.0] AS x RETURN [x ^ 400 - x ^ 400, x ^ 400 * 0, toString(x ^ 400), x ^ 400 > 1e308]" to emptyMap(),
         "MATCH (n:A) RETURN n.x ^ n.y" to emptyMap(),
+        // Compared, sorted by, summed, chosen by a CASE, and in a list's items, a reduce's and a statement that writes.
+        "UNWIND [10.0] AS x WITH x WHERE x ^ 400 > 1e308 RETURN x" to emptyMap(),
+        "UNWIND [10.0, 2.0] AS x RETURN x ORDER BY x ^ 400" to emptyMap(),
+        "UNWIND [10.0] AS x RETURN sum(x ^ 400)" to emptyMap(),
+        "UNWIND [10.0] AS x RETURN CASE WHEN x > 0 THEN x ^ 400 END" to emptyMap(),
+        "UNWIND [10.0] AS x RETURN [y IN [x, 2.0] | y ^ 400]" to emptyMap(),
+        "UNWIND [10.0] AS x RETURN reduce(a = 1.0, y IN [x] | a * y ^ 400)" to emptyMap(),
+        "MATCH (n:A) SET n.p = n.x ^ n.y" to emptyMap(),
     )
 
     @Test
