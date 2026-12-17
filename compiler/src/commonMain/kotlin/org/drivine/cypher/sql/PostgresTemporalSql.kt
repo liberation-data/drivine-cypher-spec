@@ -138,6 +138,31 @@ class PostgresTemporalSql(
      */
     override fun quotient(dividend: String, divisor: String) = "ROUND($dividend, 20) / $divisor"
 
+    /** `float8`, which divides by zero failing, as `numeric` does: see [quotientOfDoubles]. */
+    override fun double(number: String) = "CAST($number AS double precision)"
+
+    override fun doubleOf(n: Long) = "CAST($n AS double precision)"
+
+    override fun truncDouble(double: String) = "trunc($double)"
+
+    /**
+     * As `bigint`, exactly, where a cast to `numeric` keeps 15 digits: one past a Long is the Long nearest it, where the cast
+     * fails; NaN, which the cast fails too, and which Postgres orders past every number, is 0, as Java's `(long)` makes it.
+     */
+    override fun wholeOfDouble(double: String) = shared(listOf(double)) { (d) ->
+        "CASE WHEN $d = 'NaN'::float8 THEN CAST(0 AS bigint) WHEN $d >= 9223372036854775807 THEN CAST(9223372036854775807 AS bigint) " +
+            "WHEN $d <= -9223372036854775808 THEN CAST(-9223372036854775808 AS bigint) ELSE CAST($d AS bigint) END"
+    }
+
+    /**
+     * `float8`'s division by zero fails, where Java's is an infinity, or NaN: by zero, the dividend times the infinity, which
+     * gives Java's, NaN for 0 or NaN, but for the sign of a negative zero, which no divisor here has, as a `numeric` makes it.
+     */
+    override fun quotientOfDoubles(dividend: String, divisor: String) = "CASE WHEN $divisor = 0 THEN $dividend * 'Infinity'::float8 ELSE $dividend / $divisor END"
+
+    /** NaN, which Postgres orders past every number, passes none, as Java compares it. */
+    override fun pastLong(double: String) = "$double > $TWO_TO_63 AND $double <> 'NaN'::float8 OR $double < -$TWO_TO_63"
+
     override fun sortable(timestamp: String) = "to_char($timestamp, 'YYYY-MM-DD\"T\"HH24:MI:SS.US')"
 
     override fun micros(timestamp: String) = "to_char($timestamp, 'US')"
@@ -146,8 +171,18 @@ class PostgresTemporalSql(
 
     override fun addMonths(timestamp: String, months: String) = "($timestamp + make_interval(months => CAST($months AS int)))"
 
-    override fun addTime(timestamp: String, days: String, seconds: String) =
+    /**
+     * The whole seconds and their fraction given `make_interval` apart: it takes its seconds as a `float8`, whose 53 bits keep
+     * no microsecond past some ten digits of seconds, so `datetime.fromepoch(253402300799, 999999999)` was a moment of 10000
+     * (#769). A whole number of seconds and a fraction are each a double exactly enough. A number written is given as it is.
+     */
+    override fun addTime(timestamp: String, days: String, seconds: String) = if (seconds.toDoubleOrNull() != null) {
         "($timestamp + make_interval(days => CAST($days AS int), secs => CAST($seconds AS double precision)))"
+    } else {
+        shared(listOf(seconds)) { (s) ->
+            "($timestamp + make_interval(days => CAST($days AS int), secs => CAST(trunc($s) AS double precision)) + make_interval(secs => CAST($s - trunc($s) AS double precision)))"
+        }
+    }
 
     /** `age` counts in calendar months, then days, then time, as Cypher's `duration.between` does. */
     override fun monthsBetween(from: String, to: String) =

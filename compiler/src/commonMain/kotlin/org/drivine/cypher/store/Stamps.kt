@@ -74,7 +74,9 @@ object Stamps {
      *
      * An object that carried no stamp is handed the whole stamp of a node the save made. Of a node that was already there
      * it is handed the node token alone: its lists did not come from the store, so its stamp does not vouch for the node's
-     * relationships, and a save of it that replaces a relationship list is refused until it is loaded.
+     * relationships, and a save of it that replaces a relationship list is refused until it is loaded. So too an object
+     * whose stamp has no links token, of a node that was there: its stamp vouches for no relationships, whether the node
+     * was found with a links token or without one, as only a stamp other than Drivine's leaves it (#581).
      *
      * This decides when a later save is refused, so a wrong answer is a lost update, or a save refused that isn't stale.
      * It is drivine4j's, the reference, written here so the libraries decide it alike; `marker.yaml`'s
@@ -86,7 +88,12 @@ object Stamps {
         // and the object is handed what replaced it.
         if (carried == found) return now
         val node = if (nodeToken(carried) == nodeToken(found)) nodeToken(now) else nodeToken(carried)
-        val links = if (linksToken(carried) == linksToken(found)) linksToken(now) else linksToken(carried)
+        // A links token vouches for the object's lists only where it is there to compare: two missing ones say nothing of
+        // the node's relationships, as no stamp carried says nothing of them (above), and as a SQL store compares them,
+        // where a null equals no null (drivine-cypher-spec#581). A node the save made has no relationships to differ from.
+        val carriedLinks = linksToken(carried)
+        val vouched = if (carriedLinks == null) found.isEmpty() else carriedLinks == linksToken(found)
+        val links = if (vouched) linksToken(now) else carriedLinks
         return of(node, links)
     }
 }

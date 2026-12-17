@@ -159,7 +159,7 @@ object HostTemporals {
         val named = mutableSetOf<String>()
         for (i in 1 until args.size step 2) {
             val name = text(args[i])!!
-            if (name in Temporals.DURATION_FIELDS && !named.add(name)) throw SqlFailure("$TEMPORAL('duration', …) names $name twice.")
+            if (name in Temporals.DURATION_MAP_FIELDS && !named.add(name)) throw SqlFailure("$TEMPORAL('duration', …) names $name twice.")
             val n = when (val v = args[i + 1]) {
                 is Long -> BigDecimal.valueOf(v)
                 is Double -> if (v.isFinite()) BigDecimal(v.toString()) else null
@@ -168,7 +168,6 @@ object HostTemporals {
             fun number() = n ?: throw SqlFailure("$TEMPORAL('duration', …) takes a number of $name.")
             when (name) {
                 "years" -> months += number() * BigDecimal(12)
-                "quarters" -> months += number() * BigDecimal(3)
                 "months" -> months += number()
                 "weeks" -> days += number() * BigDecimal(7)
                 "days" -> days += number()
@@ -613,14 +612,16 @@ object HostTemporals {
             0.5, -1.5, 0.001, 106751991167300.9, -106751991167300.5, 1e19, -9.223372036854776E18, 1.25e-10,
         )
         repeat(4000) {
-            val fields = Temporals.DURATION_FIELDS.shuffled(random).take(random.nextInt(1, 5))
+            val fields = Temporals.DURATION_MAP_FIELDS.shuffled(random).take(random.nextInt(1, 5))
             val args = fields.flatMap { listOf(it, if (random.nextInt(3) == 0) durationEdges.random(random) else random.nextLong(-1_000_000_000, 1_000_000_000)) }
             case(TEMPORAL, "duration", "duration", *args.toTypedArray())
         }
-        for (x in durationEdges) for (name in Temporals.DURATION_FIELDS) case(TEMPORAL, "duration", "duration", name, x)
+        for (x in durationEdges) for (name in Temporals.DURATION_MAP_FIELDS) case(TEMPORAL, "duration", "duration", name, x)
         case(TEMPORAL, "duration", "duration", "seconds", Long.MAX_VALUE, "hours", 1L, "minutes", -60L)
         case(TEMPORAL, "duration", "duration", "hours", 2562047788015216L, "seconds", -3600L)
         case(TEMPORAL, "duration", "duration", "fortnights", 1L)
+        // Nor quarters, which Neo4j refuses in a duration's map (#533).
+        case(TEMPORAL, "duration", "duration", "quarters", 1L)
         case(TEMPORAL, "duration", "duration", "days")
         case(TEMPORAL, "duration", "duration", "days", 1L, "days", 2L)
         case(TEMPORAL, "duration", "duration", "days", "5")

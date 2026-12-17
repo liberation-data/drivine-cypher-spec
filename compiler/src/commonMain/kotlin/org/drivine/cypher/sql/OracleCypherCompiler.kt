@@ -176,6 +176,25 @@ class OracleCypherCompiler(
     var callsStoredTemporalArithmetic = false
         private set
 
+    /**
+     * A term carried for the query after to sort by that works out `+`, `-`, `*` or `/` of values of kinds the statement leaves
+     * open: it calls the store's temporal arithmetic ([storedArithmetic]) beside the inline arithmetic of numbers, lists and
+     * texts, some 10 KB of SQL for each operator. Merged into the query that sorts, Oracle (23.26) wrote it out again in each of
+     * the 25 places the sort key reads it: `MATCH (me:Person)--(you:Person) RETURN me.born + you.born, count(*) AS cnt ORDER BY
+     * me.born + you.born + count(*)` took 1,026 MB of PGA and 8.7 s to hard-parse over the spec's four people, and 60 MB and
+     * 1.8 s kept apart (`NO_MERGE`), its rows the same; measured as `v$sesstat`'s "session pga memory max" of a session of its
+     * own (gvenzl/oracle-free 23). In drivine4j's live suite the session already held about 0.7 GB of the statements before,
+     * and two such parses brought the instance to within tens of MB of `PGA_AGGREGATE_LIMIT` (2 GB): a few MB more of those
+     * statements, as numbering rows first gave (drivine-cypher-spec#721), failed the case with ORA-04036
+     * (drivine-cypher-spec#774). README, "Oracle's PGA and a sort term merged". Don't let it merge again.
+     * Told by the term calling the store's function, or, compiled with `temporalArithmeticStored = false`, where it calls none
+     * but is as long, by the failure it names for the temporal kinds ([TEMPORAL_ARITHMETIC]). Not by the arithmetic's SQL as it
+     * was written: binding its sides may rewrite it (a side's kind read of a column bound beside it), and a term so rewritten,
+     * `a.name + '-' + b.name`, was merged as before.
+     */
+    override fun sortsApart(sql: String) =
+        storedTemporalArithmetic?.let { "$it(" in sql } == true || literal("$TEMPORAL_ARITHMETIC ") in sql
+
     override fun storedArithmetic(operator: String, x: String, y: String) =
         storedTemporalArithmetic?.let { name -> callsStoredTemporalArithmetic = true; "$name('$operator', $x, $y)" }
 
@@ -266,6 +285,13 @@ class OracleCypherCompiler(
 
     /** A CLOB that [texts] gives its body is null where it is empty, as a `VARCHAR2` is, and as Oracle's empty text is. */
     override fun scalar(sql: String) = if (long) "JSON_SCALAR(CASE WHEN LENGTH($sql) > 0 THEN $sql END)" else "JSON_SCALAR($sql)"
+
+    /**
+     * One `DECODE` of the kind, not an `IN` list: in a key a statement groups and sorts by, as `me.born + you.born + count(*)`'s,
+     * Oracle 23's `IN` of [typeOf] at each `+` ran out of PGA (ORA-04036), where one comparison did not (#665). A null
+     * [typeOf] gives false, not null, which a test of a condition reads alike.
+     */
+    override fun typeIn(json: String, kinds: List<String>) = "DECODE(${typeOf(json)}, ${kinds.joinToString { "'$it', 1" }}, 0) = 1"
 
     /** A floating-point number is a number, as JSON has it. */
     override fun typeOf(json: String) = shared(json) { (x) -> "DECODE(${kind(x)}, 'double', 'number', 'float', 'number', ${kind(x)})" }
@@ -751,6 +777,7 @@ class OracleCypherCompiler(
         if (!readShort(given)) {
             // A list or a map given whose numbers are all integers holds no double: it is not tested for one ([containersEqual]).
             if (integral(given)) givenIntegral += y
+            if (container && pastExactDoubles(given)) pastExactSides += y
             try {
                 // In a statement that writes and a reduce()'s step, as JSON, or by the store's function where JSON finds the two
                 // equal and either holds a double, as beside a list or a map the statement writes (spec#537).
@@ -758,6 +785,7 @@ class OracleCypherCompiler(
                 else jsonEquals(x, y, oneNaNFree = false, numbers = false, containers = container)
             } finally {
                 givenIntegral -= y
+                pastExactSides -= y
             }
         }
         if (written(x)) return equal(x, y)
@@ -865,6 +893,10 @@ class OracleCypherCompiler(
      */
     override fun givenItemEquals(item: String, value: String, items: List<Any?>) =
         jsonEquals(item, value, oneNaNFree = items.none { holdsNonFinite(it, encoder, Double::isNaN) }, containers = items.any(::container))
+
+    /** As [jsonEquals], an item of a list given that holds a list or a map past 2^53 compared as [containersEqual] compares one (#684). */
+    override fun givenContainerItemEquals(item: String, value: String, given: JsonNode) =
+        pastExactBeside(item, holdsPastExact(given)) { jsonEquals(item, value) }
 
     /** Whether [item], an item of a list the statement writes or is given, is a list or a map, to which alone a list or a map is equal. */
     private fun container(item: Any?) = item is List<*> || item is Map<*, *>
@@ -1376,6 +1408,22 @@ class OracleCypherCompiler(
     override fun firstRow(value: String, first: String) = "MIN($value) KEEP (DENSE_RANK FIRST ORDER BY $first)"
 
     /**
+     * A group's first row's kind, where a `DISTINCT` or a group finds `1` and `1.0` equal, as Neo4j keeps it: a number is the
+     * `NUMBER` of the first row where that one is an integer, else the double, both of its keys ([numberItem] by [first]), not
+     * the least `NUMBER` of the group, by which any integer of it won (drivine-cypher-spec#721). No JSON is aggregated, as
+     * [groupedItem] aggregates none. A value whose keys aren't read cheaply ([carriesNumberKeys]) is its JSON, its key.
+     */
+    override val keepsFirstOfKind = true
+
+    override fun firstOfKind(json: String, first: String) = if (!carriesNumberKeys(json)) json else numberItem(json, first).second
+
+    /**
+     * A list or a map the statement makes is its group's first row's, as a numbered `DISTINCT` read one (#587): Oracle's JSON
+     * `MIN` finds `[1]` and `[1.0]` equal, so the least JSON, [groupedContainerItem], kept either.
+     */
+    override fun firstOfKindContainer(json: String, first: String) = firstRow(json, first)
+
+    /**
      * The keys a `UNION` or `collect(DISTINCT …)` keeps the JSON [item] once by, and what it gives of each group, by the place
      * [first]: where it may be a number ([number]), its [numberItem], as a group keys and works one out; where it is a list or a
      * map ([container]), its [containerKeys]; where it may be either, a value of a kind the statement does not know, each where
@@ -1513,7 +1561,9 @@ class OracleCypherCompiler(
      * [NULLS_EQUAL], the query declares ([walkedEqual]): it walks the two and compares each pair of
      * numbers by its double and exact key, as [numbersEqual] does, and is null where a pair holds a null and none differs. So
      * the function runs only for two values JSON finds equal that hold a double. A value the statement writes of literals
-     * alone, with no float, holds none, and is not tested for it.
+     * alone, with no float, holds none, and is not tested for it. Except beside a list or a map that may hold a whole number
+     * past 2^53 ([mayHoldPastExact]): JSON finds `[2^60]` and `[2^60 as a float]` unequal, so there JSON is not asked first, and
+     * the walk alone decides where either holds a double (drivine-cypher-spec#684).
      *
      * In a statement that writes, and in the step of a `reduce()` ([asJson]), whose queries call no function the query
      * declares, by the store's alone (spec#537), and null where a side that may hold a double is SQL's null, which no caller
@@ -1532,7 +1582,16 @@ class OracleCypherCompiler(
         val unknown = if (asJson) "WHEN ${tested.joinToString(" OR ") { "$it IS NULL" }} THEN NULL " else ""
         // Two equal values of one kind, as no list or map is, hold no double where JSON compares them (see numbersEqual).
         val scalar = if (scalars) "WHEN ${kind(x)} NOT IN ('array', 'object') THEN TRUE " else ""
-        return "CASE WHEN NOT ($x = $y) THEN FALSE $unknown${scalar}WHEN ${tested.joinToString(" OR ") { holdsDouble(it) }} THEN $walked ELSE TRUE END"
+        val doubles = tested.joinToString(" OR ") { holdsDouble(it) }
+        if (listOf(x, y).any(::mayHoldPastExact)) {
+            // JSON finds [2^60] and [2^60 as a float] unequal: beside a list or a map that may hold a number past 2^53, the walk
+            // alone decides where either holds a double. Only two lists or maps are walked, as the walk parses each as one; a
+            // value of one kind is compared as JSON, which finds it equal to none.
+            val unsure = listOf(x, y).filter { !mayHoldPastExact(it) && writtenScalar(it) != false }
+            val kinds = if (unsure.isEmpty()) "" else "WHEN ${unsure.joinToString(" OR ") { "${kind(it)} NOT IN ('array', 'object')" }} THEN $x = $y "
+            return "CASE $unknown${kinds}WHEN $doubles THEN $walked ELSE $x = $y END"
+        }
+        return "CASE WHEN NOT ($x = $y) THEN FALSE $unknown${scalar}WHEN $doubles THEN $walked ELSE TRUE END"
     }
 
     /**
@@ -1563,6 +1622,52 @@ class OracleCypherCompiler(
 
     /** The JSON of a value given that [givenEquals] compares, while it does, where its numbers are all integers ([integral]). */
     private val givenIntegral = mutableSetOf<String>()
+
+    /**
+     * The JSON of a list or a map given, or of an item of a list written or given, that may hold a whole number past 2^53
+     * ([pastExactDoubles]), while it is compared: see [mayHoldPastExact].
+     */
+    private val pastExactSides = mutableSetOf<String>()
+
+    /** [body], with [json] one of [pastExactSides] while it runs, where [past]. */
+    private fun <T> pastExactBeside(json: String, past: Boolean, body: () -> T): T {
+        if (!past || !pastExactSides.add(json)) return body()
+        try { return body() } finally { pastExactSides -= json }
+    }
+
+    /**
+     * Whether [json] is a list or a map the statement is given or writes that may hold a whole number past 2^53: one of
+     * [pastExactSides], or written of literals one of which is such a number, or holding a value read as the statement runs.
+     * Beside it JSON's `=` tells no two apart: it compares a float as the shortest decimal that is its double, so `[2^60]` and
+     * `[2^60 as a float]` were unequal ([containersEqual], drivine-cypher-spec#684). Two values of no kind known as the
+     * statement compiles, two properties among them, are compared as before.
+     */
+    private fun mayHoldPastExact(json: String): Boolean =
+        json in pastExactSides || boundSides[json]?.let(::mayHoldPastExact) == true || writtenScalar(json) == false && writtenPastExact(json)
+
+    /**
+     * Whether the list or the map [json] the statement writes ([jsonArray], [jsonObject], [literalJson]) holds a whole number
+     * past 2^53, or a value that is no literal, as [nanFree] reads one: each literal read by hand, a quoted text at a time. A
+     * long text's `TO_CLOB` pieces ([textLiteral]) are not read, and may hold one.
+     */
+    private fun writtenPastExact(json: String): Boolean {
+        if (withoutLiterals(json).split(WRITTEN_SEPARATORS).any { it.isNotEmpty() && it !in WRITTEN_WORDS }) return true
+        var done = 0
+        while (true) {
+            val open = json.indexOf('\'', done)
+            if (open < 0) return false
+            val close = SqlText.greedyClose(json, open)
+            if (close < 0) return true
+            val text = json.substring(open + 1, close).replace("''", "'")
+            val before = json.substring(done, open)
+            when {
+                before.endsWith("TO_CLOB(") -> return true
+                before.endsWith("TO_BINARY_DOUBLE(") -> if (text.toDoubleOrNull()?.let { kotlin.math.abs(it) >= EXACT_DOUBLES } != false) return true
+                before.endsWith("JSON(") -> if (runCatching { CypherJson.readTree(text) }.getOrNull()?.let(::holdsPastExact) != false) return true
+            }
+            done = close + 1
+        }
+    }
 
     /** Whether each number in [value], a value given, at any depth, is an integer, which the store holds as a decimal `NUMBER`. */
     private fun integral(value: Any?): Boolean = when (value) {
@@ -1640,10 +1745,19 @@ class OracleCypherCompiler(
      * a list or a map, none is compared as one ([containersEqual]).
      */
     override fun writtenItemEquals(item: String, value: String, items: List<Any?>) =
-        jsonEquals(item, value, oneNaNFree = false, small = items.all { it !is Number || small(it) }, containers = items.any(::container))
+        pastExactBeside(item, items.any { it === UnknownItems || container(it) && pastExactDoubles(it) }) {
+            jsonEquals(item, value, oneNaNFree = false, small = items.all { it !is Number || small(it) }, containers = items.any(::container))
+        }
 
-    /** As [jsonEquals], but with no number key read, beside a value that is no number. */
-    override fun numberlessEquals(x: String, y: String) = jsonEquals(x, y, oneNaNFree = false, numbers = false)
+    /**
+     * As [jsonEquals], but with no number key read, beside a value that is no number: one is a list or a map
+     * ([numberlessScalarEquals] has a text and a truth value). Where neither is written as its text tells ([written]), it was
+     * bound or built as the statement runs, a `[-2^60]` or a `collect()`, and may hold a number past 2^53 ([mayHoldPastExact]).
+     */
+    override fun numberlessEquals(x: String, y: String): String {
+        val built = !written(x) && !written(y)
+        return pastExactBeside(x, built) { pastExactBeside(y, built) { jsonEquals(x, y, oneNaNFree = false, numbers = false) } }
+    }
 
     /** As [numberlessEquals], beside a text or a truth value, which no list or map is equal to: as JSON, as before. */
     override fun numberlessScalarEquals(x: String, y: String) = jsonEquals(x, y, oneNaNFree = false, numbers = false, containers = false)
@@ -1768,10 +1882,12 @@ class OracleCypherCompiler(
      * Not an empty text, nor one past [SHORT_TEXT] bytes, which the index's `JSON_VALUE` reads as null: see [readShort]. A
      * temporal value is held, by its tag's kind and key. Nor Long max or the float 2^63, which Neo4j finds equal ([exactOf]), whose
      * index keys are another's (the one's digits, the other's `d` and its digits): the index's test of the one key would leave the
-     * other out of the answer (drivine-cypher-spec#595); the comparison finds both ([givenEquals]).
+     * other out of the answer (drivine-cypher-spec#595); the comparison finds both ([givenEquals]). The float 2^63 given as a
+     * 32-bit `Float` too, which is the same value: tested by its own key alone, it found no node keyed by Long max (#687). Any
+     * other value keeps the index's test.
      */
     override fun indexHolds(given: Any) = Temporal.ofValue(given) != null ||
-        readShort(given) && given != Long.MAX_VALUE && !(given is Double && given == LONG_BOUND.toDouble())
+        readShort(given) && given != Long.MAX_VALUE && !((given is Double || given is Float) && (given as Number).toDouble() == LONG_BOUND.toDouble())
 
     /**
      * As [indexedEquality], for a value of any kind: `JSON_VALUE` gives a number's text as Oracle holds the number, so `1` and
@@ -1781,7 +1897,7 @@ class OracleCypherCompiler(
      * either of Long max's and the float 2^63's ([otherKey]) only where the value may be one of them ([paired]): Oracle reads
      * no index by that test where a statement finds two nodes for each row (drivine-cypher-spec#676).
      */
-    override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean, numbers: Boolean, paired: Boolean): String? {
+    override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean, numbers: Boolean, paired: Boolean, containers: Boolean): String? {
         val labelled = labelledEquals(of, value, paired) ?: return null
         if (scalar) return labelled
         // The value let through by its key's null is let through only for a node of each label the index is read for, as the
@@ -2098,9 +2214,8 @@ class OracleCypherCompiler(
      */
     override fun element(json: String, index: String) = element(json, index, null)
 
-    /** Read only where [json] is a list: a lax `$[0]` of a map is the map itself (drivine4j#698). */
-    override fun untestedElement(json: String, index: String, items: Temporal?) =
-        shared(json) { (list) -> "CASE WHEN ${isArray(list)} THEN ${element(list, index, items)} END" }
+    /** Read only where [json] is a list: a lax `$[0]` of a map is the map itself (drivine4j#698), and of a text the text (#644). */
+    override fun untestedElement(json: String, index: String, items: Temporal?) = ofList(json) { element(it, index, items) }
 
     /**
      * An item of a list of moments ([items]) is a tag, a JSON object, never a text, so it is read as JSON with no test of
@@ -2351,6 +2466,21 @@ class OracleCypherCompiler(
             "ELSE ${super.avg(json, distinct)} END"
     }
 
+    /**
+     * A number as a `BINARY_DOUBLE`: a double as it is, NaN and the infinities among them, NaN ordered last, and a `NUMBER` as
+     * the double nearest it, as Java's `(double)` of a long is. A text is none.
+     */
+    override fun percentileDouble(json: String) = "JSON_VALUE($json, '\$?(@.type() != \"string\")' RETURNING BINARY_DOUBLE)"
+
+    override fun percentileNaN(double: String) = "$double IS NAN"
+
+    /** Empty, `JSON_ARRAYAGG` gives null, which [percentileOf] never reads: it gives null where there are no values. */
+    override fun percentileSorted(item: String, order: String) = "JSON_ARRAYAGG($item ORDER BY $order RETURNING JSON)"
+
+    override fun percentileItem(list: String, place: String) = "JSON_QUERY($list, '\$[\$i]' PASSING CAST($place AS NUMBER) AS \"i\" RETURNING JSON)"
+
+    override fun percentileFloat(double: String) = scalar(double)
+
     /** Oracle's floats hold NaN and the infinities, so it compiles no statement as given one: wherever one may be worked out. */
     override fun foldsWrittenDivisor() = nanWorkedOut
 
@@ -2384,18 +2514,25 @@ class OracleCypherCompiler(
         "CASE ${kind(x)} WHEN 'double' THEN JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) WHEN 'float' THEN JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) ELSE TO_BINARY_DOUBLE(${number(x)}) END"
     }
 
+    /** A double as it is, NaN and the infinities among them, which [number], a `NUMBER`, reads as null. */
+    override fun scaleDouble(json: String) = binaryDouble(json)
+
     /**
      * A side that is a property is read from the properties by its own path: see [direct]. Two sides the statement gives or
      * makes as texts ([MadeText]) are only put together as texts, or null where either is null: a sum read as a number or a
      * list too, over `toString()` of aggregates of a moved moment, took Oracle over a minute to plan (drivine-cypher-spec#519).
      */
-    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean) = if (listOf(given.first, given.second).all { it is String || it === MadeText }) {
+    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean) = if (listOf(given.first, given.second).all { it is String || it === MadeText }) {
         direct(direct("CASE WHEN ${typeOf(a)} = 'string' AND ${typeOf(b)} = 'string' THEN ${textSum(a, b, given)} END", a), b)
     } else direct(direct(
         "CASE WHEN ${typeOf(a)} = 'number' AND ${typeOf(b)} = 'number' THEN ${arithmetic(a, b, "+")} " +
             "WHEN ${kind(a)} = 'array' AND ${kind(b)} = 'array' THEN JSON_QUERY(JSON_ARRAY($a, $b RETURNING JSON), '\$[*][*]' RETURNING JSON WITH ARRAY WRAPPER) " +
-            "WHEN ${kind(a)} = 'array' THEN JSON_TRANSFORM($a, APPEND '\$' = $b) " +
-            "WHEN ${kind(b)} = 'array' THEN JSON_TRANSFORM($b, INSERT '\$[0]' = $a) " +
+            "WHEN ${kind(a)} = 'array' AND ${kind(b)} <> 'null' THEN JSON_TRANSFORM($a, APPEND '\$' = $b) " +
+            "WHEN ${kind(b)} = 'array' AND ${kind(a)} <> 'null' THEN JSON_TRANSFORM($b, INSERT '\$[0]' = $a) " +
+            // Two maps: JSON_TRANSFORM's MERGE is Neo4j's +, shallow, b's value at a key both hold, a null value kept, where
+            // JSON_MERGEPATCH merges nested maps and drops a key whose value is null (#681).
+            (if (maps) "WHEN ${kind(a)} = 'object' AND ${kind(b)} = 'object' AND JSON_VALUE($a, '\$.\"\$t\"') IS NULL AND JSON_VALUE($b, '\$.\"\$t\"') IS NULL " +
+                "THEN JSON_TRANSFORM($a, MERGE '\$' = $b) " else "") +
             "WHEN ${textSummed(typeOf(a), typeOf(b), truths)} THEN ${textSum(a, b, given)} END",
         a), b)
 
@@ -2797,10 +2934,78 @@ class OracleCypherCompiler(
      * [function], but `toFloat` of a value the statement knows is no text ([mayBeText] false: a number written or given, or
      * carried by a `WITH` from a parameter given one) is read as a number alone, as `toFloat` reads any value but a text: it
      * names no store function, which a store made before `drivine:18` lacks, as Postgres's names none (liberation-data/drivine-cypher-spec#650).
+     * `toInteger` of a value that may be a text fails one past a long's range ([toInteger]); of one the statement knows is
+     * none, its SQL is as it was.
      */
-    override fun function(name: String, json: String, mayBeText: Boolean): String? =
-        if (name == "tofloat" && !mayBeText) direct("JSON_SCALAR(TO_BINARY_DOUBLE(JSON_VALUE($json, '\$') DEFAULT NULL ON CONVERSION ERROR))", json)
-        else function(name, json)
+    override fun function(name: String, json: String, mayBeText: Boolean): String? = when {
+        name == "tofloat" && !mayBeText -> direct("JSON_SCALAR(TO_BINARY_DOUBLE(JSON_VALUE($json, '\$') DEFAULT NULL ON CONVERSION ERROR))", json)
+        name == "tointeger" && mayBeText -> direct(toInteger(json, texts = true), json)
+        else -> function(name, json)
+    }
+
+    /**
+     * `toInteger` of the JSON [json], cut toward zero, a truth value 1 or 0. NaN and the infinities, which no NUMBER holds,
+     * are as Java casts them to a long, as Neo4j does: 0, and the long's ends. Where it may be a text ([texts]), a decimal
+     * past a long's range fails the statement, a fraction past it too (`'9223372036854775807.5'`), as Neo4j's does,
+     * `integer, <text>, is too large`, where `TRUNC` gave a number no long holds (liberation-data/drivine-cypher-spec#668):
+     * see [textInteger]. Of a kind the statement knows, a number is read as it was. A number past a long's range is the
+     * long's end it is past, as Java casts a float, where TRUNC gave its whole number, which no long holds, and a double past
+     * NUMBER's range, as 1e300, null (liberation-data/drivine-cypher-spec#698).
+     */
+    private fun toInteger(json: String, texts: Boolean) = shared(json) { (x) ->
+        val number = "TRUNC(TO_NUMBER(JSON_VALUE($x, '\$') DEFAULT NULL ON CONVERSION ERROR))"
+        val double = "JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE)"
+        val text = if (!texts) "WHEN ${kind(x)} = 'string' THEN JSON_SCALAR($number) " else "WHEN ${kind(x)} = 'string' THEN ${textInteger("JSON_VALUE($x, '\$')")} "
+        "CASE WHEN ${kind(x)} = 'boolean' THEN JSON_SCALAR(DECODE(JSON_VALUE($x, '\$'), 'true', 1, 0)) " + text +
+            "WHEN ${kind(x)} <> 'double' THEN JSON_SCALAR(GREATEST(LEAST($number, ${Long.MAX_VALUE}), ${Long.MIN_VALUE})) " +
+            "WHEN $double IS NAN THEN JSON_SCALAR(0) WHEN $double >= ${LONG_END} THEN JSON_SCALAR(${Long.MAX_VALUE}) " +
+            "WHEN $double <= -${LONG_END} THEN JSON_SCALAR(${Long.MIN_VALUE}) " +
+            "ELSE JSON_SCALAR($number) END"
+    }
+
+    /**
+     * `toInteger` of the text [text], as JSON, as Neo4j reads it (`org.drivine.cypher.number.TextInteger`, #668): the text
+     * with ASCII's spaces taken off its ends, where it is a decimal ([PLAIN_DECIMAL]), cut toward zero exactly, and past a
+     * long's range, by a fraction too, a failure, `integer, <text>, is too large`; null where it is no decimal.
+     *
+     * It is worked out on the text's digits, never by `TO_NUMBER` of the text: a NUMBER keeps 38 digits and rounds a longer
+     * text, so `'9223372036854775807.00000000000000000001'` was the long's greatest, where Neo4j fails, and `'0.'` and 40
+     * nines 1, where Neo4j gives 0; it holds nothing past 1e126, so `'1e400'`, which Neo4j fails, wasn't read as a number. The digits, 0s first left off
+     * as `TextInteger` leaves them, are `d`, and the value's whole part has `k` digits: those of `d`, less the places of the
+     * fraction, plus the exponent, of which 20 digits at most are read, so no exponent is too long to read, and one of more
+     * is past any text's `k` either way. `k` below 1 is 0; else the whole part, its first `k` digits of `d`, 0s after, at
+     * most 20 (20 are past a long), and .5 where the digits after it hold one not 0, is a number of 21 digits at most,
+     * exact, which is range-checked and cut.
+     *
+     * One spelling differs from Neo4j's, by design: an exponent so great that Java's `BigDecimal` reads no number
+     * (`'1e999999999999'`, its scale past an Int's range), which Neo4j reads through `Double.parseDouble` as a long's end,
+     * fails here as past a long's range, as `'1e400'` does on both. The spec's queries.yaml pins it, "toInteger() of a
+     * decimal text, as Neo4j reads it".
+     */
+    private fun textInteger(text: String): String {
+        val trimmed = "LTRIM(RTRIM($text, $ASCII_SPACES), $ASCII_SPACES)"
+        // The text is read seven times: bound wherever values are bound at all, short as it is.
+        return if (bindsHere) sharedBound(trimmed) { (s) -> trimmedInteger(s) } else trimmedInteger(trimmed)
+    }
+
+    /** [textInteger] of the text [s], ASCII's spaces taken off its ends already. */
+    private fun trimmedInteger(s: String): String {
+        val mantissa = "REGEXP_SUBSTR($s, '[0-9.]+')"
+        val digits = "REPLACE($mantissa, '.')"
+        val significant = "LTRIM($digits, '0')"
+        // The exponent's sign and 20 of its digits at most, its 0s first left off, after a 0: '0' where there is none.
+        val exponent = "TO_NUMBER(REGEXP_REPLACE($s, '^[^eE]*([eE]([+-]?)0*([0-9]{1,20})[0-9]*)?\$', '\\20\\3'))"
+        val whole = "LENGTH($significant) - LENGTH($digits) + INSTR($mantissa || '.', '.') - 1 + $exponent"
+        return "CASE WHEN REGEXP_LIKE($s, '$PLAIN_DECIMAL', 'c') THEN " + shared(significant, whole) { (d, k) ->
+            val places = "LEAST($k, 20)"
+            val cut = "TO_NUMBER(CASE WHEN SUBSTR($s, 1, 1) = '-' THEN '-' END || RPAD(SUBSTR($d, 1, $places), $places, '0') || " +
+                "CASE WHEN REGEXP_LIKE(SUBSTR($d, $places + 1), '[1-9]') THEN '.5' END)"
+            "CASE WHEN $d IS NULL OR $k < 1 THEN JSON_SCALAR(0) ELSE " + shared(cut) { (v) ->
+                "JSON_SCALAR(CASE WHEN $v NOT BETWEEN ${Long.MIN_VALUE} AND ${Long.MAX_VALUE} " +
+                    "THEN ${textFailure("integer,", "$s || ', is too large'")} ELSE TRUNC($v) END)"
+            } + " END"
+        } + " END"
+    }
 
     private fun functionOf(name: String, json: String): String? = when (name) {
         // A text past 4,000 bytes, null as a VARCHAR2, is measured as a CLOB (#298); a text null as both is empty (#416).
@@ -2811,15 +3016,8 @@ class OracleCypherCompiler(
         "trim" -> madeText(json) { (t) -> scalar("TRIM($t)") }
         // A text past 4,000 bytes, which asText reads as null, is read as a CLOB; an empty one, null as both, is empty (#416).
         "tostring" -> "COALESCE(JSON_SCALAR(${asText(json)}), JSON_SCALAR(${longText(json)}), CASE WHEN ${kind(json)} = 'string' THEN ${literalJson("")} END)"
-        // NaN and the infinities, which no NUMBER holds, as Java casts them to a long, as Neo4j does: 0, and the long's ends.
-        "tointeger" -> shared(json) { (x) ->
-            val double = "JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE)"
-            "CASE WHEN ${kind(x)} = 'boolean' THEN JSON_SCALAR(DECODE(JSON_VALUE($x, '\$'), 'true', 1, 0)) " +
-                "WHEN ${kind(x)} <> 'double' THEN JSON_SCALAR(TRUNC(TO_NUMBER(JSON_VALUE($x, '\$') DEFAULT NULL ON CONVERSION ERROR))) " +
-                "WHEN $double IS NAN THEN JSON_SCALAR(0) WHEN $double = BINARY_DOUBLE_INFINITY THEN JSON_SCALAR(${Long.MAX_VALUE}) " +
-                "WHEN $double = -BINARY_DOUBLE_INFINITY THEN JSON_SCALAR(${Long.MIN_VALUE}) " +
-                "ELSE JSON_SCALAR(TRUNC(TO_NUMBER(JSON_VALUE($x, '\$') DEFAULT NULL ON CONVERSION ERROR))) END"
-        }
+        // Of a value the statement may not know is a text, [function] with mayBeText reads one: see [toInteger].
+        "tointeger" -> toInteger(json, texts = false)
         // TO_BINARY_DOUBLE reads 'nan', 'inf' and 'INFINITY' too, and Neo4j only Java's names, on the text with U+0000 to the
         // space taken off its ends (drivine4j#551): a name is read so trimmed, as TO_BINARY_DOUBLE takes ASCII's spaces alone
         // off. A text with no N in it, a decimal, is read as before; so is any but a text.
@@ -2847,9 +3045,10 @@ class OracleCypherCompiler(
                     "CASE WHEN REGEXP_LIKE($text, '[0-9Nn]', 'c') THEN $function($text) END ELSE $read END)"
             }
         }
-        // An item read so where it is a text past 32 KB crashed the session: see [listItem].
-        "head" -> listItem(json, "'\$[0]'")
-        "last" -> listItem(json, "'\$[last]'")
+        // An item read so where it is a text past 32 KB crashed the session: see [listItem]. Of a list only: a lax path reads
+        // anything else as a list of one, and gave a text itself (#644).
+        "head" -> ofList(json) { listItem(it, "'\$[0]'") }
+        "last" -> ofList(json) { listItem(it, "'\$[last]'") }
         // A double is read as one, NaN and the infinities as they are, which its NUMBER, null for them, holds not (liberation-data/drivine-cypher-spec#627).
         "abs" -> "CASE WHEN ${kind(json)} = 'double' THEN JSON_SCALAR(ABS(JSON_VALUE($json, '\$' RETURNING BINARY_DOUBLE))) ELSE JSON_SCALAR(ABS(${number(json)})) END"
         "keys" -> keys(json)
@@ -2928,6 +3127,9 @@ class OracleCypherCompiler(
 
     /** Oracle's recursive queries read nothing of the row they are in. */
     override val walksReadRow = false
+
+    /** Oracle's row-limiting clause (`OFFSET … ROWS FETCH NEXT … ROWS ONLY`) forbids a subquery (ORA-62550), which a SKIP or LIMIT of an expression reads JSON through, so one is refused. */
+    override val rowLimitTakesExpression = false
 
     /**
      * A recursive query from each node that meets the seed, each row carrying the node it started from, and the lists of the
@@ -3519,6 +3721,9 @@ class OracleCypherCompiler(
     /** `ROW_NUMBER()` takes an order of its own; `ROWNUM` counts the rows as the query gives them. */
     override val rowNumber = "ROWNUM"
 
+    /** `DBMS_RANDOM.VALUE`, a `NUMBER` of 38 digits, cut to 53 bits, so the double is exact and never rounds to 1. */
+    override fun random() = float("(TRUNC(DBMS_RANDOM.VALUE * 9007199254740992) / 9007199254740992)")
+
     /**
      * Oracle's `UUID()`, a random version 4 UUID, as Neo4j's is, written in lower case with hyphens (#401). Oracle added it
      * in 23.9, which is why Drivine needs 23.9 or later: see `JdbcConnectionProvider.oracleRefusal`. Not `SYS_GUID()`, whose
@@ -3710,11 +3915,38 @@ class OracleCypherCompiler(
 
     override fun failed(failure: String) = "JSON_SCALAR($failure)"
 
-    /** A text that is no number, read as one: Oracle fails with ORA-01722, whose ORA-03302 detail gives the text. */
-    override fun failure(message: String, value: String) = "TO_NUMBER(${literal("$message ")} || TO_CHAR($value))"
+    /**
+     * Whether a failure ([failure], [textFailure]) calls the function the store keeps beside the graph's tables,
+     * [FailFunction.name], which raises ORA-20419 with the message, in place of reading the message as a number, whose
+     * ORA-01722 names only the first character it couldn't convert: `GraphOptions.failStored`, false where it is not set, as
+     * before (drivine-cypher-spec#400, #706). Set before [compile].
+     */
+    var failStored: Boolean = false
+
+    /**
+     * Whether the statement compiled calls [FailFunction.name]'s function, which a store made by an earlier version, or by a
+     * user who may not make a function, does not have: compiled again with `failStored = false`, it calls none, and fails
+     * by reading the message as a number.
+     */
+    var callsStoredFail = false
+        private set
+
+    /** The function [failStored] calls. */
+    internal val storedFail = FailFunction.name(graph)
+
+    /** [message] and [text], a SQL text, failing the statement: by the store's function with [failStored], else read as a number. */
+    private fun failingText(message: String, text: String): String =
+        if (failStored) { callsStoredFail = true; "$storedFail(${literal("$message ")} || $text)" }
+        else "TO_NUMBER(${literal("$message ")} || $text)"
+
+    /**
+     * A text that is no number, read as one: Oracle fails with ORA-01722, whose ORA-03302 detail gives the text, or with
+     * [failStored] the store's function, whose ORA-20419 gives the message.
+     */
+    override fun failure(message: String, value: String) = failingText(message, "TO_CHAR($value)")
 
     /** A text is joined to the message as it is: `TO_CHAR` writes a number, which it isn't. */
-    override fun textFailure(message: String, text: String) = "TO_NUMBER(${literal("$message ")} || $text)"
+    override fun textFailure(message: String, text: String) = failingText(message, text)
 
     override fun raise(message: String) = "RAISE_APPLICATION_ERROR(-20000, ${literal(message)});"
 
@@ -3742,6 +3974,9 @@ class OracleCypherCompiler(
     private fun kind(json: String) = "JSON_VALUE($json, '\$.type()')"
 
     companion object {
+        /** 2^63 as a BINARY_DOUBLE: a double at or above it, or at or below its negative, casts to a long's end, as Java casts it. */
+        private const val LONG_END = "9223372036854775808D"
+
         /** A hint a query starts with: `SELECT /*+ … */ `. */
         private val LEADING_HINT = Regex("""^SELECT (/\*\+.*?\*/) """)
 
@@ -3800,6 +4035,9 @@ class OracleCypherCompiler(
 
         /** The characters Java's `Double.parseDouble` takes off a text's ends, U+0000 to the space: see `toFloat` in [functionOf]. */
         private val JAVA_SPACES = "UNISTR('${(0..0x20).joinToString("") { "\\" + it.toString(16).padStart(4, '0') }}')"
+
+        /** ASCII's spaces, tab to CR and the space, which `toInteger` takes off a decimal text's ends: see [textInteger]. */
+        private const val ASCII_SPACES = "UNISTR('\\0009\\000A\\000B\\000C\\000D ')"
 
         /** NaN and the infinities by Java's names, as `Double.parseDouble` reads them: see `toFloat` in [functionOf]. */
         private const val JAVA_NAMES = "^([+-]?NaN|[+]?Infinity|-Infinity)\$"
@@ -4516,11 +4754,12 @@ class OracleCypherCompiler(
             "        s := o.get_String('\$numberDouble');",
             "        RETURN TO_BINARY_DOUBLE(CASE WHEN s = 'Nan' THEN 'NaN' ELSE s END DEFAULT NULL ON CONVERSION ERROR);",
             "    END;",
-            // What tells an integer past 2^53, a NUMBER, from its double; 0 for a double, and for any other NUMBER.
+            // What tells an integer past 2^53, a NUMBER, from its double; 0 for a double, and for any other NUMBER. The float
+            // 2^63 is -1, as Long max is, which Neo4j finds equal to it, as exactOf keys the two for `=` (spec#684).
             "    FUNCTION past(a JSON_ELEMENT_T, d BINARY_DOUBLE) RETURN NUMBER IS",
             "        n NUMBER;",
             "    BEGIN",
-            "        IF NOT a.is_Number THEN RETURN 0; END IF;",
+            "        IF NOT a.is_Number THEN RETURN CASE WHEN d = $LONG_BOUND THEN -1 ELSE 0 END; END IF;",
             "        n := a.to_Number;",
             "        IF ABS(n) <= $EXACT_DOUBLES THEN RETURN 0; END IF;",
             "        RETURN n - (${org.drivine.cypher.store.OracleSql.wholeNumber("d")});",

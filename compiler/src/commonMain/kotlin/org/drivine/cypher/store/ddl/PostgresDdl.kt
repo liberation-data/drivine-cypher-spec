@@ -1,6 +1,7 @@
 package org.drivine.cypher.store.ddl
 
 import org.drivine.cypher.sql.PostgresCypherCompiler
+import org.drivine.cypher.sql.FailFunction
 import org.drivine.cypher.sql.TemporalArithmeticFunction
 import org.drivine.DrivineInternalApi
 import org.drivine.cypher.sql.Temporals.Companion.NANOS
@@ -179,8 +180,9 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * Makes [listText]: the text of a JSON list, as `toString()` writes it, item by item, as Neo4j writes a list (`[1, a]`), the
      * query the compiler writes for it (`SqlCypherCompiler.listTextBody`) over its argument, where it gave the store's JSON
      * text (drivine-cypher-spec#346). Compiled Cypher calls it for `toString()` of a value of open kind, a property among them,
-     * where the value is a list as the statement runs: the query written out where it is read cost every such `toString()` some
-     * 5,000 characters. SQL, as [listKeyFunction]'s is, its body a text in quotes, not dollars, so the block [ensuring] makes
+     * where the value is a list as the statement runs, and the host's probe finds JIT won't compile it on every call
+     * ([PostgresFunctionProbes], drivine-cypher-spec#566): the query written out where it is read cost every such `toString()`
+     * some 5,000 characters. SQL, as [listKeyFunction]'s is, its body a text in quotes, not dollars, so the block [ensuring] makes
      * the store in reads it as one statement.
      */
     private fun listTextFunction(): String =
@@ -392,6 +394,8 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * replaced. The block takes a lock of its own for the graph first, so two processes that each find the store missing
      * make it one after the other, and the second, looking again once it has the lock, makes nothing. Postgres runs a
      * block's schema statements in its transaction, so the store is made whole or not at all. Made where it is first read, as [ddl] is.
+     *
+     * Then, whatever the version, [fail] is made where the session finds none ([failing]).
      */
     val ensuring: String by lazy { """
         DO ${'$'}ensure${'$'}
@@ -410,9 +414,33 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         ${ddl.joinToString("\n") { "            ${it.replace("\n", "\n            ")};" }}
                 END IF;
             END IF;
+            ${failing.replace("\n", "\n            ")}
         END
         ${'$'}ensure${'$'}
     """.trimIndent() }
+
+    /** The function a statement compiled with `GraphOptions.failStored` fails by, with its message, as it runs: see [failing]. */
+    val fail: String = FailFunction.name(name)
+
+    /**
+     * The part of [ensuring] that makes [fail] ([FailFunction.postgres], drivine-cypher-spec#400) where the session finds
+     * none, apart from [ddl]: it is optional, and adds to the store layout, which stays at [VERSION], so a store made at it
+     * before gains it when it is next ensured, with no change to [ddl]. Made under the graph's lock, looked for again once
+     * held, as [ddl] is. A user who may not make a function, or a session that may not write, leaves it unmade, as the cast
+     * fails the same statements: a host then compiles without `failStored`.
+     */
+    private val failing: String get() = """
+        IF to_regprocedure('$fail(text)') IS NULL THEN
+            PERFORM pg_advisory_xact_lock(hashtext('drivine:$name'));
+            IF to_regprocedure('$fail(text)') IS NULL THEN
+                BEGIN
+                    ${FailFunction.postgres(name).replace("\n", "\n                    ")};
+                EXCEPTION WHEN insufficient_privilege OR read_only_sql_transaction THEN
+                    NULL;
+                END;
+            END IF;
+        END IF;
+    """.trimIndent()
 
     /** [text] as a schema statement, as drivine4j's grammar gave it. */
     private fun statement(text: String): String = text.trimIndent()
@@ -774,9 +802,11 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
          * name, `__drivine.lower.$mail` for `$$mail`, as each lookup and the ignore-case index read it (drivine-cypher-spec#355);
          * 17 makes the `_list_text` function `toString()` of a list of open kind calls, a property's among them, and writes a
          * temporal value in a list as its text (drivine-cypher-spec#346); 18 makes the `_to_float` function `toFloat()` of a text
-         * that is no plain decimal calls, which reads it as Neo4j does (drivine4j#696).
+         * that is no plain decimal calls, which reads it as Neo4j does (drivine4j#696); 19 scales a duration by a float, and divides
+         * one by any number, in doubles, as Neo4j does (drivine-cypher-spec#254), and moves a moment by a duration's whole seconds
+         * and their fraction apart, so ten digits of seconds keep the microsecond (#769).
          */
-        const val VERSION = "drivine:18"
+        const val VERSION = "drivine:19"
 
         /** The function the store of the graph [graph] keeps that works out a temporal value's sort key: see [temporalKey]. */
         fun temporalKeyName(graph: String) = "${graph}_temporal_key"

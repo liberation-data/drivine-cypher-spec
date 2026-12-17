@@ -741,6 +741,12 @@ class Temporals(
         "microsecondsOfSecond", "nanosecondsOfSecond",
     )
 
+    /**
+     * The field of [fieldNames] that [name] names, whatever the case of its letters, as Neo4j reads `d.Year` as `d.year`; null
+     * where it names none, a name no temporal value has a field of, which Neo4j fails (liberation-data/drivine-cypher-spec#641).
+     */
+    fun fieldName(name: String): String? = if (name in fieldNames) name else fieldNames.firstOrNull { it.equals(name, ignoreCase = true) }
+
     /** The text of [kind] the duration text [duration] after the text [text] of it, or with [sign] -1 before: a zoned value keeps its offset. */
     fun add(text: String, kind: Temporal, duration: String, sign: Int): String {
         // A date takes the whole days of a duration's time alone, so its fraction is no matter there.
@@ -858,8 +864,8 @@ class Temporals(
 
     /**
      * The fields the third argument of a truncation gives the value cut short, in place of its own: SQL numbers by
-     * Cypher's names (`year`, `month`, `day`, `hour`, `minute`, `second`, `millisecond`, `microsecond`), `dayOfWeek`,
-     * and [timezone], an offset's text.
+     * Cypher's names (`year`, `month`, `day`, `hour`, `minute`, `second`, `millisecond`, `microsecond`, `nanosecond`),
+     * `dayOfWeek`, and [timezone], an offset's text.
      */
     class Overrides(val fields: Map<String, String>, val timezone: String?)
 
@@ -873,7 +879,9 @@ class Temporals(
             // A truncation of a year from 1000 on is of one too, so is written as such.
             return written(shared(listOf(toMicros(text))) { (t) -> sql.truncate(unit, sql.local(t, from))!!.let { cut -> sql.asAd(t, listOf(cut)) { format(cut, to, offset(t, from, to)) } } })
         }
-        return written(shared(listOf(toMicros(text))) { (t) ->
+        // A `nanosecond` given may write one past the microsecond, so the value is not [written], as [of]'s is not.
+        val mark: (String) -> String = if ("nanosecond" in overrides.fields) { made -> made } else ::written
+        return mark(shared(listOf(toMicros(text))) { (t) ->
             shared(listOf(sql.truncate(unit, sql.local(t, from))!!)) { (cut) -> overridden(cut, unit, to, overrides, overrides.timezone ?: offset(t, from, to)) }
         })
     }
@@ -883,6 +891,7 @@ class Temporals(
      * and the offset [offset], as Neo4j lays a truncation's fields over the value: the year, month and day, then the time,
      * then the day of the week, which moves the value within its ISO week. A millisecond or a microsecond given makes the
      * whole fraction of the second, but a microsecond given a value cut to the millisecond is added to the millisecond kept.
+     * A nanosecond is too, as [nanosecondsOver] lays it.
      */
     private fun overridden(cut: String, unit: String, kind: Temporal, overrides: Overrides, offset: String?): String {
         val given = overrides.fields
@@ -891,6 +900,10 @@ class Temporals(
             "hour" to sql.extract("HOUR", cut), "minute" to sql.extract("MINUTE", cut), "second" to wholeSecond(cut),
         )
         val micros = sql.number(sql.micros(cut))
+        given["nanosecond"]?.let { nanos ->
+            val fields = own.mapValues { (name, value) -> given[name] ?: value } + ("nanosecond" to nanosecondsOver(unit, micros, given, nanos))
+            return of(fields, offset, kind, givenYear = "year" in given)
+        }
         val carried = unit == "millisecond" && "microsecond" in given
         val kept = if (carried) "($micros + ${given["microsecond"]})" else micros
         val fraction = when {
@@ -904,6 +917,27 @@ class Temporals(
             shared(listOf(local(m, kind))) { (clock) ->
                 format(sql.addTime(clock, "$day - ${sql.dayOfWeek(clock)}", "0"), kind, if (kind.zoned) offset(m) else null)
             }
+        }
+    }
+
+    /**
+     * The nanoseconds into its second of a value cut short to [unit], its microseconds into the second being [micros], with
+     * the fields [given] laid over it, among them the `nanosecond` [nanos], as Neo4j lays them (`TemporalValue`'s
+     * `updateFieldMapWithConflictingSubseconds`): a value cut to the millisecond keeps its millisecond, the microsecond and
+     * the nanosecond given added to it, and one cut to the microsecond its microsecond, the nanosecond added. What is added
+     * is left out where a field Neo4j lays over the value after makes the whole fraction: a millisecond given a value cut to
+     * the millisecond, alone, or a millisecond or a microsecond given a value cut to the microsecond. A value cut to a second
+     * or more has no fraction, so what is given is the whole of it.
+     */
+    private fun nanosecondsOver(unit: String, micros: String, given: Map<String, String>, nanos: String): String {
+        val (millisecond, microsecond) = given["millisecond"] to given["microsecond"]
+        val fraction = "${millisecond ?: "0"} * 1000000 + ${microsecond ?: "0"} * 1000"
+        return when {
+            unit == "millisecond" && millisecond == null -> "(($micros + ${microsecond ?: "0"}) * 1000 + $nanos)"
+            unit == "microsecond" && millisecond == null && microsecond == null -> "($micros * 1000 + $nanos)"
+            unit == "millisecond" -> "($millisecond * 1000000)"
+            unit == "microsecond" -> "($fraction)"
+            else -> "($fraction + $nanos)"
         }
     }
 
@@ -1012,6 +1046,8 @@ class Temporals(
         sql.durationOfFields(fields)?.let { return it }
         fun f(name: String) = fields[name] ?: "0"
         return text(Parts(
+            // No map gives `quarters` (#533), so it is 0 here: it is written still, as `0 * 3`, so the SQL each store is given,
+            // which the corpus's digest pins, is unchanged.
             "(${f("years")} * 12 + ${f("quarters")} * 3 + ${f("months")})",
             "(${f("weeks")} * 7 + ${f("days")})",
             "(${f("hours")} * 3600 + ${f("minutes")} * 60 + ${f("seconds")} + ${sql.quotient(f("milliseconds"), "1000")} + ${sql.quotient(f("microseconds"), "1000000")} + ${sql.quotient(f("nanoseconds"), "1000000000")})",
@@ -1136,32 +1172,94 @@ class Temporals(
         text(Parts("(${p.months} $op ${q.months})", "(${p.days} $op ${q.days})", "(${p.seconds} $op ${q.seconds})"))
     }
 
-    /** The duration text of the duration text [duration] times [factor], a SQL number. */
-    fun times(duration: String, factor: String): String = shared(listOf(duration, factor)) { (d, f) ->
-        val p = parts(d)
-        shared(listOf(p.seconds)) { (s) -> text(Parts("(${p.months} * $f)", "(${p.days} * $f)", "($s * $f)"), scaledPartsPast(s) { "$it * $f" }) }
-    }
-
     /**
-     * Whether the whole seconds or the nanoseconds of the duration whose seconds are [seconds], scaled by [scale], pass a Long:
-     * Neo4j scales each part of a duration on its own, its whole seconds, floored, and its nanoseconds of the second, 0 up to a
-     * second, among them, and fails one whose part overflows, though the duration scaled is within its range
-     * (`duration('PT0.5S') * 20000000000`, and `duration('PT-1.999999999S') * 4611686018427387905`, whose -2 seconds pass, #498).
+     * The duration text of the duration text [duration] times [factor], a SQL number, as Neo4j scales one (#254): by a whole
+     * number, where [integral], a SQL condition, holds, each of its parts times it exactly, as Neo4j multiplies longs; by a
+     * float, in doubles ([approximated]), [double] its double of the store's ([TemporalSql.double]), NaN and the infinities among
+     * them, as Java's are.
      */
-    private fun scaledPartsPast(seconds: String, scale: (String) -> String): String {
-        val whole = sql.floor(seconds)
-        return listOf(whole, "(($seconds - $whole) * 1000000000)").joinToString(" OR ", "(", ")") { part ->
-            scale(part).let { "$it > ${Long.MAX_VALUE} OR $it < ${Long.MIN_VALUE}" }
-        }
-    }
+    fun times(duration: String, factor: String, integral: String, double: String): String = scaled(duration, factor, "*", integral, double)
 
     /**
      * The duration text of the duration text [duration] divided by [divisor], a SQL number: each part divided, as Cypher divides
-     * a duration, not times its reciprocal, whose rounding lost a whole month on Postgres (`P1Y / 3`, #260).
+     * a duration, not times its reciprocal, whose rounding lost a whole month on Postgres (`P1Y / 3`, #260), and in doubles, a
+     * whole number's too, as Neo4j divides one ([approximated], #254), [double] its double, as [times] takes one. By an integer
+     * zero, where [integral] holds, it fails, as the store's division fails; by a float zero, as Java divides doubles, so each
+     * part is an infinity, or NaN where it is 0, which a part of NaN makes all those after it: so the duration is `PT0S` where
+     * its months are 0, and fails as past a Long where they aren't, as Neo4j gives (`TemporalSql.doubleDivisor`).
      */
-    fun divided(duration: String, divisor: String): String = shared(listOf(duration, divisor)) { (d, k) ->
+    fun divided(duration: String, divisor: String, integral: String, double: String): String = scaled(duration, divisor, "/", integral, double)
+
+    /**
+     * The duration text of the duration text [duration] times, with [operator] `*`, or divided by, with `/`, the SQL number
+     * [number], as Neo4j's `DurationValue.mul` and `div` work it out (#254). The duration is first held as Neo4j holds one: whole
+     * months, whole days, whole seconds, floored, and nanoseconds of the second, 0 up to one, a fraction of a month or a day
+     * gone to the parts below it as [text] takes it. Times a whole number, where [integral] holds, each of those parts is
+     * multiplied exactly; otherwise each is scaled in doubles ([approximated]), by [double], the number's double. A part past a
+     * Long fails by name ([PAST_LONG]), as Neo4j fails it (#498).
+     */
+    private fun scaled(duration: String, number: String, operator: String, integral: String, double: String): String = shared(listOf(duration, number, double)) { (d, k, kd) ->
         val p = parts(d)
-        shared(listOf(p.seconds)) { (s) -> text(Parts(sql.quotient(p.months, k), sql.quotient(p.days, k), sql.quotient(s, k)), scaledPartsPast(s) { sql.quotient(it, k) }) }
+        shared(listOf(sql.exact(p.months), p.days, p.seconds)) { (m0, d0, s0) ->
+            shared(listOf("${sql.trunc}($m0)", "($d0 + ($m0 - ${sql.trunc}($m0)) * 30.436875)")) { (months, d1) ->
+                shared(listOf("${sql.trunc}($d1)", sql.round("($s0 + ($d1 - ${sql.trunc}($d1)) * 86400)", 9))) { (days, s1) ->
+                    shared(listOf(sql.floor(s1))) { (seconds) ->
+                        shared(listOf("(($s1 - $seconds) * 1000000000)")) { (nanos) ->
+                            val factor = if (operator == "/") sql.doubleDivisor(kd, k, integral) else kd
+                            approximated(months, days, seconds, nanos, factor, operator) { inDoubles -> if (operator == "/") {
+                                text(Parts(inDoubles.months, inDoubles.days, "(${inDoubles.seconds} + ${inDoubles.nanos} * 0.000000001)"), inDoubles.past)
+                            } else {
+                                // Neo4j multiplies each part, its whole seconds and its nanoseconds among them, as a long, and fails one that
+                                // overflows, though the duration scaled is within its range (`duration('PT0.5S') * 20000000000`, and
+                                // `duration('PT-1.999999999S') * 4611686018427387905`, whose -2 seconds pass, #498).
+                                val past = listOf(seconds, nanos).joinToString(" OR ", "(", ")") { "$it * $k > ${Long.MAX_VALUE} OR $it * $k < ${Long.MIN_VALUE}" }
+                                fun either(exact: String, approximate: String) = "CASE WHEN $integral THEN $exact ELSE $approximate END"
+                                text(
+                                    Parts(
+                                        either("($months * $k)", inDoubles.months), either("($days * $k)", inDoubles.days),
+                                        either("($s1 * $k)", "(${inDoubles.seconds} + ${inDoubles.nanos} * 0.000000001)"),
+                                    ),
+                                    "($integral AND $past OR NOT $integral AND ${inDoubles.past})",
+                                )
+                            } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** The whole months, days, seconds and nanoseconds of a duration scaled in doubles, and whether one of them passes a Long. */
+    internal class Approximated(val months: String, val days: String, val seconds: String, val nanos: String, val past: String)
+
+    /**
+     * The whole [months], [days], [seconds] and [nanos] of a duration, SQL numbers each, times, with [operator] `*`, or divided
+     * by, with `/`, [factor], a double of the store's ([TemporalSql.double]), as Neo4j's `DurationValue.approximate` works them
+     * out, each step in doubles in its order, so the store's IEEE doubles give Neo4j's: each part scaled, divided as Java divides
+     * doubles ([TemporalSql.quotientOfDoubles]), the months cut toward zero and what they leave carried into the days as
+     * nanoseconds of an average month (2,629,746 seconds), the days cut and carried into the seconds, the seconds cut and carried
+     * into the nanoseconds, and those cut. Each part whole, a number of the store's exact type ([TemporalSql.wholeOfDouble]), NaN
+     * 0 as Java's `(long)` makes it; a part whose double passes a Long, an infinity among them, fails it ([Approximated.past]), as
+     * Neo4j's `safeDoubleToLong` does ([TemporalSql.pastLong]). The nanoseconds may be a second or more, or below zero: the
+     * duration's text takes them as they are, beside the seconds, as Neo4j's carries them.
+     */
+    internal fun approximated(months: String, days: String, seconds: String, nanos: String, factor: String, operator: String, body: (Approximated) -> String): String {
+        val trunc = sql::truncDouble
+        val (nanosPerSecond, nanosPerDay, nanosPerMonth) = listOf(1_000_000_000L, 86_400_000_000_000L, MONTH_SECONDS * 1_000_000_000L).map(sql::doubleOf)
+        return shared(listOf(factor)) { (k) ->
+            fun scaled(part: String) = if (operator == "/") sql.quotientOfDoubles(sql.double(part), k) else "(${sql.double(part)} $operator $k)"
+            shared(listOf(scaled(months))) { (m) ->
+                shared(listOf("(${scaled(days)} + $nanosPerMonth * ($m - ${trunc(m)}) / $nanosPerDay)")) { (d) ->
+                    shared(listOf("(${scaled(seconds)} + $nanosPerDay * ($d - ${trunc(d)}) / $nanosPerSecond)")) { (s) ->
+                        shared(listOf("(${scaled(nanos)} + $nanosPerSecond * ($s - ${trunc(s)}))")) { (n) ->
+                            val past = listOf(m, d, s, n).joinToString(" OR ", "(", ")") { sql.pastLong(it) }
+                            val (wm, wd, ws, wn) = listOf(m, d, s, n).map { sql.wholeOfDouble(trunc(it)) }
+                            body(Approximated(wm, wd, ws, wn, past))
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -1392,7 +1490,8 @@ class Temporals(
 
         /**
          * The canonical text of [kind] of the text [text], worked out as the store's SQL would work it out, for a
-         * value the statement writes: null where the text is of no temporal kind.
+         * value the statement writes: null where the text is of no temporal kind. A text the statement writes in another
+         * form Neo4j reads is made the extended form first, by [IsoTemporalText] (#737).
          */
         fun canonical(text: String, kind: Temporal): String? {
             // A duration's seconds to more than nine places, which Neo4j fails to parse, is none (#491).
@@ -1521,17 +1620,17 @@ class Temporals(
         const val OFFSET_BIAS = 64_800L
 
         /** A year as ISO 8601 writes it, as java.time does: past 9999 signed, before 0 with its sign, four digits at least. */
-        private fun isoYear(y: Long): String = when {
+        internal fun isoYear(y: Long): String = when {
             y > 9999 -> "+$y"
             y < 0 -> "-" + (-y).toString().padStart(4, '0')
             else -> y.toString().padStart(4, '0')
         }
 
         /** The year of a text that opens with one past four digits, signed: see [canonical]. */
-        private val EXTENDED_YEAR = Regex("^([+-][0-9]{5,10})-[0-9]{2}-[0-9]{2}")
+        internal val EXTENDED_YEAR = Regex("^([+-][0-9]{5,10})-[0-9]{2}-[0-9]{2}")
 
         /** SPIKE: ISO 8601's date, as java.time writes it: a year past 9999 signed, one before 0 with its sign, four digits at least. */
-        private fun isoDate(date: kotlinx.datetime.LocalDate): String {
+        internal fun isoDate(date: kotlinx.datetime.LocalDate): String {
             val year = isoYear(date.year.toLong())
             return "$year-${date.month.number.toString().padStart(2, '0')}-${date.day.toString().padStart(2, '0')}"
         }
@@ -1579,8 +1678,12 @@ class Temporals(
          */
         const val PAST_LONG = "A duration whose length in seconds, a month as 2629746 of them and a day as 86400, passes a 64-bit integer is no duration, as Neo4j holds one (#498):"
 
-        /** The fields a map makes a duration of, by Cypher's names. */
-        val DURATION_FIELDS = setOf("years", "quarters", "months", "weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds")
+        /**
+         * The fields a map makes a duration of, by Cypher's names, as Neo4j 2026.10.1 takes them. Not `quarters`, which a
+         * duration has as a field to read (`duration('P7M').quarters`, [durationField]) but Neo4j refuses in its map
+         * (`Unknown field: quarters`), where the SQL stores took it as three months (#533).
+         */
+        val DURATION_MAP_FIELDS = setOf("years", "months", "weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds")
 
         /**
          * The canonical duration text of the map of fields [fields], numbers each by Cypher's names (`years`, `months`, `weeks`,
@@ -1591,7 +1694,7 @@ class Temporals(
             fun f(name: String) = fields[name] ?: BigDecimal.ZERO
             fun dec(n: Int) = BigDecimal.fromInt(n)
             return durationText(
-                f("years") * dec(12) + f("quarters") * dec(3) + f("months"),
+                f("years") * dec(12) + f("months"),
                 f("weeks") * dec(7) + f("days"),
                 f("hours") * dec(3600) + f("minutes") * dec(60) + f("seconds") + f("milliseconds").divide(dec(1000)) +
                     f("microseconds").divide(dec(1000000)) + f("nanoseconds").divide(dec(1000000000)),

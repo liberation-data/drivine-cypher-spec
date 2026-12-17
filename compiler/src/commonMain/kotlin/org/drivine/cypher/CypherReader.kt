@@ -251,11 +251,16 @@ object CypherReader {
         else -> property(context.oC_PropertyExpression()!!).let { (variable, key) -> RemoveItem.Property(variable, key) }
     }
 
-    /** `n.key`, as a variable and a key: a property of anything else, or of a property, is not written to. */
+    /**
+     * `n.key`, as a variable and a key: a property of anything else, or of a property, is not written to. The variable may be
+     * in parentheses, `(n).key`, as Neo4j writes it too (drivine-cypher-spec#772).
+     */
     private fun property(context: OC_PropertyExpressionContext): Pair<String, String> {
-        val variable = context.oC_Atom().oC_Variable()
+        val atom = context.oC_Atom()
+        val variable = atom.oC_Variable()?.let(::name)
+            ?: atom.oC_ParenthesizedExpression()?.let { (expression(it.oC_Expression()) as? Expression.Variable)?.name }
         if (variable == null || context.oC_PropertyLookup().size != 1) refuse("A write to a property of anything but a variable")
-        return name(variable) to key(context.oC_PropertyLookup(0)!!.oC_PropertyKeyName()!!)
+        return variable to key(context.oC_PropertyLookup(0)!!.oC_PropertyKeyName()!!)
     }
 
     private fun labels(context: OC_NodeLabelsContext): List<String> = context.oC_NodeLabel().map { name(it.oC_LabelName().oC_SchemaName()) }

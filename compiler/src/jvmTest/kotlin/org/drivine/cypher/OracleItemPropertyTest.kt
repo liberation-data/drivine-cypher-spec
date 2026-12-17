@@ -2,6 +2,7 @@ package org.drivine.cypher
 
 import org.drivine.cypher.oracle.OracleReads
 import org.drivine.cypher.sql.OracleCypherCompiler
+import org.drivine.cypher.sql.OracleRowsNumbered
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
@@ -39,6 +40,16 @@ class OracleItemPropertyTest {
     /** [long], the read of `n.a` through its text, of the key [key] of the properties [props]. */
     private fun longOf(key: String, props: String = "n1.props") = long.replace("n1.props", props).replace("'\$.a'", "'\$.$key'")
 
+    /**
+     * The properties of the first node, `n1.props`, as a group of a value that may be a number reads them: of the `WITH *` its
+     * rows are numbered in first, so each key is read of its group's first row (drivine-cypher-spec#721).
+     */
+    private fun numberedProps(sql: String): String {
+        val numbered = OracleRowsNumbered.numbered(sql)
+        assertTrue(numbered != null, sql)
+        return "${numbered!!.column.substringBefore('.')}.c1_props"
+    }
+
     @Test
     fun `a property that is a member of a list an item is, is read through its text`() {
         // #670.
@@ -75,7 +86,7 @@ class OracleItemPropertyTest {
         val collected = OracleCypherCompiler("g").compile("MATCH (n:Doc) RETURN collect(n.a)").sql
         assertTrue(collected.contains(long) && !collected.contains("JSON_QUERY(n1.props, '\$.a' RETURNING JSON)"), collected)
         val passed = OracleCypherCompiler("g").compile("MATCH (n:Doc) WITH n.i AS i, collect(n.a) AS l RETURN i, l").sql
-        assertTrue(passed.contains(long), passed)
+        assertTrue(passed.contains(longOf("a", numberedProps(passed))), passed)
         val comprehended = OracleCypherCompiler("g").compile("MATCH (n:Doc) RETURN [x IN [n] | x.a]").sql
         assertTrue(Regex("JSON_ARRAYAGG\\(JSON\\(JSON_QUERY\\(JSON_SERIALIZE\\(JSON_TRANSFORM\\(n\\d+\\.props, KEEP '\\$\\.a'\\)").containsMatchIn(comprehended), comprehended)
         // So too where a list or a map holds them: a collect() in a list, a comprehension in a map, a selected property beside `.*`.
@@ -228,9 +239,9 @@ class OracleItemPropertyTest {
     @Test
     fun `a property an item groups by or makes distinct is read through its text`() {
         val grouped = OracleCypherCompiler("g").compile("MATCH (n:Doc) RETURN n.a, count(*)").sql
-        assertTrue(grouped.contains(long), grouped)
+        assertTrue(grouped.contains(longOf("a", numberedProps(grouped))), grouped)
         val distinct = OracleCypherCompiler("g").compile("MATCH (n:Doc) RETURN DISTINCT n.a").sql
-        assertTrue(distinct.contains(long), distinct)
+        assertTrue(distinct.contains(longOf("a", numberedProps(distinct))), distinct)
     }
 
     @Test
@@ -356,7 +367,9 @@ class OracleItemPropertyTest {
         val sql = OracleCypherCompiler("g").compile("MATCH (me:P)--(you:P) RETURN me.age AS age, count(you.age) AS cnt ORDER BY me.age + count(you.age)").sql
         // Each end's labels, read by their keys (#581), are tested through their text too: those are not the key's. Its kind and
         // its SHA-256, which keep a list or a map apart by its numbers' values (#587), read it twice more, once each.
-        assertEquals(4, Regex("""JSON_SERIALIZE\(JSON_TRANSFORM\(n1\.props, KEEP '\$\.age'\)""").findAll(sql).count(), sql)
+        // Read of the WITH * its rows are numbered in first (drivine-cypher-spec#721), me's properties are its c1_props.
+        val me = Regex.escape(numberedProps(sql))
+        assertEquals(4, Regex("""JSON_SERIALIZE\(JSON_TRANSFORM\($me, KEEP '\$\.age'\)""").findAll(sql).count(), sql)
     }
 
     @Test
