@@ -1,5 +1,6 @@
 package org.drivine.cypher
 
+import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 
@@ -43,5 +44,31 @@ class OrderByAliasTest {
         assertEquals("[\"2\", \"1\"]", run(rows + "RETURN x AS y ORDER BY -toFloat(y)"))
         assertEquals("[2, 1]", run(rows + "RETURN y AS f ORDER BY y DESC"))
         assertEquals("[[2,1], [1,1]]", run(rows + "RETURN y AS f, count(*) AS c ORDER BY y DESC"))
+    }
+
+    /**
+     * Where rows are compared, a store may group them first by each value's text (on Postgres, a DISTINCT or a grouping by
+     * exact value, #683), which reads its order terms again over the groups: a bare name an alias reuses sorts by that alias
+     * there too, as it would were the alias another name. Postgres's rows aren't run here: compared as compiled. Oracle and
+     * SQLite sort such a term by a column of their own, worked out of the alias's value, so their SQL differs, not their order:
+     * SQLite's rows are run above, and each store's are queries.yaml's, "ORDER BY a name an alias reuses".
+     */
+    @Test
+    fun `a store that groups rows by their text first sorts by the alias too`() {
+        val stores = listOf(PostgresCypherCompiler("g"))
+        for ((projection, renamed) in listOf(
+            "RETURN DISTINCT x AS y, y AS f" to "RETURN DISTINCT x AS z, y AS f",
+            "RETURN x AS y, y AS f, count(*) AS c" to "RETURN x AS z, y AS f, count(*) AS c",
+        )) {
+            for (store in stores) {
+                for ((alias, other) in listOf("y" to "z", "toInteger(y)" to "toInteger(z)", "y DESC" to "z DESC")) {
+                    assertEquals(
+                        store.compile(rows + "$renamed ORDER BY $other").sql,
+                        store.compile(rows + "$projection ORDER BY $alias").sql,
+                        "${store::class.simpleName}: $projection ORDER BY $alias",
+                    )
+                }
+            }
+        }
     }
 }

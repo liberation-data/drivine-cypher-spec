@@ -6560,9 +6560,15 @@ abstract class SqlCypherCompiler(
             }
             if (refused || nan || !anyKeyed) return null
             // An order term over the items' columns: an item's name, an item as written, or an aggregate of the rows.
+            // A name an item's alias reuses is that item, as Neo4j reads it, not another item that holds the variable of that name
+            // before it (#638).
             val named = items.associate { it.expression to Expression.Variable(it.name) }
+            val aliases = items.mapTo(mutableSetOf()) { it.name }
             val orderBy = projection.orderBy.map { sort ->
-                val term = replaced(sort.expression) { e -> named[e] ?: if (isAggregate(e)) aggregate(e) ?: run { refused = true; e } else null }
+                val term = replaced(sort.expression) { e ->
+                    if (e is Expression.Variable && e.name in aliases) e
+                    else named[e] ?: if (isAggregate(e)) aggregate(e) ?: run { refused = true; e } else null
+                }
                 if (variablesIn(term).any { v -> v !in items.map { it.name } && v !in stage.map { it.name } }) return null
                 sort.copy(expression = term)
             }
