@@ -72,13 +72,14 @@ class FiniteNaNSqliteTest {
     fun `a statement that may work NaN out of finite numbers is found`() {
         listOf(
             "RETURN (-2.0) ^ 0.5", "RETURN (-8.0) ^ (1.0 / 3)", "RETURN (-2) ^ \$e", "UNWIND [(-2.0), 4.0] AS x RETURN count(x ^ 0.5)",
-            "UNWIND \$l AS x RETURN x ^ 0.5", "UNWIND [2.0] AS x RETURN (-x) ^ 1.5",
+            "UNWIND \$l AS x RETURN x ^ 0.5", "UNWIND [2.0] AS x RETURN (-x) ^ 1.5", "RETURN \$b ^ 0.5", "UNWIND [0.5] AS y RETURN \$b ^ y",
+            "RETURN (-(-(-2.0))) ^ 0.5",
             // An infinity past a double's range, which a product, sum or difference of finite floats may be, taken from itself.
             "RETURN 1e308 * 10 - 1e308 * 10", "RETURN 1e308 - (-1e308) - 1e308 * 10", "RETURN 1e308 * 10 * 0",
             "UNWIND [1e308] AS x RETURN x * 10 - x * 10", "UNWIND [1e308] AS x WITH x * 10 AS i RETURN i - i",
             "UNWIND [1.5] AS x RETURN (x + x) - (x + x)", "UNWIND \$l AS x RETURN x * 2 - x * 2",
         ).forEach { cypher ->
-            val compiled = sqlite(cypher, mapOf("e" to 0.5, "l" to listOf(-2.0, 1e308)))
+            val compiled = sqlite(cypher, mapOf("e" to 0.5, "l" to listOf(-2.0, 1e308), "b" to -2.0))
             assertTrue(compiled.nonFinite, cypher)
             assertTrue(nan in compiled.sql, "$cypher: ${compiled.sql}")
         }
@@ -89,13 +90,15 @@ class FiniteNaNSqliteTest {
         listOf(
             // A power of a base given as no negative number, or to a whole exponent, or of numbers given whose power is a number.
             "RETURN 2.0 ^ 0.5", "RETURN (-8.0) ^ 3", "RETURN (-2) ^ \$w", "UNWIND [2.0] AS x RETURN x ^ 2", "UNWIND [2.0] AS x RETURN 2 ^ x",
+            "RETURN \$p ^ 0.5", "UNWIND [0.5] AS y RETURN \$p ^ y", "RETURN (-(-2.0)) ^ 0.5",
             // Integers, which fail past a long's range rather than make an infinity, and floats given whose result is finite.
             "UNWIND [1, 2] AS x RETURN x * 2 - x * 3", "UNWIND range(1, 3) AS x RETURN x * x - x * x", "UNWIND \$i AS x RETURN x + x - (x + x)",
-            "RETURN 1e300 * 10 - 1e300 * 10", "UNWIND [1, 2] AS x WITH x * 2 AS y RETURN y - y", "RETURN reduce(t = 0, x IN [1, 2] | t * x) - 1",
+            "RETURN 1e300 * 10 - 1e300 * 10", "RETURN (1e300 + 1e300) - (1e300 + 1e300)", "RETURN (1e300 - 1e10) * 0",
+            "UNWIND [1, 2] AS x WITH x * 2 AS y RETURN y - y", "RETURN reduce(t = 0, x IN [1, 2] | t * x) - 1",
             "MATCH (n:A) RETURN size(n.l) * 2 - size(n.k) * 2", "MATCH (n:A) WITH count(n) AS c RETURN c * 2 - c * 2",
             "UNWIND [x IN [1, 2] | x * 2] AS y RETURN y * 3 - y * 3",
         ).forEach { cypher ->
-            val compiled = sqlite(cypher, mapOf("w" to 2L, "i" to listOf(1L, 2L)))
+            val compiled = sqlite(cypher, mapOf("w" to 2L, "i" to listOf(1L, 2L), "p" to 2.0))
             assertFalse(compiled.nonFinite, cypher)
             assertFalse("'\$.\"\$numberDouble\"')" in compiled.sql, "$cypher: ${compiled.sql}")
         }
