@@ -3263,6 +3263,18 @@ cases:
       - only: [neo4j, sql]
         cypher: "RETURN toString(datetime.truncate('week', datetime('1500-06-15T10:00Z')))"
         rows: ["1500-06-11T00:00:00Z"]
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['day', 'hour', 'minute', 'second', 'millisecond', 'microsecond'] AS u RETURN collect(toString(datetime.truncate(u, datetime('1500-06-15T10:30:45.123456789+05:00'))))"
+        rows: [["1500-06-15T00:00:00+05:00", "1500-06-15T10:00:00+05:00", "1500-06-15T10:30:00+05:00", "1500-06-15T10:30:45+05:00", "1500-06-15T10:30:45.123+05:00", "1500-06-15T10:30:45.123456+05:00"]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['day', 'hour', 'minute', 'second', 'millisecond', 'microsecond'] AS u RETURN collect(toString(datetime.truncate(u, datetime('0000-01-01T23:59:59.999999999Z'))))"
+        rows: [["0000-01-01T00:00:00Z", "0000-01-01T23:00:00Z", "0000-01-01T23:59:00Z", "0000-01-01T23:59:59Z", "0000-01-01T23:59:59.999Z", "0000-01-01T23:59:59.999999Z"]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['day', 'hour', 'minute', 'second', 'millisecond', 'microsecond'] AS u RETURN collect(toString(datetime.truncate(u, datetime('-0044-03-15T12:34:56.5-01:00'))))"
+        rows: [["-0044-03-15T00:00:00-01:00", "-0044-03-15T12:00:00-01:00", "-0044-03-15T12:34:00-01:00", "-0044-03-15T12:34:56-01:00", "-0044-03-15T12:34:56.5-01:00", "-0044-03-15T12:34:56.5-01:00"]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [localdatetime('1500-06-15T10:30:45.123456789'), localdatetime('0000-12-31T23:59:59.999')] AS d RETURN [toString(localdatetime.truncate('day', d)), toString(localdatetime.truncate('hour', d)), toString(localdatetime.truncate('millisecond', d))]"
+        rows: [["1500-06-15T00:00:00", "1500-06-15T10:00:00", "1500-06-15T10:30:45.123"], ["0000-12-31T00:00:00", "0000-12-31T23:00:00", "0000-12-31T23:59:59.999"]]
       - note: "A moment's date and its offset moved, and dates in order, which Oracle gave already."
         only: [neo4j, sql]
         cypher: "RETURN toString(date(datetime('1500-06-15T23:00-05:00')))"
