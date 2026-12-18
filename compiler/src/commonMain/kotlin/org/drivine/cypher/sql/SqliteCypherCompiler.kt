@@ -492,7 +492,9 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * Where a value may be a float ([floats]), a group that holds one is summed as before, by `total`, which sums as `sum` does
      * once it has met a float: SQLite works out every aggregate of the query, so its `sum` of integers alone would fail the
      * statement though the `CASE` passes it by. `DISTINCT` integers are split once each, as `json_group_array` gathers them;
-     * `sum(DISTINCT …)` of a constant or a parameter is the value itself, summed as before.
+     * `sum(DISTINCT …)` of a constant or a parameter is the value itself, summed as before. Of 1 and 1.0, which are equal,
+     * `DISTINCT` keeps the first, as Neo4j and SQLite's own `sum` keep it, so a group is summed as floats where a float is among
+     * the values it keeps, not merely among its rows: `sum(DISTINCT x)` of `[1, 1.0]` is 1, of `[1.0, 1]` 1.0.
      *
      * Each value is read as `->>` reads it, not tested as a number as [number] tests it, as the value is read four times: a
      * group with a value that is no number nor null fails as it is summed ([ofNumbers]) or is refused as the statement compiles,
@@ -501,9 +503,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     private fun exactSum(json: String, distinct: String, floats: Boolean): String {
         val number = "($json ->> '$')"
         fun combined(x: String) = byHalves("sum($x >> 32)", "sum($x & 4294967295)")
-        val exact = if (distinct.isEmpty()) combined(number) else "(SELECT ${combined("d.value")} FROM json_each(json_group_array(DISTINCT $number)) d)"
+        val kept = "json_each(json_group_array(DISTINCT $number)) d"
+        val exact = if (distinct.isEmpty()) combined(number) else "(SELECT ${combined("d.value")} FROM $kept)"
         val integers = "COALESCE($exact, 0)"
-        return scalar(if (!floats) integers else "CASE WHEN max(json_type($json) = 'real') THEN total($distinct$number) ELSE $integers END")
+        val float = if (distinct.isEmpty()) "max(json_type($json) = 'real')" else "(SELECT max(d.type = 'real') FROM $kept)"
+        return scalar(if (!floats) integers else "CASE WHEN $float THEN total($distinct$number) ELSE $integers END")
     }
 
     /** NaN where [sum] is. */

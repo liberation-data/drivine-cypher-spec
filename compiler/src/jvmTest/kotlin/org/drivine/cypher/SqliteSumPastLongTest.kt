@@ -152,6 +152,24 @@ class SqliteSumPastLongTest {
     }
 
     @Test
+    fun `of 1 and 1_0, DISTINCT keeps the first, as Neo4j and SQLite's own sum keep it`() {
+        SqliteStore().use { store ->
+            store.rows(
+                "CREATE (:P {g: 'first', v: 1}), (:P {g: 'first', v: 1.0}), (:P {g: 'later', v: 1.0}), (:P {g: 'later', v: 1}), " +
+                    "(:P {g: 'past', v: $max}), (:P {g: 'past', v: 1}), (:P {g: 'past', v: 1.0})",
+            )
+            fun sum(g: String) = store.run("MATCH (n:P) WHERE n.g = '$g' RETURN sum(DISTINCT n.v)")
+            assertEquals("[1]", sum("first"))
+            assertEquals("[1.0]", sum("later"))
+            // The integers kept pass a long's range: the double nearest their total, where SQLite's own sum failed.
+            assertEquals("[9.2233720368547758e+18]", sum("past"))
+            assertEquals("[1]", store.run("UNWIND [1, 1.0] AS x RETURN sum(DISTINCT x)"))
+            assertEquals("[1.0]", store.run("UNWIND [1.0, 1] AS x RETURN sum(DISTINCT x)"))
+            assertEquals("[3.5]", store.run("UNWIND [1, 1.0, 2.5] AS x RETURN sum(DISTINCT x)"))
+        }
+    }
+
+    @Test
     fun `the halves' sums are put together exactly, with one rounding past a long's range, past 2^85 too`() {
         val big = java.math.BigInteger::valueOf
         val two32 = java.math.BigInteger.ONE.shiftLeft(32)
