@@ -10715,6 +10715,20 @@ cases:
         only: [neo4j, oracle, sqlite]
         cypher: "RETURN [(-2.0) ^ 0.5 + 1, abs((-2.0) ^ 0.5), round((-2.0) ^ 0.5), sign((-2.0) ^ 0.5), toInteger((-2.0) ^ 0.5)]"
         rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, 0, 0]]
+      - note: "Each NaN kept apart by DISTINCT and by grouping, being equal to nothing. Oracle kept them once (liberation-data/drivine-cypher-spec#824)."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [-2.0, -3.0, 4.0] AS x RETURN [count(DISTINCT x ^ 0.5), size(collect(DISTINCT x ^ 0.5))]"
+        rows: [[3, 3]]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [-2.0, -3.0] AS x WITH x ^ 0.5 AS n RETURN count(DISTINCT n)"
+        rows: [2]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [-2.0, -3.0] AS x RETURN x ^ 0.5 AS n, count(*) AS c"
+        rows: [[{$float: "NaN"}, 1], [{$float: "NaN"}, 1]]
+      - note: "So is NaN an infinity past a double's range makes, taken from itself (liberation-data/drivine-cypher-spec#824)."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [1e308, 1e308] AS x RETURN count(DISTINCT x * 10 - x * 10)"
+        rows: [2]
       - note: "An infinity past a double's range, worked out in one expression, taken from itself."
         only: [neo4j, oracle, sqlite]
         cypher: "UNWIND [1e308] AS x RETURN [x * 10 - x * 10, (x * 10 - x * 10) IS NULL, coalesce(x * 10 - x * 10, 7), toString(x * 10 - x * 10)]"

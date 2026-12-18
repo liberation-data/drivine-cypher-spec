@@ -50,13 +50,15 @@ class FiniteNaNSqliteTest {
                     if (step.error != null) {
                         assertTrue(runCatching { store.rows(step.cypher, step.parameters) }.isFailure, step.cypher)
                     } else {
-                        val rows = store.rows(step.cypher, step.parameters).map { it.replace("9.0e+999", "9e999") }
+                        // A row of more than one column as the list of its values, as the spec writes it.
+                        val rows = store.table(step.cypher, step.parameters)
+                            .map { row -> (row.singleOrNull() ?: row.joinToString(",", "[", "]")).replace("9.0e+999", "9e999") }
                         if (step.rows != null) assertEquals(step.rows.map(::sqliteJson), rows, step.cypher)
                     }
                 }.size
             }
         }
-        assertEquals(12, checked)
+        assertEquals(16, checked)
     }
 
     @Test
