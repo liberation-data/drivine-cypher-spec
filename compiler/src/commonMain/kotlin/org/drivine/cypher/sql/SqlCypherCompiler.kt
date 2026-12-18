@@ -712,7 +712,7 @@ abstract class SqlCypherCompiler(
         // other refusal is named first (#809).
         val inaccessible = kinds.check(query) ?: return checked(query, parameters).also {
             kinds.deferred?.let { throw it }
-            if (pastRangeAnew) throw CompilerException(PAST_RANGE_ANEW)
+            if (pastRangeAnew) throw CompilerException(if (pastRangeUntold) PAST_RANGE_ANEW + PAST_RANGE_UNTOLD else PAST_RANGE_ANEW)
         }
         // One a CALL's brackets name that the projection that groups it can't read is refused after a variable not defined
         // anywhere, as Neo4j refuses them (its 42N62 before its 42N44), and before anything else (drivine4j#681).
@@ -727,14 +727,19 @@ abstract class SqlCypherCompiler(
     /** Whether the statement [checked] last makes a value anew and reads a float past a double's range again: see [PAST_RANGE_ANEW]. */
     private var pastRangeAnew = false
 
+    /** Whether the statement [checked] last read its names and keys through one another past [NO_NUMBER_STEPS], so that each was taken for a number. */
+    private var pastRangeUntold = false
+
     /** [query] compiled, once [VariableKinds] has checked it. */
     private fun checked(query: Query, parameters: Map<String, Any?>): CompiledCypher {
         // An aggregate in a WHERE, or in the ORDER BY of a projection that neither aggregates nor is DISTINCT, too.
         Aggregates(::isAggregate, ::children, ::isAnew).check(query)
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
         val writes = query.unions.isEmpty() && query.clauses.any(::writes)
-        val reads = if (pastRangeWorkedOut) worksOutPastRange(query, parameters) else false
+        var untold = false
+        val reads = if (pastRangeWorkedOut) worksOutPastRange(query, parameters) { untold = true } else false
         pastRangeAnew = reads == null
+        pastRangeUntold = untold
         val pastRange = reads == true
         nonFinite = given || (nonFiniteWorkedOut(writes) && (worksOutNonFinite(query, parameters) || pastRange || (infinitiesStored && worksOutNaN(query, parameters, finiteMath = true))))
         nanWorkedOut = given || worksOutNonFinite(query, parameters) || pastRange || worksOutNaN(query, parameters, finiteMath = true)
@@ -13258,6 +13263,17 @@ abstract class SqlCypherCompiler(
          * Java does, the value made anew would be made more than once, or once for the statement (#809). */
         const val PAST_RANGE_ANEW = "A statement that makes a value anew, by rand() or randomUUID(), and reads a float that may be past a double's range again, " +
             "is not compiled to SQL yet on Postgres (liberation-data/drivine-cypher-spec#809)."
+
+        /** Added to [PAST_RANGE_ANEW] where [NO_NUMBER_STEPS] ran out, so that a list was taken for a number it may not be. */
+        const val PAST_RANGE_UNTOLD = " Its names and keys are read through one another too often to tell which hold only lists or texts, so each " +
+            "was taken for a number (#840)."
+
+        /**
+         * How many names and keys [worksOutPastRange] reads, each through its bindings, before it takes each one left for a number
+         * ([PAST_RANGE_UNTOLD]): a statement whose steps each read the two before them is read along every path, which doubles at
+         * each step. Taken for a number, a value is refused beside one made anew, never let through, so running out is safe.
+         */
+        const val NO_NUMBER_STEPS = 10_000
         const val TEMPORAL_ARITHMETIC = "Arithmetic on a temporal value read from the store, of a kind the statement doesn't know, isn't compiled to SQL yet (drivine4j#418):"
 
         /** What an index or a key of another kind than its subject takes fails with as it runs in a statement that writes, before the subject's kind and the key's (#493): see indexFailing. */
@@ -14123,7 +14139,7 @@ abstract class SqlCypherCompiler(
          * the statement, so the statement is refused ([PAST_RANGE_ANEW]). Arithmetic there whose size is known to be within a
          * double's range, as `rand() * 9` is, can't leave it, and is no reason to refuse it.
          */
-        fun worksOutPastRange(query: Query, parameters: Map<String, Any?>): Boolean? {
+        fun worksOutPastRange(query: Query, parameters: Map<String, Any?>, untold: () -> Unit = {}): Boolean? {
             fun given(expression: Expression) = givenValue(expression, parameters)
             // Not where it makes a value anew: compiled so, `scalar` reads its value twice, two UUIDs, and bound once, in a
             // subquery that reads no row, Postgres makes it once for the statement, not once for each row. Where such a statement
@@ -14144,8 +14160,7 @@ abstract class SqlCypherCompiler(
             ).query(query)
             val floatNames = mutableSetOf<String>()
             val floats = HashMap<Expression, Boolean>()
-            // A value that is no number, so that `+` or `-` of it is none either: a text, a list, a map, or a temporal
-            // value, as `c.day + duration('P1D')` is, given too, as [worksOutNaN] reads one given.
+            // The names being read, each taken, where it is read again through itself, for no number.
             val naming = mutableSetOf<String>()
             // The keys of names being read, as [naming] holds names: a key read again through its own map, as `m.a` is in
             // `WITH {a: m.a} AS m`, is taken for a number, and no longer read round.
@@ -14153,6 +14168,11 @@ abstract class SqlCypherCompiler(
             // What a name or a key is found to be, beside the names and keys being read, on which alone it depends: each is read
             // once so, as `a` is read twice for each `WITH a + a AS b`, which would double the reads at each such step.
             val reads = HashMap<Triple<Any, Set<String>, Set<Pair<String, String>>>, Boolean>()
+            // The names and keys read so far, each through its bindings, up to [NO_NUMBER_STEPS]: past it, each is a number.
+            var steps = 0
+            fun step() = (++steps <= NO_NUMBER_STEPS).also { if (!it && steps == NO_NUMBER_STEPS + 1) untold() }
+            // A value that is no number, so that `+` or `-` of it is none either: a text, a list, a map, a temporal value, as
+            // `c.day + duration('P1D')` is, or null, given too, as [worksOutNaN] reads one given.
             fun noNumber(expression: Expression): Boolean = when (expression) {
                 // null too, which nothing added to makes a number.
                 is Expression.Literal -> expression.value == null || given(expression).let { it != null && it !is Number && StoreValues.own(it) }
@@ -14169,6 +14189,7 @@ abstract class SqlCypherCompiler(
                 // value given the key, of a map that gives it twice too, whichever one is kept.
                 is Expression.Property -> (expression.subject as? Expression.Variable)?.name?.takeIf { it !in patternNames && (it to expression.key) !in keying }?.let { name ->
                     reads.getOrPut(Triple(name to expression.key, naming.toSet(), keying.toSet())) {
+                        if (!step()) return@getOrPut false
                         keying += name to expression.key
                         try {
                             bindings[name]?.all { (value, items) ->
@@ -14186,6 +14207,7 @@ abstract class SqlCypherCompiler(
                 // clause [bindings] leaves out, and may be a number.
                 is Expression.Variable -> expression.name in naming || bindings[expression.name]?.takeIf { expression.name !in patternNames }?.let { bound ->
                     reads.getOrPut(Triple(expression.name, naming.toSet(), keying.toSet())) {
+                        if (!step()) return@getOrPut false
                         naming += expression.name
                         try {
                             bound.any { (value, _) -> !(value is Expression.Variable && value.name in naming) } &&

@@ -217,6 +217,33 @@ class PostgresPastRangeTest {
     }
 
     @Test
+    @Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `names and keys each read from the two before them are read no more than NO_NUMBER_STEPS times, and taken then for numbers`() {
+        // Each read along every path, as `m39` is through `m38` and `m37`, the reads double at each step; past NO_NUMBER_STEPS each
+        // name or key left is taken for a number, which is refused beside a value made anew and named so, never let through (#840).
+        fun earlier(i: Int, name: String) = (0 until i).joinToString { "$name$it" }
+        val keys = (2..40).joinToString(" ") { "WITH ${earlier(it, "m")}, {a: m${it - 1}.a + m${it - 2}.a} AS m$it" }
+        val names = (2..40).joinToString(" ") { "WITH ${earlier(it, "a")}, a${it - 1} + a${it - 2} AS a$it" }
+        listOf(
+            "MATCH (n) WITH {a: n.a} AS m0, {a: n.b} AS m1 $keys RETURN m40.a * 10 / 10, rand()",
+            "MATCH (n) WITH n.a AS a0, n.b AS a1 $names RETURN a40 * 10 / 10, rand()",
+        ).forEach { cypher ->
+            val refused = assertFailsWith<CompilerException>(cypher) { compiled(cypher) }
+            assertTrue(refused.message!!.startsWith("A statement that makes a value anew"), "$cypher: ${refused.message}")
+        }
+        val untold = assertFailsWith<CompilerException> { compiled("MATCH (n) WITH {a: n.a} AS m0, {a: n.b} AS m1 $keys RETURN m40.a * 10 / 10, rand()") }
+        assertTrue(untold.message!!.contains("too often to tell which hold only lists or texts"), untold.message)
+        // Lists each chosen from the two before them, by a CASE that must read both, are read within it, and compile: so does a
+        // short statement past which no realistic one goes.
+        val lists = (2..40).joinToString(" ") { "WITH ${earlier(it, "a")}, CASE WHEN rand() < 0.5 THEN a${it - 1} ELSE a${it - 2} END + $it AS a$it" }
+        val maps = (2..40).joinToString(" ") { "WITH ${earlier(it, "m")}, {a: CASE WHEN rand() < 0.5 THEN m${it - 1}.a ELSE m${it - 2}.a END} AS m$it" }
+        listOf(
+            "WITH [1, 2] AS a0, ['x'] AS a1 $lists RETURN a40, rand()",
+            "WITH {a: [1]} AS m0, {a: ['x']} AS m1 $maps RETURN m40.a + 1, rand()",
+        ).forEach { cypher -> assertFalse(compiled(cypher).nonFinite, cypher) }
+    }
+
+    @Test
     fun `a name only a search binds is no list, though a WITH binds it to itself again or another query of a UNION to a list`() {
         // The check reads no value of a name a search's YIELD binds; `WITH score AS score` binds it only to itself, which is
         // no sign of a list or a text, nor is a list or a map another query of the UNION binds the name to, nor a CASE or a
