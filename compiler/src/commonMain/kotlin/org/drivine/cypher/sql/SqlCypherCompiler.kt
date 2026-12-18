@@ -14137,7 +14137,8 @@ abstract class SqlCypherCompiler(
          * [worksOutNaN] reads them. Anywhere in it, as [textsIn] reads it through. Where it makes a value anew ([isAnew]), null
          * instead of true: compiled to read the float as Java does, the value made anew would be made more than once, or once for
          * the statement, so the statement is refused ([PAST_RANGE_ANEW]). Arithmetic there whose size is known to be within a
-         * double's range, as `rand() * 9` is, can't leave it, and is no reason to refuse it.
+         * double's range, as `rand() * 9` is, can't leave it, and is no reason to refuse it. [untold] is called once where the names
+         * and keys read through one another run past [NO_NUMBER_STEPS], each left then taken for a number ([PAST_RANGE_UNTOLD]).
          */
         fun worksOutPastRange(query: Query, parameters: Map<String, Any?>, untold: () -> Unit = {}): Boolean? {
             fun given(expression: Expression) = givenValue(expression, parameters)

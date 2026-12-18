@@ -231,8 +231,12 @@ class PostgresPastRangeTest {
             val refused = assertFailsWith<CompilerException>(cypher) { compiled(cypher) }
             assertTrue(refused.message!!.startsWith("A statement that makes a value anew"), "$cypher: ${refused.message}")
         }
-        val untold = assertFailsWith<CompilerException> { compiled("MATCH (n) WITH {a: n.a} AS m0, {a: n.b} AS m1 $keys RETURN m40.a * 10 / 10, rand()") }
+        // Said of that statement only: a compiler reused for the next statement, refused as plainly, doesn't say so of it.
+        val compiler = PostgresCypherCompiler("g")
+        val untold = assertFailsWith<CompilerException> { compiler.compile("MATCH (n) WITH {a: n.a} AS m0, {a: n.b} AS m1 $keys RETURN m40.a * 10 / 10, rand()", emptyMap()) }
         assertTrue(untold.message!!.contains("too often to tell which hold only lists or texts"), untold.message)
+        val told = assertFailsWith<CompilerException> { compiler.compile("UNWIND [1e308] AS x RETURN x * 10 / 10, rand()", emptyMap()) }
+        assertTrue(told.message!!.startsWith("A statement that makes a value anew") && "too often" !in told.message!!, told.message)
         // Lists each chosen from the two before them, by a CASE that must read both, are read within it, and compile: so does a
         // short statement past which no realistic one goes.
         val lists = (2..40).joinToString(" ") { "WITH ${earlier(it, "a")}, CASE WHEN rand() < 0.5 THEN a${it - 1} ELSE a${it - 2} END + $it AS a$it" }
