@@ -7447,7 +7447,9 @@ abstract class SqlCypherCompiler(
          * the names and the count of bindings that took given back, as [binds] gives them back, its SQL thrown away. Written out
          * unbound ([unshared]), an operation that reads its operands more than once writes them out again at each level: where
          * the statement may work out NaN, Postgres's key of `MATCH (n) RETURN DISTINCT (-2.0 * n.x) ^ 0.5 AS k` was a text the JVM
-         * wrote and threw away, and Wasm failed the statement on, the text past the longest array it makes (drivine-cypher-spec#835).
+         * wrote and threw away, and Wasm failed the statement on, the text past the longest array it makes (drivine-cypher-spec#835);
+         * `RETURN DISTINCT` of a sum of four properties ran the JVM out of memory (drivine-cypher-spec#833). The aliases it numbers
+         * ([counter]) aren't given back, as the compile unbound took them too: the statement's aliases only skip them.
          */
         private fun <T> kindOnly(work: () -> T): T {
             val (was, wasShares, wasBindings) = Triple(sharing, shares, sharedBindings)

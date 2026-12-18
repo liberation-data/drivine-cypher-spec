@@ -17,6 +17,8 @@ class DistinctNonFiniteKeyTest {
     fun aDistinctOfNestedArithmeticThatMayBeNaNCompilesOnPostgres() {
         listOf(
             "MATCH (n) RETURN DISTINCT (-2.0 * n.x) ^ 0.5 AS k",
+            // Nested again, the text past the longest string the JVM makes too (drivine-cypher-spec#833).
+            "MATCH (n) RETURN DISTINCT (((-2.0 * n.x) ^ 0.5) ^ 0.5) ^ 0.5 AS k",
             "MATCH (n) RETURN DISTINCT (n.x * 1.0 / 0.0) * 2.0 AS k",
             "UNWIND [1, 1, 2] AS i CALL (i) { WITH DISTINCT i, (-2.0 * i) ^ 0.5 AS k RETURN i AS j, k } RETURN i, j, k",
             "UNWIND [1] AS i CALL (i) { CALL (i) { WITH DISTINCT i, (-2.0 * i) ^ 0.5 AS k RETURN i AS j, k } RETURN j, k } RETURN i, j, k",
