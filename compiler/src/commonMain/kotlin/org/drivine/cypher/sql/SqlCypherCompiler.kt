@@ -483,7 +483,8 @@ abstract class SqlCypherCompiler(
 
     /**
      * Whether the statement is given NaN or an infinity, or may work one out ([worksOutNonFinite]), NaN out of an infinity it reads
-     * among them ([worksOutNaN]), as `n.b - n.b` does of one stored: set as [compile] starts, on
+     * among them ([worksOutNaN]), as `n.b - n.b` does of one stored, or out of finite numbers (`finiteMath`), as `(-2.0) ^ 0.5`
+     * and `x * 10 - x * 10` of 1e308 do in Oracle's `BINARY_DOUBLE` (#824): set as [compile] starts, on
      * every store, where [nonFinite] is only where the store compiles anything more for it. Oracle, whose floats hold NaN, keeps
      * NaN apart in `count(DISTINCT …)` only then ([bareNaN]), not for every value it reads, which made such a count 2.6 times
      * as slow.
@@ -608,7 +609,7 @@ abstract class SqlCypherCompiler(
         // As a statement that reads sets them, so the fragment is written as that statement's WHERE or ORDER BY would be.
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
         nonFinite = given || (nonFiniteWorkedOut(false) && (worksOutNonFinite(query, parameters) || (infinitiesStored && worksOutNaN(query, parameters, finiteMath = true))))
-        nanWorkedOut = given || worksOutNonFinite(query, parameters) || worksOutNaN(query, parameters)
+        nanWorkedOut = given || worksOutNonFinite(query, parameters) || worksOutNaN(query, parameters, finiteMath = true)
         idsAtMost(mostIds(query))
         carriedKeys.clear()
         // A library names each fragment's parameters apart, and a bound literal's name is the compiler's own.
@@ -713,7 +714,7 @@ abstract class SqlCypherCompiler(
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
         val writes = query.unions.isEmpty() && query.clauses.any(::writes)
         nonFinite = given || (nonFiniteWorkedOut(writes) && (worksOutNonFinite(query, parameters) || (infinitiesStored && worksOutNaN(query, parameters, finiteMath = true))))
-        nanWorkedOut = given || worksOutNonFinite(query, parameters) || worksOutNaN(query, parameters)
+        nanWorkedOut = given || worksOutNonFinite(query, parameters) || worksOutNaN(query, parameters, finiteMath = true)
         idsAtMost(mostIds(query))
         carriedKeys.clear()
         // Each statement starts out of a procedure: a compiler reused after a statement that writes compiled the next that
@@ -14088,8 +14089,9 @@ abstract class SqlCypherCompiler(
          * binds each name anywhere in it (`UNWIND`, `AS`, `IN`, a `reduce`'s accumulator). So a statement over values it is given
          * compiles as it did, and one over values it reads may work NaN out.
          *
-         * With [finiteMath], for a store whose own float math gives null where Java gives NaN (SQLite's), NaN worked out of finite
-         * numbers too (liberation-data/drivine-cypher-spec#811): a product, sum or difference of two finite numbers may be an
+         * With [finiteMath], NaN worked out of finite numbers too, for a store whose own float math gives null where Java gives
+         * NaN (SQLite's, liberation-data/drivine-cypher-spec#811), and for Oracle's [nanWorkedOut], whose `BINARY_DOUBLE` gives
+         * NaN (liberation-data/drivine-cypher-spec#824): a product, sum or difference of two finite numbers may be an
          * infinity past a double's range, as `1e308 * 10` is, unless both are given and it is none; and a power of a base that
          * may be negative to an exponent not given whole is NaN, as `(-2.0) ^ 0.5` is.
          */
