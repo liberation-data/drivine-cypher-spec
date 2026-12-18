@@ -172,6 +172,31 @@ class OracleCalledDistinctTest {
     }
 
     @Test
+    fun `integer arithmetic in a CALL that compares its rows is tested, and the SELECT that joins it is hinted`() {
+        // Its test of a long's range, bound in a subquery, read the row's i as null on Oracle while the CALL's outer rows were
+        // merged into the SELECT that joins it: `WITH DISTINCT i, i * 2 AS k` gave j null in the first row, and `WITH y * 2 AS k
+        // WITH DISTINCT k` k null on each (drivine-cypher-spec#822). Kept apart by NO_MERGE, it is bound as anywhere else; an
+        // item the rows are compared by is still tested where it is written ([rangeOfCompared]).
+        listOf(
+            "UNWIND [1, 1, 2] AS i CALL (i) { WITH DISTINCT i, i * 2 AS k RETURN i AS j, k } RETURN i, j, k",
+            "UNWIND [1, 1, 2] AS i CALL (i) { RETURN DISTINCT i + 1 AS j } RETURN i, j",
+            "UNWIND [1, 1, 2] AS i CALL (i) { RETURN DISTINCT -i AS j } RETURN i, j",
+            "UNWIND [1, 1, 2] AS i CALL (i) { RETURN DISTINCT abs(i) AS j } RETURN i, j",
+            "UNWIND [1, 1, 2] AS i CALL (i) { RETURN DISTINCT i / i AS j } RETURN i, j",
+            "UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y WITH DISTINCT y * 2 AS z RETURN z AS j } RETURN i, j",
+            "UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y WITH y * 2 AS k WITH DISTINCT k RETURN k } RETURN i, k",
+            "UNWIND [1, 1, 2] AS i CALL (i) { WITH i * 2 AS k WITH DISTINCT k RETURN k } RETURN i, k",
+            "UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y WITH y - 1 AS k RETURN k, count(*) AS c } RETURN i, k, c",
+            "UNWIND [1, 1, 2] AS i CALL (i) { CALL (i) { UNWIND [i, i] AS y WITH y + 1 AS k RETURN k } RETURN DISTINCT k } RETURN i, k",
+        ).forEach { cypher ->
+            val sql = OracleCypherCompiler("g").compile(cypher).sql
+            assertTrue("NOT BETWEEN -9223372036854775808 AND 9223372036854775807" in sql, cypher)
+            assertEquals("NO_MERGE(u1)", joiningHints(sql).first(), "$cypher\n$sql")
+            if ("DISTINCT" in cypher) assertEquals("NO_MERGE NO_DECORRELATE", calledHints(sql).first(), cypher)
+        }
+    }
+
+    @Test
     fun `a CALL that groups a value that may be a number by its value is not decorrelated either`() {
         // Its item worked out of its group, a DISTINCT written as a GROUP BY or a group, is told by its text (drivine-cypher-spec#547).
         listOf(

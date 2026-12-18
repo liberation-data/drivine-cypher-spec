@@ -2501,10 +2501,11 @@ class OracleCypherCompiler(
      * statement out as it plans, as Java does (`1.0 / 0`), and fails on `pi() / 0`: the divisor of the first comes here a float
      * ([foldsWrittenDivisor], drivine4j#686). A divisor written as any other number isn't tested.
      */
-    override fun arithmetic(a: String, b: String, operator: String, integers: Boolean): String {
+    override fun arithmetic(a: String, b: String, operator: String, integers: Boolean, ranged: Boolean): String {
+        val exact = "${number(a)} $operator ${number(b)}".let { if (operator == "/" || ranged) it else longRanged(it, a, b, integers) }
         val result = "CASE WHEN ${kind(a)} = 'double' OR ${kind(b)} = 'double' " +
             "THEN JSON_SCALAR(${binaryDouble(a)} $operator ${binaryDouble(b)}) " +
-            "ELSE JSON_SCALAR(${number(a)} $operator ${number(b)}) END"
+            "ELSE JSON_SCALAR($exact) END"
         if (operator != "/") return result
         return when (writtenNumber(b)) {
             WrittenNumber.ZERO -> byZero(a, b)
@@ -2519,6 +2520,19 @@ class OracleCypherCompiler(
      */
     private fun binaryDouble(json: String) = shared(json) { (x) ->
         "CASE ${kind(x)} WHEN 'double' THEN JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) WHEN 'float' THEN JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) ELSE TO_BINARY_DOUBLE(${number(x)}) END"
+    }
+
+    /**
+     * A `NUMBER` worked out of two `NUMBER`s, which is of two integers, as a float is a double here ([arithmetic]): past a long's
+     * range it fails, where `NUMBER` went on past it (#822). A side past the range is a whole number read as a float: it fails
+     * nothing, as before.
+     */
+    override fun longRanged(result: String, a: String, b: String, integers: Boolean) = rangeTested(result) { r ->
+        val integral = if (integers) "" else listOf(a, b).distinct().joinToString("") { "${number(it)} BETWEEN ${Long.MIN_VALUE} AND ${Long.MAX_VALUE} AND " }
+        // The NUMBER is put to the text as it is, not by TO_CHAR, which a sum's side written as toString writes it is counted by;
+        // and written out where it is tested, in brackets, as Oracle's || binds as + and - do, left to right: `'…' || a + b`
+        // added b to the message, and failed with ORA-01722 in place of the message.
+        "CASE WHEN $integral$r NOT BETWEEN ${Long.MIN_VALUE} AND ${Long.MAX_VALUE} THEN ${failingText(LONG_OVERFLOW, if (r == result) "($r)" else r)} ELSE $r END"
     }
 
     /** A double as it is, NaN and the infinities among them, which [number], a `NUMBER`, reads as null. */
@@ -2544,10 +2558,10 @@ class OracleCypherCompiler(
      * makes as texts ([MadeText]) are only put together as texts, or null where either is null: a sum read as a number or a
      * list too, over `toString()` of aggregates of a moved moment, took Oracle over a minute to plan (drivine-cypher-spec#519).
      */
-    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean, integers: Boolean) = if (listOf(given.first, given.second).all { it is String || it === MadeText }) {
+    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean, integers: Boolean, ranged: Boolean) = if (listOf(given.first, given.second).all { it is String || it === MadeText }) {
         direct(direct("CASE WHEN ${typeOf(a)} = 'string' AND ${typeOf(b)} = 'string' THEN ${textSum(a, b, given)} END", a), b)
     } else direct(direct(
-        "CASE WHEN ${typeOf(a)} = 'number' AND ${typeOf(b)} = 'number' THEN ${arithmetic(a, b, "+")} " +
+        "CASE WHEN ${typeOf(a)} = 'number' AND ${typeOf(b)} = 'number' THEN ${arithmetic(a, b, "+", integers, ranged)} " +
             "WHEN ${kind(a)} = 'array' AND ${kind(b)} = 'array' THEN JSON_QUERY(JSON_ARRAY($a, $b RETURNING JSON), '\$[*][*]' RETURNING JSON WITH ARRAY WRAPPER) " +
             "WHEN ${kind(a)} = 'array' AND ${kind(b)} <> 'null' THEN JSON_TRANSFORM($a, APPEND '\$' = $b) " +
             "WHEN ${kind(b)} = 'array' AND ${kind(a)} <> 'null' THEN JSON_TRANSFORM($b, INSERT '\$[0]' = $a) " +
@@ -3072,7 +3086,8 @@ class OracleCypherCompiler(
         "head" -> ofList(json) { listItem(it, "'\$[0]'") }
         "last" -> ofList(json) { listItem(it, "'\$[last]'") }
         // A double is read as one, NaN and the infinities as they are, which its NUMBER, null for them, holds not (liberation-data/drivine-cypher-spec#627).
-        "abs" -> "CASE WHEN ${kind(json)} = 'double' THEN JSON_SCALAR(ABS(JSON_VALUE($json, '\$' RETURNING BINARY_DOUBLE))) ELSE JSON_SCALAR(ABS(${number(json)})) END"
+        // A NUMBER's is an integer's, which past a long's range, of the least long, fails (#822).
+        "abs" -> "CASE WHEN ${kind(json)} = 'double' THEN JSON_SCALAR(ABS(JSON_VALUE($json, '\$' RETURNING BINARY_DOUBLE))) ELSE JSON_SCALAR(${"ABS(${number(json)})".let { if (absRanged) it else longRanged(it, json, json, integers = false) }}) END"
         "keys" -> keys(json)
         else -> null
     }

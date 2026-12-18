@@ -400,8 +400,8 @@ class PostgresCypherCompiler(
      * number divided by a float zero is one, as in Java: NaN for zero or NaN, else the infinity of the dividend's sign, where
      * `numeric` fails (#408). A float zero has a scale, an integer none: by an integer zero it fails still, as on Neo4j.
      */
-    override fun arithmetic(a: String, b: String, operator: String, integers: Boolean) = when {
-        operator != "/" -> scalar(inDoubles(a, b, operator, integers = integers))
+    override fun arithmetic(a: String, b: String, operator: String, integers: Boolean, ranged: Boolean) = when {
+        operator != "/" -> scalar(inDoubles(a, b, operator, integers = integers, checked = !ranged))
         !nonFinite -> scalar(float(inDoubles(a, b, operator, floats = !integers, integers = integers)))
         else -> scalar(float(shared(number(a), number(b)) { (x, y) ->
             "CASE WHEN $y = 0 AND scale($y) > 0 THEN CASE WHEN $x = 'NaN' OR $x = 0 THEN 'NaN'::numeric WHEN $x > 0 THEN 'Infinity'::numeric " +
@@ -417,16 +417,27 @@ class PostgresCypherCompiler(
     /**
      * `x [operator] y` of the JSON numbers [x] and [y], a `numeric`: exactly, of two integers ([integers] where the statement
      * makes both); and where either is a float ([floats], true where the caller knows one is), in doubles, as Neo4j works it
-     * out ([inDoubles]).
+     * out ([inDoubles]). Where [checked], two integers past a long's range fail ([longRanged]).
      */
-    private fun inDoubles(x: String, y: String, operator: String, floats: Boolean = false, integers: Boolean = false): String {
+    private fun inDoubles(x: String, y: String, operator: String, floats: Boolean = false, integers: Boolean = false, checked: Boolean = false): String {
         val known = if (floats) true else if (integers) false else floatsKnown(x, y)
         // An integer zero written beside a + or a -, as a negation is compiled (`0 - x`): exact, a double's as a decimal's.
         val zero = operator in setOf("+", "-") && listOf(x, y).any { WRITTEN_NUMBER.matchEntire(it)?.groupValues?.get(1) == "0" }
-        if (known == false || zero) return "(${number(x)} $operator ${number(y)})"
+        if (known == false || zero) return "(${number(x)} $operator ${number(y)})".let { if (checked) longRanged(it, x, y, known == false) else it }
         return shared(number(x), number(y)) { (a, b) ->
-            inDoubles(a, b, "($a $operator $b)", ranged(x) to ranged(y), floatsTest(a, b, known)) { p, q -> "$p $operator $q" }
+            inDoubles(a, b, "($a $operator $b)", ranged(x) to ranged(y), floatsTest(a, b, known), kept = { r -> if (checked) longRanged(r, x, y, false) else r }) { p, q -> "$p $operator $q" }
         }
+    }
+
+    /**
+     * A float's `numeric` has a scale always ([float], and as the store layout writes one), and an integer's none: so a result of
+     * no scale is of two integers, and fails past a long's range, where `numeric` went on past it (#822). Where the statement
+     * makes both integers ([integers]), only the range is tested. NaN and the infinities have no scale to test. A side of no
+     * scale past a long's range is a float whose fraction jsonb dropped, as it writes 1e20 (`host.yaml`): it fails nothing.
+     */
+    override fun longRanged(result: String, a: String, b: String, integers: Boolean) = rangeTested(result) { r ->
+        val integral = if (integers) "" else "scale($r) = 0 AND " + listOf(a, b).distinct().joinToString("") { "${number(it)} BETWEEN $LONG_MIN AND $LONG_MAX AND " }
+        "CASE WHEN $integral$r NOT BETWEEN $LONG_MIN AND $LONG_MAX THEN ${failure(LONG_OVERFLOW, r)} ELSE $r END"
     }
 
     /** Whether either of the JSON numbers [x] and [y] is a float, where the statement writes both, or one a float: else null. */
@@ -505,12 +516,14 @@ class PostgresCypherCompiler(
      * where [exact] is 0 or within a double's normal range, and both are 0 or doubles up to its most, those below its normal range
      * among them, which `float8` holds and works with as Java does ([ranged]: not tested where a side is known to be): past it
      * `float8`'s operators fail ("value out of range"), where Java gives an infinity or 0.0, and [exact] is written as
-     * [pastRange] gives it. NaN and the
+     * [pastRange] gives it, and then as [kept] has it (a long's range tested, [longRanged]). NaN and the
      * infinities, which `numeric` holds where the statement may work one out, are past it too. Each side `float8` reads is
      * null unless the test holds, so Postgres, which works out what it can as it plans, a `CASE`'s branches too, works out
      * none past a double's range from sides the statement writes or gives.
      */
-    private fun inDoubles(a: String, b: String, exact: String, ranged: Pair<Boolean, Boolean>, floats: String? = null, double: (String, String) -> String): String =
+    private fun inDoubles(
+        a: String, b: String, exact: String, ranged: Pair<Boolean, Boolean>, floats: String? = null, kept: (String) -> String = { it }, double: (String, String) -> String,
+    ): String =
         shared(exact) { (r) ->
             fun inRange(n: String) = "($n = 0 OR abs($n) BETWEEN $DOUBLE_LEAST AND $DOUBLE_MOST)"
             // A side below a double's normal range is the double its text reads as, which `float8` holds (#809).
@@ -518,7 +531,7 @@ class PostgresCypherCompiler(
             val test = listOfNotNull(floats, sideInRange(a).takeUnless { ranged.first }, sideInRange(b).takeUnless { ranged.second }, inRange(r)).joinToString(" AND ")
             shared(test) { (ok) ->
                 fun side(n: String) = "CAST(CASE WHEN $ok THEN $n END AS float8)"
-                "CASE WHEN $ok THEN ${float("CAST(${double(side(a), side(b))} AS text)")} ELSE ${pastRange(r)} END"
+                "CASE WHEN $ok THEN ${float("CAST(${double(side(a), side(b))} AS text)")} ELSE ${kept(pastRange(r))} END"
             }
         }
 
@@ -1019,8 +1032,11 @@ class PostgresCypherCompiler(
         "ROW(CASE WHEN jsonb_typeof($x) = 'string' THEN '\"\"'::jsonb ELSE ${nullIfJsonNull(x)} END, ${codePointText(x)})"
     }
 
-    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean, integers: Boolean) =
-        "CASE WHEN jsonb_typeof($a) = 'number' AND jsonb_typeof($b) = 'number' THEN ${scalar(if (integers || writtenIntegers(a, b)) "${number(a)} + ${number(b)}" else inDoubles(a, b, "+"))} " +
+    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean, integers: Boolean, ranged: Boolean) =
+        "CASE WHEN jsonb_typeof($a) = 'number' AND jsonb_typeof($b) = 'number' THEN ${scalar(
+            if (integers || writtenIntegers(a, b)) "${number(a)} + ${number(b)}".let { if (ranged) it else longRanged(it, a, b, integers = true) }
+            else inDoubles(a, b, "+", checked = !ranged),
+        )} " +
             // Two maps: `||` of two objects is Neo4j's +, the keys of both, b's value at a key both hold, a null value kept (#681).
             (if (maps) "WHEN jsonb_typeof($a) = 'object' AND jsonb_typeof($b) = 'object' AND ${tagKind(a)} IS NULL AND ${tagKind(b)} IS NULL THEN $a || $b " else "") +
             "WHEN jsonb_typeof($a) = 'array' AND jsonb_typeof($b) = 'array' THEN $a || $b " +
@@ -1146,7 +1162,8 @@ class PostgresCypherCompiler(
         // Of a list only: `->` of a number reads a text as a list of one, and gave the text itself (#644).
         "head" -> ofList(json) { "($it -> 0)" }
         "last" -> ofList(json) { "($it -> -1)" }
-        "abs" -> scalar("abs(${number(json)})")
+        // abs() of the least long is past a long's range (#822).
+        "abs" -> scalar("abs(${number(json)})".let { if (absRanged) it else longRanged(it, json, json, integers = false) })
         else -> null
     }
 

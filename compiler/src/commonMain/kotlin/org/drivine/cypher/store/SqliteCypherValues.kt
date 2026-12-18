@@ -97,13 +97,17 @@ object SqliteCypherValues {
     /**
      * `a + b`, as Cypher adds two values: numbers summed, a whole number where both are; lists joined, or an item put at a
      * list's end or start; a text and a text, a number or a truth value written one after the other, as Neo4j writes
-     * `'a' + true` (liberation-data/drivine-cypher-spec#341). Null for any other two.
+     * `'a' + true` (liberation-data/drivine-cypher-spec#341). Null for any other two. Two whole numbers whose sum is past a
+     * long's range throw [LongOverflow], as Neo4j fails them, where the sum was a number SQLite read as a float (#822): not
+     * where one is past it already, a float as SQLite reads it, whose sum is the number it was.
      */
     fun add(a: JsonNode, b: JsonNode): JsonNode? = when {
         isNumeric(a) && isNumeric(b) ->
             if (a.isIntegralNumber && b.isIntegralNumber) {
                 val x = a.bigIntegerValue() + b.bigIntegerValue()
-                if (x >= LONG_MIN && x <= LONG_MAX) JsonNodeFactory.instance.numberNode(x.longValue()) else JsonNodeFactory.instance.numberNode(x)
+                if (x >= LONG_MIN && x <= LONG_MAX) JsonNodeFactory.instance.numberNode(x.longValue())
+                else if (listOf(a, b).all { it.bigIntegerValue() in LONG_MIN..LONG_MAX }) throw LongOverflow(x.toString())
+                else JsonNodeFactory.instance.numberNode(x)
             } else {
                 nonFinite(JsonNodeFactory.instance.numberNode(double(a) + double(b)))
             }
@@ -113,6 +117,15 @@ object SqliteCypherValues {
             JsonNodeFactory.instance.textNode(text(a) + text(b))
         else -> null
     }
+
+    /**
+     * What integer arithmetic past a long's range fails with, before its result, as Neo4j fails it (22003, numeric value out of
+     * range): [add]'s, and the compiled SQL's on every SQL store (#822).
+     */
+    const val LONG_OVERFLOW = "Integer arithmetic fails past a long's range, from -9223372036854775808 to 9223372036854775807, as in Neo4j (22003, numeric value out of range):"
+
+    /** [add]'s failure of two whole numbers whose sum, [sum], is past a long's range. */
+    class LongOverflow(sum: String) : ArithmeticException("$LONG_OVERFLOW $sum")
 
     /** [node] with each map in it, at any depth, with its keys in order. */
     fun canonical(node: JsonNode): JsonNode = when (node) {
