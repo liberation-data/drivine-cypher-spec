@@ -179,6 +179,20 @@ class LongOverflowTest {
     }
 
     @Test
+    fun `on Postgres a statement that may work out NaN or an infinity tests a long's range where a result is past a double's too`() {
+        // Past a double's normal range the exact result is written as the double Java gives of it (pastRange), and that is what
+        // is tested: an integer reaches it as it is, of no scale; an infinity and NaN, of none, and a double, of one, fail nothing.
+        val cypher = "UNWIND [1] AS x RETURN [x - 1, x * x, \$f]"
+        val finite = PostgresCypherCompiler("g").compile(cypher, mapOf("f" to 1.5))
+        val nonFinite = PostgresCypherCompiler("g").compile(cypher, mapOf("f" to Double.NaN))
+        assertFalse(finite.nonFinite)
+        assertTrue(nonFinite.nonFinite && "'Infinity'::numeric" in nonFinite.sql, nonFinite.sql)
+        fun tests(sql: String) = Regex(" NOT BETWEEN -9223372036854775808 AND 9223372036854775807 THEN ").findAll(sql).count()
+        assertEquals(tests(finite.sql), tests(nonFinite.sql), nonFinite.sql)
+        assertTrue(tests(nonFinite.sql) >= 2, nonFinite.sql)
+    }
+
+    @Test
     fun `on Oracle a NUMBER of two NUMBERs, which are integers, fails past a long's range`() {
         val sql = OracleCypherCompiler("g").compile("UNWIND [1] AS x RETURN [x - 1, abs(x)]").sql
         val failure = "TO_NUMBER('${SqliteCypherValues.LONG_OVERFLOW.replace("'", "''")} ' || "

@@ -346,9 +346,11 @@ abstract class SqlCypherCompiler(
     /**
      * Whether the arithmetic [longRanged] tests is of an item of a projection that compares its rows, DISTINCT or grouped: its
      * result is then tested where it is written too ([rangeTested]), so the item's SQL holds no subquery the test added. Bound,
-     * beside the `SELECT DISTINCT` of a `CALL { … }`'s query it read the row's values as null on Oracle, as the NaN test of
-     * drivine4j#685 did: `UNWIND [1, 1, 2] AS i CALL (i) { WITH DISTINCT i, i * 2 AS k RETURN i AS j, k } RETURN i, j, k` gave
-     * j null in the first row; and a key a group was keyed by was worked out first ([heldFirst]), and read of its group (#822).
+     * a key a group was keyed by was worked out first ([heldFirst]), and read of its group (#822). Bound beside the `SELECT
+     * DISTINCT` of a `CALL { … }`'s query, it read the row's values as null on Oracle too, as the NaN test of drivine4j#685 did,
+     * before the SELECT that joins the CALL kept its rows apart ([calledFrom], #835): `UNWIND [1, 1, 2] AS i CALL (i) { WITH
+     * DISTINCT i, i * 2 AS k RETURN i AS j, k } RETURN i, j, k` gave j null in the first row. Such an item has been measured
+     * since only as it is written, inline.
      */
     private var rangeOfCompared = false
 
