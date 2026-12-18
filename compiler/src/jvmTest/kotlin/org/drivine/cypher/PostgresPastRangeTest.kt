@@ -4,7 +4,9 @@ import org.drivine.DrivineInternalApi
 import org.drivine.cypher.json.CypherEncoder
 import org.drivine.cypher.json.DoubleNode
 import org.drivine.cypher.json.TemporalValue
+import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
+import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.drivine.cypher.sql.Temporal
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
@@ -124,16 +126,41 @@ class PostgresPastRangeTest {
     @Test
     fun `a statement that makes a value anew compiles as before, each value made once for each row`() {
         // Compiled so, a value made anew was read twice, two UUIDs; bound once, in a subquery that reads no row, Postgres made it
-        // once for the statement: a reduce of 200 coin flips was 0 or 200.
+        // once for the statement: a reduce of 200 coin flips was 0 or 200. Arithmetic whose size is known within a double's range
+        // can't leave it.
         listOf(
             "UNWIND [1.0] AS x RETURN toString(rand() * x * 2)" to Regex("""\brandom\("""),
-            "RETURN reduce(s = 0.5, x IN range(1, 200) | s + CASE WHEN rand() < 0.5 THEN 1.5 ELSE 0.5 END)" to Regex("""\brandom\("""),
-            "UNWIND [1e308] AS x RETURN randomUUID() AS u, x * 10 / 10 AS y" to Regex("""gen_random_uuid\("""),
+            "RETURN reduce(s = 0, x IN range(1, 200) | s + CASE WHEN rand() < 0.5 THEN 1 ELSE 0 END)" to Regex("""\brandom\("""),
+            "UNWIND range(1, 3) AS i WITH rand() AS r RETURN [r * 2 = r + r, r - r, r / 3 * 1e290]" to Regex("""\brandom\("""),
+            "UNWIND [1.0] AS x RETURN randomUUID() AS u, x * 10 / 10 AS y ORDER BY y" to Regex("""gen_random_uuid\("""),
         ).forEach { (cypher, call) ->
             val compiled = compiled(cypher)
             assertFalse(compiled.nonFinite, cypher)
             assertEquals(1, call.findAll(compiled.sql).count(), "$cypher:\n${compiled.sql}")
         }
+    }
+
+    @Test
+    fun `a statement that makes a value anew and reads a float past a double's range again is refused on Postgres, after any other refusal`() {
+        // Read as Java reads it, the value made anew would be made twice or once for the statement; kept exact, 1e309 and 1.5e309
+        // sort as two values where Neo4j's two infinities are one. So it is refused, not compiled to give either.
+        listOf(
+            "UNWIND [1e308, 1.5e308] AS x RETURN randomUUID() AS u, x * 10 AS b ORDER BY b",
+            "UNWIND [1e308] AS x RETURN randomUUID() AS u, x * 10 / 10 AS y",
+            "UNWIND [1e308, 1.5e308] AS x RETURN DISTINCT x * 10, rand() < 2",
+            "UNWIND [1e308] AS x RETURN x * rand() * 10 / 10",
+            "MATCH (n) RETURN rand() * n.a * 10 > 1e308",
+            "RETURN reduce(s = 0.5, x IN range(1, 200) | s + CASE WHEN rand() < 0.5 THEN 1.5 ELSE 0.5 END)",
+        ).forEach { cypher ->
+            val refused = assertFailsWith<Exception>(cypher) { compiled(cypher) }
+            assertTrue(refused.message!!.startsWith("A statement that makes a value anew"), "$cypher: ${refused.message}")
+            // Oracle and SQLite keep no exact value past a double's range, and compile it.
+            OracleCypherCompiler("g").compile(cypher, emptyMap())
+            SqliteCypherCompiler("g").compile(cypher, emptyMap())
+        }
+        // Another refusal is named first.
+        val other = assertFailsWith<Exception> { compiled("MATCH (n) WITH n LIMIT toInteger(rand() * n.count) RETURN n") }
+        assertFalse(other.message!!.startsWith("A statement that makes a value anew"), other.message)
     }
 
     @Test
