@@ -115,6 +115,72 @@ class SqliteSumPastLongTest {
         }
     }
 
+    @Test
+    fun `values of open kind, floats in the group, NaN and the infinities, and values that are no number`() {
+        SqliteStore().use { store ->
+            store.rows(
+                "CREATE (:P {g: 'int', v: $max}), (:P {g: 'int', v: 1}), (:P {g: 'mixed', v: 2.5}), (:P {g: 'mixed', v: $max}), " +
+                    "(:P {g: 'whole', v: 1.0}), (:P {g: 'whole', v: 2}), (:P {g: 'text', v: 'x'}), (:P {g: 'text', v: 1}), " +
+                    "(:P {g: 'truth', v: true}), (:P {g: 'duration', v: duration('P1D')})",
+            )
+            fun sum(g: String, distinct: String = "") = store.run("MATCH (n:P) WHERE n.g = '$g' RETURN sum($distinct n.v)")
+            // A float in the group sums it as floats, by `total`, though the integers alone pass a long's range; a float whole too.
+            assertEquals("[9.2233720368547758e+18]", sum("int"))
+            assertEquals("[9.2233720368547758e+18]", sum("mixed"))
+            assertEquals("[3.0]", sum("whole"))
+            assertEquals("[3.0]", sum("whole", "DISTINCT"))
+            assertEquals(
+                listOf(listOf("int", 9.223372036854775807e18), listOf("mixed", 9.223372036854775807e18), listOf("whole", 3.0)),
+                store.values("MATCH (n:P) WHERE n.g IN ['int', 'mixed', 'whole'] RETURN n.g, sum(n.v) ORDER BY n.g"),
+            )
+            // Read in a CALL's query, and of a variable a WITH carries.
+            assertEquals("[9.2233720368547758e+18]", store.run("CALL { MATCH (n:P) WHERE n.g = 'int' RETURN sum(n.v) AS s } RETURN s"))
+            assertEquals("[9.2233720368547758e+18]", store.run("MATCH (n:P) WHERE n.g = 'int' WITH n.g AS g, n.v AS v RETURN sum(v)"))
+            // A value that is no number fails the statement by name, as before.
+            assertTrue(sum("text").contains("sum() and avg() take integers, floats and durations alone"), sum("text"))
+            assertTrue(sum("truth").contains("sum() and avg() take integers, floats and durations alone"), sum("truth"))
+            assertTrue(sum("duration").contains("A sum or an average of durations isn't worked out yet"), sum("duration"))
+            // NaN and an infinity beside integers past a long's range, written and given.
+            assertEquals("[{\"\$numberDouble\":\"NaN\"}]", store.run("UNWIND [$max, 1, 0.0 / 0.0] AS x RETURN sum(x)"))
+            assertEquals("[9.0e+999]", store.run("UNWIND [$max, 1, 1.0 / 0.0] AS x RETURN sum(x)"))
+            assertEquals("[{\"\$numberDouble\":\"NaN\"}]", store.run("UNWIND \$l AS x RETURN sum(x)", mapOf("l" to listOf(max, 1L, Double.NaN))))
+            assertEquals("[9.0e+999]", store.run("UNWIND \$l AS x RETURN sum(x)", mapOf("l" to listOf(max, 1L, Double.POSITIVE_INFINITY))))
+            // A float given is summed as one: no fraction is cut.
+            assertEquals(listOf(1.0), store.values("UNWIND [1, 2] AS x RETURN sum(\$p)", mapOf("p" to 0.5)))
+            assertEquals(listOf(4.0), store.values("UNWIND [1, 2] AS x RETURN sum(x + \$p)", mapOf("p" to 0.5)))
+        }
+    }
+
+    @Test
+    fun `the halves' sums are put together exactly, with one rounding past a long's range, past 2^85 too`() {
+        val big = java.math.BigInteger::valueOf
+        val two32 = java.math.BigInteger.ONE.shiftLeft(32)
+        val random = kotlin.random.Random(843)
+        // The high and the low halves' sums of a group, the low from 0: at the ends of a long's range and of an int's, and where
+        // `k` is past 2^53, which multiplied by 2^32 as it is and then added to rounds twice, an ulp off (2^53 + 1 is a tie).
+        val pairs = listOf(
+            0L to 0L, -1L to 0L, -1L to 4294967295L, Int.MAX_VALUE.toLong() to 4294967295L, Int.MIN_VALUE.toLong() to 0L,
+            Int.MAX_VALUE.toLong() to 4294967296L, Int.MIN_VALUE.toLong() - 1 to 4294967295L, Int.MIN_VALUE.toLong() - 1 to 4294967296L,
+            (1L shl 53) + 1 to 1L, (1L shl 53) + 1 to 0L, -(1L shl 53) - 3 to 4294967295L, (1L shl 62) - 1 to Long.MAX_VALUE,
+            -(1L shl 62) to 0L, 0L to Long.MAX_VALUE, (1L shl 54) + 3 to 5L,
+        ) + List(2000) {
+            val high = random.nextLong(-(1L shl 62), 1L shl 62) shr random.nextInt(63)
+            high to (random.nextLong(0, Long.MAX_VALUE) shr random.nextInt(63))
+        }
+        SqliteHost.connection().use { c ->
+            c.prepareStatement("SELECT ${SqliteCypherCompiler.byHalves("?1", "?2")}").use { s ->
+                for ((high, low) in pairs) {
+                    s.setLong(1, high)
+                    s.setLong(2, low)
+                    val total = big(high).multiply(two32).add(big(low))
+                    val expected: Any = if (total.bitLength() < 64) total.toLong() else total.toDouble()
+                    val given = s.executeQuery().use { r -> r.next(); r.getObject(1).let { if (it is Int) it.toLong() else it } }
+                    assertEquals(expected, given, "$high * 2^32 + $low")
+                }
+            }
+        }
+    }
+
     /** The argument of each `sum(` in [sql], as far as its closing parenthesis: not a failure's `sum()`, which names it. */
     private fun sums(sql: String): List<String> = Regex("""\bsum\(""").findAll(sql).map { match ->
         var depth = 1

@@ -487,10 +487,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      *
      * Each integer is split into its high 32 bits, `x >> 32`, an arithmetic shift, and its low, `x & 4294967295`, from 0 to
      * 2^32 - 1, a negative one's too: `x` is the one times 2^32 plus the other. Neither half's sum can overflow, short of 2^31
-     * rows. The low halves' sum is split again, so the total is `k * 2^32 + r`, `r` from 0 to 2^32 - 1: within a long's range
-     * where `k` is within an int's, and there `k * 4294967296 + r` is worked out in integers, exactly. Past it, the product
-     * overflows, which SQLite works out in doubles, exactly, as `k` has a double's precision and 2^32 is a power of two; and
-     * adding `r`, exact as a double too, is one rounding, to the double nearest the total.
+     * rows, where SQLite's `sum` of the low halves fails as before. The halves' sums are put together by [byHalves].
      *
      * Where a value may be a float ([floats]), a group that holds one is summed as before, by `total`, which sums as `sum` does
      * once it has met a float: SQLite works out every aggregate of the query, so its `sum` of integers alone would fail the
@@ -503,10 +500,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      */
     private fun exactSum(json: String, distinct: String, floats: Boolean): String {
         val number = "($json ->> '$')"
-        fun combined(x: String): String {
-            val (high, low) = "sum($x >> 32)" to "sum($x & 4294967295)"
-            return "($high + ($low >> 32)) * 4294967296 + ($low & 4294967295)"
-        }
+        fun combined(x: String) = byHalves("sum($x >> 32)", "sum($x & 4294967295)")
         val exact = if (distinct.isEmpty()) combined(number) else "(SELECT ${combined("d.value")} FROM json_each(json_group_array(DISTINCT $number)) d)"
         val integers = "COALESCE($exact, 0)"
         return scalar(if (!floats) integers else "CASE WHEN max(json_type($json) = 'real') THEN total($distinct$number) ELSE $integers END")
@@ -1106,6 +1100,22 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     private fun path(key: String) = literal("$.${SqliteSql.quoted(key)}")
 
     internal companion object {
+        /**
+         * The total `high * 2^32 + low` of the integers [high] and [low], the sums of a group's high and low halves ([exactSum]),
+         * low from 0: the integer where it is within a long's range, and past it the double nearest it, as Postgres and Oracle
+         * give it. The low sum is split again, so the total is `k * 2^32 + r`, `r` from 0 to 2^32 - 1: within a long's range
+         * where `k` is within an int's, and there worked out in integers, exactly. Past it, `k` is taken as `a + e`, `a` the
+         * double nearest `k`, and the total as `a * 2^32 + (e * 2^32 + r)`: the product overflows, which SQLite works out in
+         * doubles, exactly, as 2^32 is a power of two, and `e * 2^32 + r` is an integer within a double's precision, as `e` is
+         * at most half an ulp of `a`; so adding them is one rounding, to the double nearest the total. `k * 2^32 + r` worked
+         * out as it is rounds twice where `k` is past 2^53, a total past 2^85 (2^22 rows of a long's greatest): an ulp off.
+         */
+        internal fun byHalves(high: String, low: String): String {
+            val k = "($high + ($low >> 32))"
+            val a = "CAST(CAST($k AS REAL) AS INTEGER)"
+            return "$a * 4294967296 + (($k - $a) * 4294967296 + ($low & 4294967295))"
+        }
+
         /** Long max, as SQLite reads an integer. */
         private const val LONG_MAX = "9223372036854775807"
 
