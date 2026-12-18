@@ -521,6 +521,13 @@ abstract class SqlCypherCompiler(
     protected open fun nonFiniteWorkedOut(writes: Boolean) = false
 
     /**
+     * Whether a statement given no NaN or infinity is compiled as one given one ([nonFinite]) where a float it works out is read
+     * again ([worksOutPastRange]), as one past a double's range is an infinity, and one within its least 0.0, to what reads it
+     * (#809). By default not: a store whose floats are doubles works them out as Neo4j does. Only where [nonFiniteWorkedOut].
+     */
+    protected open val pastRangeWorkedOut = false
+
+    /**
      * Whether a float written divided or taken % by an integer written is worked out as by a float, as Neo4j's planner does
      * (`divisor`): where the statement is compiled as one given NaN or an infinity ([nonFinite]). A store whose floats hold
      * them, which compiles none so, does it wherever the statement may work one out ([nanWorkedOut]).
@@ -608,8 +615,13 @@ abstract class SqlCypherCompiler(
         FragmentForms.check(item.expression, cypher, variables.keys)
         // As a statement that reads sets them, so the fragment is written as that statement's WHERE or ORDER BY would be.
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
-        nonFinite = given || (nonFiniteWorkedOut(false) && (worksOutNonFinite(query, parameters) || (infinitiesStored && worksOutNaN(query, parameters, finiteMath = true))))
-        nanWorkedOut = given || worksOutNonFinite(query, parameters) || worksOutNaN(query, parameters, finiteMath = true)
+        // The library's SQL sorts by a fragment, groups by it or compares it, as a statement compares a DISTINCT item: a float
+        // worked out in it is read again (#809).
+        val compared = Query(listOf(Clause.Return(projection!!.copy(distinct = true))))
+        // A fragment makes no value anew: FragmentForms refuses rand() and randomUUID() in one.
+        val pastRange = pastRangeWorkedOut && worksOutPastRange(compared, parameters) == true
+        nonFinite = given || (nonFiniteWorkedOut(false) && (worksOutNonFinite(query, parameters) || pastRange || (infinitiesStored && worksOutNaN(query, parameters, finiteMath = true))))
+        nanWorkedOut = given || worksOutNonFinite(query, parameters) || pastRange || worksOutNaN(query, parameters, finiteMath = true)
         idsAtMost(mostIds(query))
         carriedKeys.clear()
         // A library names each fragment's parameters apart, and a bound literal's name is the compiler's own.
@@ -696,7 +708,12 @@ abstract class SqlCypherCompiler(
         )
         // A refusal the compiler's own tests may name better, where they know the value's kind, is thrown once they have passed
         // it ([VariableKinds.deferred], liberation-data/drivine-cypher-spec#715).
-        val inaccessible = kinds.check(query) ?: return checked(query, parameters).also { kinds.deferred?.let { throw it } }
+        // And one of a value made anew beside a float past a double's range read again, once the statement has compiled: each
+        // other refusal is named first (#809).
+        val inaccessible = kinds.check(query) ?: return checked(query, parameters).also {
+            kinds.deferred?.let { throw it }
+            if (pastRangeAnew) throw CompilerException(PAST_RANGE_ANEW)
+        }
         // One a CALL's brackets name that the projection that groups it can't read is refused after a variable not defined
         // anywhere, as Neo4j refuses them (its 42N62 before its 42N44), and before anything else (drivine4j#681).
         try {
@@ -707,14 +724,20 @@ abstract class SqlCypherCompiler(
         throw inaccessible
     }
 
+    /** Whether the statement [checked] last makes a value anew and reads a float past a double's range again: see [PAST_RANGE_ANEW]. */
+    private var pastRangeAnew = false
+
     /** [query] compiled, once [VariableKinds] has checked it. */
     private fun checked(query: Query, parameters: Map<String, Any?>): CompiledCypher {
         // An aggregate in a WHERE, or in the ORDER BY of a projection that neither aggregates nor is DISTINCT, too.
         Aggregates(::isAggregate, ::children, ::isAnew).check(query)
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
         val writes = query.unions.isEmpty() && query.clauses.any(::writes)
-        nonFinite = given || (nonFiniteWorkedOut(writes) && (worksOutNonFinite(query, parameters) || (infinitiesStored && worksOutNaN(query, parameters, finiteMath = true))))
-        nanWorkedOut = given || worksOutNonFinite(query, parameters) || worksOutNaN(query, parameters, finiteMath = true)
+        val reads = if (pastRangeWorkedOut) worksOutPastRange(query, parameters) else false
+        pastRangeAnew = reads == null
+        val pastRange = reads == true
+        nonFinite = given || (nonFiniteWorkedOut(writes) && (worksOutNonFinite(query, parameters) || pastRange || (infinitiesStored && worksOutNaN(query, parameters, finiteMath = true))))
+        nanWorkedOut = given || worksOutNonFinite(query, parameters) || pastRange || worksOutNaN(query, parameters, finiteMath = true)
         idsAtMost(mostIds(query))
         carriedKeys.clear()
         // Each statement starts out of a procedure: a compiler reused after a statement that writes compiled the next that
@@ -13231,6 +13254,10 @@ abstract class SqlCypherCompiler(
         const val SUM_OF_MAP = "+ of a map takes a map or a list, as in Neo4j, not"
 
         /** Why `+`, `-`, `*` or `/` of a temporal value whose kind the statement doesn't know fails as it runs: see `temporalRefused`. */
+        /** Refused where a statement makes a value anew and reads a float past a double's range again: compiled to read it as
+         * Java does, the value made anew would be made more than once, or once for the statement (#809). */
+        const val PAST_RANGE_ANEW = "A statement that makes a value anew, by rand() or randomUUID(), and reads a float that may be past a double's range again, " +
+            "is not compiled to SQL yet on Postgres (liberation-data/drivine-cypher-spec#809)."
         const val TEMPORAL_ARITHMETIC = "Arithmetic on a temporal value read from the store, of a kind the statement doesn't know, isn't compiled to SQL yet (drivine4j#418):"
 
         /** What an index or a key of another kind than its subject takes fails with as it runs in a statement that writes, before the subject's kind and the key's (#493): see indexFailing. */
@@ -14077,6 +14104,182 @@ abstract class SqlCypherCompiler(
         }
 
         /**
+         * Whether [query], with its parameters' values [parameters], reads again a float it works out by `*`, `/` or `^`, or by `+`
+         * or `-` of two that may be floats (never by `%`, no greater than the number taken), which may be past a double's range, or
+         * within its least, where a double is an infinity or 0.0 (#809): one that
+         * another expression takes, as `x * 10 / 10` and `x * x = 0.0` do, or a projection binds to a name, as `WITH x * 10 AS y`
+         * does, or `UNWIND` of a list written that holds one, as `UNWIND [x * 10] AS y` does, or of a comprehension's or a reduce's,
+         * as `UNWIND [x IN l | x * 10] AS y` does; or one Postgres compares, an item
+         * of a projection that is DISTINCT or aggregates, an order term, or a value of a pattern's property map, as
+         * `MATCH (n {a: x * x})` compares. Not where it is written straight out, as `RETURN x * 10`
+         * and `RETURN [x * 10]` are, whose value the rows give back as the double it is.
+         * A value may be a float unless its form says it is an integer, or no number: an integer literal or parameter, a function
+         * whose value is one ([INTEGER_FUNCTIONS]), arithmetic of such values but `^`, or a variable bound only to such values, as
+         * [worksOutNaN] reads them. Anywhere in it, as [textsIn] reads it through. Where it makes a value anew ([isAnew]), null
+         * instead of true: compiled to read the float as Java does, the value made anew would be made more than once, or once for
+         * the statement, so the statement is refused ([PAST_RANGE_ANEW]). Arithmetic there whose size is known to be within a
+         * double's range, as `rand() * 9` is, can't leave it, and is no reason to refuse it.
+         */
+        fun worksOutPastRange(query: Query, parameters: Map<String, Any?>): Boolean? {
+            fun given(expression: Expression) = givenValue(expression, parameters)
+            // Not where it makes a value anew: compiled so, `scalar` reads its value twice, two UUIDs, and bound once, in a
+            // subquery that reads no row, Postgres makes it once for the statement, not once for each row. Where such a statement
+            // reads a float that may be past a double's range again, null: it is refused, not compiled to give the exact value.
+            var anew = false
+            Texts(mutableSetOf()) { expression -> anew = anew || isAnew(expression) }.query(query)
+            val bindings = mutableMapOf<String, MutableList<Pair<Expression, Boolean>>>()
+            Texts(mutableSetOf(), bind = { name, value, items -> bindings.getOrPut(name) { mutableListOf() } += value to items }).query(query)
+            val floatNames = mutableSetOf<String>()
+            val floats = HashMap<Expression, Boolean>()
+            // A value that is no number, so that `+` or `-` of it is none either: a text, a list, a map, or a temporal
+            // value, as `c.day + duration('P1D')` is, given too, as [worksOutNaN] reads one given.
+            fun noNumber(expression: Expression): Boolean = when (expression) {
+                is Expression.Literal, is Expression.Parameter -> given(expression).let { it != null && it !is Number && StoreValues.own(it) }
+                is Expression.ListLiteral, is Expression.MapLiteral, is Expression.MapProjection, is Expression.ListComprehension,
+                is Expression.PatternComprehension -> true
+                // randomUUID() too, a text made anew.
+                is Expression.Function -> expression.name.lowercase().let { name ->
+                    name in NO_NUMBER_FUNCTIONS || name == "randomuuid" || Temporal.ofFunction(name.substringBefore('.')) != null
+                }
+                // Text added to, as `a + ': ' + b` is, all along it.
+                is Expression.Binary -> expression.operator == Operator.ADD && (noNumber(expression.left) || noNumber(expression.right))
+                // An item of a list of such values, as `[x IN l | randomUUID()][0]` is, and a reduce that makes one at each step.
+                is Expression.Index -> {
+                    // Of a list of such values, written, made by a comprehension, or bound to a name only so, as `us` is in
+                    // `RETURN [x IN l | randomUUID()] AS us ORDER BY us[0] + a.name`.
+                    fun noNumbers(list: Expression, seen: Set<String>): Boolean = when (list) {
+                        is Expression.ListComprehension -> list.projection?.let(::noNumber) == true
+                        is Expression.ListLiteral -> list.items.isNotEmpty() && list.items.all(::noNumber)
+                        is Expression.Variable -> list.name !in seen &&
+                            bindings[list.name]?.all { (value, items) -> !items && noNumbers(value, seen + list.name) } == true
+                        else -> false
+                    }
+                    noNumbers(expression.subject, emptySet())
+                }
+                is Expression.Reduce -> noNumber(expression.initial) && noNumber(expression.expression)
+                else -> false
+            }
+            fun arithmetic(expression: Expression) = expression is Expression.Binary && expression.operator in ARITHMETIC
+            fun float(expression: Expression): Boolean = floats.getOrPut(expression) {
+                when (expression) {
+                    // One of the application's own class may be a float, as the host's encoder writes it (#334).
+                    is Expression.Literal, is Expression.Parameter -> given(expression).let { it is Double || it is Float || (it != null && !StoreValues.own(it)) }
+                    is Expression.Unary -> expression.operator == Expression.Unary.Operator.NEGATE && float(expression.operand)
+                    is Expression.Binary -> arithmetic(expression) && !noNumber(expression.left) && !noNumber(expression.right) &&
+                        (expression.operator == Operator.POWER || float(expression.left) || float(expression.right))
+                    is Expression.Function -> !noNumber(expression) && expression.name.lowercase() !in INTEGER_FUNCTIONS
+                    // A field of a temporal value made here, as `datetime(b.at).minute` is, is an integer.
+                    is Expression.Property -> !(expression.subject is Expression.Function && noNumber(expression.subject))
+                    // A float where one of its outcomes may be, as `CASE WHEN rand() < 0.5 THEN 1 ELSE 0 END` is none.
+                    is Expression.Case -> expression.alternatives.any { (_, value) -> float(value) } || expression.otherwise?.let(::float) == true
+                    is Expression.Variable -> expression.name !in bindings || expression.name in floatNames
+                    // A count, or a truth value, as `COUNT { … }`, `EXISTS { … }` and a label test give, is no float.
+                    is Expression.ListLiteral, is Expression.MapLiteral, is Expression.MapProjection, is Expression.ListComprehension,
+                    is Expression.PatternComprehension, is Expression.Subquery, is Expression.Exists, is Expression.HasLabels,
+                    is Expression.Quantifier, Expression.CountStar -> false
+                    else -> true
+                }
+            }
+            fun itemsFloat(list: Expression): Boolean = when (list) {
+                // An item of the application's own class may be a float, as [float] reads one given.
+                is Expression.Literal, is Expression.Parameter -> (given(list) as? Iterable<*>)?.any { it is Double || it is Float || (it != null && !StoreValues.own(it)) }
+                    ?: (given(list) !is Iterable<*>)
+                is Expression.ListLiteral -> list.items.any(::float)
+                is Expression.ListComprehension -> list.projection?.let(::float) ?: itemsFloat(list.list)
+                is Expression.Function -> when (list.name.lowercase()) {
+                    "range" -> false
+                    "collect" -> list.arguments.any(::float)
+                    else -> true
+                }
+                else -> true
+            }
+            do {
+                val before = floatNames.size
+                bindings.forEach { (name, bound) ->
+                    if (name !in floatNames && bound.any { (value, items) -> if (items) itemsFloat(value) else float(value) }) {
+                        floatNames += name
+                        floats.clear()
+                    }
+                }
+            } while (floatNames.size != before)
+            // A list or a map written holds what it holds as it is: it is read where it is.
+            fun written(expression: Expression) = expression is Expression.ListLiteral || expression is Expression.MapLiteral
+            // Worked out past a double's range, or within its least: a product, a quotient or a power that may be a float, and a
+            // sum or a difference only of two that may be, as an integer added to a double leaves it within it; never a remainder,
+            // which is no greater than the number taken.
+            // Where it makes a value anew, the powers of ten a number's size lies between, where they are known: rand() is below 1
+            // and no less than 2^-53 unless 0, a number given or a count its own, and arithmetic of them what it may make. One
+            // known to be within a double's range can't leave it, and so is no reason to refuse the statement.
+            val visiting = mutableSetOf<String>()
+            fun tens(expression: Expression): IntRange? = when (expression) {
+                is Expression.Literal, is Expression.Parameter -> (given(expression) as? Number)?.toDouble()?.let { v ->
+                    if (v == 0.0) 0..0 else if (v.isFinite()) kotlin.math.log10(kotlin.math.abs(v)).let { kotlin.math.floor(it).toInt()..kotlin.math.ceil(it).toInt() } else null
+                }
+                is Expression.Function -> when {
+                    expression.name.lowercase() == "rand" && expression.arguments.isEmpty() -> -17..0
+                    expression.name.lowercase() in INTEGER_FUNCTIONS -> 0..19
+                    else -> null
+                }
+                is Expression.Unary -> if (expression.operator == Expression.Unary.Operator.NEGATE) tens(expression.operand) else null
+                is Expression.Case -> (expression.alternatives.map { it.second } + listOfNotNull(expression.otherwise)).map(::tens).let { all ->
+                    if (all.isEmpty() || all.any { it == null }) null else all.filterNotNull().let { r -> r.minOf { it.first }..r.maxOf { it.last } }
+                }
+                is Expression.Variable -> bindings[expression.name]?.takeIf { visiting.add(expression.name) }?.let { bound ->
+                    bound.map { (value, items) -> if (items) (value as? Expression.ListLiteral)?.items?.map(::tens)?.let { r -> if (r.isEmpty() || r.any { it == null }) null else r.filterNotNull().let { it.minOf { t -> t.first }..it.maxOf { t -> t.last } } } else tens(value) }
+                        .also { visiting.remove(expression.name) }
+                        .let { r -> if (r.any { it == null }) null else r.filterNotNull().let { it.minOf { t -> t.first }..it.maxOf { t -> t.last } } }
+                }
+                is Expression.Binary -> tens(expression.left)?.let { a ->
+                    tens(expression.right)?.let { b ->
+                        when (expression.operator) {
+                            Operator.MULTIPLY -> (a.first + b.first)..(a.last + b.last)
+                            Operator.DIVIDE -> (a.first - b.last)..(a.last - b.first)
+                            // A difference of two near each other is no less than the least step of the smaller.
+                            Operator.ADD, Operator.SUBTRACT -> (minOf(a.first, b.first) - 17)..(maxOf(a.last, b.last) + 1)
+                            else -> null
+                        }
+                    }
+                }
+                else -> null
+            }
+            fun within(expression: Expression) = anew && tens(expression)?.let { it.first > -300 && it.last < 300 } == true
+            fun pastRange(expression: Expression) = expression is Expression.Binary && float(expression) && when (expression.operator) {
+                Operator.ADD, Operator.SUBTRACT -> float(expression.left) && float(expression.right)
+                Operator.MODULO -> false
+                else -> true
+            } && !within(expression)
+            fun worked(expression: Expression): Boolean = pastRange(expression) || when (expression) {
+                is Expression.ListLiteral, is Expression.MapLiteral -> children(expression).any(::worked)
+                // A comprehension's projection and a reduce's step, which [children] leaves out as their scope is their own, are
+                // held in the value they make, as `UNWIND [x IN l | x * 10] AS y` binds y to each.
+                is Expression.ListComprehension -> (expression.projection ?: expression.list).let(::worked)
+                is Expression.PatternComprehension -> worked(expression.projection)
+                is Expression.Reduce -> worked(expression.expression)
+                else -> false
+            }
+            // A name bound to such a float, and read: a projection's name read past it, or an `UNWIND`'s of a list written that
+            // holds one.
+            val worksOut = bindings.filterValues { bound -> bound.any { (value, _) -> worked(value) } }.keys
+            var found = false
+            // An item compared with the others, by DISTINCT or as a grouping key beside an aggregate, and an order term, are
+            // read again too, as Postgres compares them as it groups and sorts: 1e309 and 1.5e309 are two values, two infinities one.
+            fun compared(projection: Projection): Boolean {
+                val grouped = projection.items.any { contains(it.expression, ::isAggregate) }
+                val keys = projection.items.filter { projection.distinct || (grouped && !contains(it.expression, ::isAggregate)) }
+                // A star carries each name in scope as a key too, as `WITH x * 10 AS y RETURN DISTINCT *` compares y.
+                val starred = projection.star && (projection.distinct || grouped) && worksOut.isNotEmpty()
+                return starred || keys.any { worked(it.expression) } || projection.orderBy.any { worked(it.expression) }
+            }
+            // A pattern's property map, as `(n {a: x * x})`, is compared with what is stored: written, but read again.
+            fun matched(pattern: Pattern) = pattern.nodes.any { it.properties?.let(::worked) == true } ||
+                pattern.relationships.any { it.properties?.let(::worked) == true }
+            Texts(mutableSetOf(), patterned = { found = found || matched(it) }, projected = { found = found || compared(it) }) { expression ->
+                found = found || (!written(expression) && children(expression).any(::worked)) || (expression is Expression.Variable && expression.name in worksOut)
+            }.query(query)
+            return if (found && anew) null else found
+        }
+
+        /**
          * Whether [query], with its parameters' values [parameters], given no NaN or infinity, may work NaN out of an infinity it
          * reads, where the store holds infinities (drivine4j#668), as [worksOutNonFinite] does not find: it adds or subtracts two
          * values that may be infinities, as `∞ - ∞` is; multiplies one by a value not given as a finite number other than 0, as
@@ -14283,12 +14486,13 @@ abstract class SqlCypherCompiler(
 
         /**
          * What [textsIn] adds each text to, [texts], as it reads a statement through, what it gives each name it binds, with the value
-         * bound and whether to each item of it, a list, [bind], each pattern it reads, [patterned], and each expression, [read].
+         * bound and whether to each item of it, a list, [bind], each pattern it reads, [patterned], each projection, [projected], and each expression, [read].
          */
         private class Texts(
             val texts: MutableSet<String>,
             val bind: (String, Expression, Boolean) -> Unit = { _, _, _ -> },
             val patterned: (Pattern) -> Unit = {},
+            val projected: (Projection) -> Unit = {},
             // Last, as a statement's reads are given as a trailing lambda.
             val read: (Expression) -> Unit = {},
         ) {
@@ -14345,6 +14549,7 @@ abstract class SqlCypherCompiler(
             }
 
             fun projection(projection: Projection) {
+                projected(projection)
                 projection.items.forEach { expression(it.expression); text(it.name); bind(it.name, it.expression, false) }
                 projection.orderBy.forEach { expression(it.expression) }
                 expression(projection.skip)

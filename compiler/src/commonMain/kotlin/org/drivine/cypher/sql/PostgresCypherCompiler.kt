@@ -446,7 +446,8 @@ class PostgresCypherCompiler(
      * double holds, is exact; a quotient that `float8`'s division rounds to the next whole number is put right by `|y|`.
      * The remainder has [a]'s sign. Of two the statement makes integers ([integers]), as before. Only where the quotient is
      * below 2^53, so it is a whole double, and the sides within bounds no step passes ([REMAINDER_MOST], [REMAINDER_LEAST]): else,
-     * where both are normal doubles from [EXACT_LEAST], `numeric`'s `mod` of the doubles' exact values ([exactValue]), and else
+     * where both are doubles other than 0 and an infinity, `numeric`'s `mod` of the doubles' exact values ([exactValue]): `1e300 % 1e-300`
+     * is `4.891554850853602E-301`, as on Neo4j (#809); and else
      * as before ([modulo]), as of NaN, an infinity or a zero divisor.
      */
     override fun remainder(a: String, b: String, integers: Boolean): String {
@@ -469,8 +470,9 @@ class PostgresCypherCompiler(
                     "FROM (SELECT $t.s, $t.y, $t.q, $t.q * $t.y AS p, ${split("$t.y")} AS yh, ${split("$t.q")} AS qh " +
                     "FROM (SELECT $t.s, $t.y, trunc(abs($t.s) / $t.y) AS q " +
                     "FROM (SELECT CAST(CASE WHEN $ok THEN $x END AS float8) AS s, abs(CAST(CASE WHEN $ok THEN $y END AS float8)) AS y) $t) $t) $d) $m)"
-                // Past those bounds, a quotient past 2^53 among them, of the doubles' exact values, where both are normal doubles.
-                val wide = listOfNotNull(floatsTest(x, y, known), "abs($x) BETWEEN $EXACT_LEAST AND $DOUBLE_MOST", "abs($y) BETWEEN $EXACT_LEAST AND $DOUBLE_MOST").joinToString(" AND ")
+                // Past those bounds, a quotient past 2^53 among them, of the doubles' exact values, where both are doubles other
+                // than 0, the least among them (#809).
+                val wide = listOfNotNull(floatsTest(x, y, known), "abs($x) BETWEEN $UNDERFLOWS AND $OVERFLOWS", "abs($y) BETWEEN $UNDERFLOWS AND $OVERFLOWS").joinToString(" AND ")
                 shared(wide) { (exactly) ->
                     fun double(n: String) = "abs(CAST(CASE WHEN $exactly THEN $n END AS float8))"
                     val exact = "(sign($x) * mod(${exactValue(double(x))}, ${exactValue(double(y))}))"
@@ -481,26 +483,29 @@ class PostgresCypherCompiler(
     }
 
     /**
-     * The exact value of the positive normal double [v], a `float8` at least 2^-971, as a `numeric`, where a cast keeps 15
-     * digits: its 53 bits as a whole number, by [v] scaled by a power of two, exact, and times 2 to its exponent less 52, as
-     * `5^k · 10^-k` where that is `2^-k`. Its exponent by its logarithm, put right where that rounds past a power of two.
+     * The exact value of the positive double [v], a `float8`, the least below a double's normal range among them, as a
+     * `numeric`, where a cast keeps 15 digits: its bits as a whole number, by [v] scaled by a power of two, in two halves, so
+     * neither passes a double's range, each exact, and times 2 to its exponent less 52, as `5^k · 10^-k` where that is `2^-k`.
+     * Its exponent by its logarithm, from the least double's, -1074, to the greatest's, 1023, put right where that rounds past a power of two.
      */
     private fun exactValue(v: String): String {
         val (e, f) = "ev_e" to "ev_f"
         val two = "CAST(2 AS float8)"
-        return "(SELECT CAST(CAST($e.v * power($two, 52 - $e.e) AS bigint) AS numeric) * CASE WHEN $e.e >= 52 THEN power(CAST(2 AS numeric), $e.e - 52) " +
+        return "(SELECT CAST(CAST($e.v * power($two, (52 - $e.e) / 2) * power($two, 52 - $e.e - (52 - $e.e) / 2) AS bigint) AS numeric) * " +
+            "CASE WHEN $e.e >= 52 THEN power(CAST(2 AS numeric), $e.e - 52) " +
             "ELSE power(CAST(5 AS numeric), 52 - $e.e) * CAST('1e-' || (52 - $e.e) AS numeric) END " +
-            "FROM (SELECT $f.v, $f.e + CASE WHEN $f.v / power($two, $f.e) >= 2 THEN 1 WHEN $f.v / power($two, $f.e) < 1 THEN -1 ELSE 0 END AS e " +
-            "FROM (SELECT $v AS v, CAST(floor(ln($v) / ln(2)) AS integer) AS e) $f) $e)"
+            "FROM (SELECT $f.v, $f.e + CASE WHEN $f.v / power($two, $f.e) >= 2 THEN 1 WHEN $f.e > -1074 AND $f.v / power($two, $f.e) < 1 THEN -1 ELSE 0 END AS e " +
+            "FROM (SELECT $v AS v, LEAST(GREATEST(CAST(floor(ln($v) / ln(2)) AS integer), -1074), 1023) AS e) $f) $e)"
     }
 
     /**
      * [exact], a `numeric` of the `numeric`s [a] and [b]; where [floats] holds, or is null, [double] of them as `float8`, as Neo4j
      * works a float out, and written through its text, which holds the fewest digits that read back as that double, as Java
      * writes one: so a result, and what compares with it, sorts it or writes it, is Neo4j's to the last digit (#793). Only
-     * where both, and [exact], are 0 or within a double's normal range ([ranged]: not tested where a side is known to be): past it
-     * `float8`'s operators fail ("value out of range"), where Java gives an infinity or 0.0, and [exact] is written as before,
-     * a number past a double's, which is read as an infinity, or one within its least, which is read as 0.0. NaN and the
+     * where [exact] is 0 or within a double's normal range, and both are 0 or doubles up to its most, those below its normal range
+     * among them, which `float8` holds and works with as Java does ([ranged]: not tested where a side is known to be): past it
+     * `float8`'s operators fail ("value out of range"), where Java gives an infinity or 0.0, and [exact] is written as
+     * [pastRange] gives it. NaN and the
      * infinities, which `numeric` holds where the statement may work one out, are past it too. Each side `float8` reads is
      * null unless the test holds, so Postgres, which works out what it can as it plans, a `CASE`'s branches too, works out
      * none past a double's range from sides the statement writes or gives.
@@ -508,12 +513,32 @@ class PostgresCypherCompiler(
     private fun inDoubles(a: String, b: String, exact: String, ranged: Pair<Boolean, Boolean>, floats: String? = null, double: (String, String) -> String): String =
         shared(exact) { (r) ->
             fun inRange(n: String) = "($n = 0 OR abs($n) BETWEEN $DOUBLE_LEAST AND $DOUBLE_MOST)"
-            val test = listOfNotNull(floats, inRange(a).takeUnless { ranged.first }, inRange(b).takeUnless { ranged.second }, inRange(r)).joinToString(" AND ")
+            // A side below a double's normal range is the double its text reads as, which `float8` holds (#809).
+            fun sideInRange(n: String) = "($n = 0 OR abs($n) BETWEEN $UNDERFLOWS AND $DOUBLE_MOST)"
+            val test = listOfNotNull(floats, sideInRange(a).takeUnless { ranged.first }, sideInRange(b).takeUnless { ranged.second }, inRange(r)).joinToString(" AND ")
             shared(test) { (ok) ->
                 fun side(n: String) = "CAST(CASE WHEN $ok THEN $n END AS float8)"
-                "CASE WHEN $ok THEN ${float("CAST(${double(side(a), side(b))} AS text)")} ELSE $r END"
+                "CASE WHEN $ok THEN ${float("CAST(${double(side(a), side(b))} AS text)")} ELSE ${pastRange(r)} END"
             }
         }
+
+    /**
+     * The `numeric` [r], worked out exactly past a double's normal range, as the double Java gives of it where the statement is
+     * compiled to read NaN and the infinities ([nonFinite]), as one that reads a float it works out again is
+     * ([SqlCypherCompiler.worksOutPastRange]): past [OVERFLOWS] an infinity of its sign, below [UNDERFLOWS] 0.0, and between them
+     * the double nearest it, through `float8`, which holds the doubles below its normal range too, so that `x * 10 / 10` of
+     * `1e308` is an infinity, and `x * x = 0.0` of `1e-200` true, as on Neo4j (#809). NaN and the infinities stay as they are.
+     * Elsewhere [r] as it is, a number past a double's, which the rows give back as an infinity, or within its least, as 0.0.
+     */
+    private fun pastRange(r: String) = if (!nonFinite) r else shared("abs($r) BETWEEN $UNDERFLOWS AND $OVERFLOWS") { (double) ->
+        // Null unless it is such a double, as [inDoubles]' sides are, so Postgres, which works out a CASE's branches as it plans
+        // where they are constants, never casts one past a double's range.
+        // One within a double's normal range, or 0, as it is: an integer, which no `float8` is to make a float of, reaches here
+        // too, as [inDoubles] works integers out exactly.
+        "CASE WHEN $r = 0 OR abs($r) BETWEEN $DOUBLE_LEAST AND $DOUBLE_MOST THEN $r " +
+            "WHEN $double THEN ${float("CAST(CAST(CASE WHEN $double THEN $r END AS float8) AS text)")} WHEN abs($r) < $UNDERFLOWS THEN 0.0 " +
+            "ELSE sign($r) * 'Infinity'::numeric END"
+    }
 
     /**
      * Whether the JSON [json] is a number written in the statement that is 0 or within a double's normal range, as [inDoubles]
@@ -1243,6 +1268,9 @@ class PostgresCypherCompiler(
     /** A statement that reads only: one that writes would store the number that stands for one, and fails as `numeric` does. */
     override fun nonFiniteWorkedOut(writes: Boolean) = !writes
 
+    /** A float worked out past a double's range is read again as the infinity or 0.0 it is ([pastRange], #809). */
+    override val pastRangeWorkedOut = true
+
     override fun refuseNonFiniteWrite(parameters: Map<String, Any?>) {
         parameters.values.firstNotNullOfOrNull { StoreValues.nonFiniteRefusal(Store.POSTGRES, it, encoder) }?.let { throw CompilerException(it) }
     }
@@ -1717,6 +1745,19 @@ class PostgresCypherCompiler(
         private const val DOUBLE_MOST = "1e308"
 
         /**
+         * The least magnitude past the greatest double, to 17 digits, just within 2^1024 − 2^970, from which Java rounds to an
+         * infinity: `float8` reads it as the greatest double, and one past it, which Java gives as that double within 10^-16 of it,
+         * is an infinity here ([pastRange]).
+         */
+        private const val OVERFLOWS = "1.7976931348623158e308"
+
+        /**
+         * A magnitude just past 2^-1075, to 17 digits, to which Java rounds to 0: `float8` reads it as the least double, and one
+         * below it, which Java gives as that double within 10^-16 of it, is 0.0 here, where `float8` would fail it ([pastRange]).
+         */
+        private const val UNDERFLOWS = "2.4703282292062328e-324"
+
+        /**
          * The places [sum] rounds a number to before `float8` reads it: enough that each double, a subnormal too, reads as
          * itself, as its error, under 5e-325, is less than half a subnormal's step; and few enough that a number under 5e-325,
          * as `numeric` works one out past a double's least (`1e-200 * 1e-200`), is 0, which `float8` reads, where it fails one it
@@ -1731,9 +1772,6 @@ class PostgresCypherCompiler(
          */
         private const val REMAINDER_MOST = "1e290"
         private const val REMAINDER_LEAST = "1e-290"
-
-        /** The least double [exactValue] reads, a little past 2^-971, so no power of two it scales one by, 2^1023 at most, passes a double's range. */
-        private const val EXACT_LEAST = "1e-292"
 
         /** Veltkamp's splitter, 2^27 + 1: a double times it, less that less the double, is its high 26 bits. */
         private const val VELTKAMP = "CAST(134217729 AS float8)"

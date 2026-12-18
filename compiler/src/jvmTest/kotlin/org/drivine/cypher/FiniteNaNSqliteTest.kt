@@ -118,7 +118,9 @@ class FiniteNaNSqliteTest {
         assertTrue(sqliteFragment.nonFinite)
         assertTrue(nan in sqliteFragment.sql, sqliteFragment.sql)
         assertFalse(SqliteCypherCompiler("g").value(cypher, emptyMap(), mapOf("a" to 1.5)).nonFinite)
-        assertFalse(PostgresCypherCompiler("g").value(cypher, emptyMap(), mapOf("a" to 1e308)).nonFinite)
+        assertFalse(OracleCypherCompiler("g").value(cypher, emptyMap(), mapOf("a" to 1e308)).nonFinite)
+        // Postgres keeps the exact 1e309 a double has no room for, and reads it again as the infinity it is (#809).
+        assertTrue(PostgresCypherCompiler("g").value(cypher, emptyMap(), mapOf("a" to 1e308)).nonFinite)
     }
 
     @Test

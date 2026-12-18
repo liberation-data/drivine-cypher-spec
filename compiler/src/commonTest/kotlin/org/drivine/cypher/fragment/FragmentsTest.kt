@@ -216,7 +216,13 @@ class FragmentsTest {
             assertTrue(statement.nonFinite, value)
             assertEquals(statement.nonFinite, PostgresCypherCompiler("g").value(value, people, parameters).nonFinite, value)
         }
-        assertEquals(false, PostgresCypherCompiler("g").value("n.a / 2.0", people).nonFinite)
+        assertEquals(false, PostgresCypherCompiler("g").value("n.a + 2", people).nonFinite)
+        // A float worked out that the library's SQL sorts or groups by is compared, as a statement's order term is, so one past a
+        // double's range is read as the infinity it is (#809).
+        val ordered = PostgresCypherCompiler("g").compile("MATCH (people_) RETURN people_ ORDER BY people_.a * 10", emptyMap())
+        assertTrue(ordered.nonFinite)
+        assertEquals(ordered.nonFinite, PostgresCypherCompiler("g").order("n.a * 10", false, people).nonFinite)
+        assertEquals(ordered.nonFinite, PostgresCypherCompiler("g").value("n.a * 10", people).nonFinite)
         val answer = CypherJson.readTree(CompileJson.compile("{\"store\": \"postgres\", \"graph\": {\"name\": \"g\"}, \"fragment\": {\"value\": \"n.a / 0.0\", \"variables\": {\"n\": {\"node\": \"people_\"}}}}"))
         assertEquals(true, answer["nonFinite"]?.booleanValue(), "$answer")
     }

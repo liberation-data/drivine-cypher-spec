@@ -4,6 +4,7 @@ import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -34,8 +35,10 @@ class StoredNonFiniteTest {
     fun `the spec case's statements are compiled on SQLite as ones given NaN, and on Postgres and Oracle as they were`() {
         specCase.forEach { cypher ->
             assertTrue(sqlite(cypher).nonFinite, cypher)
-            // Postgres stores no infinity, and Oracle's floats hold NaN: neither compiles anything more.
-            assertFalse(PostgresCypherCompiler("g").compile(cypher).nonFinite, cypher)
+            // Postgres stores no infinity, and Oracle's floats hold NaN: neither compiles anything more for one stored. Postgres
+            // does where a float worked out is read again, which may be past a double's range, x or l by name here, bound by WITH
+            // or by UNWIND of a list written that holds it, in each statement that only reads (#809).
+            assertEquals(" SET " !in cypher && " CREATE " !in cypher, PostgresCypherCompiler("g").compile(cypher).nonFinite, cypher)
             assertFalse(OracleCypherCompiler("g").compile(cypher).nonFinite, cypher)
         }
     }
@@ -63,6 +66,14 @@ class StoredNonFiniteTest {
         guarded("MATCH (n:A) RETURN n.b - n.c", "THEN '{\"\$numberDouble\":\"NaN\"}'")
     }
 
+    /** The statements below that Postgres compiles as ones given NaN, as each reads again a float it works out (#809). */
+    private val pastRange = setOf(
+        "MATCH (n:A) RETURN reduce(t = 0.0, x IN n.l | t + x)", "MATCH (n:A) WHERE n.a - n.b > 0 RETURN n",
+        "MATCH (n:A) RETURN reduce(t = 0.0, x IN collect(n.a) | t + x)", "MATCH (n:A) RETURN any(x IN [n.a, n.b] WHERE x - x = 0)",
+        "MATCH (n:A) RETURN n.a / 2 - n.b / 2", "MATCH (n:A) RETURN n.a ^ 2 - n.b ^ 2", "MATCH (n:A) RETURN n ORDER BY n.a + n.b",
+        "MATCH (n:A) UNWIND n.l AS y RETURN DISTINCT 2 ^ y", "MATCH (n:A) UNWIND [x IN n.l | x * 2] AS y RETURN y - y",
+    )
+
     @Test
     fun `a statement that may work NaN out of an infinity it reads is found, and one that can't is compiled as it was`() {
         listOf(
@@ -87,7 +98,8 @@ class StoredNonFiniteTest {
             "MATCH (n:A) RETURN 1 ^ n.a", "MATCH (n:A) UNWIND n.l AS y RETURN DISTINCT 2 ^ y",
         ).forEach { cypher ->
             assertTrue(sqlite(cypher).nonFinite, cypher)
-            assertFalse(PostgresCypherCompiler("g").compile(cypher).nonFinite, cypher)
+            // Postgres stores no infinity: only a float worked out and read again, which may be past a double's range (#809).
+            assertEquals(cypher in pastRange, PostgresCypherCompiler("g").compile(cypher).nonFinite, cypher)
         }
         // An operand given finite, no number, or a function whose value is no infinity, makes no NaN.
         listOf(

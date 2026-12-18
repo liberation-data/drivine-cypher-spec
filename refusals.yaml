@@ -6106,3 +6106,13 @@ cases:
         error: "A date has no field foo, as in Neo4j."
       - cypher: "CREATE (:T {s: duration('P1D').foo})"
         error: "A duration has no field foo, as in Neo4j."
+
+  - name: "A value made anew beside a float past a double's range read again"
+    description: "On Postgres a float worked out past a double's range and read again is read as the infinity Java gives, as Neo4j does, where the exact value was kept (liberation-data/drivine-cypher-spec#809). Compiled so, a value made anew by rand() or randomUUID() in the same statement would be made more than once, or once for the statement, and kept exact the float gives another answer: 1e309 and 1.5e309 sort as two values, where Neo4j's two infinities are one. So such a statement is refused, once every other refusal has passed it. Arithmetic of a value made anew whose size is known within a double's range, as rand() * 9 is, can't leave it, and is compiled. Oracle and SQLite read every float as a double, and compile it."
+    steps:
+      - only: [postgres]
+        cypher: "UNWIND [1e308, 1.5e308] AS x RETURN randomUUID() AS u, x * 10 AS b ORDER BY b"
+        error: "A statement that makes a value anew, by rand() or randomUUID(), and reads a float that may be past a double's range again, is not compiled to SQL yet on Postgres (liberation-data/drivine-cypher-spec#809)."
+      - only: [postgres]
+        cypher: "UNWIND [1e308] AS x RETURN x * rand() * 10 / 10"
+        error: "A statement that makes a value anew, by rand() or randomUUID(), and reads a float that may be past a double's range again, is not compiled to SQL yet on Postgres (liberation-data/drivine-cypher-spec#809)."
