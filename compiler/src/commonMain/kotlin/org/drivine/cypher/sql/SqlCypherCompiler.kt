@@ -3328,7 +3328,8 @@ abstract class SqlCypherCompiler(
          * well, and made in the condition. A property of a pattern's map given a value made anew is met as a condition of the
          * `WHERE`, as Neo4j works it out for each node or relationship it tests ([anewUnmapped]): in the pattern, it was worked out
          * once for the statement (drivine-cypher-spec#807). One that names none is named as no variable is, then left out of what
-         * the rows bind.
+         * the rows bind. A walk's map that makes a value anew ([walkHoldsAnew]) makes it for each relationship the walk steps over
+         * ([madeForStep]), beside the row's UUID where the walk reads its row, so a store works the walk out again for each row.
          */
         private fun match(select: Select, match: Clause.Match): Select {
             val unnamed = mutableListOf<String>()
@@ -3340,18 +3341,20 @@ abstract class SqlCypherCompiler(
             // A shortest path is the shortest of the paths that meet the WHERE, as Cypher finds it: the WHERE is met where they are found.
             val shortestWhere = match.where?.takeIf { match.patterns.last().shortest != null }
             val where = match.where.takeIf { shortestWhere == null }
-            val seededFirst = match.where?.let(::holdsAnew) == true && (match.optional || shortestWhere != null)
+            val walksAnew = walksReadRow && match.patterns.any(::walkHoldsAnew)
+            val seededFirst = match.where?.let(::holdsAnew) == true && (match.optional || shortestWhere != null) || walksAnew
             val (row, seed) = if (seededFirst) seededRows(select) else select to null
             val metByPaths = shortestWhere?.let { if (seed == null) it else seeded(it, seed, madeAnew, inBody = true) }
+            val stepSeed = seed.takeIf { walksAnew }
             if (!match.optional) {
-                patterns(row, match.patterns, metByPaths)
+                walkSeeded(stepSeed) { patterns(row, match.patterns, metByPaths) }
                 return where?.let { filtered(row, it) } ?: row
             }
             // What is found is read by a lateral query, joined to keep the row when it finds nothing.
             // In a statement that writes, the tests of kinds only the row tells that it reads are of the rows it is read for (#493).
             val (inner, kindTests) = guardedBy(row) {
                 var inner = Select(row.scope).also { it.afterGrouping = row.afterGrouping }
-                patterns(inner, match.patterns, metByPaths)
+                walkSeeded(stepSeed) { patterns(inner, match.patterns, metByPaths) }
                 where?.let { inner = if (seed == null) filtered(inner, it) else filtered(inner, seeded(it, seed, madeAnew, inBody = true)) { e -> isSeeded(e, madeAnew) } }
                 guard(inner)
                 inner
@@ -4117,7 +4120,7 @@ abstract class SqlCypherCompiler(
             val conditions = listOfNotNull(
                 types("$edge.type", relationship.types, step = true),
                 // Read in the walk's own query, so a test of a kind in it fails as it runs, as it is reached (#493).
-                relationship.properties?.let { ungathered { propertiesMatch("$edge.props", it, select.scope) } },
+                relationship.properties?.let { ungathered { madeForStep(it, "$edge.eid", select.scope) { p, s -> propertiesMatch("$edge.props", p, s) } } },
             )
             val walked = walked(
                 Walk(from, to, alias("p"), alias("w"), listOf(Walk.Hop(edge, relationship.direction)), listOf(null, null), range.min ?: 1, range.max, conditions, backwards, seed)
@@ -4165,10 +4168,13 @@ abstract class SqlCypherCompiler(
                     inner.nodes.zip(rows).flatMap { (node, row) ->
                         listOfNotNull(
                             node.labels.takeIf { it.isNotEmpty() }?.let { hasLabels("$row.labels", it) },
-                            node.properties?.let { propertiesMatch("$row.props", it, within, node.labels) },
+                            node.properties?.let { madeForStep(it, "$row.nid", within) { p, s -> propertiesMatch("$row.props", p, s, node.labels) } },
                         )
                     } + inner.relationships.zip(links).flatMap { (relationship, edge) ->
-                        listOfNotNull(types("$edge.type", relationship.types, step = true), relationship.properties?.let { propertiesMatch("$edge.props", it, within) })
+                        listOfNotNull(
+                            types("$edge.type", relationship.types, step = true),
+                            relationship.properties?.let { madeForStep(it, "$edge.eid", within) { p, s -> propertiesMatch("$edge.props", p, s) } },
+                        )
                     } + listOfNotNull(group.where?.let { condition(it, within) })
                 }
             } finally {
@@ -4207,6 +4213,47 @@ abstract class SqlCypherCompiler(
 
         /** Whether a quantified path pattern's conditions are being compiled: what they hold is in its walk's step. */
         private var stepping = false
+
+        /** The variable of the UUID made for the row a walk is in, which [madeForStep] reads its values beside: see `match`. */
+        private var walkSeed: String? = null
+
+        /** [body], its walks' values made anew read beside [seed] ([walkSeed]). */
+        private fun <T> walkSeeded(seed: String?, body: () -> T): T {
+            val outer = walkSeed
+            walkSeed = seed
+            return try { body() } finally { walkSeed = outer }
+        }
+
+        /**
+         * [test] of [properties], a map a walk's step tests of a relationship or a node whose key column is [key], over [scope]. Where
+         * the map makes a value anew ([holdsAnew]), each randomUUID() in it is made first, once for each row the step takes, in a
+         * subquery that reads that row's [key], and the map is tested over that subquery's columns, as [anewBefore] makes one for
+         * each row. Neo4j makes it for each relationship a walk steps over, and again at each step of a path. Written in the step,
+         * it was made again in each place the test reads it, so a relationship was kept only where those values all equalled its
+         * property, and each was made once for the statement where it read nothing of the row (drivine-cypher-spec#817). It is read
+         * beside the row's UUID ([walkSeed]) where there is one, so a store works the walk out again for each row. Oracle's walk reads
+         * nothing of its row ([walksReadRow]), so it is worked out once for every row, and Oracle keeps a scalar subquery's value for
+         * each key it reads: each relationship's value would be made once for the statement, the same for every row, so Oracle
+         * refuses the map, here, where every walk's map is tested (drivine-cypher-spec#821).
+         */
+        private fun madeForStep(properties: Expression, key: String, scope: Map<String, Value>, test: (Expression, Map<String, Value>) -> String): String {
+            if (!holdsAnew(properties)) return test(properties, scope)
+            if (!walksReadRow) {
+                throw CompilerException(
+                    "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: " +
+                        "its walk is worked out once for the statement, so the value would be the same for every row.",
+                )
+            }
+            val made = mutableListOf<Pair<String, Expression>>()
+            val seed = if (seeded(properties, ANEW, madeAnew) == properties) null else anewVariable().also { made += it to Expression.Function("randomUUID", false, emptyList()) }
+            val read = replaced(properties) { e -> if (isAnew(e)) Expression.Variable(anewVariable()).also { made += it.name to e } else e.takeIf { isSeeded(it, madeAnew) } }
+                .let { if (seed == null) it else seeded(it, seed, madeAnew) }
+            val name = alias("m")
+            val named = made.map { (variable, call) -> Triple(variable, expression(walkSeed?.let { seeded(call, it, madeAnew, inBody = true) } ?: call, scope), alias("v")) }
+            val columns = listOf("$key AS k") + named.flatMap { (_, value, column) -> value.columns(column) }
+            val within = scope + named.associate { (variable, value, column) -> variable to value.columnsOf(name, column) }
+            return "(SELECT CASE WHEN ${test(read, within)} THEN 1 END FROM (${boundSelect(columns.joinToString(", "))}) $name) = 1"
+        }
 
         /** [walk]'s rows. On Oracle, no walk is in another's step, for its recursive query holds no `WITH` of its own. */
         private fun walked(walk: Walk): Walked {
@@ -13638,6 +13685,15 @@ abstract class SqlCypherCompiler(
                     relationship.properties?.let(::holdsAnew) == true ||
                         relationship.group?.let { holdsAnew(it.pattern) || it.where?.let(::holdsAnew) == true } == true
                 }
+
+        /**
+         * Whether a walk of [pattern], a variable-length relationship's or a quantified path pattern's, tests a map that holds a
+         * randomUUID() ([holdsAnew]): a relationship's, or a node's within a quantified path pattern.
+         */
+        fun walkHoldsAnew(pattern: Pattern): Boolean = pattern.relationships.any { relationship ->
+            relationship.range != null && relationship.properties?.let(::holdsAnew) == true ||
+                relationship.group?.pattern?.let { group -> (group.nodes.map { it.properties } + group.relationships.map { it.properties }).any { it?.let(::holdsAnew) == true } } == true
+        }
 
         /**
          * [patterns], each property of a node's or a relationship's map whose value holds a randomUUID() ([holdsAnew]) taken out,
