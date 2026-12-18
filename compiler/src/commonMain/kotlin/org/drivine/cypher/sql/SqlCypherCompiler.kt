@@ -9704,7 +9704,7 @@ abstract class SqlCypherCompiler(
                     fun orAdded(value: String, x: String, y: String, byDuration: Boolean): String {
                         val (p, q) = if (byDuration) x to y else whole(x, left) to whole(y, right)
                         // A side the statement makes a temporal value makes the sum none of two integers (#822).
-                        return if (sign > 0) "COALESCE($value, ${addTagged(p, left, q, right, false, false) { m, n -> add(m, n, ranged = known.any { it != null } || listOfNotNull(leftWritten, rightWritten).any(::noNumber)) }})" else value
+                        return if (sign > 0) "COALESCE($value, ${addTagged(p, left, q, right, false, false) { m, n -> add(m, n, ranged = true) }})" else value
                     }
                     fun read(kind: Temporal?, byDuration: Boolean = false, temporal: (String, String, Boolean) -> String): Value.Json {
                         fun sum(whole: Boolean) = sharedSum(flightA, flightB) { (x, y) -> orAdded(temporal(x, y, whole), x, y, byDuration) }

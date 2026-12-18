@@ -158,6 +158,18 @@ class LongOverflowTest {
     }
 
     @Test
+    fun `a side the statement makes no number is not tested`() {
+        // A text, a list or a temporal value written or made, or arithmetic of one, makes the result no integer: a text, a list,
+        // a temporal value or null, or a failure of its own ([noNumber]).
+        for (compiler in compilers) for (cypher in listOf(
+            "MATCH (n:T) RETURN [n.a - duration('P1D'), n.a * duration('P1D'), (n.a + 'x') * n.b, -(n.a + [1])]",
+            "MATCH (n:T) RETURN [n.a + date(), n.a + datetime.truncate('day', n.t), n.a * toString(n.b), n.a - labels(n)]",
+        )) {
+            compiler.compile(cypher).sql.let { assertFalse(it.contains(SqliteCypherValues.LONG_OVERFLOW.take(30)), "${compiler::class.simpleName}: $cypher: $it") }
+        }
+    }
+
+    @Test
     fun `on Postgres a result of no scale, of two integers, fails past a long's range`() {
         val sql = PostgresCypherCompiler("g").compile("UNWIND [1] AS x RETURN [x - 1, -x, x * x, abs(x)]").sql
         val failure = "CAST(concat('${SqliteCypherValues.LONG_OVERFLOW.replace("'", "''")} ', "
