@@ -6703,7 +6703,9 @@ abstract class SqlCypherCompiler(
             if (select.scope.keys.any { it.startsWith(TEXT_GROUPED) }) return null
             // A value that may be NaN, equal to nothing, is kept apart for each row, as before: by its text it would be one.
             var nan = false
-            fun valueOf(expression: Expression) = unshared { expression(expression, select.scope) } as? Value.Json
+            // Read for its kind alone ([regrouped] reads its SQL of the groups', and the store's [bareNaN] tests NaN by no text of
+            // it), so compiled only to see ([kindOnly]).
+            fun valueOf(expression: Expression) = kindOnly { expression(expression, select.scope) } as? Value.Json
             // A coalesce of nodes or of relationships is one ([coalescedEntity]), grouped by its columns as a node is.
             fun keyed(expression: Expression) = coalescedEntity(expression, select.scope) == null && valueOf(expression)?.let { value ->
                 if (mayBeFloat(value) && bareNaN(value.sql) != null) nan = true
@@ -7437,6 +7439,25 @@ abstract class SqlCypherCompiler(
                 return work()
             } finally {
                 sharing = was
+            }
+        }
+
+        /**
+         * [work], compiled for the kind of value it gives, not its SQL: a long value bound in a subquery, as [shared] binds one, and
+         * the names and the count of bindings that took given back, as [binds] gives them back, its SQL thrown away. Written out
+         * unbound ([unshared]), an operation that reads its operands more than once writes them out again at each level: where
+         * the statement may work out NaN, Postgres's key of `MATCH (n) RETURN DISTINCT (-2.0 * n.x) ^ 0.5 AS k` was a text the JVM
+         * wrote and threw away, and Wasm failed the statement on, the text past the longest array it makes (drivine-cypher-spec#835).
+         */
+        private fun <T> kindOnly(work: () -> T): T {
+            val (was, wasShares, wasBindings) = Triple(sharing, shares, sharedBindings)
+            sharing = true
+            try {
+                return work()
+            } finally {
+                sharing = was
+                shares = wasShares
+                sharedBindings = wasBindings
             }
         }
 
