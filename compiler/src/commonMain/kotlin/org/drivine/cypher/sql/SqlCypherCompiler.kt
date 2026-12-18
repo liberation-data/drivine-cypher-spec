@@ -5690,8 +5690,8 @@ abstract class SqlCypherCompiler(
                     else -> {}
                 }
                 // Each read of the value, of its ids as a node's and as a relationship's and, for a plain DELETE, to test its nodes for
-                // relationships, works it out again: rand() there gave each its own, where Neo4j works out one for the row. A clock is
-                // deleted by, as Neo4j deletes by one: each store reads it once for the statement, so each read gives the same.
+                // relationships, works it out again: rand() there gave each its own, where Neo4j works out one for the row. What a clock
+                // gives is deleted, as Neo4j deletes it: each store reads the clock once for the statement, so each read gives the same.
                 // Looked for anywhere in it, in a pattern's own expressions too, where [holdsAnew] does not look.
                 var anew = false
                 Texts(mutableSetOf()) { if (isAnew(it)) anew = true }.expression(expression)

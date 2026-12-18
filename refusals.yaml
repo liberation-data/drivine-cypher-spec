@@ -1461,7 +1461,7 @@ cases:
         error: "A DELETE of a value not built of nodes and relationships alone is Cypher, and is not compiled to SQL yet."
 
   - name: "DELETE of a value that calls rand() or randomUUID()"
-    description: "A DELETE of an expression that calls rand() or randomUUID() anywhere in it, in a subquery too, is refused as not compiled yet, though Neo4j works the value out once for the row and deletes what it gives: each read of the value, of a node's ids, of a relationship's and, for a plain DELETE, to test its nodes for relationships, would work it out anew. Made first in a WITH, the value is one for the row, and is deleted. A clock is deleted by (writes.yaml's \"DELETE of a list's item picked by a clock\"), as each store reads it once for the statement."
+    description: "A DELETE of an expression that calls rand() or randomUUID() anywhere in it, in a subquery too, is refused as not compiled yet, though Neo4j works the value out once for the row and deletes what it gives: each read of the value, of a node's ids, of a relationship's and, for a plain DELETE, to test its nodes for relationships, would work it out anew. Made first in a WITH, the value is one for the row, and is deleted. What a clock gives is deleted (writes.yaml's \"DELETE of a list's item picked by a clock\"), as each store reads it once for the statement."
     steps:
       - cypher: "MATCH (a)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[toInteger(rand() * 2)]"
         error: "A DELETE of a value that calls rand() or randomUUID() is Cypher, and is not compiled to SQL yet."
