@@ -58,7 +58,7 @@ class FiniteNaNSqliteTest {
                 }.size
             }
         }
-        assertEquals(16, checked)
+        assertEquals(18, checked)
     }
 
     @Test

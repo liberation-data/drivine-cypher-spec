@@ -10725,6 +10725,12 @@ cases:
       - only: [neo4j, oracle, sqlite]
         cypher: "UNWIND [-2.0, -3.0] AS x RETURN x ^ 0.5 AS n, count(*) AS c"
         rows: [[{$float: "NaN"}, 1], [{$float: "NaN"}, 1]]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [-2.0, -3.0] AS x RETURN DISTINCT x ^ 0.5 AS n"
+        rows: [{$float: "NaN"}, {$float: "NaN"}]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [-2.0, -3.0] AS x RETURN x ^ 0.5 AS k UNION RETURN (-2.0) ^ 0.5 AS k"
+        rows: [{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}]
       - note: "So is NaN an infinity past a double's range makes, taken from itself (liberation-data/drivine-cypher-spec#824)."
         only: [neo4j, oracle, sqlite]
         cypher: "UNWIND [1e308, 1e308] AS x RETURN count(DISTINCT x * 10 - x * 10)"

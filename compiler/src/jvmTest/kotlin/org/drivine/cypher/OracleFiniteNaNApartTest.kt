@@ -42,6 +42,33 @@ class OracleFiniteNaNApartTest {
     }
 
     @Test
+    fun `DISTINCT rows, UNION, collect DISTINCT in a list comprehension and grouping in CALL keep each NaN of a power apart`() {
+        val distinctRow = Regex("""IS NAN\)\) THEN ROWNUM END AS d1""")
+        val grouped = Regex("""GROUP BY [^\n]*IS NAN\)\) THEN """)
+        listOf(
+            "UNWIND [-2.0, -3.0] AS x RETURN DISTINCT x ^ 0.5 AS n" to distinctRow,
+            "UNWIND [-2.0, -3.0] AS x WITH DISTINCT x ^ 0.5 AS n RETURN n" to distinctRow,
+            "UNWIND [1, 2] AS z CALL (z) { UNWIND [-2.0, -3.0] AS x RETURN DISTINCT x ^ 0.5 AS n } RETURN z, n" to distinctRow,
+            "UNWIND [1, 2] AS z CALL (z) { UNWIND [-2.0, -3.0] AS x RETURN x ^ 0.5 AS n, count(*) AS c } RETURN z, n, c" to grouped,
+            "UNWIND [-2.0, -3.0] AS x RETURN [y IN collect(DISTINCT x ^ 0.5) | y]" to partitionedApart,
+            "UNWIND [-2.0, -3.0] AS x RETURN x ^ 0.5 AS k UNION RETURN (-2.0) ^ 0.5 AS k" to Regex("""THEN u\.part \* 1000000000\.0 \+ u\.n END"""),
+        ).forEach { (cypher, apart) -> sql(cypher).let { assertTrue(apart.containsMatchIn(it), "$cypher: $it") } }
+    }
+
+    @Test
+    fun `a statement that works NaN out of finite numbers divides by an integer zero written as before`() {
+        // Where the statement may work NaN out, Oracle works a float written divided by an integer written out as a float, as Neo4j
+        // plans it (foldsWrittenDivisor, drivine4j#686). Only a divisor zero gives another answer so, and a statement that
+        // divides by a zero written was compiled so already (worksOutNonFinite): a float written by 0 is an infinity, a write
+        // too, and pi() by 0 still fails.
+        val folded = Regex("""JSON_SCALAR\(TO_BINARY_DOUBLE\(CASE WHEN DECODE\(JSON_VALUE\(JSON\('0'\)""")
+        listOf("UNWIND [-2.0] AS x RETURN [x ^ 0.5, 1.0 / 0]", "UNWIND [-2.0] AS x CREATE (w:W {a: 1.0 / 0, b: x ^ 0.5}) RETURN w.a").forEach { cypher ->
+            sql(cypher).let { assertTrue(folded.containsMatchIn(it), "$cypher: $it") }
+        }
+        sql("UNWIND [-2.0] AS x RETURN [x ^ 0.5, pi() / 0]").let { assertTrue("THEN TRUNC(1 / " in it && !folded.containsMatchIn(it), it) }
+    }
+
+    @Test
     fun `count DISTINCT of an infinity a product past a double's range makes, taken from itself, keeps each NaN apart`() {
         listOf(
             "UNWIND [1e308, 1e308] AS x RETURN count(DISTINCT x * 10 - x * 10)" to emptyMap(),
