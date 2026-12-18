@@ -14150,6 +14150,9 @@ abstract class SqlCypherCompiler(
             // The keys of names being read, as [naming] holds names: a key read again through its own map, as `m.a` is in
             // `WITH {a: m.a} AS m`, is taken for a number, and no longer read round.
             val keying = mutableSetOf<Pair<String, String>>()
+            // What a name or a key is found to be, beside the names and keys being read, on which alone it depends: each is read
+            // once so, as `a` is read twice for each `WITH a + a AS b`, which would double the reads at each such step.
+            val reads = HashMap<Triple<Any, Set<String>, Set<Pair<String, String>>>, Boolean>()
             fun noNumber(expression: Expression): Boolean = when (expression) {
                 // null too, which nothing added to makes a number.
                 is Expression.Literal -> expression.value == null || given(expression).let { it != null && it !is Number && StoreValues.own(it) }
@@ -14162,28 +14165,33 @@ abstract class SqlCypherCompiler(
                         // coalesce() of such values only.
                         (name == "coalesce" && expression.arguments.isNotEmpty() && expression.arguments.all(::noNumber))
                 }
-                // A key of a map written whose value there is such, as `input.list` is of `UNWIND [{list: [2]}] AS input`.
+                // A key of a map written whose value there is such, as `input.list` is of `UNWIND [{list: [2]}] AS input`: each
+                // value given the key, of a map that gives it twice too, whichever one is kept.
                 is Expression.Property -> (expression.subject as? Expression.Variable)?.name?.takeIf { it !in patternNames && (it to expression.key) !in keying }?.let { name ->
-                    keying += name to expression.key
-                    try {
-                        bindings[name]?.all { (value, items) ->
-                            val maps = if (items) (value as? Expression.ListLiteral)?.items else listOf(value)
-                            maps != null && maps.all { map ->
-                                map is Expression.MapLiteral && map.entries.firstOrNull { it.first == expression.key }?.second?.let(::noNumber) != false
-                            }
-                        }
-                    } finally { keying -= name to expression.key }
+                    reads.getOrPut(Triple(name to expression.key, naming.toSet(), keying.toSet())) {
+                        keying += name to expression.key
+                        try {
+                            bindings[name]?.all { (value, items) ->
+                                val maps = if (items) (value as? Expression.ListLiteral)?.items else listOf(value)
+                                maps != null && maps.all { map ->
+                                    map is Expression.MapLiteral && map.entries.all { (key, item) -> key != expression.key || noNumber(item) }
+                                }
+                            } == true
+                        } finally { keying -= name to expression.key }
+                    }
                 } == true
                 // A name bound only to such values, as `list` is in `WITH [y IN l WHERE rand() > 0.5 | y] AS list` and
                 // `WITH reverse(list) + x AS list`: a binding that reads the name again is taken as it is, no number. One at
                 // least must be more than such a name, as `YIELD score WITH score AS score` binds none: the name comes from a
                 // clause [bindings] leaves out, and may be a number.
                 is Expression.Variable -> expression.name in naming || bindings[expression.name]?.takeIf { expression.name !in patternNames }?.let { bound ->
-                    naming += expression.name
-                    try {
-                        bound.any { (value, _) -> !(value is Expression.Variable && value.name in naming) } &&
-                            bound.all { (value, items) -> !items && noNumber(value) }
-                    } finally { naming -= expression.name }
+                    reads.getOrPut(Triple(expression.name, naming.toSet(), keying.toSet())) {
+                        naming += expression.name
+                        try {
+                            bound.any { (value, _) -> !(value is Expression.Variable && value.name in naming) } &&
+                                bound.all { (value, items) -> !items && noNumber(value) }
+                        } finally { naming -= expression.name }
+                    }
                 } == true
                 // A CASE all of whose outcomes are such values, as `CASE WHEN rand() < 0.5 THEN reverse(l) ELSE l END` is.
                 is Expression.Case -> expression.alternatives.all { (_, value) -> noNumber(value) } && expression.otherwise?.let(::noNumber) != false

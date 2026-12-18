@@ -11,6 +11,8 @@ import org.drivine.cypher.sql.Temporal
 import org.drivine.schema.SimilarityFunction
 import org.drivine.schema.VectorIndexSpec
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -183,6 +185,8 @@ class PostgresPastRangeTest {
             "UNWIND [{v: 1e308, l: [1]}] AS m RETURN m.v * 10 / 10, rand()",
             "UNWIND [1e308] AS x WITH x AS l WITH reverse([l]) AS r, l RETURN l * 10 / 10, rand()",
             "UNWIND [1e308] AS x RETURN CASE WHEN rand() < 0.5 THEN x END * 10 / 10", "WITH 1e308 AS x WITH x + 1 AS x RETURN x * 10 / 10, rand()",
+            // A key a map written gives twice, a number one of the times, whichever is kept.
+            "UNWIND [1e308] AS x WITH {a: [1], a: x} AS m RETURN m.a * 10 / 10, rand()", "UNWIND [1e308] AS x WITH {a: x, a: [1]} AS m RETURN m.a * 10 / 10, rand()",
             // A key read again through its own map, which is read no further round.
             "UNWIND [1e308] AS x WITH {a: x} AS m WITH {a: m.a} AS m RETURN m.a * 10 / 10, rand()",
             // A node's property, though another query of the UNION binds the name to a map written whose key holds a list.
@@ -198,6 +202,18 @@ class PostgresPastRangeTest {
         // Another refusal is named first.
         val other = assertFailsWith<Exception> { compiled("MATCH (n) WITH n LIMIT toInteger(rand() * n.count) RETURN n") }
         assertFalse(other.message!!.startsWith("A statement that makes a value anew"), other.message)
+    }
+
+    @Test
+    @Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `a name or a key read twice at each of many steps is read once, beside a value made anew`() {
+        // Read again for each time it is named, `a39` was read 2^40 times over (#840).
+        val names = (1..40).joinToString(" ") { "WITH a${it - 1} + a${it - 1} AS a$it" }
+        val keys = (1..40).joinToString(" ") { "WITH {a: m${it - 1}.a + m${it - 1}.a} AS m$it" }
+        listOf("MATCH (n) WITH n.a AS a0 $names RETURN a40 * 10 / 10, rand()", "WITH {a: 1.5} AS m0 $keys RETURN m40.a * 10 / 10, rand()").forEach { cypher ->
+            val refused = assertFailsWith<CompilerException>(cypher) { compiled(cypher) }
+            assertTrue(refused.message!!.startsWith("A statement that makes a value anew"), "$cypher: ${refused.message}")
+        }
     }
 
     @Test
