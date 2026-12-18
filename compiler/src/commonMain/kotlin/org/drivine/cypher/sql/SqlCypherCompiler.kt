@@ -14131,8 +14131,8 @@ abstract class SqlCypherCompiler(
             var anew = false
             Texts(mutableSetOf()) { expression -> anew = anew || isAnew(expression) }.query(query)
             val bindings = mutableMapOf<String, MutableList<Pair<Expression, Boolean>>>()
-            // A pattern's names too, which [bindings] leaves out: a node's property may be a number though the name is bound to a
-            // map written elsewhere, as in another query of a UNION.
+            // A pattern's names too, and a vector search's node and score, which [bindings] leaves out: a node's property, or a
+            // score, may be a number though the name is bound to a map or a list written elsewhere, as in another query of a UNION.
             val patternNames = mutableSetOf<String>()
             Texts(
                 mutableSetOf(),
@@ -14140,12 +14140,16 @@ abstract class SqlCypherCompiler(
                 patterned = { pattern ->
                     patternNames += listOfNotNull(pattern.variable) + pattern.nodes.mapNotNull { it.variable } + pattern.relationships.mapNotNull { it.variable }
                 },
+                searched = { search -> patternNames += listOfNotNull(search.node, search.score) },
             ).query(query)
             val floatNames = mutableSetOf<String>()
             val floats = HashMap<Expression, Boolean>()
             // A value that is no number, so that `+` or `-` of it is none either: a text, a list, a map, or a temporal
             // value, as `c.day + duration('P1D')` is, given too, as [worksOutNaN] reads one given.
             val naming = mutableSetOf<String>()
+            // The keys of names being read, as [naming] holds names: a key read again through its own map, as `m.a` is in
+            // `WITH {a: m.a} AS m`, is taken for a number, and no longer read round.
+            val keying = mutableSetOf<Pair<String, String>>()
             fun noNumber(expression: Expression): Boolean = when (expression) {
                 // null too, which nothing added to makes a number.
                 is Expression.Literal -> expression.value == null || given(expression).let { it != null && it !is Number && StoreValues.own(it) }
@@ -14159,13 +14163,16 @@ abstract class SqlCypherCompiler(
                         (name == "coalesce" && expression.arguments.isNotEmpty() && expression.arguments.all(::noNumber))
                 }
                 // A key of a map written whose value there is such, as `input.list` is of `UNWIND [{list: [2]}] AS input`.
-                is Expression.Property -> (expression.subject as? Expression.Variable)?.name?.takeIf { it !in patternNames }?.let { name ->
-                    bindings[name]?.all { (value, items) ->
-                        val maps = if (items) (value as? Expression.ListLiteral)?.items else listOf(value)
-                        maps != null && maps.all { map ->
-                            map is Expression.MapLiteral && map.entries.firstOrNull { it.first == expression.key }?.second?.let(::noNumber) != false
+                is Expression.Property -> (expression.subject as? Expression.Variable)?.name?.takeIf { it !in patternNames && (it to expression.key) !in keying }?.let { name ->
+                    keying += name to expression.key
+                    try {
+                        bindings[name]?.all { (value, items) ->
+                            val maps = if (items) (value as? Expression.ListLiteral)?.items else listOf(value)
+                            maps != null && maps.all { map ->
+                                map is Expression.MapLiteral && map.entries.firstOrNull { it.first == expression.key }?.second?.let(::noNumber) != false
+                            }
                         }
-                    }
+                    } finally { keying -= name to expression.key }
                 } == true
                 // A name bound only to such values, as `list` is in `WITH [y IN l WHERE rand() > 0.5 | y] AS list` and
                 // `WITH reverse(list) + x AS list`: a binding that reads the name again is taken as it is, no number. One at
@@ -14525,12 +14532,14 @@ abstract class SqlCypherCompiler(
 
         /**
          * What [textsIn] adds each text to, [texts], as it reads a statement through, what it gives each name it binds, with the value
-         * bound and whether to each item of it, a list, [bind], each pattern it reads, [patterned], each projection, [projected], and each expression, [read].
+         * bound and whether to each item of it, a list, [bind], each pattern it reads, [patterned], each vector search, whose node and
+         * score are bound to no value [bind] is given, [searched], each projection, [projected], and each expression, [read].
          */
         private class Texts(
             val texts: MutableSet<String>,
             val bind: (String, Expression, Boolean) -> Unit = { _, _, _ -> },
             val patterned: (Pattern) -> Unit = {},
+            val searched: (Clause.VectorSearch) -> Unit = {},
             val projected: (Projection) -> Unit = {},
             // Last, as a statement's reads are given as a trailing lambda.
             val read: (Expression) -> Unit = {},
@@ -14570,6 +14579,7 @@ abstract class SqlCypherCompiler(
                     is Clause.Delete -> clause.expressions.forEach(::expression)
                     is Clause.Call -> { query(clause.query); clause.imports?.forEach(::text) }
                     is Clause.VectorSearch -> {
+                        searched(clause)
                         text(clause.index); expression(clause.k); expression(clause.vector); expression(clause.where)
                         clause.node?.let(::text); clause.score?.let(::text)
                     }

@@ -183,6 +183,8 @@ class PostgresPastRangeTest {
             "UNWIND [{v: 1e308, l: [1]}] AS m RETURN m.v * 10 / 10, rand()",
             "UNWIND [1e308] AS x WITH x AS l WITH reverse([l]) AS r, l RETURN l * 10 / 10, rand()",
             "UNWIND [1e308] AS x RETURN CASE WHEN rand() < 0.5 THEN x END * 10 / 10", "WITH 1e308 AS x WITH x + 1 AS x RETURN x * 10 / 10, rand()",
+            // A key read again through its own map, which is read no further round.
+            "UNWIND [1e308] AS x WITH {a: x} AS m WITH {a: m.a} AS m RETURN m.a * 10 / 10, rand()",
             // A node's property, though another query of the UNION binds the name to a map written whose key holds a list.
             "MATCH (n) RETURN n.a * 10 / 10 AS v, rand() AS r UNION WITH {a: [1]} AS n RETURN n.a AS v, 1 AS r",
             "RETURN reduce(s = 0.5, x IN range(1, 200) | s + CASE WHEN rand() < 0.5 THEN 1.5 ELSE 0.5 END)",
@@ -199,13 +201,18 @@ class PostgresPastRangeTest {
     }
 
     @Test
-    fun `a name only a search binds is no list, though a WITH binds it to itself again`() {
+    fun `a name only a search binds is no list, though a WITH binds it to itself again or another query of a UNION to a list`() {
         // The check reads no value of a name a search's YIELD binds; `WITH score AS score` binds it only to itself, which is
-        // no sign of a list or a text (#840).
+        // no sign of a list or a text, nor is a list or a map another query of the UNION binds the name to, nor a CASE or a
+        // coalesce() that gives the score itself (#840).
         val compiler = PostgresCypherCompiler("g").apply { vectorIndexes = listOf(VectorIndexSpec("Chunk", "embedding", 3, SimilarityFunction.COSINE, name = "chunk_cos")) }
         listOf(
             "CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score WITH score AS score RETURN score * 1e308 * 10, rand()",
             "CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score WITH score AS s WITH s AS score RETURN score * 1e308 * 10, rand()",
+            "CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score RETURN score * 1e308 * 10 AS v, rand() AS r UNION WITH [1] AS score RETURN score AS v, 1 AS r",
+            "CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score RETURN node.a * 10 / 10 AS v, rand() AS r UNION WITH {a: [1]} AS node RETURN node.a AS v, 1 AS r",
+            "CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score WITH CASE WHEN rand() < 0.5 THEN score ELSE [1] END AS score RETURN score * 1e308 * 10",
+            "CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score WITH coalesce(score, [1]) AS score RETURN score * 1e308 * 10, rand()",
         ).forEach { cypher ->
             val refused = assertFailsWith<CompilerException>(cypher) { compiler.compile(cypher, emptyMap()) }
             assertTrue(refused.message!!.startsWith("A statement that makes a value anew"), "$cypher: ${refused.message}")
