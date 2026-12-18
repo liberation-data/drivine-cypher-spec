@@ -149,7 +149,8 @@ class BoundLiteralTest {
             ints(leaves - 1).dropLast(1) + ", null]",
             ints(leaves - 1).dropLast(1) + ", -9223372036854775808]",
             ints(leaves - 1).dropLast(1) + ", -0.0]",
-            ints(leaves - 1).dropLast(1) + ", -(-9223372036854775808)]",
+            // -(-9223372036854775808) is past a long's range, and refused as Neo4j refuses it (drivine-cypher-spec#822).
+            ints(leaves - 1).dropLast(1) + ", -(-9223372036854775807)]",
             // A test of a number is no negated number.
             ints(leaves - 1).dropLast(1) + ", 5 IS NULL]",
         ).forEach { list ->

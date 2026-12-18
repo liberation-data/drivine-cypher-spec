@@ -10855,6 +10855,102 @@ cases:
         cypher: "UNWIND [-9223372036854775807, -2] AS x RETURN toString(sum(x))"
         rows: ["-9.223372036854776E18"]
 
+  - name: "Integer arithmetic past a long's range"
+    description: "+, -, * and / of two integers, a negation and abs(), past a long's range, from -9223372036854775808 to 9223372036854775807, fail the statement, as Neo4j fails them (22003, numeric value out of range), where the SQL stores went on in their own numbers and gave a float, which toString() wrote as an integer's digits and IS NULL found no null (#822). Of integers written, Neo4j fails the statement as it plans it; of any other, as a row reaches the arithmetic, so a branch of CASE no row takes fails nothing. A float on either side makes a float, and the ends of the range are integers still. Neo4j fails too where a WITH works the value out for a column nothing reads (UNWIND [9223372036854775807] AS x WITH x + 1 AS y RETURN 1), where the SQL stores never work it out and give 1: not pinned."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "RETURN 9223372036854775807 + 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN -9223372036854775808 - 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN x + 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN x - -1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [3037000500] AS x RETURN x * x"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [4611686018427387904] AS x RETURN x * 2"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [-9223372036854775808] AS x RETURN x - 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [-9223372036854775808] AS x RETURN -x"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [-9223372036854775808] AS x RETURN x / -1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN max(x) + 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [-9223372036854775808] AS x RETURN abs(x)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN [y IN [1] | x + y]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN reduce(a = x, y IN [1] | a + y)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN (x + 1) IS NULL"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN toString(x + 1)"
+        error: true
+      - note: "A stored integer."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN p.born * 4611686018427387904"
+        error: true
+      - note: "A stored integer, the other side given."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN p.born + $m"
+        parameters: {m: 9223372036854775807}
+        error: true
+      - note: "Integers given, as the statement runs."
+        only: [neo4j, sql]
+        cypher: "RETURN $m + 1"
+        parameters: {m: 9223372036854775807}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN $m + 0, $m - 1, $n + 1"
+        parameters: {m: 9223372036854775807, n: -9223372036854775808}
+        rows: [[9223372036854775807, 9223372036854775806, -9223372036854775807]]
+      - note: "At the range's ends, integers."
+        only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN [x + 0, x - 1, -x, -x - 1, x * 1, x * -1, x / 1, x / -1, (x - 1) / 2 * 2 + 1]"
+        rows: [[9223372036854775807, 9223372036854775806, -9223372036854775807, -9223372036854775808, 9223372036854775807, -9223372036854775807, 9223372036854775807, -9223372036854775807, 9223372036854775807]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [3037000499] AS x RETURN [x * x, -x * x]"
+        rows: [[9223372030926249001, -9223372030926249001]]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [-9223372036854775807] AS x RETURN [x - 1, abs(x), x % -1]"
+        rows: [[-9223372036854775808, 9223372036854775807, 0]]
+      - note: "The least long % -1 is 0."
+        only: [neo4j, sql]
+        cypher: "UNWIND [-9223372036854775808] AS x RETURN x % -1"
+        rows: [0]
+      - note: "A float on either side makes a float, past a long's range too."
+        only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN [x + 1.0, x * 2.0, 2 ^ 63, -1.0 * x - 1.0]"
+        rows: [[9.223372036854776e+18, 1.8446744073709552e+19, 9.223372036854776e+18, -9.223372036854776e+18]]
+      - note: "A branch of CASE no row takes works nothing out."
+        only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN CASE WHEN false THEN x + 1 ELSE 0 END"
+        rows: [0]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN range(x - 1, x)"
+        rows: [[9223372036854775806, 9223372036854775807]]
+      - note: "Over no rows, nothing is worked out."
+        only: [neo4j, sql]
+        cypher: "UNWIND [] AS x RETURN x + 9223372036854775807"
+        rows: []
+
   - name: "Numbers equal as Neo4j has them"
     description: "An integer and a float are equal where their values are, exactly, past 2^53 too: 1 is 1.0, and 9007199254740993 is not 9007199254740992.0, which it is greater than (#161). An index keys numbers so too (see writes.yaml, Unique over numbers)."
     steps:

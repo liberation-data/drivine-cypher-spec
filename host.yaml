@@ -140,6 +140,26 @@ cases:
       - function: "drivine_add"
         args: ['1', '2.5']
         result: '3.5'
+      - note: "Two integers whose sum is past a long's range fail, as Neo4j fails them (22003, numeric value out of range), where the sum was a number SQLite read as a float (liberation-data/drivine-cypher-spec#822). At either end it is an integer."
+        function: "drivine_add"
+        args: ['9223372036854775807', '1']
+        error: "Integer arithmetic fails past a long's range, from -9223372036854775808 to 9223372036854775807, as in Neo4j (22003, numeric value out of range): 9223372036854775808"
+      - function: "drivine_add"
+        args: ['-9223372036854775808', '-1']
+        error: "Integer arithmetic fails past a long's range, from -9223372036854775808 to 9223372036854775807, as in Neo4j (22003, numeric value out of range): -9223372036854775809"
+      - function: "drivine_add"
+        args: ['9223372036854775806', '1']
+        result: '9223372036854775807'
+      - function: "drivine_add"
+        args: ['-9223372036854775807', '-1']
+        result: '-9223372036854775808'
+      - function: "drivine_add"
+        args: ['9223372036854775807', '1.0']
+        result: '9.223372036854776E18'
+      - note: "A whole number past a long's range is a float as SQLite reads it: added to an integer it fails nothing, as before."
+        function: "drivine_add"
+        args: ['10000000000000000000', '1']
+        result: '10000000000000000001'
       - note: "Not the tag: a map, which is added to no number."
         function: "drivine_add"
         args: ['{"$numberDouble":"2.0"}', '1']
@@ -1612,4 +1632,4 @@ cases:
     steps:
       - function: "drivine_host_version"
         args: []
-        result: 8
+        result: 9

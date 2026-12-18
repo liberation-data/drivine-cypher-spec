@@ -105,7 +105,8 @@ object SqliteFunctions {
      * or Java's name of NaN or an infinity calls (drivine4j#696). 7 adds `drivine_to_integer`, which `toInteger()` of a whole
      * number of 19 characters or more, or of a decimal of 16 or more or with an exponent, calls, cut exactly and failed past
      * a long's range (liberation-data/drivine-cypher-spec#668). 8 adds `drivine_percentile`, which `percentileCont()` and
-     * `percentileDisc()` call (liberation-data/drivine-cypher-spec#741).
+     * `percentileDisc()` call (liberation-data/drivine-cypher-spec#741). 9 fails `drivine_add` of two integers whose sum is past a
+     * long's range, which gave a number SQLite read as a float (liberation-data/drivine-cypher-spec#822).
      */
-    const val HOST_VERSION = 8
+    const val HOST_VERSION = 9
 }

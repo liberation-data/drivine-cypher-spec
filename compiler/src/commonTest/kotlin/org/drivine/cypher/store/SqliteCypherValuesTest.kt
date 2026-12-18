@@ -5,6 +5,7 @@ import org.drivine.cypher.json.CypherJson
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -72,10 +73,18 @@ class SqliteCypherValuesTest {
     }
 
     @Test
-    fun `two whole numbers sum past a long's range to the whole number they make`() {
-        assertEquals("9223372036854775808", SqliteCypherValues.write(SqliteCypherValues.add(json("9223372036854775807"), json("1"))!!))
-        assertEquals("-9223372036854775809", SqliteCypherValues.write(SqliteCypherValues.add(json("-9223372036854775808"), json("-1"))!!))
+    fun `two whole numbers summed past a long's range fail as in Neo4j and to its ends are whole numbers`() {
+        // #822: the sum was the whole number they made, which SQLite read as a float.
+        assertEquals(
+            "${SqliteCypherValues.LONG_OVERFLOW} 9223372036854775808",
+            assertFailsWith<SqliteCypherValues.LongOverflow> { SqliteCypherValues.add(json("9223372036854775807"), json("1")) }.message,
+        )
+        assertEquals(
+            "${SqliteCypherValues.LONG_OVERFLOW} -9223372036854775809",
+            assertFailsWith<SqliteCypherValues.LongOverflow> { SqliteCypherValues.add(json("-9223372036854775808"), json("-1")) }.message,
+        )
         assertEquals("-9223372036854775808", SqliteCypherValues.write(SqliteCypherValues.add(json("-9223372036854775807"), json("-1"))!!))
+        assertEquals("9223372036854775807", SqliteCypherValues.write(SqliteCypherValues.add(json("9223372036854775806"), json("1"))!!))
         assertEquals("[null,1]", SqliteCypherValues.write(SqliteCypherValues.add(SqliteCypherValues.NULL, json("[1]"))!!))
         assertNull(SqliteCypherValues.add(json("true"), json("1")))
         assertNull(SqliteCypherValues.add(json("{\"a\":1}"), json("\"a\"")))
