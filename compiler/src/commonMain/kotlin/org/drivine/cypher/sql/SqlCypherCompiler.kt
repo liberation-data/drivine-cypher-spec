@@ -330,6 +330,30 @@ abstract class SqlCypherCompiler(
      */
     private var sharing = true
 
+    /**
+     * Whether the `abs()` [function] compiles is of an argument whose result the statement knows within a long's range: a float,
+     * or an integer given or written but the least, so a store tests none as the statement runs (#822).
+     */
+    protected var absRanged = false
+        private set
+
+    /**
+     * Whether the arithmetic [longRanged] tests reads an aggregate of its own projection: its result is then tested where it
+     * is written, bound in no subquery ([rangeTested]), as a subquery there would take the aggregate from its group (#822).
+     */
+    private var rangeOverAggregate = false
+
+    /**
+     * Whether the arithmetic [longRanged] tests is of an item of a projection that compares its rows, DISTINCT or grouped: its
+     * result is then tested where it is written too ([rangeTested]), so the item's SQL holds no subquery the test added. Bound,
+     * a key a group was keyed by was worked out first ([heldFirst]), and read of its group (#822). Bound beside the `SELECT
+     * DISTINCT` of a `CALL { … }`'s query, it read the row's values as null on Oracle too, as the NaN test of drivine4j#685 did,
+     * before the SELECT that joins the CALL kept its rows apart ([calledFrom], #835): `UNWIND [1, 1, 2] AS i CALL (i) { WITH
+     * DISTINCT i, i * 2 AS k RETURN i AS j, k } RETURN i, j, k` gave j null in the first row. Such an item has been measured
+     * since only as it is written, inline.
+     */
+    private var rangeOfCompared = false
+
     /** How many times [shared] has bound its values, which an aggregate's argument it would bind in is worked out first for: see `sharedFirst`. */
     private var sharedBindings = 0
 
@@ -421,6 +445,13 @@ abstract class SqlCypherCompiler(
 
     /** Whether [called] keeps its query apart already, as [fenced] does, so a query it keeps is not kept apart twice: Oracle's. */
     protected open val calledKeepsApart: Boolean get() = false
+
+    /**
+     * The hints of the `SELECT` that joins a `CALL { … }`'s lateral query to the rows it is called for, given [sources], the
+     * sources of that `SELECT` before it, each as its `FROM` names it, and whether the CALL's query, or a CALL nested in it,
+     * keeps its rows distinct or groups them ([comparing]). None here: only Oracle hints it, see its override (#835, #837).
+     */
+    protected open fun calledFrom(sources: List<String>, comparing: Boolean): List<String> = emptyList()
 
     /**
      * Whether temporal arithmetic is compiled inline even where [routesTemporalArithmetic]: in the bodies of the store's
@@ -2321,9 +2352,10 @@ abstract class SqlCypherCompiler(
      * and a text too ([textSummed]). A list and a null, JSON's or SQL's, are null, as Neo4j adds them (drivine-cypher-spec#472). [given] is what the statement gives each as, where it does, or [MadeText] where it makes it
      * a text without giving it: see [summedText]. With [maps], where each may be a map, two maps put together as Neo4j puts
      * them: the keys of both, a key both hold of [b]'s value, a nested map replaced and not merged into, a key whose value is
-     * null kept (liberation-data/drivine-cypher-spec#681). A temporal value, a map tagged, is no map there.
+     * null kept (liberation-data/drivine-cypher-spec#681). A temporal value, a map tagged, is no map there. Two integers past a
+     * long's range fail, as [arithmetic]'s do, unless [ranged] (#822).
      */
-    protected abstract fun add(a: String, b: String, given: Pair<Any?, Any?> = null to null, truths: Boolean = false, maps: Boolean = false, integers: Boolean = false): String
+    protected abstract fun add(a: String, b: String, given: Pair<Any?, Any?> = null to null, truths: Boolean = false, maps: Boolean = false, integers: Boolean = false, ranged: Boolean = false): String
 
     /**
      * Whether `+` of two JSON values whose kinds are [x] and [y] (`number`, `string`, `boolean` …) puts them together as text: a
@@ -2362,9 +2394,37 @@ abstract class SqlCypherCompiler(
 
     /**
      * `a op b` of the JSON numbers [a] and [b], as JSON: [operator] is `+`, `-`, `*` or `/`. [integers] where the statement makes
-     * both sides integers ([integerMade]), as a store that works a float out otherwise than an integer reads it.
+     * both sides integers ([integerMade]), as a store that works a float out otherwise than an integer reads it. A `+`, `-` or
+     * `*` of two integers past a long's range fails as the statement runs ([longRanged]), unless [ranged]: where the statement
+     * gives both and their result is within it, or knows a side a float (#822).
      */
-    protected open fun arithmetic(a: String, b: String, operator: String, integers: Boolean = false): String = scalar("(${number(a)} $operator ${number(b)})")
+    protected open fun arithmetic(a: String, b: String, operator: String, integers: Boolean = false, ranged: Boolean = false): String =
+        "(${number(a)} $operator ${number(b)})".let { scalar(if (operator == "/" || ranged) it else longRanged(it, a, b, integers)) }
+
+    /**
+     * [result], the SQL number a `+`, `-`, `*`, `/` or `abs()` of the JSON numbers [a] and [b] works out, or a failure where both
+     * are integers and it is past a long's range, from -9223372036854775808 to 9223372036854775807, as Neo4j fails it (22003,
+     * numeric value out of range), where each store's integers went on past it as a float (#822). [integers] where the statement
+     * makes both integers ([integerMade]), so only the range is tested: else a side that is a whole number past the range, which
+     * each store reads as a float, as one that holds `10000000000000000000` does, makes a float, as before, and fails nothing.
+     */
+    protected abstract fun longRanged(result: String, a: String, b: String, integers: Boolean): String
+
+    /**
+     * [test] of [result], as [longRanged] writes it, bound as [shared] binds it. Where nothing may be bound, over an aggregate
+     * of its own projection ([rangeOverAggregate]), in an item of a projection that compares its rows ([rangeOfCompared]), or
+     * where values are not bound here ([bindsHere]), [test] reads [result] as it is, written out again each time it does, so
+     * only up to [RANGE_TESTED_UNBOUND] characters: past them, [result] is left untested, as a test at each level of a sum would
+     * write the levels under it out again, and `max(n.a) + max(n.b) + max(n.c) + max(n.d)` ran the compiler out of memory.
+     * Bound, it took the aggregate into a subquery, so [aggregatesFirst] worked the aggregates out first, as a step of their
+     * own, and a projection that sorted by them compiled as it did no more. In a `CALL { … }`'s query that compares its rows,
+     * the test is bound as it is elsewhere: on Oracle the SELECT that joins the CALL keeps its rows apart ([calledFrom]), so a
+     * value bound there reads the row's values (#822, #835).
+     */
+    protected fun rangeTested(result: String, test: (String) -> String): String = when {
+        rangeOverAggregate || rangeOfCompared || !bindsHere -> if (result.length > RANGE_TESTED_UNBOUND) result else test(result)
+        else -> shared(result) { (r) -> test(r) }
+    }
 
     /** `x ^ y` of the JSON numbers [x] and [y], as JSON: a float, as Cypher's `^` always is. */
     protected open fun power(x: String, y: String): String = scalar(float("power(${number(x)}, ${number(y)})"))
@@ -3474,6 +3534,21 @@ abstract class SqlCypherCompiler(
             }
         }
 
+        /**
+         * Whether [query], a `CALL { … }`'s, keeps its rows distinct or groups them, in a `WITH`, a `RETURN` or a `UNION` without
+         * `ALL`, or a `CALL { … }` in it does, in any part of a `UNION` and at any depth: see [calledFrom]. A nested CALL's
+         * lateral reads the rows of this one's through this one's, so Oracle merging them lost them just the same (#835, #837).
+         * A `CALL { … }` within an `EXISTS { … }`, `COUNT { … }` or `COLLECT { … }` isn't looked in, as a DISTINCT there isn't:
+         * the subquery is a value of an expression, not a lateral this one's rows are joined to, and Oracle read the row right
+         * for a DISTINCT there.
+         */
+        private fun comparesRows(query: Query): Boolean = query.unions.any { !it.all } ||
+            (query.clauses + query.unions.flatMap { it.clauses }).any { clause ->
+                val projection = (clause as? Clause.With)?.projection ?: (clause as? Clause.Return)?.projection
+                projection != null && (projection.distinct || groupsRows(projection, projection.items)) ||
+                    clause is Clause.Call && comparesRows(clause.query)
+            }
+
         /** `CALL { … }`: a lateral query for each row, what it returns bound as variables of the row. */
         private fun call(select: Select, call: Clause.Call) {
             if (call.query.clauses.last() !is Clause.Return) unsupported("A CALL { … } that returns nothing")
@@ -3489,6 +3564,8 @@ abstract class SqlCypherCompiler(
             rowOrder = order
             redeclared(projected.scope.keys, select.bound.keys)
             val name = alias("c")
+            // In the SELECT that joins it, as the rows it reads are of that SELECT's sources (#835, #837).
+            select.hints += calledFrom(select.named, comparesRows(call.query))
             select.join(lateral(called(projected.sql), name, call.optional, projected.columns))
             projected.scope.forEach { (variable, value) ->
                 val returned = value.laterally(name, projected.columns)
@@ -5907,7 +5984,7 @@ abstract class SqlCypherCompiler(
             // In a statement that writes, the tests of kinds only the row tells that its items read, of the rows it reads (#493).
             val kindTests = mutableListOf<String>()
             fun <T> tested(body: () -> T): T = if (!guardable(select)) body() else gathered(body).let { (value, tests) -> kindTests += tests; value }
-            val compiled = countingBeside(select) { items.map { item ->
+            val compiled = rangeComparedIf(projection.distinct || groupsRows(projection, items)) { countingBeside(select) { items.map { item ->
                 item.name to tested { aggregating(item.expression) { (if (final) null else coalescedEntity(item.expression, select.scope)) ?: item(item.expression, select) } }.let { value ->
                     // Typed as Neo4j types what it is bound to, for a truth value written beside it ([plannedAsAny]).
                     if (value !is Value.Json) value
@@ -5916,7 +5993,7 @@ abstract class SqlCypherCompiler(
                         // Built of nodes and relationships alone as what it is bound to is, for a DELETE of what it holds ([deleteValues]).
                         .let { it.copy(entityShape = if (holdsIdentities) entityShape(item.expression, select.scope) else null) }
                 }
-            } }
+            } } }
             val aggregating = groupsRows(projection, items)
             // Where rows are compared (DISTINCT, GROUP BY), each item is compared as [compared] has it.
             val compared = projection.distinct || aggregating
@@ -6684,7 +6761,9 @@ abstract class SqlCypherCompiler(
             if (select.scope.keys.any { it.startsWith(TEXT_GROUPED) }) return null
             // A value that may be NaN, equal to nothing, is kept apart for each row, as before: by its text it would be one.
             var nan = false
-            fun valueOf(expression: Expression) = unshared { expression(expression, select.scope) } as? Value.Json
+            // Read for its kind alone ([regrouped] reads its SQL of the groups', and the store's [bareNaN] tests NaN by no text of
+            // it), so compiled only to see ([kindOnly]).
+            fun valueOf(expression: Expression) = kindOnly { expression(expression, select.scope) } as? Value.Json
             // A coalesce of nodes or of relationships is one ([coalescedEntity]), grouped by its columns as a node is.
             fun keyed(expression: Expression) = coalescedEntity(expression, select.scope) == null && valueOf(expression)?.let { value ->
                 if (mayBeFloat(value) && bareNaN(value.sql) != null) nan = true
@@ -7186,7 +7265,7 @@ abstract class SqlCypherCompiler(
             val held = items.filter { item ->
                 item.expression !is Expression.Variable && !contains(item.expression, ::isAggregate) && (
                     contains(item.expression) { it is Expression.Parameter } ||
-                        compared(expression(item.expression, select.scope)).groupKeys().any { it.contains("SELECT", ignoreCase = true) }
+                        compared(rangeComparedIf(true) { expression(item.expression, select.scope) }).groupKeys().any { it.contains("SELECT", ignoreCase = true) }
                     )
             }
             if (held.isEmpty()) return null
@@ -7418,6 +7497,27 @@ abstract class SqlCypherCompiler(
                 return work()
             } finally {
                 sharing = was
+            }
+        }
+
+        /**
+         * [work], compiled for the kind of value it gives, not its SQL: a long value bound in a subquery, as [shared] binds one, and
+         * the names and the count of bindings that took given back, as [binds] gives them back, its SQL thrown away. Written out
+         * unbound ([unshared]), an operation that reads its operands more than once writes them out again at each level: where
+         * the statement may work out NaN, Postgres's key of `MATCH (n) RETURN DISTINCT (-2.0 * n.x) ^ 0.5 AS k` was a text the JVM
+         * wrote and threw away, and Wasm failed the statement on, the text past the longest array it makes (drivine-cypher-spec#835);
+         * `RETURN DISTINCT` of a sum of four properties ran the JVM out of memory (drivine-cypher-spec#833). The aliases it numbers
+         * ([counter]) aren't given back, as the compile unbound took them too: the statement's aliases only skip them.
+         */
+        private fun <T> kindOnly(work: () -> T): T {
+            val (was, wasShares, wasBindings) = Triple(sharing, shares, sharedBindings)
+            sharing = true
+            try {
+                return work()
+            } finally {
+                sharing = was
+                shares = wasShares
+                sharedBindings = wasBindings
             }
         }
 
@@ -9608,7 +9708,8 @@ abstract class SqlCypherCompiler(
                     // before it and bound in a subquery of its own, which Oracle took minutes to plan.
                     fun orAdded(value: String, x: String, y: String, byDuration: Boolean): String {
                         val (p, q) = if (byDuration) x to y else whole(x, left) to whole(y, right)
-                        return if (sign > 0) "COALESCE($value, ${addTagged(p, left, q, right, false, false) { m, n -> add(m, n) }})" else value
+                        // A side the statement makes a temporal value makes the sum none of two integers (#822).
+                        return if (sign > 0) "COALESCE($value, ${addTagged(p, left, q, right, false, false) { m, n -> add(m, n, ranged = true) }})" else value
                     }
                     fun read(kind: Temporal?, byDuration: Boolean = false, temporal: (String, String, Boolean) -> String): Value.Json {
                         fun sum(whole: Boolean) = sharedSum(flightA, flightB) { (x, y) -> orAdded(temporal(x, y, whole), x, y, byDuration) }
@@ -9756,6 +9857,97 @@ abstract class SqlCypherCompiler(
 
         /** The names [bindsOverAggregates] and [readsAggregateInSubquery] read an aggregate that [integerMade] by, so an operation over it compiles as over the aggregate. */
         private val integerStandIns = mutableSetOf<String>()
+
+        /**
+         * Whether [operator], `+`, `-`, `*` or `/`, of [left] and [right], or a negation of [left] where [operator] is null, is of
+         * integers the statement gives, written or bound to a parameter, and works out within a long's range: then no store tests
+         * its result as the statement runs ([longRanged], #822). Of integers written, one past it is refused, as Neo4j refuses
+         * it as it plans the statement; of a parameter, the test fails it as a row reaches it.
+         */
+        private fun givenRanged(operator: Operator?, left: Expression, right: Expression?): Boolean {
+            val a = givenLong(left) ?: return false
+            val b = if (right == null) 0L else givenLong(right) ?: return false
+            val result = when (operator) {
+                null -> if (a == Long.MIN_VALUE) null else -a
+                Operator.ADD -> (a + b).takeIf { ((a xor it) and (b xor it)) >= 0 }
+                Operator.SUBTRACT -> (a - b).takeIf { ((a xor b) and (a xor it)) >= 0 }
+                Operator.MULTIPLY -> (a * b).takeIf { a == 0L || (it / a == b && !(a == -1L && b == Long.MIN_VALUE)) }
+                Operator.DIVIDE -> if (b == 0L) return false else (a / b).takeIf { !(a == Long.MIN_VALUE && b == -1L) }
+                else -> return false
+            }
+            if (result != null) return true
+            fun written(expression: Expression): Boolean = expression is Expression.Literal ||
+                (expression is Expression.Unary && expression.operator == Expression.Unary.Operator.NEGATE && written(expression.operand))
+            if (written(left) && (right == null || written(right))) {
+                throw CompilerException("$LONG_OVERFLOW " + if (operator == null) "-($a)" else "$a ${NUMERIC_SYMBOLS[operator] ?: "+"} $b")
+            }
+            return false
+        }
+
+        /**
+         * Whether [operator] of [left] and [right], compiled to [values], as [givenRanged] takes them, needs no test of a long's
+         * range as the statement runs: where the statement knows a side a float, written, given or made, which makes the result
+         * one, so float arithmetic compiles as before, or no number ([numberless]), which makes it none; or where [givenRanged].
+         */
+        private fun unranged(operator: Operator?, left: Expression, right: Expression? = null, scope: Map<String, Value>, vararg values: Value): Boolean =
+            listOfNotNull(left, right).any { knownKind(it, scope) == Value.Known.FLOAT || given(it).let { v -> v is Double || v is Float } } ||
+                listOfNotNull(left, right).zip(values).any { (written, value) -> numberless(value, written) || noNumber(written) } ||
+                // A quotient by an integer given, but -1, is within a long's range, and one by zero fails as before.
+                (operator == Operator.DIVIDE && right != null && givenLong(right).let { it != null && it != -1L }) ||
+                givenRanged(operator, left, right)
+
+        /** [work], with [absRanged] [ranged]. */
+        private fun <T> absRangedIf(ranged: Boolean, work: () -> T): T {
+            val was = absRanged
+            absRanged = ranged
+            try {
+                return work()
+            } finally {
+                absRanged = was
+            }
+        }
+
+        /** [work], with [rangeOfCompared] [compared]. */
+        private fun <T> rangeComparedIf(compared: Boolean, work: () -> T): T {
+            val was = rangeOfCompared
+            rangeOfCompared = compared
+            try {
+                return work()
+            } finally {
+                rangeOfCompared = was
+            }
+        }
+
+        /** [work], the arithmetic of [expression], with [rangeOverAggregate] where it reads an aggregate, or a trial compile's stand-in for one. */
+        private fun <T> rangedIn(expression: Expression, work: () -> T): T {
+            val was = rangeOverAggregate
+            rangeOverAggregate = contains(expression) { isAggregate(it) || it is Expression.Variable && it.name.startsWith("#over") }
+            try {
+                return work()
+            } finally {
+                rangeOverAggregate = was
+            }
+        }
+
+        /** Whether `abs()` of [written], compiled to [value], is within a long's range, as [absRanged] has it. */
+        private fun absWithin(written: Expression, scope: Map<String, Value>, value: Value): Boolean =
+            knownKind(written, scope) == Value.Known.FLOAT || given(written).let { it is Double || it is Float } || numberless(value, written) || noNumber(written) ||
+                givenLong(written).let { it != null && it != Long.MIN_VALUE }
+
+        /**
+         * Whether the statement makes [expression] no number by its form: a text, a truth value, a list or a map given or written,
+         * a function's that gives none ([NO_NUMBER_FUNCTIONS]), a temporal value a function makes, or arithmetic of such a side, which is a text, a list, a temporal value or null, or
+         * fails. So `max(n.a) + ': ' + max(n.b)` and `n.day + duration('P1D')` are no arithmetic of integers.
+         */
+        private fun noNumber(expression: Expression): Boolean =
+            given(expression).let { it is String || it is Boolean || it is List<*> || it is Map<*, *> } ||
+                (expression is Expression.Function && expression.name.lowercase().let { it in NO_NUMBER_FUNCTIONS || it.substringBefore('.') in TEMPORAL_MADE }) ||
+                (expression is Expression.Binary && expression.operator in ARITHMETIC && (noNumber(expression.left) || noNumber(expression.right)))
+
+        /** The integer the statement gives [expression] as, written, negated, or bound to a parameter: null where it gives none, or one no long negates. */
+        private fun givenLong(expression: Expression): Long? =
+            if (expression is Expression.Unary && expression.operator == Expression.Unary.Operator.NEGATE) givenLong(expression.operand)?.takeIf { it != Long.MIN_VALUE }?.let { -it }
+            else given(expression).let { if (it is Long) it else (it as? Int)?.toLong() }
 
         /**
          * Whether the statement makes [expression] an integer, or null, by its form: an integer written or given, a count, or a
@@ -10831,12 +11023,13 @@ abstract class SqlCypherCompiler(
                 }
                 // Two lists of nodes, or of relationships, are together a list of them.
                 Operator.ADD -> if (left is Value.Entities && right is Value.Entities && left.relationships == right.relationships) {
-                    val gathered = if (left.gathered != null || right.gathered != null) shared(a, b) { (x, y) -> add(x, y) } else null
-                    Value.Entities(shared(left.ids, right.ids) { (x, y) -> add(x, y) }, left.relationships, gathered)
+                    val gathered = if (left.gathered != null || right.gathered != null) shared(a, b) { (x, y) -> add(x, y, ranged = true) } else null
+                    Value.Entities(shared(left.ids, right.ids) { (x, y) -> add(x, y, ranged = true) }, left.relationships, gathered)
                 } else {
                     // Two lists of items of one kind are, together, a list of that kind, and so of lists of items of one kind. A side the statement makes a text, not given,
                     // is written as its own text; a text put together with a text, or a number given, is a text.
                     val (givenLeft, givenRight) = given(binary.left) to given(binary.right)
+                    val ranged = unranged(binary.operator, binary.left, binary.right, scope, left, right)
                     val (textLeft, textRight) = (isText(left) || givenLeft is String) to (isText(right) || givenRight is String)
                     val truths = !(textLeft && textRight) && !untexted(left, givenLeft) && !untexted(right, givenRight)
                     // Two maps put together where the statement knows one a map, and the other may be one (#681): a + of values whose
@@ -10846,7 +11039,7 @@ abstract class SqlCypherCompiler(
                     Value.Json(
                         sharedSum(a, b) { (x, y) ->
                             val given = (givenLeft ?: MadeText.takeIf { textLeft }) to (givenRight ?: MadeText.takeIf { textRight })
-                            temporalRefused(binary, left, right, x, y, truthsRead.zip(besideRead) { a, b -> a || b }, besideRead) { addTagged(x, left, y, right, textLeft, textRight) { p, q -> add(p, q, given, truths, maps, integerMade(binary.left) && integerMade(binary.right)) } }
+                            temporalRefused(binary, left, right, x, y, truthsRead.zip(besideRead) { a, b -> a || b }, besideRead) { addTagged(x, left, y, right, textLeft, textRight) { p, q -> rangedIn(binary) { add(p, q, given, truths, maps, integerMade(binary.left) && integerMade(binary.right), ranged) } } }
                         }.let { sum -> sumTested(binary, left, right, a, b, scope, sum) },
                         items = itemsOf(left)?.takeIf { it == itemsOf(right) }, anyTyped = itemAnyTyped(left) || itemAnyTyped(right), itemItems = itemItemsOf(left)?.takeIf { it == itemItemsOf(right) },
                         temporals = hasTemporals(left) || hasTemporals(right),
@@ -10856,14 +11049,15 @@ abstract class SqlCypherCompiler(
                     )
                 }
                 // In a statement that writes, a side only the row tells is a text, a list, a map or a truth value fails it, as in Neo4j (drivine4j#420).
-                Operator.SUBTRACT -> Value.Json(numbered(binary, left, right, a, b, scope, truthsRead) { shared(a, b) { (x, y) -> temporalRefused(binary, left, right, x, y, truthsRead) { arithmetic(x, y, "-", integerMade(binary.left) && integerMade(binary.right)) } } })
-                Operator.MULTIPLY -> Value.Json(numbered(binary, left, right, a, b, scope, truthsRead) { shared(a, b) { (x, y) -> temporalRefused(binary, left, right, x, y, truthsRead) { arithmetic(x, y, "*", integerMade(binary.left) && integerMade(binary.right)) } } })
-                // A whole number divided by one is a whole number, as in Cypher.
+                Operator.SUBTRACT -> Value.Json(numbered(binary, left, right, a, b, scope, truthsRead) { shared(a, b) { (x, y) -> temporalRefused(binary, left, right, x, y, truthsRead) { rangedIn(binary) { arithmetic(x, y, "-", integerMade(binary.left) && integerMade(binary.right), unranged(binary.operator, binary.left, binary.right, scope, left, right)) } } } })
+                Operator.MULTIPLY -> Value.Json(numbered(binary, left, right, a, b, scope, truthsRead) { shared(a, b) { (x, y) -> temporalRefused(binary, left, right, x, y, truthsRead) { rangedIn(binary) { arithmetic(x, y, "*", integerMade(binary.left) && integerMade(binary.right), unranged(binary.operator, binary.left, binary.right, scope, left, right)) } } } })
+                // A whole number divided by one is a whole number, as in Cypher: past a long's range, the least divided by -1, it fails.
                 Operator.DIVIDE -> Value.Json(
                     numbered(binary, left, right, a, b, scope, truthsRead) {
+                        val ranged = unranged(binary.operator, binary.left, binary.right, scope, left, right)
                         shared(a, divisor(binary, b)) { (x, y) ->
                             temporalRefused(binary, left, right, x, y, truthsRead) {
-                                "CASE WHEN ${integral(x)} AND ${integral(y)} THEN ${scalar(wholeQuotient(number(x), number(y)))} ELSE ${arithmetic(x, y, "/", integerMade(binary.left) && integerMade(binary.right))} END"
+                                "CASE WHEN ${integral(x)} AND ${integral(y)} THEN ${scalar(wholeQuotient(number(x), number(y)).let { if (ranged) it else rangedIn(binary) { longRanged(it, x, y, integerMade(binary.left) && integerMade(binary.right)) } })} ELSE ${arithmetic(x, y, "/", integerMade(binary.left) && integerMade(binary.right))} END"
                             }
                         }
                     },
@@ -11901,7 +12095,7 @@ abstract class SqlCypherCompiler(
                 // Taken from 0, so a floating-point number stays one where the store keeps the kind apart.
                 // In a statement that writes, a value only the row tells is no number fails it, a duration too, as in Neo4j (drivine4j#420).
                 Expression.Unary.Operator.NEGATE -> comparable(json(operand)).let { read ->
-                    Value.Json(numbersTested("-", listOf(Triple(operand, unary.operand, read)), scope, shared(read) { (x) -> arithmetic(literalJson(0L), x, "-") }))
+                    Value.Json(numbersTested("-", listOf(Triple(operand, unary.operand, read)), scope, shared(read) { (x) -> rangedIn(unary) { arithmetic(literalJson(0L), x, "-", integerMade(unary.operand), unranged(null, unary.operand, null, scope, operand)) } }))
                 }
                 Expression.Unary.Operator.IS_NULL -> Value.Bool("(${isNull(operand)})")
                 Expression.Unary.Operator.IS_NOT_NULL -> Value.Bool("(NOT ${isNull(operand)})")
@@ -12321,8 +12515,10 @@ abstract class SqlCypherCompiler(
                     // A parameter's value carried by a `WITH` is of the kind it was given ([Value.Json.given]).
                     val mayBeText = written == null || !(written is Expression.Literal && written.value == null) &&
                         (givenKind(written, scope) ?: (one() as? Value.Json)?.given).let { it == null || it == Value.Known.TEXT }
+                    // abs() of the least long is past a long's range: tested as the statement runs, but where it knows the result within it (#822).
+                    val ranged = name != "abs" || written != null && absWithin(written, scope, one())
                     val made = shared(argument) { (x) ->
-                        val worked = if (readsTag) "CASE WHEN ${tagKind(x)} IS NOT NULL THEN ${scalar(tagText(x))} ELSE ${function(name, x, mayBeText)!!} END" else function(name, x, mayBeText)!!
+                        val worked = rangedIn(function) { absRangedIf(ranged) { if (readsTag) "CASE WHEN ${tagKind(x)} IS NOT NULL THEN ${scalar(tagText(x))} ELSE ${function(name, x, mayBeText)!!} END" else function(name, x, mayBeText)!! } }
                         when {
                             maps -> textOfOpen(x, worked)
                             open -> "CASE WHEN ${isArray(x)} THEN ${scalar(listTextOf(x))} ELSE $worked END"
@@ -13059,7 +13255,11 @@ abstract class SqlCypherCompiler(
         /** Each source joined after the rows, by its place in [sources]: its text, and the aliases of the rows and of it. */
         private val afterRowsAt = mutableMapOf<Int, Triple<String, String, String>>()
 
+        /** Each source [source] added, as it names it, before it is joined: see `calledFrom`. */
+        val named = mutableListOf<String>()
+
         fun source(text: String) {
+            named += text
             afterRows?.takeIf { sources.isNotEmpty() }?.let { rows -> afterRowsAt[sources.size] = Triple(text, rows, text.substringAfterLast(' ')) }
             sources += if (sources.isEmpty()) "FROM $text" else crossJoin(text)
             afterRows = null
@@ -13296,6 +13496,15 @@ abstract class SqlCypherCompiler(
 
         /** The arguments of `round()` tested for their kinds in a statement that writes: the value and its precision ([numericTested]). */
         val ROUND_TESTED = listOf(0, 1)
+
+        /** The functions whose result is a temporal value, by the name before a dot: see `noNumber`. */
+        val TEMPORAL_MADE = setOf("date", "localtime", "time", "localdatetime", "datetime", "duration")
+
+        /** The most characters of a result [rangeTested] tests where it may not bind it. */
+        const val RANGE_TESTED_UNBOUND = 2_000
+
+        /** What `+`, `-`, `*`, `/`, a negation or `abs()` of integers fails with past a long's range, before the result, or the integers written (#822): see longRanged. */
+        const val LONG_OVERFLOW = SqliteCypherValues.LONG_OVERFLOW
 
         /** What `-`, `*`, `/`, `%`, `^` or a negation of a value of another kind than a number fails with as it runs in a statement that writes, before the operator and the kind (drivine4j#420): see numbersTested. */
         const val ARITHMETIC_OF_KIND = "Arithmetic takes numbers, and a temporal value where Cypher has arithmetic of it, as in Neo4j, not"

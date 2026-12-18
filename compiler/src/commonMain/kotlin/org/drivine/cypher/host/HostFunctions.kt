@@ -49,12 +49,17 @@ object HostFunctions {
     /**
      * `drivine_add(a, b)`: Cypher's `a + b` of the JSON values, as JSON text ([SqliteCypherValues.add]). A list takes a null
      * as an item, as `host.yaml` pins it, though the compiled SQL gives null for a list and a null without asking it, as Neo4j
-     * does (drivine-cypher-spec#472); any other value added to null is null, as are two values Cypher does not add.
+     * does (drivine-cypher-spec#472); any other value added to null is null, as are two values Cypher does not add. Two
+     * integers within a long's range whose sum is past it fail the statement by name, as Neo4j fails them (#822).
      */
     val add = HostFunction(SqliteFunctions.ADD, 2, deterministic = true) { args, _, result ->
         val a = SqliteCypherValues.read(args.text(0)) ?: SqliteCypherValues.NULL
         val b = SqliteCypherValues.read(args.text(1)) ?: SqliteCypherValues.NULL
-        val sum = SqliteCypherValues.add(a, b)
+        val sum = try {
+            SqliteCypherValues.add(a, b)
+        } catch (e: SqliteCypherValues.LongOverflow) {
+            return@HostFunction result.error(e.message!!)
+        }
         if (sum == null) result.nullValue() else result.text(SqliteCypherValues.write(sum))
     }
 

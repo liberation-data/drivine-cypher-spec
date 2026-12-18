@@ -732,6 +732,23 @@ class CompiledSizeTest {
         val statement = "MATCH (a:E)-[:NEXT*1..2]->(b:E) RETURN b.id AS c ORDER BY size([y IN [1] WHERE COUNT { MATCH (z:E) WHERE z.id = c } > 0]) * datetime(b.at).minute"
         compilers.forEach { it.compile(statement, emptyMap()) }
     }
+
+    @Test
+    fun `a DISTINCT of a sum of properties on Postgres compiles to a statement that grows with each term, not exponentially`() {
+        // drivine-cypher-spec#833: deciding whether to group the rows first by each key's text, Postgres compiled the key, to read
+        // its kind, with nothing bound, and a sum that may be NaN writes each side again at each `+`: four terms ran the JVM out
+        // of memory. Bound, each term adds about 19,000 characters, two tests of a long's range among them (#822): 80,384 at
+        // five, 137,456 at eight.
+        fun sum(terms: Int) = (1..terms).joinToString(" + ") { "n.a$it" }
+        listOf(
+            { terms: Int -> "MATCH (n:T) RETURN DISTINCT ${sum(terms)} AS s" },
+            { terms: Int -> "MATCH (n:T) WITH DISTINCT ${sum(terms)} AS s RETURN s" },
+        ).forEach { statement ->
+            val (two, five, eight) = listOf(2, 5, 8).map { PostgresCypherCompiler("g").compile(statement(it)).sql.length }
+            assertTrue(eight - five < 3 * (five - two) / 2, "${statement(8)}: $two, $five, then $eight characters")
+            assertTrue(eight < 160_000, "${statement(8)}: $eight characters")
+        }
+    }
 }
 
 

@@ -167,6 +167,16 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     /** SQLite has no failing expression of its own: Drivine's function fails with the text. */
     override fun failure(message: String, value: String) = "${SqliteFunctions.FAIL}(${literal("$message ")} || $value)"
 
+    /**
+     * SQLite's `+`, `-`, `*` and `/` of two integers give a float past a long's range, and of a float one too: so a float of two
+     * integers fails ([longRanged]): integers as SQLite reads them, within a long's range, as `json_type` has a whole number
+     * past it an integer too. A side written as 0, as a negation takes its operand from, is an integer.
+     */
+    override fun longRanged(result: String, a: String, b: String, integers: Boolean) = rangeTested(result) { r ->
+        val sides = if (integers) emptyList() else listOf(a, b).distinct().filter { it != literalJson(0L) }
+        "CASE WHEN typeof($r) = 'real'${sides.joinToString("") { " AND typeof($it ->> '$') = 'integer'" }} THEN ${failure(LONG_OVERFLOW, r)} ELSE $r END"
+    }
+
     /** NaN, where the statement is given one, is a number: see the class. */
     override fun typeOf(json: String) = if (nonFinite) shared(json) { (x) -> "(CASE WHEN ${isNaN(x)} THEN 'number' ELSE ${kindOf(x)} END)" } else kindOf(json)
 
@@ -400,17 +410,20 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * Where the statement is given NaN or an infinity, or may work one out, NaN where either number is NaN, or where an infinity
      * makes the result NaN, which SQLite gives as null: `∞ - ∞`, `∞ * 0`, `∞ / ∞`. A number divided by a float zero, which SQLite
      * gives as null too, is NaN for zero, and else the infinity of the dividend's sign, as in Java (#408). By an integer zero it
-     * fails ([byIntegerZero]), a float, NaN or an infinity too, as on Neo4j, where SQLite gives null (drivine4j#554).
+     * fails ([byIntegerZero]), a float, NaN or an infinity too, as on Neo4j, where SQLite gives null (drivine4j#554). The
+     * result given is tested for a long's range ([longRanged]), and the one tested for null is not: there SQLite worked out
+     * `abs()` of the sides first, and failed on the least long ("integer overflow"), which it may multiply by 1 (#822).
      */
-    override fun arithmetic(a: String, b: String, operator: String, integers: Boolean): String {
-        if (!nonFinite) return super.arithmetic(a, b, operator, integers)
+    override fun arithmetic(a: String, b: String, operator: String, integers: Boolean, ranged: Boolean): String {
+        if (!nonFinite) return super.arithmetic(a, b, operator, integers, ranged)
         return shared(a, b) { (x, y) ->
-            val result = super.arithmetic(x, y, operator, integers)
+            val result = super.arithmetic(x, y, operator, integers, ranged = true)
+            val given = if (ranged) result else super.arithmetic(x, y, operator, integers, ranged)
             val infinite = "(abs(${number(x)}) = $INFINITY OR abs(${number(y)}) = $INFINITY)" + if (operator == "/") " AND ${number(y)} <> 0" else ""
             val byZero = if (operator != "/") "" else "WHEN ${typeOf(x)} = 'number' AND ${number(y)} = 0 AND NOT ${integral(y)} THEN CASE WHEN ${number(x)} > 0 THEN json_quote($INFINITY) " +
                 "WHEN ${number(x)} < 0 THEN json_quote(-$INFINITY) ELSE $NAN_JSON END "
             "CASE ${if (operator == "/") byIntegerZero(x, y) else ""}WHEN ${typeOf(x)} = 'number' AND ${typeOf(y)} = 'number' AND (${isNaN(x)} OR ${isNaN(y)} OR ($result IS NULL AND $infinite)) " +
-                "THEN $NAN_JSON ${byZero}ELSE $result END"
+                "THEN $NAN_JSON ${byZero}ELSE $given END"
         }
     }
 
@@ -568,7 +581,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * here, as Neo4j adds them, `[1] + null` and `null + [1]` (drivine-cypher-spec#472). Where each may be a map ([maps]), two
      * maps are put together first ([mapsAdded], #681).
      */
-    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean, integers: Boolean) =
+    override fun add(a: String, b: String, given: Pair<Any?, Any?>, truths: Boolean, maps: Boolean, integers: Boolean, ranged: Boolean) =
         if (!maps) listsNulled(a, b) else {
             val merged: (List<String>) -> String = { (x, y) -> "CASE WHEN ${mapOf(x)} AND ${mapOf(y)} THEN ${mapsAdded(x, y)} ELSE ${listsNulled(x, y)} END" }
             // Bound whatever their length, where values are bound at all, so the aggregate a map holds is worked out first, as any
@@ -639,9 +652,18 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         "head" -> "($json -> 0)"
         "last" -> "($json -> -1)"
         // NaN, which SQLite's JSON holds apart from its numbers, is itself, as Neo4j gives it (liberation-data/drivine-cypher-spec#626).
-        "abs" -> if (!nonFinite) scalar("abs(${number(json)})") else shared(json) { (x) -> "CASE WHEN ${isNaN(x)} THEN $x ELSE ${scalar("abs(${number(x)})")} END" }
+        "abs" -> if (!nonFinite) absolute(json) else shared(json) { (x) -> "CASE WHEN ${isNaN(x)} THEN $x ELSE ${absolute(x)} END" }
         else -> null
     }
+
+    /**
+     * `abs()` of the JSON number [json], as JSON: of the least long, past a long's range, it fails by name, as the other stores
+     * do, where SQLite failed with "integer overflow" (#822); but where the statement knows the result within it ([absRanged]).
+     */
+    private fun absolute(json: String) = scalar(
+        if (absRanged) "abs(${number(json)})"
+        else shared(json) { (x) -> "CASE WHEN json_type($x) = 'integer' AND ($x ->> '$') = ${Long.MIN_VALUE} THEN ${failure(LONG_OVERFLOW, "'9223372036854775808'")} ELSE abs(${number(x)}) END" },
+    )
 
     /**
      * `toFloat` of the text [text], as JSON, as Neo4j reads it: as Java's `Double.parseDouble` does, on the text with the
