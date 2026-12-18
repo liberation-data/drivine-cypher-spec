@@ -2749,7 +2749,7 @@ cases:
         rows: [6]
       - note: "The imported value kept distinct beside an UNWIND of the CALL's own: each row of the outer UNWIND once."
         cypher: "UNWIND [1, 1, 2] AS i CALL { WITH * UNWIND [5, 5] AS k WITH i, i + k + 2 + 3 + 4 + 5 AS x WITH DISTINCT i, x RETURN i AS j, x } RETURN i, j, x"
-        only: [neo4j, oracle, sqlite]
+        only: [neo4j, sql]
         rows: [[1, 1, 20], [1, 1, 20], [2, 2, 21]]
 
   - name: "CALL imports only what it names"

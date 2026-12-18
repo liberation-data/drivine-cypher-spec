@@ -3292,7 +3292,9 @@ class OracleCypherCompiler(
 
     /**
      * `NO_MERGE` of each source of the `SELECT` that joins a `CALL { … }`'s query, whose query keeps its rows distinct or groups
-     * them, that Oracle (23.26) would merge into that `SELECT`: an `UNWIND`'s `JSON_TABLE` and a derived table, as a `WITH`'s.
+     * them, that Oracle (23.26) would merge into that `SELECT`: an `UNWIND`'s `JSON_TABLE`, or the lateral view an `UNWIND` of a
+     * list that holds a subquery or temporal values reads its items from ([elements], [temporalElements]), each by its last
+     * alias, the rows'; and a derived table, as a `WITH`'s.
      * So merged, the CALL's query read the values of the row it is called for as null where it holds a value bound in a
      * subquery: `UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y WITH y * 2 * 3 AS k WITH DISTINCT k RETURN k } RETURN i, k`
      * gave k null on each row (#837), and `WITH DISTINCT i, i / 0.0 * 0.0 AS k RETURN i AS j, k` j (#835), as did the same CALL
@@ -3300,7 +3302,7 @@ class OracleCypherCompiler(
      * is the SELECT of a CALL whose query compares no rows, which read the row right, so its SQL is as it was.
      */
     override fun calledFrom(sources: List<String>, comparing: Boolean): List<String> =
-        if (!comparing) emptyList() else sources.filter { it.startsWith("JSON_TABLE(") || it.startsWith("(") }.map { "NO_MERGE(${it.substringAfterLast(' ')})" }
+        if (!comparing) emptyList() else sources.filter { it.startsWith("JSON_TABLE(") || it.startsWith("LATERAL (") || it.startsWith("(") }.map { "NO_MERGE(${it.substringAfterLast(' ')})" }
 
     override val elementsOfJsonNull get() = true
 

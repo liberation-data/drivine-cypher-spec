@@ -112,6 +112,9 @@ class OracleCalledDistinctTest {
             "UNWIND [1, 1, 2] AS i WITH i * 1 AS i CALL (i) { WITH DISTINCT i, (-2.0 * i) ^ 0.5 AS k RETURN i AS j, k } RETURN i, j, k" to "w3",
             "UNWIND [1, 1, 2] AS i OPTIONAL CALL (i) { UNWIND [i, i] AS y RETURN y * 2 * 3 AS k, count(*) AS c } RETURN i, k, c" to "u1",
             "UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y RETURN y * 2 * 3 AS k UNION RETURN i AS k } RETURN i, k" to "u1",
+            // An UNWIND of a list that holds a subquery, or temporal values, reads its items from a lateral view: u4, u1.
+            "MATCH (n:Person) UNWIND [(n)-->(m) | m.age] AS i CALL (i) { WITH DISTINCT i, i * 2 AS k RETURN i AS j, k } RETURN i, j, k" to "u4",
+            "UNWIND [date('2020-01-01'), date('2020-01-01')] AS d CALL (d) { WITH DISTINCT d, d + duration('P1D') AS e RETURN d AS f, e } RETURN d, f, e" to "u1",
         ).forEach { (cypher, rows) ->
             val sql = OracleCypherCompiler("g").compile(cypher).sql
             assertEquals("NO_MERGE($rows)", joiningHints(sql).first(), "$cypher\n$sql")
