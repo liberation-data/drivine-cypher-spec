@@ -631,7 +631,7 @@ class OracleCypherCompiler(
         val keys = properties.flatMap { json -> propertyRead(json)!!.let { (props, path) -> listOf(doubleKey(props, path), numberRead(props, path)) } }
             .distinct().filter { it in sql }
         // Bound once already, by a comparison [sql] holds: `=` asks of its sides first, then compares them by keys it binds.
-        if (keys.isEmpty() || !bindsHere || keys.all { key -> sql.split(key).size == 2 && "$key AS v" in sql }) return sql
+        if (keys.isEmpty() || !bindsHere(*keys.toTypedArray()) || keys.all { key -> sql.split(key).size == 2 && "$key AS v" in sql }) return sql
         return sharedBound(*keys.toTypedArray()) { names -> keys.zip(names).fold(sql) { body, (key, name) -> body.replace(key, name) } }
     }
 
@@ -3007,7 +3007,7 @@ class OracleCypherCompiler(
     private fun textInteger(text: String): String {
         val trimmed = "LTRIM(RTRIM($text, $ASCII_SPACES), $ASCII_SPACES)"
         // The text is read seven times: bound wherever values are bound at all, short as it is.
-        return if (bindsHere) sharedBound(trimmed) { (s) -> trimmedInteger(s) } else trimmedInteger(trimmed)
+        return if (bindsHere(trimmed)) sharedBound(trimmed) { (s) -> trimmedInteger(s) } else trimmedInteger(trimmed)
     }
 
     /** [textInteger] of the text [s], ASCII's spaces taken off its ends already. */
@@ -3289,6 +3289,13 @@ class OracleCypherCompiler(
     override fun fenced(query: String) = called(query)
 
     override val calledKeepsApart get() = true
+
+    /**
+     * A value bound in a subquery in a `CALL { … }`'s query that keeps its rows distinct or groups them read the values of the row
+     * the CALL runs for as null, `NO_DECORRELATE` or not, on Oracle 23.26 (drivine4j#502, #685): so written where it is read
+     * there (#835, #837). See [called].
+     */
+    override val bindsInComparingCall get() = false
 
     override val elementsOfJsonNull get() = true
 

@@ -4,6 +4,7 @@ import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -82,6 +83,59 @@ class OracleCalledDistinctTest {
             // Kept by its value, where it may be a number, the row's d1 is read again by the query that groups the rows.
             sql.lines().filter { " AS d1" in it }.forEach { assertFalse(Regex("""\) sh\d+\)""").containsMatchIn(it), cypher) }
         }
+    }
+
+    /** The subqueries [sql] binds a value in, as `shared` binds it: `(SELECT … FROM (SELECT /*+ NO_MERGE */ … AS v1) sh3)`. */
+    private fun bindings(sql: String) = Regex("""\) sh\d+\)""").findAll(sql).count()
+
+    @Test
+    fun `a CALL that compares its rows binds no value of its arithmetic in a subquery`() {
+        // So bound beside the DISTINCT, or in a WITH Oracle merges into the DISTINCT's query, a value read the row's values as null
+        // on Oracle: k in the first three (#837), j in the fourth (#835). Each binds one outside a CALL.
+        listOf(
+            "UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y WITH y * 2 * 3 AS k WITH DISTINCT k RETURN k } RETURN i, k",
+            "UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y WITH y * 2.5 * 3 AS k WITH DISTINCT k RETURN k } RETURN i, k",
+            "UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y WITH y + 2 + 3 AS k WITH DISTINCT k RETURN k } RETURN i, k",
+            "UNWIND [1, 1, 2] AS i CALL (i) { WITH DISTINCT i, i / 0.0 * 0.0 AS k RETURN i AS j, k } RETURN i, j, k",
+            "UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y RETURN y * 2 * 3 AS k, count(*) AS c } RETURN i, k, c",
+            "UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y RETURN y * 2 * 3 AS k UNION RETURN i AS k } RETURN i, k",
+            // In a CALL within one that compares its rows too.
+            "UNWIND [1, 1, 2] AS i CALL (i) { CALL (i) { UNWIND [i, i] AS y RETURN y * 2 * 3 AS k } RETURN DISTINCT k } RETURN i, k",
+        ).forEach { cypher ->
+            val sql = OracleCypherCompiler("g").compile(cypher).sql
+            assertEquals(0, bindings(sql), "$cypher\n$sql")
+        }
+        val outside = "UNWIND [1, 1, 2] AS y WITH y * 2 * 3 AS k WITH DISTINCT k RETURN k"
+        assertTrue(bindings(OracleCypherCompiler("g").compile(outside).sql) > 0, outside)
+    }
+
+    @Test
+    fun `a CALL that compares no rows binds its arithmetic as outside one`() {
+        // Written inline beside an UNWIND of the CALL's own, Oracle read an imported value as null: `UNWIND [1] AS i CALL { WITH *
+        // UNWIND [5] AS k WITH * RETURN i + k AS x } RETURN x` gave [null] (#822), where bound it gave [6].
+        listOf(
+            "UNWIND [1] AS i CALL { WITH * UNWIND [5] AS k WITH * RETURN (i + k) * 2 * 3 AS x } RETURN x",
+            "UNWIND [1] AS i CALL (i) { UNWIND [5] AS k RETURN (i + k) * 2 * 3 AS x } RETURN x",
+            "UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y RETURN y * 2 * 3 AS k } RETURN DISTINCT i, k",
+            "UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y RETURN y * 2 * 3 AS k UNION ALL RETURN i AS k } RETURN i, k",
+        ).forEach { cypher -> assertTrue(bindings(OracleCypherCompiler("g").compile(cypher).sql) > 0, cypher) }
+        // Nor in a CALL after one that compares its rows, nor in the statement after one that failed in it.
+        val compiler = OracleCypherCompiler("g")
+        val after = "UNWIND [1, 1, 2] AS i CALL (i) { WITH DISTINCT i RETURN i AS j } CALL (i) { UNWIND [i, i] AS y RETURN y * 2 * 3 AS k } RETURN i, j, k"
+        assertTrue(bindings(compiler.compile(after).sql) > 0, after)
+        assertThrows<CompilerException> { compiler.compile("UNWIND [1] AS i CALL (i) { WITH DISTINCT i RETURN i * 2 * 3 + nope AS j } RETURN j") }
+        assertTrue(bindings(compiler.compile("UNWIND [1] AS y RETURN y * 2 * 3").sql) > 0)
+    }
+
+    @Test
+    fun `a value past what a CALL that compares its rows writes inline is bound, so a chain grows with its length`() {
+        // Each level reads its operand some 30 times: written out at each, `y + 2 + 3 + 4 + 5` grew to 1.6 MB, where the
+        // values past CALLED_INLINE_MOST bound keep it to about 75,000 characters, and eight levels to about 85,000.
+        fun chain(n: Int) = "UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y WITH y" + (2..n + 1).joinToString("") { " + $it" } +
+            " AS k WITH DISTINCT k RETURN k } RETURN i, k"
+        val (four, eight) = listOf(4, 8).map { OracleCypherCompiler("g").compile(chain(it)).sql }
+        assertTrue(bindings(four) > 0, four)
+        assertTrue(four.length < 100_000 && eight.length < 120_000, "${four.length}, then ${eight.length} characters")
     }
 
     @Test
