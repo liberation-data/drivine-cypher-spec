@@ -164,6 +164,24 @@ class PostgresPastRangeTest {
     }
 
     @Test
+    fun `a value made anew in a walk's map beside a float past a double's range read again is refused once, by each store's own reason`() {
+        // #826 makes a walk's map anew for each relationship on Postgres and SQLite, and refuses it on Oracle; read beside a float
+        // past a double's range, Postgres refuses it for that instead, and neither refusal takes the other's place.
+        listOf(
+            "UNWIND [1e308, 1.5e308] AS x MATCH (a)-[:R*1..2 {id: randomUUID()}]->(b) RETURN DISTINCT x * 10",
+            "MATCH (a)-[:R*1..2 {w: rand() * a.big * 10}]->(b) RETURN b",
+        ).forEach { cypher ->
+            val postgres = assertFailsWith<Exception>(cypher) { compiled(cypher) }
+            assertTrue(postgres.message!!.startsWith("A statement that makes a value anew"), "$cypher: ${postgres.message}")
+            val oracle = assertFailsWith<Exception>(cypher) { OracleCypherCompiler("g").compile(cypher, emptyMap()) }
+            assertTrue(oracle.message!!.startsWith("rand() or randomUUID() in the map of a variable-length relationship"), "$cypher: ${oracle.message}")
+            SqliteCypherCompiler("g").compile(cypher, emptyMap())
+        }
+        // One whose arithmetic stays within the range is compiled, made anew for each relationship.
+        compiled("MATCH (a)-[:R*1..2 {born: toInteger(rand() * 2)}]->(b) RETURN b.x * 2 ORDER BY b.name")
+    }
+
+    @Test
     fun `a result within a double's normal range, or 0, is kept as it is where it may be past it, so an integer worked out stays one`() {
         // Given NaN, so worked out as one that may be past a double's range: `p.born + 1` may be an integer, which no `float8` is to make a float of.
         listOf("MATCH (p) WITH p, p.born + 1 AS b RETURN b, \$n", "MATCH (p) RETURN p.born * 2 - 1, \$n").forEach { cypher ->

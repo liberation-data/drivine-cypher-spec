@@ -2369,6 +2369,23 @@ cases:
         cypher: "MATCH (n) RETURN [count(n), collect(n.x)]"
         rows: [[1, []]]
 
+  - name: "NaN worked out of finite numbers and stored"
+    description: "NaN that a statement works out of finite numbers, a negative number to a power not whole or an infinity past a double's range taken from itself, is NaN, as Java's doubles give it, read back from a stored number too. SQLite gave null for each, its own float math giving null where Java gives NaN, and stored null in place of NaN written (liberation-data/drivine-cypher-spec#811). Postgres stores no infinity, so it doesn't run these yet."
+    steps:
+      - only: [neo4j, oracle, sqlite]
+        cypher: "CREATE (:CyWrite {a: 1e308 * 10, b: -2.0})"
+      - only: [neo4j, oracle, sqlite]
+        cypher: "MATCH (n:CyWrite) RETURN [n.a - n.a, n.b ^ 0.5, n.a * 0, n.a / n.a]"
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}]]
+      - note: "NaN written is stored, as Neo4j stores it."
+        only: [neo4j, oracle]
+        cypher: "CREATE (n:CyWrite {v: (-2.0) ^ 0.5}) RETURN [n.v, n.v IS NULL]"
+        rows: [[{$float: "NaN"}, false]]
+      - note: "The store fails as the statement runs, where it stored null: \"A statement that writes works out NaN, which SQLite's JSON holds as no number: it would store another value in its place.\""
+        only: [sqlite]
+        cypher: "CREATE (n:CyWrite {v: (-2.0) ^ 0.5}) RETURN [n.v, n.v IS NULL]"
+        error: true
+
   - name: "Relationships as APOC's export writes them"
     description: "apoc.export.cypher writes each batch of relationships as an UNWIND of rows that names its nodes start and end by a key of spaces, and the stores make them (drivine4j#635, drivine4j#617)."
     steps:

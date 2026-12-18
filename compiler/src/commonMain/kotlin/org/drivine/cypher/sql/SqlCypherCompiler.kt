@@ -13,6 +13,7 @@ import org.drivine.cypher.Procedure
 import org.drivine.cypher.time.CommonTime
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.number
+import kotlin.math.pow
 import org.drivine.cypher.ast.Clause
 import org.drivine.cypher.ast.Expression
 import org.drivine.cypher.ast.Expression.Binary.Operator
@@ -534,7 +535,8 @@ abstract class SqlCypherCompiler(
 
     /**
      * Whether the store holds an infinity a statement may read, and so work NaN out of with no NaN or infinity given
-     * ([worksOutNaN]). By default not: Postgres's JSON holds none, and Oracle's floats hold NaN too.
+     * ([worksOutNaN]); and whether its own float math gives null where Java's gives NaN, as of finite numbers (`finiteMath`, #811).
+     * By default not: Postgres's JSON holds none, and Oracle's floats hold NaN too.
      */
     protected open val infinitiesStored = false
 
@@ -617,7 +619,7 @@ abstract class SqlCypherCompiler(
         val compared = Query(listOf(Clause.Return(projection!!.copy(distinct = true))))
         // A fragment makes no value anew: FragmentForms refuses rand() and randomUUID() in one.
         val pastRange = pastRangeWorkedOut && worksOutPastRange(compared, parameters) == true
-        nonFinite = given || (nonFiniteWorkedOut(false) && (worksOutNonFinite(query, parameters) || pastRange || (infinitiesStored && worksOutNaN(query, parameters))))
+        nonFinite = given || (nonFiniteWorkedOut(false) && (worksOutNonFinite(query, parameters) || pastRange || (infinitiesStored && worksOutNaN(query, parameters, finiteMath = true))))
         nanWorkedOut = given || worksOutNonFinite(query, parameters) || pastRange || worksOutNaN(query, parameters)
         idsAtMost(mostIds(query))
         carriedKeys.clear()
@@ -733,7 +735,7 @@ abstract class SqlCypherCompiler(
         val reads = if (pastRangeWorkedOut) worksOutPastRange(query, parameters) else false
         pastRangeAnew = reads == null
         val pastRange = reads == true
-        nonFinite = given || (nonFiniteWorkedOut(writes) && (worksOutNonFinite(query, parameters) || pastRange || (infinitiesStored && worksOutNaN(query, parameters))))
+        nonFinite = given || (nonFiniteWorkedOut(writes) && (worksOutNonFinite(query, parameters) || pastRange || (infinitiesStored && worksOutNaN(query, parameters, finiteMath = true))))
         nanWorkedOut = given || worksOutNonFinite(query, parameters) || pastRange || worksOutNaN(query, parameters)
         idsAtMost(mostIds(query))
         carriedKeys.clear()
@@ -3351,7 +3353,8 @@ abstract class SqlCypherCompiler(
          * well, and made in the condition. A property of a pattern's map given a value made anew is met as a condition of the
          * `WHERE`, as Neo4j works it out for each node or relationship it tests ([anewUnmapped]): in the pattern, it was worked out
          * once for the statement (drivine-cypher-spec#807). One that names none is named as no variable is, then left out of what
-         * the rows bind.
+         * the rows bind. A walk's map that makes a value anew ([walkHoldsAnew]) makes it for each relationship the walk steps over
+         * ([madeForStep]), beside the row's UUID where the walk reads its row, so a store works the walk out again for each row.
          */
         private fun match(select: Select, match: Clause.Match): Select {
             val unnamed = mutableListOf<String>()
@@ -3363,18 +3366,20 @@ abstract class SqlCypherCompiler(
             // A shortest path is the shortest of the paths that meet the WHERE, as Cypher finds it: the WHERE is met where they are found.
             val shortestWhere = match.where?.takeIf { match.patterns.last().shortest != null }
             val where = match.where.takeIf { shortestWhere == null }
-            val seededFirst = match.where?.let(::holdsAnew) == true && (match.optional || shortestWhere != null)
+            val walksAnew = walksReadRow && match.patterns.any(::walkHoldsAnew)
+            val seededFirst = match.where?.let(::holdsAnew) == true && (match.optional || shortestWhere != null) || walksAnew
             val (row, seed) = if (seededFirst) seededRows(select) else select to null
             val metByPaths = shortestWhere?.let { if (seed == null) it else seeded(it, seed, madeAnew, inBody = true) }
+            val stepSeed = seed.takeIf { walksAnew }
             if (!match.optional) {
-                patterns(row, match.patterns, metByPaths)
+                walkSeeded(stepSeed) { patterns(row, match.patterns, metByPaths) }
                 return where?.let { filtered(row, it) } ?: row
             }
             // What is found is read by a lateral query, joined to keep the row when it finds nothing.
             // In a statement that writes, the tests of kinds only the row tells that it reads are of the rows it is read for (#493).
             val (inner, kindTests) = guardedBy(row) {
                 var inner = Select(row.scope).also { it.afterGrouping = row.afterGrouping }
-                patterns(inner, match.patterns, metByPaths)
+                walkSeeded(stepSeed) { patterns(inner, match.patterns, metByPaths) }
                 where?.let { inner = if (seed == null) filtered(inner, it) else filtered(inner, seeded(it, seed, madeAnew, inBody = true)) { e -> isSeeded(e, madeAnew) } }
                 guard(inner)
                 inner
@@ -4140,7 +4145,7 @@ abstract class SqlCypherCompiler(
             val conditions = listOfNotNull(
                 types("$edge.type", relationship.types, step = true),
                 // Read in the walk's own query, so a test of a kind in it fails as it runs, as it is reached (#493).
-                relationship.properties?.let { ungathered { propertiesMatch("$edge.props", it, select.scope) } },
+                relationship.properties?.let { ungathered { madeForStep(it, "$edge.eid", select.scope) { p, s -> propertiesMatch("$edge.props", p, s) } } },
             )
             val walked = walked(
                 Walk(from, to, alias("p"), alias("w"), listOf(Walk.Hop(edge, relationship.direction)), listOf(null, null), range.min ?: 1, range.max, conditions, backwards, seed)
@@ -4188,10 +4193,13 @@ abstract class SqlCypherCompiler(
                     inner.nodes.zip(rows).flatMap { (node, row) ->
                         listOfNotNull(
                             node.labels.takeIf { it.isNotEmpty() }?.let { hasLabels("$row.labels", it) },
-                            node.properties?.let { propertiesMatch("$row.props", it, within, node.labels) },
+                            node.properties?.let { madeForStep(it, "$row.nid", within) { p, s -> propertiesMatch("$row.props", p, s, node.labels) } },
                         )
                     } + inner.relationships.zip(links).flatMap { (relationship, edge) ->
-                        listOfNotNull(types("$edge.type", relationship.types, step = true), relationship.properties?.let { propertiesMatch("$edge.props", it, within) })
+                        listOfNotNull(
+                            types("$edge.type", relationship.types, step = true),
+                            relationship.properties?.let { madeForStep(it, "$edge.eid", within) { p, s -> propertiesMatch("$edge.props", p, s) } },
+                        )
                     } + listOfNotNull(group.where?.let { condition(it, within) })
                 }
             } finally {
@@ -4230,6 +4238,47 @@ abstract class SqlCypherCompiler(
 
         /** Whether a quantified path pattern's conditions are being compiled: what they hold is in its walk's step. */
         private var stepping = false
+
+        /** The variable of the UUID made for the row a walk is in, which [madeForStep] reads its values beside: see `match`. */
+        private var walkSeed: String? = null
+
+        /** [body], its walks' values made anew read beside [seed] ([walkSeed]). */
+        private fun <T> walkSeeded(seed: String?, body: () -> T): T {
+            val outer = walkSeed
+            walkSeed = seed
+            return try { body() } finally { walkSeed = outer }
+        }
+
+        /**
+         * [test] of [properties], a map a walk's step tests of a relationship or a node whose key column is [key], over [scope]. Where
+         * the map makes a value anew ([holdsAnew]), each randomUUID() in it is made first, once for each row the step takes, in a
+         * subquery that reads that row's [key], and the map is tested over that subquery's columns, as [anewBefore] makes one for
+         * each row. Neo4j makes it for each relationship a walk steps over, and again at each step of a path. Written in the step,
+         * it was made again in each place the test reads it, so a relationship was kept only where those values all equalled its
+         * property, and each was made once for the statement where it read nothing of the row (drivine-cypher-spec#817). It is read
+         * beside the row's UUID ([walkSeed]) where there is one, so a store works the walk out again for each row. Oracle's walk reads
+         * nothing of its row ([walksReadRow]), so it is worked out once for every row, and Oracle keeps a scalar subquery's value for
+         * each key it reads: each relationship's value would be made once for the statement, the same for every row, so Oracle
+         * refuses the map, here, where every walk's map is tested (drivine-cypher-spec#821).
+         */
+        private fun madeForStep(properties: Expression, key: String, scope: Map<String, Value>, test: (Expression, Map<String, Value>) -> String): String {
+            if (!holdsAnew(properties)) return test(properties, scope)
+            if (!walksReadRow) {
+                throw CompilerException(
+                    "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: " +
+                        "its walk is worked out once for the statement, so the value would be the same for every row.",
+                )
+            }
+            val made = mutableListOf<Pair<String, Expression>>()
+            val seed = if (seeded(properties, ANEW, madeAnew) == properties) null else anewVariable().also { made += it to Expression.Function("randomUUID", false, emptyList()) }
+            val read = replaced(properties) { e -> if (isAnew(e)) Expression.Variable(anewVariable()).also { made += it.name to e } else e.takeIf { isSeeded(it, madeAnew) } }
+                .let { if (seed == null) it else seeded(it, seed, madeAnew) }
+            val name = alias("m")
+            val named = made.map { (variable, call) -> Triple(variable, expression(walkSeed?.let { seeded(call, it, madeAnew, inBody = true) } ?: call, scope), alias("v")) }
+            val columns = listOf("$key AS k") + named.flatMap { (_, value, column) -> value.columns(column) }
+            val within = scope + named.associate { (variable, value, column) -> variable to value.columnsOf(name, column) }
+            return "(SELECT CASE WHEN ${test(read, within)} THEN 1 END FROM (${boundSelect(columns.joinToString(", "))}) $name) = 1"
+        }
 
         /** [walk]'s rows. On Oracle, no walk is in another's step, for its recursive query holds no `WITH` of its own. */
         private fun walked(walk: Walk): Walked {
@@ -13667,6 +13716,15 @@ abstract class SqlCypherCompiler(
                 }
 
         /**
+         * Whether a walk of [pattern], a variable-length relationship's or a quantified path pattern's, tests a map that holds a
+         * randomUUID() ([holdsAnew]): a relationship's, or a node's within a quantified path pattern.
+         */
+        fun walkHoldsAnew(pattern: Pattern): Boolean = pattern.relationships.any { relationship ->
+            relationship.range != null && relationship.properties?.let(::holdsAnew) == true ||
+                relationship.group?.pattern?.let { group -> (group.nodes.map { it.properties } + group.relationships.map { it.properties }).any { it?.let(::holdsAnew) == true } } == true
+        }
+
+        /**
          * [patterns], each property of a node's or a relationship's map whose value holds a randomUUID() ([holdsAnew]) taken out,
          * and [where] with each such property's equality to its value before it, as Neo4j works the value out for each node or
          * relationship it tests; null where there is none. A part that names none is named by [name]. Not a variable-length
@@ -14232,8 +14290,13 @@ abstract class SqlCypherCompiler(
          * number, a function whose value is none ([FINITE_FUNCTIONS]), or a variable bound only to such values, as the statement
          * binds each name anywhere in it (`UNWIND`, `AS`, `IN`, a `reduce`'s accumulator). So a statement over values it is given
          * compiles as it did, and one over values it reads may work NaN out.
+         *
+         * With [finiteMath], for a store whose own float math gives null where Java gives NaN (SQLite's), NaN worked out of finite
+         * numbers too (liberation-data/drivine-cypher-spec#811): a product, sum or difference of two finite numbers may be an
+         * infinity past a double's range, as `1e308 * 10` is, unless both are given and it is none; and a power of a base that
+         * may be negative to an exponent not given whole is NaN, as `(-2.0) ^ 0.5` is.
          */
-        fun worksOutNaN(query: Query, parameters: Map<String, Any?>): Boolean {
+        fun worksOutNaN(query: Query, parameters: Map<String, Any?>, finiteMath: Boolean = false): Boolean {
             fun given(expression: Expression) = givenValue(expression, parameters)
             fun finite(expression: Expression) = known(expression) && (given(expression) as? Number)?.toDouble()?.isFinite() != false
             fun finiteNonZero(expression: Expression) = (given(expression) as? Number)?.toDouble()?.let { it.isFinite() && it != 0.0 } == true
@@ -14256,13 +14319,47 @@ abstract class SqlCypherCompiler(
             val bindings = mutableMapOf<String, MutableList<Pair<Expression, Boolean>>>()
             Texts(mutableSetOf(), bind = { name, value, items -> bindings.getOrPut(name) { mutableListOf() } += value to items }).query(query)
             val infiniteNames = mutableSetOf<String>()
+            // The number [expression] is given as, its sign kept, as [given] drops a negation's.
+            fun signed(expression: Expression): Double? =
+                if (expression is Expression.Unary && expression.operator == Expression.Unary.Operator.NEGATE) signed(expression.operand)?.let { -it }
+                else (given(expression) as? Number)?.toDouble()
+            // The names bound only to integers, which Neo4j's `+`, `-` and `*` take past a long's range to a failure, never to an infinity: each
+            // bound name to start with, less each bound to a value that may be no integer, until no more are.
+            val wholeNames = bindings.keys.toMutableSet()
+            fun whole(expression: Expression): Boolean = when (expression) {
+                is Expression.Literal, is Expression.Parameter -> given(expression).let { it is Long || it is Int }
+                is Expression.Unary -> expression.operator == Expression.Unary.Operator.NEGATE && whole(expression.operand)
+                is Expression.Binary -> expression.operator in setOf(Operator.ADD, Operator.SUBTRACT, Operator.MULTIPLY, Operator.MODULO) &&
+                    whole(expression.left) && whole(expression.right)
+                is Expression.Function -> expression.name.lowercase() in setOf("count", "size", "length", "tointeger")
+                is Expression.Variable -> expression.name in wholeNames
+                else -> false
+            }
+            fun itemsWhole(list: Expression): Boolean = when (list) {
+                is Expression.Literal, is Expression.Parameter -> (given(list) as? Iterable<*>)?.all { it is Long || it is Int } == true
+                is Expression.ListLiteral -> list.items.all(::whole)
+                is Expression.ListComprehension -> list.projection?.let(::whole) ?: itemsWhole(list.list)
+                is Expression.Function -> list.name.lowercase() == "range"
+                else -> false
+            }
+            if (finiteMath) do {
+                val before = wholeNames.size
+                wholeNames.retainAll { name -> bindings.getValue(name).all { (value, items) -> if (items) itemsWhole(value) else whole(value) } }
+            } while (wholeNames.size != before)
+            // With finiteMath, `+`, `-` or `*` of finite numbers past a double's range, as `1e308 * 10` is: unless both are integers,
+            // or both are given and it is not.
+            fun overflows(expression: Expression.Binary): Boolean = finiteMath && !(whole(expression.left) && whole(expression.right)) && run {
+                val (x, y) = signed(expression.left) to signed(expression.right)
+                if (x == null || y == null) true
+                else !when (expression.operator) { Operator.ADD -> x + y; Operator.SUBTRACT -> x - y; else -> x * y }.isFinite()
+            }
             fun infinite(expression: Expression): Boolean = infinities.getOrPut(expression) {
                 when (expression) {
                     is Expression.Literal, is Expression.Parameter -> !finite(expression)
                     is Expression.Unary -> expression.operator == Expression.Unary.Operator.NEGATE && infinite(expression.operand)
                     is Expression.Binary -> when (expression.operator) {
-                        Operator.ADD -> !noNumber(expression.left) && !noNumber(expression.right) && (infinite(expression.left) || infinite(expression.right))
-                        Operator.SUBTRACT, Operator.MULTIPLY -> infinite(expression.left) || infinite(expression.right)
+                        Operator.ADD -> !noNumber(expression.left) && !noNumber(expression.right) && (infinite(expression.left) || infinite(expression.right) || overflows(expression))
+                        Operator.SUBTRACT, Operator.MULTIPLY -> infinite(expression.left) || infinite(expression.right) || overflows(expression)
                         Operator.DIVIDE, Operator.POWER -> true
                         else -> false
                     }
@@ -14294,6 +14391,12 @@ abstract class SqlCypherCompiler(
                     }
                 }
             } while (infiniteNames.size != before)
+            // `x ^ y` NaN of finite numbers, as Java's pow gives it: where both are given, Java's answer; else where the base isn't given
+            // as no negative number, nor the exponent as a whole one.
+            fun negativeRoot(power: Expression.Binary): Boolean {
+                val (x, y) = signed(power.left) to signed(power.right)
+                return if (x != null && y != null) x.pow(y).isNaN() else (x == null || x < 0) && (y == null || y != kotlin.math.floor(y))
+            }
             var found = false
             Texts(mutableSetOf()) { expression ->
                 found = found || when {
@@ -14304,8 +14407,8 @@ abstract class SqlCypherCompiler(
                     expression.operator == Operator.MULTIPLY ->
                         (infinite(expression.left) && !finiteNonZero(expression.right)) || (infinite(expression.right) && !finiteNonZero(expression.left))
                     expression.operator == Operator.MODULO -> infinite(expression.left)
-                    // 1 or -1 to an infinity, as `1 ^ ∞` is (#647).
-                    expression.operator == Operator.POWER -> infinite(expression.right)
+                    // 1 or -1 to an infinity, as `1 ^ ∞` is (#647); with finiteMath, a base that may be negative to an exponent not given whole (#811).
+                    expression.operator == Operator.POWER -> infinite(expression.right) || (finiteMath && negativeRoot(expression))
                     else -> false
                 }
             }.query(query)
