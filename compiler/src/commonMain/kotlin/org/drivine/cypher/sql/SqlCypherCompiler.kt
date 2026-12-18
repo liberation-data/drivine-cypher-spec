@@ -424,8 +424,8 @@ abstract class SqlCypherCompiler(
 
     /**
      * The hints of the `SELECT` that joins a `CALL { … }`'s lateral query to the rows it is called for, given [sources], the
-     * sources of that `SELECT` before it, each as its `FROM` names it, and whether the CALL's query keeps its rows distinct or
-     * groups them ([comparing]): none but on Oracle, see its.
+     * sources of that `SELECT` before it, each as its `FROM` names it, and whether the CALL's query, or a CALL nested in it,
+     * keeps its rows distinct or groups them ([comparing]). None here: only Oracle hints it, see its override (#835, #837).
      */
     protected open fun calledFrom(sources: List<String>, comparing: Boolean): List<String> = emptyList()
 
@@ -3478,12 +3478,17 @@ abstract class SqlCypherCompiler(
 
         /**
          * Whether [query], a `CALL { … }`'s, keeps its rows distinct or groups them, in a `WITH`, a `RETURN` or a `UNION` without
-         * `ALL`: see [calledFrom].
+         * `ALL`, or a `CALL { … }` in it does, in any part of a `UNION` and at any depth: see [calledFrom]. A nested CALL's
+         * lateral reads the rows of this one's through this one's, so Oracle merging them lost them just the same (#835, #837).
+         * A `CALL { … }` within an `EXISTS { … }`, `COUNT { … }` or `COLLECT { … }` isn't looked in, as a DISTINCT there isn't:
+         * the subquery is a value of an expression, not a lateral this one's rows are joined to, and Oracle read the row right
+         * for a DISTINCT there.
          */
         private fun comparesRows(query: Query): Boolean = query.unions.any { !it.all } ||
             (query.clauses + query.unions.flatMap { it.clauses }).any { clause ->
                 val projection = (clause as? Clause.With)?.projection ?: (clause as? Clause.Return)?.projection
-                projection != null && (projection.distinct || groupsRows(projection, projection.items))
+                projection != null && (projection.distinct || groupsRows(projection, projection.items)) ||
+                    clause is Clause.Call && comparesRows(clause.query)
             }
 
         /** `CALL { … }`: a lateral query for each row, what it returns bound as variables of the row. */

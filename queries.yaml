@@ -2719,7 +2719,7 @@ cases:
         rows: [[0.0, 2], [1.0, 1]]
 
   - name: "Arithmetic in a CALL that keeps its rows distinct"
-    description: "Arithmetic worked out in a CALL whose rows a DISTINCT then compares gives its value, and leaves the imported value as it is: on Oracle each was null where the CALL's query held a value bound in a subquery and Oracle merged the rows the CALL is called for, an UNWIND's or a WITH's, into the query that joins it (#835, #837). Postgres is left off the ^ steps: it fails a negative number raised to a non-integer power, where Neo4j gives NaN (#810)."
+    description: "Arithmetic worked out in a CALL whose rows a DISTINCT then compares gives its value, and leaves the imported value as it is: on Oracle each was null where the CALL's query held a value bound in a subquery and Oracle merged the rows the CALL is called for, an UNWIND's or a WITH's, into the query that joins it, as it did where a CALL within the CALL kept its rows distinct (#835, #837). Postgres is left off the ^ steps: it fails a negative number raised to a non-integer power, where Neo4j gives NaN (#810)."
     steps:
       - cypher: "UNWIND [1, 1, 2] AS i CALL (i) { WITH DISTINCT i, i / 0.0 * 0.0 AS k RETURN i AS j, k } RETURN i, j, k"
         only: [neo4j, sql]
@@ -2751,6 +2751,19 @@ cases:
         cypher: "UNWIND [1, 1, 2] AS i CALL { WITH * UNWIND [5, 5] AS k WITH i, i + k + 2 + 3 + 4 + 5 AS x WITH DISTINCT i, x RETURN i AS j, x } RETURN i, j, x"
         only: [neo4j, sql]
         rows: [[1, 1, 20], [1, 1, 20], [2, 2, 21]]
+      - note: "The DISTINCT in a CALL within a CALL that compares no rows: the inner CALL reads the row through the outer's, so Oracle merged the outer's rows the same."
+        cypher: "UNWIND [1, 1, 2] AS i CALL (i) { CALL (i) { WITH DISTINCT i, i / 0.0 * 0.0 AS k RETURN i AS j, k } RETURN j, k } RETURN i, j, k"
+        only: [neo4j, sql]
+        rows: [[1, 1, {$float: "NaN"}], [1, 1, {$float: "NaN"}], [2, 2, {$float: "NaN"}]]
+      - cypher: "UNWIND [1, 1, 2] AS i CALL (i) { CALL (i) { UNWIND [i, i] AS y WITH y * 2 * 3 AS k WITH DISTINCT k RETURN k } RETURN k } RETURN i, k"
+        only: [neo4j, sql]
+        rows: [[1, 6], [1, 6], [2, 12]]
+      - cypher: "UNWIND [1, 1, 2] AS i CALL (i) { CALL (i) { UNWIND [i, i] AS y WITH y + 2 + 3 + 4 + 5 AS k WITH DISTINCT k RETURN k } RETURN k } RETURN i, k"
+        only: [neo4j, sql]
+        rows: [[1, 15], [1, 15], [2, 16]]
+      - cypher: "UNWIND [1, 1, 2] AS i CALL (i) { CALL (i) { WITH DISTINCT i, (-2.0 * i) ^ 0.5 AS k RETURN i AS j, k } RETURN j, k } RETURN i, j, k"
+        only: [neo4j, oracle, sqlite]
+        rows: [[1, 1, {$float: "NaN"}], [1, 1, {$float: "NaN"}], [2, 2, {$float: "NaN"}]]
 
   - name: "CALL imports only what it names"
     description: "A CALL sees only what its brackets or its leading WITH import: any other name in it is a new variable."
