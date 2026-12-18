@@ -476,7 +476,41 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * statement is given NaN or an infinity, or may work one out, where a number of the group is NaN. SQLite's own `sum` passes
      * NaN by, and gives null for `∞ + -∞`, which `COALESCE` would make 0.
      */
-    override fun sum(json: String, distinct: String, rows: Boolean) = nanOfGroup(json, super.sum(json, distinct, rows))
+    override fun sum(json: String, distinct: String, rows: Boolean, kind: Value.Known?) =
+        nanOfGroup(json, if (kind == Value.Known.FLOAT || distinct.isNotEmpty() && !rows) super.sum(json, distinct, rows, kind) else exactSum(json, distinct, kind == null))
+
+    /**
+     * A sum of integers exact, as Postgres and Oracle sum them: the integer where the total is within a long's range, and past
+     * it the double nearest the total, where SQLite's own `sum` failed with "integer overflow" (drivine-cypher-spec#843).
+     * Neo4j's is a double from the row where a long would overflow, so where the total comes back within the range its answer
+     * follows the rows' order, which SQL keeps none of: see [passesLong].
+     *
+     * Each integer is split into its high 32 bits, `x >> 32`, an arithmetic shift, and its low, `x & 4294967295`, from 0 to
+     * 2^32 - 1, a negative one's too: `x` is the one times 2^32 plus the other. Neither half's sum can overflow, short of 2^31
+     * rows. The low halves' sum is split again, so the total is `k * 2^32 + r`, `r` from 0 to 2^32 - 1: within a long's range
+     * where `k` is within an int's, and there `k * 4294967296 + r` is worked out in integers, exactly. Past it, the product
+     * overflows, which SQLite works out in doubles, exactly, as `k` has a double's precision and 2^32 is a power of two; and
+     * adding `r`, exact as a double too, is one rounding, to the double nearest the total.
+     *
+     * Where a value may be a float ([floats]), a group that holds one is summed as before, by `total`, which sums as `sum` does
+     * once it has met a float: SQLite works out every aggregate of the query, so its `sum` of integers alone would fail the
+     * statement though the `CASE` passes it by. `DISTINCT` integers are split once each, as `json_group_array` gathers them;
+     * `sum(DISTINCT …)` of a constant or a parameter is the value itself, summed as before.
+     *
+     * Each value is read as `->>` reads it, not tested as a number as [number] tests it, as the value is read four times: a
+     * group with a value that is no number nor null fails as it is summed ([ofNumbers]) or is refused as the statement compiles,
+     * and NaN is given in place of the sum ([nanOfGroup]), so what such a value adds to an aggregate here is never read.
+     */
+    private fun exactSum(json: String, distinct: String, floats: Boolean): String {
+        val number = "($json ->> '$')"
+        fun combined(x: String): String {
+            val (high, low) = "sum($x >> 32)" to "sum($x & 4294967295)"
+            return "($high + ($low >> 32)) * 4294967296 + ($low & 4294967295)"
+        }
+        val exact = if (distinct.isEmpty()) combined(number) else "(SELECT ${combined("d.value")} FROM json_each(json_group_array(DISTINCT $number)) d)"
+        val integers = "COALESCE($exact, 0)"
+        return scalar(if (!floats) integers else "CASE WHEN max(json_type($json) = 'real') THEN total($distinct$number) ELSE $integers END")
+    }
 
     /** NaN where [sum] is. */
     override fun avg(json: String, distinct: String) = nanOfGroup(json, super.avg(json, distinct))
