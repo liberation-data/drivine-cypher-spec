@@ -119,6 +119,16 @@ class OracleCalledDistinctTest {
             val sql = OracleCypherCompiler("g").compile(cypher).sql
             assertEquals("NO_MERGE($rows)", joiningHints(sql).first(), "$cypher\n$sql")
         }
+        // Each row source of the joining SELECT is hinted, and only those: two UNWINDs' both, and an UNWIND's alone beside the
+        // tables of a MATCH, or the lateral query of an OPTIONAL MATCH.
+        listOf(
+            "UNWIND [1, 2] AS a UNWIND [3, 4] AS b CALL (a, b) { WITH DISTINCT a, b, a * b AS k RETURN k } RETURN a, b, k" to "NO_MERGE(u1) NO_MERGE(u2)",
+            "MATCH (n:Person)-[:KNOWS]->(m:Person) UNWIND [1, 2] AS i CALL (i) { WITH DISTINCT i, i * 2 AS k RETURN i AS j, k } RETURN i, j, k" to "NO_MERGE(u4)",
+            "UNWIND [1, 2] AS i OPTIONAL MATCH (n:Person {age: i}) CALL (i) { WITH DISTINCT i, i * 2 AS k RETURN i AS j, k } RETURN i, j, k" to "NO_MERGE(u1)",
+        ).forEach { (cypher, hints) ->
+            val sql = OracleCypherCompiler("g").compile(cypher).sql
+            assertEquals(hints, joiningHints(sql).last(), "$cypher\n$sql")
+        }
     }
 
     @Test
