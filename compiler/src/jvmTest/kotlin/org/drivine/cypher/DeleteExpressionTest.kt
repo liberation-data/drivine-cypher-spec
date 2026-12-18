@@ -507,6 +507,20 @@ class DeleteExpressionTest {
                 assertContains(setOf("[[2,0]]", "[[3,0]]"), left, index)
             }
         }
+        // On Postgres and Oracle, which no test here runs, each read of the clock, .realtime() too, is of the one moment: Postgres's
+        // statement_timestamp(), within the one function the write is, never clock_timestamp(); Oracle's NOW, read once as the
+        // block starts.
+        for (index in listOf("datetime().microsecond % 2", "toInteger(timestamp()) % 2", "localtime.statement().nanosecond % 2", "datetime.realtime().microsecond % 2")) {
+            val cypher = "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[$index]"
+            val postgres = PostgresCypherCompiler("g").compile(cypher).sql
+            val body = postgres.substringAfter("\$cy\$\n").substringBefore("\n\$cy\$;")
+            assertContains(body, "statement_timestamp()", message = cypher)
+            assertFalse(Regex("clock_timestamp|timeofday|\\bnow\\(").containsMatchIn(postgres), cypher)
+            assertEquals(0, postgres.replace(body, "").split("statement_timestamp()").size - 1, cypher)
+            val oracle = OracleCypherCompiler("g").compile(cypher).sql
+            assertEquals(1, oracle.split("SYSTIMESTAMP").size - 1, cypher)
+            assertContains(oracle, "BEGIN\n    SELECT CAST(SYS_EXTRACT_UTC(SYSTIMESTAMP) AS TIMESTAMP) INTO cy_now FROM DUAL;\n", message = cypher)
+        }
         for (cypher in listOf(
             "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[date.transaction('Z').day % 2]",
             "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[date().day % 2]",
