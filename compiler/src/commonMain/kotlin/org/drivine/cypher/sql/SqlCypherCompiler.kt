@@ -14131,7 +14131,16 @@ abstract class SqlCypherCompiler(
             var anew = false
             Texts(mutableSetOf()) { expression -> anew = anew || isAnew(expression) }.query(query)
             val bindings = mutableMapOf<String, MutableList<Pair<Expression, Boolean>>>()
-            Texts(mutableSetOf(), bind = { name, value, items -> bindings.getOrPut(name) { mutableListOf() } += value to items }).query(query)
+            // A pattern's names too, which [bindings] leaves out: a node's property may be a number though the name is bound to a
+            // map written elsewhere, as in another query of a UNION.
+            val patternNames = mutableSetOf<String>()
+            Texts(
+                mutableSetOf(),
+                bind = { name, value, items -> bindings.getOrPut(name) { mutableListOf() } += value to items },
+                patterned = { pattern ->
+                    patternNames += listOfNotNull(pattern.variable) + pattern.nodes.mapNotNull { it.variable } + pattern.relationships.mapNotNull { it.variable }
+                },
+            ).query(query)
             val floatNames = mutableSetOf<String>()
             val floats = HashMap<Expression, Boolean>()
             // A value that is no number, so that `+` or `-` of it is none either: a text, a list, a map, or a temporal
@@ -14150,7 +14159,7 @@ abstract class SqlCypherCompiler(
                         (name == "coalesce" && expression.arguments.isNotEmpty() && expression.arguments.all(::noNumber))
                 }
                 // A key of a map written whose value there is such, as `input.list` is of `UNWIND [{list: [2]}] AS input`.
-                is Expression.Property -> (expression.subject as? Expression.Variable)?.name?.let { name ->
+                is Expression.Property -> (expression.subject as? Expression.Variable)?.name?.takeIf { it !in patternNames }?.let { name ->
                     bindings[name]?.all { (value, items) ->
                         val maps = if (items) (value as? Expression.ListLiteral)?.items else listOf(value)
                         maps != null && maps.all { map ->
@@ -14159,10 +14168,15 @@ abstract class SqlCypherCompiler(
                     }
                 } == true
                 // A name bound only to such values, as `list` is in `WITH [y IN l WHERE rand() > 0.5 | y] AS list` and
-                // `WITH reverse(list) + x AS list`: a binding that reads the name again is taken as it is, no number.
-                is Expression.Variable -> expression.name in naming || bindings[expression.name]?.let { bound ->
+                // `WITH reverse(list) + x AS list`: a binding that reads the name again is taken as it is, no number. One at
+                // least must be more than such a name, as `YIELD score WITH score AS score` binds none: the name comes from a
+                // clause [bindings] leaves out, and may be a number.
+                is Expression.Variable -> expression.name in naming || bindings[expression.name]?.takeIf { expression.name !in patternNames }?.let { bound ->
                     naming += expression.name
-                    try { bound.all { (value, items) -> !items && noNumber(value) } } finally { naming -= expression.name }
+                    try {
+                        bound.any { (value, _) -> !(value is Expression.Variable && value.name in naming) } &&
+                            bound.all { (value, items) -> !items && noNumber(value) }
+                    } finally { naming -= expression.name }
                 } == true
                 // A CASE all of whose outcomes are such values, as `CASE WHEN rand() < 0.5 THEN reverse(l) ELSE l END` is.
                 is Expression.Case -> expression.alternatives.all { (_, value) -> noNumber(value) } && expression.otherwise?.let(::noNumber) != false

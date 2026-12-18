@@ -8,6 +8,8 @@ import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.drivine.cypher.sql.Temporal
+import org.drivine.schema.SimilarityFunction
+import org.drivine.schema.VectorIndexSpec
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -180,6 +182,9 @@ class PostgresPastRangeTest {
             "UNWIND [1e308] AS x RETURN coalesce(null, x) * 10 / 10, rand()",
             "UNWIND [{v: 1e308, l: [1]}] AS m RETURN m.v * 10 / 10, rand()",
             "UNWIND [1e308] AS x WITH x AS l WITH reverse([l]) AS r, l RETURN l * 10 / 10, rand()",
+            "UNWIND [1e308] AS x RETURN CASE WHEN rand() < 0.5 THEN x END * 10 / 10", "WITH 1e308 AS x WITH x + 1 AS x RETURN x * 10 / 10, rand()",
+            // A node's property, though another query of the UNION binds the name to a map written whose key holds a list.
+            "MATCH (n) RETURN n.a * 10 / 10 AS v, rand() AS r UNION WITH {a: [1]} AS n RETURN n.a AS v, 1 AS r",
             "RETURN reduce(s = 0.5, x IN range(1, 200) | s + CASE WHEN rand() < 0.5 THEN 1.5 ELSE 0.5 END)",
         ).forEach { cypher ->
             val refused = assertFailsWith<Exception>(cypher) { compiled(cypher) }
@@ -191,6 +196,20 @@ class PostgresPastRangeTest {
         // Another refusal is named first.
         val other = assertFailsWith<Exception> { compiled("MATCH (n) WITH n LIMIT toInteger(rand() * n.count) RETURN n") }
         assertFalse(other.message!!.startsWith("A statement that makes a value anew"), other.message)
+    }
+
+    @Test
+    fun `a name only a search binds is no list, though a WITH binds it to itself again`() {
+        // The check reads no value of a name a search's YIELD binds; `WITH score AS score` binds it only to itself, which is
+        // no sign of a list or a text (#840).
+        val compiler = PostgresCypherCompiler("g").apply { vectorIndexes = listOf(VectorIndexSpec("Chunk", "embedding", 3, SimilarityFunction.COSINE, name = "chunk_cos")) }
+        listOf(
+            "CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score WITH score AS score RETURN score * 1e308 * 10, rand()",
+            "CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score WITH score AS s WITH s AS score RETURN score * 1e308 * 10, rand()",
+        ).forEach { cypher ->
+            val refused = assertFailsWith<CompilerException>(cypher) { compiler.compile(cypher, emptyMap()) }
+            assertTrue(refused.message!!.startsWith("A statement that makes a value anew"), "$cypher: ${refused.message}")
+        }
     }
 
     @Test
