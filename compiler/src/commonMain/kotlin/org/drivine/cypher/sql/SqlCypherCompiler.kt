@@ -13675,6 +13675,9 @@ abstract class SqlCypherCompiler(
         fun isAnew(expression: Expression): Boolean =
             expression is Expression.Function && expression.arguments.isEmpty() && expression.name.lowercase() in ANEW_FUNCTIONS
 
+        /** Functions whose value is a text or a list, never a number, beside randomUUID(), a text made anew: see [worksOutPastRange]. */
+        private val LISTS_OR_TEXTS = setOf("randomuuid", "reverse", "tail")
+
         /** The functions [isAnew] tells, lowercase. */
         private val ANEW_FUNCTIONS = setOf("randomuuid", "rand")
 
@@ -14133,14 +14136,36 @@ abstract class SqlCypherCompiler(
             val floats = HashMap<Expression, Boolean>()
             // A value that is no number, so that `+` or `-` of it is none either: a text, a list, a map, or a temporal
             // value, as `c.day + duration('P1D')` is, given too, as [worksOutNaN] reads one given.
+            val naming = mutableSetOf<String>()
             fun noNumber(expression: Expression): Boolean = when (expression) {
-                is Expression.Literal, is Expression.Parameter -> given(expression).let { it != null && it !is Number && StoreValues.own(it) }
+                // null too, which nothing added to makes a number.
+                is Expression.Literal -> expression.value == null || given(expression).let { it != null && it !is Number && StoreValues.own(it) }
+                is Expression.Parameter -> given(expression).let { it != null && it !is Number && StoreValues.own(it) }
                 is Expression.ListLiteral, is Expression.MapLiteral, is Expression.MapProjection, is Expression.ListComprehension,
                 is Expression.PatternComprehension -> true
-                // randomUUID() too, a text made anew.
+                // randomUUID() too, a text made anew, and reverse() and tail(), a text or a list.
                 is Expression.Function -> expression.name.lowercase().let { name ->
-                    name in NO_NUMBER_FUNCTIONS || name == "randomuuid" || Temporal.ofFunction(name.substringBefore('.')) != null
+                    name in NO_NUMBER_FUNCTIONS || name in LISTS_OR_TEXTS || Temporal.ofFunction(name.substringBefore('.')) != null ||
+                        // coalesce() of such values only.
+                        (name == "coalesce" && expression.arguments.isNotEmpty() && expression.arguments.all(::noNumber))
                 }
+                // A key of a map written whose value there is such, as `input.list` is of `UNWIND [{list: [2]}] AS input`.
+                is Expression.Property -> (expression.subject as? Expression.Variable)?.name?.let { name ->
+                    bindings[name]?.all { (value, items) ->
+                        val maps = if (items) (value as? Expression.ListLiteral)?.items else listOf(value)
+                        maps != null && maps.all { map ->
+                            map is Expression.MapLiteral && map.entries.firstOrNull { it.first == expression.key }?.second?.let(::noNumber) != false
+                        }
+                    }
+                } == true
+                // A name bound only to such values, as `list` is in `WITH [y IN l WHERE rand() > 0.5 | y] AS list` and
+                // `WITH reverse(list) + x AS list`: a binding that reads the name again is taken as it is, no number.
+                is Expression.Variable -> expression.name in naming || bindings[expression.name]?.let { bound ->
+                    naming += expression.name
+                    try { bound.all { (value, items) -> !items && noNumber(value) } } finally { naming -= expression.name }
+                } == true
+                // A CASE all of whose outcomes are such values, as `CASE WHEN rand() < 0.5 THEN reverse(l) ELSE l END` is.
+                is Expression.Case -> expression.alternatives.all { (_, value) -> noNumber(value) } && expression.otherwise?.let(::noNumber) != false
                 // Text added to, as `a + ': ' + b` is, all along it.
                 is Expression.Binary -> expression.operator == Operator.ADD && (noNumber(expression.left) || noNumber(expression.right))
                 // An item of a list of such values, as `[x IN l | randomUUID()][0]` is, and a reduce that makes one at each step.

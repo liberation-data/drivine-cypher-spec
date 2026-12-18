@@ -141,6 +141,31 @@ class PostgresPastRangeTest {
     }
 
     @Test
+    fun `a list added to beside a value made anew is no float, so the TCK's quantifier invariants compile`() {
+        // Quantifier9-12 join a list chosen by rand() to an item, `CASE … THEN reverse(list) ELSE list END + x`, which was taken
+        // for a sum of two floats past a double's range and refused; a name bound only to lists, reverse(), tail(), a CASE or
+        // coalesce() of lists, null, and a key of a written map that holds a list are no number (#840).
+        listOf(
+            """WITH [1, null, true, 4.5, 'abc', false, '', [234, false], {a: null, b: true, c: 15.2}, {}, [], [null], [[{b: [null]}]]] AS inputList
+               UNWIND inputList AS x
+               WITH inputList, x, [y IN inputList WHERE rand() > 0.5 | y] AS list
+               WITH inputList, CASE WHEN rand() < 0.5 THEN reverse(list) ELSE list END + x AS list
+               WITH list WHERE size(list) > 0
+               WITH none(x IN list WHERE false) AS result, count(*) AS cnt
+               RETURN result""",
+            """UNWIND [{list: [2], fixed: true}, {list: [1, 2, 3], fixed: false}] AS input
+               WITH CASE WHEN input.fixed THEN input.list ELSE null END AS fixedList, CASE WHEN NOT input.fixed THEN input.list ELSE [1] END AS inputList
+               UNWIND inputList AS x
+               WITH fixedList, inputList, x, [y IN inputList WHERE rand() > 0.5 | y] AS list
+               WITH fixedList, inputList, CASE WHEN rand() < 0.5 THEN reverse(list) ELSE list END + x AS list
+               WITH coalesce(fixedList, list) AS list
+               WITH none(x IN list WHERE x % 2 = 0) = (size([x IN list WHERE x % 2 = 0 | x]) = 0) AS result, count(*) AS cnt
+               RETURN result""",
+            "WITH [1.5] AS l, rand() AS r RETURN tail(l) + r, r",
+        ).forEach { cypher -> assertFalse(compiled(cypher).nonFinite, cypher) }
+    }
+
+    @Test
     fun `a statement that makes a value anew and reads a float past a double's range again is refused on Postgres, after any other refusal`() {
         // Read as Java reads it, the value made anew would be made twice or once for the statement; kept exact, 1e309 and 1.5e309
         // sort as two values where Neo4j's two infinities are one. So it is refused, not compiled to give either.
@@ -150,6 +175,11 @@ class PostgresPastRangeTest {
             "UNWIND [1e308, 1.5e308] AS x RETURN DISTINCT x * 10, rand() < 2",
             "UNWIND [1e308] AS x RETURN x * rand() * 10 / 10",
             "MATCH (n) RETURN rand() * n.a * 10 > 1e308",
+            // A number among the values a CASE, coalesce() or a written map's key may give is one still (#840).
+            "UNWIND [1e308] AS x RETURN CASE WHEN rand() < 0.5 THEN x ELSE 'a' END * 10 / 10",
+            "UNWIND [1e308] AS x RETURN coalesce(null, x) * 10 / 10, rand()",
+            "UNWIND [{v: 1e308, l: [1]}] AS m RETURN m.v * 10 / 10, rand()",
+            "UNWIND [1e308] AS x WITH x AS l WITH reverse([l]) AS r, l RETURN l * 10 / 10, rand()",
             "RETURN reduce(s = 0.5, x IN range(1, 200) | s + CASE WHEN rand() < 0.5 THEN 1.5 ELSE 0.5 END)",
         ).forEach { cypher ->
             val refused = assertFailsWith<Exception>(cypher) { compiled(cypher) }
