@@ -330,26 +330,6 @@ abstract class SqlCypherCompiler(
      */
     private var sharing = true
 
-    /**
-     * Whether a value [shared] would bind is written where it is read instead ([inlineInCall]): in a `CALL { … }`'s query that
-     * keeps its rows distinct or groups them (`comparesRows`), and in any query within it, on a store that reads a value bound
-     * there wrong ([bindsInComparingCall]) (#835, #837).
-     */
-    private var calledUnbound = false
-
-    /**
-     * Whether a value bound in a subquery in a `CALL { … }`'s query that keeps its rows distinct or groups them is read right:
-     * see Oracle's.
-     */
-    protected open val bindsInComparingCall get() = true
-
-    /**
-     * Whether [values] are written where they are read, not bound, as [calledUnbound] has it: each up to [CALLED_INLINE_MOST]
-     * characters, and none [costly]. A longer one is bound as before, so operations nested in one another grow with them, not
-     * exponentially; and so is a costly one, as Oracle took minutes to plan a moved moment written out again where it is read.
-     */
-    private fun inlineInCall(values: Array<out String>) = calledUnbound && values.all { it.length <= CALLED_INLINE_MOST && !costly(it) }
-
     /** How many times [shared] has bound its values, which an aggregate's argument it would bind in is worked out first for: see `sharedFirst`. */
     private var sharedBindings = 0
 
@@ -441,6 +421,13 @@ abstract class SqlCypherCompiler(
 
     /** Whether [called] keeps its query apart already, as [fenced] does, so a query it keeps is not kept apart twice: Oracle's. */
     protected open val calledKeepsApart: Boolean get() = false
+
+    /**
+     * The hints of the `SELECT` that joins a `CALL { … }`'s lateral query to the rows it is called for, given [sources], the
+     * sources of that `SELECT` before it, each as its `FROM` names it, and whether the CALL's query keeps its rows distinct or
+     * groups them ([comparing]): none but on Oracle, see its.
+     */
+    protected open fun calledFrom(sources: List<String>, comparing: Boolean): List<String> = emptyList()
 
     /**
      * Whether temporal arithmetic is compiled inline even where [routesTemporalArithmetic]: in the bodies of the store's
@@ -807,14 +794,11 @@ abstract class SqlCypherCompiler(
         return bound(*values, body = body)
     }
 
-    /** Whether [shared] binds [values]: where one is long or [costly], and values are bound here at all, not inline in a call ([inlineInCall]). */
-    protected fun binds(vararg values: String) = sharing && values.any { it.length > SHARED_ABOVE || costly(it) } && !inlineInCall(values)
+    /** Whether [shared] binds [values]: where one is long or [costly], and values are bound here at all. */
+    protected fun binds(vararg values: String) = sharing && values.any { it.length > SHARED_ABOVE || costly(it) }
 
     /** Whether values are bound here at all, as [binds] asks first: not where a subquery would take an aggregate from its group. */
     protected val bindsHere get() = sharing
-
-    /** Whether [values], short or long, are bound here: where values are at all ([bindsHere]), and not inline in a call ([inlineInCall]). */
-    protected fun bindsHere(vararg values: String) = sharing && !inlineInCall(values)
 
     /** [body] over the sides [a] and [b] of a `+`, as [shared] binds them: see Oracle's. */
     protected open fun sharedSum(a: String, b: String, body: (List<String>) -> String): String = shared(a, b, body = body)
@@ -825,9 +809,9 @@ abstract class SqlCypherCompiler(
     /** [shared], of a list of values, as [Temporals] and a store's [TemporalSql] take it. */
     protected val sharedList: (List<String>, (List<String>) -> String) -> String = { values, body -> shared(*values.toTypedArray(), body = body) }
 
-    /** [sharedBound], of a list of values, where they are bound here ([bindsHere]); else [body] of them as they are. */
+    /** [sharedBound], of a list of values, where values are bound here at all ([bindsHere]); else [body] of them as they are. */
     protected val boundList: (List<String>, (List<String>) -> String) -> String = { values, body ->
-        if (bindsHere(*values.toTypedArray())) sharedBound(*values.toTypedArray(), body = body) else body(values)
+        if (bindsHere) sharedBound(*values.toTypedArray(), body = body) else body(values)
     }
 
     /** [body] over [values], each bound in a subquery and read by name whatever its length: see [shared]. */
@@ -3494,11 +3478,7 @@ abstract class SqlCypherCompiler(
 
         /**
          * Whether [query], a `CALL { … }`'s, keeps its rows distinct or groups them, in a `WITH`, a `RETURN` or a `UNION` without
-         * `ALL`: a value bound in a subquery there, or in a `WITH` before, which Oracle merges into it, read the row's values as
-         * null on Oracle (23.26), as `UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y WITH y * 2 * 3 AS k WITH DISTINCT k
-         * RETURN k } RETURN i, k` gave k null on each row (#837), and `WITH DISTINCT i, i / 0.0 * 0.0 AS k` j (#835). Not one that
-         * compares none: written inline there, beside an `UNWIND` of the query's own, Oracle read a value the query imports as
-         * null, and `UNWIND [1] AS i CALL { WITH * UNWIND [5] AS k WITH * RETURN i + k AS x } RETURN x` gave [null] (#822).
+         * `ALL`: see [calledFrom].
          */
         private fun comparesRows(query: Query): Boolean = query.unions.any { !it.all } ||
             (query.clauses + query.unions.flatMap { it.clauses }).any { clause ->
@@ -3512,16 +3492,8 @@ abstract class SqlCypherCompiler(
             if (call.query.clauses.any(::writes)) unsupported("A write in CALL { … }")
             val order = rowOrder
             // In a statement that writes, the tests of kinds only the row tells that it reads are of the rows it is called for (#493).
-            // In a query that compares its rows, on a store that reads a value bound there wrong, values are written inline
-            // ([calledUnbound]); in one that compares none, bound as anywhere else.
-            val unbound = calledUnbound
-            calledUnbound = unbound || !bindsInComparingCall && comparesRows(call.query)
-            val (projected, kindTests) = try {
-                guardedBy(select) {
-                    if (call.query.unions.isEmpty()) calledPart(select, call, call.query.clauses, null, distinct = false) else calledUnion(select, call)
-                }
-            } finally {
-                calledUnbound = unbound
+            val (projected, kindTests) = guardedBy(select) {
+                if (call.query.unions.isEmpty()) calledPart(select, call, call.query.clauses, null, distinct = false) else calledUnion(select, call)
             }
             guarded(select, kindTests)
             // Before it is joined, as rows it finds nothing for are ones Neo4j fails for too (#493).
@@ -3529,6 +3501,8 @@ abstract class SqlCypherCompiler(
             rowOrder = order
             redeclared(projected.scope.keys, select.bound.keys)
             val name = alias("c")
+            // In the SELECT that joins it, as the rows it reads are of that SELECT's sources (#835, #837).
+            select.hints += calledFrom(select.named, comparesRows(call.query))
             select.join(lateral(called(projected.sql), name, call.optional, projected.columns))
             projected.scope.forEach { (variable, value) ->
                 val returned = value.laterally(name, projected.columns)
@@ -13099,7 +13073,11 @@ abstract class SqlCypherCompiler(
         /** Each source joined after the rows, by its place in [sources]: its text, and the aliases of the rows and of it. */
         private val afterRowsAt = mutableMapOf<Int, Triple<String, String, String>>()
 
+        /** Each source [source] added, as it names it, before it is joined: see `calledFrom`. */
+        val named = mutableListOf<String>()
+
         fun source(text: String) {
+            named += text
             afterRows?.takeIf { sources.isNotEmpty() }?.let { rows -> afterRowsAt[sources.size] = Triple(text, rows, text.substringAfterLast(' ')) }
             sources += if (sources.isEmpty()) "FROM $text" else crossJoin(text)
             afterRows = null
@@ -13517,9 +13495,6 @@ abstract class SqlCypherCompiler(
 
         /** How long a value [shared] binds may be written where it is read, in characters. */
         const val SHARED_ABOVE = 200
-
-        /** The most characters of a value [shared] writes inline where it would bind it, in a call: see `inlineInCall`. */
-        const val CALLED_INLINE_MOST = 5_000
 
         /** The functions of a temporal kind that give the moment the statement runs. */
         val TEMPORAL_NOW = listOf("date", "localtime", "time", "localdatetime", "datetime").flatMap { kind -> listOf("statement", "transaction", "realtime").map { "$kind.$it" } }

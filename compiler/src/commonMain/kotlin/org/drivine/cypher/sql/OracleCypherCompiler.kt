@@ -631,7 +631,7 @@ class OracleCypherCompiler(
         val keys = properties.flatMap { json -> propertyRead(json)!!.let { (props, path) -> listOf(doubleKey(props, path), numberRead(props, path)) } }
             .distinct().filter { it in sql }
         // Bound once already, by a comparison [sql] holds: `=` asks of its sides first, then compares them by keys it binds.
-        if (keys.isEmpty() || !bindsHere(*keys.toTypedArray()) || keys.all { key -> sql.split(key).size == 2 && "$key AS v" in sql }) return sql
+        if (keys.isEmpty() || !bindsHere || keys.all { key -> sql.split(key).size == 2 && "$key AS v" in sql }) return sql
         return sharedBound(*keys.toTypedArray()) { names -> keys.zip(names).fold(sql) { body, (key, name) -> body.replace(key, name) } }
     }
 
@@ -3007,7 +3007,7 @@ class OracleCypherCompiler(
     private fun textInteger(text: String): String {
         val trimmed = "LTRIM(RTRIM($text, $ASCII_SPACES), $ASCII_SPACES)"
         // The text is read seven times: bound wherever values are bound at all, short as it is.
-        return if (bindsHere(trimmed)) sharedBound(trimmed) { (s) -> trimmedInteger(s) } else trimmedInteger(trimmed)
+        return if (bindsHere) sharedBound(trimmed) { (s) -> trimmedInteger(s) } else trimmedInteger(trimmed)
     }
 
     /** [textInteger] of the text [s], ASCII's spaces taken off its ends already. */
@@ -3291,11 +3291,16 @@ class OracleCypherCompiler(
     override val calledKeepsApart get() = true
 
     /**
-     * A value bound in a subquery in a `CALL { … }`'s query that keeps its rows distinct or groups them read the values of the row
-     * the CALL runs for as null, `NO_DECORRELATE` or not, on Oracle 23.26 (drivine4j#502, #685): so written where it is read
-     * there (#835, #837). See [called].
+     * `NO_MERGE` of each source of the `SELECT` that joins a `CALL { … }`'s query, whose query keeps its rows distinct or groups
+     * them, that Oracle (23.26) would merge into that `SELECT`: an `UNWIND`'s `JSON_TABLE` and a derived table, as a `WITH`'s.
+     * So merged, the CALL's query read the values of the row it is called for as null where it holds a value bound in a
+     * subquery: `UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y WITH y * 2 * 3 AS k WITH DISTINCT k RETURN k } RETURN i, k`
+     * gave k null on each row (#837), and `WITH DISTINCT i, i / 0.0 * 0.0 AS k RETURN i AS j, k` j (#835), as did the same CALL
+     * after `WITH i * 1 AS i`, whose rows are a derived table. A table of the graph is read where it is, so is not hinted; nor
+     * is the SELECT of a CALL whose query compares no rows, which read the row right, so its SQL is as it was.
      */
-    override val bindsInComparingCall get() = false
+    override fun calledFrom(sources: List<String>, comparing: Boolean): List<String> =
+        if (!comparing) emptyList() else sources.filter { it.startsWith("JSON_TABLE(") || it.startsWith("(") }.map { "NO_MERGE(${it.substringAfterLast(' ')})" }
 
     override val elementsOfJsonNull get() = true
 
