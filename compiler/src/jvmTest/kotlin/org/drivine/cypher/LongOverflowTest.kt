@@ -127,6 +127,10 @@ class LongOverflowTest {
             "RETURN 9223372036854775807 + 1" to "9223372036854775807 + 1",
             "RETURN -9223372036854775808 - 1" to "-9223372036854775808 - 1",
             "RETURN 3037000500 * 3037000500" to "3037000500 * 3037000500",
+            // In a long, -1 times the least long is the least long, which divided by -1 is the least long again, so the product
+            // passes the check a product is otherwise told past the range by: it is told apart.
+            "RETURN -1 * -9223372036854775808" to "-1 * -9223372036854775808",
+            "RETURN -9223372036854775808 * -1" to "-9223372036854775808 * -1",
             "RETURN -9223372036854775808 / -1" to "-9223372036854775808 / -1",
             "RETURN -(-9223372036854775808)" to "-(-9223372036854775808)",
             "RETURN CASE WHEN false THEN 9223372036854775807 + 1 END" to "9223372036854775807 + 1",
