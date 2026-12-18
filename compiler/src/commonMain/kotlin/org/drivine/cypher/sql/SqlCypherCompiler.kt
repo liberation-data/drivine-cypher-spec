@@ -5690,11 +5690,11 @@ abstract class SqlCypherCompiler(
                     else -> {}
                 }
                 // Each read of the value, of its ids as a node's and as a relationship's and, for a plain DELETE, to test its nodes for
-                // relationships, works it out again: rand() there gave each its own, where Neo4j works out one for the row. A clock,
-                // which each store reads once for the statement, is refused with them, as a SKIP or a LIMIT of one is ([fixedCount]).
+                // relationships, works it out again: rand() there gave each its own, where Neo4j works out one for the row. A clock is
+                // deleted by, as Neo4j deletes by one: each store reads it once for the statement, so each read gives the same.
                 // Looked for anywhere in it, in a pattern's own expressions too, where [holdsAnew] does not look.
                 var anew = false
-                Texts(mutableSetOf()) { if (variesEachRead(it)) anew = true }.expression(expression)
+                Texts(mutableSetOf()) { if (isAnew(it)) anew = true }.expression(expression)
                 if (anew) unsupported(MADE_ANEW_DELETED)
                 val shape = entityShape(expression, select.scope)
                 val identity = (value as? Value.Json)?.identity
@@ -13370,8 +13370,8 @@ abstract class SqlCypherCompiler(
         /** What a `DELETE` of a value not built of nodes and relationships alone is refused as: see `deleteValues`. */
         const val NOT_ENTITY_BUILT = "A DELETE of a value not built of nodes and relationships alone"
 
-        /** What a `DELETE` of a value that calls rand(), randomUUID() or a clock is refused as: see `deleteValues`. */
-        const val MADE_ANEW_DELETED = "A DELETE of a value that calls rand(), randomUUID() or a clock"
+        /** What a `DELETE` of a value that calls rand() or randomUUID() is refused as: see `deleteValues`. */
+        const val MADE_ANEW_DELETED = "A DELETE of a value that calls rand() or randomUUID()"
 
         /** What a null written is built as, as [Value.Json.entityShape] writes it: built alike with a value built as anything. */
         const val ANY_SHAPE = "*"
