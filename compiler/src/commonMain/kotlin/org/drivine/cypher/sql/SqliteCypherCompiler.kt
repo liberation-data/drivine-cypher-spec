@@ -435,10 +435,27 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         }
     }
 
+    /**
+     * Where the statement is given NaN or an infinity, or may work one out, NaN where two finite numbers' power is, as Java's
+     * `Math.pow` gives it for a negative base to an exponent not whole, `(-2.0) ^ 0.5`, which SQLite's `power` gives as null
+     * (liberation-data/drivine-cypher-spec#811). Of NaN or an infinity, `powerKept` gives Java's before this is read.
+     */
+    override fun power(x: String, y: String): String {
+        if (!nonFinite) return super.power(x, y)
+        return shared(x, y) { (a, b) ->
+            val result = super.power(a, b)
+            "CASE WHEN ${typeOf(a)} = 'number' AND ${typeOf(b)} = 'number' AND $result IS NULL THEN $NAN_JSON ELSE $result END"
+        }
+    }
+
     /** In a statement that writes too: an infinity it works out is stored, and NaN fails ([finite]), as for one given. */
     override fun nonFiniteWorkedOut(writes: Boolean) = true
 
-    /** An infinity, which SQLite's JSON holds: NaN worked out of one read (`n.inf + n.negative`) is compiled for (drivine4j#668). */
+    /**
+     * An infinity, which SQLite's JSON holds: NaN worked out of one read (`n.inf + n.negative`) is compiled for (drivine4j#668);
+     * and NaN worked out of finite numbers, `(-2.0) ^ 0.5` or a product past a double's range taken from itself, which SQLite's
+     * float math gives as null (liberation-data/drivine-cypher-spec#811).
+     */
     override val infinitiesStored = true
 
     /**

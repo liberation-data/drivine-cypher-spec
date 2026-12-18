@@ -13,6 +13,7 @@ import org.drivine.cypher.Procedure
 import org.drivine.cypher.time.CommonTime
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.number
+import kotlin.math.pow
 import org.drivine.cypher.ast.Clause
 import org.drivine.cypher.ast.Expression
 import org.drivine.cypher.ast.Expression.Binary.Operator
@@ -527,7 +528,8 @@ abstract class SqlCypherCompiler(
 
     /**
      * Whether the store holds an infinity a statement may read, and so work NaN out of with no NaN or infinity given
-     * ([worksOutNaN]). By default not: Postgres's JSON holds none, and Oracle's floats hold NaN too.
+     * ([worksOutNaN]); and whether its own float math gives null where Java's gives NaN, as of finite numbers (`finiteMath`, #811).
+     * By default not: Postgres's JSON holds none, and Oracle's floats hold NaN too.
      */
     protected open val infinitiesStored = false
 
@@ -605,7 +607,7 @@ abstract class SqlCypherCompiler(
         FragmentForms.check(item.expression, cypher, variables.keys)
         // As a statement that reads sets them, so the fragment is written as that statement's WHERE or ORDER BY would be.
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
-        nonFinite = given || (nonFiniteWorkedOut(false) && (worksOutNonFinite(query, parameters) || (infinitiesStored && worksOutNaN(query, parameters))))
+        nonFinite = given || (nonFiniteWorkedOut(false) && (worksOutNonFinite(query, parameters) || (infinitiesStored && worksOutNaN(query, parameters, finiteMath = true))))
         nanWorkedOut = given || worksOutNonFinite(query, parameters) || worksOutNaN(query, parameters)
         idsAtMost(mostIds(query))
         carriedKeys.clear()
@@ -710,7 +712,7 @@ abstract class SqlCypherCompiler(
         Aggregates(::isAggregate, ::children, ::isAnew).check(query)
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
         val writes = query.unions.isEmpty() && query.clauses.any(::writes)
-        nonFinite = given || (nonFiniteWorkedOut(writes) && (worksOutNonFinite(query, parameters) || (infinitiesStored && worksOutNaN(query, parameters))))
+        nonFinite = given || (nonFiniteWorkedOut(writes) && (worksOutNonFinite(query, parameters) || (infinitiesStored && worksOutNaN(query, parameters, finiteMath = true))))
         nanWorkedOut = given || worksOutNonFinite(query, parameters) || worksOutNaN(query, parameters)
         idsAtMost(mostIds(query))
         carriedKeys.clear()
@@ -14085,8 +14087,13 @@ abstract class SqlCypherCompiler(
          * number, a function whose value is none ([FINITE_FUNCTIONS]), or a variable bound only to such values, as the statement
          * binds each name anywhere in it (`UNWIND`, `AS`, `IN`, a `reduce`'s accumulator). So a statement over values it is given
          * compiles as it did, and one over values it reads may work NaN out.
+         *
+         * With [finiteMath], for a store whose own float math gives null where Java gives NaN (SQLite's), NaN worked out of finite
+         * numbers too (liberation-data/drivine-cypher-spec#811): a product, sum or difference of two finite numbers may be an
+         * infinity past a double's range, as `1e308 * 10` is, unless both are given and it is none; and a power of a base that
+         * may be negative to an exponent not given whole is NaN, as `(-2.0) ^ 0.5` is.
          */
-        fun worksOutNaN(query: Query, parameters: Map<String, Any?>): Boolean {
+        fun worksOutNaN(query: Query, parameters: Map<String, Any?>, finiteMath: Boolean = false): Boolean {
             fun given(expression: Expression) = givenValue(expression, parameters)
             fun finite(expression: Expression) = known(expression) && (given(expression) as? Number)?.toDouble()?.isFinite() != false
             fun finiteNonZero(expression: Expression) = (given(expression) as? Number)?.toDouble()?.let { it.isFinite() && it != 0.0 } == true
@@ -14109,13 +14116,47 @@ abstract class SqlCypherCompiler(
             val bindings = mutableMapOf<String, MutableList<Pair<Expression, Boolean>>>()
             Texts(mutableSetOf(), bind = { name, value, items -> bindings.getOrPut(name) { mutableListOf() } += value to items }).query(query)
             val infiniteNames = mutableSetOf<String>()
+            // The number [expression] is given as, its sign kept, as [given] drops a negation's.
+            fun signed(expression: Expression): Double? =
+                if (expression is Expression.Unary && expression.operator == Expression.Unary.Operator.NEGATE) signed(expression.operand)?.let { -it }
+                else (given(expression) as? Number)?.toDouble()
+            // The names bound only to integers, which Neo4j's `+`, `-` and `*` take past a long's range to a failure, never to an infinity: each
+            // bound name to start with, less each bound to a value that may be no integer, until no more are.
+            val wholeNames = bindings.keys.toMutableSet()
+            fun whole(expression: Expression): Boolean = when (expression) {
+                is Expression.Literal, is Expression.Parameter -> given(expression).let { it is Long || it is Int }
+                is Expression.Unary -> expression.operator == Expression.Unary.Operator.NEGATE && whole(expression.operand)
+                is Expression.Binary -> expression.operator in setOf(Operator.ADD, Operator.SUBTRACT, Operator.MULTIPLY, Operator.MODULO) &&
+                    whole(expression.left) && whole(expression.right)
+                is Expression.Function -> expression.name.lowercase() in setOf("count", "size", "length", "tointeger")
+                is Expression.Variable -> expression.name in wholeNames
+                else -> false
+            }
+            fun itemsWhole(list: Expression): Boolean = when (list) {
+                is Expression.Literal, is Expression.Parameter -> (given(list) as? Iterable<*>)?.all { it is Long || it is Int } == true
+                is Expression.ListLiteral -> list.items.all(::whole)
+                is Expression.ListComprehension -> list.projection?.let(::whole) ?: itemsWhole(list.list)
+                is Expression.Function -> list.name.lowercase() == "range"
+                else -> false
+            }
+            if (finiteMath) do {
+                val before = wholeNames.size
+                wholeNames.retainAll { name -> bindings.getValue(name).all { (value, items) -> if (items) itemsWhole(value) else whole(value) } }
+            } while (wholeNames.size != before)
+            // With finiteMath, `+`, `-` or `*` of finite numbers past a double's range, as `1e308 * 10` is: unless both are integers,
+            // or both are given and it is not.
+            fun overflows(expression: Expression.Binary): Boolean = finiteMath && !(whole(expression.left) && whole(expression.right)) && run {
+                val (x, y) = signed(expression.left) to signed(expression.right)
+                if (x == null || y == null) true
+                else !when (expression.operator) { Operator.ADD -> x + y; Operator.SUBTRACT -> x - y; else -> x * y }.isFinite()
+            }
             fun infinite(expression: Expression): Boolean = infinities.getOrPut(expression) {
                 when (expression) {
                     is Expression.Literal, is Expression.Parameter -> !finite(expression)
                     is Expression.Unary -> expression.operator == Expression.Unary.Operator.NEGATE && infinite(expression.operand)
                     is Expression.Binary -> when (expression.operator) {
-                        Operator.ADD -> !noNumber(expression.left) && !noNumber(expression.right) && (infinite(expression.left) || infinite(expression.right))
-                        Operator.SUBTRACT, Operator.MULTIPLY -> infinite(expression.left) || infinite(expression.right)
+                        Operator.ADD -> !noNumber(expression.left) && !noNumber(expression.right) && (infinite(expression.left) || infinite(expression.right) || overflows(expression))
+                        Operator.SUBTRACT, Operator.MULTIPLY -> infinite(expression.left) || infinite(expression.right) || overflows(expression)
                         Operator.DIVIDE, Operator.POWER -> true
                         else -> false
                     }
@@ -14147,6 +14188,12 @@ abstract class SqlCypherCompiler(
                     }
                 }
             } while (infiniteNames.size != before)
+            // `x ^ y` NaN of finite numbers, as Java's pow gives it: where both are given, Java's answer; else where the base isn't given
+            // as no negative number, nor the exponent as a whole one.
+            fun negativeRoot(power: Expression.Binary): Boolean {
+                val (x, y) = signed(power.left) to signed(power.right)
+                return if (x != null && y != null) x.pow(y).isNaN() else (x == null || x < 0) && (y == null || y != kotlin.math.floor(y))
+            }
             var found = false
             Texts(mutableSetOf()) { expression ->
                 found = found || when {
@@ -14157,8 +14204,8 @@ abstract class SqlCypherCompiler(
                     expression.operator == Operator.MULTIPLY ->
                         (infinite(expression.left) && !finiteNonZero(expression.right)) || (infinite(expression.right) && !finiteNonZero(expression.left))
                     expression.operator == Operator.MODULO -> infinite(expression.left)
-                    // 1 or -1 to an infinity, as `1 ^ ∞` is (#647).
-                    expression.operator == Operator.POWER -> infinite(expression.right)
+                    // 1 or -1 to an infinity, as `1 ^ ∞` is (#647); with finiteMath, a base that may be negative to an exponent not given whole (#811).
+                    expression.operator == Operator.POWER -> infinite(expression.right) || (finiteMath && negativeRoot(expression))
                     else -> false
                 }
             }.query(query)

@@ -8579,8 +8579,8 @@ cases:
         only: [neo4j, oracle, sqlite]
         cypher: "UNWIND [0.0] AS x RETURN [x ^ -1, x ^ 0, x ^ 0.0, x ^ -0.5, (-x) ^ -1]"
         rows: [[{$float: "Infinity"}, 1.0, 1.0, {$float: "Infinity"}, {$float: "Infinity"}]]
-      - note: "Postgres fails a negative number to a fraction (#810), and SQLite gives null for NaN (#811)."
-        only: [neo4j, oracle]
+      - note: "A negative number to a fraction is NaN, as Java's pow gives it: SQLite gave null (#811). Postgres fails it (#810)."
+        only: [neo4j, oracle, sqlite]
         cypher: "UNWIND [-8.0] AS x RETURN [x ^ (1.0/3), x ^ 0.5, x ^ 3, x ^ -3, x ^ 401, x ^ 400]"
         rows: [[{$float: "NaN"}, {$float: "NaN"}, -512.0, -0.001953125, {$float: "-Infinity"}, {$float: "Infinity"}]]
       - note: "Of properties, of parameters, and written in the statement, the same."
@@ -10697,6 +10697,38 @@ cases:
       - only: [neo4j, sql]
         cypher: "UNWIND [0.0 / 0.0, 1.0 / 0.0, 1.0] AS x RETURN [x + 1, x = x, x > 0.5, x IN [x]]"
         rows: [[{$float: "NaN"}, false, false, false], [{$float: "Infinity"}, true, true, true], [2.0, true, true, true]]
+
+  - name: "NaN worked out of finite numbers"
+    description: "A negative number to a power not whole is NaN, as Java's pow gives it, and so is an infinity a product past a double's range makes, taken from itself or times 0: NaN is then a float like any other, counted, not null, kept by arithmetic, written by toString() as Java writes it, and equal to nothing. SQLite gave null for each, its own float math giving null where Java gives NaN, which count(), IS NULL and coalesce() then took for null (liberation-data/drivine-cypher-spec#811). Postgres fails `^` of a negative number to a power not whole until liberation-data/drivine-cypher-spec#810, so it doesn't run those steps yet; nor does it run the infinity's, where it gives 0.0 (liberation-data/drivine-cypher-spec#809)."
+    steps:
+      - only: [neo4j, oracle, sqlite]
+        cypher: "RETURN [(-2.0) ^ 0.5, (-8.0) ^ (1.0 / 3)]"
+        rows: [[{$float: "NaN"}, {$float: "NaN"}]]
+      - note: "Counted, and not null, as the statement runs."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [(-2.0), 4.0] AS x RETURN count(x ^ 0.5)"
+        rows: [2]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [(-2.0), 4.0] AS x WITH x WHERE x ^ 0.5 IS NULL RETURN collect(x)"
+        rows: [[]]
+      - note: "Kept by arithmetic, abs() and round(), and sign() and toInteger() of it 0, as of NaN given."
+        only: [neo4j, oracle, sqlite]
+        cypher: "RETURN [(-2.0) ^ 0.5 + 1, abs((-2.0) ^ 0.5), round((-2.0) ^ 0.5), sign((-2.0) ^ 0.5), toInteger((-2.0) ^ 0.5)]"
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, 0, 0]]
+      - note: "An infinity past a double's range, worked out in one expression, taken from itself."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [1e308] AS x RETURN [x * 10 - x * 10, (x * 10 - x * 10) IS NULL, coalesce(x * 10 - x * 10, 7), toString(x * 10 - x * 10)]"
+        rows: [[{$float: "NaN"}, false, {$float: "NaN"}, "NaN"]]
+      - note: "And bound by WITH first."
+        only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [1e308] AS x WITH x * 10 AS i RETURN [(i - i) IS NULL, coalesce(i - i, 7), toString(i - i), (i - i) = (i - i), (i - i) <> 0]"
+        rows: [[false, {$float: "NaN"}, "NaN", false, true]]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [1e308] AS x WITH x * 10 AS i RETURN [i - i, i + (-i), i * 0, 0 * i, i / i, -i / i, i % 2.0, 2.0 % i]"
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, {$float: "NaN"}, 2.0]]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "UNWIND [1e308] AS x WITH x * 10 AS i UNWIND [i, -i] AS v RETURN [sum(v), avg(v), count(v), collect(v)]"
+        rows: [[{$float: "NaN"}, {$float: "NaN"}, 2, [{$float: "Infinity"}, {$float: "-Infinity"}]]]
 
   - name: "A sum past a long's range, as text"
     description: "Integers whose sum is past a long's range sum to a float, which toString() writes as a float and which is equal to that float: so a host whose numbers hold neither the float nor the exact sum tells them apart."
