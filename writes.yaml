@@ -401,7 +401,7 @@ cases:
         rows: [0]
 
   - name: "DELETE of head(), last(), coalesce(), startNode(), endNode() or a CASE"
-    description: "A DELETE of head() or last() of a list of nodes or of relationships, of coalesce() of nodes or of relationships, of startNode() or endNode() of a relationship, and of a CASE whose results are each a node, a relationship or a null, deletes the node or the relationship it gives, as Neo4j does, where each was refused as not compiled yet (refusals.yaml's \"DELETE of a value not built of nodes and relationships alone\"). So does a DELETE of a variable a WITH binds to head() or last() of such a list. A plain DELETE of a node that still has a relationship fails, leaving the graph as it was. A CASE's condition and coalesce()'s test that read the graph are worked out once for the row, before anything is deleted, as Neo4j works them out. startNode() or endNode() beside another value that may delete a relationship is refused (refusals.yaml's \"DELETE of startNode() or endNode() beside a value that may delete a relationship\"). Each graph is a and c, a related to b. A list or a map of nodes beside values of other kinds stays refused."
+    description: "A DELETE of head() or last() of a list of nodes or of relationships, of coalesce() of nodes or of relationships, of startNode() or endNode() of a relationship, and of a CASE whose results are each a node, a relationship or a null, deletes the node or the relationship it gives, as Neo4j does, where each was refused as not compiled yet (refusals.yaml's \"DELETE of a value not built of nodes and relationships alone\"). So does a DELETE of a variable a WITH binds to head() or last() of such a list. A plain DELETE of a node that still has a relationship fails, leaving the graph as it was. A CASE's condition and coalesce()'s test that read the graph are worked out once for the row, before anything is deleted, as Neo4j works them out. A DETACH DELETE of startNode() or endNode(), and a DELETE of one beside another value that may delete a relationship, are refused, as Neo4j's result hangs on the order of the values and of the rows (refusals.yaml's \"DETACH DELETE of startNode() or endNode(), or DELETE of one beside a value that may delete a relationship\"); a plain DELETE of one is compiled. Each graph is a and c, a related to b. A list or a map of nodes beside values of other kinds stays refused."
     steps:
       - only: [neo4j, sql]
         cypher: "CREATE (:CyWrite {k: 'a'})-[:R]->(:CyWrite {k: 'b'}), (:CyWrite {k: 'c'})"
@@ -445,28 +445,6 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n.k) AS ks OPTIONAL MATCH (:CyWrite)-[r]->() WITH ks, count(r) AS rels RETURN [ks, rels]"
         rows: [[["a", "b"], 1]]
-      - only: [neo4j, sql]
-        cypher: "MATCH (n:CyWrite) DETACH DELETE n"
-      - only: [neo4j, sql]
-        cypher: "CREATE (:CyWrite {k: 'a'})-[:R]->(:CyWrite {k: 'b'}), (:CyWrite {k: 'c'})"
-      - note: "startNode() of a relationship, with it."
-        only: [neo4j, sql]
-        cypher: "MATCH (:CyWrite)-[r]->() DETACH DELETE startNode(r)"
-        rows: []
-      - only: [neo4j, sql]
-        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n.k) AS ks OPTIONAL MATCH (:CyWrite)-[r]->() WITH ks, count(r) AS rels RETURN [ks, rels]"
-        rows: [[["b", "c"], 0]]
-      - only: [neo4j, sql]
-        cypher: "MATCH (n:CyWrite) DETACH DELETE n"
-      - only: [neo4j, sql]
-        cypher: "CREATE (:CyWrite {k: 'a'})-[:R]->(:CyWrite {k: 'b'}), (:CyWrite {k: 'c'})"
-      - note: "endNode()."
-        only: [neo4j, sql]
-        cypher: "MATCH (:CyWrite)-[r]->() DETACH DELETE endNode(r)"
-        rows: []
-      - only: [neo4j, sql]
-        cypher: "MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n.k) AS ks OPTIONAL MATCH (:CyWrite)-[r]->() WITH ks, count(r) AS rels RETURN [ks, rels]"
-        rows: [[["a", "c"], 0]]
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) DETACH DELETE n"
       - only: [neo4j, sql]

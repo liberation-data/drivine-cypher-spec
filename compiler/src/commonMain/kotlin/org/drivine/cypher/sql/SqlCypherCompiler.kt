@@ -4734,12 +4734,13 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * Refuses [delete] where an item reads startNode() or endNode() and another item may delete a relationship. Neo4j reads
-         * the endpoint of a relationship an earlier item of the clause deleted as null, and before it otherwise, so `DETACH DELETE
-         * r, startNode(r)` keeps the node and `DETACH DELETE startNode(r), r` deletes it; which item takes the relationship first
-         * only the row may tell (`DETACH DELETE l[0], startNode(r)`). Beside items that hold only nodes ([onlyNodes]), no
-         * relationship is deleted before the endpoint is read, so it is read first, as [indexesHeldFirst] holds it
-         * (drivine-cypher-spec#758).
+         * Refuses [delete] where an item reads startNode() or endNode() and the clause is a `DETACH DELETE`, or another item may
+         * delete a relationship. Neo4j reads the endpoint of a relationship that an earlier item, or an earlier row, of the clause
+         * deleted as null, and before it otherwise: `DETACH DELETE r, startNode(r)` keeps the node and `DETACH DELETE startNode(r), r`
+         * deletes it, `DETACH DELETE b, startNode(r)` keeps it too, as b takes r with it, and over `(a)-[:R]->(b)-[:R]->(a)`, `MATCH
+         * ()-[r]->() DETACH DELETE startNode(r)` keeps one of a and b, as the first row takes both relationships. Which takes the
+         * relationship first only the rows' order may tell. A plain `DELETE` beside items that hold only nodes ([onlyNodes])
+         * deletes no relationship, so its endpoint is read first, as [indexesHeldFirst] holds it (drivine-cypher-spec#758).
          */
         private fun endpointsDeleted(delete: Clause.Delete, scope: Map<String, Value>) {
             fun readsEndpoint(expression: Expression): Boolean {
@@ -4748,7 +4749,7 @@ abstract class SqlCypherCompiler(
                 return reads
             }
             delete.expressions.forEachIndexed { i, expression ->
-                if (readsEndpoint(expression) && delete.expressions.filterIndexed { j, _ -> j != i }.any { !onlyNodes(it, scope) }) unsupported(ENDPOINT_DELETED)
+                if (readsEndpoint(expression) && (delete.detach || delete.expressions.filterIndexed { j, _ -> j != i }.any { !onlyNodes(it, scope) })) unsupported(ENDPOINT_DELETED)
             }
         }
 
@@ -5870,8 +5871,9 @@ abstract class SqlCypherCompiler(
          * (a [Value.Entities], which holds nothing else however it is made) `L`, and to a value so built what that value was built
          * as; a null written is [ANY_SHAPE]. A list or a map written of
          * values built alike, and `collect()` of one, are `L` or `M` before what they hold; an item of such a list, by any index but a text
-         * written, or a key's value of such a map, by `.k` or any key but a number written, is what is past that. Nothing else is: not a `CASE`, a function
-         * but `collect()`, a parameter, a property, a map projection, a slice, a `+` or a comprehension, though it may give a node,
+         * written, or a key's value of such a map, by `.k` or any key but a number written, is what is past that. A `CASE` of results
+         * built alike is what they are built as, and startNode() and endNode() of a relationship are `""`. Nothing else is: not a function
+         * but `collect()`, startNode() and endNode(), a parameter, a property, a map projection, a slice, a `+` or a comprehension, though it may give a node,
          * nor a list or a map of values built apart, as `[n, 1]` and `[n, [n]]` are, nor a map with a key `" node"` or
          * `" relationship"`, at which a node's or a relationship's identity is held.
          */
@@ -13572,8 +13574,8 @@ abstract class SqlCypherCompiler(
         /** What a `DELETE` of a value that calls rand() or randomUUID() is refused as: see `deleteValues`. */
         const val MADE_ANEW_DELETED = "A DELETE of a value that calls rand() or randomUUID()"
 
-        /** What a `DELETE` of startNode() or endNode() beside a value that may delete a relationship is refused as: see `endpointsDeleted`. */
-        const val ENDPOINT_DELETED = "A DELETE of startNode() or endNode() beside another value that may delete a relationship"
+        /** What a `DETACH DELETE` of startNode() or endNode(), or a `DELETE` of one beside a value that may delete a relationship, is refused as: see `endpointsDeleted`. */
+        const val ENDPOINT_DELETED = "A DETACH DELETE of startNode() or endNode(), or a DELETE of one beside another value that may delete a relationship,"
 
         /** What a null written is built as, as [Value.Json.entityShape] writes it: built alike with a value built as anything. */
         const val ANY_SHAPE = "*"
