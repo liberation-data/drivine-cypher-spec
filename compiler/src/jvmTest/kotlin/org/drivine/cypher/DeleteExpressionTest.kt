@@ -291,19 +291,44 @@ class DeleteExpressionTest {
     }
 
     @Test
-    fun `a CASE's condition, coalesce()'s test and startNode() that read the graph are worked out once for the row, before anything is deleted`() {
-        // Read again once the relationships were deleted, each took a's CASE or coalesce() branch too, or gave startNode() no node.
+    fun `a CASE's condition, coalesce()'s test, an index and startNode() that read the graph are worked out once for the row, before anything is deleted`() {
+        // Neo4j 2026.10.2's. Read again once the relationships were deleted, each took a's CASE or coalesce() branch too.
         for ((cypher, left) in listOf(
             "MATCH (a:U {k: 'a'})-[r]->() DETACH DELETE CASE WHEN COUNT { (a)-->() } > 0 THEN r ELSE a END" to "[\"a\", \"b\", \"c\"] [0]",
             "MATCH (a:U {k: 'a'})-[r]->() DELETE CASE WHEN type(r) = 'R' THEN r ELSE a END" to "[\"a\", \"b\", \"c\"] [0]",
             "MATCH (a:U {k: 'a'})-[r]->() DELETE CASE type(r) WHEN 'R' THEN r ELSE a END" to "[\"a\", \"b\", \"c\"] [0]",
             "MATCH (a:U {k: 'a'})-[r]->() DETACH DELETE coalesce(r, a)" to "[\"a\", \"b\", \"c\"] [0]",
-            "MATCH ()-[r]->() DETACH DELETE r, startNode(r)" to "[\"b\", \"c\"] [0]",
-            "MATCH ()-[r]->() DETACH DELETE startNode(r), r" to "[\"b\", \"c\"] [0]",
-            "MATCH ()-[r]->() DELETE r, endNode(r)" to "[\"a\", \"c\"] [0]",
-            "MATCH (a:U {k: 'a'})-[r]->(b) DETACH DELETE r, coalesce(startNode(r), b)" to "[\"b\", \"c\"] [0]",
-            "MATCH ()-[r]->() FOREACH (x IN [1] | DETACH DELETE startNode(r), r)" to "[\"b\", \"c\"] [0]",
+            // Neo4j 2026.10.2's: a graph read and an index see the graph as it was before the DELETE, whatever the items' order.
+            "MATCH (a:U {k: 'a'})-[r]->(b) DETACH DELETE r, CASE WHEN type(r) = 'R' THEN a ELSE b END" to "[\"b\", \"c\"] [0]",
+            "MATCH (a:U {k: 'a'})-[r]->(b) DETACH DELETE r, CASE WHEN COUNT { (a)-->() } > 0 THEN a ELSE b END" to "[\"b\", \"c\"] [0]",
+            "MATCH (a:U {k: 'a'})-[r]->(b) DETACH DELETE CASE WHEN COUNT { (a)-->() } > 0 THEN a ELSE b END, r" to "[\"b\", \"c\"] [0]",
+            "MATCH (a:U {k: 'a'})-[r]->(b) WITH a, r, [a, b] AS l DETACH DELETE r, l[COUNT { (a)-->() }]" to "[\"a\", \"c\"] [0]",
+            "MATCH (a:U {k: 'a'})-[r]->(b) WITH a, r, [a, b] AS l DETACH DELETE l[COUNT { (a)-->() }], r" to "[\"a\", \"c\"] [0]",
+            // An endpoint alone, or beside nodes alone, is read before anything is deleted, and an endpoint read in a WITH is a node.
+            "MATCH (a:U {k: 'a'})-[r]->(b) DETACH DELETE coalesce(startNode(r), b)" to "[\"b\", \"c\"] [0]",
+            "MATCH ()-[r]->(b) DETACH DELETE startNode(r), b" to "[\"c\"] [0]",
+            "MATCH ()-[r]->() WITH r, [startNode(r)] AS l DETACH DELETE r, l[0]" to "[\"b\", \"c\"] [0]",
         )) assertEquals("[] leaving $left", deletingAbc(cypher), cypher)
+    }
+
+    @Test
+    fun `startNode() or endNode() beside another value that may delete a relationship is refused`() {
+        // Neo4j reads the endpoint of a relationship an earlier item deleted as null, and before otherwise: `r, startNode(r)` keeps
+        // the node, `startNode(r), r` deletes it, and which item takes r first only the row may tell, as in `l[0], startNode(r)`.
+        for (cypher in listOf(
+            "MATCH ()-[r]->() DETACH DELETE r, startNode(r)",
+            "MATCH ()-[r]->() DETACH DELETE startNode(r), r",
+            "MATCH ()-[r]->() DELETE r, endNode(r)",
+            "MATCH ()-[r]->() WITH r, [r] AS l DETACH DELETE l[0], startNode(r)",
+            "MATCH (a)-[r]->(b) DETACH DELETE r, coalesce(startNode(r), b)",
+            "MATCH (a)-[r]->(b) WITH a, r, {k: a} AS m DETACH DELETE m.k, CASE WHEN true THEN endNode(r) END, r",
+            "MATCH ()-[r]->() FOREACH (x IN [1] | DETACH DELETE startNode(r), r)",
+        )) for (compiler in compilers) {
+            assertEquals(
+                "A DELETE of startNode() or endNode() beside another value that may delete a relationship is Cypher, and is not compiled to SQL yet.",
+                assertThrows<CompilerException> { compiler.compile(cypher) }.message, "${compiler::class.simpleName}: $cypher",
+            )
+        }
     }
 
     @Test
