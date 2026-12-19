@@ -163,6 +163,11 @@ class SqliteSumPastLongTest {
             assertEquals("[1.0]", sum("later"))
             // The integers kept pass a long's range: the double nearest their total, where SQLite's own sum failed.
             assertEquals("[9.2233720368547758e+18]", sum("past"))
+            // In groups, each group's values kept tell its kind.
+            assertEquals(
+                listOf(listOf("first", java.math.BigInteger.ONE), listOf("later", 1.0), listOf("past", 9.223372036854775807e18)),
+                store.values("MATCH (n:P) RETURN n.g, sum(DISTINCT n.v) ORDER BY n.g"),
+            )
             assertEquals("[1]", store.run("UNWIND [1, 1.0] AS x RETURN sum(DISTINCT x)"))
             assertEquals("[1.0]", store.run("UNWIND [1.0, 1] AS x RETURN sum(DISTINCT x)"))
             assertEquals("[3.5]", store.run("UNWIND [1, 1.0, 2.5] AS x RETURN sum(DISTINCT x)"))
