@@ -39,7 +39,7 @@ class IntegerSumPastLongTest {
     }
 
     @Test
-    fun `on Postgres an integer sum past a long's range is the double of the exact sum, and SQLite's sum fails past the range as it did`() {
+    fun `on Postgres an integer sum past a long's range is the double of the exact sum, and SQLite's is too, worked out by halves`() {
         // #793: both sums bound once, the exact one and the doubles'; a float's written through float8's text, and integers past a
         // long's range the double of their exact sum.
         val postgres = PostgresCypherCompiler("g").compile("UNWIND [1, 2] AS x RETURN sum(x)").sql
@@ -54,7 +54,8 @@ class IntegerSumPastLongTest {
             postgres,
         )
         val sqlite = SqliteCypherCompiler("g").compile("UNWIND [1, 2] AS x RETURN sum(x)").sql
+        // drivine-cypher-spec#843: SQLite's own sum() of integers failed past the range; see SqliteSumPastLongTest.
         assertFalse(sqlite.contains("NOT BETWEEN"), sqlite)
-        assertTrue(sqlite.contains("COALESCE(sum("), sqlite)
+        assertTrue(sqlite.contains(" >> 32) + (sum("), sqlite)
     }
 }
