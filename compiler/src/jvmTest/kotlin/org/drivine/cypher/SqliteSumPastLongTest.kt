@@ -167,6 +167,10 @@ class SqliteSumPastLongTest {
             // One that reads none is the same on each row: summed once.
             assertEquals(listOf(java.math.BigInteger.valueOf(3 * third)), store.values("UNWIND [1, 2, 3] AS i RETURN sum(DISTINCT COUNT { MATCH (m:Q) } * $third)"))
         }
+        // Postgres's sum of one is right inline, of the query's own group, and is written as it was: no subquery of its own.
+        val postgres = org.drivine.cypher.sql.PostgresCypherCompiler("g").compile("UNWIND [1, 2, 3] AS i RETURN sum(DISTINCT COUNT { MATCH (m:Q) WHERE m.v <= i })").sql
+        assertFalse(" AS s, sum(" in postgres, postgres)
+        assertTrue(" AS s, sum(" in org.drivine.cypher.sql.PostgresCypherCompiler("g").compile("UNWIND [1, 2, 3] AS i RETURN sum(DISTINCT i)").sql)
     }
 
     @Test

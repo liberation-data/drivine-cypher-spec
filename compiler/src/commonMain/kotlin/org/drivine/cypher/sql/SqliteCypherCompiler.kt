@@ -512,6 +512,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         return scalar(if (!floats) integers else "CASE WHEN $float THEN total($distinct$number) ELSE $integers END")
     }
 
+    override val sumRowsOfSubqueries = true
+
     /** NaN where [sum] is. */
     override fun avg(json: String, distinct: String) = nanOfGroup(json, super.avg(json, distinct))
 

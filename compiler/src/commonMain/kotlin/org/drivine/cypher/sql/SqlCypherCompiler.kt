@@ -303,6 +303,13 @@ abstract class SqlCypherCompiler(
      */
     protected open fun deletedIds(query: String): String = planned(query)
 
+    /**
+     * Whether [sum]'s `rows` counts a variable of the query that a subquery of the value reads, `COUNT { … }` of a row's: so
+     * SQLite's `sum(DISTINCT …)` of one is of each row's value, not a constant's. Postgres's of one is right either way, and
+     * is written as before (drivine-cypher-spec#843).
+     */
+    protected open val sumRowsOfSubqueries = false
+
     /** Whether the store aggregates a `CASE` whose result holds a subquery: see `casesFirst`. */
     protected open val aggregatesCaseSubqueries = true
 
@@ -2217,8 +2224,8 @@ abstract class SqlCypherCompiler(
     /**
      * `sum` of the JSON values [json] of a group, [distinct] each once where it is `DISTINCT `: 0 where there are none.
      * A store whose numbers keep whether they are floats sums them as they are: a float where any is one, as in Cypher.
-     * [rows] where [json] reads a variable of the query, itself or in a subquery, so a value of each row: else it is a
-     * constant, a parameter or one worked out of them. [kind], [Value.Known.INTEGER] or [Value.Known.FLOAT], where the statement makes each value of that
+     * [rows] where [json] reads a variable of the query, so a value of each row, and on a store that [sumRowsOfSubqueries],
+     * where a subquery of it reads one: else it is a constant, a parameter or one worked out of them. [kind], [Value.Known.INTEGER] or [Value.Known.FLOAT], where the statement makes each value of that
      * kind or null: else it is left open.
      */
     protected open fun sum(json: String, distinct: String, rows: Boolean = true, kind: Value.Known? = null) = scalar("COALESCE(sum($distinct${number(json)}), 0)")
@@ -12341,7 +12348,8 @@ abstract class SqlCypherCompiler(
                     val value = json(raw)
                     val items = comparable(value)
                     // A subquery that reads a variable of the query, `COUNT { … }` of a row's, gives a value of each row too.
-                    val rows = (variablesReadIn(written) + subqueriesIn(written).flatMap { VariableKinds.namedIn(it.query, scoped = true) }).any { it in scope }
+                    val rows = variablesReadIn(written).any { it in scope } ||
+                        sumRowsOfSubqueries && subqueriesIn(written).any { q -> VariableKinds.namedIn(q.query, scoped = true).any { it in scope } }
                     val aggregate = if (name == "sum") sum(items, distinct, rows, numberKind(value, written, scope)) else avg(items, distinct)
                     Value.Json(if (summedNumber(value, written, scope)) aggregate else ofNumbers(items, aggregate))
                 }
