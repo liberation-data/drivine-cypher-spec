@@ -218,9 +218,9 @@ class PostgresPastRangeTest {
 
     @Test
     @Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    fun `names and keys each read from the two before them are read no more than NO_NUMBER_STEPS times, and taken then for numbers`() {
-        // Each read along every path, as `m39` is through `m38` and `m37`, the reads double at each step; past NO_NUMBER_STEPS each
-        // name or key left is taken for a number, which is refused beside a value made anew and named so, never let through (#840).
+    fun `names and keys each read from the two before them are each read once, however many paths reach them`() {
+        // Read along every path, as `m39` is through `m38` and `m37`, the reads doubled at each step, so #840 took each name or key
+        // past 10,000 reads for a number; each is now worked out once (#847). Numbers are refused beside a value made anew still.
         fun earlier(i: Int, name: String) = (0 until i).joinToString { "$name$it" }
         val keys = (2..40).joinToString(" ") { "WITH ${earlier(it, "m")}, {a: m${it - 1}.a + m${it - 2}.a} AS m$it" }
         val names = (2..40).joinToString(" ") { "WITH ${earlier(it, "a")}, a${it - 1} + a${it - 2} AS a$it" }
@@ -229,22 +229,63 @@ class PostgresPastRangeTest {
             "MATCH (n) WITH n.a AS a0, n.b AS a1 $names RETURN a40 * 10 / 10, rand()",
         ).forEach { cypher ->
             val refused = assertFailsWith<CompilerException>(cypher) { compiled(cypher) }
-            assertTrue(refused.message!!.startsWith("A statement that makes a value anew"), "$cypher: ${refused.message}")
+            assertTrue(refused.message!!.startsWith("A statement that makes a value anew") && refused.message!!.endsWith("(liberation-data/drivine-cypher-spec#809)."), "$cypher: ${refused.message}")
         }
-        // Said of that statement only: a compiler reused for the next statement, refused as plainly, doesn't say so of it.
-        val compiler = PostgresCypherCompiler("g")
-        val untold = assertFailsWith<CompilerException> { compiler.compile("MATCH (n) WITH {a: n.a} AS m0, {a: n.b} AS m1 $keys RETURN m40.a * 10 / 10, rand()", emptyMap()) }
-        assertTrue(untold.message!!.contains("too often to tell which hold only lists or texts"), untold.message)
-        val told = assertFailsWith<CompilerException> { compiler.compile("UNWIND [1e308] AS x RETURN x * 10 / 10, rand()", emptyMap()) }
-        assertTrue(told.message!!.startsWith("A statement that makes a value anew") && "too often" !in told.message!!, told.message)
-        // Lists each chosen from the two before them, by a CASE that must read both, are read within it, and compile: so does a
-        // short statement past which no realistic one goes.
+        // Lists so added, which #840 took for numbers past its cap and refused, and lists each chosen from the two before them by
+        // a CASE that reads both, compile.
         val lists = (2..40).joinToString(" ") { "WITH ${earlier(it, "a")}, CASE WHEN rand() < 0.5 THEN a${it - 1} ELSE a${it - 2} END + $it AS a$it" }
         val maps = (2..40).joinToString(" ") { "WITH ${earlier(it, "m")}, {a: CASE WHEN rand() < 0.5 THEN m${it - 1}.a ELSE m${it - 2}.a END} AS m$it" }
+        val sums = (2..40).joinToString(" ") { "WITH ${earlier(it, "a")}, a${it - 1} + a${it - 2} AS a$it" }
+        val keySums = (2..40).joinToString(" ") { "WITH ${earlier(it, "m")}, {a: m${it - 1}.a + m${it - 2}.a} AS m$it" }
         listOf(
             "WITH [1, 2] AS a0, ['x'] AS a1 $lists RETURN a40, rand()",
             "WITH {a: [1]} AS m0, {a: ['x']} AS m1 $maps RETURN m40.a + 1, rand()",
+            "WITH [1, 2] AS a0, ['x'] AS a1 $sums RETURN (a40 + rand()) * 10 / 10",
+            "WITH {a: [1]} AS m0, {a: ['x']} AS m1 $keySums RETURN (m40.a + rand()) * 10 / 10",
         ).forEach { cypher -> assertFalse(compiled(cypher).nonFinite, cypher) }
+    }
+
+    @Test
+    fun `a name or a key read round through another is no number where each value it is given elsewhere is none`() {
+        // `x` is given a list, and `y`, which is given only `x`: so neither is ever a number. #840 read `y` through `x` along the
+        // path from `x`, found `x` given only by a name being read, and took both for numbers; each is worked out for all its
+        // values now (#847). So is a key read round through its own map, as `m.a` is.
+        listOf(
+            "WITH [1.5] AS x WITH x AS y WITH y AS x RETURN (x + rand()) * 10 / 10",
+            "WITH {a: [1.5]} AS m WITH {a: m.a} AS m RETURN (m.a + rand()) * 10 / 10",
+            // And a key of a name bound to another name, as `m.a` is `m0.a` after `WITH m0 AS m`, and after `WITH m0` carries it.
+            "WITH {a: [1.5]} AS m0 WITH m0 AS m RETURN (m.a + rand()) * 10 / 10",
+            "WITH {a: [1.5]} AS m0 WITH m0, 1 AS i WITH m0, i RETURN (m0.a + rand()) * 10 / 10",
+        ).forEach { cypher -> assertFalse(compiled(cypher).nonFinite, cypher) }
+        // Given a number anywhere round, each is one still.
+        listOf(
+            "WITH 1e308 AS x WITH x AS y WITH y AS x RETURN (x + rand()) * 10 / 10",
+            "WITH {a: 1e308} AS m WITH {a: m.a} AS m RETURN (m.a + rand()) * 10 / 10",
+            "WITH 1e308 AS z WITH [1.5] AS x, z WITH x AS y, z WITH z AS x RETURN (x + rand()) * 10 / 10",
+            // A key of a name bound to another name is that name's key, a number here.
+            "WITH {a: 1e308} AS m0 WITH m0 AS m WITH m, {a: m.a} AS n RETURN (n.a + rand()) * 10 / 10",
+        ).forEach { cypher ->
+            val refused = assertFailsWith<CompilerException>(cypher) { compiled(cypher) }
+            assertTrue(refused.message!!.startsWith("A statement that makes a value anew") && refused.message!!.endsWith("(liberation-data/drivine-cypher-spec#809)."), "$cypher: ${refused.message}")
+        }
+    }
+
+    @Test
+    fun `an item of a pattern's name is no item of a list another query of a UNION binds the name to`() {
+        // `n['a']` is a node's property, a number it may be, though the other query binds `n` to a list of texts (#847).
+        val cypher = "MATCH (n) RETURN n['a'] * 10 / 10 AS v, rand() AS r UNION WITH [['x']] AS n RETURN n AS v, 1 AS r"
+        val refused = assertFailsWith<CompilerException>(cypher) { compiled(cypher) }
+        assertTrue(refused.message!!.startsWith("A statement that makes a value anew") && refused.message!!.endsWith("(liberation-data/drivine-cypher-spec#809)."), "$cypher: ${refused.message}")
+    }
+
+    @Test
+    @Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `the items of a name bound twice at each of many steps are read once`() {
+        // Each query of the UNION binds `x40` to `x39`, and so on: read through both bindings at each step, `x0` was read 2^40
+        // times over (#847).
+        val chain = (1..40).joinToString(" ") { "WITH x${it - 1} AS x$it" }
+        val cypher = "WITH [randomUUID()] AS x0 $chain RETURN (x40[0] + 1) * 10 / 10 AS v UNION WITH ['a'] AS x0 $chain RETURN (x40[0] + 1) * 10 / 10 AS v"
+        assertFalse(compiled(cypher).nonFinite, cypher)
     }
 
     @Test
