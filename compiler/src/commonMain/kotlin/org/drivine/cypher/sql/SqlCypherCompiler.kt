@@ -396,12 +396,13 @@ abstract class SqlCypherCompiler(
     private var chainFenceIds = 0
 
     /**
-     * Whether the statement's text, its literals, names and parameters among it, holds none of [chainMarks]' text, so that each
-     * mark [chainsFenced] finds is one the compiler wrote: a string `'/*chain1{*/'` was cut where it was taken for one. A
-     * statement that holds one is marked nowhere, and compiled as before. Made anew for each statement, and read only where a
-     * query would be marked.
+     * The word in [chainMarks], which the statement's text, its literals, names and parameters among it, holds as the start of
+     * no mark, so that each mark [chainsFenced] finds is one the compiler wrote: a string `'/*chain1{*/'` was cut where it was
+     * taken for one. `chain`, or where the text holds a mark's start with it, `chain1_`, `chain2_` and on, the first it holds
+     * none with: every statement is still marked, and its SQL, the marks taken out, is the same whichever word they hold. Made
+     * anew for each statement, and worked out only where a query is marked.
      */
-    private var chainsMarkable = lazyOf(true)
+    private var chainMarkWord = lazyOf("chain")
 
     /**
      * The query of a `WITH`, [query], kept apart from the query that reads it, where that query reads a value it works out of
@@ -422,7 +423,7 @@ abstract class SqlCypherCompiler(
             val (open, close) = chainMarks(id)
             val copies = Regex(Regex.escape(open)).findAll(text).count()
             if (copies == 0) continue
-            val keep = fence.second.any { column -> Regex(Regex.escape(column) + "(?![A-Za-z0-9_])").findAll(text).count() > copies }
+            val keep = fence.second.any { column -> Regex("\\b" + Regex.escape(column) + "(?![A-Za-z0-9_])").findAll(text).count() > copies }
             text = Regex(Regex.escape(open) + "([\\s\\S]*?)" + Regex.escape(close)).replace(text) { match ->
                 val inner = match.groupValues[1]
                 if (keep) chainFenced(inner) else inner
@@ -433,7 +434,7 @@ abstract class SqlCypherCompiler(
     }
 
     /** The marks around the text of the query [chainFences] numbers [id]. */
-    private fun chainMarks(id: Int) = "/*chain$id{*/" to "/*}chain$id*/"
+    private fun chainMarks(id: Int) = chainMarkWord.value.let { word -> "/*$word$id{*/" to "/*}$word$id*/" }
 
     /**
      * The SQL of each value the statement works out by temporal arithmetic inline, where [marksInlineTemporalArithmetic]: each
@@ -648,7 +649,10 @@ abstract class SqlCypherCompiler(
         costlyValues.clear()
         chainDepths.clear()
         chainFences.clear()
-        chainsMarkable = lazy { "$query $parameters".let { text -> "/*chain" !in text && "/*}chain" !in text } }
+        chainMarkWord = lazy {
+            val text = "$graphName $query $parameters"
+            generateSequence(0) { it + 1 }.map { k -> if (k == 0) "chain" else "chain${k}_" }.first { word -> "/*$word" !in text && "/*}$word" !in text }
+        }
         compiledToSee = 0
         // The warnings are the statement's own: a compiler reused after one that warned carried its warning on, where a fresh
         // compiler gives only this statement's (drivine-cypher-spec#540). A fragment adds none, and surfaces none.
@@ -3472,7 +3476,7 @@ abstract class SqlCypherCompiler(
                 chainDepths[column] = d
                 if (d >= 2) deep += column
             }
-            val marked = deep.isNotEmpty() && kept == sql && !anew && !((apart || passesPath) && calledKeepsApart) && chainsMarkable.value
+            val marked = deep.isNotEmpty() && kept == sql && !anew && !((apart || passesPath) && calledKeepsApart)
             val text = if (!marked) body else {
                 val id = ++chainFenceIds
                 chainFences[id] = name to deep

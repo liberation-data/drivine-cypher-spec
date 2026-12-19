@@ -61,6 +61,9 @@ class ChainFenceTest {
         return SqliteHost.connection().use { c -> c.createStatement().use { s -> s.executeQuery(sql).use { r -> buildList { while (r.next()) add(r.getString(1)) } } } }
     }
 
+    /** What each store's SQL holds where a query of it is kept apart ([org.drivine.cypher.sql.SqlCypherCompiler.chainFenced]). */
+    private val fences = mapOf("PostgresCypherCompiler" to ") kept OFFSET 0", "OracleCypherCompiler" to "NO_MERGE */ * FROM (", "SqliteCypherCompiler" to "once AS MATERIALIZED")
+
     private fun compilers() = listOf(PostgresCypherCompiler("g", null, listTextStored = true), OracleCypherCompiler("g"), SqliteCypherCompiler("g"))
 
     @Test
@@ -69,6 +72,35 @@ class ChainFenceTest {
         val cypher = "WITH rand() > 2 AS x, 0 AS a0, 1 AS a1, '$text' AS s" + steps(5, "s, ") + " RETURN a5 AS v, s"
         compilers().forEach { compiler -> assertTrue("'\"$text\"'" in compiler.compile(cypher).sql, compiler::class.simpleName) }
         assertEquals(listOf("[9,\"$text\"]"), sqliteRows(cypher))
+    }
+
+    @Test
+    fun `a chain of six steps beside a string or a parameter that holds a chain's marks is still kept apart on every store`() {
+        val text = "/*chain1{*/q/*}chain1*/ /*chain1_1{*/ /*}chain2_"
+        val cypher = "WITH rand() > 2 AS x, 0 AS a0, 1 AS a1, '$text' AS s" + steps(6, "s, ") + " RETURN a6 AS v, s"
+        compilers().forEach { compiler ->
+            val name = compiler::class.simpleName!!
+            val plain = compiler.compile(chain(6)).sql
+            listOf(compiler.compile(cypher).sql, compiler.compile(chain(6), mapOf("unread" to text)).sql).forEach { sql ->
+                assertTrue(fences.getValue(name) in sql, "$name\n$sql")
+                assertFalse("/*chain3_" in sql || "/*}chain3_" in sql, "$name\n$sql")
+            }
+            assertTrue("'\"$text\"'" in compiler.compile(cypher).sql, name)
+            // The marks' word changes nothing in the SQL once they are taken out.
+            assertEquals(plain, compiler.compile(chain(6), mapOf("unread" to text)).sql, name)
+        }
+        assertEquals(listOf("[12,\"$text\"]"), sqliteRows(cypher))
+    }
+
+    @Test
+    fun `a column read is counted only where no word goes on before it`() {
+        // A column `w5.c1` inside a string `'xw5.c1'` is no second read of it.
+        val reads = (1..9).joinToString(" ") { "xw$it.c1" }
+        val cypher = "UNWIND [1, 2] AS i WITH i + 1 AS a WITH a + 1 AS b WITH b RETURN b, '$reads' AS s"
+        compilers().forEach { compiler ->
+            val sql = compiler.compile(cypher).sql
+            assertFalse(fences.getValue(compiler::class.simpleName!!) in sql, sql)
+        }
     }
 
     @Test
@@ -97,15 +129,11 @@ class ChainFenceTest {
     }
 
     @Test
-    fun `a step two deep whose column the next reads once is merged in as before, its SQL as a statement marked nowhere gives it`() {
-        // A statement whose text holds a mark's text is marked nowhere: its SQL is what the compiler wrote before marks.
-        val unmarked = mapOf("unread" to "/*chain")
+    fun `a step two deep whose column the next reads once is merged in as before`() {
         val once = "UNWIND [1, 2] AS i WITH i + 1 AS a WITH a + 1 AS b WITH b RETURN b"
         compilers().forEach { compiler ->
             val sql = compiler.compile(once).sql
-            assertFalse("/*chain" in sql, sql)
-            assertEquals(compiler.compile(once, unmarked).sql, sql, compiler::class.simpleName)
-            assertTrue(compiler.compile(chain(6)).sql != compiler.compile(chain(6), unmarked).sql, compiler::class.simpleName)
+            assertFalse("/*chain" in sql || fences.getValue(compiler::class.simpleName!!) in sql, sql)
         }
         assertEquals(listOf("3", "4"), sqliteRows(once))
     }
