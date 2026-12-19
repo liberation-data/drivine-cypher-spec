@@ -8,7 +8,11 @@ import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.drivine.cypher.sql.Temporal
+import org.drivine.schema.SimilarityFunction
+import org.drivine.schema.VectorIndexSpec
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -141,6 +145,31 @@ class PostgresPastRangeTest {
     }
 
     @Test
+    fun `a list added to beside a value made anew is no float, so the TCK's quantifier invariants compile`() {
+        // Quantifier9-12 join a list chosen by rand() to an item, `CASE … THEN reverse(list) ELSE list END + x`, which was taken
+        // for a sum of two floats past a double's range and refused; a name bound only to lists, reverse(), tail(), a CASE or
+        // coalesce() of lists, null, and a key of a written map that holds a list are no number (#840).
+        listOf(
+            """WITH [1, null, true, 4.5, 'abc', false, '', [234, false], {a: null, b: true, c: 15.2}, {}, [], [null], [[{b: [null]}]]] AS inputList
+               UNWIND inputList AS x
+               WITH inputList, x, [y IN inputList WHERE rand() > 0.5 | y] AS list
+               WITH inputList, CASE WHEN rand() < 0.5 THEN reverse(list) ELSE list END + x AS list
+               WITH list WHERE size(list) > 0
+               WITH none(x IN list WHERE false) AS result, count(*) AS cnt
+               RETURN result""",
+            """UNWIND [{list: [2], fixed: true}, {list: [1, 2, 3], fixed: false}] AS input
+               WITH CASE WHEN input.fixed THEN input.list ELSE null END AS fixedList, CASE WHEN NOT input.fixed THEN input.list ELSE [1] END AS inputList
+               UNWIND inputList AS x
+               WITH fixedList, inputList, x, [y IN inputList WHERE rand() > 0.5 | y] AS list
+               WITH fixedList, inputList, CASE WHEN rand() < 0.5 THEN reverse(list) ELSE list END + x AS list
+               WITH coalesce(fixedList, list) AS list
+               WITH none(x IN list WHERE x % 2 = 0) = (size([x IN list WHERE x % 2 = 0 | x]) = 0) AS result, count(*) AS cnt
+               RETURN result""",
+            "WITH [1.5] AS l, rand() AS r RETURN tail(l) + r, r",
+        ).forEach { cypher -> assertFalse(compiled(cypher).nonFinite, cypher) }
+    }
+
+    @Test
     fun `a statement that makes a value anew and reads a float past a double's range again is refused on Postgres, after any other refusal`() {
         // Read as Java reads it, the value made anew would be made twice or once for the statement; kept exact, 1e309 and 1.5e309
         // sort as two values where Neo4j's two infinities are one. So it is refused, not compiled to give either.
@@ -150,6 +179,18 @@ class PostgresPastRangeTest {
             "UNWIND [1e308, 1.5e308] AS x RETURN DISTINCT x * 10, rand() < 2",
             "UNWIND [1e308] AS x RETURN x * rand() * 10 / 10",
             "MATCH (n) RETURN rand() * n.a * 10 > 1e308",
+            // A number among the values a CASE, coalesce() or a written map's key may give is one still (#840).
+            "UNWIND [1e308] AS x RETURN CASE WHEN rand() < 0.5 THEN x ELSE 'a' END * 10 / 10",
+            "UNWIND [1e308] AS x RETURN coalesce(null, x) * 10 / 10, rand()",
+            "UNWIND [{v: 1e308, l: [1]}] AS m RETURN m.v * 10 / 10, rand()",
+            "UNWIND [1e308] AS x WITH x AS l WITH reverse([l]) AS r, l RETURN l * 10 / 10, rand()",
+            "UNWIND [1e308] AS x RETURN CASE WHEN rand() < 0.5 THEN x END * 10 / 10", "WITH 1e308 AS x WITH x + 1 AS x RETURN x * 10 / 10, rand()",
+            // A key a map written gives twice, a number one of the times, whichever is kept.
+            "UNWIND [1e308] AS x WITH {a: [1], a: x} AS m RETURN m.a * 10 / 10, rand()", "UNWIND [1e308] AS x WITH {a: x, a: [1]} AS m RETURN m.a * 10 / 10, rand()",
+            // A key read again through its own map, which is read no further round.
+            "UNWIND [1e308] AS x WITH {a: x} AS m WITH {a: m.a} AS m RETURN m.a * 10 / 10, rand()",
+            // A node's property, though another query of the UNION binds the name to a map written whose key holds a list.
+            "MATCH (n) RETURN n.a * 10 / 10 AS v, rand() AS r UNION WITH {a: [1]} AS n RETURN n.a AS v, 1 AS r",
             "RETURN reduce(s = 0.5, x IN range(1, 200) | s + CASE WHEN rand() < 0.5 THEN 1.5 ELSE 0.5 END)",
         ).forEach { cypher ->
             val refused = assertFailsWith<Exception>(cypher) { compiled(cypher) }
@@ -161,6 +202,68 @@ class PostgresPastRangeTest {
         // Another refusal is named first.
         val other = assertFailsWith<Exception> { compiled("MATCH (n) WITH n LIMIT toInteger(rand() * n.count) RETURN n") }
         assertFalse(other.message!!.startsWith("A statement that makes a value anew"), other.message)
+    }
+
+    @Test
+    @Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `a name or a key read twice at each of many steps is read once, beside a value made anew`() {
+        // Read again for each time it is named, `a39` was read 2^40 times over (#840).
+        val names = (1..40).joinToString(" ") { "WITH a${it - 1} + a${it - 1} AS a$it" }
+        val keys = (1..40).joinToString(" ") { "WITH {a: m${it - 1}.a + m${it - 1}.a} AS m$it" }
+        listOf("MATCH (n) WITH n.a AS a0 $names RETURN a40 * 10 / 10, rand()", "WITH {a: 1.5} AS m0 $keys RETURN m40.a * 10 / 10, rand()").forEach { cypher ->
+            val refused = assertFailsWith<CompilerException>(cypher) { compiled(cypher) }
+            assertTrue(refused.message!!.startsWith("A statement that makes a value anew"), "$cypher: ${refused.message}")
+        }
+    }
+
+    @Test
+    @Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `names and keys each read from the two before them are read no more than NO_NUMBER_STEPS times, and taken then for numbers`() {
+        // Each read along every path, as `m39` is through `m38` and `m37`, the reads double at each step; past NO_NUMBER_STEPS each
+        // name or key left is taken for a number, which is refused beside a value made anew and named so, never let through (#840).
+        fun earlier(i: Int, name: String) = (0 until i).joinToString { "$name$it" }
+        val keys = (2..40).joinToString(" ") { "WITH ${earlier(it, "m")}, {a: m${it - 1}.a + m${it - 2}.a} AS m$it" }
+        val names = (2..40).joinToString(" ") { "WITH ${earlier(it, "a")}, a${it - 1} + a${it - 2} AS a$it" }
+        listOf(
+            "MATCH (n) WITH {a: n.a} AS m0, {a: n.b} AS m1 $keys RETURN m40.a * 10 / 10, rand()",
+            "MATCH (n) WITH n.a AS a0, n.b AS a1 $names RETURN a40 * 10 / 10, rand()",
+        ).forEach { cypher ->
+            val refused = assertFailsWith<CompilerException>(cypher) { compiled(cypher) }
+            assertTrue(refused.message!!.startsWith("A statement that makes a value anew"), "$cypher: ${refused.message}")
+        }
+        // Said of that statement only: a compiler reused for the next statement, refused as plainly, doesn't say so of it.
+        val compiler = PostgresCypherCompiler("g")
+        val untold = assertFailsWith<CompilerException> { compiler.compile("MATCH (n) WITH {a: n.a} AS m0, {a: n.b} AS m1 $keys RETURN m40.a * 10 / 10, rand()", emptyMap()) }
+        assertTrue(untold.message!!.contains("too often to tell which hold only lists or texts"), untold.message)
+        val told = assertFailsWith<CompilerException> { compiler.compile("UNWIND [1e308] AS x RETURN x * 10 / 10, rand()", emptyMap()) }
+        assertTrue(told.message!!.startsWith("A statement that makes a value anew") && "too often" !in told.message!!, told.message)
+        // Lists each chosen from the two before them, by a CASE that must read both, are read within it, and compile: so does a
+        // short statement past which no realistic one goes.
+        val lists = (2..40).joinToString(" ") { "WITH ${earlier(it, "a")}, CASE WHEN rand() < 0.5 THEN a${it - 1} ELSE a${it - 2} END + $it AS a$it" }
+        val maps = (2..40).joinToString(" ") { "WITH ${earlier(it, "m")}, {a: CASE WHEN rand() < 0.5 THEN m${it - 1}.a ELSE m${it - 2}.a END} AS m$it" }
+        listOf(
+            "WITH [1, 2] AS a0, ['x'] AS a1 $lists RETURN a40, rand()",
+            "WITH {a: [1]} AS m0, {a: ['x']} AS m1 $maps RETURN m40.a + 1, rand()",
+        ).forEach { cypher -> assertFalse(compiled(cypher).nonFinite, cypher) }
+    }
+
+    @Test
+    fun `a name only a search binds is no list, though a WITH binds it to itself again or another query of a UNION to a list`() {
+        // The check reads no value of a name a search's YIELD binds; `WITH score AS score` binds it only to itself, which is
+        // no sign of a list or a text, nor is a list or a map another query of the UNION binds the name to, nor a CASE or a
+        // coalesce() that gives the score itself (#840).
+        val compiler = PostgresCypherCompiler("g").apply { vectorIndexes = listOf(VectorIndexSpec("Chunk", "embedding", 3, SimilarityFunction.COSINE, name = "chunk_cos")) }
+        listOf(
+            "CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score WITH score AS score RETURN score * 1e308 * 10, rand()",
+            "CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score WITH score AS s WITH s AS score RETURN score * 1e308 * 10, rand()",
+            "CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score RETURN score * 1e308 * 10 AS v, rand() AS r UNION WITH [1] AS score RETURN score AS v, 1 AS r",
+            "CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score RETURN node.a * 10 / 10 AS v, rand() AS r UNION WITH {a: [1]} AS node RETURN node.a AS v, 1 AS r",
+            "CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score WITH CASE WHEN rand() < 0.5 THEN score ELSE [1] END AS score RETURN score * 1e308 * 10",
+            "CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score WITH coalesce(score, [1]) AS score RETURN score * 1e308 * 10, rand()",
+        ).forEach { cypher ->
+            val refused = assertFailsWith<CompilerException>(cypher) { compiler.compile(cypher, emptyMap()) }
+            assertTrue(refused.message!!.startsWith("A statement that makes a value anew"), "$cypher: ${refused.message}")
+        }
     }
 
     @Test

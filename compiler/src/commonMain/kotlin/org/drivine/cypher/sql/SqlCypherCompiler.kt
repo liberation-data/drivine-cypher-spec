@@ -743,7 +743,7 @@ abstract class SqlCypherCompiler(
         // other refusal is named first (#809).
         val inaccessible = kinds.check(query) ?: return checked(query, parameters).also {
             kinds.deferred?.let { throw it }
-            if (pastRangeAnew) throw CompilerException(PAST_RANGE_ANEW)
+            if (pastRangeAnew) throw CompilerException(if (pastRangeUntold) PAST_RANGE_ANEW + PAST_RANGE_UNTOLD else PAST_RANGE_ANEW)
         }
         // One a CALL's brackets name that the projection that groups it can't read is refused after a variable not defined
         // anywhere, as Neo4j refuses them (its 42N62 before its 42N44), and before anything else (drivine4j#681).
@@ -758,14 +758,19 @@ abstract class SqlCypherCompiler(
     /** Whether the statement [checked] last makes a value anew and reads a float past a double's range again: see [PAST_RANGE_ANEW]. */
     private var pastRangeAnew = false
 
+    /** Whether the statement [checked] last read its names and keys through one another past [NO_NUMBER_STEPS], so that each was taken for a number. */
+    private var pastRangeUntold = false
+
     /** [query] compiled, once [VariableKinds] has checked it. */
     private fun checked(query: Query, parameters: Map<String, Any?>): CompiledCypher {
         // An aggregate in a WHERE, or in the ORDER BY of a projection that neither aggregates nor is DISTINCT, too.
         Aggregates(::isAggregate, ::children, ::isAnew).check(query)
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
         val writes = query.unions.isEmpty() && query.clauses.any(::writes)
-        val reads = if (pastRangeWorkedOut) worksOutPastRange(query, parameters) else false
+        var untold = false
+        val reads = if (pastRangeWorkedOut) worksOutPastRange(query, parameters) { untold = true } else false
         pastRangeAnew = reads == null
+        pastRangeUntold = untold
         val pastRange = reads == true
         nonFinite = given || (nonFiniteWorkedOut(writes) && (worksOutNonFinite(query, parameters) || pastRange || (infinitiesStored && worksOutNaN(query, parameters, finiteMath = true))))
         nanWorkedOut = given || worksOutNonFinite(query, parameters) || pastRange || worksOutNaN(query, parameters, finiteMath = true)
@@ -4683,14 +4688,15 @@ abstract class SqlCypherCompiler(
          * any other. Its ids are read more than once, the relationships' before they are deleted and the nodes' after, and so
          * the index was worked out again once relationships were gone, and the DELETE took the wrong items (drivine-cypher-spec#852).
          * Worked out before anything is deleted, it is the one value Neo4j works out for the row, as a `WITH` the statement
-         * writes gives it. An index that is made anew each read is left as it is, refused ([MADE_ANEW_DELETED]).
+         * writes gives it. An index that is made anew each read is left as it is, refused ([MADE_ANEW_DELETED]); one that reads a
+         * clock beside the graph is held as any other, the clock read once for the statement.
          */
         private fun heldFirst(delete: Clause.Delete, scope: Map<String, Value>): Pair<Clause.With, Clause.Delete>? {
             val items = mutableListOf<Projection.Item>()
             fun held(expression: Expression): Expression = when (expression) {
                 is Expression.Index -> {
                     var anew = false
-                    Texts(mutableSetOf()) { if (variesEachRead(it)) anew = true }.expression(expression.index)
+                    Texts(mutableSetOf()) { if (isAnew(it)) anew = true }.expression(expression.index)
                     val index = if (!anew && readsGraph(expression.index, scope)) {
                         Expression.Variable(hidden(HELD)).also { items += Projection.Item(expression.index, it.name) }
                     } else expression.index
@@ -5742,11 +5748,11 @@ abstract class SqlCypherCompiler(
                     else -> {}
                 }
                 // Each read of the value, of its ids as a node's and as a relationship's and, for a plain DELETE, to test its nodes for
-                // relationships, works it out again: rand() there gave each its own, where Neo4j works out one for the row. A clock,
-                // which each store reads once for the statement, is refused with them, as a SKIP or a LIMIT of one is ([fixedCount]).
+                // relationships, works it out again: rand() there gave each its own, where Neo4j works out one for the row. What a clock
+                // gives is deleted, as Neo4j deletes it: each store reads the clock once for the statement, so each read gives the same.
                 // Looked for anywhere in it, in a pattern's own expressions too, where [holdsAnew] does not look.
                 var anew = false
-                Texts(mutableSetOf()) { if (variesEachRead(it)) anew = true }.expression(expression)
+                Texts(mutableSetOf()) { if (isAnew(it)) anew = true }.expression(expression)
                 if (anew) unsupported(MADE_ANEW_DELETED)
                 val shape = entityShape(expression, select.scope)
                 val identity = (value as? Value.Json)?.identity
@@ -13422,8 +13428,8 @@ abstract class SqlCypherCompiler(
         /** What a `DELETE` of a value not built of nodes and relationships alone is refused as: see `deleteValues`. */
         const val NOT_ENTITY_BUILT = "A DELETE of a value not built of nodes and relationships alone"
 
-        /** What a `DELETE` of a value that calls rand(), randomUUID() or a clock is refused as: see `deleteValues`. */
-        const val MADE_ANEW_DELETED = "A DELETE of a value that calls rand(), randomUUID() or a clock"
+        /** What a `DELETE` of a value that calls rand() or randomUUID() is refused as: see `deleteValues`. */
+        const val MADE_ANEW_DELETED = "A DELETE of a value that calls rand() or randomUUID()"
 
         /** What a null written is built as, as [Value.Json.entityShape] writes it: built alike with a value built as anything. */
         const val ANY_SHAPE = "*"
@@ -13510,6 +13516,17 @@ abstract class SqlCypherCompiler(
          * Java does, the value made anew would be made more than once, or once for the statement (#809). */
         const val PAST_RANGE_ANEW = "A statement that makes a value anew, by rand() or randomUUID(), and reads a float that may be past a double's range again, " +
             "is not compiled to SQL yet on Postgres (liberation-data/drivine-cypher-spec#809)."
+
+        /** Added to [PAST_RANGE_ANEW] where [NO_NUMBER_STEPS] ran out, so that a list was taken for a number it may not be. */
+        const val PAST_RANGE_UNTOLD = " Its names and keys are read through one another too often to tell which hold only lists or texts, so each " +
+            "was taken for a number (#840)."
+
+        /**
+         * How many names and keys [worksOutPastRange] reads, each through its bindings, before it takes each one left for a number
+         * ([PAST_RANGE_UNTOLD]): a statement whose steps each read the two before them is read along every path, which doubles at
+         * each step. Taken for a number, a value is refused beside one made anew, never let through, so running out is safe.
+         */
+        const val NO_NUMBER_STEPS = 10_000
         const val TEMPORAL_ARITHMETIC = "Arithmetic on a temporal value read from the store, of a kind the statement doesn't know, isn't compiled to SQL yet (drivine4j#418):"
 
         /** What an index or a key of another kind than its subject takes fails with as it runs in a statement that writes, before the subject's kind and the key's (#493): see indexFailing. */
@@ -13935,6 +13952,9 @@ abstract class SqlCypherCompiler(
          */
         fun isAnew(expression: Expression): Boolean =
             expression is Expression.Function && expression.arguments.isEmpty() && expression.name.lowercase() in ANEW_FUNCTIONS
+
+        /** Functions whose value is a text or a list, never a number, beside randomUUID(), a text made anew: see [worksOutPastRange]. */
+        private val LISTS_OR_TEXTS = setOf("randomuuid", "reverse", "tail")
 
         /** The functions [isAnew] tells, lowercase. */
         private val ANEW_FUNCTIONS = setOf("randomuuid", "rand")
@@ -14382,9 +14402,10 @@ abstract class SqlCypherCompiler(
          * [worksOutNaN] reads them. Anywhere in it, as [textsIn] reads it through. Where it makes a value anew ([isAnew]), null
          * instead of true: compiled to read the float as Java does, the value made anew would be made more than once, or once for
          * the statement, so the statement is refused ([PAST_RANGE_ANEW]). Arithmetic there whose size is known to be within a
-         * double's range, as `rand() * 9` is, can't leave it, and is no reason to refuse it.
+         * double's range, as `rand() * 9` is, can't leave it, and is no reason to refuse it. [untold] is called once where the names
+         * and keys read through one another run past [NO_NUMBER_STEPS], each left then taken for a number ([PAST_RANGE_UNTOLD]).
          */
-        fun worksOutPastRange(query: Query, parameters: Map<String, Any?>): Boolean? {
+        fun worksOutPastRange(query: Query, parameters: Map<String, Any?>, untold: () -> Unit = {}): Boolean? {
             fun given(expression: Expression) = givenValue(expression, parameters)
             // Not where it makes a value anew: compiled so, `scalar` reads its value twice, two UUIDs, and bound once, in a
             // subquery that reads no row, Postgres makes it once for the statement, not once for each row. Where such a statement
@@ -14392,19 +14413,76 @@ abstract class SqlCypherCompiler(
             var anew = false
             Texts(mutableSetOf()) { expression -> anew = anew || isAnew(expression) }.query(query)
             val bindings = mutableMapOf<String, MutableList<Pair<Expression, Boolean>>>()
-            Texts(mutableSetOf(), bind = { name, value, items -> bindings.getOrPut(name) { mutableListOf() } += value to items }).query(query)
+            // A pattern's names too, and a vector search's node and score, which [bindings] leaves out: a node's property, or a
+            // score, may be a number though the name is bound to a map or a list written elsewhere, as in another query of a UNION.
+            val patternNames = mutableSetOf<String>()
+            Texts(
+                mutableSetOf(),
+                bind = { name, value, items -> bindings.getOrPut(name) { mutableListOf() } += value to items },
+                patterned = { pattern ->
+                    patternNames += listOfNotNull(pattern.variable) + pattern.nodes.mapNotNull { it.variable } + pattern.relationships.mapNotNull { it.variable }
+                },
+                searched = { search -> patternNames += listOfNotNull(search.node, search.score) },
+            ).query(query)
             val floatNames = mutableSetOf<String>()
             val floats = HashMap<Expression, Boolean>()
-            // A value that is no number, so that `+` or `-` of it is none either: a text, a list, a map, or a temporal
-            // value, as `c.day + duration('P1D')` is, given too, as [worksOutNaN] reads one given.
+            // The names being read, each taken, where it is read again through itself, for no number.
+            val naming = mutableSetOf<String>()
+            // The keys of names being read, as [naming] holds names: a key read again through its own map, as `m.a` is in
+            // `WITH {a: m.a} AS m`, is taken for a number, and no longer read round.
+            val keying = mutableSetOf<Pair<String, String>>()
+            // What a name or a key is found to be, beside the names and keys being read, on which alone it depends: each is read
+            // once so, as `a` is read twice for each `WITH a + a AS b`, which would double the reads at each such step.
+            val reads = HashMap<Triple<Any, Set<String>, Set<Pair<String, String>>>, Boolean>()
+            // The names and keys read so far, each through its bindings, up to [NO_NUMBER_STEPS]: past it, each is a number.
+            var steps = 0
+            fun step() = (++steps <= NO_NUMBER_STEPS).also { if (!it && steps == NO_NUMBER_STEPS + 1) untold() }
+            // A value that is no number, so that `+` or `-` of it is none either: a text, a list, a map, a temporal value, as
+            // `c.day + duration('P1D')` is, or null, given too, as [worksOutNaN] reads one given.
             fun noNumber(expression: Expression): Boolean = when (expression) {
-                is Expression.Literal, is Expression.Parameter -> given(expression).let { it != null && it !is Number && StoreValues.own(it) }
+                // null too, which nothing added to makes a number.
+                is Expression.Literal -> expression.value == null || given(expression).let { it != null && it !is Number && StoreValues.own(it) }
+                is Expression.Parameter -> given(expression).let { it != null && it !is Number && StoreValues.own(it) }
                 is Expression.ListLiteral, is Expression.MapLiteral, is Expression.MapProjection, is Expression.ListComprehension,
                 is Expression.PatternComprehension -> true
-                // randomUUID() too, a text made anew.
+                // randomUUID() too, a text made anew, and reverse() and tail(), a text or a list.
                 is Expression.Function -> expression.name.lowercase().let { name ->
-                    name in NO_NUMBER_FUNCTIONS || name == "randomuuid" || Temporal.ofFunction(name.substringBefore('.')) != null
+                    name in NO_NUMBER_FUNCTIONS || name in LISTS_OR_TEXTS || Temporal.ofFunction(name.substringBefore('.')) != null ||
+                        // coalesce() of such values only.
+                        (name == "coalesce" && expression.arguments.isNotEmpty() && expression.arguments.all(::noNumber))
                 }
+                // A key of a map written whose value there is such, as `input.list` is of `UNWIND [{list: [2]}] AS input`: each
+                // value given the key, of a map that gives it twice too, whichever one is kept.
+                is Expression.Property -> (expression.subject as? Expression.Variable)?.name?.takeIf { it !in patternNames && (it to expression.key) !in keying }?.let { name ->
+                    reads.getOrPut(Triple(name to expression.key, naming.toSet(), keying.toSet())) {
+                        if (!step()) return@getOrPut false
+                        keying += name to expression.key
+                        try {
+                            bindings[name]?.all { (value, items) ->
+                                val maps = if (items) (value as? Expression.ListLiteral)?.items else listOf(value)
+                                maps != null && maps.all { map ->
+                                    map is Expression.MapLiteral && map.entries.all { (key, item) -> key != expression.key || noNumber(item) }
+                                }
+                            } == true
+                        } finally { keying -= name to expression.key }
+                    }
+                } == true
+                // A name bound only to such values, as `list` is in `WITH [y IN l WHERE rand() > 0.5 | y] AS list` and
+                // `WITH reverse(list) + x AS list`: a binding that reads the name again is taken as it is, no number. One at
+                // least must be more than such a name, as `YIELD score WITH score AS score` binds none: the name comes from a
+                // clause [bindings] leaves out, and may be a number.
+                is Expression.Variable -> expression.name in naming || bindings[expression.name]?.takeIf { expression.name !in patternNames }?.let { bound ->
+                    reads.getOrPut(Triple(expression.name, naming.toSet(), keying.toSet())) {
+                        if (!step()) return@getOrPut false
+                        naming += expression.name
+                        try {
+                            bound.any { (value, _) -> !(value is Expression.Variable && value.name in naming) } &&
+                                bound.all { (value, items) -> !items && noNumber(value) }
+                        } finally { naming -= expression.name }
+                    }
+                } == true
+                // A CASE all of whose outcomes are such values, as `CASE WHEN rand() < 0.5 THEN reverse(l) ELSE l END` is.
+                is Expression.Case -> expression.alternatives.all { (_, value) -> noNumber(value) } && expression.otherwise?.let(::noNumber) != false
                 // Text added to, as `a + ': ' + b` is, all along it.
                 is Expression.Binary -> expression.operator == Operator.ADD && (noNumber(expression.left) || noNumber(expression.right))
                 // An item of a list of such values, as `[x IN l | randomUUID()][0]` is, and a reduce that makes one at each step.
@@ -14750,12 +14828,14 @@ abstract class SqlCypherCompiler(
 
         /**
          * What [textsIn] adds each text to, [texts], as it reads a statement through, what it gives each name it binds, with the value
-         * bound and whether to each item of it, a list, [bind], each pattern it reads, [patterned], each projection, [projected], and each expression, [read].
+         * bound and whether to each item of it, a list, [bind], each pattern it reads, [patterned], each vector search, whose node and
+         * score are bound to no value [bind] is given, [searched], each projection, [projected], and each expression, [read].
          */
         private class Texts(
             val texts: MutableSet<String>,
             val bind: (String, Expression, Boolean) -> Unit = { _, _, _ -> },
             val patterned: (Pattern) -> Unit = {},
+            val searched: (Clause.VectorSearch) -> Unit = {},
             val projected: (Projection) -> Unit = {},
             // Last, as a statement's reads are given as a trailing lambda.
             val read: (Expression) -> Unit = {},
@@ -14795,6 +14875,7 @@ abstract class SqlCypherCompiler(
                     is Clause.Delete -> clause.expressions.forEach(::expression)
                     is Clause.Call -> { query(clause.query); clause.imports?.forEach(::text) }
                     is Clause.VectorSearch -> {
+                        searched(clause)
                         text(clause.index); expression(clause.k); expression(clause.vector); expression(clause.where)
                         clause.node?.let(::text); clause.score?.let(::text)
                     }
