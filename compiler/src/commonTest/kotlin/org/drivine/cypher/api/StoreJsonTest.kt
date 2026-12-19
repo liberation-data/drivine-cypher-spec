@@ -156,7 +156,7 @@ class StoreJsonTest {
     fun postgresSessionOpensWithJitsThresholdAsAStartupOptionAndSetsItOnAConnectionTheApplicationOpened() {
         val got = answer("{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\"}}")["session"]!!
         assertEquals(
-            "{\"options\":\"-c jit_above_cost=10000000\",\"statements\":[\"SET jit_above_cost = 10000000\"]}",
+            "{\"options\":\"-c jit_above_cost=-1\",\"statements\":[\"SET jit_above_cost = -1\"]}",
             CypherJson.writeValueAsString(got), "on $target",
         )
         assertEquals(PostgresSession.OPTIONS, got["options"]!!.textValue(), "on $target")
