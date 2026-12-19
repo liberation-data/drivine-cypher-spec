@@ -10525,7 +10525,8 @@ abstract class SqlCypherCompiler(
                 if (fields.isEmpty()) throw CompilerException("${function.name}() takes a map of at least one field, as in Neo4j, not {}.")
                 if (kind == Temporal.DURATION) {
                     durationPastRange(function, written)?.let { throw CompilerException(it) }
-                    return of(durationOfMap(function, written, fields))
+                    writtenDuration(written)?.let { return taggedLiteral(kind, it) }
+                    return of(temporals.ofMap(durationOfMap(function, written, fields), fields.keys))
                 }
                 // A field that is null is given as its least, as Neo4j gives it: the year 0, the first month or day, and no time (#534).
                 val numbers = written.entries.filter { it.first != "timezone" }.associate { (key, value) ->
@@ -10664,6 +10665,24 @@ abstract class SqlCypherCompiler(
          * the statement writes, and its length passes a Long ([Temporals.pastLongLength]), as Neo4j fails it as it is made: null
          * where it is within one, or a field is worked out as the statement runs, whose duration the SQL tests (#498).
          */
+        /**
+         * The canonical text of the duration the map [written] makes, where each of its fields is a whole number the statement
+         * writes, or null, which is left out as Neo4j leaves it: so it is a duration the statement writes, as `duration('PT5M')`
+         * is, whose sign and months the store's arithmetic reads as it compiles. Worked out as the statement ran, Oracle's moved
+         * a moment from 1600 on by its 400-year cycles, as it may have been before 1600, and added its months, as they may not
+         * have been 0 (#870). Null where a field is a float, which the SQL works out in doubles as Neo4j does, or is worked out.
+         */
+        private fun writtenDuration(written: Expression.MapLiteral): String? {
+            fun whole(e: Expression): com.ionspin.kotlin.bignum.decimal.BigDecimal? = when {
+                e is Expression.Literal && (e.value is Long || e.value is Int) -> com.ionspin.kotlin.bignum.decimal.BigDecimal.parseString(e.value.toString())
+                e is Expression.Unary && e.operator == Expression.Unary.Operator.NEGATE -> whole(e.operand)?.negate()
+                else -> null
+            }
+            val fields = written.entries.filter { it.second != Expression.Literal(null) }
+            if (fields.isEmpty()) return null
+            return Temporals.durationOfFields(fields.associate { (key, value) -> key to (whole(value) ?: return null) })
+        }
+
         private fun durationPastRange(function: Expression.Function, written: Expression.MapLiteral): String? {
             fun number(e: Expression): Pair<String, com.ionspin.kotlin.bignum.decimal.BigDecimal>? = when {
                 e is Expression.Literal && (e.value is Long || e.value is Int) -> e.value.toString().let { it to com.ionspin.kotlin.bignum.decimal.BigDecimal.parseString(it) }

@@ -45,7 +45,8 @@ class TruncatedQuotientTest {
      */
     @Test
     fun `Postgres casts each dividend it cuts with div to numeric`() {
-        listOf("RETURN toString(duration({days: 1, hours: 12}))", "RETURN duration({days: 1}).hours").forEach { cypher ->
+        // Of a field the statement works out: a map of whole numbers it writes is a duration it writes, worked out as it compiles (#870).
+        listOf("UNWIND [1] AS d RETURN toString(duration({days: d, hours: 12}))", "UNWIND [1] AS d RETURN duration({days: d}).hours").forEach { cypher ->
             val sql = PostgresCypherCompiler("g").compile(cypher, emptyMap()).sql
             assertTrue("div(" in sql, "$cypher:\n$sql")
             assertFalse("div(" in sql.replace("div(CAST(", ""), "$cypher:\n$sql")

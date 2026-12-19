@@ -77,7 +77,19 @@ class Temporals(
      */
     private fun mark(name: String, value: String) {
         if (value in written) written += name else written -= name
+        if (value in monthless) monthless += name else monthless -= name
     }
+
+    /**
+     * The duration texts [duration] of a map made with no years, quarters nor months, and the names they are bound to: of no
+     * months, whatever the rest are as the statement runs, so [parts] gives their months as 0 and a store adds none
+     * ([TemporalSql.addMonths]). Oracle worked months out of `duration({minutes: i})` as the statement ran, and moved the
+     * moment by the 400-year cycles of the proleptic Gregorian calendar to add them (#870).
+     */
+    private val monthless = mutableSetOf<String>()
+
+    /** [duration], the SQL of a duration of a map of [keys], noted [monthless] where they name no years, quarters nor months. */
+    fun ofMap(duration: String, keys: Set<String>): String = duration.also { if (keys.none { it == "years" || it == "quarters" || it == "months" }) monthless += it }
 
     private fun written(text: String) = text.also { written += it }
 
@@ -965,7 +977,8 @@ class Temporals(
         fun part(name: String) = "COALESCE(${sql.number(group(name))}, 0)"
         val sign = "CASE WHEN SUBSTR($text, 1, 1) = '-' THEN -1 WHEN $text IS NOT NULL THEN 1 END"
         return Parts(
-            "($sign * (${part("years")} * 12 + ${part("months")}))",
+            // A duration [monthless] holds none, so the store reads no months and adds none.
+            if (text in monthless) "0" else "($sign * (${part("years")} * 12 + ${part("months")}))",
             "($sign * (${part("weeks")} * 7 + ${part("days")}))",
             "($sign * (${part("hours")} * 3600 + ${part("minutes")} * 60 + ${part("seconds")}))",
         )

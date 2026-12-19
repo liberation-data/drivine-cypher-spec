@@ -386,7 +386,8 @@ class OracleGregorianCalendarTest {
         "RETURN [toString(datetime.truncate('day', datetime('1500-06-15T10:30:45.123456Z'))), toString(datetime.truncate('minute', datetime('1500-06-15T10:30:45.123456Z'))), " +
             "toString(datetime.truncate('second', datetime('1500-06-15T10:30:45.123456Z'))), toString(datetime.truncate('millisecond', datetime('1500-06-15T10:30:45.123456Z')))]",
         "RETURN [datetime('1500-06-15T10:00Z').epochMillis, datetime('0001-01-01T00:00Z').epochSeconds]",
-        "CREATE (n:CyTemporal {d: date('1500-06-15')}) RETURN [n.d.dayOfWeek, n.d.week, n.d.ordinalDay, toString(n.d + duration({days: 1})), n.d.year]",
+        // Days a parameter gives, worked out as the statement runs: a map of whole numbers it writes is a duration it writes (#870).
+        "CREATE (n:CyTemporal {d: date('1500-06-15')}) RETURN [n.d.dayOfWeek, n.d.week, n.d.ordinalDay, toString(n.d + duration({days: \$n})), n.d.year]",
         "MATCH (n:CyTemporal) RETURN [n.d.dayOfWeek, n.d.week, n.d.weekYear, n.d.ordinalDay, n.d.dayOfQuarter, toString(n.d + duration({months: 1})), toString(date.truncate('quarter', n.d))]",
         "RETURN [date(\$d).week, toString(date(\$d) + duration({months: -1})), toString(localdatetime(\$l) - duration({days: 100}))]",
     )
@@ -394,7 +395,7 @@ class OracleGregorianCalendarTest {
     @Test
     fun `Oracle's calendar is read only of a timestamp moved into 2000 to 2399, or of a value from 1600 on`() {
         for (eraStored in listOf(true, false)) for (cypher in statements) {
-            val sql = oracle(cypher, eraStored, mapOf("d" to "1500-06-15", "l" to "1500-06-15T10:00"))
+            val sql = oracle(cypher, eraStored, mapOf("d" to "1500-06-15", "l" to "1500-06-15T10:00", "n" to 1))
             // Months are added by numbers, not by Oracle's calendar, and no date is written of Oracle's year BC.
             for (julian in listOf("ADD_MONTHS(", "LAST_DAY(", "'IW') + 1)", "_era_date(", "LTRIM(TO_CHAR(")) assertFalse(julian in sql, "$julian in $cypher: $sql")
             // The days of an interval, the time between two timestamps, are no date's: read beside its hours, which no moved date is.
