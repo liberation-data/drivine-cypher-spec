@@ -129,6 +129,16 @@ class ChainFenceTest {
     }
 
     @Test
+    fun `a write with a chain compiles to the same SQL each time, so Postgres names its function for it alike`() {
+        val cypher = "MATCH (n:P) WITH n, n.v AS x, 0 AS a0, 1 AS a1${steps(6, "n, ")} SET n.w = a6 RETURN n.w"
+        compilers().forEach { compiler ->
+            val first = compiler.compile(cypher).sql
+            compiler.compile(chain(6))
+            assertEquals(first, compiler.compile(cypher).sql, compiler::class.simpleName)
+        }
+    }
+
+    @Test
     fun `a chain kept apart before a write on SQLite, whose steps hold their SQL as JSON text, sets, merges and deletes as merged`() {
         val head = "MATCH (n:P) WITH n, n.v AS x, 0 AS a0, 1 AS a1${steps(6, "n, ")}"
         listOf(

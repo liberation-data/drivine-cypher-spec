@@ -392,7 +392,10 @@ abstract class SqlCypherCompiler(
      */
     private val chainFences = mutableMapOf<Int, Pair<String, List<String>>>()
 
-    /** The number the next query of [chainFences] is marked with. */
+    /**
+     * The number the next query of [chainFences] is marked with. Made anew for each statement: a write's procedure on Postgres is
+     * named for its text as marked, so a statement compiled again names it alike.
+     */
     private var chainFenceIds = 0
 
     /**
@@ -653,6 +656,7 @@ abstract class SqlCypherCompiler(
         costlyValues.clear()
         chainDepths.clear()
         chainFences.clear()
+        chainFenceIds = 0
         chainMarkWord = lazy {
             val text = "$graphName $query $parameters"
             generateSequence(0) { it + 1 }.map { k -> if (k == 0) "chain" else "chain${k}_" }.first { word -> "/*$word" !in text && "/*}$word" !in text }
