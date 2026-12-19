@@ -3447,7 +3447,11 @@ abstract class SqlCypherCompiler(
                     else -> deepest + 1
                 }
             }
-            val depths = with.projection.items.associate { it.name to depth(it.expression) } +
+            // A query that groups its rows, keeps them distinct, skips some or keeps some is merged into none: each store works
+            // out its values once for each row it gives, so its columns are read as they are.
+            val merged = !(with.projection.distinct || with.projection.items.any { contains(it.expression, ::isAggregate) } ||
+                with.projection.skip != null || with.projection.limit != null)
+            val depths = if (!merged) emptyMap() else with.projection.items.associate { it.name to depth(it.expression) } +
                 if (with.projection.star) select.scope.keys.filter { key -> with.projection.items.none { it.name == key } }.associateWith { depth(select.scope[it]) } else emptyMap()
             val deep = mutableListOf<String>()
             projected.scope.forEach { (variable, value) ->
