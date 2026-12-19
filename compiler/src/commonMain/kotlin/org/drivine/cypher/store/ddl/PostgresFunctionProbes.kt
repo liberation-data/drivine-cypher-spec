@@ -11,17 +11,20 @@ import org.drivine.DrivineInternalApi
  * kind calls under it, is a `LANGUAGE sql` function Postgres plans on every call, and on a server that JIT-compiles at the
  * default `jit_above_cost` (100000) compiles on every call too, some 17 ms a row, where the text written out costs at most one
  * compile of the statement. So its probe gives a row only where the function is there and JIT won't fire on it: JIT is off or
- * not available, or `jit_above_cost` is negative or at least [PostgresSession.JIT_ABOVE_COST], the threshold Drivine's
- * connections are opened with (#697). Any other answer, no row or an error, leaves the flag off: the text written out is never slow
+ * not available, or `jit_above_cost` is negative, as Drivine's connections are opened with ([PostgresSession], #697, #841),
+ * or at least [WONT_REACH], which the function's one query is planned far below. Any other answer, no row or an error, leaves the flag off: the text written out is never slow
  * past that one compile, and the function called where JIT fires is.
  */
 @DrivineInternalApi
 object PostgresFunctionProbes {
 
+    /** A threshold of JIT the function's query is planned far below, as a server may hold it: see the object. */
+    private const val WONT_REACH: Long = 10_000_000
+
     /** The condition the probe gives a row under: JIT won't compile the function's query in this session. Every function and setting here is in Postgres 11 and later. */
     private const val JIT_WONT_FIRE =
         "current_setting('jit') = 'off' OR NOT pg_jit_available() OR current_setting('jit_above_cost')::float8 < 0 " +
-            "OR current_setting('jit_above_cost')::float8 >= ${PostgresSession.JIT_ABOVE_COST}"
+            "OR current_setting('jit_above_cost')::float8 >= $WONT_REACH"
 
     /**
      * The statement that calls every function the compiler flag names calls, by the flag's name (`listTextStored`): it gives a
