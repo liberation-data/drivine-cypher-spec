@@ -576,6 +576,18 @@ class DeleteExpressionTest {
             "[[{\"k\":\"a\"},[{},{}]]]",
             deleting(pair, "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l DETACH DELETE l[COUNT { (a)-->() }] RETURN *").first,
         )
+        // The WITH that holds the index keeps the rows' order, and the SKIP or LIMIT before it; each of two DELETEs holds its own.
+        val two = listOf("CREATE (:User {k: 'a'})-[:R]->(:Other), (:User {k: 'c'})-[:R]->(:Other)")
+        assertEquals(
+            listOf("[\"c\", \"a\"] leaving [[4,0]]", "[\"c\"] leaving [[4,1]]", "[\"a\"] leaving [[4,1]]", "[1] leaving [[4,0]]"),
+            listOf(
+                "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l ORDER BY a.k DESC DETACH DELETE l[COUNT { (a)-->() }] RETURN a.k",
+                "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l ORDER BY a.k DESC LIMIT 1 DETACH DELETE l[COUNT { (a)-->() }] RETURN a.k",
+                "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l ORDER BY a.k DESC SKIP 1 DETACH DELETE l[COUNT { (a)-->() }] RETURN a.k",
+                "MATCH (a:User {k: 'a'})-[r]->(b), (c:User {k: 'c'})-[s]->(d) WITH a, c, [b, r] AS l, [d, s] AS m " +
+                    "DETACH DELETE l[COUNT { (a)-->() }] DETACH DELETE m[COUNT { (c)-->() }] RETURN count(*)",
+            ).map { cypher -> deleting(two, cypher).let { (given, left) -> "$given leaving $left" } },
+        )
         // A plain DELETE of a node that still has its relationship, as the index picks it before anything is deleted, fails as on Neo4j.
         assertContains(
             deleting(pair, "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l DELETE l[COUNT { (a)-->() } - 1]").let { (given, left) -> "$given leaving $left" },
