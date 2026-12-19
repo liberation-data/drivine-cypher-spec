@@ -14378,7 +14378,7 @@ abstract class SqlCypherCompiler(
             return found
         }
 
-        /** A name a statement binds, a key of a map it binds a name to, or the items of a list it does, as [worksOutPastRange] reads them (#847). */
+        /** A name a statement binds, a key of a map it binds a name to (or of another name it does), or the items of a list it does, as [worksOutPastRange] reads them (#847). */
         private sealed interface Bound {
             data class Name(val name: String) : Bound
             data class Key(val name: String, val key: String) : Bound
@@ -14516,8 +14516,8 @@ abstract class SqlCypherCompiler(
                     reading[next] = its
                     its.forEach { if (it !in solved && it !in reading) stack += it }
                 }
-                // Those given a value from more than one another read round: each given one not read from another, or read only
-                // from one so given, worked out as far as it goes.
+                // Those given a value from more than one another read round: each given one not read from another, or null by a
+                // map that leaves the key out (`opened`), or read only from one so given, worked out as far as it goes.
                 val given = HashSet<Bound>()
                 do {
                     val more = reading.keys.filter { next ->
