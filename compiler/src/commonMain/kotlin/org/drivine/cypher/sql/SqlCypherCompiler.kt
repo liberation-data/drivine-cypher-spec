@@ -2217,8 +2217,8 @@ abstract class SqlCypherCompiler(
     /**
      * `sum` of the JSON values [json] of a group, [distinct] each once where it is `DISTINCT `: 0 where there are none.
      * A store whose numbers keep whether they are floats sums them as they are: a float where any is one, as in Cypher.
-     * [rows] where [json] reads a variable of the query, so a value of each row: else it is a constant, a parameter or one
-     * worked out of them. [kind], [Value.Known.INTEGER] or [Value.Known.FLOAT], where the statement makes each value of that
+     * [rows] where [json] reads a variable of the query, itself or in a subquery, so a value of each row: else it is a
+     * constant, a parameter or one worked out of them. [kind], [Value.Known.INTEGER] or [Value.Known.FLOAT], where the statement makes each value of that
      * kind or null: else it is left open.
      */
     protected open fun sum(json: String, distinct: String, rows: Boolean = true, kind: Value.Known? = null) = scalar("COALESCE(sum($distinct${number(json)}), 0)")
@@ -12340,7 +12340,9 @@ abstract class SqlCypherCompiler(
                     refusedSum(name, raw, written, scope)?.let { throw CompilerException(it) }
                     val value = json(raw)
                     val items = comparable(value)
-                    val aggregate = if (name == "sum") sum(items, distinct, variablesReadIn(written).any { it in scope }, numberKind(value, written, scope)) else avg(items, distinct)
+                    // A subquery that reads a variable of the query, `COUNT { … }` of a row's, gives a value of each row too.
+                    val rows = (variablesReadIn(written) + subqueriesIn(written).flatMap { VariableKinds.namedIn(it.query, scoped = true) }).any { it in scope }
+                    val aggregate = if (name == "sum") sum(items, distinct, rows, numberKind(value, written, scope)) else avg(items, distinct)
                     Value.Json(if (summedNumber(value, written, scope)) aggregate else ofNumbers(items, aggregate))
                 }
                 // Temporal values by their tags' sort keys, a zoned one as the moment it is, then its offset, and lists of them item by

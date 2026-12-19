@@ -157,6 +157,19 @@ class SqliteSumPastLongTest {
     }
 
     @Test
+    fun `a DISTINCT sum of a subquery that reads a row's variable is of each row's value, not a constant's`() {
+        SqliteStore().use { store ->
+            store.rows("UNWIND [1, 2, 3] AS i CREATE (:Q {v: i})")
+            val third = 3074457345618258602L
+            // A COUNT of each row's, 1, 2 and 3 times a third of a long's greatest: past a long's range, where SQLite's own sum failed.
+            assertEquals(listOf(1.8446744073709552e19), store.values("UNWIND [1, 2, 3] AS i RETURN sum(DISTINCT COUNT { MATCH (m:Q) WHERE m.v <= i } * $third)"))
+            assertEquals(listOf(1.8446744073709552e19), store.values("UNWIND [1, 2, 3, 3] AS i RETURN sum(DISTINCT COUNT { MATCH (m:Q) WHERE m.v <= i } * $third)"))
+            // One that reads none is the same on each row: summed once.
+            assertEquals(listOf(java.math.BigInteger.valueOf(3 * third)), store.values("UNWIND [1, 2, 3] AS i RETURN sum(DISTINCT COUNT { MATCH (m:Q) } * $third)"))
+        }
+    }
+
+    @Test
     fun `of 1 and 1_0, DISTINCT keeps the first, as Neo4j and SQLite's own sum keep it`() {
         SqliteStore().use { store ->
             store.rows(
