@@ -4661,11 +4661,18 @@ abstract class SqlCypherCompiler(
          */
         private var holdsIdentities = false
 
+        /**
+         * The variables a `DELETE` anywhere in the statement takes alone, by name: a `WITH` binds one of them to `head()` or `last()`
+         * of a list of nodes or of relationships as that list's first or last item ([takenItem]), a node or a relationship still.
+         */
+        private var deletedAlone = emptySet<String>()
+
         /** The steps of the procedure [query] is: its reads, a loop over its rows for each write, and what it returns. */
         fun procedure(query: Query): List<ProcedureStep> {
             give(query)
             holdsTypes = typesRead(query)
             holdsIdentities = deletesValues(query)
+            deletedAlone = variablesDeleted(query)
             checking = true
             var select = Select(emptyMap())
             val clauses = creates(query.clauses)
@@ -4706,24 +4713,85 @@ abstract class SqlCypherCompiler(
          * clock beside the graph is held as any other, the clock read once for the statement.
          */
         private fun indexesHeldFirst(delete: Clause.Delete, scope: Map<String, Value>): Pair<Clause.With, Clause.Delete>? {
+            endpointsDeleted(delete, scope)
             val items = mutableListOf<Projection.Item>()
+            // [part] at a name of its own, where it reads the graph and is not made anew.
+            fun hold(part: Expression): Expression {
+                var anew = false
+                Texts(mutableSetOf()) { if (isAnew(it)) anew = true }.expression(part)
+                return if (!anew && readsGraph(part, scope)) Expression.Variable(hidden(HELD)).also { items += Projection.Item(part, it.name) } else part
+            }
+            // A CASE's conditions, and so coalesce()'s tests ([deletedForm]), and startNode() and endNode() of a relationship, which
+            // reads its row, are held too: read again once the relationships were deleted, `CASE WHEN type(r) = 'R' THEN r ELSE a
+            // END` gave a, as Neo4j reads each once (drivine-cypher-spec#758). An endpoint beside or in an item that may delete a
+            // relationship is refused ([endpointsDeleted]).
             fun held(expression: Expression): Expression = when (expression) {
-                is Expression.Index -> {
-                    var anew = false
-                    Texts(mutableSetOf()) { if (isAnew(it)) anew = true }.expression(expression.index)
-                    val index = if (!anew && readsGraph(expression.index, scope)) {
-                        Expression.Variable(hidden(HELD)).also { items += Projection.Item(expression.index, it.name) }
-                    } else expression.index
-                    Expression.Index(held(expression.subject), index)
-                }
+                is Expression.Index -> hold(expression.index).let { index -> Expression.Index(held(expression.subject), index) }
                 is Expression.Property -> expression.copy(subject = held(expression.subject))
                 is Expression.ListLiteral -> expression.copy(items = expression.items.map(::held))
                 is Expression.MapLiteral -> expression.copy(entries = expression.entries.map { (key, value) -> key to held(value) })
+                is Expression.Case -> {
+                    val before = items.size
+                    // A CASE of a subject compares it with each key as `=` does: so held, it is a CASE of conditions.
+                    val alternatives = expression.alternatives.map { (key, result) ->
+                        hold(expression.subject?.let { Expression.Binary(Expression.Binary.Operator.EQUALS, it, key) } ?: key) to held(result)
+                    }
+                    val otherwise = expression.otherwise?.let(::held)
+                    if (items.size == before) expression else Expression.Case(null, alternatives, otherwise)
+                }
+                is Expression.Function -> if (expression.name.lowercase().let { it == "startnode" || it == "endnode" }) hold(expression) else expression
                 else -> expression
             }
-            val expressions = delete.expressions.map(::held)
+            val expressions = delete.expressions.map { held(deletedForm(it, scope)) }
             if (items.isEmpty()) return null
             return Clause.With(Projection(false, true, items, emptyList(), null, null), null) to delete.copy(expressions = expressions)
+        }
+
+        /**
+         * Refuses [delete] where an item reads startNode() or endNode() and the clause is a `DETACH DELETE`, or any item, that one
+         * too, may delete a relationship. Neo4j reads the endpoint of a relationship that an earlier item, or an earlier row, of the clause
+         * deleted as null, and before it otherwise: `DETACH DELETE r, startNode(r)` keeps the node and `DETACH DELETE startNode(r), r`
+         * deletes it, `DETACH DELETE b, startNode(r)` keeps it too, as b takes r with it, and over `(a)-[:R]->(b)-[:R]->(a)`, `MATCH
+         * ()-[r]->() DETACH DELETE startNode(r)` keeps one of a and b, as the first row takes both relationships. Which takes the
+         * relationship first only the rows' order may tell. A plain `DELETE` beside items that hold only nodes ([onlyNodes])
+         * deletes no relationship, so its endpoint is read first, as [indexesHeldFirst] holds it (drivine-cypher-spec#758).
+         */
+        private fun endpointsDeleted(delete: Clause.Delete, scope: Map<String, Value>) {
+            fun readsEndpoint(expression: Expression): Boolean {
+                var reads = false
+                Texts(mutableSetOf()) { if (it is Expression.Function && it.name.lowercase().let { name -> name == "startnode" || name == "endnode" }) reads = true }.expression(expression)
+                return reads
+            }
+            // The item itself too: one row's `CASE WHEN i = 1 THEN r ELSE startNode(r) END` may delete the relationship another row's reads.
+            if (delete.expressions.any(::readsEndpoint) && (delete.detach || delete.expressions.any { !onlyNodes(it, scope) })) unsupported(ENDPOINT_DELETED)
+        }
+
+        /**
+         * Whether [expression] gives nodes or nulls alone, and no relationship or path, as far as the statement tells: a node, a
+         * list of nodes, null, startNode() and endNode(), and lists, maps, items, keys, CASE results, collect(), head(), last()
+         * and coalesce() of these. Anything else may hold a relationship.
+         */
+        private fun onlyNodes(expression: Expression, scope: Map<String, Value>): Boolean {
+            fun all(parts: List<Expression>) = parts.all { onlyNodes(it, scope) }
+            return when (expression) {
+                is Expression.Variable -> when (val value = scope[expression.name]) {
+                    is Value.Node -> true
+                    is Value.Entities -> !value.relationships
+                    else -> false
+                }
+                is Expression.Literal -> expression.value == null
+                is Expression.ListLiteral -> all(expression.items)
+                is Expression.MapLiteral -> all(expression.entries.map { it.second })
+                is Expression.Index -> onlyNodes(expression.subject, scope)
+                is Expression.Property -> onlyNodes(expression.subject, scope)
+                is Expression.Case -> all(expression.alternatives.map { it.second } + listOfNotNull(expression.otherwise))
+                is Expression.Function -> when (expression.name.lowercase()) {
+                    "startnode", "endnode" -> true
+                    "collect", "head", "last", "coalesce" -> all(expression.arguments)
+                    else -> false
+                }
+                else -> false
+            }
         }
 
         /**
@@ -4799,6 +4867,19 @@ abstract class SqlCypherCompiler(
                     clause is Clause.Call && (clause.query.clauses + clause.query.unions.flatMap { it.clauses }).let(::deletes)
             }
             return deletes(query.clauses + query.unions.flatMap { it.clauses })
+        }
+
+        /** [deletedAlone] of [query]: the variables a `DELETE` anywhere in it takes alone. */
+        private fun variablesDeleted(query: Query): Set<String> {
+            fun deleted(clauses: List<Clause>): List<String> = clauses.flatMap { clause ->
+                when (clause) {
+                    is Clause.Delete -> clause.expressions.filterIsInstance<Expression.Variable>().map { it.name }
+                    is Clause.Foreach -> deleted(clause.clauses)
+                    is Clause.Call -> deleted(clause.query.clauses + clause.query.unions.flatMap { it.clauses })
+                    else -> emptyList()
+                }
+            }
+            return deleted(query.clauses + query.unions.flatMap { it.clauses }).toSet()
         }
 
         /** [holdsTypes] of [query]: whether it deletes anywhere, and reads `type()` or returns. */
@@ -5721,13 +5802,14 @@ abstract class SqlCypherCompiler(
             // DELETE by id needs, not from the item's row too: where the index was bound in a subquery ([shared]), as one worked out
             // is (`l[-1]`, `l[0 + 1]`), Oracle (23.26) read the row as more than one row under the `IN` the ids are deleted by, and
             // failed the statement (ORA-01427), in range or not. Read as a query of its own, the same ids were right.
-            delete.expressions.forEach { expression ->
-                if (expression is Expression.HasLabels) throw CompilerException(labelDeleted(expression))
+            delete.expressions.forEach { written ->
+                if (written is Expression.HasLabels) throw CompilerException(labelDeleted(written))
                 val select = Select(emptyMap())
                 val r = alias("r")
                 select.source(elements(ROWS, r))
                 select.afterRows = r
-                bindRow(select, item(r), if (holdsSubquery(expression)) null else variablesIn(expression))
+                bindRow(select, item(r), if (holdsSubquery(written)) null else variablesIn(written))
+                val expression = deletedForm(written, select.scope)
                 // Neo4j types a property of a node or a relationship as a property value, which is never one, even where it is missing.
                 if (expression is Expression.Property && (expression.subject as? Expression.Variable)?.let { select.scope[it.name] }.let { it is Value.Node || it is Value.Relationship }) {
                     throw CompilerException(notDeleted("a property value"))
@@ -5802,8 +5884,9 @@ abstract class SqlCypherCompiler(
          * (a [Value.Entities], which holds nothing else however it is made) `L`, and to a value so built what that value was built
          * as; a null written is [ANY_SHAPE]. A list or a map written of
          * values built alike, and `collect()` of one, are `L` or `M` before what they hold; an item of such a list, by any index but a text
-         * written, or a key's value of such a map, by `.k` or any key but a number written, is what is past that. Nothing else is: not a `CASE`, a function
-         * but `collect()`, a parameter, a property, a map projection, a slice, a `+` or a comprehension, though it may give a node,
+         * written, or a key's value of such a map, by `.k` or any key but a number written, is what is past that. A `CASE` of results
+         * built alike is what they are built as, and startNode() and endNode() of a relationship are `""`. Nothing else is: not a function
+         * but `collect()`, startNode() and endNode(), a parameter, a property, a map projection, a slice, a `+` or a comprehension, though it may give a node,
          * nor a list or a map of values built apart, as `[n, 1]` and `[n, [n]]` are, nor a map with a key `" node"` or
          * `" relationship"`, at which a node's or a relationship's identity is held.
          */
@@ -5819,14 +5902,18 @@ abstract class SqlCypherCompiler(
             // Not a map with a key a node's or a relationship's identity is held at ([identityOf]), which its identity can't tell from one.
             is Expression.MapLiteral -> expression.entries.takeIf { entries -> entries.none { it.first == " node" || it.first == " relationship" } }
                 ?.let { entries -> alike(entries.map { entityShape(it.second, scope) }) }?.let { "M$it" }
-            // collect(DISTINCT …) is read as DISTINCT_ITEMS of a collect() (see aggregatesFirst).
+            // collect(DISTINCT …) is read as DISTINCT_ITEMS of a collect() (see aggregatesFirst). startNode() and endNode() of a
+            // relationship are a node, read from its row ([endpointOf]), and one of no identity once the statement deleted it.
             is Expression.Function -> expression.arguments.singleOrNull()?.let { entityShape(it, scope) }?.let { shape ->
                 when (expression.name.lowercase()) {
                     "collect" -> "L$shape"
                     DISTINCT_ITEMS -> shape.takeIf { it.startsWith("L") }
+                    "startnode", "endnode" -> shape.takeIf { it.isEmpty() }
                     else -> null
                 }
             }
+            // A CASE of results built alike, its implicit ELSE a null: it holds the result it gives by its identity ([case]).
+            is Expression.Case -> alike((expression.alternatives.map { it.second } + (expression.otherwise ?: Expression.Literal(null))).map { entityShape(it, scope) })
             is Expression.Index -> entityShape(expression.subject, scope)?.let { shape ->
                 val index = (expression.index as? Expression.Literal)?.value
                 when {
@@ -5851,6 +5938,60 @@ abstract class SqlCypherCompiler(
                 else -> null
             }
             return shapes.fold(ANY_SHAPE as String?) { a, b -> if (a == null || b == null) null else together(a, b) }
+        }
+
+        /**
+         * [expression] as a `DELETE` reads it ([deleteValues]): along what it is built of (an item's or a key's subject, a list's or a
+         * map's values, a `CASE`'s results, startNode()'s and endNode()'s relationship), `head()` and `last()` of a list built of
+         * nodes and relationships alone ([entityShape]) as its item `[0]` and `[-1]`, and `coalesce()` of values built alike of
+         * nodes or relationships as its first value that is not null, a `CASE` of them, each of which gives the same, as Cypher
+         * has it. So read, each holds what it gives by its identity, as `head()` and `coalesce()` don't hold a node of a list of
+         * nodes, which Neo4j deletes (drivine-cypher-spec#758). Anything else is as written: only what was refused is read anew.
+         */
+        private fun deletedForm(expression: Expression, scope: Map<String, Value>): Expression {
+            fun form(part: Expression) = deletedForm(part, scope)
+            return when (expression) {
+                is Expression.Index -> expression.copy(subject = form(expression.subject))
+                is Expression.Property -> expression.copy(subject = form(expression.subject))
+                is Expression.ListLiteral -> expression.copy(items = expression.items.map(::form))
+                is Expression.MapLiteral -> expression.copy(entries = expression.entries.map { (key, value) -> key to form(value) })
+                is Expression.Case -> expression.copy(alternatives = expression.alternatives.map { (condition, result) -> condition to form(result) }, otherwise = expression.otherwise?.let(::form))
+                is Expression.Function -> {
+                    val name = expression.name.lowercase()
+                    val arguments = expression.arguments.map(::form)
+                    when {
+                        expression.distinct -> expression
+                        name == "startnode" || name == "endnode" -> expression.copy(arguments = arguments)
+                        name == "head" || name == "last" -> arguments.singleOrNull()?.takeIf { entityShape(it, scope)?.startsWith("L") == true }
+                            ?.let { list -> Expression.Index(list, Expression.Literal(if (name == "head") 0L else -1L)) } ?: expression
+                        name == "coalesce" && arguments.isNotEmpty() && alike(arguments.map { entityShape(it, scope) }) == "" -> {
+                            // A null written is never the first value that is not null.
+                            val values = arguments.filter { it != Expression.Literal(null) }
+                            values.singleOrNull() ?: Expression.Case(
+                                null,
+                                values.dropLast(1).map { Expression.Unary(Expression.Unary.Operator.IS_NOT_NULL, it) to it },
+                                values.last(),
+                            )
+                        }
+                        else -> expression
+                    }
+                }
+                else -> expression
+            }
+        }
+
+        /**
+         * [item] of a `WITH`, not [final], as it binds a variable a `DELETE` takes alone ([deletedAlone]): `head()` or `last()` of a
+         * list of nodes or of relationships, which a `WITH` binds as that list's item `[0]` or `[-1]`, a node or a relationship, so
+         * the `DELETE` deletes it, as Neo4j does (drivine-cypher-spec#758). Any other item is as written.
+         */
+        private fun takenItem(item: Projection.Item, scope: Map<String, Value>, final: Boolean): Projection.Item {
+            if (final || item.name !in deletedAlone) return item
+            val function = item.expression as? Expression.Function ?: return item
+            val name = function.name.lowercase()
+            if (function.distinct || name != "head" && name != "last") return item
+            val list = function.arguments.singleOrNull()?.takeIf { entityShape(it, scope) == "L" } ?: return item
+            return item.copy(expression = Expression.Index(list, Expression.Literal(if (name == "head") 0L else -1L)))
         }
 
         /** Why `DELETE n:Person` is refused, as Neo4j refuses it: it tests labels, and deletes nothing. */
@@ -5993,7 +6134,8 @@ abstract class SqlCypherCompiler(
             // As in Neo4j, a star gives the variables in the order of their names, before the items named after it.
             // Not a randomUUID() made first for a CALL or a condition (see `anewCall`), which the statement never named.
             val starred = select.bound.keys.filterNot { it in madeAnew }.sorted()
-            val items = (if (written.star) starred.map { Projection.Item(Expression.Variable(it), it) } else emptyList()) + written.items
+            val items = (if (written.star) starred.map { Projection.Item(Expression.Variable(it), it) } else emptyList()) +
+                written.items.map { item -> takenItem(item, select.scope, final) }
             if (items.isEmpty()) throw CompilerException("A projection has at least one item.")
             // An order term, or a part of one, written as an item but for its functions' names' case is that item, as Neo4j
             // names a function in any case: so `ORDER BY TOUPPER(x.a) + count(*)` after `toUpper(x.a)` reads the key.
@@ -13455,6 +13597,9 @@ abstract class SqlCypherCompiler(
 
         /** What a `DELETE` of a value that calls rand() or randomUUID() is refused as: see `deleteValues`. */
         const val MADE_ANEW_DELETED = "A DELETE of a value that calls rand() or randomUUID()"
+
+        /** What a `DETACH DELETE` of startNode() or endNode(), or a `DELETE` of one beside a value that may delete a relationship, is refused as: see `endpointsDeleted`. */
+        const val ENDPOINT_DELETED = "A DETACH DELETE of startNode() or endNode(), or a DELETE of one beside another value that may delete a relationship,"
 
         /** What a null written is built as, as [Value.Json.entityShape] writes it: built alike with a value built as anything. */
         const val ANY_SHAPE = "*"
