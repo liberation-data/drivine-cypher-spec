@@ -129,6 +129,37 @@ class ChainFenceTest {
     }
 
     @Test
+    fun `a chain kept apart before a write on SQLite, whose steps hold their SQL as JSON text, sets, merges and deletes as merged`() {
+        val head = "MATCH (n:P) WITH n, n.v AS x, 0 AS a0, 1 AS a1${steps(6, "n, ")}"
+        listOf(
+            "$head SET n.w = a6 RETURN n.v, n.w ORDER BY n.v" to listOf("[1,12]", "[2,12]", "[3,21]"),
+            "$head MERGE (m:M {v: a6}) RETURN n.v, m.v ORDER BY n.v" to listOf("[1,12]", "[2,12]", "[3,21]"),
+            "$head WITH n, a6 WHERE a6 > 20 DETACH DELETE n RETURN a6" to listOf("21"),
+        ).forEach { (cypher, rows) ->
+            assertTrue("once AS MATERIALIZED" in SqliteCypherCompiler("g").compile(cypher).sql, cypher)
+            SqliteStore().use { store ->
+                store.run("CREATE (:P {v: 1}), (:P {v: 3}), (:P {v: 2})")
+                assertEquals(rows, store.table(cypher).map { it.singleOrNull() ?: it.joinToString(",", "[", "]") }, cypher)
+            }
+        }
+    }
+
+    @Test
+    fun `a chain before a write too long to write in the statement on SQLite is kept apart in the steps it binds`() {
+        // Each SET is a step of its own, under SQLite's limit; together they are over it, and the steps are bound.
+        val sets = (1..4).joinToString(" ") { "SET n.b$it = '${"z".repeat(300_000)}'" }
+        val cypher = "MATCH (n:P) WITH n, n.v AS x, 0 AS a0, 1 AS a1${steps(6, "n, ")} SET n.w = a6 $sets RETURN n.v, n.w ORDER BY n.v"
+        val compiled = SqliteCypherCompiler("g").compile(cypher)
+        val program = compiled.parameters[SqliteCypherCompiler.PROGRAM] as String
+        assertTrue("once AS MATERIALIZED" in program)
+        assertFalse("/*chain" in program || "/*chain" in compiled.sql)
+        SqliteStore().use { store ->
+            store.run("CREATE (:P {v: 1}), (:P {v: 3}), (:P {v: 2})")
+            assertEquals(listOf("[1,12]", "[2,12]", "[3,21]"), store.table(cypher).map { it.singleOrNull() ?: it.joinToString(",", "[", "]") })
+        }
+    }
+
+    @Test
     fun `a chain kept apart gives the rows it gave merged, summed exactly, beside a node, a relationship and an optional match`() {
         val head = "UNWIND [1, 2, 3, 3] AS o WITH o AS x, 0 AS a0, 1 AS a1"
         listOf(

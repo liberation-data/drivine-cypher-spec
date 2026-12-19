@@ -418,7 +418,7 @@ abstract class SqlCypherCompiler(
      * one pass over the statement, as keeping a query apart adds or takes away none: a column's own pass for each query made a
      * chain of 40 steps take seconds to compile.
      */
-    private fun chainsFenced(sql: String): String {
+    protected fun chainsFenced(sql: String): String {
         if (chainFences.isEmpty()) return sql
         val columns = chainFences.values.flatMap { it.second }.toSet()
         val reads = if (columns.isEmpty()) emptyMap() else Regex("\\b(" + columns.joinToString("|") { Regex.escape(it) } + ")(?![A-Za-z0-9_])")
@@ -434,7 +434,6 @@ abstract class SqlCypherCompiler(
                 if (keep) chainFenced(inner) else inner
             }
         }
-        chainFences.clear()
         return text
     }
 
@@ -663,7 +662,10 @@ abstract class SqlCypherCompiler(
         // compiler gives only this statement's (drivine-cypher-spec#540). A fragment adds none, and surfaces none.
         warned.clear()
         val compiled = compiled(query, parameters)
-        return finished(compiled.copy(sql = chainsFenced(compiled.sql))).copy(columns = returned.orEmpty())
+        // Fenced before [finished], which may fence the steps it binds by the same marks; cleared once both have.
+        val done = finished(compiled.copy(sql = chainsFenced(compiled.sql)))
+        chainFences.clear()
+        return done.copy(columns = returned.orEmpty())
     }
 
     /**

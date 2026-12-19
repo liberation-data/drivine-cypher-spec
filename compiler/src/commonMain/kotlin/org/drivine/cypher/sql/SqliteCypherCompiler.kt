@@ -916,9 +916,10 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     /**
      * Kept apart as [once] keeps a query: SQLite flattens a query in `FROM` into the one that reads it, writing each of its values
-     * out again at each read, and keeps a `MATERIALIZED` one apart (drivine-cypher-spec#854).
+     * out again at each read, and keeps a `MATERIALIZED` one apart (drivine-cypher-spec#854). On one line: a write's steps hold
+     * their SQL as JSON text in a literal ([procedure]), where a line break of its own broke the JSON.
      */
-    override fun chainFenced(query: String) = once(query)
+    override fun chainFenced(query: String) = "WITH once AS MATERIALIZED ($query) SELECT * FROM once"
 
     /**
      * By Java's `Math`, as Neo4j works these out: see [org.drivine.backend.sqlite.SqliteMathFunction]. SQLite's own give
@@ -1032,7 +1033,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun finished(compiled: CompiledCypher): CompiledCypher {
         val steps = boundSteps ?: return compiled
         boundSteps = null
-        return compiled.copy(parameters = compiled.parameters + (PROGRAM to steps))
+        // The steps bound hold their chains' marks, as written ones do: kept apart here as there (drivine-cypher-spec#854).
+        return compiled.copy(parameters = compiled.parameters + (PROGRAM to chainsFenced(steps)))
     }
 
     /** [step] as the function that carries it out reads it. */
