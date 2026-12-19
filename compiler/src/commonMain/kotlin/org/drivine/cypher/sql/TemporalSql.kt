@@ -65,6 +65,12 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     /** The text [text] the compiler writes of the timestamp [timestamp]: as it is, where the store reads every text alike (see Oracle's). */
     open fun textOf(timestamp: String, text: String): String = text
 
+    /**
+     * The text [text] the compiler writes of fields of the timestamp [timestamp] in its own year, whatever its month, day and time of
+     * day: as it is, where the store reads every text alike (see Oracle's).
+     */
+    open fun sameYear(timestamp: String, text: String): String = text
+
     /** The subquery [subquery], which gives [value] of the names it binds: as it is (see Oracle's). */
     open fun subquery(value: String, subquery: String): String = subquery
 

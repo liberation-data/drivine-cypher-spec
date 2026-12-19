@@ -173,6 +173,13 @@ class OracleTemporalSql(
      */
     override fun textOf(timestamp: String, text: String): String = if (from1600(timestamp)) noted(text, daysPast1600(timestamp) - 1) else text
 
+    /**
+     * A text of a timestamp from 1600 on's fields in its own year is of a year from 1600 on too, but of no day past 1600-01-01 that is
+     * known: so a truncation that lays fields over a value from 1600 on is read back as it is, and a truncation of it too, where
+     * each was moved by its 400-year cycles, and Oracle took minutes to plan four such deep (#870).
+     */
+    override fun sameYear(timestamp: String, text: String): String = if (from1600(timestamp)) noted(text) else text
+
     /** A subquery that gives a value from 1600 on, a timestamp or its text, gives one as many days past 1600-01-01. */
     override fun subquery(value: String, subquery: String): String = if (known1600(value)) noted(subquery, daysPast1600(value)) else subquery
 

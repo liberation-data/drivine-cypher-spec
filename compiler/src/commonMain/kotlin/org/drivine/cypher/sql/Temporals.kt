@@ -330,15 +330,15 @@ class Temporals(
      * `hour`, `minute`, `second`, `millisecond`, `microsecond`, `nanosecond`), and [timezone], a text. [givenYear] where the
      * statement gives the year, not where it is read off a value the store holds: see [yearHeld].
      */
-    fun of(fields: Map<String, String>, timezone: String?, kind: Temporal, givenYear: Boolean = true): String {
+    fun of(fields: Map<String, String>, timezone: String?, kind: Temporal, givenYear: Boolean = true, inYearOf: String? = null): String {
         val year = fields["year"]
         // A year the statement gives is tested, bound once and the text made of the bound name, so the test writes no second
         // copy (#263). One read off a value the store holds, as a truncation or a date's own reads it, is held already.
         // A value made of a `nanosecond` may hold one past the microsecond, so its text is not [written]: where a store's
         // timestamp is read of it, it is read cut to the microsecond and the nanoseconds past it off its text (drivine-cypher-spec#302, #246).
         val mark: (String) -> String = if (fields["nanosecond"] != null) { text -> text } else ::written
-        if (refuse != null && year != null && givenYear) return mark(yearHeld(year) { y -> nanosKept(fields + ("year" to y), timezone, kind) })
-        return mark(nanosKept(fields, timezone, kind))
+        if (refuse != null && year != null && givenYear) return mark(yearHeld(year) { y -> nanosKept(fields + ("year" to y), timezone, kind, inYearOf) })
+        return mark(nanosKept(fields, timezone, kind, inYearOf))
     }
 
     /**
@@ -347,11 +347,11 @@ class Temporals(
      * written into the text after: a value made, compared, sorted, written or read as it is keeps them, as on Neo4j, and one
      * worked out through a store's timestamp keeps them beside it (drivine-cypher-spec#246).
      */
-    private fun nanosKept(fields: Map<String, String>, timezone: String?, kind: Temporal): String {
+    private fun nanosKept(fields: Map<String, String>, timezone: String?, kind: Temporal, inYearOf: String? = null): String {
         val nanos = fields["nanosecond"]
-        if (nanos == null || kind == Temporal.DATE) return made(fields, timezone, kind)
+        if (nanos == null || kind == Temporal.DATE) return made(fields, timezone, kind, inYearOf)
         return shared(listOf(nanos)) { (n) ->
-            shared(listOf(made(fields + ("nanosecond" to n), timezone, kind))) { (t) ->
+            shared(listOf(made(fields + ("nanosecond" to n), timezone, kind, inYearOf))) { (t) ->
                 val micros = "${sql.trunc}(${fields["millisecond"] ?: "0"} * 1000 + ${fields["microsecond"] ?: "0"} + $n / 1000)"
                 val nine = "${sql.toChar}($micros, 'FM000000') || ${sql.toChar}(${sql.mod(n, "1000")}, 'FM000')"
                 // The fraction after the seconds, the text's first `:mm:ss`, written again of nine digits.
@@ -364,8 +364,12 @@ class Temporals(
         }
     }
 
-    /** [of], its fields as they are. */
-    private fun made(fields: Map<String, String>, timezone: String?, kind: Temporal): String {
+    /**
+     * [of], its fields as they are. Where they are laid over the timestamp [inYearOf] in its own year, the text is of its year
+     * too ([TemporalSql.sameYear]): so on Oracle a truncation of a value from 1600 on that lays fields over it is read back as it
+     * is, where it was moved by its 400-year cycles, and four such deep took minutes to plan (#870).
+     */
+    private fun made(fields: Map<String, String>, timezone: String?, kind: Temporal, inYearOf: String? = null): String {
         fun field(name: String, default: String, digits: Int) = "${sql.toChar}(${fields[name] ?: default}, 'FM${"0".repeat(digits)}')"
         val micros = "${sql.trunc}(${fields["millisecond"] ?: "0"} * 1000 + ${fields["microsecond"] ?: "0"} + ${fields["nanosecond"] ?: "0"} / 1000)"
         val date = "${field("year", "1970", 4)} || '-' || ${field("month", "1", 2)} || '-' || ${field("day", "1", 2)}"
@@ -379,7 +383,7 @@ class Temporals(
             Temporal.TIME -> "$time || $zone"
             Temporal.DURATION -> error("a duration is made of its own fields")
         }
-        return convert(text, kind, kind, keepFraction = false)
+        return convert(inYearOf?.let { sql.sameYear(it, text) } ?: text, kind, kind, keepFraction = false)
     }
 
     /**
@@ -903,7 +907,7 @@ class Temporals(
         val micros = sql.number(sql.micros(cut))
         given["nanosecond"]?.let { nanos ->
             val fields = own.mapValues { (name, value) -> given[name] ?: value } + ("nanosecond" to nanosecondsOver(unit, micros, given, nanos))
-            return of(fields, offset, kind, givenYear = "year" in given)
+            return of(fields, offset, kind, givenYear = "year" in given, inYearOf = cut.takeIf { "year" !in given })
         }
         val carried = unit == "millisecond" && "microsecond" in given
         val kept = if (carried) "($micros + ${given["microsecond"]})" else micros
@@ -912,7 +916,7 @@ class Temporals(
             "microsecond" in given && !carried -> given.getValue("microsecond")
             else -> kept
         }
-        val made = of(own.mapValues { (name, value) -> given[name] ?: value } + ("microsecond" to fraction), offset, kind, givenYear = "year" in given)
+        val made = of(own.mapValues { (name, value) -> given[name] ?: value } + ("microsecond" to fraction), offset, kind, givenYear = "year" in given, inYearOf = cut.takeIf { "year" !in given })
         val day = given["dayOfWeek"] ?: return made
         return shared(listOf(made)) { (m) ->
             shared(listOf(local(m, kind))) { (clock) ->
