@@ -494,7 +494,9 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * statement though the `CASE` passes it by. `DISTINCT` integers are split once each, as `json_group_array` gathers them;
      * `sum(DISTINCT …)` of a constant or a parameter is the value itself, summed as before. Of 1 and 1.0, which are equal,
      * `DISTINCT` keeps the first, as Neo4j and SQLite's own `sum` keep it, so a group is summed as floats where a float is among
-     * the values it keeps, not merely among its rows: `sum(DISTINCT x)` of `[1, 1.0]` is 1, of `[1.0, 1]` 1.0.
+     * the values it keeps, not merely among its rows: `sum(DISTINCT x)` of `[1, 1.0]` is 1, of `[1.0, 1]` 1.0. A float is told
+     * by the value `->>` reads, not by its JSON's kind: a whole number past a long's range that the store holds is a JSON
+     * integer that `->>` reads as a float, which split would be cut to a long's end.
      *
      * Each value is read as `->>` reads it, not tested as a number as [number] tests it, as the value is read four times: a
      * group with a value that is no number nor null fails as it is summed ([ofNumbers]) or is refused as the statement compiles,
@@ -506,7 +508,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         val kept = "json_each(json_group_array(DISTINCT $number)) d"
         val exact = if (distinct.isEmpty()) combined(number) else "(SELECT ${combined("d.value")} FROM $kept)"
         val integers = "COALESCE($exact, 0)"
-        val float = if (distinct.isEmpty()) "max(json_type($json) = 'real')" else "(SELECT max(d.type = 'real') FROM $kept)"
+        val float = if (distinct.isEmpty()) "max(typeof($number) = 'real')" else "(SELECT max(d.type = 'real') FROM $kept)"
         return scalar(if (!floats) integers else "CASE WHEN $float THEN total($distinct$number) ELSE $integers END")
     }
 

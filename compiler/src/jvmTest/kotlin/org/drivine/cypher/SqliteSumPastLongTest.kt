@@ -145,6 +145,11 @@ class SqliteSumPastLongTest {
             assertEquals("[9.0e+999]", store.run("UNWIND [$max, 1, 1.0 / 0.0] AS x RETURN sum(x)"))
             assertEquals("[{\"\$numberDouble\":\"NaN\"}]", store.run("UNWIND \$l AS x RETURN sum(x)", mapOf("l" to listOf(max, 1L, Double.NaN))))
             assertEquals("[9.0e+999]", store.run("UNWIND \$l AS x RETURN sum(x)", mapOf("l" to listOf(max, 1L, Double.POSITIVE_INFINITY))))
+            // A whole number past a long's range that the store holds, which no library wrote as a float, is read as a float
+            // (LongOverflowTest), so it is summed as one, not cut to a long's end.
+            store.rows("CREATE (:B {v: \$b}), (:B {v: 1})", mapOf("b" to java.math.BigInteger("10000000000000000000")))
+            assertEquals(listOf(1.0e19), store.values("MATCH (n:B) RETURN sum(n.v)"))
+            assertEquals(listOf(1.0e19), store.values("MATCH (n:B) RETURN sum(DISTINCT n.v)"))
             // A float given is summed as one: no fraction is cut.
             assertEquals(listOf(1.0), store.values("UNWIND [1, 2] AS x RETURN sum(\$p)", mapOf("p" to 0.5)))
             assertEquals(listOf(4.0), store.values("UNWIND [1, 2] AS x RETURN sum(x + \$p)", mapOf("p" to 0.5)))
