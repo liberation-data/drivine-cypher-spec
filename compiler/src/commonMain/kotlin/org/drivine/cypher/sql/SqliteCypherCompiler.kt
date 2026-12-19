@@ -915,6 +915,12 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun once(query: String) = "WITH once AS MATERIALIZED (\n${indent(query)}\n)\nSELECT * FROM once"
 
     /**
+     * Kept apart as [once] keeps a query: SQLite flattens a query in `FROM` into the one that reads it, writing each of its values
+     * out again at each read, and keeps a `MATERIALIZED` one apart (drivine-cypher-spec#854).
+     */
+    override fun chainFenced(query: String) = once(query)
+
+    /**
      * By Java's `Math`, as Neo4j works these out: see [org.drivine.backend.sqlite.SqliteMathFunction]. SQLite's own give
      * null where Neo4j gives NaN or negative infinity.
      */

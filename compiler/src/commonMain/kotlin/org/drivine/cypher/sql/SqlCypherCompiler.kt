@@ -377,6 +377,54 @@ abstract class SqlCypherCompiler(
     private val costlyColumns = mutableSetOf<String>()
 
     /**
+     * How deep each column of a `WITH`'s query, by its read `w3.c1`, is worked out of other `WITH`s' work (drivine-cypher-spec#854):
+     * 0 where it is a column read as it is, a constant or a parameter, or passes such a value on; otherwise one more than the
+     * deepest value it reads. Made anew for each statement.
+     */
+    private val chainDepths = mutableMapOf<String, Int>()
+
+    /**
+     * The queries of `WITH`s that may be kept apart once the statement is written ([chainFenced]), by the number their text
+     * is marked with: the query's name, and the reads of its columns two or more deep ([chainDepths]). Made anew for each statement.
+     */
+    private val chainFences = mutableMapOf<Int, Pair<String, List<String>>>()
+
+    /** The number the next query of [chainFences] is marked with. */
+    private var chainFenceIds = 0
+
+    /**
+     * The query of a `WITH`, [query], kept apart from the query that reads it, where that query reads a value it works out of
+     * another `WITH`'s work more than once (drivine-cypher-spec#854): merged in, the store writes the value out again at each read,
+     * and a chain of such `WITH`s doubled at each step. As [fenced] keeps a query apart, here.
+     */
+    protected open fun chainFenced(query: String) = fenced(query)
+
+    /**
+     * [sql], the statement as written, with each query of [chainFences] kept apart ([chainFenced]) where the query that reads it
+     * reads a column of it two or more deep more than once, and as it is elsewhere. Reads are counted in the whole statement, and
+     * divided among the places the query is written, where the statement writes it more than once.
+     */
+    private fun chainsFenced(sql: String): String {
+        if (chainFences.isEmpty()) return sql
+        var text = sql
+        for ((id, fence) in chainFences) {
+            val (open, close) = chainMarks(id)
+            val copies = Regex(Regex.escape(open)).findAll(text).count()
+            if (copies == 0) continue
+            val keep = fence.second.any { column -> Regex(Regex.escape(column) + "(?![A-Za-z0-9_])").findAll(text).count() > copies }
+            text = Regex(Regex.escape(open) + "(.*?)" + Regex.escape(close), RegexOption.DOT_MATCHES_ALL).replace(text) { match ->
+                val inner = match.groupValues[1]
+                if (keep) chainFenced(inner) else inner
+            }
+        }
+        chainFences.clear()
+        return text
+    }
+
+    /** The marks around the text of the query [chainFences] numbers [id]. */
+    private fun chainMarks(id: Int) = "/*chain$id{*/" to "/*}chain$id*/"
+
+    /**
      * The SQL of each value the statement works out by temporal arithmetic inline, where [marksInlineTemporalArithmetic]: each
      * is [costly]. Made anew for each statement.
      */
@@ -587,11 +635,14 @@ abstract class SqlCypherCompiler(
         taggedReturned.clear()
         costlyColumns.clear()
         costlyValues.clear()
+        chainDepths.clear()
+        chainFences.clear()
         compiledToSee = 0
         // The warnings are the statement's own: a compiler reused after one that warned carried its warning on, where a fresh
         // compiler gives only this statement's (drivine-cypher-spec#540). A fragment adds none, and surfaces none.
         warned.clear()
-        return finished(compiled(query, parameters)).copy(columns = returned.orEmpty())
+        val compiled = compiled(query, parameters)
+        return finished(compiled.copy(sql = chainsFenced(compiled.sql))).copy(columns = returned.orEmpty())
     }
 
     /**
@@ -3380,7 +3431,37 @@ abstract class SqlCypherCompiler(
             val fence = (apart && (costly(projected.sql) || projected.costly.isNotEmpty())) ||
                 with.where?.let { where -> conditions(where).all { condition -> variablesIn(condition).any { it in projected.costly } } } == true
             val kept = if (fence && !((apart || passesPath) && calledKeepsApart)) fenced(sql) else sql
-            next.source("(\n${indent(if (apart || passesPath) called(kept) else kept)}\n) $name")
+            val body = if (apart || passesPath) called(kept) else kept
+            // Each item's depth ([chainDepths]): where the query after reads one two or more deep more than once, this query is
+            // kept apart once the statement is written ([chainsFenced]). Not one kept apart already.
+            val columnRead = Regex("\\bw[0-9]+\\.c[0-9]+\\b")
+            fun depth(value: Value?) = (value as? Value.Json)?.let { v -> columnRead.findAll(v.sql).maxOfOrNull { chainDepths[it.value] ?: 0 } } ?: 0
+            fun depth(expression: Expression): Int {
+                val read = variablesIn(expression)
+                val deepest = read.maxOfOrNull { depth(select.scope[it]) } ?: 0
+                return when {
+                    expression is Expression.Variable -> deepest
+                    read.isEmpty() -> 0
+                    else -> deepest + 1
+                }
+            }
+            val depths = with.projection.items.associate { it.name to depth(it.expression) } +
+                if (with.projection.star) select.scope.keys.filter { key -> with.projection.items.none { it.name == key } }.associateWith { depth(select.scope[it]) } else emptyMap()
+            val deep = mutableListOf<String>()
+            projected.scope.forEach { (variable, value) ->
+                val column = (value.columnsOf(name) as? Value.Json)?.sql ?: return@forEach
+                val d = depths[variable] ?: return@forEach
+                if (d > 0) chainDepths[column] = d
+                if (d >= 2) deep += column
+            }
+            val marked = deep.isNotEmpty() && kept == sql && !anew && !((apart || passesPath) && calledKeepsApart)
+            val text = if (!marked) body else {
+                val id = ++chainFenceIds
+                chainFences[id] = name to deep
+                val (open, close) = chainMarks(id)
+                "$open$body$close"
+            }
+            next.source("(\n${indent(text)}\n) $name")
             // Rows an `UNWIND` read last are still read before what comes after a `WITH` of them: SQLite merges its query in.
             next.afterRows = select.afterRows?.let { name }
             projected.scope.forEach { (variable, value) -> next.bind(variable, value.columnsOf(name)) }
