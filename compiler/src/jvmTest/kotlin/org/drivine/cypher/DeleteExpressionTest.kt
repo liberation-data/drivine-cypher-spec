@@ -469,7 +469,7 @@ class DeleteExpressionTest {
     }
 
     @Test
-    fun `a DELETE of a value that calls rand(), randomUUID() or a clock is refused as not compiled yet`() {
+    fun `a DELETE of a value that calls rand() or randomUUID() is refused as not compiled yet, and one a clock gives is deleted`() {
         // Each read of the value worked it out anew: [b, r] gave its node's ids and its relationship's each their own index, so
         // deleted neither or, with DETACH, both; and a plain DELETE tested one node for relationships and deleted another,
         // relationships and all, or none.
@@ -486,16 +486,8 @@ class DeleteExpressionTest {
             "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[COUNT { MATCH (x:User) WHERE rand() < 0.5 }]",
             "MATCH (u:User) WITH collect(u) AS l DETACH DELETE l[CASE WHEN EXISTS { MATCH (x) WHERE rand() < 0.5 } THEN 0 END]",
             "MATCH (u:User) WITH collect(u) AS l DETACH DELETE l[size([(x)-->(y {k: toInteger(rand() * 2)}) | y])]",
-            // A clock, refused with them as a SKIP or a LIMIT of one is, though each store reads one for the statement; with a
-            // time zone too.
-            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[datetime().microsecond % 2]",
-            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[date.transaction('Z').day % 2]",
-            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[toInteger(timestamp()) % 2]",
-            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[date().day % 2]",
-            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[localtime.statement().nanosecond % 2]",
-            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[COUNT { MATCH (x:User) WHERE datetime.realtime().microsecond < 500000 }]",
         )) for (compiler in compilers) assertEquals(
-            "A DELETE of a value that calls rand(), randomUUID() or a clock is Cypher, and is not compiled to SQL yet.",
+            "A DELETE of a value that calls rand() or randomUUID() is Cypher, and is not compiled to SQL yet.",
             assertThrows<CompilerException> { compiler.compile(cypher) }.message, "${compiler::class.simpleName}: $cypher",
         )
         // Made first in a WITH, it is one value for the row, and one node is deleted.
@@ -505,8 +497,34 @@ class DeleteExpressionTest {
             assertEquals("[]", given)
             assertContains(setOf("[[2,0]]", "[[2,1]]"), left)
         }
-        // And so is a clock, and a temporal built of arguments, which reads none.
+        // A clock, which each store reads once for the statement, as Neo4j deletes by one: exactly one of a node and a
+        // relationship goes, whichever the moment picks; and so with a time zone, in a subquery, and a temporal built of
+        // arguments, which reads none.
+        repeat(10) {
+            for (index in listOf("datetime().microsecond % 2", "toInteger(timestamp()) % 2", "localtime.statement().nanosecond % 2")) {
+                val (given, left) = deleting(pair, "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[$index]")
+                assertEquals("[]", given, index)
+                assertContains(setOf("[[2,0]]", "[[3,0]]"), left, index)
+            }
+        }
+        // On Postgres and Oracle, which no test here runs, each read of the clock, .realtime() too, is of the one moment: Postgres's
+        // statement_timestamp(), within the one function the write is, never clock_timestamp(); Oracle's NOW, read once as the
+        // block starts.
+        for (index in listOf("datetime().microsecond % 2", "toInteger(timestamp()) % 2", "localtime.statement().nanosecond % 2", "datetime.realtime().microsecond % 2")) {
+            val cypher = "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[$index]"
+            val postgres = PostgresCypherCompiler("g").compile(cypher).sql
+            val body = postgres.substringAfter("\$cy\$\n").substringBefore("\n\$cy\$;")
+            assertContains(body, "statement_timestamp()", message = cypher)
+            assertFalse(Regex("clock_timestamp|timeofday|\\bnow\\(").containsMatchIn(postgres), cypher)
+            assertEquals(0, postgres.replace(body, "").split("statement_timestamp()").size - 1, cypher)
+            val oracle = OracleCypherCompiler("g").compile(cypher).sql
+            assertEquals(1, oracle.split("SYSTIMESTAMP").size - 1, cypher)
+            assertContains(oracle, "BEGIN\n    SELECT CAST(SYS_EXTRACT_UTC(SYSTIMESTAMP) AS TIMESTAMP) INTO cy_now FROM DUAL;\n", message = cypher)
+        }
         for (cypher in listOf(
+            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[date.transaction('Z').day % 2]",
+            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[date().day % 2]",
+            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[COUNT { MATCH (x:User) WHERE datetime.realtime().microsecond < 500000 }]",
             "MATCH (a:User)-[r]->(b) WITH [b, r] AS l, datetime().microsecond % 2 AS i DETACH DELETE l[i]",
             "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[date('2026-12-15').day % 2]",
             "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[datetime({year: 2020}).month % 2]",
@@ -515,9 +533,9 @@ class DeleteExpressionTest {
     }
 
     @Test
-    fun `writes yaml's cases of a DELETE of an expression and of a path give the spec's rows on SQLite`() {
+    fun `writes yaml's cases of a DELETE of an expression, of one a clock picks and of a path give the spec's rows on SQLite`() {
         val json = ObjectMapper()
-        for (name in listOf("DELETE of an expression", "DELETE of a path")) SqliteStore().use { store ->
+        for (name in listOf("DELETE of an expression", "DELETE of a list's item picked by a clock", "DELETE of a path")) SqliteStore().use { store ->
             val case = CypherSpec.load("writes.yaml").cases.single { it.name == name }
             case.steps.filter { step -> step.only?.let { "sql" in it || "sqlite" in it } != false && "sqlite" !in step.except && "sql" !in step.except }.forEachIndexed { i, step ->
                 val where = "$name, step ${i + 1}: ${step.cypher}"
