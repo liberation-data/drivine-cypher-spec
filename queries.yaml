@@ -9207,6 +9207,10 @@ cases:
         cypher: "UNWIND range(1, 2000) AS i WITH i WHERE (:Person {name: 'Keanu'})-[:ACTED_IN {role: CASE WHEN rand() < 0.5 THEN 'Neo' ELSE 'Trinity' END}]->(:Movie {title: 'The Matrix'}) WITH count(*) AS n RETURN n >= 800 AND n <= 1200"
         rows: [true]
         only: [neo4j, sql]
+      - note: "Made again for each step of a quantified path pattern whose own WHERE makes a value, for each row (#823): written into the walk's step, it was made once for the statement, and every row matched the same paths. Each path from Keanu to Carrie takes two steps, each kept with chance one half, so of the 4,000 paths about 1,000 match, a standard deviation under 28: outside 600 to 1,400 has a chance below 1e-40. Made once for the statement, it matched 0, 2,000 or 4,000, and made once for each path, about 2,000. Oracle refuses it, as its walk reads nothing of the row it is in (refusals.yaml, #821)."
+        cypher: "UNWIND range(1, 2000) AS i MATCH p = (:Person {name: 'Keanu'})((a)-[:ACTED_IN]-(b) WHERE rand() < 0.5){2}(:Person {name: 'Carrie'}) WITH count(p) AS n RETURN n >= 600 AND n <= 1400"
+        rows: [true]
+        only: [neo4j, postgres, sqlite]
       - note: "An aggregate whose argument calls rand() or randomUUID(), at any depth but a subquery's, a pattern comprehension's, a pattern's or EXISTS { … }'s, fails, as in Neo4j: it is made first in a WITH, as above."
         cypher: "UNWIND range(1, 3) AS i RETURN collect(rand())"
         error: true
