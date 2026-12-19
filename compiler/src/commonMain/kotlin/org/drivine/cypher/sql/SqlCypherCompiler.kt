@@ -4669,13 +4669,66 @@ abstract class SqlCypherCompiler(
         /** [clause] over the rows [select] reads, written for them where it writes: the rows the clauses after it read. */
         private fun next(select: Select, clause: Clause, orderSeen: Boolean = true, keysAfter: Boolean = true): Select {
             if (!writes(clause)) return read(select, clause, orderSeen = orderSeen, keysAfter = keysAfter)
-            carry(select)
-            when (clause) {
-                is Clause.Foreach -> foreach(clause)
-                is Clause.Call -> callWriting(clause)
-                else -> write(clause)
+            // A DELETE whose index or key reads the graph has it worked out first, in a WITH of its own: see [indexesHeldFirst].
+            val held = (clause as? Clause.Delete)?.let { indexesHeldFirst(it, select.scope) }
+            carry(held?.let { (with, _) -> read(select, with, orderSeen = orderSeen, keysAfter = false) } ?: select)
+            when (val written = held?.second ?: clause) {
+                is Clause.Foreach -> foreach(written)
+                is Clause.Call -> callWriting(written)
+                else -> write(written)
             }
+            // Its names are the compiler's, no variable of the statement's: the rows after it hold none of them.
+            held?.first?.projection?.items?.forEach { kinds.remove(it.name); carried.remove(it.name) }
             return rows()
+        }
+
+        /**
+         * Of a `DELETE` whose value's index or key reads the graph ([readsGraph]), as `l[COUNT { (a)-->() }]` does, a `WITH *`
+         * that works each such index out once for the row, at a name of its own, and the `DELETE` that reads it there: null for
+         * any other. Its ids are read more than once, the relationships' before they are deleted and the nodes' after, and so
+         * the index was worked out again once relationships were gone, and the DELETE took the wrong items (drivine-cypher-spec#852).
+         * Worked out before anything is deleted, it is the one value Neo4j works out for the row, as a `WITH` the statement
+         * writes gives it. An index that is made anew each read is left as it is, refused ([MADE_ANEW_DELETED]); one that reads a
+         * clock beside the graph is held as any other, the clock read once for the statement.
+         */
+        private fun indexesHeldFirst(delete: Clause.Delete, scope: Map<String, Value>): Pair<Clause.With, Clause.Delete>? {
+            val items = mutableListOf<Projection.Item>()
+            fun held(expression: Expression): Expression = when (expression) {
+                is Expression.Index -> {
+                    var anew = false
+                    Texts(mutableSetOf()) { if (isAnew(it)) anew = true }.expression(expression.index)
+                    val index = if (!anew && readsGraph(expression.index, scope)) {
+                        Expression.Variable(hidden(HELD)).also { items += Projection.Item(expression.index, it.name) }
+                    } else expression.index
+                    Expression.Index(held(expression.subject), index)
+                }
+                is Expression.Property -> expression.copy(subject = held(expression.subject))
+                is Expression.ListLiteral -> expression.copy(items = expression.items.map(::held))
+                is Expression.MapLiteral -> expression.copy(entries = expression.entries.map { (key, value) -> key to held(value) })
+                else -> expression
+            }
+            val expressions = delete.expressions.map(::held)
+            if (items.isEmpty()) return null
+            return Clause.With(Projection(false, true, items, emptyList(), null, null), null) to delete.copy(expressions = expressions)
+        }
+
+        /**
+         * Whether [expression] reads the graph past the row, where a `DELETE` changes what it reads: a subquery, `EXISTS`, a
+         * pattern predicate or a pattern comprehension, anywhere in it, or a variable bound in [scope] to a relationship, a list
+         * of them or a path, whose properties and ends are read of the relationships' table, or to a value that holds nodes or
+         * relationships by their [Value.Json.identity], as `{x: r}` does, whose `type()` is read of that table by its id. A node's
+         * reads are the same until the nodes are deleted, last.
+         */
+        private fun readsGraph(expression: Expression, scope: Map<String, Value>): Boolean {
+            var reads = false
+            Texts(mutableSetOf()) {
+                if (it is Expression.Subquery || it is Expression.Exists || it is Expression.PatternPredicate || it is Expression.PatternComprehension ||
+                    it is Expression.Variable && scope[it.name].let { value ->
+                        value is Value.Relationship || value is Value.Entities && value.relationships || value is Value.Path || value is Value.Json && value.identity != null
+                    }
+                ) reads = true
+            }.expression(expression)
+            return reads
         }
 
         /**
@@ -13908,6 +13961,9 @@ abstract class SqlCypherCompiler(
 
         /** What the name of a variable begins with that holds a randomUUID() made first, for each row: see `anewFirst`. Named as no variable is, unless quoted so. */
         const val ANEW = "#anew"
+
+        /** What the name of a variable begins with that holds a DELETE's index worked out first, for each row: see `indexesHeldFirst`. Named as no variable is, unless quoted so. */
+        const val HELD = "#held"
 
         /** The variable a comprehension's or a quantifier's item's place in its list is bound to, where a subquery [seeded] reads it. Named as no variable is, unless quoted so. */
         fun placeOf(variable: String) = "#place $variable"
