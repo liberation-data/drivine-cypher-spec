@@ -160,6 +160,22 @@ class ChainFenceTest {
     }
 
     @Test
+    fun `a write on SQLite whose chain kept apart takes it past SQLite's limit binds its steps, where its marked text is within it`() {
+        // Forty steps kept apart, each some 25 bytes longer than its marks: measured marked, a statement this near the limit was
+        // written in, and SQLite refused it as too long.
+        val cypher = { pad: Int -> "MATCH (n:P) WITH n, n.v AS x, 0 AS a0, 1 AS a1${steps(42, "n, ")} SET n.w = a42, n.b = '${"z".repeat(pad)}' RETURN n.w" }
+        val most = SqliteCypherCompiler.MOST_STATEMENT_BYTES - SqliteCypherCompiler.HOST_ADDS
+        val written = SqliteCypherCompiler("g").compile(cypher(0)).sql
+        assertTrue("once AS MATERIALIZED" in written && SqliteCypherCompiler.PROGRAM !in written, "${written.length} chars")
+        val pad = most - written.toByteArray().size
+        val (at, past) = listOf(pad, pad + 1).map { SqliteCypherCompiler("g").compile(cypher(it)) }
+        assertEquals(most, at.sql.toByteArray().size)
+        assertFalse(SqliteCypherCompiler.PROGRAM in at.parameters)
+        assertTrue(SqliteCypherCompiler.PROGRAM in past.parameters, "${past.sql.toByteArray().size} bytes written in")
+        assertTrue("once AS MATERIALIZED" in past.parameters[SqliteCypherCompiler.PROGRAM] as String)
+    }
+
+    @Test
     fun `a chain kept apart gives the rows it gave merged, summed exactly, beside a node, a relationship and an optional match`() {
         val head = "UNWIND [1, 2, 3, 3] AS o WITH o AS x, 0 AS a0, 1 AS a1"
         listOf(

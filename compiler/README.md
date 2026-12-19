@@ -572,7 +572,9 @@ one of those on; a variable's own where it passes a variable on; otherwise one m
 column of a `WITH` that groups, is `DISTINCT`, or has `SKIP` or `LIMIT` is 0, as no store merges such a query. Once the
 statement is written, a `WITH`'s query with a column two or more deep that the next query reads more than once is kept
 apart: `OFFSET 0` on Postgres, `NO_MERGE` on Oracle, a `MATERIALIZED` CTE on SQLite (`chainsFenced`). Any other is merged
-as before, its SQL unchanged. A twelve-step chain runs in 20 to 52 ms on each store. A `WHERE` after a query kept apart is
+as before, its SQL unchanged. On SQLite the CTE is written on one line, as a write's steps hold their SQL as JSON text,
+and the steps of a write are kept apart too where they are bound at `_cy_program`; a write is measured against SQLite's
+limit as it runs, its steps kept apart. A twelve-step chain runs in 20 to 52 ms on each store. A `WHERE` after a query kept apart is
 no longer pushed into it.
 
 ### A refusal as a statement runs

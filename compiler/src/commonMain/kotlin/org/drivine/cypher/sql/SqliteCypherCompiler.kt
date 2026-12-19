@@ -1022,7 +1022,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         val c = "cy"
         fun called(steps: String) = "SELECT ${item(c)} AS result FROM json_each(${SqliteFunctions.CYPHER}($steps, \$${Parameters.OBJECT})) AS $c ORDER BY $c.key"
         val written = called(literal(steps))
-        if (JavaText.utf8(written).size <= MOST_STATEMENT_BYTES - HOST_ADDS) return written
+        // Measured as it runs, its chains kept apart ([chainsFenced]): each kept apart is some 25 bytes longer than marked.
+        if (JavaText.utf8(chainsFenced(written)).size <= MOST_STATEMENT_BYTES - HOST_ADDS) return written
         boundSteps = steps
         return called("\$$PROGRAM")
     }
