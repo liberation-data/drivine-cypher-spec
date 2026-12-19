@@ -256,6 +256,9 @@ class PostgresPastRangeTest {
             // And a key of a name bound to another name, as `m.a` is `m0.a` after `WITH m0 AS m`, and after `WITH m0` carries it.
             "WITH {a: [1.5]} AS m0 WITH m0 AS m RETURN (m.a + rand()) * 10 / 10",
             "WITH {a: [1.5]} AS m0 WITH m0, 1 AS i WITH m0, i RETURN (m0.a + rand()) * 10 / 10",
+            "UNWIND [{a: [1.5]}] AS m0 WITH m0 AS m RETURN (m.a + rand()) * 10 / 10",
+            // A key a map written leaves out is null there, which is given no other value than itself read round.
+            "WITH {b: 1} AS m WITH {a: m.a} AS m RETURN (m.a + rand()) * 10 / 10",
         ).forEach { cypher -> assertFalse(compiled(cypher).nonFinite, cypher) }
         // Given a number anywhere round, each is one still.
         listOf(
@@ -264,6 +267,11 @@ class PostgresPastRangeTest {
             "WITH 1e308 AS z WITH [1.5] AS x, z WITH x AS y, z WITH z AS x RETURN (x + rand()) * 10 / 10",
             // A key of a name bound to another name is that name's key, a number here.
             "WITH {a: 1e308} AS m0 WITH m0 AS m WITH m, {a: m.a} AS n RETURN (n.a + rand()) * 10 / 10",
+            // Or a node's property, where the other name is a pattern's, though another query binds the name to a map.
+            "MATCH (n) WITH n AS m RETURN (m.a + rand()) * 10 / 10 AS v UNION WITH {a: ['x']} AS m RETURN (m.a + rand()) * 10 / 10 AS v",
+            "MATCH (n) CALL { WITH n RETURN n AS m } RETURN (m.a + rand()) * 10 / 10",
+            // A key given twice, a number once.
+            "WITH {a: [1], a: 1e308} AS m RETURN (m.a + rand()) * 10 / 10",
         ).forEach { cypher ->
             val refused = assertFailsWith<CompilerException>(cypher) { compiled(cypher) }
             assertTrue(refused.message!!.startsWith("A statement that makes a value anew") && refused.message!!.endsWith("(liberation-data/drivine-cypher-spec#809)."), "$cypher: ${refused.message}")
