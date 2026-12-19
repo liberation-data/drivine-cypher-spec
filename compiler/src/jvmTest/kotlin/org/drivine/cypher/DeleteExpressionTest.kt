@@ -291,6 +291,22 @@ class DeleteExpressionTest {
     }
 
     @Test
+    fun `a CASE's condition, coalesce()'s test and startNode() that read the graph are worked out once for the row, before anything is deleted`() {
+        // Read again once the relationships were deleted, each took a's CASE or coalesce() branch too, or gave startNode() no node.
+        for ((cypher, left) in listOf(
+            "MATCH (a:U {k: 'a'})-[r]->() DETACH DELETE CASE WHEN COUNT { (a)-->() } > 0 THEN r ELSE a END" to "[\"a\", \"b\", \"c\"] [0]",
+            "MATCH (a:U {k: 'a'})-[r]->() DELETE CASE WHEN type(r) = 'R' THEN r ELSE a END" to "[\"a\", \"b\", \"c\"] [0]",
+            "MATCH (a:U {k: 'a'})-[r]->() DELETE CASE type(r) WHEN 'R' THEN r ELSE a END" to "[\"a\", \"b\", \"c\"] [0]",
+            "MATCH (a:U {k: 'a'})-[r]->() DETACH DELETE coalesce(r, a)" to "[\"a\", \"b\", \"c\"] [0]",
+            "MATCH ()-[r]->() DETACH DELETE r, startNode(r)" to "[\"b\", \"c\"] [0]",
+            "MATCH ()-[r]->() DETACH DELETE startNode(r), r" to "[\"b\", \"c\"] [0]",
+            "MATCH ()-[r]->() DELETE r, endNode(r)" to "[\"a\", \"c\"] [0]",
+            "MATCH (a:U {k: 'a'})-[r]->(b) DETACH DELETE r, coalesce(startNode(r), b)" to "[\"b\", \"c\"] [0]",
+            "MATCH ()-[r]->() FOREACH (x IN [1] | DETACH DELETE startNode(r), r)" to "[\"b\", \"c\"] [0]",
+        )) assertEquals("[] leaving $left", deletingAbc(cypher), cypher)
+    }
+
+    @Test
     fun `head() of a list of lists is refused as its item 0 is`() {
         for (cypher in listOf("MATCH (n) WITH collect([n]) AS l DETACH DELETE head(l)", "MATCH (n) WITH collect([n]) AS l DETACH DELETE l[0]")) for (compiler in compilers) {
             assertEquals("DELETE takes a node, a relationship or a path, not a list, as in Neo4j.", assertThrows<CompilerException> { compiler.compile(cypher) }.message, "${compiler::class.simpleName}: $cypher")

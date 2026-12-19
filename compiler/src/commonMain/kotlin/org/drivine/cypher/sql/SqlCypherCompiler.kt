@@ -4700,21 +4700,33 @@ abstract class SqlCypherCompiler(
          */
         private fun indexesHeldFirst(delete: Clause.Delete, scope: Map<String, Value>): Pair<Clause.With, Clause.Delete>? {
             val items = mutableListOf<Projection.Item>()
+            // [part] at a name of its own, where it reads the graph and is not made anew.
+            fun hold(part: Expression): Expression {
+                var anew = false
+                Texts(mutableSetOf()) { if (isAnew(it)) anew = true }.expression(part)
+                return if (!anew && readsGraph(part, scope)) Expression.Variable(hidden(HELD)).also { items += Projection.Item(part, it.name) } else part
+            }
+            // A CASE's conditions, and so coalesce()'s tests ([deletedForm]), and startNode() and endNode() of a relationship, which
+            // reads its row, are held too: read again once the relationships were deleted, `CASE WHEN type(r) = 'R' THEN r ELSE a
+            // END` gave a, and `DETACH DELETE startNode(r), r` gave no node (drivine-cypher-spec#758).
             fun held(expression: Expression): Expression = when (expression) {
-                is Expression.Index -> {
-                    var anew = false
-                    Texts(mutableSetOf()) { if (isAnew(it)) anew = true }.expression(expression.index)
-                    val index = if (!anew && readsGraph(expression.index, scope)) {
-                        Expression.Variable(hidden(HELD)).also { items += Projection.Item(expression.index, it.name) }
-                    } else expression.index
-                    Expression.Index(held(expression.subject), index)
-                }
+                is Expression.Index -> hold(expression.index).let { index -> Expression.Index(held(expression.subject), index) }
                 is Expression.Property -> expression.copy(subject = held(expression.subject))
                 is Expression.ListLiteral -> expression.copy(items = expression.items.map(::held))
                 is Expression.MapLiteral -> expression.copy(entries = expression.entries.map { (key, value) -> key to held(value) })
+                is Expression.Case -> {
+                    val before = items.size
+                    // A CASE of a subject compares it with each key as `=` does: so held, it is a CASE of conditions.
+                    val alternatives = expression.alternatives.map { (key, result) ->
+                        hold(expression.subject?.let { Expression.Binary(Expression.Binary.Operator.EQUALS, it, key) } ?: key) to held(result)
+                    }
+                    val otherwise = expression.otherwise?.let(::held)
+                    if (items.size == before) expression else Expression.Case(null, alternatives, otherwise)
+                }
+                is Expression.Function -> if (expression.name.lowercase().let { it == "startnode" || it == "endnode" }) hold(expression) else expression
                 else -> expression
             }
-            val expressions = delete.expressions.map(::held)
+            val expressions = delete.expressions.map { held(deletedForm(it, scope)) }
             if (items.isEmpty()) return null
             return Clause.With(Projection(false, true, items, emptyList(), null, null), null) to delete.copy(expressions = expressions)
         }
