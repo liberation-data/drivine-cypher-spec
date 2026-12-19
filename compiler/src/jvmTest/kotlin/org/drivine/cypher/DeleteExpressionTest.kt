@@ -534,6 +534,8 @@ class DeleteExpressionTest {
             "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l CALL (a, l) { DETACH DELETE l[COUNT { (a)-->() }] }",
             // A relationship's own property, read of a relationship the DELETE takes away.
             "MATCH (a:User)-[r]->(b) SET r.i = 1 WITH r, [b, r] AS l DETACH DELETE l[coalesce(r.i, 0)]",
+            // The type of a relationship a map holds, read of the relationships' table by its id.
+            "MATCH (a:User)-[r]->(b) WITH {x: r} AS m, [b, r] AS l DETACH DELETE l[CASE WHEN type(m.x) = 'R' THEN 1 ELSE 0 END]",
             // The workaround, and an index that reads nothing.
             "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l WITH a, l, COUNT { (a)-->() } AS i DETACH DELETE l[i]",
             "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[1]",
@@ -545,10 +547,19 @@ class DeleteExpressionTest {
                 statements.joinToString("\n") { cypher -> "$cypher: " + deleting(pair, cypher).let { (given, left) -> "$given leaving $left" } },
             )
         }
-        // The rows after it are the rows before it.
+        // The rows after it are the rows before it, and hold no name of the index's.
         assertEquals(
             "[1]",
             deleting(pair, "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l DETACH DELETE l[COUNT { (a)-->() }] RETURN count(*)").first,
+        )
+        assertEquals(
+            "[[{\"k\":\"a\"},[{},{}]]]",
+            deleting(pair, "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l DETACH DELETE l[COUNT { (a)-->() }] RETURN *").first,
+        )
+        // A plain DELETE of a node that still has its relationship, as the index picks it before anything is deleted, fails as on Neo4j.
+        assertContains(
+            deleting(pair, "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l DELETE l[COUNT { (a)-->() } - 1]").let { (given, left) -> "$given leaving $left" },
+            "A node is deleted that still has relationships",
         )
         // A plain DELETE: worked out again, the index tested c for relationships, and failed for c's; Neo4j deletes r and b.
         val related = listOf("CREATE (:A)-[:R]->(:B), (:C)-[:S]->(:D)")

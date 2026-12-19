@@ -4709,13 +4709,17 @@ abstract class SqlCypherCompiler(
         /**
          * Whether [expression] reads the graph past the row, where a `DELETE` changes what it reads: a subquery, `EXISTS`, a
          * pattern predicate or a pattern comprehension, anywhere in it, or a variable bound in [scope] to a relationship, a list
-         * of them or a path, whose properties and ends are read of the relationships' table.
+         * of them or a path, whose properties and ends are read of the relationships' table, or to a value that holds nodes or
+         * relationships by their [Value.Json.identity], as `{x: r}` does, whose `type()` is read of that table by its id. A node's
+         * reads are the same until the nodes are deleted, last.
          */
         private fun readsGraph(expression: Expression, scope: Map<String, Value>): Boolean {
             var reads = false
             Texts(mutableSetOf()) {
                 if (it is Expression.Subquery || it is Expression.Exists || it is Expression.PatternPredicate || it is Expression.PatternComprehension ||
-                    it is Expression.Variable && scope[it.name].let { value -> value is Value.Relationship || value is Value.Entities && value.relationships || value is Value.Path }
+                    it is Expression.Variable && scope[it.name].let { value ->
+                        value is Value.Relationship || value is Value.Entities && value.relationships || value is Value.Path || value is Value.Json && value.identity != null
+                    }
                 ) reads = true
             }.expression(expression)
             return reads
