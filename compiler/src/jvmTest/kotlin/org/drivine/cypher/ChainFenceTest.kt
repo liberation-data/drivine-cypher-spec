@@ -51,6 +51,65 @@ class ChainFenceTest {
         }
     }
 
+    /** The steps of [chain] after its first `WITH`, each also passing on [passed], deciding by [read]. */
+    private fun steps(n: Int, passed: String = "", read: String = "x") = buildString {
+        for (i in 2..n) append(" WITH $passed$read, ${(0 until i).joinToString(", ") { "a$it" }}, CASE WHEN $read > 2 THEN a${i - 1} ELSE a${i - 2} END + $i AS a$i")
+    }
+
+    private fun sqliteRows(cypher: String): List<String> {
+        val sql = SqliteCypherCompiler("g").compile(cypher).sql
+        return SqliteHost.connection().use { c -> c.createStatement().use { s -> s.executeQuery(sql).use { r -> buildList { while (r.next()) add(r.getString(1)) } } } }
+    }
+
+    private fun compilers() = listOf(PostgresCypherCompiler("g", null, listTextStored = true), OracleCypherCompiler("g"), SqliteCypherCompiler("g"))
+
+    @Test
+    fun `a string that holds a chain's marks is returned as it is written`() {
+        val text = "/*chain1{*/q/*}chain1*/"
+        val cypher = "WITH rand() > 2 AS x, 0 AS a0, 1 AS a1, '$text' AS s" + steps(5, "s, ") + " RETURN a5 AS v, s"
+        compilers().forEach { compiler -> assertTrue("'\"$text\"'" in compiler.compile(cypher).sql, compiler::class.simpleName) }
+        assertEquals(listOf("[9,\"$text\"]"), sqliteRows(cypher))
+    }
+
+    @Test
+    fun `a chain within a CALL or a subquery that reads the outer row is kept apart there, and gives each row its own answer`() {
+        val head = "WITH o AS x, 0 AS a0, 1 AS a1"
+        listOf(
+            "UNWIND [1, 2, 3] AS o CALL (o) { $head${steps(6)} RETURN a6 AS v } RETURN o, v" to listOf("[1,12]", "[2,12]", "[3,21]"),
+            "UNWIND [1, 2, 3] AS o CALL (o) { CALL (o) { $head${steps(6)} RETURN a6 } RETURN a6 AS v } RETURN o, v" to listOf("[1,12]", "[2,12]", "[3,21]"),
+            "UNWIND [1, 2, 3] AS o RETURN o, COUNT { $head${steps(6)} WITH a6 WHERE a6 > o * 7 RETURN a6 } AS c" to listOf("[1,1]", "[2,0]", "[3,0]"),
+            "UNWIND [1, 2, 3] AS o RETURN o, EXISTS { $head${steps(6)} WITH a6 WHERE a6 > 20 RETURN a6 } AS c" to listOf("[1,false]", "[2,false]", "[3,true]"),
+        ).forEach { (cypher, rows) ->
+            assertTrue("once AS MATERIALIZED" in SqliteCypherCompiler("g").compile(cypher).sql, cypher)
+            assertEquals(rows, sqliteRows(cypher), cypher)
+        }
+    }
+
+    @Test
+    fun `a chain in a UNION, or before a write, leaves no mark`() {
+        val chain6 = chain(6).replace(" RETURN a6 AS v", "")
+        listOf(chain(5) + " UNION " + chain(5), chain(5) + " UNION ALL " + chain(6), "$chain6 CREATE (n:N {v: a6}) RETURN n.v AS v", "$chain6 FOREACH (i IN [a6, a5] | CREATE (:N {v: i})) RETURN a6 AS v").forEach { cypher ->
+            compilers().forEach { compiler ->
+                val sql = compiler.compile(cypher).sql
+                assertFalse("/*chain" in sql || "/*}chain" in sql, "${compiler::class.simpleName}: $cypher\n$sql")
+            }
+        }
+    }
+
+    @Test
+    fun `a step two deep whose column the next reads once is merged in as before, its SQL as a statement marked nowhere gives it`() {
+        // A statement whose text holds a mark's text is marked nowhere: its SQL is what the compiler wrote before marks.
+        val unmarked = mapOf("unread" to "/*chain")
+        val once = "UNWIND [1, 2] AS i WITH i + 1 AS a WITH a + 1 AS b WITH b RETURN b"
+        compilers().forEach { compiler ->
+            val sql = compiler.compile(once).sql
+            assertFalse("/*chain" in sql, sql)
+            assertEquals(compiler.compile(once, unmarked).sql, sql, compiler::class.simpleName)
+            assertTrue(compiler.compile(chain(6)).sql != compiler.compile(chain(6), unmarked).sql, compiler::class.simpleName)
+        }
+        assertEquals(listOf("3", "4"), sqliteRows(once))
+    }
+
     @Test
     fun `an ordinary WITH, and a WITH that groups, are kept apart by none of it`() {
         val ordinary = listOf(

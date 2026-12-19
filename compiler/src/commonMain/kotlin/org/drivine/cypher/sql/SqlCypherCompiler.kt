@@ -379,7 +379,10 @@ abstract class SqlCypherCompiler(
     /**
      * How deep each column of a `WITH`'s query, by its read `w3.c1`, is worked out of other `WITH`s' work (drivine-cypher-spec#854):
      * 0 where it is a column read as it is, a stored property, a constant or a parameter, or passes such a value on; otherwise one more than the
-     * deepest value it reads. Made anew for each statement.
+     * deepest value it reads; every column of a `WITH` that groups, is `DISTINCT`, or skips or limits its rows 0, as no store
+     * merges such a query into the one that reads it. Merged, a value is written out again at each read of it, so a column two or
+     * more deep that the next query reads more than once grows the plan at each step: that `WITH`'s query is the one
+     * [chainsFenced] keeps apart. Made anew for each statement; a probe's own are given back with its aliases (`binds`).
      */
     private val chainDepths = mutableMapOf<String, Int>()
 
@@ -391,6 +394,14 @@ abstract class SqlCypherCompiler(
 
     /** The number the next query of [chainFences] is marked with. */
     private var chainFenceIds = 0
+
+    /**
+     * Whether the statement's text, its literals, names and parameters among it, holds none of [chainMarks]' text, so that each
+     * mark [chainsFenced] finds is one the compiler wrote: a string `'/*chain1{*/'` was cut where it was taken for one. A
+     * statement that holds one is marked nowhere, and compiled as before. Made anew for each statement, and read only where a
+     * query would be marked.
+     */
+    private var chainsMarkable = lazyOf(true)
 
     /**
      * The query of a `WITH`, [query], kept apart from the query that reads it, where that query reads a value it works out of
@@ -637,6 +648,7 @@ abstract class SqlCypherCompiler(
         costlyValues.clear()
         chainDepths.clear()
         chainFences.clear()
+        chainsMarkable = lazy { "$query $parameters".let { text -> "/*chain" !in text && "/*}chain" !in text } }
         compiledToSee = 0
         // The warnings are the statement's own: a compiler reused after one that warned carried its warning on, where a fresh
         // compiler gives only this statement's (drivine-cypher-spec#540). A fragment adds none, and surfaces none.
@@ -3457,10 +3469,10 @@ abstract class SqlCypherCompiler(
             projected.scope.forEach { (variable, value) ->
                 val column = (value.columnsOf(name) as? Value.Json)?.sql ?: return@forEach
                 val d = depths[variable] ?: return@forEach
-                if (d > 0) chainDepths[column] = d
+                chainDepths[column] = d
                 if (d >= 2) deep += column
             }
-            val marked = deep.isNotEmpty() && kept == sql && !anew && !((apart || passesPath) && calledKeepsApart)
+            val marked = deep.isNotEmpty() && kept == sql && !anew && !((apart || passesPath) && calledKeepsApart) && chainsMarkable.value
             val text = if (!marked) body else {
                 val id = ++chainFenceIds
                 chainFences[id] = name to deep
@@ -7363,6 +7375,7 @@ abstract class SqlCypherCompiler(
             val wasFunctions = functions.size
             val wasAnchored = anchored.toSet()
             val wasOneRow = oneRowColumns.toMap()
+            val wasDepths = chainDepths.keys.toSet()
             try {
                 ungathered(work)
                 return sharedBindings > wasBindings
@@ -7374,6 +7387,7 @@ abstract class SqlCypherCompiler(
                 anchored.retainAll(wasAnchored)
                 // A name taken again later is another WITH's, which may give many rows.
                 oneRowColumns.keys.retainAll(wasOneRow.keys)
+                chainDepths.keys.retainAll(wasDepths)
             }
         }
 
