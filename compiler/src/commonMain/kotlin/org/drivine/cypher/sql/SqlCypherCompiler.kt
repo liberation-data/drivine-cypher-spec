@@ -412,7 +412,7 @@ abstract class SqlCypherCompiler(
             val copies = Regex(Regex.escape(open)).findAll(text).count()
             if (copies == 0) continue
             val keep = fence.second.any { column -> Regex(Regex.escape(column) + "(?![A-Za-z0-9_])").findAll(text).count() > copies }
-            text = Regex(Regex.escape(open) + "(.*?)" + Regex.escape(close), RegexOption.DOT_MATCHES_ALL).replace(text) { match ->
+            text = Regex(Regex.escape(open) + "([\\s\\S]*?)" + Regex.escape(close)).replace(text) { match ->
                 val inner = match.groupValues[1]
                 if (keep) chainFenced(inner) else inner
             }
