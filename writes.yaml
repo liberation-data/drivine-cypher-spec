@@ -532,6 +532,63 @@ cases:
         cypher: "MATCH (:CyWrite)-[r]->() RETURN count(r)"
         rows: [0]
 
+  - name: "DELETE of an expression whose index reads the graph"
+    description: "An index or a key of the value a DELETE takes that reads the graph, a COUNT { … }, EXISTS { … }, a pattern comprehension or a pattern predicate, is worked out once for the row, before anything is deleted, as Neo4j works it out (drivine-cypher-spec#852). Worked out again for the nodes once the relationships were deleted, it gave another index, and the DELETE took the wrong items: here the index is 1, so the relationship alone is deleted, where the node was deleted too."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {k: 'a'})-[:R]->(:CyWrite {k: 'o'}), (:CyWrite {k: 'b'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'})-[r]->(b) WITH a, [b, r] AS l DETACH DELETE l[COUNT { (a)-->() }]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) OPTIONAL MATCH (n)-[r]->() RETURN [count(DISTINCT n), count(r)]"
+        rows: [[3, 0]]
+      - note: "A pattern comprehension."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}), (o:CyWrite {k: 'o'}) CREATE (a)-[:R]->(o)"
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'})-[r]->(b) WITH a, [b, r] AS l DETACH DELETE l[size([(a)-->(x) | x])]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) OPTIONAL MATCH (n)-[r]->() RETURN [count(DISTINCT n), count(r)]"
+        rows: [[3, 0]]
+      - note: "A pattern predicate in a CASE."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}), (o:CyWrite {k: 'o'}) CREATE (a)-[:R]->(o)"
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'})-[r]->(b) WITH a, [b, r] AS l DETACH DELETE l[CASE WHEN (a)-->() THEN 1 ELSE 0 END]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) OPTIONAL MATCH (n)-[r]->() RETURN [count(DISTINCT n), count(r)]"
+        rows: [[3, 0]]
+      - note: "A COUNT { … } of a MATCH that reads none of the row's variables."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}), (o:CyWrite {k: 'o'}) CREATE (a)-[:R]->(o)"
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'})-[r]->(b) WITH [b, r] AS l DETACH DELETE l[COUNT { MATCH (:CyWrite)-[:R]->() }]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) OPTIONAL MATCH (n)-[r]->() RETURN [count(DISTINCT n), count(r)]"
+        rows: [[3, 0]]
+      - note: "A clock beside the graph read: the clock is read once for the statement, the index held once for the row."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}), (o:CyWrite {k: 'o'}) CREATE (a)-[:R]->(o)"
+      - only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'})-[r]->(b) WITH a, [b, r] AS l DETACH DELETE l[COUNT { (a)-->() } + datetime().year - datetime().year]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) OPTIONAL MATCH (n)-[r]->() RETURN [count(DISTINCT n), count(r)]"
+        rows: [[3, 0]]
+      - note: "A plain DELETE: worked out again, the index tested c for relationships, and failed for its own, where Neo4j deletes r and o."
+        only: [neo4j, sql]
+        cypher: "MATCH (a:CyWrite {k: 'a'}), (o:CyWrite {k: 'o'}) CREATE (a)-[:R]->(o), (:CyWrite {k: 'c'})-[:S]->(:CyWrite {k: 'd'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (:CyWrite {k: 'a'})-[r:R]->(o), (c:CyWrite {k: 'c'}) WITH r, o, [c, o] AS l DELETE r, l[COUNT { (o)--() }]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) OPTIONAL MATCH (n)-[r]->() RETURN [n.k, type(r)] ORDER BY n.k"
+        rows: [["a", null], ["b", null], ["c", "S"], ["d", null]]
+
   - name: "DELETE of a path"
     description: "DELETE of a named path deletes its relationships and its nodes, as Neo4j deletes them (openCypher's TCK, Delete3 [1] and [2]), where each was refused, as no node or relationship. DETACH DELETE takes the nodes' other relationships with them; a plain DELETE of a path a node of which has another relationship fails, leaving the graph as it was. A null path deletes nothing."
     steps:

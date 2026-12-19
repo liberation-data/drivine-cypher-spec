@@ -632,9 +632,83 @@ class DeleteExpressionTest {
     }
 
     @Test
-    fun `writes yaml's cases of a DELETE of an expression, of head() and the like, of one a clock picks and of a path give the spec's rows on SQLite`() {
+    fun `an index or a key that reads the graph is worked out once for the row, before anything is deleted, as Neo4j works it out`() {
+        // drivine-cypher-spec#852: the index was worked out for the relationships' ids, and again for the nodes' once those
+        // relationships were gone. Here it is 1 for the row, so r alone is deleted: worked out again, it was 0, and b went too.
+        val pair = listOf("CREATE (:User {k: 'a'})-[:R]->(:Other), (:User {k: 'b'})")
+        listOf(
+            "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l DETACH DELETE l[COUNT { (a)-->() }]",
+            // A clock beside the graph read: the clock is read once for the statement, and the index held once for the row.
+            "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l DETACH DELETE l[COUNT { (a)-->() } + datetime().year - datetime().year]",
+            "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l DETACH DELETE l[size([(a)-->(x) | x])]",
+            "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l DETACH DELETE l[CASE WHEN (a)-->() THEN 1 ELSE 0 END]",
+            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[COUNT { MATCH ()-[:R]->() }]",
+            "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l DETACH DELETE l[CASE WHEN EXISTS { (a)-->() } THEN 1 ELSE 0 END]",
+            "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l DETACH DELETE l[size([x IN [a] WHERE (x)-->()])]",
+            "MATCH (a:User)-[r]->(b) WITH a, {k: [b, r]} AS m DETACH DELETE m.k[COUNT { (a)-->() }]",
+            "MATCH (a:User)-[r]->(b) WITH a, {k: b, j: r} AS m DETACH DELETE m[CASE WHEN (a)-->() THEN 'j' ELSE 'k' END]",
+            "MATCH (a:User)-[r]->(b) WITH a, [[b, r]] AS l DETACH DELETE l[COUNT { (a)-->() } - 1][COUNT { (a)-->() }]",
+            // In a FOREACH, and in a CALL { … }.
+            "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l FOREACH (x IN [1] | DETACH DELETE l[COUNT { (a)-->() } * x])",
+            "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l CALL (a, l) { DETACH DELETE l[COUNT { (a)-->() }] }",
+            // A relationship's own property, read of a relationship the DELETE takes away.
+            "MATCH (a:User)-[r]->(b) SET r.i = 1 WITH r, [b, r] AS l DETACH DELETE l[coalesce(r.i, 0)]",
+            // The type of a relationship a map holds, read of the relationships' table by its id.
+            "MATCH (a:User)-[r]->(b) WITH {x: r} AS m, [b, r] AS l DETACH DELETE l[CASE WHEN type(m.x) = 'R' THEN 1 ELSE 0 END]",
+            // The workaround, and an index that reads nothing.
+            "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l WITH a, l, COUNT { (a)-->() } AS i DETACH DELETE l[i]",
+            "MATCH (a:User)-[r]->(b) WITH [b, r] AS l DETACH DELETE l[1]",
+        ).let { statements ->
+            for (cypher in statements) for (compiler in compilers) assertTrue(compiler.compile(cypher).sql.isNotEmpty(), "${compiler::class.simpleName}: $cypher")
+            // Each statement's answer, so a failure names every statement that fails.
+            assertEquals(
+                statements.joinToString("\n") { "$it: [] leaving [[3,0]]" },
+                statements.joinToString("\n") { cypher -> "$cypher: " + deleting(pair, cypher).let { (given, left) -> "$given leaving $left" } },
+            )
+        }
+        // The rows after it are the rows before it, and hold no name of the index's.
+        assertEquals(
+            "[1]",
+            deleting(pair, "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l DETACH DELETE l[COUNT { (a)-->() }] RETURN count(*)").first,
+        )
+        assertEquals(
+            "[[{\"k\":\"a\"},[{},{}]]]",
+            deleting(pair, "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l DETACH DELETE l[COUNT { (a)-->() }] RETURN *").first,
+        )
+        // The WITH that holds the index keeps the rows' order, and the SKIP or LIMIT before it; each of two DELETEs holds its own.
+        val two = listOf("CREATE (:User {k: 'a'})-[:R]->(:Other), (:User {k: 'c'})-[:R]->(:Other)")
+        assertEquals(
+            listOf("[\"c\", \"a\"] leaving [[4,0]]", "[\"c\"] leaving [[4,1]]", "[\"a\"] leaving [[4,1]]", "[1] leaving [[4,0]]"),
+            listOf(
+                "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l ORDER BY a.k DESC DETACH DELETE l[COUNT { (a)-->() }] RETURN a.k",
+                "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l ORDER BY a.k DESC LIMIT 1 DETACH DELETE l[COUNT { (a)-->() }] RETURN a.k",
+                "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l ORDER BY a.k DESC SKIP 1 DETACH DELETE l[COUNT { (a)-->() }] RETURN a.k",
+                "MATCH (a:User {k: 'a'})-[r]->(b), (c:User {k: 'c'})-[s]->(d) WITH a, c, [b, r] AS l, [d, s] AS m " +
+                    "DETACH DELETE l[COUNT { (a)-->() }] DETACH DELETE m[COUNT { (c)-->() }] RETURN count(*)",
+            ).map { cypher -> deleting(two, cypher).let { (given, left) -> "$given leaving $left" } },
+        )
+        // A plain DELETE of a node that still has its relationship, as the index picks it before anything is deleted, fails as on Neo4j.
+        assertContains(
+            deleting(pair, "MATCH (a:User)-[r]->(b) WITH a, [b, r] AS l DELETE l[COUNT { (a)-->() } - 1]").let { (given, left) -> "$given leaving $left" },
+            "A node is deleted that still has relationships",
+        )
+        // A plain DELETE: worked out again, the index tested c for relationships, and failed for c's; Neo4j deletes r and b.
+        val related = listOf("CREATE (:A)-[:R]->(:B), (:C)-[:S]->(:D)")
+        assertEquals(
+            "[] leaving [[3,1]]",
+            deleting(related, "MATCH (:A)-[r:R]->(b:B), (c:C) WITH r, b, [c, b] AS l DELETE r, l[COUNT { (b)--() }]").let { (given, left) -> "$given leaving $left" },
+        )
+        // And one that deleted b with r, where Neo4j deletes r alone.
+        assertEquals(
+            "[] leaving [[4,1]]",
+            deleting(related, "MATCH (:A)-[r:R]->(b:B) WITH b, [r, b] AS l DELETE l[COUNT { (b)--() } - 1]").let { (given, left) -> "$given leaving $left" },
+        )
+    }
+
+    @Test
+    fun `writes yaml's cases of a DELETE of an expression, of head() and the like, of one a clock picks, of one whose index reads the graph and of a path give the spec's rows on SQLite`() {
         val json = ObjectMapper()
-        for (name in listOf("DELETE of an expression", "DELETE of head(), last(), coalesce(), startNode(), endNode() or a CASE", "DELETE of a list's item picked by a clock", "DELETE of a path")) SqliteStore().use { store ->
+        for (name in listOf("DELETE of an expression", "DELETE of head(), last(), coalesce(), startNode(), endNode() or a CASE", "DELETE of a list's item picked by a clock", "DELETE of an expression whose index reads the graph", "DELETE of a path")) SqliteStore().use { store ->
             val case = CypherSpec.load("writes.yaml").cases.single { it.name == name }
             case.steps.filter { step -> step.only?.let { "sql" in it || "sqlite" in it } != false && "sqlite" !in step.except && "sql" !in step.except }.forEachIndexed { i, step ->
                 val where = "$name, step ${i + 1}: ${step.cypher}"
