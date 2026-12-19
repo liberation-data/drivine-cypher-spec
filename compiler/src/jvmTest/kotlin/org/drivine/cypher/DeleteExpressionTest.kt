@@ -239,9 +239,9 @@ class DeleteExpressionTest {
     /** The graph drivine-cypher-spec#758's cases are measured on, on Neo4j 2026.10.2: `a` related to `b`, and `c` alone. */
     private val abc = listOf("CREATE (:U {k: 'a'})-[:R]->(:U {k: 'b'}), (:U {k: 'c'})")
 
-    /** What [cypher] gives over [abc], and the keys of the nodes it leaves, then the relationships it leaves. */
-    private fun deletingAbc(cypher: String): String = SqliteStore().use { store ->
-        abc.forEach { assertEquals("[]", store.run(it), it) }
+    /** What [cypher] gives over [setup], [abc] unless given, and the keys of the nodes it leaves, then the relationships it leaves. */
+    private fun deletingAbc(cypher: String, setup: List<String> = abc): String = SqliteStore().use { store ->
+        setup.forEach { assertEquals("[]", store.run(it), it) }
         val given = store.run(cypher)
         "$given leaving ${store.run("MATCH (n:U) RETURN n.k ORDER BY n.k")} ${store.run("OPTIONAL MATCH ()-[r]->() RETURN count(r)")}"
     }
@@ -303,6 +303,18 @@ class DeleteExpressionTest {
             // An endpoint read in a WITH is a node.
             "MATCH ()-[r]->() WITH r, [startNode(r)] AS l DETACH DELETE r, l[0]" to "[\"b\", \"c\"] [0]",
         )) assertEquals("[] leaving $left", deletingAbc(cypher), cypher)
+    }
+
+    @Test
+    fun `a CASE's condition is worked out before the DELETE over all the rows, and in a FOREACH or a CALL for each row after the rows before it`() {
+        // Neo4j 2026.10.2's, over a and b related each way. A DELETE of the statement's own reads COUNT of each row before any
+        // row deletes, so both go; in a FOREACH or a CALL, the first row's a takes both relationships, and b's COUNT is then 0.
+        val cycle = listOf("CREATE (a:U {k: 'a'})-[:R]->(:U {k: 'b'})-[:R]->(a), (:U {k: 'c'})")
+        for ((cypher, left) in listOf(
+            "MATCH (x)-[r]->() DETACH DELETE CASE WHEN COUNT { (x)-->() } > 0 THEN x END" to "[\"c\"] [0]",
+            "MATCH (x)-[r]->() FOREACH (_ IN [1] | DETACH DELETE CASE WHEN COUNT { (x)-->() } > 0 THEN x END)" to "[\"b\", \"c\"] [0]",
+            "MATCH (x)-[r]->() CALL (x) { DETACH DELETE CASE WHEN COUNT { (x)-->() } > 0 THEN x END }" to "[\"b\", \"c\"] [0]",
+        )) assertEquals("[] leaving $left", deletingAbc(cypher, cycle), cypher)
     }
 
     @Test
