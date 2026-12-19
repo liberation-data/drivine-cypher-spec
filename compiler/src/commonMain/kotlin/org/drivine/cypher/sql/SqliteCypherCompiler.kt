@@ -915,6 +915,13 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun once(query: String) = "WITH once AS MATERIALIZED (\n${indent(query)}\n)\nSELECT * FROM once"
 
     /**
+     * Kept apart as [once] keeps a query: SQLite flattens a query in `FROM` into the one that reads it, writing each of its values
+     * out again at each read, and keeps a `MATERIALIZED` one apart (drivine-cypher-spec#854). On one line: a write's steps hold
+     * their SQL as JSON text in a literal ([procedure]), where a line break of its own broke the JSON.
+     */
+    override fun chainFenced(query: String) = "WITH once AS MATERIALIZED ($query) SELECT * FROM once"
+
+    /**
      * By Java's `Math`, as Neo4j works these out: see [org.drivine.backend.sqlite.SqliteMathFunction]. SQLite's own give
      * null where Neo4j gives NaN or negative infinity.
      */
@@ -1015,7 +1022,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         val c = "cy"
         fun called(steps: String) = "SELECT ${item(c)} AS result FROM json_each(${SqliteFunctions.CYPHER}($steps, \$${Parameters.OBJECT})) AS $c ORDER BY $c.key"
         val written = called(literal(steps))
-        if (JavaText.utf8(written).size <= MOST_STATEMENT_BYTES - HOST_ADDS) return written
+        // Measured as it runs, its chains kept apart ([chainsFenced]): each kept apart is some 25 bytes longer than marked.
+        if (JavaText.utf8(chainsFenced(written)).size <= MOST_STATEMENT_BYTES - HOST_ADDS) return written
         boundSteps = steps
         return called("\$$PROGRAM")
     }
@@ -1026,7 +1034,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun finished(compiled: CompiledCypher): CompiledCypher {
         val steps = boundSteps ?: return compiled
         boundSteps = null
-        return compiled.copy(parameters = compiled.parameters + (PROGRAM to steps))
+        // The steps bound hold their chains' marks, as written ones do: kept apart here as there (drivine-cypher-spec#854).
+        return compiled.copy(parameters = compiled.parameters + (PROGRAM to chainsFenced(steps)))
     }
 
     /** [step] as the function that carries it out reads it. */

@@ -561,6 +561,22 @@ before it, so its two such parses brought the instance within tens of MB of `PGA
 more that numbering a group's rows first added to those statements (#721) failed the case with ORA-04036. Measure a
 statement's PGA before taking the hint out.
 
+### A chain of WITHs
+
+Each store merges a `WITH`'s query into the query that reads it, and writes each of its values out again wherever that
+query reads it. In a chain of `WITH`s, each working a value out of the two before it, the SQL's text stayed linear, but
+the plan grew about 37 times at each step, and six steps ran the Postgres backend out of memory (drivine-cypher-spec#854).
+
+So each column of a `WITH`'s query has a depth (`chainDepths`): 0 where it is stored, a constant, a parameter, or passes
+one of those on; a variable's own where it passes a variable on; otherwise one more than the deepest value it reads. Every
+column of a `WITH` that groups, is `DISTINCT`, or has `SKIP` or `LIMIT` is 0, as no store merges such a query. Once the
+statement is written, a `WITH`'s query with a column two or more deep that the next query reads more than once is kept
+apart: `OFFSET 0` on Postgres, `NO_MERGE` on Oracle, a `MATERIALIZED` CTE on SQLite (`chainsFenced`). Any other is merged
+as before, its SQL unchanged. On SQLite the CTE is written on one line, as a write's steps hold their SQL as JSON text,
+and the steps of a write are kept apart too where they are bound at `_cy_program`; a write is measured against SQLite's
+limit as it runs, its steps kept apart. A twelve-step chain runs in 20 to 52 ms on each store. A `WHERE` after a query kept apart is
+no longer pushed into it.
+
 ### A refusal as a statement runs
 
 Some statements are refused only as a row reaches the refusal: temporal arithmetic of kinds Cypher has none of, `date()` of
