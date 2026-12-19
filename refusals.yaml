@@ -1305,47 +1305,57 @@ cases:
       - cypher: "MATCH (a) ((x)-[:R]->(y)){3,1} (b) RETURN a"
         error: "A quantifier's least bound is at most its greatest, and 3 is more than 1."
 
-  - name: "A walk's map that makes a value anew, on Oracle"
-    description: "rand() or randomUUID() in the map of a variable-length relationship, a quantified relationship, a quantified path pattern's relationship or node, or a shortest path's relationship is made for each relationship or node the walk steps over, for each row, as Neo4j makes it (queries.yaml, #817). Oracle's walk reads nothing of the row it is in, and is worked out once for the statement, so the value would be the same for every row, a wrong answer with no error: it is refused there until its walk is worked out for each row (#821). A walk's map that makes no value anew is compiled as before, and so is a value made anew in the map of a node the walk starts or ends at."
+  - name: "A walk's map or WHERE that makes a value anew, on Oracle"
+    description: "rand() or randomUUID() in the map of a variable-length relationship, a quantified relationship, a quantified path pattern's relationship or node, or a shortest path's relationship is made for each relationship or node the walk steps over, for each row, as Neo4j makes it (queries.yaml, #817), and in a quantified path pattern's own WHERE, for each step (#823). Oracle's walk reads nothing of the row it is in, and is worked out once for the statement, so the value would be the same for every row, a wrong answer with no error: it is refused there until its walk is worked out for each row (#821). A walk's map that makes no value anew is compiled as before, and so is a value made anew in the map of a node the walk starts or ends at."
     steps:
       - note: "A variable-length relationship's map: queries.yaml's step (#817), which Neo4j, Postgres and SQLite run."
         only: [oracle]
         cypher: "UNWIND range(1, 2000) AS i MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN*2..2 {role: CASE WHEN rand() < 0.5 THEN 'Neo' ELSE 'Trinity' END}]-(:Person {name: 'Carrie'}) WITH count(p) AS n RETURN n >= 600 AND n <= 1400"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - only: [oracle]
         cypher: "MATCH (:Person {name: 'Keanu'})-[:ACTED_IN*1..2 {id: randomUUID()}]-(m) RETURN m"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - note: "A quantified path pattern's relationship's map, and its node's."
         only: [oracle]
         cypher: "MATCH (:Person {name: 'Keanu'})(()-[:ACTED_IN {born: toInteger(rand() * 2)}]-()){2}(b:Person) RETURN b.name"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - only: [oracle]
         cypher: "MATCH (:Person {name: 'Keanu'})((x)-[:ACTED_IN]-(y {born: toInteger(rand() * 2)})){1,2}(b) RETURN b"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - note: "A quantified relationship's map."
         only: [oracle]
         cypher: "MATCH (:Person {name: 'Keanu'})-[:ACTED_IN {role: rand()}]-{1,2}(b) RETURN b"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - note: "A shortest path's, all shortest paths' too."
         only: [oracle]
         cypher: "MATCH p = shortestPath((:Person {name: 'Keanu'})-[:ACTED_IN* {role: CASE WHEN rand() < 0.5 THEN 'Neo' ELSE 'Trinity' END}]-(:Person {name: 'Carrie'})) RETURN length(p)"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - only: [oracle]
         cypher: "MATCH p = allShortestPaths((:Person {name: 'Keanu'})-[:ACTED_IN* {role: CASE WHEN rand() < 0.5 THEN 'Neo' ELSE 'Trinity' END}]-(:Person {name: 'Carrie'})) RETURN length(p)"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - note: "An OPTIONAL MATCH's, a COUNT { … }'s, an EXISTS { … }'s and a pattern comprehension's."
         only: [oracle]
         cypher: "UNWIND range(1, 3) AS i OPTIONAL MATCH (:Person {name: 'Keanu'})-[:ACTED_IN*1..2 {role: rand()}]-(m) RETURN count(m)"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - only: [oracle]
         cypher: "MATCH (a:Person) RETURN COUNT { MATCH (a)-[:ACTED_IN*1..2 {role: rand()}]-() } AS c"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - only: [oracle]
         cypher: "MATCH (a:Person) WHERE EXISTS { MATCH (a)-[:ACTED_IN*1..2 {role: rand()}]-() } RETURN a.name"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
       - only: [oracle]
         cypher: "MATCH (a:Person) RETURN [(a)-[:ACTED_IN*1..2 {role: rand()}]-(m) | m.title] AS titles"
-        error: "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+      - note: "A quantified path pattern's own WHERE: queries.yaml's step (#823), which Neo4j, Postgres and SQLite run."
+        only: [oracle]
+        cypher: "UNWIND range(1, 2000) AS i MATCH p = (:Person {name: 'Keanu'})((a)-[:ACTED_IN]-(b) WHERE rand() < 0.5){2}(:Person {name: 'Carrie'}) WITH count(p) AS n RETURN n >= 600 AND n <= 1400"
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+      - only: [oracle]
+        cypher: "MATCH (:Person {name: 'Keanu'})((x)-[r:ACTED_IN]-(y) WHERE r.role = CASE WHEN rand() < 0.5 THEN 'Neo' ELSE 'Trinity' END){1,2}(b) RETURN b.name"
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
+      - only: [oracle]
+        cypher: "MATCH (a:Person) RETURN COUNT { MATCH (a)((x)-[:ACTED_IN]-(y) WHERE rand() < 0.5){1,2}(b) } AS c"
+        error: "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: its walk is worked out once for the statement, so the value would be the same for every row."
 
   - name: "Whole number too large"
     description: "A whole number written past the least or greatest 64-bit integer is refused."
