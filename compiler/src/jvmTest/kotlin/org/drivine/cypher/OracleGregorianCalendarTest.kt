@@ -414,6 +414,29 @@ class OracleGregorianCalendarTest {
     private fun native(sql: String) = "146097" !in sql && "2000 + MOD(" !in sql
 
     @Test
+    fun `a duration map of whole numbers the statement writes is the duration it writes, beside a stored value or a written one`() {
+        // Worked out as it compiles (#870): a stored value takes the branch of one from 1600 on, read as it is, and a text from
+        // 1600 on is read and added to as it is, as `duration('P1D')` is, where the map's was moved by the 400-year cycles.
+        for (eraStored in listOf(true, false)) for ((map, text) in listOf(
+            "MATCH (n:CyTemporal) RETURN toString(n.d + duration({days: 1}))" to "MATCH (n:CyTemporal) RETURN toString(n.d + duration('P1D'))",
+            "MATCH (n:CyTemporal) RETURN toString(n.at - duration({hours: -2, minutes: 30}))" to "MATCH (n:CyTemporal) RETURN toString(n.at - duration('PT-1H-30M'))",
+            "RETURN toString(localdatetime('2024-03-15T10:00:00') + duration({months: 1, days: 2}))" to "RETURN toString(localdatetime('2024-03-15T10:00:00') + duration('P1M2D'))",
+        )) assertEquals(oracle(text, eraStored), oracle(map, eraStored), map)
+        assertTrue(native(oracle("RETURN toString(localdatetime('2024-03-15T10:00:00') + duration({minutes: 5}))")))
+        // A map with a float, or a field worked out, is worked out as the statement runs.
+        assertFalse(native(oracle("UNWIND [5] AS m RETURN toString(localdatetime('2024-03-15T10:00:00') + duration({minutes: m}))")))
+    }
+
+    @Test
+    fun `a truncation that lays fields other than the year over a value from 1600 on is read as it is, four deep`() {
+        val four = "RETURN " + "datetime.truncate('second', ".repeat(4) + "datetime('2017-10-11T12:31:14+01:00')" + ", {hour: 3})".repeat(4) + ".hour"
+        for (eraStored in listOf(true, false)) assertTrue(native(oracle(four, eraStored)), "$eraStored")
+        // A year laid over it, or a day of the week that may move it before 1600, is moved by its cycles.
+        assertFalse(native(oracle("RETURN datetime.truncate('second', datetime('2017-10-11T12:31:14+01:00'), {year: 1500}).hour")))
+        assertFalse(native(oracle("RETURN toString(date.truncate('week', date('1600-01-01'), {dayOfWeek: 1}))")))
+    }
+
+    @Test
     fun `the clock, and a duration the statement writes taken off it within 400 years, are read and moved as they are`() {
         // The clock is of a year from 2000 on: so its text is read back as it is, and a duration the statement writes added to it
         // or taken off it, the commonest "the last 7 days", leaves it from 1600 on. A duration bound beside its long text is read
