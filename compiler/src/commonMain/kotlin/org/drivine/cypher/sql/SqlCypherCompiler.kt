@@ -378,7 +378,7 @@ abstract class SqlCypherCompiler(
 
     /**
      * How deep each column of a `WITH`'s query, by its read `w3.c1`, is worked out of other `WITH`s' work (drivine-cypher-spec#854):
-     * 0 where it is a column read as it is, a constant or a parameter, or passes such a value on; otherwise one more than the
+     * 0 where it is a column read as it is, a stored property, a constant or a parameter, or passes such a value on; otherwise one more than the
      * deepest value it reads. Made anew for each statement.
      */
     private val chainDepths = mutableMapOf<String, Int>()
@@ -3442,6 +3442,8 @@ abstract class SqlCypherCompiler(
                 return when {
                     expression is Expression.Variable -> deepest
                     read.isEmpty() -> 0
+                    // A property of a node or a relationship read as it is stored.
+                    expression is Expression.Property && expression.subject is Expression.Variable && select.scope[expression.subject.name] !is Value.Json -> 0
                     else -> deepest + 1
                 }
             }
