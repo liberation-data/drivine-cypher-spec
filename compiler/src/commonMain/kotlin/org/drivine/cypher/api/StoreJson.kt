@@ -46,8 +46,8 @@ import org.drivine.schema.made
  *     SQLSTATEs `42883` and `42501` ([PostgresFunctionProbes], drivine-cypher-spec#566); and on Oracle, `session`, the statements each connection runs once as it opens, so text is
  *     compared by its code points whatever the session's NLS settings ([OracleSession]); on Postgres, `session`,
  *     `{"options", "statements"}`: the startup options each connection the library opens is opened with, and the
- *     statements it runs on a connection the application opened, so JIT compiles no statement below a high threshold
- *     ([PostgresSession]); and on Oracle, `labelled`, the
+ *     statements it runs on a connection the application opened, so JIT compiles none of its statements
+ *     ([PostgresSession], #841); and on Oracle, `labelled`, the
  *     query that lists the graph's labelled indexes, a row of `kind`, `label` and `properties` each, whose labels and first
  *     properties a library gives the compiler as `indexedProperties`, each with its kind, `range` for a `RANGE_INDEX` and
  *     `unique` for a `UNIQUENESS_CONSTRAINT` (`GraphOptions.indexKinds`, #306) ([OracleDdl.labelledIndexesQuery]);
