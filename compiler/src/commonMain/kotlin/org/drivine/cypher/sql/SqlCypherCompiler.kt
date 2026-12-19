@@ -4669,8 +4669,8 @@ abstract class SqlCypherCompiler(
         /** [clause] over the rows [select] reads, written for them where it writes: the rows the clauses after it read. */
         private fun next(select: Select, clause: Clause, orderSeen: Boolean = true, keysAfter: Boolean = true): Select {
             if (!writes(clause)) return read(select, clause, orderSeen = orderSeen, keysAfter = keysAfter)
-            // A DELETE whose index or key reads the graph has it worked out first, in a WITH of its own: see [heldFirst].
-            val held = (clause as? Clause.Delete)?.let { heldFirst(it, select.scope) }
+            // A DELETE whose index or key reads the graph has it worked out first, in a WITH of its own: see [indexesHeldFirst].
+            val held = (clause as? Clause.Delete)?.let { indexesHeldFirst(it, select.scope) }
             carry(held?.let { (with, _) -> read(select, with, orderSeen = orderSeen, keysAfter = false) } ?: select)
             when (val written = held?.second ?: clause) {
                 is Clause.Foreach -> foreach(written)
@@ -4691,7 +4691,7 @@ abstract class SqlCypherCompiler(
          * writes gives it. An index that is made anew each read is left as it is, refused ([MADE_ANEW_DELETED]); one that reads a
          * clock beside the graph is held as any other, the clock read once for the statement.
          */
-        private fun heldFirst(delete: Clause.Delete, scope: Map<String, Value>): Pair<Clause.With, Clause.Delete>? {
+        private fun indexesHeldFirst(delete: Clause.Delete, scope: Map<String, Value>): Pair<Clause.With, Clause.Delete>? {
             val items = mutableListOf<Projection.Item>()
             fun held(expression: Expression): Expression = when (expression) {
                 is Expression.Index -> {
@@ -13962,7 +13962,7 @@ abstract class SqlCypherCompiler(
         /** What the name of a variable begins with that holds a randomUUID() made first, for each row: see `anewFirst`. Named as no variable is, unless quoted so. */
         const val ANEW = "#anew"
 
-        /** What the name of a variable begins with that holds a DELETE's index worked out first, for each row: see `heldFirst`. Named as no variable is, unless quoted so. */
+        /** What the name of a variable begins with that holds a DELETE's index worked out first, for each row: see `indexesHeldFirst`. Named as no variable is, unless quoted so. */
         const val HELD = "#held"
 
         /** The variable a comprehension's or a quantifier's item's place in its list is bound to, where a subquery [seeded] reads it. Named as no variable is, unless quoted so. */
