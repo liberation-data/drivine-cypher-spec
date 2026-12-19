@@ -414,16 +414,21 @@ abstract class SqlCypherCompiler(
     /**
      * [sql], the statement as written, with each query of [chainFences] kept apart ([chainFenced]) where the query that reads it
      * reads a column of it two or more deep more than once, and as it is elsewhere. Reads are counted in the whole statement, and
-     * divided among the places the query is written, where the statement writes it more than once.
+     * divided among the places the query is written, where the statement writes it more than once. They are counted once, in
+     * one pass over the statement, as keeping a query apart adds or takes away none: a column's own pass for each query made a
+     * chain of 40 steps take seconds to compile.
      */
     private fun chainsFenced(sql: String): String {
         if (chainFences.isEmpty()) return sql
+        val columns = chainFences.values.flatMap { it.second }.toSet()
+        val reads = if (columns.isEmpty()) emptyMap() else Regex("\\b(" + columns.joinToString("|") { Regex.escape(it) } + ")(?![A-Za-z0-9_])")
+            .findAll(sql).groupingBy { it.groupValues[1] }.eachCount()
         var text = sql
         for ((id, fence) in chainFences) {
             val (open, close) = chainMarks(id)
             val copies = Regex(Regex.escape(open)).findAll(text).count()
             if (copies == 0) continue
-            val keep = fence.second.any { column -> Regex("\\b" + Regex.escape(column) + "(?![A-Za-z0-9_])").findAll(text).count() > copies }
+            val keep = fence.second.any { column -> (reads[column] ?: 0) > copies }
             text = Regex(Regex.escape(open) + "([\\s\\S]*?)" + Regex.escape(close)).replace(text) { match ->
                 val inner = match.groupValues[1]
                 if (keep) chainFenced(inner) else inner

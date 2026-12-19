@@ -129,6 +129,48 @@ class ChainFenceTest {
     }
 
     @Test
+    fun `a chain kept apart gives the rows it gave merged, summed exactly, beside a node, a relationship and an optional match`() {
+        val head = "UNWIND [1, 2, 3, 3] AS o WITH o AS x, 0 AS a0, 1 AS a1"
+        listOf(
+            // SQLite's exact sum (#843) of a step kept apart, of its distinct values, and within the chain.
+            "$head${steps(6)} RETURN sum(a6) AS s, sum(DISTINCT a6) AS d" to listOf("[66,33]"),
+            "UNWIND [9223372036854775807, 9223372036854775807, 1] AS o WITH o AS x, 0 AS a0, 1 AS a1${steps(6)} RETURN sum(a6), sum(DISTINCT a6)" to listOf("[54,33]"),
+            "$head${steps(4)} WITH x, sum(a4) AS t, sum(DISTINCT a4) AS d WITH x, t, d, t + d AS b0, t * 2 AS b1 WITH x, b0, b1, " +
+                "CASE WHEN x > 2 THEN b0 ELSE b1 END + 1 AS b2 WITH x, b0, b1, b2, b2 + b1 + b2 AS b3 RETURN x, b3 ORDER BY x" to listOf("[1,38]", "[2,38]", "[3,102]"),
+            // A later step's ORDER BY, SKIP and LIMIT, and a WHERE on the deep step.
+            "$head${steps(5)} WITH x, a4, a5, CASE WHEN x > 2 THEN a5 ELSE a4 END + 6 AS a6 WHERE a6 > 11 " +
+                "WITH a5, a6 ORDER BY a6 + a5 DESC SKIP 1 LIMIT 2 WITH a6 + a5 AS z, a6 * a5 AS y RETURN z, y" to listOf("[36,315]", "[21,108]"),
+            "MATCH (n:P) WITH n, n.v AS x, 0 AS a0, 1 AS a1${steps(6, "n, ")} RETURN n.v, n, a6 ORDER BY n.v" to
+                listOf("[1,{\"v\":1},12]", "[2,{\"v\":2},12]", "[3,{\"v\":3},21]"),
+            "MATCH (n:P)-[r:R]->() WITH r, n, r.w AS x, 0 AS a0, 1 AS a1${steps(6, "r, n, ")} RETURN n.v, r, type(r), a6 ORDER BY n.v" to
+                listOf("[1,{\"w\":1},\"R\",12]", "[3,{\"w\":3},\"R\",21]"),
+            "MATCH (n:P) WITH n, n.v AS x, 0 AS a0, 1 AS a1${steps(3, "n, ")} OPTIONAL MATCH (n)-[:R]->(m) WITH n, m, x, a0, a1, a2, a3" +
+                "${steps(6, "n, m, ").substring(steps(3, "n, m, ").length)} RETURN n.v, m.v, a6 ORDER BY n.v" to
+                listOf("[1,10,12]", "[2,null,12]", "[3,30,21]"),
+        ).forEach { (cypher, rows) ->
+            assertTrue("once AS MATERIALIZED" in SqliteCypherCompiler("g").compile(cypher).sql, cypher)
+            SqliteStore().use { store ->
+                store.run("CREATE (:P {v: 1})-[:R {w: 1}]->(:Q {v: 10}), (:P {v: 3})-[:R {w: 3}]->(:Q {v: 30}), (:P {v: 2})")
+                assertEquals(rows, store.table(cypher).map { it.singleOrNull() ?: it.joinToString(",", "[", "]") }, cypher)
+            }
+        }
+    }
+
+    @Test
+    fun `a chain's step that is distinct, skips or limits is read as it is, and kept apart by none`() {
+        val cypher = { step: String -> "UNWIND [1, 2, 3] AS o WITH o + 1 AS a WITH a + 1 AS b $step WITH b, b + b AS c RETURN c + c AS d" }
+        listOf("WITH DISTINCT b", "WITH b SKIP 0", "WITH b LIMIT 5").forEach { step ->
+            compilers().forEach { compiler ->
+                val sql = compiler.compile(cypher(step)).sql
+                assertFalse(fences.getValue(compiler::class.simpleName!!) in sql, "${cypher(step)}\n$sql")
+            }
+            assertEquals(listOf("12", "16", "20"), sqliteRows(cypher(step)).sorted())
+        }
+        // Without them, the same step is kept apart.
+        compilers().forEach { compiler -> assertTrue(fences.getValue(compiler::class.simpleName!!) in compiler.compile(cypher("WITH b")).sql) }
+    }
+
+    @Test
     fun `a step two deep whose column the next reads once is merged in as before`() {
         val once = "UNWIND [1, 2] AS i WITH i + 1 AS a WITH a + 1 AS b WITH b RETURN b"
         compilers().forEach { compiler ->
