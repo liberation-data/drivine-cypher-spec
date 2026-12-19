@@ -19,8 +19,8 @@ import org.drivine.DrivineInternalApi
  * (`jsonb_array_elements`), and a list read within a list, as nested `UNWIND`s, comprehensions and quantifiers read them,
  * multiplies those: the TCK's Quantifier11 [3], three `UNWIND`s of nine items and quantifiers over lists of them, is planned at
  * a cost of 6.56e11, some 65,000 times 10 million, and ran 39 s at that threshold, all of it JIT's, where without JIT it ran
- * 0.2 s. Such a cost grows with each list read within another, however few its items, so it says nothing of the work, and
- * no threshold keeps JIT from the compiler's statements and for a scan that is long indeed. Across the openCypher TCK,
+ * 0.2 s. Such a cost grows with each list read within another, however few its items, so it says nothing of the work: no
+ * threshold keeps JIT off the compiler's statements and still lets it compile a long scan. Across the openCypher TCK,
  * 3,896 statements ran 659 s at 10 million and 40 s to 62 s without JIT: two that ran past the harness's 30 s passed, none
  * failed that had passed, and one ran slower, by a tenth of a second.
  *
