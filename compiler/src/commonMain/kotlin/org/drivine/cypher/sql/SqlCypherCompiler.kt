@@ -4709,7 +4709,7 @@ abstract class SqlCypherCompiler(
             }
             // A CASE's conditions, and so coalesce()'s tests ([deletedForm]), and startNode() and endNode() of a relationship, which
             // reads its row, are held too: read again once the relationships were deleted, `CASE WHEN type(r) = 'R' THEN r ELSE a
-            // END` gave a, as Neo4j reads each once (drivine-cypher-spec#758). An endpoint beside another item that may delete a
+            // END` gave a, as Neo4j reads each once (drivine-cypher-spec#758). An endpoint beside or in an item that may delete a
             // relationship is refused ([endpointsDeleted]).
             fun held(expression: Expression): Expression = when (expression) {
                 is Expression.Index -> hold(expression.index).let { index -> Expression.Index(held(expression.subject), index) }
@@ -4734,8 +4734,8 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * Refuses [delete] where an item reads startNode() or endNode() and the clause is a `DETACH DELETE`, or another item may
-         * delete a relationship. Neo4j reads the endpoint of a relationship that an earlier item, or an earlier row, of the clause
+         * Refuses [delete] where an item reads startNode() or endNode() and the clause is a `DETACH DELETE`, or any item, that one
+         * too, may delete a relationship. Neo4j reads the endpoint of a relationship that an earlier item, or an earlier row, of the clause
          * deleted as null, and before it otherwise: `DETACH DELETE r, startNode(r)` keeps the node and `DETACH DELETE startNode(r), r`
          * deletes it, `DETACH DELETE b, startNode(r)` keeps it too, as b takes r with it, and over `(a)-[:R]->(b)-[:R]->(a)`, `MATCH
          * ()-[r]->() DETACH DELETE startNode(r)` keeps one of a and b, as the first row takes both relationships. Which takes the
@@ -4748,9 +4748,8 @@ abstract class SqlCypherCompiler(
                 Texts(mutableSetOf()) { if (it is Expression.Function && it.name.lowercase().let { name -> name == "startnode" || name == "endnode" }) reads = true }.expression(expression)
                 return reads
             }
-            delete.expressions.forEachIndexed { i, expression ->
-                if (readsEndpoint(expression) && (delete.detach || delete.expressions.filterIndexed { j, _ -> j != i }.any { !onlyNodes(it, scope) })) unsupported(ENDPOINT_DELETED)
-            }
+            // The item itself too: one row's `CASE WHEN i = 1 THEN r ELSE startNode(r) END` may delete the relationship another row's reads.
+            if (delete.expressions.any(::readsEndpoint) && (delete.detach || delete.expressions.any { !onlyNodes(it, scope) })) unsupported(ENDPOINT_DELETED)
         }
 
         /**

@@ -328,6 +328,11 @@ class DeleteExpressionTest {
             "MATCH (a)-[r]->(b) DETACH DELETE coalesce(startNode(r), b)",
             "MATCH ()-[r]->(b) DETACH DELETE startNode(r), b",
             "OPTIONAL MATCH ()-[r:NONE]->() DETACH DELETE startNode(r)",
+            // A plain DELETE whose own item may delete a relationship: on Neo4j the row that deletes r first leaves another row's
+            // startNode(r) null, so a stays where the rows come in this order, and goes in the other.
+            "MATCH ()-[r]->() UNWIND [1, 2] AS i WITH i, r ORDER BY i DELETE CASE WHEN i = 1 THEN r ELSE startNode(r) END",
+            "MATCH ()-[r]->() DELETE coalesce(r, startNode(r))",
+            "MATCH ()-[r]->() DELETE [r, startNode(r)][0]",
         )) for (compiler in compilers) {
             assertEquals(
                 "A DETACH DELETE of startNode() or endNode(), or a DELETE of one beside another value that may delete a relationship, is Cypher, and is not compiled to SQL yet.",
