@@ -358,7 +358,7 @@ class PostgresCypherCompiler(
      * is, is summed as 0. A sum past a double's range fails, where Neo4j's is an infinity; so does one with a number past it,
      * as only a `numeric` worked out past one is.
      */
-    override fun sum(json: String, distinct: String, rows: Boolean): String {
+    override fun sum(json: String, distinct: String, rows: Boolean, kind: Value.Known?): String {
         val numbers = number(json)
         // Each number as a double, one within a double's least as 0, which `float8` reads, where it fails one past it.
         val double = "CAST(round($numbers, $DOUBLE_PLACES) AS float8)"

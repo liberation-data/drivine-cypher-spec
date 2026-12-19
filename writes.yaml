@@ -9011,3 +9011,18 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH ()-[r:T]->(b) RETURN b:B"
         rows: [true]
+
+  - name: "sum() of stored integers past a long's range"
+    description: "Stored integers whose total passes a long's range sum to a float, as on Neo4j, and within it to an integer, in a group too. SQLite's sum() failed with \"integer overflow\" (liberation-data/drivine-cypher-spec#843)."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {g: 'a', v: 9223372036854775807}), (:CyWrite {g: 'a', v: 1}), (:CyWrite {g: 'b', v: 9223372036854775806}), (:CyWrite {g: 'b', v: 1})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.g = 'a' RETURN sum(n.v)"
+        rows: [9.223372036854776e+18]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.g AS g, sum(n.v) AS s ORDER BY g"
+        rows: [["a", 9.223372036854776e+18], ["b", 9223372036854775807]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE n.g = 'a' RETURN sum(DISTINCT n.v)"
+        rows: [9.223372036854776e+18]
