@@ -13980,7 +13980,7 @@ abstract class SqlCypherCompiler(
         /**
          * Whether [expression] holds a call of randomUUID() anywhere: in a comprehension's, a quantifier's, a reduce's or a
          * pattern comprehension's own expressions too, where [contains] does not look, and in a subquery's, `EXISTS { … }`'s
-         * or `COUNT { … }`'s, condition, pattern's map or query.
+         * or `COUNT { … }`'s, condition, pattern's map or query, and a pattern's map where the pattern is a condition.
          */
         fun holdsAnew(expression: Expression): Boolean = when (expression) {
             is Expression.ListComprehension -> listOfNotNull(expression.list, expression.where, expression.projection).any(::holdsAnew)
@@ -13988,6 +13988,7 @@ abstract class SqlCypherCompiler(
             is Expression.Reduce -> listOf(expression.initial, expression.list, expression.expression).any(::holdsAnew)
             is Expression.PatternComprehension -> listOfNotNull(expression.where, expression.projection).any(::holdsAnew)
             is Expression.Exists -> expression.patterns.any(::holdsAnew) || expression.where?.let(::holdsAnew) == true
+            is Expression.PatternPredicate -> holdsAnew(expression.pattern)
             is Expression.Subquery -> holdsAnew(expression.query)
             else -> isAnew(expression) || children(expression).any(::holdsAnew)
         }
@@ -14093,6 +14094,11 @@ abstract class SqlCypherCompiler(
                 // pattern's subquery out once for every row, the seed read only in a CASE in its condition.
                 e is Expression.Exists && holdsAnew(e) ->
                     same(Expression.Subquery(Expression.Subquery.Kind.EXISTS, Query(listOf(Clause.Match(false, e.patterns, e.where)))))
+                // A pattern as a condition, `WHERE (a)-[:R {w: rand()}]->()`, is the `EXISTS { MATCH … }` it means, and is seeded as
+                // that is: compiled as a subquery that read nothing of the row, each store worked it out once, and gave every row
+                // the same answer (drivine-cypher-spec#820).
+                e is Expression.PatternPredicate && holdsAnew(e) ->
+                    same(Expression.Subquery(Expression.Subquery.Kind.EXISTS, Query(listOf(Clause.Match(false, listOf(e.pattern), null)))))
                 // A subquery's query unwinds the seed, and whether each item's variable is null, to a row of its own before its
                 // clauses, as a `CALL { … }`'s does (`anewCall`): read once, it gives the query the one row it had. Whether it is
                 // null, as a body reads it: a pattern comprehension's path is no value a list may hold. A comprehension's or a
