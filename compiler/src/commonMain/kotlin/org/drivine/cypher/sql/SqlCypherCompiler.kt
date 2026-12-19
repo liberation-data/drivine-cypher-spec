@@ -4354,8 +4354,8 @@ abstract class SqlCypherCompiler(
          * is [properties] too, made once for each step, keyed by the step's first relationship, as Neo4j makes it: in the step, it
          * was made once for the statement, every row matching the same paths (drivine-cypher-spec#823). Such a WHERE need read
          * nothing of the step (`rand() < 0.5`), where a map's test reads the step's `props`, so with [keyed] the subquery gives
-         * the step's key where the test holds: Postgres drops a column of a subquery that nothing reads, and a subquery that then
-         * reads nothing of the step it made once for each row, every step of the walk kept or none.
+         * the step's key where the test holds: Postgres drops a column of a subquery that nothing reads, and made a subquery that
+         * then read nothing of the step once for each row, every step of its walk kept or none.
          */
         private fun madeForStep(properties: Expression, key: String, scope: Map<String, Value>, keyed: Boolean = false, test: (Expression, Map<String, Value>) -> String): String {
             if (!holdsAnew(properties)) return test(properties, scope)
