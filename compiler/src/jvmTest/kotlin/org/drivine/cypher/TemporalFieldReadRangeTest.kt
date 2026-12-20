@@ -19,7 +19,7 @@ class TemporalFieldReadRangeTest {
     @Test
     fun `a stored or given field past its range fails by name as the row reaches it, on SQLite`() {
         SqliteStore().use { store ->
-            store.run("CREATE (:N {us: 1500000, ms: 1500, neg: -1, ns: 1500000000, h: 25, m: 13, ok: 999, z: datetime('2024-03-15T10:11:12.5Z'), l: localdatetime('2024-03-15T10:11:12.5')})")
+            store.run("CREATE (:N {us: 1500000, ms: 1500, neg: -1, ns: 1500000000, h: 25, m: 13, ok: 999, f: 1500000.5, z: datetime('2024-03-15T10:11:12.5Z'), l: localdatetime('2024-03-15T10:11:12.5')})")
             mapOf(
                 "MATCH (n:N) RETURN datetime.truncate('day', n.z, {microsecond: n.us})" to "datetime.truncate() takes a microsecond from 0 to 999999, not 1500000",
                 "MATCH (n:N) RETURN datetime.truncate('day', n.z, {millisecond: n.ms})" to "datetime.truncate() takes a millisecond from 0 to 999, not 1500",
@@ -39,6 +39,11 @@ class TemporalFieldReadRangeTest {
                 "MATCH (n:N) RETURN datetime.truncate('second', n.z, {millisecond: n.ok, nanosecond: n.ns})" to "datetime.truncate() takes a nanosecond from 0 to 999999 beside a millisecond, not 1500000000",
                 "MATCH (n:N) RETURN localtime({time: localtime('10:11:12'), millisecond: 5, nanosecond: n.ns})" to "localtime() takes a nanosecond from 0 to 999999 beside a millisecond, not 1500000000",
                 "MATCH (n:N) RETURN localtime({time: localtime('10:11:12'), microsecond: 5, nanosecond: n.ms})" to "localtime() takes a nanosecond from 0 to 999 beside a microsecond, not 1500",
+                // A float past the range fails as a float, as it did, before its range is read.
+                "MATCH (n:N) RETURN datetime.truncate('day', n.z, {microsecond: n.f})" to "datetime.truncate() takes a whole number for microsecond, not a float",
+                "MATCH (n:N) RETURN datetime({datetime: n.z, microsecond: n.f})" to "datetime() takes a whole number for microsecond, not a float",
+                // A statement that writes the value fails so too.
+                "MATCH (n:N) SET n.w = datetime.truncate('day', n.z, {microsecond: n.us}) RETURN n.w" to "datetime.truncate() takes a microsecond from 0 to 999999, not 1500000",
             ).forEach { (cypher, named) ->
                 val failure = runCatching { store.rows(cypher) }.exceptionOrNull()
                 assertContains(failure?.message.orEmpty(), named, message = cypher)
