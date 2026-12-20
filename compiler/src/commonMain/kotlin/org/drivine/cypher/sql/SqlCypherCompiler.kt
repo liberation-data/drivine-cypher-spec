@@ -10529,8 +10529,11 @@ abstract class SqlCypherCompiler(
                     return of(temporals.ofMap(durationOfMap(function, written, fields), fields.keys))
                 }
                 // A field that is null is given as its least, as Neo4j gives it: the year 0, the first month or day, and no time (#534).
+                // A fraction past its range fails, as Neo4j fails it (22N03), where the stores carried it into the wrong digits:
+                // written, as the statement compiles, and read or given, as the row reaches it (#880).
                 val numbers = written.entries.filter { it.first != "timezone" }.associate { (key, value) ->
-                    key to wholeField(function.name, key, value, fields.getValue(key), "${OVER_LEAST[key] ?: 0}")
+                    val number = wholeField(function.name, key, value, fields.getValue(key), "${OVER_LEAST[key] ?: 0}")
+                    key to (fractionRanged(function.name, key, fields.keys, value, number) ?: number)
                 }
                 // A zone the statement writes or a parameter gives is read here: one by name, which no store's text holds yet,
                 // an offset with seconds, and a text that is no zone are refused rather than given as null, or on SQLite failing
@@ -10628,6 +10631,36 @@ abstract class SqlCypherCompiler(
                 val infinite = open.mapNotNull { (key, x) -> infiniteOf(x)?.let { "WHEN $it THEN ${textFailing(Temporals.PAST_LONG, "$name() of an infinity, or a float past its range, for $key", x)} " } }.joinToString("")
                 val tests = "$kinds$none$nan$infinite"
                 if (tests.isEmpty()) temporals.duration(numbers) else "CASE ${tests}ELSE ${temporals.duration(numbers)} END"
+            }
+        }
+
+        /**
+         * [number], the SQL number of the fraction [key] of a date or a time [function] makes of a map of the fields [keys],
+         * [written] so, tested for its range as Neo4j tests it (#880): a millisecond runs to 999, a microsecond to 999999 or to
+         * 999 beside a millisecond, and a nanosecond to 999999999, or to 999999 beside a millisecond, or to 999 beside a
+         * microsecond. A number written past it is refused as the statement compiles; one read or given fails as the row reaches
+         * it. Null where [key] is no fraction, or [written] is null, which is the least.
+         */
+        private fun fractionRanged(function: String, key: String, keys: Set<String>, written: Expression, number: String): String? {
+            val beside = when {
+                key == "nanosecond" && "microsecond" in keys -> "microsecond"
+                (key == "microsecond" || key == "nanosecond") && "millisecond" in keys -> "millisecond"
+                else -> null
+            }
+            val range = when (key) {
+                "millisecond" -> 0L..999L
+                "microsecond" -> if (beside == null) 0L..999_999L else 0L..999L
+                "nanosecond" -> when (beside) { null -> 0L..999_999_999L; "millisecond" -> 0L..999_999L; else -> 0L..999L }
+                else -> return null
+            }
+            val outOfRange = "$function() takes a $key from ${range.first} to ${range.last}${beside?.let { " beside a $it" } ?: ""}, not"
+            val literal = writtenLiteral(written)
+            return when (val value = literal?.value) {
+                null -> if (literal != null) null else shared(number) { (n) ->
+                    "CASE WHEN $n BETWEEN ${range.first} AND ${range.last} THEN $n ELSE ${failure(outOfRange, n)} END"
+                }
+                is Long, is Int -> if ((value as Number).toLong() in range) null else throw CompilerException("$outOfRange $value.")
+                else -> null
             }
         }
 
