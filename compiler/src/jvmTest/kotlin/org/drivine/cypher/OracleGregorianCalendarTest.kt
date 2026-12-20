@@ -2,10 +2,14 @@ package org.drivine.cypher
 
 import org.drivine.cypher.spec.CypherSpec
 import org.drivine.cypher.sql.OracleCypherCompiler
+import org.drivine.cypher.sql.OracleTemporalSql
 import org.drivine.cypher.sql.OracleTemporalSql.Companion.CYCLE
 import org.drivine.cypher.sql.OracleTemporalSql.Companion.CYCLES_BELOW
 import org.drivine.cypher.sql.OracleTemporalSql.Companion.YEARS_BELOW
+import org.drivine.cypher.sql.PostgresCypherCompiler
+import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.drivine.cypher.sql.TemporalArithmeticFunction
+import org.drivine.cypher.sql.Temporals
 import org.junit.jupiter.api.Test
 import java.time.LocalDate
 import java.time.temporal.IsoFields
@@ -435,6 +439,41 @@ class OracleGregorianCalendarTest {
         assertFalse(native(oracle("RETURN datetime.truncate('second', datetime('2017-10-11T12:31:14+01:00'), {year: 1500}).hour")))
         assertFalse(native(oracle("RETURN toString(date.truncate('week', date('1600-01-01'), {dayOfWeek: 1}))")))
     }
+
+    @Test
+    fun `duration between a value whose kind only the store knows and another reads each side through the era function once`() {
+        // Read as one text a side, of its kind and the other's (#870): read for each pair of kinds, a stored side was read
+        // through the era function 15 times, and Oracle took minutes to plan it. A side whose kind the statement knows is
+        // read so too, beside a stored one.
+        for (function in listOf("between", "inMonths", "inDays", "inSeconds")) for ((from, to) in listOf(
+            "n.from" to "n.to", "date('2024-01-01')" to "n.to", "n.from" to "localtime('10:00')", "datetime('1500-01-01T00:00Z')" to "n.to",
+        )) {
+            val cypher = "MATCH (n:CyTemporal) RETURN duration.$function($from, $to)"
+            val sql = oracle(cypher)
+            assertTrue(Regex("g_era\\(").findAll(sql).count() <= 2, "$cypher: $sql")
+            assertTrue(dateAsMoment in sql, "$cypher: $sql")
+            // Postgres and SQLite read each pair's side as a timestamp of its own, as before.
+            for (store in listOf(PostgresCypherCompiler("g"), SqliteCypherCompiler("g"))) assertFalse(dateAsMoment in store.compile(cypher, emptyMap()).sql, "$cypher on $store")
+        }
+    }
+
+    @Test
+    fun `a side of duration between is read once only where the compiler binds it`() {
+        // Written out at each read, a side read once would be written again wherever the duration reads it: so each pair's
+        // side is read as a timestamp of its own there.
+        // Each value shared is bound to a name of its own, and kept, so the SQL stays short (written out, it ran the JVM out of
+        // memory): whether a side is read once is the flag's alone.
+        fun between(binding: Boolean): String {
+            val values = mutableListOf<String>()
+            val bound: (List<String>, (List<String>) -> String) -> String = { texts, body -> values += texts; body(texts.indices.map { "b${values.size}_$it" }) }
+            return Temporals(OracleTemporalSql(bound, { false }, "g"), bound) { binding }.betweenTags("k1", "t1", "k2", "t2") + values.joinToString(" ")
+        }
+        assertTrue(dateAsMoment in between(binding = true))
+        assertFalse(dateAsMoment in between(binding = false))
+    }
+
+    /** How a date's text is read as a moment where a side of `duration.between` is read as one text (`Temporals.sideText`). */
+    private val dateAsMoment = " || 'T00:00:00'"
 
     @Test
     fun `the clock, and a duration the statement writes taken off it within 400 years, are read and moved as they are`() {

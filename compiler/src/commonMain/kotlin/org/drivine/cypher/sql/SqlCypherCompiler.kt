@@ -10661,11 +10661,6 @@ abstract class SqlCypherCompiler(
         private fun writtenText(value: Any?) = if (value is String) "'$value'" else org.drivine.cypher.text.JavaText.of(value)
 
         /**
-         * Why the duration the map [written], the argument of [function], makes is refused, where each of its fields is a number
-         * the statement writes, and its length passes a Long ([Temporals.pastLongLength]), as Neo4j fails it as it is made: null
-         * where it is within one, or a field is worked out as the statement runs, whose duration the SQL tests (#498).
-         */
-        /**
          * The canonical text of the duration the map [written] makes, where each of its fields is a whole number the statement
          * writes, or null, which is left out as Neo4j leaves it: so it is a duration the statement writes, as `duration('PT5M')`
          * is, whose sign and months the store's arithmetic reads as it compiles. Worked out as the statement ran, Oracle's moved
@@ -10683,6 +10678,11 @@ abstract class SqlCypherCompiler(
             return Temporals.durationOfFields(fields.associate { (key, value) -> key to (whole(value) ?: return null) })
         }
 
+        /**
+         * Why the duration the map [written], the argument of [function], makes is refused, where each of its fields is a number
+         * the statement writes, and its length passes a Long ([Temporals.pastLongLength]), as Neo4j fails it as it is made: null
+         * where it is within one, or a field is worked out as the statement runs, whose duration the SQL tests (#498).
+         */
         private fun durationPastRange(function: Expression.Function, written: Expression.MapLiteral): String? {
             fun number(e: Expression): Pair<String, com.ionspin.kotlin.bignum.decimal.BigDecimal>? = when {
                 e is Expression.Literal && (e.value is Long || e.value is Int) -> e.value.toString().let { it to com.ionspin.kotlin.bignum.decimal.BigDecimal.parseString(it) }

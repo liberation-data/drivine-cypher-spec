@@ -418,10 +418,10 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     /** The text [text] with every match of [pattern], a SQL text, replaced by [replacement]. */
     open fun replace(text: String, pattern: String, replacement: String) = "REGEXP_REPLACE($text, $pattern, $replacement)"
 
-    /** The zoned text [text] without the offset it ends with. */
     /** [text], a temporal value's text, with no offset nor zone: as [unzoned]. */
     fun unzonedText(text: String) = unzoned(text)
 
+    /** The zoned text [text] without the offset it ends with. */
     protected fun unzoned(text: String) = replace(text, "'${regex(Temporal.OFFSET)}'", "''")
 
     companion object {

@@ -149,12 +149,6 @@ class Temporals(
      * binds nothing ([binding]), as in an aggregate's argument: a value made of another is written out wherever it is read
      * there, and a long [body] written twice would double it again at each (see [TemporalSql.bcOnly]).
      */
-    /**
-     * Whether a tag's canonical text [t] is of its year from 1000 on (on Oracle, 1600: [TemporalSql.adYear]), its fraction of six
-     * digits at most: it opens with four digits, the first not 0, and has no digit 27th, as a fraction of nine has.
-     */
-    private fun tagIsAd(t: String) = "${sql.adYear(t)} AND SUBSTR($t, 5, 1) = '-' AND COALESCE(SUBSTR($t, 27, 1), 'x') NOT BETWEEN '0' AND '9'"
-
     private fun ofKinds(texts: List<String>, kinds: List<Temporal>, tagged: ((Temporal) -> String)? = null, body: (Temporal) -> String): String {
         fun whens(test: (String) -> String, sql: String) = "WHEN ${texts.joinToString(" AND ", transform = test)} THEN $sql"
         val first = mutableListOf<String>()
@@ -167,7 +161,7 @@ class Temporals(
             // A tag's canonical text is of its year from 1000 on where it opens with four digits, the first not 0: no pattern is read.
             // Nor of a nanosecond past the microsecond: a canonical fraction is of three, six or nine digits, so one of nine has a
             // digit 27th, and is read where the store's era function is, which refuses it (drivine4j#421).
-            val isAd: (String) -> String = if (tagged != null) ::tagIsAd
+            val isAd: (String) -> String = if (tagged != null) { t -> "${sql.adYear(t)} AND SUBSTR($t, 5, 1) = '-' AND COALESCE(SUBSTR($t, 27, 1), 'x') NOT BETWEEN '0' AND '9'" }
                 else { t -> sql.matches(t, literal(sql.regex(ad ?: ""))) }
             if (read && ad != null && (binding() || plain.length <= TemporalSql.GUARDED_UP_TO)) first += "WHEN " + tag + whens(isAd, plain).removePrefix("WHEN ")
             own += if (tagged != null) "WHEN ${tagged(kind)} THEN ${if (read) body(kind) else plain}" else whens({ isKind(it, kind) }, if (read) body(kind) else plain)
@@ -1327,7 +1321,8 @@ class Temporals(
      * and a stored time of day are compared by their times of day, as in Cypher, and not both read as the first's kind
      * (drivine-cypher-spec#440). Each side is read in a `CASE` of its own kind and the other's, and the duration is
      * worked out of the two once, its months none where either is a time of day: so the statement holds one duration's
-     * SQL, not one for each pair of kinds.
+     * SQL, not one for each pair of kinds. Where the store reads a side once ([TemporalSql.readsSidesOnce]), a side whose kind
+     * the statement knows is given here too, its kind a SQL literal (`'date'`), so the duration is worked out once (#870).
      */
     fun betweenTags(fromKind: String, fromText: String, toKind: String, toText: String, unit: String? = null): String =
         shared(listOf(fromKind, toKind)) { (fk, tk) ->
