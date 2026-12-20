@@ -55,6 +55,12 @@ class OracleTemporalSql(
      */
     override fun movesKnownAd(sign: Int) = sign > 0
 
+    /**
+     * A timestamp of a text that may be before 1600 is read through the era function and moved by its 400-year cycles, so a
+     * side of `duration.between` read for each pair of kinds took Oracle minutes to plan (#870): read once a side here.
+     */
+    override val readsSidesOnce = true
+
     /** Oracle holds no date before 4712 BC, as its timestamp is read. */
     override val firstYear = -4711
 

@@ -10043,9 +10043,14 @@ abstract class SqlCypherCompiler(
                     fun v(json: String, side: Int) = known[side]?.let(::tagTextOf) ?: tagText(json)
                     fun isDuration(json: String) = "${tagKind(json)} = '${duration.function}'"
                     // The value of the kind a stored tag names [x], with the duration [d], a tag's text, added or taken away.
-                    fun addTo(x: String, d: String, sign: Int, whole: Boolean) = temporals.byTag(tagKind(x), tagText(x), Temporal.instants + duration) { kind, t ->
-                        if (kind == duration) durationSum(t, d, sign) else temporals.add(t, kind, d, sign)
-                    }.let { text -> if (whole) taggedOf(tagKind(x), text) else inflightOf(tagKind(x), text) }
+                    fun addTo(x: String, d: String, sign: Int, whole: Boolean) = (
+                        // Where the store reads a value once ([TemporalSql.readsSidesOnce]), a date, a local moment and a moment are summed as one (#870).
+                        if (temporalSql.readsSidesOnce) temporals.addByTag(tagKind(x), tagText(x), d, sign) { kind, t ->
+                            if (kind == duration) durationSum(t, d, sign) else temporals.add(t, kind, d, sign)
+                        } else temporals.byTag(tagKind(x), tagText(x), Temporal.instants + duration) { kind, t ->
+                            if (kind == duration) durationSum(t, d, sign) else temporals.add(t, kind, d, sign)
+                        }
+                    ).let { text -> if (whole) taggedOf(tagKind(x), text) else inflightOf(tagKind(x), text) }
                     fun Value.Json.of(whole: Boolean) = if (whole) sql else inflight!!
                     // Worked out by the store's function where [routesTemporalArithmetic], of each side in flight, as the inline SQL
                     // below works it out: the function's body is that SQL. A side read from the store is the function's to read only
@@ -12795,6 +12800,10 @@ abstract class SqlCypherCompiler(
                         ?: throw CompilerException("${function.name}() truncates to ${TemporalSql.UNITS.dropLast(1).joinToString(", ")} or ${TemporalSql.UNITS.last()}, not $unit.")
                     val known = given.temporal?.takeIf { it.instant }
                     if (known != null) tagged(to, cut(tagTextOf(given), known))
+                    // Where the store reads a value once ([TemporalSql.readsSidesOnce]), a date, a local moment and a moment are cut as one (#870).
+                    else if (temporalSql.readsSidesOnce) tagged(to, shared(comparable(inFlight(given))) { (x) ->
+                        temporals.truncateByTag(tagKind(x), tagText(x), unit, to, fields) { from, t -> cut(t, from) } ?: cut("NULL", Temporal.DATE_TIME)
+                    })
                     else tagged(to, shared(comparable(inFlight(given))) { (x) -> temporals.byTag(tagKind(x), tagText(x)) { from, t -> cut(t, from) } })
                 }
                 "duration.between", "duration.inmonths", "duration.indays", "duration.inseconds" -> {
@@ -12816,6 +12825,12 @@ abstract class SqlCypherCompiler(
                     val (a, b) = v(from, fromKind) to v(to, toKind)
                     val between = when {
                         fromKind != null && toKind != null -> temporals.between(a, b, fromKind, unit, toKind)
+                        // Where the store reads a side once ([TemporalSql.readsSidesOnce]), the kind the statement knows is the tag of its side,
+                        // so the duration is worked out once, not once for each kind the other may be (#870).
+                        fromKind != null && temporalSql.readsSidesOnce ->
+                            shared(comparable(inFlight(to))) { (y) -> temporals.betweenTags("'${fromKind.function}'", a, tagKind(y), tagText(y), unit) }
+                        toKind != null && temporalSql.readsSidesOnce ->
+                            shared(comparable(inFlight(from))) { (x) -> temporals.betweenTags(tagKind(x), tagText(x), "'${toKind.function}'", b, unit) }
                         fromKind != null -> shared(comparable(inFlight(to))) { (y) -> temporals.byTag(tagKind(y), tagText(y)) { k, t -> temporals.between(a, t, fromKind, unit, k) } }
                         toKind != null -> shared(comparable(inFlight(from))) { (x) -> temporals.byTag(tagKind(x), tagText(x)) { k, t -> temporals.between(t, b, k, unit, toKind) } }
                         else -> shared(comparable(inFlight(to))) { (y) -> shared(comparable(inFlight(from))) { (x) -> temporals.betweenTags(tagKind(x), tagText(x), tagKind(y), tagText(y), unit) } }
