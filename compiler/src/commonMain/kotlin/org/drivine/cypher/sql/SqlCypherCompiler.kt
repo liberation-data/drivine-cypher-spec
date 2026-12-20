@@ -828,7 +828,7 @@ abstract class SqlCypherCompiler(
         // other refusal is named first (#809).
         val inaccessible = kinds.check(query) ?: return checked(query, parameters).also {
             kinds.deferred?.let { throw it }
-            if (pastRangeAnew) throw CompilerException(if (pastRangeUntold) PAST_RANGE_ANEW + PAST_RANGE_UNTOLD else PAST_RANGE_ANEW)
+            if (pastRangeAnew) throw CompilerException(PAST_RANGE_ANEW)
         }
         // One a CALL's brackets name that the projection that groups it can't read is refused after a variable not defined
         // anywhere, as Neo4j refuses them (its 42N62 before its 42N44), and before anything else (drivine4j#681).
@@ -843,19 +843,14 @@ abstract class SqlCypherCompiler(
     /** Whether the statement [checked] last makes a value anew and reads a float past a double's range again: see [PAST_RANGE_ANEW]. */
     private var pastRangeAnew = false
 
-    /** Whether the statement [checked] last read its names and keys through one another past [NO_NUMBER_STEPS], so that each was taken for a number. */
-    private var pastRangeUntold = false
-
     /** [query] compiled, once [VariableKinds] has checked it. */
     private fun checked(query: Query, parameters: Map<String, Any?>): CompiledCypher {
         // An aggregate in a WHERE, or in the ORDER BY of a projection that neither aggregates nor is DISTINCT, too.
         Aggregates(::isAggregate, ::children, ::isAnew).check(query)
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
         val writes = query.unions.isEmpty() && query.clauses.any(::writes)
-        var untold = false
-        val reads = if (pastRangeWorkedOut) worksOutPastRange(query, parameters) { untold = true } else false
+        val reads = if (pastRangeWorkedOut) worksOutPastRange(query, parameters) else false
         pastRangeAnew = reads == null
-        pastRangeUntold = untold
         val pastRange = reads == true
         nonFinite = given || (nonFiniteWorkedOut(writes) && (worksOutNonFinite(query, parameters) || pastRange || (infinitiesStored && worksOutNaN(query, parameters, finiteMath = true))))
         nanWorkedOut = given || worksOutNonFinite(query, parameters) || pastRange || worksOutNaN(query, parameters, finiteMath = true)
@@ -13882,16 +13877,6 @@ abstract class SqlCypherCompiler(
         const val PAST_RANGE_ANEW = "A statement that makes a value anew, by rand() or randomUUID(), and reads a float that may be past a double's range again, " +
             "is not compiled to SQL yet on Postgres (liberation-data/drivine-cypher-spec#809)."
 
-        /** Added to [PAST_RANGE_ANEW] where [NO_NUMBER_STEPS] ran out, so that a list was taken for a number it may not be. */
-        const val PAST_RANGE_UNTOLD = " Its names and keys are read through one another too often to tell which hold only lists or texts, so each " +
-            "was taken for a number (#840)."
-
-        /**
-         * How many names and keys [worksOutPastRange] reads, each through its bindings, before it takes each one left for a number
-         * ([PAST_RANGE_UNTOLD]): a statement whose steps each read the two before them is read along every path, which doubles at
-         * each step. Taken for a number, a value is refused beside one made anew, never let through, so running out is safe.
-         */
-        const val NO_NUMBER_STEPS = 10_000
         const val TEMPORAL_ARITHMETIC = "Arithmetic on a temporal value read from the store, of a kind the statement doesn't know, isn't compiled to SQL yet (drivine4j#418):"
 
         /** What an index or a key of another kind than its subject takes fails with as it runs in a statement that writes, before the subject's kind and the key's (#493): see indexFailing. */
@@ -14761,6 +14746,13 @@ abstract class SqlCypherCompiler(
             return found
         }
 
+        /** A name a statement binds, a key of a map it binds a name to (or of another name it does), or the items of a list it does, as [worksOutPastRange] reads them (#847). */
+        private sealed interface Bound {
+            data class Name(val name: String) : Bound
+            data class Key(val name: String, val key: String) : Bound
+            data class Items(val name: String) : Bound
+        }
+
         /**
          * Whether [query], with its parameters' values [parameters], reads again a float it works out by `*`, `/` or `^`, or by `+`
          * or `-` of two that may be floats (never by `%`, no greater than the number taken), which may be past a double's range, or
@@ -14776,10 +14768,9 @@ abstract class SqlCypherCompiler(
          * [worksOutNaN] reads them. Anywhere in it, as [textsIn] reads it through. Where it makes a value anew ([isAnew]), null
          * instead of true: compiled to read the float as Java does, the value made anew would be made more than once, or once for
          * the statement, so the statement is refused ([PAST_RANGE_ANEW]). Arithmetic there whose size is known to be within a
-         * double's range, as `rand() * 9` is, can't leave it, and is no reason to refuse it. [untold] is called once where the names
-         * and keys read through one another run past [NO_NUMBER_STEPS], each left then taken for a number ([PAST_RANGE_UNTOLD]).
+         * double's range, as `rand() * 9` is, can't leave it, and is no reason to refuse it.
          */
-        fun worksOutPastRange(query: Query, parameters: Map<String, Any?>, untold: () -> Unit = {}): Boolean? {
+        fun worksOutPastRange(query: Query, parameters: Map<String, Any?>): Boolean? {
             fun given(expression: Expression) = givenValue(expression, parameters)
             // Not where it makes a value anew: compiled so, `scalar` reads its value twice, two UUIDs, and bound once, in a
             // subquery that reads no row, Postgres makes it once for the statement, not once for each row. Where such a statement
@@ -14800,20 +14791,16 @@ abstract class SqlCypherCompiler(
             ).query(query)
             val floatNames = mutableSetOf<String>()
             val floats = HashMap<Expression, Boolean>()
-            // The names being read, each taken, where it is read again through itself, for no number.
-            val naming = mutableSetOf<String>()
-            // The keys of names being read, as [naming] holds names: a key read again through its own map, as `m.a` is in
-            // `WITH {a: m.a} AS m`, is taken for a number, and no longer read round.
-            val keying = mutableSetOf<Pair<String, String>>()
-            // What a name or a key is found to be, beside the names and keys being read, on which alone it depends: each is read
-            // once so, as `a` is read twice for each `WITH a + a AS b`, which would double the reads at each such step.
-            val reads = HashMap<Triple<Any, Set<String>, Set<Pair<String, String>>>, Boolean>()
-            // The names and keys read so far, each through its bindings, up to [NO_NUMBER_STEPS]: past it, each is a number.
-            var steps = 0
-            fun step() = (++steps <= NO_NUMBER_STEPS).also { if (!it && steps == NO_NUMBER_STEPS + 1) untold() }
             // A value that is no number, so that `+` or `-` of it is none either: a text, a list, a map, a temporal value, as
-            // `c.day + duration('P1D')` is, or null, given too, as [worksOutNaN] reads one given.
-            fun noNumber(expression: Expression): Boolean = when (expression) {
+            // `c.day + duration('P1D')` is, or null, given too, as [worksOutNaN] reads one given. Each name, key of a name, and
+            // items of a name it reads it takes as [of] gives them. With [items], whether [expression] is a list each item of which
+            // is such a value instead, as `[x IN l | randomUUID()]` is.
+            fun noNumber(expression: Expression, of: (Bound) -> Boolean, items: Boolean = false): Boolean = if (items) when (expression) {
+                is Expression.ListComprehension -> expression.projection?.let { noNumber(it, of) } == true
+                is Expression.ListLiteral -> expression.items.isNotEmpty() && expression.items.all { noNumber(it, of) }
+                is Expression.Variable -> of(Bound.Items(expression.name))
+                else -> false
+            } else when (expression) {
                 // null too, which nothing added to makes a number.
                 is Expression.Literal -> expression.value == null || given(expression).let { it != null && it !is Number && StoreValues.own(it) }
                 is Expression.Parameter -> given(expression).let { it != null && it !is Number && StoreValues.own(it) }
@@ -14823,58 +14810,107 @@ abstract class SqlCypherCompiler(
                 is Expression.Function -> expression.name.lowercase().let { name ->
                     name in NO_NUMBER_FUNCTIONS || name in LISTS_OR_TEXTS || Temporal.ofFunction(name.substringBefore('.')) != null ||
                         // coalesce() of such values only.
-                        (name == "coalesce" && expression.arguments.isNotEmpty() && expression.arguments.all(::noNumber))
+                        (name == "coalesce" && expression.arguments.isNotEmpty() && expression.arguments.all { noNumber(it, of) })
                 }
-                // A key of a map written whose value there is such, as `input.list` is of `UNWIND [{list: [2]}] AS input`: each
-                // value given the key, of a map that gives it twice too, whichever one is kept.
-                is Expression.Property -> (expression.subject as? Expression.Variable)?.name?.takeIf { it !in patternNames && (it to expression.key) !in keying }?.let { name ->
-                    reads.getOrPut(Triple(name to expression.key, naming.toSet(), keying.toSet())) {
-                        if (!step()) return@getOrPut false
-                        keying += name to expression.key
-                        try {
-                            bindings[name]?.all { (value, items) ->
-                                val maps = if (items) (value as? Expression.ListLiteral)?.items else listOf(value)
-                                maps != null && maps.all { map ->
-                                    map is Expression.MapLiteral && map.entries.all { (key, item) -> key != expression.key || noNumber(item) }
-                                }
-                            } == true
-                        } finally { keying -= name to expression.key }
-                    }
-                } == true
+                // A key of a map written whose value there is such, as `input.list` is of `UNWIND [{list: [2]}] AS input`.
+                is Expression.Property -> (expression.subject as? Expression.Variable)?.let { of(Bound.Key(it.name, expression.key)) } == true
                 // A name bound only to such values, as `list` is in `WITH [y IN l WHERE rand() > 0.5 | y] AS list` and
-                // `WITH reverse(list) + x AS list`: a binding that reads the name again is taken as it is, no number. One at
-                // least must be more than such a name, as `YIELD score WITH score AS score` binds none: the name comes from a
-                // clause [bindings] leaves out, and may be a number.
-                is Expression.Variable -> expression.name in naming || bindings[expression.name]?.takeIf { expression.name !in patternNames }?.let { bound ->
-                    reads.getOrPut(Triple(expression.name, naming.toSet(), keying.toSet())) {
-                        if (!step()) return@getOrPut false
-                        naming += expression.name
-                        try {
-                            bound.any { (value, _) -> !(value is Expression.Variable && value.name in naming) } &&
-                                bound.all { (value, items) -> !items && noNumber(value) }
-                        } finally { naming -= expression.name }
-                    }
-                } == true
+                // `WITH reverse(list) + x AS list`.
+                is Expression.Variable -> of(Bound.Name(expression.name))
                 // A CASE all of whose outcomes are such values, as `CASE WHEN rand() < 0.5 THEN reverse(l) ELSE l END` is.
-                is Expression.Case -> expression.alternatives.all { (_, value) -> noNumber(value) } && expression.otherwise?.let(::noNumber) != false
+                is Expression.Case -> expression.alternatives.all { (_, value) -> noNumber(value, of) } && expression.otherwise?.let { noNumber(it, of) } != false
                 // Text added to, as `a + ': ' + b` is, all along it.
-                is Expression.Binary -> expression.operator == Operator.ADD && (noNumber(expression.left) || noNumber(expression.right))
-                // An item of a list of such values, as `[x IN l | randomUUID()][0]` is, and a reduce that makes one at each step.
-                is Expression.Index -> {
-                    // Of a list of such values, written, made by a comprehension, or bound to a name only so, as `us` is in
-                    // `RETURN [x IN l | randomUUID()] AS us ORDER BY us[0] + a.name`.
-                    fun noNumbers(list: Expression, seen: Set<String>): Boolean = when (list) {
-                        is Expression.ListComprehension -> list.projection?.let(::noNumber) == true
-                        is Expression.ListLiteral -> list.items.isNotEmpty() && list.items.all(::noNumber)
-                        is Expression.Variable -> list.name !in seen &&
-                            bindings[list.name]?.all { (value, items) -> !items && noNumbers(value, seen + list.name) } == true
-                        else -> false
-                    }
-                    noNumbers(expression.subject, emptySet())
-                }
-                is Expression.Reduce -> noNumber(expression.initial) && noNumber(expression.expression)
+                is Expression.Binary -> expression.operator == Operator.ADD && (noNumber(expression.left, of) || noNumber(expression.right, of))
+                // An item of a list of such values, written, made by a comprehension, or bound to a name only so, as `us` is in
+                // `RETURN [x IN l | randomUUID()] AS us ORDER BY us[0] + a.name`.
+                is Expression.Index -> noNumber(expression.subject, of, items = true)
+                // A reduce that makes one at each step.
+                is Expression.Reduce -> noNumber(expression.initial, of) && noNumber(expression.expression, of)
                 else -> false
             }
+            // The values each [Bound] is given, each read as [noNumber] reads it (with its items, for [Bound.Items]), or null where
+            // one may be a number whatever it reads: each is given by a pattern or a search, a name bound to each item of a list,
+            // or a map not written. A key of a map written that doesn't give it is null there, which `opened` holds; and a key of a
+            // name bound to another name is that name's key, as `m.a` is `m0.a` after `WITH m0 AS m`.
+            val opened = HashSet<Bound>()
+            fun values(bound: Bound): List<Expression>? {
+                val name = when (bound) { is Bound.Name -> bound.name; is Bound.Key -> bound.name; is Bound.Items -> bound.name }
+                val bound2 = bindings[name]?.takeIf { name !in patternNames } ?: return null
+                return when (bound) {
+                    is Bound.Key -> bound2.flatMap { (value, items) ->
+                        if (!items && value is Expression.Variable) return@flatMap listOf(Expression.Property(value, bound.key))
+                        val maps = (if (items) (value as? Expression.ListLiteral)?.items else listOf(value)) ?: return null
+                        maps.flatMap { map ->
+                            if (map !is Expression.MapLiteral) return null
+                            map.entries.filter { (key, _) -> key == bound.key }.map { it.second }.ifEmpty { opened += bound; emptyList() }
+                        }
+                    }
+                    else -> if (bound2.any { (_, items) -> items }) null else bound2.map { it.first }
+                }
+            }
+            // The [Bound] a value is no more than, as `l` is of `WITH l AS m`, which it is given from alone.
+            fun only(value: Expression, items: Boolean): Bound? = when {
+                value is Expression.Variable -> if (items) Bound.Items(value.name) else Bound.Name(value.name)
+                !items && value is Expression.Property && value.subject is Expression.Variable -> Bound.Key((value.subject as Expression.Variable).name, value.key)
+                else -> null
+            }
+            // Each [Bound] a value reads, as [noNumber] may: more than it does, where it reads no further.
+            fun reads(value: Expression, into: MutableSet<Bound>) {
+                when (value) {
+                    is Expression.Variable -> into += listOf(Bound.Name(value.name), Bound.Items(value.name))
+                    is Expression.Property -> (value.subject as? Expression.Variable)?.let { into += Bound.Key(it.name, value.key) }
+                    is Expression.ListComprehension -> value.projection?.let { reads(it, into) }
+                    is Expression.Reduce -> reads(value.expression, into)
+                    else -> {}
+                }
+                children(value).forEach { reads(it, into) }
+            }
+            // What each [Bound] is found to be, worked out once for it and all it reads, so that it reads each other once however
+            // they read one another (#847): where the same steps were read again for each path to them, a statement whose steps
+            // each read the two before them was read along every path, doubling at each step. A [Bound] is no number where each of
+            // its values is none, those it reads taken for what they are found to be: the greatest such answer, so that one read
+            // again through itself, as `list` is in `WITH reverse(list) + x AS list`, is no number where the rest of its values are
+            // none. But only where one at least of its values is more than another [Bound] read round to it: `score` is bound only
+            // to itself in `YIELD score WITH score AS score`, by a clause [bindings] leaves out, and may be a number.
+            val solved = HashMap<Bound, Boolean>()
+            fun solve(bound: Bound): Boolean = solved[bound] ?: run {
+                // Each [Bound] read from it, and what each reads, that isn't worked out yet.
+                val reading = LinkedHashMap<Bound, Set<Bound>>()
+                val stack = ArrayDeque(listOf(bound))
+                while (stack.isNotEmpty()) {
+                    val next = stack.removeLast()
+                    if (next in solved || next in reading) continue
+                    val its = HashSet<Bound>().also { into -> values(next)?.forEach { reads(it, into) } }
+                    reading[next] = its
+                    its.forEach { if (it !in solved && it !in reading) stack += it }
+                }
+                // Those given a value from more than one another read round: each given one not read from another, or null by a
+                // map that leaves the key out (`opened`), or read only from one so given, worked out as far as it goes.
+                val given = HashSet<Bound>()
+                do {
+                    val more = reading.keys.filter { next ->
+                        next !in given && (next in opened || values(next)?.any { value ->
+                            only(value, next is Bound.Items)?.let { it in given || solved[it] == true } ?: true
+                        } == true)
+                    }
+                    given += more
+                } while (more.isNotEmpty())
+                val no = reading.keys.associateWithTo(HashMap()) { it in given && values(it) != null }
+                fun of(each: Bound) = solved[each] ?: no[each] ?: false
+                val readers = HashMap<Bound, MutableList<Bound>>()
+                reading.forEach { (reader, its) -> its.forEach { readers.getOrPut(it) { mutableListOf() } += reader } }
+                val left = ArrayDeque(reading.keys)
+                while (left.isNotEmpty()) {
+                    val next = left.removeFirst()
+                    if (no[next] == true && values(next)!!.any { !noNumber(it, ::of, items = next is Bound.Items) }) {
+                        no[next] = false
+                        readers[next]?.forEach { if (no[it] == true) left += it }
+                    }
+                }
+                solved += no
+                solved[bound] ?: false
+            }
+            fun noNumber(expression: Expression): Boolean = noNumber(expression, ::solve)
             fun arithmetic(expression: Expression) = expression is Expression.Binary && expression.operator in ARITHMETIC
             fun float(expression: Expression): Boolean = floats.getOrPut(expression) {
                 when (expression) {
