@@ -460,12 +460,19 @@ class OracleGregorianCalendarTest {
         assertTrue(native(oracle(twice("day"))))
         // A millisecond or a microsecond the store gives may run past six digits: the text is read through the era function,
         // which refuses it, where read as it is the digits past the microsecond were dropped. One the statement writes is tested.
-        for (field in listOf("millisecond", "microsecond")) {
+        for (field in listOf("millisecond", "microsecond", "nanosecond")) {
             val stored = oracle("MATCH (n:CyTemporal) RETURN toString(datetime.truncate('day', datetime('2020-05-05T10:00Z'), {$field: n.f}))")
             assertTrue("g_era(" in stored, field)
             assertTrue(native(oracle("RETURN toString(datetime.truncate('day', datetime('2020-05-05T10:00Z'), {$field: 5}))")), field)
         }
-        assertTrue(native(oracle("MATCH (n:CyTemporal) RETURN toString(datetime.truncate('day', datetime('2020-05-05T10:00Z'), {hour: n.f}))")))
+        // Any other field the store gives is read alike either way, as the era function tests it for nothing, and so as it is.
+        for (field in listOf("month", "day", "hour", "minute", "second")) {
+            assertTrue(native(oracle("MATCH (n:CyTemporal) RETURN toString(datetime.truncate('day', datetime('2020-05-05T10:00Z'), {$field: n.f}))")), field)
+        }
+        // Each unit that cuts a value to a moment of its own year is read as it is, a week's or a decade's or longer one's not.
+        for (unit in listOf("year", "quarter", "month", "day", "hour", "minute", "second", "millisecond", "microsecond")) {
+            assertTrue(native(oracle("RETURN toString(datetime.truncate('$unit', datetime('2020-05-05T10:00:00.123456Z'), {hour: 3}))")), unit)
+        }
         // A millennium, a century or a decade of a value from 1600 on may be before it: its fields are laid over a moved value.
         for (unit in listOf("millennium", "century", "decade")) assertFalse(native(oracle("RETURN datetime.truncate('$unit', datetime('1650-10-11T12:31:14Z'), {hour: 3}).hour")), unit)
     }

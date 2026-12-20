@@ -905,12 +905,17 @@ class Temporals(
             "hour" to sql.extract("HOUR", cut), "minute" to sql.extract("MINUTE", cut), "second" to wholeSecond(cut),
         )
         val micros = sql.number(sql.micros(cut))
-        // Fields laid over the cut in its own year are of its year ([made]); but a week's or a week-based year's cut may be of the
-        // year before, and fields laid over it of that year, so one nested in another would be a year earlier at each (#870).
-        // A millisecond or a microsecond the store gives may run past six digits, which the era function refuses as it reads
-        // the text (drivine4j#421), where a text read as it is would drop the digits past the microsecond: so it is read so.
-        val fractionWritten = listOf("millisecond", "microsecond").all { given[it]?.toLongOrNull() != null || it !in given }
-        val inYearOf = cut.takeIf { "year" !in given && unit != "week" && unit != "weekYear" && fractionWritten }
+        // A text read as it is ([TemporalSql.sameYear]) is read as the era function and the 400-year cycles would read it
+        // exactly where it is of a year Oracle's calendar is Gregorian in, and its fraction is of six digits at most: the era
+        // function refuses a longer one (drivine4j#421) and renumbers a year BC, and nothing else, and the cycles move a
+        // Gregorian date to the same month and day, so any other field out of its range fails alike either way (#870).
+        // So the fields are of the cut's year: no year is given, and the cut is of the value's own year, where a week's or
+        // a week-based year's may be of the year before (nested, each a year earlier) and a decade's or longer one's before
+        // 1600. And the fraction is of six digits: each millisecond, microsecond and nanosecond given is one the statement
+        // writes, which its range is tested for as it compiles, where one the store gives is tested for no range here, or
+        // only after the text is read, as a nanosecond's of a whole microsecond is ([nanosKept]).
+        val fractionWritten = FRACTION_FIELDS.all { it !in given || given.getValue(it).toLongOrNull() != null }
+        val inYearOf = cut.takeIf { "year" !in given && unit in SAME_YEAR_UNITS && fractionWritten }
         given["nanosecond"]?.let { nanos ->
             val fields = own.mapValues { (name, value) -> given[name] ?: value } + ("nanosecond" to nanosecondsOver(unit, micros, given, nanos))
             return of(fields, offset, kind, givenYear = "year" in given, inYearOf = inYearOf)
@@ -1483,6 +1488,12 @@ class Temporals(
     private fun literal(text: String) = "'${text.replace("'", "''")}'"
 
     companion object {
+        /** The units a truncation cuts a value to a moment of its own year by: of no week, nor of a decade or longer ([overridden]). */
+        private val SAME_YEAR_UNITS = setOf("year", "quarter", "month", "day", "hour", "minute", "second", "millisecond", "microsecond")
+
+        /** The fields of a truncation's map that write the fraction of the second ([overridden]). */
+        private val FRACTION_FIELDS = listOf("millisecond", "microsecond", "nanosecond")
+
         /** The fields of a duration read of its seconds, which [exactDurationField] works out where the store's time is exact. */
         private val SECONDS_FIELDS = setOf(
             "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds", "minutesOfHour", "secondsOfMinute",
