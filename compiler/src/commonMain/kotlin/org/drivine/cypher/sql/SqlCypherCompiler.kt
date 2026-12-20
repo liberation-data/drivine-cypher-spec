@@ -10639,7 +10639,8 @@ abstract class SqlCypherCompiler(
          * [written] so, tested for its range as Neo4j tests it (#880): a millisecond runs to 999, a microsecond to 999999 or to
          * 999 beside a millisecond, and a nanosecond to 999999999, or to 999999 beside a millisecond, or to 999 beside a
          * microsecond. A number written past it is refused as the statement compiles; one read or given fails as the row reaches
-         * it. Null where [key] is no fraction, or [written] is null, which is the least.
+         * it. Null where [number] needs no test: [key] is no fraction, or [written] is null, which is the least, or a number
+         * within the range.
          */
         private fun fractionRanged(function: String, key: String, keys: Set<String>, written: Expression, number: String): String? {
             if (key != "millisecond" && key != "microsecond" && key != "nanosecond") return null
