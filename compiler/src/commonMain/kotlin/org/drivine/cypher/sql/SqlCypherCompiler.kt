@@ -10823,20 +10823,26 @@ abstract class SqlCypherCompiler(
             val date = datetime ?: base("date", listOf(Temporal.DATE_TIME, Temporal.LOCAL_DATE_TIME, Temporal.DATE))
             val time = datetime ?: base("time", listOf(Temporal.DATE_TIME, Temporal.LOCAL_DATE_TIME, Temporal.TIME, Temporal.LOCAL_TIME))
             var fields = entries.filterKeys { it !in Temporals.SELECTORS && it != "timezone" }.mapValues { (key, value) ->
+                // Beside a millisecond or a microsecond given, a microsecond or a nanosecond runs to the next one's.
+                val beside = when {
+                    key == "nanosecond" && "microsecond" in keys -> "microsecond"
+                    (key == "microsecond" || key == "nanosecond") && "millisecond" in keys -> "millisecond"
+                    else -> null
+                }
+                val range = if (beside == null) OVER_RANGES[key] else if (key == "nanosecond" && beside == "millisecond") 0L..999_999L else 0L..999L
+                // What the field fails with past its range, before the number given.
+                val outOfRange = range?.let { "$name() takes ${FIELD_NOUNS[key] ?: "a $key"} from ${it.first} to ${it.last}${beside?.let { b -> " beside a $b" } ?: ""}, not" }
                 when (val literal = writtenLiteral(value)?.value) {
-                    null -> if (value is Expression.Literal) "${OVER_LEAST[key] ?: 0}" else wholeRead(name, key, comparable(json(expression(value, scope))), "${OVER_LEAST[key] ?: 0}")
+                    null -> if (value is Expression.Literal) "${OVER_LEAST[key] ?: 0}" else {
+                        val read = wholeRead(name, key, comparable(json(expression(value, scope))), "${OVER_LEAST[key] ?: 0}")
+                        // Read from the store or given, a number past its field's range fails as the row reaches it, as Neo4j
+                        // fails it (22N03), where a store carried it into the next field or gave null (#878).
+                        if (range == null) read else shared(read) { (n) ->
+                            "CASE WHEN $n BETWEEN ${range.first} AND ${range.last} THEN $n ELSE ${failure(outOfRange!!, n)} END"
+                        }
+                    }
                     is Long, is Int -> {
-                        // Beside a millisecond or a microsecond given, a microsecond or a nanosecond runs to the next one's.
-                        val beside = when {
-                            key == "nanosecond" && "microsecond" in keys -> "microsecond"
-                            (key == "microsecond" || key == "nanosecond") && "millisecond" in keys -> "millisecond"
-                            else -> null
-                        }
-                        val range = if (beside == null) OVER_RANGES[key] else if (key == "nanosecond" && beside == "millisecond") 0L..999_999L else 0L..999L
-                        if (range != null && (literal as Number).toLong() !in range) {
-                            val besides = beside?.let { " beside a $it" } ?: ""
-                            throw CompilerException("$name() takes ${FIELD_NOUNS[key] ?: "a $key"} from ${range.first} to ${range.last}$besides, not $literal.")
-                        }
+                        if (range != null && (literal as Number).toLong() !in range) throw CompilerException("$outOfRange $literal.")
                         "$literal"
                     }
                     else -> throw CompilerException("$name() takes a whole number for $key, not ${writtenText(literal)}.")
@@ -11051,22 +11057,33 @@ abstract class SqlCypherCompiler(
             }
             val numbers = entries.filter { it.first != "timezone" }.associate { (key, value) ->
                 val least = TRUNCATION_LEAST[key] ?: 0
+                val range = when {
+                    key == "microsecond" && millis -> 0L..999L
+                    key == "nanosecond" -> nanosecondRange
+                    else -> TRUNCATION_RANGES[key]
+                }
+                // What the field fails with past its range, before the number given.
+                val outOfRange = range?.let {
+                    val name = mapOf("dayOfWeek" to "a day of the week", "hour" to "an hour")[key] ?: "a $key"
+                    val beside = when {
+                        key == "microsecond" && millis -> " beside a millisecond"
+                        key == "nanosecond" -> nanosecondBeside
+                        else -> ""
+                    }
+                    "${function.name}() takes $name from ${it.first} to ${it.last}$beside, not"
+                }
                 val number = when (val literal = writtenLiteral(value)?.value) {
-                    null -> if (value is Expression.Literal) "$least" else wholeRead(function.name, key, comparable(json(expression(value, scope))), "$least")
-                    is Long, is Int -> {
-                        val range = when {
-                            key == "microsecond" && millis -> 0L..999L
-                            key == "nanosecond" -> nanosecondRange
-                            else -> TRUNCATION_RANGES[key]
+                    null -> if (value is Expression.Literal) "$least" else {
+                        val read = wholeRead(function.name, key, comparable(json(expression(value, scope))), "$least")
+                        // Read from the store or given, a number past its field's range fails as the row reaches it, as Neo4j
+                        // fails it (22N03), where each store carried it into the next field, dropped it or gave null (#878).
+                        if (range == null) read else shared(read) { (n) ->
+                            "CASE WHEN $n BETWEEN ${range.first} AND ${range.last} THEN $n ELSE ${failure(outOfRange!!, n)} END"
                         }
+                    }
+                    is Long, is Int -> {
                         if (range != null && (literal as Number).toLong() !in range) {
-                            val name = mapOf("dayOfWeek" to "a day of the week", "hour" to "an hour")[key] ?: "a $key"
-                            val beside = when {
-                                key == "microsecond" && millis -> " beside a millisecond"
-                                key == "nanosecond" -> nanosecondBeside
-                                else -> ""
-                            }
-                            throw CompilerException("${function.name}() takes $name from ${range.first} to ${range.last}$beside, not $literal.")
+                            throw CompilerException("$outOfRange $literal.")
                         }
                         "$literal"
                     }
