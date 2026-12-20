@@ -61,6 +61,9 @@ class MapFractionRangeTest {
             assertEquals(listOf(""""01:00:00.999999999""""), store.rows("RETURN toString(localtime({$time, nanosecond: 999999999})) AS t"))
             assertEquals(listOf(""""01:00:00.005999""""), store.rows("MATCH (n:N) RETURN toString(localtime({$time, millisecond: 5, microsecond: n.ok})) AS t"))
             assertEquals(listOf(""""01:00:00""""), store.rows("MATCH (n:N) RETURN toString(localtime({$time, millisecond: n.none})) AS t"))
+            // In an aggregate, which binds no value in a subquery, and in a list comprehension, as much.
+            assertEquals(listOf(""""01:00:00.999""""), store.rows("MATCH (n:N) RETURN toString(max(localtime({$time, millisecond: n.ok}))) AS t"))
+            assertEquals(listOf("""["01:00:00.001","01:00:00.999"]"""), store.rows("RETURN [x IN [1, 999] | toString(localtime({$time, millisecond: x}))] AS t"))
         }
     }
 
