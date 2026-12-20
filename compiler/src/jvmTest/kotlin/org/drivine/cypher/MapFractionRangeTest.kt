@@ -65,6 +65,28 @@ class MapFractionRangeTest {
     }
 
     @Test
+    fun `a fraction the statement makes an integer, or of a date by the calendar's other fields, is tested too, and a float fails as no whole number first`() {
+        SqliteStore().use { store ->
+            store.run("CREATE (:N {ms: 1500, f: 1500.5, l: [1, 2]})")
+            mapOf(
+                "RETURN localtime({$time, millisecond: 1000 + 500})" to "localtime() takes a millisecond from 0 to 999, not 1500",
+                "MATCH (n:N) RETURN localtime({$time, millisecond: size(n.l) * 1000})" to "localtime() takes a millisecond from 0 to 999, not 2000",
+                "RETURN localtime({$time, millisecond: -\$ms})" to "localtime() takes a millisecond from 0 to 999, not -1",
+                "MATCH (n:N) RETURN localdatetime({year: 2024, week: 1, $time, millisecond: n.ms})" to "localdatetime() takes a millisecond from 0 to 999, not 1500",
+                "MATCH (n:N) RETURN datetime({year: 2024, month: 1, day: 1, $time, millisecond: n.ms, timezone: '+02:00'})" to "datetime() takes a millisecond from 0 to 999, not 1500",
+                "MATCH (n:N) RETURN localtime({$time, millisecond: n.f})" to "localtime() takes a whole number for millisecond, not a float",
+            ).forEach { (cypher, named) ->
+                val failure = runCatching { store.rows(cypher, if ("\$ms" in cypher) mapOf("ms" to 1) else emptyMap()) }.exceptionOrNull()
+                assertContains(failure?.message.orEmpty(), named, message = cypher)
+            }
+        }
+        val calendar = assertFailsWith<CompilerException> {
+            SqliteCypherCompiler("g").compile("RETURN localdatetime({year: 2024, week: 1, $time, millisecond: 1500})", emptyMap())
+        }
+        assertEquals("localdatetime() takes a millisecond from 0 to 999, not 1500.", calendar.message)
+    }
+
+    @Test
     fun `Postgres and Oracle test a fraction read as the row reaches it, and one written not at all`() {
         listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g")).forEach { compiler ->
             val name = compiler::class.simpleName

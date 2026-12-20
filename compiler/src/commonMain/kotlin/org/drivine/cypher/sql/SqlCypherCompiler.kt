@@ -10642,17 +10642,9 @@ abstract class SqlCypherCompiler(
          * it. Null where [key] is no fraction, or [written] is null, which is the least.
          */
         private fun fractionRanged(function: String, key: String, keys: Set<String>, written: Expression, number: String): String? {
-            val beside = when {
-                key == "nanosecond" && "microsecond" in keys -> "microsecond"
-                (key == "microsecond" || key == "nanosecond") && "millisecond" in keys -> "millisecond"
-                else -> null
-            }
-            val range = when (key) {
-                "millisecond" -> 0L..999L
-                "microsecond" -> if (beside == null) 0L..999_999L else 0L..999L
-                "nanosecond" -> when (beside) { null -> 0L..999_999_999L; "millisecond" -> 0L..999_999L; else -> 0L..999L }
-                else -> return null
-            }
+            if (key != "millisecond" && key != "microsecond" && key != "nanosecond") return null
+            val (ranged, beside) = overRange(key, keys)
+            val range = ranged ?: return null
             val outOfRange = "$function() takes a $key from ${range.first} to ${range.last}${beside?.let { " beside a $it" } ?: ""}, not"
             val literal = writtenLiteral(written)
             return when (val value = literal?.value) {
@@ -10662,6 +10654,20 @@ abstract class SqlCypherCompiler(
                 is Long, is Int -> if ((value as Number).toLong() in range) null else throw CompilerException("$outOfRange $value.")
                 else -> null
             }
+        }
+
+        /**
+         * The range of the field [key] of a map of the fields [keys] that makes a temporal value or is laid over one, as Neo4j
+         * takes it ([OVER_RANGES]), and the field it runs beside, if any: beside a millisecond or a microsecond given, a
+         * microsecond or a nanosecond runs to the next one's, as Neo4j's `validNano` takes it. Null where [key] has no range.
+         */
+        private fun overRange(key: String, keys: Set<String>): Pair<LongRange?, String?> {
+            val beside = when {
+                key == "nanosecond" && "microsecond" in keys -> "microsecond"
+                (key == "microsecond" || key == "nanosecond") && "millisecond" in keys -> "millisecond"
+                else -> null
+            }
+            return (if (beside == null) OVER_RANGES[key] else if (key == "nanosecond" && beside == "millisecond") 0L..999_999L else 0L..999L) to beside
         }
 
         /**
@@ -10857,13 +10863,7 @@ abstract class SqlCypherCompiler(
             val date = datetime ?: base("date", listOf(Temporal.DATE_TIME, Temporal.LOCAL_DATE_TIME, Temporal.DATE))
             val time = datetime ?: base("time", listOf(Temporal.DATE_TIME, Temporal.LOCAL_DATE_TIME, Temporal.TIME, Temporal.LOCAL_TIME))
             var fields = entries.filterKeys { it !in Temporals.SELECTORS && it != "timezone" }.mapValues { (key, value) ->
-                // Beside a millisecond or a microsecond given, a microsecond or a nanosecond runs to the next one's.
-                val beside = when {
-                    key == "nanosecond" && "microsecond" in keys -> "microsecond"
-                    (key == "microsecond" || key == "nanosecond") && "millisecond" in keys -> "millisecond"
-                    else -> null
-                }
-                val range = if (beside == null) OVER_RANGES[key] else if (key == "nanosecond" && beside == "millisecond") 0L..999_999L else 0L..999L
+                val (range, beside) = overRange(key, keys)
                 // What the field fails with past its range, before the number given.
                 val outOfRange = range?.let { "$name() takes ${FIELD_NOUNS[key] ?: "a $key"} from ${it.first} to ${it.last}${beside?.let { b -> " beside a $b" } ?: ""}, not" }
                 when (val literal = writtenLiteral(value)?.value) {
