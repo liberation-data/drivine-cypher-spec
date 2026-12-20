@@ -10784,8 +10784,9 @@ abstract class SqlCypherCompiler(
          * no temporal value or is of a kind that hasn't what it is to give, fields of two calendars, a date of its fields that
          * is not whole (a year, a month and a day; a week and a day of the week; an ordinal day; a quarter and a day of the
          * quarter) beside a value that gives the time, a field of the time without the one above it where no value gives the
-         * time, and a number written that is not whole or past its field's range. A zone by name, or an offset with seconds, is
-         * refused as [zone] refuses it, or where an expression gives it fails as [zoneGuard] has it.
+         * time, and a number written that is not whole or past its field's range; one read from the store or given past its
+         * range fails as the row reaches it, as Neo4j fails it (#878). A zone by name, or an offset with seconds, is refused as
+         * [zone] refuses it, or where an expression gives it fails as [zoneGuard] has it.
          */
         private fun fromTemporal(kind: Temporal, function: Expression.Function, written: Expression.MapLiteral, scope: Map<String, Value>): String {
             val name = function.name
@@ -11020,7 +11021,9 @@ abstract class SqlCypherCompiler(
          * that is not whole, or a number written past its field's range (see [TRUNCATION_RANGES]; a microsecond beside a
          * millisecond given or kept by a cut to [unit] runs to 999, and a nanosecond to 999 beside a microsecond so given or
          * kept or in a cut to the millisecond, else to 999999 beside a millisecond given), fails, where a store would carry it
-         * into the next field or fail on it at its own time. A field that is null is given as its least, as a map that leaves
+         * into the next field or fail on it at its own time; a number read from the store or given past that range fails so as
+         * the row reaches it, as Neo4j fails it, where a store carried it into the next field, dropped it or gave null (#878).
+         * A field that is null is given as its least, as a map that leaves
          * it out makes a value: the year 0, the first month, day or day of the week, and no time; a time zone that is null
          * fails. Fields the stores have no SQL for yet (a nanosecond beside a day of the week, the fields of a week or a
          * quarter, a time zone by name) are refused.

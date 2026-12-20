@@ -33,6 +33,12 @@ class TemporalFieldReadRangeTest {
                 "MATCH (n:N) RETURN datetime({datetime: n.z, nanosecond: n.ns})" to "datetime() takes a nanosecond from 0 to 999999999, not 1500000000",
                 "MATCH (n:N) RETURN localtime({time: localtime('10:11:12'), millisecond: 5, microsecond: n.ms})" to "localtime() takes a microsecond from 0 to 999 beside a millisecond, not 1500",
                 "MATCH (n:N) RETURN datetime({datetime: n.z, hour: n.h})" to "datetime() takes an hour from 0 to 23, not 25",
+                "MATCH (n:N) RETURN datetime.truncate('millisecond', n.z, {microsecond: n.ms})" to "datetime.truncate() takes a microsecond from 0 to 999 beside a millisecond, not 1500",
+                "MATCH (n:N) RETURN datetime.truncate('millisecond', n.z, {nanosecond: n.ms})" to "datetime.truncate() takes a nanosecond from 0 to 999 in a cut to the millisecond, not 1500",
+                "MATCH (n:N) RETURN datetime.truncate('microsecond', n.z, {nanosecond: n.ms})" to "datetime.truncate() takes a nanosecond from 0 to 999 beside a microsecond, not 1500",
+                "MATCH (n:N) RETURN datetime.truncate('second', n.z, {millisecond: n.ok, nanosecond: n.ns})" to "datetime.truncate() takes a nanosecond from 0 to 999999 beside a millisecond, not 1500000000",
+                "MATCH (n:N) RETURN localtime({time: localtime('10:11:12'), millisecond: 5, nanosecond: n.ns})" to "localtime() takes a nanosecond from 0 to 999999 beside a millisecond, not 1500000000",
+                "MATCH (n:N) RETURN localtime({time: localtime('10:11:12'), microsecond: 5, nanosecond: n.ms})" to "localtime() takes a nanosecond from 0 to 999 beside a microsecond, not 1500",
             ).forEach { (cypher, named) ->
                 val failure = runCatching { store.rows(cypher) }.exceptionOrNull()
                 assertContains(failure?.message.orEmpty(), named, message = cypher)
@@ -44,6 +50,11 @@ class TemporalFieldReadRangeTest {
             assertEquals(listOf(""""2024-03-15T10:11:12.000042Z""""), store.rows("MATCH (n:N) RETURN toString(datetime.truncate('second', n.z, {microsecond: \$us})) AS t", mapOf("us" to 42)))
             assertEquals(listOf(""""2024-03-15T00:00:00.999007Z""""), store.rows("MATCH (n:N) RETURN toString(datetime.truncate('day', n.z, {millisecond: n.ok, microsecond: 7})) AS t"))
             assertEquals(listOf(""""2024-03-15T10:11:12.000999Z""""), store.rows("MATCH (n:N) RETURN toString(datetime({datetime: n.z, microsecond: n.ok})) AS t"))
+            assertEquals(listOf(""""2024-03-15T10:11:12.000000999Z""""), store.rows("MATCH (n:N) RETURN toString(datetime({datetime: n.z, nanosecond: n.ok})) AS t"))
+            assertEquals(listOf(""""2024-03-15T10:11:12.500999Z""""), store.rows("MATCH (n:N) RETURN toString(datetime.truncate('millisecond', n.z, {microsecond: n.ok})) AS t"))
+            // A field read as null is its least, as one left out is, and in range.
+            assertEquals(listOf(""""2024-03-15T00:00:00Z""""), store.rows("MATCH (n:N) RETURN toString(datetime.truncate('day', n.z, {microsecond: n.none})) AS t"))
+            assertEquals(listOf(""""2024-03-15T10:11:12Z""""), store.rows("MATCH (n:N) RETURN toString(datetime({datetime: n.z, nanosecond: n.none})) AS t"))
         }
     }
 
