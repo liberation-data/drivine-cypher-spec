@@ -907,7 +907,10 @@ class Temporals(
         val micros = sql.number(sql.micros(cut))
         // Fields laid over the cut in its own year are of its year ([made]); but a week's or a week-based year's cut may be of the
         // year before, and fields laid over it of that year, so one nested in another would be a year earlier at each (#870).
-        val inYearOf = cut.takeIf { "year" !in given && unit != "week" && unit != "weekYear" }
+        // A millisecond or a microsecond the store gives may run past six digits, which the era function refuses as it reads
+        // the text (drivine4j#421), where a text read as it is would drop the digits past the microsecond: so it is read so.
+        val fractionWritten = listOf("millisecond", "microsecond").all { given[it]?.toLongOrNull() != null || it !in given }
+        val inYearOf = cut.takeIf { "year" !in given && unit != "week" && unit != "weekYear" && fractionWritten }
         given["nanosecond"]?.let { nanos ->
             val fields = own.mapValues { (name, value) -> given[name] ?: value } + ("nanosecond" to nanosecondsOver(unit, micros, given, nanos))
             return of(fields, offset, kind, givenYear = "year" in given, inYearOf = inYearOf)

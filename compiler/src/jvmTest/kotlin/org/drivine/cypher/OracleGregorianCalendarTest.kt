@@ -458,6 +458,14 @@ class OracleGregorianCalendarTest {
         fun twice(unit: String) = "RETURN toString(datetime.truncate('second', datetime.truncate('$unit', datetime('1600-01-01T00:00Z'), {month: 1, day: 1}), {hour: 2}))"
         for (unit in listOf("week", "weekYear")) assertFalse(native(oracle(twice(unit))), unit)
         assertTrue(native(oracle(twice("day"))))
+        // A millisecond or a microsecond the store gives may run past six digits: the text is read through the era function,
+        // which refuses it, where read as it is the digits past the microsecond were dropped. One the statement writes is tested.
+        for (field in listOf("millisecond", "microsecond")) {
+            val stored = oracle("MATCH (n:CyTemporal) RETURN toString(datetime.truncate('day', datetime('2020-05-05T10:00Z'), {$field: n.f}))")
+            assertTrue("g_era(" in stored, field)
+            assertTrue(native(oracle("RETURN toString(datetime.truncate('day', datetime('2020-05-05T10:00Z'), {$field: 5}))")), field)
+        }
+        assertTrue(native(oracle("MATCH (n:CyTemporal) RETURN toString(datetime.truncate('day', datetime('2020-05-05T10:00Z'), {hour: n.f}))")))
         // A millennium, a century or a decade of a value from 1600 on may be before it: its fields are laid over a moved value.
         for (unit in listOf("millennium", "century", "decade")) assertFalse(native(oracle("RETURN datetime.truncate('$unit', datetime('1650-10-11T12:31:14Z'), {hour: 3}).hour")), unit)
     }
