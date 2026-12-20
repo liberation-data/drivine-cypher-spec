@@ -67,7 +67,7 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
 
     /**
      * The text [text] the compiler writes of fields of the timestamp [timestamp] in its own year, whatever its month, day and time of
-     * day: as it is, where the store reads every text alike (see Oracle's).
+     * day, and of six fraction digits at most: as it is, where the store reads every text alike (see Oracle's).
      */
     open fun sameYear(timestamp: String, text: String): String = text
 

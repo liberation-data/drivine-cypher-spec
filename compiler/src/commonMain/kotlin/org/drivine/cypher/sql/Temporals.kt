@@ -328,7 +328,8 @@ class Temporals(
     /**
      * The text of [kind] of the fields [fields], SQL numbers each by Cypher's names (`year`, `month`, `day`,
      * `hour`, `minute`, `second`, `millisecond`, `microsecond`, `nanosecond`), and [timezone], a text. [givenYear] where the
-     * statement gives the year, not where it is read off a value the store holds: see [yearHeld].
+     * statement gives the year, not where it is read off a value the store holds: see [yearHeld]. [inYearOf], the timestamp
+     * a truncation cut, where the fields are of its own year and of six fraction digits at most, as [made] reads them.
      */
     fun of(fields: Map<String, String>, timezone: String?, kind: Temporal, givenYear: Boolean = true, inYearOf: String? = null): String {
         val year = fields["year"]
@@ -365,9 +366,10 @@ class Temporals(
     }
 
     /**
-     * [of], its fields as they are. Where they are laid over the timestamp [inYearOf] in its own year, the text is of its year
-     * too ([TemporalSql.sameYear]): so on Oracle a truncation of a value from 1600 on that lays fields over it is read back as it
-     * is, where it was moved by its 400-year cycles, and four such deep took minutes to plan (#870).
+     * [of], its fields as they are. Where they are laid over the timestamp [inYearOf] in its own year, their fraction of six
+     * digits at most, the text is of its year too ([TemporalSql.sameYear]): so on Oracle a truncation of a value from 1600 on
+     * that lays fields over it where [overridden] tells those hold is read back as it is, where it was moved by its 400-year
+     * cycles, and four such deep took minutes to plan (#870).
      */
     private fun made(fields: Map<String, String>, timezone: String?, kind: Temporal, inYearOf: String? = null): String {
         fun field(name: String, default: String, digits: Int) = "${sql.toChar}(${fields[name] ?: default}, 'FM${"0".repeat(digits)}')"
