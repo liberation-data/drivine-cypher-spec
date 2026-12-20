@@ -259,6 +259,9 @@ class PostgresPastRangeTest {
             "UNWIND [{a: [1.5]}] AS m0 WITH m0 AS m RETURN (m.a + rand()) * 10 / 10",
             // A key a map written leaves out is null there, which is given no other value than itself read round.
             "WITH {b: 1} AS m WITH {a: m.a} AS m RETURN (m.a + rand()) * 10 / 10",
+            // A key read round through names bound to one another, and the items of a list so read.
+            "WITH {a: ['x']} AS m WITH m AS n WITH n AS m RETURN (m.a + rand()) * 10 / 10",
+            "WITH ['a'] AS x WITH x AS y WITH y AS x RETURN (x[0] + rand()) * 10 / 10",
         ).forEach { cypher -> assertFalse(compiled(cypher).nonFinite, cypher) }
         // Given a number anywhere round, each is one still.
         listOf(
@@ -272,6 +275,8 @@ class PostgresPastRangeTest {
             "MATCH (n) CALL { WITH n RETURN n AS m } RETURN (m.a + rand()) * 10 / 10",
             // A key given twice, a number once.
             "WITH {a: [1], a: 1e308} AS m RETURN (m.a + rand()) * 10 / 10",
+            "WITH {a: 1e308} AS m WITH m AS n WITH n AS m RETURN (m.a + rand()) * 10 / 10",
+            "WITH [1e308] AS x WITH x AS y WITH y AS x RETURN (x[0] + rand()) * 10 / 10",
         ).forEach { cypher ->
             val refused = assertFailsWith<CompilerException>(cypher) { compiled(cypher) }
             assertTrue(refused.message!!.startsWith("A statement that makes a value anew") && refused.message!!.endsWith("(liberation-data/drivine-cypher-spec#809)."), "$cypher: ${refused.message}")
@@ -284,6 +289,21 @@ class PostgresPastRangeTest {
         val cypher = "MATCH (n) RETURN n['a'] * 10 / 10 AS v, rand() AS r UNION WITH [['x']] AS n RETURN n AS v, 1 AS r"
         val refused = assertFailsWith<CompilerException>(cypher) { compiled(cypher) }
         assertTrue(refused.message!!.startsWith("A statement that makes a value anew") && refused.message!!.endsWith("(liberation-data/drivine-cypher-spec#809)."), "$cypher: ${refused.message}")
+    }
+
+    @Test
+    fun `a name a comprehension, a quantifier or a reduce binds to each item of a list may be a number, though a WITH binds it to a list`() {
+        // Bound to each item of a list, the name is taken for what it may be, a number, whatever else binds it (#847).
+        listOf(
+            "WITH ['a'] AS x RETURN [x IN [1e308] | (x + rand()) * 10 / 10]",
+            "WITH ['a'] AS x RETURN any(x IN [1e308] WHERE (x + rand()) * 10 / 10 > 0)",
+            "WITH ['a'] AS x RETURN none(x IN [1e308] WHERE (x + rand()) * 10 / 10 > 0)",
+            "WITH ['a'] AS x RETURN reduce(s = 0, x IN [1e308] | (x + rand()) * 10 / 10)",
+            "WITH 'a' AS acc RETURN (reduce(acc = 1e308, x IN [1] | acc) + rand()) * 10 / 10",
+        ).forEach { cypher ->
+            val refused = assertFailsWith<CompilerException>(cypher) { compiled(cypher) }
+            assertTrue(refused.message!!.startsWith("A statement that makes a value anew") && refused.message!!.endsWith("(liberation-data/drivine-cypher-spec#809)."), "$cypher: ${refused.message}")
+        }
     }
 
     @Test
