@@ -453,6 +453,11 @@ class OracleGregorianCalendarTest {
         // A year laid over it, or a day of the week that may move it before 1600, is moved by its cycles.
         assertFalse(native(oracle("RETURN datetime.truncate('second', datetime('2017-10-11T12:31:14+01:00'), {year: 1500}).hour")))
         assertFalse(native(oracle("RETURN toString(date.truncate('week', date('1600-01-01'), {dayOfWeek: 1}))")))
+        // So is one laid over a week's or a week-based year's cut, which may be of the year before: nested, each would be a year
+        // earlier, and read as it is, one before 1582 would be read in Oracle's Julian calendar. A day's is of the value's year.
+        fun twice(unit: String) = "RETURN toString(datetime.truncate('second', datetime.truncate('$unit', datetime('1600-01-01T00:00Z'), {month: 1, day: 1}), {hour: 2}))"
+        for (unit in listOf("week", "weekYear")) assertFalse(native(oracle(twice(unit))), unit)
+        assertTrue(native(oracle(twice("day"))))
         // A millennium, a century or a decade of a value from 1600 on may be before it: its fields are laid over a moved value.
         for (unit in listOf("millennium", "century", "decade")) assertFalse(native(oracle("RETURN datetime.truncate('$unit', datetime('1650-10-11T12:31:14Z'), {hour: 3}).hour")), unit)
     }

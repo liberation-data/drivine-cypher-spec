@@ -905,9 +905,12 @@ class Temporals(
             "hour" to sql.extract("HOUR", cut), "minute" to sql.extract("MINUTE", cut), "second" to wholeSecond(cut),
         )
         val micros = sql.number(sql.micros(cut))
+        // Fields laid over the cut in its own year are of its year ([made]); but a week's or a week-based year's cut may be of the
+        // year before, and fields laid over it of that year, so one nested in another would be a year earlier at each (#870).
+        val inYearOf = cut.takeIf { "year" !in given && unit != "week" && unit != "weekYear" }
         given["nanosecond"]?.let { nanos ->
             val fields = own.mapValues { (name, value) -> given[name] ?: value } + ("nanosecond" to nanosecondsOver(unit, micros, given, nanos))
-            return of(fields, offset, kind, givenYear = "year" in given, inYearOf = cut.takeIf { "year" !in given })
+            return of(fields, offset, kind, givenYear = "year" in given, inYearOf = inYearOf)
         }
         val carried = unit == "millisecond" && "microsecond" in given
         val kept = if (carried) "($micros + ${given["microsecond"]})" else micros
@@ -916,7 +919,7 @@ class Temporals(
             "microsecond" in given && !carried -> given.getValue("microsecond")
             else -> kept
         }
-        val made = of(own.mapValues { (name, value) -> given[name] ?: value } + ("microsecond" to fraction), offset, kind, givenYear = "year" in given, inYearOf = cut.takeIf { "year" !in given })
+        val made = of(own.mapValues { (name, value) -> given[name] ?: value } + ("microsecond" to fraction), offset, kind, givenYear = "year" in given, inYearOf = inYearOf)
         val day = given["dayOfWeek"] ?: return made
         return shared(listOf(made)) { (m) ->
             shared(listOf(local(m, kind))) { (clock) ->
