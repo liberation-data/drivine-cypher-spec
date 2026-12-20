@@ -17,7 +17,7 @@ class AnewPatternPredicateTest {
 
     private fun compilers() = listOf("postgres" to PostgresCypherCompiler("g"), "oracle" to OracleCypherCompiler("g"), "sqlite" to SqliteCypherCompiler("g"))
 
-    private val walkRefusal = "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: " +
+    private val walkRefusal = "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: " +
         "its walk is worked out once for the statement, so the value would be the same for every row."
 
     private val plain = "(:C {n: 0})-[:S {w: toInteger(rand() * 2)}]->(:C {n: 1})"

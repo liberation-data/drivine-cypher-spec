@@ -44,11 +44,12 @@ class MadeNanosKeptTest {
 
     @Test
     fun `a nanosecond field out of its range fails and writes no text`() {
-        // It wrote 01:00:00.000000-001, which is no temporal value's text.
-        assertEquals("refused", sqlite("RETURN localtime({hour: 1, minute: 0, second: 0, nanosecond: \$n}) AS r", mapOf("n" to -1)))
-        assertEquals("refused", sqlite("RETURN localtime({hour: 1, minute: 0, second: 0, nanosecond: 1000000001}) AS r"))
+        // It wrote 01:00:00.000000-001, which is no temporal value's text; now it fails by its range as the row reaches it (#880).
+        assertTrue("localtime() takes a nanosecond from 0 to 999999999, not -1" in sqlite("RETURN localtime({hour: 1, minute: 0, second: 0, nanosecond: \$n}) AS r", mapOf("n" to -1)))
+        // Written, it is refused as the statement compiles (#880).
+        assertTrue("localtime() takes a nanosecond from 0 to 999999999, not 1000000001." in sqlite("RETURN localtime({hour: 1, minute: 0, second: 0, nanosecond: 1000000001}) AS r"))
         // Beside a millisecond its fraction went past the second: it wrote 01:00:00.1004999999.
-        assertEquals("refused", sqlite("RETURN localtime({hour: 1, minute: 0, second: 0, millisecond: 5, nanosecond: 999999999}) AS r"))
+        assertTrue("localtime() takes a nanosecond from 0 to 999999 beside a millisecond, not 999999999." in sqlite("RETURN localtime({hour: 1, minute: 0, second: 0, millisecond: 5, nanosecond: 999999999}) AS r"))
     }
 
     @Test

@@ -476,7 +476,43 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * statement is given NaN or an infinity, or may work one out, where a number of the group is NaN. SQLite's own `sum` passes
      * NaN by, and gives null for `∞ + -∞`, which `COALESCE` would make 0.
      */
-    override fun sum(json: String, distinct: String, rows: Boolean) = nanOfGroup(json, super.sum(json, distinct, rows))
+    override fun sum(json: String, distinct: String, rows: Boolean, kind: Value.Known?) =
+        nanOfGroup(json, if (kind == Value.Known.FLOAT || distinct.isNotEmpty() && !rows) super.sum(json, distinct, rows, kind) else exactSum(json, distinct, kind == null))
+
+    /**
+     * A sum of integers exact, as Postgres and Oracle sum them: the integer where the total is within a long's range, and past
+     * it the double nearest the total, where SQLite's own `sum` failed with "integer overflow" (drivine-cypher-spec#843).
+     * Neo4j's is a double from the row where a long would overflow, so where the total comes back within the range its answer
+     * follows the rows' order, which SQL keeps none of: see [passesLong].
+     *
+     * Each integer is split into its high 32 bits, `x >> 32`, an arithmetic shift, and its low, `x & 4294967295`, from 0 to
+     * 2^32 - 1, a negative one's too: `x` is the one times 2^32 plus the other. Neither half's sum can overflow, short of 2^31
+     * rows, where SQLite's `sum` of the low halves fails as before. The halves' sums are put together by [byHalves].
+     *
+     * Where a value may be a float ([floats]), a group that holds one is summed as before, by `total`, which sums as `sum` does
+     * once it has met a float: SQLite works out every aggregate of the query, so its `sum` of integers alone would fail the
+     * statement though the `CASE` passes it by. `DISTINCT` integers are split once each, as `json_group_array` gathers them;
+     * `sum(DISTINCT …)` of a constant or a parameter is the value itself, summed as before. Of 1 and 1.0, which are equal,
+     * `DISTINCT` keeps the first, as Neo4j and SQLite's own `sum` keep it, so a group is summed as floats where a float is among
+     * the values it keeps, not merely among its rows: `sum(DISTINCT x)` of `[1, 1.0]` is 1, of `[1.0, 1]` 1.0. A float is told
+     * by the value `->>` reads, not by its JSON's kind: a whole number past a long's range that the store holds is a JSON
+     * integer that `->>` reads as a float, which split would be cut to a long's end.
+     *
+     * Each value is read as `->>` reads it, not tested as a number as [number] tests it, as the value is read four times: a
+     * group with a value that is no number nor null fails as it is summed ([ofNumbers]) or is refused as the statement compiles,
+     * and NaN is given in place of the sum ([nanOfGroup]), so what such a value adds to an aggregate here is never read.
+     */
+    private fun exactSum(json: String, distinct: String, floats: Boolean): String {
+        val number = "($json ->> '$')"
+        fun combined(x: String) = byHalves("sum($x >> 32)", "sum($x & 4294967295)")
+        val kept = "json_each(json_group_array(DISTINCT $number)) d"
+        val exact = if (distinct.isEmpty()) combined(number) else "(SELECT ${combined("d.value")} FROM $kept)"
+        val integers = "COALESCE($exact, 0)"
+        val float = if (distinct.isEmpty()) "max(typeof($number) = 'real')" else "(SELECT max(d.type = 'real') FROM $kept)"
+        return scalar(if (!floats) integers else "CASE WHEN $float THEN total($distinct$number) ELSE $integers END")
+    }
+
+    override val sumRowsOfSubqueries = true
 
     /** NaN where [sum] is. */
     override fun avg(json: String, distinct: String) = nanOfGroup(json, super.avg(json, distinct))
@@ -879,6 +915,13 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun once(query: String) = "WITH once AS MATERIALIZED (\n${indent(query)}\n)\nSELECT * FROM once"
 
     /**
+     * Kept apart as [once] keeps a query: SQLite flattens a query in `FROM` into the one that reads it, writing each of its values
+     * out again at each read, and keeps a `MATERIALIZED` one apart (drivine-cypher-spec#854). On one line: a write's steps hold
+     * their SQL as JSON text in a literal ([procedure]), where a line break of its own broke the JSON.
+     */
+    override fun chainFenced(query: String) = "WITH once AS MATERIALIZED ($query) SELECT * FROM once"
+
+    /**
      * By Java's `Math`, as Neo4j works these out: see [org.drivine.backend.sqlite.SqliteMathFunction]. SQLite's own give
      * null where Neo4j gives NaN or negative infinity.
      */
@@ -979,7 +1022,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         val c = "cy"
         fun called(steps: String) = "SELECT ${item(c)} AS result FROM json_each(${SqliteFunctions.CYPHER}($steps, \$${Parameters.OBJECT})) AS $c ORDER BY $c.key"
         val written = called(literal(steps))
-        if (JavaText.utf8(written).size <= MOST_STATEMENT_BYTES - HOST_ADDS) return written
+        // Measured as it runs, its chains kept apart ([chainsFenced]): each kept apart is some 25 bytes longer than marked.
+        if (JavaText.utf8(chainsFenced(written)).size <= MOST_STATEMENT_BYTES - HOST_ADDS) return written
         boundSteps = steps
         return called("\$$PROGRAM")
     }
@@ -990,7 +1034,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun finished(compiled: CompiledCypher): CompiledCypher {
         val steps = boundSteps ?: return compiled
         boundSteps = null
-        return compiled.copy(parameters = compiled.parameters + (PROGRAM to steps))
+        // The steps bound hold their chains' marks, as written ones do: kept apart here as there (drivine-cypher-spec#854).
+        return compiled.copy(parameters = compiled.parameters + (PROGRAM to chainsFenced(steps)))
     }
 
     /** [step] as the function that carries it out reads it. */
@@ -1072,6 +1117,22 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     private fun path(key: String) = literal("$.${SqliteSql.quoted(key)}")
 
     internal companion object {
+        /**
+         * The total `high * 2^32 + low` of the integers [high] and [low], the sums of a group's high and low halves ([exactSum]),
+         * low from 0: the integer where it is within a long's range, and past it the double nearest it, as Postgres and Oracle
+         * give it. The low sum is split again, so the total is `k * 2^32 + r`, `r` from 0 to 2^32 - 1: within a long's range
+         * where `k` is within an int's, and there worked out in integers, exactly. Past it, `k` is taken as `a + e`, `a` the
+         * double nearest `k`, and the total as `a * 2^32 + (e * 2^32 + r)`: the product overflows, which SQLite works out in
+         * doubles, exactly, as 2^32 is a power of two, and `e * 2^32 + r` is an integer within a double's precision, as `e` is
+         * at most half an ulp of `a`; so adding them is one rounding, to the double nearest the total. `k * 2^32 + r` worked
+         * out as it is rounds twice where `k` is past 2^53, a total past 2^85 (2^22 rows of a long's greatest): an ulp off.
+         */
+        internal fun byHalves(high: String, low: String): String {
+            val k = "($high + ($low >> 32))"
+            val a = "CAST(CAST($k AS REAL) AS INTEGER)"
+            return "$a * 4294967296 + (($k - $a) * 4294967296 + ($low & 4294967295))"
+        }
+
         /** Long max, as SQLite reads an integer. */
         private const val LONG_MAX = "9223372036854775807"
 

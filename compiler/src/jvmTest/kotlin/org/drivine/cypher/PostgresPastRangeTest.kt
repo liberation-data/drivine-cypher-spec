@@ -326,7 +326,7 @@ class PostgresPastRangeTest {
             val postgres = assertFailsWith<Exception>(cypher) { compiled(cypher) }
             assertTrue(postgres.message!!.startsWith("A statement that makes a value anew"), "$cypher: ${postgres.message}")
             val oracle = assertFailsWith<Exception>(cypher) { OracleCypherCompiler("g").compile(cypher, emptyMap()) }
-            assertTrue(oracle.message!!.startsWith("rand() or randomUUID() in the map of a variable-length relationship"), "$cypher: ${oracle.message}")
+            assertTrue(oracle.message!!.startsWith("rand() or randomUUID() in the map or WHERE of a variable-length relationship"), "$cypher: ${oracle.message}")
             SqliteCypherCompiler("g").compile(cypher, emptyMap())
         }
         // One whose arithmetic stays within the range is compiled, made anew for each relationship.

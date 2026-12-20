@@ -236,6 +236,162 @@ class DeleteExpressionTest {
         assertEquals("[] leaving [[0,0]]", deleting(chain, "MATCH p = (x:X)-->()-->() SET x.k = 1 WITH p DELETE p").let { (g, l) -> "$g leaving $l" })
     }
 
+    /** The graph drivine-cypher-spec#758's cases are measured on, on Neo4j 2026.10.2: `a` related to `b`, and `c` alone. */
+    private val abc = listOf("CREATE (:U {k: 'a'})-[:R]->(:U {k: 'b'}), (:U {k: 'c'})")
+
+    /** What [cypher] gives over [setup], [abc] unless given, and the keys of the nodes it leaves, then the relationships it leaves. */
+    private fun deletingAbc(cypher: String, setup: List<String> = abc): String = SqliteStore().use { store ->
+        setup.forEach { assertEquals("[]", store.run(it), it) }
+        val given = store.run(cypher)
+        "$given leaving ${store.run("MATCH (n:U) RETURN n.k ORDER BY n.k")} ${store.run("OPTIONAL MATCH ()-[r]->() RETURN count(r)")}"
+    }
+
+    @Test
+    fun `head(), last(), coalesce(), startNode(), endNode() and a CASE that give a node or a relationship delete it, as Neo4j does`() {
+        for ((cypher, left) in listOf(
+            // Neo4j 2026.10.2's, each (drivine-cypher-spec#758).
+            "MATCH (n:U) WITH n ORDER BY n.k WITH collect(n) AS ns DETACH DELETE head(ns)" to "[\"b\", \"c\"] [0]",
+            "MATCH (n:U) WITH n ORDER BY n.k WITH collect(n) AS ns DETACH DELETE last(ns)" to "[\"a\", \"b\"] [1]",
+            "MATCH (n:U {k: 'c'}) DETACH DELETE coalesce(n)" to "[\"a\", \"b\"] [1]",
+            "MATCH (n:U {k: 'c'}) OPTIONAL MATCH (m:Nope) DETACH DELETE coalesce(m, n)" to "[\"a\", \"b\"] [1]",
+            "MATCH (n:U {k: 'c'}) DETACH DELETE CASE WHEN true THEN n END" to "[\"a\", \"b\"] [1]",
+            "MATCH (n:U) WITH n ORDER BY n.k WITH head(collect(n)) AS h DETACH DELETE h" to "[\"b\", \"c\"] [0]",
+            "MATCH (n:U {k: 'c'}) DELETE coalesce(null, n)" to "[\"a\", \"b\"] [1]",
+            // Of a relationship.
+            "MATCH ()-[r]->() WITH collect(r) AS rs DELETE head(rs)" to "[\"a\", \"b\", \"c\"] [0]",
+            "MATCH ()-[r]->() WITH collect(r) AS rs DELETE last(rs)" to "[\"a\", \"b\", \"c\"] [0]",
+            "MATCH ()-[r]->() WITH head(collect(r)) AS h DELETE h" to "[\"a\", \"b\", \"c\"] [0]",
+            "MATCH ()-[r]->() DELETE coalesce(r)" to "[\"a\", \"b\", \"c\"] [0]",
+            "MATCH ()-[r]->() OPTIONAL MATCH ()-[x:NONE]->() DELETE coalesce(x, null, r)" to "[\"a\", \"b\", \"c\"] [0]",
+            "MATCH ()-[r]->() DELETE CASE WHEN true THEN r END" to "[\"a\", \"b\", \"c\"] [0]",
+            // A CASE that gives a node on some rows and null on the others, and one of many results.
+            "MATCH (n:U) DETACH DELETE CASE WHEN n.k = 'b' THEN n END" to "[\"a\", \"c\"] [0]",
+            "MATCH (n:U) WITH n, [n] AS l DETACH DELETE CASE n.k WHEN 'a' THEN l[0] WHEN 'b' THEN null ELSE {k: n}.k END" to "[\"b\"] [0]",
+            "MATCH (n:U) WITH n, [n] AS l DETACH DELETE CASE WHEN n.k = 'c' THEN l[0] END" to "[\"a\", \"b\"] [1]",
+            "MATCH (n:U) WITH CASE WHEN n.k = 'c' THEN {k: n} END AS m DETACH DELETE m.k" to "[\"a\", \"b\"] [1]",
+            // Nested: an item of head() of a list of lists, last() of a list written, head() in a CASE and a coalesce() in a map.
+            "MATCH (n:U) WITH n ORDER BY n.k WITH collect([n]) AS l DETACH DELETE head(l)[0]" to "[\"b\", \"c\"] [0]",
+            "MATCH (a:U {k: 'a'}), (c:U {k: 'c'}) DETACH DELETE last([a, c])" to "[\"a\", \"b\"] [1]",
+            "MATCH (n:U) WITH n ORDER BY n.k WITH collect(n) AS ns DETACH DELETE CASE WHEN true THEN last(ns) END" to "[\"a\", \"b\"] [1]",
+            "MATCH (n:U {k: 'c'}) OPTIONAL MATCH (m:Nope) DETACH DELETE {k: coalesce(m, n)}.k" to "[\"a\", \"b\"] [1]",
+            // An empty list's head() and an endpoint of no relationship are null, and delete nothing.
+            "MATCH (n:Nope) WITH collect(n) AS ns DETACH DELETE head(ns), last(ns) RETURN 1" to "[\"a\", \"b\", \"c\"] [1]",
+            "OPTIONAL MATCH (m:Nope) DETACH DELETE coalesce(m, null) RETURN 1" to "[\"a\", \"b\", \"c\"] [1]",
+            // An endpoint of a relationship the statement deleted is a node of no identity, which deletes nothing (drivine-cypher-spec#765).
+            "MATCH ()-[r]->() DELETE r WITH r DELETE startNode(r) RETURN 1" to "[\"a\", \"b\", \"c\"] [0]",
+        )) {
+            val given = if (cypher.endsWith("RETURN 1")) "[1]" else "[]"
+            assertEquals("$given leaving $left", deletingAbc(cypher), cypher)
+            for (compiler in compilers) assertTrue(compiler.compile(cypher).sql.contains("DELETE FROM g_"), "${compiler::class.simpleName}: $cypher")
+        }
+    }
+
+    @Test
+    fun `a CASE's condition, coalesce()'s test and an index that read the graph are worked out once for the row, before anything is deleted`() {
+        // Neo4j 2026.10.2's. Read again once the relationships were deleted, each took a's CASE or coalesce() branch too.
+        for ((cypher, left) in listOf(
+            "MATCH (a:U {k: 'a'})-[r]->() DETACH DELETE CASE WHEN COUNT { (a)-->() } > 0 THEN r ELSE a END" to "[\"a\", \"b\", \"c\"] [0]",
+            "MATCH (a:U {k: 'a'})-[r]->() DELETE CASE WHEN type(r) = 'R' THEN r ELSE a END" to "[\"a\", \"b\", \"c\"] [0]",
+            "MATCH (a:U {k: 'a'})-[r]->() DELETE CASE type(r) WHEN 'R' THEN r ELSE a END" to "[\"a\", \"b\", \"c\"] [0]",
+            "MATCH (a:U {k: 'a'})-[r]->() DETACH DELETE coalesce(r, a)" to "[\"a\", \"b\", \"c\"] [0]",
+            // Neo4j 2026.10.2's: a graph read and an index see the graph as it was before the DELETE, whatever the items' order.
+            "MATCH (a:U {k: 'a'})-[r]->(b) DETACH DELETE r, CASE WHEN type(r) = 'R' THEN a ELSE b END" to "[\"b\", \"c\"] [0]",
+            "MATCH (a:U {k: 'a'})-[r]->(b) DETACH DELETE r, CASE WHEN COUNT { (a)-->() } > 0 THEN a ELSE b END" to "[\"b\", \"c\"] [0]",
+            "MATCH (a:U {k: 'a'})-[r]->(b) DETACH DELETE CASE WHEN COUNT { (a)-->() } > 0 THEN a ELSE b END, r" to "[\"b\", \"c\"] [0]",
+            "MATCH (a:U {k: 'a'})-[r]->(b) WITH a, r, [a, b] AS l DETACH DELETE r, l[COUNT { (a)-->() }]" to "[\"a\", \"c\"] [0]",
+            "MATCH (a:U {k: 'a'})-[r]->(b) WITH a, r, [a, b] AS l DETACH DELETE l[COUNT { (a)-->() }], r" to "[\"a\", \"c\"] [0]",
+            // An endpoint read in a WITH is a node.
+            "MATCH ()-[r]->() WITH r, [startNode(r)] AS l DETACH DELETE r, l[0]" to "[\"b\", \"c\"] [0]",
+        )) assertEquals("[] leaving $left", deletingAbc(cypher), cypher)
+    }
+
+    @Test
+    fun `a CASE's condition is worked out before the DELETE over all the rows, and in a FOREACH or a CALL for each row after the rows before it`() {
+        // Neo4j 2026.10.2's, over a and b related each way. A DELETE of the statement's own reads COUNT of each row before any
+        // row deletes, so both go; in a FOREACH or a CALL, the first row's a takes both relationships, and b's COUNT is then 0.
+        val cycle = listOf("CREATE (a:U {k: 'a'})-[:R]->(:U {k: 'b'})-[:R]->(a), (:U {k: 'c'})")
+        for ((cypher, left) in listOf(
+            "MATCH (x)-[r]->() DETACH DELETE CASE WHEN COUNT { (x)-->() } > 0 THEN x END" to "[\"c\"] [0]",
+            "MATCH (x)-[r]->() FOREACH (_ IN [1] | DETACH DELETE CASE WHEN COUNT { (x)-->() } > 0 THEN x END)" to "[\"b\", \"c\"] [0]",
+            "MATCH (x)-[r]->() CALL (x) { DETACH DELETE CASE WHEN COUNT { (x)-->() } > 0 THEN x END }" to "[\"b\", \"c\"] [0]",
+        )) assertEquals("[] leaving $left", deletingAbc(cypher, cycle), cypher)
+    }
+
+    @Test
+    fun `a DETACH DELETE of startNode() or endNode(), or a DELETE of one beside another value that may delete a relationship, is refused`() {
+        // Neo4j reads the endpoint of a relationship an earlier item deleted as null, and before otherwise: `r, startNode(r)` keeps
+        // the node, `startNode(r), r` deletes it, and which item takes r first only the row may tell, as in `l[0], startNode(r)`.
+        for (cypher in listOf(
+            "MATCH ()-[r]->() DETACH DELETE r, startNode(r)",
+            "MATCH ()-[r]->() DETACH DELETE startNode(r), r",
+            "MATCH ()-[r]->() DELETE r, endNode(r)",
+            "MATCH ()-[r]->() WITH r, [r] AS l DETACH DELETE l[0], startNode(r)",
+            "MATCH (a)-[r]->(b) DETACH DELETE r, coalesce(startNode(r), b)",
+            "MATCH (a)-[r]->(b) WITH a, r, {k: a} AS m DETACH DELETE m.k, CASE WHEN true THEN endNode(r) END, r",
+            "MATCH ()-[r]->() FOREACH (x IN [1] | DETACH DELETE startNode(r), r)",
+            // A DETACH DELETE of a node takes its relationships with it: b takes r, and then startNode(r) reads null on Neo4j.
+            "MATCH ()-[r]->(b) DETACH DELETE b, startNode(r)",
+            "MATCH ()-[r]->() DETACH DELETE startNode(r), endNode(r)",
+            "MATCH (a)-[r]->() DETACH DELETE a, coalesce(endNode(r))",
+            // Any DETACH DELETE of an endpoint: one row's may take another row's relationship first, which Neo4j reads as null then.
+            "MATCH ()-[r]->() DETACH DELETE startNode(r)",
+            "MATCH ()-[r]->() DETACH DELETE endNode(r)",
+            "MATCH (a)-[r]->(b) DETACH DELETE CASE WHEN true THEN startNode(r) ELSE b END",
+            "MATCH (a)-[r]->(b) DETACH DELETE coalesce(startNode(r), b)",
+            "MATCH ()-[r]->(b) DETACH DELETE startNode(r), b",
+            "OPTIONAL MATCH ()-[r:NONE]->() DETACH DELETE startNode(r)",
+            // A plain DELETE whose own item may delete a relationship: on Neo4j the row that deletes r first leaves another row's
+            // startNode(r) null, so a stays where the rows come in this order, and goes in the other.
+            "MATCH ()-[r]->() UNWIND [1, 2] AS i WITH i, r ORDER BY i DELETE CASE WHEN i = 1 THEN r ELSE startNode(r) END",
+            "MATCH ()-[r]->() DELETE coalesce(r, startNode(r))",
+            "MATCH ()-[r]->() DELETE [r, startNode(r)][0]",
+        )) for (compiler in compilers) {
+            assertEquals(
+                "A DETACH DELETE of startNode() or endNode(), or a DELETE of one beside another value that may delete a relationship, is Cypher, and is not compiled to SQL yet.",
+                assertThrows<CompilerException> { compiler.compile(cypher) }.message, "${compiler::class.simpleName}: $cypher",
+            )
+        }
+    }
+
+    @Test
+    fun `head() of a list of lists is refused as its item 0 is`() {
+        for (cypher in listOf("MATCH (n) WITH collect([n]) AS l DETACH DELETE head(l)", "MATCH (n) WITH collect([n]) AS l DETACH DELETE l[0]")) for (compiler in compilers) {
+            assertEquals("DELETE takes a node, a relationship or a path, not a list, as in Neo4j.", assertThrows<CompilerException> { compiler.compile(cypher) }.message, "${compiler::class.simpleName}: $cypher")
+        }
+    }
+
+    @Test
+    fun `a plain DELETE of startNode() whose node still has a relationship fails, and deletes nothing`() {
+        // Neo4j 2026.10.2 fails it too ("edges still exist").
+        for (cypher in listOf(
+            "MATCH ()-[r]->() DELETE startNode(r)",
+            "MATCH ()-[r]->() DELETE endNode(r)",
+            "MATCH (n:U) WITH n ORDER BY n.k WITH collect(n) AS ns DELETE head(ns)",
+            "MATCH (n:U {k: 'a'}) DELETE coalesce(null, n)",
+            "MATCH (n:U {k: 'b'}) DELETE CASE WHEN true THEN n END",
+            "MATCH (n:U) WITH n ORDER BY n.k WITH head(collect(n)) AS h DELETE h",
+        )) {
+            val given = deletingAbc(cypher)
+            assertContains(given, "A node is deleted that still has relationships", message = cypher)
+            assertTrue(given.endsWith(" leaving [\"a\", \"b\", \"c\"] [1]"), "$cypher: $given")
+        }
+    }
+
+    @Test
+    fun `head(), last(), coalesce(), startNode() and a CASE still return what they did`() {
+        for ((cypher, rows) in listOf(
+            "MATCH (n:U) WITH n ORDER BY n.k WITH collect(n) AS ns RETURN head(ns)" to "[{\"k\":\"a\"}]",
+            "MATCH (n:U) WITH n ORDER BY n.k WITH collect(n) AS ns RETURN last(ns)" to "[{\"k\":\"c\"}]",
+            "MATCH (n:U) WITH n ORDER BY n.k WITH head(collect(n)) AS h RETURN h" to "[{\"k\":\"a\"}]",
+            "MATCH (n:U) WITH n ORDER BY n.k WITH head(collect(n)) AS h RETURN h.k" to "[\"a\"]",
+            "MATCH (n:U {k: 'c'}) RETURN coalesce(n)" to "[{\"k\":\"c\"}]",
+            "MATCH (n:U {k: 'c'}) OPTIONAL MATCH (m:Nope) RETURN coalesce(m, n)" to "[{\"k\":\"c\"}]",
+            "MATCH (n:U {k: 'c'}) RETURN coalesce(null, n)" to "[{\"k\":\"c\"}]",
+            "MATCH ()-[r]->() RETURN [startNode(r).k, endNode(r).k]" to "[[\"a\",\"b\"]]",
+            "MATCH (n:U {k: 'c'}) RETURN CASE WHEN true THEN n END" to "[{\"k\":\"c\"}]",
+        )) assertEquals("$rows leaving [\"a\", \"b\", \"c\"] [1]", deletingAbc(cypher), cypher)
+    }
+
     @Test
     fun `a node or a relationship a list or a map holds is still deleted past a write that carries it, in a FOREACH and in a CALL`() {
         val related = listOf("CREATE (:User)-[:R]->(:V)")
@@ -319,17 +475,23 @@ class DeleteExpressionTest {
             "MATCH (n) DETACH DELETE [n, 1][0]",
             // Expression.Slice.
             "MATCH (n) WITH collect(n) AS ns DETACH DELETE ns[0..1][0]",
-            // Expression.Function but collect(): head(), last(), coalesce(), startNode() and others that may give a node.
-            "MATCH (n) WITH head(collect(n)) AS h DELETE h",
-            "MATCH (n) WITH collect(n) AS ns DETACH DELETE head(ns)",
-            "MATCH (n) WITH collect(n) AS ns DETACH DELETE last(ns)",
-            "MATCH (n) DETACH DELETE coalesce(n)",
-            "MATCH ()-[r]->() DETACH DELETE startNode(r)",
-            "MATCH (n) WITH collect([n]) AS l DETACH DELETE head(l)[0]",
-            // Expression.Case.
-            "MATCH (n) DETACH DELETE CASE WHEN true THEN n END",
-            "MATCH (n) WITH n, [n] AS l DETACH DELETE CASE WHEN n.k = 1 THEN l[0] END",
-            "MATCH (n) WITH CASE WHEN n.k = 1 THEN {k: n} END AS m DETACH DELETE m.k",
+            // Expression.Function but collect(), head(), last(), coalesce(), startNode() and endNode() of what is built of nodes and
+            // relationships alone: of a list of many kinds, of a value of open kind, of a list of lists, and a function that may give a node.
+            "MATCH (n) DETACH DELETE head([n, 1])",
+            "MATCH (n) WITH n.l AS l DETACH DELETE last(l)",
+            "MATCH (n) DETACH DELETE coalesce(n, 1)",
+            "MATCH (n) DETACH DELETE coalesce(n, [n])",
+            "MATCH (n) DETACH DELETE coalesce(null)",
+            "MATCH (n) WITH collect(n) AS ns DETACH DELETE head(tail(ns))",
+            "MATCH (n) WITH collect(n) AS ns DETACH DELETE reverse(ns)[0]",
+            // A variable a WITH binds to head() of what is no list of nodes or relationships, or to coalesce() of a node.
+            "MATCH (n) WITH head([n, 1]) AS h DETACH DELETE h",
+            "MATCH (n) WITH coalesce(n, 1) AS h DETACH DELETE h",
+            // Expression.Case of results built apart, or of a value of many kinds.
+            "MATCH (n) DETACH DELETE CASE WHEN true THEN n ELSE 1 END",
+            "MATCH (n) DETACH DELETE CASE WHEN true THEN n ELSE [n] END",
+            "MATCH (n) DETACH DELETE CASE WHEN true THEN [n, 1][0] END",
+            "MATCH (n) DETACH DELETE CASE WHEN true THEN null END",
             // Expression.ListComprehension.
             "MATCH (n) DETACH DELETE [x IN [n] | x][0]",
             // Expression.Subquery's COUNT, an integer Neo4j refuses as it plans the statement.
@@ -607,9 +769,9 @@ class DeleteExpressionTest {
     }
 
     @Test
-    fun `writes yaml's cases of a DELETE of an expression, of one a clock picks, of one whose index reads the graph and of a path give the spec's rows on SQLite`() {
+    fun `writes yaml's cases of a DELETE of an expression, of head() and the like, of one a clock picks, of one whose index reads the graph and of a path give the spec's rows on SQLite`() {
         val json = ObjectMapper()
-        for (name in listOf("DELETE of an expression", "DELETE of a list's item picked by a clock", "DELETE of an expression whose index reads the graph", "DELETE of a path")) SqliteStore().use { store ->
+        for (name in listOf("DELETE of an expression", "DELETE of head(), last(), coalesce(), startNode(), endNode() or a CASE", "DELETE of a list's item picked by a clock", "DELETE of an expression whose index reads the graph", "DELETE of a path")) SqliteStore().use { store ->
             val case = CypherSpec.load("writes.yaml").cases.single { it.name == name }
             case.steps.filter { step -> step.only?.let { "sql" in it || "sqlite" in it } != false && "sqlite" !in step.except && "sql" !in step.except }.forEachIndexed { i, step ->
                 val where = "$name, step ${i + 1}: ${step.cypher}"

@@ -77,7 +77,19 @@ class Temporals(
      */
     private fun mark(name: String, value: String) {
         if (value in written) written += name else written -= name
+        if (value in monthless) monthless += name else monthless -= name
     }
+
+    /**
+     * The duration texts [duration] of a map made with no years, quarters nor months, and the names they are bound to: of no
+     * months, whatever the rest are as the statement runs, so [parts] gives their months as 0 and a store adds none
+     * ([TemporalSql.addMonths]). Oracle worked months out of `duration({minutes: i})` as the statement ran, and moved the
+     * moment by the 400-year cycles of the proleptic Gregorian calendar to add them (#870).
+     */
+    private val monthless = mutableSetOf<String>()
+
+    /** [duration], the SQL of a duration of a map of [keys], noted [monthless] where they name no years, quarters nor months. */
+    fun ofMap(duration: String, keys: Set<String>): String = duration.also { if (keys.none { it == "years" || it == "quarters" || it == "months" }) monthless += it }
 
     private fun written(text: String) = text.also { written += it }
 
@@ -316,17 +328,18 @@ class Temporals(
     /**
      * The text of [kind] of the fields [fields], SQL numbers each by Cypher's names (`year`, `month`, `day`,
      * `hour`, `minute`, `second`, `millisecond`, `microsecond`, `nanosecond`), and [timezone], a text. [givenYear] where the
-     * statement gives the year, not where it is read off a value the store holds: see [yearHeld].
+     * statement gives the year, not where it is read off a value the store holds: see [yearHeld]. [inYearOf], the timestamp
+     * a truncation cut, where the fields are of its own year and of six fraction digits at most, as [made] reads them.
      */
-    fun of(fields: Map<String, String>, timezone: String?, kind: Temporal, givenYear: Boolean = true): String {
+    fun of(fields: Map<String, String>, timezone: String?, kind: Temporal, givenYear: Boolean = true, inYearOf: String? = null): String {
         val year = fields["year"]
         // A year the statement gives is tested, bound once and the text made of the bound name, so the test writes no second
         // copy (#263). One read off a value the store holds, as a truncation or a date's own reads it, is held already.
         // A value made of a `nanosecond` may hold one past the microsecond, so its text is not [written]: where a store's
         // timestamp is read of it, it is read cut to the microsecond and the nanoseconds past it off its text (drivine-cypher-spec#302, #246).
         val mark: (String) -> String = if (fields["nanosecond"] != null) { text -> text } else ::written
-        if (refuse != null && year != null && givenYear) return mark(yearHeld(year) { y -> nanosKept(fields + ("year" to y), timezone, kind) })
-        return mark(nanosKept(fields, timezone, kind))
+        if (refuse != null && year != null && givenYear) return mark(yearHeld(year) { y -> nanosKept(fields + ("year" to y), timezone, kind, inYearOf) })
+        return mark(nanosKept(fields, timezone, kind, inYearOf))
     }
 
     /**
@@ -335,11 +348,11 @@ class Temporals(
      * written into the text after: a value made, compared, sorted, written or read as it is keeps them, as on Neo4j, and one
      * worked out through a store's timestamp keeps them beside it (drivine-cypher-spec#246).
      */
-    private fun nanosKept(fields: Map<String, String>, timezone: String?, kind: Temporal): String {
+    private fun nanosKept(fields: Map<String, String>, timezone: String?, kind: Temporal, inYearOf: String? = null): String {
         val nanos = fields["nanosecond"]
-        if (nanos == null || kind == Temporal.DATE) return made(fields, timezone, kind)
+        if (nanos == null || kind == Temporal.DATE) return made(fields, timezone, kind, inYearOf)
         return shared(listOf(nanos)) { (n) ->
-            shared(listOf(made(fields + ("nanosecond" to n), timezone, kind))) { (t) ->
+            shared(listOf(made(fields + ("nanosecond" to n), timezone, kind, inYearOf))) { (t) ->
                 val micros = "${sql.trunc}(${fields["millisecond"] ?: "0"} * 1000 + ${fields["microsecond"] ?: "0"} + $n / 1000)"
                 val nine = "${sql.toChar}($micros, 'FM000000') || ${sql.toChar}(${sql.mod(n, "1000")}, 'FM000')"
                 // The fraction after the seconds, the text's first `:mm:ss`, written again of nine digits.
@@ -352,8 +365,13 @@ class Temporals(
         }
     }
 
-    /** [of], its fields as they are. */
-    private fun made(fields: Map<String, String>, timezone: String?, kind: Temporal): String {
+    /**
+     * [of], its fields as they are. Where they are laid over the timestamp [inYearOf] in its own year, their fraction of six
+     * digits at most, the text is of its year too ([TemporalSql.sameYear]): so on Oracle a truncation of a value from 1600 on
+     * that lays fields over it where [overridden] tells those hold is read back as it is, where it was moved by its 400-year
+     * cycles, and four such deep took minutes to plan (#870).
+     */
+    private fun made(fields: Map<String, String>, timezone: String?, kind: Temporal, inYearOf: String? = null): String {
         fun field(name: String, default: String, digits: Int) = "${sql.toChar}(${fields[name] ?: default}, 'FM${"0".repeat(digits)}')"
         val micros = "${sql.trunc}(${fields["millisecond"] ?: "0"} * 1000 + ${fields["microsecond"] ?: "0"} + ${fields["nanosecond"] ?: "0"} / 1000)"
         val date = "${field("year", "1970", 4)} || '-' || ${field("month", "1", 2)} || '-' || ${field("day", "1", 2)}"
@@ -367,7 +385,7 @@ class Temporals(
             Temporal.TIME -> "$time || $zone"
             Temporal.DURATION -> error("a duration is made of its own fields")
         }
-        return convert(text, kind, kind, keepFraction = false)
+        return convert(inYearOf?.let { sql.sameYear(it, text) } ?: text, kind, kind, keepFraction = false)
     }
 
     /**
@@ -889,9 +907,20 @@ class Temporals(
             "hour" to sql.extract("HOUR", cut), "minute" to sql.extract("MINUTE", cut), "second" to wholeSecond(cut),
         )
         val micros = sql.number(sql.micros(cut))
+        // A text read as it is ([TemporalSql.sameYear]) is read as the era function and the 400-year cycles would read it
+        // exactly where it is of a year Oracle's calendar is Gregorian in, and its fraction is of six digits at most: the era
+        // function refuses a longer one (drivine4j#421) and renumbers a year BC, and nothing else, and the cycles move a
+        // Gregorian date to the same month and day, so any other field out of its range fails alike either way (#870).
+        // So the fields are of the cut's year: no year is given, and the cut is of the value's own year, where a week's or
+        // a week-based year's may be of the year before (nested, each a year earlier) and a decade's or longer one's before
+        // 1600. And the fraction is of six digits: each millisecond, microsecond and nanosecond given is one the statement
+        // writes, which its range is tested for as it compiles, where one the store gives is tested for no range here, or
+        // only after the text is read, as a nanosecond's of a whole microsecond is ([nanosKept]).
+        val fractionWritten = FRACTION_FIELDS.all { it !in given || given.getValue(it).toLongOrNull() != null }
+        val inYearOf = cut.takeIf { "year" !in given && unit in SAME_YEAR_UNITS && fractionWritten }
         given["nanosecond"]?.let { nanos ->
             val fields = own.mapValues { (name, value) -> given[name] ?: value } + ("nanosecond" to nanosecondsOver(unit, micros, given, nanos))
-            return of(fields, offset, kind, givenYear = "year" in given)
+            return of(fields, offset, kind, givenYear = "year" in given, inYearOf = inYearOf)
         }
         val carried = unit == "millisecond" && "microsecond" in given
         val kept = if (carried) "($micros + ${given["microsecond"]})" else micros
@@ -900,7 +929,7 @@ class Temporals(
             "microsecond" in given && !carried -> given.getValue("microsecond")
             else -> kept
         }
-        val made = of(own.mapValues { (name, value) -> given[name] ?: value } + ("microsecond" to fraction), offset, kind, givenYear = "year" in given)
+        val made = of(own.mapValues { (name, value) -> given[name] ?: value } + ("microsecond" to fraction), offset, kind, givenYear = "year" in given, inYearOf = inYearOf)
         val day = given["dayOfWeek"] ?: return made
         return shared(listOf(made)) { (m) ->
             shared(listOf(local(m, kind))) { (clock) ->
@@ -965,7 +994,8 @@ class Temporals(
         fun part(name: String) = "COALESCE(${sql.number(group(name))}, 0)"
         val sign = "CASE WHEN SUBSTR($text, 1, 1) = '-' THEN -1 WHEN $text IS NOT NULL THEN 1 END"
         return Parts(
-            "($sign * (${part("years")} * 12 + ${part("months")}))",
+            // A duration [monthless] holds none, so the store reads no months and adds none.
+            if (text in monthless) "0" else "($sign * (${part("years")} * 12 + ${part("months")}))",
             "($sign * (${part("weeks")} * 7 + ${part("days")}))",
             "($sign * (${part("hours")} * 3600 + ${part("minutes")} * 60 + ${part("seconds")}))",
         )
@@ -1304,14 +1334,27 @@ class Temporals(
      * and a stored time of day are compared by their times of day, as in Cypher, and not both read as the first's kind
      * (drivine-cypher-spec#440). Each side is read in a `CASE` of its own kind and the other's, and the duration is
      * worked out of the two once, its months none where either is a time of day: so the statement holds one duration's
-     * SQL, not one for each pair of kinds.
+     * SQL, not one for each pair of kinds. Where the store reads a side once ([TemporalSql.readsSidesOnce]), a side whose kind
+     * the statement knows is given here too, its kind a SQL literal (`'date'`), so the duration is worked out once (#870).
      */
     fun betweenTags(fromKind: String, fromText: String, toKind: String, toText: String, unit: String? = null): String =
         shared(listOf(fromKind, toKind)) { (fk, tk) ->
-            fun other(kind: String, body: (Temporal) -> String) =
+            // Where the store reads a side once ([TemporalSql.readsSidesOnce]), the kinds whose side is the same SQL share one `WHEN`:
+            // a side is read alike beside most kinds of the other, and on Oracle each copy of a value from before 1600 is moved by
+            // its 400-year cycles, which took minutes to plan (#870). Elsewhere each kind has its own, as the stores' functions pin.
+            fun other(kind: String, body: (Temporal) -> String) = if (!sql.readsSidesOnce) {
                 "CASE ${Temporal.instants.joinToString(" ") { "WHEN $kind = '${it.function}' THEN ${body(it)}" }} END"
-            val a = sides { of -> byTag(fk, fromText) { k, t -> other(tk) { o -> of(side(t, k, o)) } } }
-            val b = sides { of -> byTag(tk, toText) { k, t -> other(fk) { o -> of(side(t, k, o)) } } }
+            } else Temporal.instants.groupBy(body).entries.let { groups ->
+                    groups.singleOrNull()?.key ?: "CASE ${groups.joinToString(" ") { (sql, kinds) ->
+                        "WHEN $kind IN (${kinds.joinToString(", ") { "'${it.function}'" }}) THEN $sql"
+                    }} END"
+                }
+            // Read once only where the compiler binds the text to a name ([binding]): written out at each read, it would be again.
+            fun read(kind: String, text: String, otherKind: String) = if (sql.readsSidesOnce && binding()) {
+                Side(sql.utc(cut(byTag(kind, text) { k, t -> other(otherKind) { o -> sideText(t, k, o) } }), Temporal.DATE_TIME), byTag(kind, text) { _, t -> pastOf(t) })
+            } else sides { of -> byTag(kind, text) { k, t -> other(otherKind) { o -> of(side(t, k, o)) } } }
+            val a = read(fk, fromText, tk)
+            val b = read(tk, toText, fk)
             val times = TIMES.joinToString(", ") { "'${it.function}'" }
             between(a, b, unit) { x, y -> "CASE WHEN $fk IN ($times) OR $tk IN ($times) THEN 0 ELSE ${sql.monthsBetween(x, y)} END" }
         }
@@ -1333,6 +1376,23 @@ class Temporals(
         val (t, of) = if ((kind in TIMES || other in TIMES) && kind !in TIMES) convert(text, kind, other) to other else text to kind
         val micros = cut(t)
         return Side(if (kind.zoned && other.zoned) sql.utc(micros, of) else sql.local(micros, of), pastOf(text))
+    }
+
+    /**
+     * [side]'s timestamp of the text [text] of [kind] beside a value of [other], as the text of a moment that the store reads as
+     * one at UTC ([TemporalSql.readsSidesOnce]): of two zoned values, the moment the text is, its offset kept; else its wall
+     * clock, its offset written `Z`. Where either is a time of day, it is the time of day [text] has, a date's midnight, on
+     * 1970-01-01, as [side] reads a time of day. Worked out of the text alone, so the timestamp is read of one text a side.
+     */
+    private fun sideText(text: String, kind: Temporal, other: Temporal): String {
+        val zoned = kind.zoned && other.zoned
+        val moment = when {
+            kind in TIMES -> "'1970-01-01T' || $text"
+            other in TIMES -> if (kind == Temporal.DATE) "'1970-01-01T00:00:00'" else "'1970-01-01T' || SUBSTR($text, INSTR($text, 'T') + 1)"
+            kind == Temporal.DATE -> "$text || 'T00:00:00'"
+            else -> text
+        }
+        return if (zoned) moment else "${sql.unzoned(moment)} || 'Z'"
     }
 
     /** [side] of a `CASE` of sides, one a pair of kinds: its timestamps in one `CASE`, and its nanoseconds past them in another. */
@@ -1430,6 +1490,12 @@ class Temporals(
     private fun literal(text: String) = "'${text.replace("'", "''")}'"
 
     companion object {
+        /** The units a truncation cuts a value to a moment of its own year by: of no week, nor of a decade or longer ([overridden]). */
+        private val SAME_YEAR_UNITS = setOf("year", "quarter", "month", "day", "hour", "minute", "second", "millisecond", "microsecond")
+
+        /** The fields of a truncation's map that write the fraction of the second ([overridden]). */
+        private val FRACTION_FIELDS = listOf("millisecond", "microsecond", "nanosecond")
+
         /** The fields of a duration read of its seconds, which [exactDurationField] works out where the store's time is exact. */
         private val SECONDS_FIELDS = setOf(
             "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds", "minutesOfHour", "secondsOfMinute",

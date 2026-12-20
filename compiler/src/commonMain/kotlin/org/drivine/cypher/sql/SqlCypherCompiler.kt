@@ -303,6 +303,13 @@ abstract class SqlCypherCompiler(
      */
     protected open fun deletedIds(query: String): String = planned(query)
 
+    /**
+     * Whether [sum]'s `rows` counts a variable of the query that a subquery of the value reads, `COUNT { … }` of a row's: so
+     * SQLite's `sum(DISTINCT …)` of one is of each row's value, not a constant's. Postgres's of one is right either way, and
+     * is written as before (drivine-cypher-spec#843).
+     */
+    protected open val sumRowsOfSubqueries = false
+
     /** Whether the store aggregates a `CASE` whose result holds a subquery: see `casesFirst`. */
     protected open val aggregatesCaseSubqueries = true
 
@@ -368,6 +375,73 @@ abstract class SqlCypherCompiler(
      * too. Made anew for each statement.
      */
     private val costlyColumns = mutableSetOf<String>()
+
+    /**
+     * How deep each column of a `WITH`'s query, by its read `w3.c1`, is worked out of other `WITH`s' work (drivine-cypher-spec#854):
+     * 0 where it is a column read as it is, a stored property, a constant or a parameter, or passes such a value on; otherwise one more than the
+     * deepest value it reads; every column of a `WITH` that groups, is `DISTINCT`, or skips or limits its rows 0, as no store
+     * merges such a query into the one that reads it. Merged, a value is written out again at each read of it, so a column two or
+     * more deep that the next query reads more than once grows the plan at each step: that `WITH`'s query is the one
+     * [chainsFenced] keeps apart. Made anew for each statement; a probe's own are given back with its aliases (`binds`).
+     */
+    private val chainDepths = mutableMapOf<String, Int>()
+
+    /**
+     * The queries of `WITH`s that may be kept apart once the statement is written ([chainFenced]), by the number their text
+     * is marked with: the query's name, and the reads of its columns two or more deep ([chainDepths]). Made anew for each statement.
+     */
+    private val chainFences = mutableMapOf<Int, Pair<String, List<String>>>()
+
+    /**
+     * The number the next query of [chainFences] is marked with. Made anew for each statement: a write's procedure on Postgres is
+     * named for its text as marked, so a statement compiled again names it alike.
+     */
+    private var chainFenceIds = 0
+
+    /**
+     * The word in [chainMarks], which the statement's text, its literals, names and parameters among it, holds as the start of
+     * no mark, so that each mark [chainsFenced] finds is one the compiler wrote: a string `'/*chain1{*/'` was cut where it was
+     * taken for one. `chain`, or where the text holds a mark's start with it, `chain1_`, `chain2_` and on, the first it holds
+     * none with: every statement is still marked, and its SQL, the marks taken out, is the same whichever word they hold. Made
+     * anew for each statement, and worked out only where a query is marked.
+     */
+    private var chainMarkWord = lazyOf("chain")
+
+    /**
+     * The query of a `WITH`, [query], kept apart from the query that reads it, where that query reads a value it works out of
+     * another `WITH`'s work more than once (drivine-cypher-spec#854): merged in, the store writes the value out again at each read,
+     * and a chain of such `WITH`s doubled at each step. As [fenced] keeps a query apart, here.
+     */
+    protected open fun chainFenced(query: String) = fenced(query)
+
+    /**
+     * [sql], the statement as written, with each query of [chainFences] kept apart ([chainFenced]) where the query that reads it
+     * reads a column of it two or more deep more than once, and as it is elsewhere. Reads are counted in the whole statement, and
+     * divided among the places the query is written, where the statement writes it more than once. They are counted once, in
+     * one pass over the statement, as keeping a query apart adds or takes away none: a column's own pass for each query made a
+     * chain of 40 steps take seconds to compile.
+     */
+    protected fun chainsFenced(sql: String): String {
+        if (chainFences.isEmpty()) return sql
+        val columns = chainFences.values.flatMap { it.second }.toSet()
+        val reads = if (columns.isEmpty()) emptyMap() else Regex("\\b(" + columns.joinToString("|") { Regex.escape(it) } + ")(?![A-Za-z0-9_])")
+            .findAll(sql).groupingBy { it.groupValues[1] }.eachCount()
+        var text = sql
+        for ((id, fence) in chainFences) {
+            val (open, close) = chainMarks(id)
+            val copies = Regex(Regex.escape(open)).findAll(text).count()
+            if (copies == 0) continue
+            val keep = fence.second.any { column -> (reads[column] ?: 0) > copies }
+            text = Regex(Regex.escape(open) + "([\\s\\S]*?)" + Regex.escape(close)).replace(text) { match ->
+                val inner = match.groupValues[1]
+                if (keep) chainFenced(inner) else inner
+            }
+        }
+        return text
+    }
+
+    /** The marks around the text of the query [chainFences] numbers [id]. */
+    private fun chainMarks(id: Int) = chainMarkWord.value.let { word -> "/*$word$id{*/" to "/*}$word$id*/" }
 
     /**
      * The SQL of each value the statement works out by temporal arithmetic inline, where [marksInlineTemporalArithmetic]: each
@@ -580,11 +654,22 @@ abstract class SqlCypherCompiler(
         taggedReturned.clear()
         costlyColumns.clear()
         costlyValues.clear()
+        chainDepths.clear()
+        chainFences.clear()
+        chainFenceIds = 0
+        chainMarkWord = lazy {
+            val text = "$graphName $query $parameters"
+            generateSequence(0) { it + 1 }.map { k -> if (k == 0) "chain" else "chain${k}_" }.first { word -> "/*$word" !in text && "/*}$word" !in text }
+        }
         compiledToSee = 0
         // The warnings are the statement's own: a compiler reused after one that warned carried its warning on, where a fresh
         // compiler gives only this statement's (drivine-cypher-spec#540). A fragment adds none, and surfaces none.
         warned.clear()
-        return finished(compiled(query, parameters)).copy(columns = returned.orEmpty())
+        val compiled = compiled(query, parameters)
+        // Fenced before [finished], which may fence the steps it binds by the same marks; cleared once both have.
+        val done = finished(compiled.copy(sql = chainsFenced(compiled.sql)))
+        chainFences.clear()
+        return done.copy(columns = returned.orEmpty())
     }
 
     /**
@@ -2212,10 +2297,11 @@ abstract class SqlCypherCompiler(
     /**
      * `sum` of the JSON values [json] of a group, [distinct] each once where it is `DISTINCT `: 0 where there are none.
      * A store whose numbers keep whether they are floats sums them as they are: a float where any is one, as in Cypher.
-     * [rows] where [json] reads a variable of the query, so a value of each row: else it is a constant, a parameter or one
-     * worked out of them.
+     * [rows] where [json] reads a variable of the query, so a value of each row, and on a store that [sumRowsOfSubqueries],
+     * where a subquery of it reads one: else it is a constant, a parameter or one worked out of them. [kind], [Value.Known.INTEGER] or [Value.Known.FLOAT], where the statement makes each value of that
+     * kind or null: else it is left open.
      */
-    protected open fun sum(json: String, distinct: String, rows: Boolean = true) = scalar("COALESCE(sum($distinct${number(json)}), 0)")
+    protected open fun sum(json: String, distinct: String, rows: Boolean = true, kind: Value.Known? = null) = scalar("COALESCE(sum($distinct${number(json)}), 0)")
 
     /**
      * [aggregate], a `sum` or an `avg` of the JSON values [json] of a group, or the statement failing by name where any of them is
@@ -3367,7 +3453,43 @@ abstract class SqlCypherCompiler(
             val fence = (apart && (costly(projected.sql) || projected.costly.isNotEmpty())) ||
                 with.where?.let { where -> conditions(where).all { condition -> variablesIn(condition).any { it in projected.costly } } } == true
             val kept = if (fence && !((apart || passesPath) && calledKeepsApart)) fenced(sql) else sql
-            next.source("(\n${indent(if (apart || passesPath) called(kept) else kept)}\n) $name")
+            val body = if (apart || passesPath) called(kept) else kept
+            // Each item's depth ([chainDepths]): where the query after reads one two or more deep more than once, this query is
+            // kept apart once the statement is written ([chainsFenced]). Not one kept apart already.
+            val columnRead = Regex("\\bw[0-9]+\\.c[0-9]+\\b")
+            fun depth(value: Value?) = (value as? Value.Json)?.let { v -> columnRead.findAll(v.sql).maxOfOrNull { chainDepths[it.value] ?: 0 } } ?: 0
+            fun depth(expression: Expression): Int {
+                val read = variablesIn(expression)
+                val deepest = read.maxOfOrNull { depth(select.scope[it]) } ?: 0
+                return when {
+                    expression is Expression.Variable -> deepest
+                    read.isEmpty() -> 0
+                    // A property of a node or a relationship read as it is stored.
+                    expression is Expression.Property && expression.subject is Expression.Variable && select.scope[expression.subject.name] !is Value.Json -> 0
+                    else -> deepest + 1
+                }
+            }
+            // A query that groups its rows, keeps them distinct, skips some or keeps some is merged into none: each store works
+            // out its values once for each row it gives, so its columns are read as they are.
+            val merged = !(with.projection.distinct || with.projection.items.any { contains(it.expression, ::isAggregate) } ||
+                with.projection.skip != null || with.projection.limit != null)
+            val depths = if (!merged) emptyMap() else with.projection.items.associate { it.name to depth(it.expression) } +
+                if (with.projection.star) select.scope.keys.filter { key -> with.projection.items.none { it.name == key } }.associateWith { depth(select.scope[it]) } else emptyMap()
+            val deep = mutableListOf<String>()
+            projected.scope.forEach { (variable, value) ->
+                val column = (value.columnsOf(name) as? Value.Json)?.sql ?: return@forEach
+                val d = depths[variable] ?: return@forEach
+                chainDepths[column] = d
+                if (d >= 2) deep += column
+            }
+            val marked = deep.isNotEmpty() && kept == sql && !anew && !((apart || passesPath) && calledKeepsApart)
+            val text = if (!marked) body else {
+                val id = ++chainFenceIds
+                chainFences[id] = name to deep
+                val (open, close) = chainMarks(id)
+                "$open$body$close"
+            }
+            next.source("(\n${indent(text)}\n) $name")
             // Rows an `UNWIND` read last are still read before what comes after a `WITH` of them: SQLite merges its query in.
             next.afterRows = select.afterRows?.let { name }
             projected.scope.forEach { (variable, value) -> next.bind(variable, value.columnsOf(name)) }
@@ -3414,7 +3536,7 @@ abstract class SqlCypherCompiler(
          * well, and made in the condition. A property of a pattern's map given a value made anew is met as a condition of the
          * `WHERE`, as Neo4j works it out for each node or relationship it tests ([anewUnmapped]): in the pattern, it was worked out
          * once for the statement (drivine-cypher-spec#807). One that names none is named as no variable is, then left out of what
-         * the rows bind. A walk's map that makes a value anew ([walkHoldsAnew]) makes it for each relationship the walk steps over
+         * the rows bind. A walk's map or WHERE that makes a value anew ([walkHoldsAnew]) makes it for each relationship the walk steps over
          * ([madeForStep]), beside the row's UUID where the walk reads its row, so a store works the walk out again for each row.
          */
         private fun match(select: Select, match: Clause.Match): Select {
@@ -4278,7 +4400,7 @@ abstract class SqlCypherCompiler(
                             types("$edge.type", relationship.types, step = true),
                             relationship.properties?.let { madeForStep(it, "$edge.eid", within) { p, s -> propertiesMatch("$edge.props", p, s) } },
                         )
-                    } + listOfNotNull(group.where?.let { condition(it, within) })
+                    } + listOfNotNull(group.where?.let { madeForStep(it, "${links.first()}.eid", within, keyed = true) { w, s -> condition(w, s) } })
                 }
             } finally {
                 stepping = outer
@@ -4337,13 +4459,18 @@ abstract class SqlCypherCompiler(
          * beside the row's UUID ([walkSeed]) where there is one, so a store works the walk out again for each row. Oracle's walk reads
          * nothing of its row ([walksReadRow]), so it is worked out once for every row, and Oracle keeps a scalar subquery's value for
          * each key it reads: each relationship's value would be made once for the statement, the same for every row, so Oracle
-         * refuses the map, here, where every walk's map is tested (drivine-cypher-spec#821).
+         * refuses the map, here, where every walk's map is tested (drivine-cypher-spec#821). A quantified path pattern's own WHERE
+         * is [properties] too, made once for each step, keyed by the step's first relationship, as Neo4j makes it: in the step, it
+         * was made once for the statement, every row matching the same paths (drivine-cypher-spec#823). Such a WHERE need read
+         * nothing of the step (`rand() < 0.5`), where a map's test reads the step's `props`, so with [keyed] the subquery gives
+         * the step's key where the test holds: Postgres drops a column of a subquery that nothing reads, and made a subquery that
+         * then read nothing of the step once for each row, every step of its walk kept or none.
          */
-        private fun madeForStep(properties: Expression, key: String, scope: Map<String, Value>, test: (Expression, Map<String, Value>) -> String): String {
+        private fun madeForStep(properties: Expression, key: String, scope: Map<String, Value>, keyed: Boolean = false, test: (Expression, Map<String, Value>) -> String): String {
             if (!holdsAnew(properties)) return test(properties, scope)
             if (!walksReadRow) {
                 throw CompilerException(
-                    "rand() or randomUUID() in the map of a variable-length relationship or a quantified path pattern does not run on Oracle: " +
+                    "rand() or randomUUID() in the map or WHERE of a variable-length relationship or a quantified path pattern does not run on Oracle: " +
                         "its walk is worked out once for the statement, so the value would be the same for every row.",
                 )
             }
@@ -4355,7 +4482,8 @@ abstract class SqlCypherCompiler(
             val named = made.map { (variable, call) -> Triple(variable, expression(walkSeed?.let { seeded(call, it, madeAnew, inBody = true) } ?: call, scope), alias("v")) }
             val columns = listOf("$key AS k") + named.flatMap { (_, value, column) -> value.columns(column) }
             val within = scope + named.associate { (variable, value, column) -> variable to value.columnsOf(name, column) }
-            return "(SELECT CASE WHEN ${test(read, within)} THEN 1 END FROM (${boundSelect(columns.joinToString(", "))}) $name) = 1"
+            val (held, holds) = if (keyed) "$name.k" to "IS NOT NULL" else "1" to "= 1"
+            return "(SELECT CASE WHEN ${test(read, within)} THEN $held END FROM (${boundSelect(columns.joinToString(", "))}) $name) $holds"
         }
 
         /** [walk]'s rows. On Oracle, no walk is in another's step, for its recursive query holds no `WITH` of its own. */
@@ -4642,11 +4770,18 @@ abstract class SqlCypherCompiler(
          */
         private var holdsIdentities = false
 
+        /**
+         * The variables a `DELETE` anywhere in the statement takes alone, by name: a `WITH` binds one of them to `head()` or `last()`
+         * of a list of nodes or of relationships as that list's first or last item ([takenItem]), a node or a relationship still.
+         */
+        private var deletedAlone = emptySet<String>()
+
         /** The steps of the procedure [query] is: its reads, a loop over its rows for each write, and what it returns. */
         fun procedure(query: Query): List<ProcedureStep> {
             give(query)
             holdsTypes = typesRead(query)
             holdsIdentities = deletesValues(query)
+            deletedAlone = variablesDeleted(query)
             checking = true
             var select = Select(emptyMap())
             val clauses = creates(query.clauses)
@@ -4687,24 +4822,85 @@ abstract class SqlCypherCompiler(
          * clock beside the graph is held as any other, the clock read once for the statement.
          */
         private fun indexesHeldFirst(delete: Clause.Delete, scope: Map<String, Value>): Pair<Clause.With, Clause.Delete>? {
+            endpointsDeleted(delete, scope)
             val items = mutableListOf<Projection.Item>()
+            // [part] at a name of its own, where it reads the graph and is not made anew.
+            fun hold(part: Expression): Expression {
+                var anew = false
+                Texts(mutableSetOf()) { if (isAnew(it)) anew = true }.expression(part)
+                return if (!anew && readsGraph(part, scope)) Expression.Variable(hidden(HELD)).also { items += Projection.Item(part, it.name) } else part
+            }
+            // A CASE's conditions, and so coalesce()'s tests ([deletedForm]), and startNode() and endNode() of a relationship, which
+            // reads its row, are held too: read again once the relationships were deleted, `CASE WHEN type(r) = 'R' THEN r ELSE a
+            // END` gave a, as Neo4j reads each once (drivine-cypher-spec#758). An endpoint beside or in an item that may delete a
+            // relationship is refused ([endpointsDeleted]).
             fun held(expression: Expression): Expression = when (expression) {
-                is Expression.Index -> {
-                    var anew = false
-                    Texts(mutableSetOf()) { if (isAnew(it)) anew = true }.expression(expression.index)
-                    val index = if (!anew && readsGraph(expression.index, scope)) {
-                        Expression.Variable(hidden(HELD)).also { items += Projection.Item(expression.index, it.name) }
-                    } else expression.index
-                    Expression.Index(held(expression.subject), index)
-                }
+                is Expression.Index -> hold(expression.index).let { index -> Expression.Index(held(expression.subject), index) }
                 is Expression.Property -> expression.copy(subject = held(expression.subject))
                 is Expression.ListLiteral -> expression.copy(items = expression.items.map(::held))
                 is Expression.MapLiteral -> expression.copy(entries = expression.entries.map { (key, value) -> key to held(value) })
+                is Expression.Case -> {
+                    val before = items.size
+                    // A CASE of a subject compares it with each key as `=` does: so held, it is a CASE of conditions.
+                    val alternatives = expression.alternatives.map { (key, result) ->
+                        hold(expression.subject?.let { Expression.Binary(Expression.Binary.Operator.EQUALS, it, key) } ?: key) to held(result)
+                    }
+                    val otherwise = expression.otherwise?.let(::held)
+                    if (items.size == before) expression else Expression.Case(null, alternatives, otherwise)
+                }
+                is Expression.Function -> if (expression.name.lowercase().let { it == "startnode" || it == "endnode" }) hold(expression) else expression
                 else -> expression
             }
-            val expressions = delete.expressions.map(::held)
+            val expressions = delete.expressions.map { held(deletedForm(it, scope)) }
             if (items.isEmpty()) return null
             return Clause.With(Projection(false, true, items, emptyList(), null, null), null) to delete.copy(expressions = expressions)
+        }
+
+        /**
+         * Refuses [delete] where an item reads startNode() or endNode() and the clause is a `DETACH DELETE`, or any item, that one
+         * too, may delete a relationship. Neo4j reads the endpoint of a relationship that an earlier item, or an earlier row, of the clause
+         * deleted as null, and before it otherwise: `DETACH DELETE r, startNode(r)` keeps the node and `DETACH DELETE startNode(r), r`
+         * deletes it, `DETACH DELETE b, startNode(r)` keeps it too, as b takes r with it, and over `(a)-[:R]->(b)-[:R]->(a)`, `MATCH
+         * ()-[r]->() DETACH DELETE startNode(r)` keeps one of a and b, as the first row takes both relationships. Which takes the
+         * relationship first only the rows' order may tell. A plain `DELETE` beside items that hold only nodes ([onlyNodes])
+         * deletes no relationship, so its endpoint is read first, as [indexesHeldFirst] holds it (drivine-cypher-spec#758).
+         */
+        private fun endpointsDeleted(delete: Clause.Delete, scope: Map<String, Value>) {
+            fun readsEndpoint(expression: Expression): Boolean {
+                var reads = false
+                Texts(mutableSetOf()) { if (it is Expression.Function && it.name.lowercase().let { name -> name == "startnode" || name == "endnode" }) reads = true }.expression(expression)
+                return reads
+            }
+            // The item itself too: one row's `CASE WHEN i = 1 THEN r ELSE startNode(r) END` may delete the relationship another row's reads.
+            if (delete.expressions.any(::readsEndpoint) && (delete.detach || delete.expressions.any { !onlyNodes(it, scope) })) unsupported(ENDPOINT_DELETED)
+        }
+
+        /**
+         * Whether [expression] gives nodes or nulls alone, and no relationship or path, as far as the statement tells: a node, a
+         * list of nodes, null, startNode() and endNode(), and lists, maps, items, keys, CASE results, collect(), head(), last()
+         * and coalesce() of these. Anything else may hold a relationship.
+         */
+        private fun onlyNodes(expression: Expression, scope: Map<String, Value>): Boolean {
+            fun all(parts: List<Expression>) = parts.all { onlyNodes(it, scope) }
+            return when (expression) {
+                is Expression.Variable -> when (val value = scope[expression.name]) {
+                    is Value.Node -> true
+                    is Value.Entities -> !value.relationships
+                    else -> false
+                }
+                is Expression.Literal -> expression.value == null
+                is Expression.ListLiteral -> all(expression.items)
+                is Expression.MapLiteral -> all(expression.entries.map { it.second })
+                is Expression.Index -> onlyNodes(expression.subject, scope)
+                is Expression.Property -> onlyNodes(expression.subject, scope)
+                is Expression.Case -> all(expression.alternatives.map { it.second } + listOfNotNull(expression.otherwise))
+                is Expression.Function -> when (expression.name.lowercase()) {
+                    "startnode", "endnode" -> true
+                    "collect", "head", "last", "coalesce" -> all(expression.arguments)
+                    else -> false
+                }
+                else -> false
+            }
         }
 
         /**
@@ -4780,6 +4976,19 @@ abstract class SqlCypherCompiler(
                     clause is Clause.Call && (clause.query.clauses + clause.query.unions.flatMap { it.clauses }).let(::deletes)
             }
             return deletes(query.clauses + query.unions.flatMap { it.clauses })
+        }
+
+        /** [deletedAlone] of [query]: the variables a `DELETE` anywhere in it takes alone. */
+        private fun variablesDeleted(query: Query): Set<String> {
+            fun deleted(clauses: List<Clause>): List<String> = clauses.flatMap { clause ->
+                when (clause) {
+                    is Clause.Delete -> clause.expressions.filterIsInstance<Expression.Variable>().map { it.name }
+                    is Clause.Foreach -> deleted(clause.clauses)
+                    is Clause.Call -> deleted(clause.query.clauses + clause.query.unions.flatMap { it.clauses })
+                    else -> emptyList()
+                }
+            }
+            return deleted(query.clauses + query.unions.flatMap { it.clauses }).toSet()
         }
 
         /** [holdsTypes] of [query]: whether it deletes anywhere, and reads `type()` or returns. */
@@ -5702,13 +5911,14 @@ abstract class SqlCypherCompiler(
             // DELETE by id needs, not from the item's row too: where the index was bound in a subquery ([shared]), as one worked out
             // is (`l[-1]`, `l[0 + 1]`), Oracle (23.26) read the row as more than one row under the `IN` the ids are deleted by, and
             // failed the statement (ORA-01427), in range or not. Read as a query of its own, the same ids were right.
-            delete.expressions.forEach { expression ->
-                if (expression is Expression.HasLabels) throw CompilerException(labelDeleted(expression))
+            delete.expressions.forEach { written ->
+                if (written is Expression.HasLabels) throw CompilerException(labelDeleted(written))
                 val select = Select(emptyMap())
                 val r = alias("r")
                 select.source(elements(ROWS, r))
                 select.afterRows = r
-                bindRow(select, item(r), if (holdsSubquery(expression)) null else variablesIn(expression))
+                bindRow(select, item(r), if (holdsSubquery(written)) null else variablesIn(written))
+                val expression = deletedForm(written, select.scope)
                 // Neo4j types a property of a node or a relationship as a property value, which is never one, even where it is missing.
                 if (expression is Expression.Property && (expression.subject as? Expression.Variable)?.let { select.scope[it.name] }.let { it is Value.Node || it is Value.Relationship }) {
                     throw CompilerException(notDeleted("a property value"))
@@ -5783,8 +5993,9 @@ abstract class SqlCypherCompiler(
          * (a [Value.Entities], which holds nothing else however it is made) `L`, and to a value so built what that value was built
          * as; a null written is [ANY_SHAPE]. A list or a map written of
          * values built alike, and `collect()` of one, are `L` or `M` before what they hold; an item of such a list, by any index but a text
-         * written, or a key's value of such a map, by `.k` or any key but a number written, is what is past that. Nothing else is: not a `CASE`, a function
-         * but `collect()`, a parameter, a property, a map projection, a slice, a `+` or a comprehension, though it may give a node,
+         * written, or a key's value of such a map, by `.k` or any key but a number written, is what is past that. A `CASE` of results
+         * built alike is what they are built as, and startNode() and endNode() of a relationship are `""`. Nothing else is: not a function
+         * but `collect()`, startNode() and endNode(), a parameter, a property, a map projection, a slice, a `+` or a comprehension, though it may give a node,
          * nor a list or a map of values built apart, as `[n, 1]` and `[n, [n]]` are, nor a map with a key `" node"` or
          * `" relationship"`, at which a node's or a relationship's identity is held.
          */
@@ -5800,14 +6011,18 @@ abstract class SqlCypherCompiler(
             // Not a map with a key a node's or a relationship's identity is held at ([identityOf]), which its identity can't tell from one.
             is Expression.MapLiteral -> expression.entries.takeIf { entries -> entries.none { it.first == " node" || it.first == " relationship" } }
                 ?.let { entries -> alike(entries.map { entityShape(it.second, scope) }) }?.let { "M$it" }
-            // collect(DISTINCT …) is read as DISTINCT_ITEMS of a collect() (see aggregatesFirst).
+            // collect(DISTINCT …) is read as DISTINCT_ITEMS of a collect() (see aggregatesFirst). startNode() and endNode() of a
+            // relationship are a node, read from its row ([endpointOf]), and one of no identity once the statement deleted it.
             is Expression.Function -> expression.arguments.singleOrNull()?.let { entityShape(it, scope) }?.let { shape ->
                 when (expression.name.lowercase()) {
                     "collect" -> "L$shape"
                     DISTINCT_ITEMS -> shape.takeIf { it.startsWith("L") }
+                    "startnode", "endnode" -> shape.takeIf { it.isEmpty() }
                     else -> null
                 }
             }
+            // A CASE of results built alike, its implicit ELSE a null: it holds the result it gives by its identity ([case]).
+            is Expression.Case -> alike((expression.alternatives.map { it.second } + (expression.otherwise ?: Expression.Literal(null))).map { entityShape(it, scope) })
             is Expression.Index -> entityShape(expression.subject, scope)?.let { shape ->
                 val index = (expression.index as? Expression.Literal)?.value
                 when {
@@ -5832,6 +6047,60 @@ abstract class SqlCypherCompiler(
                 else -> null
             }
             return shapes.fold(ANY_SHAPE as String?) { a, b -> if (a == null || b == null) null else together(a, b) }
+        }
+
+        /**
+         * [expression] as a `DELETE` reads it ([deleteValues]): along what it is built of (an item's or a key's subject, a list's or a
+         * map's values, a `CASE`'s results, startNode()'s and endNode()'s relationship), `head()` and `last()` of a list built of
+         * nodes and relationships alone ([entityShape]) as its item `[0]` and `[-1]`, and `coalesce()` of values built alike of
+         * nodes or relationships as its first value that is not null, a `CASE` of them, each of which gives the same, as Cypher
+         * has it. So read, each holds what it gives by its identity, as `head()` and `coalesce()` don't hold a node of a list of
+         * nodes, which Neo4j deletes (drivine-cypher-spec#758). Anything else is as written: only what was refused is read anew.
+         */
+        private fun deletedForm(expression: Expression, scope: Map<String, Value>): Expression {
+            fun form(part: Expression) = deletedForm(part, scope)
+            return when (expression) {
+                is Expression.Index -> expression.copy(subject = form(expression.subject))
+                is Expression.Property -> expression.copy(subject = form(expression.subject))
+                is Expression.ListLiteral -> expression.copy(items = expression.items.map(::form))
+                is Expression.MapLiteral -> expression.copy(entries = expression.entries.map { (key, value) -> key to form(value) })
+                is Expression.Case -> expression.copy(alternatives = expression.alternatives.map { (condition, result) -> condition to form(result) }, otherwise = expression.otherwise?.let(::form))
+                is Expression.Function -> {
+                    val name = expression.name.lowercase()
+                    val arguments = expression.arguments.map(::form)
+                    when {
+                        expression.distinct -> expression
+                        name == "startnode" || name == "endnode" -> expression.copy(arguments = arguments)
+                        name == "head" || name == "last" -> arguments.singleOrNull()?.takeIf { entityShape(it, scope)?.startsWith("L") == true }
+                            ?.let { list -> Expression.Index(list, Expression.Literal(if (name == "head") 0L else -1L)) } ?: expression
+                        name == "coalesce" && arguments.isNotEmpty() && alike(arguments.map { entityShape(it, scope) }) == "" -> {
+                            // A null written is never the first value that is not null.
+                            val values = arguments.filter { it != Expression.Literal(null) }
+                            values.singleOrNull() ?: Expression.Case(
+                                null,
+                                values.dropLast(1).map { Expression.Unary(Expression.Unary.Operator.IS_NOT_NULL, it) to it },
+                                values.last(),
+                            )
+                        }
+                        else -> expression
+                    }
+                }
+                else -> expression
+            }
+        }
+
+        /**
+         * [item] of a `WITH`, not [final], as it binds a variable a `DELETE` takes alone ([deletedAlone]): `head()` or `last()` of a
+         * list of nodes or of relationships, which a `WITH` binds as that list's item `[0]` or `[-1]`, a node or a relationship, so
+         * the `DELETE` deletes it, as Neo4j does (drivine-cypher-spec#758). Any other item is as written.
+         */
+        private fun takenItem(item: Projection.Item, scope: Map<String, Value>, final: Boolean): Projection.Item {
+            if (final || item.name !in deletedAlone) return item
+            val function = item.expression as? Expression.Function ?: return item
+            val name = function.name.lowercase()
+            if (function.distinct || name != "head" && name != "last") return item
+            val list = function.arguments.singleOrNull()?.takeIf { entityShape(it, scope) == "L" } ?: return item
+            return item.copy(expression = Expression.Index(list, Expression.Literal(if (name == "head") 0L else -1L)))
         }
 
         /** Why `DELETE n:Person` is refused, as Neo4j refuses it: it tests labels, and deletes nothing. */
@@ -5974,7 +6243,8 @@ abstract class SqlCypherCompiler(
             // As in Neo4j, a star gives the variables in the order of their names, before the items named after it.
             // Not a randomUUID() made first for a CALL or a condition (see `anewCall`), which the statement never named.
             val starred = select.bound.keys.filterNot { it in madeAnew }.sorted()
-            val items = (if (written.star) starred.map { Projection.Item(Expression.Variable(it), it) } else emptyList()) + written.items
+            val items = (if (written.star) starred.map { Projection.Item(Expression.Variable(it), it) } else emptyList()) +
+                written.items.map { item -> takenItem(item, select.scope, final) }
             if (items.isEmpty()) throw CompilerException("A projection has at least one item.")
             // An order term, or a part of one, written as an item but for its functions' names' case is that item, as Neo4j
             // names a function in any case: so `ORDER BY TOUPPER(x.a) + count(*)` after `toUpper(x.a)` reads the key.
@@ -7263,6 +7533,7 @@ abstract class SqlCypherCompiler(
             val wasFunctions = functions.size
             val wasAnchored = anchored.toSet()
             val wasOneRow = oneRowColumns.toMap()
+            val wasDepths = chainDepths.keys.toSet()
             try {
                 ungathered(work)
                 return sharedBindings > wasBindings
@@ -7274,6 +7545,7 @@ abstract class SqlCypherCompiler(
                 anchored.retainAll(wasAnchored)
                 // A name taken again later is another WITH's, which may give many rows.
                 oneRowColumns.keys.retainAll(wasOneRow.keys)
+                chainDepths.keys.retainAll(wasDepths)
             }
         }
 
@@ -9903,6 +10175,14 @@ abstract class SqlCypherCompiler(
                     else -> false
                 }
 
+        /**
+         * [Value.Known.INTEGER] or [Value.Known.FLOAT] where the statement makes [value], written as [written], a number of that kind
+         * or null, as [summedNumber] knows one: written, given, or worked out of such. Null where it is left open, as a property's is.
+         */
+        private fun numberKind(value: Value.Json, written: Expression, scope: Map<String, Value>): Value.Known? =
+            ((value.known ?: knownKind(written, scope)) ?: Value.Known.of(given(written)) ?: Value.Known.INTEGER.takeIf { integerMade(written) })
+                ?.takeIf { it == Value.Known.INTEGER || it == Value.Known.FLOAT }
+
         /** The names [bindsOverAggregates] and [readsAggregateInSubquery] read an aggregate that [integerMade] by, so an operation over it compiles as over the aggregate. */
         private val integerStandIns = mutableSetOf<String>()
 
@@ -10240,11 +10520,15 @@ abstract class SqlCypherCompiler(
                 if (fields.isEmpty()) throw CompilerException("${function.name}() takes a map of at least one field, as in Neo4j, not {}.")
                 if (kind == Temporal.DURATION) {
                     durationPastRange(function, written)?.let { throw CompilerException(it) }
-                    return of(durationOfMap(function, written, fields))
+                    writtenDuration(written)?.let { return taggedLiteral(kind, it) }
+                    return of(temporals.ofMap(durationOfMap(function, written, fields), fields.keys))
                 }
                 // A field that is null is given as its least, as Neo4j gives it: the year 0, the first month or day, and no time (#534).
+                // A fraction past its range fails, as Neo4j fails it (22N03), where the stores carried it into the wrong digits:
+                // written, as the statement compiles, and read or given, as the row reaches it (#880).
                 val numbers = written.entries.filter { it.first != "timezone" }.associate { (key, value) ->
-                    key to wholeField(function.name, key, value, fields.getValue(key), "${OVER_LEAST[key] ?: 0}")
+                    val number = wholeField(function.name, key, value, fields.getValue(key), "${OVER_LEAST[key] ?: 0}")
+                    key to (fractionRanged(function.name, key, fields.keys, value, number) ?: number)
                 }
                 // A zone the statement writes or a parameter gives is read here: one by name, which no store's text holds yet,
                 // an offset with seconds, and a text that is no zone are refused rather than given as null, or on SQLite failing
@@ -10346,6 +10630,43 @@ abstract class SqlCypherCompiler(
         }
 
         /**
+         * [number], the SQL number of the fraction [key] of a date or a time [function] makes of a map of the fields [keys],
+         * [written] so, tested for its range as Neo4j tests it (#880): a millisecond runs to 999, a microsecond to 999999 or to
+         * 999 beside a millisecond, and a nanosecond to 999999999, or to 999999 beside a millisecond, or to 999 beside a
+         * microsecond. A number written past it is refused as the statement compiles; one read or given fails as the row reaches
+         * it. Null where [number] needs no test: [key] is no fraction, or [written] is null, which is the least, or a number
+         * within the range.
+         */
+        private fun fractionRanged(function: String, key: String, keys: Set<String>, written: Expression, number: String): String? {
+            if (key != "millisecond" && key != "microsecond" && key != "nanosecond") return null
+            val (ranged, beside) = overRange(key, keys)
+            val range = ranged ?: return null
+            val outOfRange = "$function() takes a $key from ${range.first} to ${range.last}${beside?.let { " beside a $it" } ?: ""}, not"
+            val literal = writtenLiteral(written)
+            return when (val value = literal?.value) {
+                null -> if (literal != null) null else shared(number) { (n) ->
+                    "CASE WHEN $n BETWEEN ${range.first} AND ${range.last} THEN $n ELSE ${failure(outOfRange, n)} END"
+                }
+                is Long, is Int -> if ((value as Number).toLong() in range) null else throw CompilerException("$outOfRange $value.")
+                else -> null
+            }
+        }
+
+        /**
+         * The range of the field [key] of a map of the fields [keys] that makes a temporal value or is laid over one, as Neo4j
+         * takes it ([OVER_RANGES]), and the field it runs beside, if any: beside a millisecond or a microsecond given, a
+         * microsecond or a nanosecond runs to the next one's, as Neo4j's `validNano` takes it. Null where [key] has no range.
+         */
+        private fun overRange(key: String, keys: Set<String>): Pair<LongRange?, String?> {
+            val beside = when {
+                key == "nanosecond" && "microsecond" in keys -> "microsecond"
+                (key == "microsecond" || key == "nanosecond") && "millisecond" in keys -> "millisecond"
+                else -> null
+            }
+            return (if (beside == null) OVER_RANGES[key] else if (key == "nanosecond" && beside == "millisecond") 0L..999_999L else 0L..999L) to beside
+        }
+
+        /**
          * The SQL number of [key], a field of a date or a time [function] makes of a map, [written] and its value [value], as Neo4j
          * reads it (#534): [least] where it is null, and a whole number, else it fails, a float as much as a text, as the statement
          * compiles where it is written, and as it runs where it is read.
@@ -10373,6 +10694,24 @@ abstract class SqlCypherCompiler(
 
         /** A value written in the statement as a message quotes it: a text in quotes, else as Java writes it. */
         private fun writtenText(value: Any?) = if (value is String) "'$value'" else org.drivine.cypher.text.JavaText.of(value)
+
+        /**
+         * The canonical text of the duration the map [written] makes, where each of its fields is a whole number the statement
+         * writes, or null, which is left out as Neo4j leaves it: so it is a duration the statement writes, as `duration('PT5M')`
+         * is, whose sign and months the store's arithmetic reads as it compiles. Worked out as the statement ran, Oracle's moved
+         * a moment from 1600 on by its 400-year cycles, as it may have been before 1600, and added its months, as they may not
+         * have been 0 (#870). Null where a field is a float, which the SQL works out in doubles as Neo4j does, or is worked out.
+         */
+        private fun writtenDuration(written: Expression.MapLiteral): String? {
+            fun whole(e: Expression): com.ionspin.kotlin.bignum.decimal.BigDecimal? = when {
+                e is Expression.Literal && (e.value is Long || e.value is Int) -> com.ionspin.kotlin.bignum.decimal.BigDecimal.parseString(e.value.toString())
+                e is Expression.Unary && e.operator == Expression.Unary.Operator.NEGATE -> whole(e.operand)?.negate()
+                else -> null
+            }
+            val fields = written.entries.filter { it.second != Expression.Literal(null) }
+            if (fields.isEmpty()) return null
+            return Temporals.durationOfFields(fields.associate { (key, value) -> key to (whole(value) ?: return null) })
+        }
 
         /**
          * Why the duration the map [written], the argument of [function], makes is refused, where each of its fields is a number
@@ -10480,8 +10819,9 @@ abstract class SqlCypherCompiler(
          * no temporal value or is of a kind that hasn't what it is to give, fields of two calendars, a date of its fields that
          * is not whole (a year, a month and a day; a week and a day of the week; an ordinal day; a quarter and a day of the
          * quarter) beside a value that gives the time, a field of the time without the one above it where no value gives the
-         * time, and a number written that is not whole or past its field's range. A zone by name, or an offset with seconds, is
-         * refused as [zone] refuses it, or where an expression gives it fails as [zoneGuard] has it.
+         * time, and a number written that is not whole or past its field's range; one read from the store or given past its
+         * range fails as the row reaches it, as Neo4j fails it (#878). A zone by name, or an offset with seconds, is refused as
+         * [zone] refuses it, or where an expression gives it fails as [zoneGuard] has it.
          */
         private fun fromTemporal(kind: Temporal, function: Expression.Function, written: Expression.MapLiteral, scope: Map<String, Value>): String {
             val name = function.name
@@ -10519,20 +10859,20 @@ abstract class SqlCypherCompiler(
             val date = datetime ?: base("date", listOf(Temporal.DATE_TIME, Temporal.LOCAL_DATE_TIME, Temporal.DATE))
             val time = datetime ?: base("time", listOf(Temporal.DATE_TIME, Temporal.LOCAL_DATE_TIME, Temporal.TIME, Temporal.LOCAL_TIME))
             var fields = entries.filterKeys { it !in Temporals.SELECTORS && it != "timezone" }.mapValues { (key, value) ->
+                val (range, beside) = overRange(key, keys)
+                // What the field fails with past its range, before the number given.
+                val outOfRange = range?.let { "$name() takes ${FIELD_NOUNS[key] ?: "a $key"} from ${it.first} to ${it.last}${beside?.let { b -> " beside a $b" } ?: ""}, not" }
                 when (val literal = writtenLiteral(value)?.value) {
-                    null -> if (value is Expression.Literal) "${OVER_LEAST[key] ?: 0}" else wholeRead(name, key, comparable(json(expression(value, scope))), "${OVER_LEAST[key] ?: 0}")
+                    null -> if (value is Expression.Literal) "${OVER_LEAST[key] ?: 0}" else {
+                        val read = wholeRead(name, key, comparable(json(expression(value, scope))), "${OVER_LEAST[key] ?: 0}")
+                        // Read from the store or given, a number past its field's range fails as the row reaches it, as Neo4j
+                        // fails it (22N03), where a store carried it into the next field or gave null (#878).
+                        if (range == null) read else shared(read) { (n) ->
+                            "CASE WHEN $n BETWEEN ${range.first} AND ${range.last} THEN $n ELSE ${failure(outOfRange!!, n)} END"
+                        }
+                    }
                     is Long, is Int -> {
-                        // Beside a millisecond or a microsecond given, a microsecond or a nanosecond runs to the next one's.
-                        val beside = when {
-                            key == "nanosecond" && "microsecond" in keys -> "microsecond"
-                            (key == "microsecond" || key == "nanosecond") && "millisecond" in keys -> "millisecond"
-                            else -> null
-                        }
-                        val range = if (beside == null) OVER_RANGES[key] else if (key == "nanosecond" && beside == "millisecond") 0L..999_999L else 0L..999L
-                        if (range != null && (literal as Number).toLong() !in range) {
-                            val besides = beside?.let { " beside a $it" } ?: ""
-                            throw CompilerException("$name() takes ${FIELD_NOUNS[key] ?: "a $key"} from ${range.first} to ${range.last}$besides, not $literal.")
-                        }
+                        if (range != null && (literal as Number).toLong() !in range) throw CompilerException("$outOfRange $literal.")
                         "$literal"
                     }
                     else -> throw CompilerException("$name() takes a whole number for $key, not ${writtenText(literal)}.")
@@ -10710,7 +11050,9 @@ abstract class SqlCypherCompiler(
          * that is not whole, or a number written past its field's range (see [TRUNCATION_RANGES]; a microsecond beside a
          * millisecond given or kept by a cut to [unit] runs to 999, and a nanosecond to 999 beside a microsecond so given or
          * kept or in a cut to the millisecond, else to 999999 beside a millisecond given), fails, where a store would carry it
-         * into the next field or fail on it at its own time. A field that is null is given as its least, as a map that leaves
+         * into the next field or fail on it at its own time; a number read from the store or given past that range fails so as
+         * the row reaches it, as Neo4j fails it, where a store carried it into the next field, dropped it or gave null (#878).
+         * A field that is null is given as its least, as a map that leaves
          * it out makes a value: the year 0, the first month, day or day of the week, and no time; a time zone that is null
          * fails. Fields the stores have no SQL for yet (a nanosecond beside a day of the week, the fields of a week or a
          * quarter, a time zone by name) are refused.
@@ -10747,22 +11089,33 @@ abstract class SqlCypherCompiler(
             }
             val numbers = entries.filter { it.first != "timezone" }.associate { (key, value) ->
                 val least = TRUNCATION_LEAST[key] ?: 0
+                val range = when {
+                    key == "microsecond" && millis -> 0L..999L
+                    key == "nanosecond" -> nanosecondRange
+                    else -> TRUNCATION_RANGES[key]
+                }
+                // What the field fails with past its range, before the number given.
+                val outOfRange = range?.let {
+                    val name = mapOf("dayOfWeek" to "a day of the week", "hour" to "an hour")[key] ?: "a $key"
+                    val beside = when {
+                        key == "microsecond" && millis -> " beside a millisecond"
+                        key == "nanosecond" -> nanosecondBeside
+                        else -> ""
+                    }
+                    "${function.name}() takes $name from ${it.first} to ${it.last}$beside, not"
+                }
                 val number = when (val literal = writtenLiteral(value)?.value) {
-                    null -> if (value is Expression.Literal) "$least" else wholeRead(function.name, key, comparable(json(expression(value, scope))), "$least")
-                    is Long, is Int -> {
-                        val range = when {
-                            key == "microsecond" && millis -> 0L..999L
-                            key == "nanosecond" -> nanosecondRange
-                            else -> TRUNCATION_RANGES[key]
+                    null -> if (value is Expression.Literal) "$least" else {
+                        val read = wholeRead(function.name, key, comparable(json(expression(value, scope))), "$least")
+                        // Read from the store or given, a number past its field's range fails as the row reaches it, as Neo4j
+                        // fails it (22N03), where each store carried it into the next field, dropped it or gave null (#878).
+                        if (range == null) read else shared(read) { (n) ->
+                            "CASE WHEN $n BETWEEN ${range.first} AND ${range.last} THEN $n ELSE ${failure(outOfRange!!, n)} END"
                         }
+                    }
+                    is Long, is Int -> {
                         if (range != null && (literal as Number).toLong() !in range) {
-                            val name = mapOf("dayOfWeek" to "a day of the week", "hour" to "an hour")[key] ?: "a $key"
-                            val beside = when {
-                                key == "microsecond" && millis -> " beside a millisecond"
-                                key == "nanosecond" -> nanosecondBeside
-                                else -> ""
-                            }
-                            throw CompilerException("${function.name}() takes $name from ${range.first} to ${range.last}$beside, not $literal.")
+                            throw CompilerException("$outOfRange $literal.")
                         }
                         "$literal"
                     }
@@ -12326,7 +12679,10 @@ abstract class SqlCypherCompiler(
                     refusedSum(name, raw, written, scope)?.let { throw CompilerException(it) }
                     val value = json(raw)
                     val items = comparable(value)
-                    val aggregate = if (name == "sum") sum(items, distinct, variablesReadIn(written).any { it in scope }) else avg(items, distinct)
+                    // A subquery that reads a variable of the query, `COUNT { … }` of a row's, gives a value of each row too.
+                    val rows = variablesReadIn(written).any { it in scope } ||
+                        sumRowsOfSubqueries && subqueriesIn(written).any { q -> VariableKinds.namedIn(q.query, scoped = true).any { it in scope } }
+                    val aggregate = if (name == "sum") sum(items, distinct, rows, numberKind(value, written, scope)) else avg(items, distinct)
                     Value.Json(if (summedNumber(value, written, scope)) aggregate else ofNumbers(items, aggregate))
                 }
                 // Temporal values by their tags' sort keys, a zoned one as the moment it is, then its offset, and lists of them item by
@@ -12509,6 +12865,12 @@ abstract class SqlCypherCompiler(
                     val (a, b) = v(from, fromKind) to v(to, toKind)
                     val between = when {
                         fromKind != null && toKind != null -> temporals.between(a, b, fromKind, unit, toKind)
+                        // Where the store reads a side once ([TemporalSql.readsSidesOnce]), the kind the statement knows is the tag of its side,
+                        // so the duration is worked out once, not once for each kind the other may be (#870).
+                        fromKind != null && temporalSql.readsSidesOnce ->
+                            shared(comparable(inFlight(to))) { (y) -> temporals.betweenTags("'${fromKind.function}'", a, tagKind(y), tagText(y), unit) }
+                        toKind != null && temporalSql.readsSidesOnce ->
+                            shared(comparable(inFlight(from))) { (x) -> temporals.betweenTags(tagKind(x), tagText(x), "'${toKind.function}'", b, unit) }
                         fromKind != null -> shared(comparable(inFlight(to))) { (y) -> temporals.byTag(tagKind(y), tagText(y)) { k, t -> temporals.between(a, t, fromKind, unit, k) } }
                         toKind != null -> shared(comparable(inFlight(from))) { (x) -> temporals.byTag(tagKind(x), tagText(x)) { k, t -> temporals.between(t, b, k, unit, toKind) } }
                         else -> shared(comparable(inFlight(to))) { (y) -> shared(comparable(inFlight(from))) { (x) -> temporals.betweenTags(tagKind(x), tagText(x), tagKind(y), tagText(y), unit) } }
@@ -13426,6 +13788,9 @@ abstract class SqlCypherCompiler(
         /** What a `DELETE` of a value that calls rand() or randomUUID() is refused as: see `deleteValues`. */
         const val MADE_ANEW_DELETED = "A DELETE of a value that calls rand() or randomUUID()"
 
+        /** What a `DETACH DELETE` of startNode() or endNode(), or a `DELETE` of one beside a value that may delete a relationship, is refused as: see `endpointsDeleted`. */
+        const val ENDPOINT_DELETED = "A DETACH DELETE of startNode() or endNode(), or a DELETE of one beside another value that may delete a relationship,"
+
         /** What a null written is built as, as [Value.Json.entityShape] writes it: built alike with a value built as anything. */
         const val ANY_SHAPE = "*"
 
@@ -13988,11 +14353,14 @@ abstract class SqlCypherCompiler(
 
         /**
          * Whether a walk of [pattern], a variable-length relationship's or a quantified path pattern's, tests a map that holds a
-         * randomUUID() ([holdsAnew]): a relationship's, or a node's within a quantified path pattern.
+         * randomUUID() ([holdsAnew]): a relationship's, or a node's within a quantified path pattern, or a quantified path pattern's
+         * own WHERE.
          */
         fun walkHoldsAnew(pattern: Pattern): Boolean = pattern.relationships.any { relationship ->
             relationship.range != null && relationship.properties?.let(::holdsAnew) == true ||
-                relationship.group?.pattern?.let { group -> (group.nodes.map { it.properties } + group.relationships.map { it.properties }).any { it?.let(::holdsAnew) == true } } == true
+                relationship.group?.let { group ->
+                    (group.pattern.nodes.map { it.properties } + group.pattern.relationships.map { it.properties } + group.where).any { it?.let(::holdsAnew) == true }
+                } == true
         }
 
         /**
