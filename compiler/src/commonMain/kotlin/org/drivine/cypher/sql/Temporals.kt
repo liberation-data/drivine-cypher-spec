@@ -793,52 +793,6 @@ class Temporals(
         }
     }
 
-    /**
-     * [add] of the duration [duration], with [sign], to the text [text] of the kind a tag names, [kind] (a SQL text), where the store
-     * reads each side once ([TemporalSql.readsSidesOnce]): a date, a local moment and a moment are read as one wall clock, a
-     * date's at midnight and a moment's without its offset, the duration added to it once, a date taking the whole days of its
-     * time alone, and the sum written as the kind the tag names, a moment at its own offset, as [add] writes each. A store
-     * whose timestamp is read through a long function, and moved by its 400-year cycles, so works out one sum, not one for each
-     * kind (#870). [others] gives the sum of each other kind, a time of day and a duration.
-     */
-    fun addByTag(kind: String, text: String, duration: String, sign: Int, others: (Temporal, String) -> String): String {
-        val dated = listOf(Temporal.DATE_TIME, Temporal.LOCAL_DATE_TIME, Temporal.DATE)
-        val knownDuration = durationPastOfLiteral(duration)
-        return shared(listOf(kind, text, duration)) { (k, t, d) ->
-            fun of(each: Temporal) = "$k = '${each.function}'"
-            val isDate = of(Temporal.DATE)
-            val wall = "CASE WHEN $isDate THEN $t || 'T00:00:00' WHEN ${of(Temporal.DATE_TIME)} THEN ${sql.unzonedText(t)} ELSE $t END"
-            // [w] the wall clock's text, read as [clock], with [known] nanoseconds past its microsecond where the compiler knows them,
-            // a date's taking the whole days of the duration's time alone where [date] tells it is one.
-            fun summed(w: String, clock: String, known: String?, date: String? = isDate): String {
-                fun written(m: String, past: String) = shared(listOf(m)) { (at) ->
-                    "CASE WHEN $isDate THEN ${format(at, Temporal.DATE)} WHEN ${of(Temporal.LOCAL_DATE_TIME)} THEN ${formatPast(at, Temporal.LOCAL_DATE_TIME, null, past)} " +
-                        "ELSE ${formatPast(at, Temporal.DATE_TIME, offset(t), past)} END"
-                }
-                if (knownDuration == "0") return shared(listOf(known ?: pastMicros(w))) { (pv) -> written(moved(clock, d, sign, date), pv) }
-                return shared(listOf(known ?: pastMicros(w), knownDuration ?: durationPast(d))) { (pv, pd) ->
-                    shared(listOf("($pv ${if (sign < 0) "-" else "+"} $pd)")) { (total) ->
-                        shared(listOf("CASE WHEN $total >= 1000 THEN 1 WHEN $total < 0 THEN -1 ELSE 0 END")) { (carry) ->
-                            val less = if (sign < 0) "($pd + 1000 * $carry)" else "($pd - 1000 * $carry)"
-                            written(moved(clock, d, sign, date, less), "($total - 1000 * $carry)")
-                        }
-                    }
-                }
-            }
-            val sum = shared(listOf(wall)) { (w) ->
-                val moved = summed(w, sql.local(cut(w), Temporal.LOCAL_DATE_TIME), null)
-                // A moment of a year from 1600 on, its fraction of six digits at most, moved later by a duration the statement writes, is
-                // read and moved as it is ([TemporalSql.movesKnownAd]), as [add] reads it: one branch, not one for each kind. A date
-                // is moved as [add] moves one, as its whole days are no sum the compiler knows is above 0.
-                if (!sql.movesKnownAd(sign) || knownDuration == null) return@shared moved
-                val (plain, read) = sql.knownAd(listOf(w)) { summed(w, sql.local(w, Temporal.LOCAL_DATE_TIME), "0", date = null) }
-                if (read) "CASE WHEN NOT $isDate AND ${tagIsAd(t)} THEN $plain ELSE $moved END" else moved
-            }
-            val rest = byTag(k, t, Temporal.instants - dated + Temporal.DURATION) { each, tt -> others(each, tt) }
-            "CASE WHEN $k IN (${dated.joinToString(", ") { "'${it.function}'" }}) THEN $sum ELSE $rest END"
-        }
-    }
-
     /** The nanoseconds past the microsecond of the temporal text [text]: as it compiles where it is known ([pastKnown]), else read off it. */
     private fun pastOf(text: String): String = pastKnown(text) ?: pastMicros(text)
 
@@ -911,10 +865,7 @@ class Temporals(
             }
         }
         val parts = parts(duration)
-        // A [less] beside a [date] test is of the values that are no date ([addByTag]).
-        val seconds = if (date == null) (if (less == "0") parts.seconds else "(${parts.seconds} - $less * 0.000000001)") else shared(listOf(parts.seconds)) { (sec) ->
-            "CASE WHEN $date THEN ${sql.truncatedQuotient(sec, "86400")} * 86400 ELSE ${if (less == "0") sec else "($sec - $less * 0.000000001)"} END"
-        }
+        val seconds = if (date == null) (if (less == "0") parts.seconds else "(${parts.seconds} - $less * 0.000000001)") else shared(listOf(parts.seconds)) { (sec) -> "CASE WHEN $date THEN ${sql.truncatedQuotient(sec, "86400")} * 86400 ELSE $sec END" }
         return sql.addTime(sql.addMonths(timestamp, "$s(${parts.months})"), "$s(${parts.days})", "$s($seconds)")
     }
 
@@ -944,29 +895,6 @@ class Temporals(
         return mark(shared(listOf(toMicros(text))) { (t) ->
             shared(listOf(sql.truncate(unit, sql.local(t, from))!!)) { (cut) -> overridden(cut, unit, to, overrides, overrides.timezone ?: offset(t, from, to)) }
         })
-    }
-
-    /**
-     * [truncate] of the text [text] of the kind a tag names, [kind] (a SQL text), where the store reads a value once
-     * ([TemporalSql.readsSidesOnce]): a date, a local moment and a moment are read as one wall clock, as [addByTag] reads them,
-     * cut once, and written as [to], at a moment's own offset, else at `Z`, as [truncate] writes each. [others] gives the
-     * truncation of a time of day. Null where the store truncates to no such unit (#870).
-     */
-    fun truncateByTag(kind: String, text: String, unit: String, to: Temporal, overrides: Overrides?, others: (Temporal, String) -> String): String? {
-        if (sql.truncate(unit, "NULL") == null) return null
-        val dated = listOf(Temporal.DATE_TIME, Temporal.LOCAL_DATE_TIME, Temporal.DATE)
-        return shared(listOf(kind, text)) { (k, t) ->
-            fun of(each: Temporal) = "$k = '${each.function}'"
-            val wall = "CASE WHEN ${of(Temporal.DATE)} THEN $t || 'T00:00:00' WHEN ${of(Temporal.DATE_TIME)} THEN ${sql.unzonedText(t)} ELSE $t END"
-            val offset = if (to.zoned) "CASE WHEN ${of(Temporal.DATE_TIME)} THEN ${offset(t)} ELSE 'Z' END" else null
-            val cut = shared(listOf(toMicros(wall))) { (w) ->
-                val clock = sql.truncate(unit, sql.local(w, Temporal.LOCAL_DATE_TIME))!!
-                if (overrides == null || (overrides.fields.isEmpty() && overrides.timezone == null)) written(format(clock, to, offset))
-                else shared(listOf(clock)) { (c) -> overridden(c, unit, to, overrides, overrides.timezone ?: offset) }.let { if ("nanosecond" in overrides.fields) it else written(it) }
-            }
-            val rest = byTag(k, t, Temporal.instants - dated) { each, tt -> others(each, tt) }
-            "CASE WHEN $k IN (${dated.joinToString(", ") { "'${it.function}'" }}) THEN $cut ELSE $rest END"
-        }
     }
 
     /**
@@ -1413,7 +1341,8 @@ class Temporals(
                         "WHEN $kind IN (${kinds.joinToString(", ") { "'${it.function}'" }}) THEN $sql"
                     }} END"
                 }
-            fun read(kind: String, text: String, otherKind: String) = if (sql.readsSidesOnce) {
+            // Read once only where the compiler binds the text to a name ([binding]): written out at each read, it would be again.
+            fun read(kind: String, text: String, otherKind: String) = if (sql.readsSidesOnce && binding()) {
                 Side(sql.utc(cut(byTag(kind, text) { k, t -> other(otherKind) { o -> sideText(t, k, o) } }), Temporal.DATE_TIME), byTag(kind, text) { _, t -> pastOf(t) })
             } else sides { of -> byTag(kind, text) { k, t -> other(otherKind) { o -> of(side(t, k, o)) } } }
             val a = read(fk, fromText, tk)

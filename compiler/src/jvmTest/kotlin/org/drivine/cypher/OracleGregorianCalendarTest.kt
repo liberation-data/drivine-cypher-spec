@@ -476,17 +476,14 @@ class OracleGregorianCalendarTest {
 
     @Test
     fun `a stored moment from 1600 on moved later takes a branch that reads it as it is`() {
-        // The branch of a moment's text of a year from 1600 on (the tag's test of its year) reads its wall clock as it is, through no
-        // era function, and adds the duration as it is; any other text, and a date, takes the moved one, which is written still. A
-        // date, a local moment and a moment are read as one wall clock, so the statement holds one such branch, not one a kind (#870).
-        val branch = "27, 1), 'x') NOT BETWEEN '0' AND '9' THEN"
+        // The branch of a text of a year from 1600 on ([adPattern]) reads it as it is, and adds the duration as it is; any other
+        // text takes the moved one, which is written still.
+        val stored = "JSON_VALUE(n1.props, '\$.t.v')"
         val later = oracle("MATCH (n:E) RETURN toString(n.t + duration('P1D'))")
-        assertEquals(1, Regex(Regex.escape(branch)).findAll(later).count(), later)
-        val plain = later.substringAfter(branch).substringBefore(" ELSE (SELECT")
-        assertTrue("' RETURNING TIMESTAMP) + (NUMTODSINTERVAL(" in plain && "g_era(" !in plain && "146097" !in plain, plain)
-        assertTrue("146097" in later && "g_era(" in later, later)
+        assertTrue("(JSON_VALUE(JSON_SCALAR(REGEXP_REPLACE($stored, '(Z|[+-][0-9]{2}:?[0-9]{2})\$', '')), '\$' RETURNING TIMESTAMP) + (NUMTODSINTERVAL(" in later, later)
+        assertTrue("146097" in later, later)
         // Taken earlier, it may be before 1600: no branch of its own, which would be the moved SQL again.
-        assertFalse(branch in oracle("MATCH (n:E) RETURN toString(n.t - duration('P1D'))"))
+        assertFalse("(JSON_VALUE(JSON_SCALAR(REGEXP_REPLACE($stored, " in oracle("MATCH (n:E) RETURN toString(n.t - duration('P1D'))"))
     }
 
     @Test
