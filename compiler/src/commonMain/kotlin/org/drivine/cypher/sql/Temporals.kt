@@ -1379,7 +1379,7 @@ class Temporals(
             kind == Temporal.DATE -> "$text || 'T00:00:00'"
             else -> text
         }
-        return if (zoned) moment else "${sql.unzonedText(moment)} || 'Z'"
+        return if (zoned) moment else "${sql.unzoned(moment)} || 'Z'"
     }
 
     /** [side] of a `CASE` of sides, one a pair of kinds: its timestamps in one `CASE`, and its nanoseconds past them in another. */

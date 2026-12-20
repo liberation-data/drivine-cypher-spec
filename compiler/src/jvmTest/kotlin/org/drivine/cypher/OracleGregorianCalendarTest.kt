@@ -425,10 +425,25 @@ class OracleGregorianCalendarTest {
             "MATCH (n:CyTemporal) RETURN toString(n.d + duration({days: 1}))" to "MATCH (n:CyTemporal) RETURN toString(n.d + duration('P1D'))",
             "MATCH (n:CyTemporal) RETURN toString(n.at - duration({hours: -2, minutes: 30}))" to "MATCH (n:CyTemporal) RETURN toString(n.at - duration('PT-1H-30M'))",
             "RETURN toString(localdatetime('2024-03-15T10:00:00') + duration({months: 1, days: 2}))" to "RETURN toString(localdatetime('2024-03-15T10:00:00') + duration('P1M2D'))",
+            // Fields of either sign, none, weeks, a field written null beside one that isn't, and a length near a Long's.
+            "RETURN toString(duration({weeks: 1, days: -1}))" to "RETURN toString(duration('P6D'))",
+            "RETURN toString(duration({months: -14}))" to "RETURN toString(duration('P-1Y-2M'))",
+            "RETURN toString(duration({days: 0}))" to "RETURN toString(duration('PT0S'))",
+            "RETURN toString(duration({years: null, hours: 1}))" to "RETURN toString(duration('PT1H'))",
+            "RETURN toString(duration({seconds: 9223372036854775807}))" to "RETURN toString(duration('PT9223372036854775807S'))",
         )) assertEquals(oracle(text, eraStored), oracle(map, eraStored), map)
         assertTrue(native(oracle("RETURN toString(localdatetime('2024-03-15T10:00:00') + duration({minutes: 5}))")))
         // A map with a float, or a field worked out, is worked out as the statement runs.
         assertFalse(native(oracle("UNWIND [5] AS m RETURN toString(localdatetime('2024-03-15T10:00:00') + duration({minutes: m}))")))
+    }
+
+    @Test
+    fun `a duration map of no years nor months adds no months, where its fields are worked out`() {
+        // Its months are none whatever the fields are (#870); a map that names years or months, null or not, adds them.
+        val addsMonths = "* 12 + EXTRACT(MONTH FROM"
+        fun added(map: String) = oracle("UNWIND [5] AS m RETURN toString(localdatetime('2024-03-15T10:00:00') + duration($map))")
+        for (map in listOf("{minutes: m}", "{weeks: m, days: m, seconds: m}")) assertFalse(addsMonths in added(map), map)
+        for (map in listOf("{months: m}", "{years: m, minutes: m}", "{months: null, minutes: m}")) assertTrue(addsMonths in added(map), map)
     }
 
     @Test
@@ -438,6 +453,8 @@ class OracleGregorianCalendarTest {
         // A year laid over it, or a day of the week that may move it before 1600, is moved by its cycles.
         assertFalse(native(oracle("RETURN datetime.truncate('second', datetime('2017-10-11T12:31:14+01:00'), {year: 1500}).hour")))
         assertFalse(native(oracle("RETURN toString(date.truncate('week', date('1600-01-01'), {dayOfWeek: 1}))")))
+        // A millennium, a century or a decade of a value from 1600 on may be before it: its fields are laid over a moved value.
+        for (unit in listOf("millennium", "century", "decade")) assertFalse(native(oracle("RETURN datetime.truncate('$unit', datetime('1650-10-11T12:31:14Z'), {hour: 3}).hour")), unit)
     }
 
     @Test

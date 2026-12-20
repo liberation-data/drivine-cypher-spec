@@ -72,7 +72,7 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     open fun sameYear(timestamp: String, text: String): String = text
 
     /**
-     * Whether `duration.between` of two values whose kinds only the store knows reads each as one text first, of its kind and
+     * Whether `duration.between` of a value whose kind only the store knows reads each side as one text first, of its kind and
      * the other's, and that text as one timestamp: so a store whose read of a timestamp is long reads it once a side, not
      * once for each pair of kinds (see Oracle's). Elsewhere each pair's side is read as a timestamp of its own.
      */
@@ -418,11 +418,8 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     /** The text [text] with every match of [pattern], a SQL text, replaced by [replacement]. */
     open fun replace(text: String, pattern: String, replacement: String) = "REGEXP_REPLACE($text, $pattern, $replacement)"
 
-    /** [text], a temporal value's text, with no offset nor zone: as [unzoned]. */
-    fun unzonedText(text: String) = unzoned(text)
-
     /** The zoned text [text] without the offset it ends with. */
-    protected fun unzoned(text: String) = replace(text, "'${regex(Temporal.OFFSET)}'", "''")
+    fun unzoned(text: String) = replace(text, "'${regex(Temporal.OFFSET)}'", "''")
 
     companion object {
         /** 2^63, the double Java compares a double with where it is given `Long.MAX_VALUE`: a double past it, or below its negative, passes a Long. */
