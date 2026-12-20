@@ -453,6 +453,11 @@ class OracleGregorianCalendarTest {
         // A year laid over it, or a day of the week that may move it before 1600, is moved by its cycles.
         assertFalse(native(oracle("RETURN datetime.truncate('second', datetime('2017-10-11T12:31:14+01:00'), {year: 1500}).hour")))
         assertFalse(native(oracle("RETURN toString(date.truncate('week', date('1600-01-01'), {dayOfWeek: 1}))")))
+        // So is the text laid over a value before 1600, cut by a unit that keeps its year: read in its year of the cycle.
+        for (unit in listOf("year", "day", "second")) {
+            assertTrue("TO_CHAR(2000 + MOD(" in oracle("RETURN datetime.truncate('$unit', datetime('1500-10-11T12:31:14Z'), {hour: 3}).hour"), unit)
+            assertFalse("TO_CHAR(2000 + MOD(" in oracle("RETURN datetime.truncate('$unit', datetime('2017-10-11T12:31:14Z'), {hour: 3}).hour"), unit)
+        }
         // So is one laid over a week's or a week-based year's cut, which may be of the year before: nested, each would be a year
         // earlier, and read as it is, one before 1582 would be read in Oracle's Julian calendar. A day's is of the value's year.
         fun twice(unit: String) = "RETURN toString(datetime.truncate('second', datetime.truncate('$unit', datetime('1600-01-01T00:00Z'), {month: 1, day: 1}), {hour: 2}))"
@@ -464,6 +469,11 @@ class OracleGregorianCalendarTest {
             val stored = oracle("MATCH (n:CyTemporal) RETURN toString(datetime.truncate('day', datetime('2020-05-05T10:00Z'), {$field: n.f}))")
             assertTrue("g_era(" in stored, field)
             assertTrue(native(oracle("RETURN toString(datetime.truncate('day', datetime('2020-05-05T10:00Z'), {$field: 5}))")), field)
+        }
+        // A microsecond or a nanosecond the statement writes added to the fraction a cut to the millisecond or the microsecond
+        // keeps is tested against what it is added to, so is of six digits too.
+        for ((unit, field) in listOf("millisecond" to "microsecond", "millisecond" to "nanosecond", "microsecond" to "nanosecond")) {
+            assertTrue(native(oracle("RETURN toString(datetime.truncate('$unit', datetime('2020-05-05T10:00:00.123456Z'), {$field: 999}))")), "$unit $field")
         }
         // Any other field the store gives is read alike either way, as the era function tests it for nothing, and so as it is.
         for (field in listOf("month", "day", "hour", "minute", "second")) {
