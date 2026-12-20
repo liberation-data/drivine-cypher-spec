@@ -10525,7 +10525,8 @@ abstract class SqlCypherCompiler(
                 if (fields.isEmpty()) throw CompilerException("${function.name}() takes a map of at least one field, as in Neo4j, not {}.")
                 if (kind == Temporal.DURATION) {
                     durationPastRange(function, written)?.let { throw CompilerException(it) }
-                    return of(durationOfMap(function, written, fields))
+                    writtenDuration(written)?.let { return taggedLiteral(kind, it) }
+                    return of(temporals.ofMap(durationOfMap(function, written, fields), fields.keys))
                 }
                 // A field that is null is given as its least, as Neo4j gives it: the year 0, the first month or day, and no time (#534).
                 val numbers = written.entries.filter { it.first != "timezone" }.associate { (key, value) ->
@@ -10658,6 +10659,24 @@ abstract class SqlCypherCompiler(
 
         /** A value written in the statement as a message quotes it: a text in quotes, else as Java writes it. */
         private fun writtenText(value: Any?) = if (value is String) "'$value'" else org.drivine.cypher.text.JavaText.of(value)
+
+        /**
+         * The canonical text of the duration the map [written] makes, where each of its fields is a whole number the statement
+         * writes, or null, which is left out as Neo4j leaves it: so it is a duration the statement writes, as `duration('PT5M')`
+         * is, whose sign and months the store's arithmetic reads as it compiles. Worked out as the statement ran, Oracle's moved
+         * a moment from 1600 on by its 400-year cycles, as it may have been before 1600, and added its months, as they may not
+         * have been 0 (#870). Null where a field is a float, which the SQL works out in doubles as Neo4j does, or is worked out.
+         */
+        private fun writtenDuration(written: Expression.MapLiteral): String? {
+            fun whole(e: Expression): com.ionspin.kotlin.bignum.decimal.BigDecimal? = when {
+                e is Expression.Literal && (e.value is Long || e.value is Int) -> com.ionspin.kotlin.bignum.decimal.BigDecimal.parseString(e.value.toString())
+                e is Expression.Unary && e.operator == Expression.Unary.Operator.NEGATE -> whole(e.operand)?.negate()
+                else -> null
+            }
+            val fields = written.entries.filter { it.second != Expression.Literal(null) }
+            if (fields.isEmpty()) return null
+            return Temporals.durationOfFields(fields.associate { (key, value) -> key to (whole(value) ?: return null) })
+        }
 
         /**
          * Why the duration the map [written], the argument of [function], makes is refused, where each of its fields is a number
@@ -12797,6 +12816,12 @@ abstract class SqlCypherCompiler(
                     val (a, b) = v(from, fromKind) to v(to, toKind)
                     val between = when {
                         fromKind != null && toKind != null -> temporals.between(a, b, fromKind, unit, toKind)
+                        // Where the store reads a side once ([TemporalSql.readsSidesOnce]), the kind the statement knows is the tag of its side,
+                        // so the duration is worked out once, not once for each kind the other may be (#870).
+                        fromKind != null && temporalSql.readsSidesOnce ->
+                            shared(comparable(inFlight(to))) { (y) -> temporals.betweenTags("'${fromKind.function}'", a, tagKind(y), tagText(y), unit) }
+                        toKind != null && temporalSql.readsSidesOnce ->
+                            shared(comparable(inFlight(from))) { (x) -> temporals.betweenTags(tagKind(x), tagText(x), "'${toKind.function}'", b, unit) }
                         fromKind != null -> shared(comparable(inFlight(to))) { (y) -> temporals.byTag(tagKind(y), tagText(y)) { k, t -> temporals.between(a, t, fromKind, unit, k) } }
                         toKind != null -> shared(comparable(inFlight(from))) { (x) -> temporals.byTag(tagKind(x), tagText(x)) { k, t -> temporals.between(t, b, k, unit, toKind) } }
                         else -> shared(comparable(inFlight(to))) { (y) -> shared(comparable(inFlight(from))) { (x) -> temporals.betweenTags(tagKind(x), tagText(x), tagKind(y), tagText(y), unit) } }

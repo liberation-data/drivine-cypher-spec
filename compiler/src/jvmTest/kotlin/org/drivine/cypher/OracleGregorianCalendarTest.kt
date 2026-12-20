@@ -2,10 +2,14 @@ package org.drivine.cypher
 
 import org.drivine.cypher.spec.CypherSpec
 import org.drivine.cypher.sql.OracleCypherCompiler
+import org.drivine.cypher.sql.OracleTemporalSql
 import org.drivine.cypher.sql.OracleTemporalSql.Companion.CYCLE
 import org.drivine.cypher.sql.OracleTemporalSql.Companion.CYCLES_BELOW
 import org.drivine.cypher.sql.OracleTemporalSql.Companion.YEARS_BELOW
+import org.drivine.cypher.sql.PostgresCypherCompiler
+import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.drivine.cypher.sql.TemporalArithmeticFunction
+import org.drivine.cypher.sql.Temporals
 import org.junit.jupiter.api.Test
 import java.time.LocalDate
 import java.time.temporal.IsoFields
@@ -386,7 +390,8 @@ class OracleGregorianCalendarTest {
         "RETURN [toString(datetime.truncate('day', datetime('1500-06-15T10:30:45.123456Z'))), toString(datetime.truncate('minute', datetime('1500-06-15T10:30:45.123456Z'))), " +
             "toString(datetime.truncate('second', datetime('1500-06-15T10:30:45.123456Z'))), toString(datetime.truncate('millisecond', datetime('1500-06-15T10:30:45.123456Z')))]",
         "RETURN [datetime('1500-06-15T10:00Z').epochMillis, datetime('0001-01-01T00:00Z').epochSeconds]",
-        "CREATE (n:CyTemporal {d: date('1500-06-15')}) RETURN [n.d.dayOfWeek, n.d.week, n.d.ordinalDay, toString(n.d + duration({days: 1})), n.d.year]",
+        // Days a parameter gives, worked out as the statement runs: a map of whole numbers it writes is a duration it writes (#870).
+        "CREATE (n:CyTemporal {d: date('1500-06-15')}) RETURN [n.d.dayOfWeek, n.d.week, n.d.ordinalDay, toString(n.d + duration({days: \$n})), n.d.year]",
         "MATCH (n:CyTemporal) RETURN [n.d.dayOfWeek, n.d.week, n.d.weekYear, n.d.ordinalDay, n.d.dayOfQuarter, toString(n.d + duration({months: 1})), toString(date.truncate('quarter', n.d))]",
         "RETURN [date(\$d).week, toString(date(\$d) + duration({months: -1})), toString(localdatetime(\$l) - duration({days: 100}))]",
     )
@@ -394,7 +399,7 @@ class OracleGregorianCalendarTest {
     @Test
     fun `Oracle's calendar is read only of a timestamp moved into 2000 to 2399, or of a value from 1600 on`() {
         for (eraStored in listOf(true, false)) for (cypher in statements) {
-            val sql = oracle(cypher, eraStored, mapOf("d" to "1500-06-15", "l" to "1500-06-15T10:00"))
+            val sql = oracle(cypher, eraStored, mapOf("d" to "1500-06-15", "l" to "1500-06-15T10:00", "n" to 1))
             // Months are added by numbers, not by Oracle's calendar, and no date is written of Oracle's year BC.
             for (julian in listOf("ADD_MONTHS(", "LAST_DAY(", "'IW') + 1)", "_era_date(", "LTRIM(TO_CHAR(")) assertFalse(julian in sql, "$julian in $cypher: $sql")
             // The days of an interval, the time between two timestamps, are no date's: read beside its hours, which no moved date is.
@@ -411,6 +416,111 @@ class OracleGregorianCalendarTest {
 
     /** Whether [sql] works out no timestamp moved into the cycle, nor a year's place in it. */
     private fun native(sql: String) = "146097" !in sql && "2000 + MOD(" !in sql
+
+    @Test
+    fun `a duration map of whole numbers the statement writes is the duration it writes, beside a stored value or a written one`() {
+        // Worked out as it compiles (#870): a stored value takes the branch of one from 1600 on, read as it is, and a text from
+        // 1600 on is read and added to as it is, as `duration('P1D')` is, where the map's was moved by the 400-year cycles.
+        for (eraStored in listOf(true, false)) for ((map, text) in listOf(
+            "MATCH (n:CyTemporal) RETURN toString(n.d + duration({days: 1}))" to "MATCH (n:CyTemporal) RETURN toString(n.d + duration('P1D'))",
+            "MATCH (n:CyTemporal) RETURN toString(n.at - duration({hours: -2, minutes: 30}))" to "MATCH (n:CyTemporal) RETURN toString(n.at - duration('PT-1H-30M'))",
+            "RETURN toString(localdatetime('2024-03-15T10:00:00') + duration({months: 1, days: 2}))" to "RETURN toString(localdatetime('2024-03-15T10:00:00') + duration('P1M2D'))",
+            // Fields of either sign, none, weeks, a field written null beside one that isn't, and a length near a Long's.
+            "RETURN toString(duration({weeks: 1, days: -1}))" to "RETURN toString(duration('P6D'))",
+            "RETURN toString(duration({months: -14}))" to "RETURN toString(duration('P-1Y-2M'))",
+            "RETURN toString(duration({days: 0}))" to "RETURN toString(duration('PT0S'))",
+            "RETURN toString(duration({years: null, hours: 1}))" to "RETURN toString(duration('PT1H'))",
+            "RETURN toString(duration({seconds: 9223372036854775807}))" to "RETURN toString(duration('PT9223372036854775807S'))",
+        )) assertEquals(oracle(text, eraStored), oracle(map, eraStored), map)
+        assertTrue(native(oracle("RETURN toString(localdatetime('2024-03-15T10:00:00') + duration({minutes: 5}))")))
+        // A map with a float, or a field worked out, is worked out as the statement runs.
+        assertFalse(native(oracle("UNWIND [5] AS m RETURN toString(localdatetime('2024-03-15T10:00:00') + duration({minutes: m}))")))
+    }
+
+    @Test
+    fun `a duration map of no years nor months adds no months, where its fields are worked out`() {
+        // Its months are none whatever the fields are (#870); a map that names years or months, null or not, adds them.
+        val addsMonths = "* 12 + EXTRACT(MONTH FROM"
+        fun added(map: String) = oracle("UNWIND [5] AS m RETURN toString(localdatetime('2024-03-15T10:00:00') + duration($map))")
+        for (map in listOf("{minutes: m}", "{weeks: m, days: m, seconds: m}")) assertFalse(addsMonths in added(map), map)
+        for (map in listOf("{months: m}", "{years: m, minutes: m}", "{months: null, minutes: m}")) assertTrue(addsMonths in added(map), map)
+    }
+
+    @Test
+    fun `a truncation that lays fields other than the year over a value from 1600 on is read as it is, four deep`() {
+        val four = "RETURN " + "datetime.truncate('second', ".repeat(4) + "datetime('2017-10-11T12:31:14+01:00')" + ", {hour: 3})".repeat(4) + ".hour"
+        for (eraStored in listOf(true, false)) assertTrue(native(oracle(four, eraStored)), "$eraStored")
+        // A year laid over it, or a day of the week that may move it before 1600, is moved by its cycles.
+        assertFalse(native(oracle("RETURN datetime.truncate('second', datetime('2017-10-11T12:31:14+01:00'), {year: 1500}).hour")))
+        assertFalse(native(oracle("RETURN toString(date.truncate('week', date('1600-01-01'), {dayOfWeek: 1}))")))
+        // So is the text laid over a value before 1600, cut by a unit that keeps its year: read in its year of the cycle.
+        for (unit in listOf("year", "day", "second")) {
+            assertTrue("TO_CHAR(2000 + MOD(" in oracle("RETURN datetime.truncate('$unit', datetime('1500-10-11T12:31:14Z'), {hour: 3}).hour"), unit)
+            assertFalse("TO_CHAR(2000 + MOD(" in oracle("RETURN datetime.truncate('$unit', datetime('2017-10-11T12:31:14Z'), {hour: 3}).hour"), unit)
+        }
+        // So is one laid over a week's or a week-based year's cut, which may be of the year before: nested, each would be a year
+        // earlier, and read as it is, one before 1582 would be read in Oracle's Julian calendar. A day's is of the value's year.
+        fun twice(unit: String) = "RETURN toString(datetime.truncate('second', datetime.truncate('$unit', datetime('1600-01-01T00:00Z'), {month: 1, day: 1}), {hour: 2}))"
+        for (unit in listOf("week", "weekYear")) assertFalse(native(oracle(twice(unit))), unit)
+        assertTrue(native(oracle(twice("day"))))
+        // A millisecond or a microsecond the store gives may run past six digits: the text is read through the era function,
+        // which refuses it, where read as it is the digits past the microsecond were dropped. One the statement writes is tested.
+        for (field in listOf("millisecond", "microsecond", "nanosecond")) {
+            val stored = oracle("MATCH (n:CyTemporal) RETURN toString(datetime.truncate('day', datetime('2020-05-05T10:00Z'), {$field: n.f}))")
+            assertTrue("g_era(" in stored, field)
+            assertTrue(native(oracle("RETURN toString(datetime.truncate('day', datetime('2020-05-05T10:00Z'), {$field: 5}))")), field)
+        }
+        // A microsecond or a nanosecond the statement writes added to the fraction a cut to the millisecond or the microsecond
+        // keeps is tested against what it is added to, so is of six digits too.
+        for ((unit, field) in listOf("millisecond" to "microsecond", "millisecond" to "nanosecond", "microsecond" to "nanosecond")) {
+            assertTrue(native(oracle("RETURN toString(datetime.truncate('$unit', datetime('2020-05-05T10:00:00.123456Z'), {$field: 999}))")), "$unit $field")
+        }
+        // Any other field the store gives is read alike either way, as the era function tests it for nothing, and so as it is.
+        for (field in listOf("month", "day", "hour", "minute", "second")) {
+            assertTrue(native(oracle("MATCH (n:CyTemporal) RETURN toString(datetime.truncate('day', datetime('2020-05-05T10:00Z'), {$field: n.f}))")), field)
+        }
+        // Each unit that cuts a value to a moment of its own year is read as it is, a week's or a decade's or longer one's not.
+        for (unit in listOf("year", "quarter", "month", "day", "hour", "minute", "second", "millisecond", "microsecond")) {
+            assertTrue(native(oracle("RETURN toString(datetime.truncate('$unit', datetime('2020-05-05T10:00:00.123456Z'), {hour: 3}))")), unit)
+        }
+        // A millennium, a century or a decade of a value from 1600 on may be before it: its fields are laid over a moved value.
+        for (unit in listOf("millennium", "century", "decade")) assertFalse(native(oracle("RETURN datetime.truncate('$unit', datetime('1650-10-11T12:31:14Z'), {hour: 3}).hour")), unit)
+    }
+
+    @Test
+    fun `duration between a value whose kind only the store knows and another reads each side through the era function once`() {
+        // Read as one text a side, of its kind and the other's (#870): read for each pair of kinds, a stored side was read
+        // through the era function 15 times, and Oracle took minutes to plan it. A side whose kind the statement knows is
+        // read so too, beside a stored one.
+        for (function in listOf("between", "inMonths", "inDays", "inSeconds")) for ((from, to) in listOf(
+            "n.from" to "n.to", "date('2024-01-01')" to "n.to", "n.from" to "localtime('10:00')", "datetime('1500-01-01T00:00Z')" to "n.to",
+        )) {
+            val cypher = "MATCH (n:CyTemporal) RETURN duration.$function($from, $to)"
+            val sql = oracle(cypher)
+            assertTrue(Regex("g_era\\(").findAll(sql).count() <= 2, "$cypher: $sql")
+            assertTrue(dateAsMoment in sql, "$cypher: $sql")
+            // Postgres and SQLite read each pair's side as a timestamp of its own, as before.
+            for (store in listOf(PostgresCypherCompiler("g"), SqliteCypherCompiler("g"))) assertFalse(dateAsMoment in store.compile(cypher, emptyMap()).sql, "$cypher on $store")
+        }
+    }
+
+    @Test
+    fun `a side of duration between is read once only where the compiler binds it`() {
+        // Written out at each read, a side read once would be written again wherever the duration reads it: so each pair's
+        // side is read as a timestamp of its own there.
+        // Each value shared is bound to a name of its own, and kept, so the SQL stays short (written out, it ran the JVM out of
+        // memory): whether a side is read once is the flag's alone.
+        fun between(binding: Boolean): String {
+            val values = mutableListOf<String>()
+            val bound: (List<String>, (List<String>) -> String) -> String = { texts, body -> values += texts; body(texts.indices.map { "b${values.size}_$it" }) }
+            return Temporals(OracleTemporalSql(bound, { false }, "g"), bound) { binding }.betweenTags("k1", "t1", "k2", "t2") + values.joinToString(" ")
+        }
+        assertTrue(dateAsMoment in between(binding = true))
+        assertFalse(dateAsMoment in between(binding = false))
+    }
+
+    /** How a date's text is read as a moment where a side of `duration.between` is read as one text (`Temporals.sideText`). */
+    private val dateAsMoment = " || 'T00:00:00'"
 
     @Test
     fun `the clock, and a duration the statement writes taken off it within 400 years, are read and moved as they are`() {

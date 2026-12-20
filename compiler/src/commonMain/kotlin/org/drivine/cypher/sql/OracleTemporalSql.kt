@@ -55,6 +55,12 @@ class OracleTemporalSql(
      */
     override fun movesKnownAd(sign: Int) = sign > 0
 
+    /**
+     * A timestamp of a text that may be before 1600 is read through the era function and moved by its 400-year cycles, so a
+     * side of `duration.between` read for each pair of kinds took Oracle minutes to plan (#870): read once a side here.
+     */
+    override val readsSidesOnce = true
+
     /** Oracle holds no date before 4712 BC, as its timestamp is read. */
     override val firstYear = -4711
 
@@ -172,6 +178,15 @@ class OracleTemporalSql(
      * `datetime() - duration('P7D')` reads the clock's text back as it is ([gregorian]).
      */
     override fun textOf(timestamp: String, text: String): String = if (from1600(timestamp)) noted(text, daysPast1600(timestamp) - 1) else text
+
+    /**
+     * A text of a timestamp from 1600 on's fields in its own year, of six fraction digits at most, is of a year from 1600 on too,
+     * but of no day past 1600-01-01 that is known: so a truncation that lays fields over a value from 1600 on, where they hold
+     * so (no year given, a unit of the value's own year, each fraction field written: [Temporals]' `overridden`), is read back
+     * as it is, and a truncation of it too, where each was moved by its 400-year cycles, and Oracle took minutes to plan four
+     * such deep (#870).
+     */
+    override fun sameYear(timestamp: String, text: String): String = if (from1600(timestamp)) noted(text) else text
 
     /** A subquery that gives a value from 1600 on, a timestamp or its text, gives one as many days past 1600-01-01. */
     override fun subquery(value: String, subquery: String): String = if (known1600(value)) noted(subquery, daysPast1600(value)) else subquery

@@ -65,6 +65,19 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     /** The text [text] the compiler writes of the timestamp [timestamp]: as it is, where the store reads every text alike (see Oracle's). */
     open fun textOf(timestamp: String, text: String): String = text
 
+    /**
+     * The text [text] the compiler writes of fields of the timestamp [timestamp] in its own year, whatever its month, day and time of
+     * day, and of six fraction digits at most: as it is, where the store reads every text alike (see Oracle's).
+     */
+    open fun sameYear(timestamp: String, text: String): String = text
+
+    /**
+     * Whether `duration.between` of a value whose kind only the store knows reads each side as one text first, of its kind and
+     * the other's, and that text as one timestamp: so a store whose read of a timestamp is long reads it once a side, not
+     * once for each pair of kinds (see Oracle's). Elsewhere each pair's side is read as a timestamp of its own.
+     */
+    open val readsSidesOnce: Boolean = false
+
     /** The subquery [subquery], which gives [value] of the names it binds: as it is (see Oracle's). */
     open fun subquery(value: String, subquery: String): String = subquery
 
@@ -406,7 +419,7 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     open fun replace(text: String, pattern: String, replacement: String) = "REGEXP_REPLACE($text, $pattern, $replacement)"
 
     /** The zoned text [text] without the offset it ends with. */
-    protected fun unzoned(text: String) = replace(text, "'${regex(Temporal.OFFSET)}'", "''")
+    fun unzoned(text: String) = replace(text, "'${regex(Temporal.OFFSET)}'", "''")
 
     companion object {
         /** 2^63, the double Java compares a double with where it is given `Long.MAX_VALUE`: a double past it, or below its negative, passes a Long. */
