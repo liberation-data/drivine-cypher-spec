@@ -81,12 +81,12 @@ class OracleTemporalSql(
      * and [read] as it is. Where the store keeps the era function, the text is read through it first, which refuses a
      * nanosecond past the microsecond (drivine4j#421).
      */
-    private fun gregorian(text: String, read: (String) -> String): String {
+    private fun gregorian(text: String, lastYearMoved: Boolean = false, read: (String) -> String): String {
         if (readsAd(text) || known1600(text)) return noted(read(text), daysPast1600(text))
         // A text the statement writes is moved as it compiles. Its fraction was tested then too (`Temporals.held`).
         LITERAL_YEAR.matchEntire(text)?.let { literal ->
             val year = literal.groupValues[1].toLong()
-            if (year in 1600..9999) return read(text).also { readFrom1600 += it }
+            if (year in 1600..9999 && !(lastYearMoved && year == 9999L)) return read(text).also { readFrom1600 += it }
             val cycles = (year + YEARS_BELOW).floorDiv(400) - CYCLES_BELOW
             val stand = read("'${year - 400 * cycles}${literal.groupValues[2]}'")
             return moved { body -> body(stand, "$cycles") }
@@ -302,9 +302,11 @@ class OracleTemporalSql(
      * The text's moment read at the offset by Oracle's own `AT TIME ZONE`, in the year of its place in the 400-year cycle as [utc]
      * reads it: moving the moment at UTC by the seconds would move a timestamp Oracle can't tell is from 1600 on by its cycles,
      * which took Oracle minutes more to plan a stored value's `duration.between` (#876, as #870). `Z` is no offset Oracle reads.
+     * A moment the statement writes in 9999 is read in its cycle's year too: at an offset east of it, its wall clock may be of
+     * 10000, which Oracle's timestamp holds none of, and gave years of nothing (`P22767YT14H` for fourteen hours).
      */
     override fun atOffset(text: String, offset: String, offsetSeconds: String) =
-        gregorian(text) { t -> "CAST(${iso(t, "TIMESTAMP WITH TIME ZONE")} AT TIME ZONE REPLACE($offset, 'Z', '+00:00') AS TIMESTAMP)" }
+        gregorian(text, lastYearMoved = true) { t -> "CAST(${iso(t, "TIMESTAMP WITH TIME ZONE")} AT TIME ZONE REPLACE($offset, 'Z', '+00:00') AS TIMESTAMP)" }
 
     override fun utc(text: String, kind: Temporal) = when (kind) {
         Temporal.DATE_TIME -> gregorian(text) { t -> "CAST(SYS_EXTRACT_UTC(${iso(t, "TIMESTAMP WITH TIME ZONE")}) AS TIMESTAMP)" }
