@@ -412,6 +412,87 @@ cases:
             mixedDays: 1
             mixedHours: 12
 
+  - name: "Months between two datetimes, on the first one's clock"
+    description: "Between two datetimes, the months and days are counted on the first one's wall clock, the second moved to its offset, as Neo4j counts them (java.time's ZonedDateTime.until), not between the two moments at UTC, whose dates may be a day either side. So 1 April to 1 May at +02:00 is a month, though at UTC it is 31 March to 30 April (#876). The days and the seconds between them are the same either way."
+    steps:
+      - cypher: |
+          RETURN [toString(duration.between(datetime('2024-04-01T00:00:00+02:00'), datetime('2024-05-01T00:00:00+02:00'))),
+                  toString(duration.inMonths(datetime('2024-04-01T00:00:00+02:00'), datetime('2024-05-01T00:00:00+02:00'))),
+                  toString(duration.between(datetime('2024-05-31T23:30:00-02:00'), datetime('2024-06-30T23:30:00-02:00'))),
+                  toString(duration.inMonths(datetime('2024-05-31T23:30:00-02:00'), datetime('2024-06-30T23:30:00-02:00'))),
+                  toString(duration.between(datetime('2023-03-01T00:00:00+02:00'), datetime('2023-04-01T00:00:00+02:00'))),
+                  toString(duration.between(datetime('1000-03-01T00:00:00+02:00'), datetime('2024-03-15T10:00:00-05:00'))),
+                  toString(duration.between(datetime('2024-04-01T00:00:00+02:00'), datetime('2024-05-01T00:00:00-03:00'))),
+                  toString(duration.inMonths(datetime('2024-04-01T00:00:00+02:00'), datetime('2024-05-01T00:00:00-03:00'))),
+                  toString(duration.between(datetime('2024-05-01T00:00:00-03:00'), datetime('2024-04-01T00:00:00+02:00'))),
+                  toString(duration.inDays(datetime('2024-04-01T00:00:00+02:00'), datetime('2024-05-01T00:00:00+02:00'))),
+                  toString(duration.inSeconds(datetime('2024-04-01T00:00:00+02:00'), datetime('2024-05-01T00:00:00-03:00')))]
+        rows: [["P1M", "P1M", "P30D", "PT0S", "P1M", "P1024Y14DT17H", "P1MT5H", "P1M", "P-1MT-5H", "P30D", "PT725H"]]
+      - cypher: "CREATE (:CyTemporal {id: 'a', from: datetime('2024-04-01T00:00:00+02:00'), to: datetime('2024-05-01T00:00:00+02:00')}), (:CyTemporal {id: 'b', from: datetime('2024-05-31T23:30:00-02:00'), to: datetime('2024-06-30T23:30:00-02:00')}), (:CyTemporal {id: 'c', from: datetime('2024-04-01T00:00:00+02:00'), to: datetime('2024-05-01T00:00:00-03:00')}), (:CyTemporal {id: 'd', from: datetime('2024-04-01T00:00:00+02:00'), to: date('2024-05-01')})"
+      - cypher: "MATCH (n:CyTemporal) RETURN [n.id, toString(duration.between(n.from, n.to)), toString(duration.inMonths(n.from, n.to)), toString(duration.inDays(n.from, n.to))] ORDER BY n.id"
+        rows: [["a", "P1M", "P1M", "P30D"], ["b", "P30D", "PT0S", "P30D"], ["c", "P1MT5H", "P1M", "P30D"], ["d", "P1M", "P1M", "P30D"]]
+      - note: "At the ends of the years: at the end of 9999, a moment at an offset east of UTC is of 10000 on the first one's clock, and in year 1, one west of it is of 1 BC."
+        cypher: |
+          RETURN [toString(duration.between(datetime('9999-12-31T20:00:00+14:00'), datetime('9999-12-31T20:00:00Z'))),
+                  toString(duration.between(datetime('9999-11-30T20:00:00+14:00'), datetime('9999-12-31T20:00:00Z'))),
+                  toString(duration.between(datetime('1600-01-01T00:30:00-12:00'), datetime('1600-03-01T00:30:00-12:00'))),
+                  toString(duration.between(datetime('0001-01-01T10:00:00-12:00'), datetime('0001-01-01T00:00:00Z'))),
+                  toString(duration.between(datetime('0001-01-31T23:30:00-12:00'), datetime('0001-02-28T23:30:00-12:00'))),
+                  toString(duration.between(datetime('-0001-12-31T20:00:00+14:00'), datetime('0001-01-01T00:00:00Z')))]
+        rows: [["PT14H", "P1M1DT14H", "P2M", "PT-22H", "P28D", "P1YT18H"]]
+      - cypher: "CREATE (:CyTemporal {id: 'e', from: datetime('9999-12-31T20:00:00+14:00'), to: datetime('9999-12-31T20:00:00Z')}), (:CyTemporal {id: 'f', from: datetime('0001-01-01T10:00:00-12:00'), to: datetime('0001-01-01T00:00:00Z')})"
+      - cypher: "MATCH (n:CyTemporal) WHERE n.id IN ['e', 'f'] RETURN [n.id, toString(duration.between(n.from, n.to))] ORDER BY n.id"
+        rows: [["e", "PT14H"], ["f", "PT-22H"]]
+      - note: "And the days and seconds, which are the same on any clock and read at UTC: year 1 east of UTC is of 1 BC there, and 9999 west of it of 10000."
+        cypher: |
+          RETURN [toString(duration.inSeconds(datetime('0001-01-01T00:00:00+14:00'), datetime('0001-01-01T10:00:00Z'))),
+                  toString(duration.inDays(datetime('0001-01-01T00:00:00+14:00'), datetime('0001-01-01T10:00:00Z'))),
+                  toString(duration.between(datetime('0001-01-01T00:00:00+14:00'), datetime('0001-01-01T10:00:00Z'))),
+                  toString(duration.inSeconds(datetime('9999-12-31T20:00:00-12:00'), datetime('9999-12-31T23:00:00-12:00'))),
+                  toString(duration.inSeconds(datetime('9999-12-31T09:00:00Z'), datetime('9999-12-31T20:00:00-12:00')))]
+        rows: [["PT24H", "P1D", "P1D", "PT3H", "PT23H"]]
+      - note: "An offset past ±15:59, as Cypher's run to ±18:00: on the first one's clock too. Postgres holds no such offset (#896)."
+        only: [neo4j, oracle, sqlite]
+        cypher: |
+          RETURN [toString(duration.between(datetime('2024-04-01T00:00:00+16:00'), datetime('2024-05-01T00:00:00+16:00'))),
+                  toString(duration.between(datetime('2024-04-01T00:00:00-16:30'), datetime('2024-05-01T00:00:00Z'))),
+                  toString(duration.inMonths(datetime('2024-04-01T00:00:00+18:00'), datetime('2024-04-30T06:00:00Z'))),
+                  toString(duration.between(datetime('2024-03-31T23:00:00-18:00'), datetime('2024-05-01T00:00:00+02:00'))),
+                  toString(duration.between(datetime('9999-12-31T00:00:00+18:00'), datetime('9999-12-31T20:00:00Z')))]
+        rows: [["P1M", "P29DT7H30M", "P1M", "P29DT5H", "P1DT14H"]]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "CREATE (:CyTemporal {id: 'g', from: datetime('2024-04-01T00:00:00+16:00'), to: datetime('2024-05-01T00:00:00+16:00')}), (:CyTemporal {id: 'h', from: datetime('2024-03-31T23:00:00-18:00'), to: datetime('2024-05-01T00:00:00+02:00')})"
+      - only: [neo4j, oracle, sqlite]
+        cypher: "MATCH (n:CyTemporal) WHERE n.id IN ['g', 'h'] RETURN [n.id, toString(duration.between(n.from, n.to))] ORDER BY n.id"
+        rows: [["g", "P1M"], ["h", "P29DT5H"]]
+      - note: "A moment at ±18:00 by a 400-year cycle's ends, read a day past the cycle on the first one's clock."
+        only: [neo4j, oracle, sqlite]
+        cypher: |
+          RETURN [toString(duration.between(datetime('0399-11-30T12:00:00-18:00'), datetime('0400-01-01T05:00:00Z'))),
+                  toString(duration.between(datetime('0399-12-01T00:00:00+18:00'), datetime('0399-12-31T10:00:00Z')))]
+        rows: [["P1MT23H", "P1MT4H"]]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "CREATE (:CyTemporal {id: 'i', from: datetime('2399-11-30T12:00:00-18:00'), to: datetime('2400-01-01T05:00:00Z')}), (:CyTemporal {id: 'j', from: datetime('2399-12-01T00:00:00+18:00'), to: datetime('2399-12-31T10:00:00Z')})"
+      - only: [neo4j, oracle, sqlite]
+        cypher: "MATCH (n:CyTemporal) WHERE n.id IN ['i', 'j'] RETURN [n.id, toString(duration.between(n.from, n.to))] ORDER BY n.id"
+        rows: [["i", "P1MT23H"], ["j", "P1MT4H"]]
+
+  - name: "The duration between a time of day and a value with a date, in hours alone"
+    description: "Where one side is a time of day, the duration between them has no days, as it has no months: its time is all of the time between them, past a day too, as Neo4j gives it (#894). A time of day and a datetime of other offsets may be more than a day apart. inDays still counts the whole days in it."
+    steps:
+      - cypher: |
+          RETURN [toString(duration.between(time('00:30:00+02:00'), datetime('2024-05-01T23:00:00-03:00'))),
+                  toString(duration.between(datetime('2024-05-01T23:00:00-03:00'), time('00:30:00+02:00'))),
+                  toString(duration.inDays(time('00:30:00+02:00'), datetime('2024-05-01T23:00:00-03:00'))),
+                  toString(duration.inDays(datetime('2024-05-01T23:00:00-03:00'), time('00:30:00+02:00'))),
+                  toString(duration.inSeconds(time('00:30:00+02:00'), datetime('2024-05-01T23:00:00-03:00'))),
+                  toString(duration.between(localtime('23:00'), localdatetime('2024-05-01T01:00'))),
+                  toString(duration.between(date('2024-05-01'), time('10:00+02:00')))]
+        rows: [["PT27H30M", "PT-27H-30M", "P1D", "P-1D", "PT27H30M", "PT-22H", "PT10H"]]
+      - cypher: "CREATE (:CyTemporal {id: 'a', from: time('00:30:00+02:00'), to: datetime('2024-05-01T23:00:00-03:00')}), (:CyTemporal {id: 'b', from: datetime('2024-05-01T23:00:00-03:00'), to: time('00:30:00+02:00')})"
+      - cypher: "MATCH (n:CyTemporal) RETURN [n.id, toString(duration.between(n.from, n.to)), toString(duration.inDays(n.from, n.to))] ORDER BY n.id"
+        rows: [["a", "PT27H30M", "P1D"], ["b", "PT-27H-30M", "P-1D"]]
+
   - name: "Offset without a colon"
     description: "An offset written without a colon, like +0200, is read as the offset it is."
     steps:

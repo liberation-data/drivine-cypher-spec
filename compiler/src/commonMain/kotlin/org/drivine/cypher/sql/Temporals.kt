@@ -1322,18 +1322,37 @@ class Temporals(
      * `duration.between`: the duration from the text [from] of [kind] to the text [to] of [toKind], in whole months
      * as a calendar counts them, then days, then seconds; with [unit] `months`, `days` or `seconds`, in that alone.
      * Two zoned values are read as the moments they are; where either is local, both are read on their wall clocks.
+     * Of two datetimes, the months and days are counted on [from]'s wall clock, the other moved to its offset, as Neo4j
+     * counts them (java.time's `ZonedDateTime.until`): not between the two moments at UTC, whose dates may be a day either
+     * side of the wall clock's (drivine-cypher-spec#876).
      * Where one is a time of day and the other has a date, only their times of day are compared, as in Cypher: the one
-     * with a date is read as its time of day, of the other's kind, so a date is its midnight (drivine4j#418).
+     * with a date is read as its time of day, of the other's kind, so a date is its midnight (drivine4j#418). Where either is
+     * a time of day, the duration has neither months nor days, only its time (`PT27H30M`, #894).
      */
     fun between(from: String, to: String, kind: Temporal, unit: String? = null, toKind: Temporal = kind): String =
-        between(side(from, kind, toKind), side(to, toKind, kind), unit) { a, b -> if (kind in TIMES || toKind in TIMES) "0" else sql.monthsBetween(a, b) }
+        clockOf(from, unit).let { at ->
+            between(side(from, kind, toKind, at), side(to, toKind, kind, at), unit, undated = if (kind in TIMES || toKind in TIMES) UNDATED else null) { a, b ->
+                if (kind in TIMES || toKind in TIMES) "0" else sql.monthsBetween(a, b)
+            }
+        }
+
+    /**
+     * The offset of the text [from] of a datetime, on whose wall clock [between] counts the months and days of [unit] between two
+     * datetimes (#876): none for `days` or `seconds`, which are the same on any one clock, so their SQL reads no offset.
+     */
+    private fun clockOf(from: String, unit: String?): Clock? =
+        if (unit == "days" || unit == "seconds") null else Clock(zoneField(from, "offsetSeconds").sql)
+
+    /** The wall clock [between] reads two datetimes on: the seconds of the first one's offset, a SQL number. */
+    private class Clock(val seconds: String)
 
     /**
      * [between] of two tags' texts, [fromText] and [toText], where the statement knows neither's kind: each is read as
      * the kind its own tag names, [fromKind] and [toKind] (SQL texts), beside the kind the other's names, so a stored date
      * and a stored time of day are compared by their times of day, as in Cypher, and not both read as the first's kind
      * (drivine-cypher-spec#440). Each side is read in a `CASE` of its own kind and the other's, and the duration is
-     * worked out of the two once, its months none where either is a time of day: so the statement holds one duration's
+     * worked out of the two once, its months and days none where either is a time of day, and two datetimes counted on the
+     * first's wall clock, as [between] of known kinds counts them (#876, #894): so the statement holds one duration's
      * SQL, not one for each pair of kinds. Where the store reads a side once ([TemporalSql.readsSidesOnce]), a side whose kind
      * the statement knows is given here too, its kind a SQL literal (`'date'`), so the duration is worked out once (#870).
      */
@@ -1350,13 +1369,23 @@ class Temporals(
                     }} END"
                 }
             // Read once only where the compiler binds the text to a name ([binding]): written out at each read, it would be again.
+            // Two datetimes are counted on the first's wall clock, as [between] of known kinds counts them (#876): read so where
+            // both are datetimes, in the branch of each kind's, and where a side is read once, on a clock of no offset beside any other.
+            val at = clockOf(fromText, unit)
             fun read(kind: String, text: String, otherKind: String) = if (sql.readsSidesOnce && binding()) {
-                Side(sql.utc(cut(byTag(kind, text) { k, t -> other(otherKind) { o -> sideText(t, k, o) } }), Temporal.DATE_TIME), byTag(kind, text) { _, t -> pastOf(t) })
-            } else sides { of -> byTag(kind, text) { k, t -> other(otherKind) { o -> of(side(t, k, o)) } } }
+                val moment = cut(byTag(kind, text) { k, t -> other(otherKind) { o -> sideText(t, k, o) } })
+                val dateTimes = "$kind = '${Temporal.DATE_TIME.function}' AND $otherKind = '${Temporal.DATE_TIME.function}'"
+                Side(
+                    if (at == null) sql.utc(moment, Temporal.DATE_TIME)
+                    else sql.atOffset(moment, "CASE WHEN $dateTimes THEN ${at.seconds} ELSE 0 END"),
+                    byTag(kind, text) { _, t -> pastOf(t) },
+                )
+            } else sides { of -> byTag(kind, text) { k, t -> other(otherKind) { o -> of(side(t, k, o, at)) } } }
             val a = read(fk, fromText, tk)
             val b = read(tk, toText, fk)
             val times = TIMES.joinToString(", ") { "'${it.function}'" }
-            between(a, b, unit) { x, y -> "CASE WHEN $fk IN ($times) OR $tk IN ($times) THEN 0 ELSE ${sql.monthsBetween(x, y)} END" }
+            val undated = "$fk IN ($times) OR $tk IN ($times)"
+            between(a, b, unit, undated) { x, y -> "CASE WHEN $undated THEN 0 ELSE ${sql.monthsBetween(x, y)} END" }
         }
 
     /**
@@ -1368,14 +1397,21 @@ class Temporals(
 
     /**
      * The text [text] of [kind] as [between] reads it beside a value of [other]: where either is a time of day, a value with
-     * a date is read as its time of day, of the other's kind, so a date is its midnight (drivine4j#418); two zoned values
-     * are read as the moments they are, and otherwise each on its wall clock. A conversion keeps the fraction, so the
-     * nanoseconds past the microsecond are read off the text as it is.
+     * a date is read as its time of day, of the other's kind, so a date is its midnight (drivine4j#418); two datetimes are
+     * read on the wall clock [at] where it is given (#876), two zoned values otherwise as the moments they are, and otherwise
+     * each on its wall clock. A conversion keeps the fraction, so the nanoseconds past the microsecond are read off the text
+     * as it is.
      */
-    private fun side(text: String, kind: Temporal, other: Temporal): Side {
+    private fun side(text: String, kind: Temporal, other: Temporal, at: Clock? = null): Side {
         val (t, of) = if ((kind in TIMES || other in TIMES) && kind !in TIMES) convert(text, kind, other) to other else text to kind
         val micros = cut(t)
-        return Side(if (kind.zoned && other.zoned) sql.utc(micros, of) else sql.local(micros, of), pastOf(text))
+        val timestamp = when {
+            // Two datetimes, on the wall clock [at] of the first (#876).
+            at != null && kind == Temporal.DATE_TIME && other == Temporal.DATE_TIME -> sql.atOffset(micros, at.seconds)
+            kind.zoned && other.zoned -> sql.utc(micros, of)
+            else -> sql.local(micros, of)
+        }
+        return Side(timestamp, pastOf(text))
     }
 
     /**
@@ -1404,9 +1440,15 @@ class Temporals(
      * those of [from], exactly. The months are counted between [from]'s timestamp and [to]'s moved a microsecond toward
      * it where [to]'s time of day is earlier past the microsecond, as a calendar counts the months to a time of day that
      * comes earlier: a whole microsecond earlier is no nearer than that, and its date is the one it would be.
+     * Two datetimes' sides are read on the first's wall clock ([Clock]), so the months and days are counted on it (#876).
+     * Where [undated] holds, a SQL condition or [UNDATED] for always, one side is a time of day, and the duration has no days,
+     * as it has no months: its time is all of the time between them, past a day too, as Neo4j gives it (`PT27H30M`, not
+     * `P1DT3H30M`: #894).
      */
-    private fun between(from: Side, to: Side, unit: String?, months: (String, String) -> String): String =
+    private fun between(from: Side, to: Side, unit: String?, undated: String? = null, months: (String, String) -> String): String =
         shared(listOf(from.timestamp, to.timestamp, from.past, to.past)) { (a, b, pa, pb) ->
+            // The whole days of a duration between two values [days] counts, none where one is a time of day ([undated]).
+            fun days(days: String) = when (undated) { null -> days; UNDATED -> "0"; else -> "CASE WHEN $undated THEN 0 ELSE $days END" }
             fun micro(t: String, sign: String) = if (sql.exactTime) sql.addExactTime(t, "0", "0", "${sign}1000") else sql.addTime(t, "0", "${sign}0.000001")
             // Whether the timestamp [x] is later than [y]: SQLite's is a text, which sorts a year before 0 backwards
             // ('-0003-…' after '-0002-…'), so there it is the whole seconds from [x] to [y], floored, that are below 0.
@@ -1416,13 +1458,15 @@ class Temporals(
                 else sql.case { each -> "CASE WHEN ${later(b, a)} AND $pb < $pa THEN ${each(micro(b, "-"))} WHEN ${later(a, b)} AND $pb > $pa THEN ${each(micro(b, ""))} ELSE ${each(b)} END" }
             shared(listOf(months(a, end))) { (m) ->
                 val past = if (none) "0" else "($pb - $pa)"
-                if (sql.exactTime) exactBetween(a, b, m, past, unit) else {
+                if (sql.exactTime) exactBetween(a, b, m, past, unit, ::days) else {
                     fun seconds(x: String) = if (none) sql.secondsBetween(x, b) else "(${sql.secondsBetween(x, b)} + $past * 0.000000001)"
                     when (unit) {
                         "months" -> text(Parts(m, "0", "0"))
                         "days" -> text(Parts("0", sql.truncatedQuotient(seconds(a), "86400"), "0"))
                         "seconds" -> text(Parts("0", "0", seconds(a)))
-                        else -> shared(listOf(seconds(sql.addMonths(a, m)))) { (rest) -> text(Parts(m, "${sql.truncatedQuotient(rest, "86400")}", "($rest - ${sql.truncatedQuotient(rest, "86400")} * 86400)")) }
+                        else -> shared(listOf(seconds(sql.addMonths(a, m)))) { (rest) ->
+                            shared(listOf(days(sql.truncatedQuotient(rest, "86400")))) { (d) -> text(Parts(m, d, "($rest - $d * 86400)")) }
+                        }
                     }
                 }
             }
@@ -1434,7 +1478,7 @@ class Temporals(
      * duration's seconds are exact (drivine4j#418) over the whole range of years, where a count of nanoseconds would
      * overflow past ±292 years.
      */
-    private fun exactBetween(a: String, b: String, months: String, past: String, unit: String?): String {
+    private fun exactBetween(a: String, b: String, months: String, past: String, unit: String?, days: (String) -> String): String {
         fun span(x: String, body: (String, String) -> String) = sql.exactBetween(x, b).let { (s, n) ->
             if (past == "0") shared(listOf(s, n)) { (sec, ns) -> body(sec, ns) }
             else shared(listOf(s, "($n + $past)")) { (sec, ns) ->
@@ -1446,7 +1490,7 @@ class Temporals(
             "days" -> span(a) { sec, ns -> text(Parts("0", wholeDays(sec, ns), "0")) }
             "seconds" -> span(a) { sec, ns -> exactText("0", "0", sec, ns) }
             else -> span(sql.addMonths(a, months)) { sec, ns ->
-                shared(listOf(wholeDays(sec, ns))) { (d) -> exactText(months, d, "($sec - $d * 86400)", ns) }
+                shared(listOf(days(wholeDays(sec, ns)))) { (d) -> exactText(months, d, "($sec - $d * 86400)", ns) }
             }
         }
     }
@@ -1812,6 +1856,9 @@ class Temporals(
 
         /** The kinds of a time of day, which no months are between. */
         private val TIMES = setOf(Temporal.TIME, Temporal.LOCAL_TIME)
+
+        /** [between]'s `undated` where one side is known to be a time of day: the duration has no days. */
+        private const val UNDATED = "undated"
 
         /** The fields of a moment's date, which a time of day has none of. */
         private val DATE_FIELDS = setOf("year", "quarter", "month", "week", "weekYear", "day", "ordinalDay", "dayOfQuarter", "dayOfWeek", "weekDay")
