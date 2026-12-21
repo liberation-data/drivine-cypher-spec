@@ -432,6 +432,22 @@ cases:
       - cypher: "MATCH (n:CyTemporal) RETURN [n.id, toString(duration.between(n.from, n.to)), toString(duration.inMonths(n.from, n.to)), toString(duration.inDays(n.from, n.to))] ORDER BY n.id"
         rows: [["a", "P1M", "P1M", "P30D"], ["b", "P30D", "PT0S", "P30D"], ["c", "P1MT5H", "P1M", "P30D"], ["d", "P1M", "P1M", "P30D"]]
 
+  - name: "The duration between a time of day and a value with a date, in hours alone"
+    description: "Where one side is a time of day, the duration between them has no days, as it has no months: its time is all of the time between them, past a day too, as Neo4j gives it (#894). A time of day and a datetime of other offsets may be more than a day apart. inDays still counts the whole days in it."
+    steps:
+      - cypher: |
+          RETURN [toString(duration.between(time('00:30:00+02:00'), datetime('2024-05-01T23:00:00-03:00'))),
+                  toString(duration.between(datetime('2024-05-01T23:00:00-03:00'), time('00:30:00+02:00'))),
+                  toString(duration.inDays(time('00:30:00+02:00'), datetime('2024-05-01T23:00:00-03:00'))),
+                  toString(duration.inDays(datetime('2024-05-01T23:00:00-03:00'), time('00:30:00+02:00'))),
+                  toString(duration.inSeconds(time('00:30:00+02:00'), datetime('2024-05-01T23:00:00-03:00'))),
+                  toString(duration.between(localtime('23:00'), localdatetime('2024-05-01T01:00'))),
+                  toString(duration.between(date('2024-05-01'), time('10:00+02:00')))]
+        rows: [["PT27H30M", "PT-27H-30M", "P1D", "P-1D", "PT27H30M", "PT-22H", "PT10H"]]
+      - cypher: "CREATE (:CyTemporal {id: 'a', from: time('00:30:00+02:00'), to: datetime('2024-05-01T23:00:00-03:00')}), (:CyTemporal {id: 'b', from: datetime('2024-05-01T23:00:00-03:00'), to: time('00:30:00+02:00')})"
+      - cypher: "MATCH (n:CyTemporal) RETURN [n.id, toString(duration.between(n.from, n.to)), toString(duration.inDays(n.from, n.to))] ORDER BY n.id"
+        rows: [["a", "PT27H30M", "P1D"], ["b", "PT-27H-30M", "P-1D"]]
+
   - name: "Offset without a colon"
     description: "An offset written without a colon, like +0200, is read as the offset it is."
     steps:
