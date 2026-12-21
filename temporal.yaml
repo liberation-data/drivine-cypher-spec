@@ -465,6 +465,17 @@ cases:
       - only: [neo4j, oracle, sqlite]
         cypher: "MATCH (n:CyTemporal) WHERE n.id IN ['g', 'h'] RETURN [n.id, toString(duration.between(n.from, n.to))] ORDER BY n.id"
         rows: [["g", "P1M"], ["h", "P29DT5H"]]
+      - note: "A moment at ±18:00 by a 400-year cycle's ends, read a day past the cycle on the first one's clock."
+        only: [neo4j, oracle, sqlite]
+        cypher: |
+          RETURN [toString(duration.between(datetime('0399-11-30T12:00:00-18:00'), datetime('0400-01-01T05:00:00Z'))),
+                  toString(duration.between(datetime('0399-12-01T00:00:00+18:00'), datetime('0399-12-31T10:00:00Z')))]
+        rows: [["P1MT23H", "P1MT4H"]]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "CREATE (:CyTemporal {id: 'i', from: datetime('2399-11-30T12:00:00-18:00'), to: datetime('2400-01-01T05:00:00Z')}), (:CyTemporal {id: 'j', from: datetime('2399-12-01T00:00:00+18:00'), to: datetime('2399-12-31T10:00:00Z')})"
+      - only: [neo4j, oracle, sqlite]
+        cypher: "MATCH (n:CyTemporal) WHERE n.id IN ['i', 'j'] RETURN [n.id, toString(duration.between(n.from, n.to))] ORDER BY n.id"
+        rows: [["i", "P1MT23H"], ["j", "P1MT4H"]]
 
   - name: "The duration between a time of day and a value with a date, in hours alone"
     description: "Where one side is a time of day, the duration between them has no days, as it has no months: its time is all of the time between them, past a day too, as Neo4j gives it (#894). A time of day and a datetime of other offsets may be more than a day apart. inDays still counts the whole days in it."
