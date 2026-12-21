@@ -1002,6 +1002,16 @@ cases:
       - cypher: "RETURN datetime({year: 2024, month: 3, day: 1, hour: 1, minute: 0, second: 0, microsecond: 1500000})"
         error: "datetime() takes a microsecond from 0 to 999999, not 1500000."
 
+  - name: "Days or months between two times of day"
+    description: "duration.inDays() and duration.inMonths() of two times of day are refused, as Neo4j fails them (22N11: cannot process 'Days'), where each SQL store gave PT0S (#877). Beside a value with a date they are a time's, and give PT0S on every store: see temporal.yaml."
+    steps:
+      - cypher: "RETURN duration.inDays(time('10:00:00+01:00'), localtime('23:59:59'))"
+        error: "duration.inDays() counts no days between two times of day, as Neo4j counts none."
+      - cypher: "RETURN duration.inMonths(localtime('10:00'), localtime('11:00'))"
+        error: "duration.inMonths() counts no months between two times of day, as Neo4j counts none."
+      - cypher: "RETURN duration.inDays(time('10:00Z'), time('11:00+02:00'))"
+        error: "duration.inDays() counts no days between two times of day, as Neo4j counts none."
+
   - name: "Truncation given fields Neo4j does not take"
     description: "A truncation's map of fields that Neo4j fails on is refused: a field of no such value, a day or a month beside a day of the week, a number that is not whole or is past its field's range, or a time zone it does not read."
     steps:
