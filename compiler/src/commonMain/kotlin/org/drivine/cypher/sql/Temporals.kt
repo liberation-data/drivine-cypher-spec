@@ -1444,34 +1444,31 @@ class Temporals(
      * between them, past a day too, as Neo4j gives it (`PT27H30M`, not `P1DT3H30M`: #894).
      */
     private fun between(from: Side, to: Side, unit: String?, undated: String? = null, months: (String, String) -> String): String =
-        shared(listOf(from.timestamp, to.timestamp, from.past, to.past)) { (a, b, pa, pb) -> betweenOf(a, b, pa, pb, from, to, unit, undated, months) }
-
-    /** [between] of the two timestamps [a] and [b], read as their sides [from] and [to] are, with the nanoseconds past them [pa] and [pb]. */
-    private fun betweenOf(a: String, b: String, pa: String, pb: String, from: Side, to: Side, unit: String?, undated: String?, months: (String, String) -> String): String {
-        // The whole days of a duration between two values [days] counts, none where one is a time of day ([undated]).
-        fun days(days: String) = when (undated) { null -> days; UNDATED -> "0"; else -> "CASE WHEN $undated THEN 0 ELSE $days END" }
-        fun micro(t: String, sign: String) = if (sql.exactTime) sql.addExactTime(t, "0", "0", "${sign}1000") else sql.addTime(t, "0", "${sign}0.000001")
-        // Whether the timestamp [x] is later than [y]: SQLite's is a text, which sorts a year before 0 backwards
-        // ('-0003-…' after '-0002-…'), so there it is the whole seconds from [x] to [y], floored, that are below 0.
-        fun later(x: String, y: String) = if (sql.exactTime) "${sql.exactBetween(x, y).first} < 0" else sql.later(x, y)
-        val none = from.past == "0" && to.past == "0"
-        val end = if (none) b
-            else sql.case { each -> "CASE WHEN ${later(b, a)} AND $pb < $pa THEN ${each(micro(b, "-"))} WHEN ${later(a, b)} AND $pb > $pa THEN ${each(micro(b, ""))} ELSE ${each(b)} END" }
-        return shared(listOf(months(a, end))) { (m) ->
-            val past = if (none) "0" else "($pb - $pa)"
-            if (sql.exactTime) exactBetween(a, b, m, past, unit, ::days) else {
-                fun seconds(x: String) = if (none) sql.secondsBetween(x, b) else "(${sql.secondsBetween(x, b)} + $past * 0.000000001)"
-                when (unit) {
-                    "months" -> text(Parts(m, "0", "0"))
-                    "days" -> text(Parts("0", sql.truncatedQuotient(seconds(a), "86400"), "0"))
-                    "seconds" -> text(Parts("0", "0", seconds(a)))
-                    else -> shared(listOf(seconds(sql.addMonths(a, m)))) { (rest) ->
-                        shared(listOf(days(sql.truncatedQuotient(rest, "86400")))) { (d) -> text(Parts(m, d, "($rest - $d * 86400)")) }
+        shared(listOf(from.timestamp, to.timestamp, from.past, to.past)) { (a, b, pa, pb) ->
+            // The whole days of a duration between two values [days] counts, none where one is a time of day ([undated]).
+            fun days(days: String) = when (undated) { null -> days; UNDATED -> "0"; else -> "CASE WHEN $undated THEN 0 ELSE $days END" }
+            fun micro(t: String, sign: String) = if (sql.exactTime) sql.addExactTime(t, "0", "0", "${sign}1000") else sql.addTime(t, "0", "${sign}0.000001")
+            // Whether the timestamp [x] is later than [y]: SQLite's is a text, which sorts a year before 0 backwards
+            // ('-0003-…' after '-0002-…'), so there it is the whole seconds from [x] to [y], floored, that are below 0.
+            fun later(x: String, y: String) = if (sql.exactTime) "${sql.exactBetween(x, y).first} < 0" else sql.later(x, y)
+            val none = from.past == "0" && to.past == "0"
+            val end = if (none) b
+                else sql.case { each -> "CASE WHEN ${later(b, a)} AND $pb < $pa THEN ${each(micro(b, "-"))} WHEN ${later(a, b)} AND $pb > $pa THEN ${each(micro(b, ""))} ELSE ${each(b)} END" }
+            shared(listOf(months(a, end))) { (m) ->
+                val past = if (none) "0" else "($pb - $pa)"
+                if (sql.exactTime) exactBetween(a, b, m, past, unit, ::days) else {
+                    fun seconds(x: String) = if (none) sql.secondsBetween(x, b) else "(${sql.secondsBetween(x, b)} + $past * 0.000000001)"
+                    when (unit) {
+                        "months" -> text(Parts(m, "0", "0"))
+                        "days" -> text(Parts("0", sql.truncatedQuotient(seconds(a), "86400"), "0"))
+                        "seconds" -> text(Parts("0", "0", seconds(a)))
+                        else -> shared(listOf(seconds(sql.addMonths(a, m)))) { (rest) ->
+                            shared(listOf(days(sql.truncatedQuotient(rest, "86400")))) { (d) -> text(Parts(m, d, "($rest - $d * 86400)")) }
+                        }
                     }
                 }
             }
         }
-    }
 
     /**
      * [between] on a store whose time is exact ([TemporalSql.exactTime]): of the whole seconds from [a] to [b], floored, and
