@@ -451,6 +451,20 @@ cases:
                   toString(duration.inSeconds(datetime('9999-12-31T20:00:00-12:00'), datetime('9999-12-31T23:00:00-12:00'))),
                   toString(duration.inSeconds(datetime('9999-12-31T09:00:00Z'), datetime('9999-12-31T20:00:00-12:00')))]
         rows: [["PT24H", "P1D", "P1D", "PT3H", "PT23H"]]
+      - note: "An offset past ±15:59, as Cypher's run to ±18:00: on the first one's clock too. Postgres holds no such offset (#896)."
+        only: [neo4j, oracle, sqlite]
+        cypher: |
+          RETURN [toString(duration.between(datetime('2024-04-01T00:00:00+16:00'), datetime('2024-05-01T00:00:00+16:00'))),
+                  toString(duration.between(datetime('2024-04-01T00:00:00-16:30'), datetime('2024-05-01T00:00:00Z'))),
+                  toString(duration.inMonths(datetime('2024-04-01T00:00:00+18:00'), datetime('2024-04-30T06:00:00Z'))),
+                  toString(duration.between(datetime('2024-03-31T23:00:00-18:00'), datetime('2024-05-01T00:00:00+02:00'))),
+                  toString(duration.between(datetime('9999-12-31T00:00:00+18:00'), datetime('9999-12-31T20:00:00Z')))]
+        rows: [["P1M", "P29DT7H30M", "P1M", "P29DT5H", "P1DT14H"]]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "CREATE (:CyTemporal {id: 'g', from: datetime('2024-04-01T00:00:00+16:00'), to: datetime('2024-05-01T00:00:00+16:00')}), (:CyTemporal {id: 'h', from: datetime('2024-03-31T23:00:00-18:00'), to: datetime('2024-05-01T00:00:00+02:00')})"
+      - only: [neo4j, oracle, sqlite]
+        cypher: "MATCH (n:CyTemporal) WHERE n.id IN ['g', 'h'] RETURN [n.id, toString(duration.between(n.from, n.to))] ORDER BY n.id"
+        rows: [["g", "P1M"], ["h", "P29DT5H"]]
 
   - name: "The duration between a time of day and a value with a date, in hours alone"
     description: "Where one side is a time of day, the duration between them has no days, as it has no months: its time is all of the time between them, past a day too, as Neo4j gives it (#894). A time of day and a datetime of other offsets may be more than a day apart. inDays still counts the whole days in it."

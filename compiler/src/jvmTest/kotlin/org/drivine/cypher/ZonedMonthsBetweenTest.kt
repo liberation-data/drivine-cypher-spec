@@ -27,7 +27,7 @@ class ZonedMonthsBetweenTest {
                 if (step.rows != null) assertEquals(step.rows.map { ObjectMapper().writeValueAsString(it) }, rows, step.cypher)
             }.size
         } }
-        assertEquals(10, checked)
+        assertEquals(13, checked)
     }
 
     /**
@@ -90,7 +90,8 @@ class ZonedMonthsBetweenTest {
     fun `on Oracle, a datetime of 9999 the statement works out is read at the first one's offset in its cycle's year`() {
         for ((from, to, _) in ofTheLastYear) {
             val sql = OracleCypherCompiler("g").compile("RETURN toString(duration.between($from, $to))", emptyMap()).sql
-            val read = Regex("""\) AT TIME ZONE REPLACE\(""").findAll(sql).map { at ->
+            // Each moment read at the first one's offset: at UTC, and the offset's seconds added (not a cycle's days).
+            val read = Regex("""AS TIMESTAMP\) \+ NUMTODSINTERVAL\((?!146097)""").findAll(sql).map { at ->
                 // The text the moment is read of: what JSON_SCALAR( opens, back from its closing parenthesis.
                 var depth = 0
                 var i = sql.lastIndexOf("RETURNING TIMESTAMP WITH TIME ZONE", at.range.first)

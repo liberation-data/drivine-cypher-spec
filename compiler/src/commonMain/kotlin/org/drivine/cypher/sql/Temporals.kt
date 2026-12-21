@@ -1341,10 +1341,10 @@ class Temporals(
      * datetimes (#876): none for `days` or `seconds`, which are the same on any one clock, so their SQL reads no offset.
      */
     private fun clockOf(from: String, unit: String?): Clock? =
-        if (unit == "days" || unit == "seconds") null else Clock(offset(from), zoneField(from, "offsetSeconds").sql)
+        if (unit == "days" || unit == "seconds") null else Clock(zoneField(from, "offsetSeconds").sql)
 
-    /** The wall clock [between] reads two datetimes on: its offset as Cypher writes it ([offset]), and its seconds, SQL texts. */
-    private class Clock(val offset: String, val seconds: String)
+    /** The wall clock [between] reads two datetimes on: the seconds of the first one's offset, a SQL number. */
+    private class Clock(val seconds: String)
 
     /**
      * [between] of two tags' texts, [fromText] and [toText], where the statement knows neither's kind: each is read as
@@ -1377,7 +1377,7 @@ class Temporals(
                 val dateTimes = "$kind = '${Temporal.DATE_TIME.function}' AND $otherKind = '${Temporal.DATE_TIME.function}'"
                 Side(
                     if (at == null) sql.utc(moment, Temporal.DATE_TIME)
-                    else sql.atOffset(moment, "CASE WHEN $dateTimes THEN ${at.offset} ELSE 'Z' END", "CASE WHEN $dateTimes THEN ${at.seconds} ELSE 0 END"),
+                    else sql.atOffset(moment, "CASE WHEN $dateTimes THEN ${at.seconds} ELSE 0 END"),
                     byTag(kind, text) { _, t -> pastOf(t) },
                 )
             } else sides { of -> byTag(kind, text) { k, t -> other(otherKind) { o -> of(side(t, k, o, at)) } } }
@@ -1407,7 +1407,7 @@ class Temporals(
         val micros = cut(t)
         val timestamp = when {
             // Two datetimes, on the wall clock [at] of the first (#876).
-            at != null && kind == Temporal.DATE_TIME && other == Temporal.DATE_TIME -> sql.atOffset(micros, at.offset, at.seconds)
+            at != null && kind == Temporal.DATE_TIME && other == Temporal.DATE_TIME -> sql.atOffset(micros, at.seconds)
             kind.zoned && other.zoned -> sql.utc(micros, of)
             else -> sql.local(micros, of)
         }

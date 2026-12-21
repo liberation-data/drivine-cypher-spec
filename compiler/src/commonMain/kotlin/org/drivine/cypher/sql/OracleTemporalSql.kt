@@ -302,15 +302,17 @@ class OracleTemporalSql(
     }
 
     /**
-     * The text's moment read at the offset by Oracle's own `AT TIME ZONE`, in the year of its place in the 400-year cycle as [utc]
-     * reads it: moving the moment at UTC by the seconds would move a timestamp Oracle can't tell is from 1600 on by its cycles,
-     * which took Oracle minutes more to plan a stored value's `duration.between` (#876, as #870). `Z` is no offset Oracle reads.
-     * A moment the statement writes in 9999, or one known only to be from 1600 on (a sum, a truncation, a stored text), is read
-     * in its cycle's year too: at an offset east of it, its wall clock may be of 10000, which Oracle's timestamp holds none of,
-     * and gave years of nothing (`P22767YT14H` for fourteen hours).
+     * The text's moment at UTC moved by the offset's seconds, in the year of its place in the 400-year cycle as [utc] reads it:
+     * moving the moment after it is read would move a timestamp Oracle can't tell is from 1600 on by its cycles, which took
+     * Oracle minutes more to plan a stored value's `duration.between` (#876, as #870). The seconds are added to the timestamp in
+     * its cycle's year, from 2000 to 2399, where Oracle's own arithmetic is the calendar's, not by `AT TIME ZONE`, which reads no
+     * offset past about ±15:59 (ORA-01874) where Cypher's run to ±18:00. A moment the statement writes in 9999, or one known only
+     * to be from 1600 on (a sum, a truncation, a stored text), is read in its cycle's year too: at an offset east of it, its wall
+     * clock may be of 10000, which Oracle's timestamp holds none of, and gave years of nothing (`P22767YT14H` for fourteen hours).
      */
-    override fun atOffset(text: String, offset: String, offsetSeconds: String) =
-        gregorian(text, atOtherOffset = true) { t -> "CAST(${iso(t, "TIMESTAMP WITH TIME ZONE")} AT TIME ZONE REPLACE($offset, 'Z', '+00:00') AS TIMESTAMP)" }
+    override fun atOffset(text: String, offsetSeconds: String) = gregorian(text, atOtherOffset = true) { t ->
+        "(CAST(SYS_EXTRACT_UTC(${iso(t, "TIMESTAMP WITH TIME ZONE")}) AS TIMESTAMP) + NUMTODSINTERVAL($offsetSeconds, 'SECOND'))"
+    }
 
     override fun utc(text: String, kind: Temporal) = when (kind) {
         Temporal.DATE_TIME -> gregorian(text) { t -> "CAST(SYS_EXTRACT_UTC(${iso(t, "TIMESTAMP WITH TIME ZONE")}) AS TIMESTAMP)" }
