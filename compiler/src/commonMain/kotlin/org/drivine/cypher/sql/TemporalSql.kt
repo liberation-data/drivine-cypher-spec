@@ -154,6 +154,29 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     /** The whole months from [from] to [to], as a calendar counts them: negative where [to] is before. */
     abstract fun monthsBetween(from: String, to: String): String
 
+    /**
+     * [monthsBetween] as java.time's `LocalDateTime.until` counts them, and so Neo4j: the months between the calendar months,
+     * less one where [to]'s day and time of the month are short of [from]'s ([clock] writes a timestamp's time of day as a
+     * text that sorts as it does). And one more where [to] is the first of a month at an earlier time of day than [from]'s:
+     * java.time takes it a day back, to the last of the month before, and where that month is shorter than [from]'s day, that
+     * month is not whole either (Jan 31 23:00 to Mar 1 01:00 is no month; drivine-cypher-spec#897). Backward, alike, of [to]
+     * on the last of its month, at a later time of day. Worked out of the years, months and days, with no timestamp moved.
+     */
+    protected fun calendarMonths(from: String, to: String, clock: (String) -> String): String = shared(listOf(from, to)) { (f, t) ->
+        shared(listOf(year(f), extract("MONTH", f), extract("DAY", f), clock(f), year(t), extract("MONTH", t), extract("DAY", t), clock(t))) { v ->
+            val (yf, mf, df, cf) = v.take(4)
+            val (yt, mt, dt, ct) = v.drop(4)
+            val shorter = "($dt < $df OR $dt = $df AND $ct < $cf)"
+            val longer = "($dt > $df OR $dt = $df AND $ct > $cf)"
+            shared(listOf("(($yt - $yf) * 12 + $mt - $mf)")) { (m) ->
+                // The days of the month before [to]'s: December's, 31, before January.
+                val before = "CASE WHEN $mt = 1 THEN 31 ELSE ${daysIn(yt, "$mt - 1")} END"
+                "($m - CASE WHEN $m > 0 AND $shorter THEN 1 + CASE WHEN $dt = 1 AND $ct < $cf AND $before < $df THEN 1 ELSE 0 END " +
+                    "WHEN $m < 0 AND ($longer OR $dt = ${daysIn(yt, mt)} AND $ct > $cf AND $dt < $df) THEN -1 ELSE 0 END)"
+            }
+        }
+    }
+
     /** The seconds from [from] to [to], a fraction of one among them. */
     abstract fun secondsBetween(from: String, to: String): String
 

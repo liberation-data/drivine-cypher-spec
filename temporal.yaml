@@ -412,6 +412,56 @@ cases:
             mixedDays: 1
             mixedHours: 12
 
+  - name: "Months to an earlier time of day at a month's end"
+    description: "Where the end is at an earlier time of day than the start, the months are counted to the day before it, as java.time's LocalDateTime.until and Neo4j count them. So from the 31st at 23:00 to the 1st of the month after next at 01:00 is no whole month, as the day before is a shorter month's last day. Backward alike, to a month's last day at a later time of day (#897). Postgres and Oracle counted a month."
+    steps:
+      - cypher: |
+          RETURN [toString(duration.between(localdatetime('2024-01-31T23:00'), localdatetime('2024-03-01T01:00'))),
+                  toString(duration.inMonths(localdatetime('2024-01-31T23:00'), localdatetime('2024-03-01T01:00'))),
+                  toString(duration.between(localdatetime('2024-03-31T10:00'), localdatetime('2024-05-01T09:00'))),
+                  toString(duration.between(localdatetime('2023-01-30T23:00'), localdatetime('2023-03-01T01:00'))),
+                  toString(duration.between(localdatetime('1900-01-31T23:00'), localdatetime('1900-03-01T01:00'))),
+                  toString(duration.between(localdatetime('0000-01-31T23:00'), localdatetime('0000-03-01T01:00'))),
+                  toString(duration.between(localdatetime('2024-03-31T10:00'), localdatetime('2024-02-29T23:00'))),
+                  toString(duration.inMonths(localdatetime('2024-03-31T10:00'), localdatetime('2024-02-29T23:00'))),
+                  toString(duration.between(datetime('2024-01-31T23:00-05:00'), datetime('2024-03-01T01:00-05:00')))]
+        rows: [["P29DT2H", "PT0S", "P30DT23H", "P29DT2H", "P28DT2H", "P29DT2H", "P-30DT-11H", "PT0S", "P29DT2H"]]
+      - note: "And where it is not shorter: the day before is as long as the start's day, or the end is later in the day."
+        cypher: |
+          RETURN [toString(duration.between(localdatetime('2024-01-29T23:00'), localdatetime('2024-03-01T01:00'))),
+                  toString(duration.between(localdatetime('2024-01-31T01:00'), localdatetime('2024-03-01T23:00'))),
+                  toString(duration.between(localdatetime('2024-03-01T01:00'), localdatetime('2024-01-31T23:00'))),
+                  toString(duration.between(localdatetime('2024-05-01T09:00'), localdatetime('2024-03-31T10:00'))),
+                  toString(duration.between(localdatetime('2024-03-31T23:00'), localdatetime('2024-02-29T01:00'))),
+                  toString(duration.between(localdatetime('2023-12-31T23:00'), localdatetime('2024-01-01T01:00'))),
+                  toString(duration.between(date('2024-01-31'), date('2024-03-01')))]
+        rows: [["P1MT2H", "P1M1DT22H", "P-1MT-2H", "P-1MT-23H", "P-1MT-22H", "PT2H", "P1M1D"]]
+      - note: "Across a year's end, after a 30-day month, February of leap and common years either way (1900, 2000, 101 BC and 401 BC among them), on the same clock, and earlier or later past the microsecond: java.time's LocalDateTime.until, as Neo4j counts them."
+        only: [neo4j, sql]
+        cypher: |
+          RETURN [toString(duration.between(localdatetime('2023-12-31T23:00'), localdatetime('2024-03-01T01:00'))),
+                  toString(duration.between(localdatetime('2024-01-01T01:00'), localdatetime('2023-12-31T23:00'))),
+                  toString(duration.between(localdatetime('2023-10-31T23:00'), localdatetime('2023-12-01T01:00'))),
+                  toString(duration.between(localdatetime('2023-03-31T10:00'), localdatetime('2023-02-28T23:00'))),
+                  toString(duration.between(localdatetime('2000-01-31T23:00'), localdatetime('2000-03-01T01:00'))),
+                  toString(duration.between(localdatetime('1900-03-31T10:00'), localdatetime('1900-02-28T23:00'))),
+                  toString(duration.between(localdatetime('2000-03-31T10:00'), localdatetime('2000-02-29T23:00'))),
+                  toString(duration.between(localdatetime('-0100-01-31T23:00'), localdatetime('-0100-03-01T01:00'))),
+                  toString(duration.between(localdatetime('-0400-01-31T23:00'), localdatetime('-0400-03-01T01:00'))),
+                  toString(duration.between(localdatetime('-0100-03-31T10:00'), localdatetime('-0100-02-28T23:00'))),
+                  toString(duration.between(localdatetime('2024-01-31T10:00'), localdatetime('2024-03-01T10:00'))),
+                  toString(duration.between(localdatetime('2024-03-31T10:00'), localdatetime('2024-02-29T10:00'))),
+                  toString(duration.between(localdatetime('2024-01-31T23:00:00.000000500'), localdatetime('2024-03-01T23:00:00.000000100'))),
+                  toString(duration.between(localdatetime('2024-03-31T10:00:00.000000100'), localdatetime('2024-02-29T10:00:00.000000500')))]
+        rows: [["P1M29DT2H", "PT-2H", "P30DT2H", "P-30DT-11H", "P29DT2H", "P-30DT-11H", "P-30DT-11H", "P28DT2H", "P29DT2H", "P-30DT-11H", "P1M1D", "P-1M", "P29DT23H59M59.9999996S", "P-30DT-23H-59M-59.9999996S"]]
+      - cypher: "CREATE (:CyTemporal {id: 'a', from: localdatetime('2024-01-31T23:00'), to: localdatetime('2024-03-01T01:00')}), (:CyTemporal {id: 'b', from: localdatetime('2024-03-31T10:00'), to: localdatetime('2024-02-29T23:00')}), (:CyTemporal {id: 'c', from: datetime('2024-01-31T23:00-05:00'), to: datetime('2024-03-01T01:00-05:00')})"
+      - cypher: "MATCH (n:CyTemporal) RETURN [n.id, toString(duration.between(n.from, n.to)), toString(duration.inMonths(n.from, n.to))] ORDER BY n.id"
+        rows: [["a", "P29DT2H", "PT0S"], ["b", "P-30DT-11H", "PT0S"], ["c", "P29DT2H", "PT0S"]]
+      - note: "A moment at +18:00 on Feb 29, to one at -18:00 on the last of February a year on: on the first one's clock that is March 1 at an earlier time of day. Postgres holds no such offset (#896)."
+        only: [neo4j, oracle, sqlite]
+        cypher: "RETURN [toString(duration.between(datetime('2024-02-29T23:59:59.999999999+18:00'), datetime('2025-02-28T00:00-18:00'))), toString(duration.inMonths(datetime('2024-02-29T23:59:59.999999999+18:00'), datetime('2025-02-28T00:00-18:00')))]"
+        rows: [["P11M30DT12H0.000000001S", "P11M"]]
+
   - name: "Months between two datetimes, on the first one's clock"
     description: "Between two datetimes, the months and days are counted on the first one's wall clock, the second moved to its offset, as Neo4j counts them (java.time's ZonedDateTime.until), not between the two moments at UTC, whose dates may be a day either side. So 1 April to 1 May at +02:00 is a month, though at UTC it is 31 March to 30 April (#876). The days and the seconds between them are the same either way."
     steps:

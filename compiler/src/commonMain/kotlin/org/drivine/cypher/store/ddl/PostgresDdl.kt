@@ -805,8 +805,8 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
          * that is no plain decimal calls, which reads it as Neo4j does (drivine4j#696); 19 scales a duration by a float, and divides
          * one by any number, in doubles, as Neo4j does (drivine-cypher-spec#254), and moves a moment by a duration's whole seconds
          * and their fraction apart, so ten digits of seconds keep the microsecond (#769); 20 counts the months and days between
-         * two datetimes on the first one's wall clock, and gives no days between a time of day and another value, as Neo4j
-         * does (#876, #894).
+         * two datetimes on the first one's wall clock, gives no days between a time of day and another value, and counts the
+         * months to an earlier time of day at a month's end to the day before, as Neo4j does (#876, #894, #897).
          */
         const val VERSION = "drivine:20"
 

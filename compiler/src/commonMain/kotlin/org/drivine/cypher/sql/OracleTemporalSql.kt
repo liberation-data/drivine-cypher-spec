@@ -498,13 +498,8 @@ class OracleTemporalSql(
         }
     }
 
-    /** The months between the calendar months, less one where [to]'s day and time of the month are short of [from]'s. */
-    override fun monthsBetween(from: String, to: String) = shared(listOf(from, to)) { (f, t) ->
-        val (since, until) = listOf(f, t).map { "TO_CHAR(${extract("DAY", it)}, 'FM00') || ${clockOf(it) { c -> "TO_CHAR($c, 'HH24MISSFF6')" }}" }
-        shared(listOf("((${year(t)} - ${year(f)}) * 12 + ${extract("MONTH", t)} - ${extract("MONTH", f)})")) { (m) ->
-            "($m - CASE WHEN $m > 0 AND $until < $since THEN 1 WHEN $m < 0 AND $until > $since THEN -1 ELSE 0 END)"
-        }
-    }
+    /** [calendarMonths], of the dates [cycled] reads and the time of day written to the microsecond ([clockOf]). */
+    override fun monthsBetween(from: String, to: String) = calendarMonths(from, to) { t -> clockOf(t) { c -> "TO_CHAR($c, 'HH24MISSFF6')" } }
 
     /**
      * The time from [from] to [to]: of two from 1600 on, the interval between them; else the interval between the two moved

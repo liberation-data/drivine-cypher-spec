@@ -11,13 +11,16 @@ import kotlin.test.assertTrue
 
 /**
  * Between two datetimes, the months and days are counted on the first one's wall clock, as Neo4j counts them, not between
- * the two moments at UTC (drivine-cypher-spec#876); and where one is a time of day, it has no days (#894): the spec's steps, on SQLite in memory, written in the statement and
+ * the two moments at UTC (drivine-cypher-spec#876); and where one is a time of day, it has no days (#894); and the months to an earlier time of day at a month's end are counted to the day before (#897): the spec's steps, on SQLite in memory, written in the statement and
  * read from the store. The other stores run them as the spec's.
  */
 class ZonedMonthsBetweenTest {
     private val cases = CypherSpec.load("temporal.yaml").cases.filter {
-        it.name in setOf("Months between two datetimes, on the first one's clock", "The duration between a time of day and a value with a date, in hours alone")
-    }.also { assertEquals(2, it.size) }
+        it.name in setOf(
+            "Months between two datetimes, on the first one's clock", "The duration between a time of day and a value with a date, in hours alone",
+            "Months to an earlier time of day at a month's end",
+        )
+    }.also { assertEquals(3, it.size) }
 
     @Test
     fun `the months between two datetimes are counted on the first one's clock, and a time of day's duration has no days, on SQLite`() {
@@ -27,7 +30,7 @@ class ZonedMonthsBetweenTest {
                 if (step.rows != null) assertEquals(step.rows.map { ObjectMapper().writeValueAsString(it) }, rows, step.cypher)
             }.size
         } }
-        assertEquals(16, checked)
+        assertEquals(22, checked)
     }
 
     /**
