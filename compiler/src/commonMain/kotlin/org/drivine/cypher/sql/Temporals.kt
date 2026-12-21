@@ -1397,9 +1397,10 @@ class Temporals(
 
     /**
      * The text [text] of [kind] as [between] reads it beside a value of [other]: where either is a time of day, a value with
-     * a date is read as its time of day, of the other's kind, so a date is its midnight (drivine4j#418); two zoned values
-     * are read as the moments they are, and otherwise each on its wall clock. A conversion keeps the fraction, so the
-     * nanoseconds past the microsecond are read off the text as it is.
+     * a date is read as its time of day, of the other's kind, so a date is its midnight (drivine4j#418); two datetimes are
+     * read on the wall clock [at] where it is given (#876), two zoned values otherwise as the moments they are, and otherwise
+     * each on its wall clock. A conversion keeps the fraction, so the nanoseconds past the microsecond are read off the text
+     * as it is.
      */
     private fun side(text: String, kind: Temporal, other: Temporal, at: Clock? = null): Side {
         val (t, of) = if ((kind in TIMES || other in TIMES) && kind !in TIMES) convert(text, kind, other) to other else text to kind
@@ -1439,9 +1440,10 @@ class Temporals(
      * those of [from], exactly. The months are counted between [from]'s timestamp and [to]'s moved a microsecond toward
      * it where [to]'s time of day is earlier past the microsecond, as a calendar counts the months to a time of day that
      * comes earlier: a whole microsecond earlier is no nearer than that, and its date is the one it would be.
-     * Two datetimes' sides are read on the first's wall clock ([Clock]), so the months and days are counted on it (#876). Where [undated] holds, a SQL condition or [UNDATED]
-     * for always, one side is a time of day, and the duration has no days, as it has no months: its time is all of the time
-     * between them, past a day too, as Neo4j gives it (`PT27H30M`, not `P1DT3H30M`: #894).
+     * Two datetimes' sides are read on the first's wall clock ([Clock]), so the months and days are counted on it (#876).
+     * Where [undated] holds, a SQL condition or [UNDATED] for always, one side is a time of day, and the duration has no days,
+     * as it has no months: its time is all of the time between them, past a day too, as Neo4j gives it (`PT27H30M`, not
+     * `P1DT3H30M`: #894).
      */
     private fun between(from: Side, to: Side, unit: String?, undated: String? = null, months: (String, String) -> String): String =
         shared(listOf(from.timestamp, to.timestamp, from.past, to.past)) { (a, b, pa, pb) ->
