@@ -1326,7 +1326,8 @@ class Temporals(
      * counts them (java.time's `ZonedDateTime.until`): not between the two moments at UTC, whose dates may be a day either
      * side of the wall clock's (drivine-cypher-spec#876).
      * Where one is a time of day and the other has a date, only their times of day are compared, as in Cypher: the one
-     * with a date is read as its time of day, of the other's kind, so a date is its midnight (drivine4j#418).
+     * with a date is read as its time of day, of the other's kind, so a date is its midnight (drivine4j#418). Where either is
+     * a time of day, the duration has neither months nor days, only its time (`PT27H30M`, #894).
      */
     fun between(from: String, to: String, kind: Temporal, unit: String? = null, toKind: Temporal = kind): String =
         between(
@@ -1343,7 +1344,8 @@ class Temporals(
      * the kind its own tag names, [fromKind] and [toKind] (SQL texts), beside the kind the other's names, so a stored date
      * and a stored time of day are compared by their times of day, as in Cypher, and not both read as the first's kind
      * (drivine-cypher-spec#440). Each side is read in a `CASE` of its own kind and the other's, and the duration is
-     * worked out of the two once, its months none where either is a time of day: so the statement holds one duration's
+     * worked out of the two once, its months and days none where either is a time of day, and two datetimes counted on the
+     * first's wall clock, as [between] of known kinds counts them (#876, #894): so the statement holds one duration's
      * SQL, not one for each pair of kinds. Where the store reads a side once ([TemporalSql.readsSidesOnce]), a side whose kind
      * the statement knows is given here too, its kind a SQL literal (`'date'`), so the duration is worked out once (#870).
      */
@@ -1366,10 +1368,11 @@ class Temporals(
             val a = read(fk, fromText, tk)
             val b = read(tk, toText, fk)
             val times = TIMES.joinToString(", ") { "'${it.function}'" }
+            val undated = "$fk IN ($times) OR $tk IN ($times)"
             // Two datetimes are counted on the first's wall clock, as [between] of known kinds counts them (#876).
             val dateTime = "'${Temporal.DATE_TIME.function}'"
             val shift = "CASE WHEN $fk = $dateTime AND $tk = $dateTime THEN ${offsetSeconds(fromText)} ELSE 0 END"
-            between(a, b, unit, shift, undated = "$fk IN ($times) OR $tk IN ($times)") { x, y -> "CASE WHEN $fk IN ($times) OR $tk IN ($times) THEN 0 ELSE ${sql.monthsBetween(x, y)} END" }
+            between(a, b, unit, shift, undated) { x, y -> "CASE WHEN $undated THEN 0 ELSE ${sql.monthsBetween(x, y)} END" }
         }
 
     /**
@@ -1426,8 +1429,7 @@ class Temporals(
         shared(listOf(from.timestamp, to.timestamp, from.past, to.past)) { (a0, b0, pa, pb) ->
             // The days and seconds between two moments are the same on any one clock: only the months move.
             if (shift == null || unit == "days" || unit == "seconds") betweenOf(a0, b0, pa, pb, from, to, unit, undated, months) else shared(listOf(shift)) { (s) ->
-                fun moved(t: String) = if (sql.exactTime) sql.addExactTime(t, "0", s, "0") else sql.addTime(t, "0", s)
-                shared(listOf(moved(a0), moved(b0))) { (a, b) -> betweenOf(a, b, pa, pb, from, to, unit, undated, months) }
+                shared(listOf(sql.addTime(a0, "0", s), sql.addTime(b0, "0", s))) { (a, b) -> betweenOf(a, b, pa, pb, from, to, unit, undated, months) }
             }
         }
 
