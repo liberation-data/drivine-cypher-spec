@@ -1367,6 +1367,12 @@ abstract class SqlCypherCompiler(
     protected fun inFlight(value: Value.Json): Value.Json = value.inflight?.let { value.copy(sql = it, inflight = null) } ?: value
 
     /**
+     * Whether [value] is in flight with a tag that may want its key: not where its in flight is itself whole, as the least or
+     * greatest of such values is (see [Value.Json.inflight]), so a read of that one reads its key, not one worked out again (#888).
+     */
+    protected fun unkeyed(value: Value.Json): Boolean = value.inflight != null && value.inflight != value.sql
+
+    /**
      * The tag of the temporal value whose kind's word the SQL [kind] gives and whose canonical text the SQL [text] gives, as the
      * statement runs: as [tagged], of a kind the statement doesn't know. Null where [text] is.
      */
@@ -10017,7 +10023,7 @@ abstract class SqlCypherCompiler(
                     val sign = if (operator == Operator.ADD) 1 else -1
                     // Each side in flight, where the statement works it out: a sum reads only its kind and text.
                     val (flightA, flightB) = listOf(left, right).map { comparable(inFlight(json(it))) }
-                    fun whole(json: String, side: Value) = if ((side as? Value.Json)?.inflight != null) completed(json) else json
+                    fun whole(json: String, side: Value) = if ((side as? Value.Json)?.let(::unkeyed) == true) completed(json) else json
                     // A side read from the store: [temporal] of the two, the tag of the kind it names, null where neither is a tag of
                     // a kind it reads; then, in an addition, the two added as any two values are, as Cypher adds a temporal value to a
                     // list, each whole, for the sum may be a list that holds it. Where the other side is a duration, a side that
@@ -10121,7 +10127,7 @@ abstract class SqlCypherCompiler(
             if (kind == Temporal.DURATION && !equality) return NO_TRUTH
             // A side in flight is read so, by the key of its text where it has none.
             fun key(value: Value.Json, json: String) = if (kind == Temporal.DURATION) (if (value.temporal == kind) tagTextOf(value) else tagText(json))
-                else if (value.temporal == kind) tagKeyOf(value) else if (value.inflight != null) keyOf(json) else tagKey(json)
+                else if (value.temporal == kind) tagKeyOf(value) else if (unkeyed(value)) keyOf(json) else tagKey(json)
             // Two sides the statement makes of the kind need no test of it.
             if (sides.all { it.temporal == kind }) return "${key(left, comparable(left))} $operator ${key(right, comparable(right))}"
             return sharedCompared(comparable(inFlight(left)), comparable(inFlight(right))) { (x, y) ->
@@ -11413,7 +11419,7 @@ abstract class SqlCypherCompiler(
                         // Where a side is a text or a truth value the statement makes or is given, the two are no numbers.
                         val numbers = !integers && listOf(left to binary.left, right to binary.right).none { (value, written) -> numberless(value, written) }
                         val flights = listOf(left, right).map { json(it) }
-                        fun key(json: String, side: Int) = if (flights[side].inflight != null) keyOf(json) else tagKey(json)
+                        fun key(json: String, side: Int) = if (unkeyed(flights[side])) keyOf(json) else tagKey(json)
                         // Where a side is known to be no temporal value, a text or a number written or given, no pair of tags is compared.
                         val tags = !untemporal(left, binary.left) && !untemporal(right, binary.right)
                         Value.Bool(sharedCompared(comparable(inFlight(flights[0])), comparable(inFlight(flights[1]))) { (x, y) ->
@@ -12696,9 +12702,14 @@ abstract class SqlCypherCompiler(
                         ?: value.items?.takeIf { it != Temporal.DURATION && value.list }?.let { momentsKey(comparable(value), it) }
                         ?: value.itemItems?.takeIf { it != Temporal.DURATION && value.itemLists }?.let { momentsKey(comparable(value), it, depth = 2) }
                         ?: if (extremesByListKey && isList(one())) listSortKey(comparable(value)) else null
+                    val picked = extreme(comparable(value), min = name == "min", key = key)
+                    // The least or greatest of values the statement works out as temporal values, or null, is one of them: in flight too, so
+                    // toString() of it, or of a variable a WITH binds to it, writes no list's text in case it is one. On a store without its
+                    // function of a list's text, that text written out around such a value's read made Oracle plan for minutes (#888).
                     Value.Json(
-                        extreme(comparable(value), min = name == "min", key = key), temporal = value.temporal, anyTyped = value.anyTyped, items = value.items, itemItems = value.itemItems,
+                        picked, temporal = value.temporal, anyTyped = value.anyTyped, items = value.items, itemItems = value.itemItems,
                         list = value.list, itemLists = value.itemLists, text = isText(value), temporals = value.temporals,
+                        inflight = picked.takeIf { value.inflight != null },
                     )
                 }
                 "range" -> {
@@ -15393,9 +15404,10 @@ abstract class SqlCypherCompiler(
         return when (this) {
             // Read from its column: the SQL a tag was made by is the query's before it, not this one's. A value in flight is still in
             // flight there, and whole where it is read whole: so a sum carried on and only summed again, or read for a field, is
-            // never given its key (see [Value.Json.inflight]).
+            // never given its key (see [Value.Json.inflight]); one whose in flight is whole, the least or greatest of such values, is
+            // whole there too ([unkeyed]).
             is Value.Json -> "$prefix$base".let { column ->
-                copy(sql = if (inflight != null) completed(column) else column, identity = identity?.let { "$prefix${base}_identity" }, tagText = null, tagKey = null,
+                copy(sql = if (unkeyed(this)) completed(column) else column, identity = identity?.let { "$prefix${base}_identity" }, tagText = null, tagKey = null,
                     inflight = inflight?.let { column }, inflightItems = null, keys = keys?.indices?.map { "$prefix${base}k${it + 1}" })
             }
             is Value.Entities -> Value.Entities("$prefix$base", relationships, flat = flat)
