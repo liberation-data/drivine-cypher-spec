@@ -185,8 +185,7 @@ class PostgresTemporalSql(
     }
 
     /** `age` counts in calendar months, then days, then time, as Cypher's `duration.between` does. */
-    override fun monthsBetween(from: String, to: String) =
-        shared(listOf("age($to, $from)")) { (age) -> "(EXTRACT(YEAR FROM $age) * 12 + EXTRACT(MONTH FROM $age))" }
+    override fun monthsBetween(from: String, to: String) = calendarMonths(from, to) { t -> "to_char($t, 'HH24MISSUS')" }
 
     override fun secondsBetween(from: String, to: String) = "EXTRACT(EPOCH FROM ($to - $from))"
 
