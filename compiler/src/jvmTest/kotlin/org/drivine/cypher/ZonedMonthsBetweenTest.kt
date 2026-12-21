@@ -54,6 +54,7 @@ class ZonedMonthsBetweenTest {
             row("datetime('1599-11-30T23:30:00-12:00')", "datetime('1600-01-30T23:30:00-12:00')") to """["P2M","P2M","P61D"]""",
             row("time('00:00:00+14:00')", "time('23:59:00-12:00')") to """["PT49H59M","PT0S","P2D"]""",
             row("time('23:59:00-12:00')", "time('00:00:00+14:00')") to """["PT-49H-59M","PT0S","P-2D"]""",
+            *ofTheLastYear.map { (from, to, expected) -> row(from, to) to expected }.toTypedArray(),
         )
         SqliteStore().use { store ->
             for ((cypher, expected) in known) assertEquals(listOf(expected), store.rows(cypher), cypher)
@@ -69,6 +70,37 @@ class ZonedMonthsBetweenTest {
                 listOf("""["a","P29D","PT0S","P29D"]""", """["b","P29D","PT0S","P29D"]""", """["c","P-1MT-0.0000004S","P-1M","P-30D"]""", """["d","P1M","P1M","P30D"]""", """["e","PT49H59M","PT0S","P2D"]""", """["f","P2MT1H30M","P2M","P59D"]"""),
                 store.rows("MATCH (n:CyTemporal) RETURN [n.id, toString(duration.between(n.from, n.to)), toString(duration.inMonths(n.from, n.to)), toString(duration.inDays(n.from, n.to))] ORDER BY n.id"),
             )
+        }
+    }
+
+    /**
+     * Second values of 9999 that the statement works out, a sum and a truncation, which Oracle knows only to be from 1600 on: on
+     * the first one's clock east of UTC, they are of 10000, which Oracle's timestamp holds none of.
+     */
+    private val ofTheLastYear = listOf(
+        Triple("datetime('2000-01-01T00:00:00+14:00')", "datetime('9999-12-31T20:00:00Z') + duration('PT1H')", """["P8000YT11H","P8000Y","P2921940D"]"""),
+        Triple("datetime('2000-01-01T00:00:00+14:00')", "datetime.truncate('hour', datetime('9999-12-31T20:30:00Z'))", """["P8000YT10H","P8000Y","P2921940D"]"""),
+    )
+
+    /**
+     * On Oracle, a datetime read at the first one's offset is a literal it writes, read as it is, or a text moved into its
+     * 400-year cycle through the era function: no other, which may be of 10000 on that clock (#876).
+     */
+    @Test
+    fun `on Oracle, a datetime of 9999 the statement works out is read at the first one's offset in its cycle's year`() {
+        for ((from, to, _) in ofTheLastYear) {
+            val sql = OracleCypherCompiler("g").compile("RETURN toString(duration.between($from, $to))", emptyMap()).sql
+            val read = Regex("""\) AT TIME ZONE REPLACE\(""").findAll(sql).map { at ->
+                // The text the moment is read of: what JSON_SCALAR( opens, back from its closing parenthesis.
+                var depth = 0
+                var i = sql.lastIndexOf("RETURNING TIMESTAMP WITH TIME ZONE", at.range.first)
+                val close = sql.lastIndexOf(')', sql.lastIndexOf(',', i))
+                i = close
+                while (true) { if (sql[i] == ')') depth++ else if (sql[i] == '(') { depth--; if (depth == 0) break }; i-- }
+                sql.substring(i + 1, close)
+            }.toList()
+            assertEquals(2, read.size, to)
+            assertTrue(read.all { it.startsWith("'2000-") || it.startsWith("REGEXP_REPLACE(g_era(") }, "$to reads ${read.map { it.take(60) }}")
         }
     }
 

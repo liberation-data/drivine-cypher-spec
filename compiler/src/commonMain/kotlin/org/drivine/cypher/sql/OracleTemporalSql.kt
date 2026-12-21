@@ -79,14 +79,17 @@ class OracleTemporalSql(
      * Oracle's calendar is Gregorian too, so a date it has none of (`1500-02-29`) fails as it does, [moved] by that many
      * cycles of 146,097 days. A text [knownAd], or written of a timestamp from 1600 on ([textOf]), is of a year from 1600 on,
      * and [read] as it is. Where the store keeps the era function, the text is read through it first, which refuses a
-     * nanosecond past the microsecond (drivine4j#421).
+     * nanosecond past the microsecond (drivine4j#421). Where [read] reads the text at another offset than its own ([atOffset]),
+     * its wall clock may be a day past the text's year, of 10000 where that is 9999, which Oracle's timestamp holds none of:
+     * so only a text the statement writes of 1600 to 9998 is read as it is there, and any other, known from 1600 on or not,
+     * is moved by its cycles.
      */
-    private fun gregorian(text: String, lastYearMoved: Boolean = false, read: (String) -> String): String {
-        if (readsAd(text) || known1600(text)) return noted(read(text), daysPast1600(text))
+    private fun gregorian(text: String, atOtherOffset: Boolean = false, read: (String) -> String): String {
+        if (!atOtherOffset && (readsAd(text) || known1600(text))) return noted(read(text), daysPast1600(text))
         // A text the statement writes is moved as it compiles. Its fraction was tested then too (`Temporals.held`).
         LITERAL_YEAR.matchEntire(text)?.let { literal ->
             val year = literal.groupValues[1].toLong()
-            if (year in 1600..9999 && !(lastYearMoved && year == 9999L)) return read(text).also { readFrom1600 += it }
+            if (year in 1600..(if (atOtherOffset) 9998 else 9999)) return read(text).also { readFrom1600 += it }
             val cycles = (year + YEARS_BELOW).floorDiv(400) - CYCLES_BELOW
             val stand = read("'${year - 400 * cycles}${literal.groupValues[2]}'")
             return moved { body -> body(stand, "$cycles") }
@@ -302,11 +305,12 @@ class OracleTemporalSql(
      * The text's moment read at the offset by Oracle's own `AT TIME ZONE`, in the year of its place in the 400-year cycle as [utc]
      * reads it: moving the moment at UTC by the seconds would move a timestamp Oracle can't tell is from 1600 on by its cycles,
      * which took Oracle minutes more to plan a stored value's `duration.between` (#876, as #870). `Z` is no offset Oracle reads.
-     * A moment the statement writes in 9999 is read in its cycle's year too: at an offset east of it, its wall clock may be of
-     * 10000, which Oracle's timestamp holds none of, and gave years of nothing (`P22767YT14H` for fourteen hours).
+     * A moment the statement writes in 9999, or one known only to be from 1600 on (a sum, a truncation, a stored text), is read
+     * in its cycle's year too: at an offset east of it, its wall clock may be of 10000, which Oracle's timestamp holds none of,
+     * and gave years of nothing (`P22767YT14H` for fourteen hours).
      */
     override fun atOffset(text: String, offset: String, offsetSeconds: String) =
-        gregorian(text, lastYearMoved = true) { t -> "CAST(${iso(t, "TIMESTAMP WITH TIME ZONE")} AT TIME ZONE REPLACE($offset, 'Z', '+00:00') AS TIMESTAMP)" }
+        gregorian(text, atOtherOffset = true) { t -> "CAST(${iso(t, "TIMESTAMP WITH TIME ZONE")} AT TIME ZONE REPLACE($offset, 'Z', '+00:00') AS TIMESTAMP)" }
 
     override fun utc(text: String, kind: Temporal) = when (kind) {
         Temporal.DATE_TIME -> gregorian(text) { t -> "CAST(SYS_EXTRACT_UTC(${iso(t, "TIMESTAMP WITH TIME ZONE")}) AS TIMESTAMP)" }
