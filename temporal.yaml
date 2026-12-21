@@ -443,6 +443,14 @@ cases:
       - cypher: "CREATE (:CyTemporal {id: 'e', from: datetime('9999-12-31T20:00:00+14:00'), to: datetime('9999-12-31T20:00:00Z')}), (:CyTemporal {id: 'f', from: datetime('0001-01-01T10:00:00-12:00'), to: datetime('0001-01-01T00:00:00Z')})"
       - cypher: "MATCH (n:CyTemporal) WHERE n.id IN ['e', 'f'] RETURN [n.id, toString(duration.between(n.from, n.to))] ORDER BY n.id"
         rows: [["e", "PT14H"], ["f", "PT-22H"]]
+      - note: "And the days and seconds, which are the same on any clock and read at UTC: year 1 east of UTC is of 1 BC there, and 9999 west of it of 10000."
+        cypher: |
+          RETURN [toString(duration.inSeconds(datetime('0001-01-01T00:00:00+14:00'), datetime('0001-01-01T10:00:00Z'))),
+                  toString(duration.inDays(datetime('0001-01-01T00:00:00+14:00'), datetime('0001-01-01T10:00:00Z'))),
+                  toString(duration.between(datetime('0001-01-01T00:00:00+14:00'), datetime('0001-01-01T10:00:00Z'))),
+                  toString(duration.inSeconds(datetime('9999-12-31T20:00:00-12:00'), datetime('9999-12-31T23:00:00-12:00'))),
+                  toString(duration.inSeconds(datetime('9999-12-31T09:00:00Z'), datetime('9999-12-31T20:00:00-12:00')))]
+        rows: [["PT24H", "P1D", "P1D", "PT3H", "PT23H"]]
 
   - name: "The duration between a time of day and a value with a date, in hours alone"
     description: "Where one side is a time of day, the duration between them has no days, as it has no months: its time is all of the time between them, past a day too, as Neo4j gives it (#894). A time of day and a datetime of other offsets may be more than a day apart. inDays still counts the whole days in it."
