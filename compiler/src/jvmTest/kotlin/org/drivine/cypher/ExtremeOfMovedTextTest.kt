@@ -45,7 +45,7 @@ class ExtremeOfMovedTextTest {
     }
 
     @Test
-    fun `on SQLite the least and greatest of moved values are as Neo4j gives them, read, compared, carried, grouped and ordered`() = SqliteStore().use { store ->
+    fun `on SQLite the least and greatest of moved values are as Neo4j gives them, read, compared, carried, grouped, ordered and null`() = SqliteStore().use { store ->
         store.rows(
             "CREATE (:N {g: 'p', born: localdatetime('2024-03-05T10:11:12.123456')}), (:N {g: 'p', born: localdatetime('2024-01-31T23:00:00')}), " +
                 "(:N {g: 'q', born: localdatetime('2024-02-29T12:00:00')})",
@@ -65,6 +65,9 @@ class ExtremeOfMovedTextTest {
             x + "WITH n.g AS g, min(x) AS m RETURN [g, toString(m)] ORDER BY g" to "[[\"p\",\"2024-02-02T01:00:00\"], [\"q\",\"2024-03-01T14:00:00\"]]",
             x + "WITH n.g AS g, min(x) AS m ORDER BY m DESC RETURN g" to "[\"q\", \"p\"]",
             x + "WITH n.g AS g, max(x) AS m RETURN [toString(min(m)), toString(max(m))]" to "[[\"2024-03-01T14:00:00\",\"2024-03-06T12:11:12.123456\"]]",
+            x + "WITH n.g AS g, max(x) AS m WITH m, count(*) AS c RETURN [toString(m), c] ORDER BY m" to "[[\"2024-03-01T14:00:00\",1], [\"2024-03-06T12:11:12.123456\",1]]",
+            x + "WITH min(x) AS m, collect(x) AS xs RETURN [m IN xs, m IN [localdatetime('2024-02-02T01:00')]]" to "[[true,true]]",
+            "MATCH (n:N) WITH n.none + duration('P1D') AS x WITH min(x) AS m RETURN [m IS NULL, toString(m), m = m]" to "[[true,null,null]]",
         ).forEach { (cypher, expected) -> assertEquals(expected, store.run(cypher), cypher) }
     }
 
