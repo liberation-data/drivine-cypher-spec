@@ -1322,11 +1322,19 @@ class Temporals(
      * `duration.between`: the duration from the text [from] of [kind] to the text [to] of [toKind], in whole months
      * as a calendar counts them, then days, then seconds; with [unit] `months`, `days` or `seconds`, in that alone.
      * Two zoned values are read as the moments they are; where either is local, both are read on their wall clocks.
+     * Of two datetimes, the months and days are counted on [from]'s wall clock, the other moved to its offset, as Neo4j
+     * counts them (java.time's `ZonedDateTime.until`): not between the two moments at UTC, whose dates may be a day either
+     * side of the wall clock's (drivine-cypher-spec#876).
      * Where one is a time of day and the other has a date, only their times of day are compared, as in Cypher: the one
      * with a date is read as its time of day, of the other's kind, so a date is its midnight (drivine4j#418).
      */
     fun between(from: String, to: String, kind: Temporal, unit: String? = null, toKind: Temporal = kind): String =
-        between(side(from, kind, toKind), side(to, toKind, kind), unit) { a, b -> if (kind in TIMES || toKind in TIMES) "0" else sql.monthsBetween(a, b) }
+        between(side(from, kind, toKind), side(to, toKind, kind), unit, if (kind == Temporal.DATE_TIME && toKind == Temporal.DATE_TIME) offsetSeconds(from) else null) { a, b ->
+            if (kind in TIMES || toKind in TIMES) "0" else sql.monthsBetween(a, b)
+        }
+
+    /** The seconds of the offset the zoned text [text] ends with, a SQL number: what [between] moves two datetimes' moments by. */
+    private fun offsetSeconds(text: String) = zoneField(text, "offsetSeconds").sql
 
     /**
      * [between] of two tags' texts, [fromText] and [toText], where the statement knows neither's kind: each is read as
@@ -1356,7 +1364,10 @@ class Temporals(
             val a = read(fk, fromText, tk)
             val b = read(tk, toText, fk)
             val times = TIMES.joinToString(", ") { "'${it.function}'" }
-            between(a, b, unit) { x, y -> "CASE WHEN $fk IN ($times) OR $tk IN ($times) THEN 0 ELSE ${sql.monthsBetween(x, y)} END" }
+            // Two datetimes are counted on the first's wall clock, as [between] of known kinds counts them (#876).
+            val dateTime = "'${Temporal.DATE_TIME.function}'"
+            val shift = "CASE WHEN $fk = $dateTime AND $tk = $dateTime THEN ${offsetSeconds(fromText)} ELSE 0 END"
+            between(a, b, unit, shift) { x, y -> "CASE WHEN $fk IN ($times) OR $tk IN ($times) THEN 0 ELSE ${sql.monthsBetween(x, y)} END" }
         }
 
     /**
@@ -1404,29 +1415,40 @@ class Temporals(
      * those of [from], exactly. The months are counted between [from]'s timestamp and [to]'s moved a microsecond toward
      * it where [to]'s time of day is earlier past the microsecond, as a calendar counts the months to a time of day that
      * comes earlier: a whole microsecond earlier is no nearer than that, and its date is the one it would be.
+     * Where [shift] is given, a SQL number of seconds, both timestamps are moved by it first, so the months and days are
+     * counted on that wall clock; the time between them is the same (#876).
      */
-    private fun between(from: Side, to: Side, unit: String?, months: (String, String) -> String): String =
-        shared(listOf(from.timestamp, to.timestamp, from.past, to.past)) { (a, b, pa, pb) ->
-            fun micro(t: String, sign: String) = if (sql.exactTime) sql.addExactTime(t, "0", "0", "${sign}1000") else sql.addTime(t, "0", "${sign}0.000001")
-            // Whether the timestamp [x] is later than [y]: SQLite's is a text, which sorts a year before 0 backwards
-            // ('-0003-…' after '-0002-…'), so there it is the whole seconds from [x] to [y], floored, that are below 0.
-            fun later(x: String, y: String) = if (sql.exactTime) "${sql.exactBetween(x, y).first} < 0" else sql.later(x, y)
-            val none = from.past == "0" && to.past == "0"
-            val end = if (none) b
-                else sql.case { each -> "CASE WHEN ${later(b, a)} AND $pb < $pa THEN ${each(micro(b, "-"))} WHEN ${later(a, b)} AND $pb > $pa THEN ${each(micro(b, ""))} ELSE ${each(b)} END" }
-            shared(listOf(months(a, end))) { (m) ->
-                val past = if (none) "0" else "($pb - $pa)"
-                if (sql.exactTime) exactBetween(a, b, m, past, unit) else {
-                    fun seconds(x: String) = if (none) sql.secondsBetween(x, b) else "(${sql.secondsBetween(x, b)} + $past * 0.000000001)"
-                    when (unit) {
-                        "months" -> text(Parts(m, "0", "0"))
-                        "days" -> text(Parts("0", sql.truncatedQuotient(seconds(a), "86400"), "0"))
-                        "seconds" -> text(Parts("0", "0", seconds(a)))
-                        else -> shared(listOf(seconds(sql.addMonths(a, m)))) { (rest) -> text(Parts(m, "${sql.truncatedQuotient(rest, "86400")}", "($rest - ${sql.truncatedQuotient(rest, "86400")} * 86400)")) }
-                    }
+    private fun between(from: Side, to: Side, unit: String?, shift: String? = null, months: (String, String) -> String): String =
+        shared(listOf(from.timestamp, to.timestamp, from.past, to.past)) { (a0, b0, pa, pb) ->
+            // The days and seconds between two moments are the same on any one clock: only the months move.
+            if (shift == null || unit == "days" || unit == "seconds") betweenOf(a0, b0, pa, pb, from, to, unit, months) else shared(listOf(shift)) { (s) ->
+                fun moved(t: String) = if (sql.exactTime) sql.addExactTime(t, "0", s, "0") else sql.addTime(t, "0", s)
+                shared(listOf(moved(a0), moved(b0))) { (a, b) -> betweenOf(a, b, pa, pb, from, to, unit, months) }
+            }
+        }
+
+    /** [between] of the two timestamps [a] and [b], read as their sides [from] and [to] are, with the nanoseconds past them [pa] and [pb]. */
+    private fun betweenOf(a: String, b: String, pa: String, pb: String, from: Side, to: Side, unit: String?, months: (String, String) -> String): String {
+        fun micro(t: String, sign: String) = if (sql.exactTime) sql.addExactTime(t, "0", "0", "${sign}1000") else sql.addTime(t, "0", "${sign}0.000001")
+        // Whether the timestamp [x] is later than [y]: SQLite's is a text, which sorts a year before 0 backwards
+        // ('-0003-…' after '-0002-…'), so there it is the whole seconds from [x] to [y], floored, that are below 0.
+        fun later(x: String, y: String) = if (sql.exactTime) "${sql.exactBetween(x, y).first} < 0" else sql.later(x, y)
+        val none = from.past == "0" && to.past == "0"
+        val end = if (none) b
+            else sql.case { each -> "CASE WHEN ${later(b, a)} AND $pb < $pa THEN ${each(micro(b, "-"))} WHEN ${later(a, b)} AND $pb > $pa THEN ${each(micro(b, ""))} ELSE ${each(b)} END" }
+        return shared(listOf(months(a, end))) { (m) ->
+            val past = if (none) "0" else "($pb - $pa)"
+            if (sql.exactTime) exactBetween(a, b, m, past, unit) else {
+                fun seconds(x: String) = if (none) sql.secondsBetween(x, b) else "(${sql.secondsBetween(x, b)} + $past * 0.000000001)"
+                when (unit) {
+                    "months" -> text(Parts(m, "0", "0"))
+                    "days" -> text(Parts("0", sql.truncatedQuotient(seconds(a), "86400"), "0"))
+                    "seconds" -> text(Parts("0", "0", seconds(a)))
+                    else -> shared(listOf(seconds(sql.addMonths(a, m)))) { (rest) -> text(Parts(m, "${sql.truncatedQuotient(rest, "86400")}", "($rest - ${sql.truncatedQuotient(rest, "86400")} * 86400)")) }
                 }
             }
         }
+    }
 
     /**
      * [between] on a store whose time is exact ([TemporalSql.exactTime]): of the whole seconds from [a] to [b], floored, and

@@ -412,6 +412,26 @@ cases:
             mixedDays: 1
             mixedHours: 12
 
+  - name: "Months between two datetimes, on the first one's clock"
+    description: "Between two datetimes, the months and days are counted on the first one's wall clock, the second moved to its offset, as Neo4j counts them (java.time's ZonedDateTime.until), not between the two moments at UTC, whose dates may be a day either side. So 1 April to 1 May at +02:00 is a month, though at UTC it is 31 March to 30 April (#876). The days and the seconds between them are the same either way."
+    steps:
+      - cypher: |
+          RETURN [toString(duration.between(datetime('2024-04-01T00:00:00+02:00'), datetime('2024-05-01T00:00:00+02:00'))),
+                  toString(duration.inMonths(datetime('2024-04-01T00:00:00+02:00'), datetime('2024-05-01T00:00:00+02:00'))),
+                  toString(duration.between(datetime('2024-05-31T23:30:00-02:00'), datetime('2024-06-30T23:30:00-02:00'))),
+                  toString(duration.inMonths(datetime('2024-05-31T23:30:00-02:00'), datetime('2024-06-30T23:30:00-02:00'))),
+                  toString(duration.between(datetime('2023-03-01T00:00:00+02:00'), datetime('2023-04-01T00:00:00+02:00'))),
+                  toString(duration.between(datetime('1000-03-01T00:00:00+02:00'), datetime('2024-03-15T10:00:00-05:00'))),
+                  toString(duration.between(datetime('2024-04-01T00:00:00+02:00'), datetime('2024-05-01T00:00:00-03:00'))),
+                  toString(duration.inMonths(datetime('2024-04-01T00:00:00+02:00'), datetime('2024-05-01T00:00:00-03:00'))),
+                  toString(duration.between(datetime('2024-05-01T00:00:00-03:00'), datetime('2024-04-01T00:00:00+02:00'))),
+                  toString(duration.inDays(datetime('2024-04-01T00:00:00+02:00'), datetime('2024-05-01T00:00:00+02:00'))),
+                  toString(duration.inSeconds(datetime('2024-04-01T00:00:00+02:00'), datetime('2024-05-01T00:00:00-03:00')))]
+        rows: [["P1M", "P1M", "P30D", "PT0S", "P1M", "P1024Y14DT17H", "P1MT5H", "P1M", "P-1MT-5H", "P30D", "PT725H"]]
+      - cypher: "CREATE (:CyTemporal {id: 'a', from: datetime('2024-04-01T00:00:00+02:00'), to: datetime('2024-05-01T00:00:00+02:00')}), (:CyTemporal {id: 'b', from: datetime('2024-05-31T23:30:00-02:00'), to: datetime('2024-06-30T23:30:00-02:00')}), (:CyTemporal {id: 'c', from: datetime('2024-04-01T00:00:00+02:00'), to: datetime('2024-05-01T00:00:00-03:00')}), (:CyTemporal {id: 'd', from: datetime('2024-04-01T00:00:00+02:00'), to: date('2024-05-01')})"
+      - cypher: "MATCH (n:CyTemporal) RETURN [n.id, toString(duration.between(n.from, n.to)), toString(duration.inMonths(n.from, n.to)), toString(duration.inDays(n.from, n.to))] ORDER BY n.id"
+        rows: [["a", "P1M", "P1M", "P30D"], ["b", "P30D", "PT0S", "P30D"], ["c", "P1MT5H", "P1M", "P30D"], ["d", "P1M", "P1M", "P30D"]]
+
   - name: "Offset without a colon"
     description: "An offset written without a colon, like +0200, is read as the offset it is."
     steps:
