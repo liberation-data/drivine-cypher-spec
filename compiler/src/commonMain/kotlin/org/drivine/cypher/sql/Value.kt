@@ -100,7 +100,9 @@ sealed interface Value {
          * their kind and text alone, `{"$t", "v"}`, no sort key. [sql] is the same value with each such tag's key added, as it
          * leaves the scalar expression it is made in, so a value written, put in a list or a map, compared as JSON, grouped or
          * returned is whole; an expression that only reads its kind and text, a sum, a field or a conversion, reads this, and a
-         * comparison or an order reads the key worked out of the text where it has none (see `SqlCypherCompiler.keyOf`).
+         * comparison or an order reads the key worked out of the text where it has none (see `SqlCypherCompiler.keyOf`). Of the
+         * least or greatest of such values, `min()` or `max()` of them, it is the same as [sql], the tag whole with its key: it is
+         * one of them, so no list, and a `WITH` carries it whole (liberation-data/drivine-cypher-spec#888).
          */
         val inflight: String? = null,
         /**

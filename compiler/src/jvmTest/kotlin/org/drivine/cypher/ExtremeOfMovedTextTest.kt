@@ -26,10 +26,46 @@ class ExtremeOfMovedTextTest {
             "MATCH (n:N) WITH n.born + duration('P1DT2H') AS x RETURN [toString(min(x)), toString(max(x))]",
             "MATCH (n:N) WITH n.born + duration('P1DT2H') AS x RETURN toString(min(x))",
             "MATCH (n:N) WITH n.born + duration('P1DT2H') AS x WITH min(x) AS a, max(x) AS b RETURN [toString(a), toString(b)]",
+            "MATCH (n:N) WITH n, n.born + duration('P1DT2H') AS x WITH n.g AS g, max(x) AS m RETURN [toString(min(m)), toString(max(m))]",
         ).forEach { cypher ->
             // Without the store's function of a list's text, the SQL is as long as with it: no list's text is written out.
             assertEquals(sql(full, cypher).length, sql(bare, cypher).length, cypher)
         }
+    }
+
+    @Test
+    fun `a WITH carries the least of moved values whole, so each read of it reads its key, not one worked out again`() {
+        // A read more, whole or compared, costs as much SQL as one of the least of stored values, which a WITH carries whole too.
+        fun more(x: String, one: String, two: String) = "MATCH (n:N) WITH $x AS x WITH min(x) AS m ".let { with ->
+            sql(bare, with + two).length - sql(bare, with + one).length
+        }
+        listOf("RETURN m < m" to "RETURN m < m AND m > m", "RETURN [m]" to "RETURN [m, m]").forEach { (one, two) ->
+            assertEquals(more("n.born", one, two), more("n.born + duration('P1DT2H')", one, two), two)
+        }
+    }
+
+    @Test
+    fun `on SQLite the least and greatest of moved values are as Neo4j gives them, read, compared, carried, grouped and ordered`() = SqliteStore().use { store ->
+        store.rows(
+            "CREATE (:N {g: 'p', born: localdatetime('2024-03-05T10:11:12.123456')}), (:N {g: 'p', born: localdatetime('2024-01-31T23:00:00')}), " +
+                "(:N {g: 'q', born: localdatetime('2024-02-29T12:00:00')})",
+        )
+        val x = "MATCH (n:N) WITH n, n.born + duration('P1DT2H') AS x "
+        listOf(
+            x + "RETURN [toString(min(x)), toString(max(x))]" to "[[\"2024-02-02T01:00:00\",\"2024-03-06T12:11:12.123456\"]]",
+            x + "WITH min(x) AS a, max(x) AS b RETURN [toString(a), toString(b)]" to "[[\"2024-02-02T01:00:00\",\"2024-03-06T12:11:12.123456\"]]",
+            x + "RETURN toString(min(x) + duration('P1D'))" to "[\"2024-02-03T01:00:00\"]",
+            x + "WITH min(x) AS m RETURN toString(m + duration('PT1H'))" to "[\"2024-02-02T02:00:00\"]",
+            x + "RETURN [min(x) = max(x), min(x) < max(x)]" to "[[false,true]]",
+            x + "WITH min(x) AS m RETURN m = localdatetime('2024-02-02T01:00')" to "[true]",
+            x + "RETURN [min(x).year, min(x).day]" to "[[2024,2]]",
+            x + "WITH min(x) AS m RETURN collect(toString(m))" to "[[\"2024-02-02T01:00:00\"]]",
+            x + "WITH min(x) AS a WHERE a > localdatetime('2024-02-01T00:00') RETURN toString(a)" to "[\"2024-02-02T01:00:00\"]",
+            x + "WITH min(x) AS a WHERE a > localdatetime('2024-03-01T00:00') RETURN toString(a)" to "[]",
+            x + "WITH n.g AS g, min(x) AS m RETURN [g, toString(m)] ORDER BY g" to "[[\"p\",\"2024-02-02T01:00:00\"], [\"q\",\"2024-03-01T14:00:00\"]]",
+            x + "WITH n.g AS g, min(x) AS m ORDER BY m DESC RETURN g" to "[\"q\", \"p\"]",
+            x + "WITH n.g AS g, max(x) AS m RETURN [toString(min(m)), toString(max(m))]" to "[[\"2024-03-01T14:00:00\",\"2024-03-06T12:11:12.123456\"]]",
+        ).forEach { (cypher, expected) -> assertEquals(expected, store.run(cypher), cypher) }
     }
 
     @Test
