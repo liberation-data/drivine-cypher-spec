@@ -12696,9 +12696,14 @@ abstract class SqlCypherCompiler(
                         ?: value.items?.takeIf { it != Temporal.DURATION && value.list }?.let { momentsKey(comparable(value), it) }
                         ?: value.itemItems?.takeIf { it != Temporal.DURATION && value.itemLists }?.let { momentsKey(comparable(value), it, depth = 2) }
                         ?: if (extremesByListKey && isList(one())) listSortKey(comparable(value)) else null
+                    val picked = extreme(comparable(value), min = name == "min", key = key)
+                    // The least or greatest of values the statement works out as temporal values, or null, is one of them: in flight too, so
+                    // toString() of it, or of a variable a WITH binds to it, writes no list's text in case it is one. On a store without its
+                    // function of a list's text, that text written out around such a value's read made Oracle plan for minutes (#888).
                     Value.Json(
-                        extreme(comparable(value), min = name == "min", key = key), temporal = value.temporal, anyTyped = value.anyTyped, items = value.items, itemItems = value.itemItems,
+                        picked, temporal = value.temporal, anyTyped = value.anyTyped, items = value.items, itemItems = value.itemItems,
                         list = value.list, itemLists = value.itemLists, text = isText(value), temporals = value.temporals,
+                        inflight = picked.takeIf { value.inflight != null },
                     )
                 }
                 "range" -> {
