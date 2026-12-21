@@ -13,6 +13,13 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     /** The moment the text [text] of [kind] is, in UTC; for a kind of no zone, the wall clock it reads. */
     abstract fun utc(text: String, kind: Temporal): String
 
+    /**
+     * The wall clock at the offset [offset] (a SQL text, as Cypher writes one: `+02:00`, or `Z`) of the moment the datetime text
+     * [text] is, [offsetSeconds] (a SQL number) its seconds: what `duration.between` counts two datetimes' months and days on
+     * (drivine-cypher-spec#876). The moment at UTC moved by the seconds, here.
+     */
+    open fun atOffset(text: String, offset: String, offsetSeconds: String): String = addTime(utc(text, Temporal.DATE_TIME), "0", offsetSeconds)
+
     /** The moment the statement runs, in UTC. */
     abstract val now: String
 

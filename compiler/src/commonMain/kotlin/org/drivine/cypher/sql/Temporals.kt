@@ -1330,14 +1330,21 @@ class Temporals(
      * a time of day, the duration has neither months nor days, only its time (`PT27H30M`, #894).
      */
     fun between(from: String, to: String, kind: Temporal, unit: String? = null, toKind: Temporal = kind): String =
-        between(
-            side(from, kind, toKind), side(to, toKind, kind), unit,
-            shift = if (kind == Temporal.DATE_TIME && toKind == Temporal.DATE_TIME) offsetSeconds(from) else null,
-            undated = if (kind in TIMES || toKind in TIMES) UNDATED else null,
-        ) { a, b -> if (kind in TIMES || toKind in TIMES) "0" else sql.monthsBetween(a, b) }
+        clockOf(from, unit).let { at ->
+            between(side(from, kind, toKind, at), side(to, toKind, kind, at), unit, undated = if (kind in TIMES || toKind in TIMES) UNDATED else null) { a, b ->
+                if (kind in TIMES || toKind in TIMES) "0" else sql.monthsBetween(a, b)
+            }
+        }
 
-    /** The seconds of the offset the zoned text [text] ends with, a SQL number: what [between] moves two datetimes' moments by. */
-    private fun offsetSeconds(text: String) = zoneField(text, "offsetSeconds").sql
+    /**
+     * The offset of the text [from] of a datetime, on whose wall clock [between] counts the months and days of [unit] between two
+     * datetimes (#876): none for `days` or `seconds`, which are the same on any one clock, so their SQL reads no offset.
+     */
+    private fun clockOf(from: String, unit: String?): Clock? =
+        if (unit == "days" || unit == "seconds") null else Clock(offset(from), zoneField(from, "offsetSeconds").sql)
+
+    /** The wall clock [between] reads two datetimes on: its offset as Cypher writes it ([offset]), and its seconds, SQL texts. */
+    private class Clock(val offset: String, val seconds: String)
 
     /**
      * [between] of two tags' texts, [fromText] and [toText], where the statement knows neither's kind: each is read as
@@ -1362,17 +1369,23 @@ class Temporals(
                     }} END"
                 }
             // Read once only where the compiler binds the text to a name ([binding]): written out at each read, it would be again.
+            // Two datetimes are counted on the first's wall clock, as [between] of known kinds counts them (#876): read so where
+            // both are datetimes, in the branch of each kind's, and where a side is read once, on a clock of no offset beside any other.
+            val at = clockOf(fromText, unit)
             fun read(kind: String, text: String, otherKind: String) = if (sql.readsSidesOnce && binding()) {
-                Side(sql.utc(cut(byTag(kind, text) { k, t -> other(otherKind) { o -> sideText(t, k, o) } }), Temporal.DATE_TIME), byTag(kind, text) { _, t -> pastOf(t) })
-            } else sides { of -> byTag(kind, text) { k, t -> other(otherKind) { o -> of(side(t, k, o)) } } }
+                val moment = cut(byTag(kind, text) { k, t -> other(otherKind) { o -> sideText(t, k, o) } })
+                val dateTimes = "$kind = '${Temporal.DATE_TIME.function}' AND $otherKind = '${Temporal.DATE_TIME.function}'"
+                Side(
+                    if (at == null) sql.utc(moment, Temporal.DATE_TIME)
+                    else sql.atOffset(moment, "CASE WHEN $dateTimes THEN ${at.offset} ELSE 'Z' END", "CASE WHEN $dateTimes THEN ${at.seconds} ELSE 0 END"),
+                    byTag(kind, text) { _, t -> pastOf(t) },
+                )
+            } else sides { of -> byTag(kind, text) { k, t -> other(otherKind) { o -> of(side(t, k, o, at)) } } }
             val a = read(fk, fromText, tk)
             val b = read(tk, toText, fk)
             val times = TIMES.joinToString(", ") { "'${it.function}'" }
             val undated = "$fk IN ($times) OR $tk IN ($times)"
-            // Two datetimes are counted on the first's wall clock, as [between] of known kinds counts them (#876).
-            val dateTime = "'${Temporal.DATE_TIME.function}'"
-            val shift = "CASE WHEN $fk = $dateTime AND $tk = $dateTime THEN ${offsetSeconds(fromText)} ELSE 0 END"
-            between(a, b, unit, shift, undated) { x, y -> "CASE WHEN $undated THEN 0 ELSE ${sql.monthsBetween(x, y)} END" }
+            between(a, b, unit, undated) { x, y -> "CASE WHEN $undated THEN 0 ELSE ${sql.monthsBetween(x, y)} END" }
         }
 
     /**
@@ -1388,10 +1401,16 @@ class Temporals(
      * are read as the moments they are, and otherwise each on its wall clock. A conversion keeps the fraction, so the
      * nanoseconds past the microsecond are read off the text as it is.
      */
-    private fun side(text: String, kind: Temporal, other: Temporal): Side {
+    private fun side(text: String, kind: Temporal, other: Temporal, at: Clock? = null): Side {
         val (t, of) = if ((kind in TIMES || other in TIMES) && kind !in TIMES) convert(text, kind, other) to other else text to kind
         val micros = cut(t)
-        return Side(if (kind.zoned && other.zoned) sql.utc(micros, of) else sql.local(micros, of), pastOf(text))
+        val timestamp = when {
+            // Two datetimes, on the wall clock [at] of the first (#876).
+            at != null && kind == Temporal.DATE_TIME && other == Temporal.DATE_TIME -> sql.atOffset(micros, at.offset, at.seconds)
+            kind.zoned && other.zoned -> sql.utc(micros, of)
+            else -> sql.local(micros, of)
+        }
+        return Side(timestamp, pastOf(text))
     }
 
     /**
@@ -1420,18 +1439,12 @@ class Temporals(
      * those of [from], exactly. The months are counted between [from]'s timestamp and [to]'s moved a microsecond toward
      * it where [to]'s time of day is earlier past the microsecond, as a calendar counts the months to a time of day that
      * comes earlier: a whole microsecond earlier is no nearer than that, and its date is the one it would be.
-     * Where [shift] is given, a SQL number of seconds, both timestamps are moved by it first, so the months and days are
-     * counted on that wall clock; the time between them is the same (#876). Where [undated] holds, a SQL condition or [UNDATED]
+     * Two datetimes' sides are read on the first's wall clock ([Clock]), so the months and days are counted on it (#876). Where [undated] holds, a SQL condition or [UNDATED]
      * for always, one side is a time of day, and the duration has no days, as it has no months: its time is all of the time
      * between them, past a day too, as Neo4j gives it (`PT27H30M`, not `P1DT3H30M`: #894).
      */
-    private fun between(from: Side, to: Side, unit: String?, shift: String? = null, undated: String? = null, months: (String, String) -> String): String =
-        shared(listOf(from.timestamp, to.timestamp, from.past, to.past)) { (a0, b0, pa, pb) ->
-            // The days and seconds between two moments are the same on any one clock: only the months move.
-            if (shift == null || unit == "days" || unit == "seconds") betweenOf(a0, b0, pa, pb, from, to, unit, undated, months) else shared(listOf(shift)) { (s) ->
-                shared(listOf(sql.addTime(a0, "0", s), sql.addTime(b0, "0", s))) { (a, b) -> betweenOf(a, b, pa, pb, from, to, unit, undated, months) }
-            }
-        }
+    private fun between(from: Side, to: Side, unit: String?, undated: String? = null, months: (String, String) -> String): String =
+        shared(listOf(from.timestamp, to.timestamp, from.past, to.past)) { (a, b, pa, pb) -> betweenOf(a, b, pa, pb, from, to, unit, undated, months) }
 
     /** [between] of the two timestamps [a] and [b], read as their sides [from] and [to] are, with the nanoseconds past them [pa] and [pb]. */
     private fun betweenOf(a: String, b: String, pa: String, pb: String, from: Side, to: Side, unit: String?, undated: String?, months: (String, String) -> String): String {

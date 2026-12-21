@@ -298,6 +298,14 @@ class OracleTemporalSql(
         return "$era($text)"
     }
 
+    /**
+     * The text's moment read at the offset by Oracle's own `AT TIME ZONE`, in the year of its place in the 400-year cycle as [utc]
+     * reads it: moving the moment at UTC by the seconds would move a timestamp Oracle can't tell is from 1600 on by its cycles,
+     * which took Oracle minutes more to plan a stored value's `duration.between` (#876, as #870). `Z` is no offset Oracle reads.
+     */
+    override fun atOffset(text: String, offset: String, offsetSeconds: String) =
+        gregorian(text) { t -> "CAST(${iso(t, "TIMESTAMP WITH TIME ZONE")} AT TIME ZONE REPLACE($offset, 'Z', '+00:00') AS TIMESTAMP)" }
+
     override fun utc(text: String, kind: Temporal) = when (kind) {
         Temporal.DATE_TIME -> gregorian(text) { t -> "CAST(SYS_EXTRACT_UTC(${iso(t, "TIMESTAMP WITH TIME ZONE")}) AS TIMESTAMP)" }
         Temporal.TIME -> "CAST(SYS_EXTRACT_UTC(${iso("'1970-01-01T' || $text", "TIMESTAMP WITH TIME ZONE")}) AS TIMESTAMP)".also { readFrom1600 += it }
