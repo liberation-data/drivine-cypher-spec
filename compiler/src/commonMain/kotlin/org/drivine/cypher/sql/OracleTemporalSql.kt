@@ -498,7 +498,7 @@ class OracleTemporalSql(
         }
     }
 
-    /** The months between the calendar months, less one where [to]'s day and time of the month are short of [from]'s. */
+    /** [calendarMonths], of the dates [cycled] reads and the time of day written to the microsecond ([clockOf]). */
     override fun monthsBetween(from: String, to: String) = calendarMonths(from, to) { t -> clockOf(t) { c -> "TO_CHAR($c, 'HH24MISSFF6')" } }
 
     /**

@@ -166,14 +166,13 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
         shared(listOf(year(f), extract("MONTH", f), extract("DAY", f), clock(f), year(t), extract("MONTH", t), extract("DAY", t), clock(t))) { v ->
             val (yf, mf, df, cf) = v.take(4)
             val (yt, mt, dt, ct) = v.drop(4)
-            fun days(y: String, m: String) =
-                "CASE WHEN $m = 2 THEN 28 + CASE WHEN MOD($y, 4) = 0 AND (MOD($y, 100) <> 0 OR MOD($y, 400) = 0) THEN 1 ELSE 0 END WHEN $m IN (4, 6, 9, 11) THEN 30 ELSE 31 END"
             val shorter = "($dt < $df OR $dt = $df AND $ct < $cf)"
             val longer = "($dt > $df OR $dt = $df AND $ct > $cf)"
             shared(listOf("(($yt - $yf) * 12 + $mt - $mf)")) { (m) ->
-                val before = days("($yt - CASE WHEN $mt = 1 THEN 1 ELSE 0 END)", "CASE WHEN $mt = 1 THEN 12 ELSE $mt - 1 END")
+                // The days of the month before [to]'s: December's, 31, before January.
+                val before = "CASE WHEN $mt = 1 THEN 31 ELSE ${daysIn(yt, "$mt - 1")} END"
                 "($m - CASE WHEN $m > 0 AND $shorter THEN 1 + CASE WHEN $dt = 1 AND $ct < $cf AND $before < $df THEN 1 ELSE 0 END " +
-                    "WHEN $m < 0 AND ($longer OR $dt = ${days(yt, mt)} AND $ct > $cf AND $dt < $df) THEN -1 ELSE 0 END)"
+                    "WHEN $m < 0 AND ($longer OR $dt = ${daysIn(yt, mt)} AND $ct > $cf AND $dt < $df) THEN -1 ELSE 0 END)"
             }
         }
     }

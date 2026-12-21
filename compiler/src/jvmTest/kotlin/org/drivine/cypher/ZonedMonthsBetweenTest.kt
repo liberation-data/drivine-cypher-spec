@@ -30,7 +30,7 @@ class ZonedMonthsBetweenTest {
                 if (step.rows != null) assertEquals(step.rows.map { ObjectMapper().writeValueAsString(it) }, rows, step.cypher)
             }.size
         } }
-        assertEquals(21, checked)
+        assertEquals(22, checked)
     }
 
     /**

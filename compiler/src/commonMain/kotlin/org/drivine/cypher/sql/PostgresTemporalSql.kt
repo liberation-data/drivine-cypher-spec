@@ -184,7 +184,7 @@ class PostgresTemporalSql(
         }
     }
 
-    /** `age` counts in calendar months, then days, then time, as Cypher's `duration.between` does. */
+    /** [calendarMonths], the time of day written to the microsecond, which a Postgres timestamp holds: `age` counted a month to an earlier time of day at a month's end (#897). */
     override fun monthsBetween(from: String, to: String) = calendarMonths(from, to) { t -> "to_char($t, 'HH24MISSUS')" }
 
     override fun secondsBetween(from: String, to: String) = "EXTRACT(EPOCH FROM ($to - $from))"
