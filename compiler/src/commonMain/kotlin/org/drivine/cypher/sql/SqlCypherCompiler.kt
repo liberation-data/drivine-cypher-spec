@@ -4570,7 +4570,7 @@ abstract class SqlCypherCompiler(
          * 1]}.k`, `CASE WHEN … THEN [a, 1] ELSE 1 END`, through a `WITH` too) is refused once the statement compiles, by its planned
          * type (see VariableKinds' `entity`). So is one read after a `DELETE` ([deleted]), whose node or relationship the id may no
          * longer read: null there, where Neo4j fails labels() of a node deleted (drivine4j#420) and gives the type of a
-         * relationship it found (drivine4j#970).
+         * relationship deleted (drivine4j#970, liberation-data/drivine-cypher-spec#899).
          */
         private fun entityRead(function: Expression.Function, subject: Value, key: String, other: String, read: (String) -> String): Value.Json? {
             if ((function.arguments.single() as? Expression.Literal)?.let { it.value == null } == true) return Value.Json("NULL")
@@ -4969,9 +4969,6 @@ abstract class SqlCypherCompiler(
         /** The key a row holds the type of the relationship [variable] at, where it [holdsTypes]: no variable's key ends in a letter. */
         private fun typeKey(variable: String) = "${key(variable)}t"
 
-        /** The key a row holds at, where it [holdsTypes], whether the statement made the relationship [variable]: see [Value.Relationship.made]. */
-        private fun madeKey(variable: String) = "${key(variable)}m"
-
         /** The key a row holds the identity of the value [variable] at, where it [holdsIdentities]. */
         private fun identityKey(variable: String) = "${key(variable)}i"
 
@@ -5027,7 +5024,7 @@ abstract class SqlCypherCompiler(
                     is Value.Path -> Kind.PATH
                 }
                 listOf(key(variable) to held(value)) + ((value as? Value.Relationship)?.takeIf { holdsTypes }?.let { relationship ->
-                    listOfNotNull(typeKey(variable) to scalar(relationship.type), relationship.made?.let { madeKey(variable) to scalar(it) })
+                    listOf(typeKey(variable) to scalar(relationship.type))
                 } ?: emptyList()) + listOfNotNull((value as? Value.Json)?.identity?.takeIf { holdsIdentities }?.let { identityKey(variable) to it })
             }.flatten()
             val list = comparable(Value.Json(aggregateList(jsonObject(entries), orderOf(select)), ordered = true))
@@ -5100,13 +5097,9 @@ abstract class SqlCypherCompiler(
                     Kind.RELATIONSHIP -> {
                         val e = alias("e")
                         select.join(keyJoin(edges, e, "eid", idOf(row, key)))
-                        // One the statement made fails a read of its type once deleted, as Neo4j fails it (drivine4j#970): where the
-                        // type is read ([typeOf]), by the mark, not here, so rows that compare it, as DISTINCT does, read nothing that
-                        // fails (drivine-cypher-spec#692). A row a write carried on holds JSON's null at the key for one it didn't
-                        // make, which is no mark.
-                        val made = if (holdsTypes) "CASE WHEN ${nullIfJsonNull(propertyOf(row, madeKey(variable)))} IS NOT NULL THEN 1 END" else null
+                        // Its type once deleted is the one the row holds, made or found (liberation-data/drivine-cypher-spec#899).
                         val type = if (deleted && holdsTypes) "COALESCE($e.type, ${text(propertyOf(row, typeKey(variable)))})" else "$e.type"
-                        select.bind(variable, Value.Relationship(if (deleted) idOf(row, key) else "$e.eid", "$e.src", "$e.dst", type, "$e.props", deletable = deleted, made = made))
+                        select.bind(variable, Value.Relationship(if (deleted) idOf(row, key) else "$e.eid", "$e.src", "$e.dst", type, "$e.props", deletable = deleted))
                     }
                     Kind.VALUE -> select.bind(
                         variable,
@@ -5237,9 +5230,9 @@ abstract class SqlCypherCompiler(
                     returnedKinds.putAll(returned)
                     returnedCarried.putAll(carried.filterKeys { it in returned })
                     val b = alias("g")
-                    // A relationship's held type and mark go with it ([carry]), so a read of it once deleted is as before the call (drivine4j#970).
+                    // A relationship's held type goes with it ([carry]), so a read of it once deleted is as before the call (drivine4j#427).
                     fun keysOf(variable: String, kind: Kind) =
-                        listOf(key(variable)) + if (kind == Kind.RELATIONSHIP && holdsTypes) listOf(typeKey(variable), madeKey(variable)) else emptyList()
+                        listOf(key(variable)) + if (kind == Kind.RELATIONSHIP && holdsTypes) listOf(typeKey(variable)) else emptyList()
                     val row = comparable(
                         Value.Json(
                             jsonObject(
@@ -5754,9 +5747,9 @@ abstract class SqlCypherCompiler(
          */
         private fun made(variable: String?, kind: Kind, type: String? = null): String {
             val key = variable?.let(::key) ?: "a${++counter}"
-            // A relationship the statement made is marked so, where its type is held, for a read of it once deleted (drivine4j#970).
+            // A relationship the statement made holds its type, where the statement holds types, for a read of it once deleted.
             val marked = if (kind == Kind.RELATIONSHIP && variable != null && holdsTypes)
-                listOfNotNull(type?.let { typeKey(variable) to literalJson(it) }, madeKey(variable) to literalJson(true)) else emptyList()
+                listOfNotNull(type?.let { typeKey(variable) to literalJson(it) }) else emptyList()
             assign(ROW, withEntries(ROW, listOf(key to scalar(ID)) + marked))
             variable?.let { kinds[it] = kind }
             return idOf(ROW, key)
@@ -6418,7 +6411,7 @@ abstract class SqlCypherCompiler(
                 else if (firstOfRows != null && value.inflight == null) pair.first to value.copy(sql = value.firstRead(value.sql, firstOfRows))
                 else pair.first to (value.inflight?.let { value.copy(inflight = value.groupedRead(it)) } ?: value.copy(sql = value.groupedRead(value.sql)))
             }
-            val selectList = read.flatMap { (column, value) -> (if (compared) markedOnce(value, grouping) else value).columns(column) }.toMutableList()
+            val selectList = read.flatMap { (column, value) -> value.columns(column) }.toMutableList()
             // A DISTINCT over groups compares such an item by its group's keys too, which the select list may read: its value
             // alone may be equal to another group's, as Oracle's JSON found 1e200 equal to -1e200.
             if (projection.distinct && aggregating) {
@@ -6740,19 +6733,6 @@ abstract class SqlCypherCompiler(
             // JSON's null as SQL's, as the result gives it.
             return if ((item as? Value.Json)?.jsonNull == true) comparedNull(identity) else identity
         }
-
-        /**
-         * [value] as rows that are compared carry it, where they are grouped or kept distinct: a relationship's mark that the
-         * statement made it ([Value.Relationship.made]) as the most of it among the rows that hold that relationship, so a
-         * relationship is compared by itself and not by which row made it. A MERGE that made it on one row and found it on the
-         * next marks only the first, and the two rows were kept apart: `WITH DISTINCT r DELETE r RETURN count(*)` gave 2, where
-         * Neo4j gives 1 (drivine-cypher-spec#640). Where rows are [grouped], the mark is aggregated over its group, which no
-         * key of the GROUP BY reads ([groupKeys]); where they are kept distinct, it is the most over the rows of its id, worked
-         * out before rows are compared.
-         */
-        private fun markedOnce(value: Value, grouped: Boolean): Value =
-            if (value !is Value.Relationship || value.made == null) value
-            else value.copy(made = if (grouped) "MAX(${value.made})" else "MAX(${value.made}) OVER (PARTITION BY ${value.eid})")
 
         /**
          * [value] as rows are compared by it, where they are grouped or kept distinct: JSON as what compares, and JSON's null,
@@ -9673,7 +9653,7 @@ abstract class SqlCypherCompiler(
             values.filterIsInstance<Value.Node>().takeIf { all -> all.size == values.size && all.none { it.deletable } }?.let { all ->
                 return Value.Node("COALESCE(${all.joinToString(", ") { it.nid }})", first(all, { it.nid }, { it.labels }), first(all, { it.nid }, { it.props }), first(all, { it.nid }, { it.stamp }))
             }
-            values.filterIsInstance<Value.Relationship>().takeIf { all -> all.size == values.size && all.none { it.deletable || it.made != null } }?.let { all ->
+            values.filterIsInstance<Value.Relationship>().takeIf { all -> all.size == values.size && all.none { it.deletable } }?.let { all ->
                 return Value.Relationship(
                     "COALESCE(${all.joinToString(", ") { it.eid }})", first(all, { it.eid }, { it.src }), first(all, { it.eid }, { it.dst }),
                     first(all, { it.eid }, { it.type }), first(all, { it.eid }, { it.props }),
@@ -9797,15 +9777,12 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * The type of [relationship], as `type()` reads it and a relationship given whole carries it; or, where the statement
-         * made it ([Value.Relationship.made]) and deleted it, a failure, as Neo4j fails it (drivine4j#970). Failed here, where
-         * the type is read, and not in the column a row carries it in: a `WITH DISTINCT` or a grouping `WITH` compares rows by
-         * every column of the relationship, so a store read that column on each row, and failed a statement Neo4j runs, where
-         * nothing read the relationship (drivine-cypher-spec#692). The mark goes with the relationship past them.
+         * The type of [relationship], as `type()` reads it and a relationship given whole carries it: its type, whether the
+         * statement made it or found it, and deleted it or not, as Neo4j 2026.11 gives it (liberation-data/drivine-cypher-spec#899),
+         * where 2026.10 failed it of one the statement made and deleted (drivine4j#970). A read of its properties fails still
+         * ([readOfDeleted]).
          */
-        private fun typeOf(relationship: Value.Relationship): String =
-            if (!relationship.deletable || relationship.made == null) relationship.type
-            else "CASE WHEN ${relationship.made} IS NOT NULL AND ${isDeleted(relationship)} THEN ${text(failed(failure(DELETED_RELATIONSHIP, relationship.eid)))} ELSE ${relationship.type} END"
+        private fun typeOf(relationship: Value.Relationship): String = relationship.type
 
         /**
          * [read], JSON of [entity]'s row, as it is; or, where [entity] may be one the statement deleted and is, a failure, as
@@ -15409,8 +15386,7 @@ abstract class SqlCypherCompiler(
         is Value.Entities -> listOf("$ids AS $name")
         is Value.Bool -> listOf("$sql AS $name")
         is Value.Node -> listOf("$nid AS ${name}_nid", "$labels AS ${name}_labels", "$props AS ${name}_props", "$stamp AS ${name}_stamp")
-        is Value.Relationship -> listOf("$eid AS ${name}_eid", "$src AS ${name}_src", "$dst AS ${name}_dst", "$type AS ${name}_type", "$props AS ${name}_props") +
-            listOfNotNull(made?.let { "$it AS ${name}_made" })
+        is Value.Relationship -> listOf("$eid AS ${name}_eid", "$src AS ${name}_src", "$dst AS ${name}_dst", "$type AS ${name}_type", "$props AS ${name}_props")
         is Value.Path -> listOf("$nids AS ${name}_nids", "$eids AS ${name}_eids")
     }
 
@@ -15436,7 +15412,6 @@ abstract class SqlCypherCompiler(
             is Value.Node -> copy(nid = "$prefix${base}_nid", labels = "$prefix${base}_labels", props = "$prefix${base}_props", stamp = "$prefix${base}_stamp")
             is Value.Relationship -> copy(
                 eid = "$prefix${base}_eid", src = "$prefix${base}_src", dst = "$prefix${base}_dst", type = "$prefix${base}_type", props = "$prefix${base}_props",
-                made = made?.let { "$prefix${base}_made" },
             )
             is Value.Path -> Value.Path("$prefix${base}_nids", "$prefix${base}_eids")
         }
@@ -15460,7 +15435,7 @@ abstract class SqlCypherCompiler(
         is Value.Entities -> copy(ids = transform(ids), gathered = gathered?.let(transform))
         is Value.Bool -> copy(sql = transform(sql))
         is Value.Node -> copy(nid = transform(nid), labels = transform(labels), props = transform(props), stamp = transform(stamp))
-        is Value.Relationship -> copy(eid = transform(eid), src = transform(src), dst = transform(dst), type = transform(type), props = transform(props), made = made?.let(transform))
+        is Value.Relationship -> copy(eid = transform(eid), src = transform(src), dst = transform(dst), type = transform(type), props = transform(props))
         is Value.Path -> Value.Path(transform(nids), transform(eids))
     }
 
@@ -15470,8 +15445,7 @@ abstract class SqlCypherCompiler(
         is Value.Entities -> listOf(name to true)
         is Value.Bool -> listOf(name to false)
         is Value.Node -> listOf("${name}_nid" to false, "${name}_labels" to true, "${name}_props" to true, "${name}_stamp" to false)
-        is Value.Relationship -> listOf("${name}_eid" to false, "${name}_src" to false, "${name}_dst" to false, "${name}_type" to false, "${name}_props" to true) +
-            listOfNotNull(made?.let { "${name}_made" to false })
+        is Value.Relationship -> listOf("${name}_eid" to false, "${name}_src" to false, "${name}_dst" to false, "${name}_type" to false, "${name}_props" to true)
         is Value.Path -> listOf("${name}_nids" to false, "${name}_eids" to false)
     }
 
@@ -15545,8 +15519,7 @@ abstract class SqlCypherCompiler(
 
     /**
      * What a projection that aggregates is grouped by, to keep this value: a node by its columns; a relationship by its
-     * columns but the mark that the statement made it ([Value.Relationship.made]), which is aggregated over its group
-     * ([markedOnce]); a value in flight as it is carried ([columns]), which keeps the groups of a whole one; and a value that
+     * columns; a value in flight as it is carried ([columns]), which keeps the groups of a whole one; and a value that
      * may be a number as the store groups one by its value ([groupedValue]), where it groups its JSON otherwise.
      */
     private fun Value.groupKeys(): List<String> = when (this) {

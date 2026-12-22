@@ -274,18 +274,20 @@ class RowsNumberedFirstTest {
     }
 
     @Test
-    fun `a number key read of its group's first row keeps beside it the mark of a relationship the statement made`() {
-        // One grouped select list holds both: the key `x`, read by the rows' number (#721), and the relationship `r`, whose mark that
-        // the statement made it is aggregated over its group (markedOnce, #640). Each row makes its own relationship, so a group
-        // is one row, and `x` is its own kind there, as Neo4j gives it.
+    fun `a number key read of its group's first row beside a relationship the statement made and deleted`() {
+        // One grouped select list holds both: the key `x`, read by the rows' number (#721), and the relationship `r`, grouped by its
+        // columns alone, with no mark that the statement made it (#640's, gone with #899). Each row makes its own relationship, so
+        // a group is one row, and `x` is its own kind there, as Neo4j gives it.
         val cypher = "UNWIND [1.0, 1] AS x MATCH (a:A) CREATE (a)-[r:T]->(a) DELETE r WITH x, r, count(*) AS c RETURN x, c"
         val postgresSql = postgres.compile(cypher, emptyMap()).sql
-        assertTrue(Regex("""MAX\(w\d+\.c2_made\) AS c2_made""").containsMatchIn(postgresSql), postgresSql)
+        assertFalse("_made" in postgresSql, postgresSql)
         assertTrue(Regex("""min\(lpad\(CAST\(CASE WHEN jsonb_typeof\(w\d+\.c4\) = 'number'""").containsMatchIn(postgresSql), postgresSql)
         assertTrue("ROW_NUMBER() OVER (ORDER BY r8.item_no)) AS c4" in postgresSql, postgresSql)
         val oracleSql = oracle.compile(cypher, emptyMap()).sql
-        assertTrue(Regex("""MAX\(w\d+\.c2_made\) AS c2_made""").containsMatchIn(oracleSql), oracleSql)
+        assertFalse("_made" in oracleSql, oracleSql)
         assertTrue(Regex("""KEEP \(DENSE_RANK FIRST ORDER BY CASE WHEN DECODE\(JSON_VALUE\(w\d+\.c4""").containsMatchIn(oracleSql), oracleSql)
         assertTrue("ROW_NUMBER() OVER (ORDER BY r8.item_no)) AS c4" in oracleSql, oracleSql)
+        // Two groups, each of one row, each `x` of its own kind.
+        assertEquals("[[1.0,1], [1,1]]", SqliteStore().use { store -> store.run("CREATE (:A)"); store.run(cypher) })
     }
 }

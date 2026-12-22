@@ -224,19 +224,10 @@ sealed interface Value {
     /**
      * A relationship: the columns of its row. With [deletable], as a [Node]'s: [eid] is the id the row holds, and [type]
      * the type it holds beside it where the statement reads `type()` or returns, so `type()` of one deleted is still its
-     * type (drivine4j#427). [made], where the row holds it, is SQL that is 1 for one the statement made, by a `CREATE` or a
-     * `MERGE` that made it, whose type Neo4j fails to read once it is deleted, and null for one it found (drivine4j#970). The
-     * mark goes with the relationship by any name a `WITH`, a `CALL { … }` or a write gives it, but not through a list
-     * (`collect(r)` unwound again), nor onto a relationship the statement made and a later `MATCH` found: their type is
-     * still read once deleted, where Neo4j fails it. Telling the latter would take the ids the statement made, which a
-     * concurrent writer's ids can't be told from. The failure is in the read of the type, by the mark, not in [type], which
-     * is the type as it was: rows a `WITH DISTINCT` or a grouping `WITH` compare by every column, and a [type] that failed
-     * failed them where nothing read it (drivine-cypher-spec#692). Where rows are grouped or kept distinct, the mark is the
-     * most of it among the rows that hold the relationship, so they are compared by the relationship alone
-     * (drivine-cypher-spec#640).
+     * type, whether the statement made it or found it (drivine4j#427, liberation-data/drivine-cypher-spec#899).
      */
     data class Relationship(
-        val eid: String, val src: String, val dst: String, val type: String, val props: String, val deletable: Boolean = false, val made: String? = null,
+        val eid: String, val src: String, val dst: String, val type: String, val props: String, val deletable: Boolean = false,
     ) : Value
 
     /**

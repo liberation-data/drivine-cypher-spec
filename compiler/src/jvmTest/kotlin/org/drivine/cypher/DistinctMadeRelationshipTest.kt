@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 /**
  * `WITH DISTINCT` keeps one row of a relationship a MERGE made on one row and found on another, once the statement deletes
@@ -38,7 +37,7 @@ class DistinctMadeRelationshipTest {
             // In a CALL { … }'s query.
             "CALL (a) { UNWIND [1, 2] AS j MERGE (a)-[q:U]->(a) WITH DISTINCT q RETURN q } DELETE q RETURN count(*)" to "[2]",
             "DELETE r RETURN count(*)" to "[2]",
-            // Grouped, the relationship is one group of both rows, whose mark is aggregated and no key.
+            // Grouped, the relationship is one group of both rows.
             "WITH r, count(*) AS c DELETE r RETURN c" to "[2]",
             "WITH r, count(*) AS c DELETE r RETURN count(*)" to "[1]",
             "WITH DISTINCT r, count(*) AS c DELETE r RETURN c" to "[2]",
@@ -49,8 +48,12 @@ class DistinctMadeRelationshipTest {
     }
 
     @Test
-    fun `a relationship a MERGE made then found still fails type() once deleted, kept distinct or grouped`() {
+    fun `a relationship a MERGE made then found gives its type once deleted, kept distinct or grouped, and fails its properties`() {
+        // As Neo4j 2026.11 gives it, where 2026.10 failed its type (liberation-data/drivine-cypher-spec#899).
         for (tail in listOf("WITH DISTINCT r DELETE r RETURN type(r)", "WITH r, count(*) AS c DELETE r RETURN type(r)")) {
+            assertEquals("[\"T\"]", run("MATCH (a:A) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) $tail"), tail)
+        }
+        for (tail in listOf("WITH DISTINCT r DELETE r RETURN properties(r)", "WITH r, count(*) AS c DELETE r RETURN keys(r)")) {
             assertContains(run("MATCH (a:A) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) $tail"), "A relationship the statement deleted", message = tail)
         }
     }
@@ -65,19 +68,18 @@ class DistinctMadeRelationshipTest {
     }
 
     @Test
-    fun `where rows are grouped the mark is aggregated, and where kept distinct worked out over a window, on each store`() {
+    fun `where rows are grouped or kept distinct they are compared by the relationship's columns alone, on each store`() {
+        // No mark that the statement made it, aggregated or worked out over a window (#640's, gone with #899): its rows are one
+        // relationship, held alike whichever row made it.
         val merged = "MATCH (a:A) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a)"
         for (compiler in listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g"))) {
-            for (tail in listOf("WITH r, count(*) AS c DELETE r RETURN c", "WITH DISTINCT r, count(*) AS c DELETE r RETURN c")) {
+            for (tail in listOf(
+                "WITH r, count(*) AS c DELETE r RETURN c", "WITH DISTINCT r, count(*) AS c DELETE r RETURN c",
+                "WITH DISTINCT r DELETE r RETURN count(*)", "WITH DISTINCT r LIMIT 10 DELETE r RETURN count(*)", "WITH DISTINCT r, i * 0.0 AS z DELETE r RETURN z",
+            )) {
                 val sql = compiler.compile("$merged $tail").sql
-                assertTrue(Regex("""MAX\(CASE WHEN .*\) AS c1_made""").containsMatchIn(sql), "$tail\n$sql")
+                assertFalse(Regex("""_made\b|\bv\d+m\b""").containsMatchIn(sql), "$tail\n$sql")
                 assertFalse(sql.contains(") OVER (PARTITION BY"), "$tail\n$sql")
-            }
-            for (tail in listOf("WITH DISTINCT r DELETE r RETURN count(*)", "WITH DISTINCT r LIMIT 10 DELETE r RETURN count(*)", "WITH DISTINCT r, i * 0.0 AS z DELETE r RETURN z")) {
-                val sql = compiler.compile("$merged $tail").sql
-                assertTrue(Regex("""\) OVER \(PARTITION BY [^)]*\) AS c1_made""").containsMatchIn(sql), "$tail\n$sql")
-                // No window in a GROUP BY, which no store takes.
-                assertFalse(sql.lines().any { it.trimStart().startsWith("GROUP BY") && " OVER (" in it }, "$tail\n$sql")
             }
         }
     }
