@@ -60,6 +60,21 @@ internal class SqliteStore(vectorIndexes: List<org.drivine.schema.VectorIndexSpe
             .forEach { s.execute((it as org.drivine.cypher.store.ddl.DdlStatement.Text).statement) }
     }
 
+    /** Makes the full-text index over [properties] of the nodes of [label], as the store's DDL makes it (drivine-cypher-spec#834). */
+    fun fullTextIndex(label: String, vararg properties: String) = connection.createStatement().use { s ->
+        SqliteDdl(GRAPH).createIndex(org.drivine.schema.FullTextIndexSpec(label, properties.toList()), null)
+            .forEach { s.execute((it as org.drivine.cypher.store.ddl.DdlStatement.Text).statement) }
+    }
+
+    /** Each row [sql] gives, each column as text: SQL as a library or a plain `sqlite3` runs it, not compiled Cypher. */
+    fun sql(sql: String): List<List<String?>> = connection.createStatement().use { s ->
+        if (!s.execute(sql)) return emptyList()
+        s.resultSet.use { r -> buildList { while (r.next()) add((1..r.metaData.columnCount).map { r.getString(it) }) } }
+    }
+
+    /** Registers [name] on the store's connection, where a test stands in for a function a library registers. */
+    fun register(name: String, function: org.sqlite.Function, arity: Int) = org.sqlite.Function.create(connection, name, function, arity, org.sqlite.Function.FLAG_DETERMINISTIC)
+
     override fun close() = connection.close()
 
     /** The names of the parameters `$name` the SQL reads, in the order SQLite numbers them: each at its first, outside a quoted text. */

@@ -172,12 +172,81 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         }
         // Recorded and not made: SQLite has no vector index of its own.
         is VectorIndexSpec -> statements(recorded(spec, null, vectorDetails(spec)))
-        // Recorded and not made yet: a search reads every node of the label.
-        is FullTextIndexSpec -> statements(recorded(spec, null, analyzerDetails(spec.analyzer)))
+        // An FTS5 side table that narrows a search and counts its words (drivine-cypher-spec#834): see [fullText].
+        is FullTextIndexSpec -> texts(spec.label, spec.properties).let { side ->
+            statements(*fullText(spec, side).toTypedArray(), recorded(spec, side, analyzerDetails(spec.analyzer)))
+        }
         is TextIndexSpec -> throw unsupportedTextIndex(spec, engine)
     }
 
-    override fun dropIndex(item: CatalogItem): List<DdlStatement> = forgotten(item)
+    override fun dropIndex(item: CatalogItem): List<DdlStatement> =
+        (if (item.kind == SchemaItemKind.FULLTEXT_INDEX) fullTextDropped(texts(item.label, item.properties)) else emptyList()) + forgotten(item)
+
+    /** The table of each full-text index's statistics: its label's count of nodes and their texts' summed length. */
+    val fullTextStats = "${name}_ft_stats"
+
+    /**
+     * What makes the full-text index [spec] as the FTS5 side table [side] (drivine-cypher-spec#834), each statement safe to
+     * run again:
+     * - [side], `fts5(w)` over each node's words ([SqliteFunctions.FTS_WORDS]), `rowid` its `nid`. It holds no copy of the
+     *   text (`content = ''`), so a node's row is deleted by its `rowid` (`contentless_delete`, SQLite 3.43). It keeps each
+     *   word's places (`detail = full`), so `<side>_v` (`fts5vocab`, `instance`) gives each word's count in each node, which
+     *   a search scores by, as it scores the text's own count. Prefixes of 1 to 3 characters of a word's hex are indexed.
+     * - `<side>_dirty`, the nodes whose text may have changed and is not written into [side] yet.
+     * - A row of [fullTextStats]: the label's count of nodes and their texts' summed length, in characters, as a search
+     *   measures them ([SqliteSql.joinedText]).
+     * - Triggers on the node table that keep the queue and the statistics as a node is made, changed or deleted, of SQL
+     *   alone, so a plain `sqlite3` still writes the store; its writes are queued, and caught up before the next search
+     *   ([SqliteSql.fullTextCatchUp]).
+     * Every node of the label is queued and counted where the statistics row is not there yet, and the queue is caught up.
+     */
+    private fun fullText(spec: FullTextIndexSpec, side: String): List<String> {
+        val dirty = "${side}_dirty"
+        fun labelled(row: String) = SqliteSql.holdsLabel("$row.labels", spec.label)
+        fun length(row: String) = "length(${SqliteSql.joinedText(row, spec.keys)})"
+        fun counted(row: String, sign: String) =
+            "UPDATE $fullTextStats SET n = n $sign 1, total_len = total_len $sign ${length(row)} WHERE object_name = ${literal(side)} AND ${labelled(row)};"
+        val made = listOf(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS $side USING fts5(w, tokenize = 'ascii', detail = full, content = '', contentless_delete = 1, prefix = '2 4 6')",
+            "CREATE VIRTUAL TABLE IF NOT EXISTS ${side}_v USING fts5vocab($side, 'instance')",
+            "CREATE TABLE IF NOT EXISTS $fullTextStats (object_name TEXT PRIMARY KEY, n INTEGER NOT NULL, total_len INTEGER NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS $dirty (nid INTEGER PRIMARY KEY)",
+            "INSERT OR IGNORE INTO $dirty (nid) SELECT c.nid FROM $nodes c WHERE ${labelled("c")} " +
+                "AND NOT EXISTS (SELECT 1 FROM $fullTextStats WHERE object_name = ${literal(side)})",
+            "INSERT INTO $fullTextStats (object_name, n, total_len) SELECT ${literal(side)}, COUNT(*), COALESCE(SUM(${length("c")}), 0) " +
+                "FROM $nodes c WHERE ${labelled("c")} ON CONFLICT (object_name) DO NOTHING",
+            """
+                CREATE TRIGGER IF NOT EXISTS ${side}_ins AFTER INSERT ON $nodes WHEN ${labelled("new")} BEGIN
+                    INSERT OR IGNORE INTO $dirty (nid) VALUES (new.nid);
+                    ${counted("new", "+")}
+                END
+            """,
+            """
+                CREATE TRIGGER IF NOT EXISTS ${side}_del AFTER DELETE ON $nodes WHEN ${labelled("old")} BEGIN
+                    DELETE FROM $side WHERE rowid = old.nid;
+                    DELETE FROM $dirty WHERE nid = old.nid;
+                    ${counted("old", "-")}
+                END
+            """,
+            """
+                CREATE TRIGGER IF NOT EXISTS ${side}_upd AFTER UPDATE OF labels, props ON $nodes WHEN ${labelled("old")} OR ${labelled("new")} BEGIN
+                    DELETE FROM $side WHERE rowid = old.nid;
+                    ${counted("old", "-")}
+                    ${counted("new", "+")}
+                    INSERT OR IGNORE INTO $dirty (nid) SELECT new.nid WHERE ${labelled("new")};
+                    DELETE FROM $dirty WHERE nid = old.nid AND NOT ${labelled("new")};
+                END
+            """,
+        )
+        return made + SqliteSql.fullTextCatchUp(nodes, side, spec.label, spec.keys)
+    }
+
+    /** What drops the full-text index whose side table is [side]: its triggers, its tables and its statistics row. */
+    private fun fullTextDropped(side: String): List<DdlStatement> = listOf(
+        "DROP TRIGGER IF EXISTS ${side}_ins", "DROP TRIGGER IF EXISTS ${side}_del", "DROP TRIGGER IF EXISTS ${side}_upd",
+        "DROP TABLE IF EXISTS ${side}_v", "DROP TABLE IF EXISTS $side", "DROP TABLE IF EXISTS ${side}_dirty",
+        "DELETE FROM $fullTextStats WHERE object_name = ${literal(side)}",
+    ).map { DdlStatement.Text(statement(it)) }
 
     override fun createConstraint(spec: ConstraintSpec): List<DdlStatement> = when (spec) {
         is UniquenessConstraintSpec -> {

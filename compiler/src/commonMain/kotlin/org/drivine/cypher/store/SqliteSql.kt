@@ -93,6 +93,24 @@ object SqliteSql {
      */
     fun searchedText(alias: String, keys: List<String>): String = "${SqliteFunctions.LOWER}(${joinedText(alias, keys)})"
 
+    /**
+     * The statements that bring the FTS5 side table [side] of a full-text index on [label]'s [keys] up to date with the nodes
+     * its queue (`<side>_dirty`) names (drivine-cypher-spec#834): each queued node's row taken out of it, each that still holds
+     * the label written again of its words ([SqliteFunctions.FTS_WORDS]), and the queue emptied. Run before a search, and as
+     * the index is made: the triggers on the node table queue a node whose text may have changed, and can call no function a
+     * library registers, so a store a plain `sqlite3` writes is caught up here. Safe to run again: a row is taken out before
+     * it is written.
+     */
+    fun fullTextCatchUp(nodes: String, side: String, label: String, keys: List<String>): List<String> = listOf(
+        "DELETE FROM $side WHERE rowid IN (SELECT nid FROM ${side}_dirty)",
+        "INSERT INTO $side (rowid, w) SELECT c.nid, ${SqliteFunctions.FTS_WORDS}(${joinedText("c", keys)}) FROM $nodes c " +
+            "JOIN ${side}_dirty d ON d.nid = c.nid WHERE ${holdsLabel("c.labels", label)}",
+        "DELETE FROM ${side}_dirty",
+    )
+
+    /** Whether the side table [side] is behind the nodes: a node queued that [fullTextCatchUp] hasn't written yet. */
+    fun fullTextBehind(side: String): String = "SELECT EXISTS (SELECT 1 FROM ${side}_dirty)"
+
     /** [searchedText] before it is lowered: what a full-text search measures a text's length by (drivine4j#604). */
     fun joinedText(alias: String, keys: List<String>): String =
         keys.joinToString(" || ' ' || ") { "COALESCE(${searchedProperty(alias, it)}, '')" }

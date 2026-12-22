@@ -64,6 +64,12 @@ object SqliteFunctions {
     const val SIMILARITY = "drivine_similarity"
     const val REGEXP_COUNT = "drivine_regexp_count"
     const val LOWER = "drivine_lower"
+
+    /**
+     * `drivine_fts_words(text)`: the words of a text as a full-text index's FTS5 side table holds them, the module's
+     * `FullTextSearch.words`, each word the lower-case hex of its UTF-8 (drivine-cypher-spec#834).
+     */
+    const val FTS_WORDS = "drivine_fts_words"
     const val EPOCH = "drivine_epoch"
     const val EQUAL = "drivine_equal"
     const val ADD = "drivine_add"
