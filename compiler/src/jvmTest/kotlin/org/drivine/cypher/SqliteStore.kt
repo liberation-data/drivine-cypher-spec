@@ -71,8 +71,9 @@ internal class SqliteStore(vectorIndexes: List<org.drivine.schema.VectorIndexSpe
         }
 
     /**
-     * Registers the functions a full-text search's SQL calls, as drivine4j registers them: `drivine_regexp_count`,
-     * `drivine_lower` and `drivine_math`, and `drivine_fts_words`, the words an FTS5 index holds (liberation-data/drivine-cypher-spec#834).
+     * Registers the functions a full-text search's SQL calls that each library registers itself, as drivine4j does:
+     * `drivine_regexp_count`, `drivine_lower` and `drivine_math`. `drivine_fts_words`, the words an FTS5 index holds, is the
+     * module's own, among those [SqliteHost] registers (liberation-data/drivine-cypher-spec#834).
      */
     fun registerSearchFunctions() {
         Function.create(connection, org.drivine.cypher.store.SqliteFunctions.REGEXP_COUNT, object : Function() {
@@ -91,10 +92,22 @@ internal class SqliteStore(vectorIndexes: List<org.drivine.schema.VectorIndexSpe
                 result(Math.log(value_double(1)))
             }
         }, -1, Function.FLAG_DETERMINISTIC)
-        Function.create(connection, "drivine_fts_words", object : Function() {
-            override fun xFunc() = result(org.drivine.cypher.api.FullTextSearch.words(value_text(0)))
-        }, 1, Function.FLAG_DETERMINISTIC)
     }
+
+    /** Makes the full-text index over [properties] of the nodes of [label], as the store's DDL makes it (drivine-cypher-spec#834). */
+    fun fullTextIndex(label: String, vararg properties: String) = connection.createStatement().use { s ->
+        SqliteDdl(GRAPH).createIndex(org.drivine.schema.FullTextIndexSpec(label, properties.toList()), null)
+            .forEach { s.execute((it as org.drivine.cypher.store.ddl.DdlStatement.Text).statement) }
+    }
+
+    /** Each row [sql] gives, each column as text: SQL as a library or a plain `sqlite3` runs it, not compiled Cypher. */
+    fun sql(sql: String): List<List<String?>> = connection.createStatement().use { s ->
+        if (!s.execute(sql)) return emptyList()
+        s.resultSet.use { r -> buildList { while (r.next()) add((1..r.metaData.columnCount).map { r.getString(it) }) } }
+    }
+
+    /** Registers [name] on the store's connection, where a test stands in for a function a library registers. */
+    fun register(name: String, function: org.sqlite.Function, arity: Int) = org.sqlite.Function.create(connection, name, function, arity, org.sqlite.Function.FLAG_DETERMINISTIC)
 
     override fun close() = connection.close()
 

@@ -335,9 +335,9 @@ abstract class SqlStoreDdl(val name: String, final override val engine: String, 
      * the module writes says the form it was made in, so a later version, or another library, tells an item made in
      * another form from one made as it makes it (see `org.drivine.cypher.store.schema.ItemForm`).
      */
-    protected fun formed(details: String): String {
+    protected fun formed(details: String, form: Int = CURRENT_FORM): String {
         val body = details.trim().removePrefix("{").removeSuffix("}").trim()
-        return if (body.isEmpty()) "{\"$FORM\": $CURRENT_FORM}" else "{\"$FORM\": $CURRENT_FORM, $body}"
+        return if (body.isEmpty()) "{\"$FORM\": $form}" else "{\"$FORM\": $form, $body}"
     }
 
     /**
@@ -403,6 +403,13 @@ abstract class SqlStoreDdl(val name: String, final override val engine: String, 
      * record is left as one made anew would be. Safe to run again.
      */
     abstract fun remade(item: CatalogItem, objectName: String): String
+
+    /**
+     * The form this version makes an item of [kind] in, as its record says: [CURRENT_FORM], but for a kind whose DDL on
+     * this store has changed alone since, as SQLite's full-text index did (drivine-cypher-spec#834), so the change marks
+     * stale only the items it makes otherwise.
+     */
+    open fun currentForm(kind: SchemaItemKind): Int = CURRENT_FORM
 
     companion object {
         /** The key in a record's details its aliases are kept under. */
