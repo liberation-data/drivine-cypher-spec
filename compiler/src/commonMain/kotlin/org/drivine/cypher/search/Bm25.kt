@@ -185,11 +185,13 @@ internal object Bm25 {
      * which is counted in the text, and was slower so than without the index ("w1 w1" over 30,000 texts: 1.7 s against 1.1 s).
      * A query that holds one is scored without the index. So is one of more than [MOST_INDEXED_TERMS] terms: [rankedByIndex]
      * reads each term's rows by a `SELECT` of its own, and SQLite takes at most 500 in one `UNION ALL`
-     * (`SQLITE_MAX_COMPOUND_SELECT`), where the search without the index takes such a query.
+     * (`SQLITE_MAX_COMPOUND_SELECT`), where the search without the index takes such a query. And so is one that holds a
+     * word of any sign the index can't be asked ([Fts5.asks]): FTS5 cuts a token past its longest, as it holds a node's
+     * word, so the index holds a long word as it holds another of the same start, and gives no count of the word whole.
      */
     fun countsByIndex(query: TextQuery): Boolean = query.scored.size <= MOST_INDEXED_TERMS && query.scored.indices.all { i ->
         TextQuery.isPrefix(query.scored[i]) || query.scoredWords[i].size == 1 || counted(query.scoredWords[i])
-    }
+    } && (query.scoredWords + query.excludedWords).all { words -> words.all(Fts5::asks) }
 
     /** The most terms [rankedByIndex] scores: one `SELECT` each and one for the whole query, SQLite's 500 in one `UNION ALL`. */
     const val MOST_INDEXED_TERMS = 499

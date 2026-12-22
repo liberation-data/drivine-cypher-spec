@@ -333,8 +333,8 @@ object FullTextSearch {
      * With an FTS5 index ([SearchIndex.fts5]), a search of its label alone reads each word's counts from the index
      * ([Bm25.rankedByIndex]), and scores as it would without one. A search of more labels than the index's is narrowed by it
      * to the nodes that hold some scoring term, every node whose count the search takes, and counts in the text as without.
-     * A query with a phrase that holds a word twice, or of more than [Bm25.MOST_INDEXED_TERMS] terms, is scored without the
-     * index ([Bm25.countsByIndex]).
+     * A query with a phrase that holds a word twice, a word of 16,384 bytes or more, or more than [Bm25.MOST_INDEXED_TERMS]
+     * terms, is scored without the index ([Bm25.countsByIndex]).
      */
     private fun sqlite(ddl: SqliteDdl, request: SearchRequest, query: TextQuery, scope: SearchParameters): String {
         val keys = SqlStoreDdl.storedKeys(request.properties)
@@ -372,7 +372,7 @@ object FullTextSearch {
     /**
      * The FTS5 table a SQLite search of [query] reads ([SearchIndex.fts5]), or null where it reads none: there is none, or
      * the query holds a phrase that holds a word twice, which is counted in the text and which the index would only make
-     * slower, or more terms than [Bm25.MOST_INDEXED_TERMS] ([Bm25.countsByIndex]).
+     * slower, or a word longer than FTS5 keeps whole, or more terms than [Bm25.MOST_INDEXED_TERMS] ([Bm25.countsByIndex]).
      */
     private fun indexed(request: SearchRequest, query: TextQuery): String? {
         val side = request.index.fts5?.takeIf { it.isNotBlank() } ?: return null

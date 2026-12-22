@@ -60,6 +60,22 @@ class FullTextSideTableTest {
     }
 
     @Test
+    fun `a node made and deleted in one statement, or between two catch-ups, leaves nothing in the queue or the side table`() = store().use { store ->
+        store.run("CREATE (:Doc {id: 'a', body: 'alpha'})")
+        store.fullTextIndex("Doc", "body")
+        store.run("CREATE (n:Doc {id: 't', body: 'tau'}) WITH n DELETE n")
+        assertEquals(listOf(listOf("0")), store.sql(SqliteSql.fullTextBehind(side)), "a node made and deleted at once is never queued")
+        assertIndexed(store, "a node made and deleted in one statement")
+        // Made, changed and deleted with no search between: the queue holds it until the delete takes it out.
+        store.run("CREATE (:Doc {id: 'u', body: 'upsilon'})")
+        store.run("MATCH (n:Doc {id: 'u'}) SET n.body = 'phi'")
+        store.run("MATCH (n:Doc {id: 'a'}) SET n.body = 'chi'")
+        store.run("MATCH (n:Doc {id: 'u'}) DELETE n")
+        assertEquals(listOf(listOf("1")), store.sql(SqliteSql.fullTextBehind(side)), "the node left is queued")
+        assertIndexed(store, "a node made, changed and deleted between two catch-ups")
+    }
+
+    @Test
     fun `a plain sqlite3 write is queued and caught up`() = store().use { store ->
         store.run("CREATE (:Doc {id: 'a', body: 'alpha'})")
         store.fullTextIndex("Doc", "body")

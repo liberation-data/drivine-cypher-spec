@@ -26,8 +26,9 @@ import org.drivine.schema.VectorIndexSpec
  *   does not hold, so it is not constrained, as on the graph engines; and it finds a node as a range index does, so no range
  *   index is made beside it.
  *
- * A vector index and a full-text index are recorded, so that a schema that declares one is applied, and nothing is made for
- * them: a search measures every node it may find.
+ * A vector index is recorded, so that a schema that declares one is applied, and nothing is made for it: a search measures
+ * every node it may find. A full-text index is an FTS5 side table of its label's nodes' words, kept by triggers
+ * ([createIndex], drivine-cypher-spec#834).
  *
  * Every statement here is safe to run again, so the store is made by running them all where [made] finds it is not all
  * there. A node's `nid` and a relationship's `eid` are `AUTOINCREMENT` keys, so an id is never given again once its row is

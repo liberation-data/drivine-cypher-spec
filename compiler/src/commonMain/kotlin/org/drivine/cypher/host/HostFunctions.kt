@@ -288,7 +288,6 @@ object HostFunctions {
         org.drivine.cypher.host.time.HostTemporalArithmetic.arithmetic(args, count, result)
     }
 
-    /** Every host function the module implements, in the order each host registers them. */
     /**
      * `drivine_fts_words(text)`: the words a full-text index's FTS5 side table holds of a node's text, its indexed
      * properties' text joined as the search joins them ([org.drivine.cypher.api.FullTextSearch.words]): each word as a
@@ -300,6 +299,7 @@ object HostFunctions {
         result.text(org.drivine.cypher.api.FullTextSearch.words(if (args.isNull(0)) null else args.text(0)))
     }
 
+    /** Every host function the module implements, in the order each host registers them. */
     val all: List<HostFunction> = listOf(
         floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, ftsWords, hostVersion,
     )

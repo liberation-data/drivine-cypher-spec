@@ -229,8 +229,9 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
      `drivine_fts_words`), a search of the index's label alone reads each word's counts from the table's `fts5vocab`
      'instance' table, `<table>_v`, and the label's count of nodes and total length from `<graph>_ft_stats`, and a search of
      more labels finds its candidates by the table's `MATCH`; either way it scores as it would without the table, to the
-     last bit (`Fts5ScoresGateTest`). A query with a phrase that holds a word twice is scored without it, as is one of
-     more than 499 terms, past SQLite's 500 `SELECT`s in one `UNION ALL`. Where `sql` reads the table, the plan's
+     last bit (`Fts5ScoresGateTest`). A query with a phrase that holds a word twice is scored without it, as is one with a
+     word of 16,384 bytes or more, which FTS5 holds cut, and one of more than 499 terms, past SQLite's 500 `SELECT`s in one
+     `UNION ALL`. Where `sql` reads the table, the plan's
      `catchUp` holds the statements that bring the table up to date: the node table's triggers, SQL alone so that a plain
      `sqlite3` still writes the store, keep the label's count and length and queue each node written (`<table>_q`), and
      `catchUp` writes the queued nodes' words into the table (`SqliteSql.fullTextCatchUp`). The library runs the plan's

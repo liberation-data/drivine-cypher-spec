@@ -33,6 +33,8 @@ internal class TextQuery private constructor(
      * so a store may narrow what it counts to the nodes that hold them all, by an index of their text.
      */
     val scoredWords: List<List<String>>,
+    /** The words of each term of [excluded], in turn, as [scoredWords] holds a scoring term's. */
+    val excludedWords: List<List<String>>,
     /**
      * The same query for an Oracle Text index: the scoring terms accumulated, each required one
      * conjoined and each excluded one taken away. A word is in braces, so it is a word and never one
@@ -184,6 +186,7 @@ internal class TextQuery private constructor(
         fun parse(query: String): TextQuery {
             val scored = mutableListOf<String>()
             val scoredWords = mutableListOf<List<String>>()
+            val excludedWords = mutableListOf<List<String>>()
             val required = mutableListOf<String>()
             val excluded = mutableListOf<String>()
             val scoredText = mutableListOf<String>()
@@ -207,7 +210,7 @@ internal class TextQuery private constructor(
                 if (term != null) {
                     when {
                         token.sign == '-' || not -> {
-                            excluded += term.pattern; excludedText += term.oracleText; excludedSearch += term.redisearch; excludedFts5 += term.fts5
+                            excluded += term.pattern; excludedWords += term.words; excludedText += term.oracleText; excludedSearch += term.redisearch; excludedFts5 += term.fts5
                         }
                         token.sign == '+' || must -> {
                             required += term.pattern; scored += term.pattern; scoredWords += term.words; requiredText += term.oracleText; scoredText += term.oracleText
@@ -237,7 +240,7 @@ internal class TextQuery private constructor(
             val search = "($sought)" + excludedSearch.joinToString("") { if (it.endsWith("*")) " -($it)" else " -$it" }
             val fts5Scored = scoredFts5.joinToString(" OR ", "(", ")")
             val fts5 = (listOf(fts5Scored) + requiredFts5).joinToString(" AND ", "(", ")") + excludedFts5.joinToString("") { " NOT $it" }
-            return TextQuery(scored, required, excluded, scoredWords, text, search, fts5, fts5Scored, scoredFts5)
+            return TextQuery(scored, required, excluded, scoredWords, excludedWords, text, search, fts5, fts5Scored, scoredFts5)
         }
     }
 

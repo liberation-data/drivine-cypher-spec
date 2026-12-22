@@ -178,6 +178,29 @@ class Fts5ScoresGateTest {
     }
 
     @Test
+    fun `a word past FTS5's longest token, which the index holds cut, scores alike, as the search of one is scored without the index`() {
+        SqliteStore().use { store ->
+            store.registerSearchFunctions()
+            store.rows(spec["graph"].asText())
+            // FTS5 keeps the first 32,768 bytes of a token: the hex of a word's first 16,384 bytes. So the index holds the
+            // first two words cut to one token, which is the third's whole, and finds a node of either by its search.
+            val cut = Fts5.LONGEST_TOKEN / 2
+            val long = "a".repeat(cut + 100)
+            val longer = "a".repeat(cut + 50) + "b"
+            val exact = "a".repeat(cut)
+            val shorter = "a".repeat(cut - 1)
+            store.rows("CREATE (:Doc {id: 'l1', body: 'kiwi $long'}), (:Doc {id: 'l2', body: 'kiwi soup $longer'}), (:Doc {id: 'l3', body: 'kiwi $exact'}), (:Doc {id: 'l4', body: '$shorter bird'})")
+            val side = made(store, "g_ft_doc", "Doc", listOf("body"))
+            for (query in listOf(long, longer, exact, shorter, "kiwi -$long", "kiwi -$exact", "+kiwi +$exact", "$shorter*", "$exact*", "\"kiwi $long\"", "kiwi")) {
+                compareAlike(store, "${query.take(20)}… of ${query.length}", "Doc", listOf("body"), query, side)
+            }
+            assertTrue(!Bm25.countsByIndex(TextQuery.parse(exact)) && Bm25.countsByIndex(TextQuery.parse(shorter)), "the longest word the index is asked")
+            assertTrue(!Bm25.countsByIndex(TextQuery.parse("kiwi -$exact")), "an excluded word past it")
+            assertTrue(found >= 8, "found $found")
+        }
+    }
+
+    @Test
     fun `a query with a phrase that holds a word twice is scored without the index, which is still checked`() {
         for (query in listOf("\"graph graph\"", "kiwi \"a short a\"")) {
             val plan = FullTextSearch.plan(SearchStore.SQLITE, GraphOptions(SqliteStore.GRAPH), SearchRequest(listOf("Doc"), listOf("body"), query, SearchIndex(fts5 = "g_ft_1")))
