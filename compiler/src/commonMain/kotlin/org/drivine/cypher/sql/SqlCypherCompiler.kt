@@ -1503,6 +1503,17 @@ abstract class SqlCypherCompiler(
     ): String? = null
 
     /**
+     * A test an index answers, to stand beside the comparison of the [property], read as [propertyOf] gives it, with the
+     * [value], by [operator] (`<`, `>`, `<=` or `>=`, the property on its left): [given] is the value as the statement is given
+     * it, a text or a number. It holds wherever the comparison does, so it leaves out no row the comparison keeps, and the
+     * comparison stands beside it; null where the store has none (liberation-data/drivine-cypher-spec#917).
+     */
+    protected open fun indexedRange(property: String, operator: String, value: String, given: Any): String? = null
+
+    /** The ordering [operator] as it reads with its sides swapped: `$v < n.p` is `n.p > $v`. */
+    private fun flipped(operator: String): String = when (operator) { "<" -> ">"; ">" -> "<"; "<=" -> ">="; else -> "<=" }
+
+    /**
      * Where the [property] of one source is compared equal to the [value], a property of another, in the condition a `SELECT`
      * keeps its rows by, and no index answers it ([indexedEqualityOfAny] wrote no test): a test the store's planner can join
      * the two by a hash of, beside the comparison, which no row the comparison keeps fails, and the hint for that `SELECT`
@@ -11422,10 +11433,18 @@ abstract class SqlCypherCompiler(
                         fun key(json: String, side: Int) = if (unkeyed(flights[side])) keyOf(json) else tagKey(json)
                         // Where a side is known to be no temporal value, a text or a number written or given, no pair of tags is compared.
                         val tags = !untemporal(left, binary.left) && !untemporal(right, binary.right)
-                        Value.Bool(sharedCompared(comparable(inFlight(flights[0])), comparable(inFlight(flights[1]))) { (x, y) ->
+                        val compared = sharedCompared(comparable(inFlight(flights[0])), comparable(inFlight(flights[1]))) { (x, y) ->
                             "CASE WHEN ${typeOf(x)} = ${typeOf(y)} AND ${typeOf(x)} IN ('number', 'string', 'boolean') THEN ${ordered(x, operator, y, numbers)} " +
                                 (if (tags) "WHEN ${tagKind(x)} = ${tagKind(y)} AND ${tagKind(x)} <> '${Temporal.DURATION.function}' THEN ${key(x, 0)} $operator ${key(y, 1)} " else "") + "END"
-                        })
+                        }
+                        // A stored property compared with a text or a number the statement is given, where the row must pass it: a test
+                        // the property's index answers stands beside it, as beside an equality (liberation-data/drivine-cypher-spec#917).
+                        val indexed = if (!conjunct) null else {
+                            fun rangeGiven(expression: Expression) = given(expression)?.takeIf { it is String || (it is Number && (it !is Double || it.isFinite())) }
+                            rangeGiven(binary.right)?.let { indexedRange(a, operator, b, it) }
+                                ?: rangeGiven(binary.left)?.let { indexedRange(b, flipped(operator), a, it) }
+                        }
+                        Value.Bool(if (indexed != null) "($indexed AND $compared)" else compared)
                     }
                 }
                 // Two lists of nodes, or of relationships, are together a list of them.
