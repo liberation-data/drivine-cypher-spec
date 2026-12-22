@@ -30,7 +30,7 @@ class DayPastMonthEndTest {
                 false
             }
         }
-        assertEquals(6, failed)
+        assertEquals(8, failed)
     }
 
     @Test

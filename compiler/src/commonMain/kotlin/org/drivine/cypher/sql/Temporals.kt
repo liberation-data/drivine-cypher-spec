@@ -1602,14 +1602,14 @@ class Temporals(
         /** A SQL text literal, its text in the group, each `'` written twice. */
         private val LITERAL = Regex("""'((?:[^']|'')*)'""")
 
+        /** A day past its month's last, as a date made of fields on a store that reads it as null fails ([TemporalSql.readsBadDatesAsNull]). */
+        const val PAST_MONTH_END = "A date's day is past the last of its month, as Neo4j fails it:"
+
         /**
          * What a statement that works out a date or a moment whose year the store can't hold fails with, the year or the moment
          * after it: past 9999, or before the store's first, -4712 on Postgres, -4711 on Oracle and -9999 on SQLite (README.md,
          * Values). Short, as a statement that makes many such values writes it for each.
          */
-        /** A day past its month's last, as a date made of fields on a store that reads it as null fails ([TemporalSql.readsBadDatesAsNull]). */
-        const val PAST_MONTH_END = "A date's day is past the last of its month, as Neo4j fails it:"
-
         const val LONG_YEAR = "A year the store doesn't hold, past 9999 or before its first, isn't worked out yet (drivine-cypher-spec#263, #264):"
 
         /**
