@@ -107,7 +107,9 @@ sealed interface SearchResult
  * @param catchUp on SQLite, where [sql] reads the index's FTS5 table ([SearchIndex.fts5]), the statements that write into
  *   the table the nodes written since it was last caught up, which the node table's triggers queue
  *   (liberation-data/drivine-cypher-spec#834). Empty elsewhere. A library runs [behind] first, and these only where it
- *   gives 1, then [sql], in the search's transaction: a statement that writes takes SQLite's write lock even where it
+ *   gives 1, then [sql], all three in one transaction (or a savepoint inside a caller's) begun before [behind], so that
+ *   they read one snapshot: the triggers take a written node out of the table and move the label's figures at once, so
+ *   [behind] and [sql] read apart could miss a node the write never changed. A statement that writes takes SQLite's write lock even where it
  *   writes nothing, so run before every search they would make each search a writer, waiting on every other. Where they
  *   can't run, on a connection that can't write or where SQLite is busy (as a transaction that has read is once another
  *   connection has written), the library plans the search again with no FTS5 table, which reads no part of the index
@@ -354,7 +356,8 @@ object FullTextSearch {
         val side = indexed(request, query)
         if (side != null) {
             if (request.labels.size == 1) {
-                val index = Bm25.Fts5Index(side, "${side}_v", ddl.fullTextStats)
+                val missing = "${SqliteFunctions.FAIL}('The full-text index''s figures for $side are missing from ${ddl.fullTextStats}: ensure the index again.')"
+                val index = Bm25.Fts5Index(side, "${side}_v", ddl.fullTextStats, missing)
                 return Bm25.rankedByIndex(ddl.nodes, labelled, text, len, query, index, scope::bound, dialect)
             }
             val narrowed = labelled + "c.nid IN (SELECT rowid FROM $side WHERE $side MATCH ${scope.bound(query.fts5Scored)})"

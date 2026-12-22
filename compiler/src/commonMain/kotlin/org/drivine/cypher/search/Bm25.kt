@@ -97,7 +97,13 @@ internal object Bm25 {
      * each time it holds it; and [stats], the table whose row for [side] holds the label's count of nodes, `n`, and the total
      * of their texts' lengths, `total_len`, in characters as `len` measures them.
      */
-    class Fts5Index(val side: String, val vocab: String, val stats: String)
+    class Fts5Index(
+        val side: String,
+        val vocab: String,
+        val stats: String,
+        /** What the search gives where [stats] has no row for [side]: a failure, not a search that finds nothing. */
+        val missing: String,
+    )
 
     /**
      * [ranked]'s nodes and scores, byte for byte, where an FTS5 [index] of the label's nodes holds their words: each term's
@@ -155,7 +161,8 @@ internal object Bm25 {
             }
         }
         val stats = "FROM ${index.stats} WHERE object_name = ${bound(index.side)}"
-        val figures = "SELECT (SELECT ${sql.real("n")} $stats) AS n, (SELECT ${sql.real("total_len")} / NULLIF(${sql.real("n")}, 0) $stats) AS avglen"
+        // A side table with no figures' row, which only a hand's edit leaves, fails the search rather than finding nothing.
+        val figures = "SELECT COALESCE((SELECT ${sql.real("n")} $stats), ${index.missing}) AS n, (SELECT ${sql.real("total_len")} / NULLIF(${sql.real("n")}, 0) $stats) AS avglen"
         val joined = Query(
             (listOf(row("c"), "$len AS len", "f.n", "f.avglen") + counts + terms.map { "h.df${it + 1}" }).joinToString(", "),
             Joined(Derived(weighed.text(), "h"), "JOIN $nodes c ON c.nid = h.nid", "CROSS JOIN (\n    ${figures.under()}\n) f"),

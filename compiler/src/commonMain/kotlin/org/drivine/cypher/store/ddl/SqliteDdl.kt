@@ -200,7 +200,8 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * - A row of [fullTextStats]: the label's count of nodes and their texts' summed length, in characters, as a search
      *   measures them ([SqliteSql.joinedText]).
      * - Triggers on the node table that keep the queue and the statistics as a node is made, changed or deleted, of SQL
-     *   alone, so a plain `sqlite3` still writes the store; its writes are queued, and caught up before the next search
+     *   alone, so a plain `sqlite3` still writes the store, one of SQLite 3.43 or later built with FTS5, as the triggers
+     *   delete from the side table; its writes are queued, and caught up before the next search
      *   ([SqliteSql.fullTextCatchUp]).
      * Every node of the label the side table doesn't hold is queued, and the queue caught up, and the statistics are counted
      * again: so an ensure that makes the index again over what an earlier one left, its side table dropped by hand or a

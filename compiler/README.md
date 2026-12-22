@@ -233,7 +233,8 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
      word of 16,384 bytes or more, which FTS5 holds cut, and one of more than 499 words in its scoring terms, each read by a
      `SELECT` of its own, past SQLite's 500 in one `UNION ALL`. Where `sql` reads the table, the plan's
      `catchUp` holds the statements that bring the table up to date: the node table's triggers, SQL alone so that a plain
-     `sqlite3` still writes the store, keep the label's count and length and queue each node written (`<table>_q`), and
+     `sqlite3` still writes the store (one of SQLite 3.43 or later, built with FTS5, as a trigger deletes from the
+     table), keep the label's count and length and queue each node written (`<table>_q`), and
      `catchUp` writes the queued nodes' words into the table (`SqliteSql.fullTextCatchUp`). The library runs the plan's
      `behind` first, a read that gives 1 where the queue holds a node, and `catchUp` only where it does, then `sql`, in
      the search's transaction: a statement that writes takes SQLite's write lock even where it writes nothing, so a
@@ -244,11 +245,15 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
        the index at once where it can't have it: slower, not stalled;
      - it plans without the index where the catch-up fails in any way it can't write: a connection that can't write,
        `SQLITE_BUSY`, `SQLITE_LOCKED`, or a snapshot of the store that is no longer its latest (`SQLITE_BUSY_SNAPSHOT`);
-     - with no transaction of the caller's, it runs `catchUp` and `sql` in one of their own; inside a caller's, in a
-       savepoint of their own, which it rolls back where the catch-up fails, so that the caller's transaction goes on,
-       and then runs the plan without the index, which only reads, in it;
-     - a write made after `behind` gave 0 and before `sql` runs isn't found by that search, as no read finds what was
-       written after it began; the next search finds it.
+     - it reads `behind`, runs `catchUp` where it gives 1, and runs `sql`, all in one transaction of its own, or in a
+       savepoint of its own inside a caller's, begun before `behind`, so that the three read one snapshot: with no
+       transaction of the caller's, `BEGIN` (deferred), then `behind`. Where `catchUp` then fails as above,
+       `SQLITE_BUSY_SNAPSHOT` among the causes, it rolls the savepoint back, or keeps the read transaction, and runs the
+       plan without the index in it, so that a caller's transaction goes on;
+     - so a write made after `behind` read the store isn't found by that search, and isn't half read either; the next
+       search finds it. Run as statements apart, `behind` and `sql` can read two states of the store: a node table's
+       trigger takes a node out of the side table and moves the label's figures as the write is made, so `sql` would
+       miss a node the write never changed.
 
      The catch-up calls `drivine_fts_words` (`HostFunctions.ftsWords`), host version 10. drivine4j registers the
      module's `HostFunctions.all` itself, so it has it; drivine-python's SQLite loads the module's native extension, which

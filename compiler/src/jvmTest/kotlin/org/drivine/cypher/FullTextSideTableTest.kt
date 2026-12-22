@@ -2,12 +2,17 @@ package org.drivine.cypher
 
 import org.drivine.cypher.api.FullTextSearch
 import org.drivine.cypher.api.GraphOptions
+import org.drivine.cypher.api.SearchIndex
+import org.drivine.cypher.api.SearchPlan
+import org.drivine.cypher.api.SearchRequest
 import org.drivine.cypher.api.SearchStore
 import org.drivine.cypher.store.SqliteFunctions
 import org.drivine.cypher.store.SqliteSql
 import org.drivine.cypher.store.ddl.SqliteDdl
 import org.junit.jupiter.api.Test
+import java.sql.SQLException
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -204,5 +209,81 @@ class FullTextSideTableTest {
         } finally {
             listOf("", "-wal", "-shm").forEach { java.io.File(file.path + it).delete() }
         }
+    }
+
+    /** The search plan of [query] over `Doc.body`, with the index's [fts5] side table, or none: a scan of every node of the label. */
+    private fun plan(query: String, fts5: String?) =
+        FullTextSearch.plan(SearchStore.SQLITE, GraphOptions(GRAPH), SearchRequest(listOf("Doc"), listOf("body"), query, SearchIndex(fts5 = fts5))) as SearchPlan
+
+    /** Each node [plan]'s `sql` finds on [store], by its `id`, and its score. */
+    private fun scores(store: SqliteStore, plan: SearchPlan): Map<String, Double> =
+        store.select("SELECT s.props ->> '$.id', s.score FROM (\n${plan.sql}\n) s", plan.parameters).associate { it[0] as String to (it[1] as Number).toDouble() }
+
+    /**
+     * A searcher and a writer, two connections to one WAL file, each with the functions a library registers: so the writer's
+     * write lands while the searcher's transaction is open, as another process's would.
+     */
+    private fun twoConnections(test: (searcher: SqliteStore, writer: SqliteStore) -> Unit) {
+        val file = java.io.File.createTempFile("fts5-snapshot", ".db")
+        try {
+            SqliteStore(url = "jdbc:sqlite:${file.path}").use { searcher ->
+                searcher.execute("PRAGMA journal_mode = WAL")
+                searcher.registerSearchFunctions()
+                searcher.rows("CREATE (:Doc {id: 'a', body: 'alpha beta'}), (:Doc {id: 'b', body: 'alpha gamma gamma'}), (:Doc {id: 'c', body: 'delta'})")
+                searcher.fullTextIndex("Doc", "body")
+                SqliteStore(url = "jdbc:sqlite:${file.path}").use { writer -> test(searcher, writer) }
+            }
+        } finally {
+            listOf("", "-wal", "-shm").forEach { java.io.File(file.path + it).delete() }
+        }
+    }
+
+    /** The write the tests land between `behind` and `sql`: a node of the label, its indexed text unchanged. */
+    private fun SqliteStore.touch() = rows("MATCH (n:Doc {id: 'a'}) SET n.extra = 1")
+
+    @Test
+    fun `behind, the catch-up and the search read one snapshot in one transaction, so a write between them misses no node`() = twoConnections { searcher, writer ->
+        val indexed = plan("alpha", side)
+        // As a library runs a search: BEGIN (deferred), then behind, which takes the snapshot that sql reads too.
+        searcher.execute("BEGIN")
+        assertEquals(listOf(listOf("0")), searcher.sql(indexed.behind!!), "the side table is caught up as the search begins")
+        // Another connection changes a node of the label but not its text: the trigger takes the node out of the side
+        // table and queues it, which the searcher's snapshot doesn't see.
+        writer.touch()
+        assertEquals(listOf(listOf("1")), writer.sql(indexed.behind!!), "the write is queued, for the writer")
+        val byIndex = scores(searcher, indexed)
+        assertEquals(scores(searcher, plan("alpha", null)), byIndex, "the index's search on the searcher's snapshot")
+        assertEquals(setOf("a", "b"), byIndex.keys, "the node the writer touched is still found")
+        searcher.execute("COMMIT")
+        // The next search sees the write, and catches the side table up before it reads it.
+        assertEquals(listOf(listOf("1")), searcher.sql(indexed.behind!!), "the next search finds the queue behind")
+        indexed.catchUp.forEach { searcher.execute(it) }
+        assertEquals(scores(searcher, plan("alpha", null)), scores(searcher, indexed), "the next search, caught up")
+    }
+
+    @Test
+    fun `behind and the search run as statements apart read two states, and miss a node whose text never changed`() = twoConnections { searcher, writer ->
+        val indexed = plan("alpha", side)
+        // Why the contract asks for one transaction: each statement of its own reads the store as it is then.
+        assertEquals(listOf(listOf("0")), searcher.sql(indexed.behind!!), "the side table is caught up as the search begins")
+        writer.touch()
+        val scanned = scores(searcher, plan("alpha", null))
+        assertEquals(setOf("a", "b"), scanned.keys, "the scan finds both nodes")
+        assertEquals(setOf("b"), scores(searcher, indexed).keys, "the index's search, after behind gave 0, misses the node out of the side table")
+    }
+
+    @Test
+    fun `a side table whose figures' row was deleted by hand fails the search, rather than finding nothing`() = store().use { store ->
+        store.registerSearchFunctions()
+        store.rows("CREATE (:Doc {id: 'a', body: 'alpha beta'}), (:Doc {id: 'b', body: 'alpha'})")
+        store.fullTextIndex("Doc", "body")
+        val indexed = plan("alpha", side)
+        assertEquals(setOf("a", "b"), scores(store, indexed).keys, "the index's search with its figures")
+        store.sql("DELETE FROM $stats WHERE object_name = '$side'")
+        assertEquals(listOf(listOf("0")), store.sql(indexed.behind!!), "nothing is queued")
+        val failed = assertFailsWith<SQLException> { scores(store, indexed) }
+        assertTrue(failed.message?.contains("figures") == true, "${failed.message}")
+        // A search without the index reads no figures, and finds the nodes.
+        assertEquals(setOf("a", "b"), scores(store, plan("alpha", null)).keys, "the scan")
     }
 }

@@ -9,12 +9,16 @@ import java.sql.Connection
 import java.sql.SQLException
 
 /**
- * A SQLite store in memory, its tables made as the store's DDL makes them, with the module's host functions and
+ * A SQLite store, in memory unless a file is given, its tables made as the store's DDL makes them, with the module's host functions and
  * `drivine_cypher`, which carries out the procedure a statement that writes compiles to, as drivine4j's
  * `SqliteCypherFunction` does: for tests that run a statement that writes, and read back what it left.
  */
-internal class SqliteStore(vectorIndexes: List<org.drivine.schema.VectorIndexSpec> = emptyList()) : AutoCloseable {
-    private val connection: Connection = SqliteHost.connection().also { c ->
+internal class SqliteStore(
+    vectorIndexes: List<org.drivine.schema.VectorIndexSpec> = emptyList(),
+    /** Where the store is: in memory, or a file a test opens from two connections, each a store of its own. */
+    url: String = "jdbc:sqlite::memory:",
+) : AutoCloseable {
+    private val connection: Connection = SqliteHost.connection(url).also { c ->
         // As each library's SQLite connection has it on: a DETACH DELETE of a node takes its relationships by ON DELETE CASCADE.
         c.createStatement().use { s -> s.execute("PRAGMA foreign_keys = ON") }
         c.createStatement().use { s -> SqliteDdl(GRAPH).ddl.forEach { s.execute(it.trimIndent()) } }
