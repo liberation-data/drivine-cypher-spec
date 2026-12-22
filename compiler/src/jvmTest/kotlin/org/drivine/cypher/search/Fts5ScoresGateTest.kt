@@ -94,6 +94,43 @@ class Fts5ScoresGateTest {
     }
 
     @Test
+    fun `repeated terms, prefixes of longer words, operators, fields, digits and ties score alike`() {
+        SqliteStore().use { store ->
+            store.registerSearchFunctions()
+            store.rows(spec["graph"].asText())
+            store.rows(
+                "CREATE (:Doc {id: 'kf', body: 'kiwi kiwifruit kiwi kiwifruit kiwifruit'}), (:Doc {id: 'n1', body: 'order 2024 and 42 and 2024'})," +
+                    " (:Doc {id: 'n2', body: 'a 2 a2 4 b 2024x'}), (:Doc {id: 'tie1', body: 'zzz'}), (:Doc {id: 'tie2', body: 'zzz'})",
+            )
+            val side = made(store, "g_ft_doc", "Doc", listOf("body"))
+            for (query in listOf(
+                "kiwi kiwi", "kiwi \"kiwi\"", "kiwi \"kiwi bird\"", "bird \"kiwi bird\" kiwi", "kiw* kiwi", "kiw*", "kiwi*", "kiwif*",
+                "a*", "a", "b*", "2*", "2", "2024", "42", "\"2024 and\"", "\"kiwi kiwifruit\"", "\"kiwifruit kiwi\" kiwi",
+                "kiwi OR NOT bird", "NOT kiwi OR bird", "-kiwi -bird soup", "+kiwi -kiwi", "+kiwi NOT kiwi graph", "body:kiwi", "title:kiwi bird",
+                "zzz", "zzz zzz", "+zzz", "zz*", "graph AND graph", "+graph +graph data", "-graph graph data", "\"a short\" a short",
+            )) compareAlike(store, query, "Doc", listOf("body"), query, side)
+            assertTrue(found >= 25, "found $found")
+        }
+    }
+
+    @Test
+    fun `a query of very many terms scores alike, and past SQLite's 500 selects in one union without the index`() {
+        SqliteStore().use { store ->
+            store.registerSearchFunctions()
+            store.rows(spec["graph"].asText())
+            val side = made(store, "g_ft_doc", "Doc", listOf("body"))
+            // 300 terms were 1.1 MB of SQL, past SQLite's 1,000,000 bytes, while each source named every term's column.
+            for (n in listOf(1, 300, Bm25.MOST_INDEXED_TERMS - 3, Bm25.MOST_INDEXED_TERMS - 2, 700)) {
+                val query = (1..n).joinToString(" ") { "w$it" } + " graph \"a short\" kiw*"
+                val sql = (FullTextSearch.plan(SearchStore.SQLITE, GraphOptions(SqliteStore.GRAPH), SearchRequest(listOf("Doc"), listOf("body"), query, SearchIndex(fts5 = side))) as SearchPlan).sql!!
+                assertEquals(n + 3 <= Bm25.MOST_INDEXED_TERMS, sql.contains("${side}_v"), "$n terms")
+                compareAlike(store, "$n terms", "Doc", listOf("body"), query, side)
+            }
+            assertEquals(5, found)
+        }
+    }
+
+    @Test
     fun `a node's words replaced or taken out of the index score as its text does`() {
         SqliteStore().use { store ->
             store.registerSearchFunctions()

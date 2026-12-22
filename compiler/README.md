@@ -229,7 +229,8 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
      `drivine_fts_words`), a search of the index's label alone reads each word's counts from the table's `fts5vocab`
      'instance' table, `<table>_v`, and the label's count of nodes and total length from `<graph>_ft_stats`, and a search of
      more labels finds its candidates by the table's `MATCH`; either way it scores as it would without the table, to the
-     last bit (`Fts5ScoresGateTest`). A query with a phrase that holds a word twice is scored without it.
+     last bit (`Fts5ScoresGateTest`). A query with a phrase that holds a word twice is scored without it, as is one of
+     more than 499 terms, past SQLite's 500 `SELECT`s in one `UNION ALL`.
    - On a graph engine, `cypher` is the search's head: the index's `CALL` given the query (as it is on Neo4j and Memgraph;
      on FalkorDB read as on a SQL store and given to RediSearch in its own syntax, `TextQuery.redisearch`), the hits that have every
      root label, the best of them, and each node and its score against the best, as `alias` and `scoreAlias` (`n` and

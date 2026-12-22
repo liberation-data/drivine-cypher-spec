@@ -120,23 +120,24 @@ internal object Bm25 {
      * length as [ranked]'s candidates give them, of rows named `c`, and [bound] binds a value as a parameter.
      */
     fun rankedByIndex(nodes: String, labelled: List<String>, text: String, len: String, query: TextQuery, index: Fts5Index, bound: (Any?) -> String, sql: Dialect): String {
-        fun found(match: String, columns: String) = "SELECT rowid AS nid, $columns FROM ${index.side} WHERE ${index.side} MATCH ${bound(match)}"
+        // Each row names the term it comes of, `t` (0 for the whole query), and how often the node holds it there, `c`: a
+        // column of each, so the statement grows with the terms, not with their square, as a column of each term in each row
+        // made it: 300 words were 1.1 MB, past SQLite's 1,000,000 bytes.
+        fun found(match: String, t: Int) = "SELECT rowid AS nid, $t AS t, 1 AS c FROM ${index.side} WHERE ${index.side} MATCH ${bound(match)}"
         val terms = query.scored.indices
-        // Each term's column, 1 where the row comes of it, 0 elsewhere; `m` 1 where it comes of the whole query.
-        fun ones(i: Int?): String = (terms.map { if (it == i) "1 AS t${it + 1}" else "0 AS t${it + 1}" } + (if (i == null) "1 AS m" else "0 AS m")).joinToString(", ")
         // A row for each time a node holds a word, each node a prefix or a phrase is found in, and each node the query finds.
         val sources = terms.map { i ->
             val words = query.scoredWords[i]
             when {
-                TextQuery.isPrefix(query.scored[i]) -> found(query.scoredFts5[i], ones(i))
-                words.size == 1 -> Query("doc AS nid, ${ones(i)}", Table(index.vocab, "v"), listOf("term = ${bound(Fts5.token(words.single()))}")).text()
-                counted(words) -> phrase(index.vocab, words, i, terms, bound)
-                else -> found(query.scoredFts5[i], ones(i))
+                TextQuery.isPrefix(query.scored[i]) -> found(query.scoredFts5[i], i + 1)
+                words.size == 1 -> Query("doc AS nid, ${i + 1} AS t, 1 AS c", Table(index.vocab, "v"), listOf("term = ${bound(Fts5.token(words.single()))}")).text()
+                counted(words) -> phrase(index.vocab, words, i + 1, bound)
+                else -> found(query.scoredFts5[i], i + 1)
             }
-        } + found(query.fts5, ones(null))
+        } + found(query.fts5, 0)
         // Every node that holds a term is a row here, so the count of those that hold it is a window over them, and exact.
         val held = Query(
-            (listOf("nid") + terms.map { "SUM(t${it + 1}) AS t${it + 1}" } + "SUM(m) AS m").joinToString(", "),
+            (listOf("nid") + terms.map { "SUM(CASE WHEN t = ${it + 1} THEN c ELSE 0 END) AS t${it + 1}" } + "SUM(CASE WHEN t = 0 THEN c ELSE 0 END) AS m").joinToString(", "),
             Derived(sources.joinToString("\nUNION ALL\n"), "u"),
             tail = listOf("GROUP BY nid"),
         )
@@ -182,24 +183,28 @@ internal object Bm25 {
     /**
      * Whether [rankedByIndex] counts each of [query]'s terms from the index: every one but a phrase that holds a word twice,
      * which is counted in the text, and was slower so than without the index ("w1 w1" over 30,000 texts: 1.7 s against 1.1 s).
-     * A query that holds one is scored without the index.
+     * A query that holds one is scored without the index. So is one of more than [MOST_INDEXED_TERMS] terms: [rankedByIndex]
+     * reads each term's rows by a `SELECT` of its own, and SQLite takes at most 500 in one `UNION ALL`
+     * (`SQLITE_MAX_COMPOUND_SELECT`), where the search without the index takes such a query.
      */
-    fun countsByIndex(query: TextQuery): Boolean = query.scored.indices.all { i ->
+    fun countsByIndex(query: TextQuery): Boolean = query.scored.size <= MOST_INDEXED_TERMS && query.scored.indices.all { i ->
         TextQuery.isPrefix(query.scored[i]) || query.scoredWords[i].size == 1 || counted(query.scoredWords[i])
     }
 
+    /** The most terms [rankedByIndex] scores: one `SELECT` each and one for the whole query, SQLite's 500 in one `UNION ALL`. */
+    const val MOST_INDEXED_TERMS = 499
+
     /**
-     * The rows of each node that holds the phrase of [words], term [i] of [terms], each with how often it holds it: the
+     * The rows of each node that holds the phrase of [words], each with [t], the term it is, and `c`, how often it holds it: the
      * places where its words' tokens stand in turn, from the index's positions. Each word's occurrences are keyed by where
      * the phrase would start, its offset less its place in the phrase, and a start that all of them share is an occurrence.
      */
-    private fun phrase(vocab: String, words: List<String>, i: Int, terms: IntRange, bound: (Any?) -> String): String {
+    private fun phrase(vocab: String, words: List<String>, t: Int, bound: (Any?) -> String): String {
         val placed = words.withIndex().joinToString("\nUNION ALL\n") { (k, word) ->
             Query("doc, offset - $k AS start", Table(vocab, "v"), listOf("term = ${bound(Fts5.token(word))}")).text()
         }
         val starts = Query("doc", Derived(placed, "p"), tail = listOf("GROUP BY doc, start", "HAVING COUNT(*) = ${words.size}"))
-        val columns = (terms.map { if (it == i) "COUNT(*) AS t${it + 1}" else "0 AS t${it + 1}" } + "0 AS m").joinToString(", ")
-        return Query("doc AS nid, $columns", Derived(starts.text(), "o"), tail = listOf("GROUP BY doc")).text()
+        return Query("doc AS nid, $t AS t, COUNT(*) AS c", Derived(starts.text(), "o"), tail = listOf("GROUP BY doc")).text()
     }
 
     /**
