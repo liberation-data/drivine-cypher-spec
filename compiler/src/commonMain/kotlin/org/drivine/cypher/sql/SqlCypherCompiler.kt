@@ -12867,10 +12867,10 @@ abstract class SqlCypherCompiler(
                     // costs it high enough to compile it with JIT, which took over a minute over a thousand rows (drivine-cypher-spec#448).
                     // Its body is the SQL below of two tags of kinds left open ([betweenOfTags]), which reads either side as the
                     // kind its tag names, as a side whose kind the statement knows is.
-                    // Neo4j counts no days nor months between two times of day: it fails them (22N11), as it does `inSeconds` of none
+                    // Neo4j counts no days nor months between two times of day: it fails them (22N11), where it counts their seconds
                     // (drivine-cypher-spec#877). Refused where the statement knows both kinds, else failed as the row reaches it: around
                     // the duration's text, before it is tagged, so each reading of the tag is of it, or around the store's function's.
-                    val times = setOf(Temporal.TIME, Temporal.LOCAL_TIME)
+                    val times = Temporals.TIMES
                     val timesFailed: ((String, Boolean) -> String)? = if (unit != "months" && unit != "days") null else {
                         val message = "${function.name}() counts no $unit between two times of day, as Neo4j counts none:"
                         val known = listOf(from, to).map { it.temporal }

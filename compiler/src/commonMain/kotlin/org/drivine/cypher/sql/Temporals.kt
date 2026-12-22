@@ -1855,7 +1855,7 @@ class Temporals(
         private val JAVA_DECIMAL = Regex("-?([0-9]+[.]?[0-9]*|[.][0-9]+)")
 
         /** The kinds of a time of day, which no months are between. */
-        private val TIMES = setOf(Temporal.TIME, Temporal.LOCAL_TIME)
+        internal val TIMES = setOf(Temporal.TIME, Temporal.LOCAL_TIME)
 
         /** [between]'s `undated` where one side is known to be a time of day: the duration has no days. */
         private const val UNDATED = "undated"
