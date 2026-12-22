@@ -806,9 +806,10 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
          * one by any number, in doubles, as Neo4j does (drivine-cypher-spec#254), and moves a moment by a duration's whole seconds
          * and their fraction apart, so ten digits of seconds keep the microsecond (#769); 20 counts the months and days between
          * two datetimes on the first one's wall clock, gives no days between a time of day and another value, and counts the
-         * months to an earlier time of day at a month's end to the day before, as Neo4j does (#876, #894, #897).
+         * months to an earlier time of day at a month's end to the day before, as Neo4j does (#876, #894, #897); 21 gives null
+         * of `inMonths` with a time of day beside a null (#903).
          */
-        const val VERSION = "drivine:20"
+        const val VERSION = "drivine:21"
 
         /** The function the store of the graph [graph] keeps that works out a temporal value's sort key: see [temporalKey]. */
         fun temporalKeyName(graph: String) = "${graph}_temporal_key"

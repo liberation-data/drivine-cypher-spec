@@ -1353,7 +1353,7 @@ class Temporals(
     fun between(from: String, to: String, kind: Temporal, unit: String? = null, toKind: Temporal = kind): String =
         clockOf(from, unit).let { at ->
             between(side(from, kind, toKind, at), side(to, toKind, kind, at), unit, undated = if (kind in TIMES || toKind in TIMES) UNDATED else null) { a, b ->
-                if (kind in TIMES || toKind in TIMES) "0" else sql.monthsBetween(a, b)
+                if (kind in TIMES || toKind in TIMES) noMonths(from, to) else sql.monthsBetween(a, b)
             }
         }
 
@@ -1363,6 +1363,14 @@ class Temporals(
      */
     private fun clockOf(from: String, unit: String?): Clock? =
         if (unit == "days" || unit == "seconds") null else Clock(zoneField(from, "offsetSeconds").sql)
+
+    /**
+     * The months between two sides where one is a time of day: none, but null where either side is, as `inMonths` of a null is
+     * null, which its months alone are where nothing else of the duration reads the sides (#903). [a] and [b] are each side's
+     * text, or, where the statement knows neither's kind, its kind: null where the side is, and no timestamp, which on Oracle
+     * may be of a year about 1 BC read unmoved.
+     */
+    private fun noMonths(a: String, b: String) = "CASE WHEN $a IS NOT NULL AND $b IS NOT NULL THEN 0 END"
 
     /** The wall clock [between] reads two datetimes on: the seconds of the first one's offset, a SQL number. */
     private class Clock(val seconds: String)
@@ -1406,7 +1414,8 @@ class Temporals(
             val b = read(tk, toText, fk)
             val times = TIMES.joinToString(", ") { "'${it.function}'" }
             val undated = "$fk IN ($times) OR $tk IN ($times)"
-            between(a, b, unit, undated) { x, y -> "CASE WHEN $undated THEN 0 ELSE ${sql.monthsBetween(x, y)} END" }
+            // A null side is of no kind: so its months are null, its timestamp unread, which on Oracle may be of a year about 1 BC unmoved.
+            between(a, b, unit, undated) { x, y -> "CASE WHEN $undated THEN ${noMonths(fk, tk)} ELSE ${sql.monthsBetween(x, y)} END" }
         }
 
     /**
