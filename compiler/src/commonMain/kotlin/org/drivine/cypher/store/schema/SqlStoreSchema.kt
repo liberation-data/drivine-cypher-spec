@@ -77,7 +77,7 @@ abstract class SqlStoreSchema internal constructor() : StoreSchema {
      * and of the side objects only a side table's index ([otherMismatch]'s `structureOnly`). An object that isn't there is no mismatch: a record whose object is gone isn't listed, and one
      * that lacks part ([isIncomplete]) is made whole where it is of this version's form, and kept as it is where it is of another.
      *
-     * Then its record's `details.form`: [SqlStoreDdl.CURRENT_FORM] is current, a later one [ItemForm.Newer], and an earlier
+     * Then its record's `details.form`: the form this version makes its kind in ([SqlStoreDdl.currentForm]) is current, a later one [ItemForm.Newer], and an earlier
      * one [ItemForm.Stale]. An item no record lists, or whose record says no form, is current: since store layout 2 a store
      * holds only items the module made (see the README's The store layout).
      */
@@ -88,14 +88,15 @@ abstract class SqlStoreSchema internal constructor() : StoreSchema {
         // A newer version's item is made in a form this version may not read: the record is trusted so long as what stands
         // under each name is of its structure, and its expressions aren't compared, so an older version in a rolling deploy
         // never drops a newer one's index, nor reports it drift, for what it can't read.
-        val newer = form != null && form > SqlStoreDdl.CURRENT_FORM
+        val current = ddl.currentForm(spec.kind)
+        val newer = form != null && form > current
         objectMismatches(spec, objects, newer).firstOrNull()?.let { return it }
         otherMismatch(spec, objects, structureOnly = newer)?.let { return it }
         return when (form) {
-            SqlStoreDdl.CURRENT_FORM.toLong(), null -> ItemForm.Current
+            current.toLong(), null -> ItemForm.Current
             // A newer version's: what this version would make of it is older.
-            in (SqlStoreDdl.CURRENT_FORM.toLong() + 1)..Long.MAX_VALUE -> ItemForm.Newer(form.toInt(), SqlStoreDdl.CURRENT_FORM)
-            else -> ItemForm.Stale("form $form", SqlStoreDdl.CURRENT_FORM)
+            in (current.toLong() + 1)..Long.MAX_VALUE -> ItemForm.Newer(form.toInt(), current)
+            else -> ItemForm.Stale("form $form", current)
         }
     }
 
@@ -106,7 +107,7 @@ abstract class SqlStoreSchema internal constructor() : StoreSchema {
      */
     fun mismatchesOf(spec: SchemaItemSpec, rows: List<Any?>): List<ItemForm.Mismatch> {
         val form = formRecorded(recordOf(spec, rows))
-        return objectMismatches(spec, StoreObject.read(rows), newer = form != null && form > SqlStoreDdl.CURRENT_FORM)
+        return objectMismatches(spec, StoreObject.read(rows), newer = form != null && form > ddl.currentForm(spec.kind))
     }
 
     private fun objectMismatches(spec: SchemaItemSpec, objects: StoreObjects, newer: Boolean): List<ItemForm.Mismatch> =
@@ -827,7 +828,10 @@ class OracleSchema(override val ddl: OracleDdl) : SqlStoreSchema() {
 @DrivineInternalApi
 class SqliteSchema(override val ddl: SqliteDdl) : SqlStoreSchema() {
 
-    /** A range index and a uniqueness constraint are one index each, of the label's nodes; a vector and a full-text index are recorded and not made. */
+    /**
+     * A range index and a uniqueness constraint are one index each, of the label's nodes. A vector index is recorded and
+     * not made; a full-text index is an FTS5 side table, no index, which its record names (drivine-cypher-spec#834).
+     */
     override fun madeAs(spec: SchemaItemSpec): List<MadeObject> {
         val parts = listOf(spec.label) + spec.properties
         return when (spec.kind) {

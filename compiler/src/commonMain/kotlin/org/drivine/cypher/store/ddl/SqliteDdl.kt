@@ -125,7 +125,7 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      */
     private fun recorded(spec: SchemaItemSpec, objectName: String?, details: String = "{}"): String = """
         INSERT INTO $catalog (kind, label, properties, name, object_name, details)
-        VALUES (${literal(spec.kind.name)}, ${literal(spec.label)}, ${literal(json(spec.properties))}, ${literal(spec.effectiveName)}, ${objectName?.let(::literal) ?: "NULL"}, ${literal(formed(details))})
+        VALUES (${literal(spec.kind.name)}, ${literal(spec.label)}, ${literal(json(spec.properties))}, ${literal(spec.effectiveName)}, ${objectName?.let(::literal) ?: "NULL"}, ${literal(formed(details, currentForm(spec.kind)))})
         ON CONFLICT (kind, label, properties) DO NOTHING
     """
 
@@ -182,6 +182,9 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
     override fun dropIndex(item: CatalogItem): List<DdlStatement> =
         (if (item.kind == SchemaItemKind.FULLTEXT_INDEX) fullTextDropped(texts(item.label, item.properties)) else emptyList()) + forgotten(item)
 
+    /** A full-text index is made in [FULL_TEXT_FORM], as an FTS5 side table; every other item in [CURRENT_FORM]. */
+    override fun currentForm(kind: SchemaItemKind): Int = if (kind == SchemaItemKind.FULLTEXT_INDEX) FULL_TEXT_FORM else CURRENT_FORM
+
     /** The table of each full-text index's statistics: its label's count of nodes and their texts' summed length. */
     val fullTextStats = "${name}_ft_stats"
 
@@ -192,7 +195,7 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      *   text (`content = ''`), so a node's row is deleted by its `rowid` (`contentless_delete`, SQLite 3.43). It keeps each
      *   word's places (`detail = full`), so `<side>_v` (`fts5vocab`, `instance`) gives each word's count in each node, which
      *   a search scores by, as it scores the text's own count. Prefixes of 1 to 3 characters of a word's hex are indexed.
-     * - `<side>_dirty`, the nodes whose text may have changed and is not written into [side] yet.
+     * - `<side>_q` ([SqliteSql.fullTextQueue]), the nodes whose text may have changed and is not written into [side] yet.
      * - A row of [fullTextStats]: the label's count of nodes and their texts' summed length, in characters, as a search
      *   measures them ([SqliteSql.joinedText]).
      * - Triggers on the node table that keep the queue and the statistics as a node is made, changed or deleted, of SQL
@@ -201,7 +204,7 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * Every node of the label is queued and counted where the statistics row is not there yet, and the queue is caught up.
      */
     private fun fullText(spec: FullTextIndexSpec, side: String): List<String> {
-        val dirty = "${side}_dirty"
+        val dirty = SqliteSql.fullTextQueue(side)
         fun labelled(row: String) = SqliteSql.holdsLabel("$row.labels", spec.label)
         fun length(row: String) = "length(${SqliteSql.joinedText(row, spec.keys)})"
         fun counted(row: String, sign: String) =
@@ -216,20 +219,20 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
             "INSERT INTO $fullTextStats (object_name, n, total_len) SELECT ${literal(side)}, COUNT(*), COALESCE(SUM(${length("c")}), 0) " +
                 "FROM $nodes c WHERE ${labelled("c")} ON CONFLICT (object_name) DO NOTHING",
             """
-                CREATE TRIGGER IF NOT EXISTS ${side}_ins AFTER INSERT ON $nodes WHEN ${labelled("new")} BEGIN
+                CREATE TRIGGER IF NOT EXISTS ${side}_i AFTER INSERT ON $nodes WHEN ${labelled("new")} BEGIN
                     INSERT OR IGNORE INTO $dirty (nid) VALUES (new.nid);
                     ${counted("new", "+")}
                 END
             """,
             """
-                CREATE TRIGGER IF NOT EXISTS ${side}_del AFTER DELETE ON $nodes WHEN ${labelled("old")} BEGIN
+                CREATE TRIGGER IF NOT EXISTS ${side}_d AFTER DELETE ON $nodes WHEN ${labelled("old")} BEGIN
                     DELETE FROM $side WHERE rowid = old.nid;
                     DELETE FROM $dirty WHERE nid = old.nid;
                     ${counted("old", "-")}
                 END
             """,
             """
-                CREATE TRIGGER IF NOT EXISTS ${side}_upd AFTER UPDATE OF labels, props ON $nodes WHEN ${labelled("old")} OR ${labelled("new")} BEGIN
+                CREATE TRIGGER IF NOT EXISTS ${side}_u AFTER UPDATE OF labels, props ON $nodes WHEN ${labelled("old")} OR ${labelled("new")} BEGIN
                     DELETE FROM $side WHERE rowid = old.nid;
                     ${counted("old", "-")}
                     ${counted("new", "+")}
@@ -243,8 +246,8 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
 
     /** What drops the full-text index whose side table is [side]: its triggers, its tables and its statistics row. */
     private fun fullTextDropped(side: String): List<DdlStatement> = listOf(
-        "DROP TRIGGER IF EXISTS ${side}_ins", "DROP TRIGGER IF EXISTS ${side}_del", "DROP TRIGGER IF EXISTS ${side}_upd",
-        "DROP TABLE IF EXISTS ${side}_v", "DROP TABLE IF EXISTS $side", "DROP TABLE IF EXISTS ${side}_dirty",
+        "DROP TRIGGER IF EXISTS ${side}_i", "DROP TRIGGER IF EXISTS ${side}_d", "DROP TRIGGER IF EXISTS ${side}_u",
+        "DROP TABLE IF EXISTS ${side}_v", "DROP TABLE IF EXISTS $side", "DROP TABLE IF EXISTS ${SqliteSql.fullTextQueue(side)}",
         "DELETE FROM $fullTextStats WHERE object_name = ${literal(side)}",
     ).map { DdlStatement.Text(statement(it)) }
 
@@ -280,7 +283,7 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
     }
 
     override fun remade(item: CatalogItem, objectName: String): String =
-        statement("UPDATE $catalog SET name = ${item.name?.let(::literal) ?: "name"}, object_name = ${literal(objectName)}, details = json_set(details, '$.$FORM', $CURRENT_FORM) WHERE ${recordOf(item)}")
+        statement("UPDATE $catalog SET name = ${item.name?.let(::literal) ?: "name"}, object_name = ${literal(objectName)}, details = json_set(details, '$.$FORM', ${currentForm(item.kind)}) WHERE ${recordOf(item)}")
 
     /**
      * What is recorded of [kinds], and still there: an index dropped by hand is not listed, so that it is made again when
@@ -289,12 +292,12 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * and of an index whether it is `unique` (`pragma_index_list`), which `store.schema` reads to tell another item under
      * the name ([org.drivine.cypher.store.schema.ItemForm]).
      */
-    private fun listed(kinds: String, objects: List<String>): String = if (objects.isEmpty()) """
+    private fun listed(kinds: String, objects: List<String>, objectType: String = "'index'"): String = if (objects.isEmpty()) """
         $JSON_ROWS
         SELECT json_object('kind', kind, 'label', label, 'properties', json(properties), 'name', name, 'details', json(details))
         FROM $catalog c
         WHERE kind IN ($kinds)
-          AND (object_name IS NULL OR EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = c.object_name))
+          AND (object_name IS NULL OR EXISTS (SELECT 1 FROM sqlite_master WHERE type = $objectType AND name = c.object_name))
         ORDER BY label, properties
     """.trimIndent() else """
         $JSON_ROWS
@@ -302,7 +305,7 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
             SELECT 0 AS part, label, properties, json_object('kind', kind, 'label', label, 'properties', json(properties), 'name', name, 'details', json(details)) AS listed
             FROM $catalog c
             WHERE kind IN ($kinds)
-              AND (object_name IS NULL OR EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = c.object_name))
+              AND (object_name IS NULL OR EXISTS (SELECT 1 FROM sqlite_master WHERE type = $objectType AND name = c.object_name))
             UNION ALL
             SELECT 1, m.name, NULL,
                    json_object('object', m.name, 'type', m.type, 'table', m.tbl_name, 'sql', m.sql,
@@ -313,8 +316,9 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         ORDER BY part, label, properties
     """.trimIndent()
 
+    // A full-text index's record names its FTS5 side table, a table; every other record's object is an index (#834).
     override fun listIndexesQuery(kind: SchemaItemKind): String =
-        listed(literal(kind.name), if (kind == SchemaItemKind.RANGE_INDEX) listOf(RANGE) else emptyList())
+        listed(literal(kind.name), if (kind == SchemaItemKind.RANGE_INDEX) listOf(RANGE) else emptyList(), if (kind == SchemaItemKind.FULLTEXT_INDEX) "'table'" else "'index'")
 
     override fun listConstraintsQuery(): String = listed(literal(SchemaItemKind.UNIQUENESS_CONSTRAINT.name), listOf(UNIQUE))
 
@@ -324,6 +328,13 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
 
         /** SQLite takes a name of any length; this keeps one as long as the other stores' do. */
         const val MAX_OBJECT_NAME = 63
+
+        /**
+         * The form a full-text index is made in: form 3, an FTS5 side table and what keeps it (drivine-cypher-spec#834).
+         * One made in form 2 was a record alone, and a search read every node of its label; it is kept, and searched so,
+         * until it is made again.
+         */
+        const val FULL_TEXT_FORM = 3
 
         /** What [made] gives for a store whose tables give a deleted row's id again. */
         const val REUSES_IDS = -1

@@ -82,6 +82,16 @@ class FullTextSideTableTest {
     }
 
     @Test
+    fun `an index made over a label with no nodes yet has its statistics row, and takes the first node written`() = store().use { store ->
+        store.fullTextIndex("Doc", "body")
+        // A search reads its statistics from the row: one missing would leave it nothing to score by.
+        assertEquals(listOf(listOf("0", "0")), store.sql("SELECT n, total_len FROM $stats WHERE object_name = '$side'"))
+        assertIndexed(store, "the index was made over no nodes")
+        store.run("CREATE (:Doc {id: 'a', body: 'alpha'})")
+        assertIndexed(store, "the first node was made")
+    }
+
+    @Test
     fun `the index is made once, and dropped whole`() = store().use { store ->
         store.run("CREATE (:Doc {id: 'a', body: 'alpha'})")
         store.fullTextIndex("Doc", "body")
@@ -90,6 +100,11 @@ class FullTextSideTableTest {
         val catalog = store.sql("SELECT object_name FROM ${GRAPH}_schema WHERE kind = 'FULLTEXT_INDEX'")
         assertEquals(listOf(listOf(side)), catalog, "the record names the side table")
         val made = { store.sql("SELECT name FROM sqlite_master WHERE name LIKE '$side%' ORDER BY name").flatten() }
-        assertTrue(made().containsAll(listOf(side, "${side}_v", "${side}_dirty", "${side}_ins", "${side}_del", "${side}_upd")), "${made()}")
+        assertTrue(made().containsAll(listOf(side, "${side}_v", "${side}_q", "${side}_i", "${side}_d", "${side}_u")), "${made()}")
+        // The record is listed while its side table is there, and not once it's gone, so an ensure makes the index again.
+        val listed = { store.sql(SqliteDdl(GRAPH).listIndexesQuery(org.drivine.schema.SchemaItemKind.FULLTEXT_INDEX)).flatten().filterNotNull().joinToString() }
+        assertTrue("Doc" in listed(), listed())
+        store.sql("DROP TABLE $side")
+        assertTrue("Doc" !in listed(), listed())
     }
 }
