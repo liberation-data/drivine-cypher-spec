@@ -685,7 +685,7 @@ cases:
         result: null
 
   - name: "drivine_fts_words"
-    description: "drivine_fts_words(text) is what a full-text index's FTS5 side table holds of a node's text, its indexed properties' text joined as a search joins it: each word as a full-text query's term reads words, lower-cased, written as the lower-case hex of its UTF-8, separated by single spaces, so that no FTS5 tokenizer splits or folds it (liberation-data/drivine-cypher-spec#834). The module's FullTextSearch.words gives it, and each library registers it. No compiled statement calls it: a library calls it itself, in a full-text index's catch-up before a search (SqliteSql.fullTextCatchUp), so its case pairs no store case."
+    description: "drivine_fts_words(text) is what a full-text index's FTS5 side table holds of a node's text, its indexed properties' text joined as a search joins it: each word as a full-text query's term reads words, lower-cased, written as the lower-case hex of its UTF-8, separated by single spaces, so that no FTS5 tokenizer splits or folds it (liberation-data/drivine-cypher-spec#834). The module's FullTextSearch.words gives it, and each library registers it. No compiled statement calls it: a library calls it itself, in a full-text index's catch-up before a search (SqliteSql.fullTextCatchUp), so its case pairs no store case. A SQLite store with a full-text index needs SQLite 3.43 or later: its FTS5 table is made with contentless_delete (liberation-data/drivine-cypher-spec#834). An older SQLite fails at ensure."
     pairs: {}
     steps:
       - function: "drivine_fts_words"
