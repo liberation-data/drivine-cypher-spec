@@ -53,7 +53,10 @@ import org.drivine.DrivineInternalApi
  * - [FAIL] fails the statement with its text, where Neo4j fails on a value it reads: see [SqliteFailFunction].
  *
  * A function that reads only its arguments is registered as deterministic, so SQLite may index an
- * expression over it.
+ * expression over it, but [FAIL], which each library registers as not deterministic: its effect is a failure, not a
+ * value, and SQLite may work out a deterministic function of constant arguments once, ahead of the rows, where it is
+ * called unconditionally. Called where only some rows reach it, as an FTS5 search's in a `COALESCE` where its figures are
+ * gone (liberation-data/drivine-cypher-spec#834), it is reached only by them either way: so measured on SQLite 3.54.
  */
 @DrivineInternalApi
 object SqliteFunctions {
@@ -64,6 +67,12 @@ object SqliteFunctions {
     const val SIMILARITY = "drivine_similarity"
     const val REGEXP_COUNT = "drivine_regexp_count"
     const val LOWER = "drivine_lower"
+
+    /**
+     * `drivine_fts_words(text)`: the words of a text as a full-text index's FTS5 side table holds them, the module's
+     * `FullTextSearch.words`, each word the lower-case hex of its UTF-8 (drivine-cypher-spec#834).
+     */
+    const val FTS_WORDS = "drivine_fts_words"
     const val EPOCH = "drivine_epoch"
     const val EQUAL = "drivine_equal"
     const val ADD = "drivine_add"
@@ -106,7 +115,9 @@ object SqliteFunctions {
      * number of 19 characters or more, or of a decimal of 16 or more or with an exponent, calls, cut exactly and failed past
      * a long's range (liberation-data/drivine-cypher-spec#668). 8 adds `drivine_percentile`, which `percentileCont()` and
      * `percentileDisc()` call (liberation-data/drivine-cypher-spec#741). 9 fails `drivine_add` of two integers whose sum is past a
-     * long's range, which gave a number SQLite read as a float (liberation-data/drivine-cypher-spec#822).
+     * long's range, which gave a number SQLite read as a float (liberation-data/drivine-cypher-spec#822). 10 adds
+     * `drivine_fts_words`, the words a full-text index's FTS5 side table holds, which its catch-up before a search calls
+     * (liberation-data/drivine-cypher-spec#834).
      */
-    const val HOST_VERSION = 9
+    const val HOST_VERSION = 10
 }

@@ -104,7 +104,7 @@ class SearchJsonTest {
 
     @Test
     fun theLookupIsNullWhereTheStoreKeepsNoRecordOfTheIndex() {
-        for (store in listOf("sqlite", "neo4j", "memgraph", "falkordb")) {
+        for (store in listOf("neo4j", "memgraph", "falkordb")) {
             assertEquals(
                 "{\"sql\":null,\"parameters\":{}}",
                 CompileJson.compile("{\"store\": \"$store\", \"graph\": {\"name\": \"g\"}, \"searchIndex\": {\"label\": \"A\", \"properties\": [\"t\"]}}"),
@@ -114,6 +114,43 @@ class SearchJsonTest {
         }
         val oracle = CypherJson.readTree(CompileJson.compile("{\"store\": \"oracle\", \"graph\": {\"name\": \"g\"}, \"searchIndex\": {\"label\": \"A\", \"properties\": [\"t\", \"u\\\"v\"]}}")) as ObjectNode
         assertEquals(mapOf("_cy_ft1" to "FULLTEXT_INDEX", "_cy_ft2" to "A", "_cy_ft3" to "[\"t\",\"u\\\"v\"]"), TypedJson.value(oracle["parameters"]!!))
+    }
+
+    @Test
+    fun onSqliteTheLookupFindsTheFts5TableTheCatalogRecords() {
+        // liberation-data/drivine-cypher-spec#834: the index's FTS5 table, the record's object_name, where it, its vocabulary and its queue are there.
+        assertEquals(
+            "{\"sql\":\"SELECT object_name FROM g_schema c WHERE kind = \$_cy_ft1 AND label = \$_cy_ft2 AND properties = \$_cy_ft3 AND object_name IS NOT NULL" +
+                " AND (SELECT COUNT(*) FROM sqlite_master m WHERE m.type = 'table' AND m.name IN (c.object_name, c.object_name || '_v', c.object_name || '_q')) = 3\"," +
+                "\"parameters\":{\"_cy_ft1\":\"FULLTEXT_INDEX\",\"_cy_ft2\":\"A\",\"_cy_ft3\":\"[\\\"t\\\"]\"}}",
+            CompileJson.compile("{\"store\": \"sqlite\", \"graph\": {\"name\": \"g\"}, \"searchIndex\": {\"label\": \"A\", \"properties\": [\"t\"]}}"),
+        )
+    }
+
+    @Test
+    fun onSqliteASearchGivenItsFts5TableFindsItsNodesByItAndRefusesATableDrivineDoesntMake() {
+        fun sql(index: String) = CompileJson.compile(
+            "{\"store\": \"sqlite\", \"graph\": {\"name\": \"g\"}, \"search\": {\"labels\": [\"A\"], \"properties\": [\"t\"], \"query\": \"kiwi\", \"index\": $index}}",
+        )
+        val made = sql("{\"fts5\": \"g_ft_1\"}")
+        assertTrue(made.contains("g_ft_1 MATCH") && made.contains("g_ft_1_v") && made.contains("g_ft_stats"), made)
+        // What the library runs first: the table's catch-up of the nodes its queue names, and the test of whether it's behind.
+        val plan = CypherJson.readTree(made) as ObjectNode
+        assertEquals(
+            listOf("DELETE FROM g_ft_1 WHERE rowid IN (SELECT nid FROM g_ft_1_q)", "DELETE FROM g_ft_1_q"),
+            (TypedJson.value(plan["catchUp"]!!) as List<*>).let { listOf(it.first(), it.last()) },
+        )
+        assertTrue((TypedJson.value(plan["catchUp"]!!) as List<*>)[1].toString().contains("drivine_fts_words("), made)
+        assertEquals("SELECT EXISTS (SELECT 1 FROM g_ft_1_q)", TypedJson.value(plan["behind"]!!))
+        // None made: every node of the label scored, as before, with nothing to run first.
+        assertEquals(sql("{}"), sql("{\"fts5\": null}"))
+        assertTrue(!sql("{}").contains("MATCH") && !sql("{}").contains("catchUp") && !sql("{}").contains("behind"))
+        // A query the index doesn't count is scored without it, and needs no catch-up either.
+        val twice = CompileJson.compile(
+            "{\"store\": \"sqlite\", \"graph\": {\"name\": \"g\"}, \"search\": {\"labels\": [\"A\"], \"properties\": [\"t\"], \"query\": \"\\\"kiwi kiwi\\\"\", \"index\": {\"fts5\": \"g_ft_1\"}}}",
+        )
+        assertTrue(!twice.contains("MATCH") && !twice.contains("catchUp"), twice)
+        assertTrue(sql("{\"fts5\": \"g; DROP TABLE g_node\"}").contains("refusal"))
     }
 
     @Test

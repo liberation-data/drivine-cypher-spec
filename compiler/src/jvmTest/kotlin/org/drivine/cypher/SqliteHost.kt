@@ -13,7 +13,8 @@ import java.sql.DriverManager
 /** A SQLite in memory with the module's host functions registered as drivine4j registers them, and `drivine_fail`, for tests that run compiled SQL. */
 internal object SqliteHost {
 
-    fun connection(): Connection = DriverManager.getConnection("jdbc:sqlite::memory:").also { c ->
+    /** A connection to [url]: a SQLite in memory, or a file that a test opens from two connections. */
+    fun connection(url: String = "jdbc:sqlite::memory:"): Connection = DriverManager.getConnection(url).also { c ->
         HostFunctions.all.forEach { register(c, it) }
         // drivine_fail, which each library registers itself, as a refusal the SQL writes calls it (#263's among them).
         Function.create(c, org.drivine.cypher.store.SqliteFunctions.FAIL, object : Function() {

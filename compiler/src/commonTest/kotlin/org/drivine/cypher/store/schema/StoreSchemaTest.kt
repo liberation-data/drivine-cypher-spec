@@ -246,7 +246,7 @@ class StoreSchemaTest {
             val rows = case["rows"]!!.map(::plain)
             for (entry in case["items"]!!) {
                 val spec = spec(entry["spec"]!!).made()
-                assertEquals(form(entry["form"]!!), schema.formOf(spec, rows), "$id, $name: the form of $spec")
+                assertEquals(form(entry["form"]!!, (schema as? SqlStoreSchema)?.ddl?.currentForm(spec.kind) ?: org.drivine.cypher.store.ddl.SqlStoreDdl.CURRENT_FORM), schema.formOf(spec, rows), "$id, $name: the form of $spec")
                 checked++
             }
             // The records read back as items, the store's objects beside them left out.
@@ -325,10 +325,11 @@ class StoreSchemaTest {
         assertEquals(ItemForm.Current, postgres.formOf(spec, pgRows("(props ->> 'age'::text || 'x')")), "an expression that starts with a property's read")
     }
 
-    private fun form(node: JsonNode): ItemForm = when {
+    /** The form [node] names, where the store makes the item in [current]. */
+    private fun form(node: JsonNode, current: Int): ItemForm = when {
         node.isTextual && node.textValue() == "current" -> ItemForm.Current
-        node["stale"] != null -> ItemForm.Stale(node["stale"]!!.textValue()!!, org.drivine.cypher.store.ddl.SqlStoreDdl.CURRENT_FORM)
-        node["newer"] != null -> ItemForm.Newer(node["newer"]!!.longValue().toInt(), org.drivine.cypher.store.ddl.SqlStoreDdl.CURRENT_FORM)
+        node["stale"] != null -> ItemForm.Stale(node["stale"]!!.textValue()!!, current)
+        node["newer"] != null -> ItemForm.Newer(node["newer"]!!.longValue().toInt(), current)
         node["mismatch"] != null -> node["mismatch"]!!.let {
             ItemForm.Mismatch(it["name"]!!.textValue()!!, it["reason"]!!.textValue()!!, it["droppable"]!!.booleanValue())
         }

@@ -92,6 +92,175 @@ internal object Bm25 {
     }
 
     /**
+     * A SQLite FTS5 index of a full-text index (liberation-data/drivine-cypher-spec#834): [side], the FTS5 table of each
+     * node's [Fts5.words] by `nid` (its `rowid`); [vocab], its `fts5vocab` 'instance' table, a row for each word a node holds
+     * each time it holds it; and [stats], the table whose row for [side] holds the label's count of nodes, `n`, and the total
+     * of their texts' lengths, `total_len`, in characters as `len` measures them.
+     */
+    class Fts5Index(
+        val side: String,
+        val vocab: String,
+        val stats: String,
+        /** What the search gives where [stats] has no row for [side]: a failure, not a search that finds nothing. */
+        val missing: String,
+    )
+
+    /**
+     * [ranked]'s nodes and scores, byte for byte, where an FTS5 [index] of the label's nodes holds their words: each term's
+     * count and the count of nodes that hold it are read from the index, not worked out from every node's text, which a
+     * common word's search spent most of its time on (liberation-data/drivine-cypher-spec#834).
+     *
+     * The search's root must be the index's label alone, so that the index holds exactly the nodes [ranked] counts among:
+     * - the candidates are the nodes the index finds for the whole query ([TextQuery.fts5]), its required terms held and its
+     *   excluded ones not, exactly as [ranked] leaves them;
+     * - a word's count in a node is the times the index holds its token for the node ([Fts5.token]), which is how often the
+     *   word occurs in the text, and the nodes that hold it are the index's for the token: [ranked]'s, as the token is the word;
+     * - a prefix term, which scores the same for each node that holds it, is held by the nodes the index finds for it;
+     * - a phrase of different words is counted from the index's positions ([phrase]), and the nodes that hold it are those
+     *   it is counted in; one that holds a word twice, which [countsByIndex] keeps a search from bringing here, is counted
+     *   in the text as [ranked] counts it, but only in the nodes the index finds for it, and the nodes that hold it are those;
+     * - the label's count of nodes and their average length are [Fts5Index.stats]'s, which hold them as [ranked]'s plain
+     *   reads of the label do.
+     *
+     * [nodes] is the node table, [labelled] its rows' test for the label, [text] and [len] the lower-cased text and its
+     * length as [ranked]'s candidates give them, of rows named `c`, and [bound] binds a value as a parameter.
+     */
+    fun rankedByIndex(nodes: String, labelled: List<String>, text: String, len: String, query: TextQuery, index: Fts5Index, bound: (Any?) -> String, sql: Dialect): String {
+        // Each row names the term it comes of, `t` (0 for the whole query), and how often the node holds it there, `c`: a
+        // column of each, so the statement grows with the terms, not with their square, as a column of each term in each row
+        // made it: 300 words were 1.1 MB, past SQLite's 1,000,000 bytes.
+        fun found(match: String, t: Int) = "SELECT rowid AS nid, $t AS t, 1 AS c FROM ${index.side} WHERE ${index.side} MATCH ${bound(match)}"
+        val terms = query.scored.indices
+        // A row for each time a node holds a word, each node a prefix or a phrase is found in, and each node the query finds.
+        val sources = terms.map { i ->
+            val words = query.scoredWords[i]
+            when {
+                TextQuery.isPrefix(query.scored[i]) -> found(query.scoredFts5[i], i + 1)
+                words.size == 1 -> Query("doc AS nid, ${i + 1} AS t, 1 AS c", Table(index.vocab, "v"), listOf("term = ${bound(Fts5.token(words.single()))}")).text()
+                counted(words) -> phrase(index.vocab, words, i + 1, bound)
+                else -> found(query.scoredFts5[i], i + 1)
+            }
+        } + found(query.fts5, 0)
+        // Every node that holds a term is a row here, so the count of those that hold it is a window over them, and exact.
+        val held = Query(
+            (listOf("nid") + terms.map { "SUM(CASE WHEN t = ${it + 1} THEN c ELSE 0 END) AS t${it + 1}" } + "SUM(CASE WHEN t = 0 THEN c ELSE 0 END) AS m").joinToString(", "),
+            Derived(sources.joinToString("\nUNION ALL\n"), "u"),
+            tail = listOf("GROUP BY nid"),
+        )
+        val weighed = Query(
+            (listOf("g.*") + terms.map { "SUM(CASE WHEN g.t${it + 1} > 0 THEN 1 ELSE 0 END) OVER () AS df${it + 1}" }).joinToString(", "),
+            Derived(held.text(), "g"),
+        )
+        // A word's count is the times the index holds it; a prefix, held or not; a phrase, counted in the text where it is found.
+        val counts = terms.map { i ->
+            val words = query.scoredWords[i]
+            when {
+                TextQuery.isPrefix(query.scored[i]) -> "h.t${i + 1} AS tf${i + 1}"
+                words.size == 1 || counted(words) -> "h.t${i + 1} AS tf${i + 1}"
+                else -> "CASE WHEN h.t${i + 1} > 0 THEN ${sql.count(text, query.scored[i])} ELSE 0 END AS tf${i + 1}"
+            }
+        }
+        val stats = "FROM ${index.stats} WHERE object_name = ${bound(index.side)}"
+        // A side table with no figures' row, which only a hand's edit leaves, fails the search rather than finding nothing.
+        val figures = "SELECT COALESCE((SELECT ${sql.real("n")} $stats), ${index.missing}) AS n, (SELECT ${sql.real("total_len")} / NULLIF(${sql.real("n")}, 0) $stats) AS avglen"
+        val joined = Query(
+            (listOf(row("c"), "$len AS len", "f.n", "f.avglen") + counts + terms.map { "h.df${it + 1}" }).joinToString(", "),
+            Joined(Derived(weighed.text(), "h"), "JOIN $nodes c ON c.nid = h.nid", "CROSS JOIN (\n    ${figures.under()}\n) f"),
+            listOf("h.m > 0") + labelled,
+        )
+        val score = terms.joinToString("\n    + ") { i ->
+            if (TextQuery.isPrefix(query.scored[i])) {
+                "CASE WHEN w.tf${i + 1} > 0 THEN ${jvmDoubleText(PREFIX)} ELSE 0 END"
+            } else {
+                score(listOf("w.tf${i + 1}" to "w.df${i + 1}"), "w.n", "w.len", "NULLIF(w.avglen, 0)", sql.ln)
+            }
+        }
+        val scored = Query("${row("w")}, ${sql.real(score)} AS score", Derived(joined.text(), "w"))
+        return Query("${row("b")}, b.score / MAX(b.score) OVER () AS score", Derived(scored.text(), "b"), listOf("b.score > 0")).text()
+    }
+
+    /**
+     * Whether a phrase of [words] is counted by the index's positions ([phrase]): where no word comes twice. The term's
+     * expression counts the occurrences that don't overlap, one after another, and the positions every place the phrase
+     * starts; they are the same unless the phrase can start again inside itself, which, of whole words, takes a word it
+     * holds twice ("a a", "a b a"). Such a phrase is counted in the text.
+     */
+    private fun counted(words: List<String>): Boolean = words.size > 1 && words.toSet().size == words.size
+
+    /**
+     * Whether the index answers [query] as the search without it does, to the last bit of each score: the one place a
+     * search is given to [rankedByIndex] or not (liberation-data/drivine-cypher-spec#834). A query it doesn't answer is
+     * scored without the index, the same nodes and scores by construction. It answers every query but one that holds:
+     * - a phrase that holds a word twice ([counted]): it can start again inside itself, so the places its words stand in
+     *   turn aren't the occurrences its expression counts. Fts5ScoresGateTest's phrases of a word twice;
+     * - more than [MOST_INDEXED_WORDS] words in all its scoring terms. Fts5ScoresGateTest's very many terms and phrase of
+     *   very many words;
+     * - a word, of any sign, the index can't be asked ([Fts5.asks]): FTS5 cuts a token at [Fts5.LONGEST_TOKEN] bytes, so it
+     *   holds a word of 16,384 bytes or more, in hex, cut short. Fts5ScoresGateTest's word past FTS5's longest token.
+     *
+     * Those are the only limits of SQLite's and FTS5's the index meets before the search without it does. Each of the
+     * others was checked, by the worst query of its kind run both ways (sqlite-jdbc 3.53.2, and SQLite's defaults where
+     * its build raises them), and the index's side table and its upkeep by the same (FullTextSideTableTest):
+     *
+     * Of the search, this function's side:
+     * - `SQLITE_MAX_COMPOUND_SELECT` (500): [rankedByIndex] reads each term by a `SELECT` of its own, and each phrase each
+     *   word, in a union of its own; at most [MOST_INDEXED_WORDS] words keeps either under 500.
+     * - `SQLITE_MAX_SQL_LENGTH` (1,000,000): the statement grows linearly in its words, at most about 260 KB.
+     * - `SQLITE_MAX_EXPR_DEPTH` (1000): no expression nests by the query: the search without the index fails first, at about
+     *   1,000 terms, where the index answers.
+     * - `SQLITE_MAX_FUNCTION_ARG` (127): no function takes an argument for each term or word.
+     * - `SQLITE_MAX_VARIABLE_NUMBER` (32,766, 999 before 3.32): at most 501 parameters, against the search without's two a term.
+     * - `SQLITE_MAX_COLUMN` (2000): at most about 1,006 columns, the search without's widest at least as wide.
+     * - FTS5's expression depth (256) and its parser's stack: the scoring terms are one OR, the required ones one AND and the
+     *   excluded ones one `NOT (… OR …)` ([TextQuery.fts5]), so nothing nests by the query: 1,000 excluded terms answer.
+     * - FTS5's phrases: a phrase of 499 words, and an excluded one of 20,000, answer; `NEAR` is never asked.
+     * - FTS5's query syntax: every term is asked as its words' tokens, quoted hex, so no word or character of the user's
+     *   text is FTS5's to read: Fts5FuzzTest draws FTS5's operators and special characters as text.
+     * - `SQLITE_MAX_LENGTH` (1,000,000,000): the query's MATCH text is about twice its words' bytes, so a query of about
+     *   500 MB fails by the index, loudly, where the search without goes on.
+     *
+     * Of the index, [org.drivine.cypher.store.ddl.SqliteDdl]'s side:
+     * - `SQLITE_MAX_TRIGGER_DEPTH` (1000): the triggers write only the side table, its queue and the figures, which have
+     *   none, so they nest one deep, however many indexes a label has.
+     * - `SQLITE_MAX_EXPR_DEPTH` (1000) of the joined text: a full-text index of 497 properties or more fails as `ensure`
+     *   makes it, loudly; a search of 496 or more failed already without the index.
+     * - `SQLITE_MAX_LENGTH` of the words: a node's text of about 500 MB or more fails its catch-up, and so the search,
+     *   loudly, as its words are about twice its bytes.
+     * - `SQLITE_MAX_COMPOUND_SELECT`, `SQLITE_MAX_FUNCTION_ARG`, `SQLITE_MAX_VARIABLE_NUMBER`, `SQLITE_MAX_COLUMN` and
+     *   `LIKE`'s pattern length: no union, no variadic function, no parameter, at most 3 columns a table, no `LIKE`.
+     * - Names: SQLite has no limit; Drivine's own of 63 characters holds for every object named after the side table.
+     * - The queue: no limit, but time, about 37 µs a node at the first search after a bulk load.
+     * - SQLite before 3.43 has no `contentless_delete`, and fails as `ensure` makes the index, loudly.
+     * - FTS5's positions (31 bits), segments and levels: past what a text of SQLite's length holds, or merged by FTS5.
+     *
+     * Fts5FuzzTest checks that every query of its grammar, up to 600 terms, gives alike with the index and without, or is
+     * refused alike.
+     */
+    fun countsByIndex(query: TextQuery): Boolean = query.scoredWords.sumOf { it.size } <= MOST_INDEXED_WORDS && query.scored.indices.all { i ->
+        TextQuery.isPrefix(query.scored[i]) || query.scoredWords[i].size == 1 || counted(query.scoredWords[i])
+    } && (query.scoredWords + query.excludedWords).all { words -> words.all(Fts5::asks) }
+
+    /**
+     * The most words, over all its scoring terms, a query [rankedByIndex] answers has: each term is read by a `SELECT` of its
+     * own, and each phrase each word in a union of its own, so this keeps every union under SQLite's 500 (stricter than a
+     * union needs, as a phrase's is nested), and the statement linear in it.
+     */
+    const val MOST_INDEXED_WORDS = 499
+
+    /**
+     * The rows of each node that holds the phrase of [words], each with [t], the term it is, and `c`, how often it holds it: the
+     * places where its words' tokens stand in turn, from the index's positions. Each word's occurrences are keyed by where
+     * the phrase would start, its offset less its place in the phrase, and a start that all of them share is an occurrence.
+     */
+    private fun phrase(vocab: String, words: List<String>, t: Int, bound: (Any?) -> String): String {
+        val placed = words.withIndex().joinToString("\nUNION ALL\n") { (k, word) ->
+            Query("doc, offset - $k AS start", Table(vocab, "v"), listOf("term = ${bound(Fts5.token(word))}")).text()
+        }
+        val starts = Query("doc", Derived(placed, "p"), tail = listOf("GROUP BY doc, start", "HAVING COUNT(*) = ${words.size}"))
+        return Query("doc AS nid, $t AS t, COUNT(*) AS c", Derived(starts.text(), "o"), tail = listOf("GROUP BY doc")).text()
+    }
+
+    /**
      * What a search's candidates carry of each node beside its `nid`, as the [candidates] given to [ranked] select them: its row,
      * which the library reads its projection from, with no second join of its node table. On Oracle 23.26 a join of the node
      * table to a view of it on `nid` is eliminated with a filter on it, where an index over a `JSON_VALUE` of its properties

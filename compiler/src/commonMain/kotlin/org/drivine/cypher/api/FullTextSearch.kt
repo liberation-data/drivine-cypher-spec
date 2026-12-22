@@ -2,6 +2,7 @@ package org.drivine.cypher.api
 
 import org.drivine.DrivineInternalApi
 import org.drivine.cypher.search.Bm25
+import org.drivine.cypher.search.Fts5
 import org.drivine.cypher.search.GraphTable
 import org.drivine.cypher.search.Query
 import org.drivine.cypher.search.SearchParameters
@@ -46,9 +47,11 @@ enum class SearchStore(val id: String) {
  *   where none is made: the search then scores by BM25 over every node of the label, as the other SQL stores do.
  * @param name on Neo4j and Memgraph, the index's name, where it isn't `<label>_<properties joined by _>_fulltext`; a blank
  *   one is none.
+ * @param fts5 on SQLite, the FTS5 table of the index's words (the `object_name` the lookup answered), or null where none is
+ *   made: the search then scores every node of the label, as before (liberation-data/drivine-cypher-spec#834).
  */
 @DrivineInternalApi
-data class SearchIndex(val trigram: Boolean = false, val oracleText: String? = null, val name: String? = null)
+data class SearchIndex(val trigram: Boolean = false, val oracleText: String? = null, val name: String? = null, val fts5: String? = null)
 
 /**
  * A full-text search, as a library asks it.
@@ -101,6 +104,18 @@ sealed interface SearchResult
  *   (`score >= threshold`), filters, projection and `LIMIT`.
  * @param parameters the values the statement binds, each named `_cy_ft<n>`.
  * @param warnings what the module warns of, for the library to log.
+ * @param catchUp on SQLite, where [sql] reads the index's FTS5 table ([SearchIndex.fts5]), the statements that write into
+ *   the table the nodes written since it was last caught up, which the node table's triggers queue
+ *   (liberation-data/drivine-cypher-spec#834). Empty elsewhere. A library runs [behind] first, and these only where it
+ *   gives 1, then [sql], all three in one transaction (or a savepoint inside a caller's) begun before [behind], so that
+ *   they read one snapshot: the triggers take a written node out of the table and move the label's figures at once, so
+ *   [behind] and [sql] read apart could miss a node the write never changed. A statement that writes takes SQLite's write lock even where it
+ *   writes nothing, so run before every search they would make each search a writer, waiting on every other. Where they
+ *   can't run, on a connection that can't write or where SQLite is busy (as a transaction that has read is once another
+ *   connection has written), the library plans the search again with no FTS5 table, which reads no part of the index
+ *   but the record.
+ * @param behind with [catchUp], a `SELECT` of one row and column, which writes nothing: 1 where the table is behind the
+ *   nodes and [catchUp] has something to write, else 0.
  */
 @DrivineInternalApi
 data class SearchPlan(
@@ -108,6 +123,8 @@ data class SearchPlan(
     val cypher: String?,
     val parameters: Map<String, Any?>,
     val warnings: List<String> = emptyList(),
+    val catchUp: List<String> = emptyList(),
+    val behind: String? = null,
 ) : SearchResult
 
 /**
@@ -120,8 +137,8 @@ data class CatalogLookup(val sql: String, val parameters: Map<String, Any?>)
 
 /**
  * Full-text search, as drivine4j writes it, for every library: the user's query read (`org.drivine.cypher.search.TextQuery`),
- * and the statement each store answers it with. Pure: the library runs [lookup], then the statement [plan] gives, and keeps
- * its own projection.
+ * and the statement each store answers it with. Pure: the library runs [lookup], then the statement [plan] gives (after its
+ * [SearchPlan.catchUp], on SQLite), and keeps its own projection.
  *
  * On the SQL stores, each node is scored by BM25 (`org.drivine.cypher.search.Bm25`) as Lucene, and so Neo4j, scores it,
  * unless Oracle has an Oracle Text index, which scores by its own measure. On Neo4j and Memgraph, the query is given to the
@@ -159,28 +176,52 @@ object FullTextSearch {
                 }
                 else -> sqlite(SqliteDdl(graph.name), request, query, scope)
             }
-            SearchPlan(sql = sql, cypher = null, parameters = scope.bindings())
+            val side = if (store == SearchStore.SQLITE) indexed(request, query) else null
+            SearchPlan(
+                sql = sql,
+                cypher = null,
+                parameters = scope.bindings(),
+                catchUp = side?.let {
+                    SqliteSql.fullTextCatchUp(SqliteDdl(graph.name).nodes, it, request.labels.first(), SqlStoreDdl.storedKeys(request.properties))
+                } ?: emptyList(),
+                behind = side?.let(SqliteSql::fullTextBehind),
+            )
         } catch (e: IllegalArgumentException) {
             Refusal(e.message ?: e.toString())
         }
     }
 
     /**
-     * The statement that finds what [graph]'s catalog records of the full-text index on [label]'s [properties], on Postgres
-     * and Oracle; null on a store that keeps no such record. drivine4j's backends' `made`. [label] is the one the index is on,
-     * the first of the search's labels, and [properties] are the search's, in the same order: the record is found by them.
+     * The statement that finds what [graph]'s catalog records of the full-text index on [label]'s [properties], on Postgres,
+     * Oracle and SQLite (its FTS5 table, where it, its vocabulary and its queue are there, liberation-data/drivine-cypher-spec#834);
+     * null on a store that keeps no such record. drivine4j's backends' `made`. [label] is the one the index is on, the first of the search's labels, and
+     * [properties] are the search's, in the same order: the record is found by them.
      */
     fun lookup(store: SearchStore, graph: GraphOptions, label: String, properties: List<String>): CatalogLookup? {
-        if (store != SearchStore.POSTGRES && store != SearchStore.ORACLE) return null
+        if (store != SearchStore.POSTGRES && store != SearchStore.ORACLE && store != SearchStore.SQLITE) return null
         val scope = SearchParameters()
         val key = "kind = ${scope.bound(SchemaItemKind.FULLTEXT_INDEX.name)} AND label = ${scope.bound(label)} AND properties = ${scope.bound(json(properties))}"
         val sql = if (store == SearchStore.POSTGRES) {
             "SELECT details FROM ${PostgresDdl(graph.name).catalog} WHERE $key AND object_name IS NOT NULL AND to_regclass(object_name) IS NOT NULL"
+        } else if (store == SearchStore.SQLITE) {
+            // The FTS5 table, its vocabulary and its queue still there, as Postgres's index is asked for: a search of a
+            // table dropped by hand failed, where the search without it answers.
+            val parts = listOf("c.object_name", "c.object_name || '_v'", "c.object_name || '_q'")
+            "SELECT object_name FROM ${SqliteDdl(graph.name).catalog} c WHERE $key AND object_name IS NOT NULL" +
+                " AND (SELECT COUNT(*) FROM sqlite_master m WHERE m.type = 'table' AND m.name IN (${parts.joinToString(", ")})) = ${parts.size}"
         } else {
             "SELECT object_name FROM ${OracleDdl(graph.name).catalog} WHERE $key AND object_name IS NOT NULL"
         }
         return CatalogLookup(sql, scope.bindings())
     }
+
+    /**
+     * What a SQLite FTS5 index of a full-text index holds of a node's [text], its indexed properties' text joined as the
+     * search joins them: each word, as a query's term reads words, lower-cased and as the lower-case hex of its UTF-8,
+     * separated by spaces. Each library's host function `drivine_fts_words` gives this, as its search and its index's upkeep
+     * need the same words (liberation-data/drivine-cypher-spec#834). Null text has no words.
+     */
+    fun words(text: String?): String = if (text == null) "" else Fts5.words(text)
 
     /** The index limit a graph engine's search asks its index for: [topK], or where its hits are [filtered], ten times as many. */
     fun indexLimit(topK: Int, filtered: Boolean): Int =
@@ -292,24 +333,63 @@ object FullTextSearch {
     /** The columns a row of a node has on Oracle: those of the table, and the map the graph makes of them. */
     private val ORACLE_NODE_COLUMNS = listOf("nid", "labels", "props", "stamp", "doc")
 
-    /** Each term is counted by the function [SqliteFunctions.REGEXP_COUNT] the library registers, as Postgres counts it. */
+    /**
+     * Each term is counted by the function [SqliteFunctions.REGEXP_COUNT] the library registers, as Postgres counts it.
+     *
+     * With an FTS5 index ([SearchIndex.fts5]), a search of its label alone reads each word's counts from the index
+     * ([Bm25.rankedByIndex]), and scores as it would without one. A search of more labels than the index's is narrowed by it
+     * to the nodes that hold some scoring term, every node whose count the search takes, and counts in the text as without.
+     * A query with a phrase that holds a word twice, a word of 16,384 bytes or more, or more than [Bm25.MOST_INDEXED_WORDS]
+     * words in its scoring terms, is scored without the index ([Bm25.countsByIndex]).
+     */
     private fun sqlite(ddl: SqliteDdl, request: SearchRequest, query: TextQuery, scope: SearchParameters): String {
         val keys = SqlStoreDdl.storedKeys(request.properties)
         val text = SqliteSql.searchedText("c", keys)
         val len = "length(${SqliteSql.joinedText("c", keys)})"
         val labelled = listOf(request.labels.joinToString(" AND ") { SqliteSql.hasLabel("c", it) })
+        val dialect = Bm25.Dialect(
+            count = { text, term -> "${SqliteFunctions.REGEXP_COUNT}($text, ${sqliteText(scope.bound(TextQuery.lookingAhead(term)))})" },
+            holds = { text, term -> "${SqliteFunctions.REGEXP_COUNT}($text, ${sqliteText(scope.bound(term))}) > 0" },
+            ln = { "${SqliteFunctions.MATH}('log', $it)" },
+            real = { "CAST($it AS REAL)" },
+        )
+        val side = indexed(request, query)
+        if (side != null) {
+            if (request.labels.size == 1) {
+                val missing = "${SqliteFunctions.FAIL}('The full-text index''s figures for $side are missing from ${ddl.fullTextStats}: ensure the index again.')"
+                val index = Bm25.Fts5Index(side, "${side}_v", ddl.fullTextStats, missing)
+                return Bm25.rankedByIndex(ddl.nodes, labelled, text, len, query, index, scope::bound, dialect)
+            }
+            val narrowed = labelled + "c.nid IN (SELECT rowid FROM $side WHERE $side MATCH ${scope.bound(query.fts5Scored)})"
+            return Bm25.ranked(
+                Query("${Bm25.row("c")}, $text AS text, $len AS len", Table(ddl.nodes, "c"), narrowed).text(),
+                Query("$len AS len", Table(ddl.nodes, "c"), labelled).text(),
+                query,
+                dialect,
+            )
+        }
         return Bm25.ranked(
             Query("${Bm25.row("c")}, $text AS text, $len AS len", Table(ddl.nodes, "c"), labelled).text(),
             Query("$len AS len", Table(ddl.nodes, "c"), labelled).text(),
             query,
-            Bm25.Dialect(
-                count = { text, term -> "${SqliteFunctions.REGEXP_COUNT}($text, ${sqliteText(scope.bound(TextQuery.lookingAhead(term)))})" },
-                holds = { text, term -> "${SqliteFunctions.REGEXP_COUNT}($text, ${sqliteText(scope.bound(term))}) > 0" },
-                ln = { "${SqliteFunctions.MATH}('log', $it)" },
-                real = { "CAST($it AS REAL)" },
-            ),
+            dialect,
         )
     }
+
+    /**
+     * The FTS5 table a SQLite search of [query] reads ([SearchIndex.fts5]), or null where it reads none: there is none, or
+     * the query holds a phrase that holds a word twice, which is counted in the text and which the index would only make
+     * slower, or a word longer than FTS5 keeps whole, or more words in its scoring terms than [Bm25.MOST_INDEXED_WORDS]
+     * ([Bm25.countsByIndex]).
+     */
+    private fun indexed(request: SearchRequest, query: TextQuery): String? {
+        val side = request.index.fts5?.takeIf { it.isNotBlank() } ?: return null
+        require(FTS5_TABLE.matches(side)) { "The full-text index's FTS5 table '$side' isn't a name Drivine makes." }
+        return side.takeIf { Bm25.countsByIndex(query) }
+    }
+
+    /** The FTS5 tables Drivine makes: letters, digits and underscores, so one is written into a statement as it is. */
+    private val FTS5_TABLE = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
     private fun sqliteText(parameter: String) = "CAST($parameter AS TEXT)"
 

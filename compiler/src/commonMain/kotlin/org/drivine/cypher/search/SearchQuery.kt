@@ -38,6 +38,11 @@ internal class Placed(private val table: String, private val row: String, privat
     override fun reading(readers: List<String>): String = "$table $row\nJOIN (\n    ${given.under()}\n) $alias ON $on"
 }
 
+/** The rows of [first], then each of [joins] as it is written: `JOIN … ON …`, `CROSS JOIN …`. */
+internal class Joined(private val first: RowSource, private vararg val joins: String) : RowSource {
+    override fun reading(readers: List<String>): String = first.reading(readers) + joins.joinToString("") { "\n$it" }
+}
+
 /** The rows of [name] as [first], each joined to the rows of [name] as [alias] that meet [on]: every pair. drivine4j's `Paired`. */
 internal class Paired(private val name: String, private val first: String, private val alias: String, private val on: String) : RowSource {
     override fun reading(readers: List<String>): String = "$name $first\nJOIN $name $alias ON $on"

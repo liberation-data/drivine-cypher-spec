@@ -204,14 +204,15 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
 
 1. `lookup` gives the statement that finds what the graph's catalog records of the full-text index on the label's
    properties: on Postgres a row where its trigram index is made, on Oracle the side table of its Oracle Text index (the
-   row's `object_name`), and no row where none is made. It is null on the other stores.
+   row's `object_name`), on SQLite its FTS5 table (the row's `object_name` too, liberation-data/drivine-cypher-spec#834),
+   and no row where none is made, or where what was made is gone, as a table dropped by hand. It is null on the graph engines.
    `label` is the one the index is on, and `properties` every property the index covers, in the order its declaration
    gives them, as the record holds them: not only one a caller named to choose the index. Choosing the index, and refusing a
    property no index covers, is the library's, as drivine4j's `FullTextIndexResolver` chooses it. The search's `labels` are
    the root's, that label first, and its `properties` the same list, in the same order: Postgres's trigram index, Oracle's
    side table and the derived index name are all over that order.
 2. The library gives what it found as the request's `SearchIndex`: `trigram` on Postgres, `oracleText` (the side table, or
-   null) on Oracle, and on Neo4j and Memgraph the index's `name` where it isn't `<label>_<properties joined by _>_fulltext` (a blank one is none).
+   null) on Oracle, `fts5` (the FTS5 table, or null) on SQLite, and on Neo4j and Memgraph the index's `name` where it isn't `<label>_<properties joined by _>_fulltext` (a blank one is none).
 3. `plan` gives a `SearchPlan`, or a `Refusal` of a query with no word to score (`A full-text query needs a word to look
    for: '-only' has none.`), or of a graph name the store can't take.
    - On a SQL store, `sql` is one `SELECT` of the ranked candidates, each node's row (`nid`, `labels`, `props`, `stamp`) and
@@ -224,7 +225,50 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
      `drivine_math`, and its expressions hold what the compiler's own don't (see the spec's README, *Regular
      expressions*): POSIX's `[[:alnum:]]`, read as Java's `\p{Alnum}` with Unicode's classes, `$` and a lookahead `(?=…)`,
      as drivine4j's `SqlitePatterns` reads them. `TextQueryCountTest` counts its terms so, by Java's expressions, on the JVM
-     alone.
+     alone. With an FTS5 table (`fts5`), which holds each node's words as `FullTextSearch.words` gives them (each library's
+     `drivine_fts_words`), a search of the index's label alone reads each word's counts from the table's `fts5vocab`
+     'instance' table, `<table>_v`, and the label's count of nodes and total length from `<graph>_ft_stats`, and a search of
+     more labels finds its candidates by the table's `MATCH`; either way it scores as it would without the table, to the
+     last bit (`Fts5ScoresGateTest`). A query with a phrase that holds a word twice is scored without it, as is one with a
+     word of 16,384 bytes or more, which FTS5 holds cut, and one of more than 499 words in its scoring terms, each read by a
+     `SELECT` of its own, past SQLite's 500 in one `UNION ALL`. Where `sql` reads the table, the plan's
+     `catchUp` holds the statements that bring the table up to date: the node table's triggers, SQL alone so that a plain
+     `sqlite3` still writes the store (one of SQLite 3.43 or later, built with FTS5, as a trigger deletes from the
+     table), keep the label's count and length and queue each node written (`<table>_q`), and
+     `catchUp` writes the queued nodes' words into the table (`SqliteSql.fullTextCatchUp`). The library runs the plan's
+     `behind` first, a read that gives 1 where the queue holds a node, and `catchUp` only where it does, then `sql`, in
+     the search's transaction: a statement that writes takes SQLite's write lock even where it writes nothing, so a
+     `catchUp` run before every search would make each one a writer. Where `catchUp` can't run, on a connection that
+     can't write or where SQLite is busy, the library plans the search again with `fts5` null, which reads no part of the
+     index. So that a library's search is alike in each library:
+     - it asks for the write lock without waiting for it (a busy timeout of 0 for the catch-up alone), and plans without
+       the index at once where it can't have it: slower, not stalled;
+     - it plans without the index where the catch-up fails in any way it can't write: a connection that can't write,
+       `SQLITE_BUSY`, `SQLITE_LOCKED`, or a snapshot of the store that is no longer its latest (`SQLITE_BUSY_SNAPSHOT`);
+     - it reads `behind`, runs `catchUp` where it gives 1, and runs `sql`, all in one transaction of its own, or in a
+       savepoint of its own inside a caller's, begun before `behind`, so that the three read one snapshot: with no
+       transaction of the caller's, `BEGIN` (deferred), then `behind`. Where `catchUp` then fails as above,
+       `SQLITE_BUSY_SNAPSHOT` among the causes, it rolls the savepoint back, or keeps the read transaction, and runs the
+       plan without the index in it, so that a caller's transaction goes on;
+     - so a write made after `behind` read the store isn't found by that search, and isn't half read either; the next
+       search finds it. Run as statements apart, `behind` and `sql` can read two states of the store: a node table's
+       trigger takes a node out of the side table and moves the label's figures as the write is made, so `sql` would
+       miss a node the write never changed.
+
+     The search fails, by `drivine_fail` in a `COALESCE`, where the label's figures are gone; each library registers
+     `drivine_fail` as not deterministic, as a failure is no value to work out ahead of the rows. Inside a caller's
+     transaction, which Drivine begins `IMMEDIATE`, holding the write lock, the catch-up can't meet `SQLITE_BUSY` or a
+     snapshot no longer the latest: only a connection that can't write, or `SQLITE_LOCKED`. A catch-up that fails
+     because it can't write, as above, is rolled back to its savepoint and the search runs without the index in the
+     same snapshot; where such a failure has ended the search's own transaction, it runs without the index in a new
+     one, which reads one snapshot as well. A failure that isn't of writing (an I/O error, a full disk) fails the
+     search, and so does any failure that ends a caller's transaction, as the caller's snapshot is gone. The catch-up calls `drivine_fts_words` (`HostFunctions.ftsWords`), host version 10. drivine4j registers the
+     module's `HostFunctions.all` itself, so it has it; drivine-python's SQLite loads the module's native extension, which
+     registers `HostFunctions.all`, so it has it too; Drivine for TypeScript registers each function by name on
+     `node:sqlite`, each a call of the module's `hostCall`, so it adds `drivine_fts_words` to its names.
+
+     After a bulk load, run `ensure` or one search before serving: the first search catches the FTS5 table up with
+     every node written since, at about 37 µs a node (about 40 s for a million).
    - On a graph engine, `cypher` is the search's head: the index's `CALL` given the query (as it is on Neo4j and Memgraph;
      on FalkorDB read as on a SQL store and given to RediSearch in its own syntax, `TextQuery.redisearch`), the hits that have every
      root label, the best of them, and each node and its score against the best, as `alias` and `scoreAlias` (`n` and
@@ -246,9 +290,10 @@ Over JSON it is the same entry, `CompileJson.compile` (`compile`, `drivine_compi
 ```
 
 `search` holds `labels` (or one `label`, not both), `properties`, `query`, `index` (`{"trigram": …}`, `{"oracleText": "<side table>" |
-null}` or `{"name": …}`, left out where there's none), and on a graph engine `topK`, and `filtered`, `alias` and
+null}`, `{"fts5": "<FTS5 table>" | null}` or `{"name": …}`, left out where there's none), and on a graph engine `topK`, and `filtered`, `alias` and
 `scoreAlias` where they aren't false, `n` and `_score`. `graph` is the SQL stores' alone. The answer is
-`{"sql": …, "parameters": {…}, "warnings": […]}`, with `cypher` in place of `sql` on a graph engine, or `{"refusal": …}`, or
+`{"sql": …, "parameters": {…}, "warnings": […]}`, with `cypher` in place of `sql` on a graph engine, and on SQLite
+`catchUp` and `behind` where `sql` reads the FTS5 table, or `{"refusal": …}`, or
 `{"error": …}` where the request is no request. A request with `searchIndex`, `{"label": …, "properties": […]}`, in place of
 `cypher` is given the lookup: `{"sql": …, "parameters": {…}}`, `sql` null on a store with no record of the index.
 

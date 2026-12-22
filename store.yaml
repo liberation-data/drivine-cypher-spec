@@ -1843,7 +1843,7 @@ catalog:
           SELECT json_object('kind', kind, 'label', label, 'properties', json(properties), 'name', name, 'details', json(details))
           FROM drivine_schema c
           WHERE kind IN ('FULLTEXT_INDEX')
-            AND (object_name IS NULL OR EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = c.object_name))
+            AND (object_name IS NULL OR EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = c.object_name))
           ORDER BY label, properties
         UNIQUENESS_CONSTRAINT: |-
           /* drivine:json */
@@ -4886,7 +4886,7 @@ cases:
             OPTIONS {dimension: 8, similarityFunction: 'cosine', M: 16, efConstruction: 200, efRuntime: 10}
         drop: ["DROP VECTOR INDEX FOR (n:Chunk) ON (n.tuned)"]
   - name: "Full-text index"
-    description: "Postgres's trigram index; Oracle's search index on a side table, made where Oracle Text is (ORA-29833 otherwise); SQLite's record alone."
+    description: "Postgres's trigram index; Oracle's search index on a side table, made where Oracle Text is (ORA-29833 otherwise); SQLite's FTS5 side table, its vocabulary, queue and statistics row, kept by triggers of SQL alone (#834), in a form of its own (3)."
     spec: {kind: "FULLTEXT_INDEX", label: "Doc", properties: ["title", "body"]}
     stores:
       postgres:
@@ -5023,15 +5023,69 @@ cases:
                 COMMIT;
             END;
       sqlite:
-        form: 2
-        digest: "f2464f9c0201891ca1d44408f74db764efcefaf570468a2c68409d244196b20d"
+        form: 3
+        digest: "c991f5cef46adfbf08308b48308f7a980fe4e110c582182fdeedfad4df4d8381"
         create:
           - |-
-            INSERT INTO drivine_schema (kind, label, properties, name, object_name, details)
-            VALUES ('FULLTEXT_INDEX', 'Doc', '["title","body"]', 'Doc_title_body_fulltext', NULL, '{"form": 2}')
-            ON CONFLICT (kind, label, properties) DO NOTHING
+              CREATE VIRTUAL TABLE IF NOT EXISTS drivine_t2_Doctitlebody_f4762232 USING fts5(w, tokenize = 'ascii', detail = full, content = '', contentless_delete = 1, prefix = '2 4 6')
+          - |-
+              CREATE VIRTUAL TABLE IF NOT EXISTS drivine_t2_Doctitlebody_f4762232_v USING fts5vocab(drivine_t2_Doctitlebody_f4762232, 'instance')
+          - |-
+              CREATE TABLE IF NOT EXISTS drivine_ft_stats (object_name TEXT PRIMARY KEY, n INTEGER NOT NULL, total_len INTEGER NOT NULL)
+          - |-
+              CREATE TABLE IF NOT EXISTS drivine_t2_Doctitlebody_f4762232_q (nid INTEGER PRIMARY KEY)
+          - |-
+              INSERT OR IGNORE INTO drivine_t2_Doctitlebody_f4762232_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_t2_Doctitlebody_f4762232 WHERE rowid = c.nid)
+          - |-
+              INSERT INTO drivine_ft_stats (object_name, n, total_len) SELECT 'drivine_t2_Doctitlebody_f4762232', COUNT(*), COALESCE(SUM(length(COALESCE(COALESCE(c.props ->> '$."title".v', (CASE json_type(c.props, '$."title"') WHEN 'text' THEN c.props ->> '$."title"' WHEN 'null' THEN NULL ELSE c.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(c.props ->> '$."body".v', (CASE json_type(c.props, '$."body"') WHEN 'text' THEN c.props ->> '$."body"' WHEN 'null' THEN NULL ELSE c.props -> '$."body"' END)), ''))), 0) FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 ON CONFLICT (object_name) DO UPDATE SET n = excluded.n, total_len = excluded.total_len
+          - |-
+              CREATE TRIGGER IF NOT EXISTS drivine_t2_Doctitlebody_f4762232_i AFTER INSERT ON drivine_node WHEN instr(new.labels, '"Doc"') > 0 BEGIN
+                  INSERT OR IGNORE INTO drivine_t2_Doctitlebody_f4762232_q (nid) VALUES (new.nid);
+                  UPDATE drivine_ft_stats SET n = n + 1, total_len = total_len + length(COALESCE(COALESCE(new.props ->> '$."title".v', (CASE json_type(new.props, '$."title"') WHEN 'text' THEN new.props ->> '$."title"' WHEN 'null' THEN NULL ELSE new.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(new.props ->> '$."body".v', (CASE json_type(new.props, '$."body"') WHEN 'text' THEN new.props ->> '$."body"' WHEN 'null' THEN NULL ELSE new.props -> '$."body"' END)), '')) WHERE object_name = 'drivine_t2_Doctitlebody_f4762232' AND instr(new.labels, '"Doc"') > 0;
+              END
+          - |-
+              CREATE TRIGGER IF NOT EXISTS drivine_t2_Doctitlebody_f4762232_d AFTER DELETE ON drivine_node WHEN instr(old.labels, '"Doc"') > 0 BEGIN
+                  DELETE FROM drivine_t2_Doctitlebody_f4762232 WHERE rowid = old.nid;
+                  DELETE FROM drivine_t2_Doctitlebody_f4762232_q WHERE nid = old.nid;
+                  UPDATE drivine_ft_stats SET n = n - 1, total_len = total_len - length(COALESCE(COALESCE(old.props ->> '$."title".v', (CASE json_type(old.props, '$."title"') WHEN 'text' THEN old.props ->> '$."title"' WHEN 'null' THEN NULL ELSE old.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(old.props ->> '$."body".v', (CASE json_type(old.props, '$."body"') WHEN 'text' THEN old.props ->> '$."body"' WHEN 'null' THEN NULL ELSE old.props -> '$."body"' END)), '')) WHERE object_name = 'drivine_t2_Doctitlebody_f4762232' AND instr(old.labels, '"Doc"') > 0;
+              END
+          - |-
+              CREATE TRIGGER IF NOT EXISTS drivine_t2_Doctitlebody_f4762232_u AFTER UPDATE OF labels, props ON drivine_node WHEN instr(old.labels, '"Doc"') > 0 OR instr(new.labels, '"Doc"') > 0 BEGIN
+                  DELETE FROM drivine_t2_Doctitlebody_f4762232 WHERE rowid = old.nid;
+                  UPDATE drivine_ft_stats SET n = n - 1, total_len = total_len - length(COALESCE(COALESCE(old.props ->> '$."title".v', (CASE json_type(old.props, '$."title"') WHEN 'text' THEN old.props ->> '$."title"' WHEN 'null' THEN NULL ELSE old.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(old.props ->> '$."body".v', (CASE json_type(old.props, '$."body"') WHEN 'text' THEN old.props ->> '$."body"' WHEN 'null' THEN NULL ELSE old.props -> '$."body"' END)), '')) WHERE object_name = 'drivine_t2_Doctitlebody_f4762232' AND instr(old.labels, '"Doc"') > 0;
+                  UPDATE drivine_ft_stats SET n = n + 1, total_len = total_len + length(COALESCE(COALESCE(new.props ->> '$."title".v', (CASE json_type(new.props, '$."title"') WHEN 'text' THEN new.props ->> '$."title"' WHEN 'null' THEN NULL ELSE new.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(new.props ->> '$."body".v', (CASE json_type(new.props, '$."body"') WHEN 'text' THEN new.props ->> '$."body"' WHEN 'null' THEN NULL ELSE new.props -> '$."body"' END)), '')) WHERE object_name = 'drivine_t2_Doctitlebody_f4762232' AND instr(new.labels, '"Doc"') > 0;
+                  INSERT OR IGNORE INTO drivine_t2_Doctitlebody_f4762232_q (nid) SELECT new.nid WHERE instr(new.labels, '"Doc"') > 0;
+                  DELETE FROM drivine_t2_Doctitlebody_f4762232_q WHERE nid = old.nid AND NOT instr(new.labels, '"Doc"') > 0;
+              END
+          - |-
+              DELETE FROM drivine_t2_Doctitlebody_f4762232 WHERE rowid IN (SELECT nid FROM drivine_t2_Doctitlebody_f4762232_q)
+          - |-
+              INSERT INTO drivine_t2_Doctitlebody_f4762232 (rowid, w) SELECT c.nid, drivine_fts_words(COALESCE(COALESCE(c.props ->> '$."title".v', (CASE json_type(c.props, '$."title"') WHEN 'text' THEN c.props ->> '$."title"' WHEN 'null' THEN NULL ELSE c.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(c.props ->> '$."body".v', (CASE json_type(c.props, '$."body"') WHEN 'text' THEN c.props ->> '$."body"' WHEN 'null' THEN NULL ELSE c.props -> '$."body"' END)), '')) FROM drivine_node c JOIN drivine_t2_Doctitlebody_f4762232_q d ON d.nid = c.nid WHERE instr(c.labels, '"Doc"') > 0
+          - |-
+              DELETE FROM drivine_t2_Doctitlebody_f4762232_q
+          - |-
+              INSERT INTO drivine_schema (kind, label, properties, name, object_name, details)
+              VALUES ('FULLTEXT_INDEX', 'Doc', '["title","body"]', 'Doc_title_body_fulltext', 'drivine_t2_Doctitlebody_f4762232', '{"form": 3}')
+              ON CONFLICT (kind, label, properties) DO NOTHING
         drop:
-          - "DELETE FROM drivine_schema WHERE kind = 'FULLTEXT_INDEX' AND label = 'Doc' AND properties = '[\"title\",\"body\"]'"
+          - |-
+              DROP TRIGGER IF EXISTS drivine_t2_Doctitlebody_f4762232_i
+          - |-
+              DROP TRIGGER IF EXISTS drivine_t2_Doctitlebody_f4762232_d
+          - |-
+              DROP TRIGGER IF EXISTS drivine_t2_Doctitlebody_f4762232_u
+          - |-
+              DROP TABLE IF EXISTS drivine_t2_Doctitlebody_f4762232_v
+          - |-
+              DROP TABLE IF EXISTS drivine_t2_Doctitlebody_f4762232
+          - |-
+              DROP TABLE IF EXISTS drivine_t2_Doctitlebody_f4762232_q
+          - |-
+              CREATE TABLE IF NOT EXISTS drivine_ft_stats (object_name TEXT PRIMARY KEY, n INTEGER NOT NULL, total_len INTEGER NOT NULL)
+          - |-
+              DELETE FROM drivine_ft_stats WHERE object_name = 'drivine_t2_Doctitlebody_f4762232'
+          - |-
+              DELETE FROM drivine_schema WHERE kind = 'FULLTEXT_INDEX' AND label = 'Doc' AND properties = '["title","body"]'
       neo4j:
         create:
           - "CREATE FULLTEXT INDEX `Doc_title_body_fulltext` IF NOT EXISTS FOR (n:`Doc`) ON EACH [n.`title`, n.`body`] OPTIONS {indexConfig: {}}"
@@ -5183,15 +5237,69 @@ cases:
                 COMMIT;
             END;
       sqlite:
-        form: 2
-        digest: "f2464f9c0201891ca1d44408f74db764efcefaf570468a2c68409d244196b20d"
+        form: 3
+        digest: "c991f5cef46adfbf08308b48308f7a980fe4e110c582182fdeedfad4df4d8381"
         create:
           - |-
-            INSERT INTO drivine_schema (kind, label, properties, name, object_name, details)
-            VALUES ('FULLTEXT_INDEX', 'Doc', '["title","body"]', 'Doc_title_body_fulltext', NULL, '{"form": 2}')
-            ON CONFLICT (kind, label, properties) DO NOTHING
+              CREATE VIRTUAL TABLE IF NOT EXISTS drivine_t2_Doctitlebody_f4762232 USING fts5(w, tokenize = 'ascii', detail = full, content = '', contentless_delete = 1, prefix = '2 4 6')
+          - |-
+              CREATE VIRTUAL TABLE IF NOT EXISTS drivine_t2_Doctitlebody_f4762232_v USING fts5vocab(drivine_t2_Doctitlebody_f4762232, 'instance')
+          - |-
+              CREATE TABLE IF NOT EXISTS drivine_ft_stats (object_name TEXT PRIMARY KEY, n INTEGER NOT NULL, total_len INTEGER NOT NULL)
+          - |-
+              CREATE TABLE IF NOT EXISTS drivine_t2_Doctitlebody_f4762232_q (nid INTEGER PRIMARY KEY)
+          - |-
+              INSERT OR IGNORE INTO drivine_t2_Doctitlebody_f4762232_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_t2_Doctitlebody_f4762232 WHERE rowid = c.nid)
+          - |-
+              INSERT INTO drivine_ft_stats (object_name, n, total_len) SELECT 'drivine_t2_Doctitlebody_f4762232', COUNT(*), COALESCE(SUM(length(COALESCE(COALESCE(c.props ->> '$."title".v', (CASE json_type(c.props, '$."title"') WHEN 'text' THEN c.props ->> '$."title"' WHEN 'null' THEN NULL ELSE c.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(c.props ->> '$."body".v', (CASE json_type(c.props, '$."body"') WHEN 'text' THEN c.props ->> '$."body"' WHEN 'null' THEN NULL ELSE c.props -> '$."body"' END)), ''))), 0) FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 ON CONFLICT (object_name) DO UPDATE SET n = excluded.n, total_len = excluded.total_len
+          - |-
+              CREATE TRIGGER IF NOT EXISTS drivine_t2_Doctitlebody_f4762232_i AFTER INSERT ON drivine_node WHEN instr(new.labels, '"Doc"') > 0 BEGIN
+                  INSERT OR IGNORE INTO drivine_t2_Doctitlebody_f4762232_q (nid) VALUES (new.nid);
+                  UPDATE drivine_ft_stats SET n = n + 1, total_len = total_len + length(COALESCE(COALESCE(new.props ->> '$."title".v', (CASE json_type(new.props, '$."title"') WHEN 'text' THEN new.props ->> '$."title"' WHEN 'null' THEN NULL ELSE new.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(new.props ->> '$."body".v', (CASE json_type(new.props, '$."body"') WHEN 'text' THEN new.props ->> '$."body"' WHEN 'null' THEN NULL ELSE new.props -> '$."body"' END)), '')) WHERE object_name = 'drivine_t2_Doctitlebody_f4762232' AND instr(new.labels, '"Doc"') > 0;
+              END
+          - |-
+              CREATE TRIGGER IF NOT EXISTS drivine_t2_Doctitlebody_f4762232_d AFTER DELETE ON drivine_node WHEN instr(old.labels, '"Doc"') > 0 BEGIN
+                  DELETE FROM drivine_t2_Doctitlebody_f4762232 WHERE rowid = old.nid;
+                  DELETE FROM drivine_t2_Doctitlebody_f4762232_q WHERE nid = old.nid;
+                  UPDATE drivine_ft_stats SET n = n - 1, total_len = total_len - length(COALESCE(COALESCE(old.props ->> '$."title".v', (CASE json_type(old.props, '$."title"') WHEN 'text' THEN old.props ->> '$."title"' WHEN 'null' THEN NULL ELSE old.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(old.props ->> '$."body".v', (CASE json_type(old.props, '$."body"') WHEN 'text' THEN old.props ->> '$."body"' WHEN 'null' THEN NULL ELSE old.props -> '$."body"' END)), '')) WHERE object_name = 'drivine_t2_Doctitlebody_f4762232' AND instr(old.labels, '"Doc"') > 0;
+              END
+          - |-
+              CREATE TRIGGER IF NOT EXISTS drivine_t2_Doctitlebody_f4762232_u AFTER UPDATE OF labels, props ON drivine_node WHEN instr(old.labels, '"Doc"') > 0 OR instr(new.labels, '"Doc"') > 0 BEGIN
+                  DELETE FROM drivine_t2_Doctitlebody_f4762232 WHERE rowid = old.nid;
+                  UPDATE drivine_ft_stats SET n = n - 1, total_len = total_len - length(COALESCE(COALESCE(old.props ->> '$."title".v', (CASE json_type(old.props, '$."title"') WHEN 'text' THEN old.props ->> '$."title"' WHEN 'null' THEN NULL ELSE old.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(old.props ->> '$."body".v', (CASE json_type(old.props, '$."body"') WHEN 'text' THEN old.props ->> '$."body"' WHEN 'null' THEN NULL ELSE old.props -> '$."body"' END)), '')) WHERE object_name = 'drivine_t2_Doctitlebody_f4762232' AND instr(old.labels, '"Doc"') > 0;
+                  UPDATE drivine_ft_stats SET n = n + 1, total_len = total_len + length(COALESCE(COALESCE(new.props ->> '$."title".v', (CASE json_type(new.props, '$."title"') WHEN 'text' THEN new.props ->> '$."title"' WHEN 'null' THEN NULL ELSE new.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(new.props ->> '$."body".v', (CASE json_type(new.props, '$."body"') WHEN 'text' THEN new.props ->> '$."body"' WHEN 'null' THEN NULL ELSE new.props -> '$."body"' END)), '')) WHERE object_name = 'drivine_t2_Doctitlebody_f4762232' AND instr(new.labels, '"Doc"') > 0;
+                  INSERT OR IGNORE INTO drivine_t2_Doctitlebody_f4762232_q (nid) SELECT new.nid WHERE instr(new.labels, '"Doc"') > 0;
+                  DELETE FROM drivine_t2_Doctitlebody_f4762232_q WHERE nid = old.nid AND NOT instr(new.labels, '"Doc"') > 0;
+              END
+          - |-
+              DELETE FROM drivine_t2_Doctitlebody_f4762232 WHERE rowid IN (SELECT nid FROM drivine_t2_Doctitlebody_f4762232_q)
+          - |-
+              INSERT INTO drivine_t2_Doctitlebody_f4762232 (rowid, w) SELECT c.nid, drivine_fts_words(COALESCE(COALESCE(c.props ->> '$."title".v', (CASE json_type(c.props, '$."title"') WHEN 'text' THEN c.props ->> '$."title"' WHEN 'null' THEN NULL ELSE c.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(c.props ->> '$."body".v', (CASE json_type(c.props, '$."body"') WHEN 'text' THEN c.props ->> '$."body"' WHEN 'null' THEN NULL ELSE c.props -> '$."body"' END)), '')) FROM drivine_node c JOIN drivine_t2_Doctitlebody_f4762232_q d ON d.nid = c.nid WHERE instr(c.labels, '"Doc"') > 0
+          - |-
+              DELETE FROM drivine_t2_Doctitlebody_f4762232_q
+          - |-
+              INSERT INTO drivine_schema (kind, label, properties, name, object_name, details)
+              VALUES ('FULLTEXT_INDEX', 'Doc', '["title","body"]', 'Doc_title_body_fulltext', 'drivine_t2_Doctitlebody_f4762232', '{"form": 3}')
+              ON CONFLICT (kind, label, properties) DO NOTHING
         drop:
-          - "DELETE FROM drivine_schema WHERE kind = 'FULLTEXT_INDEX' AND label = 'Doc' AND properties = '[\"title\",\"body\"]'"
+          - |-
+              DROP TRIGGER IF EXISTS drivine_t2_Doctitlebody_f4762232_i
+          - |-
+              DROP TRIGGER IF EXISTS drivine_t2_Doctitlebody_f4762232_d
+          - |-
+              DROP TRIGGER IF EXISTS drivine_t2_Doctitlebody_f4762232_u
+          - |-
+              DROP TABLE IF EXISTS drivine_t2_Doctitlebody_f4762232_v
+          - |-
+              DROP TABLE IF EXISTS drivine_t2_Doctitlebody_f4762232
+          - |-
+              DROP TABLE IF EXISTS drivine_t2_Doctitlebody_f4762232_q
+          - |-
+              CREATE TABLE IF NOT EXISTS drivine_ft_stats (object_name TEXT PRIMARY KEY, n INTEGER NOT NULL, total_len INTEGER NOT NULL)
+          - |-
+              DELETE FROM drivine_ft_stats WHERE object_name = 'drivine_t2_Doctitlebody_f4762232'
+          - |-
+              DELETE FROM drivine_schema WHERE kind = 'FULLTEXT_INDEX' AND label = 'Doc' AND properties = '["title","body"]'
       neo4j:
         create:
           - "CREATE FULLTEXT INDEX `Doc_title_body_fulltext` IF NOT EXISTS FOR (n:`Doc`) ON EACH [n.`title`, n.`body`] OPTIONS {indexConfig: {}}"
@@ -5346,15 +5454,69 @@ cases:
                 COMMIT;
             END;
       sqlite:
-        form: 2
-        digest: "3000451f8efea8bae8d580e515587d9680afb8407fe06905650db68f533b4fa1"
+        form: 3
+        digest: "003b9ac536e27afb6bbfe417449c3e864512027bd4602f1d6da382ba1b7a7123"
         create:
           - |-
-            INSERT INTO drivine_schema (kind, label, properties, name, object_name, details)
-            VALUES ('FULLTEXT_INDEX', 'Doc', '["title"]', 'Doc_title_fulltext', NULL, '{"form": 2, "analyzer": "english"}')
-            ON CONFLICT (kind, label, properties) DO NOTHING
+              CREATE VIRTUAL TABLE IF NOT EXISTS drivine_t2_Doctitle_e86cfd70 USING fts5(w, tokenize = 'ascii', detail = full, content = '', contentless_delete = 1, prefix = '2 4 6')
+          - |-
+              CREATE VIRTUAL TABLE IF NOT EXISTS drivine_t2_Doctitle_e86cfd70_v USING fts5vocab(drivine_t2_Doctitle_e86cfd70, 'instance')
+          - |-
+              CREATE TABLE IF NOT EXISTS drivine_ft_stats (object_name TEXT PRIMARY KEY, n INTEGER NOT NULL, total_len INTEGER NOT NULL)
+          - |-
+              CREATE TABLE IF NOT EXISTS drivine_t2_Doctitle_e86cfd70_q (nid INTEGER PRIMARY KEY)
+          - |-
+              INSERT OR IGNORE INTO drivine_t2_Doctitle_e86cfd70_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_t2_Doctitle_e86cfd70 WHERE rowid = c.nid)
+          - |-
+              INSERT INTO drivine_ft_stats (object_name, n, total_len) SELECT 'drivine_t2_Doctitle_e86cfd70', COUNT(*), COALESCE(SUM(length(COALESCE(COALESCE(c.props ->> '$."title".v', (CASE json_type(c.props, '$."title"') WHEN 'text' THEN c.props ->> '$."title"' WHEN 'null' THEN NULL ELSE c.props -> '$."title"' END)), ''))), 0) FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 ON CONFLICT (object_name) DO UPDATE SET n = excluded.n, total_len = excluded.total_len
+          - |-
+              CREATE TRIGGER IF NOT EXISTS drivine_t2_Doctitle_e86cfd70_i AFTER INSERT ON drivine_node WHEN instr(new.labels, '"Doc"') > 0 BEGIN
+                  INSERT OR IGNORE INTO drivine_t2_Doctitle_e86cfd70_q (nid) VALUES (new.nid);
+                  UPDATE drivine_ft_stats SET n = n + 1, total_len = total_len + length(COALESCE(COALESCE(new.props ->> '$."title".v', (CASE json_type(new.props, '$."title"') WHEN 'text' THEN new.props ->> '$."title"' WHEN 'null' THEN NULL ELSE new.props -> '$."title"' END)), '')) WHERE object_name = 'drivine_t2_Doctitle_e86cfd70' AND instr(new.labels, '"Doc"') > 0;
+              END
+          - |-
+              CREATE TRIGGER IF NOT EXISTS drivine_t2_Doctitle_e86cfd70_d AFTER DELETE ON drivine_node WHEN instr(old.labels, '"Doc"') > 0 BEGIN
+                  DELETE FROM drivine_t2_Doctitle_e86cfd70 WHERE rowid = old.nid;
+                  DELETE FROM drivine_t2_Doctitle_e86cfd70_q WHERE nid = old.nid;
+                  UPDATE drivine_ft_stats SET n = n - 1, total_len = total_len - length(COALESCE(COALESCE(old.props ->> '$."title".v', (CASE json_type(old.props, '$."title"') WHEN 'text' THEN old.props ->> '$."title"' WHEN 'null' THEN NULL ELSE old.props -> '$."title"' END)), '')) WHERE object_name = 'drivine_t2_Doctitle_e86cfd70' AND instr(old.labels, '"Doc"') > 0;
+              END
+          - |-
+              CREATE TRIGGER IF NOT EXISTS drivine_t2_Doctitle_e86cfd70_u AFTER UPDATE OF labels, props ON drivine_node WHEN instr(old.labels, '"Doc"') > 0 OR instr(new.labels, '"Doc"') > 0 BEGIN
+                  DELETE FROM drivine_t2_Doctitle_e86cfd70 WHERE rowid = old.nid;
+                  UPDATE drivine_ft_stats SET n = n - 1, total_len = total_len - length(COALESCE(COALESCE(old.props ->> '$."title".v', (CASE json_type(old.props, '$."title"') WHEN 'text' THEN old.props ->> '$."title"' WHEN 'null' THEN NULL ELSE old.props -> '$."title"' END)), '')) WHERE object_name = 'drivine_t2_Doctitle_e86cfd70' AND instr(old.labels, '"Doc"') > 0;
+                  UPDATE drivine_ft_stats SET n = n + 1, total_len = total_len + length(COALESCE(COALESCE(new.props ->> '$."title".v', (CASE json_type(new.props, '$."title"') WHEN 'text' THEN new.props ->> '$."title"' WHEN 'null' THEN NULL ELSE new.props -> '$."title"' END)), '')) WHERE object_name = 'drivine_t2_Doctitle_e86cfd70' AND instr(new.labels, '"Doc"') > 0;
+                  INSERT OR IGNORE INTO drivine_t2_Doctitle_e86cfd70_q (nid) SELECT new.nid WHERE instr(new.labels, '"Doc"') > 0;
+                  DELETE FROM drivine_t2_Doctitle_e86cfd70_q WHERE nid = old.nid AND NOT instr(new.labels, '"Doc"') > 0;
+              END
+          - |-
+              DELETE FROM drivine_t2_Doctitle_e86cfd70 WHERE rowid IN (SELECT nid FROM drivine_t2_Doctitle_e86cfd70_q)
+          - |-
+              INSERT INTO drivine_t2_Doctitle_e86cfd70 (rowid, w) SELECT c.nid, drivine_fts_words(COALESCE(COALESCE(c.props ->> '$."title".v', (CASE json_type(c.props, '$."title"') WHEN 'text' THEN c.props ->> '$."title"' WHEN 'null' THEN NULL ELSE c.props -> '$."title"' END)), '')) FROM drivine_node c JOIN drivine_t2_Doctitle_e86cfd70_q d ON d.nid = c.nid WHERE instr(c.labels, '"Doc"') > 0
+          - |-
+              DELETE FROM drivine_t2_Doctitle_e86cfd70_q
+          - |-
+              INSERT INTO drivine_schema (kind, label, properties, name, object_name, details)
+              VALUES ('FULLTEXT_INDEX', 'Doc', '["title"]', 'Doc_title_fulltext', 'drivine_t2_Doctitle_e86cfd70', '{"form": 3, "analyzer": "english"}')
+              ON CONFLICT (kind, label, properties) DO NOTHING
         drop:
-          - "DELETE FROM drivine_schema WHERE kind = 'FULLTEXT_INDEX' AND label = 'Doc' AND properties = '[\"title\"]'"
+          - |-
+              DROP TRIGGER IF EXISTS drivine_t2_Doctitle_e86cfd70_i
+          - |-
+              DROP TRIGGER IF EXISTS drivine_t2_Doctitle_e86cfd70_d
+          - |-
+              DROP TRIGGER IF EXISTS drivine_t2_Doctitle_e86cfd70_u
+          - |-
+              DROP TABLE IF EXISTS drivine_t2_Doctitle_e86cfd70_v
+          - |-
+              DROP TABLE IF EXISTS drivine_t2_Doctitle_e86cfd70
+          - |-
+              DROP TABLE IF EXISTS drivine_t2_Doctitle_e86cfd70_q
+          - |-
+              CREATE TABLE IF NOT EXISTS drivine_ft_stats (object_name TEXT PRIMARY KEY, n INTEGER NOT NULL, total_len INTEGER NOT NULL)
+          - |-
+              DELETE FROM drivine_ft_stats WHERE object_name = 'drivine_t2_Doctitle_e86cfd70'
+          - |-
+              DELETE FROM drivine_schema WHERE kind = 'FULLTEXT_INDEX' AND label = 'Doc' AND properties = '["title"]'
       neo4j:
         create:
           - "CREATE FULLTEXT INDEX `Doc_title_fulltext` IF NOT EXISTS FOR (n:`Doc`) ON EACH [n.`title`] OPTIONS {indexConfig: {`fulltext.analyzer`: 'english'}}"
@@ -9561,11 +9723,21 @@ forms:
     store: "sqlite"
     listing: "indexes.FULLTEXT_INDEX"
     rows:
-      - {"kind": "FULLTEXT_INDEX", "label": "Doc", "properties": ["title", "body"], "name": "Doc_title_body_fulltext", "details": {"form": 2}}
+      - {"kind": "FULLTEXT_INDEX", "label": "Doc", "properties": ["title", "body"], "name": "Doc_title_body_fulltext", "details": {"form": 3}}
     listed:
       - {"kind": "FULLTEXT_INDEX", "label": "Doc", "properties": ["title", "body"], "name": "Doc_title_body_fulltext"}
     items:
       - {spec: {"kind": "FULLTEXT_INDEX", "label": "Doc", "properties": ["title", "body"]}, form: "current"}
+  - name: "SQLite: a full-text index made before its FTS5 side table"
+    description: "A full-text index an earlier version made, in form 2: a record alone, no side table. It is stale, kept and searched by reading every node of its label until it is made again, in form 3, the form SQLite makes a full-text index in since its FTS5 side table (#834); every other item on SQLite, and on Postgres and Oracle, is still made in form 2."
+    store: "sqlite"
+    listing: "indexes.FULLTEXT_INDEX"
+    rows:
+      - {"kind": "FULLTEXT_INDEX", "label": "Doc", "properties": ["title", "body"], "name": "Doc_title_body_fulltext", "details": {"form": 2}}
+    listed:
+      - {"kind": "FULLTEXT_INDEX", "label": "Doc", "properties": ["title", "body"], "name": "Doc_title_body_fulltext"}
+    items:
+      - {spec: {"kind": "FULLTEXT_INDEX", "label": "Doc", "properties": ["title", "body"]}, form: {"stale": "form 2"}}
 columns:
   - spec: {"kind": "RANGE_INDEX", "label": "Person", "properties": ["name"]}
     stores:

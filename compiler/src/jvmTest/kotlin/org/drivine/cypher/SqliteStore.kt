@@ -9,12 +9,16 @@ import java.sql.Connection
 import java.sql.SQLException
 
 /**
- * A SQLite store in memory, its tables made as the store's DDL makes them, with the module's host functions and
+ * A SQLite store, in memory unless a file is given, its tables made as the store's DDL makes them, with the module's host functions and
  * `drivine_cypher`, which carries out the procedure a statement that writes compiles to, as drivine4j's
  * `SqliteCypherFunction` does: for tests that run a statement that writes, and read back what it left.
  */
-internal class SqliteStore(vectorIndexes: List<org.drivine.schema.VectorIndexSpec> = emptyList()) : AutoCloseable {
-    private val connection: Connection = SqliteHost.connection().also { c ->
+internal class SqliteStore(
+    vectorIndexes: List<org.drivine.schema.VectorIndexSpec> = emptyList(),
+    /** Where the store is: in memory, or a file a test opens from two connections, each a store of its own. */
+    url: String = "jdbc:sqlite::memory:",
+) : AutoCloseable {
+    private val connection: Connection = SqliteHost.connection(url).also { c ->
         // As each library's SQLite connection has it on: a DETACH DELETE of a node takes its relationships by ON DELETE CASCADE.
         c.createStatement().use { s -> s.execute("PRAGMA foreign_keys = ON") }
         c.createStatement().use { s -> SqliteDdl(GRAPH).ddl.forEach { s.execute(it.trimIndent()) } }
@@ -59,6 +63,55 @@ internal class SqliteStore(vectorIndexes: List<org.drivine.schema.VectorIndexSpe
         SqliteDdl(GRAPH).createIndex(org.drivine.schema.RangeIndexSpec(label, property), null)
             .forEach { s.execute((it as org.drivine.cypher.store.ddl.DdlStatement.Text).statement) }
     }
+
+    /** Runs [sql], which reads no parameter: a table, an index, a fill. */
+    fun execute(sql: String) = connection.createStatement().use { s -> s.execute(sql) }
+
+    /** The rows [sql] gives, its parameters `$name` bound from [parameters], each its values as JDBC reads them. */
+    fun select(sql: String, parameters: Map<String, Any?> = emptyMap()): List<List<Any?>> =
+        connection.prepareStatement(sql).use { statement ->
+            names(sql).forEachIndexed { i, name -> statement.setObject(i + 1, parameters[name]) }
+            statement.executeQuery().use { r -> generateSequence { if (r.next()) (1..r.metaData.columnCount).map { r.getObject(it) } else null }.toList() }
+        }
+
+    /**
+     * Registers the functions a full-text search's SQL calls that each library registers itself, as drivine4j does:
+     * `drivine_regexp_count`, `drivine_lower` and `drivine_math`. `drivine_fts_words`, the words an FTS5 index holds, is the
+     * module's own, among those [SqliteHost] registers (liberation-data/drivine-cypher-spec#834).
+     */
+    fun registerSearchFunctions() {
+        Function.create(connection, org.drivine.cypher.store.SqliteFunctions.REGEXP_COUNT, object : Function() {
+            override fun xFunc() {
+                val text = value_text(0)
+                val expression = value_text(1)
+                result(if (text == null || expression == null) 0 else org.drivine.cypher.host.regex.JavaPatterns.of(expression).count(text))
+            }
+        }, 2, Function.FLAG_DETERMINISTIC)
+        Function.create(connection, org.drivine.cypher.store.SqliteFunctions.LOWER, object : Function() {
+            override fun xFunc() = value_text(0)?.let { result(it.lowercase()) } ?: result()
+        }, 1, Function.FLAG_DETERMINISTIC)
+        Function.create(connection, org.drivine.cypher.store.SqliteFunctions.MATH, object : Function() {
+            override fun xFunc() {
+                require(value_text(0) == "log") { "only log is registered here" }
+                result(Math.log(value_double(1)))
+            }
+        }, -1, Function.FLAG_DETERMINISTIC)
+    }
+
+    /** Makes the full-text index over [properties] of the nodes of [label], as the store's DDL makes it (drivine-cypher-spec#834). */
+    fun fullTextIndex(label: String, vararg properties: String) = connection.createStatement().use { s ->
+        SqliteDdl(GRAPH).createIndex(org.drivine.schema.FullTextIndexSpec(label, properties.toList()), null)
+            .forEach { s.execute((it as org.drivine.cypher.store.ddl.DdlStatement.Text).statement) }
+    }
+
+    /** Each row [sql] gives, each column as text: SQL as a library or a plain `sqlite3` runs it, not compiled Cypher. */
+    fun sql(sql: String): List<List<String?>> = connection.createStatement().use { s ->
+        if (!s.execute(sql)) return emptyList()
+        s.resultSet.use { r -> buildList { while (r.next()) add((1..r.metaData.columnCount).map { r.getString(it) }) } }
+    }
+
+    /** Registers [name] on the store's connection, where a test stands in for a function a library registers. */
+    fun register(name: String, function: org.sqlite.Function, arity: Int) = org.sqlite.Function.create(connection, name, function, arity, org.sqlite.Function.FLAG_DETERMINISTIC)
 
     override fun close() = connection.close()
 
@@ -137,8 +190,8 @@ internal class SqliteStore(vectorIndexes: List<org.drivine.schema.VectorIndexSpe
         }
     }
 
-    private companion object {
+    companion object {
         const val GRAPH = "g"
-        val json = ObjectMapper()
+        private val json = ObjectMapper()
     }
 }
