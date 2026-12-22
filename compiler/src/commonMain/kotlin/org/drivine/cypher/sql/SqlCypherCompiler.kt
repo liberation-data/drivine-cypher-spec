@@ -12867,9 +12867,30 @@ abstract class SqlCypherCompiler(
                     // costs it high enough to compile it with JIT, which took over a minute over a thousand rows (drivine-cypher-spec#448).
                     // Its body is the SQL below of two tags of kinds left open ([betweenOfTags]), which reads either side as the
                     // kind its tag names, as a side whose kind the statement knows is.
+                    // Neo4j counts no days nor months between two times of day: it fails them (22N11), where it counts their seconds
+                    // (drivine-cypher-spec#877), as the row reaches the call, whether the statement knows both kinds or not: around
+                    // the duration's text, before it is tagged, so each reading of the tag is of it, or around the store's function's.
+                    val times = Temporals.TIMES
+                    val timesFailed: ((String, Boolean) -> String)? = if (unit != "months" && unit != "days") null else {
+                        val message = "${function.name}() counts no $unit between two times of day, as Neo4j counts none:"
+                        val known = listOf(from, to).map { it.temporal }
+                        // Failed where the row reaches the call, not refused as the statement compiles, as Neo4j answers a statement that
+                        // never reaches it (no row, a CASE not taken, an empty list); and where each side is a time of day at the row, so a side
+                        // of a kind the statement knows that is null there gives null, as in Neo4j.
+                        if (known.any { it != null && it !in times }) null
+                        else { value, json ->
+                            shared(comparable(inFlight(from)), comparable(inFlight(to))) { sides ->
+                                val test = sides.joinToString(" AND ") { "${tagKind(it)} IN (${times.joinToString(", ") { t -> "'${t.function}'" }})" }
+                                val failing = if (json) failed(failureOf(message, tagKind(sides.first()), sides.first()))
+                                    else "CAST(${textFailure(message, tagKind(sides.first()))} AS ${temporalSql.textType})"
+                                "CASE WHEN $test THEN $failing ELSE $value END"
+                            }
+                        }
+                    }
                     if (routesTemporalArithmetic && !inlineTemporalArithmetic) {
                         val operator = unit ?: TemporalArithmeticFunction.BETWEEN
-                        return Value.Json(shared(comparable(inFlight(from)), comparable(inFlight(to))) { (x, y) -> storedArithmetic(operator, x, y)!! }, temporal = Temporal.DURATION)
+                        val stored = shared(comparable(inFlight(from)), comparable(inFlight(to))) { (x, y) -> storedArithmetic(operator, x, y)!! }
+                        return Value.Json(timesFailed?.invoke(stored, true) ?: stored, temporal = Temporal.DURATION)
                     }
                     val (fromKind, toKind) = listOf(from, to).map { side -> side.temporal?.takeIf { it.instant } }
                     fun v(side: Value.Json, kind: Temporal?) = if (kind != null) tagTextOf(side) else tagText(comparable(inFlight(side)))
@@ -12887,7 +12908,7 @@ abstract class SqlCypherCompiler(
                         else -> shared(comparable(inFlight(to))) { (y) -> shared(comparable(inFlight(from))) { (x) -> temporals.betweenTags(tagKind(x), tagText(x), tagKind(y), tagText(y), unit) } }
                     }
                     // Known as costly where the store marks such a value: see [marksInlineTemporalArithmetic].
-                    markedCostly(tagged(Temporal.DURATION, between))
+                    markedCostly(tagged(Temporal.DURATION, timesFailed?.invoke(between, false) ?: between))
                 }
                 // percentileCont() and percentileDisc() gather their values as collect() does, then pick from them: see aggregatesFirst.
                 // One left here is in another aggregate's argument, `collect(percentileDisc(x, 0.5))`, which Neo4j refuses.
