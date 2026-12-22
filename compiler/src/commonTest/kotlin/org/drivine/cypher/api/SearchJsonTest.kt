@@ -104,7 +104,7 @@ class SearchJsonTest {
 
     @Test
     fun theLookupIsNullWhereTheStoreKeepsNoRecordOfTheIndex() {
-        for (store in listOf("sqlite", "neo4j", "memgraph", "falkordb")) {
+        for (store in listOf("neo4j", "memgraph", "falkordb")) {
             assertEquals(
                 "{\"sql\":null,\"parameters\":{}}",
                 CompileJson.compile("{\"store\": \"$store\", \"graph\": {\"name\": \"g\"}, \"searchIndex\": {\"label\": \"A\", \"properties\": [\"t\"]}}"),
@@ -114,6 +114,29 @@ class SearchJsonTest {
         }
         val oracle = CypherJson.readTree(CompileJson.compile("{\"store\": \"oracle\", \"graph\": {\"name\": \"g\"}, \"searchIndex\": {\"label\": \"A\", \"properties\": [\"t\", \"u\\\"v\"]}}")) as ObjectNode
         assertEquals(mapOf("_cy_ft1" to "FULLTEXT_INDEX", "_cy_ft2" to "A", "_cy_ft3" to "[\"t\",\"u\\\"v\"]"), TypedJson.value(oracle["parameters"]!!))
+    }
+
+    @Test
+    fun onSqliteTheLookupFindsTheFts5TableTheCatalogRecords() {
+        // liberation-data/drivine-cypher-spec#834: the index's FTS5 table, the record's object_name, where one is made.
+        assertEquals(
+            "{\"sql\":\"SELECT object_name FROM g_schema WHERE kind = \$_cy_ft1 AND label = \$_cy_ft2 AND properties = \$_cy_ft3 AND object_name IS NOT NULL\"," +
+                "\"parameters\":{\"_cy_ft1\":\"FULLTEXT_INDEX\",\"_cy_ft2\":\"A\",\"_cy_ft3\":\"[\\\"t\\\"]\"}}",
+            CompileJson.compile("{\"store\": \"sqlite\", \"graph\": {\"name\": \"g\"}, \"searchIndex\": {\"label\": \"A\", \"properties\": [\"t\"]}}"),
+        )
+    }
+
+    @Test
+    fun onSqliteASearchGivenItsFts5TableFindsItsNodesByItAndRefusesATableDrivineDoesntMake() {
+        fun sql(index: String) = CompileJson.compile(
+            "{\"store\": \"sqlite\", \"graph\": {\"name\": \"g\"}, \"search\": {\"labels\": [\"A\"], \"properties\": [\"t\"], \"query\": \"kiwi\", \"index\": $index}}",
+        )
+        val made = sql("{\"fts5\": \"g_ft_1\"}")
+        assertTrue(made.contains("g_ft_1 MATCH") && made.contains("g_ft_1_v") && made.contains("g_ft_stats"), made)
+        // None made: every node of the label scored, as before.
+        assertEquals(sql("{}"), sql("{\"fts5\": null}"))
+        assertTrue(!sql("{}").contains("MATCH"))
+        assertTrue(sql("{\"fts5\": \"g; DROP TABLE g_node\"}").contains("refusal"))
     }
 
     @Test

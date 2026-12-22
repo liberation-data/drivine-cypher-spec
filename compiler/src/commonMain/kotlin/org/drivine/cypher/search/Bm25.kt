@@ -119,44 +119,53 @@ internal object Bm25 {
      * length as [ranked]'s candidates give them, of rows named `c`, and [bound] binds a value as a parameter.
      */
     fun rankedByIndex(nodes: String, labelled: List<String>, text: String, len: String, query: TextQuery, index: Fts5Index, bound: (Any?) -> String, sql: Dialect): String {
-        fun found(match: String) = "SELECT rowid FROM ${index.side} WHERE ${index.side} MATCH ${bound(match)}"
-        val joined = mutableListOf<Pair<String, String>>()
-        val columns = mutableListOf<String>()
-        query.scored.forEachIndexed { i, term ->
+        fun found(match: String, columns: String) = "SELECT rowid AS nid, $columns FROM ${index.side} WHERE ${index.side} MATCH ${bound(match)}"
+        val terms = query.scored.indices
+        // Each term's column, 1 where the row comes of it, 0 elsewhere; `m` 1 where it comes of the whole query.
+        fun ones(i: Int?): String = (terms.map { if (it == i) "1 AS t${it + 1}" else "0 AS t${it + 1}" } + (if (i == null) "1 AS m" else "0 AS m")).joinToString(", ")
+        // A row for each time a node holds a word, each node a prefix or a phrase is found in, and each node the query finds.
+        val sources = terms.map { i ->
             val words = query.scoredWords[i]
-            val tf = "tf${i + 1}"
-            val df = "df${i + 1}"
-            val fts5 = query.scoredFts5[i]
+            if (!TextQuery.isPrefix(query.scored[i]) && words.size == 1) {
+                Query("doc AS nid, ${ones(i)}", Table(index.vocab, "v"), listOf("term = ${bound(Fts5.token(words.single()))}")).text()
+            } else {
+                found(query.scoredFts5[i], ones(i))
+            }
+        } + found(query.fts5, ones(null))
+        // Every node that holds a term is a row here, so the count of those that hold it is a window over them, and exact.
+        val held = Query(
+            (listOf("nid") + terms.map { "SUM(t${it + 1}) AS t${it + 1}" } + "SUM(m) AS m").joinToString(", "),
+            Derived(sources.joinToString("\nUNION ALL\n"), "u"),
+            tail = listOf("GROUP BY nid"),
+        )
+        val weighed = Query(
+            (listOf("g.*") + terms.map { "SUM(CASE WHEN g.t${it + 1} > 0 THEN 1 ELSE 0 END) OVER () AS df${it + 1}" }).joinToString(", "),
+            Derived(held.text(), "g"),
+        )
+        // A word's count is the times the index holds it; a prefix, held or not; a phrase, counted in the text where it is found.
+        val counts = terms.map { i ->
+            val words = query.scoredWords[i]
             when {
-                TextQuery.isPrefix(term) -> columns += "CASE WHEN c.nid IN (${found(fts5)}) THEN 1 ELSE 0 END AS $tf"
-                words.size == 1 -> {
-                    val token = Fts5.token(words.single())
-                    val alias = "v${i + 1}"
-                    joined += alias to Query("doc AS nid, COUNT(*) AS tf", Table(index.vocab, "v"), listOf("term = ${bound(token)}"), listOf("GROUP BY doc")).text()
-                    columns += "COALESCE($alias.tf, 0) AS $tf"
-                    columns += "(SELECT COUNT(DISTINCT doc) FROM ${index.vocab} WHERE term = ${bound(token)}) AS $df"
-                }
-                else -> {
-                    columns += "CASE WHEN c.nid IN (${found(fts5)}) THEN ${sql.count(text, term)} ELSE 0 END AS $tf"
-                    columns += "(SELECT COUNT(*) FROM (${found(fts5)})) AS $df"
-                }
+                TextQuery.isPrefix(query.scored[i]) -> "h.t${i + 1} AS tf${i + 1}"
+                words.size == 1 -> "h.t${i + 1} AS tf${i + 1}"
+                else -> "CASE WHEN h.t${i + 1} > 0 THEN ${sql.count(text, query.scored[i])} ELSE 0 END AS tf${i + 1}"
             }
         }
         val stats = "FROM ${index.stats} WHERE object_name = ${bound(index.side)}"
-        val weighed = Query(
-            (listOf(row("c"), "$len AS len", "(SELECT ${sql.real("n")} $stats) AS n", "(SELECT ${sql.real("total_len")} / NULLIF(${sql.real("n")}, 0) $stats) AS avglen") + columns)
-                .joinToString(", "),
-            LeftJoined(nodes, "c", joined),
-            labelled + "c.nid IN (${found(query.fts5)})",
+        val figures = "SELECT (SELECT ${sql.real("n")} $stats) AS n, (SELECT ${sql.real("total_len")} / NULLIF(${sql.real("n")}, 0) $stats) AS avglen"
+        val counted = Query(
+            (listOf(row("c"), "$len AS len", "f.n", "f.avglen") + counts + terms.map { "h.df${it + 1}" }).joinToString(", "),
+            Joined(Derived(weighed.text(), "h"), "JOIN $nodes c ON c.nid = h.nid", "CROSS JOIN (\n    ${figures.under()}\n) f"),
+            listOf("h.m > 0") + labelled,
         )
-        val score = query.scored.indices.joinToString("\n    + ") { i ->
+        val score = terms.joinToString("\n    + ") { i ->
             if (TextQuery.isPrefix(query.scored[i])) {
                 "CASE WHEN w.tf${i + 1} > 0 THEN ${jvmDoubleText(PREFIX)} ELSE 0 END"
             } else {
                 score(listOf("w.tf${i + 1}" to "w.df${i + 1}"), "w.n", "w.len", "NULLIF(w.avglen, 0)", sql.ln)
             }
         }
-        val scored = Query("${row("w")}, ${sql.real(score)} AS score", Derived(weighed.text(), "w"))
+        val scored = Query("${row("w")}, ${sql.real(score)} AS score", Derived(counted.text(), "w"))
         return Query("${row("b")}, b.score / MAX(b.score) OVER () AS score", Derived(scored.text(), "b"), listOf("b.score > 0")).text()
     }
 
