@@ -311,6 +311,7 @@ object FullTextSearch {
      * With an FTS5 index ([SearchIndex.fts5]), a search of its label alone reads each word's counts from the index
      * ([Bm25.rankedByIndex]), and scores as it would without one. A search of more labels than the index's is narrowed by it
      * to the nodes that hold some scoring term, every node whose count the search takes, and counts in the text as without.
+     * A query with a phrase that holds a word twice is scored without the index ([Bm25.countsByIndex]).
      */
     private fun sqlite(ddl: SqliteDdl, request: SearchRequest, query: TextQuery, scope: SearchParameters): String {
         val keys = SqlStoreDdl.storedKeys(request.properties)
@@ -324,7 +325,8 @@ object FullTextSearch {
             real = { "CAST($it AS REAL)" },
         )
         val side = request.index.fts5?.takeIf { it.isNotBlank() }
-        if (side != null) {
+        // A phrase that holds a word twice is counted in the text, which the index would only make slower.
+        if (side != null && Bm25.countsByIndex(query)) {
             require(FTS5_TABLE.matches(side)) { "The full-text index's FTS5 table '$side' isn't a name Drivine makes." }
             if (request.labels.size == 1) {
                 val index = Bm25.Fts5Index(side, "${side}_v", "${ddl.name}_ft_stats")

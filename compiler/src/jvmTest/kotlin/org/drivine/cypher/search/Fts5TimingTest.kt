@@ -53,7 +53,7 @@ class Fts5TimingTest {
             store.execute("INSERT INTO g_ft_t (rowid, w) SELECT c.nid, drivine_fts_words($joined) FROM g_node c WHERE $labelled")
             store.execute("INSERT INTO g_ft_stats SELECT 'g_ft_t', COUNT(*), COALESCE(SUM(length($joined)), 0) FROM g_node c WHERE $labelled")
             println("FTS5 timing: $docs docs; index made and filled in ${(System.nanoTime() - built) / 1_000_000} ms")
-            for (query in listOf("w3000", "w1", "w1 w3000", "w40", "w1 w40", "w12*", "\"w1 w2\"", "+w40 w1 -w3")) {
+            for (query in listOf("w3000", "w1", "w1 w3000", "w40", "w1 w40", "w12*", "\"w1 w2\"", "\"w1 w1\"", "\"w40 w1 w40\"", "+w40 w1 -w3")) {
                 fun timed(index: SearchIndex): Pair<Long, Map<Long, Double>> {
                     val plan = FullTextSearch.plan(SearchStore.SQLITE, GraphOptions(SqliteStore.GRAPH), SearchRequest(listOf("Doc"), properties, query, index)) as SearchPlan
                     val sql = "SELECT s.nid, s.score FROM (\n${plan.sql}\n) s ORDER BY s.score DESC, s.nid LIMIT 10"

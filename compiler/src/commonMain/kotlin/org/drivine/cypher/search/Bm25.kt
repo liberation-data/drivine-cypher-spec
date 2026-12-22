@@ -126,10 +126,11 @@ internal object Bm25 {
         // A row for each time a node holds a word, each node a prefix or a phrase is found in, and each node the query finds.
         val sources = terms.map { i ->
             val words = query.scoredWords[i]
-            if (!TextQuery.isPrefix(query.scored[i]) && words.size == 1) {
-                Query("doc AS nid, ${ones(i)}", Table(index.vocab, "v"), listOf("term = ${bound(Fts5.token(words.single()))}")).text()
-            } else {
-                found(query.scoredFts5[i], ones(i))
+            when {
+                TextQuery.isPrefix(query.scored[i]) -> found(query.scoredFts5[i], ones(i))
+                words.size == 1 -> Query("doc AS nid, ${ones(i)}", Table(index.vocab, "v"), listOf("term = ${bound(Fts5.token(words.single()))}")).text()
+                counted(words) -> phrase(index.vocab, words, i, terms, bound)
+                else -> found(query.scoredFts5[i], ones(i))
             }
         } + found(query.fts5, ones(null))
         // Every node that holds a term is a row here, so the count of those that hold it is a window over them, and exact.
@@ -147,7 +148,7 @@ internal object Bm25 {
             val words = query.scoredWords[i]
             when {
                 TextQuery.isPrefix(query.scored[i]) -> "h.t${i + 1} AS tf${i + 1}"
-                words.size == 1 -> "h.t${i + 1} AS tf${i + 1}"
+                words.size == 1 || counted(words) -> "h.t${i + 1} AS tf${i + 1}"
                 else -> "CASE WHEN h.t${i + 1} > 0 THEN ${sql.count(text, query.scored[i])} ELSE 0 END AS tf${i + 1}"
             }
         }
@@ -167,6 +168,37 @@ internal object Bm25 {
         }
         val scored = Query("${row("w")}, ${sql.real(score)} AS score", Derived(counted.text(), "w"))
         return Query("${row("b")}, b.score / MAX(b.score) OVER () AS score", Derived(scored.text(), "b"), listOf("b.score > 0")).text()
+    }
+
+    /**
+     * Whether a phrase of [words] is counted by the index's positions ([phrase]): where no word comes twice. The term's
+     * expression counts the occurrences that don't overlap, one after another, and the positions every place the phrase
+     * starts; they are the same unless the phrase can start again inside itself, which, of whole words, takes a word it
+     * holds twice ("a a", "a b a"). Such a phrase is counted in the text.
+     */
+    private fun counted(words: List<String>): Boolean = words.size > 1 && words.toSet().size == words.size
+
+    /**
+     * Whether [rankedByIndex] counts each of [query]'s terms from the index: every one but a phrase that holds a word twice,
+     * which is counted in the text, and was slower so than without the index ("w1 w1" over 30,000 texts: 1.7 s against 1.1 s).
+     * A query that holds one is scored without the index.
+     */
+    fun countsByIndex(query: TextQuery): Boolean = query.scored.indices.all { i ->
+        TextQuery.isPrefix(query.scored[i]) || query.scoredWords[i].size == 1 || counted(query.scoredWords[i])
+    }
+
+    /**
+     * The rows of each node that holds the phrase of [words], term [i] of [terms], each with how often it holds it: the
+     * places where its words' tokens stand in turn, from the index's positions. Each word's occurrences are keyed by where
+     * the phrase would start, its offset less its place in the phrase, and a start that all of them share is an occurrence.
+     */
+    private fun phrase(vocab: String, words: List<String>, i: Int, terms: IntRange, bound: (Any?) -> String): String {
+        val placed = words.withIndex().joinToString("\nUNION ALL\n") { (k, word) ->
+            Query("doc, offset - $k AS start", Table(vocab, "v"), listOf("term = ${bound(Fts5.token(word))}")).text()
+        }
+        val starts = Query("doc", Derived(placed, "p"), tail = listOf("GROUP BY doc, start", "HAVING COUNT(*) = ${words.size}"))
+        val columns = (terms.map { if (it == i) "COUNT(*) AS t${it + 1}" else "0 AS t${it + 1}" } + "0 AS m").joinToString(", ")
+        return Query("doc AS nid, $columns", Derived(starts.text(), "o"), tail = listOf("GROUP BY doc")).text()
     }
 
     /**

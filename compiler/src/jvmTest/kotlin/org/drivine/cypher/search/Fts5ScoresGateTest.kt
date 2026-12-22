@@ -59,6 +59,22 @@ class Fts5ScoresGateTest {
     }
 
     @Test
+    fun `phrases with a word twice, phrases and terms of every sign together, score alike over search_yaml's graph`() {
+        SqliteStore().use { store ->
+            store.registerSearchFunctions()
+            store.rows(spec["graph"].asText())
+            store.rows("CREATE (:Doc {id: 'twice', body: 'graph graph data graph graph graph a short a short note'})")
+            val side = made(store, "g_ft_doc", "Doc", listOf("body"))
+            for (query in listOf(
+                "\"graph graph\"", "\"graph graph graph\"", "\"a short a\"", "\"short a short\"", "\"graph data\" graph",
+                "\"a short\" walk -note", "+graph +data", "+\"graph data\" -soup", "gra* \"short note\"", "graph OR kiwi* AND bird",
+                "\"of sou*\"", "short -\"short walk\"",
+            )) compareAlike(store, query, "Doc", listOf("body"), query, side)
+            assertTrue(found >= 10, "found $found")
+        }
+    }
+
+    @Test
     fun `every query of the ranking corpus scores alike with the FTS5 index and without it`() {
         val ranking = spec["ranking"]
         val corpus = ObjectMapper().readTree(File("../" + ranking["corpus"].asText())).map { doc ->
@@ -95,7 +111,7 @@ class Fts5ScoresGateTest {
                 is Refusal -> null
                 is SearchPlan -> {
                     // With the index, the nodes are found by it, never every node of the label read.
-                    if (index.fts5 != null) {
+                    if (index.fts5 != null && Bm25.countsByIndex(TextQuery.parse(query))) {
                         assertTrue(result.sql!!.contains("$side MATCH"), result.sql)
                         if (result.sql!!.contains("${side}_v")) byVocab++
                     }
