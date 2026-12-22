@@ -53,9 +53,10 @@ import org.drivine.DrivineInternalApi
  * - [FAIL] fails the statement with its text, where Neo4j fails on a value it reads: see [SqliteFailFunction].
  *
  * A function that reads only its arguments is registered as deterministic, so SQLite may index an
- * expression over it, but [FAIL], which must not be: SQLite works a deterministic function of constant arguments out once,
- * as the statement starts, so a `drivine_fail('…')` written to fail only where a row is missing, as an FTS5 search's
- * where its figures are gone (liberation-data/drivine-cypher-spec#834), would fail every statement it is in.
+ * expression over it, but [FAIL], which each library registers as not deterministic: its effect is a failure, not a
+ * value, and SQLite may work out a deterministic function of constant arguments once, ahead of the rows, where it is
+ * called unconditionally. Called where only some rows reach it, as an FTS5 search's in a `COALESCE` where its figures are
+ * gone (liberation-data/drivine-cypher-spec#834), it is reached only by them either way: so measured on SQLite 3.54.
  */
 @DrivineInternalApi
 object SqliteFunctions {

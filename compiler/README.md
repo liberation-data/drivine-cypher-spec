@@ -255,9 +255,13 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
        trigger takes a node out of the side table and moves the label's figures as the write is made, so `sql` would
        miss a node the write never changed.
 
-     The search fails, by `drivine_fail`, where the label's figures are gone, so a library registers `drivine_fail` as
-     not deterministic, as each does: SQLite works a deterministic function of constant arguments out once, as the
-     statement starts, and so would fail every search. The catch-up calls `drivine_fts_words` (`HostFunctions.ftsWords`), host version 10. drivine4j registers the
+     The search fails, by `drivine_fail` in a `COALESCE`, where the label's figures are gone; each library registers
+     `drivine_fail` as not deterministic, as a failure is no value to work out ahead of the rows. Inside a caller's
+     transaction, which Drivine begins `IMMEDIATE`, holding the write lock, the catch-up can't meet `SQLITE_BUSY` or a
+     snapshot no longer the latest: only a connection that can't write, or `SQLITE_LOCKED`. Where SQLite itself ends
+     the search's transaction as the catch-up fails, the search runs the plan without the index in a transaction of
+     its own, which reads one snapshot as well; inside a caller's transaction that SQLite ended, it fails, as the
+     caller's transaction is gone. The catch-up calls `drivine_fts_words` (`HostFunctions.ftsWords`), host version 10. drivine4j registers the
      module's `HostFunctions.all` itself, so it has it; drivine-python's SQLite loads the module's native extension, which
      registers `HostFunctions.all`, so it has it too; Drivine for TypeScript registers each function by name on
      `node:sqlite`, each a call of the module's `hostCall`, so it adds `drivine_fts_words` to its names.
