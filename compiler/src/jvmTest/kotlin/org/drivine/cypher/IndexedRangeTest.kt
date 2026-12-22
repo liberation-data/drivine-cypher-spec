@@ -30,7 +30,7 @@ class IndexedRangeTest {
     @Test
     fun `each step gives Neo4j's rows, with the range index and without it`() {
         assertEquals(expected(), SqliteStore().use { rows(it) }, "without the index")
-        assertEquals(expected(), SqliteStore().use { it.rangeIndex("CyRange", "k"); rows(it) }, "with the index")
+        assertEquals(expected(), SqliteStore().use { it.rangeIndex("CyWrite", "k"); rows(it) }, "with the index")
     }
 
     /** SQLite's plan for [cypher] over 2,000 nodes of `Msg` with range indexes on `id` and `n`, its lines joined. */
