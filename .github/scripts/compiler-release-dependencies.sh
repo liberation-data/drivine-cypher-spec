@@ -13,10 +13,10 @@
 #     what it copies, it keeps only the files unpack keeps, by the same check (keep_pinned, below), so an entry it made
 #     unpacks with no warning, and a warning at unpack means the entry isn't one it made. It leaves out, on every stage,
 #     the POMs Gradle downloads but doesn't record in gradle/verification-metadata.xml, of modules published with
-#     Gradle's module metadata: so the release fetches those each time, small files from Maven Central and the Gradle
-#     Plugin Portal. It fails where a file it keeps has a name unpack would refuse, so a name outside the layout below
-#     fails the job that keeps the entry, rather than leaving every release to fetch everything with only a warning; and
-#     likewise where it holds more entries or bytes than unpack takes.
+#     Gradle's module metadata: so the release fetches those each time, small files from Google's mirror of Maven
+#     Central and the Gradle Plugin Portal. It fails where a file it keeps has a name unpack would refuse, so a name
+#     outside the layout below fails the job that keeps the entry, rather than leaving every release to fetch everything
+#     with only a warning; and likewise where it holds more entries or bytes than unpack takes.
 #
 #   compiler-release-dependencies.sh unpack <zip>
 #     Puts the files of a zip of such a <dir> where the build looks for them. The zip is the dependencies job's upload
