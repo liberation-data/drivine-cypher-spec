@@ -60,6 +60,21 @@ internal class TextQuery private constructor(
      * A word holds letters, digits and underscores alone, none of which is RediSearch's syntax, so nothing is escaped.
      */
     val redisearch: String,
+    /**
+     * The same query for a SQLite FTS5 index of the words [Fts5.words] gives (liberation-data/drivine-cypher-spec#834): the
+     * scoring terms ORed, each required one ANDed, each excluded one taken away with `NOT`. A term is a phrase of its words'
+     * tokens, which FTS5 matches as those words in turn with nothing between them but what isn't a word, as the term's
+     * expression matches them; a prefix term's last token is the start of one (`"…" *`). So FTS5 finds exactly the nodes the
+     * terms' expressions find, the excluded ones left out.
+     */
+    val fts5: String,
+    /**
+     * The scoring terms of [fts5] alone, ORed: the nodes that hold some scoring term, every one whose count a search takes,
+     * whether or not it lacks a required term or holds an excluded one.
+     */
+    val fts5Scored: String,
+    /** Each term of [scored] as [fts5] asks it, in turn: what a search counts the nodes that hold it by, where it can. */
+    val scoredFts5: List<String>,
 ) {
 
     companion object {
@@ -75,7 +90,7 @@ internal class TextQuery private constructor(
         private fun isGap(cp: Int) = !SearchText.isWordChar(cp)
 
         /** The words of [text]: what stands between its gaps, as `split(GAP)` gives it, the empty parts left out. */
-        private fun words(text: String): List<String> {
+        internal fun words(text: String): List<String> {
             val words = mutableListOf<String>()
             val word = StringBuilder()
             var i = 0
@@ -177,6 +192,9 @@ internal class TextQuery private constructor(
             val requiredSearch = mutableListOf<String>()
             val optionalSearch = mutableListOf<String>()
             val excludedSearch = mutableListOf<String>()
+            val scoredFts5 = mutableListOf<String>()
+            val requiredFts5 = mutableListOf<String>()
+            val excludedFts5 = mutableListOf<String>()
             var must = false
             var not = false
             Scanner(query).tokens().forEach { token ->
@@ -188,12 +206,18 @@ internal class TextQuery private constructor(
                 val term = Term.of(token)
                 if (term != null) {
                     when {
-                        token.sign == '-' || not -> { excluded += term.pattern; excludedText += term.oracleText; excludedSearch += term.redisearch }
+                        token.sign == '-' || not -> {
+                            excluded += term.pattern; excludedText += term.oracleText; excludedSearch += term.redisearch; excludedFts5 += term.fts5
+                        }
                         token.sign == '+' || must -> {
                             required += term.pattern; scored += term.pattern; scoredWords += term.words; requiredText += term.oracleText; scoredText += term.oracleText
                             requiredSearch += term.redisearch
+                            requiredFts5 += term.fts5; scoredFts5 += term.fts5
                         }
-                        else -> { scored += term.pattern; scoredWords += term.words; scoredText += term.oracleText; optionalSearch += term.redisearch }
+                        else -> {
+                            scored += term.pattern; scoredWords += term.words; scoredText += term.oracleText; optionalSearch += term.redisearch
+                            scoredFts5 += term.fts5
+                        }
                     }
                 }
                 // An operator applies to the token after it and to no other, whether or not that token holds a word.
@@ -211,7 +235,9 @@ internal class TextQuery private constructor(
             }
             // An excluded prefix in parentheses, or RediSearch reads `-44*` as the start of the number -44.
             val search = "($sought)" + excludedSearch.joinToString("") { if (it.endsWith("*")) " -($it)" else " -$it" }
-            return TextQuery(scored, required, excluded, scoredWords, text, search)
+            val fts5Scored = scoredFts5.joinToString(" OR ", "(", ")")
+            val fts5 = (listOf(fts5Scored) + requiredFts5).joinToString(" AND ", "(", ")") + excludedFts5.joinToString("") { " NOT $it" }
+            return TextQuery(scored, required, excluded, scoredWords, text, search, fts5, fts5Scored, scoredFts5)
         }
     }
 
@@ -331,6 +357,9 @@ internal class TextQuery private constructor(
             words.size == 1 -> "${words.single()}*"
             else -> "((${words.dropLast(1).joinToString(" ") { "\"$it\"" }} ${words.last()}*) => { \$slop: 0; \$inorder: true; })"
         }
+
+        /** The term for FTS5 ([TextQuery.fts5]): its words' tokens as a phrase; when [prefix], the last the start of one. */
+        val fts5: String = words.joinToString(" ", "\"", "\"") { Fts5.token(it) } + if (prefix) " *" else ""
 
         /** The expression for the term as whole words; when [prefix], the last as the start of one. */
         val pattern: String = BOUNDARY_BEFORE + words.joinToString(BETWEEN) + (if (prefix) "" else BOUNDARY_AFTER)

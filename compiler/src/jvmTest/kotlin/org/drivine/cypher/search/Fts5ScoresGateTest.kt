@@ -1,0 +1,111 @@
+package org.drivine.cypher.search
+
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
+import org.drivine.cypher.SqliteStore
+import org.drivine.cypher.api.FullTextSearch
+import org.drivine.cypher.api.GraphOptions
+import org.drivine.cypher.api.Refusal
+import org.drivine.cypher.api.SearchIndex
+import org.drivine.cypher.api.SearchPlan
+import org.drivine.cypher.api.SearchRequest
+import org.drivine.cypher.api.SearchStore
+import org.drivine.cypher.store.SqliteSql
+import org.drivine.cypher.store.ddl.SqlStoreDdl
+import org.junit.jupiter.api.Test
+import java.io.File
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * The gate before SQLite's FTS5 index of a full-text index is used (liberation-data/drivine-cypher-spec#834): a search that
+ * reads each word's counts from the index gives the same nodes, with the same scores to the last bit, as one that works them
+ * out from every node's text. Over every search of search.yaml's cases and the queries of its ranking corpus.
+ *
+ * The index is made here as the store's DDL is to make it, and filled from the nodes as `ensure` is to fill it.
+ */
+class Fts5ScoresGateTest {
+
+    private val spec: JsonNode = ObjectMapper(YAMLFactory()).readTree(File("../search.yaml"))
+
+    /** How many searches found some node, and how many nodes they found, both ways alike: so the gate compared something. */
+    private var found = 0
+    private var hits = 0
+    private var byVocab = 0
+
+    @Test
+    fun `every search of search_yaml's cases scores alike with the FTS5 index and without it`() {
+        SqliteStore().use { store ->
+            store.registerSearchFunctions()
+            store.rows(spec["graph"].asText())
+            val sides = spec["indexes"].mapIndexed { i, index ->
+                val label = index["label"].asText()
+                val properties = index["properties"].map { it.asText() }
+                (label to properties) to made(store, "g_ft_$i", label, properties)
+            }.toMap()
+            var compared = 0
+            for (case in spec["cases"]) for (step in case["steps"]) {
+                val search = step["search"] ?: continue
+                val label = search["label"].asText()
+                val properties = search["properties"].map { it.asText() }
+                val side = sides[label to properties] ?: continue
+                compareAlike(store, "${case["name"].asText()}: ${search["query"].asText()}", label, properties, search["query"].asText(), side)
+                compared++
+            }
+            assertTrue(compared > 30, "compared $compared searches")
+            assertTrue(found > 25 && hits > 50 && byVocab > 20, "found $found, hits $hits, by the vocabulary $byVocab")
+        }
+    }
+
+    @Test
+    fun `every query of the ranking corpus scores alike with the FTS5 index and without it`() {
+        val ranking = spec["ranking"]
+        val corpus = ObjectMapper().readTree(File("../" + ranking["corpus"].asText())).map { doc ->
+            mapOf("id" to doc["id"].asText(), "title" to doc["title"].asText(), "body" to doc["body"].asText())
+        }
+        SqliteStore().use { store ->
+            store.registerSearchFunctions()
+            store.rows(ranking["write"].asText(), mapOf("rows" to corpus))
+            val label = ranking["search"]["label"].asText()
+            val properties = ranking["search"]["properties"].map { it.asText() }
+            val side = made(store, "g_ft_ranking", label, properties)
+            for (query in ranking["queries"]) compareAlike(store, query["query"].asText(), label, properties, query["query"].asText(), side)
+            assertTrue(found >= 20 && hits > 100 && byVocab >= 20, "found $found, hits $hits, by the vocabulary $byVocab")
+        }
+    }
+
+    /** Makes and fills the FTS5 index of [label]'s [properties] as [side], its vocabulary and its row of the label's figures. */
+    private fun made(store: SqliteStore, side: String, label: String, properties: List<String>): String {
+        val keys = SqlStoreDdl.storedKeys(properties)
+        val joined = SqliteSql.joinedText("c", keys)
+        val labelled = SqliteSql.hasLabel("c", label)
+        store.execute("CREATE VIRTUAL TABLE $side USING fts5(w, tokenize = 'ascii', detail = full, content = '', contentless_delete = 1, prefix = '2 4 6')")
+        store.execute("CREATE VIRTUAL TABLE ${side}_v USING fts5vocab($side, 'instance')")
+        store.execute("CREATE TABLE IF NOT EXISTS g_ft_stats (object_name TEXT PRIMARY KEY, n INTEGER NOT NULL, total_len INTEGER NOT NULL)")
+        store.execute("INSERT INTO $side (rowid, w) SELECT c.nid, drivine_fts_words($joined) FROM g_node c WHERE $labelled")
+        store.execute("INSERT INTO g_ft_stats (object_name, n, total_len) SELECT '$side', COUNT(*), COALESCE(SUM(length($joined)), 0) FROM g_node c WHERE $labelled")
+        return side
+    }
+
+    /** The search of [query] over [label]'s [properties], without the index and with [side]: the same nodes and scores. */
+    private fun compareAlike(store: SqliteStore, what: String, label: String, properties: List<String>, query: String, side: String) {
+        fun scores(index: SearchIndex): Map<Long, Double>? =
+            when (val result = FullTextSearch.plan(SearchStore.SQLITE, GraphOptions(SqliteStore.GRAPH), SearchRequest(listOf(label), properties, query, index))) {
+                is Refusal -> null
+                is SearchPlan -> {
+                    // With the index, the nodes are found by it, never every node of the label read.
+                    if (index.fts5 != null) {
+                        assertTrue(result.sql!!.contains("$side MATCH"), result.sql)
+                        if (result.sql!!.contains("${side}_v")) byVocab++
+                    }
+                    store.select("SELECT s.nid, s.score FROM (\n${result.sql}\n) s", result.parameters).associate { (it[0] as Number).toLong() to (it[1] as Number).toDouble() }
+                }
+                else -> error("unexpected $result")
+            }
+        val scanned = scores(SearchIndex())
+        val indexed = scores(SearchIndex(fts5 = side))
+        assertEquals(scanned, indexed, what)
+        if (!scanned.isNullOrEmpty()) { found++; hits += scanned.size }
+    }
+}

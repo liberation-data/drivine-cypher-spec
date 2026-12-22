@@ -16,7 +16,7 @@ import org.drivine.cypher.json.ObjectNode
  *
  * `store` is `postgres`, `oracle`, `sqlite`, `neo4j`, `memgraph` or `falkordb`; `graph`, with its `name`, is the SQL stores'.
  * `search` is [SearchRequest]: `labels` (or one `label`, not both), `properties`, `query`, `index` (`{"trigram": …}` on Postgres,
- * `{"oracleText": "<side table>" | null}` on Oracle, `{"name": …}` on Neo4j and Memgraph), and on a graph engine `topK`, and
+ * `{"oracleText": "<side table>" | null}` on Oracle, `{"fts5": "<FTS5 table>" | null}` on SQLite, `{"name": …}` on Neo4j and Memgraph), and on a graph engine `topK`, and
  * `filtered`, `alias` and `scoreAlias` where they aren't false, `n` and `_score`. The answer is
  * `{"sql": …, "parameters": {…}, "warnings": […]}`, on a graph engine `cypher` in place of `sql`, or `{"refusal": …}`, or
  * `{"error": …}` where the request is no request.
@@ -96,6 +96,7 @@ internal object SearchJson {
                 trigram = index?.let { flag(it, "trigram") } ?: false,
                 oracleText = index?.let { text(it, "oracleText") },
                 name = index?.let { text(it, "name") },
+                fts5 = index?.let { text(it, "fts5") },
             ),
             topK = topK,
             filtered = flag(search, "filtered"),

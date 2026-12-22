@@ -92,6 +92,75 @@ internal object Bm25 {
     }
 
     /**
+     * A SQLite FTS5 index of a full-text index (liberation-data/drivine-cypher-spec#834): [side], the FTS5 table of each
+     * node's [Fts5.words] by `nid` (its `rowid`); [vocab], its `fts5vocab` 'instance' table, a row for each word a node holds
+     * each time it holds it; and [stats], the table whose row for [side] holds the label's count of nodes, `n`, and the total
+     * of their texts' lengths, `total_len`, in characters as `len` measures them.
+     */
+    class Fts5Index(val side: String, val vocab: String, val stats: String)
+
+    /**
+     * [ranked]'s nodes and scores, byte for byte, where an FTS5 [index] of the label's nodes holds their words: each term's
+     * count and the count of nodes that hold it are read from the index, not worked out from every node's text, which a
+     * common word's search spent most of its time on (liberation-data/drivine-cypher-spec#834).
+     *
+     * The search's root must be the index's label alone, so that the index holds exactly the nodes [ranked] counts among:
+     * - the candidates are the nodes the index finds for the whole query ([TextQuery.fts5]), its required terms held and its
+     *   excluded ones not, exactly as [ranked] leaves them;
+     * - a word's count in a node is the times the index holds its token for the node ([Fts5.token]), which is how often the
+     *   word occurs in the text, and the nodes that hold it are the index's for the token: [ranked]'s, as the token is the word;
+     * - a prefix term, which scores the same for each node that holds it, is held by the nodes the index finds for it;
+     * - a phrase is counted in the text as [ranked] counts it, but only in the nodes the index finds for it, and the nodes
+     *   that hold it are those;
+     * - the label's count of nodes and their average length are [Fts5Index.stats]'s, which hold them as [ranked]'s plain
+     *   reads of the label do.
+     *
+     * [nodes] is the node table, [labelled] its rows' test for the label, [text] and [len] the lower-cased text and its
+     * length as [ranked]'s candidates give them, of rows named `c`, and [bound] binds a value as a parameter.
+     */
+    fun rankedByIndex(nodes: String, labelled: List<String>, text: String, len: String, query: TextQuery, index: Fts5Index, bound: (Any?) -> String, sql: Dialect): String {
+        fun found(match: String) = "SELECT rowid FROM ${index.side} WHERE ${index.side} MATCH ${bound(match)}"
+        val joined = mutableListOf<Pair<String, String>>()
+        val columns = mutableListOf<String>()
+        query.scored.forEachIndexed { i, term ->
+            val words = query.scoredWords[i]
+            val tf = "tf${i + 1}"
+            val df = "df${i + 1}"
+            val fts5 = query.scoredFts5[i]
+            when {
+                TextQuery.isPrefix(term) -> columns += "CASE WHEN c.nid IN (${found(fts5)}) THEN 1 ELSE 0 END AS $tf"
+                words.size == 1 -> {
+                    val token = Fts5.token(words.single())
+                    val alias = "v${i + 1}"
+                    joined += alias to Query("doc AS nid, COUNT(*) AS tf", Table(index.vocab, "v"), listOf("term = ${bound(token)}"), listOf("GROUP BY doc")).text()
+                    columns += "COALESCE($alias.tf, 0) AS $tf"
+                    columns += "(SELECT COUNT(DISTINCT doc) FROM ${index.vocab} WHERE term = ${bound(token)}) AS $df"
+                }
+                else -> {
+                    columns += "CASE WHEN c.nid IN (${found(fts5)}) THEN ${sql.count(text, term)} ELSE 0 END AS $tf"
+                    columns += "(SELECT COUNT(*) FROM (${found(fts5)})) AS $df"
+                }
+            }
+        }
+        val stats = "FROM ${index.stats} WHERE object_name = ${bound(index.side)}"
+        val weighed = Query(
+            (listOf(row("c"), "$len AS len", "(SELECT ${sql.real("n")} $stats) AS n", "(SELECT ${sql.real("total_len")} / NULLIF(${sql.real("n")}, 0) $stats) AS avglen") + columns)
+                .joinToString(", "),
+            LeftJoined(nodes, "c", joined),
+            labelled + "c.nid IN (${found(query.fts5)})",
+        )
+        val score = query.scored.indices.joinToString("\n    + ") { i ->
+            if (TextQuery.isPrefix(query.scored[i])) {
+                "CASE WHEN w.tf${i + 1} > 0 THEN ${jvmDoubleText(PREFIX)} ELSE 0 END"
+            } else {
+                score(listOf("w.tf${i + 1}" to "w.df${i + 1}"), "w.n", "w.len", "NULLIF(w.avglen, 0)", sql.ln)
+            }
+        }
+        val scored = Query("${row("w")}, ${sql.real(score)} AS score", Derived(weighed.text(), "w"))
+        return Query("${row("b")}, b.score / MAX(b.score) OVER () AS score", Derived(scored.text(), "b"), listOf("b.score > 0")).text()
+    }
+
+    /**
      * What a search's candidates carry of each node beside its `nid`, as the [candidates] given to [ranked] select them: its row,
      * which the library reads its projection from, with no second join of its node table. On Oracle 23.26 a join of the node
      * table to a view of it on `nid` is eliminated with a filter on it, where an index over a `JSON_VALUE` of its properties

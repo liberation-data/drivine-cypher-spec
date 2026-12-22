@@ -38,6 +38,15 @@ internal class Placed(private val table: String, private val row: String, privat
     override fun reading(readers: List<String>): String = "$table $row\nJOIN (\n    ${given.under()}\n) $alias ON $on"
 }
 
+/**
+ * The rows of the table [table] as [row], each left-joined to the rows of each query of [joined], named by its key, that
+ * meet `<alias>.nid = <row>.nid`: a row with none of a query's rows still read, its columns null.
+ */
+internal class LeftJoined(private val table: String, private val row: String, private val joined: List<Pair<String, String>>) : RowSource {
+    override fun reading(readers: List<String>): String =
+        "$table $row" + joined.joinToString("") { (alias, query) -> "\nLEFT JOIN (\n    ${query.under()}\n) $alias ON $alias.nid = $row.nid" }
+}
+
 /** The rows of [name] as [first], each joined to the rows of [name] as [alias] that meet [on]: every pair. drivine4j's `Paired`. */
 internal class Paired(private val name: String, private val first: String, private val alias: String, private val on: String) : RowSource {
     override fun reading(readers: List<String>): String = "$name $first\nJOIN $name $alias ON $on"

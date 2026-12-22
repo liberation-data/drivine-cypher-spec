@@ -60,6 +60,42 @@ internal class SqliteStore(vectorIndexes: List<org.drivine.schema.VectorIndexSpe
             .forEach { s.execute((it as org.drivine.cypher.store.ddl.DdlStatement.Text).statement) }
     }
 
+    /** Runs [sql], which reads no parameter: a table, an index, a fill. */
+    fun execute(sql: String) = connection.createStatement().use { s -> s.execute(sql) }
+
+    /** The rows [sql] gives, its parameters `$name` bound from [parameters], each its values as JDBC reads them. */
+    fun select(sql: String, parameters: Map<String, Any?> = emptyMap()): List<List<Any?>> =
+        connection.prepareStatement(sql).use { statement ->
+            names(sql).forEachIndexed { i, name -> statement.setObject(i + 1, parameters[name]) }
+            statement.executeQuery().use { r -> generateSequence { if (r.next()) (1..r.metaData.columnCount).map { r.getObject(it) } else null }.toList() }
+        }
+
+    /**
+     * Registers the functions a full-text search's SQL calls, as drivine4j registers them: `drivine_regexp_count`,
+     * `drivine_lower` and `drivine_math`, and `drivine_fts_words`, the words an FTS5 index holds (liberation-data/drivine-cypher-spec#834).
+     */
+    fun registerSearchFunctions() {
+        Function.create(connection, org.drivine.cypher.store.SqliteFunctions.REGEXP_COUNT, object : Function() {
+            override fun xFunc() {
+                val text = value_text(0)
+                val expression = value_text(1)
+                result(if (text == null || expression == null) 0 else org.drivine.cypher.host.regex.JavaPatterns.of(expression).count(text))
+            }
+        }, 2, Function.FLAG_DETERMINISTIC)
+        Function.create(connection, org.drivine.cypher.store.SqliteFunctions.LOWER, object : Function() {
+            override fun xFunc() = value_text(0)?.let { result(it.lowercase()) } ?: result()
+        }, 1, Function.FLAG_DETERMINISTIC)
+        Function.create(connection, org.drivine.cypher.store.SqliteFunctions.MATH, object : Function() {
+            override fun xFunc() {
+                require(value_text(0) == "log") { "only log is registered here" }
+                result(Math.log(value_double(1)))
+            }
+        }, -1, Function.FLAG_DETERMINISTIC)
+        Function.create(connection, "drivine_fts_words", object : Function() {
+            override fun xFunc() = result(org.drivine.cypher.api.FullTextSearch.words(value_text(0)))
+        }, 1, Function.FLAG_DETERMINISTIC)
+    }
+
     override fun close() = connection.close()
 
     /** The names of the parameters `$name` the SQL reads, in the order SQLite numbers them: each at its first, outside a quoted text. */
@@ -137,8 +173,8 @@ internal class SqliteStore(vectorIndexes: List<org.drivine.schema.VectorIndexSpe
         }
     }
 
-    private companion object {
+    companion object {
         const val GRAPH = "g"
-        val json = ObjectMapper()
+        private val json = ObjectMapper()
     }
 }
