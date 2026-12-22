@@ -1005,6 +1005,34 @@ cases:
         only: [neo4j, sql]
         rows: [[4, 11, 41, 1984, 285, 4], [4, 42, 45, 1984, 316, 7]]
 
+  - name: "A day past its month's last, cut short or laid over another value"
+    description: "A truncation, or a map laid over a date, given a day its month has none of (31 in February, 29 in a common year's, 31 in April), read from the store or written, fails as Neo4j fails it, as each store fails it. Oracle read such a truncation as null (#882). A day the month has is taken."
+    steps:
+      - cypher: "CREATE (:CyTemporal {id: 'a', l: localdatetime('2024-02-10T10:11:12'), d: date('2024-02-10'), z: datetime('2023-02-10T10:11:12+02:00'), dd: 31, d30: 30, d29: 29, d28: 28})"
+        only: [neo4j, sql]
+      - cypher: "MATCH (n:CyTemporal) RETURN toString(localdatetime.truncate('month', n.l, {day: n.dd}))"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal) RETURN toString(localdatetime.truncate('month', n.l, {day: 31}))"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal) RETURN toString(date.truncate('month', n.d, {day: n.d30}))"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal) RETURN toString(datetime.truncate('month', n.z, {day: n.d29}))"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal) RETURN toString(date.truncate('year', n.d, {month: 4, day: n.dd}))"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal) RETURN toString(date({date: n.d, day: n.dd}))"
+        only: [neo4j, sql]
+        error: true
+      - note: "A day the month has: February 29 of a leap year, February 28, April 30."
+        cypher: "MATCH (n:CyTemporal) RETURN [toString(localdatetime.truncate('month', n.l, {day: n.d29})), toString(datetime.truncate('month', n.z, {day: n.d28})), toString(date.truncate('year', n.d, {month: 4, day: n.d30}))]"
+        only: [neo4j, sql]
+        rows: [["2024-02-29T00:00:00", "2023-02-28T00:00:00+02:00", "2024-04-30"]]
+
   - name: "A field read past its range, cut short or laid over another value"
     description: "A field a truncation or a map laid over another temporal value is given, read from the store or given as a parameter, past its range, fails as the row reaches it, as Neo4j fails it (22N03), as a field written so is refused as the statement compiles. Postgres dropped such a fraction, SQLite carried it into the next field, and Oracle gave null (#878)."
     steps:

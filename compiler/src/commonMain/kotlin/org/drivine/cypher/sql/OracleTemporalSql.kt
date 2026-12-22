@@ -61,6 +61,9 @@ class OracleTemporalSql(
      */
     override val readsSidesOnce = true
 
+    /** `JSON_VALUE(... RETURNING TIMESTAMP)`, as a text of fields is read, gives null of February 31, where Neo4j fails (#882). */
+    override val readsBadDatesAsNull = true
+
     /** Oracle holds no date before 4712 BC, as its timestamp is read. */
     override val firstYear = -4711
 

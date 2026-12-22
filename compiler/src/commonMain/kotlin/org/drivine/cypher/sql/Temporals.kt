@@ -331,15 +331,15 @@ class Temporals(
      * statement gives the year, not where it is read off a value the store holds: see [yearHeld]. [inYearOf], the timestamp
      * a truncation cut, where the fields are of its own year and of six fraction digits at most, as [made] reads them.
      */
-    fun of(fields: Map<String, String>, timezone: String?, kind: Temporal, givenYear: Boolean = true, inYearOf: String? = null): String {
+    fun of(fields: Map<String, String>, timezone: String?, kind: Temporal, givenYear: Boolean = true, inYearOf: String? = null, dayGiven: Boolean = false): String {
         val year = fields["year"]
         // A year the statement gives is tested, bound once and the text made of the bound name, so the test writes no second
         // copy (#263). One read off a value the store holds, as a truncation or a date's own reads it, is held already.
         // A value made of a `nanosecond` may hold one past the microsecond, so its text is not [written]: where a store's
         // timestamp is read of it, it is read cut to the microsecond and the nanoseconds past it off its text (drivine-cypher-spec#302, #246).
         val mark: (String) -> String = if (fields["nanosecond"] != null) { text -> text } else ::written
-        if (refuse != null && year != null && givenYear) return mark(yearHeld(year) { y -> nanosKept(fields + ("year" to y), timezone, kind, inYearOf) })
-        return mark(nanosKept(fields, timezone, kind, inYearOf))
+        if (refuse != null && year != null && givenYear) return mark(yearHeld(year) { y -> nanosKept(fields + ("year" to y), timezone, kind, inYearOf, dayGiven) })
+        return mark(nanosKept(fields, timezone, kind, inYearOf, dayGiven))
     }
 
     /**
@@ -348,11 +348,11 @@ class Temporals(
      * written into the text after: a value made, compared, sorted, written or read as it is keeps them, as on Neo4j, and one
      * worked out through a store's timestamp keeps them beside it (drivine-cypher-spec#246).
      */
-    private fun nanosKept(fields: Map<String, String>, timezone: String?, kind: Temporal, inYearOf: String? = null): String {
+    private fun nanosKept(fields: Map<String, String>, timezone: String?, kind: Temporal, inYearOf: String? = null, dayGiven: Boolean = false): String {
         val nanos = fields["nanosecond"]
-        if (nanos == null || kind == Temporal.DATE) return made(fields, timezone, kind, inYearOf)
+        if (nanos == null || kind == Temporal.DATE) return made(fields, timezone, kind, inYearOf, dayGiven)
         return shared(listOf(nanos)) { (n) ->
-            shared(listOf(made(fields + ("nanosecond" to n), timezone, kind, inYearOf))) { (t) ->
+            shared(listOf(made(fields + ("nanosecond" to n), timezone, kind, inYearOf, dayGiven))) { (t) ->
                 val micros = "${sql.trunc}(${fields["millisecond"] ?: "0"} * 1000 + ${fields["microsecond"] ?: "0"} + $n / 1000)"
                 val nine = "${sql.toChar}($micros, 'FM000000') || ${sql.toChar}(${sql.mod(n, "1000")}, 'FM000')"
                 // The fraction after the seconds, the text's first `:mm:ss`, written again of nine digits.
@@ -371,12 +371,19 @@ class Temporals(
      * that lays fields over it where [overridden] tells those hold is read back as it is, where it was moved by its 400-year
      * cycles, and four such deep took minutes to plan (#870).
      */
-    private fun made(fields: Map<String, String>, timezone: String?, kind: Temporal, inYearOf: String? = null): String {
+    private fun made(fields: Map<String, String>, timezone: String?, kind: Temporal, inYearOf: String? = null, dayGiven: Boolean = false): String {
         fun field(name: String, default: String, digits: Int) = "${sql.toChar}(${fields[name] ?: default}, 'FM${"0".repeat(digits)}')"
         val micros = "${sql.trunc}(${fields["millisecond"] ?: "0"} * 1000 + ${fields["microsecond"] ?: "0"} + ${fields["nanosecond"] ?: "0"} / 1000)"
         val date = "${field("year", "1970", 4)} || '-' || ${field("month", "1", 2)} || '-' || ${field("day", "1", 2)}"
         val time = "${field("hour", "0", 2)} || ':' || ${field("minute", "0", 2)} || ':' || ${field("second", "0", 2)} || '.' || ${sql.toChar}($micros, 'FM000000')"
         val zone = timezone ?: "'Z'"
+        // A day a truncation is given ([dayGiven]), past its month's last, fails as the row reaches it, as Neo4j fails it, where the
+        // store would read the text as null (#882). A day every month has, or a date the statement writes that is one, isn't tested.
+        val day = fields["day"]?.takeIf { dayGiven && sql.readsBadDatesAsNull && refuse != null && kind != Temporal.LOCAL_TIME && kind != Temporal.TIME && !aDate(fields) }
+        if (day != null) return shared(listOf(day, fields["year"] ?: "1970", fields["month"] ?: "1")) { (d, y, m) ->
+            val checked = made(fields + mapOf("day" to d, "year" to y, "month" to m), timezone, kind, inYearOf)
+            "CASE WHEN $d > ${sql.daysIn(y, m)} THEN ${refuse!!(PAST_MONTH_END, "CAST($d AS ${sql.textType})")} ELSE $checked END"
+        }
         val text = when (kind) {
             Temporal.DATE -> date
             Temporal.LOCAL_DATE_TIME -> "$date || 'T' || $time"
@@ -386,6 +393,20 @@ class Temporals(
             Temporal.DURATION -> error("a duration is made of its own fields")
         }
         return convert(inYearOf?.let { sql.sameYear(it, text) } ?: text, kind, kind, keepFraction = false)
+    }
+
+    /**
+     * Whether the [fields]' day is one its month has for certain: a day every month has, or a day, month and year the statement
+     * writes that are a date. Else [made] tests it as the row reaches it (#882).
+     */
+    private fun aDate(fields: Map<String, String>): Boolean {
+        val day = fields["day"]?.toIntOrNull() ?: return false
+        if (day in 1..28) return true
+        val month = fields["month"]?.toIntOrNull() ?: return false
+        val year = fields["year"]?.toLongOrNull() ?: return false
+        val leap = year % 4 == 0L && (year % 100 != 0L || year % 400 == 0L)
+        val last = when (month) { 2 -> if (leap) 29 else 28; 4, 6, 9, 11 -> 30; in 1..12 -> 31; else -> return false }
+        return day in 1..last
     }
 
     /**
@@ -920,7 +941,7 @@ class Temporals(
         val inYearOf = cut.takeIf { "year" !in given && unit in SAME_YEAR_UNITS && fractionWritten }
         given["nanosecond"]?.let { nanos ->
             val fields = own.mapValues { (name, value) -> given[name] ?: value } + ("nanosecond" to nanosecondsOver(unit, micros, given, nanos))
-            return of(fields, offset, kind, givenYear = "year" in given, inYearOf = inYearOf)
+            return of(fields, offset, kind, givenYear = "year" in given, inYearOf = inYearOf, dayGiven = "day" in given)
         }
         val carried = unit == "millisecond" && "microsecond" in given
         val kept = if (carried) "($micros + ${given["microsecond"]})" else micros
@@ -929,7 +950,7 @@ class Temporals(
             "microsecond" in given && !carried -> given.getValue("microsecond")
             else -> kept
         }
-        val made = of(own.mapValues { (name, value) -> given[name] ?: value } + ("microsecond" to fraction), offset, kind, givenYear = "year" in given, inYearOf = inYearOf)
+        val made = of(own.mapValues { (name, value) -> given[name] ?: value } + ("microsecond" to fraction), offset, kind, givenYear = "year" in given, inYearOf = inYearOf, dayGiven = "day" in given)
         val day = given["dayOfWeek"] ?: return made
         return shared(listOf(made)) { (m) ->
             shared(listOf(local(m, kind))) { (clock) ->
@@ -1586,6 +1607,9 @@ class Temporals(
          * after it: past 9999, or before the store's first, -4712 on Postgres, -4711 on Oracle and -9999 on SQLite (README.md,
          * Values). Short, as a statement that makes many such values writes it for each.
          */
+        /** A day past its month's last, as a date made of fields on a store that reads it as null fails ([TemporalSql.readsBadDatesAsNull]). */
+        const val PAST_MONTH_END = "A date's day is past the last of its month, as Neo4j fails it:"
+
         const val LONG_YEAR = "A year the store doesn't hold, past 9999 or before its first, isn't worked out yet (drivine-cypher-spec#263, #264):"
 
         /**

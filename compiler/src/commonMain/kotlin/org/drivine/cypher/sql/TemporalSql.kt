@@ -413,6 +413,12 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     /** The remainder of the whole numbers [a] by [b], of [a]'s sign. */
     open fun mod(a: String, b: String) = "MOD($a, $b)"
 
+    /**
+     * Whether the store reads the text of a date of no such day (`2024-02-31`) as null, not failing: so a value made of fields
+     * tests its day against its month's last itself ([Temporals.of]), as Neo4j fails it (drivine-cypher-spec#882).
+     */
+    open val readsBadDatesAsNull: Boolean = false
+
     /** The days of the month [month] of the year [year], SQL numbers each, by the proleptic Gregorian calendar. */
     fun daysIn(year: String, month: String) = "CASE WHEN $month IN (4, 6, 9, 11) THEN 30 WHEN $month = 2 THEN CASE WHEN ${mod(year, "4")} = 0 AND " +
         "(${mod(year, "100")} <> 0 OR ${mod(year, "400")} = 0) THEN 29 ELSE 28 END ELSE 31 END"
