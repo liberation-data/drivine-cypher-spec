@@ -183,31 +183,60 @@ internal object Bm25 {
     /**
      * Whether the index answers [query] as the search without it does, to the last bit of each score: the one place a
      * search is given to [rankedByIndex] or not (liberation-data/drivine-cypher-spec#834). A query it doesn't answer is
-     * scored without the index, the same nodes and scores by construction. It answers every query but one that meets a
-     * limit of the index's that the search without it doesn't meet:
+     * scored without the index, the same nodes and scores by construction. It answers every query but one that holds:
      * - a phrase that holds a word twice ([counted]): it can start again inside itself, so the places its words stand in
-     *   turn aren't the occurrences its expression counts, and counted in the text it was slower than without the index
-     *   ("w1 w1" over 30,000 texts, 1.7 s against 1.1 s). Fts5ScoresGateTest's phrases of a word twice, Fts5TimingTest;
-     * - more than [MOST_INDEXED_WORDS] words in its scoring terms: each term is read by a `SELECT` of its own, and a phrase
-     *   counted by positions by one for each of its words ([phrase]), and SQLite takes at most 500 in one `UNION ALL`
-     *   (`SQLITE_MAX_COMPOUND_SELECT`); counted so, the statement grows with the words, not the terms alone. A word is
-     *   counted once in each term it stands in. Fts5ScoresGateTest's very many terms and very long phrases;
+     *   turn aren't the occurrences its expression counts. Fts5ScoresGateTest's phrases of a word twice;
+     * - more than [MOST_INDEXED_WORDS] words in all its scoring terms. Fts5ScoresGateTest's very many terms and phrase of
+     *   very many words;
      * - a word, of any sign, the index can't be asked ([Fts5.asks]): FTS5 cuts a token at [Fts5.LONGEST_TOKEN] bytes, so it
      *   holds a word of 16,384 bytes or more, in hex, cut short. Fts5ScoresGateTest's word past FTS5's longest token.
      *
-     * Of SQLite's other limits, none is met here before the search without the index meets it: the statement's length is
-     * linear in its scoring terms' words (140 KB at 300, against `SQLITE_MAX_SQL_LENGTH`'s million bytes), it binds about
-     * one parameter a word where the search without binds two a term, and its expressions are no deeper. Its `MATCH` takes
-     * any number of terms of each sign, as [TextQuery.fts5] keeps FTS5's expression tree shallow (its 256 levels). Fts5FuzzTest
-     * checks that every query of its grammar, up to 600 terms, gives alike with the index and without, or is refused alike.
+     * Those are the only limits of SQLite's and FTS5's the index meets before the search without it does. Each of the
+     * others was checked, by the worst query of its kind run both ways (sqlite-jdbc 3.53.2, and SQLite's defaults where
+     * its build raises them), and the index's side table and its upkeep by the same (FullTextSideTableTest):
+     *
+     * Of the search, this function's side:
+     * - `SQLITE_MAX_COMPOUND_SELECT` (500): [rankedByIndex] reads each term by a `SELECT` of its own, and each phrase each
+     *   word, in a union of its own; at most [MOST_INDEXED_WORDS] words keeps either under 500.
+     * - `SQLITE_MAX_SQL_LENGTH` (1,000,000): the statement grows linearly in its words, at most about 260 KB.
+     * - `SQLITE_MAX_EXPR_DEPTH` (1000): no expression nests by the query: the search without the index fails first, at about
+     *   1,000 terms, where the index answers.
+     * - `SQLITE_MAX_FUNCTION_ARG` (127): no function takes an argument for each term or word.
+     * - `SQLITE_MAX_VARIABLE_NUMBER` (32,766, 999 before 3.32): at most 501 parameters, against the search without's two a term.
+     * - `SQLITE_MAX_COLUMN` (2000): at most about 1,006 columns, the search without's widest at least as wide.
+     * - FTS5's expression depth (256) and its parser's stack: the scoring terms are one OR, the required ones one AND and the
+     *   excluded ones one `NOT (… OR …)` ([TextQuery.fts5]), so nothing nests by the query: 1,000 excluded terms answer.
+     * - FTS5's phrases: a phrase of 499 words, and an excluded one of 20,000, answer; `NEAR` is never asked.
+     * - FTS5's query syntax: every term is asked as its words' tokens, quoted hex, so no word or character of the user's
+     *   text is FTS5's to read: Fts5FuzzTest draws FTS5's operators and special characters as text.
+     * - `SQLITE_MAX_LENGTH` (1,000,000,000): the query's MATCH text is about twice its words' bytes, so a query of about
+     *   500 MB fails by the index, loudly, where the search without goes on.
+     *
+     * Of the index, [org.drivine.cypher.store.ddl.SqliteDdl]'s side:
+     * - `SQLITE_MAX_TRIGGER_DEPTH` (1000): the triggers write only the side table, its queue and the figures, which have
+     *   none, so they nest one deep, however many indexes a label has.
+     * - `SQLITE_MAX_EXPR_DEPTH` (1000) of the joined text: a full-text index of 497 properties or more fails as `ensure`
+     *   makes it, loudly; a search of 496 or more failed already without the index.
+     * - `SQLITE_MAX_LENGTH` of the words: a node's text of about 500 MB or more fails its catch-up, and so the search,
+     *   loudly, as its words are about twice its bytes.
+     * - `SQLITE_MAX_COMPOUND_SELECT`, `SQLITE_MAX_FUNCTION_ARG`, `SQLITE_MAX_VARIABLE_NUMBER`, `SQLITE_MAX_COLUMN` and
+     *   `LIKE`'s pattern length: no union, no variadic function, no parameter, at most 3 columns a table, no `LIKE`.
+     * - Names: SQLite has no limit; Drivine's own of 63 characters holds for every object named after the side table.
+     * - The queue: no limit, but time, about 37 µs a node at the first search after a bulk load.
+     * - SQLite before 3.43 has no `contentless_delete`, and fails as `ensure` makes the index, loudly.
+     * - FTS5's positions (31 bits), segments and levels: past what a text of SQLite's length holds, or merged by FTS5.
+     *
+     * Fts5FuzzTest checks that every query of its grammar, up to 600 terms, gives alike with the index and without, or is
+     * refused alike.
      */
     fun countsByIndex(query: TextQuery): Boolean = query.scoredWords.sumOf { it.size } <= MOST_INDEXED_WORDS && query.scored.indices.all { i ->
         TextQuery.isPrefix(query.scored[i]) || query.scoredWords[i].size == 1 || counted(query.scoredWords[i])
     } && (query.scoredWords + query.excludedWords).all { words -> words.all(Fts5::asks) }
 
     /**
-     * The most words [rankedByIndex] scores, in all of the query's scoring terms: at most one `SELECT` a word and one for
-     * the whole query, SQLite's 500 in one `UNION ALL`, whether the words are terms or a phrase's.
+     * The most words, over all its scoring terms, a query [rankedByIndex] answers has: each term is read by a `SELECT` of its
+     * own, and each phrase each word in a union of its own, so this keeps every union under SQLite's 500 (stricter than a
+     * union needs, as a phrase's is nested), and the statement linear in it.
      */
     const val MOST_INDEXED_WORDS = 499
 
