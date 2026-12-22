@@ -41,5 +41,8 @@ class DayPastMonthEndTest {
         assertTrue(tests(OracleCypherCompiler("g").compile(cypher, emptyMap())))
         for (compiler in listOf(PostgresCypherCompiler("g"), SqliteCypherCompiler("g"))) assertFalse(tests(compiler.compile(cypher, emptyMap())), "$compiler")
         assertFalse(tests(OracleCypherCompiler("g").compile("MATCH (n:CyTemporal) RETURN localdatetime.truncate('month', n.l, {day: 28})", emptyMap())))
+        // A day, month and year the statement writes: tested only where they are no date.
+        assertFalse(tests(OracleCypherCompiler("g").compile("MATCH (n:CyTemporal) RETURN date.truncate('year', n.d, {year: 2024, month: 2, day: 29})", emptyMap())))
+        assertTrue(tests(OracleCypherCompiler("g").compile("MATCH (n:CyTemporal) RETURN date.truncate('year', n.d, {year: 2023, month: 2, day: 29})", emptyMap())))
     }
 }
