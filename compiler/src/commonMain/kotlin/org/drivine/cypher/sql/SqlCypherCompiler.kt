@@ -12874,16 +12874,12 @@ abstract class SqlCypherCompiler(
                     val timesFailed: ((String, Boolean) -> String)? = if (unit != "months" && unit != "days") null else {
                         val message = "${function.name}() counts no $unit between two times of day, as Neo4j counts none:"
                         val known = listOf(from, to).map { it.temporal }
-                        // Both known as times of day: failed where the row reaches the call, not refused as the statement compiles, as Neo4j
-                        // answers a statement that never reaches it (no row, a CASE not taken, an empty list).
-                        if (known.all { it in times }) { _, json ->
-                            val kind = "'${known.first()!!.function}'"
-                            if (json) failed(failureOf(message, kind, comparable(inFlight(from)))) else "CAST(${textFailure(message, kind)} AS ${temporalSql.textType})"
-                        }
-                        else if (known.any { it != null && it !in times }) null
+                        // Failed where the row reaches the call, not refused as the statement compiles, as Neo4j answers a statement that
+                        // never reaches it (no row, a CASE not taken, an empty list); and where each side is a time of day at the row, so a side
+                        // of a kind the statement knows that is null there gives null, as in Neo4j.
+                        if (known.any { it != null && it !in times }) null
                         else { value, json ->
-                            val open = listOf(from, to).filter { it.temporal == null }.map { comparable(inFlight(it)) }
-                            shared(*open.toTypedArray()) { sides ->
+                            shared(comparable(inFlight(from)), comparable(inFlight(to))) { sides ->
                                 val test = sides.joinToString(" AND ") { "${tagKind(it)} IN (${times.joinToString(", ") { t -> "'${t.function}'" }})" }
                                 val failing = if (json) failed(failureOf(message, tagKind(sides.first()), sides.first()))
                                     else "CAST(${textFailure(message, tagKind(sides.first()))} AS ${temporalSql.textType})"

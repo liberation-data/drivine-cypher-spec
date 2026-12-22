@@ -443,6 +443,9 @@ cases:
         rows: [[]]
       - cypher: "MATCH (n:CyTemporal) WHERE n.id = 'z' RETURN duration.inDays(n.t, n.l)"
         rows: []
+      - note: "A side of a kind the statement knows that is null at the row gives null, as in Neo4j."
+        cypher: "MATCH (n:CyTemporal) RETURN [duration.inDays(time(n.missing), localtime('11:00')), duration.inDays(localtime(n.missing), n.t), duration.inDays(CASE WHEN n.id = 'z' THEN time('10:00Z') END, localtime('11:00'))]"
+        rows: [[null, null, null]]
 
   - name: "Months to an earlier time of day at a month's end"
     description: "Where the end is at an earlier time of day than the start, the months are counted to the day before it, as java.time's LocalDateTime.until and Neo4j count them. So from the 31st at 23:00 to the 1st of the month after next at 01:00 is no whole month, as the day before is a shorter month's last day. Backward alike, to a month's last day at a later time of day (#897). Postgres and Oracle counted a month."
