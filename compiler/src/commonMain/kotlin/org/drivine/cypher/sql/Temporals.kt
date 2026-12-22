@@ -1351,6 +1351,13 @@ class Temporals(
      * a time of day, the duration has neither months nor days, only its time (`PT27H30M`, #894).
      */
     fun between(from: String, to: String, kind: Temporal, unit: String? = null, toKind: Temporal = kind): String =
+        // inMonths beside a time of day tests each side's text for null as well as reading it: bound once, so a side's text,
+        // which may be long, isn't written out again in each kind of the other's a store reads a side of (#903).
+        if (unit == "months" && (kind in TIMES || toKind in TIMES)) shared(listOf(from, to)) { (f, t) -> sidesBetween(f, t, kind, unit, toKind) }
+        else sidesBetween(from, to, kind, unit, toKind)
+
+    /** [between] of the texts [from] and [to], each read as its side. */
+    private fun sidesBetween(from: String, to: String, kind: Temporal, unit: String?, toKind: Temporal): String =
         clockOf(from, unit).let { at ->
             between(side(from, kind, toKind, at), side(to, toKind, kind, at), unit, undated = if (kind in TIMES || toKind in TIMES) UNDATED else null) { a, b ->
                 if (kind !in TIMES && toKind !in TIMES) sql.monthsBetween(a, b) else if (unit == "months") noMonths(from, to) else "0"
