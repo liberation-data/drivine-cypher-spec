@@ -207,16 +207,15 @@ class Fts5ScoresGateTest {
     }
 
     /** Makes and fills the FTS5 index of [label]'s [properties] as [side], its vocabulary and its row of the label's figures. */
-    private fun made(store: SqliteStore, side: String, label: String, properties: List<String>): String {
-        val keys = SqlStoreDdl.storedKeys(properties)
-        val joined = SqliteSql.joinedText("c", keys)
-        val labelled = SqliteSql.hasLabel("c", label)
-        store.execute("CREATE VIRTUAL TABLE $side USING fts5(w, tokenize = 'ascii', detail = full, content = '', contentless_delete = 1, prefix = '2 4 6')")
-        store.execute("CREATE VIRTUAL TABLE ${side}_v USING fts5vocab($side, 'instance')")
-        store.execute("CREATE TABLE IF NOT EXISTS g_ft_stats (object_name TEXT PRIMARY KEY, n INTEGER NOT NULL, total_len INTEGER NOT NULL)")
-        store.execute("INSERT INTO $side (rowid, w) SELECT c.nid, drivine_fts_words($joined) FROM g_node c WHERE $labelled")
-        store.execute("INSERT INTO g_ft_stats (object_name, n, total_len) SELECT '$side', COUNT(*), COALESCE(SUM(length($joined)), 0) FROM g_node c WHERE $labelled")
-        return side
+    private fun made(store: SqliteStore, @Suppress("UNUSED_PARAMETER") side: String, label: String, properties: List<String>): String {
+        // As `ensure` makes it: the store's DDL makes the FTS5 side table, its vocabulary, its queue and its figures' row,
+        // and fills it from the nodes there are (liberation-data/drivine-cypher-spec#834).
+        store.fullTextIndex(label, *properties.toTypedArray())
+        val made = store.sql(
+            "SELECT object_name FROM g_schema WHERE kind = 'FULLTEXT_INDEX' AND label = '${label.replace("'", "''")}' " +
+                "AND properties = '${properties.joinToString(",", "[", "]") { "\"$it\"" }}'",
+        ).single().single()
+        return requireNotNull(made) { "no FTS5 table made for $label $properties" }
     }
 
     /** The search of [query] over [label]'s [properties], without the index and with [side]: the same nodes and scores. */

@@ -19,16 +19,8 @@ class FullTextSideTableTest {
     private val nodes = "${GRAPH}_node"
     private val stats = SqliteDdl(GRAPH).fullTextStats
 
-    /** The module's words, as `FullTextSearch.words` writes them: lower-cased, split where a search's terms split, each in hex. */
-    private fun words(text: String?): String = (text ?: "").lowercase(java.util.Locale.ROOT)
-        .split(Regex("[^\\p{IsAlphabetic}\\p{Nd}_]+")).filter { it.isNotEmpty() }
-        .joinToString(" ") { w -> w.toByteArray().joinToString("") { "%02x".format(it) } }
-
-    private fun store() = SqliteStore().also { store ->
-        store.register(SqliteFunctions.FTS_WORDS, object : org.sqlite.Function() {
-            override fun xFunc() = result(words(value_text(0)))
-        }, 1)
-    }
+    /** A store with the module's host functions, `drivine_fts_words` among them (`HostFunctions.ftsWords`). */
+    private fun store() = SqliteStore()
 
     /** Catches the side table up, as a library does before a search. */
     private fun caughtUp(store: SqliteStore) = SqliteSql.fullTextCatchUp(nodes, side, "Doc", listOf("body")).forEach { store.sql(it) }

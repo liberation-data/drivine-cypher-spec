@@ -112,7 +112,9 @@ object SqliteFunctions {
      * number of 19 characters or more, or of a decimal of 16 or more or with an exponent, calls, cut exactly and failed past
      * a long's range (liberation-data/drivine-cypher-spec#668). 8 adds `drivine_percentile`, which `percentileCont()` and
      * `percentileDisc()` call (liberation-data/drivine-cypher-spec#741). 9 fails `drivine_add` of two integers whose sum is past a
-     * long's range, which gave a number SQLite read as a float (liberation-data/drivine-cypher-spec#822).
+     * long's range, which gave a number SQLite read as a float (liberation-data/drivine-cypher-spec#822). 10 adds
+     * `drivine_fts_words`, the words a full-text index's FTS5 side table holds, which its catch-up before a search calls
+     * (liberation-data/drivine-cypher-spec#834).
      */
-    const val HOST_VERSION = 9
+    const val HOST_VERSION = 10
 }

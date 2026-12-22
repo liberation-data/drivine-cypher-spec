@@ -331,7 +331,7 @@ object FullTextSearch {
         // A phrase that holds a word twice is counted in the text, which the index would only make slower.
         if (side != null && Bm25.countsByIndex(query)) {
             if (request.labels.size == 1) {
-                val index = Bm25.Fts5Index(side, "${side}_v", "${ddl.name}_ft_stats")
+                val index = Bm25.Fts5Index(side, "${side}_v", ddl.fullTextStats)
                 return Bm25.rankedByIndex(ddl.nodes, labelled, text, len, query, index, scope::bound, dialect)
             }
             val narrowed = labelled + "c.nid IN (SELECT rowid FROM $side WHERE $side MATCH ${scope.bound(query.fts5Scored)})"

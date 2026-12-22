@@ -289,7 +289,18 @@ object HostFunctions {
     }
 
     /** Every host function the module implements, in the order each host registers them. */
+    /**
+     * `drivine_fts_words(text)`: the words a full-text index's FTS5 side table holds of a node's text, its indexed
+     * properties' text joined as the search joins them ([org.drivine.cypher.api.FullTextSearch.words]): each word as a
+     * query's term reads it, lower-cased, as the lower-case hex of its UTF-8, separated by spaces; the empty text of null
+     * (liberation-data/drivine-cypher-spec#834).
+     */
+    @OptIn(org.drivine.DrivineInternalApi::class)
+    val ftsWords = HostFunction(SqliteFunctions.FTS_WORDS, 1, deterministic = true) { args, _, result ->
+        result.text(org.drivine.cypher.api.FullTextSearch.words(if (args.isNull(0)) null else args.text(0)))
+    }
+
     val all: List<HostFunction> = listOf(
-        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, hostVersion,
+        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, ftsWords, hostVersion,
     )
 }
