@@ -255,7 +255,9 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
        trigger takes a node out of the side table and moves the label's figures as the write is made, so `sql` would
        miss a node the write never changed.
 
-     The catch-up calls `drivine_fts_words` (`HostFunctions.ftsWords`), host version 10. drivine4j registers the
+     The search fails, by `drivine_fail`, where the label's figures are gone, so a library registers `drivine_fail` as
+     not deterministic, as each does: SQLite works a deterministic function of constant arguments out once, as the
+     statement starts, and so would fail every search. The catch-up calls `drivine_fts_words` (`HostFunctions.ftsWords`), host version 10. drivine4j registers the
      module's `HostFunctions.all` itself, so it has it; drivine-python's SQLite loads the module's native extension, which
      registers `HostFunctions.all`, so it has it too; Drivine for TypeScript registers each function by name on
      `node:sqlite`, each a call of the module's `hostCall`, so it adds `drivine_fts_words` to its names.
