@@ -55,10 +55,13 @@ class SearchWritesTest {
         return requireNotNull(store.sql("SELECT object_name FROM ${SqliteStore.GRAPH}_schema WHERE kind = 'FULLTEXT_INDEX' AND label = '$label'").single().single())
     }
 
-    /** Each node [query] finds, by its `id`, and its score, as a library runs the plan: its catch-up first. */
+    /**
+     * Each node [query] finds, by its `id`, and its score, as a library runs the plan: where it reads the FTS5 table, its
+     * `behind` asked first, and its catch-up run only where that gives 1.
+     */
     private fun scores(store: SqliteStore, query: String, index: SearchIndex): Map<String, Double> {
         val plan = FullTextSearch.plan(SearchStore.SQLITE, GraphOptions(SqliteStore.GRAPH), SearchRequest(listOf(label), properties, query, index)) as SearchPlan
-        plan.catchUp.forEach { store.execute(it) }
+        plan.behind?.let { behind -> if (store.sql(behind).single().single() == "1") plan.catchUp.forEach { store.execute(it) } }
         return store.select(
             "SELECT c.props ->> '\$.id', s.score FROM (\n${plan.sql}\n) s JOIN ${SqliteStore.GRAPH}_node c ON c.nid = s.nid",
             plan.parameters,
