@@ -205,7 +205,7 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
 1. `lookup` gives the statement that finds what the graph's catalog records of the full-text index on the label's
    properties: on Postgres a row where its trigram index is made, on Oracle the side table of its Oracle Text index (the
    row's `object_name`), on SQLite its FTS5 table (the row's `object_name` too, liberation-data/drivine-cypher-spec#834),
-   and no row where none is made. It is null on the graph engines.
+   and no row where none is made, or where what was made is gone, as a table dropped by hand. It is null on the graph engines.
    `label` is the one the index is on, and `properties` every property the index covers, in the order its declaration
    gives them, as the record holds them: not only one a caller named to choose the index. Choosing the index, and refusing a
    property no index covers, is the library's, as drivine4j's `FullTextIndexResolver` chooses it. The search's `labels` are
@@ -230,8 +230,8 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
      'instance' table, `<table>_v`, and the label's count of nodes and total length from `<graph>_ft_stats`, and a search of
      more labels finds its candidates by the table's `MATCH`; either way it scores as it would without the table, to the
      last bit (`Fts5ScoresGateTest`). A query with a phrase that holds a word twice is scored without it, as is one with a
-     word of 16,384 bytes or more, which FTS5 holds cut, and one of more than 499 terms, past SQLite's 500 `SELECT`s in one
-     `UNION ALL`. Where `sql` reads the table, the plan's
+     word of 16,384 bytes or more, which FTS5 holds cut, and one of more than 499 words in its scoring terms, each read by a
+     `SELECT` of its own, past SQLite's 500 in one `UNION ALL`. Where `sql` reads the table, the plan's
      `catchUp` holds the statements that bring the table up to date: the node table's triggers, SQL alone so that a plain
      `sqlite3` still writes the store, keep the label's count and length and queue each node written (`<table>_q`), and
      `catchUp` writes the queued nodes' words into the table (`SqliteSql.fullTextCatchUp`). The library runs the plan's

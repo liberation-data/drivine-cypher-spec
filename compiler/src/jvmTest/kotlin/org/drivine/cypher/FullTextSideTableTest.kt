@@ -1,5 +1,8 @@
 package org.drivine.cypher
 
+import org.drivine.cypher.api.FullTextSearch
+import org.drivine.cypher.api.GraphOptions
+import org.drivine.cypher.api.SearchStore
 import org.drivine.cypher.store.SqliteFunctions
 import org.drivine.cypher.store.SqliteSql
 import org.drivine.cypher.store.ddl.SqliteDdl
@@ -120,9 +123,16 @@ class FullTextSideTableTest {
         store.run("CREATE (:Doc {id: 'a', body: 'alpha beta'}), (:Doc {id: 'b', body: 'gamma'})")
         store.fullTextIndex("Doc", "body")
         // The statistics row and the triggers outlive the side table; an ensure makes the index again, as it isn't listed.
-        store.sql("DROP TABLE ${side}_v"); store.sql("DROP TABLE $side")
+        // Till then the lookup finds no FTS5 table, so the library searches without it, as it would fail to read one gone.
+        val lookup = FullTextSearch.lookup(SearchStore.SQLITE, GraphOptions(GRAPH), "Doc", listOf("body"))!!
+        assertEquals(listOf(listOf<Any?>(side)), store.select(lookup.sql, lookup.parameters), "the lookup of the index made")
+        store.sql("DROP TABLE ${side}_v")
+        assertEquals(emptyList(), store.select(lookup.sql, lookup.parameters), "the lookup once the vocabulary is dropped")
+        store.sql("DROP TABLE $side")
+        assertEquals(emptyList(), store.select(lookup.sql, lookup.parameters), "the lookup once the side table is dropped")
         store.fullTextIndex("Doc", "body")
         assertIndexed(store, "the index was made again")
+        assertEquals(listOf(listOf<Any?>(side)), store.select(lookup.sql, lookup.parameters), "the lookup of the index made again")
     }
 
     @Test

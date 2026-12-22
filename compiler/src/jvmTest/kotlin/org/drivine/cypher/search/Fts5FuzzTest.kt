@@ -29,7 +29,7 @@ class Fts5FuzzTest {
         "a short walk", "kiwi bird", "kiwifruit and kiwis", "Zebra Crossing", "एक किताब", "page ٣٤", "École normale",
         "snake_case names", "part PN-4471-B in stock", "kiwi kiwi kiwi pie", "graph graph data graph graph", "a short a short note",
         "İstanbul STRASSE straße ΟΔΟΣ", "x² ǅ bⓐb 😀 kiwi", "2024 and 42 and 2", "", "data data kiwi graph short",
-        "the " + "w".repeat(17000) + " end", "w".repeat(16383) + " graph",
+        "the " + "w".repeat(17000) + " end", "w".repeat(16383) + " graph", (1..600).joinToString(" ") { "p$it" } + " kiwi",
     )
 
     private val words = listOf(
@@ -65,12 +65,24 @@ class Fts5FuzzTest {
         }
     }
 
-    /** A query of one to eight terms, now and then 400 to 600, each a word, a prefix, a phrase or a field's word, signed or not. */
+    /**
+     * A query of one to eight terms, now and then 400 to 600, or a scoring term and 257 to 400 more nearly all excluded,
+     * past the 256 levels FTS5 nested a `NOT` of each in: each a word, a prefix, a phrase or a field's word, signed or not.
+     */
     private fun query(random: Random): String {
-        val count = if (random.nextInt(50) == 0) random.nextInt(400, 601) else random.nextInt(1, 9)
+        val shape = random.nextInt(50)
+        val count = when (shape) {
+            0 -> random.nextInt(400, 601)
+            1 -> random.nextInt(258, 401)
+            else -> random.nextInt(1, 9)
+        }
         return (1..count).joinToString("") { i ->
             val joiner = if (i == 1) "" else listOf(" ", " ", " ", " AND ", " OR ", " && ", " || ").random(random)
-            val sign = listOf("", "", "", "+", "-", "NOT ").random(random)
+            val sign = when {
+                shape == 1 && i == 1 -> ""
+                shape == 1 && random.nextInt(10) > 0 -> listOf("-", "NOT ").random(random)
+                else -> listOf("", "", "", "+", "-", "NOT ").random(random)
+            }
             joiner + sign + term(random)
         }
     }
@@ -87,7 +99,16 @@ class Fts5FuzzTest {
         6 -> listOf(
             "NEAR", "near", "\"and or\"", "NEAR(kiwi bird)", "kiwi:bird", "(kiwi)", "kiwi^2", "\"kiwi\"*", "{kiwi}", "kiwi)", "(graph data",
             "\\\"kiwi\\\"", "*", "kiwi**", "graph AND NOT data", "- kiwi", "\"NEAR AND OR\"", "col:kiwi", "kiwi~", "kiwi~2",
+            "^kiwi", "NEAR/2", "\"kiwi\" + \"bird\"", "*kiwi", "{body}: kiwi", "- {w} : kiwi", "AND", "OR", "NOT", "w : kiwi*",
         ).random(random)
+        // A phrase of different words, a few or up to 600 of one text's, so past the 500 SELECTs of one UNION ALL that
+        // counting it by the index's positions takes; now and then, written with hyphens, ending in the start of a word.
+        7 -> if (random.nextInt(8) > 0) word(random) else {
+            val from = random.nextInt(1, 600)
+            val to = random.nextInt(from + 1, minOf(600, from + if (random.nextBoolean()) 12 else 600) + 1)
+            val run = (from..to).map { "p$it" }
+            if (random.nextInt(4) == 0) run.joinToString("-").dropLast(1) + "*" else run.joinToString(" ", "\"", "\"")
+        }
         else -> word(random)
     }
 

@@ -64,10 +64,11 @@ internal class TextQuery private constructor(
     val redisearch: String,
     /**
      * The same query for a SQLite FTS5 index of the words [Fts5.words] gives (liberation-data/drivine-cypher-spec#834): the
-     * scoring terms ORed, each required one ANDed, each excluded one taken away with `NOT`. A term is a phrase of its words'
-     * tokens, which FTS5 matches as those words in turn with nothing between them but what isn't a word, as the term's
-     * expression matches them; a prefix term's last token is the start of one (`"…" *`). So FTS5 finds exactly the nodes the
-     * terms' expressions find, the excluded ones left out.
+     * scoring terms ORed, each required one ANDed, and the excluded ones ORed and taken away with one `NOT`, so that the
+     * expression is three levels deep however many terms it has, within FTS5's 256 (a `NOT` of each was a level of each). A
+     * term is a phrase of its words' tokens, which FTS5 matches as those words in turn with nothing between them but what
+     * isn't a word, as the term's expression matches them; a prefix term's last token is the start of one (`"…" *`). So FTS5
+     * finds exactly the nodes the terms' expressions find, the excluded ones left out.
      */
     val fts5: String,
     /**
@@ -239,7 +240,9 @@ internal class TextQuery private constructor(
             // An excluded prefix in parentheses, or RediSearch reads `-44*` as the start of the number -44.
             val search = "($sought)" + excludedSearch.joinToString("") { if (it.endsWith("*")) " -($it)" else " -$it" }
             val fts5Scored = scoredFts5.joinToString(" OR ", "(", ")")
-            val fts5 = (listOf(fts5Scored) + requiredFts5).joinToString(" AND ", "(", ")") + excludedFts5.joinToString("") { " NOT $it" }
+            // The excluded terms ORed after one NOT: FTS5 nests each NOT a level deeper, and refuses a tree of more than 256.
+            val fts5 = (listOf(fts5Scored) + requiredFts5).joinToString(" AND ", "(", ")") +
+                if (excludedFts5.isEmpty()) "" else excludedFts5.joinToString(" OR ", " NOT (", ")")
             return TextQuery(scored, required, excluded, scoredWords, excludedWords, text, search, fts5, fts5Scored, scoredFts5)
         }
     }

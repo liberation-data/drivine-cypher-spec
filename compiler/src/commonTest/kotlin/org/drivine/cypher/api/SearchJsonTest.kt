@@ -118,9 +118,10 @@ class SearchJsonTest {
 
     @Test
     fun onSqliteTheLookupFindsTheFts5TableTheCatalogRecords() {
-        // liberation-data/drivine-cypher-spec#834: the index's FTS5 table, the record's object_name, where one is made.
+        // liberation-data/drivine-cypher-spec#834: the index's FTS5 table, the record's object_name, where it, its vocabulary and its queue are there.
         assertEquals(
-            "{\"sql\":\"SELECT object_name FROM g_schema WHERE kind = \$_cy_ft1 AND label = \$_cy_ft2 AND properties = \$_cy_ft3 AND object_name IS NOT NULL\"," +
+            "{\"sql\":\"SELECT object_name FROM g_schema c WHERE kind = \$_cy_ft1 AND label = \$_cy_ft2 AND properties = \$_cy_ft3 AND object_name IS NOT NULL" +
+                " AND (SELECT COUNT(*) FROM sqlite_master m WHERE m.type = 'table' AND m.name IN (c.object_name, c.object_name || '_v', c.object_name || '_q')) = 3\"," +
                 "\"parameters\":{\"_cy_ft1\":\"FULLTEXT_INDEX\",\"_cy_ft2\":\"A\",\"_cy_ft3\":\"[\\\"t\\\"]\"}}",
             CompileJson.compile("{\"store\": \"sqlite\", \"graph\": {\"name\": \"g\"}, \"searchIndex\": {\"label\": \"A\", \"properties\": [\"t\"]}}"),
         )

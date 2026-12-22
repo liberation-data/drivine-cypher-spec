@@ -188,22 +188,28 @@ internal object Bm25 {
      * - a phrase that holds a word twice ([counted]): it can start again inside itself, so the places its words stand in
      *   turn aren't the occurrences its expression counts, and counted in the text it was slower than without the index
      *   ("w1 w1" over 30,000 texts, 1.7 s against 1.1 s). Fts5ScoresGateTest's phrases of a word twice, Fts5TimingTest;
-     * - more than [MOST_INDEXED_TERMS] scoring terms: each is read by a `SELECT` of its own, and SQLite takes at most 500 in
-     *   one `UNION ALL` (`SQLITE_MAX_COMPOUND_SELECT`). Fts5ScoresGateTest's very many terms;
+     * - more than [MOST_INDEXED_WORDS] words in its scoring terms: each term is read by a `SELECT` of its own, and a phrase
+     *   counted by positions by one for each of its words ([phrase]), and SQLite takes at most 500 in one `UNION ALL`
+     *   (`SQLITE_MAX_COMPOUND_SELECT`); counted so, the statement grows with the words, not the terms alone. A word is
+     *   counted once in each term it stands in. Fts5ScoresGateTest's very many terms and very long phrases;
      * - a word, of any sign, the index can't be asked ([Fts5.asks]): FTS5 cuts a token at [Fts5.LONGEST_TOKEN] bytes, so it
      *   holds a word of 16,384 bytes or more, in hex, cut short. Fts5ScoresGateTest's word past FTS5's longest token.
      *
      * Of SQLite's other limits, none is met here before the search without the index meets it: the statement's length is
-     * linear in its terms (140 KB at 300, against `SQLITE_MAX_SQL_LENGTH`'s million bytes), it binds about one parameter a
-     * term where the search without binds two, and its expressions are no deeper. Fts5FuzzTest checks that every query of
-     * its grammar, up to 600 terms, gives alike with the index and without, or is refused alike.
+     * linear in its scoring terms' words (140 KB at 300, against `SQLITE_MAX_SQL_LENGTH`'s million bytes), it binds about
+     * one parameter a word where the search without binds two a term, and its expressions are no deeper. Its `MATCH` takes
+     * any number of terms of each sign, as [TextQuery.fts5] keeps FTS5's expression tree shallow (its 256 levels). Fts5FuzzTest
+     * checks that every query of its grammar, up to 600 terms, gives alike with the index and without, or is refused alike.
      */
-    fun countsByIndex(query: TextQuery): Boolean = query.scored.size <= MOST_INDEXED_TERMS && query.scored.indices.all { i ->
+    fun countsByIndex(query: TextQuery): Boolean = query.scoredWords.sumOf { it.size } <= MOST_INDEXED_WORDS && query.scored.indices.all { i ->
         TextQuery.isPrefix(query.scored[i]) || query.scoredWords[i].size == 1 || counted(query.scoredWords[i])
     } && (query.scoredWords + query.excludedWords).all { words -> words.all(Fts5::asks) }
 
-    /** The most terms [rankedByIndex] scores: one `SELECT` each and one for the whole query, SQLite's 500 in one `UNION ALL`. */
-    const val MOST_INDEXED_TERMS = 499
+    /**
+     * The most words [rankedByIndex] scores, in all of the query's scoring terms: at most one `SELECT` a word and one for
+     * the whole query, SQLite's 500 in one `UNION ALL`, whether the words are terms or a phrase's.
+     */
+    const val MOST_INDEXED_WORDS = 499
 
     /**
      * The rows of each node that holds the phrase of [words], each with [t], the term it is, and `c`, how often it holds it: the

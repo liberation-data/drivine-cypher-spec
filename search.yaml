@@ -293,7 +293,7 @@ cases:
         error: "A full-text query needs a word to look for: '   ' has none."
         today: [{stores: ["neo4j", "memgraph"], issue: "liberation-data/drivine-cypher-spec#100"}]
 
-# Neo4j's own ranking of a corpus, and how closely each other store's must agree with it.
+# A full-text index kept as its nodes are written.
 writes:
   # A full-text index after the nodes it is over are written (liberation-data/drivine-cypher-spec#834): made over the
   # nodes of `graph`, then each step in order, each search giving the nodes Neo4j's index gives once it has caught up.
@@ -389,6 +389,7 @@ writes:
     - search: {label: "Note", properties: ["body"], query: "beta", topK: 50}
       ids: []
 
+# Neo4j's own ranking of a corpus, and how closely each other store's must agree with it.
 ranking:
   # drivine4j's src/test/resources/fulltext/docs-corpus.json at dd4a66f0, byte for byte (SHA-256 865f814c…c9c0e5): the
   # sections of Drivine's docs, a node each, and the 22 queries of its FullTextRankingAgreementTest.

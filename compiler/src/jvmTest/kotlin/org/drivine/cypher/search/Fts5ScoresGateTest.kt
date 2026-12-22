@@ -120,13 +120,42 @@ class Fts5ScoresGateTest {
             store.rows(spec["graph"].asText())
             val side = made(store, "g_ft_doc", "Doc", listOf("body"))
             // 300 terms were 1.1 MB of SQL, past SQLite's 1,000,000 bytes, while each source named every term's column.
-            for (n in listOf(1, 300, Bm25.MOST_INDEXED_TERMS - 3, Bm25.MOST_INDEXED_TERMS - 2, 700)) {
+            // The query's words are n and graph's, a short's and kiw's: four more.
+            for (n in listOf(1, 300, Bm25.MOST_INDEXED_WORDS - 4, Bm25.MOST_INDEXED_WORDS - 3, 700)) {
                 val query = (1..n).joinToString(" ") { "w$it" } + " graph \"a short\" kiw*"
                 val sql = (FullTextSearch.plan(SearchStore.SQLITE, GraphOptions(SqliteStore.GRAPH), SearchRequest(listOf("Doc"), listOf("body"), query, SearchIndex(fts5 = side))) as SearchPlan).sql!!
-                assertEquals(n + 3 <= Bm25.MOST_INDEXED_TERMS, sql.contains("${side}_v"), "$n terms")
+                assertEquals(n + 4 <= Bm25.MOST_INDEXED_WORDS, sql.contains("${side}_v"), "$n terms")
                 compareAlike(store, "$n terms", "Doc", listOf("body"), query, side)
             }
             assertEquals(5, found)
+        }
+    }
+
+    @Test
+    fun `very many excluded terms, a phrase of very many words, and phrases of many words in all, score alike`() {
+        SqliteStore().use { store ->
+            store.registerSearchFunctions()
+            store.rows(spec["graph"].asText())
+            fun run(from: Int, to: Int) = (from..to).joinToString(" ") { "p$it" }
+            store.rows("CREATE (:Doc {id: 'long', body: '${run(1, 600)} graph'}), (:Doc {id: 'x', body: 'graph x7'})")
+            val side = made(store, "g_ft_doc", "Doc", listOf("body"))
+            // FTS5 nested a NOT for each excluded term a level deeper, and refused the query past 256 levels; a phrase
+            // counted by the index's positions is a SELECT of each word in one UNION ALL, which SQLite refused past 500.
+            val excluded = (1..300).joinToString(" ") { "-x$it" }
+            for ((query, byIndex) in listOf(
+                "graph $excluded" to true,
+                "+graph ${(1..300).joinToString(" ") { "NOT x$it" }} kiwi" to true,
+                "\"${run(1, Bm25.MOST_INDEXED_WORDS)}\"" to true,
+                "\"${run(1, Bm25.MOST_INDEXED_WORDS + 1)}\"" to false,
+                "\"${run(1, 600)}\"" to false,
+                "graph -\"${run(1, 600)}\"" to true,
+                (0 until 4).joinToString(" ") { "\"${run(it * 100 + 1, it * 100 + 100)}\"" } + " graph" to true,
+                (0 until 5).joinToString(" ") { "\"${run(it * 100 + 1, it * 100 + 100)}\"" } to false,
+            )) {
+                assertEquals(byIndex, Bm25.countsByIndex(TextQuery.parse(query)), query.take(60))
+                compareAlike(store, "${query.take(40)}… of ${query.length}", "Doc", listOf("body"), query, side)
+            }
+            assertEquals(8, found)
         }
     }
 
