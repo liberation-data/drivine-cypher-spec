@@ -181,13 +181,22 @@ internal object Bm25 {
     private fun counted(words: List<String>): Boolean = words.size > 1 && words.toSet().size == words.size
 
     /**
-     * Whether [rankedByIndex] counts each of [query]'s terms from the index: every one but a phrase that holds a word twice,
-     * which is counted in the text, and was slower so than without the index ("w1 w1" over 30,000 texts: 1.7 s against 1.1 s).
-     * A query that holds one is scored without the index. So is one of more than [MOST_INDEXED_TERMS] terms: [rankedByIndex]
-     * reads each term's rows by a `SELECT` of its own, and SQLite takes at most 500 in one `UNION ALL`
-     * (`SQLITE_MAX_COMPOUND_SELECT`), where the search without the index takes such a query. And so is one that holds a
-     * word of any sign the index can't be asked ([Fts5.asks]): FTS5 cuts a token past its longest, as it holds a node's
-     * word, so the index holds a long word as it holds another of the same start, and gives no count of the word whole.
+     * Whether the index answers [query] as the search without it does, to the last bit of each score: the one place a
+     * search is given to [rankedByIndex] or not (liberation-data/drivine-cypher-spec#834). A query it doesn't answer is
+     * scored without the index, the same nodes and scores by construction. It answers every query but one that meets a
+     * limit of the index's that the search without it doesn't meet:
+     * - a phrase that holds a word twice ([counted]): it can start again inside itself, so the places its words stand in
+     *   turn aren't the occurrences its expression counts, and counted in the text it was slower than without the index
+     *   ("w1 w1" over 30,000 texts, 1.7 s against 1.1 s). Fts5ScoresGateTest's phrases of a word twice, Fts5TimingTest;
+     * - more than [MOST_INDEXED_TERMS] scoring terms: each is read by a `SELECT` of its own, and SQLite takes at most 500 in
+     *   one `UNION ALL` (`SQLITE_MAX_COMPOUND_SELECT`). Fts5ScoresGateTest's very many terms;
+     * - a word, of any sign, the index can't be asked ([Fts5.asks]): FTS5 cuts a token at [Fts5.LONGEST_TOKEN] bytes, so it
+     *   holds a word of 16,384 bytes or more, in hex, cut short. Fts5ScoresGateTest's word past FTS5's longest token.
+     *
+     * Of SQLite's other limits, none is met here before the search without the index meets it: the statement's length is
+     * linear in its terms (140 KB at 300, against `SQLITE_MAX_SQL_LENGTH`'s million bytes), it binds about one parameter a
+     * term where the search without binds two, and its expressions are no deeper. Fts5FuzzTest checks that every query of
+     * its grammar, up to 600 terms, gives alike with the index and without, or is refused alike.
      */
     fun countsByIndex(query: TextQuery): Boolean = query.scored.size <= MOST_INDEXED_TERMS && query.scored.indices.all { i ->
         TextQuery.isPrefix(query.scored[i]) || query.scoredWords[i].size == 1 || counted(query.scoredWords[i])
