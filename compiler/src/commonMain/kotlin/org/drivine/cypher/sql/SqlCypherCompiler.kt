@@ -8994,8 +8994,9 @@ abstract class SqlCypherCompiler(
          * The divisor [b] of [binary], `/` or `%`, as a float where the statement may work NaN or an infinity out
          * ([foldsWrittenDivisor]) and both sides are numbers worked out from numbers written in it alone, the dividend a float and
          * the divisor an integer ([writtenNumber]): Neo4j's planner works those out before it runs, as Java does, so `1.0 / 0` is
-         * an infinity there and `5.0 % 0` NaN, where a float divided or taken % by an integer 0 it runs fails (#408, #686), as
-         * `pi() % 0` does.
+         * an infinity there and `5.0 % 0` NaN (#408, #686). Neo4j 2026.11.0 gives the same of a float divided or taken % by an
+         * integer 0 it runs, as `pi() % 0` is, which each store works out as the statement runs (#899): folded, the SQL tests no
+         * integer zero.
          */
         private fun divisor(binary: Expression.Binary, b: String) =
             if (foldsWrittenDivisor() && writtenNumber(binary.left) == Value.Known.FLOAT && writtenNumber(binary.right) == Value.Known.INTEGER) scalar(float(number(b))) else b

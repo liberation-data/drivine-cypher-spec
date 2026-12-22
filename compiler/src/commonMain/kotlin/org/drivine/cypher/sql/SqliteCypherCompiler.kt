@@ -409,8 +409,9 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     /**
      * Where the statement is given NaN or an infinity, or may work one out, NaN where either number is NaN, or where an infinity
      * makes the result NaN, which SQLite gives as null: `∞ - ∞`, `∞ * 0`, `∞ / ∞`. A number divided by a float zero, which SQLite
-     * gives as null too, is NaN for zero, and else the infinity of the dividend's sign, as in Java (#408). By an integer zero it
-     * fails ([byIntegerZero]), a float, NaN or an infinity too, as on Neo4j, where SQLite gives null (drivine4j#554). The
+     * gives as null too, is NaN for zero, and else the infinity of the dividend's sign, as in Java (#408), and so is a float, NaN
+     * or an infinity divided by an integer zero, as Neo4j 2026.11.0 works one out as the statement runs (#899). An integer divided
+     * by an integer zero fails ([byIntegerZero]), as on Neo4j, where SQLite gives null (drivine4j#554). The
      * result given is tested for a long's range ([longRanged]), and the one tested for null is not: there SQLite worked out
      * `abs()` of the sides first, and failed on the least long ("integer overflow"), which it may multiply by 1 (#822).
      */
@@ -420,7 +421,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
             val result = super.arithmetic(x, y, operator, integers, ranged = true)
             val given = if (ranged) result else super.arithmetic(x, y, operator, integers, ranged)
             val infinite = "(abs(${number(x)}) = $INFINITY OR abs(${number(y)}) = $INFINITY)" + if (operator == "/") " AND ${number(y)} <> 0" else ""
-            val byZero = if (operator != "/") "" else "WHEN ${typeOf(x)} = 'number' AND ${number(y)} = 0 AND NOT ${integral(y)} THEN CASE WHEN ${number(x)} > 0 THEN json_quote($INFINITY) " +
+            val byZero = if (operator != "/") "" else "WHEN ${typeOf(x)} = 'number' AND ${number(y)} = 0 THEN CASE WHEN ${number(x)} > 0 THEN json_quote($INFINITY) " +
                 "WHEN ${number(x)} < 0 THEN json_quote(-$INFINITY) ELSE $NAN_JSON END "
             "CASE ${if (operator == "/") byIntegerZero(x, y) else ""}WHEN ${typeOf(x)} = 'number' AND ${typeOf(y)} = 'number' AND (${isNaN(x)} OR ${isNaN(y)} OR ($result IS NULL AND $infinite)) " +
                 "THEN $NAN_JSON ${byZero}ELSE $given END"
@@ -428,23 +429,22 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     }
 
     /**
-     * The `WHEN` of a `CASE` that fails the statement where the JSON number [x], NaN and the infinities among them, is divided or
-     * taken % by the JSON integer zero [y], as Neo4j fails ("/ by zero"), where SQLite gives null (drivine4j#554). Neo4j works a
-     * float written in the statement divided by an integer zero written out as it plans, as Java does (`1.0 / 0` is an
-     * infinity): there [y] is a float already (see `divisor` in [SqlCypherCompiler]), so this passes it by.
+     * The `WHEN` of a `CASE` that fails the statement where the JSON integer [x] is divided or taken % by the JSON integer zero
+     * [y], as Neo4j fails ("/ by zero"), where SQLite gives null (drivine4j#554). A float, NaN or an infinity by an integer zero
+     * is as by a float zero, as Neo4j 2026.11.0 works it out (#899), where 2026.10.1 failed it: this passes it by.
      */
-    private fun byIntegerZero(x: String, y: String) = "WHEN ${typeOf(x)} = 'number' AND ${integral(y)} AND ${number(y)} = 0 THEN $BY_ZERO_FAILS "
+    private fun byIntegerZero(x: String, y: String) = "WHEN ${integral(x)} AND ${integral(y)} AND ${number(y)} = 0 THEN $BY_ZERO_FAILS "
 
     /**
      * Where the statement is given NaN or an infinity, or may work one out, NaN where either number is NaN, the first is an
-     * infinity, or a number is taken by a float zero, as in Java, which SQLite gives as null (#408). By an integer zero it fails
-     * ([byIntegerZero]), as on Neo4j (drivine4j#554).
+     * infinity, or a number is taken by a float zero, or a float by an integer zero (#899), as in Java, which SQLite gives as null
+     * (#408). An integer by an integer zero fails ([byIntegerZero]), as on Neo4j (drivine4j#554).
      */
     override fun remainder(a: String, b: String, integers: Boolean): String {
         if (!nonFinite) return super.remainder(a, b, integers)
         return shared(a, b) { (x, y) ->
             "CASE ${byIntegerZero(x, y)}WHEN ${typeOf(x)} = 'number' AND ${typeOf(y)} = 'number' AND (${isNaN(x)} OR ${isNaN(y)} OR abs(${number(x)}) = $INFINITY " +
-                "OR (${number(y)} = 0 AND NOT ${integral(y)})) THEN $NAN_JSON ELSE ${super.remainder(x, y, integers)} END"
+                "OR ${number(y)} = 0) THEN $NAN_JSON ELSE ${super.remainder(x, y, integers)} END"
         }
     }
 
@@ -1212,10 +1212,10 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         /** An infinity, as SQLite reads the number its JSON writes for one. */
         const val INFINITY = SqliteCypherValues.INFINITY
 
-        /** Why a number divided or taken % by an integer zero fails, in Neo4j's words: see [byIntegerZero]. */
+        /** Why an integer divided or taken % by an integer zero fails, in Neo4j's words: see [byIntegerZero]. */
         const val BY_ZERO = "/ by zero"
 
-        /** What fails the statement where a number is divided or taken % by an integer zero: see [byIntegerZero]. */
+        /** What fails the statement where an integer is divided or taken % by an integer zero: see [byIntegerZero]. */
         val BY_ZERO_FAILS = "${SqliteFunctions.FAIL}(${literal(BY_ZERO)})"
 
         /** Why a statement that writes NaN it works out fails: see [finite]. */

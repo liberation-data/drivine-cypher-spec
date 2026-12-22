@@ -398,14 +398,16 @@ class PostgresCypherCompiler(
      * is a whole number, worked out before this is reached: of two the statement makes integers ([integers]), never reached, so
      * written as before, with nothing bound. Where the statement may work NaN or an infinity out ([nonFinite]), a
      * number divided by a float zero is one, as in Java: NaN for zero or NaN, else the infinity of the dividend's sign, where
-     * `numeric` fails (#408). A float zero has a scale, an integer none: by an integer zero it fails still, as on Neo4j.
+     * `numeric` fails (#408), and so is a float, NaN or an infinity divided by an integer zero, as Neo4j 2026.11.0 works one out
+     * as the statement runs (#899). A float has a scale, an integer none, and NaN and the infinities a null one ([floatZero]): an
+     * integer divided by an integer zero fails still, as on Neo4j.
      */
     override fun arithmetic(a: String, b: String, operator: String, integers: Boolean, ranged: Boolean) = when {
         operator != "/" -> scalar(inDoubles(a, b, operator, integers = integers, checked = !ranged))
         !nonFinite -> scalar(float(inDoubles(a, b, operator, floats = !integers, integers = integers)))
         else -> scalar(float(shared(number(a), number(b)) { (x, y) ->
-            "CASE WHEN $y = 0 AND scale($y) > 0 THEN CASE WHEN $x = 'NaN' OR $x = 0 THEN 'NaN'::numeric WHEN $x > 0 THEN 'Infinity'::numeric " +
-                "WHEN $x < 0 THEN '-Infinity'::numeric END ${nanByIntegerZero(x, y, "/")}ELSE ${if (integers) "$x / $y" else inDoubles(x, y, "($x / $y)", ranged(a) to ranged(b)) { p, q -> "$p / $q" }} END"
+            "CASE WHEN ${floatZero(x, y)} THEN CASE WHEN $x = 'NaN' OR $x = 0 THEN 'NaN'::numeric WHEN $x > 0 THEN 'Infinity'::numeric " +
+                "WHEN $x < 0 THEN '-Infinity'::numeric END ELSE ${if (integers) "$x / $y" else inDoubles(x, y, "($x / $y)", ranged(a) to ranged(b)) { p, q -> "$p / $q" }} END"
         }))
     }
 
@@ -1123,21 +1125,22 @@ class PostgresCypherCompiler(
     override fun idTokens(ids: String, key: String) = "CAST(regexp_replace(CAST($ids AS text), '(-?[0-9]+)', ${literal("{\"$key\": \\1}")}, 'g') AS jsonb)"
 
     /**
-     * Where the statement may work NaN or an infinity out ([nonFinite]), NaN for a number by a float zero, as in Java, where `numeric`
-     * fails: a float has a scale, an integer none (#408). By an integer zero it fails still, as on Neo4j. By an infinity, the
-     * number as a float, as in Java, where `numeric` keeps an integer's scale of 0 (drivine4j#555).
+     * Where the statement may work NaN or an infinity out ([nonFinite]), NaN for a number by a float zero, and for a float, NaN or
+     * an infinity by an integer zero, as in Java, where `numeric` fails (#408, #899): an integer by an integer zero fails still,
+     * as on Neo4j. By an infinity, the number as a float, as in Java, where `numeric` keeps an integer's scale of 0 (drivine4j#555).
      */
     override fun modulo(a: String, b: String) = if (!nonFinite) "($a % $b)" else shared(a, b) { (x, y) ->
-        "CASE WHEN $y = 0 AND $x IS NOT NULL AND scale($y) > 0 THEN 'NaN'::numeric ${nanByIntegerZero(x, y, "%")}" +
+        "CASE WHEN $x IS NOT NULL AND ${floatZero(x, y)} THEN 'NaN'::numeric " +
             "WHEN $y IN ('Infinity'::numeric, '-Infinity'::numeric) THEN ${float("$x % $y")} ELSE $x % $y END"
     }
 
     /**
-     * NaN divided or taken % by an integer zero fails, as any number does on Neo4j (`/ by zero`), where `numeric` gives NaN:
-     * the store's own failure of a division by zero, of 1 by it (drivine4j#687). A branch of [arithmetic]'s and [modulo]'s CASE,
-     * after a float zero's.
+     * Whether the `numeric` [y] is a zero that [x] is divided or taken % by as by a float zero, as Java does: where either is a
+     * float, which has a scale, NaN and the infinities among them, whose scale is null, and a float past a long's range whose
+     * fraction jsonb dropped, as it writes 1e20 ([longRanged]); not where both are integers, of no scale, which fails as on
+     * Neo4j (`/ by zero`), as `numeric`'s division does (drivine4j#687, #899). A branch of [arithmetic]'s and [modulo]'s CASE.
      */
-    private fun nanByIntegerZero(x: String, y: String, operator: String) = "WHEN $y = 0 AND $x = 'NaN' THEN 1 $operator $y "
+    private fun floatZero(x: String, y: String) = "$y = 0 AND (scale($y) > 0 OR scale($x) IS DISTINCT FROM 0 OR $x NOT BETWEEN $LONG_MIN AND $LONG_MAX)"
 
     override fun startsWith(a: String, b: String) = "starts_with($a, $b)"
 

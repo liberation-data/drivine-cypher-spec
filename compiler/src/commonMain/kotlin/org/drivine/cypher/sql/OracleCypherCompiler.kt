@@ -2495,11 +2495,11 @@ class OracleCypherCompiler(
      * In `BINARY_DOUBLE` where either is one, so a float stays a float, as in Cypher: `NUMBER` keeps no such kind. Each is read as
      * a `BINARY_DOUBLE` there, which NaN and the infinities are, where [number] reads them as no `NUMBER`.
      *
-     * A number divided by an integer zero fails, as Neo4j fails one at run time ("/ by zero"), where `BINARY_DOUBLE`'s division
-     * gives a float NaN or an infinity (drivine4j#559): NaN and the infinities too. An integer divided by one fails already, as
-     * `NUMBER`'s division does. Neo4j gives an infinity or NaN where it works a float and an integer zero written in the
-     * statement out as it plans, as Java does (`1.0 / 0`), and fails on `pi() / 0`: the divisor of the first comes here a float
-     * ([foldsWrittenDivisor], drivine4j#686). A divisor written as any other number isn't tested.
+     * An integer divided by an integer zero fails, as Neo4j fails one ("/ by zero"), as `NUMBER`'s division does ([byZero],
+     * drivine4j#559). A float, NaN or an infinity divided by one is as by a float zero, an infinity or NaN, as Neo4j 2026.11.0
+     * works it out as the statement runs (#899), where 2026.10.1 failed it; a float and an integer zero written in the
+     * statement, which Neo4j works out as it plans (`1.0 / 0`), come here a float zero ([foldsWrittenDivisor], drivine4j#686).
+     * A divisor written as any other number isn't tested.
      */
     override fun arithmetic(a: String, b: String, operator: String, integers: Boolean, ranged: Boolean): String {
         val exact = "${number(a)} $operator ${number(b)}".let { if (operator == "/" || ranged) it else longRanged(it, a, b, integers) }
@@ -2508,8 +2508,8 @@ class OracleCypherCompiler(
             "ELSE JSON_SCALAR($exact) END"
         if (operator != "/") return result
         return when (writtenNumber(b)) {
-            WrittenNumber.ZERO -> byZero(a, b)
-            null -> "CASE WHEN ${kind(b)} = 'number' AND ${number(b)} = 0 THEN ${byZero(a, b)} ELSE $result END"
+            WrittenNumber.ZERO -> byZero(a, b, operator)
+            null -> "CASE WHEN ${kind(b)} = 'number' AND ${number(b)} = 0 THEN ${byZero(a, b, operator)} ELSE $result END"
             else -> result
         }
     }
@@ -2836,10 +2836,10 @@ class OracleCypherCompiler(
      * - Where either side is NaN or an infinity, which `NUMBER`s hold neither of, so `%` gave null (drivine4j#683): a finite
      *   number taken % by an infinity is that number, as a float, and NaN or an infinity taken % by any number, or any number
      *   taken % by NaN, is NaN.
-     * - By an integer zero it fails, as `/` by one does (ORA-01476), where `MOD` gives the number taken (drivine4j#550): a
-     *   float too, as Neo4j fails at run time. Neo4j gives NaN where it works a float and an integer zero written in the
-     *   statement out as it plans, as Java does (`5.0 % 0`), and fails on `pi() % 0`: the divisor of the first comes here a
-     *   float ([foldsWrittenDivisor], drivine4j#686).
+     * - An integer by an integer zero fails, as `/` by one does (ORA-01476), where `MOD` gives the number taken
+     *   (drivine4j#550); a float, NaN or an infinity by one is NaN, as Neo4j 2026.11.0 works it out as the statement runs
+     *   ([byZero], #899). A float and an integer zero written in the statement, which Neo4j works out as it plans
+     *   (`5.0 % 0`), come here a float zero ([foldsWrittenDivisor], drivine4j#686).
      * - Where either side is a float, in `BINARY_DOUBLE`, so the remainder is a float, as in Cypher (drivine4j#427): `NUMBER`
      *   keeps no such kind, so `64.0 % 8.0` and `7 % 2.5` were the integers 0 and 2. By a float zero it is NaN.
      *
@@ -2848,9 +2848,9 @@ class OracleCypherCompiler(
      */
     override fun remainder(a: String, b: String, integers: Boolean): String {
         val (left, right) = writtenNumber(a) to writtenNumber(b)
-        // By an integer zero written: `NUMBER`'s division by zero, which fails as `1 / 0` does, where `MOD` would give the number
-        // taken. A null taken % by zero is null.
-        if (right == WrittenNumber.ZERO) return byZero(a, b)
+        // By an integer zero written: NaN of a float, and of an integer `NUMBER`'s division by zero, which fails as `1 / 0` does,
+        // where `MOD` would give the number taken. A null taken % by zero is null.
+        if (right == WrittenNumber.ZERO) return byZero(a, b, "%")
         val floats = left == WrittenNumber.FLOAT || right == WrittenNumber.FLOAT
         val byFloatZero = right != WrittenNumber.INTEGER
         if (left != null && right != null) return if (floats) "JSON_SCALAR(${floatRemainder(writtenDouble(a), writtenDouble(b), byFloatZero)})" else super.remainder(a, b, integers)
@@ -2864,8 +2864,8 @@ class OracleCypherCompiler(
             ).joinToString(" OR ")
             val nonFinite = if (nan.isEmpty()) "" else "WHEN $nan THEN CASE WHEN $numbers THEN JSON_SCALAR(BINARY_DOUBLE_NAN) END "
             val infinite = if (divisor) "WHEN ${kind(y)} = 'double' AND ${double(y)} IS INFINITE THEN CASE WHEN $numbers THEN JSON_SCALAR(${binaryDouble(x)}) END " else ""
-            // The divisor isn't written, so it may be an integer zero, which is tested first: Neo4j fails on one whatever is taken % by it.
-            val zero = if (right == null) "WHEN ${kind(y)} = 'number' AND ${number(y)} = 0 THEN ${byZero(x, y)} " else ""
+            // The divisor isn't written, so it may be an integer zero, which is tested first: Neo4j fails an integer taken % by one.
+            val zero = if (right == null) "WHEN ${kind(y)} = 'number' AND ${number(y)} = 0 THEN ${byZero(x, y, "%")} " else ""
             // A side written is a number of a kind known here, which isn't tested: a float makes the remainder one, and an integer
             // leaves it to the other side. Its double is written out, short, as `TO_BINARY_DOUBLE('2')`.
             val tests = listOfNotNull(
@@ -2879,10 +2879,18 @@ class OracleCypherCompiler(
     }
 
     /**
-     * `a % b` or `a / b` of the JSON values [a] and [b], [b] an integer zero: where [a] is a number, NaN and the infinities among
-     * them, `NUMBER`'s division by zero, which fails as `1 / 0` does (ORA-01476); else null, as `MOD` or `/` of no number gives.
+     * `a % b` or `a / b`, by its [operator], of the JSON values [a] and [b], [b] an integer zero: where [a] is a float, NaN and
+     * the infinities among them, as by a float zero, as Neo4j 2026.11.0 gives it (#899): NaN for `%`, and for `/`
+     * `BINARY_DOUBLE`'s division by zero, an infinity of [a]'s sign or NaN. Where [a] is an integer, `NUMBER`'s division by zero,
+     * which fails as `1 / 0` does (ORA-01476); else null, as `MOD` or `/` of no number gives. An integer [a] the statement
+     * writes ([writtenNumber]) is tested for no float.
      */
-    private fun byZero(a: String, b: String) = shared(a, b) { (x, y) -> "JSON_SCALAR(CASE WHEN ${typeOf(x)} = 'number' THEN TRUNC(1 / ${number(y)}) END)" }
+    private fun byZero(a: String, b: String, operator: String) = shared(a, b) { (x, y) ->
+        val integer = "JSON_SCALAR(CASE WHEN ${typeOf(x)} = 'number' THEN TRUNC(1 / ${number(y)}) END)"
+        val float = if (operator == "%") "BINARY_DOUBLE_NAN" else "${binaryDouble(x)} / TO_BINARY_DOUBLE(0)"
+        if (writtenNumber(a).let { it == WrittenNumber.INTEGER || it == WrittenNumber.ZERO }) integer
+        else "CASE WHEN ${kind(x)} IN ('double', 'float') THEN JSON_SCALAR($float) ELSE $integer END"
+    }
 
     /** The `BINARY_DOUBLE` of the JSON [json], a finite number the statement writes ([writtenNumber]). */
     private fun writtenDouble(json: String) =
