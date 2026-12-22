@@ -22,21 +22,20 @@ class FullTextSideTableTest {
     /** A store with the module's host functions, `drivine_fts_words` among them (`HostFunctions.ftsWords`). */
     private fun store() = SqliteStore()
 
-    /** Catches the side table up, as a library does before a search. */
-    private fun caughtUp(store: SqliteStore) = SqliteSql.fullTextCatchUp(nodes, side, "Doc", listOf("body")).forEach { store.sql(it) }
-
-    /** The side table and statistics row against a reindex of every node of the label from scratch. */
-    private fun assertIndexed(store: SqliteStore, after: String) {
-        caughtUp(store)
+    /** The side table and statistics row of the index on [label]'s [key] against a reindex of every node of the label from scratch. */
+    private fun assertIndexed(store: SqliteStore, after: String, label: String = "Doc", key: String = "body") {
+        val side = SqliteDdl(GRAPH).texts(label, listOf(key))
+        // Caught up, as a library does before a search.
+        SqliteSql.fullTextCatchUp(nodes, side, label, listOf(key)).forEach { store.sql(it) }
         store.sql("DROP TABLE IF EXISTS ref_v"); store.sql("DROP TABLE IF EXISTS ref")
         store.sql("CREATE VIRTUAL TABLE ref USING fts5(w, tokenize = 'ascii', detail = full, content = '', contentless_delete = 1)")
         store.sql("CREATE VIRTUAL TABLE ref_v USING fts5vocab(ref, 'instance')")
-        store.sql("INSERT INTO ref (rowid, w) SELECT c.nid, ${SqliteFunctions.FTS_WORDS}(${SqliteSql.joinedText("c", listOf("body"))}) FROM $nodes c WHERE ${SqliteSql.holdsLabel("c.labels", "Doc")}")
+        store.sql("INSERT INTO ref (rowid, w) SELECT c.nid, ${SqliteFunctions.FTS_WORDS}(${SqliteSql.joinedText("c", listOf(key))}) FROM $nodes c WHERE ${SqliteSql.holdsLabel("c.labels", label)}")
         val vocab = "SELECT term, doc, offset FROM %s ORDER BY term, doc, offset"
-        assertEquals(store.sql(vocab.format("ref_v")), store.sql(vocab.format("${side}_v")), "the side table after $after")
-        val recount = store.sql("SELECT COUNT(*), COALESCE(SUM(length(${SqliteSql.joinedText("c", listOf("body"))})), 0) FROM $nodes c WHERE ${SqliteSql.holdsLabel("c.labels", "Doc")}")
-        assertEquals(recount, store.sql("SELECT n, total_len FROM $stats WHERE object_name = '$side'"), "the statistics after $after")
-        assertEquals(listOf(listOf("0")), store.sql(SqliteSql.fullTextBehind(side)), "the queue after $after")
+        assertEquals(store.sql(vocab.format("ref_v")), store.sql(vocab.format("${side}_v")), "the side table of $label.$key after $after")
+        val recount = store.sql("SELECT COUNT(*), COALESCE(SUM(length(${SqliteSql.joinedText("c", listOf(key))})), 0) FROM $nodes c WHERE ${SqliteSql.holdsLabel("c.labels", label)}")
+        assertEquals(recount, store.sql("SELECT n, total_len FROM $stats WHERE object_name = '$side'"), "the statistics of $label.$key after $after")
+        assertEquals(listOf(listOf("0")), store.sql(SqliteSql.fullTextBehind(side)), "the queue of $label.$key after $after")
     }
 
     @Test
@@ -98,5 +97,38 @@ class FullTextSideTableTest {
         assertTrue("Doc" in listed(), listed())
         store.sql("DROP TABLE $side")
         assertTrue("Doc" !in listed(), listed())
+    }
+
+    @Test
+    fun `an index made again after its side table was dropped by hand holds every node of the label`() = store().use { store ->
+        store.run("CREATE (:Doc {id: 'a', body: 'alpha beta'}), (:Doc {id: 'b', body: 'gamma'})")
+        store.fullTextIndex("Doc", "body")
+        // The statistics row and the triggers outlive the side table; an ensure makes the index again, as it isn't listed.
+        store.sql("DROP TABLE ${side}_v"); store.sql("DROP TABLE $side")
+        store.fullTextIndex("Doc", "body")
+        assertIndexed(store, "the index was made again")
+    }
+
+    @Test
+    fun `a node of several labels, a label of quotes and backslashes, and two indexes of one label are each kept`() = store().use { store ->
+        val odd = "It's \\label"
+        store.run("CREATE (:Doc:`$odd` {id: 'a', body: 'alpha', title: 'one two'}), (:`$odd` {id: 'b', body: 'beta'})")
+        store.fullTextIndex("Doc", "body")
+        store.fullTextIndex(odd, "body")
+        store.fullTextIndex("Doc", "title")
+        fun assertAll(after: String) {
+            assertIndexed(store, after)
+            assertIndexed(store, after, odd, "body")
+            assertIndexed(store, after, "Doc", "title")
+        }
+        assertAll("the indexes were made")
+        store.run("MATCH (n:Doc {id: 'a'}) SET n.title = 'three', n.body = 'delta'")
+        assertAll("both indexed properties were set")
+        store.run("MATCH (n:`$odd` {id: 'b'}) SET n:Doc")
+        assertAll("a node of the odd label gained the other")
+        store.run("MATCH (n:`$odd` {id: 'a'}) REMOVE n:Doc")
+        assertAll("one of two labels was lost")
+        store.run("MATCH (n {id: 'b'}) DETACH DELETE n")
+        assertAll("the node of several labels was deleted")
     }
 }

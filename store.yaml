@@ -5023,7 +5023,7 @@ cases:
             END;
       sqlite:
         form: 3
-        digest: "b3496a2a3dd8ce40e2e71826074273281e47517d309ce3bc3dfea2e88f84b50c"
+        digest: "c991f5cef46adfbf08308b48308f7a980fe4e110c582182fdeedfad4df4d8381"
         create:
           - |-
               CREATE VIRTUAL TABLE IF NOT EXISTS drivine_t2_Doctitlebody_f4762232 USING fts5(w, tokenize = 'ascii', detail = full, content = '', contentless_delete = 1, prefix = '2 4 6')
@@ -5034,9 +5034,9 @@ cases:
           - |-
               CREATE TABLE IF NOT EXISTS drivine_t2_Doctitlebody_f4762232_q (nid INTEGER PRIMARY KEY)
           - |-
-              INSERT OR IGNORE INTO drivine_t2_Doctitlebody_f4762232_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_ft_stats WHERE object_name = 'drivine_t2_Doctitlebody_f4762232')
+              INSERT OR IGNORE INTO drivine_t2_Doctitlebody_f4762232_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_t2_Doctitlebody_f4762232 WHERE rowid = c.nid)
           - |-
-              INSERT INTO drivine_ft_stats (object_name, n, total_len) SELECT 'drivine_t2_Doctitlebody_f4762232', COUNT(*), COALESCE(SUM(length(COALESCE(COALESCE(c.props ->> '$."title".v', (CASE json_type(c.props, '$."title"') WHEN 'text' THEN c.props ->> '$."title"' WHEN 'null' THEN NULL ELSE c.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(c.props ->> '$."body".v', (CASE json_type(c.props, '$."body"') WHEN 'text' THEN c.props ->> '$."body"' WHEN 'null' THEN NULL ELSE c.props -> '$."body"' END)), ''))), 0) FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 ON CONFLICT (object_name) DO NOTHING
+              INSERT INTO drivine_ft_stats (object_name, n, total_len) SELECT 'drivine_t2_Doctitlebody_f4762232', COUNT(*), COALESCE(SUM(length(COALESCE(COALESCE(c.props ->> '$."title".v', (CASE json_type(c.props, '$."title"') WHEN 'text' THEN c.props ->> '$."title"' WHEN 'null' THEN NULL ELSE c.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(c.props ->> '$."body".v', (CASE json_type(c.props, '$."body"') WHEN 'text' THEN c.props ->> '$."body"' WHEN 'null' THEN NULL ELSE c.props -> '$."body"' END)), ''))), 0) FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 ON CONFLICT (object_name) DO UPDATE SET n = excluded.n, total_len = excluded.total_len
           - |-
               CREATE TRIGGER IF NOT EXISTS drivine_t2_Doctitlebody_f4762232_i AFTER INSERT ON drivine_node WHEN instr(new.labels, '"Doc"') > 0 BEGIN
                   INSERT OR IGNORE INTO drivine_t2_Doctitlebody_f4762232_q (nid) VALUES (new.nid);
@@ -5235,7 +5235,7 @@ cases:
             END;
       sqlite:
         form: 3
-        digest: "b3496a2a3dd8ce40e2e71826074273281e47517d309ce3bc3dfea2e88f84b50c"
+        digest: "c991f5cef46adfbf08308b48308f7a980fe4e110c582182fdeedfad4df4d8381"
         create:
           - |-
               CREATE VIRTUAL TABLE IF NOT EXISTS drivine_t2_Doctitlebody_f4762232 USING fts5(w, tokenize = 'ascii', detail = full, content = '', contentless_delete = 1, prefix = '2 4 6')
@@ -5246,9 +5246,9 @@ cases:
           - |-
               CREATE TABLE IF NOT EXISTS drivine_t2_Doctitlebody_f4762232_q (nid INTEGER PRIMARY KEY)
           - |-
-              INSERT OR IGNORE INTO drivine_t2_Doctitlebody_f4762232_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_ft_stats WHERE object_name = 'drivine_t2_Doctitlebody_f4762232')
+              INSERT OR IGNORE INTO drivine_t2_Doctitlebody_f4762232_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_t2_Doctitlebody_f4762232 WHERE rowid = c.nid)
           - |-
-              INSERT INTO drivine_ft_stats (object_name, n, total_len) SELECT 'drivine_t2_Doctitlebody_f4762232', COUNT(*), COALESCE(SUM(length(COALESCE(COALESCE(c.props ->> '$."title".v', (CASE json_type(c.props, '$."title"') WHEN 'text' THEN c.props ->> '$."title"' WHEN 'null' THEN NULL ELSE c.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(c.props ->> '$."body".v', (CASE json_type(c.props, '$."body"') WHEN 'text' THEN c.props ->> '$."body"' WHEN 'null' THEN NULL ELSE c.props -> '$."body"' END)), ''))), 0) FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 ON CONFLICT (object_name) DO NOTHING
+              INSERT INTO drivine_ft_stats (object_name, n, total_len) SELECT 'drivine_t2_Doctitlebody_f4762232', COUNT(*), COALESCE(SUM(length(COALESCE(COALESCE(c.props ->> '$."title".v', (CASE json_type(c.props, '$."title"') WHEN 'text' THEN c.props ->> '$."title"' WHEN 'null' THEN NULL ELSE c.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(c.props ->> '$."body".v', (CASE json_type(c.props, '$."body"') WHEN 'text' THEN c.props ->> '$."body"' WHEN 'null' THEN NULL ELSE c.props -> '$."body"' END)), ''))), 0) FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 ON CONFLICT (object_name) DO UPDATE SET n = excluded.n, total_len = excluded.total_len
           - |-
               CREATE TRIGGER IF NOT EXISTS drivine_t2_Doctitlebody_f4762232_i AFTER INSERT ON drivine_node WHEN instr(new.labels, '"Doc"') > 0 BEGIN
                   INSERT OR IGNORE INTO drivine_t2_Doctitlebody_f4762232_q (nid) VALUES (new.nid);
@@ -5450,7 +5450,7 @@ cases:
             END;
       sqlite:
         form: 3
-        digest: "e18d04f025a67f794f706eeffd955fc65b287156168ab01c48280f7f8c35d190"
+        digest: "003b9ac536e27afb6bbfe417449c3e864512027bd4602f1d6da382ba1b7a7123"
         create:
           - |-
               CREATE VIRTUAL TABLE IF NOT EXISTS drivine_t2_Doctitle_e86cfd70 USING fts5(w, tokenize = 'ascii', detail = full, content = '', contentless_delete = 1, prefix = '2 4 6')
@@ -5461,9 +5461,9 @@ cases:
           - |-
               CREATE TABLE IF NOT EXISTS drivine_t2_Doctitle_e86cfd70_q (nid INTEGER PRIMARY KEY)
           - |-
-              INSERT OR IGNORE INTO drivine_t2_Doctitle_e86cfd70_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_ft_stats WHERE object_name = 'drivine_t2_Doctitle_e86cfd70')
+              INSERT OR IGNORE INTO drivine_t2_Doctitle_e86cfd70_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_t2_Doctitle_e86cfd70 WHERE rowid = c.nid)
           - |-
-              INSERT INTO drivine_ft_stats (object_name, n, total_len) SELECT 'drivine_t2_Doctitle_e86cfd70', COUNT(*), COALESCE(SUM(length(COALESCE(COALESCE(c.props ->> '$."title".v', (CASE json_type(c.props, '$."title"') WHEN 'text' THEN c.props ->> '$."title"' WHEN 'null' THEN NULL ELSE c.props -> '$."title"' END)), ''))), 0) FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 ON CONFLICT (object_name) DO NOTHING
+              INSERT INTO drivine_ft_stats (object_name, n, total_len) SELECT 'drivine_t2_Doctitle_e86cfd70', COUNT(*), COALESCE(SUM(length(COALESCE(COALESCE(c.props ->> '$."title".v', (CASE json_type(c.props, '$."title"') WHEN 'text' THEN c.props ->> '$."title"' WHEN 'null' THEN NULL ELSE c.props -> '$."title"' END)), ''))), 0) FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 ON CONFLICT (object_name) DO UPDATE SET n = excluded.n, total_len = excluded.total_len
           - |-
               CREATE TRIGGER IF NOT EXISTS drivine_t2_Doctitle_e86cfd70_i AFTER INSERT ON drivine_node WHEN instr(new.labels, '"Doc"') > 0 BEGIN
                   INSERT OR IGNORE INTO drivine_t2_Doctitle_e86cfd70_q (nid) VALUES (new.nid);

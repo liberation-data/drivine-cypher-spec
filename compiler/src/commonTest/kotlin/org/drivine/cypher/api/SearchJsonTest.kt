@@ -133,9 +133,22 @@ class SearchJsonTest {
         )
         val made = sql("{\"fts5\": \"g_ft_1\"}")
         assertTrue(made.contains("g_ft_1 MATCH") && made.contains("g_ft_1_v") && made.contains("g_ft_stats"), made)
-        // None made: every node of the label scored, as before.
+        // What the library runs first: the table's catch-up of the nodes its queue names, and the test of whether it's behind.
+        val plan = CypherJson.readTree(made) as ObjectNode
+        assertEquals(
+            listOf("DELETE FROM g_ft_1 WHERE rowid IN (SELECT nid FROM g_ft_1_q)", "DELETE FROM g_ft_1_q"),
+            (TypedJson.value(plan["catchUp"]!!) as List<*>).let { listOf(it.first(), it.last()) },
+        )
+        assertTrue((TypedJson.value(plan["catchUp"]!!) as List<*>)[1].toString().contains("drivine_fts_words("), made)
+        assertEquals("SELECT EXISTS (SELECT 1 FROM g_ft_1_q)", TypedJson.value(plan["behind"]!!))
+        // None made: every node of the label scored, as before, with nothing to run first.
         assertEquals(sql("{}"), sql("{\"fts5\": null}"))
-        assertTrue(!sql("{}").contains("MATCH"))
+        assertTrue(!sql("{}").contains("MATCH") && !sql("{}").contains("catchUp") && !sql("{}").contains("behind"))
+        // A query the index doesn't count is scored without it, and needs no catch-up either.
+        val twice = CompileJson.compile(
+            "{\"store\": \"sqlite\", \"graph\": {\"name\": \"g\"}, \"search\": {\"labels\": [\"A\"], \"properties\": [\"t\"], \"query\": \"\\\"kiwi kiwi\\\"\", \"index\": {\"fts5\": \"g_ft_1\"}}}",
+        )
+        assertTrue(!twice.contains("MATCH") && !twice.contains("catchUp"), twice)
         assertTrue(sql("{\"fts5\": \"g; DROP TABLE g_node\"}").contains("refusal"))
     }
 

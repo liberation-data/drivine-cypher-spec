@@ -104,6 +104,13 @@ sealed interface SearchResult
  *   (`score >= threshold`), filters, projection and `LIMIT`.
  * @param parameters the values the statement binds, each named `_cy_ft<n>`.
  * @param warnings what the module warns of, for the library to log.
+ * @param catchUp on SQLite, where [sql] reads the index's FTS5 table ([SearchIndex.fts5]), the statements a library runs
+ *   before it, in the same transaction: they write into the table the nodes written since it was last caught up, which the
+ *   node table's triggers queue (liberation-data/drivine-cypher-spec#834). Empty elsewhere. They write: a library whose
+ *   connection can't, where [behind] finds the table behind, plans the search again with no FTS5 table, which reads no
+ *   part of the index but the record.
+ * @param behind with [catchUp], a `SELECT` of one row and column, 1 where the table is behind the nodes and [catchUp] has
+ *   something to write, else 0.
  */
 @DrivineInternalApi
 data class SearchPlan(
@@ -111,6 +118,8 @@ data class SearchPlan(
     val cypher: String?,
     val parameters: Map<String, Any?>,
     val warnings: List<String> = emptyList(),
+    val catchUp: List<String> = emptyList(),
+    val behind: String? = null,
 ) : SearchResult
 
 /**
@@ -123,8 +132,8 @@ data class CatalogLookup(val sql: String, val parameters: Map<String, Any?>)
 
 /**
  * Full-text search, as drivine4j writes it, for every library: the user's query read (`org.drivine.cypher.search.TextQuery`),
- * and the statement each store answers it with. Pure: the library runs [lookup], then the statement [plan] gives, and keeps
- * its own projection.
+ * and the statement each store answers it with. Pure: the library runs [lookup], then the statement [plan] gives (after its
+ * [SearchPlan.catchUp], on SQLite), and keeps its own projection.
  *
  * On the SQL stores, each node is scored by BM25 (`org.drivine.cypher.search.Bm25`) as Lucene, and so Neo4j, scores it,
  * unless Oracle has an Oracle Text index, which scores by its own measure. On Neo4j and Memgraph, the query is given to the
@@ -162,7 +171,16 @@ object FullTextSearch {
                 }
                 else -> sqlite(SqliteDdl(graph.name), request, query, scope)
             }
-            SearchPlan(sql = sql, cypher = null, parameters = scope.bindings())
+            val side = if (store == SearchStore.SQLITE) indexed(request, query) else null
+            SearchPlan(
+                sql = sql,
+                cypher = null,
+                parameters = scope.bindings(),
+                catchUp = side?.let {
+                    SqliteSql.fullTextCatchUp(SqliteDdl(graph.name).nodes, it, request.labels.first(), SqlStoreDdl.storedKeys(request.properties))
+                } ?: emptyList(),
+                behind = side?.let(SqliteSql::fullTextBehind),
+            )
         } catch (e: IllegalArgumentException) {
             Refusal(e.message ?: e.toString())
         }
@@ -326,10 +344,8 @@ object FullTextSearch {
             ln = { "${SqliteFunctions.MATH}('log', $it)" },
             real = { "CAST($it AS REAL)" },
         )
-        val side = request.index.fts5?.takeIf { it.isNotBlank() }
-        require(side == null || FTS5_TABLE.matches(side)) { "The full-text index's FTS5 table '$side' isn't a name Drivine makes." }
-        // A phrase that holds a word twice is counted in the text, which the index would only make slower.
-        if (side != null && Bm25.countsByIndex(query)) {
+        val side = indexed(request, query)
+        if (side != null) {
             if (request.labels.size == 1) {
                 val index = Bm25.Fts5Index(side, "${side}_v", ddl.fullTextStats)
                 return Bm25.rankedByIndex(ddl.nodes, labelled, text, len, query, index, scope::bound, dialect)
@@ -348,6 +364,17 @@ object FullTextSearch {
             query,
             dialect,
         )
+    }
+
+    /**
+     * The FTS5 table a SQLite search of [query] reads ([SearchIndex.fts5]), or null where it reads none: there is none, or
+     * the query holds a phrase that holds a word twice, which is counted in the text and which the index would only make
+     * slower, or more terms than [Bm25.MOST_INDEXED_TERMS] ([Bm25.countsByIndex]).
+     */
+    private fun indexed(request: SearchRequest, query: TextQuery): String? {
+        val side = request.index.fts5?.takeIf { it.isNotBlank() } ?: return null
+        require(FTS5_TABLE.matches(side)) { "The full-text index's FTS5 table '$side' isn't a name Drivine makes." }
+        return side.takeIf { Bm25.countsByIndex(query) }
     }
 
     /** The FTS5 tables Drivine makes: letters, digits and underscores, so one is written into a statement as it is. */

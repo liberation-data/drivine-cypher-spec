@@ -131,31 +131,21 @@ class Fts5ScoresGateTest {
     }
 
     @Test
-    fun `a node's words replaced or taken out of the index score as its text does`() {
+    fun `a node's words replaced or taken out of the index score as its text does, once the plan's catch-up has run`() {
         SqliteStore().use { store ->
             store.registerSearchFunctions()
             store.rows(spec["graph"].asText())
             val side = made(store, "g_ft_doc", "Doc", listOf("body"))
-            val keys = SqlStoreDdl.storedKeys(listOf("body"))
-            val joined = SqliteSql.joinedText("c", keys)
-            val labelled = SqliteSql.hasLabel("c", "Doc")
-            fun nid(id: String) = (store.select("SELECT c.nid FROM g_node c WHERE ${SqliteSql.searchedProperty("c", SqlStoreDdl.storedKeys(listOf("id")).single())} = '$id'").single()[0] as Number).toLong()
-            // As the index's upkeep is to keep it: a node's row taken out and written again, the label's figures written again.
-            fun refreshed(nid: Long) {
-                store.execute("DELETE FROM $side WHERE rowid = $nid")
-                store.execute("INSERT INTO $side (rowid, w) SELECT c.nid, drivine_fts_words($joined) FROM g_node c WHERE c.nid = $nid AND $labelled")
-                store.execute("DELETE FROM g_ft_stats")
-                store.execute("INSERT INTO g_ft_stats (object_name, n, total_len) SELECT '$side', COUNT(*), COALESCE(SUM(length($joined)), 0) FROM g_node c WHERE $labelled")
-            }
-            val graphs = nid("graphs")
-            val about = nid("about")
+            // The node table's triggers queue each write, and the statistics follow it; the plan's catch-up writes the words.
             store.rows("MATCH (d:Doc {id: 'graphs'}) SET d.body = 'kiwi kiwi soup'")
-            refreshed(graphs)
             store.rows("MATCH (d:Doc {id: 'about'}) DETACH DELETE d")
-            refreshed(about)
+            store.rows("CREATE (:Doc {id: 'new', body: 'graph soup'})")
+            val plan = FullTextSearch.plan(SearchStore.SQLITE, GraphOptions(SqliteStore.GRAPH), SearchRequest(listOf("Doc"), listOf("body"), "kiwi", SearchIndex(fts5 = side))) as SearchPlan
+            assertEquals(listOf(listOf("1")), store.sql(plan.behind!!), "the writes are queued")
             for (query in listOf("graph", "kiwi", "soup", "\"graph data\"", "data", "gra*", "kiwi -bird")) {
                 compareAlike(store, query, "Doc", listOf("body"), query, side)
             }
+            assertEquals(listOf(listOf("0")), store.sql(plan.behind!!), "the catch-up emptied the queue")
             assertTrue(found >= 5, "found $found")
         }
     }
@@ -233,6 +223,9 @@ class Fts5ScoresGateTest {
                         assertTrue(result.sql!!.contains("$side MATCH"), result.sql)
                         if (result.sql!!.contains("${side}_v")) byVocab++
                     }
+                    // As a library runs it: the plan's catch-up first, where it reads the index, in the search's transaction.
+                    assertEquals(index.fts5 != null && Bm25.countsByIndex(TextQuery.parse(query)), result.catchUp.isNotEmpty(), "the catch-up of $what")
+                    result.catchUp.forEach { store.execute(it) }
                     store.select("SELECT s.nid, s.score FROM (\n${result.sql}\n) s", result.parameters).associate { (it[0] as Number).toLong() to (it[1] as Number).toDouble() }
                 }
                 else -> error("unexpected $result")

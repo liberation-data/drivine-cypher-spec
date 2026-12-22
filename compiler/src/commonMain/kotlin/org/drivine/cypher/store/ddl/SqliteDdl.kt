@@ -201,7 +201,9 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * - Triggers on the node table that keep the queue and the statistics as a node is made, changed or deleted, of SQL
      *   alone, so a plain `sqlite3` still writes the store; its writes are queued, and caught up before the next search
      *   ([SqliteSql.fullTextCatchUp]).
-     * Every node of the label is queued and counted where the statistics row is not there yet, and the queue is caught up.
+     * Every node of the label the side table doesn't hold is queued, and the queue caught up, and the statistics are counted
+     * again: so an ensure that makes the index again over what an earlier one left, its side table dropped by hand or a
+     * trigger, leaves it whole, as one made anew.
      */
     private fun fullText(spec: FullTextIndexSpec, side: String): List<String> {
         val dirty = SqliteSql.fullTextQueue(side)
@@ -215,9 +217,9 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
             "CREATE TABLE IF NOT EXISTS $fullTextStats (object_name TEXT PRIMARY KEY, n INTEGER NOT NULL, total_len INTEGER NOT NULL)",
             "CREATE TABLE IF NOT EXISTS $dirty (nid INTEGER PRIMARY KEY)",
             "INSERT OR IGNORE INTO $dirty (nid) SELECT c.nid FROM $nodes c WHERE ${labelled("c")} " +
-                "AND NOT EXISTS (SELECT 1 FROM $fullTextStats WHERE object_name = ${literal(side)})",
+                "AND NOT EXISTS (SELECT 1 FROM $side WHERE rowid = c.nid)",
             "INSERT INTO $fullTextStats (object_name, n, total_len) SELECT ${literal(side)}, COUNT(*), COALESCE(SUM(${length("c")}), 0) " +
-                "FROM $nodes c WHERE ${labelled("c")} ON CONFLICT (object_name) DO NOTHING",
+                "FROM $nodes c WHERE ${labelled("c")} ON CONFLICT (object_name) DO UPDATE SET n = excluded.n, total_len = excluded.total_len",
             """
                 CREATE TRIGGER IF NOT EXISTS ${side}_i AFTER INSERT ON $nodes WHEN ${labelled("new")} BEGIN
                     INSERT OR IGNORE INTO $dirty (nid) VALUES (new.nid);

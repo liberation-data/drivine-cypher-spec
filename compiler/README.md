@@ -230,7 +230,12 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
      'instance' table, `<table>_v`, and the label's count of nodes and total length from `<graph>_ft_stats`, and a search of
      more labels finds its candidates by the table's `MATCH`; either way it scores as it would without the table, to the
      last bit (`Fts5ScoresGateTest`). A query with a phrase that holds a word twice is scored without it, as is one of
-     more than 499 terms, past SQLite's 500 `SELECT`s in one `UNION ALL`.
+     more than 499 terms, past SQLite's 500 `SELECT`s in one `UNION ALL`. Where `sql` reads the table, the plan's
+     `catchUp` holds the statements the library runs first, in the search's transaction: the node table's triggers, SQL
+     alone so that a plain `sqlite3` still writes the store, keep the label's count and length and queue each node written
+     (`<table>_q`), and `catchUp` writes the queued nodes' words into the table (`SqliteSql.fullTextCatchUp`). `catchUp`
+     writes, so a library whose connection can't runs the plan's `behind`, which gives 1 where the queue holds a node,
+     and where it does plans the search again with `fts5` null, which reads no part of the index.
    - On a graph engine, `cypher` is the search's head: the index's `CALL` given the query (as it is on Neo4j and Memgraph;
      on FalkorDB read as on a SQL store and given to RediSearch in its own syntax, `TextQuery.redisearch`), the hits that have every
      root label, the best of them, and each node and its score against the best, as `alias` and `scoreAlias` (`n` and
@@ -254,7 +259,8 @@ Over JSON it is the same entry, `CompileJson.compile` (`compile`, `drivine_compi
 `search` holds `labels` (or one `label`, not both), `properties`, `query`, `index` (`{"trigram": …}`, `{"oracleText": "<side table>" |
 null}`, `{"fts5": "<FTS5 table>" | null}` or `{"name": …}`, left out where there's none), and on a graph engine `topK`, and `filtered`, `alias` and
 `scoreAlias` where they aren't false, `n` and `_score`. `graph` is the SQL stores' alone. The answer is
-`{"sql": …, "parameters": {…}, "warnings": […]}`, with `cypher` in place of `sql` on a graph engine, or `{"refusal": …}`, or
+`{"sql": …, "parameters": {…}, "warnings": […]}`, with `cypher` in place of `sql` on a graph engine, and on SQLite
+`catchUp` and `behind` where `sql` reads the FTS5 table, or `{"refusal": …}`, or
 `{"error": …}` where the request is no request. A request with `searchIndex`, `{"label": …, "properties": […]}`, in place of
 `cypher` is given the lookup: `{"sql": …, "parameters": {…}}`, `sql` null on a store with no record of the index.
 

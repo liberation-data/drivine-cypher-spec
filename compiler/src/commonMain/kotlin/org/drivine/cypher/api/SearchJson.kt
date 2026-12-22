@@ -18,7 +18,8 @@ import org.drivine.cypher.json.ObjectNode
  * `search` is [SearchRequest]: `labels` (or one `label`, not both), `properties`, `query`, `index` (`{"trigram": …}` on Postgres,
  * `{"oracleText": "<side table>" | null}` on Oracle, `{"fts5": "<FTS5 table>" | null}` on SQLite, `{"name": …}` on Neo4j and Memgraph), and on a graph engine `topK`, and
  * `filtered`, `alias` and `scoreAlias` where they aren't false, `n` and `_score`. The answer is
- * `{"sql": …, "parameters": {…}, "warnings": […]}`, on a graph engine `cypher` in place of `sql`, or `{"refusal": …}`, or
+ * `{"sql": …, "parameters": {…}, "warnings": […]}`, on a graph engine `cypher` in place of `sql`, and on SQLite, where `sql`
+ * reads the FTS5 table, `catchUp` and `behind` ([SearchPlan.catchUp], [SearchPlan.behind]); or `{"refusal": …}`, or
  * `{"error": …}` where the request is no request.
  *
  * `searchIndex` is `{"label": …, "properties": […]}`, answered `{"sql": …, "parameters": {…}}`: on Postgres a row where the
@@ -51,6 +52,8 @@ internal object SearchJson {
                 if (result.sql != null) { append("{\"sql\":"); TypedJson.write(result.sql, this) } else { append("{\"cypher\":"); TypedJson.write(result.cypher, this) }
                 append(",\"parameters\":"); TypedJson.write(result.parameters, this, 2)
                 append(",\"warnings\":"); TypedJson.write(result.warnings, this)
+                if (result.catchUp.isNotEmpty()) { append(",\"catchUp\":"); TypedJson.write(result.catchUp, this) }
+                if (result.behind != null) { append(",\"behind\":"); TypedJson.write(result.behind, this) }
                 append('}')
             }.toString()
         }

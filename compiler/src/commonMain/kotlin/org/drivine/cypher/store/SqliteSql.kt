@@ -96,8 +96,8 @@ object SqliteSql {
     /**
      * The statements that bring the FTS5 side table [side] of a full-text index on [label]'s [keys] up to date with the nodes
      * its queue ([fullTextQueue]) names (drivine-cypher-spec#834): each queued node's row taken out of it, each that still holds
-     * the label written again of its words ([SqliteFunctions.FTS_WORDS]), and the queue emptied. Run before a search, and as
-     * the index is made: the triggers on the node table queue a node whose text may have changed, and can call no function a
+     * the label written again of its words ([SqliteFunctions.FTS_WORDS]), and the queue emptied. Run before a search (a
+     * SQLite search plan's `catchUp`, `org.drivine.cypher.api.SearchPlan`), and as the index is made: the triggers on the node table queue a node whose text may have changed, and can call no function a
      * library registers, so a store a plain `sqlite3` writes is caught up here. Safe to run again: a row is taken out before
      * it is written.
      */
