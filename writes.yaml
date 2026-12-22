@@ -130,6 +130,51 @@ cases:
       - cypher: "MATCH (t:CyWrite) RETURN count(t)"
         rows: [1]
 
+  - name: "Ranges and orders of a property of every kind"
+    description: "A property that holds numbers, texts, a truth value, a date, a list or nothing, compared with a number or a text and ordered by: a comparison keeps only values of the given one's kind, a number by its value (an integer beside a float, Long max before the float 2^63, as Neo4j orders them, though it finds them equal) and a text by code point, and the order is Cypher's. On SQLite a range over a node's property is read from its range index, and ordered by it where the condition fixes the property's kind (liberation-data/drivine-cypher-spec#917); each answer is the one a scan gives. Measured on Neo4j 2026.10.1."
+    steps:
+      - cypher: "CREATE (:CyRange {id: 'i1', k: 1}), (:CyRange {id: 'i2', k: 2}), (:CyRange {id: 'f15', k: 1.5}), (:CyRange {id: 'f2', k: 2.0}), (:CyRange {id: 'neg', k: -3}), (:CyRange {id: 'sa', k: 'a'}), (:CyRange {id: 'sB', k: 'B'}), (:CyRange {id: 'sb', k: 'b'}), (:CyRange {id: 'se', k: ''}), (:CyRange {id: 'emoji', k: $emoji}), (:CyRange {id: 'e000', k: $e000}), (:CyRange {id: 't', k: true}), (:CyRange {id: 'd', k: date('2024-01-01')}), (:CyRange {id: 'l', k: [1, 2]}), (:CyRange {id: 'none'}), (:CyRange {id: 'big', k: 9223372036854775807}), (:CyRange {id: 'bigf', k: 9223372036854775808.0})"
+        parameters: {emoji: "\U0001F600", e000: "\uE000"}
+        rows: []
+      - cypher: "MATCH (n:CyRange) WHERE n.k > $v RETURN n.id ORDER BY n.k, n.id"
+        parameters: {v: 1}
+        rows: ["f15", "f2", "i2", "big", "bigf"]
+      - note: "Long max is before the float 2^63, descending as ascending."
+        cypher: "MATCH (n:CyRange) WHERE n.k >= $v RETURN n.id ORDER BY n.k DESC, n.id"
+        parameters: {v: 1.5}
+        rows: ["bigf", "big", "f2", "i2", "f15"]
+      - cypher: "MATCH (n:CyRange) WHERE n.k < $v RETURN n.id ORDER BY n.k, n.id"
+        parameters: {v: 2}
+        rows: ["neg", "i1", "f15"]
+      - note: "A text by code point: a capital before a small letter. Ordered by its index on SQLite, and cut at the LIMIT."
+        cypher: "MATCH (n:CyRange) WHERE n.k > $v RETURN n.id ORDER BY n.k LIMIT 3"
+        parameters: {v: ""}
+        rows: ["sB", "sa", "sb"]
+      - cypher: "MATCH (n:CyRange) WHERE n.k <= $v RETURN n.id ORDER BY n.k"
+        parameters: {v: "b"}
+        rows: ["se", "sB", "sa", "sb"]
+      - note: "The given value on the left; U+1F600 after U+E000, by code point."
+        cypher: "MATCH (n:CyRange) WHERE $v < n.k RETURN n.id ORDER BY n.k DESC"
+        parameters: {v: "a"}
+        rows: ["emoji", "e000", "sb"]
+      - cypher: "MATCH (n:CyRange) WHERE n.k > 1 AND n.k < 3 RETURN n.id ORDER BY n.k, n.id"
+        rows: ["f15", "f2", "i2"]
+      - cypher: "MATCH (n:CyRange) WHERE n.k >= $v RETURN n.id ORDER BY n.id"
+        parameters: {v: 9223372036854775807}
+        rows: ["big", "bigf"]
+      - note: "Under NOT, a value of another kind is neither greater nor not: only the numbers not greater."
+        cypher: "MATCH (n:CyRange) WHERE NOT n.k > $v RETURN n.id ORDER BY n.id"
+        parameters: {v: 1}
+        rows: ["i1", "neg"]
+      - cypher: "MATCH (n:CyRange) WHERE n.k > $v RETURN n.id ORDER BY n.k DESC LIMIT 2"
+        parameters: {v: "B"}
+        rows: ["emoji", "e000"]
+      - cypher: "MATCH (n:CyRange) WHERE n.k > $v OR n.id = 'd' RETURN n.id ORDER BY n.id"
+        parameters: {v: 1.5}
+        rows: ["big", "bigf", "d", "f2", "i2"]
+      - cypher: "MATCH (n:CyRange) DETACH DELETE n"
+        rows: []
+
   - name: "Typical app round trip"
     description: "Rows from a parameter are merged, related, read back as a view, and detach deleted, as apps do."
     steps:

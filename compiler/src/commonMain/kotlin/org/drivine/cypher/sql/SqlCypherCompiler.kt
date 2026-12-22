@@ -1510,6 +1510,14 @@ abstract class SqlCypherCompiler(
      */
     protected open fun indexedRange(property: String, operator: String, value: String, given: Any): String? = null
 
+    /**
+     * What orders the [property], read as [propertyOf] gives it, as its index holds it, where a condition the row must pass
+     * has pinned its class to one ([indexedRange]): the terms, each never null there, that order it within that class as
+     * Cypher does and that the store reads in the index's order, so it stops at a `LIMIT`. Null where the store has none
+     * (liberation-data/drivine-cypher-spec#917).
+     */
+    protected open fun indexOrder(property: String): List<String>? = null
+
     /** The ordering [operator] as it reads with its sides swapped: `$v < n.p` is `n.p > $v`. */
     private fun flipped(operator: String): String = when (operator) { "<" -> ">"; ">" -> "<"; "<=" -> ">="; else -> "<=" }
 
@@ -3249,6 +3257,7 @@ abstract class SqlCypherCompiler(
                 guarded(select, tests)
             }
             select.where += sql
+            select.indexOrdered += compared.classed
             compared.anchors.filterTo(anchored, select::bindsNode)
             readByKey(select, compared.pairs)
             keyedById(select, compared)
@@ -6483,21 +6492,33 @@ abstract class SqlCypherCompiler(
             var sortsAnew = false
             // Whether a term the query after sorts by is carried here as the store keeps apart from that query ([sortsApart]).
             var sortsApart = false
+            // The terms an index orders ([indexOrder]), which are never null where its class is pinned: written with no NULLS
+            // clause, which SQLite reads no index's order for, as its index keeps a null first (liberation-data/drivine-cypher-spec#917).
+            val indexTerms = mutableSetOf<String>()
             fun carried(column: String, value: () -> Value, aggregates: Expression) {
                 val (carried, numbered, sorts) = aggregating(aggregates) { sortTerm(value()) }
                 if (sortsApart(carried)) sortsApart = true
                 selectList += "$carried AS $column"
+                // A stored property its condition pins to one class, where no rows are compared: ordered by what its index orders
+                // it by, carried beside it, alone, as a store reads no index's order for a term after it. Within the class that is
+                // Cypher's order, but for numbers Cypher finds equal, Long max and the float 2^63, whose order among themselves
+                // Cypher leaves open (liberation-data/drivine-cypher-spec#917).
+                // Only a node this part binds: an order term may name an item (`WITH p AS q ORDER BY q.name`), which its scope has not.
+                val indexed = (aggregates as? Expression.Property)?.takeIf { !compared && select.scope[(it.subject as? Expression.Variable)?.name] is Value.Node }
+                    ?.let { property -> comparable(json(expression(property, select.scope))).takeIf { it in select.indexOrdered } }
+                    ?.let(::indexOrder)?.mapIndexed { i, term -> "${column}i${i + 1}".also { selectList += "$term AS $it" } }
+                    ?.map { "$name.$it" }.orEmpty().also { indexTerms += it }
                 // The value's number keys (see numberKeys) carried beside it, each read once, where the value is read, where
                 // the store reads them so ([carriesNumberKeys]): read again of the column in the query after, a property read
                 // through its text would be read through it for each. Any other value's are read of its column there.
                 // Not where rows are compared: read of the value by its path beside a GROUP BY of its JSON, a key was no group's
                 // (ORA-00979); they are read of the column it is carried in, after.
                 if (!numbered || compared || !carriesNumberKeys(carried)) {
-                    sorted[column] = { at -> sorts(at, if (numbered) numberKeys(at) else emptyList()) }
+                    sorted[column] = { at -> indexed.ifEmpty { sorts(at, if (numbered) numberKeys(at) else emptyList()) } }
                     return
                 }
                 val keyColumns = numberKeys(carried).mapIndexed { k, key -> "${column}k${k + 1}".also { selectList += "$key AS $it" } }
-                sorted[column] = { at -> sorts(at, keyColumns.map { "$name.$it" }) }
+                sorted[column] = { at -> indexed.ifEmpty { sorts(at, keyColumns.map { "$name.$it" }) } }
             }
             // The keys each such item is grouped by after, read here where it is ([distinctKeys]), as columns of their own.
             if (byValue) {
@@ -6723,7 +6744,7 @@ abstract class SqlCypherCompiler(
                 add("FROM (\n${indent(kept)}\n) $name")
                 sortViews.forEach { add(crossJoin(it)) }
                 if (sorts.isNotEmpty()) {
-                    add("ORDER BY ${sorts.flatMap { (column, descending) -> sortedBy(column).map { (_, term) -> orderTerm(term, descending) } }.joinToString(", ")}")
+                    add("ORDER BY ${sorts.flatMap { (column, descending) -> sortedBy(column).map { (_, term) -> if (term in indexTerms) (if (descending) "$term DESC" else term) else orderTerm(term, descending) } }.joinToString(", ")}")
                 }
                 addAll(page(projection.skip?.let(::count), projection.limit?.let(::count)))
             }.joinToString("\n")
@@ -8065,6 +8086,9 @@ abstract class SqlCypherCompiler(
 
             /** Each key of [anchors] set equal to a value, and that value's SQL: see [keyedById]. */
             val values = mutableListOf<Pair<String, String>>()
+
+            /** Each stored property, as its SQL reads it, an [indexedRange] has pinned to one class: see [Select.indexOrdered]. */
+            val classed = mutableSetOf<String>()
         }
 
         /** The [ComparedKeys] of the condition being compiled. */
@@ -11441,8 +11465,10 @@ abstract class SqlCypherCompiler(
                         // the property's index answers stands beside it, as beside an equality (liberation-data/drivine-cypher-spec#917).
                         val indexed = if (!conjunct) null else {
                             fun rangeGiven(expression: Expression) = given(expression)?.takeIf { it is String || (it is Number && (it !is Double || it.isFinite())) }
-                            rangeGiven(binary.right)?.let { indexedRange(a, operator, b, it) }
-                                ?: rangeGiven(binary.left)?.let { indexedRange(b, flipped(operator), a, it) }
+                            // A node's property, which a range index may be over: a relationship's is over none.
+                            fun nodeProperty(expression: Expression) = scope[((expression as? Expression.Property)?.subject as? Expression.Variable)?.name] is Value.Node
+                            rangeGiven(binary.right)?.takeIf { nodeProperty(binary.left) }?.let { indexedRange(a, operator, b, it)?.also { comparedKeys.classed += a } }
+                                ?: rangeGiven(binary.left)?.takeIf { nodeProperty(binary.right) }?.let { indexedRange(b, flipped(operator), a, it)?.also { comparedKeys.classed += b } }
                         }
                         Value.Bool(if (indexed != null) "($indexed AND $compared)" else compared)
                     }
@@ -13662,6 +13688,14 @@ abstract class SqlCypherCompiler(
 
         /** The order its rows are read in, where it has one: each term, and whether it descends. */
         val order = mutableListOf<Pair<String, Boolean>>()
+
+        /**
+         * Each stored property, as its SQL reads it, a condition of its own [where] pins to one class ([indexedRange]), of a node
+         * every row it keeps has: so ordered, it is ordered by its index ([indexOrder]). An `OPTIONAL MATCH`'s condition is its
+         * lateral query's, which a row it finds nothing for passes with the property null: so none of this one's
+         * (liberation-data/drivine-cypher-spec#917).
+         */
+        val indexOrdered = mutableSetOf<String>()
 
         /** What an expression of this part sees: the variables bound around it, then its own. */
         val scope: Map<String, Value> get() = outer + bound
