@@ -244,10 +244,16 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
        the index at once where it can't have it: slower, not stalled;
      - it plans without the index where the catch-up fails in any way it can't write: a connection that can't write,
        `SQLITE_BUSY`, `SQLITE_LOCKED`, or a snapshot of the store that is no longer its latest (`SQLITE_BUSY_SNAPSHOT`);
-     - inside a caller's transaction, it runs `catchUp` and `sql` in a savepoint of their own, which it rolls back where
-       the catch-up fails, so that the caller's transaction goes on;
+     - with no transaction of the caller's, it runs `catchUp` and `sql` in one of their own; inside a caller's, in a
+       savepoint of their own, which it rolls back where the catch-up fails, so that the caller's transaction goes on,
+       and then runs the plan without the index, which only reads, in it;
      - a write made after `behind` gave 0 and before `sql` runs isn't found by that search, as no read finds what was
        written after it began; the next search finds it.
+
+     The catch-up calls `drivine_fts_words` (`HostFunctions.ftsWords`), host version 10. drivine4j registers the
+     module's `HostFunctions.all` itself, so it has it; drivine-python's SQLite loads the module's native extension, which
+     registers `HostFunctions.all`, so it has it too; Drivine for TypeScript registers each function by name on
+     `node:sqlite`, each a call of the module's `hostCall`, so it adds `drivine_fts_words` to its names.
 
      After a bulk load, run `ensure` or one search before serving: the first search catches the FTS5 table up with
      every node written since, at about 37 µs a node (about 40 s for a million).
