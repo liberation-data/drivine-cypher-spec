@@ -204,14 +204,15 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
 
 1. `lookup` gives the statement that finds what the graph's catalog records of the full-text index on the label's
    properties: on Postgres a row where its trigram index is made, on Oracle the side table of its Oracle Text index (the
-   row's `object_name`), and no row where none is made. It is null on the other stores.
+   row's `object_name`), on SQLite its FTS5 table (the row's `object_name` too, liberation-data/drivine-cypher-spec#834),
+   and no row where none is made. It is null on the graph engines.
    `label` is the one the index is on, and `properties` every property the index covers, in the order its declaration
    gives them, as the record holds them: not only one a caller named to choose the index. Choosing the index, and refusing a
    property no index covers, is the library's, as drivine4j's `FullTextIndexResolver` chooses it. The search's `labels` are
    the root's, that label first, and its `properties` the same list, in the same order: Postgres's trigram index, Oracle's
    side table and the derived index name are all over that order.
 2. The library gives what it found as the request's `SearchIndex`: `trigram` on Postgres, `oracleText` (the side table, or
-   null) on Oracle, and on Neo4j and Memgraph the index's `name` where it isn't `<label>_<properties joined by _>_fulltext` (a blank one is none).
+   null) on Oracle, `fts5` (the FTS5 table, or null) on SQLite, and on Neo4j and Memgraph the index's `name` where it isn't `<label>_<properties joined by _>_fulltext` (a blank one is none).
 3. `plan` gives a `SearchPlan`, or a `Refusal` of a query with no word to score (`A full-text query needs a word to look
    for: '-only' has none.`), or of a graph name the store can't take.
    - On a SQL store, `sql` is one `SELECT` of the ranked candidates, each node's row (`nid`, `labels`, `props`, `stamp`) and
@@ -224,7 +225,11 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
      `drivine_math`, and its expressions hold what the compiler's own don't (see the spec's README, *Regular
      expressions*): POSIX's `[[:alnum:]]`, read as Java's `\p{Alnum}` with Unicode's classes, `$` and a lookahead `(?=…)`,
      as drivine4j's `SqlitePatterns` reads them. `TextQueryCountTest` counts its terms so, by Java's expressions, on the JVM
-     alone.
+     alone. With an FTS5 table (`fts5`), which holds each node's words as `FullTextSearch.words` gives them (each library's
+     `drivine_fts_words`), a search of the index's label alone reads each word's counts from the table's `fts5vocab`
+     'instance' table, `<table>_v`, and the label's count of nodes and total length from `<graph>_ft_stats`, and a search of
+     more labels finds its candidates by the table's `MATCH`; either way it scores as it would without the table, to the
+     last bit (`Fts5ScoresGateTest`). A query with a phrase that holds a word twice is scored without it.
    - On a graph engine, `cypher` is the search's head: the index's `CALL` given the query (as it is on Neo4j and Memgraph;
      on FalkorDB read as on a SQL store and given to RediSearch in its own syntax, `TextQuery.redisearch`), the hits that have every
      root label, the best of them, and each node and its score against the best, as `alias` and `scoreAlias` (`n` and
@@ -246,7 +251,7 @@ Over JSON it is the same entry, `CompileJson.compile` (`compile`, `drivine_compi
 ```
 
 `search` holds `labels` (or one `label`, not both), `properties`, `query`, `index` (`{"trigram": …}`, `{"oracleText": "<side table>" |
-null}` or `{"name": …}`, left out where there's none), and on a graph engine `topK`, and `filtered`, `alias` and
+null}`, `{"fts5": "<FTS5 table>" | null}` or `{"name": …}`, left out where there's none), and on a graph engine `topK`, and `filtered`, `alias` and
 `scoreAlias` where they aren't false, `n` and `_score`. `graph` is the SQL stores' alone. The answer is
 `{"sql": …, "parameters": {…}, "warnings": […]}`, with `cypher` in place of `sql` on a graph engine, or `{"refusal": …}`, or
 `{"error": …}` where the request is no request. A request with `searchIndex`, `{"label": …, "properties": […]}`, in place of

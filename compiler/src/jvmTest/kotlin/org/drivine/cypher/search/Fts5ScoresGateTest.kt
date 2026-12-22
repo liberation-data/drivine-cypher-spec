@@ -68,9 +68,87 @@ class Fts5ScoresGateTest {
             for (query in listOf(
                 "\"graph graph\"", "\"graph graph graph\"", "\"a short a\"", "\"short a short\"", "\"graph data\" graph",
                 "\"a short\" walk -note", "+graph +data", "+\"graph data\" -soup", "gra* \"short note\"", "graph OR kiwi* AND bird",
-                "\"of sou*\"", "short -\"short walk\"",
+                "\"of sou*\"", "short -\"short walk\"", "graph -\"graph graph\"", "+\"a short\" -\"a short a\"", "data +gra*",
             )) compareAlike(store, query, "Doc", listOf("body"), query, side)
             assertTrue(found >= 10, "found $found")
+        }
+    }
+
+    @Test
+    fun `words that lower to several characters, marks and symbols, a node with no text, score alike`() {
+        SqliteStore().use { store ->
+            store.registerSearchFunctions()
+            store.rows(spec["graph"].asText())
+            store.rows(
+                "CREATE (:Doc {id: 'turkish', body: 'İstanbul İSTANBUL istanbul'}), (:Doc {id: 'strasse', body: 'STRASSE Straße straße'})," +
+                    " (:Doc {id: 'marks', body: 'école école bⓐb x² x2 ǅemal'}), (:Doc {id: 'emoji', body: 'a😀b 😀 𝐀𝐁 kiwi'})," +
+                    " (:Doc {id: 'empty'}), (:Doc {id: 'blank', body: ''})",
+            )
+            val side = made(store, "g_ft_doc", "Doc", listOf("body"))
+            for (query in listOf(
+                "İstanbul", "istanbul", "i̇stanbul", "İst*", "straße", "STRASSE", "stra*", "école", "école", "ecole", "b",
+                "bⓐb", "x", "x2", "ǅemal", "ǆemal", "a😀b", "𝐀𝐁", "\"𝐀𝐁 kiwi\"", "kiwi -😀", "+kiwi -bird", "-kiwi graph",
+            )) compareAlike(store, query, "Doc", listOf("body"), query, side)
+            assertTrue(found >= 12, "found $found")
+        }
+    }
+
+    @Test
+    fun `a node's words replaced or taken out of the index score as its text does`() {
+        SqliteStore().use { store ->
+            store.registerSearchFunctions()
+            store.rows(spec["graph"].asText())
+            val side = made(store, "g_ft_doc", "Doc", listOf("body"))
+            val keys = SqlStoreDdl.storedKeys(listOf("body"))
+            val joined = SqliteSql.joinedText("c", keys)
+            val labelled = SqliteSql.hasLabel("c", "Doc")
+            fun nid(id: String) = (store.select("SELECT c.nid FROM g_node c WHERE ${SqliteSql.searchedProperty("c", SqlStoreDdl.storedKeys(listOf("id")).single())} = '$id'").single()[0] as Number).toLong()
+            // As the index's upkeep is to keep it: a node's row taken out and written again, the label's figures written again.
+            fun refreshed(nid: Long) {
+                store.execute("DELETE FROM $side WHERE rowid = $nid")
+                store.execute("INSERT INTO $side (rowid, w) SELECT c.nid, drivine_fts_words($joined) FROM g_node c WHERE c.nid = $nid AND $labelled")
+                store.execute("DELETE FROM g_ft_stats")
+                store.execute("INSERT INTO g_ft_stats (object_name, n, total_len) SELECT '$side', COUNT(*), COALESCE(SUM(length($joined)), 0) FROM g_node c WHERE $labelled")
+            }
+            val graphs = nid("graphs")
+            val about = nid("about")
+            store.rows("MATCH (d:Doc {id: 'graphs'}) SET d.body = 'kiwi kiwi soup'")
+            refreshed(graphs)
+            store.rows("MATCH (d:Doc {id: 'about'}) DETACH DELETE d")
+            refreshed(about)
+            for (query in listOf("graph", "kiwi", "soup", "\"graph data\"", "data", "gra*", "kiwi -bird")) {
+                compareAlike(store, query, "Doc", listOf("body"), query, side)
+            }
+            assertTrue(found >= 5, "found $found")
+        }
+    }
+
+    @Test
+    fun `a search of more labels than the index's is narrowed by it and scores alike`() {
+        SqliteStore().use { store ->
+            store.registerSearchFunctions()
+            store.rows(spec["graph"].asText())
+            store.rows("CREATE (:Doc:Blog {id: 'b1', body: 'graph data graph'}), (:Doc:Blog {id: 'b2', body: 'kiwi soup'}), (:Doc:Blog {id: 'b3', body: 'a short note'})")
+            val side = made(store, "g_ft_doc", "Doc", listOf("body"))
+            for (query in listOf("graph", "graph data", "+graph -kiwi", "\"short note\"", "kiw*", "soup -kiwi", "\"graph graph\"")) {
+                val plan = FullTextSearch.plan(SearchStore.SQLITE, GraphOptions(SqliteStore.GRAPH), SearchRequest(listOf("Doc", "Blog"), listOf("body"), query, SearchIndex(fts5 = side)))
+                val sql = (plan as SearchPlan).sql!!
+                // Narrowed by the index's MATCH, never by its vocabulary, which counts the first label's nodes alone.
+                assertEquals(Bm25.countsByIndex(TextQuery.parse(query)), sql.contains("$side MATCH"), sql)
+                assertTrue(!sql.contains("${side}_v"), sql)
+                compareAlike(store, query, listOf("Doc", "Blog"), listOf("body"), query, side)
+            }
+            assertTrue(found >= 5, "found $found")
+        }
+    }
+
+    @Test
+    fun `a query with a phrase that holds a word twice is scored without the index, which is still checked`() {
+        for (query in listOf("\"graph graph\"", "kiwi \"a short a\"")) {
+            val plan = FullTextSearch.plan(SearchStore.SQLITE, GraphOptions(SqliteStore.GRAPH), SearchRequest(listOf("Doc"), listOf("body"), query, SearchIndex(fts5 = "g_ft_1")))
+            assertTrue(!(plan as SearchPlan).sql!!.contains("MATCH"), plan.sql)
+            val refused = FullTextSearch.plan(SearchStore.SQLITE, GraphOptions(SqliteStore.GRAPH), SearchRequest(listOf("Doc"), listOf("body"), query, SearchIndex(fts5 = "g; DROP TABLE g_node")))
+            assertTrue(refused is Refusal, "$refused")
         }
     }
 
@@ -105,9 +183,13 @@ class Fts5ScoresGateTest {
     }
 
     /** The search of [query] over [label]'s [properties], without the index and with [side]: the same nodes and scores. */
-    private fun compareAlike(store: SqliteStore, what: String, label: String, properties: List<String>, query: String, side: String) {
+    private fun compareAlike(store: SqliteStore, what: String, label: String, properties: List<String>, query: String, side: String) =
+        compareAlike(store, what, listOf(label), properties, query, side)
+
+    /** The search of [query] over the nodes of every one of [labels], without the index of the first and with it, [side]. */
+    private fun compareAlike(store: SqliteStore, what: String, labels: List<String>, properties: List<String>, query: String, side: String) {
         fun scores(index: SearchIndex): Map<Long, Double>? =
-            when (val result = FullTextSearch.plan(SearchStore.SQLITE, GraphOptions(SqliteStore.GRAPH), SearchRequest(listOf(label), properties, query, index))) {
+            when (val result = FullTextSearch.plan(SearchStore.SQLITE, GraphOptions(SqliteStore.GRAPH), SearchRequest(labels, properties, query, index))) {
                 is Refusal -> null
                 is SearchPlan -> {
                     // With the index, the nodes are found by it, never every node of the label read.

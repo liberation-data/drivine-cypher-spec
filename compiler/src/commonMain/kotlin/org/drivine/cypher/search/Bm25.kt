@@ -110,8 +110,9 @@ internal object Bm25 {
      * - a word's count in a node is the times the index holds its token for the node ([Fts5.token]), which is how often the
      *   word occurs in the text, and the nodes that hold it are the index's for the token: [ranked]'s, as the token is the word;
      * - a prefix term, which scores the same for each node that holds it, is held by the nodes the index finds for it;
-     * - a phrase is counted in the text as [ranked] counts it, but only in the nodes the index finds for it, and the nodes
-     *   that hold it are those;
+     * - a phrase of different words is counted from the index's positions ([phrase]), and the nodes that hold it are those
+     *   it is counted in; one that holds a word twice, which [countsByIndex] keeps a search from bringing here, is counted
+     *   in the text as [ranked] counts it, but only in the nodes the index finds for it, and the nodes that hold it are those;
      * - the label's count of nodes and their average length are [Fts5Index.stats]'s, which hold them as [ranked]'s plain
      *   reads of the label do.
      *
@@ -154,7 +155,7 @@ internal object Bm25 {
         }
         val stats = "FROM ${index.stats} WHERE object_name = ${bound(index.side)}"
         val figures = "SELECT (SELECT ${sql.real("n")} $stats) AS n, (SELECT ${sql.real("total_len")} / NULLIF(${sql.real("n")}, 0) $stats) AS avglen"
-        val counted = Query(
+        val joined = Query(
             (listOf(row("c"), "$len AS len", "f.n", "f.avglen") + counts + terms.map { "h.df${it + 1}" }).joinToString(", "),
             Joined(Derived(weighed.text(), "h"), "JOIN $nodes c ON c.nid = h.nid", "CROSS JOIN (\n    ${figures.under()}\n) f"),
             listOf("h.m > 0") + labelled,
@@ -166,7 +167,7 @@ internal object Bm25 {
                 score(listOf("w.tf${i + 1}" to "w.df${i + 1}"), "w.n", "w.len", "NULLIF(w.avglen, 0)", sql.ln)
             }
         }
-        val scored = Query("${row("w")}, ${sql.real(score)} AS score", Derived(counted.text(), "w"))
+        val scored = Query("${row("w")}, ${sql.real(score)} AS score", Derived(joined.text(), "w"))
         return Query("${row("b")}, b.score / MAX(b.score) OVER () AS score", Derived(scored.text(), "b"), listOf("b.score > 0")).text()
     }
 

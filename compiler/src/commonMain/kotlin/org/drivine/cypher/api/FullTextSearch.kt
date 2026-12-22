@@ -169,9 +169,10 @@ object FullTextSearch {
     }
 
     /**
-     * The statement that finds what [graph]'s catalog records of the full-text index on [label]'s [properties], on Postgres
-     * and Oracle; null on a store that keeps no such record. drivine4j's backends' `made`. [label] is the one the index is on,
-     * the first of the search's labels, and [properties] are the search's, in the same order: the record is found by them.
+     * The statement that finds what [graph]'s catalog records of the full-text index on [label]'s [properties], on Postgres,
+     * Oracle and SQLite (its FTS5 table, liberation-data/drivine-cypher-spec#834); null on a store that keeps no such
+     * record. drivine4j's backends' `made`. [label] is the one the index is on, the first of the search's labels, and
+     * [properties] are the search's, in the same order: the record is found by them.
      */
     fun lookup(store: SearchStore, graph: GraphOptions, label: String, properties: List<String>): CatalogLookup? {
         if (store != SearchStore.POSTGRES && store != SearchStore.ORACLE && store != SearchStore.SQLITE) return null
@@ -325,9 +326,9 @@ object FullTextSearch {
             real = { "CAST($it AS REAL)" },
         )
         val side = request.index.fts5?.takeIf { it.isNotBlank() }
+        require(side == null || FTS5_TABLE.matches(side)) { "The full-text index's FTS5 table '$side' isn't a name Drivine makes." }
         // A phrase that holds a word twice is counted in the text, which the index would only make slower.
         if (side != null && Bm25.countsByIndex(query)) {
-            require(FTS5_TABLE.matches(side)) { "The full-text index's FTS5 table '$side' isn't a name Drivine makes." }
             if (request.labels.size == 1) {
                 val index = Bm25.Fts5Index(side, "${side}_v", "${ddl.name}_ft_stats")
                 return Bm25.rankedByIndex(ddl.nodes, labelled, text, len, query, index, scope::bound, dialect)
