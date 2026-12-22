@@ -239,7 +239,17 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
      the search's transaction: a statement that writes takes SQLite's write lock even where it writes nothing, so a
      `catchUp` run before every search would make each one a writer. Where `catchUp` can't run, on a connection that
      can't write or where SQLite is busy, the library plans the search again with `fts5` null, which reads no part of the
-     index. After a bulk load, run `ensure` or one search before serving: the first search catches the FTS5 table up with
+     index. So that a library's search is alike in each library:
+     - it asks for the write lock without waiting for it (a busy timeout of 0 for the catch-up alone), and plans without
+       the index at once where it can't have it: slower, not stalled;
+     - it plans without the index where the catch-up fails in any way it can't write: a connection that can't write,
+       `SQLITE_BUSY`, `SQLITE_LOCKED`, or a snapshot of the store that is no longer its latest (`SQLITE_BUSY_SNAPSHOT`);
+     - inside a caller's transaction, it runs `catchUp` and `sql` in a savepoint of their own, which it rolls back where
+       the catch-up fails, so that the caller's transaction goes on;
+     - a write made after `behind` gave 0 and before `sql` runs isn't found by that search, as no read finds what was
+       written after it began; the next search finds it.
+
+     After a bulk load, run `ensure` or one search before serving: the first search catches the FTS5 table up with
      every node written since, at about 37 µs a node (about 40 s for a million).
    - On a graph engine, `cypher` is the search's head: the index's `CALL` given the query (as it is on Neo4j and Memgraph;
      on FalkorDB read as on a SQL store and given to RediSearch in its own syntax, `TextQuery.redisearch`), the hits that have every
