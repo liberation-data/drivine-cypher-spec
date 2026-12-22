@@ -82,12 +82,15 @@ class Fts5ScoresGateTest {
             store.rows(
                 "CREATE (:Doc {id: 'turkish', body: 'İstanbul İSTANBUL istanbul'}), (:Doc {id: 'strasse', body: 'STRASSE Straße straße'})," +
                     " (:Doc {id: 'marks', body: 'école école bⓐb x² x2 ǅemal'}), (:Doc {id: 'emoji', body: 'a😀b 😀 𝐀𝐁 kiwi'})," +
-                    " (:Doc {id: 'empty'}), (:Doc {id: 'blank', body: ''})",
+                    " (:Doc {id: 'empty'}), (:Doc {id: 'blank', body: ''})," +
+                    // A final Σ, which lowers to ς at a word's end and to σ within one, and Georgian Mtavruli (#916).
+                    " (:Doc {id: 'greek', body: 'ΟΔΟΣ ΣΑΣ Σ οδος ΑΣΑ'}), (:Doc {id: 'georgian', body: 'ᲐᲑᲒ აბგ'})",
             )
             val side = made(store, "g_ft_doc", "Doc", listOf("body"))
             for (query in listOf(
                 "İstanbul", "istanbul", "i̇stanbul", "İst*", "straße", "STRASSE", "stra*", "école", "école", "ecole", "b",
                 "bⓐb", "x", "x2", "ǅemal", "ǆemal", "a😀b", "𝐀𝐁", "\"𝐀𝐁 kiwi\"", "kiwi -😀", "+kiwi -bird", "-kiwi graph",
+                "ΟΔΟΣ", "οδος", "οδοσ", "ΣΑΣ", "σ", "ασα", "ΟΔΟ*", "ᲐᲑᲒ", "აბგ",
             )) compareAlike(store, query, "Doc", listOf("body"), query, side)
             assertTrue(found >= 12, "found $found")
         }

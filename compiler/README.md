@@ -265,7 +265,7 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
      search, and so does any failure that ends a caller's transaction, as the caller's snapshot is gone. The catch-up calls `drivine_fts_words` (`HostFunctions.ftsWords`), host version 10; host version 11 makes `drivine_lower` the module's too (`HostFunctions.lower`), so the search without the index lowers as the index's words are (liberation-data/drivine-cypher-spec#916). drivine4j registers the
      module's `HostFunctions.all` itself, so it has it; drivine-python's SQLite loads the module's native extension, which
      registers `HostFunctions.all`, so it has it too; Drivine for TypeScript registers each function by name on
-     `node:sqlite`, each a call of the module's `hostCall`, so it adds `drivine_fts_words` to its names.
+     `node:sqlite`, each a call of the module's `hostCall`, so it adds `drivine_fts_words` to its names, and `drivine_lower` in place of its own.
 
      After a bulk load, run `ensure` or one search before serving: the first search catches the FTS5 table up with
      every node written since, at about 37 µs a node (about 40 s for a million).
@@ -1084,7 +1084,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 The compiled SQL calls the host functions in the forms the spec's `host.yaml` pins, which change now and then
 (`drivine_temporal`'s `add_time` took a float of seconds before version 1; version 2 adds `drivine_temporal_arithmetic`;
 version 3 adds `drivine_temporal`'s `duration`, and fails a duration past a 64-bit integer's length in both, #498; version 4
-adds `drivine_value_key`, #315; version 5 adds `drivine_list_text`, #346; version 6 adds `drivine_to_float`, drivine4j#696; version 7 adds `drivine_to_integer`, #668; version 8 adds `drivine_percentile`, #741; version 9 fails `drivine_add` of two integers past a long's range, #822).
+adds `drivine_value_key`, #315; version 5 adds `drivine_list_text`, #346; version 6 adds `drivine_to_float`, drivine4j#696; version 7 adds `drivine_to_integer`, #668; version 8 adds `drivine_percentile`, #741; version 9 fails `drivine_add` of two integers past a long's range, #822; version 10 adds `drivine_fts_words`, #834; version 11 makes `drivine_lower` the module's, #916).
 `SqliteFunctions.HOST_VERSION` is the version of the forms the compiler's SQL calls, bumped with each change to them, in the same change as their `host.yaml` steps;
 `drivine_host_version()` gives the version of the functions registered. A host that registers the functions itself
 (drivine4j on xerial, the TypeScript and Python libraries) checks the two agree once on each connection, right after
