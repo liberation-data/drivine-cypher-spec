@@ -2326,7 +2326,8 @@ abstract class SqlCypherCompiler(
 
     /**
      * Whether the JSON number [json] is NaN, as the store holds one: null where it can be none, as the statement is given or works
-     * out none and the store holds none. A duration made of a map with a field that is NaN is `PT0S`, as Neo4j makes it (#534).
+     * out none and the store holds none. A duration made of a map with a field that is NaN fails, as past its range, as Neo4j
+     * 2026.11.0 fails it (#899; 2026.10.1 made `PT0S`, #534).
      */
     protected open fun nanOf(json: String): String? = null
 
@@ -10576,8 +10577,9 @@ abstract class SqlCypherCompiler(
         /**
          * The duration text [function] makes of the map [written], its fields' values [fields], as Neo4j makes one (#534): a field
          * that is null is left out, and one that is no number fails, the first written; then where every field is null it fails,
-         * as there is no field ("missing temporal unit"); then a field that is NaN makes `PT0S`, and an infinity fails, as past the
-         * duration's range. A field written is tested as the statement compiles, and one read as it runs, as it runs.
+         * as there is no field ("missing temporal unit"); then a field that is NaN fails, and then one that is an infinity, as
+         * past the duration's range, as Neo4j 2026.11.0 fails each, where 2026.10.1 made `PT0S` of NaN (#899). A field written
+         * is tested as the statement compiles, and one read as it runs, as it runs.
          */
         private fun durationOfMap(function: Expression.Function, written: Expression.MapLiteral, fields: Map<String, Value>): String {
             val name = function.name
@@ -10606,7 +10608,7 @@ abstract class SqlCypherCompiler(
                 }
                 val none = if (given.isNotEmpty()) "" else
                     "WHEN ${xs.joinToString(" AND ") { isJsonNull(it) }} THEN ${textFailing(TEMPORAL_FIELD, "$name() takes a field that isn't null", xs.first())} "
-                val nan = open.mapNotNull { nanOf(it.second) }.takeIf { it.isNotEmpty() }?.let { "WHEN ${it.joinToString(" OR ")} THEN 'PT0S' " }.orEmpty()
+                val nan = open.mapNotNull { (key, x) -> nanOf(x)?.let { "WHEN $it THEN ${textFailing(Temporals.PAST_LONG, "$name() of NaN for $key", x)} " } }.joinToString("")
                 val infinite = open.mapNotNull { (key, x) -> infiniteOf(x)?.let { "WHEN $it THEN ${textFailing(Temporals.PAST_LONG, "$name() of an infinity, or a float past its range, for $key", x)} " } }.joinToString("")
                 val tests = "$kinds$none$nan$infinite"
                 if (tests.isEmpty()) temporals.duration(numbers) else "CASE ${tests}ELSE ${temporals.duration(numbers)} END"

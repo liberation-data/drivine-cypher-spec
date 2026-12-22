@@ -119,7 +119,7 @@ cases:
         rows: ["PT-2562047786734191H-36M-29.572612096S"]
 
   - name: "A temporal value of a map with a field that is null or of another kind"
-    description: "A duration made of a map leaves out a field that is null, and fails where every field is null; a date, a time or a moment takes a field that is null as its least, the year 0, the first month or day, and no time. A field that is no number fails, and so does a date's or a time's that is a float, NaN and the infinities among them. A duration's field that is NaN makes PT0S, and one that is an infinity fails as past its range. Each fails as Neo4j fails it, the first field written that is of another kind named, before a field that is null, NaN or an infinity counts. The SQL stores gave null for each (#534). Neo4j 2026.10.1's answers, recorded with cypher-shell; a map the statement writes is refused as it compiles (refusals.yaml). Memgraph and FalkorDB aren't pinned."
+    description: "A duration made of a map leaves out a field that is null, and fails where every field is null; a date, a time or a moment takes a field that is null as its least, the year 0, the first month or day, and no time. A field that is no number fails, and so does a date's or a time's that is a float, NaN and the infinities among them. A duration's field that is NaN or an infinity fails as past its range: Neo4j 2026.11.0 fails NaN as it fails an infinity, where 2026.10.1 made PT0S (#899). Each fails as Neo4j fails it, the first field written that is of another kind named, before a field that is null, NaN or an infinity counts. The SQL stores gave null for each (#534). Neo4j 2026.11.0's answers, recorded with cypher-shell; a map the statement writes is refused as it compiles (refusals.yaml). Memgraph and FalkorDB aren't pinned."
     steps:
       - note: "A duration's field that is null is left out, written, worked out or an item."
         only: [neo4j, sql]
@@ -163,15 +163,21 @@ cases:
       - only: [neo4j, sql]
         cypher: "UNWIND [1, '1'] AS d RETURN toString(duration({days: d}))"
         error: true
-      - note: "A field of another kind fails before one that is NaN makes PT0S."
+      - note: "A field of another kind fails before one that is NaN fails (#899)."
         only: [neo4j, sql]
         cypher: "WITH 0.0 / 0.0 AS n, true AS b RETURN duration({days: n, hours: b})"
         error: true
-      - note: "A field that is NaN makes PT0S, beside any other, an infinity among them."
+      - note: "A field that is NaN, alone or beside another: Neo4j 2026.11.0's 22015, an overflow, Value was NaN, as for an infinity; 2026.10.1 made PT0S (#899)."
         only: [neo4j, sql]
-        cypher: "WITH 0.0 / 0.0 AS n, 1.0 / 0.0 AS i RETURN [toString(duration({days: n})), toString(duration({days: n, hours: 1})), toString(duration({years: n, days: 1})), toString(duration({seconds: n})), toString(duration({nanoseconds: n})), toString(duration({days: n, hours: null})), toString(duration({days: n, hours: i})), duration({days: n}).days]"
-        rows: [["PT0S", "PT0S", "PT0S", "PT0S", "PT0S", "PT0S", "PT0S", 0]]
-      - note: "A field that is an infinity, or a float past a 64-bit integer's seconds: Neo4j's 22N28, an overflow."
+        cypher: "WITH 0.0 / 0.0 AS n RETURN duration({seconds: n})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH 0.0 / 0.0 AS n RETURN duration({days: 1, hours: n})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN duration({days: 0.0 / 0.0})"
+        error: true
+      - note: "A field that is an infinity, or a float past a 64-bit integer's seconds: an overflow, as NaN is (Neo4j 2026.11.0's 22015, will cause overflow; 2026.10.1's 22N28)."
         only: [neo4j, sql]
         cypher: "WITH 1.0 / 0.0 AS d RETURN duration({days: d})"
         error: true

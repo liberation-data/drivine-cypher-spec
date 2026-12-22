@@ -14,8 +14,9 @@ import kotlin.test.assertTrue
  * drivine-cypher-spec#534: a temporal value made of a map with a field that is null or of another kind than a number gave null
  * on every SQL store. As Neo4j 2026.10.1 makes it: a duration leaves a field that is null out, and fails where every field is
  * null; a date or a time takes one as its least; a field that is no number fails, as does a date's or a time's float; a
- * duration's NaN makes `PT0S` and its infinity fails. Each answer here is Neo4j's, recorded with cypher-shell on neo4j:2026.10.1,
- * run on SQLite in memory; Postgres's and Oracle's SQL is checked for the same tests.
+ * duration's NaN and its infinity fail, NaN as Neo4j 2026.11.0 fails it, where 2026.10.1 made `PT0S` (#899). Each answer here
+ * is Neo4j's, recorded with cypher-shell on neo4j:2026.10.1 and 2026.11.0, run on SQLite in memory; Postgres's and Oracle's
+ * SQL is checked for the same tests.
  */
 class TemporalMapFieldsTest {
 
@@ -73,19 +74,21 @@ class TemporalMapFieldsTest {
     }
 
     @Test
-    fun `a duration's field that is NaN makes PT0S and one that is an infinity fails`() {
+    fun `a duration's field that is NaN or an infinity fails`() {
         val differ = differ(listOf(
-            "WITH 0.0 / 0.0 AS d RETURN toString(duration({days: d}))" to "PT0S",
-            "WITH 0.0 / 0.0 AS d RETURN toString(duration({days: d, hours: 1}))" to "PT0S",
-            "WITH 0.0 / 0.0 AS d RETURN toString(duration({years: d, days: 1}))" to "PT0S",
-            "WITH 0.0 / 0.0 AS d, null AS n RETURN toString(duration({days: d, hours: n}))" to "PT0S",
-            "WITH 0.0 / 0.0 AS n, 1.0 / 0.0 AS i RETURN toString(duration({days: n, hours: i}))" to "PT0S",
-            "WITH 0.0 / 0.0 AS d RETURN duration({days: d}).days" to "0",
+            "WITH 0.0 / 0.0 AS d RETURN duration({days: d})" to "$FAILS${Temporals.PAST_LONG} duration() of NaN for days",
+            "WITH 0.0 / 0.0 AS d RETURN duration({seconds: d})" to "$FAILS${Temporals.PAST_LONG} duration() of NaN for seconds",
+            "WITH 0.0 / 0.0 AS d RETURN duration({days: 1, hours: d})" to "$FAILS${Temporals.PAST_LONG} duration() of NaN for hours",
+            "WITH 0.0 / 0.0 AS d RETURN duration({years: d, days: 1})" to "$FAILS${Temporals.PAST_LONG} duration() of NaN for years",
+            "RETURN duration({days: 0.0 / 0.0})" to "$FAILS${Temporals.PAST_LONG} duration() of NaN for days",
+            "WITH 0.0 / 0.0 AS d, null AS n RETURN duration({days: d, hours: n})" to "$FAILS${Temporals.PAST_LONG} duration() of NaN for days",
+            "WITH 0.0 / 0.0 AS n, 1.0 / 0.0 AS i RETURN duration({days: n, hours: i})" to "$FAILS${Temporals.PAST_LONG} duration() of NaN for days",
+            "WITH 0.0 / 0.0 AS d RETURN duration({days: d}).days" to "$FAILS${Temporals.PAST_LONG}",
             "WITH 1.0 / 0.0 AS d RETURN duration({days: d})" to "$FAILS${Temporals.PAST_LONG}",
             "WITH -1.0 / 0.0 AS d RETURN duration({seconds: d})" to "$FAILS${Temporals.PAST_LONG}",
             "WITH 1.0 / 0.0 AS i RETURN duration({days: 1, hours: i})" to "$FAILS${Temporals.PAST_LONG}",
             "WITH 1e300 AS d RETURN duration({days: d})" to "$FAILS${Temporals.PAST_LONG}",
-            "RETURN toString(duration({days: \$nan}))" to "PT0S",
+            "RETURN duration({days: \$nan})" to "$FAILS${Temporals.PAST_LONG} duration() of NaN for days",
             "RETURN duration({days: \$inf})" to "$FAILS${Temporals.PAST_LONG}",
         ), mapOf("nan" to Double.NaN, "inf" to Double.POSITIVE_INFINITY))
         assertTrue(differ.isEmpty(), differ.joinToString("\n"))
@@ -175,9 +178,11 @@ class TemporalMapFieldsTest {
         // NaN, then an infinity, tested as each store holds it: Postgres's numbers past any double's, Oracle's binary doubles.
         val postgres = PostgresCypherCompiler("g").compile("WITH 0.0 / 0.0 AS d RETURN duration({days: d})").sql
         assertContains(postgres, "2e309")
+        assertContains(postgres, "of NaN for days")
         assertContains(postgres, "of an infinity, or a float past its range, for days")
         val oracle = OracleCypherCompiler("g").compile("WITH 0.0 / 0.0 AS d RETURN duration({days: d})").sql
         assertContains(oracle, "IS NAN")
+        assertContains(oracle, "of NaN for days")
         assertContains(oracle, "IS INFINITE")
         // Oracle reads a float past 1e126 as no NUMBER, so a float past any duration's range is told apart.
         assertContains(oracle, ">= 1e28")
