@@ -12868,14 +12868,19 @@ abstract class SqlCypherCompiler(
                     // Its body is the SQL below of two tags of kinds left open ([betweenOfTags]), which reads either side as the
                     // kind its tag names, as a side whose kind the statement knows is.
                     // Neo4j counts no days nor months between two times of day: it fails them (22N11), where it counts their seconds
-                    // (drivine-cypher-spec#877). Refused where the statement knows both kinds, else failed as the row reaches it: around
+                    // (drivine-cypher-spec#877), as the row reaches the call, whether the statement knows both kinds or not: around
                     // the duration's text, before it is tagged, so each reading of the tag is of it, or around the store's function's.
                     val times = Temporals.TIMES
                     val timesFailed: ((String, Boolean) -> String)? = if (unit != "months" && unit != "days") null else {
                         val message = "${function.name}() counts no $unit between two times of day, as Neo4j counts none:"
                         val known = listOf(from, to).map { it.temporal }
-                        if (known.all { it in times }) throw CompilerException(message.removeSuffix(":") + ".")
-                        if (known.any { it != null && it !in times }) null
+                        // Both known as times of day: failed where the row reaches the call, not refused as the statement compiles, as Neo4j
+                        // answers a statement that never reaches it (no row, a CASE not taken, an empty list).
+                        if (known.all { it in times }) { _, json ->
+                            val kind = "'${known.first()!!.function}'"
+                            if (json) failed(failureOf(message, kind, comparable(inFlight(from)))) else "CAST(${textFailure(message, kind)} AS ${temporalSql.textType})"
+                        }
+                        else if (known.any { it != null && it !in times }) null
                         else { value, json ->
                             val open = listOf(from, to).filter { it.temporal == null }.map { comparable(inFlight(it)) }
                             shared(*open.toTypedArray()) { sides ->

@@ -413,7 +413,7 @@ cases:
             mixedHours: 12
 
   - name: "Days or months between two times of day read from the store"
-    description: "duration.inDays() and duration.inMonths() of two times of day read from the store fail as the row reaches them, as Neo4j fails them (22N11), and as two the statement writes are refused (refusals.yaml); each SQL store gave PT0S (#877). Beside a value with a date, or as inSeconds or between, they are counted as before."
+    description: "duration.inDays() and duration.inMonths() of two times of day fail as the row reaches the call, as Neo4j fails them (22N11: Unsupported unit), whether the statement writes them or reads them from the store; each SQL store gave PT0S (#877). As in Neo4j, a statement that never reaches the call answers: no row, a CASE not taken, an empty list. Beside a value with a date, or as inSeconds or between, they are counted as before."
     steps:
       - cypher: "CREATE (:CyTemporal {id: 'a', t: time('10:00:00+01:00'), l: localtime('23:59:59'), d: date('2024-03-15'), at: datetime('2024-03-15T10:00:00Z')})"
       - cypher: "MATCH (n:CyTemporal) RETURN duration.inDays(n.t, n.l)"
@@ -424,6 +424,25 @@ cases:
         error: true
       - cypher: "MATCH (n:CyTemporal) RETURN [toString(duration.inDays(n.t, n.at)), toString(duration.inMonths(n.d, n.l)), toString(duration.inSeconds(n.t, n.l)), toString(duration.between(n.t, n.l))]"
         rows: [["PT0S", "PT0S", "PT13H59M59S", "PT13H59M59S"]]
+      - cypher: "RETURN duration.inDays(time('10:00:00+01:00'), localtime('23:59:59'))"
+        error: true
+      - cypher: "RETURN duration.inMonths(localtime('10:00'), localtime('11:00'))"
+        error: true
+      - cypher: "RETURN duration.inDays(time('10:00Z'), time('11:00+02:00'))"
+        error: true
+      - cypher: "WITH time('10:00Z') AS a, localtime('11:00') AS b RETURN duration.inMonths(a, b)"
+        error: true
+      - note: "Never reached: no row, a CASE not taken, no row unwound, an empty list, no row matched."
+        cypher: "MATCH (n:CyNone) RETURN duration.inDays(time('10:00Z'), localtime('11:00'))"
+        rows: []
+      - cypher: "RETURN CASE WHEN 1 = 2 THEN toString(duration.inDays(time('10:00Z'), localtime('11:00'))) ELSE 'none' END"
+        rows: ["none"]
+      - cypher: "UNWIND [] AS x RETURN duration.inDays(time('10:00Z'), localtime('11:00'))"
+        rows: []
+      - cypher: "RETURN [x IN [] | duration.inDays(time('10:00Z'), localtime('11:00'))]"
+        rows: [[]]
+      - cypher: "MATCH (n:CyTemporal) WHERE n.id = 'z' RETURN duration.inDays(n.t, n.l)"
+        rows: []
 
   - name: "Months to an earlier time of day at a month's end"
     description: "Where the end is at an earlier time of day than the start, the months are counted to the day before it, as java.time's LocalDateTime.until and Neo4j count them. So from the 31st at 23:00 to the 1st of the month after next at 01:00 is no whole month, as the day before is a shorter month's last day. Backward alike, to a month's last day at a later time of day (#897). Postgres and Oracle counted a month."

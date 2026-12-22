@@ -10,9 +10,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * `duration.inDays` and `duration.inMonths` of two times of day fail, as Neo4j fails them (drivine-cypher-spec#877): the
- * spec's steps of two read from the store, on SQLite in memory, each failing as the row reaches it. Two the statement writes
- * are refused as it compiles (refusals.yaml).
+ * `duration.inDays` and `duration.inMonths` of two times of day fail as the row reaches the call, as Neo4j fails them
+ * (drivine-cypher-spec#877), written or read from the store: the spec's steps on SQLite in memory, a statement that never
+ * reaches the call answering, as in Neo4j.
  */
 class TimesOfDayUnitsTest {
     private val case = CypherSpec.load("temporal.yaml").cases.single { it.name == "Days or months between two times of day read from the store" }
@@ -30,7 +30,7 @@ class TimesOfDayUnitsTest {
                 false
             }
         }
-        assertEquals(3, failed)
+        assertEquals(7, failed)
     }
 
     @Test
