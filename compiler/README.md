@@ -1342,10 +1342,10 @@ IDE fetches and no build runs, aren't checked. Kotlin/Native's own dependencies,
 sees, are pinned for the release apart (see [Releasing](#releasing)).
 
 Gradle fetches them (`settings.gradle.kts`) from Google's mirror of Maven Central first, as Maven Central refuses a CI
-runner now and then with 429 Too Many Requests, and Gradle fails a fetch at the first repository that errors; then from
-the Gradle Plugin Portal, and Maven Central itself, for what the mirror doesn't hold yet. A plugin's marker
-(`<id>.gradle.plugin`) is always the Portal's: Maven Central's marker POMs are other bytes than the Portal's, which the
-file pins. The mirror is a copy of Maven Central, byte for byte, so its files have Maven Central's checksums.
+runner now and then with 429 Too Many Requests, and Gradle fails a fetch at the first repository that errors. A plugin
+then comes from the Gradle Plugin Portal and, for what neither holds, Maven Central itself; a dependency, from Maven
+Central itself when the mirror doesn't hold it yet. A plugin's marker (`<id>.gradle.plugin`) is always the Portal's:
+Maven Central's marker POMs are other bytes than the Portal's, which the file pins. The mirror is a copy of Maven Central, byte for byte, so its files have Maven Central's checksums.
 
 A change that adds, removes or moves a dependency or a plugin (a bump of Kotlin, antlr-kotlin, nmcp, kotlinx, Jackson,
 JUnit, the Node version) updates the file in the same pull request, or every build stops at the first dependency it
@@ -1705,9 +1705,9 @@ into step 2 could change what it builds whatever it then checked. So:
   so an entry it made unpacks with no warning, and a warning at `unpack` means the entry isn't one `stage` made. It
   leaves out, each time, the POMs Gradle downloads but doesn't record in `gradle/verification-metadata.xml`, of modules
   published with Gradle's module metadata (some 80 of them), so step 2 fetches those each release: small files, from
-  Google's mirror of Maven Central and the Gradle Plugin Portal. `stage` fails where a file it keeps has a name `unpack` would refuse, or
-  where it holds more entries or bytes than `unpack` takes, so such an entry fails this job, not every release, quietly, with only a warning. GitHub drops an entry no run has read for
-  7 days, so the first tag after a quiet week fetches everything; to keep it warm before a tag, run workflow_dispatch of
+  Google's mirror of Maven Central and the Gradle Plugin Portal. `stage` fails where a file it keeps has a name
+  `unpack` would refuse, or where it holds more entries or bytes than `unpack` takes, so such an entry fails this job,
+  not every release, quietly, with only a warning. GitHub drops an entry no run has read for 7 days, so the first tag after a quiet week fetches everything; to keep it warm before a tag, run workflow_dispatch of
   `Compiler release` on `main` (a dry run), whose `dependencies` job restores it (`Compiler`'s own job only looks it
   up, which may not count as a read). An entry is about 1.2 GB, of the repository's 10 GB of Actions cache: a change of
   a pin makes two (its pull request's and `main`'s), and GitHub drops the least recently used caches beyond that, the
@@ -1751,9 +1751,9 @@ it still can't, step 2 fails, before the reviewer is asked, and is re-run. What 
 `dependencies` job's own runner, which holds nothing step 2 needs but the upload: it could upload an artifact of a name
 step 2 then can't use (`compiler-maven-central-<version>` or `compiler-npm-<version>`), which fails step 2's own upload,
 and so the run, as any of the gate's jobs could too; `publish` signs only the
-bundle whose SHA-256 is step 2's own output. What is still fetched: Gradle asks Google's mirror of Maven Central and the
-Gradle Plugin Portal for each dependency's POM, module and `.sha1`, small files, before it takes a file it already has, and fetches
-the POMs `stage` leaves out. binaryen's
+bundle whose SHA-256 is step 2's own output. What is still fetched: Gradle asks Google's mirror of Maven Central and
+the Gradle Plugin Portal for each dependency's POM, module and `.sha1`, small files, before it takes a file it already
+has, and fetches the POMs `stage` leaves out. binaryen's
 GitHub releases publish no `.sha1` it could ask for, so step 2 takes binaryen from a directory laid out as those
 releases are, which `unpack` fills from the entry's copy, once checked (`-Pcompiler.binaryenMirror`, in
 `build.gradle.kts`), and only this runner's: Gradle would fail where the directory holds the version but not this
