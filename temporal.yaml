@@ -448,15 +448,15 @@ cases:
         rows: [[null, null, null]]
 
   - name: "Months beside a time of day and a null"
-    description: "duration.inMonths() of a time of day beside a null is null, as a temporal function of a null argument is, in either order and of either kind of time of day, written or read from the store. Oracle gave PT0S, and SQLite too of a null a CASE gives (#903). Beside a value with a date, a time of day still gives PT0S."
+    description: "duration.inMonths() of a time of day beside a null is null, as a temporal function of a null argument is, in either order and of either kind of time of day, written or read from the store, or of a kind the statement knows beside one read. Oracle gave PT0S, and SQLite too of a null a CASE gives (#903). Beside a value with a date, a time of day still gives PT0S."
     steps:
       - cypher: "RETURN [duration.inMonths(null, localtime('10:00')), duration.inMonths(localtime('10:00'), null), duration.inMonths(null, time('10:00Z')), duration.inMonths(time('10:00Z'), null)]"
         rows: [[null, null, null, null]]
       - cypher: "RETURN [duration.inDays(null, localtime('10:00')), duration.inDays(localtime('10:00'), null), duration.inDays(time('10:00+01:00'), null), duration.inDays(null, null), duration.inMonths(null, null)]"
         rows: [[null, null, null, null, null]]
       - cypher: "CREATE (:CyTemporal {id: 'c', t: time('10:00:00+01:00'), l: localtime('23:30')})"
-      - cypher: "MATCH (n:CyTemporal) RETURN [duration.inMonths(CASE WHEN n.id = 'c' THEN null ELSE localtime('10:00') END, localtime('23:30')), duration.inMonths(n.missing, n.l), duration.inMonths(n.t, n.missing), duration.inMonths(n.missing, localtime('10:00'))]"
-        rows: [[null, null, null, null]]
+      - cypher: "MATCH (n:CyTemporal) RETURN [duration.inMonths(CASE WHEN n.id = 'c' THEN null ELSE localtime('10:00') END, localtime('23:30')), duration.inMonths(n.missing, n.l), duration.inMonths(n.t, n.missing), duration.inMonths(n.missing, localtime('10:00')), duration.inMonths(localtime(n.missing), n.l), duration.inMonths(n.t, date(n.missing))]"
+        rows: [[null, null, null, null, null, null]]
       - cypher: "MATCH (n:CyTemporal) RETURN [toString(duration.inMonths(n.t, date('2024-01-01'))), toString(duration.inMonths(localtime('10:00'), datetime('2024-01-01T00:00Z'))), toString(duration.between(n.l, date('2024-01-01')))]"
         rows: [["PT0S", "PT0S", "PT-23H-30M"]]
 

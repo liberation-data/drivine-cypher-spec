@@ -1353,7 +1353,7 @@ class Temporals(
     fun between(from: String, to: String, kind: Temporal, unit: String? = null, toKind: Temporal = kind): String =
         clockOf(from, unit).let { at ->
             between(side(from, kind, toKind, at), side(to, toKind, kind, at), unit, undated = if (kind in TIMES || toKind in TIMES) UNDATED else null) { a, b ->
-                if (kind in TIMES || toKind in TIMES) noMonths(from, to) else sql.monthsBetween(a, b)
+                if (kind !in TIMES && toKind !in TIMES) sql.monthsBetween(a, b) else if (unit == "months") noMonths(from, to) else "0"
             }
         }
 
@@ -1366,11 +1366,13 @@ class Temporals(
 
     /**
      * The months between two sides where one is a time of day: none, but null where either side is, as `inMonths` of a null is
-     * null, which its months alone are where nothing else of the duration reads the sides (#903). [a] and [b] are each side's
-     * text, or, where the statement knows neither's kind, its kind: null where the side is, and no timestamp, which on Oracle
-     * may be of a year about 1 BC read unmoved.
+     * null, which its months alone are where nothing else of the duration reads the sides (#903): so [between] of known kinds
+     * gives it for `months` alone, and `0` otherwise, which a store's [TemporalSql.addMonths] leaves out. [sides] are each side's
+     * text, and, where a side's kind is read off its tag, its kind too, as a kind the statement knows is a literal, not null
+     * where its side is: each null where the side is, and none a timestamp, which on Oracle may be of a year about 1 BC read
+     * unmoved.
      */
-    private fun noMonths(a: String, b: String) = "CASE WHEN $a IS NOT NULL AND $b IS NOT NULL THEN 0 END"
+    private fun noMonths(vararg sides: String) = "CASE WHEN ${sides.joinToString(" AND ") { "$it IS NOT NULL" }} THEN 0 END"
 
     /** The wall clock [between] reads two datetimes on: the seconds of the first one's offset, a SQL number. */
     private class Clock(val seconds: String)
@@ -1386,7 +1388,7 @@ class Temporals(
      * the statement knows is given here too, its kind a SQL literal (`'date'`), so the duration is worked out once (#870).
      */
     fun betweenTags(fromKind: String, fromText: String, toKind: String, toText: String, unit: String? = null): String =
-        shared(listOf(fromKind, toKind)) { (fk, tk) ->
+        shared(listOf(fromKind, toKind, fromText, toText)) { (fk, tk, ft, tt) ->
             // Where the store reads a side once ([TemporalSql.readsSidesOnce]), the kinds whose side is the same SQL share one `WHEN`:
             // a side is read alike beside most kinds of the other, and on Oracle each copy of a value from before 1600 is moved by
             // its 400-year cycles, which took minutes to plan (#870). Elsewhere each kind has its own, as the stores' functions pin.
@@ -1400,7 +1402,7 @@ class Temporals(
             // Read once only where the compiler binds the text to a name ([binding]): written out at each read, it would be again.
             // Two datetimes are counted on the first's wall clock, as [between] of known kinds counts them (#876): read so where
             // both are datetimes, in the branch of each kind's, and where a side is read once, on a clock of no offset beside any other.
-            val at = clockOf(fromText, unit)
+            val at = clockOf(ft, unit)
             fun read(kind: String, text: String, otherKind: String) = if (sql.readsSidesOnce && binding()) {
                 val moment = cut(byTag(kind, text) { k, t -> other(otherKind) { o -> sideText(t, k, o) } })
                 val dateTimes = "$kind = '${Temporal.DATE_TIME.function}' AND $otherKind = '${Temporal.DATE_TIME.function}'"
@@ -1410,12 +1412,13 @@ class Temporals(
                     byTag(kind, text) { _, t -> pastOf(t) },
                 )
             } else sides { of -> byTag(kind, text) { k, t -> other(otherKind) { o -> of(side(t, k, o, at)) } } }
-            val a = read(fk, fromText, tk)
-            val b = read(tk, toText, fk)
+            val a = read(fk, ft, tk)
+            val b = read(tk, tt, fk)
             val times = TIMES.joinToString(", ") { "'${it.function}'" }
             val undated = "$fk IN ($times) OR $tk IN ($times)"
-            // A null side is of no kind: so its months are null, its timestamp unread, which on Oracle may be of a year about 1 BC unmoved.
-            between(a, b, unit, undated) { x, y -> "CASE WHEN $undated THEN ${noMonths(fk, tk)} ELSE ${sql.monthsBetween(x, y)} END" }
+            // A null side's months are null, its timestamp unread, which on Oracle may be of a year about 1 BC unmoved: a side read off
+            // its tag is of no kind, and one whose kind the statement knows ('localtime') has no text.
+            between(a, b, unit, undated) { x, y -> "CASE WHEN $undated THEN ${noMonths(fk, tk, ft, tt)} ELSE ${sql.monthsBetween(x, y)} END" }
         }
 
     /**

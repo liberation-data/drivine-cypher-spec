@@ -1530,8 +1530,8 @@ generated:
   # The digests of what each marker of a generated function stands for (GeneratedFunctions; see README.md, The store
   # layout), the Postgres DDL's digest at each PostgresDdl.VERSION, and each Oracle function's version comment.
   digests:
-    postgres: "5ba6339bc1463b0f4868c1bc148d90f66b196a535ef9395b386c82e21b8308c3"
-    postgresEnsuring: "a2a8893a2cc7086c42fa4225b24cd4942fc8ec444f89422c864478e19c35de89"
+    postgres: "5316918279fbee0cfe737116f9c308387819e555fc8406184d0cc5fa74acaef3"
+    postgresEnsuring: "1c3b0832a4f18c847b599dcaf5f447621241e47108449ccc359332c9d0dc8e4d"
     oracle: "e9ab2aeb2266bc86bf1f65cc7996fbe6e455738713ff20b8f0a6403025a2248d"
     oracleClob: "ecc572da0e851b6ac210dedf67ec0c41ef541b0a153dd74095fc0754b6093e08"
   postgresVersions:
@@ -1546,7 +1546,7 @@ generated:
     "drivine:18": "91497626dd58e3954a144f63d25ad0112a8c0844dc8c55a71227157b51f3e32b"
     "drivine:19": "1c041428a1e1da5592679d8251eae7a5c0c072ffa78701fd2a4ae6ccdef1c0e8"
     "drivine:20": "bea2ad5b31ee96c387464da4cf866d761811047b24e815eda8a7ee4e56b44582"
-    "drivine:21": "2f6260b1b5c9377fe3f4c87989c3c1199265e655ea691020fbe249cdffc32db9"
+    "drivine:21": "ef3c2c1e9fa77d51d09498cee28f9279dacb9ec8c9b7dd6bbf200a47aa0e443c"
   oracleVersions:
     drivine_nulls_equal: "492bf8d78528"
     drivine_text_float: "378160077ccf"
