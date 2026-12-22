@@ -42,7 +42,7 @@ class DurationBetweenStoredTest {
                 val given = mapOf("a" to a, "b" to b)
                 val known = sqlite("RETURN toString(duration.$function(\$a, \$b)) AS r", given)
                 val open = sqlite("UNWIND [\$a, \$b] AS x WITH collect(x) AS l RETURN toString(duration.$function(l[0], l[1])) AS r", given)
-                // Neo4j counts no months nor days between two times of day: refused known, failed as the row reaches it open (#877).
+                // Neo4j counts no months nor days between two times of day: failed as the row reaches it, known or open (#877).
                 val times = setOf(Temporal.TIME, Temporal.LOCAL_TIME)
                 if (function in setOf("inMonths", "inDays") && a.kind in times && b.kind in times) {
                     assertTrue("between two times of day" in known && "between two times of day" in open, "$function ${a.kind}, ${b.kind}: $known, $open")
