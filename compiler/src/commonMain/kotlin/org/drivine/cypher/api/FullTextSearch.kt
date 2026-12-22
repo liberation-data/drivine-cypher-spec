@@ -104,13 +104,16 @@ sealed interface SearchResult
  *   (`score >= threshold`), filters, projection and `LIMIT`.
  * @param parameters the values the statement binds, each named `_cy_ft<n>`.
  * @param warnings what the module warns of, for the library to log.
- * @param catchUp on SQLite, where [sql] reads the index's FTS5 table ([SearchIndex.fts5]), the statements a library runs
- *   before it, in the same transaction: they write into the table the nodes written since it was last caught up, which the
- *   node table's triggers queue (liberation-data/drivine-cypher-spec#834). Empty elsewhere. They write: a library whose
- *   connection can't, where [behind] finds the table behind, plans the search again with no FTS5 table, which reads no
- *   part of the index but the record.
- * @param behind with [catchUp], a `SELECT` of one row and column, 1 where the table is behind the nodes and [catchUp] has
- *   something to write, else 0.
+ * @param catchUp on SQLite, where [sql] reads the index's FTS5 table ([SearchIndex.fts5]), the statements that write into
+ *   the table the nodes written since it was last caught up, which the node table's triggers queue
+ *   (liberation-data/drivine-cypher-spec#834). Empty elsewhere. A library runs [behind] first, and these only where it
+ *   gives 1, then [sql], in the search's transaction: a statement that writes takes SQLite's write lock even where it
+ *   writes nothing, so run before every search they would make each search a writer, waiting on every other. Where they
+ *   can't run, on a connection that can't write or where SQLite is busy (as a transaction that has read is once another
+ *   connection has written), the library plans the search again with no FTS5 table, which reads no part of the index
+ *   but the record.
+ * @param behind with [catchUp], a `SELECT` of one row and column, which writes nothing: 1 where the table is behind the
+ *   nodes and [catchUp] has something to write, else 0.
  */
 @DrivineInternalApi
 data class SearchPlan(

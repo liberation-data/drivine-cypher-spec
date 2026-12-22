@@ -157,6 +157,13 @@ class Fts5ScoresGateTest {
             store.rows(spec["graph"].asText())
             store.rows("CREATE (:Doc:Blog {id: 'b1', body: 'graph data graph'}), (:Doc:Blog {id: 'b2', body: 'kiwi soup'}), (:Doc:Blog {id: 'b3', body: 'a short note'})")
             val side = made(store, "g_ft_doc", "Doc", listOf("body"))
+            // Written after the index was made: the narrowed search's catch-up, of the index's label, writes them first.
+            store.rows("MATCH (d:Blog {id: 'b2'}) SET d.body = 'graph kiwi'")
+            store.rows("CREATE (:Doc:Blog {id: 'b4', body: 'graph data soup'})")
+            store.rows("MATCH (d:Doc {id: 'graphs'}) SET d:Blog")
+            val first = FullTextSearch.plan(SearchStore.SQLITE, GraphOptions(SqliteStore.GRAPH), SearchRequest(listOf("Doc", "Blog"), listOf("body"), "graph", SearchIndex(fts5 = side))) as SearchPlan
+            assertEquals(SqliteSql.fullTextCatchUp("${SqliteStore.GRAPH}_node", side, "Doc", SqlStoreDdl.storedKeys(listOf("body"))), first.catchUp)
+            assertEquals(listOf(listOf("1")), store.sql(first.behind!!), "the writes are queued")
             for (query in listOf("graph", "graph data", "+graph -kiwi", "\"short note\"", "kiw*", "soup -kiwi", "\"graph graph\"")) {
                 val plan = FullTextSearch.plan(SearchStore.SQLITE, GraphOptions(SqliteStore.GRAPH), SearchRequest(listOf("Doc", "Blog"), listOf("body"), query, SearchIndex(fts5 = side)))
                 val sql = (plan as SearchPlan).sql!!
@@ -165,6 +172,7 @@ class Fts5ScoresGateTest {
                 assertTrue(!sql.contains("${side}_v"), sql)
                 compareAlike(store, query, listOf("Doc", "Blog"), listOf("body"), query, side)
             }
+            assertEquals(listOf(listOf("0")), store.sql(first.behind!!), "the catch-up emptied the queue")
             assertTrue(found >= 5, "found $found")
         }
     }

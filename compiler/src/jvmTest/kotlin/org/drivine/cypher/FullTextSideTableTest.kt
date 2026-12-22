@@ -131,4 +131,52 @@ class FullTextSideTableTest {
         store.run("MATCH (n {id: 'b'}) DETACH DELETE n")
         assertAll("the node of several labels was deleted")
     }
+
+    @Test
+    fun `an index of form 2, a record alone on a store with no FTS5 table, is dropped`() = store().use { store ->
+        // As a version before drivine-cypher-spec#834 recorded it: no side table, no statistics table, no triggers.
+        store.sql("INSERT INTO ${GRAPH}_schema (kind, label, properties, name, object_name, details) VALUES ('FULLTEXT_INDEX', 'Doc', '[\"body\"]', 'Doc_body_fulltext', NULL, '{\"form\": 2}')")
+        SqliteDdl(GRAPH).dropIndex(org.drivine.cypher.store.ddl.CatalogItem(org.drivine.schema.SchemaItemKind.FULLTEXT_INDEX, "Doc", listOf("body")))
+            .forEach { store.sql((it as org.drivine.cypher.store.ddl.DdlStatement.Text).statement) }
+        assertEquals(listOf(listOf("0")), store.sql("SELECT COUNT(*) FROM ${GRAPH}_schema WHERE kind = 'FULLTEXT_INDEX'"))
+        // And made again in form 3, whole.
+        store.run("CREATE (:Doc {id: 'a', body: 'alpha'})")
+        store.fullTextIndex("Doc", "body")
+        assertIndexed(store, "the index was made again in form 3")
+    }
+
+    @Test
+    fun `whether the side table is behind is read without SQLite's write lock, which the catch-up takes though it writes nothing`() {
+        val file = java.io.File.createTempFile("fts5-lock", ".db")
+        try {
+            fun open() = java.sql.DriverManager.getConnection("jdbc:sqlite:${file.path}").also { c ->
+                c.createStatement().use { it.execute("PRAGMA busy_timeout = 0") }
+                org.sqlite.Function.create(c, SqliteFunctions.FTS_WORDS, object : org.sqlite.Function() {
+                    @OptIn(org.drivine.DrivineInternalApi::class)
+                    override fun xFunc() = result(org.drivine.cypher.api.FullTextSearch.words(value_text(0)))
+                }, 1, org.sqlite.Function.FLAG_DETERMINISTIC)
+            }
+            open().use { searcher ->
+                open().use { writer ->
+                    searcher.createStatement().use { s ->
+                        s.execute("PRAGMA journal_mode = WAL")
+                        SqliteDdl(GRAPH).ddl.forEach { s.execute(it.trimIndent()) }
+                        SqliteDdl(GRAPH).createIndex(org.drivine.schema.FullTextIndexSpec("Doc", listOf("body")), null)
+                            .forEach { s.execute((it as org.drivine.cypher.store.ddl.DdlStatement.Text).statement) }
+                    }
+                    // Another connection writes: SQLite takes one writer at a time.
+                    writer.createStatement().use { it.execute("BEGIN IMMEDIATE") }
+                    searcher.createStatement().use { s ->
+                        s.executeQuery(SqliteSql.fullTextBehind(side)).use { r -> r.next(); assertEquals(0, r.getInt(1)) }
+                        // So a library runs the catch-up only where the table is behind: run before every search, it would wait on every writer.
+                        val locked = runCatching { s.execute(SqliteSql.fullTextCatchUp(nodes, side, "Doc", listOf("body")).first()) }.exceptionOrNull()
+                        assertTrue(locked?.message?.contains("locked") == true, "$locked")
+                    }
+                    writer.createStatement().use { it.execute("ROLLBACK") }
+                }
+            }
+        } finally {
+            listOf("", "-wal", "-shm").forEach { java.io.File(file.path + it).delete() }
+        }
+    }
 }

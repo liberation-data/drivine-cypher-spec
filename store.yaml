@@ -5080,6 +5080,8 @@ cases:
           - |-
               DROP TABLE IF EXISTS drivine_t2_Doctitlebody_f4762232_q
           - |-
+              CREATE TABLE IF NOT EXISTS drivine_ft_stats (object_name TEXT PRIMARY KEY, n INTEGER NOT NULL, total_len INTEGER NOT NULL)
+          - |-
               DELETE FROM drivine_ft_stats WHERE object_name = 'drivine_t2_Doctitlebody_f4762232'
           - |-
               DELETE FROM drivine_schema WHERE kind = 'FULLTEXT_INDEX' AND label = 'Doc' AND properties = '["title","body"]'
@@ -5291,6 +5293,8 @@ cases:
               DROP TABLE IF EXISTS drivine_t2_Doctitlebody_f4762232
           - |-
               DROP TABLE IF EXISTS drivine_t2_Doctitlebody_f4762232_q
+          - |-
+              CREATE TABLE IF NOT EXISTS drivine_ft_stats (object_name TEXT PRIMARY KEY, n INTEGER NOT NULL, total_len INTEGER NOT NULL)
           - |-
               DELETE FROM drivine_ft_stats WHERE object_name = 'drivine_t2_Doctitlebody_f4762232'
           - |-
@@ -5506,6 +5510,8 @@ cases:
               DROP TABLE IF EXISTS drivine_t2_Doctitle_e86cfd70
           - |-
               DROP TABLE IF EXISTS drivine_t2_Doctitle_e86cfd70_q
+          - |-
+              CREATE TABLE IF NOT EXISTS drivine_ft_stats (object_name TEXT PRIMARY KEY, n INTEGER NOT NULL, total_len INTEGER NOT NULL)
           - |-
               DELETE FROM drivine_ft_stats WHERE object_name = 'drivine_t2_Doctitle_e86cfd70'
           - |-

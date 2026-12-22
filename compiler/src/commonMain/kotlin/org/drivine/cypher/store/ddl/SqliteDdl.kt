@@ -131,8 +131,8 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
 
     /**
      * Forgets [item], and drops the index it was made as. SQLite has no block to read the record's object in, so the index
-     * is named again from the item's kind, label and properties, as this version names it. Nothing was made for a vector or
-     * a full-text index, so nothing is dropped for one.
+     * is named again from the item's kind, label and properties, as this version names it. Nothing was made for a vector
+     * index, so nothing is dropped for one; a full-text index's FTS5 table is dropped before, by [dropIndex].
      */
     private fun forgotten(item: CatalogItem): List<DdlStatement> {
         val kind = when (item.kind) {
@@ -214,7 +214,7 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         val made = listOf(
             "CREATE VIRTUAL TABLE IF NOT EXISTS $side USING fts5(w, tokenize = 'ascii', detail = full, content = '', contentless_delete = 1, prefix = '2 4 6')",
             "CREATE VIRTUAL TABLE IF NOT EXISTS ${side}_v USING fts5vocab($side, 'instance')",
-            "CREATE TABLE IF NOT EXISTS $fullTextStats (object_name TEXT PRIMARY KEY, n INTEGER NOT NULL, total_len INTEGER NOT NULL)",
+            fullTextStatsTable,
             "CREATE TABLE IF NOT EXISTS $dirty (nid INTEGER PRIMARY KEY)",
             "INSERT OR IGNORE INTO $dirty (nid) SELECT c.nid FROM $nodes c WHERE ${labelled("c")} " +
                 "AND NOT EXISTS (SELECT 1 FROM $side WHERE rowid = c.nid)",
@@ -246,12 +246,20 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         return made + SqliteSql.fullTextCatchUp(nodes, side, spec.label, spec.keys)
     }
 
-    /** What drops the full-text index whose side table is [side]: its triggers, its tables and its statistics row. */
+    /**
+     * What drops the full-text index whose side table is [side]: its triggers, its tables and its statistics row. The
+     * statistics table is made first where it isn't there, so that an index of form 2, a record alone on a store this
+     * version has made no FTS5 table on, is dropped as one of form 3 is.
+     */
     private fun fullTextDropped(side: String): List<DdlStatement> = listOf(
         "DROP TRIGGER IF EXISTS ${side}_i", "DROP TRIGGER IF EXISTS ${side}_d", "DROP TRIGGER IF EXISTS ${side}_u",
         "DROP TABLE IF EXISTS ${side}_v", "DROP TABLE IF EXISTS $side", "DROP TABLE IF EXISTS ${SqliteSql.fullTextQueue(side)}",
-        "DELETE FROM $fullTextStats WHERE object_name = ${literal(side)}",
+        fullTextStatsTable, "DELETE FROM $fullTextStats WHERE object_name = ${literal(side)}",
     ).map { DdlStatement.Text(statement(it)) }
+
+    /** What makes [fullTextStats] where it isn't there. */
+    private val fullTextStatsTable get() =
+        "CREATE TABLE IF NOT EXISTS $fullTextStats (object_name TEXT PRIMARY KEY, n INTEGER NOT NULL, total_len INTEGER NOT NULL)"
 
     override fun createConstraint(spec: ConstraintSpec): List<DdlStatement> = when (spec) {
         is UniquenessConstraintSpec -> {

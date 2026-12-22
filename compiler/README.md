@@ -231,11 +231,14 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
      more labels finds its candidates by the table's `MATCH`; either way it scores as it would without the table, to the
      last bit (`Fts5ScoresGateTest`). A query with a phrase that holds a word twice is scored without it, as is one of
      more than 499 terms, past SQLite's 500 `SELECT`s in one `UNION ALL`. Where `sql` reads the table, the plan's
-     `catchUp` holds the statements the library runs first, in the search's transaction: the node table's triggers, SQL
-     alone so that a plain `sqlite3` still writes the store, keep the label's count and length and queue each node written
-     (`<table>_q`), and `catchUp` writes the queued nodes' words into the table (`SqliteSql.fullTextCatchUp`). `catchUp`
-     writes, so a library whose connection can't runs the plan's `behind`, which gives 1 where the queue holds a node,
-     and where it does plans the search again with `fts5` null, which reads no part of the index.
+     `catchUp` holds the statements that bring the table up to date: the node table's triggers, SQL alone so that a plain
+     `sqlite3` still writes the store, keep the label's count and length and queue each node written (`<table>_q`), and
+     `catchUp` writes the queued nodes' words into the table (`SqliteSql.fullTextCatchUp`). The library runs the plan's
+     `behind` first, a read that gives 1 where the queue holds a node, and `catchUp` only where it does, then `sql`, in
+     the search's transaction: a statement that writes takes SQLite's write lock even where it writes nothing, so a
+     `catchUp` run before every search would make each one a writer. Where `catchUp` can't run, on a connection that
+     can't write or where SQLite is busy, the library plans the search again with `fts5` null, which reads no part of the
+     index.
    - On a graph engine, `cypher` is the search's head: the index's `CALL` given the query (as it is on Neo4j and Memgraph;
      on FalkorDB read as on a SQL store and given to RediSearch in its own syntax, `TextQuery.redisearch`), the hits that have every
      root label, the best of them, and each node and its score against the best, as `alias` and `scoreAlias` (`n` and
