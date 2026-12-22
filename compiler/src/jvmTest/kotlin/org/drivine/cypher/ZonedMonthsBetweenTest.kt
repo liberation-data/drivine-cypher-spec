@@ -55,8 +55,9 @@ class ZonedMonthsBetweenTest {
             row("datetime('+999999999-11-01T00:00:00+02:00')", "datetime('+999999999-12-01T00:00:00+02:00')") to """["P1M","P1M","P30D"]""",
             row("datetime('0001-01-01T00:30:00+02:00')", "datetime('0001-03-01T00:00:00Z')") to """["P2MT1H30M","P2M","P59D"]""",
             row("datetime('1599-11-30T23:30:00-12:00')", "datetime('1600-01-30T23:30:00-12:00')") to """["P2M","P2M","P61D"]""",
-            row("time('00:00:00+14:00')", "time('23:59:00-12:00')") to """["PT49H59M","PT0S","P2D"]""",
-            row("time('23:59:00-12:00')", "time('00:00:00+14:00')") to """["PT-49H-59M","PT0S","P-2D"]""",
+            // Of two times of day the time alone: Neo4j counts no months or days between them, and fails inMonths and inDays (#877).
+            "RETURN [toString(duration.between(time('00:00:00+14:00'), time('23:59:00-12:00'))), toString(duration.inSeconds(time('00:00:00+14:00'), time('23:59:00-12:00')))]" to """["PT49H59M","PT49H59M"]""",
+            "RETURN [toString(duration.between(time('23:59:00-12:00'), time('00:00:00+14:00'))), toString(duration.inSeconds(time('23:59:00-12:00'), time('00:00:00+14:00')))]" to """["PT-49H-59M","PT-49H-59M"]""",
             *ofTheLastYear.map { (from, to, expected) -> row(from, to) to expected }.toTypedArray(),
         )
         SqliteStore().use { store ->
@@ -70,9 +71,12 @@ class ZonedMonthsBetweenTest {
                     "(:CyTemporal {id: 'f', from: datetime('0001-01-01T00:30:00+02:00'), to: datetime('0001-03-01T00:00:00Z')})",
             )
             assertEquals(
-                listOf("""["a","P29D","PT0S","P29D"]""", """["b","P29D","PT0S","P29D"]""", """["c","P-1MT-0.0000004S","P-1M","P-30D"]""", """["d","P1M","P1M","P30D"]""", """["e","PT49H59M","PT0S","P2D"]""", """["f","P2MT1H30M","P2M","P59D"]"""),
-                store.rows("MATCH (n:CyTemporal) RETURN [n.id, toString(duration.between(n.from, n.to)), toString(duration.inMonths(n.from, n.to)), toString(duration.inDays(n.from, n.to))] ORDER BY n.id"),
+                listOf("""["a","P29D","PT0S","P29D"]""", """["b","P29D","PT0S","P29D"]""", """["c","P-1MT-0.0000004S","P-1M","P-30D"]""", """["d","P1M","P1M","P30D"]""", """["f","P2MT1H30M","P2M","P59D"]"""),
+                store.rows("MATCH (n:CyTemporal) WHERE n.id <> 'e' RETURN [n.id, toString(duration.between(n.from, n.to)), toString(duration.inMonths(n.from, n.to)), toString(duration.inDays(n.from, n.to))] ORDER BY n.id"),
             )
+            // Two stored times of day: their duration, but no months nor days, which fail as the row reaches them (#877).
+            assertEquals(listOf("""["PT49H59M"]"""), store.rows("MATCH (n:CyTemporal {id: 'e'}) RETURN [toString(duration.between(n.from, n.to))]"))
+            assertTrue(runCatching { store.rows("MATCH (n:CyTemporal {id: 'e'}) RETURN duration.inDays(n.from, n.to)") }.isFailure)
         }
     }
 
