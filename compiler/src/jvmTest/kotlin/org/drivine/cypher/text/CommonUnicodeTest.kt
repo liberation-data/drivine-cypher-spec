@@ -15,7 +15,7 @@ class CommonUnicodeTest {
     private fun show(s: String) = s.codePoints().toArray().joinToString(" ") { it.toString(16) }
 
     @Test
-    fun everyCodePointIsClassedAndLoweredAsJavaClassesAndLowersIt() {
+    fun everyCodePointIsClassedLoweredAndUpperedAsJavaClassesLowersAndUppersIt() {
         val wrong = mutableListOf<String>()
         val oracle = setOf(Character.LETTER_NUMBER, Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK)
         for (cp in 0..0x10FFFF) {
@@ -25,6 +25,7 @@ class CommonUnicodeTest {
             if (CommonUnicode.isOracleAlnum(cp) != alnum) wrong += "alnum U+${cp.toString(16)}"
             val text = if (cp in 0xD800..0xDFFF) cp.toChar().toString() else String(Character.toChars(cp))
             if (CommonUnicode.lowercase(text) != text.lowercase()) wrong += "lower U+${cp.toString(16)}"
+            if (CommonUnicode.uppercase(text) != text.uppercase()) wrong += "upper U+${cp.toString(16)}"
         }
         assertTrue(wrong.isEmpty(), "${wrong.size} unlike Java's, such as ${wrong.take(20)}")
     }
@@ -39,6 +40,17 @@ class CommonUnicodeTest {
             for (text in contexts) {
                 if (CommonUnicode.lowercase(text) != text.lowercase()) wrong += "${show(text)}: Java ${show(text.lowercase())}, ours ${show(CommonUnicode.lowercase(text))}"
             }
+        }
+        assertTrue(wrong.isEmpty(), "${wrong.size} unlike Java's, such as:\n${wrong.take(20).joinToString("\n")}")
+    }
+
+    @Test
+    fun textsAreUpperedAsJavaUppersThem() {
+        val random = Random(919)
+        val wrong = mutableListOf<String>()
+        repeat(1_000_000) {
+            val text = StandIns.searchText(random)
+            if (CommonUnicode.uppercase(text) != text.uppercase()) wrong += "${show(text)}: Java ${show(text.uppercase())}, ours ${show(CommonUnicode.uppercase(text))}"
         }
         assertTrue(wrong.isEmpty(), "${wrong.size} unlike Java's, such as:\n${wrong.take(20).joinToString("\n")}")
     }

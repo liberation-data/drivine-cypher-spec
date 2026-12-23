@@ -16,6 +16,9 @@ internal object SearchText {
     /** As Java's `String.toLowerCase(Locale.ROOT)`, Kotlin's `lowercase()` on the JVM. */
     fun lowercase(text: String): String = platformLowercase(text)
 
+    /** As Java's `String.toUpperCase(Locale.ROOT)`, Kotlin's `uppercase()` on the JVM: what Neo4j's `toUpper()` gives. */
+    fun uppercase(text: String): String = platformUppercase(text)
+
     /** The code points of [text], a lone surrogate as itself, as Java's `codePoints()` gives them. */
     fun codePoints(text: String): IntArray = CommonUnicode.codePoints(text)
 }
@@ -25,3 +28,5 @@ internal expect fun platformIsWordChar(cp: Int): Boolean
 internal expect fun platformIsOracleAlnum(cp: Int): Boolean
 
 internal expect fun platformLowercase(text: String): String
+
+internal expect fun platformUppercase(text: String): String

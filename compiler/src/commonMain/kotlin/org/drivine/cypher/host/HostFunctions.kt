@@ -310,8 +310,19 @@ object HostFunctions {
         if (args.isNull(0)) result.nullValue() else result.text(org.drivine.cypher.text.SearchText.lowercase(args.text(0)!!))
     }
 
+    /**
+     * `drivine_upper(text)`: [text] uppered as Java's `toUpperCase(Locale.ROOT)` uppers it, as Neo4j's `toUpper()` does, on
+     * every target ([org.drivine.cypher.text.SearchText.uppercase]): `ß` as `SS`, a ligature as its letters; null of null.
+     * Compiled `toUpper()` calls it. Each library registered its own language's, which special-cased otherwise
+     * (liberation-data/drivine-cypher-spec#919).
+     */
+    @OptIn(DrivineInternalApi::class)
+    val upper = HostFunction(SqliteFunctions.UPPER, 1, deterministic = true) { args, _, result ->
+        if (args.isNull(0)) result.nullValue() else result.text(org.drivine.cypher.text.SearchText.uppercase(args.text(0)!!))
+    }
+
     /** Every host function the module implements, in the order each host registers them. */
     val all: List<HostFunction> = listOf(
-        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, ftsWords, lower, hostVersion,
+        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, ftsWords, lower, upper, hostVersion,
     )
 }

@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
  *   Eisel-Lemire reads one with. Both are exact arithmetic, worked out here with BigInteger.
  * - org/drivine/cypher/text/UnicodeTables.kt: what a full-text query's reading asks of Java's Unicode, as that JVM answers
  *   it, for the platforms whose own tables are of another Unicode release (see CommonUnicode): the characters a word
- *   holds, those Oracle's [[:alnum:]] was measured to hold, each code point's lower case, the characters
+ *   holds, those Oracle's [[:alnum:]] was measured to hold, each code point's lower case and upper case, the characters
  *   `String.toLowerCase` counts as cased before a final sigma, and the classes its word breaks read each character as.
  * - org/drivine/cypher/host/regex/RegexTables.kt: the code points each class escape and character property of Java's
  *   regular expressions holds with UNICODE_CHARACTER_CLASS, as that JVM's Pattern answers it, under each name Pattern
@@ -253,6 +253,17 @@ public class Generate {
             int[] cps = lowered.codePoints().toArray();
             for (int i = 0; i < cps.length; i++) lower.append(i == 0 ? "" : ",").append(Integer.toHexString(cps[i]));
         }
+        StringBuilder upper = new StringBuilder();
+        for (int cp = 0; cp < 0x110000; cp++) {
+            if (cp >= 0xD800 && cp <= 0xDFFF) continue;
+            String one = text(cp);
+            String uppered = one.toUpperCase(Locale.ROOT);
+            if (uppered.equals(one)) continue;
+            if (upper.length() > 0) upper.append(' ');
+            upper.append(Integer.toHexString(cp)).append(':');
+            int[] cps = uppered.codePoints().toArray();
+            for (int i = 0; i < cps.length; i++) upper.append(i == 0 ? "" : ",").append(Integer.toHexString(cps[i]));
+        }
         // Cased, as String.toLowerCase reads a final sigma: a character is cased where it makes the sigma after it final,
         // read where it is in the sigma's word, alone before it or after a digit. A character in no word with a sigma is never
         // asked.
@@ -287,6 +298,8 @@ public class Generate {
                 || Character.getType(cp) == Character.COMBINING_SPACING_MARK)) + "\n\n"
             + "    /** Each code point whose lower case, as `String.toLowerCase(Locale.ROOT)` writes it alone, is another: `cp:lower`. */\n"
             + "    val LOWER: String =\n" + chunks(lower.toString()) + "\n\n"
+            + "    /** Each code point whose upper case, as `String.toUpperCase(Locale.ROOT)` writes it alone, is another: `cp:upper`, one or more. */\n"
+            + "    val UPPER: String =\n" + chunks(upper.toString()) + "\n\n"
             + "    /** The characters `String.toLowerCase` counts as cased before a final sigma, as ranges. */\n"
             + "    val CASED: String =\n" + chunks(ranges(cased)) + "\n\n"
             + "    /** Each code point's classes to the word breaks a final sigma is read by, from where they change: `cp:flags`. */\n"

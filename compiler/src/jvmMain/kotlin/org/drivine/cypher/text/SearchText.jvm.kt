@@ -9,3 +9,5 @@ internal actual fun platformIsOracleAlnum(cp: Int): Boolean =
 private val ORACLE_ALNUM_TYPES = setOf(Character.LETTER_NUMBER, Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK)
 
 internal actual fun platformLowercase(text: String): String = text.lowercase()
+
+internal actual fun platformUppercase(text: String): String = text.uppercase()

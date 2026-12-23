@@ -531,5 +531,10 @@ object StandIns {
             val text = searchText(random)
             emit(listOf("L", text, text.lowercase()))
         }
+        // Texts in upper case, as Kotlin's uppercase() on the JVM, Java's toUpperCase(Locale.ROOT), writes them.
+        for (i in 0 until 50_000) {
+            val text = searchText(random)
+            emit(listOf("U", text, text.uppercase()))
+        }
     }
 }
