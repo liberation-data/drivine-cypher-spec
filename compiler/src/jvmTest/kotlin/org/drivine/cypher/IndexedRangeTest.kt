@@ -80,6 +80,21 @@ class IndexedRangeTest {
         }
     }
 
+    /** Each operator with the given value on its left keeps the rows it keeps on the right, flipped, at the bound too. */
+    @Test
+    fun `a range with the given value on the left is the flipped range`() {
+        val create = "CREATE (:T {id: 'a', k: 'a'}), (:T {id: 'b', k: 'b'}), (:T {id: 'c', k: 'c'}), (:T {id: 'i1', k: 1}), (:T {id: 'i2', k: 2}), (:T {id: 'i3', k: 3})"
+        for ((operator, flipped) in listOf("<" to ">", ">" to "<", "<=" to ">=", ">=" to "<=")) for (v in listOf("b", 2)) {
+            val left = "MATCH (n:T) WHERE \$v $operator n.k RETURN n.id ORDER BY n.id"
+            val right = "MATCH (n:T) WHERE n.k $flipped \$v RETURN n.id ORDER BY n.id"
+            for (indexed in listOf(false, true)) SqliteStore().use { store ->
+                store.run(create)
+                if (indexed) store.rangeIndex("T", "k")
+                assertEquals(store.run(right, mapOf("v" to v)), store.run(left, mapOf("v" to v)), "$left, v: $v, indexed: $indexed")
+            }
+        }
+    }
+
     /**
      * A property pinned by a range and then written, or read past a `WITH`, a `CALL` or a `UNION`, is ordered as Cypher orders
      * it, the index's order taken only where the rows still hold one class: each step's rows with the range index and without.
