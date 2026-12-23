@@ -13258,9 +13258,9 @@ abstract class SqlCypherCompiler(
          * comprehension's projection of its items, a `reduce()`'s accumulator, a pattern comprehension's projection of its
          * pattern, and a function's arguments, but where it gives a number, a text, a truth value or a temporal value
          * ([ENTITYLESS_FUNCTIONS]); `startNode()`, `endNode()`, `nodes()` and `relationships()` are one. False only where no node
-         * can reach the value: a literal, a parameter, a property of a node or a relationship ([entityAlone]), a label test, a
-         * comparison or another operator than `+`, `NOT`, `IS NULL`, `count(*)`, a quantifier and a subquery, `EXISTS { … }` or
-         * `COUNT { … }`. A variable [scope] doesn't hold may be one.
+         * can reach the value: a literal, a parameter, a property of a node or a relationship ([entityAlone]), `n.name` or
+         * `n['name']`, a label test, a comparison or another operator than `+`, `NOT`, `IS NULL`, `count(*)`, a quantifier and a
+         * subquery, `EXISTS { … }` or `COUNT { … }`. A variable [scope] doesn't hold may be one.
          */
         private fun mayHoldEntity(written: Expression, scope: Map<String, Value>): Boolean = when (written) {
             is Expression.Literal, is Expression.Parameter -> false
@@ -13284,7 +13284,8 @@ abstract class SqlCypherCompiler(
             }
             is Expression.Binary -> written.operator == Operator.ADD && (mayHoldEntity(written.left, scope) || mayHoldEntity(written.right, scope))
             is Expression.Unary -> false
-            is Expression.Index -> mayHoldEntity(written.subject, scope)
+            // A node's property by a key worked out, n['name'], holds no node either: a list's item or a map's value may.
+            is Expression.Index -> !entityAlone(written.subject, scope) && mayHoldEntity(written.subject, scope)
             is Expression.Slice -> mayHoldEntity(written.subject, scope)
             is Expression.Function -> when (written.name.lowercase()) {
                 "startnode", "endnode", "nodes", "relationships" -> true

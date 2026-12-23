@@ -253,6 +253,8 @@ class ListTextSqliteTest {
                 "MATCH (n:Z) RETURN toString(properties({a: n}))" to listOf("{a: $z}"), "MATCH (n:Z) RETURN toString(head([n]).name)" to listOf("z"),
                 "MATCH (n:Z) RETURN toString([head([n]).name, coalesce(n, n).name, size([n]), id(n) >= 0, n:Z, n IS NULL, labels(n), keys(n)])" to listOf("[z, z, 1, true, true, false, [Z, alpha, Beta], [b, name]]"),
                 "MATCH (n:Z) WITH {a: n} AS m RETURN toString([m.a.name, m.a])" to listOf("[z, $z]"),
+                // A property by a key worked out, of a node or a relationship, is data too, as n.name is.
+                "MATCH (n:Z)-[r]->() RETURN toString([n['name'], r['w'], head([n])['b']])" to listOf("[z, 1, 1]"), "MATCH (n:Z) RETURN toString(n['name'])" to listOf("z"),
             ).forEach { (cypher, want) -> assertEquals(want, texts(store, cypher), cypher) }
             assertEquals(setOf("[$z]", "[(:Y)]", "{a: 1}", "{a: $z}"), (
                 texts(store, "CALL { MATCH (n:Z) RETURN [n] AS l UNION MATCH (n:Y) RETURN [n] AS l } RETURN toString(l)") +
@@ -301,6 +303,7 @@ class ListTextSqliteTest {
             // A value only part of which keeps the identity: each is refused whole.
             "MATCH (n:Z) RETURN toString([n, coalesce(n, n)])", "MATCH (n:Z) WITH [n, [x IN [1] | n]] AS m RETURN toString(m[0])",
             "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m RETURN toString(m {.b})", "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m RETURN toString(m.a)",
+            "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m RETURN toString(m['a'])", "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m, 'a' AS k RETURN toString([m[k]])",
             // A function the walk doesn't name passes on what its arguments may hold: min() of a list of nodes.
             "MATCH (n:Z) RETURN toString(min([n]))",
         ).forEach(::assertRefused)
