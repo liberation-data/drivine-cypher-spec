@@ -299,8 +299,19 @@ object HostFunctions {
         result.text(org.drivine.cypher.api.FullTextSearch.words(if (args.isNull(0)) null else args.text(0)))
     }
 
+    /**
+     * `drivine_lower(text)`: [text] lowered as Java's `toLowerCase(Locale.ROOT)` lowers it, as Neo4j's `toLower()` does, and
+     * as [ftsWords] lowers a node's words, on every target ([org.drivine.cypher.text.SearchText.lowercase]); null of null.
+     * Compiled `toLower()` calls it, a full-text search without an FTS5 index lowers each node's text by it, and a
+     * uniqueness constraint's sample lowers keys by it (liberation-data/drivine-cypher-spec#916).
+     */
+    @OptIn(DrivineInternalApi::class)
+    val lower = HostFunction(SqliteFunctions.LOWER, 1, deterministic = true) { args, _, result ->
+        if (args.isNull(0)) result.nullValue() else result.text(org.drivine.cypher.text.SearchText.lowercase(args.text(0)!!))
+    }
+
     /** Every host function the module implements, in the order each host registers them. */
     val all: List<HostFunction> = listOf(
-        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, ftsWords, hostVersion,
+        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, ftsWords, lower, hostVersion,
     )
 }

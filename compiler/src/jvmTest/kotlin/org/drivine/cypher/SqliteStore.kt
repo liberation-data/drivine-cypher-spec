@@ -76,8 +76,8 @@ internal class SqliteStore(
 
     /**
      * Registers the functions a full-text search's SQL calls that each library registers itself, as drivine4j does:
-     * `drivine_regexp_count`, `drivine_lower` and `drivine_math`. `drivine_fts_words`, the words an FTS5 index holds, is the
-     * module's own, among those [SqliteHost] registers (liberation-data/drivine-cypher-spec#834).
+     * `drivine_regexp_count` and `drivine_math`. `drivine_fts_words`, the words an FTS5 index holds, and `drivine_lower` are
+     * the module's own, among those [SqliteHost] registers (liberation-data/drivine-cypher-spec#834, #916).
      */
     fun registerSearchFunctions() {
         Function.create(connection, org.drivine.cypher.store.SqliteFunctions.REGEXP_COUNT, object : Function() {
@@ -87,9 +87,6 @@ internal class SqliteStore(
                 result(if (text == null || expression == null) 0 else org.drivine.cypher.host.regex.JavaPatterns.of(expression).count(text))
             }
         }, 2, Function.FLAG_DETERMINISTIC)
-        Function.create(connection, org.drivine.cypher.store.SqliteFunctions.LOWER, object : Function() {
-            override fun xFunc() = value_text(0)?.let { result(it.lowercase()) } ?: result()
-        }, 1, Function.FLAG_DETERMINISTIC)
         Function.create(connection, org.drivine.cypher.store.SqliteFunctions.MATH, object : Function() {
             override fun xFunc() {
                 require(value_text(0) == "log") { "only log is registered here" }
