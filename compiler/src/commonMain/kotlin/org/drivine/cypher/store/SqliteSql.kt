@@ -89,7 +89,7 @@ object SqliteSql {
 
     /**
      * The text a full-text search reads of [alias]: its properties [keys], each as text, a space between them, in lower case
-     * by the library's [SqliteFunctions.LOWER]. A property it does not have is no text.
+     * by the module's [SqliteFunctions.LOWER] (`HostFunctions.lower`), as [SqliteFunctions.FTS_WORDS] lowers an index's words. A property it does not have is no text.
      */
     fun searchedText(alias: String, keys: List<String>): String = "${SqliteFunctions.LOWER}(${joinedText(alias, keys)})"
 

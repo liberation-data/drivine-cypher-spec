@@ -15,7 +15,6 @@ import org.drivine.DrivineInternalApi
  * - [SIMILARITY] scores an embedding against a vector: see [SqliteSimilarityFunction].
  * - [REGEXP_COUNT] counts the matches of a regular expression, and [REGEXP] is SQLite's `REGEXP`
  *   operator: see [SqliteRegexpCountFunction] and [SqliteRegexpFunction].
- * - [LOWER] lowers text as Unicode does: see [SqliteLowerFunction].
  * - [EPOCH] reads a moment as nanoseconds since the epoch: see [SqliteEpochFunction].
  *
  * Compiled Cypher calls the rest, for what Cypher does with its values, JSON text each, that SQLite does not:
@@ -38,6 +37,10 @@ import org.drivine.DrivineInternalApi
  *   (`org.drivine.cypher.host.HostFunctions.toInteger`, liberation-data/drivine-cypher-spec#668).
  * - [PERCENTILE] works out `percentileCont()` and `percentileDisc()` of a group's values, as Neo4j does: the module's alone
  *   (`org.drivine.cypher.host.HostFunctions.percentile`, liberation-data/drivine-cypher-spec#741).
+ * - [LOWER] lowers a text as Java's `toLowerCase(Locale.ROOT)` does, as Neo4j's `toLower()` does, and as a full-text
+ *   index's words are lowered: `toLower()` and a full-text search without an FTS5 index call it. The module's alone
+ *   (`org.drivine.cypher.host.HostFunctions.lower`, liberation-data/drivine-cypher-spec#916), so a search scores alike
+ *   with the index and without it on every host.
  * - [TRUNC], [TO_CHAR] and [TEMPORAL] work out temporal values: see [SqliteTruncFunction], [SqliteToCharFunction]
  *   and [SqliteTemporalFunction]. The module implements them in common code (`org.drivine.cypher.host.HostFunctions`),
  *   in the forms the compiler's SQL calls: `drivine_temporal`'s `add_time(timestamp, days, seconds, nanos)`, whole
@@ -117,9 +120,11 @@ object SqliteFunctions {
      * `percentileDisc()` call (liberation-data/drivine-cypher-spec#741). 9 fails `drivine_add` of two integers whose sum is past a
      * long's range, which gave a number SQLite read as a float (liberation-data/drivine-cypher-spec#822). 10 adds
      * `drivine_fts_words`, the words a full-text index's FTS5 side table holds, which its catch-up before a search calls
-     * (liberation-data/drivine-cypher-spec#834). 11 writes a map a list holds in `drivine_list_text`, `{a: 1}`, its keys in
-     * the order of their code points, where it failed by name, and fails a list or a map three deep by its new name
+     * (liberation-data/drivine-cypher-spec#834). 11 makes `drivine_lower` the module's, lowering as Java's
+     * `toLowerCase(Locale.ROOT)` and Neo4j's `toLower()` do, where each library lowered by its own language's rules
+     * (liberation-data/drivine-cypher-spec#916). 12 writes a map a list holds in `drivine_list_text`, `{a: 1}`, its keys
+     * in the order of their code points, where it failed by name, and fails a list or a map three deep by its new name
      * (liberation-data/drivine-cypher-spec#899, #301).
      */
-    const val HOST_VERSION = 11
+    const val HOST_VERSION = 12
 }

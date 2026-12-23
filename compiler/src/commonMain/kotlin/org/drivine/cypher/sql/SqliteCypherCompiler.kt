@@ -277,6 +277,33 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
             else "$held = ${SqliteSql.valueClass(value)} AND $key = ${SqliteSql.valueKey(value)}"
         }
 
+    /**
+     * The property's class and key compared as the range index over them is read: the class the given text's or number's
+     * (`text` or `number`), and the key by [operator], so SQLite searches the index by the range rather than reading every node
+     * of the label (liberation-data/drivine-cypher-spec#917). Within a class the key orders as Cypher does: a text by code
+     * point, as SQLite's BINARY compares UTF-8, and a number by its value, an integer beside a real. A number's bound is taken
+     * inclusive, so a key SQLite orders apart from its equal (Long max and the float 2^63) is never left out: the comparison
+     * beside it decides each row.
+     */
+    override fun indexedRange(property: String, operator: String, value: String, given: Any): String? =
+        SqlText.arrowRead(property)?.let { (props, path) ->
+            val (kind, bound) = when (given) {
+                is String -> "'text'" to operator
+                is Number -> "'number'" to (if (operator.length == 1) "$operator=" else operator)
+                else -> return null
+            }
+            val key = if (binds(value)) sharedBound(value) { (x) -> SqliteSql.valueKey(x) } else SqliteSql.valueKey(value)
+            "${SqliteSql.indexClass(props, path)} = $kind AND ${SqliteSql.indexKey(props, path)} $bound $key"
+        }
+
+    /**
+     * The range index's key alone: with its class fixed by the condition, SQLite reads `ORDER BY key` in the index's order,
+     * where `ORDER BY class, key`, or the key with any term after it, it reads every node of the label and sorts them (measured,
+     * SQLite 3.53).
+     */
+    override fun indexOrder(property: String): List<String>? =
+        SqlText.arrowRead(property)?.let { (props, path) -> listOf(SqliteSql.indexKey(props, path)) }
+
     /** The property's class and key beside the kind's word and the value's key, a subquery of its own where it is long. */
     override fun indexedTagEquality(property: String, kind: Temporal, key: String, of: IndexedProperty?): String? =
         SqlText.arrowRead(property)?.let { (props, path) ->

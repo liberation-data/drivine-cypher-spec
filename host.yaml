@@ -380,7 +380,7 @@ cases:
         result: null
 
   - name: "drivine_list_text"
-    description: "drivine_list_text(json) is the text of a JSON list as toString() writes it, item by item, as Neo4j writes a list: each item after ', ', a text as it is, without quotes, null as null, an integer as its digits, however long, a float as Java writes a double, NaN and an infinity, as SQLite's JSON writes them, by Java's names, a truth value as true or false, a temporal value's tag as its text, a list as this writes one, and a map as {key: value}, each entry after ', ', its key as the user wrote it, in the order of the keys' code points, as Neo4j orders them (since host version 11, #899). Compiled SQL calls it for toString() of a value of open kind, a node's or a relationship's property among them, where the value is a list as the statement runs, where SQLite gave its JSON text; Oracle calls a function of the store's whose body is the compiler's own SQL, and Postgres too where the host's probe finds JIT won't compile it on every call (listTextStored, #566), else writing that SQL out where it is read; each writes alike. A list or a map nested three deep fails by name, as the compiler's SQL fails. Null of null, of JSON's null and of a value that is no list."
+    description: "drivine_list_text(json) is the text of a JSON list as toString() writes it, item by item, as Neo4j writes a list: each item after ', ', a text as it is, without quotes, null as null, an integer as its digits, however long, a float as Java writes a double, NaN and an infinity, as SQLite's JSON writes them, by Java's names, a truth value as true or false, a temporal value's tag as its text, a list as this writes one, and a map as {key: value}, each entry after ', ', its key as the user wrote it, in the order of the keys' code points, as Neo4j orders them (since host version 12, #899). Compiled SQL calls it for toString() of a value of open kind, a node's or a relationship's property among them, where the value is a list as the statement runs, where SQLite gave its JSON text; Oracle calls a function of the store's whose body is the compiler's own SQL, and Postgres too where the host's probe finds JIT won't compile it on every call (listTextStored, #566), else writing that SQL out where it is read; each writes alike. A list or a map nested three deep fails by name, as the compiler's SQL fails. Null of null, of JSON's null and of a value that is no list."
     pairs:
       queries.yaml: ["toString() of a list of open kind"]
     steps:
@@ -1685,10 +1685,123 @@ cases:
         args: ['+', '{"$t":"date","v":"2024-01-01","s":"10000020240101"}', '{"$t":"duration","v":"PT0.000000001S"}']
         result: '{"$t":"date","v":"2024-01-01","s":"10000020240101"}'
 
+  - name: "drivine_lower"
+    description: "drivine_lower(text) is a text lowered as Java's toLowerCase(Locale.ROOT) lowers it, which is what Neo4j's toLower() gives (each step's result was measured on Neo4j 2026.10.1), and how drivine_fts_words lowers a node's words. Null of null. Compiled toLower() calls it, a full-text search without an FTS5 index lowers each node's text by it, and a uniqueness constraint's sample lowers keys by it. The module's HostFunctions.lower gives it, and each library registers that, not its own language's lowering, so a search scores alike with the index and without it on every host (liberation-data/drivine-cypher-spec#916)."
+    pairs:
+      queries.yaml: ["Texts in code point order", "The empty text made"]
+      writes.yaml: ["Typical app round trip"]
+    steps:
+      - function: "drivine_lower"
+        args: ["ABC"]
+        result: "abc"
+      - function: "drivine_lower"
+        args: ["École"]
+        result: "école"
+      - note: "İ lowers to i and a combining dot above, as Java's Locale.ROOT does, not to the dotless or plain i of a Turkish rule."
+        function: "drivine_lower"
+        args: ["İstanbul"]
+        result: "i̇stanbul"
+      - note: "I lowers to i, not to Turkish's dotless ı."
+        function: "drivine_lower"
+        args: ["I"]
+        result: "i"
+      - function: "drivine_lower"
+        args: ["İ"]
+        result: "i̇"
+      - note: "A capital sigma at a word's end lowers to the final ς."
+        function: "drivine_lower"
+        args: ["ΟΔΟΣ"]
+        result: "οδος"
+      - note: "Σ alone is no word's end: σ."
+        function: "drivine_lower"
+        args: ["ΣΑΣ Σ"]
+        result: "σας σ"
+      - function: "drivine_lower"
+        args: ["ΑΣ."]
+        result: "ας."
+      - note: "Inside a word, σ."
+        function: "drivine_lower"
+        args: ["ΑΣΑ"]
+        result: "ασα"
+      - note: "A combining accent after a final sigma doesn't keep it from the word's end."
+        function: "drivine_lower"
+        args: ["AΣ́"]
+        result: "aς́"
+      - note: "A title-case digraph lowers to its lower-case one."
+        function: "drivine_lower"
+        args: ["ǅemal"]
+        result: "ǆemal"
+      - function: "drivine_lower"
+        args: ["ǄEMAL"]
+        result: "ǆemal"
+      - function: "drivine_lower"
+        args: ["ǲ"]
+        result: "ǳ"
+      - function: "drivine_lower"
+        args: ["STRASSE"]
+        result: "strasse"
+      - note: "The capital sharp s lowers to ß."
+        function: "drivine_lower"
+        args: ["ẞS"]
+        result: "ßs"
+      - function: "drivine_lower"
+        args: ["ß"]
+        result: "ß"
+      - note: "Georgian Mtavruli lowers to Mkhedruli."
+        function: "drivine_lower"
+        args: ["ᲐᲑᲒ"]
+        result: "აბგ"
+      - note: "A Cherokee capital lowers to its small letter."
+        function: "drivine_lower"
+        args: ["Ꭰ"]
+        result: "ꭰ"
+      - function: "drivine_lower"
+        args: ["ᏸ"]
+        result: "ᏸ"
+      - note: "The Kelvin, Ohm and Ångström signs lower to k, ω and å."
+        function: "drivine_lower"
+        args: ["KΩÅ"]
+        result: "kωå"
+      - note: "A letter past U+FFFF, Deseret."
+        function: "drivine_lower"
+        args: ["𐐀"]
+        result: "𐐨"
+      - function: "drivine_lower"
+        args: ["𞤀"]
+        result: "𞤢"
+      - note: "A capital with the iota subscript lowers to the small one with it."
+        function: "drivine_lower"
+        args: ["ᾈῼ"]
+        result: "ᾀῳ"
+      - function: "drivine_lower"
+        args: ["ΐͅ"]
+        result: "ΐͅ"
+      - note: "Roman numerals and circled letters have cases."
+        function: "drivine_lower"
+        args: ["ⅫⒶ"]
+        result: "ⅻⓐ"
+      - note: "Letters of later Unicode versions."
+        function: "drivine_lower"
+        args: ["ⰯꟀ"]
+        result: "ⱟꟁ"
+      - function: "drivine_lower"
+        args: ["Ａ"]
+        result: "ａ"
+      - note: "An emoji and a superscript have no case."
+        function: "drivine_lower"
+        args: ["😀x²"]
+        result: "😀x²"
+      - function: "drivine_lower"
+        args: [""]
+        result: ""
+      - function: "drivine_lower"
+        args: [null]
+        result: null
+
   - name: "drivine_host_version"
     description: "drivine_host_version() is the version of the drivine_ functions' contract, the forms of their arguments and results this file pins, as the compiler's SqliteFunctions.HOST_VERSION is. A library checks it once on each connection it registers the functions on, and fails where it is not the compiler's, or the function is missing: then the functions are not those the compiled SQL calls. No compiled statement calls it, so its case pairs no store case."
     pairs: {}
     steps:
       - function: "drivine_host_version"
         args: []
-        result: 11
+        result: 12

@@ -897,7 +897,7 @@ class SqliteSchema(override val ddl: SqliteDdl) : SqlStoreSchema() {
     /** A node's element id is its `nid`; [limit] of a key's nodes at most are named, the first made first. Its rows are JSON ([SqliteDdl.JSON_ROWS]). */
     override fun sampleConflictsQuery(spec: ConstraintSpec, limit: Int): String = sample(spec, SqlStoreDdl.storedKeys(spec.properties).map { SqliteSql.property("n", it) }, limit)
 
-    /** Each key lowercased as the copies are filled in, with the library's own [SqliteFunctions.LOWER]. */
+    /** Each key lowercased as the copies are filled in, with the module's [SqliteFunctions.LOWER] (`HostFunctions.lower`). */
     override fun sampleRefilledConflictsQuery(spec: ConstraintSpec, limit: Int): String =
         sample(spec.made(), SqlStoreDdl.storedKeys(spec.properties).map { "${SqliteFunctions.LOWER}(${SqliteSql.property("n", it)})" }, limit)
 
