@@ -1078,6 +1078,80 @@ cases:
         cypher: "MATCH ()-[r]->() RETURN count(r)"
         rows: [0]
 
+  - name: "toString() of a node, a relationship and a map, as Neo4j 2026.11.0 writes them"
+    description: "toString() of a node is its labels, each after ':', in the order of their code points, between ( and ), and of a relationship its type, [:KNOWS], alone as in a list or a map, as Neo4j 2026.11.0's Cypher 25 writes them; of a map, a map projection or properties() among them, its entries in the order of their keys' code points; Cypher 5 refuses each (liberation-data/drivine-cypher-spec#899). Each step's answer was recorded on Neo4j 2026.11.0 over the graph the first step writes, written afresh for each statement; here the two that delete come last, the one that fails first. The SQL stores refused toString() of a node or a relationship alone, of head([n]) and of an item an UNWIND of [n] binds, failed a relationship the statement deleted in a list, and failed a map unwound from a list of map projections or reduce() gave, each by name, where until #899 each gave its properties' or the map's JSON text. A node the statement deleted fails, on Neo4j (25N13, EntityNotFound) as on the SQL stores; a relationship it deleted is its type, which a SQL store reads from the row that held it. A SQL store writes a label or a type of ASCII letters, digits and _ alone, not first a digit, and fails by name one of any other, as Neo4j's text of one isn't recorded."
+    steps:
+      - cypher: "CREATE (:CyTest:Person {name: 'Z', born: 1964})-[:KNOWS {w: 1}]->(:CyTest {name: 'Y'})"
+      - note: "A map projection or properties(), bound by a WITH or not (recorded on Neo4j 2026.11.0)."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:Person) WITH n {.*} AS m RETURN toString(m)"
+        rows: ["{born: 1964, name: Z}"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:Person) WITH properties(n) AS m RETURN toString(m)"
+        rows: ["{born: 1964, name: Z}"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:Person) RETURN toString(properties(n))"
+        rows: ["{born: 1964, name: Z}"]
+      - note: "A node or a relationship alone, bound, taken by head() or unwound from a list of it (recorded on Neo4j 2026.11.0): the SQL stores refused each, as Neo4j's text of one alone wasn't known."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:Person) RETURN toString(n)"
+        rows: ["(:CyTest:Person)"]
+      - only: [neo4j, sql]
+        cypher: "MATCH ()-[r:KNOWS]->() RETURN toString(r)"
+        rows: ["[:KNOWS]"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:Person) RETURN toString(head([n]))"
+        rows: ["(:CyTest:Person)"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:Person) UNWIND [n] AS x RETURN toString(x)"
+        rows: ["(:CyTest:Person)"]
+      - note: "A node a map projection holds, by its labels (recorded on Neo4j 2026.11.0)."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:Person) WITH n {.name, m: n} AS m RETURN toString(m)"
+        rows: ["{m: (:CyTest:Person), name: Z}"]
+      - note: "A map an UNWIND binds of a list of map projections, and the map a reduce() gives (recorded on Neo4j 2026.11.0): the SQL stores failed each by name as it ran, toString() of a map read as the statement runs is not compiled to SQL yet, as they didn't know it was a map."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:Person) UNWIND [n {.name}] AS m RETURN toString(m)"
+        rows: ["{name: Z}"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(reduce(acc = {}, x IN ['a'] | acc))"
+        rows: ["{}"]
+      - note: "A map four deep, a reduce() of lists, a null node in a list, and keys in the order of their code points, capitals first (recorded on Neo4j 2026.11.0)."
+        only: [neo4j, sql]
+        cypher: "RETURN toString({c: {d: [1, {e: 2}]}})"
+        rows: ["{c: {d: [1, {e: 2}]}}"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(reduce(acc = [], x IN ['a'] | acc + x))"
+        rows: ["[a]"]
+      - only: [neo4j, sql]
+        cypher: "OPTIONAL MATCH (n:Nope) RETURN toString([n])"
+        rows: ["[null]"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString({b: 1, a: 2, B: 3, é: 4})"
+        rows: ["{B: 3, a: 2, b: 1, é: 4}"]
+      - note: "Cypher 5 refuses toString() of a map, a node and a relationship as it plans the statement (Neo4j 2026.11.0's 22G03, Type mismatch: expected Boolean, Float, Integer, Point, String, Duration, Date, Time, LocalTime, LocalDateTime or DateTime but was Map, Node, Relationship)."
+        only: [neo4j]
+        cypher: "CYPHER 5 MATCH (n:Person) WITH n {.*} AS m RETURN toString(m)"
+        error: true
+      - only: [neo4j]
+        cypher: "CYPHER 5 MATCH (n:Person) RETURN toString(n)"
+        error: true
+      - only: [neo4j]
+        cypher: "CYPHER 5 MATCH ()-[r:KNOWS]->() RETURN toString(r)"
+        error: true
+      - note: "A node the statement deleted, in a list, fails (Neo4j 2026.11.0's 25N13, Node with id N has been deleted in this transaction), on the SQL stores too, and the statement leaves the graph as it was."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:Person) WITH n, [n] AS l DETACH DELETE n RETURN toString(l)"
+        error: true
+      - note: "A relationship the statement deleted, in a list, is its type (recorded on Neo4j 2026.11.0): the SQL stores failed it by name, A relationship the statement deleted has no properties to read."
+        only: [neo4j, sql]
+        cypher: "MATCH ()-[r:KNOWS]->() WITH r, [r] AS l DELETE r RETURN toString(l)"
+        rows: ["[[:KNOWS]]"]
+      - note: "A label that is no plain name: Neo4j's text of it, escaped or not, isn't recorded, so a SQL store fails it by name, toString() of a node or a relationship whose label or type is no plain name is not compiled to SQL yet."
+        only: [sql]
+        cypher: "CREATE (n:CyTest:`Two words`) RETURN toString(n)"
+        error: true
+
   - name: "A relationship a MERGE made then found, kept distinct, then deleted"
     description: "A MERGE that made a relationship on one row and found it on the next binds the one relationship on both, and WITH DISTINCT keeps one row of it, deleted after it or not; a grouping WITH makes one group of it. The SQL stores carried, beside a relationship the statement made, a mark of the row that made it, which DISTINCT compared too, and so kept both rows once the statement deleted it: every row after the DELETE was doubled, and with it each aggregate, SKIP and ORDER BY (drivine-cypher-spec#640)."
     steps:

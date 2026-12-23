@@ -10486,7 +10486,7 @@ cases:
         error: "Two lists compared with <, <=, > or >= do not run on Oracle in the step of a reduce(): its function calls no function of the query's from SQL."
 
   - name: "toString of a list or a map"
-    description: "toString() of any list is its text in Neo4j 2026.11's Cypher 25, as of a map (liberation-data/drivine4j#420): a list of items of one kind, written or given by collect(), keys(), labels(), split(), range(), nodes(), relationships(), a comprehension, a pattern comprehension, tail(), reverse(), a slice, +, coalesce(), head(), last(), an item [i], a CASE, a UNION's column or a WITH, which Neo4j 2026.10.1 refused when it planned the statement, as Cypher 5 still does, and the SQL stores refused as it did (liberation-data/drivine-cypher-spec#296, #899). Each item is written as toString() writes it; a temporal value as its text; a node as its labels, each after ':', in the order of their code points, between ( and ); a relationship as its type, [:KNOWS]; and a map, one a WITH binds, a parameter gives or n {.*} makes among them, entry by entry in the order of its keys' code points, which the SQL stores write as the statement runs (#301). A node or a relationship a form keeps no identity of, as a comprehension's projection or coalesce() does, a SQL store refuses by name (refusals.yaml)."
+    description: "toString() of any list is its text in Neo4j 2026.11's Cypher 25, as of a map (liberation-data/drivine4j#420): a list of items of one kind, written or given by collect(), keys(), labels(), split(), range(), nodes(), relationships(), a comprehension, a pattern comprehension, tail(), reverse(), a slice, +, coalesce(), head(), last(), an item [i], a CASE, a UNION's column or a WITH, which Neo4j 2026.10.1 refused when it planned the statement, as Cypher 5 still does, and the SQL stores refused as it did (liberation-data/drivine-cypher-spec#296, #899). Each item is written as toString() writes it; a temporal value as its text; a node as its labels, each after ':', in the order of their code points, between ( and ); a relationship as its type, [:KNOWS]; and a map, one a WITH binds, a parameter gives or n {.*} makes among them, entry by entry in the order of its keys' code points, which the SQL stores write as the statement runs (#301). A node or a relationship alone, and a map a WITH binds to a map projection or properties(), are written so too (writes.yaml's \"toString() of a node, a relationship and a map, as Neo4j 2026.11.0 writes them\"). A node or a relationship a form keeps no identity of, as a comprehension's projection or coalesce() does, a SQL store refuses by name (refusals.yaml)."
     steps:
       - note: "Neo4j refuses both under Cypher 5, as Neo4j 2026.11 still does (captured): Type mismatch: expected Boolean, Float, Integer, Point, String, Duration, Date, Time, LocalTime, LocalDateTime or DateTime but was List<Integer>, and Map."
         only: [neo4j]
@@ -10664,7 +10664,7 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (p:Person) RETURN toString(collect(p))"
         rows: ["[(:CyTest:Person), (:CyTest:Person), (:CyTest:Person), (:CyTest:Person)]"]
-      - note: "A SQL store refused these by name until Neo4j 2026.11 (refusals.yaml's \"toString of a list or a map whose text isn't known\"): a temporal value in a list or a map, collect() of every node, n {.*}, and a map a WITH binds or a parameter gives, whose keys it now reads as the statement runs (#301). Neo4j 2026.11 gives these (captured)."
+      - note: "A SQL store refused these by name until Neo4j 2026.11 (refusals.yaml's \"toString of a list or a map whose text isn't known\", which #899 took away): a temporal value in a list or a map, collect() of every node, n {.*}, and a map a WITH binds or a parameter gives, whose keys it now reads as the statement runs (#301). Neo4j 2026.11 gives these (captured)."
         only: [neo4j, sql]
         cypher: "WITH [localdatetime('2024-03-15T10:00:00')] AS l RETURN toString(l)"
         rows: ["[2024-03-15T10:00:00]"]
@@ -10683,14 +10683,6 @@ cases:
         cypher: "MATCH (n) RETURN toString(n {.*})"
         unordered: true
         rows: ["{born: 1964, name: Keanu}", "{born: 1967, name: Carrie}", "{born: 1961, name: Laurence}", "{name: Hugo}", "{released: 1999, tagline: Welcome to the Real World, title: The Matrix}", "{released: 2003, title: The Matrix Reloaded}", "{released: 1995, title: Johnny Mnemonic}", "{code: 7}", "{code: 7}"]
-      - note: "A map projection or properties() a WITH binds, as Neo4j types it a map, entry by entry: the SQL stores gave its JSON text, {\"born\":1964,\"name\":\"Keanu\"} (#899)."
-        only: [neo4j, sql]
-        cypher: "MATCH (n:Person) WITH n {.*} AS m RETURN toString(m)"
-        unordered: true
-        rows: ["{born: 1964, name: Keanu}", "{born: 1967, name: Carrie}", "{born: 1961, name: Laurence}", "{name: Hugo}"]
-      - only: [neo4j, sql]
-        cypher: "MATCH (n:Person {name: 'Keanu'}) WITH n, properties(n) AS p, n {.name} AS q RETURN [toString(p), toString(q), toString(properties(n))]"
-        rows: [["{born: 1964, name: Keanu}", "{name: Keanu}", "{born: 1964, name: Keanu}"]]
       - only: [neo4j, sql]
         cypher: "RETURN toString($m)"
         parameters: {m: {a: 1}}

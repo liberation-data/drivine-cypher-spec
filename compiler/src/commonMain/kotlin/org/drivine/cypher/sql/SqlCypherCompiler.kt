@@ -4125,6 +4125,8 @@ abstract class SqlCypherCompiler(
                     planned = itemsPlannedAsAny(unwind.list, select.scope),
                     // An item keeps no identity of a node or a relationship it may hold (see [Value.Json.entitiesHeld]).
                     entitiesHeld = (list as? Value.Json)?.let { it.identity != null || it.entitiesHeld } == true || identityLost(unwind.list, select.scope),
+                    // An item of a list written of map projections, properties() and maps alone is one, as Neo4j types it (#899).
+                    mapTyped = (unwind.list as? Expression.ListLiteral)?.items?.let { items -> items.isNotEmpty() && items.all(::mapWritten) } == true,
                 ),
             )
             select.order += itemNo(name) to false
@@ -12988,6 +12990,8 @@ abstract class SqlCypherCompiler(
                     if (function(name, "NULL", mayBeText = false) == null) unsupported("The function ${function.name}()")
                     if (name == "tointeger" || name == "tofloat") conversionOfEntity(function, one())
                     if (name == "tointeger") integerOfList(function, one(), scope)?.let { return it }
+                    // A relationship a list holds that the statement deleted is written by the type a row holds ([relationshipText]).
+                    if (name == "tostring") typesHeld = scope.values.filterIsInstance<Value.Relationship>().filter { it.deletable }
                     if (name == "tostring") textOfList(function, one(), scope)?.let { return it }
                     conversionOfKind(function, scope)
                     // A temporal value's text is its tag's.
@@ -13089,19 +13093,22 @@ abstract class SqlCypherCompiler(
          * ([entitiesText], and [itemText] over a value's [Value.Json.identity]). A map whose keys the statement doesn't write, one
          * a `WITH` binds or a parameter gives, or `n {.*}`, is written entry by entry as it runs ([mapText], #301). Of a list
          * that is null, null. What the text of is not known here is refused by name: a value that holds a node or a relationship
-         * whose identity the row doesn't keep ([Value.Json.entitiesHeld]), or a form keeps none of ([identityLost]); and a node or
-         * a relationship itself, or a value that may be one held as its properties, as `head([n])` is ([TEXT_OF_NODE]), each of
-         * which gave its properties' JSON text (#899). A map projection or `properties()`, or a variable bound to one, is a map
-         * ([Value.Json.mapTyped]), and a `reduce()` of lists a list ([typedKind]). Null where [value] is no list or map the statement
-         * makes or is given: compiled as before.
+         * whose identity the row doesn't keep ([Value.Json.entitiesHeld]), or a form keeps none of ([identityLost]), and any other
+         * value that may be a node or a relationship held as its properties, without its identity ([TEXT_OF_NODE]), each of which
+         * gave its properties' JSON text (#899). A node or a relationship alone, bound or taken by its id, `n`, `head([n])`,
+         * `[n][0]` or an item an `UNWIND` of `[n]` binds, is its text, `(:CyTest:Person)` or `[:KNOWS]`, as Neo4j 2026.11.0 writes
+         * one alone ([nodeText], [typeText]). A map projection or `properties()`, or a variable bound to one or unwound from a list
+         * of them, is a map ([Value.Json.mapTyped]), a `reduce()` of lists a list ([typedKind]) and one of maps a map
+         * ([reducesToMap]). Null where [value] is no list or map the statement makes or is given: compiled as before.
          */
         private fun textOfList(function: Expression.Function, value: Value, scope: Map<String, Value>): Value.Json? {
             val written = function.arguments.single()
             if (value is Value.Entities) return Value.Json(scalar(entitiesText(value)), text = true)
-            // Its properties' JSON was its text (#899).
-            if (value is Value.Node || value is Value.Relationship) unsupported(TEXT_OF_NODE)
+            // A node or a relationship alone, by its id, as Neo4j 2026.11.0 writes it, where its properties' JSON was its text (#899).
+            entityText(value)?.let { return Value.Json(scalar(it), text = true) }
+            takenEntityText(written, scope)?.let { return Value.Json(scalar(it), text = true) }
             val json = value as? Value.Json ?: return null
-            val map = written is Expression.MapLiteral || written is Expression.MapProjection || json.mapTyped
+            val map = written is Expression.MapLiteral || written is Expression.MapProjection || json.mapTyped || reducesToMap(written, scope)
             val given = givenKind(written, scope)
             val list = isList(value) || given == Value.Known.LIST || listItems(written, scope, value) != null || typedKind(written, scope) == Value.Known.LIST
             if (!list && !map && json.known != Value.Known.MAP && given != Value.Known.MAP) {
@@ -13116,6 +13123,42 @@ abstract class SqlCypherCompiler(
             json.identity?.let { identity -> return Value.Json(scalar(shared(identity) { (x) -> "CASE WHEN ${typeOf(x)} IN ('array', 'object') THEN ${heldText(x, entities = true)} END" }), text = true) }
             constantText(written)?.let { return Value.Json(literalJson(it), text = true) }
             return Value.Json(scalar(shared(comparable(json(value))) { (x) -> "CASE WHEN ${typeOf(x)} IN ('array', 'object') THEN ${textOf(written, x, scope)} END" }), text = true)
+        }
+
+        /**
+         * The text of [value] where it is a node or a relationship, as Neo4j 2026.11.0 writes one alone (#899): a node by its labels
+         * ([nodeText]), a relationship by its type ([typeText]). One an item of a list gives ([entityAt]) is read by the id the list
+         * holds ([idsRead]), so one the statement deleted fails by name, as [nodeText]'s does, where its row's columns are null and
+         * it would be null; a relationship the list holds by the type a row holds of it past the `DELETE` ([relationshipText]).
+         * Null of null, and where [value] is neither.
+         */
+        private fun entityText(value: Value): String? = when (value) {
+            is Value.Node -> shared(idsRead[value.nid]?.let { "COALESCE(${value.nid}, $it)" } ?: value.nid) { (id) -> "CASE WHEN $id IS NOT NULL THEN ${nodeText(id)} END" }
+            is Value.Relationship -> idsRead[value.eid]?.let { listed ->
+                shared(listed) { (id) -> "CASE WHEN COALESCE(${value.eid}, $id) IS NOT NULL THEN ${relationshipText(id)} END" }
+            } ?: "CASE WHEN ${value.eid} IS NOT NULL THEN ${typeText(value.eid, value.type)} END"
+            else -> null
+        }
+
+        /**
+         * The text of `head()` or `last()` [written] of a list of nodes or of relationships ([Value.Entities]), the one it takes, by
+         * its id, as [nodeText] or [relationshipText] writes it, as Neo4j 2026.11.0 writes `toString(head([n]))`, `(:CyTest:Person)`
+         * (#899): such an item is compiled as its properties, which keep no identity. Null where [written] is no such call, and of a
+         * list `collect()` gathers in this query, whose ids a store reads from no subquery ([entityAt]), or that calls `rand()` or
+         * `randomUUID()`, compiled again here: that is refused.
+         */
+        private fun takenEntityText(written: Expression, scope: Map<String, Value>): String? {
+            val name = (written as? Expression.Function)?.name?.lowercase()?.takeIf { it == "head" || it == "last" } ?: return null
+            // Compiled again, a list that may hold none, or that calls rand() or randomUUID(), whose values are made once, is not.
+            val list = written.arguments.singleOrNull()?.takeIf { list ->
+                entityGiven(list, scope) && !contains(list) { isAggregate(it) || isAnew(it) }
+            } ?: return null
+            // A toString() within the list, compiled again here, sets the relationships it reads the types of: this one's are kept.
+            val held = typesHeld
+            val entities = expression(list, scope).also { typesHeld = held } as? Value.Entities ?: return null
+            return shared(idOf(function(name, entities.ids)!!, null)) { (id) ->
+                "CASE WHEN $id IS NOT NULL THEN ${if (entities.relationships) relationshipText(id) else nodeText(id)} END"
+            }
         }
 
         /**
@@ -13204,9 +13247,18 @@ abstract class SqlCypherCompiler(
             }
         }
 
-        /** The text of the JSON list or map [x], not null, read as the statement runs: [listText] or [mapText], with [entities] as they take it. */
+        /** The text of the JSON list or map [x], not null, read as the statement runs: [listText] or [heldMapText], with [entities] as they take it. */
         private fun heldText(x: String, entities: Boolean): String =
-            "CASE WHEN ${isArray(x)} THEN ${if (entities) listText(x, 1, entities = true) else listTextOf(x)} ELSE ${mapText(x, 1, entities)} END"
+            "CASE WHEN ${isArray(x)} THEN ${if (entities) listText(x, 1, entities = true) else listTextOf(x)} ELSE ${heldMapText(x, entities)} END"
+
+        /**
+         * The text of the JSON map [x], not null, read as the statement runs ([mapText]); with [entities], [x] is of a value's
+         * [Value.Json.identity], and where it is a node or a relationship by its id, it is written as one ([nodeText],
+         * [relationshipText]), as Neo4j 2026.11.0 writes one alone, `m.a` of `{a: n}` say (#899).
+         */
+        private fun heldMapText(x: String, entities: Boolean): String = if (!entities) mapText(x, 1) else
+            "CASE WHEN ${propertyOf(x, NODE_ID)} IS NOT NULL THEN ${nodeText(idOf(x, NODE_ID))} " +
+                "WHEN ${propertyOf(x, RELATIONSHIP_ID)} IS NOT NULL THEN ${relationshipText(idOf(x, RELATIONSHIP_ID))} ELSE ${mapText(x, 1, entities = true)} END"
 
         /**
          * The text, as [textOfList] writes it, of the JSON list or map [json], not null, that [written] gives: of a list or a map the
@@ -13343,8 +13395,8 @@ abstract class SqlCypherCompiler(
          * it is no list or map: a list as Neo4j writes one, by the store's function ([listTextOf]), where it gave the store's JSON
          * text (liberation-data/drivine-cypher-spec#297); a map, but for a temporal value's tag, entry by entry as it runs
          * ([mapText], #301). Where the value holds a node or a relationship by its [identity], each is written from that, by its
-         * labels or its type, as [itemText] writes one; a node or a relationship itself fails by name, as Neo4j's text of one
-         * isn't known here. [x] is the one value [worked] reads, so a value an item's name stands for is written once (#338's
+         * labels or its type, as [itemText] writes one, and so is a node or a relationship it is, as `m.a` of `{a: n}`, as Neo4j
+         * 2026.11.0 writes one alone (#899). [x] is the one value [worked] reads, so a value an item's name stands for is written once (#338's
          * multiplier). The failure reads [x] as it runs, so a store that works out a constant as it plans the statement,
          * Postgres's cast of a failure's text, doesn't raise it where the value is no map.
          */
@@ -13354,14 +13406,10 @@ abstract class SqlCypherCompiler(
                     "THEN ${scalar(mapText(x, 1))} ELSE $worked END"
             }
             return shared(identity) { (i) ->
-                "CASE WHEN ${isArray(x)} THEN ${scalar(listText(i, 1, entities = true))} WHEN ${typeOf(x)} = 'object' AND ${tagKind(x)} IS NULL THEN " +
-                    "CASE WHEN ${heldEntity(i)} THEN ${scalar("('' || ${textFailure(TEXT_OF_ENTITY, "CASE WHEN ${typeOf(x)} = 'object' THEN ${literal("a node or a relationship")} END")})")} " +
-                    "ELSE ${scalar(mapText(i, 1, entities = true))} END ELSE $worked END"
+                "CASE WHEN ${isArray(x)} THEN ${scalar(listText(i, 1, entities = true))} WHEN ${typeOf(x)} = 'object' AND ${tagKind(x)} IS NULL " +
+                    "THEN ${scalar(heldMapText(i, entities = true))} ELSE $worked END"
             }
         }
-
-        /** Whether the JSON [x], a value's [Value.Json.identity] or an item of one, is a node or a relationship by its id ([identityOf]). */
-        private fun heldEntity(x: String) = "${typeOf(x)} = 'object' AND COALESCE(${propertyOf(x, NODE_ID)}, ${propertyOf(x, RELATIONSHIP_ID)}) IS NOT NULL"
 
         /**
          * The text of the JSON item [json] that [written] gives: a number, a text or a truth value written, as itself; a list or a
@@ -13475,17 +13523,64 @@ abstract class SqlCypherCompiler(
             val n = alias("tn")
             val l = alias("tl")
             val label = wholeText(item(l))
-            val labels = "(SELECT ${joinedTexts("':' || $label", bytewise(label))} FROM ${elements("$n.labels", l)})"
+            val labels = "(SELECT ${joinedTexts("':' || ${plainName(label)}", bytewise(label))} FROM ${elements("$n.labels", l)})"
             return "COALESCE((SELECT '(' || COALESCE($labels, '') || ')' FROM $nodes $n WHERE $n.nid = $id), ('' || ${failure(DELETED_NODE, id)}))"
         }
 
         /**
          * The text of the relationship whose id is [id], as Neo4j 2026.11 writes one in a list: its type, `[:KNOWS]`. One the
-         * statement deleted fails by name, as [nodeText]'s node does.
+         * statement deleted is written by the type a row holds of it past the `DELETE` ([typesHeld]), as Neo4j 2026.11.0 writes
+         * it, `[[:KNOWS]]` of `WITH r, [r] AS l DELETE r RETURN toString(l)`; one whose type no row holds fails by name, as
+         * [nodeText]'s node does, where its text would be left out of the list.
          */
         private fun relationshipText(id: String): String {
             val e = alias("te")
-            return "COALESCE((SELECT '[:' || $e.type || ']' FROM $edges $e WHERE $e.eid = $id), ('' || ${failure(DELETED_RELATIONSHIP, id)}))"
+            val held = typesHeld.joinToString("") { "WHEN $id = ${it.eid} THEN ${it.type} " }
+            val type = if (held.isEmpty()) null else "CASE ${held}END"
+            return "COALESCE((SELECT '[:' || ${plainName("$e.type")} || ']' FROM $edges $e WHERE $e.eid = $id), " +
+                "${type?.let { "CASE WHEN $it IS NOT NULL THEN '[:' || ${plainName(it)} || ']' END, " } ?: ""}('' || ${failure(DELETED_RELATIONSHIP, id)}))"
+        }
+
+        /**
+         * The text of the relationship whose id is [id] and type [type], a SQL text, bound by a variable, as Neo4j 2026.11.0 writes
+         * one alone: `[:KNOWS]`. One the statement deleted, whose type no row holds past the `DELETE` (null), fails by name.
+         */
+        private fun typeText(id: String, type: String): String = shared(type) { (t) ->
+            "CASE WHEN $t IS NOT NULL THEN '[:' || ${plainName(t)} || ']' ELSE ('' || ${failure(DELETED_RELATIONSHIP, id)}) END"
+        }
+
+        /**
+         * The label or the type [name], a SQL text, as `toString()` writes it in a node's or a relationship's text: where it is a
+         * name Cypher writes with no backticks, ASCII letters, digits and `_`, not first a digit, itself; any other fails the
+         * statement by name ([TEXT_OF_NAME]), as how Neo4j writes it, escaped or not, isn't recorded, where it may be other text.
+         */
+        private fun plainName(name: String): String = shared(name) { (x) ->
+            "CASE WHEN ${matches(x, literal(PLAIN_NAME))} THEN $x ELSE ('' || ${textFailure(TEXT_OF_NAME, x)}) END"
+        }
+
+        /**
+         * The relationships of the scope a `toString()` is compiled in that are read past a `DELETE` ([Value.Relationship.deletable]),
+         * whose type a row holds where the statement reads it ([holdsTypes]): a relationship a list holds by its id is written by
+         * its type where it is one of them and the statement deleted it ([relationshipText]), and fails where no row holds it. Set
+         * where each `toString()` is compiled.
+         */
+        private var typesHeld: List<Value.Relationship> = emptyList()
+
+        /** Whether [written] is a map the statement writes, a map projection or `properties()`, each of which Neo4j types as a map. */
+        private fun mapWritten(written: Expression): Boolean = written is Expression.MapLiteral || written is Expression.MapProjection ||
+            written is Expression.Function && written.name.lowercase() == "properties"
+
+        /**
+         * Whether [written] is a `reduce()` Neo4j types as a map, as it types one by its start and its step (see [typedKind]): a start
+         * the statement writes or Neo4j types as a map, and a step that is one too, with the accumulator one, as
+         * `reduce(acc = {}, x IN l | acc)`. Its text is written entry by entry as it runs ([textOfList]), where it failed by name.
+         */
+        private fun reducesToMap(written: Expression, scope: Map<String, Value>): Boolean {
+            if (written !is Expression.Reduce) return false
+            val map = Value.Known.MAP
+            val inner = scope + (written.accumulator to Value.Json("NULL", known = map)) + (written.variable to Value.Json("NULL"))
+            return (knownKind(written.initial, scope) ?: typedKind(written.initial, scope)) == map &&
+                (knownKind(written.expression, inner) ?: typedKind(written.expression, inner)) == map
         }
 
         /**
@@ -14086,10 +14181,13 @@ abstract class SqlCypherCompiler(
         val LIST_PASSING = setOf("coalesce", "head", "last")
 
         /**
-         * What `toString()` of a node or a relationship read as the statement runs fails with, where the statement leaves its kind
-         * open, as Neo4j's text of one alone isn't known here: see `textOfOpen`. What it is follows.
+         * What `toString()` of a node or a relationship whose label or type is no plain name fails with, as Neo4j's text of one
+         * isn't recorded: see `plainName`. The name follows.
          */
-        const val TEXT_OF_ENTITY = "toString() of a node or a relationship read as the statement runs is not compiled to SQL yet: it is"
+        const val TEXT_OF_NAME = "toString() of a node or a relationship whose label or type is no plain name is not compiled to SQL yet: it is"
+
+        /** A label or a type `toString()` writes as it is, as a Java regular expression: see `plainName`. */
+        const val PLAIN_NAME = "[A-Za-z_][A-Za-z0-9_]*"
 
         /**
          * What `toString()` of a variable of open kind that is a map as the statement runs, not one Neo4j types as a map
@@ -14099,10 +14197,11 @@ abstract class SqlCypherCompiler(
         const val TEXT_OF_MAP_HELD = "toString() of a map read as the statement runs is not compiled to SQL yet (liberation-data/drivine-cypher-spec#301): it is"
 
         /**
-         * What `toString()` of a node or a relationship is refused with, as Neo4j's text of one alone isn't known here, nor of a
-         * value that may be one held as its properties, as `head([n])` is: each gave its properties' JSON (#899).
+         * What `toString()` of a value that may be a node or a relationship held as its properties, without its identity, is refused
+         * with, where no form the compiler tells first (`identityLost`) refuses it: it gave its properties' JSON, where Neo4j writes
+         * a node by its labels (#899).
          */
-        const val TEXT_OF_NODE = "toString() of a node or a relationship"
+        const val TEXT_OF_NODE = "toString() of a value that may be a node or a relationship it keeps no identity of"
 
         /** The key a value's [Value.Json.identity] holds a node's id under, which no property of the graph's has: see `identityOf`. */
         const val NODE_ID = " node"

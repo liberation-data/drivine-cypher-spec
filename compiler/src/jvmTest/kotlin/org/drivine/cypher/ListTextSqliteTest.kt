@@ -14,10 +14,11 @@ import kotlin.test.assertTrue
 
 /**
  * liberation-data/drivine-cypher-spec#899: Neo4j 2026.11 gives `toString()` of any list its text, a node in it as its labels
- * and a relationship as its type. The spec's cases of it (queries.yaml), and of a relationship the statement made and deleted
- * (writes.yaml), run here on SQLite in memory. A node or a relationship a form keeps no identity of, as a comprehension's
- * projection, `coalesce()` or `+`, would be written as its properties, a map, so `toString()` of it is refused on every SQL
- * store; a null item is `null`, and a node the statement deleted fails, where each was left out of the list.
+ * and a relationship as its type, and so does Neo4j 2026.11.0 a node or a relationship alone. The spec's cases of it
+ * (queries.yaml), and of a relationship the statement made and deleted and of a node's text (writes.yaml), run here on SQLite in
+ * memory. A node or a relationship a form keeps no identity of, as a comprehension's projection, `coalesce()` or `+`, would be
+ * written as its properties, a map, so `toString()` of it is refused on every SQL store; a null item is `null`, a node the
+ * statement deleted fails, where each was left out of the list, and a relationship it deleted is its type, where a row holds it.
  */
 class ListTextSqliteTest {
 
@@ -51,8 +52,11 @@ class ListTextSqliteTest {
     }
 
     @Test
-    fun `the spec's cases of a relationship the statement made and deleted give Neo4j 2026_11's rows on SQLite`() {
-        val names = setOf("A relationship the statement made, then deleted, read after", "A relationship the statement made, then deleted, compared by the rows after")
+    fun `the spec's cases of a relationship the statement made and deleted, and of a node's text, give Neo4j 2026_11's rows on SQLite`() {
+        val names = setOf(
+            "A relationship the statement made, then deleted, read after", "A relationship the statement made, then deleted, compared by the rows after",
+            "toString() of a node, a relationship and a map, as Neo4j 2026.11.0 writes them",
+        )
         val spec = CypherSpec.load("writes.yaml").let { it.copy(cases = it.cases.filter { case -> case.name in names }) }
         assertEquals(names, spec.cases.map { it.name }.toSet())
         spec.cases.forEach { case ->
@@ -96,26 +100,32 @@ class ListTextSqliteTest {
                 "OPTIONAL MATCH (n:Nope) RETURN toString([n])" to "[null]", "OPTIONAL MATCH (n:Nope) WITH [n] AS l RETURN toString(l)" to "[null]",
                 "OPTIONAL MATCH ()-[r:NOPE]->() RETURN toString([r, r])" to "[null, null]",
             ).forEach { (cypher, text) -> assertEquals(listOf(text), rows(store.table(cypher)), cypher) }
-            // A node or a relationship the statement deleted fails, as a read of a deleted node's labels does, and is not left out.
+            // A node the statement deleted fails, as a read of a deleted node's labels does, and is not left out; a relationship is
+            // its type, as Neo4j 2026.11.0 writes it, where a row holds it, and fails where none does.
             assertContains(store.run("MATCH (n:Y) WITH n, [n] AS l DETACH DELETE n RETURN toString(l)"), "A node the statement deleted")
-            assertContains(store.run("MATCH ()-[r]->() WITH r, [r] AS l DELETE r RETURN toString(l)"), "A relationship the statement deleted")
+            listOf(
+                "MATCH ()-[r]->() WITH r, [r] AS l DELETE r RETURN toString(l)" to "[[:T]]", "MATCH ()-[r]->() WITH r, [r, r] AS l DELETE r RETURN toString(l)" to "[[:T], [:T]]",
+                "MATCH ()-[r]->() WITH [r] AS l, r DELETE r RETURN toString(l[0])" to "[:T]", "MATCH ()-[r]->() WITH [r] AS l, r DELETE r RETURN toString(head(l))" to "[:T]",
+                "MATCH ()-[r]->() DELETE r RETURN toString(r)" to "[:T]", "MATCH ()-[r]->() WITH r DELETE r WITH r AS q RETURN toString(q)" to "[:T]",
+                "CREATE (a:K)-[r:MADE]->(a) WITH r, [r] AS l DELETE r RETURN toString(l)" to "[[:MADE]]",
+            ).forEach { (cypher, text) -> assertEquals(listOf(text), rows(store.table(cypher)), cypher); store.run("MATCH (n) DETACH DELETE n"); store.run("CREATE (:Z:alpha:Beta {name: 'z'})-[:T]->(:Y)") }
+            assertContains(store.run("MATCH ()-[r]->() WITH [r] AS l DELETE l[0] RETURN toString(l)"), "A relationship the statement deleted")
+            // Written by a SET, where no row holds its type, it fails, where its text would be left out.
+            store.run("MATCH (n) DETACH DELETE n"); store.run("CREATE (:Z:alpha:Beta {name: 'z'})-[:T]->(:Y)")
+            assertContains(store.run("MATCH (a)-[r]->() WITH a, r, [r] AS l DELETE r SET a.t = toString(l)"), "A relationship the statement deleted")
+            assertContains(store.run("MATCH (n:Y) DETACH DELETE n RETURN toString(n)"), "A node the statement deleted")
+            assertContains(store.run("MATCH (n:Y) WITH n, [n] AS l DETACH DELETE n RETURN toString(l[0])"), "A node the statement deleted")
         }
     }
 
     @Test
-    fun `a map Neo4j types as one is written entry by entry, and a node alone is refused, where each gave its JSON text`() {
+    fun `a map Neo4j types as one is written entry by entry, and a node alone by its labels, where each gave its JSON text`() {
         val compilers = listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g"))
-        // Each gave its properties' JSON text, {"name":"z"}.
-        listOf(
-            "MATCH (n:Z) RETURN toString(n)", "MATCH ()-[r]->() RETURN toString(r)", "MATCH (n:Z) WITH n AS m RETURN toString(m)",
-            "MATCH (n:Z) CREATE (:K) WITH n AS m RETURN toString(m)", "MATCH (n:Z) UNWIND [n] AS x RETURN toString(x)",
-            "MATCH (n:Z) WITH collect(n) AS ns UNWIND ns AS x RETURN toString(x)", "MATCH (n:Z) RETURN [x IN [n] | toString(x)]",
-            "MATCH (n:Z) RETURN toString(head([n]))", "MATCH (n:Z) RETURN toString(head(collect(n)))", "MATCH (n:Z) RETURN toString([n][0])",
-            "MATCH (n:Z) WITH [n] AS l RETURN toString(l[0])", "MATCH p = (:Z)-->() RETURN toString(nodes(p)[0])",
-        ).forEach { cypher ->
+        // A node a form keeps no identity of, alone, is refused, where it gave its properties' JSON text, {"name":"z"}.
+        listOf("MATCH (n:Z) RETURN toString(coalesce(null, n))", "MATCH (n:Z) UNWIND [n, 1] AS x RETURN toString(x)", "MATCH (n:Z) RETURN [x IN [n, 1] | toString(x)]").forEach { cypher ->
             compilers.forEach { compiler ->
                 val failure = runCatching { compiler.compile(cypher) }.exceptionOrNull()
-                assertTrue(failure is CompilerException && failure.message == "toString() of a node or a relationship is Cypher, and is not compiled to SQL yet.", "${compiler::class.simpleName}: $cypher: $failure")
+                assertTrue(failure is CompilerException && failure.message == "toString() of a list or a map that may hold a node or a relationship it keeps no identity of is Cypher, and is not compiled to SQL yet.", "${compiler::class.simpleName}: $cypher: $failure")
             }
         }
         SqliteStore().use { store ->
@@ -131,18 +141,47 @@ class ListTextSqliteTest {
                 "OPTIONAL MATCH (n:Nope) WITH n {.*} AS m RETURN toString(m)" to "null",
                 // A map projection that holds a node by its identity writes it by its labels.
                 "MATCH (n:Z)-->(y) WITH n {.name, y: y} AS m RETURN toString(m)" to "{name: z, y: (:Y)}",
-                // A reduce() that gives a list, written item by item, where it gave ["a"].
+                // A reduce() that gives a list, written item by item, where it gave ["a"], and one that gives a map.
                 "RETURN toString(reduce(acc = [], x IN ['a'] | acc + x))" to "[a]", "RETURN toString(reduce(acc = null, x IN ['a'] | [x]))" to "[a]",
+                "RETURN toString(reduce(acc = {}, x IN ['a'] | {k: x}))" to "{k: a}", "RETURN toString(reduce(acc = {}, x IN ['a', 'b'] | acc {.*, b: x}))" to "{b: b}",
+                // An item unwound from a list of maps, map projections or properties() alone.
+                "MATCH (n:Z) UNWIND [n {.name}, properties(n), {a: 1}] AS m RETURN toString(m)" to "{name: z}",
                 // A variable of open kind that is no map keeps its text, a store's property too.
                 "MATCH (n:Z) WITH n.name AS v RETURN toString(v)" to "z", "MATCH (n:Z) RETURN toString(n.l)" to "[1, x]",
-            ).forEach { (cypher, text) -> assertEquals(listOf(text), store.rows(cypher).map { json.readTree(it).let { t -> if (t.isNull) "null" else t.asText() } }, cypher) }
-            // A map whose kind only the row tells, unwound or reduced, fails by name as it runs, where it gave its JSON text.
+                // A node or a relationship alone, as Neo4j 2026.11.0 writes it: bound, carried, taken from a list or a map by its id.
+                "MATCH (n:Z) RETURN toString(n)" to "(:Z)", "MATCH ()-[r]->() RETURN toString(r)" to "[:T]", "MATCH (n:Z) WITH n AS m RETURN toString(m)" to "(:Z)",
+                "MATCH (n:Z) CREATE (:K) WITH n AS m RETURN toString(m)" to "(:Z)", "MATCH (n:Z) UNWIND [n] AS x RETURN toString(x)" to "(:Z)",
+                "MATCH (n:Z) WITH collect(n) AS ns UNWIND ns AS x RETURN toString(x)" to "(:Z)", "MATCH (n:Z) RETURN [x IN [n] | toString(x)][0]" to "(:Z)",
+                "MATCH (n:Z) RETURN toString(head([n]))" to "(:Z)", "MATCH (n:Z)-[r]->(y) RETURN toString(last([n, y]))" to "(:Y)", "MATCH (n:Z)-[r]->() RETURN toString(head([r]))" to "[:T]",
+                "MATCH (n:Z) RETURN toString(head(collect(n)))" to "(:Z)", "MATCH (n:Z) WITH collect(n) AS ns RETURN toString(head(ns))" to "(:Z)",
+                "MATCH (n:Z) RETURN toString([n][0])" to "(:Z)", "MATCH (n:Z) WITH [n, 1] AS l RETURN toString(l[0])" to "(:Z)",
+                "MATCH p = (:Z)-->() RETURN toString(nodes(p)[1])" to "(:Y)", "MATCH p = (:Z)-->() RETURN toString(relationships(p)[0])" to "[:T]",
+                "MATCH (n:Z) WITH {a: n} AS m RETURN toString(m.a)" to "(:Z)", "MATCH (:Z)-[r]->() WITH {a: r} AS m RETURN toString(m.a)" to "[:T]",
+                "MATCH (n:Z)-[r]->(y) RETURN toString(endNode(r))" to "(:Y)", "MATCH (n:Z) RETURN toString(CASE WHEN n.b > 0 THEN n END)" to "(:Z)",
+                "OPTIONAL MATCH (n:Nope) RETURN toString(n)" to "null", "OPTIONAL MATCH ()-[r:NOPE]->() RETURN toString(r)" to "null",
+                "OPTIONAL MATCH (n:Nope) RETURN toString(head([n]))" to "null",
+            ).forEach { (cypher, text) -> assertEquals(listOf(text), store.rows(cypher).take(1).map { json.readTree(it).let { t -> if (t.isNull) "null" else t.asText() } }, cypher) }
+            assertEquals(listOf("{name: z}", "{B: 2, b: 1, l: [1, x], name: z, q: a\"b}", "{a: 1}"), store.rows("MATCH (n:Z) UNWIND [n {.name}, properties(n), {a: 1}] AS m RETURN toString(m)").map { json.readTree(it).asText() })
+            // A map whose kind only the row tells, unwound or collected, fails by name as it runs, where it gave its JSON text.
+            listOf("MATCH (n:Z) WITH collect(properties(n)) AS l UNWIND l AS m RETURN toString(m)", "MATCH (n:Z) UNWIND [n {.name}, 1] AS m RETURN toString(m)").forEach { cypher ->
+                assertContains(store.run(cypher), "toString() of a map read as the statement runs is not compiled to SQL yet", message = cypher)
+            }
+        }
+    }
+
+    @Test
+    fun `a node's labels are written in the order of their code points, and a label or a type that is no plain name fails by name`() {
+        SqliteStore().use { store ->
             listOf(
-                "MATCH (n:Z) UNWIND [n {.name}] AS m RETURN toString(m)", "MATCH (n:Z) WITH collect(properties(n)) AS l UNWIND l AS m RETURN toString(m)",
-                "RETURN toString(reduce(acc = {}, x IN ['a'] | {k: x}))",
-            ).forEach { cypher -> assertContains(store.run(cypher), "toString() of a map read as the statement runs is not compiled to SQL yet", message = cypher) }
-            // A node read from a map, by its identity, fails by name as it runs.
-            assertContains(store.run("MATCH (n:Z) WITH {a: n} AS m RETURN toString(m.a)"), "toString() of a node or a relationship read as the statement runs")
+                "CREATE (n:b:A:a:B:Ab:_c:Z9) RETURN toString(n)" to "(:A:Ab:B:Z9:_c:a:b)", "CREATE (n) RETURN toString(n)" to "()",
+                "CREATE (n) RETURN toString([n, n])" to "[(), ()]", "CREATE ()-[r:_T9]->() RETURN toString([r])" to "[[:_T9]]",
+            ).forEach { (cypher, text) -> assertEquals(listOf(text), rows(store.table(cypher)), cypher) }
+            // Neo4j's text of a label or a type a name in backticks gives, escaped or not, isn't recorded: each fails, alone, in a list or in a map.
+            listOf(
+                "CREATE (n:`Two words`) RETURN toString(n)", "CREATE (n:Café) RETURN toString(n)", "CREATE (n:A:`a:b`) RETURN toString([n])",
+                "CREATE (n:`9x`) RETURN toString({a: n})", "CREATE ()-[r:`KN OWS`]->() RETURN toString(r)", "CREATE ()-[r:`9x`]->() RETURN toString([r])",
+                "CREATE (n:`a``b`) RETURN toString(n)", "CREATE (n:`a'b`) RETURN toString(n)",
+            ).forEach { cypher -> assertContains(store.run(cypher), "toString() of a node or a relationship whose label or type is no plain name is not compiled to SQL yet: it is", message = cypher) }
         }
     }
 }

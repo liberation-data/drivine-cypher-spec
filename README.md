@@ -55,7 +55,7 @@ A step has:
 
 A step with no `rows` and no `error` is run, and what it gives is not checked.
 
-On Neo4j a statement runs in the database's default language, Cypher 25 on Neo4j 2026.10. A step that pins what Cypher 5 gives, where the two differ, starts its statement with `CYPHER 5` and runs `only: [neo4j]`.
+On Neo4j a statement runs in the database's default language, Cypher 25 on Neo4j 2026.10 and 2026.11. The steps' answers were recorded on Neo4j 2026.10.1, but for a step whose note, or whose case's description, names Neo4j 2026.11.0: it was recorded there, where 2026.11.0 changed the answer or the step was first recorded on it (liberation-data/drivine-cypher-spec#899). A step that pins what Cypher 5 gives, where the two differ, starts its statement with `CYPHER 5` and runs `only: [neo4j]`.
 
 ## Values
 
