@@ -300,22 +300,26 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * The property's class `text` and its key from the [prefix] up to the least text past every one that starts with it, its
      * last code point one higher ([prefixEnd]); with no upper end where there is none, as for the empty prefix, which every text
      * starts with. SQLite compares a key by its UTF-8 bytes, which order texts by code point (liberation-data/drivine-cypher-spec#917).
+     * An upper end that holds a NUL is read from its JSON, as SQLite's tokenizer ends a text literal at a NUL and refuses the statement.
      */
     override fun indexedPrefix(property: String, value: String, prefix: String): String? =
         SqlText.arrowRead(property)?.let { (props, path) ->
             val key = SqliteSql.indexKey(props, path)
             val low = if (binds(value)) sharedBound(value) { (x) -> SqliteSql.valueKey(x) } else SqliteSql.valueKey(value)
-            "${SqliteSql.indexClass(props, path)} = 'text' AND $key >= $low" + (prefixEnd(prefix)?.let { " AND $key < ${literal(it)}" } ?: "")
+            "${SqliteSql.indexClass(props, path)} = 'text' AND $key >= $low" + (prefixEnd(prefix)?.let { " AND $key < ${if ('\u0000' in it) "(${literalJson(it)} ->> '\$')" else literal(it)}" } ?: "")
         }
 
     /**
      * The least text past every one that starts with [prefix]: the prefix with its last code point one higher, or, where that
-     * is U+10FFFF, the prefix before it so raised in turn; null where there is none, every code point of it U+10FFFF.
+     * is U+10FFFF, the prefix before it so raised in turn; null where there is none, every code point of it U+10FFFF. Null too
+     * where the point to raise is a lone surrogate, which a host writes to SQLite as one replacement for any of them, so that
+     * one raised would be the same replacement and the range would hold nothing.
      */
     private fun prefixEnd(prefix: String): String? {
         val points = org.drivine.cypher.text.SearchText.codePoints(prefix).toMutableList()
         while (points.isNotEmpty()) {
             val last = points.removeAt(points.lastIndex)
+            if (last in 0xD800..0xDFFF) return null
             if (last < 0x10FFFF) {
                 points += if (last + 1 == 0xD800) 0xE000 else last + 1
                 return buildString {
@@ -340,8 +344,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         return SqlText.arrowRead(property)?.let { (props, path) ->
             val types = when (kind) { "text" -> "'text'"; "boolean" -> "'true', 'false'"; else -> "'integer', 'real'" }
             val paired = buildList {
-                if (items.any { it is Long && it == Long.MAX_VALUE }) add(FLOAT_2_63)
-                if (items.any { it is Double && it == TWO_TO_63 }) add(LONG_MAX)
+                if (items.any { it is Long && paired(it) }) add(FLOAT_2_63)
+                if (items.any { it is Double && paired(it) }) add(LONG_MAX)
             }
             val keys = "SELECT j.value FROM json_each(${if (binds(list)) "(SELECT $list)" else list}) j WHERE j.type IN ($types)" +
                 paired.joinToString("") { " UNION ALL SELECT $it" }
@@ -1218,9 +1222,6 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
         /** The float 2^63, as SQLite reads a real: one past Long max, which Neo4j finds equal to it (drivine-cypher-spec#601). */
         private const val FLOAT_2_63 = "9.223372036854775808e18"
-
-        /** The float 2^63, which Neo4j finds equal to Long max. */
-        private const val TWO_TO_63 = 9.223372036854775807E18
 
         /**
          * The most bytes of a statement SQLite takes, `SQLITE_LIMIT_SQL_LENGTH`, on a connection xerial's sqlite-jdbc opens

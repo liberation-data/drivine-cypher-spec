@@ -158,4 +158,29 @@ class IndexedRangeTest {
         assertTrue("SCAN n1" in plan("MATCH (n:Msg) WHERE NOT n.id IN \$ids RETURN n.id", mapOf("ids" to listOf("m1000005"))))
         assertTrue("SCAN n1" in plan("MATCH (n:Msg) WHERE NOT n.id STARTS WITH \$p RETURN n.id", mapOf("p" to "m1")))
     }
+
+    /**
+     * STARTS WITH and IN, read from the index, keep each row the comparison alone keeps (its test within `coalesce`, which has
+     * no index test): a prefix with a NUL, which no SQL text literal holds, or ending in U+FFFF, U+D7FF or a lone surrogate, which
+     * a host writes as one replacement for any; an integer and a float past 2^53, -0.0, a truth value, a list past the SQL's length.
+     */
+    @Test
+    fun `STARTS WITH and IN read from the index keep each row the comparison keeps`() {
+        val values = mapOf(
+            "nul0" to "\u0000a", "nul1" to "a\u0000b", "affff" to "a\uFFFFx", "d7ff" to "\uD7FFx", "e000" to "\uE000", "lone" to "\uD800x", "lonec" to "\uDC00",
+            "i53" to 9007199254740993L, "f53" to 9007199254740992.0, "z" to 0L, "nz" to -0.0, "t" to true, "f" to false, "i1" to 1L, "f15" to 1.5,
+        )
+        val create = "CREATE " + values.keys.joinToString(", ") { "(:T {id: '$it', k: \$$it})" }
+        for ((operator, given) in listOf<Pair<String, Any>>(
+            "STARTS WITH" to "\u0000a", "STARTS WITH" to "a\u0000", "STARTS WITH" to "a\uFFFF", "STARTS WITH" to "\uD7FF",
+            "STARTS WITH" to "\uD800", "STARTS WITH" to "\uDBFF", "STARTS WITH" to "\uDC00", "STARTS WITH" to "\uDFFF",
+            "IN" to listOf(9007199254740992.0), "IN" to listOf(9007199254740993L), "IN" to listOf(-0.0), "IN" to listOf(false, null),
+            "IN" to listOf(1, 1.5), "IN" to listOf("\u0000a", "a\u0000b"), "IN" to (1..3000).map { "x$it" } + "a\uFFFFx",
+        )) SqliteStore().use { store ->
+            store.rows(create, values)
+            store.rangeIndex("T", "k")
+            val bare = store.run("MATCH (n:T) WHERE coalesce(n.k $operator \$v, false) RETURN n.id ORDER BY n.id", mapOf("v" to given))
+            assertEquals(bare, store.run("MATCH (n:T) WHERE n.k $operator \$v RETURN n.id ORDER BY n.id", mapOf("v" to given)), "$operator $given")
+        }
+    }
 }

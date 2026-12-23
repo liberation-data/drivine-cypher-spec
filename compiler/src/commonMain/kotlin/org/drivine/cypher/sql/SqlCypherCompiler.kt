@@ -12559,11 +12559,11 @@ abstract class SqlCypherCompiler(
          */
         private fun floatParameter(written: Expression): Boolean = written is Expression.Parameter && given(written).let { it is Double || it is Float }
 
-        /** The value [expression] is where the statement gives it: written, or bound to a parameter or a parameter's key; null where it is not given, or is null. */
         /** Whether [expression] is a property of a node [scope] binds, which a range index may be over: a relationship's is over none. */
         private fun nodeProperty(expression: Expression, scope: Map<String, Value>): Boolean =
             scope[((expression as? Expression.Property)?.subject as? Expression.Variable)?.name] is Value.Node
 
+        /** The value [expression] is where the statement gives it: written, or bound to a parameter or a parameter's key; null where it is not given, or is null. */
         private fun given(expression: Expression): Any? = when (expression) {
             is Expression.Literal -> expression.value
             is Expression.Parameter -> parameters.value(expression.name)
