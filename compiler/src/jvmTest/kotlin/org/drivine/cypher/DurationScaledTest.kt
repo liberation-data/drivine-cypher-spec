@@ -232,6 +232,11 @@ class DurationScaledTest {
             }
             store.run("CREATE (:T {d: duration('P1D'), y: duration('P1Y'), zero: 0.0, none: 0})")
             assertTrue(runCatching { store.rows("MATCH (n:T) RETURN toString(n.d / n.zero) AS r") }.exceptionOrNull()?.message?.contains("a part of NaN") == true)
+            // Written, it fails too, and writes nothing.
+            listOf("MATCH (n:T) SET n.e = n.d / n.zero", "MATCH (n:T) CREATE (:W {d: n.d * (0.0 / 0.0)})", "MATCH (n:T) SET n += {e: duration('P1D') / 0.0}").forEach { cypher ->
+                assertTrue(runCatching { store.rows(cypher) }.exceptionOrNull()?.message?.contains("a part of NaN") == true, cypher)
+            }
+            assertEquals(listOf("0"), store.rows("MATCH (n) WHERE n:W OR n.e IS NOT NULL RETURN count(n) AS c"))
             // Months that aren't 0 are an infinity: past a Long.
             listOf("RETURN duration('P1Y') / \$k AS r" to 0.0, "RETURN duration('P1Y') * \$k AS r" to Double.POSITIVE_INFINITY, "MATCH (n:T) RETURN n.y / n.zero AS r" to null).forEach { (cypher, k) ->
                 val failure = runCatching { store.rows(cypher, if (k == null) emptyMap() else mapOf("k" to k)) }.exceptionOrNull()

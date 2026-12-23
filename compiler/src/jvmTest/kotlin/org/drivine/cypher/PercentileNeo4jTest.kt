@@ -266,6 +266,9 @@ class PercentileNeo4jTest {
         val failing = listOf(
             "UNWIND [3, 1, 2] AS x RETURN percentileDisc(x, \$p) AS d", "UNWIND [3, 1, 2] AS x RETURN percentileCont(x, \$p) AS c",
             "UNWIND [1, 2, 3] AS x RETURN percentileDisc(x, 0.0 / 0.0) AS d", "UNWIND [1, 2, 3] AS x RETURN percentileCont(x, \$p * 0.5) AS c",
+            // Within a CALL subquery, and grouped by a key in a WITH.
+            "CALL { UNWIND [3, 1, 2] AS x RETURN percentileDisc(x, \$p) AS d } RETURN d",
+            "UNWIND [3, 1, 2] AS x WITH x % 2 AS k, percentileCont(x, \$p) AS c RETURN k, c",
         )
         SqliteStore().use { store ->
             failing.forEach { cypher ->

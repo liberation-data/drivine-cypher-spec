@@ -14763,7 +14763,8 @@ abstract class SqlCypherCompiler(
 
         /**
          * The functions whose value is never a node or a relationship, nor holds one, whatever they are given: a number, a text, a
-         * truth value or a temporal value ([SCALAR_FUNCTIONS]), or a list of texts or of numbers, `labels()`, `keys()`, `range()`
+         * truth value or a temporal value ([SCALAR_FUNCTIONS]), `valueType()`, `exists()`, `abs()`, `percentileCont()`,
+         * `percentileDisc()`, `stdev()` and `stdevp()` among them, or a list of texts or of numbers, `labels()`, `keys()`, `range()`
          * and `split()`. See `mayHoldEntity`, which `properties()` is not among: of a map, it is the map.
          */
         val ENTITYLESS_FUNCTIONS = SCALAR_FUNCTIONS + setOf(
