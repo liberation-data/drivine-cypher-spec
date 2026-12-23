@@ -514,6 +514,13 @@ class FragmentsTest {
         assertEquals(mapOf("n" to listOf("Person")), oracle().condition("n.name IN ${'$'}l AND n.age > 1", people, listed).impliedLabels)
         assertEquals(emptyMap(), oracle().condition("n.name IN ${'$'}l OR n.age > 1", people, listed).impliedLabels)
         assertEquals(emptyMap(), oracle().condition("n.name IN ${'$'}l", people, mapOf("l" to listOf("Ada", 7))).impliedLabels)
+        for (within in listOf(
+            "NOT n.name IN ${'$'}l",
+            "CASE WHEN n.name IN ${'$'}l THEN true ELSE false END",
+            "NOT EXISTS { (n)-[:KNOWS]->() WHERE n.name IN ${'$'}l }",
+            "NOT any(x IN [1] WHERE n.name IN ${'$'}l)",
+        )) assertEquals(emptyMap(), oracle().condition(within, people, listed).impliedLabels, within)
+        assertEquals(emptyMap(), oracle().value("n.name IN ${'$'}l", people, listed).impliedLabels)
         assertEquals(emptyMap(), oracle().condition("NOT n.name = ${'$'}q", people, given).impliedLabels)
         assertEquals(emptyMap(), oracle().value("n.name = ${'$'}q", people, given).impliedLabels)
         assertEquals(emptyMap(), oracle().order("n.name", false, people, given).impliedLabels)

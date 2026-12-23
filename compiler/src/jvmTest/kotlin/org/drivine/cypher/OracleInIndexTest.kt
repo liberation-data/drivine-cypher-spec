@@ -57,8 +57,26 @@ class OracleInIndexTest {
             listOf(java.time.LocalDate.of(2020, 1, 1)), listOf("m1", java.time.LocalDate.of(2020, 1, 1)), listOf(1.0, Double.NaN), listOf(Double.POSITIVE_INFINITY))) {
             assertFalse(indexedIn(sql("MATCH (n:Msg) WHERE n.id IN \$l RETURN n", list)), "$list")
         }
-        assertFalse(indexedIn(sql("MATCH (n:Msg) WHERE NOT n.id IN \$l RETURN n", listOf("m1"))))
-        assertFalse(indexedIn(sql("MATCH (n:Msg) WHERE n.id IN \$l OR n.x = 1 RETURN n", listOf("m1"))))
-        assertFalse(indexedIn(sql("MATCH (n) WHERE n.id IN \$l RETURN n", listOf("m1"))))
+        for (cypher in listOf(
+            "MATCH (n:Msg) WHERE NOT n.id IN \$l RETURN n",
+            "MATCH (n:Msg) WHERE n.id IN \$l OR n.x = 1 RETURN n",
+            "MATCH (n:Msg) WHERE n.id IN \$l XOR n.x = 1 RETURN n",
+            "MATCH (n:Msg) WHERE CASE WHEN n.id IN \$l THEN true ELSE false END RETURN n",
+            "MATCH (m:Msg) WHERE EXISTS { MATCH (n:Msg) WHERE n.id IN \$l } RETURN m",
+            "MATCH (n:Msg) WHERE all(x IN [1] WHERE n.id IN \$l) RETURN n",
+            "MATCH (n:Msg) WITH n WHERE n.id IN \$l RETURN n",
+            "MATCH (p:Msg) WITH count(p) AS c MATCH (n:Msg) WHERE n.id IN \$l RETURN n, c",
+            "MATCH (n) WHERE n.id IN \$l RETURN n",
+        )) assertFalse(indexedIn(sql(cypher, listOf("m1"))), cypher)
+    }
+
+    /** The node is then read through the index, its labels tested by their text, as for an equality (OracleWhereIndexTest). */
+    @Test
+    fun `the node is read through the index, its labels tested by their text`() {
+        val read = sql("MATCH (n:Msg) WHERE n.id IN \$l RETURN n", listOf("m1", "m2"))
+        assertFalse("WHERE JSON_EXISTS(n" in read, read)
+        assertTrue("WHERE INSTR(" in read, read)
+        // Not where no index's test is written.
+        assertTrue("WHERE JSON_EXISTS(n" in sql("MATCH (n:Msg) WHERE n.id IN \$l RETURN n", listOf("m1", 2)))
     }
 }
