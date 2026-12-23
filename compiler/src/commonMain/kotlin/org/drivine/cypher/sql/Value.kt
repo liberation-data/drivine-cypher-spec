@@ -178,8 +178,9 @@ sealed interface Value {
         val entityShape: String? = null,
         /**
          * Whether it may hold a node or a relationship whose [identity] it doesn't carry: a variable a statement that writes binds,
-         * where its rows keep no identity of what a value holds (no `DELETE` of an expression reads one), and an item an `UNWIND`
-         * binds of a list that holds one. Held as its properties,
+         * where its rows keep no identity of what a value holds (no `DELETE` of an expression reads one), an item an `UNWIND` or a
+         * list comprehension binds of a list that holds one, and a variable bound to a value made by a form that keeps no identity
+         * of one, as `[x IN [1] | n]` (SqlCypherCompiler's `identityLost`). Held as its properties,
          * such a node is a map to the SQL, so `toString()` of it, which writes a node by its labels, refuses it by name
          * (liberation-data/drivine-cypher-spec#899).
          */

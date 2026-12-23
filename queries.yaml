@@ -9455,6 +9455,7 @@ cases:
         rows: [{$float: "Infinity"}]
       - only: [neo4j, sql]
         cypher: "UNWIND [1.5, 2.5] AS x RETURN x ORDER BY x / 0"
+        unordered: true
         rows: [1.5, 2.5]
       - note: "Postgres's `jsonb` holds no infinity, so there a statement that writes one it works out fails, by a float zero as by an integer zero."
         only: [neo4j, oracle, sqlite]
@@ -10485,7 +10486,7 @@ cases:
         error: "Two lists compared with <, <=, > or >= do not run on Oracle in the step of a reduce(): its function calls no function of the query's from SQL."
 
   - name: "toString of a list or a map"
-    description: "toString() of any list is its text in Neo4j 2026.11's Cypher 25, as of a map (liberation-data/drivine4j#420): a list of items of one kind, written or given by collect(), keys(), labels(), split(), range(), nodes(), relationships(), a comprehension, a pattern comprehension, tail(), reverse(), a slice, +, coalesce(), head(), last(), an item [i], a CASE, a UNION's column or a WITH, which Neo4j 2026.10.1 refused when it planned the statement, as Cypher 5 still does, and the SQL stores refused as it did (liberation-data/drivine-cypher-spec#296, #899). Each item is written as toString() writes it; a temporal value as its text; a node as its labels, each after ':', in the order of their code points, between ( and ); a relationship as its type, [:KNOWS]; and a map, one a WITH binds, a parameter gives or n {.*} makes among them, entry by entry in the order of its keys' code points, which the SQL stores write as the statement runs (#301)."
+    description: "toString() of any list is its text in Neo4j 2026.11's Cypher 25, as of a map (liberation-data/drivine4j#420): a list of items of one kind, written or given by collect(), keys(), labels(), split(), range(), nodes(), relationships(), a comprehension, a pattern comprehension, tail(), reverse(), a slice, +, coalesce(), head(), last(), an item [i], a CASE, a UNION's column or a WITH, which Neo4j 2026.10.1 refused when it planned the statement, as Cypher 5 still does, and the SQL stores refused as it did (liberation-data/drivine-cypher-spec#296, #899). Each item is written as toString() writes it; a temporal value as its text; a node as its labels, each after ':', in the order of their code points, between ( and ); a relationship as its type, [:KNOWS]; and a map, one a WITH binds, a parameter gives or n {.*} makes among them, entry by entry in the order of its keys' code points, which the SQL stores write as the statement runs (#301). A node or a relationship a form keeps no identity of, as a comprehension's projection or coalesce() does, a SQL store refuses by name (refusals.yaml)."
     steps:
       - note: "Neo4j refuses both under Cypher 5, as Neo4j 2026.11 still does (captured): Type mismatch: expected Boolean, Float, Integer, Point, String, Duration, Date, Time, LocalTime, LocalDateTime or DateTime but was List<Integer>, and Map."
         only: [neo4j]
