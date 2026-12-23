@@ -1111,7 +1111,7 @@ abstract class SqlCypherCompiler(
         }
         // Where a query's rows hold a node or a relationship, each query gives its row's identity beside it, and a query whose rows
         // hold none its value, which is its identity (drivine4j#213): see [Writer.rowIdentity]. Where none does, there is none, nor
-        // where one may hold a node without its identity, as `head(collect(n))` does: then each compares by its value.
+        // where one may hold a node without its identity, as `head(collect(n))` does, which only a UNION ALL, comparing no rows, gives.
         val identities = projected.any { it.identity } && writer.comparedByProperties(parts.map { (it.last() as Clause.Return).projection }, projected).isEmpty()
         // Where the rows are numbered by their keys ([unionNumbered]), each query works its rows' keys out as columns of its own,
         // `k1`, …, which the numbering reads: Oracle allows no subquery in a `PARTITION BY` (ORA-22818), which such a key may come
@@ -4025,7 +4025,8 @@ abstract class SqlCypherCompiler(
             // A map or a list that holds a node carries a column more, of its identity. Where one query's value has it and another's
             // has none, as `{x: c}` beside `{x: 1}`, the other gives its value as its identity, which it is, so their columns match
             // and what they return compares by identity, as on a graph engine (drivine4j#213). Where the other's may hold a node without
-            // its identity, as `head(collect(n))` does, each gives its value as its identity, and it compares by its properties.
+            // its identity, as `head(collect(n))` does, each gives its value as its identity: of a UNION ALL alone, as without ALL such a
+            // value is refused above (#931).
             val byProperties = comparedByProperties(returns.map { it.projection }, projected)
             val identified = projected.first().scope.keys.filter { variable -> projected.any { (it.scope.getValue(variable) as? Value.Json)?.identity != null } }
             // Of each such variable whose value [part] gives with no identity, the column its value is in, and that value.
@@ -6426,11 +6427,12 @@ abstract class SqlCypherCompiler(
             // In a statement that writes, the tests of kinds only the row tells that its items read, of the rows it reads (#493).
             val kindTests = mutableListOf<String>()
             fun <T> tested(body: () -> T): T = if (!guardable(select)) body() else gathered(body).let { (value, tests) -> kindTests += tests; value }
-            // A statement's own RETURN gives coalesce() of nodes as their properties, as it did, but where it compares its rows, DISTINCT
-            // or grouped: there it is the node, so each is kept apart by its identity, as Neo4j keeps it (#931).
+            // A statement's own RETURN gives coalesce() of nodes as their properties, as it did, but where it compares its rows, DISTINCT,
+            // grouped or a part of a UNION without ALL ([distinctParts]): there it is the node, so each is kept apart by its identity, as
+            // Neo4j keeps it (#931). Only DISTINCT and a grouping compare ranges ([rangeComparedIf]).
             val comparesRows = projection.distinct || groupsRows(projection, items)
             val compiled = rangeComparedIf(comparesRows) { countingBeside(select) { items.map { item ->
-                item.name to tested { aggregating(item.expression) { (if (final && !comparesRows) null else coalescedEntity(item.expression, select.scope)) ?: item(item.expression, select) } }.let { value ->
+                item.name to tested { aggregating(item.expression) { (if (final && !comparesRows && !distinctParts) null else coalescedEntity(item.expression, select.scope)) ?: item(item.expression, select) } }.let { value ->
                     // Typed as Neo4j types what it is bound to, for a truth value written beside it ([plannedAsAny]).
                     if (value !is Value.Json) value
                     else (regroupedTypes[item.name]?.takeIf { !item.name.startsWith("#") }?.let { (planned, itemsPlanned) -> value.copy(planned = planned, itemsPlanned = itemsPlanned) }
@@ -14089,7 +14091,7 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * What an order sorts a value by: JSON's order for a value, a node by its properties. JSON's null, as a map
+         * What an order sorts a value by: JSON's order for a value, a node or a relationship by its id ([sortTerm]). JSON's null, as a map
          * or a list the statement builds holds it, is SQL's null, which comes last, as a graph engine orders null.
          */
         private fun sortable(value: Value, view: ((String) -> String?)? = null): List<String> =

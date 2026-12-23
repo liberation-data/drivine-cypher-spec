@@ -109,7 +109,12 @@ class IdentityComparedSqliteTest {
                 "MATCH (n:A) WITH DISTINCT coalesce(n, n) AS r RETURN count(*)" to listOf(3L),
                 // coalesce() of nodes a DISTINCT or a grouping keys is the node, in a RETURN too, as in a WITH.
                 "MATCH (n:A) RETURN DISTINCT coalesce(n, n) AS r" to listOf(mapOf("name" to "x"), mapOf("name" to "x"), mapOf("name" to "x")),
-                "MATCH (n:A) RETURN coalesce(n, n) AS k, count(*) AS c" to List(3) { listOf(mapOf("name" to "x"), 1L) }, "MATCH (n:A) WITH [n] AS k, count(*) AS c RETURN c" to listOf(1L, 1L, 1L),
+                "MATCH (n:A) RETURN coalesce(n, n) AS k, count(*) AS c" to List(3) { listOf(mapOf("name" to "x"), 1L) },
+                // And where a query of a UNION without ALL gives it, in a statement's own RETURN or a COUNT { … }'s.
+                "MATCH (n:A) RETURN n AS r UNION MATCH (n:A) RETURN coalesce(n, n) AS r" to List(3) { mapOf("name" to "x") },
+                "MATCH (n:A) RETURN coalesce(n, n) AS r, 1 AS k UNION MATCH (n:A) RETURN n AS r, 1 AS k" to List(3) { listOf(mapOf("name" to "x"), 1L) },
+                "MATCH (n:A) WITH collect(n) AS l RETURN COUNT { UNWIND l AS x RETURN coalesce(x, x) AS r UNION UNWIND l AS x RETURN x AS r }" to listOf(3L),
+                "MATCH (n:A) WITH [n] AS k, count(*) AS c RETURN c" to listOf(1L, 1L, 1L),
                 // A property of a node a form keeps no identity of, bound alone, is data: compared, kept once and grouped as any.
                 "MATCH (n:A) WITH head(collect(n)) AS h RETURN h.name = 'x'" to listOf(true), "MATCH (n:A) WITH head(collect(n)) AS h WHERE h.name = 'x' RETURN count(*)" to listOf(1L),
                 "MATCH (n:A) WITH head(collect(n)) AS h RETURN DISTINCT h.name" to listOf("x"), "MATCH (n:A) WITH last(collect(n)) AS h RETURN h.name AS k, count(*) AS c" to listOf(listOf("x", 1L)),

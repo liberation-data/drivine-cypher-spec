@@ -1197,7 +1197,7 @@ cases:
         error: true
 
   - name: "Nodes with equal properties, compared, kept once and grouped by their identity"
-    description: "Neo4j compares a node by its identity, not its properties: of three nodes with equal properties, two are not equal, DISTINCT, a grouping and UNION keep each apart, and a node is equal to itself, alone or held in a list or a map. The SQL stores do so where the value keeps the node's identity: the node itself, a list or a map that holds it, coalesce() of nodes a WITH binds, or a DISTINCT or a grouping keys. Where a form keeps only its properties, coalesce(n, n), head([n]), last([n]), [x IN [1] | n], n {.*, s: n}, reduce() or an item an UNWIND of [[n]] binds, two such nodes compared as equal and were taken as one, so the SQL stores refuse =, <>, IN, DISTINCT, a grouping key and UNION of it by name (refusals.yaml's \"A value that may hold a node it keeps no identity of, compared, kept once, grouped or ordered\", liberation-data/drivine-cypher-spec#931). Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."
+    description: "Neo4j compares a node by its identity, not its properties: of three nodes with equal properties, two are not equal, DISTINCT, a grouping and UNION keep each apart, and a node is equal to itself, alone or held in a list or a map. The SQL stores do so where the value keeps the node's identity: the node itself, a list or a map that holds it, coalesce() of nodes a WITH binds, or a DISTINCT, a grouping or a UNION keys. Where a form keeps only its properties, coalesce(n, n), head([n]), last([n]), [x IN [1] | n], n {.*, s: n}, reduce() or an item an UNWIND of [[n]] binds, two such nodes compared as equal and were taken as one, so the SQL stores refuse =, <>, IN, DISTINCT, a grouping key and UNION of it by name (refusals.yaml's \"A value that may hold a node it keeps no identity of, compared, kept once, grouped or ordered\", liberation-data/drivine-cypher-spec#931). Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."
     steps:
       - cypher: "CREATE (:CyWrite:A {name: 'x'}), (:CyWrite:A {name: 'x'}), (:CyWrite:A {name: 'x'})"
       - note: "Two of the nodes, each pair once (recorded on Neo4j 2026.11.0)."
@@ -1310,7 +1310,8 @@ cases:
       - only: [neo4j]
         cypher: "MATCH (n:A) WITH head([n]) AS k, count(*) AS c RETURN c"
         rows: [1, 1, 1]
-      - only: [neo4j]
+      - note: "And where a query of a UNION without ALL gives it (#931)."
+        only: [neo4j, sql]
         cypher: "MATCH (n:A) RETURN coalesce(n, n) AS r UNION MATCH (n:A) RETURN coalesce(n, n) AS r"
         rows: [{name: "x"}, {name: "x"}, {name: "x"}]
 
@@ -3469,8 +3470,7 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (a:A) RETURN COUNT { MATCH (a)-->(b) RETURN b AS n UNION MATCH (a)-[:R]->(b) RETURN b AS n }"
         rows: [1]
-      - note: "The SQL stores refuse a UNION of coalesce() of nodes in a query's own RETURN by name, as they would take two nodes with equal properties as one (refusals.yaml's \"A value that may hold a node it keeps no identity of, compared, kept once, grouped or ordered\", liberation-data/drivine-cypher-spec#931)."
-        only: [neo4j]
+      - only: [neo4j, sql]
         cypher: "MATCH (c:C) RETURN COUNT { RETURN c AS n UNION RETURN coalesce(c, c) AS n }"
         rows: [1]
       - only: [neo4j, sql]
