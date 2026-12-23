@@ -60,7 +60,7 @@ class OracleFiniteNaNApartTest {
         // Where the statement may work NaN out, Oracle works a float written divided by an integer written out as a float, as Neo4j
         // plans it (foldsWrittenDivisor, drivine4j#686). Only a divisor zero gives another answer so, and a statement that
         // divides by a zero written was compiled so already (worksOutNonFinite): a float written by 0 is an infinity, a write
-        // too, and pi() by 0 still fails.
+        // too, and pi() by 0, not folded, is tested as it runs for a float, which is an infinity so too (#899).
         val folded = Regex("""JSON_SCALAR\(TO_BINARY_DOUBLE\(CASE WHEN DECODE\(JSON_VALUE\(JSON\('0'\)""")
         listOf("UNWIND [-2.0] AS x RETURN [x ^ 0.5, 1.0 / 0]", "UNWIND [-2.0] AS x CREATE (w:W {a: 1.0 / 0, b: x ^ 0.5}) RETURN w.a").forEach { cypher ->
             sql(cypher).let { assertTrue(folded.containsMatchIn(it), "$cypher: $it") }

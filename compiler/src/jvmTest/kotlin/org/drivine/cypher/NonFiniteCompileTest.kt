@@ -178,8 +178,10 @@ class NonFiniteCompileTest {
     }
 
     @Test
-    fun `on SQLite a number divided or taken % by an integer zero fails, where a divisor may be zero, and else compiles as before`() {
-        // drivine4j#554: SQLite gave null where Neo4j fails. What each gives is the spec's, in queries.yaml ("NaN worked out").
+    fun `on SQLite an integer divided or taken % by an integer zero fails, where a divisor may be zero, and else compiles as before`() {
+        // drivine4j#554: SQLite gave null where Neo4j fails. A float by an integer zero is as by a float zero, as Neo4j 2026.11.0
+        // gives it (#899), so the failure tests the dividend for an integer too. What each gives is the spec's, in queries.yaml
+        // ("NaN worked out").
         val sqlite = SqliteCypherCompiler("g")
         fun sql(cypher: String, parameters: Map<String, Any?> = emptyMap()) = sqlite.compile(cypher, parameters).sql
         val fails = "drivine_fail('/ by zero')"
@@ -196,10 +198,35 @@ class NonFiniteCompileTest {
             val compiled = sql(cypher, parameters).replace("''", "'")
             assertTrue(fails in compiled, "$cypher: $compiled")
         }
+        // A float, NaN or an infinity by an integer zero is as by a float zero: `%` fails only where both sides are integers.
+        val integers = Regex("""WHEN \(json_type\(\S+\) = 'integer'\) AND \(json_type\(\S+\) = 'integer'\) AND CASE WHEN .{1,80}? = 0 THEN drivine_fail""")
+        listOf("RETURN \$x % \$z", "WITH 0 AS z RETURN 5.0 % z", "RETURN \$x / \$z", "WITH 0 AS z RETURN 1.0 / z").forEach { cypher ->
+            val compiled = sql(cypher, mapOf("x" to 5.0, "z" to 0L))
+            assertTrue(integers.containsMatchIn(compiled), "$cypher: $compiled")
+        }
         // Each divisor given a number not zero: no division may be by zero, so none is tested.
         listOf("RETURN [7 / 2, 7 % 2, \$x / \$y]", "UNWIND [1, 2] AS i RETURN i / 2, i % \$y").forEach { cypher ->
             val compiled = sql(cypher, mapOf("x" to 7L, "y" to 2L))
             assertFalse("drivine_fail" in compiled, "$cypher: $compiled")
+        }
+    }
+
+    @Test
+    fun `on Postgres a float divided or taken % by an integer zero is as by a float zero, and an integer by one fails`() {
+        // #899: Neo4j 2026.11.0 gives a float, NaN or an infinity by an integer zero as by a float zero, where 2026.10.1 failed it
+        // and `numeric`'s division fails. The zero is taken as a float's where either side has a scale, NaN and the infinities'
+        // null one, or the dividend is past a long's range, so a float never reaches `numeric`'s division by it. What each gives
+        // is the spec's, in queries.yaml ("NaN worked out").
+        val postgres = PostgresCypherCompiler("g")
+        listOf(
+            "RETURN \$x / \$z" to mapOf("x" to 3.0, "z" to 0L), "RETURN \$x % \$z" to mapOf("x" to 5.0, "z" to 0L),
+            "RETURN pi() / 0" to emptyMap(), "UNWIND [5.0] AS x RETURN x % 0" to emptyMap(), "MATCH (n:A) RETURN n.x / n.y, n.x % n.y" to emptyMap(),
+        ).forEach { (cypher, parameters) ->
+            val compiled = postgres.compile(cypher, parameters)
+            assertTrue(compiled.nonFinite, cypher)
+            assertTrue(Regex("""= 0 AND \(scale\(\S+\) > 0 OR scale\(\S+\) IS DISTINCT FROM 0 OR \S+ NOT BETWEEN""").containsMatchIn(compiled.sql), "$cypher: ${compiled.sql}")
+            // NaN by an integer zero is NaN, no longer made to fail by a division of 1 by the zero (drivine4j#687).
+            assertFalse("THEN 1 / " in compiled.sql || "THEN 1 % " in compiled.sql, "$cypher: ${compiled.sql}")
         }
     }
 
@@ -233,21 +260,24 @@ class NonFiniteCompileTest {
     }
 
     @Test
-    fun `% on Oracle fails by an integer zero, is NaN by a float zero, and is a float where either side is one`() {
-        // drivine4j#550 and drivine4j#427: MOD gave the number taken by zero, and a whole remainder of floats as an integer. What
-        // each gives on Oracle is the spec's, in queries.yaml ("NaN worked out" and "Remainder of floats").
+    fun `% on Oracle fails of an integer by an integer zero, is NaN of a float by any zero, and is a float where either side is one`() {
+        // drivine4j#550 and drivine4j#427: MOD gave the number taken by zero, and a whole remainder of floats as an integer. A float
+        // by an integer zero is NaN, as Neo4j 2026.11.0 gives it (#899). What each gives on Oracle is the spec's, in queries.yaml
+        // ("NaN worked out" and "Remainder of floats").
         val oracle = OracleCypherCompiler("g")
         fun sql(cypher: String, parameters: Map<String, Any?> = emptyMap()) = oracle.compile(cypher, parameters).sql
         val byZero = "THEN TRUNC(1 / "
         val floats = "THEN BINARY_DOUBLE_NAN ELSE MOD("
         // The divisor written, an integer, made a float: the NUMBER of a 0 written, or of arithmetic of numbers written.
         val folded = Regex("""JSON_SCALAR\(TO_BINARY_DOUBLE\((\(SELECT |CASE WHEN DECODE\(JSON_VALUE\(JSON\('0'\))""")
-        // An integer zero written: NUMBER's division by it, which fails as 1 / 0 does, and no MOD. pi() and e() too, which Neo4j
-        // fails on.
-        listOf("RETURN 5 % 0", "MATCH (n:A) RETURN n.x % 0", "RETURN \$x % 0", "RETURN pi() % 0", "RETURN e() % 0").forEach { cypher ->
+        // An integer zero written: NUMBER's division by it, which fails as 1 / 0 does, and no MOD, of an integer written alone.
+        assertTrue(byZero in sql("RETURN 5 % 0"))
+        assertFalse("MOD(" in sql("RETURN 5 % 0") || "BINARY_DOUBLE_NAN" in sql("RETURN 5 % 0"))
+        // A dividend not written, and pi() and e(), are NaN where they are a float, and fail where an integer.
+        listOf("MATCH (n:A) RETURN n.x % 0", "RETURN \$x % 0", "RETURN pi() % 0", "RETURN e() % 0").forEach { cypher ->
             val compiled = sql(cypher, mapOf("x" to 5.0))
-            assertTrue(byZero in compiled, "$cypher: $compiled")
-            assertFalse("MOD(" in compiled || "BINARY_DOUBLE_NAN" in compiled, "$cypher: $compiled")
+            assertTrue(byZero in compiled && "IN ('double', 'float') THEN JSON_SCALAR(BINARY_DOUBLE_NAN)" in compiled, "$cypher: $compiled")
+            assertFalse("MOD(" in compiled, "$cypher: $compiled")
         }
         // A float written taken % by an integer written, worked out of numbers written alone, is taken % by that integer as a
         // float, which is NaN by zero, as Neo4j works it out as it plans (drivine4j#686).
@@ -291,20 +321,22 @@ class NonFiniteCompileTest {
     }
 
     @Test
-    fun `a number divided by an integer zero fails on Oracle, a float too, and by any other number divides as before`() {
-        // drivine4j#559: BINARY_DOUBLE's division gave a float divided by an integer zero as an infinity or NaN, where Neo4j fails at
-        // run time. What each gives on Oracle is the spec's, in queries.yaml ("NaN worked out").
+    fun `an integer divided by an integer zero fails on Oracle, a float is as by a float zero, and by any other number divides as before`() {
+        // drivine4j#559: an integer divided by an integer zero fails, as on Neo4j. A float, NaN or an infinity divided by one is an
+        // infinity or NaN, BINARY_DOUBLE's division by zero, as Neo4j 2026.11.0 gives it (#899), where 2026.10.1 failed it.
+        // What each gives on Oracle is the spec's, in queries.yaml ("NaN worked out").
         val oracle = OracleCypherCompiler("g")
         fun sql(cypher: String, parameters: Map<String, Any?> = emptyMap()) = oracle.compile(cypher, parameters).sql
         val byZero = "THEN TRUNC(1 / "
         val divided = "= 'double' OR "
         // The divisor written, an integer, made a float: the NUMBER of a 0 written, or of arithmetic of numbers written.
         val folded = Regex("""JSON_SCALAR\(TO_BINARY_DOUBLE\((\(SELECT |CASE WHEN DECODE\(JSON_VALUE\(JSON\('0'\))""")
-        // An integer zero written: NUMBER's division by it, which fails as 1 / 0 does, and no BINARY_DOUBLE's. pi() and e() too,
-        // which Neo4j fails on.
+        // An integer zero written: of a float, BINARY_DOUBLE's division by zero, and of an integer NUMBER's, which fails as 1 / 0
+        // does, never the division by any other number. pi() and e() too.
+        val byFloatZero = "IN ('double', 'float') THEN JSON_SCALAR(CASE "
         listOf("RETURN pi() / 0", "RETURN e() / 0", "MATCH (n:A) RETURN n.x / 0", "RETURN \$x / 0").forEach { cypher ->
             val compiled = sql(cypher, mapOf("x" to 3.0))
-            assertTrue(byZero in compiled, "$cypher: $compiled")
+            assertTrue(byZero in compiled && byFloatZero in compiled && "/ TO_BINARY_DOUBLE(0))" in compiled, "$cypher: $compiled")
             assertFalse(divided in compiled, "$cypher: $compiled")
         }
         // A float written divided by an integer written, worked out of numbers written alone, is divided by that integer as a
@@ -322,7 +354,8 @@ class NonFiniteCompileTest {
             val compiled = sql(cypher)
             assertFalse(folded.containsMatchIn(compiled), "$cypher: $compiled")
         }
-        // A divisor not written may be an integer zero, tested first, and else divides as before.
+        // A divisor not written may be an integer zero, tested first, by which a float is divided as BINARY_DOUBLEs, and else
+        // divides as before.
         listOf(
             "RETURN \$x / \$z" to mapOf("x" to 3.0, "z" to 0L),
             "WITH 0 AS z RETURN 1.0 / z" to emptyMap(),
@@ -331,7 +364,7 @@ class NonFiniteCompileTest {
             "CREATE (w:W {a: \$x / \$z}) RETURN w.a" to mapOf("x" to 3.0, "z" to 0L),
         ).forEach { (cypher, parameters) ->
             val compiled = sql(cypher, parameters)
-            assertTrue("= 0 THEN JSON_SCALAR(CASE WHEN" in compiled && byZero in compiled, "$cypher: $compiled")
+            assertTrue("= 0 THEN CASE WHEN" in compiled && byFloatZero in compiled && byZero in compiled, "$cypher: $compiled")
             assertTrue(divided in compiled, "$cypher: $compiled")
         }
         // A divisor written as any other number, a float zero among them, isn't tested for a zero.

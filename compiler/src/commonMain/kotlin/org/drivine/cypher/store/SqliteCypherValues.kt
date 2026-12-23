@@ -198,12 +198,16 @@ object SqliteCypherValues {
      * SQL writes it on the other stores (`SqlCypherCompiler.listTextBody`, drivine-cypher-spec#346): `[1, a]` of `[1,"a"]`. Each
      * item after `, `: a text as it is, without quotes; null as `null`; an integer as its digits, however long; a float as Java
      * writes a double ([DoubleText]), NaN ([NAN]) and an infinity by Java's names; a truth value as `true` or `false`; a temporal
-     * value's tag ([ValueLayout.isTag]) as its text; a list as this writes one. A map, whose keys the other stores' SQL doesn't
-     * know, fails by name ([ListTextHeld]), and so does a list [LIST_TEXT_DEPTH] lists deep.
+     * value's tag ([ValueLayout.isTag]) as its text; a list as this writes one; a map as `{key: value}`, each entry after `, `,
+     * its key as the user wrote it ([ValueLayout.unescape]), in the order of the keys' code points, as Neo4j orders them
+     * (drivine-cypher-spec#301). A list or a map [LIST_TEXT_DEPTH] deep fails by name ([ListTextHeld]).
      */
     fun listText(list: ArrayNode): String = listText(list, 1)
 
     private fun listText(list: JsonNode, depth: Int): String = list.joinToString(", ", "[", "]") { itemText(it, depth) }
+
+    private fun mapText(map: ObjectNode, depth: Int): String = map.properties().map { (key, value) -> ValueLayout.unescape(key) to value }
+        .sortedWith { a, b -> codePointOrder(a.first, b.first) }.joinToString(", ", "{", "}") { (key, value) -> "$key: ${itemText(value, depth)}" }
 
     private fun itemText(node: JsonNode, depth: Int): String = when {
         node.isNull -> "null"
@@ -211,7 +215,7 @@ object SqliteCypherValues {
         node.isArray -> if (depth < LIST_TEXT_DEPTH) listText(node, depth + 1) else throw ListTextHeld("a list $LIST_TEXT_DEPTH deep")
         isNaN(node) -> "NaN"
         ValueLayout.isTag(node) -> node[ValueLayout.TEXT]!!.textValue()!!
-        node.isObject -> throw ListTextHeld("a map")
+        node is ObjectNode -> if (depth < LIST_TEXT_DEPTH) mapText(node, depth + 1) else throw ListTextHeld("a map $LIST_TEXT_DEPTH deep")
         node.isBoolean -> node.booleanValue().toString()
         node.isIntegralNumber -> node.bigIntegerValue().toString()
         else -> DoubleText.of(node.doubleValue())
@@ -221,10 +225,10 @@ object SqliteCypherValues {
     class ListTextHeld(what: String) : IllegalArgumentException("$LIST_TEXT_HELD $what")
 
     /**
-     * What `toString()` of a list or a map fails with, as it runs, where it holds what its text is not known of: a map, whose
-     * keys the SQL doesn't know (drivine-cypher-spec#301), or a list nested [LIST_TEXT_DEPTH] deep. What it holds follows.
+     * What `toString()` of a list or a map fails with, as it runs, where it holds what its text is not written of: a list or a
+     * map nested [LIST_TEXT_DEPTH] deep. What it holds follows.
      */
-    const val LIST_TEXT_HELD = "toString() of a list or a map that holds a map read as the statement runs or a list nested deeper is not compiled to SQL yet: it holds"
+    const val LIST_TEXT_HELD = "toString() of a list or a map that holds a list or a map nested deeper is not compiled to SQL yet: it holds"
 
     /** How many lists deep `toString()` writes a list read as the statement runs, as [listText] and the compiler's SQL write it. */
     const val LIST_TEXT_DEPTH = 3

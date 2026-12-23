@@ -235,6 +235,13 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
      */
     open fun pastLong(double: String) = "$double > $TWO_TO_63 OR $double < -$TWO_TO_63"
 
+    /**
+     * Whether the double [double] is NaN, which Neo4j 2026.11.0's `safeDoubleToLong` fails as no Long, where 2026.10.1 made it
+     * 0 (liberation-data/drivine-cypher-spec#899): as IEEE compares NaN, unequal to itself. A store that holds NaN equal to
+     * itself, as Postgres's and Oracle's do, tests for it.
+     */
+    open fun nanDouble(double: String) = "$double <> $double"
+
     /** The whole number [n] as a double literal of the store's. */
     abstract fun doubleOf(n: Long): String
 

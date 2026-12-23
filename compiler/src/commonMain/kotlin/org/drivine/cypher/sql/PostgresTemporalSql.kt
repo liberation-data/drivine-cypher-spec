@@ -163,6 +163,9 @@ class PostgresTemporalSql(
     /** NaN, which Postgres orders past every number, passes none, as Java compares it. */
     override fun pastLong(double: String) = "$double > $TWO_TO_63 AND $double <> 'NaN'::float8 OR $double < -$TWO_TO_63"
 
+    /** NaN, which Postgres holds equal to itself. */
+    override fun nanDouble(double: String) = "$double = 'NaN'::float8"
+
     override fun sortable(timestamp: String) = "to_char($timestamp, 'YYYY-MM-DD\"T\"HH24:MI:SS.US')"
 
     override fun micros(timestamp: String) = "to_char($timestamp, 'US')"

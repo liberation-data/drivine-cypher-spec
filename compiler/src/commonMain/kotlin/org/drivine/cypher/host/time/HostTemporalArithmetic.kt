@@ -272,7 +272,7 @@ internal object HostTemporalArithmetic {
      * The duration text of [duration] divided by [divisor], each part of it divided, as Cypher divides a duration, in doubles, a
      * whole number's too, as Neo4j's `DurationValue.div` divides one ([approximated], #254); by an integer zero it fails, in
      * Neo4j's words, as the other stores fail; by a float zero, as Java divides doubles, so a part is an infinity, which fails
-     * as past a Long, or NaN where it is 0, which is 0 and makes the parts after it NaN, as Neo4j gives.
+     * as past a Long, or NaN where it is 0, which fails too, as Neo4j 2026.11.0 fails it (#899).
      */
     private fun divided(duration: Side, divisor: Side): String {
         if (divisor.whole == 0L) throw IllegalArgumentException(SqliteCypherCompiler.BY_ZERO)
@@ -286,13 +286,15 @@ internal object HostTemporalArithmetic {
      * target, give Neo4j's: the months cut toward zero and what they leave carried into the days as nanoseconds of an average
      * month (2,629,746 seconds), the days cut and carried into the seconds, the seconds cut and carried into the nanoseconds,
      * and those cut. A part whose double passes a Long, an infinity among them, fails by name ([Temporals.PAST_LONG]), as Neo4j's
-     * `safeDoubleToLong` fails it, as `Temporals.approximated` does on Postgres and Oracle; NaN, which Java compares as no
-     * number, is 0, as Java's `(long)` makes it, and Kotlin's `toLong()` on every target.
+     * `safeDoubleToLong` fails it, as `Temporals.approximated` does on Postgres and Oracle; and so does NaN, as Neo4j 2026.11.0
+     * fails it, where 2026.10.1 made it 0, as Java's `(long)` does (liberation-data/drivine-cypher-spec#899).
      */
     private fun approximated(scaled: List<Double>): String {
         val (nanosPerSecond, nanosPerDay, nanosPerMonth) = Triple(1_000_000_000.0, 86_400_000_000_000.0, Temporals.MONTH_SECONDS * 1_000_000_000.0)
         fun whole(d: Double, text: () -> String): Long {
             if (d > TWO_TO_63 || d < -TWO_TO_63) throw IllegalArgumentException("${Temporals.PAST_LONG} ${text()}")
+            // NaN fails too, as Neo4j 2026.11.0's safeDoubleToLong fails it, where 2026.10.1 made it 0 (#899).
+            if (d.isNaN()) throw IllegalArgumentException("${Temporals.PAST_LONG} a duration scaled to a part of NaN")
             return d.toLong()
         }
         val (m, d0, s0, n0) = scaled

@@ -75,8 +75,9 @@ sealed interface Value {
         /**
          * Where Neo4j types it as a list narrower than `List<Any>`, the one kind ([Items]) of its items: a list written of them, a
          * list a function such as `keys()` or `range()` gives, a list comprehension of items of one kind, `collect()` of a property, a node or a value of one kind, or a variable a `WITH`
-         * binds to one. Neo4j refuses `toString()` of such a list when it plans the statement, and so does the compiler
-         * (drivine4j#420, liberation-data/drivine-cypher-spec#296). Null where an item's kind is left open, as a property's, or two differ.
+         * binds to one. Neo4j 2026.10 refused `toString()` of such a list when it planned the statement, as the compiler did
+         * (liberation-data/drivine-cypher-spec#296), until Neo4j 2026.11 gave its text (#899); what a store may sort and keep of a
+         * list still reads it. Null where an item's kind is left open, as a property's, or two differ.
          */
         val itemsKnown: Items? = null,
         /**
@@ -175,6 +176,23 @@ sealed interface Value {
          * `DELETE` of which takes an expression, where it isn't read (`holdsIdentities`).
          */
         val entityShape: String? = null,
+        /**
+         * Whether it may hold a node or a relationship whose [identity] it doesn't carry: any value compiled of an expression that may
+         * be or hold one (SqlCypherCompiler's `mayHoldEntity`) with no identity, or with one built of such a part, as `[x IN [1] | n]`
+         * and `[n, coalesce(n, m)]` are (`withIdentityHeld`); a variable a statement that writes binds, where its rows keep no
+         * identity of what a value holds (no `DELETE` of an expression reads one); and an item an `UNWIND`, a comprehension, a
+         * quantifier or a `reduce()` binds of a list that holds one, and its accumulator. Held as its properties, such a node is a
+         * map to the SQL, so `toString()` of it, which writes a node by its labels, refuses it by name
+         * (liberation-data/drivine-cypher-spec#899). Nothing else is compiled by it.
+         */
+        val entitiesHeld: Boolean = false,
+        /**
+         * Whether Neo4j types it as a map though the statement doesn't write one ([known]): a map projection or `properties()`, or
+         * a variable a `WITH`, a `CALL`'s `RETURN` or a `UNION` binds to one, or an `UNWIND` of a list written of maps alone.
+         * `toString()` of it writes it entry by entry as it runs, as Neo4j writes a map, where it gave the store's JSON text
+         * (liberation-data/drivine-cypher-spec#899, #301). Nothing else is compiled by it.
+         */
+        val mapTyped: Boolean = false,
     ) : Value
 
     /**
@@ -203,8 +221,8 @@ sealed interface Value {
 
     /**
      * The kind Neo4j types every item of a list as, where it types the list narrower than `List<Any>` (see [Json.itemsKnown]): an
-     * integer and a float are both numbers, as `[1, 2.5]` is refused as `[1, 2]` is; a map, a node and a relationship are all
-     * [MAP], as `[n, r]` and `[n, {a: 1}]` are refused as `[{a: 1}, {b: 2}]` is; [TEMPORAL] is of temporal values of one kind, as
+     * integer and a float are both numbers, as Neo4j 2026.10 refused `toString([1, 2.5])` as it refused `toString([1, 2])`; a map, a
+     * node and a relationship are all [MAP], as `[n, r]` and `[n, {a: 1}]` were refused as `[{a: 1}, {b: 2}]` was; [TEMPORAL] is of temporal values of one kind, as
      * `[date(…)]`, known from the value compiled ([Json.items]); and [ONE] is of a kind it doesn't name here, as
      * `collect()` of a property or a pattern comprehension, which Neo4j types as a list of one kind or another, never of any, or
      * a `UNION`'s column whose queries give lists of two kinds ([SqlCypherCompiler]'s `unionItems`).
@@ -224,19 +242,10 @@ sealed interface Value {
     /**
      * A relationship: the columns of its row. With [deletable], as a [Node]'s: [eid] is the id the row holds, and [type]
      * the type it holds beside it where the statement reads `type()` or returns, so `type()` of one deleted is still its
-     * type (drivine4j#427). [made], where the row holds it, is SQL that is 1 for one the statement made, by a `CREATE` or a
-     * `MERGE` that made it, whose type Neo4j fails to read once it is deleted, and null for one it found (drivine4j#970). The
-     * mark goes with the relationship by any name a `WITH`, a `CALL { … }` or a write gives it, but not through a list
-     * (`collect(r)` unwound again), nor onto a relationship the statement made and a later `MATCH` found: their type is
-     * still read once deleted, where Neo4j fails it. Telling the latter would take the ids the statement made, which a
-     * concurrent writer's ids can't be told from. The failure is in the read of the type, by the mark, not in [type], which
-     * is the type as it was: rows a `WITH DISTINCT` or a grouping `WITH` compare by every column, and a [type] that failed
-     * failed them where nothing read it (drivine-cypher-spec#692). Where rows are grouped or kept distinct, the mark is the
-     * most of it among the rows that hold the relationship, so they are compared by the relationship alone
-     * (drivine-cypher-spec#640).
+     * type, whether the statement made it or found it (drivine4j#427, liberation-data/drivine-cypher-spec#899).
      */
     data class Relationship(
-        val eid: String, val src: String, val dst: String, val type: String, val props: String, val deletable: Boolean = false, val made: String? = null,
+        val eid: String, val src: String, val dst: String, val type: String, val props: String, val deletable: Boolean = false,
     ) : Value
 
     /**
