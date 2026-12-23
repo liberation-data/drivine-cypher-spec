@@ -7,15 +7,20 @@ import org.junit.jupiter.api.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * liberation-data/drivine-cypher-spec#297: `toString()` of a value whose kind the statement leaves open, which turns out a list
  * as the statement runs, gives Neo4j's text of a list, item by item, where it gave the store's JSON text (`[1,2]`). A map so
- * read, on its own or inside such a list, fails by name, as its keys aren't known here (#301). A number, a text, a truth
+ * read, on its own or inside such a list, is written entry by entry as it runs, its keys in the order of their code points,
+ * where it failed by name (#301, #899). A number, a text, a truth
  * value or null so read gives the text it gave. A store's property, which holds no map, and a variable alone, are tested for a list
  * alone, and written by the store's function where one is (#346, ListTextStoredTest).
  */
 class OpenListTextTest {
+
+    /** Whether [sql] writes a map's text as it runs ([org.drivine.cypher.sql.SqlCypherCompiler]'s `mapText`, its rows named `tm`). */
+    private fun readsMap(sql: String) = Regex("\\btm\\d+\\b").containsMatchIn(sql)
 
     /** What [cypher] gives on SQLite in memory: its first row's value, read from its JSON, or `fails: <message>`. */
     private fun sqlite(cypher: String, parameters: Map<String, Any?> = emptyMap()): String = SqliteHost.connection().use { c ->
@@ -65,23 +70,21 @@ class OpenListTextTest {
             "WITH [1, 2] AS l RETURN toString(l[0])", "RETURN toString(coalesce(\$m.n, 1))", "RETURN toString(\$l[0])", "RETURN toString(head(\$l))", "RETURN toString(last(\$k))",
         ).forEach { cypher ->
             val sql = SqliteCypherCompiler("g").compile(cypher, parameters).sql
-            assertFalse("#301" in sql, "$cypher: $sql")
+            assertFalse(readsMap(sql), "$cypher: $sql")
             assertEquals(if ("last" in cypher) "null" else "1", sqlite(cypher, parameters), cypher)
         }
     }
 
     @Test
-    fun `a map of open kind, or one inside such a list, fails by name`() {
-        assertContains(
-            sqlite("WITH \$m AS m RETURN toString(m.a)", mapOf("m" to mapOf("a" to mapOf("b" to 1)))),
-            "toString() of a map read as the statement runs is not compiled to SQL yet (liberation-data/drivine-cypher-spec#301): it is a map",
-        )
-        assertContains(
-            sqlite("WITH \$m AS m RETURN toString(m.l)", mapOf("m" to mapOf("l" to listOf(1, mapOf("k" to 1))))),
-            "toString() of a list or a map that holds a map read as the statement runs",
-        )
-        // A map written among a list's items is no item of a known kind.
-        assertContains(sqlite("RETURN toString(head([{a: 1}, 2]))"), "(liberation-data/drivine-cypher-spec#301): it is a map")
+    fun `a map of open kind, or one inside such a list, is written entry by entry, its keys in order`() {
+        assertEquals("{b: 1}", sqlite("WITH \$m AS m RETURN toString(m.a)", mapOf("m" to mapOf("a" to mapOf("b" to 1)))))
+        assertEquals("[1, {k: 1}]", sqlite("WITH \$m AS m RETURN toString(m.l)", mapOf("m" to mapOf("l" to listOf(1, mapOf("k" to 1))))))
+        // A map written among a list's items is no item of a known kind; its keys in the order of their code points, not as written.
+        assertEquals("{a: 1, b: [x]}", sqlite("RETURN toString(head([{b: ['x'], a: 1}, 2]))"))
+        // A key that begins with $, which the store holds with one $ more, as the user wrote it.
+        assertEquals("{\$a: 1, b: null}", sqlite("WITH \$m AS m RETURN toString(m.a)", mapOf("m" to mapOf("a" to mapOf("\$a" to 1, "b" to null)))))
+        // A temporal value in it is its text.
+        assertEquals("{d: 2024-01-02}", sqlite("WITH \$m AS m RETURN toString(m.a)", mapOf("m" to mapOf("a" to mapOf("d" to java.time.LocalDate.of(2024, 1, 2))))))
     }
 
     @Test
@@ -97,7 +100,8 @@ class OpenListTextTest {
 
     @Test
     fun `a value of a known kind, a property or a variable is compiled with no test for a map`() {
-        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
+        // Each store's list text by its function, so a map read here is one tested for apart from a list's items (#346).
+        listOf(PostgresCypherCompiler("g", null, listTextStored = true), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
             listOf(
                 "RETURN toString(1)", "RETURN toString('a')", "RETURN toString(\$p)", "RETURN toString(1 + 2)", "MATCH (n) RETURN toString(count(*))",
                 // A store's property holds no map: a list in one is written by the store's function (#346), and so is one of a
@@ -108,18 +112,18 @@ class OpenListTextTest {
                 "MATCH (n) RETURN count(*) AS c ORDER BY toString(c)", "MATCH (n) WITH n.tags AS t RETURN toString(coalesce(t, 'x'))",
             ).forEach { cypher ->
                 val sql = compiler.compile(cypher, mapOf("p" to 3)).sql
-                assertFalse("#301" in sql, "${compiler::class.simpleName}: $cypher: $sql")
+                assertFalse(readsMap(sql), "${compiler::class.simpleName}: $cypher: $sql")
             }
         }
     }
 
     @Test
-    fun `a map's failure reads the value as it runs, so Postgres doesn't raise it as it plans the statement`() {
+    fun `a value of open kind that may be a map raises no failure Postgres may work out as it plans the statement`() {
         // Postgres works a constant out as it plans, even in a CASE's branch not taken: a failure of constant text raised over
-        // texts in drivine4j's keyed lookup by toString(row.s).
+        // texts in drivine4j's keyed lookup by toString(row.s). A map is now written as it runs, with no failure to raise.
         val sql = PostgresCypherCompiler("g").compile("UNWIND \$rows AS row RETURN toString(row.s)", mapOf("rows" to listOf(mapOf("s" to "p5")))).sql
-        val message = "toString() of a map read as the statement runs is not compiled to SQL yet (liberation-data/drivine-cypher-spec#301): it is "
-        assertContains(sql, "CAST(concat('$message', CASE WHEN ")
-        assertFalse("CAST(concat('$message', 'a map')" in sql, sql)
+        // Each failure it may raise, of a list or a map nested too deep, reads the value, as concat() of its text cut to nothing.
+        assertTrue("jsonb_each(" in sql, sql)
+        assertFalse(Regex("""concat\('(?:[^']|'')*', '(?:[^']|'')*'\)""").containsMatchIn(sql), sql)
     }
 }

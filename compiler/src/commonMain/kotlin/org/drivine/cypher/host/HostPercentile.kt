@@ -21,12 +21,12 @@ import kotlin.math.ceil
 @DrivineInternalApi
 object HostPercentile {
 
-    /** Why the statement fails, as Neo4j fails it as it runs: a value that is no number, or a percentile null or out of [0, 1]. */
+    /** Why the statement fails, as Neo4j fails it as it runs: a value that is no number, or a percentile null, NaN or out of [0, 1]. */
     class Refused(message: String) : RuntimeException(message)
 
     /**
      * `percentileCont()` or `percentileDisc()`, by its [name], of the items of [list] at [percentile]: null where no item is a
-     * value. The percentile is read where there is a value, as Neo4j reads it at the first.
+     * value. The percentile is read where there is a value, as Neo4j reads it at the first: null, NaN or out of [0, 1] fails.
      */
     fun of(list: ArrayNode?, percentile: JsonNode?, name: String): JsonNode? {
         val values = list?.filter { !it.isNull } ?: emptyList()
@@ -36,11 +36,11 @@ object HostPercentile {
         }
         val p = when {
             percentile == null -> throw Refused("$name() takes a percentile from 0.0 to 1.0, not null, as in Neo4j: ")
-            SqliteCypherValues.isNaN(percentile) -> Double.NaN
+            // NaN fails, as Neo4j 2026.11.0 fails it, where 2026.10.1 cast its places to int, NaN to 0, and picked the first (#899).
+            SqliteCypherValues.isNaN(percentile) -> throw Refused("$name() takes a percentile from 0.0 to 1.0, not NaN, as in Neo4j: ")
             percentile.isNumber -> percentile.doubleValue()
             else -> throw Refused("$name() takes a percentile from 0.0 to 1.0, as in Neo4j: ${SqliteCypherValues.write(percentile)}")
         }
-        // NaN is no failure: Neo4j casts its places to int, NaN to 0, as Java does, so it picks the first value.
         if (p < 0.0 || p > 1.0) throw Refused("$name() takes a percentile from 0.0 to 1.0, as in Neo4j: ${SqliteCypherValues.write(percentile)}")
         // sortedWith is stable: values equal as doubles keep the order they came in.
         val sorted = values.sortedWith { a, b -> double(a).compareTo(double(b)) }

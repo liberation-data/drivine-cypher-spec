@@ -198,6 +198,8 @@ class DurationScaledTest {
         assertTrue("RETURNING BINARY_DOUBLE" in sql, sql)
         assertTrue(Regex("""CASE WHEN TRUNC\(.+?\) IS NAN THEN 0 WHEN""").containsMatchIn(sql), sql)
         assertTrue(Regex("""> 9223372036854775808 AND \S+ IS NOT NAN OR""").containsMatchIn(sql), sql)
+        // A part scaled to NaN fails by name, as Neo4j 2026.11.0 fails it (#899).
+        assertTrue("IS NAN) THEN CAST(TO_NUMBER('${Temporals.PAST_LONG} ' || 'a duration scaled to a part of NaN')" in sql, sql)
     }
 
     @Test
@@ -206,6 +208,8 @@ class DurationScaledTest {
         assertTrue(Regex(""" = 0 THEN CAST\(sh\d+\.v\d+ AS double precision\) \* 'Infinity'::float8 ELSE """).containsMatchIn(sql), sql)
         assertTrue(Regex("""> 9223372036854775808 AND \S+ <> 'NaN'::float8 OR""").containsMatchIn(sql), sql)
         assertTrue(Regex("""CASE WHEN trunc\(sh\d+\.v\d+\) = 'NaN'::float8 THEN CAST\(0 AS bigint\)""").containsMatchIn(sql), sql)
+        // A part scaled to NaN fails by name, as Neo4j 2026.11.0 fails it (#899).
+        assertTrue(Regex("""= 'NaN'::float8\) THEN [^']{0,80}'A duration whose length""").containsMatchIn(sql) && "'a duration scaled to a part of NaN'" in sql, sql)
         // Only an integer zero fails, by numeric's division.
         assertTrue(Regex("""THEN CAST\((sh\d+\.v\d+) \+ 0 / \1 AS double precision\) ELSE""").containsMatchIn(sql), sql)
     }
@@ -213,14 +217,26 @@ class DurationScaledTest {
     @Test
     fun `by a float zero, NaN or an infinity, a duration is scaled as Java scales doubles, and by an integer zero it fails, on SQLite`() {
         SqliteStore().use { store ->
-            // Measured on Neo4j 2026.11: months of 0 are NaN, which makes each part after them NaN, 0 as a long.
+            // Measured on Neo4j 2026.11.0: months of 0 are NaN, which makes each part after them NaN, and fails as past a Long, where
+            // 2026.10.1 made each 0 as a long, PT0S (#899). Divided by an infinity, each part is 0: PT0S.
             listOf(
                 "RETURN toString(duration('P1D') / \$k) AS r" to 0.0, "RETURN toString(duration('P1D') / \$k) AS r" to -0.0,
                 "RETURN toString(duration('P1D') * \$k) AS r" to Double.NaN, "RETURN toString(duration('P1D') * \$k) AS r" to Double.POSITIVE_INFINITY,
                 "RETURN toString(\$k * duration('PT1S')) AS r" to Double.NEGATIVE_INFINITY, "RETURN toString(duration('P1D') / \$k) AS r" to Double.NaN,
-            ).forEach { (cypher, k) -> assertEquals(listOf("\"PT0S\""), store.rows(cypher, mapOf("k" to k)), "$cypher, $k") }
+            ).forEach { (cypher, k) ->
+                val failure = runCatching { store.rows(cypher, mapOf("k" to k)) }.exceptionOrNull()
+                assertTrue(failure?.message?.contains("${Temporals.PAST_LONG} a duration scaled to a part of NaN") == true, "$cypher, $k: $failure")
+            }
+            listOf(Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY).forEach { k ->
+                assertEquals(listOf("\"PT0S\""), store.rows("RETURN toString(duration('P1D') / \$k) AS r", mapOf("k" to k)), "$k")
+            }
             store.run("CREATE (:T {d: duration('P1D'), y: duration('P1Y'), zero: 0.0, none: 0})")
-            assertEquals(listOf("\"PT0S\""), store.rows("MATCH (n:T) RETURN toString(n.d / n.zero) AS r"))
+            assertTrue(runCatching { store.rows("MATCH (n:T) RETURN toString(n.d / n.zero) AS r") }.exceptionOrNull()?.message?.contains("a part of NaN") == true)
+            // Written, it fails too, and writes nothing.
+            listOf("MATCH (n:T) SET n.e = n.d / n.zero", "MATCH (n:T) CREATE (:W {d: n.d * (0.0 / 0.0)})", "MATCH (n:T) SET n += {e: duration('P1D') / 0.0}").forEach { cypher ->
+                assertTrue(runCatching { store.rows(cypher) }.exceptionOrNull()?.message?.contains("a part of NaN") == true, cypher)
+            }
+            assertEquals(listOf("0"), store.rows("MATCH (n) WHERE n:W OR n.e IS NOT NULL RETURN count(n) AS c"))
             // Months that aren't 0 are an infinity: past a Long.
             listOf("RETURN duration('P1Y') / \$k AS r" to 0.0, "RETURN duration('P1Y') * \$k AS r" to Double.POSITIVE_INFINITY, "MATCH (n:T) RETURN n.y / n.zero AS r" to null).forEach { (cypher, k) ->
                 val failure = runCatching { store.rows(cypher, if (k == null) emptyMap() else mapOf("k" to k)) }.exceptionOrNull()
@@ -287,21 +303,29 @@ class DurationScaledTest {
     fun `read from the store, a duration scaled by a float zero, NaN or an infinity, and past 17 digits, gives Neo4j's answer on SQLite`() {
         SqliteStore().use { store ->
             store.run("CREATE (:T {d: duration('P1D'), m: duration('P1M'), z: 0.0, w: 2.0, big: duration({seconds: 1152921504606846977})})")
-            mapOf(
+            // A part of NaN fails, as Neo4j 2026.11.0 fails it, where 2026.10.1 gave PT0S (#899); divided by an infinity, PT0S.
+            listOf(
                 "MATCH (n:T) RETURN toString(n.d / n.z) AS r" to emptyMap(), "MATCH (n:T) RETURN toString(n.d / 0.0) AS r" to emptyMap(),
                 "MATCH (n:T) RETURN toString(n.d / \$x) AS r" to mapOf("x" to 0.0), "MATCH (n:T) RETURN toString(n.d * \$x) AS r" to mapOf("x" to Double.NaN),
-                "MATCH (n:T) RETURN toString(n.d / \$x) AS r" to mapOf("x" to Double.POSITIVE_INFINITY), "MATCH (n:T) RETURN toString(n.d * (0.0 / 0.0)) AS r" to emptyMap(),
-            ).forEach { (cypher, parameters) -> assertEquals(listOf("\"PT0S\""), store.rows(cypher, parameters), "$cypher $parameters") }
+                "MATCH (n:T) RETURN toString(n.d * (0.0 / 0.0)) AS r" to emptyMap(),
+            ).forEach { (cypher, parameters) ->
+                val failure = runCatching { store.rows(cypher, parameters) }.exceptionOrNull()
+                assertTrue(failure?.message?.contains("${Temporals.PAST_LONG} a duration scaled to a part of NaN") == true, "$cypher $parameters: $failure")
+            }
+            assertEquals(listOf("\"PT0S\""), store.rows("MATCH (n:T) RETURN toString(n.d / \$x) AS r", mapOf("x" to Double.POSITIVE_INFINITY)))
             assertEquals(listOf("\"PT320255973501901H56M16S\""), store.rows("MATCH (n:T) RETURN toString(n.big * 1.0) AS r"))
             assertEquals(listOf("\"PT1281023894007607H45M4S\""), store.rows("RETURN toString(duration({seconds: 4611686018427387903}) / 1) AS r"))
             val failure = runCatching { store.rows("MATCH (n:T) RETURN toString(n.m * \$x) AS r", mapOf("x" to Double.POSITIVE_INFINITY)) }.exceptionOrNull()
             assertTrue(failure?.message?.contains(Temporals.PAST_LONG) == true, "$failure")
             // The infinities stored, which SQLite holds, on either side, as the spec's steps of them stored on Oracle: a day times
-            // either has NaN months, so PT0S; a month times one passes a Long. And NaN given beside a month: PT0S.
+            // either has NaN months, which fail, as NaN given beside a month does (Neo4j 2026.11.0; 2026.10.1 gave PT0S, #899); a
+            // day divided by one is PT0S; a month times one passes a Long.
             store.run("CREATE (:I {d: duration('P1D'), m: duration('P1M'), inf: 1.0 / 0.0, ninf: -1.0 / 0.0})")
-            listOf("n.d * n.inf", "n.d / n.inf", "n.d * n.ninf", "n.ninf * n.d", "n.m * \$x").forEach { scaled ->
-                assertEquals(listOf("\"PT0S\""), store.rows("MATCH (n:I) RETURN toString($scaled) AS r", mapOf("x" to Double.NaN)), scaled)
+            listOf("n.d * n.inf", "n.d * n.ninf", "n.ninf * n.d", "n.m * \$x").forEach { scaled ->
+                val failure = runCatching { store.rows("MATCH (n:I) RETURN toString($scaled) AS r", mapOf("x" to Double.NaN)) }.exceptionOrNull()
+                assertTrue(failure?.message?.contains("a duration scaled to a part of NaN") == true, "$scaled: $failure")
             }
+            assertEquals(listOf("\"PT0S\""), store.rows("MATCH (n:I) RETURN toString(n.d / n.inf) AS r"))
             listOf("n.m * n.inf", "n.ninf * n.m").forEach { scaled ->
                 val past = runCatching { store.rows("MATCH (n:I) RETURN toString($scaled) AS r") }.exceptionOrNull()
                 assertTrue(past?.message?.contains(Temporals.PAST_LONG) == true, "$scaled: $past")
