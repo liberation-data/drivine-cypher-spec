@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
  * none. Now each store gathers a group's values as `collect()` does, orders them by their doubles, and picks or interpolates
  * as Neo4j's `PercentileDiscFunction` and `PercentileContFunction` do, in doubles.
  *
- * Each case of `percentile/neo4j.tsv` was measured on Neo4j 2026.11. Each is run on SQLite, whose statement calls the host
+ * Each case of `percentile/neo4j.tsv` was measured on Neo4j 2026.11, a percentile of NaN on 2026.11.0 (#899). Each is run on SQLite, whose statement calls the host
  * function `drivine_percentile`, and its rows compared with Neo4j's, each value's kind too, an integer apart from a float (#742).
  * Postgres and Oracle aren't run here: the doubles their SQL works out ([PercentileSql]) are worked out by SQLite's own IEEE
  * doubles, as those stores' are, and what their SQL is made of is checked.
@@ -105,7 +105,11 @@ class PercentileNeo4jTest {
     @Test
     fun `a value read from the store that is no number, and a percentile given null or out of range, fail as a row is read, and over no row give null`() {
         val failures = cases.filter { it.fails && !it.planRefused && it.id !in differs }.associate { it.id to sqlite(it) }
-        assertEquals(setOf("stored-mixed", "stored-mixed-cont", "p-param-null", "p-param-out"), failures.keys)
+        assertEquals(setOf("stored-mixed", "stored-mixed-cont", "p-param-null", "p-param-out", "p-param-nan", "p-param-nan-cont", "p-nan"), failures.keys)
+        // NaN, given or worked out, as Neo4j 2026.11.0 fails it (#899).
+        listOf("p-param-nan" to "percentileDisc", "p-param-nan-cont" to "percentileCont", "p-nan" to "percentileDisc").forEach { (id, name) ->
+            assertTrue(failures[id]!!.contains("$name() takes a percentile from 0.0 to 1.0, not NaN, as in Neo4j"), failures[id])
+        }
         assertTrue(failures["stored-mixed"]!!.contains("percentileDisc() takes integers and floats alone, as in Neo4j: \"a\""), failures["stored-mixed"])
         assertTrue(failures["stored-mixed-cont"]!!.contains("percentileCont() takes integers and floats alone, as in Neo4j"), failures["stored-mixed-cont"])
         assertTrue(failures["p-param-null"]!!.contains("percentileDisc() takes a percentile from 0.0 to 1.0, not null, as in Neo4j"), failures["p-param-null"])
@@ -155,8 +159,9 @@ class PercentileNeo4jTest {
                 // Only a percentile of the value unwound as it is, at a number written or given: the rest the SQLite run checks.
                 if (argument != "x") return@mapIndexedNotNull null
                 val given = percentile.toDoubleOrNull() ?: (bound[percentile.removePrefix("$")] as? Number)?.toDouble() ?: return@mapIndexedNotNull null
-                // NaN is taken as 0 before PercentileSql reads it, as percentileOf takes it: Neo4j's first value, as at 0.
-                val p = if (given.isNaN()) 0.0 else given
+                // NaN fails, as Neo4j 2026.11.0 fails it (#899): no row to pick from.
+                if (given.isNaN()) return@mapIndexedNotNull null
+                val p = given
                 val kept = values.filterNotNull().let { if (distinct.isEmpty()) it else it.distinctBy { v -> v.toDouble() } }
                 if (kept.isEmpty()) return@mapIndexedNotNull null
                 // As Postgres and Oracle order them, by their doubles, NaN last, then in the order they came.
@@ -253,6 +258,30 @@ class PercentileNeo4jTest {
         assertTrue("JSON_ARRAYAGG(pct_e.item ORDER BY JSON_VALUE(pct_e.item, '\$?(@.type() != \"string\")' RETURNING BINARY_DOUBLE), pct_e.item_no RETURNING JSON)" in sql, sql)
         assertTrue("JSON_QUERY(pct_q.s, '\$[\$i]' PASSING CAST(" in sql, sql)
         assertTrue("JSON_SCALAR((JSON_VALUE(JSON_QUERY(pct_q.s" in sql, sql)
+    }
+
+    @Test
+    fun `a percentile of NaN fails beside a value on every SQL store, as Neo4j 2026_11_0 fails it, and over none is null`() {
+        // Neo4j 2026.10.1 cast its places to int, NaN to 0, and picked the first value (#899).
+        val failing = listOf(
+            "UNWIND [3, 1, 2] AS x RETURN percentileDisc(x, \$p) AS d", "UNWIND [3, 1, 2] AS x RETURN percentileCont(x, \$p) AS c",
+            "UNWIND [1, 2, 3] AS x RETURN percentileDisc(x, 0.0 / 0.0) AS d", "UNWIND [1, 2, 3] AS x RETURN percentileCont(x, \$p * 0.5) AS c",
+        )
+        SqliteStore().use { store ->
+            failing.forEach { cypher ->
+                val got = store.run(cypher, mapOf("p" to Double.NaN))
+                assertTrue("takes a percentile from 0.0 to 1.0, not NaN, as in Neo4j" in got, "$cypher: $got")
+            }
+            listOf("UNWIND [] AS x RETURN percentileDisc(x, \$p) AS d", "UNWIND [null] AS x RETURN percentileCont(x, \$p) AS c").forEach { cypher ->
+                assertEquals("[null]", store.run(cypher, mapOf("p" to Double.NaN)), cypher)
+            }
+        }
+        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g")).forEach { compiler ->
+            failing.forEach { cypher ->
+                val sql = compiler.compile(cypher, mapOf("p" to Double.NaN)).sql
+                assertTrue("not NaN, as in Neo4j:" in sql, "${compiler::class.simpleName}: $cypher:\n$sql")
+            }
+        }
     }
 
     @Test

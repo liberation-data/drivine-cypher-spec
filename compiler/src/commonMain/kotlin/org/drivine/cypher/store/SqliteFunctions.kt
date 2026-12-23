@@ -124,7 +124,9 @@ object SqliteFunctions {
      * `toLowerCase(Locale.ROOT)` and Neo4j's `toLower()` do, where each library lowered by its own language's rules
      * (liberation-data/drivine-cypher-spec#916). 12 writes a map a list holds in `drivine_list_text`, `{a: 1}`, its keys
      * in the order of their code points, where it failed by name, and fails a list or a map three deep by its new name
-     * (liberation-data/drivine-cypher-spec#899, #301).
+     * (liberation-data/drivine-cypher-spec#899, #301), and fails `drivine_percentile` at a percentile of NaN beside a value,
+     * and `drivine_temporal_arithmetic` of a duration scaled to a part of NaN, as Neo4j 2026.11.0 fails each, where 2026.10.1
+     * picked the first value and made the part 0 (liberation-data/drivine-cypher-spec#899).
      */
     const val HOST_VERSION = 12
 }

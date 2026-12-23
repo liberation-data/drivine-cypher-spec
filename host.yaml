@@ -561,7 +561,7 @@ cases:
         result: null
 
   - name: "drivine_percentile"
-    description: "drivine_percentile(list, percentile, name) is Neo4j's percentileDisc() or percentileCont(), by its name, of a JSON list of a group's values at a percentile, a JSON number, as JSON text. The values that are not null are ordered as Java's Double.compare orders their doubles, -0.0 before 0.0 and NaN, as SQLite's JSON writes it, last, those equal (2 and 2.0) in the order they came. percentileDisc is the last value where the percentile is 1 or there is one value, else the value at p * n cut to a whole number, less 1 where it was whole already and not 0, worked out in doubles: ceil(p * n) - 1, but 0 for 0. percentileCont is the last value likewise, else the value at i = p * (n - 1) where i is whole, and else the values either side of it as doubles, lo * (ceil(i) - i) + hi * (i - floor(i)), as Neo4j writes it. A value picked is given as it is, an integer still one (liberation-data/drivine-cypher-spec#742), and one interpolated is a float. Null where the list holds no value but null, or is null, whatever the percentile. A value that is no number fails, as does a percentile that is null, or out of 0 to 1, beside a value, as Neo4j fails them as a row is read. A percentile of NaN is no failure: Neo4j casts its places to int, as Java casts NaN, to 0, so it picks the first value, as it is. Compiled SQL calls it for percentileDisc() and percentileCont() on SQLite, which has no percentile of its own (liberation-data/drivine-cypher-spec#741); Postgres and Oracle work it out alike in SQL, in their own IEEE doubles."
+    description: "drivine_percentile(list, percentile, name) is Neo4j's percentileDisc() or percentileCont(), by its name, of a JSON list of a group's values at a percentile, a JSON number, as JSON text. The values that are not null are ordered as Java's Double.compare orders their doubles, -0.0 before 0.0 and NaN, as SQLite's JSON writes it, last, those equal (2 and 2.0) in the order they came. percentileDisc is the last value where the percentile is 1 or there is one value, else the value at p * n cut to a whole number, less 1 where it was whole already and not 0, worked out in doubles: ceil(p * n) - 1, but 0 for 0. percentileCont is the last value likewise, else the value at i = p * (n - 1) where i is whole, and else the values either side of it as doubles, lo * (ceil(i) - i) + hi * (i - floor(i)), as Neo4j writes it. A value picked is given as it is, an integer still one (liberation-data/drivine-cypher-spec#742), and one interpolated is a float. Null where the list holds no value but null, or is null, whatever the percentile. A value that is no number fails, as does a percentile that is null, NaN or out of 0 to 1, beside a value, as Neo4j fails them as a row is read: NaN as Neo4j 2026.11.0 fails it, where 2026.10.1 cast its places to int, NaN to 0, and picked the first value (host version 12, liberation-data/drivine-cypher-spec#899). Compiled SQL calls it for percentileDisc() and percentileCont() on SQLite, which has no percentile of its own (liberation-data/drivine-cypher-spec#741); Postgres and Oracle work it out alike in SQL, in their own IEEE doubles."
     pairs:
       queries.yaml: ["Percentiles", "Percentiles as Neo4j orders, picks and interpolates them", "A percentile's values and its percentile, tested as the statement runs"]
     steps:
@@ -643,13 +643,19 @@ cases:
       - function: "drivine_percentile"
         args: ['[1,2]', '1.5', 'percentileCont']
         error: "percentileCont() takes a percentile from 0.0 to 1.0, as in Neo4j: 1.5"
-      - note: "A percentile of NaN picks the first value, as it is, as Neo4j's casts to int take NaN as 0."
+      - note: "A percentile of NaN beside a value fails, as Neo4j 2026.11.0 fails it as a row is read (\"Invalid input 'NaN' is not a valid argument, must be a number in the range 0.0 to 1.0\"), where 2026.10.1 cast its places to int, NaN to 0, and picked the first value (liberation-data/drivine-cypher-spec#899); with no value it is null, as any percentile is."
         function: "drivine_percentile"
         args: ['[3,1,2]', '{"$numberDouble":"NaN"}', 'percentileDisc']
-        result: '1'
+        error: "percentileDisc() takes a percentile from 0.0 to 1.0, not NaN, as in Neo4j"
       - function: "drivine_percentile"
         args: ['[3,1,2]', '{"$numberDouble":"NaN"}', 'percentileCont']
-        result: '1'
+        error: "percentileCont() takes a percentile from 0.0 to 1.0, not NaN, as in Neo4j"
+      - function: "drivine_percentile"
+        args: ['[]', '{"$numberDouble":"NaN"}', 'percentileDisc']
+        result: null
+      - function: "drivine_percentile"
+        args: ['[null]', '{"$numberDouble":"NaN"}', 'percentileCont']
+        result: null
 
   - name: "drivine_round"
     description: "drivine_round(number, precision, mode) rounds a SQL number to as many decimal places by the rounding mode, in decimal, as Neo4j's round(value, precision, mode) does; an infinity, which SQLite stores, is itself. Null where the number or the precision is."
@@ -1574,7 +1580,7 @@ cases:
         result: null
 
   - name: "drivine_temporal_arithmetic"
-    description: "drivine_temporal_arithmetic(operator, x, y) is Cypher's x + y, x - y, x * y or x / y where either is the tag of a temporal value read from the store, of a kind the statement doesn't know, or is a duration the statement scales by a number (#262), or two durations it adds or takes one from the other (#275): the tag the arithmetic makes, as JSON text, as Postgres and Oracle work it out by the function they keep (drivine4j#418). A moment moved by a duration's months, then its days and time, a date taking the time in whole days; two durations added or taken away; a duration times or divided by a number as Neo4j works it out, times a whole number each part exactly, by a float or divided by any number in doubles (#254), NaN and the infinities among them, as Java scales doubles, and by an integer zero failing as Neo4j fails a number divided by zero. A moment of a nanosecond past the microsecond, or one but a date moved by a duration of one, fails by name, as the inline SQL fails it (drivine4j#421). x and y are JSON texts, or SQL numbers; null where either is SQL's or JSON's null. A pair Cypher has no arithmetic of fails, naming it, as does a date or a moment with a date moved past the year 9999 or before -9999, as the inline SQL fails (#263)."
+    description: "drivine_temporal_arithmetic(operator, x, y) is Cypher's x + y, x - y, x * y or x / y where either is the tag of a temporal value read from the store, of a kind the statement doesn't know, or is a duration the statement scales by a number (#262), or two durations it adds or takes one from the other (#275): the tag the arithmetic makes, as JSON text, as Postgres and Oracle work it out by the function they keep (drivine4j#418). A moment moved by a duration's months, then its days and time, a date taking the time in whole days; two durations added or taken away; a duration times or divided by a number as Neo4j works it out, times a whole number each part exactly, by a float or divided by any number in doubles (#254), NaN and the infinities among them, as Java scales doubles, a part past a Long or of NaN failing, NaN as Neo4j 2026.11.0 fails it, where 2026.10.1 made it 0 (host version 12, liberation-data/drivine-cypher-spec#899), and by an integer zero failing as Neo4j fails a number divided by zero. A moment of a nanosecond past the microsecond, or one but a date moved by a duration of one, fails by name, as the inline SQL fails it (drivine4j#421). x and y are JSON texts, or SQL numbers; null where either is SQL's or JSON's null. A pair Cypher has no arithmetic of fails, naming it, as does a date or a moment with a date moved past the year 9999 or before -9999, as the inline SQL fails (#263)."
     pairs:
       temporal.yaml: ["Adding durations", "Arithmetic on temporal values read from the store", "A duration divided, and its seconds written", "A nanosecond past the microsecond"]
     steps:
@@ -1654,15 +1660,25 @@ cases:
         function: "drivine_temporal_arithmetic"
         args: ['/', '{"$t":"duration","v":"P1D"}', '0']
         error: "/ by zero"
-      - note: "By a float zero, or scaled by NaN or an infinity, in doubles as Java divides them, as Neo4j 2026.11 gives: months of 0 are NaN, which makes each part after them NaN, 0 as a long; months that aren't are an infinity, past a Long (#254)."
+      - note: "By a float zero, or scaled by NaN or an infinity, in doubles as Java divides them: months of 0 are NaN, which makes each part after them NaN, and fails as Neo4j 2026.11.0 fails it, where 2026.10.1 made each 0 as a long, PT0S (liberation-data/drivine-cypher-spec#899); months that aren't are an infinity, past a Long (#254)."
         function: "drivine_temporal_arithmetic"
         args: ['/', '{"$t":"duration","v":"P1D"}', '0.0']
-        result: '{"$t":"duration","v":"PT0S"}'
+        error: "passes a 64-bit integer is no duration, as Neo4j holds one (#498): a duration scaled to a part of NaN"
       - function: "drivine_temporal_arithmetic"
         args: ['*', '{"$t":"duration","v":"P1D"}', '{"$numberDouble":"NaN"}']
-        result: '{"$t":"duration","v":"PT0S"}'
+        error: "a duration scaled to a part of NaN"
       - function: "drivine_temporal_arithmetic"
         args: ['*', '{"$t":"duration","v":"P1D"}', '9e999']
+        error: "a duration scaled to a part of NaN"
+      - function: "drivine_temporal_arithmetic"
+        args: ['/', '{"$t":"duration","v":"P1D"}', '{"$numberDouble":"NaN"}']
+        error: "a duration scaled to a part of NaN"
+      - function: "drivine_temporal_arithmetic"
+        args: ['*', '{"$t":"duration","v":"PT0S"}', '{"$numberDouble":"NaN"}']
+        error: "a duration scaled to a part of NaN"
+      - note: "Divided by an infinity, each part is 0, no NaN: PT0S, as Neo4j 2026.11.0 gives."
+        function: "drivine_temporal_arithmetic"
+        args: ['/', '{"$t":"duration","v":"P1D"}', '9e999']
         result: '{"$t":"duration","v":"PT0S"}'
       - function: "drivine_temporal_arithmetic"
         args: ['/', '{"$t":"duration","v":"P1Y2M3DT4H5M6.7S"}', '0.0']

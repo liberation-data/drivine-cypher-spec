@@ -2380,9 +2380,9 @@ abstract class SqlCypherCompiler(
      * `percentileCont` the value at `p * (n - 1)` where that place is whole, and else the two either side of it interpolated
      * in doubles, as Neo4j writes it ([PercentileSql]). A value picked is given as it is, an integer still one. A value that is
      * no number fails the statement, as Neo4j fails it (22N01); where [tested], the percentile, which the statement doesn't
-     * give, is tested too, null or out of [0, 1] failing, but only where there are values, as Neo4j tests it at the first.
-     * A percentile of NaN is no failure: Neo4j casts its places to `int`, as Java casts NaN, to 0, so it picks the first
-     * value, as it is, as at 0, which it is taken as here ([percentileNaN]).
+     * give, is tested too, null, NaN ([percentileNaN]) or out of [0, 1] failing, but only where there are values, as Neo4j tests
+     * it at the first: Neo4j 2026.11.0 fails NaN so ("Invalid input 'NaN' is not a valid argument, must be a number in the range
+     * 0.0 to 1.0"), where 2026.10.1 cast its places to `int`, NaN to 0, and picked the first value (#899).
      *
      * Each SQL store's own `percentile_cont` and `percentile_disc` pick and interpolate otherwise (Oracle's `percentile_disc`
      * of 1 to 10 at 0.1 is 2, where Neo4j's is 1). Here, the values are ordered in a list of their own, by their doubles
@@ -2394,7 +2394,7 @@ abstract class SqlCypherCompiler(
         val (n, p) = "$q.n" to "$q.p"
         val gathered = "SELECT ${percentileSorted("$e.item", "${percentileDouble("$e.item")}, $e.item_no")} AS s, count(*) AS n, " +
             "max(CASE WHEN ${notNumber("$e.item")} THEN 1 ELSE 0 END) AS bad, " +
-            "CASE WHEN ${percentileNaN(percentileDouble(fraction))} THEN 0 ELSE ${percentileDouble(fraction)} END AS p " +
+            "${percentileDouble(fraction)} AS p " +
             "FROM ${elements(list, e)} WHERE NOT ${isJsonNull("$e.item")}"
         fun at(place: String) = percentileItem("$q.s", place)
         val picked = if (!cont) at(PercentileSql.discPlace(p, n)) else {
@@ -2405,6 +2405,7 @@ abstract class SqlCypherCompiler(
         fun failing(message: String) = failed(failureOf(message, "''", n))
         val percentileTests = if (!tested) "" else
             "WHEN $p IS NULL THEN ${failing("$name() takes a percentile from 0.0 to 1.0, not null, as in Neo4j:")} " +
+                "WHEN ${percentileNaN(p)} THEN ${failing("$name() takes a percentile from 0.0 to 1.0, not NaN, as in Neo4j:")} " +
                 "WHEN NOT ($p >= 0 AND $p <= 1) THEN ${failing("$name() takes a percentile from 0.0 to 1.0, as in Neo4j:")} "
         return "(SELECT CASE WHEN $n = 0 THEN NULL WHEN $q.bad = 1 THEN ${failing("$name() takes integers and floats alone, as in Neo4j:")} " +
             "${percentileTests}ELSE $picked END FROM ($gathered) $q)"
@@ -4063,6 +4064,10 @@ abstract class SqlCypherCompiler(
                     integer = all.all { it?.integer == true }, mapTyped = all.all { it?.mapTyped == true },
                     // Its identity is the column beside it where any query gives one, the first query's own or its value's.
                     identity = if (variable in byProperties) null else value.identity ?: first[variable]?.let { (column, _) -> "$PENDING.${column}_identity" },
+                    // It may hold a node or a relationship without its identity where any query's may, or where its identity is dropped
+                    // ([Value.Json.entitiesHeld]), or where a query gives one that isn't held so in this column.
+                    entitiesHeld = all.any { it?.entitiesHeld == true } || variable in byProperties ||
+                        projected.any { part -> part.scope[variable].let { it != null && it !is Value.Json && it !is Value.Bool } },
                     // Built of nodes and relationships alone where each query's is, alike ([alike]).
                     entityShape = if (variable in byProperties || all.any { it?.entityShape == null }) null else alike(all.map { it?.entityShape }),
                     tagText = null, tagKey = null, rowTested = null,
@@ -4124,7 +4129,7 @@ abstract class SqlCypherCompiler(
                     itemsKnown = innerItems(unwind.list, select.scope),
                     planned = itemsPlannedAsAny(unwind.list, select.scope),
                     // An item keeps no identity of a node or a relationship it may hold (see [Value.Json.entitiesHeld]).
-                    entitiesHeld = (list as? Value.Json)?.let { it.identity != null || it.entitiesHeld } == true || identityLost(unwind.list, select.scope),
+                    entitiesHeld = (list as? Value.Json)?.let { holdsEntity(it) || mayHoldEntity(unwind.list, select.scope) } == true,
                     // An item of a list written of map projections, properties() and maps alone is one, as Neo4j types it (#899).
                     mapTyped = (unwind.list as? Expression.ListLiteral)?.items?.let { items -> items.isNotEmpty() && items.all(::mapWritten) } == true,
                 ),
@@ -4674,7 +4679,7 @@ abstract class SqlCypherCompiler(
                         item(name), temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), items = itemItemsOf(listed), temporals = itemTemporalsOf(listed), list = holdsLists(listed),
                         known = itemsKind(comprehension.list, scope),
                         // An item keeps no identity of a node or a relationship it may hold, as an UNWIND's doesn't ([Value.Json.entitiesHeld]).
-                        entitiesHeld = identityOf(listed) != null || (listed as? Value.Json)?.entitiesHeld == true,
+                        entitiesHeld = holdsEntity(listed),
                     )
                 ), comprehension.variable, listOfNotNull(comprehension.where, comprehension.projection), itemNo(name))
             // In a statement that writes, where tests of kinds are gathered, those of its items' (#493): its condition's of each item,
@@ -6351,7 +6356,7 @@ abstract class SqlCypherCompiler(
                         // Built of nodes and relationships alone as what it is bound to is, for a DELETE of what it holds ([deleteValues]).
                         .let { it.copy(entityShape = if (holdsIdentities) entityShape(item.expression, select.scope) else null) }
                         // Made of a value that may hold a node or a relationship it keeps no identity of, it may too ([Value.Json.entitiesHeld]).
-                        .let { if (it.entitiesHeld || !heldEntitiesRead(item.expression, select.scope)) it else it.copy(entitiesHeld = true) }
+                        .let { if (it.entitiesHeld || !identityLostIn(item.expression, it, select.scope)) it else it.copy(entitiesHeld = true) }
                 }
             } } }
             val aggregating = groupsRows(projection, items)
@@ -8604,12 +8609,43 @@ abstract class SqlCypherCompiler(
             // And only one joined by AND must itself be true for the row to be kept: beside an OR, another may keep it.
             conjoining = conjunct && expression is Expression.Binary && expression.operator == Operator.AND
             conjoined = conjunct
+            val lostAround = identityLostBelow
+            identityLostBelow = false
+            var lostWithin = false
             val evaluated = try {
                 evaluate(expression, scope)
             } finally {
                 filtering = outer
                 conjoining = conjunct
+                lostWithin = identityLostBelow
+                identityLostBelow = lostAround
             }
+            return withIdentityHeld(expression, scope, kinded(expression, scope, evaluated), lostWithin)
+        }
+
+        /**
+         * [value], compiled of [written], marked as holding a node or a relationship whose identity it doesn't carry
+         * ([Value.Json.entitiesHeld]) where it may hold one ([mayHoldEntity]) and carries no identity, or carries one built of a
+         * part that was so marked ([lostWithin]), as `[n, [x IN [1] | n]]` does: each such part is its properties, a map, where
+         * the identity is built (`identityHolding`). The value around it is told so ([identityLostBelow]). The allowlist
+         * `toString()` writes a node by (#899): a value that may hold one is whole only where this leaves it unmarked.
+         */
+        private fun withIdentityHeld(written: Expression, scope: Map<String, Value>, value: Value, lostWithin: Boolean): Value {
+            if (value !is Value.Json) return value
+            val lost = value.entitiesHeld || if (value.identity != null) lostWithin else mayHoldEntity(written, scope)
+            if (!lost) return value
+            identityLostBelow = true
+            return if (value.entitiesHeld) value else value.copy(entitiesHeld = true)
+        }
+
+        /**
+         * Whether a part of the value being compiled, one [expression] compiled within it, holds a node or a relationship whose
+         * identity it doesn't carry ([withIdentityHeld]). Set by each value compiled, and read and put back by the one around it.
+         */
+        private var identityLostBelow = false
+
+        /** [evaluated], compiled of [expression], with what is known of its kind: see [expression]. */
+        private fun kinded(expression: Expression, scope: Map<String, Value>, evaluated: Value): Value {
             val kinded = if (evaluated is Value.Json && evaluated.known == null) knownKind(expression, scope)?.let { evaluated.copy(known = it) } ?: evaluated else evaluated
             val listed = if (kinded is Value.Json && kinded.itemsKnown == null) listItems(expression, scope)?.let { kinded.copy(itemsKnown = it) } ?: kinded else kinded
             // Neo4j types a map projection and properties() as a map ([Value.Json.mapTyped]).
@@ -8821,6 +8857,9 @@ abstract class SqlCypherCompiler(
                 val own = setOf(expression.accumulator, expression.variable)
                 // Each item is of the kind of the list's items where the statement writes them so; the accumulator's is left open.
                 val known = itemsKind(expression.list, scope)
+                // Neither keeps the identity of a node or a relationship it may hold ([Value.Json.entitiesHeld]).
+                val itemsHeld = holdsEntity(listed)
+                val accumulatorHeld = mayHoldEntity(expression, scope)
                 // What the step reads of the row and of the parameters, for a store that works it out where it reads neither.
                 // The UUID a subquery there unwinds first, made for the row ([seeded]), among them, and the place of each item of a
                 // comprehension or a quantifier it is within ([placeOf]), which Oracle's function was not given (drivine-cypher-spec#807).
@@ -8840,7 +8879,7 @@ abstract class SqlCypherCompiler(
                     val hinting = startHints()
                     val literals = parameters.literalsBound
                     try {
-                        probed { binds { expression(expression.expression, scope + mapOf(expression.accumulator to Value.Json("NULL"), expression.variable to Value.Json("NULL", temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known))) } }
+                        probed { binds { expression(expression.expression, scope + mapOf(expression.accumulator to Value.Json("NULL", entitiesHeld = accumulatorHeld), expression.variable to Value.Json("NULL", temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known, entitiesHeld = itemsHeld))) } }
                     } finally {
                         endHints(hinting)
                         parameters.unbindLiterals(literals)
@@ -8851,15 +8890,16 @@ abstract class SqlCypherCompiler(
                     reduce(
                         alias("f"), initial, list,
                         step = { accumulator, item ->
-                            val inner = scope + mapOf(expression.accumulator to Value.Json(accumulator), expression.variable to Value.Json(item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known))
+                            val inner = scope + mapOf(expression.accumulator to Value.Json(accumulator, entitiesHeld = accumulatorHeld), expression.variable to Value.Json(item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known, entitiesHeld = itemsHeld))
                             // Its step reads the accumulator, so a test of a kind in it fails as it runs, in turn, as in Neo4j (#493).
                             ungathered { comparable(json(expression(expression.expression, inner))) }
                         },
                         context = context,
                         contextStep = { accumulator, item, map ->
                             // A value read from the map is of the kind the statement made it.
-                            val inner = read.associateWith { (scope.getValue(it) as? Value.Json).let { v -> Value.Json(propertyOf(map, it), temporal = v?.temporal, anyTyped = v?.anyTyped == true, items = v?.items, known = v?.known, given = v?.given) } } +
-                                mapOf(expression.accumulator to Value.Json(accumulator), expression.variable to Value.Json(item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known))
+                            // A node, or what holds one, is its properties in the map: it keeps no identity there ([Value.Json.entitiesHeld]).
+                            val inner = read.associateWith { scope.getValue(it).let { value -> (value as? Value.Json).let { v -> Value.Json(propertyOf(map, it), temporal = v?.temporal, anyTyped = v?.anyTyped == true, items = v?.items, known = v?.known, given = v?.given, entitiesHeld = holdsEntity(value)) } } } +
+                                mapOf(expression.accumulator to Value.Json(accumulator, entitiesHeld = accumulatorHeld), expression.variable to Value.Json(item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known, entitiesHeld = itemsHeld))
                             val was = givenParameters
                             givenParameters = given.associateWith {
                                 Value.Json(propertyOf(map, "$$it"), temporal = Temporal.ofValue(parameters.value(it)), given = givenKind(Expression.Parameter(it), emptyMap()))
@@ -8982,7 +9022,8 @@ abstract class SqlCypherCompiler(
                         // Over a list of nodes or relationships, each item is the node or the relationship, read from its table.
                         if (listed is Value.Entities) bindsUngathered(listed.ids) { (ids) -> entityItems(ids, listed.relationships, name).let { (from, item) -> quantified(from, item, "$ids IS NULL", itemNo(name)) } }
                         else bindsUngathered(rowItems(listed, comparable(json(listed)))) { (items) ->
-                            val item = Value.Json(item(name), temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = itemsKind(expression.list, scope))
+                            // An item keeps no identity of a node or a relationship it may hold ([Value.Json.entitiesHeld]).
+                            val item = Value.Json(item(name), temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = itemsKind(expression.list, scope), entitiesHeld = holdsEntity(listed))
                             quantified("FROM ${elementsOf(listed, items, name)}", item, isJsonNull(items), itemNo(name))
                         },
                         truth = true, expression.list, scope,
@@ -11192,9 +11233,12 @@ abstract class SqlCypherCompiler(
             // A projection of null is null, as in Cypher, and not a map of nulls.
             fun present(map: String) = "CASE WHEN NOT (${isNull(subject)}) THEN $map END"
             val temporals = values.any { hasTemporals(it.second) }
+            // A key's value read from a map that holds a node without its identity, or a variable bound to one, holds it so too.
+            val held = values.any { (it.second as? Value.Json)?.entitiesHeld == true } ||
+                (subject as? Value.Json)?.entitiesHeld == true && projection.elements.any { it is Expression.MapProjection.Element.Selected }
             if (projection.elements.none { it is Expression.MapProjection.Element.All }) {
                 val identity = identityHolding(values.map { it.second }) { ids -> present(jsonObject(values.map { it.first }.zip(ids))) }
-                return Value.Json(present(jsonObject(entries)), ordered = true, identity = identity, temporals = temporals)
+                return Value.Json(present(jsonObject(entries)), ordered = true, identity = identity, temporals = temporals, entitiesHeld = held)
             }
             // Every property, then the entries over them.
             return Value.Json(present(withEntries(comparable(json(subject)), entries)), temporals = temporals || holdsTemporals(subject))
@@ -12710,6 +12754,7 @@ abstract class SqlCypherCompiler(
                         itemEntries = (gathered as? Value.Json)?.entries, list = true,
                         itemLists = isList(gathered), texts = isText(gathered), temporals = hasTemporals(gathered),
                         identity = identityOf(gathered)?.let { comparable(Value.Json(collect(it, rowOrder), ordered = true)) },
+                        entitiesHeld = (gathered as? Value.Json)?.entitiesHeld == true,
                     )
                 }
                 DISTINCT_ITEMS -> when (val list = one()) {
@@ -12719,11 +12764,11 @@ abstract class SqlCypherCompiler(
                     is Value.Json -> list.identity?.let { identity ->
                         Value.Json(
                             firstOfEach(comparable(list), identity), ordered = true, items = list.items, anyTyped = list.anyTyped, identity = comparable(Value.Json(distinctItems(identity), ordered = true)),
-                            itemItems = list.itemItems, list = true, itemLists = list.itemLists, texts = list.texts, temporals = list.temporals,
+                            itemItems = list.itemItems, list = true, itemLists = list.itemLists, texts = list.texts, temporals = list.temporals, entitiesHeld = list.entitiesHeld,
                         )
                     } ?: Value.Json(
                         distinctItems(comparable(list), temporal = holdsTemporals(list), numbers = mayHoldNumbers(list), containers = mayHoldContainers(list)), ordered = true, items = list.items, anyTyped = list.anyTyped, itemItems = list.itemItems, list = true, itemLists = list.itemLists,
-                        texts = list.texts, temporals = list.temporals,
+                        texts = list.texts, temporals = list.temporals, entitiesHeld = list.entitiesHeld,
                     )
                     else -> Value.Json(distinctItems(comparable(json(list))), ordered = true)
                 }
@@ -12968,7 +13013,8 @@ abstract class SqlCypherCompiler(
                 // percentile is the same for every row ([percentileIn]): one written out of [0, 1], or null written, is refused as
                 // the statement compiles, as Neo4j refuses one written (its 42N31); any other, one given out of [0, 1] among them,
                 // is tested as it runs, over a group of values, as Neo4j tests it at the first, so over none it is null (its 22N03,
-                // drivine-cypher-spec#736, #784). NaN, written or given, is taken, as Neo4j takes it: see [percentileOf].
+                // drivine-cypher-spec#736, #784). NaN, given or worked out, is tested so too, as Neo4j 2026.11.0 fails it as it runs,
+                // where 2026.10.1 took it as 0 (#899): see [percentileOf].
                 PERCENTILE_CONT, PERCENTILE_DISC -> {
                     val cont = name == PERCENTILE_CONT
                     val named = if (cont) "percentileCont" else "percentileDisc"
@@ -12980,7 +13026,7 @@ abstract class SqlCypherCompiler(
                         val value = (p as? Number)?.toDouble() ?: throw CompilerException("$named() takes a number for its percentile, as in Neo4j.")
                         val outside = value < 0.0 || value > 1.0
                         if (outside && written !is Expression.Parameter) throw CompilerException("$named() takes a percentile from 0.0 to 1.0, not ${org.drivine.cypher.text.JavaText.of(p)}, as in Neo4j.")
-                        outside
+                        outside || value.isNaN()
                     } ?: true
                     Value.Json(percentileOf(named, cont, comparable(json(arguments[0])), comparable(json(arguments[1])), tested))
                 }
@@ -13008,7 +13054,6 @@ abstract class SqlCypherCompiler(
                     val open = maps || name == "tostring" && written != null && openKind(one()) && !noList(written, scope) && passesValue(written)
                     // Of a value that holds a node or a relationship by its identity, each is written from that (liberation-data/drivine-cypher-spec#899).
                     val identity = (one() as? Value.Json)?.identity?.takeIf { open }
-                    if (open) refuseHeldEntities(written!!, one(), scope)
                     // Of a kind the statement knows, a value that is no text, or null written: its conversion needs no reader of a text.
                     // A parameter's value carried by a `WITH` is of the kind it was given ([Value.Json.given]).
                     val mayBeText = written == null || !(written is Expression.Literal && written.value == null) &&
@@ -13092,10 +13137,9 @@ abstract class SqlCypherCompiler(
          * `{b: 'x', a: 2}`; a node as its labels in that order, `(:CyTest:Person)`, and a relationship as its type, `[:KNOWS]`
          * ([entitiesText], and [itemText] over a value's [Value.Json.identity]). A map whose keys the statement doesn't write, one
          * a `WITH` binds or a parameter gives, or `n {.*}`, is written entry by entry as it runs ([mapText], #301). Of a list
-         * that is null, null. What the text of is not known here is refused by name: a value that holds a node or a relationship
-         * whose identity the row doesn't keep ([Value.Json.entitiesHeld]), or a form keeps none of ([identityLost]), and any other
-         * value that may be a node or a relationship held as its properties, without its identity ([TEXT_OF_NODE]), each of which
-         * gave its properties' JSON text (#899). A node or a relationship alone, bound or taken by its id, `n`, `head([n])`,
+         * that is null, null. A node or a relationship is written only from what carries its identity, the allowlist: any other
+         * value that may be or hold one ([mayHoldEntity]), whose value doesn't carry the identity of each ([identityWhole]), is
+         * refused by name ([TEXT_OF_NODE]), as it holds it as its properties and gave their JSON text (#899). A node or a relationship alone, bound or taken by its id, `n`, `head([n])`,
          * `[n][0]` or an item an `UNWIND` of `[n]` binds, is its text, `(:CyTest:Person)` or `[:KNOWS]`, as Neo4j 2026.11.0 writes
          * one alone ([nodeText], [typeText]). A map projection or `properties()`, or a variable bound to one or unwound from a list
          * of them, is a map ([Value.Json.mapTyped]), a `reduce()` of lists a list ([typedKind]) and one of maps a map
@@ -13107,19 +13151,14 @@ abstract class SqlCypherCompiler(
             // A node or a relationship alone, by its id, as Neo4j 2026.11.0 writes it, where its properties' JSON was its text (#899).
             entityText(value)?.let { return Value.Json(scalar(it), text = true) }
             takenEntityText(written, scope)?.let { return Value.Json(scalar(it), text = true) }
+            // The allowlist: a node or a relationship is written only from what carries its identity. Any other value that may be or
+            // hold one holds it as its properties, a map, which would be written as one, {name: Keanu} where Neo4j writes (:Person).
+            if (identityLostIn(written, value, scope)) throw CompilerException(TEXT_OF_NODE)
             val json = value as? Value.Json ?: return null
             val map = written is Expression.MapLiteral || written is Expression.MapProjection || json.mapTyped || reducesToMap(written, scope)
             val given = givenKind(written, scope)
             val list = isList(value) || given == Value.Known.LIST || listItems(written, scope, value) != null || typedKind(written, scope) == Value.Known.LIST
-            if (!list && !map && json.known != Value.Known.MAP && given != Value.Known.MAP) {
-                // A node or a relationship it may be, held as its properties without its identity, as head([n]) is, was written as a map.
-                if (json.identity == null && entityGiven(written, scope)) {
-                    refuseHeldEntities(written, json, scope)
-                    unsupported(TEXT_OF_NODE)
-                }
-                return null
-            }
-            refuseHeldEntities(written, json, scope)
+            if (!list && !map && json.known != Value.Known.MAP && given != Value.Known.MAP) return null
             json.identity?.let { identity -> return Value.Json(scalar(shared(identity) { (x) -> "CASE WHEN ${typeOf(x)} IN ('array', 'object') THEN ${heldText(x, entities = true)} END" }), text = true) }
             constantText(written)?.let { return Value.Json(literalJson(it), text = true) }
             return Value.Json(scalar(shared(comparable(json(value))) { (x) -> "CASE WHEN ${typeOf(x)} IN ('array', 'object') THEN ${textOf(written, x, scope)} END" }), text = true)
@@ -13151,7 +13190,7 @@ abstract class SqlCypherCompiler(
             val name = (written as? Expression.Function)?.name?.lowercase()?.takeIf { it == "head" || it == "last" } ?: return null
             // Compiled again, a list that may hold none, or that calls rand() or randomUUID(), whose values are made once, is not.
             val list = written.arguments.singleOrNull()?.takeIf { list ->
-                entityGiven(list, scope) && !contains(list) { isAggregate(it) || isAnew(it) }
+                mayHoldEntity(list, scope) && !contains(list) { isAggregate(it) || isAnew(it) }
             } ?: return null
             // A toString() within the list, compiled again here, sets the relationships it reads the types of: this one's are kept.
             val held = typesHeld
@@ -13162,116 +13201,147 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * Refuses `toString()` of [written], compiled as [value], where it holds a node or a relationship whose identity the row
-         * doesn't keep ([Value.Json.entitiesHeld]), itself or through a variable it reads: held as its properties, such a node
-         * would be written as a map. A list of nodes or relationships alone holds their ids, as `tail(r)` of a variable-length one
-         * does, and is written from them ([entitiesText]).
+         * Whether [value] is or holds a node or a relationship as the compiler knows it: one itself, a list of them, a path, or a
+         * value that holds one by its [Value.Json.identity] or may hold one without it ([Value.Json.entitiesHeld]).
          */
-        private fun refuseHeldEntities(written: Expression, value: Value?, scope: Map<String, Value>) {
-            if (value is Value.Entities) return
-            if ((value as? Value.Json)?.entitiesHeld == true || heldEntitiesRead(written, scope)) {
-                unsupported("toString() of a list or a map that may hold a node or a relationship it keeps no identity of")
-            }
+        private fun holdsEntity(value: Value): Boolean = when (value) {
+            is Value.Node, is Value.Relationship, is Value.Entities, is Value.Path -> true
+            is Value.Json -> value.identity != null || value.entitiesHeld
+            is Value.Bool -> false
         }
 
         /**
-         * Whether [written] reads a variable that may hold a node or a relationship it keeps no identity of ([Value.Json.entitiesHeld]),
-         * or makes one so ([identityLost]).
+         * Whether [value] carries the identity of every node and relationship it may hold, so `toString()` may write each by its
+         * labels or its type (#899): a node, a relationship, a list of them or a path, or a value that holds them by its
+         * [Value.Json.identity] and holds none without it. A value of no other kind does: a node in it is its properties.
          */
-        private fun heldEntitiesRead(written: Expression, scope: Map<String, Value>) =
-            variablesIn(written).any { (scope[it] as? Value.Json)?.entitiesHeld == true } || identityLost(written, scope)
+        private fun identityWhole(value: Value): Boolean = when (value) {
+            is Value.Node, is Value.Relationship, is Value.Entities, is Value.Path -> true
+            is Value.Json -> value.identity != null && !value.entitiesHeld
+            is Value.Bool -> false
+        }
 
         /**
-         * Whether [written] may give a node or a relationship ([entityGiven]) through a form that keeps no identity of it, so it is
-         * held as its properties, a map to the SQL (#899): a list comprehension or a `reduce()`, `coalesce()`, `tail()`, `reverse()`
-         * or `+` of a value that may hold one, or a pattern comprehension that projects more than a variable; within a list, a map,
-         * a `CASE`, `head()`, `last()`, `collect()`, an item or a slice too. `[x IN [1] | n]` was written `[{name: Keanu}]`. A
-         * comprehension that keeps them, of a list of nodes alone, is refused too, as the kind of its list isn't known here. So is
-         * `head()` or `last()` of a list of nodes or of relationships alone ([entitiesListed]), whose item is its properties, where
-         * `[0]` reads it by its id: `[head([n])]` was written `[{name: Keanu}]`, though `toString(head([n]))` alone is the node's
-         * text (`takenEntityText`).
+         * Whether [written], compiled as [value], may be or hold a node or a relationship ([mayHoldEntity]) whose identity [value]
+         * doesn't carry ([identityWhole]): held as its properties, a map to the SQL, such a node would be written as one where
+         * Neo4j writes it by its labels, so `toString()` of it is refused ([TEXT_OF_NODE], #899).
          */
-        private fun identityLost(written: Expression, scope: Map<String, Value>): Boolean = when (written) {
-            is Expression.ListLiteral -> written.items.any { identityLost(it, scope) }
-            is Expression.MapLiteral -> written.entries.any { identityLost(it.second, scope) }
-            // `m {.*}` of a map that holds a node keeps no identity of it, where `m {.a}` does.
-            is Expression.MapProjection -> written.elements.any { it is Expression.MapProjection.Element.Entry && identityLost(it.value, scope) } ||
-                Expression.MapProjection.Element.All in written.elements && mapOfEntities(written, scope)
-            is Expression.Case -> (written.alternatives.map { it.second } + listOfNotNull(written.otherwise)).any { identityLost(it, scope) }
-            is Expression.Index -> identityLost(written.subject, scope)
-            is Expression.Slice -> identityLost(written.subject, scope)
+        private fun identityLostIn(written: Expression, value: Value, scope: Map<String, Value>): Boolean =
+            mayHoldEntity(written, scope) && !identityWhole(value)
+
+        /** A value bound in place of a variable a form binds of its own, for [mayHoldEntity]: one that may hold a node, by [held]. */
+        private fun heldBy(held: Boolean): Value = Value.Json("NULL", entitiesHeld = held)
+
+        /**
+         * A node bound in place of a variable a form binds of its own, for [mayHoldEntity], that is a node or a relationship or holds
+         * none: a property of it is data ([entityAlone]). A pattern comprehension's pattern binds such variables.
+         */
+        private val ENTITY_BOUND = Value.Node("NULL", "NULL", "NULL", "NULL")
+
+        /**
+         * What [mayHoldEntity] binds in place of the variable a comprehension or a `reduce()` binds to each item of [list]: one that
+         * holds none where the list holds none; [ENTITY_BOUND] where each item is a node or a relationship or holds none, as of
+         * `[n, 1]` or `nodes(p)`, so `[x IN [n] | x.name]` holds none; and else one that may hold one, of `[{a: n}]` say.
+         */
+        private fun itemBound(list: Expression, scope: Map<String, Value>): Value = when {
+            !mayHoldEntity(list, scope) -> heldBy(false)
+            entitiesAlone(list, scope) || list is Expression.ListLiteral && list.items.all { entityAlone(it, scope) || !mayHoldEntity(it, scope) } -> ENTITY_BOUND
+            else -> heldBy(true)
+        }
+
+        /**
+         * Whether [written] may, as it runs, be or hold at any depth a node or a relationship (#899): the allowlist `toString()`
+         * writes a node's or a relationship's text by. Walked over every kind of expression, with no branch left to a default, so
+         * a kind added to [Expression] fails to compile here until it is placed. It is true wherever such a value may reach: a
+         * variable bound to one or to a value that holds one ([holdsEntity]), a list, a map, a map projection of a map or with an
+         * entry or a variable that may hold one, `+`, an item, a key's value or a slice of one, a `CASE`'s results, a
+         * comprehension's projection of its items, a `reduce()`'s accumulator, a pattern comprehension's projection of its
+         * pattern, and a function's arguments, but where it gives a number, a text, a truth value or a temporal value
+         * ([ENTITYLESS_FUNCTIONS]); `startNode()`, `endNode()`, `nodes()` and `relationships()` are one. False only where no node
+         * can reach the value: a literal, a parameter, a property of a node or a relationship ([entityAlone]), a label test, a
+         * comparison or another operator than `+`, `NOT`, `IS NULL`, `count(*)`, a quantifier and a subquery, `EXISTS { … }` or
+         * `COUNT { … }`. A variable [scope] doesn't hold may be one.
+         */
+        private fun mayHoldEntity(written: Expression, scope: Map<String, Value>): Boolean = when (written) {
+            is Expression.Literal, is Expression.Parameter -> false
+            is Expression.Variable -> scope[written.name]?.let(::holdsEntity) ?: true
+            // A node's property holds no node: a map's may.
+            is Expression.Property -> !entityAlone(written.subject, scope) && mayHoldEntity(written.subject, scope)
+            is Expression.HasLabels -> false
+            is Expression.ListLiteral -> written.items.any { mayHoldEntity(it, scope) }
+            is Expression.MapLiteral -> written.entries.any { mayHoldEntity(it.second, scope) }
+            is Expression.MapProjection -> {
+                val subject = Expression.Variable(written.variable)
+                // A node's or a relationship's properties are data; a map's keys may give what it holds.
+                val held = !entityAlone(subject, scope) && mayHoldEntity(subject, scope)
+                written.elements.any { element ->
+                    when (element) {
+                        is Expression.MapProjection.Element.Selected, Expression.MapProjection.Element.All -> held
+                        is Expression.MapProjection.Element.Entry -> mayHoldEntity(element.value, scope)
+                        is Expression.MapProjection.Element.Variable -> mayHoldEntity(Expression.Variable(element.name), scope)
+                    }
+                }
+            }
+            is Expression.Binary -> written.operator == Operator.ADD && (mayHoldEntity(written.left, scope) || mayHoldEntity(written.right, scope))
+            is Expression.Unary -> false
+            is Expression.Index -> mayHoldEntity(written.subject, scope)
+            is Expression.Slice -> mayHoldEntity(written.subject, scope)
             is Expression.Function -> when (written.name.lowercase()) {
-                "head", "last" -> written.arguments.any { identityLost(it, scope) || entitiesListed(it, scope) }
-                "collect" -> written.arguments.any { identityLost(it, scope) }
-                "coalesce", "tail", "reverse" -> written.arguments.any { entityGiven(it, scope) }
+                "startnode", "endnode", "nodes", "relationships" -> true
+                // properties() of a node or a relationship is data; of a map, the map.
+                "properties" -> written.arguments.any { !entityAlone(it, scope) && mayHoldEntity(it, scope) }
+                in ENTITYLESS_FUNCTIONS -> false
+                // Any other passes on what its arguments may hold: head(), coalesce(), collect(), a function not known here.
+                else -> written.arguments.any { mayHoldEntity(it, scope) }
+            }
+            Expression.CountStar -> false
+            is Expression.Case -> (written.alternatives.map { it.second } + listOfNotNull(written.otherwise)).any { mayHoldEntity(it, scope) }
+            is Expression.ListComprehension -> written.projection?.let { mayHoldEntity(it, scope + (written.variable to itemBound(written.list, scope))) }
+                ?: mayHoldEntity(written.list, scope)
+            // The accumulator holds what the start does, then what the step gives: a step that gives none of an accumulator that
+            // holds none gives none at any turn.
+            is Expression.Reduce -> mayHoldEntity(written.initial, scope).let { start ->
+                start || mayHoldEntity(written.expression, scope + (written.accumulator to heldBy(start)) + (written.variable to itemBound(written.list, scope)))
+            }
+            // Each variable its pattern binds is a node or a relationship, or a list of them, and its path a path.
+            is Expression.PatternComprehension -> {
+                val pattern = written.pattern
+                val bound = (pattern.nodes.mapNotNull { it.variable } + pattern.relationships.mapNotNull { it.variable }).filter { it !in scope }
+                    .associateWith { ENTITY_BOUND } + listOfNotNull(pattern.variable).associateWith { Value.Path("NULL", "NULL") }
+                mayHoldEntity(written.projection, scope + bound)
+            }
+            is Expression.PatternPredicate, is Expression.Exists, is Expression.Subquery, is Expression.Quantifier -> false
+        }
+
+        /**
+         * Whether [written] is known to be a node or a relationship itself, or null, never a map or a list, so a property of it holds
+         * none ([mayHoldEntity]): a variable bound to one, `startNode()` or `endNode()`, `head()`, `last()` or an item of a list of
+         * them alone ([entitiesAlone]), and `coalesce()` or a `CASE` of such values.
+         */
+        private fun entityAlone(written: Expression, scope: Map<String, Value>): Boolean = when (written) {
+            is Expression.Variable -> scope[written.name].let { it is Value.Node || it is Value.Relationship }
+            is Expression.Function -> when (written.name.lowercase()) {
+                "startnode", "endnode" -> true
+                "head", "last" -> written.arguments.singleOrNull()?.let { entitiesAlone(it, scope) } == true
+                "coalesce" -> written.arguments.all { it == Expression.Literal(null) || entityAlone(it, scope) }
                 else -> false
             }
-            is Expression.Binary -> written.operator == Expression.Binary.Operator.ADD && (entityGiven(written.left, scope) || entityGiven(written.right, scope))
-            is Expression.ListComprehension, is Expression.Reduce -> entityGiven(written, scope)
-            is Expression.PatternComprehension -> written.projection !is Expression.Variable && entityGiven(written, scope)
+            is Expression.Index -> entitiesAlone(written.subject, scope)
+            is Expression.Case -> (written.alternatives.map { it.second } + listOfNotNull(written.otherwise)).all { it == Expression.Literal(null) || entityAlone(it, scope) }
             else -> false
         }
 
-        /**
-         * Whether the map projection [written] projects a map, not a node or a relationship, that may hold one: its `.key` and `.*`
-         * may give it.
-         */
-        private fun mapOfEntities(written: Expression.MapProjection, scope: Map<String, Value>) =
-            (scope[written.variable] as? Value.Json)?.let { it.identity != null || it.entitiesHeld } == true
-
-        /**
-         * Whether [list] may be a list of nodes or of relationships alone ([Value.Entities]), which holds their ids, and whose item
-         * `head()` and `last()` give as its properties: one built so ([entityShape]), `nodes()` or `relationships()`, a pattern
-         * comprehension of a variable, or a slice of one.
-         */
-        private fun entitiesListed(list: Expression, scope: Map<String, Value>): Boolean = when (list) {
-            is Expression.Function -> list.name.lowercase() in setOf("nodes", "relationships") || entityShape(list, scope) == "L"
-            is Expression.PatternComprehension -> list.projection is Expression.Variable && entityGiven(list, scope)
-            is Expression.Slice -> entitiesListed(list.subject, scope)
-            else -> entityShape(list, scope) == "L"
-        }
-
-        /**
-         * Whether [written] may give a node or a relationship, or a list or a map that holds one, as its value: a variable bound to
-         * one or to a value that holds one, by its identity or not, and what passes such a value on, a list, a map, a `CASE`, an
-         * item, a slice, `head()`, `coalesce()`, `collect()`, `+` and the like, a comprehension's projection of its items, and
-         * `nodes()`, `relationships()`, `startNode()` and `endNode()`. A property, `keys()`, `labels()` or `type()` of one gives none.
-         */
-        private fun entityGiven(written: Expression, scope: Map<String, Value>): Boolean {
-            fun bound(given: Boolean): Value = Value.Json("NULL", entitiesHeld = given)
-            return when (written) {
-                is Expression.Variable -> when (val value = scope[written.name]) {
-                    is Value.Node, is Value.Relationship, is Value.Entities, is Value.Path -> true
-                    is Value.Json -> value.identity != null || value.entitiesHeld
-                    else -> false
-                }
-                is Expression.ListLiteral -> written.items.any { entityGiven(it, scope) }
-                is Expression.MapLiteral -> written.entries.any { entityGiven(it.second, scope) }
-                is Expression.MapProjection -> written.elements.any {
-                    it is Expression.MapProjection.Element.Entry && entityGiven(it.value, scope) ||
-                        it is Expression.MapProjection.Element.Variable && entityGiven(Expression.Variable(it.name), scope)
-                } || mapOfEntities(written, scope)
-                is Expression.Case -> (written.alternatives.map { it.second } + listOfNotNull(written.otherwise)).any { entityGiven(it, scope) }
-                is Expression.Index -> entityGiven(written.subject, scope)
-                is Expression.Slice -> entityGiven(written.subject, scope)
-                is Expression.Function -> when (written.name.lowercase()) {
-                    "nodes", "relationships", "startnode", "endnode" -> true
-                    "head", "last", "collect", "coalesce", "tail", "reverse" -> written.arguments.any { entityGiven(it, scope) }
-                    else -> false
-                }
-                is Expression.Binary -> written.operator == Expression.Binary.Operator.ADD && (entityGiven(written.left, scope) || entityGiven(written.right, scope))
-                is Expression.ListComprehension -> written.projection?.let { entityGiven(it, scope + (written.variable to bound(entityGiven(written.list, scope)))) }
-                    ?: entityGiven(written.list, scope)
-                is Expression.Reduce -> entityGiven(written.initial, scope) || entityGiven(
-                    written.expression,
-                    scope + (written.accumulator to bound(entityGiven(written.initial, scope))) + (written.variable to bound(entityGiven(written.list, scope))),
-                )
-                // A variable of its pattern is a node or a relationship.
-                is Expression.PatternComprehension -> entityGiven(written.projection, scope + variablesIn(written.pattern).associateWith { bound(true) })
+        /** Whether [list] is known to be a list of nodes or of relationships alone, or null: one bound, `nodes()`, `relationships()`, written or collected of them. */
+        private fun entitiesAlone(list: Expression, scope: Map<String, Value>): Boolean = when (list) {
+            is Expression.Variable -> scope[list.name] is Value.Entities
+            is Expression.ListLiteral -> list.items.all { it == Expression.Literal(null) || entityAlone(it, scope) }
+            is Expression.Function -> when (list.name.lowercase()) {
+                "nodes", "relationships" -> true
+                "collect" -> list.arguments.singleOrNull()?.let { entityAlone(it, scope) } == true
                 else -> false
             }
+            else -> false
         }
-
         /** The text of the JSON list or map [x], not null, read as the statement runs: [listText] or [heldMapText], with [entities] as they take it. */
         private fun heldText(x: String, entities: Boolean): String =
             "CASE WHEN ${isArray(x)} THEN ${if (entities) listText(x, 1, entities = true) else listTextOf(x)} ELSE ${heldMapText(x, entities)} END"
@@ -13297,7 +13367,7 @@ abstract class SqlCypherCompiler(
             }
             is Expression.MapLiteral -> entriesText(written.entries, json, scope)
             // Every property's key is known only as it runs.
-            is Expression.MapProjection -> if (Expression.MapProjection.Element.All in written.elements) allText(written, json, scope) else entriesText(
+            is Expression.MapProjection -> if (Expression.MapProjection.Element.All in written.elements) allText(json) else entriesText(
                 written.elements.map { element ->
                     when (element) {
                         is Expression.MapProjection.Element.Selected -> element.key to null
@@ -13312,23 +13382,11 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * The text of the JSON map [json], not null, of the map projection [written] of every property, `n {.*}`, entry by entry as it
-         * runs ([mapText]), as its keys are known only then. Where an entry beside them reads a node, a relationship or a value that
-         * holds one, it is refused by name: such a projection keeps no identity of it, so it would be written as its properties.
+         * The text of the JSON map [json], not null, of a map projection of every property, `n {.*}`, entry by entry as it runs
+         * ([mapText]), as its keys are known only then. One beside a node or a relationship, or of a map that holds one, keeps no
+         * identity of it, and is refused before ([identityLostIn]).
          */
-        private fun allText(written: Expression.MapProjection, json: String, scope: Map<String, Value>): String {
-            val beside = written.elements.flatMap { element ->
-                when (element) {
-                    is Expression.MapProjection.Element.Entry -> variablesIn(element.value)
-                    is Expression.MapProjection.Element.Variable -> setOf(element.name)
-                    else -> emptySet()
-                }
-            }
-            if (beside.any { scope[it].let { v -> v is Value.Node || v is Value.Relationship || v is Value.Entities || v is Value.Path || (v as? Value.Json)?.let { j -> j.identity != null || j.entitiesHeld } == true } }) {
-                unsupported("toString() of a map projection of every property beside a node or a relationship")
-            }
-            return mapText(json, 1)
-        }
+        private fun allText(json: String): String = mapText(json, 1)
 
         /**
          * The text of the JSON map [json], not null, whose [entries] the statement writes, each its key and what gives it: in the
@@ -14222,11 +14280,13 @@ abstract class SqlCypherCompiler(
         const val TEXT_OF_MAP_HELD = "toString() of a map read as the statement runs is not compiled to SQL yet (liberation-data/drivine-cypher-spec#301): it is"
 
         /**
-         * What `toString()` of a value that may be a node or a relationship held as its properties, without its identity, is refused
-         * with, where no form the compiler tells first (`identityLost`) refuses it: it gave its properties' JSON, where Neo4j writes
-         * a node by its labels (#899).
+         * What `toString()` of a value that may be or hold a node or a relationship (`mayHoldEntity`) is refused with, where the value
+         * doesn't carry its identity (`identityWhole`): held as its properties, it was written as a map, `{name: Keanu}`, where Neo4j
+         * writes a node by its labels, `(:Person)` (#899). What to write instead follows.
          */
-        const val TEXT_OF_NODE = "toString() of a value that may be a node or a relationship it keeps no identity of"
+        const val TEXT_OF_NODE = "toString() of a value that may be or hold a node or a relationship it keeps no identity of is not compiled to SQL yet " +
+            "(liberation-data/drivine-cypher-spec#899): write labels(n), type(r) or a property of it, or the node or the relationship itself, " +
+            "alone or in a list or a map, as toString([n, r]) or toString({a: n})."
 
         /** The key a value's [Value.Json.identity] holds a node's id under, which no property of the graph's has: see `identityOf`. */
         const val NODE_ID = " node"
@@ -14699,6 +14759,15 @@ abstract class SqlCypherCompiler(
             "timestamp", "isempty", "date", "localtime", "time", "localdatetime", "datetime", "duration",
             "duration.between", "duration.inmonths", "duration.indays", "duration.inseconds",
         ) + MATH_FUNCTIONS + TEMPORAL_NOW + TEMPORAL_TRUNCATE + FROM_EPOCH
+
+        /**
+         * The functions whose value is never a node or a relationship, nor holds one, whatever they are given: a number, a text, a
+         * truth value or a temporal value ([SCALAR_FUNCTIONS]), or a list of texts or of numbers, `labels()`, `keys()`, `range()`
+         * and `split()`. See `mayHoldEntity`, which `properties()` is not among: of a map, it is the map.
+         */
+        val ENTITYLESS_FUNCTIONS = SCALAR_FUNCTIONS + setOf(
+            "labels", "keys", "range", "split", "valuetype", "exists", "abs", "percentilecont", "percentiledisc", "stdev", "stdevp",
+        )
 
         /** The functions whose value holds no null in a list or a map: see [Value.Json.flat]. */
         val FLAT_FUNCTIONS = SCALAR_FUNCTIONS + setOf("labels", "keys", "nodes", "relationships", "range", "split")

@@ -238,6 +238,29 @@ class CompilerRefusalTest {
     }
 
     @Test
+    fun `toString() of what holds no node is compiled, and of what may hold one without its identity is refused by name, on every store`() {
+        // #899's allowlist (ListTextSqliteTest runs its forms): a node is written only from its identity. What may hold one
+        // without it is refused; what can hold none, its data, a count or a truth value, is not, however it reads the node.
+        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
+            listOf(
+                "MATCH (n) RETURN toString(n.name)", "MATCH (n) RETURN toString(labels(n))", "MATCH (n) RETURN toString(keys(n))",
+                "MATCH (n) RETURN toString(properties(n))", "MATCH (n) RETURN toString(n {.*})", "MATCH (n) RETURN toString(size([n]))",
+                "MATCH (n) RETURN toString([id(n), elementId(n), n:Person, n IS NULL, n = n])", "MATCH (n) RETURN toString({c: count(*)})", "MATCH ()-[r]->() RETURN toString([type(r), r.w])",
+                "MATCH (n) RETURN toString(head([n]).name)", "MATCH (n) RETURN toString(coalesce(n, n).name)", "MATCH (n) RETURN toString([x IN [n] | x.name])",
+                "MATCH (n) RETURN toString([(n)-->(m) | m.name])", "MATCH (n) RETURN toString([(n)-->(m) | m {.name}])", "MATCH (n) RETURN toString(COUNT { MATCH (n)-->() })",
+                "MATCH (n) RETURN toString(EXISTS { (n)-->() })", "MATCH (n) RETURN toString(any(x IN [n] WHERE x:Person))", "MATCH (n) RETURN toString(reduce(s = 0, x IN [n] | s + 1))",
+            ).forEach { cypher -> assertDoesNotThrow("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) } }
+            listOf(
+                "MATCH (n) RETURN toString(coalesce(n, n))", "MATCH (n) RETURN toString([x IN [1] | n])", "MATCH (n) RETURN toString(properties({a: coalesce(n, n)}))",
+                "MATCH (n) RETURN toString([n] + 1)", "MATCH (n) WITH [x IN [1] | n] AS l RETURN toString({l: l})",
+            ).forEach { cypher ->
+                val refused = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message!!
+                assertTrue(refused.startsWith("toString() of a value that may be or hold a node or a relationship it keeps no identity of"), "$cypher: $refused")
+            }
+        }
+    }
+
+    @Test
     fun `toString of a list or a map the statement makes is its text, as Neo4j's Cypher 25 writes it`() {
         // #349: Postgres and SQLite gave the list's JSON text, each spaced its own way, and Oracle null, so it was refused, as Neo4j's
         // Cypher 5 refuses it. Its Cypher 25 takes it (drivine4j#420): what each store gives is the spec's, in queries.yaml.

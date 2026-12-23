@@ -408,6 +408,9 @@ class OracleTemporalSql(
     /** NaN, which Oracle orders past every number, passes none, as Java compares it. */
     override fun pastLong(double: String) = "$double > $TWO_TO_63 AND $double IS NOT NAN OR $double < -$TWO_TO_63"
 
+    /** NaN, which Oracle holds equal to itself. */
+    override fun nanDouble(double: String) = "$double IS NAN"
+
     override fun sortable(timestamp: String) = "TO_CHAR($timestamp, 'YYYY-MM-DD\"T\"HH24:MI:SS.FF6')"
 
     override fun micros(timestamp: String) = clockOf(timestamp) { "TO_CHAR($it, 'FF6')" }

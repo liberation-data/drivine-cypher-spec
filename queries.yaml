@@ -915,7 +915,7 @@ cases:
         rows: [4]
 
   - name: "A percentile's values and its percentile, tested as the statement runs"
-    description: "A value read from the store that is no number fails the statement as a row is read, as Neo4j fails it (22N01); so does a percentile given as null, or worked out out of [0, 1], beside a number (22N37, 22N03): Neo4j reads the percentile at a group's first number, so over no number each gives null. A percentile worked out of constants alone is read as any other (drivine-cypher-spec#784). A percentile of NaN picks the first number, as Neo4j casts NaN to 0, where the SQL stores refused or failed it; and a product of the interpolation that rounds to 0 is 0, where Postgres failed it."
+    description: "A value read from the store that is no number fails the statement as a row is read, as Neo4j fails it (22N01); so does a percentile given as null, or worked out out of [0, 1], beside a number (22N37, 22N03): Neo4j reads the percentile at a group's first number, so over no number each gives null. A percentile worked out of constants alone is read as any other (drivine-cypher-spec#784). A percentile of NaN fails as a row is read, as Neo4j 2026.11.0 fails it, and over no number is null (liberation-data/drivine-cypher-spec#899); and a product of the interpolation that rounds to 0 is 0, where Postgres failed it."
     steps:
       - cypher: "MATCH (c:Code) RETURN percentileDisc(c.code, 0.5) AS d"
         only: [neo4j, sql]
@@ -946,18 +946,28 @@ cases:
         parameters: {a: 0.75}
         only: [neo4j, sql]
         rows: [null]
-      - note: "A percentile of NaN is no failure: Neo4j casts its places to int, NaN to 0, so it picks the first number, as it is."
+      - note: "A percentile of NaN fails as a row is read, as Neo4j 2026.11.0 fails it (\"Invalid input 'NaN' is not a valid argument, must be a number in the range 0.0 to 1.0\"), as it fails null and 1.5, given or worked out (liberation-data/drivine-cypher-spec#899). Neo4j 2026.10.1 cast its places to int, NaN to 0, so it picked the first number, [[1, 1]] here, as the SQL stores did."
         cypher: "UNWIND [3, 1, 2] AS x RETURN percentileDisc(x, $p) AS d, percentileCont(x, $p) AS c"
         parameters: {p: {$float: "NaN"}}
         only: [neo4j, sql]
-        rows: [[1, 1]]
-      - cypher: "UNWIND [] AS x RETURN percentileDisc(x, $p) AS d"
+        error: true
+      - note: "Over no number it is null still, as any percentile is, Neo4j reading it at the first."
+        cypher: "UNWIND [] AS x RETURN percentileDisc(x, $p) AS d"
         parameters: {p: {$float: "NaN"}}
         only: [neo4j, sql]
         rows: [null]
-      - cypher: "UNWIND [1, 2, 3] AS x RETURN percentileDisc(x, 0.0 / 0.0) AS d"
+      - note: "Worked out of constants, as Neo4j 2026.11.0 fails it; 2026.10.1 gave 1."
+        cypher: "UNWIND [1, 2, 3] AS x RETURN percentileDisc(x, 0.0 / 0.0) AS d"
         only: [neo4j, sql]
-        rows: [1]
+        error: true
+      - note: "percentileCont() of NaN worked out fails alike, and over only nulls it is null (#899)."
+        cypher: "UNWIND [1, 2, 3] AS x RETURN percentileCont(x, 0.0 / 0.0) AS c"
+        only: [sql]
+        error: true
+      - cypher: "UNWIND [null, null] AS x RETURN percentileCont(x, $p) AS c"
+        parameters: {p: {$float: "NaN"}}
+        only: [sql]
+        rows: [null]
       - note: "Interpolated past a product that rounds to 0, which Postgres's float8 fails, as Java's doubles give it; and at a double's ends."
         cypher: "UNWIND [5e-324, 1e-323] AS x RETURN percentileCont(x, 0.5) AS a, percentileCont(x, 0.3) AS b"
         only: [neo4j, sql]

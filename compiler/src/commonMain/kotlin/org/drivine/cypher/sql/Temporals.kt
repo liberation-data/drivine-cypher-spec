@@ -1102,7 +1102,7 @@ class Temporals(
      * whole numbers, as a map's fields give them, Postgres's `TRUNC` of them was a double, and the days and seconds summed with
      * it too, so a map's seconds of 9223372036854775807 were 9223372036854780000 and failed as past a Long (#498).
      */
-    private fun text(parts: Parts, past: String? = null): String = shared(listOf(sql.exact(parts.months), parts.days, parts.seconds)) { (m0, d0, s0) ->
+    private fun text(parts: Parts, past: String? = null, nan: String? = null): String = shared(listOf(sql.exact(parts.months), parts.days, parts.seconds)) { (m0, d0, s0) ->
         val m = "${sql.trunc}($m0)"
         val d = "${sql.trunc}($d0 + ($m0 - ${sql.trunc}($m0)) * 30.436875)"
         // The seconds rounded to the nine places [number] writes before they are split, so a hair under a minute is no `59M60S`,
@@ -1117,7 +1117,10 @@ class Temporals(
             // Past a Long's length fails by name, as Neo4j fails such a duration as it is made (#498), the parts named as worked out.
             val refused = refuse?.let { refusing ->
                 val tested = listOfNotNull(pastLong(months, days, seconds), past).joinToString(" OR ")
-                "WHEN $tested THEN ${refusing(PAST_LONG, "'P' || $months || 'M' || $days || 'DT' || $seconds || 'S'")} "
+                // A part scaled to NaN fails as one past a Long does, as Neo4j 2026.11.0 fails it ("Value was NaN"), where 2026.10.1
+                // made it 0 (liberation-data/drivine-cypher-spec#899), as a duration of a map with a field of NaN fails.
+                val nanFails = nan?.let { "WHEN $it THEN ${refusing(PAST_LONG, literal("a duration scaled to a part of NaN"))} " }.orEmpty()
+                "WHEN $tested THEN ${refusing(PAST_LONG, "'P' || $months || 'M' || $days || 'DT' || $seconds || 'S'")} $nanFails"
             }.orEmpty()
             "CASE ${refused}WHEN $months = 0 AND $days = 0 AND $seconds = 0 THEN 'PT0S' WHEN $seconds IS NOT NULL THEN 'P' || ${unit(years, "Y")} || ${unit("($months - $years * 12)", "M")} || " +
                 "${unit(days, "D")} || CASE WHEN $seconds <> 0 THEN 'T' || ${unit(hours, "H")} || ${unit(minutes, "M")} || ${unit(secs, "S")} ELSE '' END END"
@@ -1226,8 +1229,8 @@ class Temporals(
      * a duration, not times its reciprocal, whose rounding lost a whole month on Postgres (`P1Y / 3`, #260), and in doubles, a
      * whole number's too, as Neo4j divides one ([approximated], #254), [double] its double, as [times] takes one. By an integer
      * zero, where [integral] holds, it fails, as the store's division fails; by a float zero, as Java divides doubles, so each
-     * part is an infinity, or NaN where it is 0, which a part of NaN makes all those after it: so the duration is `PT0S` where
-     * its months are 0, and fails as past a Long where they aren't, as Neo4j gives (`TemporalSql.doubleDivisor`).
+     * part is an infinity, which fails as past a Long, or NaN where it is 0, which fails too, as Neo4j 2026.11.0 fails it, where
+     * 2026.10.1 made the duration `PT0S` (`TemporalSql.doubleDivisor`, liberation-data/drivine-cypher-spec#899).
      */
     fun divided(duration: String, divisor: String, integral: String, double: String): String = scaled(duration, divisor, "/", integral, double)
 
@@ -1248,7 +1251,7 @@ class Temporals(
                         shared(listOf("(($s1 - $seconds) * 1000000000)")) { (nanos) ->
                             val factor = if (operator == "/") sql.doubleDivisor(kd, k, integral) else kd
                             approximated(months, days, seconds, nanos, factor, operator) { inDoubles -> if (operator == "/") {
-                                text(Parts(inDoubles.months, inDoubles.days, "(${inDoubles.seconds} + ${inDoubles.nanos} * 0.000000001)"), inDoubles.past)
+                                text(Parts(inDoubles.months, inDoubles.days, "(${inDoubles.seconds} + ${inDoubles.nanos} * 0.000000001)"), inDoubles.past, inDoubles.nan)
                             } else {
                                 // Neo4j multiplies each part, its whole seconds and its nanoseconds among them, as a long, and fails one that
                                 // overflows, though the duration scaled is within its range (`duration('PT0.5S') * 20000000000`, and
@@ -1261,6 +1264,8 @@ class Temporals(
                                         either("($s1 * $k)", "(${inDoubles.seconds} + ${inDoubles.nanos} * 0.000000001)"),
                                     ),
                                     "($integral AND $past OR NOT $integral AND ${inDoubles.past})",
+                                    // Times a whole number, exactly, no part is NaN.
+                                    "(NOT $integral AND ${inDoubles.nan})",
                                 )
                             } }
                         }
@@ -1270,8 +1275,11 @@ class Temporals(
         }
     }
 
-    /** The whole months, days, seconds and nanoseconds of a duration scaled in doubles, and whether one of them passes a Long. */
-    internal class Approximated(val months: String, val days: String, val seconds: String, val nanos: String, val past: String)
+    /**
+     * The whole months, days, seconds and nanoseconds of a duration scaled in doubles, whether one of them passes a Long, and
+     * whether one is NaN ([nan]).
+     */
+    internal class Approximated(val months: String, val days: String, val seconds: String, val nanos: String, val past: String, val nan: String)
 
     /**
      * The whole [months], [days], [seconds] and [nanos] of a duration, SQL numbers each, times, with [operator] `*`, or divided
@@ -1279,9 +1287,10 @@ class Temporals(
      * out, each step in doubles in its order, so the store's IEEE doubles give Neo4j's: each part scaled, divided as Java divides
      * doubles ([TemporalSql.quotientOfDoubles]), the months cut toward zero and what they leave carried into the days as
      * nanoseconds of an average month (2,629,746 seconds), the days cut and carried into the seconds, the seconds cut and carried
-     * into the nanoseconds, and those cut. Each part whole, a number of the store's exact type ([TemporalSql.wholeOfDouble]), NaN
-     * 0 as Java's `(long)` makes it; a part whose double passes a Long, an infinity among them, fails it ([Approximated.past]), as
-     * Neo4j's `safeDoubleToLong` does ([TemporalSql.pastLong]). The nanoseconds may be a second or more, or below zero: the
+     * into the nanoseconds, and those cut. Each part whole, a number of the store's exact type ([TemporalSql.wholeOfDouble]); a
+     * part whose double passes a Long, an infinity among them, fails it ([Approximated.past]), as Neo4j's `safeDoubleToLong` does
+     * ([TemporalSql.pastLong]), and so does one that is NaN ([Approximated.nan]), as Neo4j 2026.11.0's does, where 2026.10.1
+     * made it 0, as Java's `(long)` does (liberation-data/drivine-cypher-spec#899). The nanoseconds may be a second or more, or below zero: the
      * duration's text takes them as they are, beside the seconds, as Neo4j's carries them.
      */
     internal fun approximated(months: String, days: String, seconds: String, nanos: String, factor: String, operator: String, body: (Approximated) -> String): String {
@@ -1295,7 +1304,9 @@ class Temporals(
                         shared(listOf("(${scaled(nanos)} + $nanosPerSecond * ($s - ${trunc(s)}))")) { (n) ->
                             val past = listOf(m, d, s, n).joinToString(" OR ", "(", ")") { sql.pastLong(it) }
                             val (wm, wd, ws, wn) = listOf(m, d, s, n).map { sql.wholeOfDouble(trunc(it)) }
-                            body(Approximated(wm, wd, ws, wn, past))
+                            // A part that is NaN makes each after it NaN, as each carries what it leaves into the next: the
+                            // nanoseconds are NaN where any is.
+                            body(Approximated(wm, wd, ws, wn, past, "(${sql.nanDouble(n)})"))
                         }
                     }
                 }
