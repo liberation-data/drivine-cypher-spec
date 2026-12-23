@@ -49,7 +49,8 @@ class SqliteLongMaxFloatTest {
 
     @Test
     fun `a parameter of each of the pair finds both, a pattern's, a WHERE's and an IN's, and MERGE makes none`() = each { s ->
-        listOf(max, two63).forEach { g ->
+        // The float 2^63 as a 32-bit Float too, which is bound as the double it is.
+        listOf<Any>(max, two63, two63.toFloat()).forEach { g ->
             listOf(
                 "MATCH (n:CyWrite {k: \$g}) RETURN n.i ORDER BY n.i",
                 "MATCH (n:CyWrite) WHERE n.k = \$g RETURN n.i ORDER BY n.i",
