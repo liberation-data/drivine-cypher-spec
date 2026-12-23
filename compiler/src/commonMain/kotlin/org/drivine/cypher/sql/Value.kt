@@ -187,6 +187,14 @@ sealed interface Value {
          */
         val entitiesHeld: Boolean = false,
         /**
+         * Where a variable holds it, a `WITH`'s, a `CALL`'s `RETURN`'s, a `UNION`'s or a row's a write carries on, whether it is
+         * bound to a node or a relationship alone, or null, never a map or a list (SqlCypherCompiler's `entityAlone`), as
+         * `head(collect(n))` is, held as its properties, so a property of it holds none: `x.name` of it is data, compared, kept
+         * once, grouped and ordered as any, where the value itself, which keeps no identity, is refused there
+         * (liberation-data/drivine-cypher-spec#931). Nothing else is compiled by it.
+         */
+        val entityAlone: Boolean = false,
+        /**
          * Whether Neo4j types it as a map though the statement doesn't write one ([known]): a map projection or `properties()`, or
          * a variable a `WITH`, a `CALL`'s `RETURN` or a `UNION` binds to one, or an `UNWIND` of a list written of maps alone.
          * `toString()` of it writes it entry by entry as it runs, as Neo4j writes a map, where it gave the store's JSON text

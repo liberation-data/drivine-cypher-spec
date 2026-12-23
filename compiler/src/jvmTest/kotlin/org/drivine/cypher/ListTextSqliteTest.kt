@@ -304,8 +304,9 @@ class ListTextSqliteTest {
             "MATCH (n:Z) RETURN toString([n, coalesce(n, n)])", "MATCH (n:Z) WITH [n, [x IN [1] | n]] AS m RETURN toString(m[0])",
             "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m RETURN toString(m {.b})", "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m RETURN toString(m.a)",
             "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m RETURN toString(m['a'])", "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m, 'a' AS k RETURN toString([m[k]])",
-            // A function the walk doesn't name passes on what its arguments may hold: min() of a list of nodes.
-            "MATCH (n:Z) RETURN toString(min([n]))",
+            // A function the walk doesn't name passes on what its arguments may hold: coalesce() of a list of nodes alone. min() of
+            // one is refused before its text, as it would be ordered by its nodes' properties (liberation-data/drivine-cypher-spec#931).
+            "MATCH (n:Z) RETURN toString(coalesce([n]))",
         ).forEach(::assertRefused)
         // Oracle works out a reduce()'s step in a function given the row as JSON, where a node is its properties: refused there alone.
         SqliteStore().use { store ->
