@@ -338,7 +338,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * 3.53): so a list of more than one class has none. Long max and the float 2^63, which `=` finds equal, each bring the
      * other's key (liberation-data/drivine-cypher-spec#917, drivine-cypher-spec#601).
      */
-    override fun indexedIn(property: String, list: String, items: List<Any?>): String? {
+    override fun indexedIn(property: String, list: String, items: List<Any?>, of: IndexedProperty?): String? {
         val classes = items.filterNotNull().map { if (it is String) "text" else if (it is Boolean) "boolean" else "number" }.toSet()
         val kind = classes.singleOrNull() ?: return null
         return SqlText.arrowRead(property)?.let { (props, path) ->

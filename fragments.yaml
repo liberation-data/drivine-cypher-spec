@@ -436,7 +436,7 @@ table:
     - form: "n.name IN $l"
       parameters: {"l": ["Ada", "Grace"]}
       rows: [["p1", "p2"], ["p3", "p4"], ["p1", "p2", "p5"], ["p1", "p2"]]
-      digests: {"postgres": ["b7028a085a097ab8", "1e0ce5b6314ec76a", "72f62c473187d97d", "a468f7c291a588d1"], "oracle": ["c9dab39d64146d54", "b924a0da47f22ef3", "c26d93f7e6cd5d3a", "c2fc3e2b3088d191"], "sqlite": ["e2da392395b9808f", "5aed69db05581667", "2d575c8a54c98d1f", "22775439f8f5d4a9"]}
+      digests: {"postgres": ["b7028a085a097ab8", "1e0ce5b6314ec76a", "72f62c473187d97d", "a468f7c291a588d1"], "oracle": ["cc7016d9fb1eb8ca", "b924a0da47f22ef3", "c26d93f7e6cd5d3a", "fc63c246f3c5d6b8"], "sqlite": ["e2da392395b9808f", "5aed69db05581667", "2d575c8a54c98d1f", "22775439f8f5d4a9"]}
     - form: "$t IN n.tags"
       parameters: {"t": "navy"}
       rows: [["p2"], ["p1", "p4"], ["p2", "p5"], ["p2"]]
