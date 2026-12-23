@@ -49,6 +49,8 @@ class IndexedRangeTest {
             "MATCH (n:Msg) WHERE n.id > \$v RETURN n.id ORDER BY n.id LIMIT 500" to mapOf("v" to "m1001000"),
             "MATCH (n:Msg) WHERE \$v < n.id RETURN n ORDER BY n.id DESC LIMIT 5" to mapOf("v" to "m1001000"),
             "MATCH (n:Msg) WHERE n.n >= \$lo AND n.n < \$hi RETURN n.id ORDER BY n.n" to mapOf("lo" to 10, "hi" to 20),
+            "MATCH (n:Msg) WHERE n.id > 'm1001000' RETURN n {.id} ORDER BY n.id SKIP 5 LIMIT 5" to emptyMap(),
+            "MATCH (n:Msg) WHERE n.n > 5 AND n.id < \$v RETURN n.id ORDER BY n.id" to mapOf("v" to "m1000100"),
         )) {
             val plan = plan(cypher, parameters)
             assertTrue(Regex("SEARCH n1 USING INDEX g_ix2_Msg\\w+ \\(<expr>=\\? AND <expr>[<>]\\?").containsMatchIn(plan), "$cypher: $plan")
@@ -63,5 +65,40 @@ class IndexedRangeTest {
         assertTrue("TEMP B-TREE FOR ORDER BY" in plan("MATCH (n:Msg) WHERE NOT n.id > \$v RETURN n.id ORDER BY n.id LIMIT 5", mapOf("v" to "m")))
         // An OPTIONAL MATCH's condition fixes no kind of the rows it passes: one it finds nothing for has the property null.
         assertTrue("TEMP B-TREE FOR ORDER BY" in plan("MATCH (m:Msg {id: 'm1000001'}) OPTIONAL MATCH (n:Msg) WHERE n.id > \$v RETURN n.id ORDER BY n.id LIMIT 5", mapOf("v" to "m1001000")))
+    }
+
+    @Test
+    fun `a range with a temporal value, a truth value or NaN given has no index test`() {
+        for ((cypher, parameters) in listOf(
+            "MATCH (n:Msg) WHERE n.n > \$d RETURN n.id" to mapOf("d" to mapOf("\$temporal" to "DATE", "text" to "2020-01-01")),
+            "MATCH (n:Msg) WHERE n.n > date('2020-01-01') RETURN n.id" to emptyMap(),
+            "MATCH (n:Msg) WHERE n.n > true RETURN n.id" to emptyMap(),
+            "MATCH (n:Msg) WHERE n.n > \$x RETURN n.id" to mapOf("x" to Double.NaN),
+        )) {
+            val sql = SqliteCypherCompiler(SqliteStore.GRAPH).compile(cypher, parameters).sql
+            assertFalse("= 'number'" in sql || "= 'text'" in sql, "$cypher: $sql")
+        }
+    }
+
+    /**
+     * A property pinned by a range and then written, or read past a `WITH`, a `CALL` or a `UNION`, is ordered as Cypher orders
+     * it, the index's order taken only where the rows still hold one class: each step's rows with the range index and without.
+     */
+    @Test
+    fun `an order after a write, a WITH or a UNION is Cypher's`() {
+        val create = "CREATE (:T {id: 'i1', k: 1}), (:T {id: 'i2', k: 2}), (:T {id: 'f15', k: 1.5}), (:T {id: 'sa', k: 'a'}), (:T {id: 'sB', k: 'B'}), " +
+            "(:T {id: 'sb', k: 'b'}), (:T {id: 't', k: true}), (:T {id: 'd', k: date('2024-01-01')}), (:T {id: 'none'})"
+        for ((cypher, rows) in listOf(
+            // A text, then a number, then null, as Cypher orders values of each kind.
+            "MATCH (n:T) WHERE n.k > '' SET n.k = CASE n.id WHEN 'sa' THEN 5 WHEN 'sb' THEN null ELSE n.k END RETURN n.id ORDER BY n.k" to "[\"sB\", \"sa\", \"sb\"]",
+            "MATCH (n:T) WHERE n.k > 1 SET n.k = toString(n.k) RETURN n.id ORDER BY n.k" to "[\"f15\", \"i2\"]",
+            "MATCH (n:T) WHERE n.k > 'a' WITH n WHERE n.id <> 'sb' RETURN n.id ORDER BY n.k" to "[]",
+            "MATCH (n:T) WHERE n.k > 'B' WITH n ORDER BY n.k DESC SKIP 1 LIMIT 1 RETURN n.id" to "[\"sa\"]",
+            "CALL { MATCH (n:T) WHERE n.k > 'a' RETURN n UNION MATCH (n:T) WHERE n.k > 1 RETURN n } RETURN n.id ORDER BY n.k" to "[\"sb\", \"f15\", \"i2\"]",
+        )) for (indexed in listOf(false, true)) SqliteStore().use { store ->
+            store.run(create)
+            if (indexed) store.rangeIndex("T", "k")
+            assertEquals(rows, store.run(cypher), "$cypher, indexed: $indexed")
+        }
     }
 }
