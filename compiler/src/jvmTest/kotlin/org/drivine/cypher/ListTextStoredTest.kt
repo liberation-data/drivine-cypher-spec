@@ -110,7 +110,8 @@ class ListTextStoredTest {
         val nested = stored().compile("UNWIND \$l AS x RETURN toString(x)", mapOf("l" to listOf(listOf(listOf(Double.NaN), mapOf("a" to Double.NaN)), 2))).sql
         assertFalse("g_list_text(" in nested, nested)
         assertContains(nested, "'NaN'")
-        assertFalse("'a map'" in nested, nested)
+        // The map within written entry by entry ([mapText]); x itself, of open kind, fails by name where it is a map (#899).
+        assertContains(nested, "SELECT '{' ||")
         // So is a fragment's, given one.
         @OptIn(DrivineInternalApi::class)
         val fragment = stored().value("toString(n.p)", mapOf("n" to FragmentVariable.Node("n_")), mapOf("l" to listOf(Double.NaN))).terms.single()

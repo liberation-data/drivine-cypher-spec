@@ -101,4 +101,48 @@ class ListTextSqliteTest {
             assertContains(store.run("MATCH ()-[r]->() WITH r, [r] AS l DELETE r RETURN toString(l)"), "A relationship the statement deleted")
         }
     }
+
+    @Test
+    fun `a map Neo4j types as one is written entry by entry, and a node alone is refused, where each gave its JSON text`() {
+        val compilers = listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g"))
+        // Each gave its properties' JSON text, {"name":"z"}.
+        listOf(
+            "MATCH (n:Z) RETURN toString(n)", "MATCH ()-[r]->() RETURN toString(r)", "MATCH (n:Z) WITH n AS m RETURN toString(m)",
+            "MATCH (n:Z) CREATE (:K) WITH n AS m RETURN toString(m)", "MATCH (n:Z) UNWIND [n] AS x RETURN toString(x)",
+            "MATCH (n:Z) WITH collect(n) AS ns UNWIND ns AS x RETURN toString(x)", "MATCH (n:Z) RETURN [x IN [n] | toString(x)]",
+            "MATCH (n:Z) RETURN toString(head([n]))", "MATCH (n:Z) RETURN toString(head(collect(n)))", "MATCH (n:Z) RETURN toString([n][0])",
+            "MATCH (n:Z) WITH [n] AS l RETURN toString(l[0])", "MATCH p = (:Z)-->() RETURN toString(nodes(p)[0])",
+        ).forEach { cypher ->
+            compilers.forEach { compiler ->
+                val failure = runCatching { compiler.compile(cypher) }.exceptionOrNull()
+                assertTrue(failure is CompilerException && failure.message == "toString() of a node or a relationship is Cypher, and is not compiled to SQL yet.", "${compiler::class.simpleName}: $cypher: $failure")
+            }
+        }
+        SqliteStore().use { store ->
+            store.run("CREATE (:Z {name: 'z', b: 1, B: 2, q: 'a\"b', l: ['1', 'x']})-[:T]->(:Y)")
+            listOf(
+                // A map projection or properties() a WITH, a CALL's RETURN or a write's rows bind: as Neo4j writes a map.
+                "MATCH (n:Z) WITH n {.*} AS m RETURN toString(m)" to "{B: 2, b: 1, l: [1, x], name: z, q: a\"b}",
+                "MATCH (n:Z) WITH n {.name, .b} AS m RETURN toString(m)" to "{b: 1, name: z}",
+                "MATCH (n:Z) WITH properties(n) AS m RETURN toString(m)" to "{B: 2, b: 1, l: [1, x], name: z, q: a\"b}",
+                "MATCH (n:Z) RETURN toString(properties(n))" to "{B: 2, b: 1, l: [1, x], name: z, q: a\"b}",
+                "CALL { MATCH (n:Z) RETURN n {.name} AS m } RETURN toString(m)" to "{name: z}",
+                "MATCH (n:Z) CREATE (:K) WITH n {.name} AS m RETURN toString(m)" to "{name: z}",
+                "OPTIONAL MATCH (n:Nope) WITH n {.*} AS m RETURN toString(m)" to "null",
+                // A map projection that holds a node by its identity writes it by its labels.
+                "MATCH (n:Z)-->(y) WITH n {.name, y: y} AS m RETURN toString(m)" to "{name: z, y: (:Y)}",
+                // A reduce() that gives a list, written item by item, where it gave ["a"].
+                "RETURN toString(reduce(acc = [], x IN ['a'] | acc + x))" to "[a]", "RETURN toString(reduce(acc = null, x IN ['a'] | [x]))" to "[a]",
+                // A variable of open kind that is no map keeps its text, a store's property too.
+                "MATCH (n:Z) WITH n.name AS v RETURN toString(v)" to "z", "MATCH (n:Z) RETURN toString(n.l)" to "[1, x]",
+            ).forEach { (cypher, text) -> assertEquals(listOf(text), store.rows(cypher).map { json.readTree(it).let { t -> if (t.isNull) "null" else t.asText() } }, cypher) }
+            // A map whose kind only the row tells, unwound or reduced, fails by name as it runs, where it gave its JSON text.
+            listOf(
+                "MATCH (n:Z) UNWIND [n {.name}] AS m RETURN toString(m)", "MATCH (n:Z) WITH collect(properties(n)) AS l UNWIND l AS m RETURN toString(m)",
+                "RETURN toString(reduce(acc = {}, x IN ['a'] | {k: x}))",
+            ).forEach { cypher -> assertContains(store.run(cypher), "toString() of a map read as the statement runs is not compiled to SQL yet", message = cypher) }
+            // A node read from a map, by its identity, fails by name as it runs.
+            assertContains(store.run("MATCH (n:Z) WITH {a: n} AS m RETURN toString(m.a)"), "toString() of a node or a relationship read as the statement runs")
+        }
+    }
 }

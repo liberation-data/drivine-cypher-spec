@@ -185,6 +185,13 @@ sealed interface Value {
          * (liberation-data/drivine-cypher-spec#899).
          */
         val entitiesHeld: Boolean = false,
+        /**
+         * Whether Neo4j types it as a map though the statement doesn't write one ([known]): a map projection or `properties()`, or
+         * a variable a `WITH`, a `CALL`'s `RETURN` or a `UNION` binds to one. `toString()` of it writes it entry by entry as it
+         * runs, as Neo4j writes a map, where it gave the store's JSON text (liberation-data/drivine-cypher-spec#899, #301). Nothing
+         * else is compiled by it.
+         */
+        val mapTyped: Boolean = false,
     ) : Value
 
     /**

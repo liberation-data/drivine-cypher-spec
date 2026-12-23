@@ -419,7 +419,7 @@ cases:
         function: "drivine_list_text"
         args: ['[1,"a",["x",[2,"y"]],[1.0,null]]']
         result: '[1, a, [x, [2, y]], [1.0, null]]'
-      - note: "A map within, entry by entry, its keys in the order of their code points, as Neo4j orders them, whatever order the JSON holds them in (drivine-cypher-spec#301, #899). Since host version 11; before, it failed by name."
+      - note: "A map within, entry by entry, its keys in the order of their code points, as Neo4j orders them, whatever order the JSON holds them in (drivine-cypher-spec#301, #899). Since host version 12; before, it failed by name."
         function: "drivine_list_text"
         args: ['[1,{"b":"x","a":1,"B":null,"é":true,"😀":2.5}]']
         result: '[1, {B: null, a: 1, b: x, é: true, 😀: 2.5}]'

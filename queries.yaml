@@ -10683,6 +10683,14 @@ cases:
         cypher: "MATCH (n) RETURN toString(n {.*})"
         unordered: true
         rows: ["{born: 1964, name: Keanu}", "{born: 1967, name: Carrie}", "{born: 1961, name: Laurence}", "{name: Hugo}", "{released: 1999, tagline: Welcome to the Real World, title: The Matrix}", "{released: 2003, title: The Matrix Reloaded}", "{released: 1995, title: Johnny Mnemonic}", "{code: 7}", "{code: 7}"]
+      - note: "A map projection or properties() a WITH binds, as Neo4j types it a map, entry by entry: the SQL stores gave its JSON text, {\"born\":1964,\"name\":\"Keanu\"} (#899)."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:Person) WITH n {.*} AS m RETURN toString(m)"
+        unordered: true
+        rows: ["{born: 1964, name: Keanu}", "{born: 1967, name: Carrie}", "{born: 1961, name: Laurence}", "{name: Hugo}"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:Person {name: 'Keanu'}) WITH n, properties(n) AS p, n {.name} AS q RETURN [toString(p), toString(q), toString(properties(n))]"
+        rows: [["{born: 1964, name: Keanu}", "{name: Keanu}", "{born: 1964, name: Keanu}"]]
       - only: [neo4j, sql]
         cypher: "RETURN toString($m)"
         parameters: {m: {a: 1}}

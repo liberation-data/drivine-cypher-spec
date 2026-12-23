@@ -1594,6 +1594,24 @@ cases:
       - cypher: "MATCH (n) RETURN toString(n {.*, m: n})"
         error: "toString() of a map projection of every property beside a node or a relationship is Cypher, and is not compiled to SQL yet."
 
+  - name: "toString of a node or a relationship"
+    description: "toString() of a node or a relationship gave its properties' JSON text on the SQL stores, {\"name\":\"Keanu\"}, and so did toString() of one bound by WITH, unwound from a list, taken by head() or an item [i], or read from nodes(p) (liberation-data/drivine-cypher-spec#899). Neo4j 2026.11 writes one in a list as its labels or its type (queries.yaml's \"toString of a list or a map\"), but its text of one alone is not known here, so each is refused by name. One whose kind only the row tells, as a map's entry, fails by name as the statement runs; so does a map a variable of open kind holds that Neo4j doesn't type as a map, an item an UNWIND binds of a list of maps say, which gave its JSON text too, where one a WITH binds to a map projection or properties() is written (queries.yaml)."
+    steps:
+      - cypher: "MATCH (n) RETURN toString(n)"
+        error: "toString() of a node or a relationship is Cypher, and is not compiled to SQL yet."
+      - cypher: "MATCH ()-[r]->() RETURN toString(r)"
+        error: "toString() of a node or a relationship is Cypher, and is not compiled to SQL yet."
+      - cypher: "MATCH (n) WITH n AS m RETURN toString(m)"
+        error: "toString() of a node or a relationship is Cypher, and is not compiled to SQL yet."
+      - cypher: "MATCH (n) UNWIND [n] AS x RETURN toString(x)"
+        error: "toString() of a node or a relationship is Cypher, and is not compiled to SQL yet."
+      - cypher: "MATCH (n) RETURN toString(head([n]))"
+        error: "toString() of a node or a relationship is Cypher, and is not compiled to SQL yet."
+      - cypher: "MATCH (n) RETURN toString(head(collect(n)))"
+        error: "toString() of a node or a relationship is Cypher, and is not compiled to SQL yet."
+      - cypher: "MATCH p = ()-->() RETURN toString(nodes(p)[0])"
+        error: "toString() of a node or a relationship is Cypher, and is not compiled to SQL yet."
+
   - name: "Operand of AND, OR, XOR or NOT of another kind"
     description: "AND, OR, XOR and NOT of a value the statement writes as a number, a text, a list or a map, or binds with WITH to one, are refused, as Neo4j refuses them when it plans the statement. NOT of a parameter given such a value, and of a text put together with a text, a number or a truth value, is refused too, where it gave null (liberation-data/drivine-cypher-spec#345): Neo4j 2026.10.2 refuses each, Type mismatch: expected Boolean but was String."
     steps:
