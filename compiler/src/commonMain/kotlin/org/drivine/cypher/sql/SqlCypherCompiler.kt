@@ -1473,8 +1473,9 @@ abstract class SqlCypherCompiler(
      * each row of a list the statement is given holds at the key it is read from is, nor a text the index doesn't hold ([indexHolds]): a
      * store whose index holds no list need not then let one through. [pairless] says it is known to be no number the index keys
      * apart from one equal to it ([givenRowsPairless]), so its index test takes its own key alone (drivine-cypher-spec#676).
+     * [matched] says it is a `MATCH`'s own `WHERE`'s, of the labels its patterns name (`matchLabels`), not a pattern's properties.
      */
-    protected class IndexedProperty(val props: String, val key: String, val labels: List<String>, val scalar: Boolean = false, val pairless: Boolean = false)
+    protected class IndexedProperty(val props: String, val key: String, val labels: List<String>, val scalar: Boolean = false, val pairless: Boolean = false, val matched: Boolean = false)
 
     /**
      * A test an index answers, to stand beside the comparison of the [property], read as [propertyOf]
@@ -3217,7 +3218,7 @@ abstract class SqlCypherCompiler(
             val name = (property.subject as? Expression.Variable)?.name ?: return null
             val node = scope[name] as? Value.Node ?: return null
             val labels = known[node.props]?.takeIf { it.isNotEmpty() } ?: return null
-            return IndexedProperty(node.props, property.key, labels, givenRowsScalar(value, scope), givenRowsPairless(value, scope))
+            return IndexedProperty(node.props, property.key, labels, givenRowsScalar(value, scope), givenRowsPairless(value, scope), matched = !fragmentary)
         }
 
         /** [query], a statement that ends with `RETURN`, as that `RETURN` projects it: see [Projected.identity]. */
@@ -11866,7 +11867,8 @@ abstract class SqlCypherCompiler(
                 .let { if (stored || keyed != null) it else "CASE WHEN NOT ${isJsonNull(a)} THEN $it END" }
             else sharedCompared(a, b) { (x, y) -> "CASE WHEN NOT ${isJsonNull(x)} AND NOT ${isJsonNull(y)} THEN ${equals(x, y)} END" }
             if (indexed != null && !hashedJoin) indexedEmitted = true
-            if (indexed != null && !hashedJoin && of != null && of.props in matchLabels) matchIndexed += of.props
+            // Not a pattern's properties within the WHERE, as an EXISTS's: the node isn't read through that index there.
+            if (indexed != null && !hashedJoin && of != null && of.matched && of.props in matchLabels) matchIndexed += of.props
             if (indexed != null && of != null && of.props in labelsOf) implied.getOrPut(of.props) { mutableSetOf() } += impliedLabels(of)
             return if (indexed != null) "($indexed AND $equal)" else equal
         }

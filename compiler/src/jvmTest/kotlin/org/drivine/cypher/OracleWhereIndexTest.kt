@@ -77,6 +77,14 @@ class OracleWhereIndexTest {
             assertTrue("WHERE INSTR(" in read, read)
             assertEquals("CARDINALITY(" in sql(pattern, given), "CARDINALITY(" in read, read)
         }
+        // A subquery's pattern properties of the node, within the WHERE, read no index for it: it keeps the index over labels.
+        for (cypher in listOf(
+            "MATCH (n:Msg) WHERE NOT EXISTS { MATCH (n:Msg {id: \$v}) } RETURN n",
+            "UNWIND \$ks AS k MATCH (n:Msg) WHERE EXISTS { (n:Msg {id: k})-->() } RETURN n",
+        )) {
+            val read = sql(cypher, mapOf("v" to "m1", "ks" to listOf("a", "b")))
+            assertFalse("WHERE INSTR(" in read || "CARDINALITY(" in read, "$cypher:\n$read")
+        }
     }
 
     @Test
