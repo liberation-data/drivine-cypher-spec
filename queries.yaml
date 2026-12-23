@@ -10581,8 +10581,9 @@ cases:
         cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS*]->() RETURN toString(r)"
         rows: ["[[:KNOWS]]"]
       - only: [neo4j, sql]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([(p)-[:ACTED_IN]->(m) | m.title])"
-        rows: ["[The Matrix, The Matrix Reloaded, Johnny Mnemonic]"]
+        note: "A pattern comprehension gives its items in the order Neo4j walks the relationships, which differs between two stores of the same graph, so each here matches one movie, and the list is of two in a known order."
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([(p)-[:ACTED_IN]->(m) WHERE m.title = 'The Matrix' | m.title] + [(p)-[:ACTED_IN]->(m) WHERE m.title = 'Johnny Mnemonic' | m.title])"
+        rows: ["[The Matrix, Johnny Mnemonic]"]
       - only: [neo4j, sql]
         cypher: "MATCH (p:Person) WITH p ORDER BY p.name RETURN toString(collect([p.born, 'x']))"
         rows: ["[[1967, x], [null, x], [1964, x], [1961, x]]"]
