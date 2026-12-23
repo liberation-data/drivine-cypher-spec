@@ -1529,9 +1529,10 @@ abstract class SqlCypherCompiler(
     /**
      * As [indexedRange], for `IN` the list the statement is given at [list], each of whose [items] is a text, a finite number, a
      * truth value or null: a test the index answers that holds wherever the property equals one of them, as `=` finds them equal
-     * (liberation-data/drivine-cypher-spec#917). Null where the store has none.
+     * (liberation-data/drivine-cypher-spec#917). [of] is the property's node, where its labels are known, as for an equality.
+     * Null where the store has none.
      */
-    protected open fun indexedIn(property: String, list: String, items: List<Any?>): String? = null
+    protected open fun indexedIn(property: String, list: String, items: List<Any?>, of: IndexedProperty? = null): String? = null
 
     /** The ordering [operator] as it reads with its sides swapped: `$v < n.p` is `n.p > $v`. */
     private fun flipped(operator: String): String = when (operator) { "<" -> ">"; ">" -> "<"; "<=" -> ">="; else -> "<=" }
@@ -11600,7 +11601,7 @@ abstract class SqlCypherCompiler(
                         conjunct && nodeProperty(binary.left, scope) && items.any { it != null } &&
                             items.all { it == null || it is String || it is Boolean || (it is Number && (it !is Double || it.isFinite()) && (it !is Float || it.isFinite())) }
                     }
-                    val indexed = items?.let { indexedIn(a, b, it) }
+                    val indexed = items?.let { indexedIn(a, b, it, indexedOf(binary.left, binary.right, scope)) }
                     Value.Bool(if (indexed != null) "($indexed AND $tested)" else tested)
                 }
                 Operator.STARTS_WITH -> {

@@ -1969,6 +1969,24 @@ class OracleCypherCompiler(
 
     override fun indexAnswers(of: IndexedProperty?) = labelledHeld(of, emptyList()) != null
 
+    /**
+     * `IN` a list given, of the property [of] names, read through its labelled index: its class the items' and its key among
+     * theirs, each worked out as the index works out a key ([OracleSql.valueKey]), so a number's is its digits as text. Only
+     * where every item but a null is of one kind, a text, a number or a truth value, and one the index holds a key of
+     * ([indexHolds]): the index keeps no key of an empty text or one past 4,000 bytes, and keys Long max apart from the float
+     * 2^63, which `IN` finds equal, so a row equal to such an item would be left out. A null, which nothing is equal to, is
+     * left out of the keys. Oracle reads `class = ? AND key IN (SELECT …)` by the index for each key (liberation-data/drivine-cypher-spec#917).
+     */
+    override fun indexedIn(property: String, list: String, items: List<Any?>, of: IndexedProperty?): String? {
+        val kinds = items.filterNotNull().map { item ->
+            when (item) { is String -> "string"; is Boolean -> "boolean"; is Number -> "number"; else -> return null }
+        }.toSet()
+        val kind = kinds.singleOrNull() ?: return null
+        if (items.any { it != null && !indexHolds(it) }) return null
+        val keys = "SELECT ${OracleSql.valueKey("j.item")} FROM JSON_TABLE($list, '\$[*]' COLUMNS (item JSON PATH '\$')) j"
+        return labelledHeld(of, listOf(OracleSql.literal(kind), ""), keyIn = keys)
+    }
+
     /** A temporal value the statement works out: the labelled indexes' class and key columns beside its kind's word and its key. */
     override fun indexedTagEquality(property: String, kind: Temporal, key: String, of: IndexedProperty?): String? =
         labelledHeld(of, listOf("'${kind.function}'", if (binds(key)) "(SELECT $key FROM dual)" else key))
@@ -2007,7 +2025,7 @@ class OracleCypherCompiler(
      * with the range index's alone (#306). Neither drops a node: the equality of the property itself is always written beside
      * it. Null where [indexedProperties] names no label of the node with an index over the property.
      */
-    private fun labelledHeld(of: IndexedProperty?, held: List<String>, otherKey: ((String) -> String)? = null): String? {
+    private fun labelledHeld(of: IndexedProperty?, held: List<String>, otherKey: ((String) -> String)? = null, keyIn: String? = null): String? {
         val indexed = indexedLabels(of) ?: return null
         val alias = of!!.props.removeSuffix(".props")
         return indexed.joinToString(" AND ") { label ->
@@ -2022,7 +2040,8 @@ class OracleCypherCompiler(
             // Each index's columns are its class's, then its key's: the key, where [otherKey] is given, is either of the two.
             columns.zip(held + held).withIndex().joinToString(" AND ") { (i, pair) ->
                 val (column, it) = pair
-                if (otherKey != null && i % 2 == 1) "$column IN ($it, ${otherKey(it)})" else "$column = $it"
+                if (keyIn != null && i % 2 == 1) "$column IN ($keyIn)"
+                else if (otherKey != null && i % 2 == 1) "$column IN ($it, ${otherKey(it)})" else "$column = $it"
             }
         }
     }
