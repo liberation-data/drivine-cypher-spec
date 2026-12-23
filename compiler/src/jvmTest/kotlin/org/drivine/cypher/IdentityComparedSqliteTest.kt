@@ -203,6 +203,42 @@ class IdentityComparedSqliteTest {
     }
 
     @Test
+    fun `head(), last() and an item of a list of nodes or relationships the statement deleted are still one, by its id, as a variable's is`() {
+        val deletedNode = "A node the statement deleted has no properties or labels to read, as in Neo4j: its id is"
+        val deletedRelationship = "A relationship the statement deleted has no properties to read, as in Neo4j: its id is"
+        val after = "MATCH (n:A) WITH collect(n) AS l MATCH (m:A) DETACH DELETE m"
+        val afterR = "MATCH ()-[r:R]->() WITH collect(r) AS l MATCH ()-[s:R]->() DELETE s"
+        listOf("$after RETURN head(l) IS NULL, labels(last(l))", "$afterR RETURN type(head(l)), l[0] IS NULL")
+            .forEach { cypher -> compilers.forEach { compiler -> compiler.compile(cypher) } }
+        SqliteStore().use { store ->
+            listOf(
+                // Not null, as the node a variable binds isn't: its row is gone, the id the list holds is not.
+                "$after RETURN [head(l) IS NULL, last(l) IS NULL, l[0] IS NULL, l[5] IS NULL]" to List(2) { listOf(false, false, false, true) },
+                "$after RETURN [id(head(l)) = id(l[0]), head(l) = l[0], head(l) = last(l)], count(DISTINCT head(l))" to listOf(listOf(listOf(true, true, false), 1L)),
+                "$after RETURN head(l), l[1]" to List(2) { listOf(emptyMap<String, Any>(), emptyMap<String, Any>()) },
+                "MATCH (n:A) DETACH DELETE n RETURN head(collect(n)) IS NULL, collect(n)[0] IS NULL" to listOf(listOf(false, false)),
+                "$afterR RETURN [head(l) IS NULL, l[0] IS NULL, l[9] IS NULL], type(l[9])" to List(2) { listOf(listOf(false, false, true), null) },
+                // One the statement deleted not, read as before.
+                "MATCH (n:A) WITH collect(n) AS l MATCH (m:A) WHERE id(m) = id(head(l)) DETACH DELETE m RETURN last(l).name" to listOf("x"),
+            ).forEach { (cypher, expected) ->
+                store.run("MATCH (n) DETACH DELETE n")
+                store.run("CREATE (a:A {name: 'x'})-[:R {w: 1}]->(b:A {name: 'x'}), (a)-[:R {w: 2}]->(b)")
+                assertEquals(expected, rows(store.table(cypher)), cypher)
+            }
+            // Its properties, its labels and a relationship's type fail by name, as Neo4j fails them, where they were null.
+            listOf(
+                "$after RETURN head(l).name" to deletedNode, "$after RETURN labels(last(l))" to deletedNode, "$after RETURN l[0].name" to deletedNode,
+                "$afterR RETURN type(head(l))" to deletedRelationship, "$afterR RETURN last(l).w" to deletedRelationship,
+            ).forEach { (cypher, message) ->
+                store.run("MATCH (n) DETACH DELETE n")
+                store.run("CREATE (a:A {name: 'x'})-[:R {w: 1}]->(b:A {name: 'x'}), (a)-[:R {w: 2}]->(b)")
+                val failure = runCatching { store.table(cypher) }.exceptionOrNull()
+                assertTrue(failure?.message?.contains(message) == true, "$cypher: $failure")
+            }
+        }
+    }
+
+    @Test
     fun `two nodes, two relationships and two lists of either alone are ordered by their ids, and any other value holding one is refused`() {
         // Refused on every store: a list or a map that holds a node among other values, a list of lists, a path, a node beside a
         // relationship, a value that keeps no identity, and a list of nodes beside a list of other values.

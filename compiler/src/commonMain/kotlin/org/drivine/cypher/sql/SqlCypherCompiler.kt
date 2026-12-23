@@ -4656,13 +4656,20 @@ abstract class SqlCypherCompiler(
          * `last()`): its columns read from its row by that id, so it is compared, kept once, grouped and ordered by its identity, as a
          * node bound by a pattern is (liberation-data/drivine-cypher-spec#931), where it was its properties. Of a list a `collect()`
          * gathers in the same query, the row is read by a subquery of the aggregate, which [aggregatesFirst] works out first
-         * ([readsAggregateInSubquery]). Null where the list has no such item, as an empty list or one of nulls has not.
+         * ([readsAggregateInSubquery]). Null where the list has no such item, as an empty list or one of nulls has not. Past a
+         * `DELETE` ([deleted]) it is the id the list holds, as a variable's node is ([bindRow]), so one the statement deleted is
+         * still one, not null, `{}` given, compared by its id, its properties and labels failing by name as a variable's do, and
+         * a relationship's type too, which no row holds of it here, where its row's columns were null and it was null (drivine4j#420).
          */
         private fun takenEntity(entities: Value.Entities, item: String): Value {
             val id = idOf(item, null)
-            if (!entities.relationships) return nodeOf(id)
+            if (!entities.relationships) return nodeOf(id).let { if (deleted) it.copy(nid = id, deletable = true) else it }
             val row = alias("e")
             fun column(name: String) = "(SELECT $row.$name FROM $edges $row WHERE $row.eid = $id)"
+            if (deleted) {
+                val type = "CASE WHEN $id IS NOT NULL THEN COALESCE(${column("type")}, ('' || ${failure(DELETED_RELATIONSHIP, id)})) END"
+                return Value.Relationship(id.also { idsRead[it] = id }, column("src"), column("dst"), type, column("props"), deletable = true)
+            }
             return Value.Relationship(column("eid").also { idsRead[it] = id }, column("src"), column("dst"), column("type"), column("props"))
         }
 
