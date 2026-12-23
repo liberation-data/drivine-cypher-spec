@@ -11601,7 +11601,10 @@ abstract class SqlCypherCompiler(
                         conjunct && nodeProperty(binary.left, scope) && items.any { it != null } &&
                             items.all { it == null || it is String || it is Boolean || (it is Number && (it !is Double || it.isFinite()) && (it !is Float || it.isFinite())) }
                     }
-                    val indexed = items?.let { indexedIn(a, b, it, indexedOf(binary.left, binary.right, scope)) }
+                    val of = items?.let { indexedOf(binary.left, binary.right, scope) }
+                    val indexed = items?.let { indexedIn(a, b, it, of) }
+                    // Its node is then read through the index, as for an equality the MATCH's own WHERE writes (see [indexRead]).
+                    if (indexed != null && of != null && of.matched && of.props in matchLabels) matchIndexed += of.props
                     Value.Bool(if (indexed != null) "($indexed AND $tested)" else tested)
                 }
                 Operator.STARTS_WITH -> {
