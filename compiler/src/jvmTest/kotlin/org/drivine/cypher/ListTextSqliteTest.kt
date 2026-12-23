@@ -83,6 +83,11 @@ class ListTextSqliteTest {
             // Carried by a WITH or unwound, and an item a comprehension binds.
             "MATCH (n:Z) WITH [x IN [1] | n] AS l RETURN toString(l)", "MATCH (n:Z) WITH coalesce([n], []) AS l RETURN toString([l])",
             "MATCH (n:Z) UNWIND [x IN [1] | [n]] AS y RETURN toString(y)", "MATCH (n:Z) RETURN [x IN [[n]] | toString(x)]",
+            // head() or last() of a list of nodes or relationships alone, within a list or a map or bound by a WITH, was [{name: z}].
+            "MATCH (n:Z) RETURN toString([head([n])])", "MATCH (n:Z) RETURN toString({a: last([n])})", "MATCH (n:Z) WITH head([n]) AS q RETURN toString([q])",
+            "MATCH (n:Z) RETURN toString([head(collect(n))])", "MATCH p = ()-->() RETURN toString([last(relationships(p))])",
+            // Every key of a map that holds a node, `m {.*}`, was its properties: {a: {name: z}}.
+            "MATCH (n:Z) WITH {a: n} AS m RETURN toString(m {.*})", "MATCH (n:Z) WITH {a: n} AS m WITH m {.*} AS p RETURN toString(p)",
         ).forEach { cypher ->
             compilers.forEach { compiler ->
                 val failure = runCatching { compiler.compile(cypher) }.exceptionOrNull()
@@ -95,7 +100,7 @@ class ListTextSqliteTest {
             listOf(
                 "MATCH (n:Z) RETURN toString([x IN [1] | n.name])" to "[z]", "MATCH (n:Z) RETURN toString([x IN [1] | labels(n)])" to "[[Z, alpha, Beta]]",
                 "MATCH (n:Z) RETURN toString([(n)-->(m) | m])" to "[(:Y)]", "MATCH (n:Z) RETURN toString([(n)-->(m) | m.name])" to "[null]",
-                "MATCH (n:Z) RETURN toString(head([[n]]))" to "[(:Beta:Z:alpha)]", "MATCH (n:Z) WITH reduce(s = 0, x IN [n] | s + 1) AS s RETURN toString([s])" to "[1]",
+                "MATCH (n:Z) RETURN toString(head([[n]]))" to "[(:Beta:Z:alpha)]", "MATCH (n:Z) RETURN toString([head([[n]]), head([n, 1])])" to "[[(:Beta:Z:alpha)], (:Beta:Z:alpha)]", "MATCH (n:Z) WITH {a: n} AS m RETURN toString(m {.a})" to "{a: (:Beta:Z:alpha)}", "MATCH (n:Z) WITH reduce(s = 0, x IN [n] | s + 1) AS s RETURN toString([s])" to "[1]",
                 // A null item is null, not left out.
                 "OPTIONAL MATCH (n:Nope) RETURN toString([n])" to "[null]", "OPTIONAL MATCH (n:Nope) WITH [n] AS l RETURN toString(l)" to "[null]",
                 "OPTIONAL MATCH ()-[r:NOPE]->() RETURN toString([r, r])" to "[null, null]",

@@ -13186,17 +13186,23 @@ abstract class SqlCypherCompiler(
          * held as its properties, a map to the SQL (#899): a list comprehension or a `reduce()`, `coalesce()`, `tail()`, `reverse()`
          * or `+` of a value that may hold one, or a pattern comprehension that projects more than a variable; within a list, a map,
          * a `CASE`, `head()`, `last()`, `collect()`, an item or a slice too. `[x IN [1] | n]` was written `[{name: Keanu}]`. A
-         * comprehension that keeps them, of a list of nodes alone, is refused too, as the kind of its list isn't known here.
+         * comprehension that keeps them, of a list of nodes alone, is refused too, as the kind of its list isn't known here. So is
+         * `head()` or `last()` of a list of nodes or of relationships alone ([entitiesListed]), whose item is its properties, where
+         * `[0]` reads it by its id: `[head([n])]` was written `[{name: Keanu}]`, though `toString(head([n]))` alone is the node's
+         * text (`takenEntityText`).
          */
         private fun identityLost(written: Expression, scope: Map<String, Value>): Boolean = when (written) {
             is Expression.ListLiteral -> written.items.any { identityLost(it, scope) }
             is Expression.MapLiteral -> written.entries.any { identityLost(it.second, scope) }
-            is Expression.MapProjection -> written.elements.any { it is Expression.MapProjection.Element.Entry && identityLost(it.value, scope) }
+            // `m {.*}` of a map that holds a node keeps no identity of it, where `m {.a}` does.
+            is Expression.MapProjection -> written.elements.any { it is Expression.MapProjection.Element.Entry && identityLost(it.value, scope) } ||
+                Expression.MapProjection.Element.All in written.elements && mapOfEntities(written, scope)
             is Expression.Case -> (written.alternatives.map { it.second } + listOfNotNull(written.otherwise)).any { identityLost(it, scope) }
             is Expression.Index -> identityLost(written.subject, scope)
             is Expression.Slice -> identityLost(written.subject, scope)
             is Expression.Function -> when (written.name.lowercase()) {
-                "head", "last", "collect" -> written.arguments.any { identityLost(it, scope) }
+                "head", "last" -> written.arguments.any { identityLost(it, scope) || entitiesListed(it, scope) }
+                "collect" -> written.arguments.any { identityLost(it, scope) }
                 "coalesce", "tail", "reverse" -> written.arguments.any { entityGiven(it, scope) }
                 else -> false
             }
@@ -13204,6 +13210,25 @@ abstract class SqlCypherCompiler(
             is Expression.ListComprehension, is Expression.Reduce -> entityGiven(written, scope)
             is Expression.PatternComprehension -> written.projection !is Expression.Variable && entityGiven(written, scope)
             else -> false
+        }
+
+        /**
+         * Whether the map projection [written] projects a map, not a node or a relationship, that may hold one: its `.key` and `.*`
+         * may give it.
+         */
+        private fun mapOfEntities(written: Expression.MapProjection, scope: Map<String, Value>) =
+            (scope[written.variable] as? Value.Json)?.let { it.identity != null || it.entitiesHeld } == true
+
+        /**
+         * Whether [list] may be a list of nodes or of relationships alone ([Value.Entities]), which holds their ids, and whose item
+         * `head()` and `last()` give as its properties: one built so ([entityShape]), `nodes()` or `relationships()`, a pattern
+         * comprehension of a variable, or a slice of one.
+         */
+        private fun entitiesListed(list: Expression, scope: Map<String, Value>): Boolean = when (list) {
+            is Expression.Function -> list.name.lowercase() in setOf("nodes", "relationships") || entityShape(list, scope) == "L"
+            is Expression.PatternComprehension -> list.projection is Expression.Variable && entityGiven(list, scope)
+            is Expression.Slice -> entitiesListed(list.subject, scope)
+            else -> entityShape(list, scope) == "L"
         }
 
         /**
@@ -13225,7 +13250,7 @@ abstract class SqlCypherCompiler(
                 is Expression.MapProjection -> written.elements.any {
                     it is Expression.MapProjection.Element.Entry && entityGiven(it.value, scope) ||
                         it is Expression.MapProjection.Element.Variable && entityGiven(Expression.Variable(it.name), scope)
-                }
+                } || mapOfEntities(written, scope)
                 is Expression.Case -> (written.alternatives.map { it.second } + listOfNotNull(written.otherwise)).any { entityGiven(it, scope) }
                 is Expression.Index -> entityGiven(written.subject, scope)
                 is Expression.Slice -> entityGiven(written.subject, scope)
