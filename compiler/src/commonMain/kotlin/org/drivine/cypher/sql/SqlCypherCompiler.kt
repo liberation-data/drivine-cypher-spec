@@ -1473,8 +1473,9 @@ abstract class SqlCypherCompiler(
      * each row of a list the statement is given holds at the key it is read from is, nor a text the index doesn't hold ([indexHolds]): a
      * store whose index holds no list need not then let one through. [pairless] says it is known to be no number the index keys
      * apart from one equal to it ([givenRowsPairless]), so its index test takes its own key alone (drivine-cypher-spec#676).
+     * [matched] says it is a `MATCH`'s own `WHERE`'s, of the labels its patterns name (`matchLabels`), not a pattern's properties.
      */
-    protected class IndexedProperty(val props: String, val key: String, val labels: List<String>, val scalar: Boolean = false, val pairless: Boolean = false)
+    protected class IndexedProperty(val props: String, val key: String, val labels: List<String>, val scalar: Boolean = false, val pairless: Boolean = false, val matched: Boolean = false)
 
     /**
      * A test an index answers, to stand beside the comparison of the [property], read as [propertyOf]
@@ -1517,6 +1518,20 @@ abstract class SqlCypherCompiler(
      * (liberation-data/drivine-cypher-spec#917).
      */
     protected open fun indexOrder(property: String): List<String>? = null
+
+    /**
+     * As [indexedRange], for `STARTS WITH` the [prefix] the statement is given, at [value]: a test the index answers that holds
+     * wherever the property is a text that starts with it, by the range of keys from the prefix to the least text past every
+     * one that starts with it (liberation-data/drivine-cypher-spec#917). Null where the store has none.
+     */
+    protected open fun indexedPrefix(property: String, value: String, prefix: String): String? = null
+
+    /**
+     * As [indexedRange], for `IN` the list the statement is given at [list], each of whose [items] is a text, a finite number, a
+     * truth value or null: a test the index answers that holds wherever the property equals one of them, as `=` finds them equal
+     * (liberation-data/drivine-cypher-spec#917). Null where the store has none.
+     */
+    protected open fun indexedIn(property: String, list: String, items: List<Any?>): String? = null
 
     /** The ordering [operator] as it reads with its sides swapped: `$v < n.p` is `n.p > $v`. */
     private fun flipped(operator: String): String = when (operator) { "<" -> ">"; ">" -> "<"; "<=" -> ">="; else -> "<=" }
@@ -3150,6 +3165,48 @@ abstract class SqlCypherCompiler(
         var labelsOf: Map<String, List<String>> = emptyMap()
 
         /**
+         * The labels each node of the `MATCH` whose own `WHERE` is being compiled names in that `MATCH`'s patterns, by its
+         * properties' column, as [labelsOf] gives a fragment's: an equality of such a node's property with a value is then
+         * written with the index of that label ([indexedOf]), as the node's pattern properties are, so a statement's
+         * `WHERE n.id = ${'$'}v` reads the index as `MATCH (n {id: ${'$'}v})` does (liberation-data/drivine-cypher-spec#917). Only of
+         * the labels that `MATCH` names: a node an earlier clause bound, read again here with none, has none. Empty outside a
+         * `MATCH`'s own `WHERE`, as in a `WITH`'s, and after a `WITH` that groups, as a pattern's properties are written with no
+         * index's test there (#601, see [groupedLabels]).
+         */
+        private var matchLabels: Map<String, List<String>> = emptyMap()
+
+        /** The nodes of [matchLabels], by their properties' column, an [equality] wrote a test an index answers for. */
+        private var matchIndexed: MutableSet<String> = mutableSetOf()
+
+        /**
+         * [compile], with [matchLabels] the labels [match]'s patterns give the nodes [select] binds, and empty after. Each node
+         * an index's test was written for is then read through that index ([indexRead]), as one its pattern's properties are.
+         */
+        private fun <T> matching(match: Clause.Match, select: Select, compile: () -> T): T {
+            val was = matchLabels to matchIndexed
+            val written = select.where.size
+            val nodes: Map<String, Pair<Value.Node, List<String>>> = if (select.afterGrouping) emptyMap() else buildMap {
+                for (pattern in match.patterns) for (node in pattern.nodes) {
+                    val variable = node.variable ?: continue
+                    if (node.labels.isEmpty()) continue
+                    val value = select.scope[variable] as? Value.Node ?: continue
+                    put(value.props, value to (get(value.props)?.second.orEmpty() + node.labels).distinct())
+                }
+            }
+            matchLabels = nodes.mapValues { it.value.second }
+            matchIndexed = mutableSetOf()
+            return try {
+                compile().also {
+                    val condition = select.where.drop(written).joinToString("\n")
+                    for (props in matchIndexed) indexRead(select, nodes.getValue(props).first.nid, condition)
+                }
+            } finally {
+                matchLabels = was.first
+                matchIndexed = was.second
+            }
+        }
+
+        /**
          * The labels each of a fragment's rows, by its properties' column, must carry for its condition to hold: those of each
          * test an index answers that the condition's row must pass ([impliedLabels]), as [indexedOf] gives them.
          */
@@ -3171,8 +3228,8 @@ abstract class SqlCypherCompiler(
         fun sortTerms(expression: Expression, scope: Map<String, Value>): List<String> = sortable(expression(expression, scope))
 
         /**
-         * The property [expression] reads, where it is one of a fragment's node whose labels the library gave ([labelsOf]),
-         * as a pattern's properties name it to an index: null in a statement, which names its own in its patterns. Asked only of
+         * The property [expression] reads, where it is one of a fragment's node whose labels the library gave ([labelsOf]), or in
+         * a statement one of a node whose labels the `MATCH` names ([matchLabels]), as a pattern's properties name it to an index. Asked only of
          * an `=` the row must pass to be kept, as a pattern's properties are: the index's test is null, not false, for a value
          * it doesn't hold (a list, a long text), which under a `NOT`, an `OR` or in a value would keep or drop the wrong rows. And
          * only of the fragment's own condition ([fragmentCondition]), not one within it ([conditions]): a subquery's or a quantifier's `WHERE` may stand
@@ -3180,12 +3237,16 @@ abstract class SqlCypherCompiler(
          * and a library that reads it as one tests the label no more (drivine-cypher-spec#373).
          */
         private fun indexedOf(expression: Expression, value: Expression, scope: Map<String, Value>): IndexedProperty? {
-            if (labelsOf.isEmpty() || !fragmentCondition || conditions != 1) return null
+            // A fragment's own condition, of the labels the library gave; else a statement's `MATCH`'s own `WHERE`, of the labels
+            // its patterns name ([matchLabels]). Either only as the one condition being compiled, not one within it. Not a value's
+            // or an order's subquery's `WHERE`: the library's row it names would be implied a label ([implied]) no row need carry.
+            val known = if (fragmentary) labelsOf.takeIf { fragmentCondition }.orEmpty() else matchLabels
+            if (known.isEmpty() || conditions != 1) return null
             val property = expression as? Expression.Property ?: return null
             val name = (property.subject as? Expression.Variable)?.name ?: return null
             val node = scope[name] as? Value.Node ?: return null
-            val labels = labelsOf[node.props]?.takeIf { it.isNotEmpty() } ?: return null
-            return IndexedProperty(node.props, property.key, labels, givenRowsScalar(value, scope), givenRowsPairless(value, scope))
+            val labels = known[node.props]?.takeIf { it.isNotEmpty() } ?: return null
+            return IndexedProperty(node.props, property.key, labels, givenRowsScalar(value, scope), givenRowsPairless(value, scope), matched = !fragmentary)
         }
 
         /** [query], a statement that ends with `RETURN`, as that `RETURN` projects it: see [Projected.identity]. */
@@ -3596,14 +3657,14 @@ abstract class SqlCypherCompiler(
             val stepSeed = seed.takeIf { walksAnew }
             if (!match.optional) {
                 walkSeeded(stepSeed) { patterns(row, match.patterns, metByPaths) }
-                return where?.let { filtered(row, it) } ?: row
+                return where?.let { matching(match, row) { filtered(row, it) } } ?: row
             }
             // What is found is read by a lateral query, joined to keep the row when it finds nothing.
             // In a statement that writes, the tests of kinds only the row tells that it reads are of the rows it is read for (#493).
             val (inner, kindTests) = guardedBy(row) {
                 var inner = Select(row.scope).also { it.afterGrouping = row.afterGrouping }
                 walkSeeded(stepSeed) { patterns(inner, match.patterns, metByPaths) }
-                where?.let { inner = if (seed == null) filtered(inner, it) else filtered(inner, seeded(it, seed, madeAnew, inBody = true)) { e -> isSeeded(e, madeAnew) } }
+                where?.let { inner = matching(match, inner) { if (seed == null) filtered(inner, it) else filtered(inner, seeded(it, seed, madeAnew, inBody = true)) { e -> isSeeded(e, madeAnew) } } }
                 guard(inner)
                 inner
             }
@@ -4217,12 +4278,7 @@ abstract class SqlCypherCompiler(
                     // which crashed the session there (#601, see groupedLabels).
                     val matched = joined(select) { patternCondition(select) { propertiesMatch(value.props, properties, select.scope, if (select.afterGrouping) emptyList() else node.labels) } }
                     select.where += matched
-                    if (indexedEmitted && node.labels.isNotEmpty() && select.labelled(value.nid) != null) {
-                        select.relabel(value.nid, ::keyedLabels)
-                        // An unwound list whose item is compared so is planned as a few rows, as one an id is set equal to is
-                        // (keyedById): Oracle takes a JSON_TABLE to give 8,168, and hashed every node to them (#617).
-                        for ((item, name) in select.unwound) if (item in matched) fewRows(name)?.let(select.hints::add)
-                    }
+                    if (indexedEmitted && node.labels.isNotEmpty()) indexRead(select, value.nid, matched)
                 }
                 if (node.labels.isNotEmpty() || node.properties != null) anchor(select, value.nid)
                 value
@@ -4749,6 +4805,18 @@ abstract class SqlCypherCompiler(
                     itemLists = projected?.let(::isList) == true, temporals = projected?.let(::hasTemporals) == true,
                 )
             }
+        }
+
+        /**
+         * The node whose key is [nid], which [condition] compares through an index's test, read through that index: its labels
+         * tested by their text ([keyedLabels]), which the index over labels can't answer, where [select] tests them, as a node
+         * read by its key is. An unwound list whose item is compared so is planned as a few rows, as one an id is set equal to is
+         * (keyedById): Oracle takes a JSON_TABLE to give 8,168, and hashed every node to them (#617).
+         */
+        private fun indexRead(select: Select, nid: String, condition: String) {
+            if (select.labelled(nid) == null) return
+            select.relabel(nid, ::keyedLabels)
+            for ((item, name) in select.unwound) if (item in condition) fewRows(name)?.let(select.hints::add)
         }
 
         private fun RelationshipPattern.reversed() = copy(
@@ -11515,10 +11583,8 @@ abstract class SqlCypherCompiler(
                         // the property's index answers stands beside it, as beside an equality (liberation-data/drivine-cypher-spec#917).
                         val indexed = if (!conjunct) null else {
                             fun rangeGiven(expression: Expression) = given(expression)?.takeIf { it is String || (it is Number && (it !is Double || it.isFinite())) }
-                            // A node's property, which a range index may be over: a relationship's is over none.
-                            fun nodeProperty(expression: Expression) = scope[((expression as? Expression.Property)?.subject as? Expression.Variable)?.name] is Value.Node
-                            rangeGiven(binary.right)?.takeIf { nodeProperty(binary.left) }?.let { indexedRange(a, operator, b, it)?.also { comparedKeys.classed += a } }
-                                ?: rangeGiven(binary.left)?.takeIf { nodeProperty(binary.right) }?.let { indexedRange(b, flipped(operator), a, it)?.also { comparedKeys.classed += b } }
+                            rangeGiven(binary.right)?.takeIf { nodeProperty(binary.left, scope) }?.let { indexedRange(a, operator, b, it)?.also { comparedKeys.classed += a } }
+                                ?: rangeGiven(binary.left)?.takeIf { nodeProperty(binary.right, scope) }?.let { indexedRange(b, flipped(operator), a, it)?.also { comparedKeys.classed += b } }
                         }
                         Value.Bool(if (indexed != null) "($indexed AND $compared)" else compared)
                     }
@@ -11576,9 +11642,25 @@ abstract class SqlCypherCompiler(
                     )
                     // In a statement that writes, of a list that is null, null, as in Neo4j: Oracle's JSON_TABLE read JSON's null as a list
                     // that holds it, equal to a null value, so a WHERE kept the row and a DELETE took it (#460).
-                    Value.Bool(if (!checking || list !is Value.Json || isList(list) || present(binary.right)) within else "CASE WHEN NOT ${isJsonNull(comparable(json(list)))} THEN $within END")
+                    val tested = if (!checking || list !is Value.Json || isList(list) || present(binary.right)) within else "CASE WHEN NOT ${isJsonNull(comparable(json(list)))} THEN $within END"
+                    // A node's property in a list given of texts, finite numbers, truth values and nulls, where the row must pass the test:
+                    // a test its index answers stands beside it (liberation-data/drivine-cypher-spec#917). Not where the list holds a
+                    // list, a map or a temporal value, which the index's key of a text or a number doesn't find.
+                    val items = (given(binary.right) as? List<*>)?.takeIf { items ->
+                        conjunct && nodeProperty(binary.left, scope) && items.any { it != null } &&
+                            items.all { it == null || it is String || it is Boolean || (it is Number && (it !is Double || it.isFinite()) && (it !is Float || it.isFinite())) }
+                    }
+                    val indexed = items?.let { indexedIn(a, b, it) }
+                    Value.Bool(if (indexed != null) "($indexed AND $tested)" else tested)
                 }
-                Operator.STARTS_WITH -> Value.Bool(searchedTexts(a, b) { texts -> shared(*texts.toTypedArray()) { (x, y) -> startsWith(x, y) } })
+                Operator.STARTS_WITH -> {
+                    val starts = searchedTexts(a, b) { texts -> shared(*texts.toTypedArray()) { (x, y) -> startsWith(x, y) } }
+                    // A node's property and a text given, where the row must pass the test: a test its index answers stands beside it,
+                    // and pins the property to the texts, as a range does (liberation-data/drivine-cypher-spec#917).
+                    val indexed = (given(binary.right) as? String)?.takeIf { conjunct && nodeProperty(binary.left, scope) }
+                        ?.let { prefix -> indexedPrefix(a, b, prefix)?.also { comparedKeys.classed += a } }
+                    Value.Bool(if (indexed != null) "($indexed AND $starts)" else starts)
+                }
                 // A pattern is short: only the text is read as a long one where it is.
                 Operator.MATCHES -> {
                     val given = (known(binary.right) as? String)?.also(::checkPattern)
@@ -11863,6 +11945,8 @@ abstract class SqlCypherCompiler(
                 .let { if (stored || keyed != null) it else "CASE WHEN NOT ${isJsonNull(a)} THEN $it END" }
             else sharedCompared(a, b) { (x, y) -> "CASE WHEN NOT ${isJsonNull(x)} AND NOT ${isJsonNull(y)} THEN ${equals(x, y)} END" }
             if (indexed != null && !hashedJoin) indexedEmitted = true
+            // Not a pattern's properties within the WHERE, as an EXISTS's: the node isn't read through that index there.
+            if (indexed != null && !hashedJoin && of != null && of.matched && of.props in matchLabels) matchIndexed += of.props
             if (indexed != null && of != null && of.props in labelsOf) implied.getOrPut(of.props) { mutableSetOf() } += impliedLabels(of)
             return if (indexed != null) "($indexed AND $equal)" else equal
         }
@@ -12580,6 +12664,10 @@ abstract class SqlCypherCompiler(
          * So [temporalOfKind] refuses none of them, and [temporalRowTested] tests it as the row runs, as of a property.
          */
         private fun floatParameter(written: Expression): Boolean = written is Expression.Parameter && given(written).let { it is Double || it is Float }
+
+        /** Whether [expression] is a property of a node [scope] binds, which a range index may be over: a relationship's is over none. */
+        private fun nodeProperty(expression: Expression, scope: Map<String, Value>): Boolean =
+            scope[((expression as? Expression.Property)?.subject as? Expression.Variable)?.name] is Value.Node
 
         /** The value [expression] is where the statement gives it: written, or bound to a parameter or a parameter's key; null where it is not given, or is null. */
         private fun given(expression: Expression): Any? = when (expression) {

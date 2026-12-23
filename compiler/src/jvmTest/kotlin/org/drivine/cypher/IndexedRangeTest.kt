@@ -16,21 +16,27 @@ import kotlin.test.assertTrue
  */
 class IndexedRangeTest {
 
-    private val case = ObjectMapper(YAMLFactory()).readTree(File("../writes.yaml"))["cases"].first { it["name"].asText() == "Ranges and orders of a property of every kind" }
+    private val cases = ObjectMapper(YAMLFactory()).readTree(File("../writes.yaml"))["cases"]
     private val json = ObjectMapper()
 
-    /** The case's steps on [store], each step's rows as JSON, as the store gives them. */
-    private fun rows(store: SqliteStore): List<String> = case["steps"].map { step ->
+    /** writes.yaml's case of [name]. */
+    private fun case(name: String) = cases.first { it["name"].asText() == name }
+
+    /** The [case]'s steps on [store], each step's rows as JSON, as the store gives them. */
+    private fun rows(store: SqliteStore, case: com.fasterxml.jackson.databind.JsonNode): List<String> = case["steps"].map { step ->
         val parameters = step["parameters"]?.let { json.convertValue(it, Map::class.java) as Map<String, Any?> } ?: emptyMap()
         store.rows(step["cypher"].asText(), parameters).toString()
     }
 
-    private fun expected(): List<String> = case["steps"].map { step -> step["rows"].map { json.writeValueAsString(it) }.toString() }
+    private fun expected(case: com.fasterxml.jackson.databind.JsonNode): List<String> = case["steps"].map { step -> step["rows"].map { json.writeValueAsString(it) }.toString() }
 
     @Test
     fun `each step gives Neo4j's rows, with the range index and without it`() {
-        assertEquals(expected(), SqliteStore().use { rows(it) }, "without the index")
-        assertEquals(expected(), SqliteStore().use { it.rangeIndex("CyWrite", "k"); rows(it) }, "with the index")
+        for (name in listOf("Ranges and orders of a property of every kind", "Prefixes and lists of a property of every kind")) {
+            val case = case(name)
+            assertEquals(expected(case), SqliteStore().use { rows(it, case) }, "$name, without the index")
+            assertEquals(expected(case), SqliteStore().use { it.rangeIndex("CyWrite", "k"); rows(it, case) }, "$name, with the index")
+        }
     }
 
     /** SQLite's plan for [cypher] over 2,000 nodes of `Msg` with range indexes on `id` and `n`, its lines joined. */
@@ -49,6 +55,7 @@ class IndexedRangeTest {
             "MATCH (n:Msg) WHERE n.id > \$v RETURN n.id ORDER BY n.id LIMIT 500" to mapOf("v" to "m1001000"),
             "MATCH (n:Msg) WHERE \$v < n.id RETURN n ORDER BY n.id DESC LIMIT 5" to mapOf("v" to "m1001000"),
             "MATCH (n:Msg) WHERE n.n >= \$lo AND n.n < \$hi RETURN n.id ORDER BY n.n" to mapOf("lo" to 10, "hi" to 20),
+            "MATCH (n:Msg) WHERE n.id STARTS WITH \$p RETURN n.id ORDER BY n.id LIMIT 5" to mapOf("p" to "m10010"),
             "MATCH (n:Msg) WHERE n.id > 'm1001000' RETURN n {.id} ORDER BY n.id SKIP 5 LIMIT 5" to emptyMap(),
             "MATCH (n:Msg) WHERE n.n > 5 AND n.id < \$v RETURN n.id ORDER BY n.id" to mapOf("v" to "m1000100"),
         )) {
@@ -137,6 +144,44 @@ class IndexedRangeTest {
             store.rows(create, mapOf("inf" to Double.POSITIVE_INFINITY, "ninf" to Double.NEGATIVE_INFINITY))
             if (indexed) store.rangeIndex("T", "k")
             assertEquals(rows, store.run(cypher, mapOf("v" to 2)), "$cypher, indexed: $indexed")
+        }
+    }
+
+    @Test
+    fun `IN a list given of one kind is read from the index, and one of two kinds, of a list or map, or under NOT, is not`() {
+        val plan = plan("MATCH (n:Msg) WHERE n.id IN \$ids RETURN n.id", mapOf("ids" to listOf("m1000005", "m1000007", null)))
+        assertTrue(Regex("SEARCH n1 USING INDEX g_ix2_Msgid\\w+ \\(<expr>=\\? AND <expr>=\\?\\)").containsMatchIn(plan), plan)
+        assertTrue("SCAN n1" in plan("MATCH (n:Msg) WHERE n.id IN \$ids RETURN n.id", mapOf("ids" to listOf("m1000005", listOf(1)))))
+        // A list of texts and numbers both: SQLite answers no test of two classes from the index.
+        assertTrue("SCAN n1" in plan("MATCH (n:Msg) WHERE n.id IN \$ids RETURN n.id", mapOf("ids" to listOf("m1000005", 7))))
+        assertTrue(Regex("SEARCH n1 USING INDEX g_ix2_Msgn\\w+").containsMatchIn(plan("MATCH (n:Msg) WHERE n.n IN \$ns RETURN n.id", mapOf("ns" to listOf(5, 7.0, 9223372036854775807L)))))
+        assertTrue("SCAN n1" in plan("MATCH (n:Msg) WHERE NOT n.id IN \$ids RETURN n.id", mapOf("ids" to listOf("m1000005"))))
+        assertTrue("SCAN n1" in plan("MATCH (n:Msg) WHERE NOT n.id STARTS WITH \$p RETURN n.id", mapOf("p" to "m1")))
+    }
+
+    /**
+     * STARTS WITH and IN, read from the index, keep each row the comparison alone keeps (its test within `coalesce`, which has
+     * no index test): a prefix with a NUL, which no SQL text literal holds, or ending in U+FFFF, U+D7FF or a lone surrogate, which
+     * a host writes as one replacement for any; an integer and a float past 2^53, Long max and the float 2^63, which `=` finds
+     * equal, 2^63 as a 32-bit float too, -0.0, a truth value, a list past the SQL's length.
+     */
+    @Test
+    fun `STARTS WITH and IN read from the index keep each row the comparison keeps`() {
+        val values = mapOf(
+            "nul0" to "\u0000a", "nul1" to "a\u0000b", "affff" to "a\uFFFFx", "d7ff" to "\uD7FFx", "e000" to "\uE000", "lone" to "\uD800x", "lonec" to "\uDC00",
+            "i53" to 9007199254740993L, "f53" to 9007199254740992.0, "big" to Long.MAX_VALUE, "bigf" to 9.223372036854775808E18, "z" to 0L, "nz" to -0.0, "t" to true, "f" to false, "i1" to 1L, "f15" to 1.5,
+        )
+        val create = "CREATE " + values.keys.joinToString(", ") { "(:T {id: '$it', k: \$$it})" }
+        for ((operator, given) in listOf<Pair<String, Any>>(
+            "STARTS WITH" to "\u0000a", "STARTS WITH" to "a\u0000", "STARTS WITH" to "a\uFFFF", "STARTS WITH" to "\uD7FF",
+            "STARTS WITH" to "\uD800", "STARTS WITH" to "\uDBFF", "STARTS WITH" to "\uDC00", "STARTS WITH" to "\uDFFF",
+            "IN" to listOf(9007199254740992.0), "IN" to listOf(9007199254740993L), "IN" to listOf(-0.0), "IN" to listOf(Long.MAX_VALUE), "IN" to listOf(9.223372036854775808E18), "IN" to listOf(9.223372E18f), "IN" to listOf(false, null),
+            "IN" to listOf(1, 1.5), "IN" to listOf("\u0000a", "a\u0000b"), "IN" to (1..3000).map { "x$it" } + "a\uFFFFx",
+        )) SqliteStore().use { store ->
+            store.rows(create, values)
+            store.rangeIndex("T", "k")
+            val bare = store.run("MATCH (n:T) WHERE coalesce(n.k $operator \$v, false) RETURN n.id ORDER BY n.id", mapOf("v" to given))
+            assertEquals(bare, store.run("MATCH (n:T) WHERE n.k $operator \$v RETURN n.id ORDER BY n.id", mapOf("v" to given)), "$operator $given")
         }
     }
 }
