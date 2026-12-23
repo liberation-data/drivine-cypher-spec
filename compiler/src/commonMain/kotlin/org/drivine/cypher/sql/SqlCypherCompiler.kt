@@ -3162,7 +3162,7 @@ abstract class SqlCypherCompiler(
          */
         private var matchLabels: Map<String, List<String>> = emptyMap()
 
-        /** The nodes of [matchLabels], by their properties' column, an [equality] wrote a test an index answers for. */
+        /** The nodes of [matchLabels], by their properties' column, an [equality], or an `IN` a list given ([indexedIn]), wrote a test an index answers for. */
         private var matchIndexed: MutableSet<String> = mutableSetOf()
 
         /**
