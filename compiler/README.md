@@ -311,9 +311,10 @@ byte.
 
 The query is read as Java reads it on every target: a word's characters are Java's `\p{IsAlphabetic}`, `\p{Nd}` and `_`, and
 its lower case is Java's `String.toLowerCase(Locale.ROOT)`, a final sigma among it, which Java reads by the word around it as
-`BreakIterator` finds the word. The JVM asks Java; the other targets read tables of the pinned JDK's answers
-(`org.drivine.cypher.text.CommonUnicode`, see [Building](#building)), which the stand-in fuzz checks on every target and the
-JVM's tests check against Java on every code point. Lengths are in characters (drivine4j#665 measures them in words), and the
+`BreakIterator` finds the word, on Neo4j's JVM. Every target, the JVM's too, reads tables of that JVM's answers
+(`org.drivine.cypher.text.CommonUnicode`, see [Building](#building)), so a query and an FTS5 index's words are read alike by
+every library whatever runtime it is on, and of Neo4j's Unicode release (#939). The stand-in fuzz checks them on every
+target, and the JVM's tests check them against Java on every code point of the test JDK's Unicode release. Lengths are in characters (drivine4j#665 measures them in words), and the
 Neo4j and Memgraph are given the query as it is. FalkorDB is given it in RediSearch's syntax, so that it finds what Neo4j's
 index finds (drivine4j#666): each term quoted, which RediSearch matches word for word and doesn't stem; the scoring terms
 ORed, and all of them together too, weighted, so that a node holding every term ranks first; a required term ANDed and the
@@ -1373,10 +1374,16 @@ one named cause of the store layout 2 by a marker it leaves in the SQL where the
 
 What the build generates (`gen/Generate.java`, run on the pinned JDK): the zone ids that JDK's `ZoneId.of` takes, which
 the other targets check a zone name against, as their own zone databases (the OS's, Node's ICU) are other tzdb releases;
-the tables of powers of ten and five the double text and parse use; and the answers of that JDK's Unicode that a full-text
-query is read by off the JVM (`UnicodeTables`): the characters a word holds, those Oracle's `[[:alnum:]]` was measured to
-hold, each code point's lower case, the characters `String.toLowerCase` counts as cased before a final sigma, and the class
-each character is to the word breaks it reads a final sigma by, measured on `BreakIterator` itself.
+and the tables of powers of ten and five the double text and parse use.
+
+What is generated on Neo4j's JVM and committed (`gen/UnicodeData.java`, run by `gen/unicode-data.sh` in the Neo4j image the
+spec measures, through Docker): the answers of Neo4j's JDK's Unicode that a full-text query, an FTS5 index's words and
+`toLower()` are read by, on every target (`UnicodeTables`, #939): the characters a word holds, those Oracle's `[[:alnum:]]`
+was measured to hold, each code point's lower case, the characters `String.toLowerCase` counts as cased before a final
+sigma, and the class each character is to the word breaks it reads a final sigma by, measured on `BreakIterator` itself.
+The file's first line names the JDK and the image's digest. When Neo4j moves to a JDK of another Unicode release, run the
+script and review the change; `gen/unicode-data.sh --check` fails where the committed tables are not those the image's JVM
+writes. An FTS5 index made before the tables move holds words read by the old ones: drop it and `ensure` it again (#940).
 
 ### Dependency verification
 

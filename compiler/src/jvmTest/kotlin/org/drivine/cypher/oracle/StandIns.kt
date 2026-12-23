@@ -521,15 +521,45 @@ object StandIns {
         return out.joinToString(",")
     }
 
+    /**
+     * Whether this JVM can judge what Neo4j's JVM's tables give of [text] (`org.drivine.cypher.text.CommonUnicode`): it has
+     * every code point of it assigned, and of what the tables lower it to. Neo4j's JDK may be of a later Unicode release than
+     * this one; what it alone has assigned is checked against Neo4j's JVM itself, by `gen/unicode-data.sh --check`
+     * (liberation-data/drivine-cypher-spec#939).
+     */
+    fun ofThisJdk(text: String): Boolean =
+        (text.codePoints().toArray() + org.drivine.cypher.text.CommonUnicode.lowercase(text).codePoints().toArray()).all(::judged)
+
+    /**
+     * Whether this JVM's Unicode answers for [cp] are Neo4j's JVM's: a surrogate, or a code point it has assigned and whose
+     * classes Unicode 16.0, Neo4j's JDK 25's, didn't change ([UNICODE_16_CHANGED]); on a JDK of 25 or later, every one.
+     */
+    fun judged(cp: Int): Boolean = cp in 0xD800..0xDFFF || Character.isDefined(cp) && (Runtime.version().feature() >= 25 || cp !in UNICODE_16_CHANGED)
+
+    /**
+     * The code points Unicode 15.0 had that 16.0 reads otherwise, as JDK 21 and Neo4j's JDK 25.0.5 answer them: the
+     * combining Latin small letters, which 16.0 makes Alphabetic, so a word's, and U+1171E AHOM CONSONANT SIGN MEDIAL RA,
+     * which the word breaks read otherwise. Measured on every code point (liberation-data/drivine-cypher-spec#939).
+     */
+    val UNICODE_16_CHANGED: Set<Int> = ((0x363..0x36F) + (0x1DD3..0x1DE6) + 0x1171E).toSet()
+
     private fun search(random: Random, emit: (List<String>) -> Unit) {
-        // Java's own classes, as drivine4j's TextQuery reads them: `[^\p{IsAlphabetic}\p{Nd}_]` and its Oracle's [[:alnum:]].
-        emit(listOf("W", codePointRanges { Character.isAlphabetic(it) || Character.getType(it) == Character.DECIMAL_DIGIT_NUMBER.toInt() || it == '_'.code }))
+        // Java's own classes, as drivine4j's TextQuery reads them: `[^\p{IsAlphabetic}\p{Nd}_]` and its Oracle's [[:alnum:]],
+        // of each code point this JVM has assigned; of one it hasn't, the tables' own answer (see [ofThisJdk]).
+        fun java(test: (Int) -> Boolean, tables: (Int) -> Boolean): (Int) -> Boolean =
+            { cp -> if (judged(cp)) test(cp) else tables(cp) }
+        emit(listOf("W", codePointRanges(java({ Character.isAlphabetic(it) || Character.getType(it) == Character.DECIMAL_DIGIT_NUMBER.toInt() || it == '_'.code },
+            org.drivine.cypher.text.CommonUnicode::isWordChar))))
         val oracle = setOf(Character.LETTER_NUMBER, Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK)
-        emit(listOf("O", codePointRanges { Character.isLetter(it) || Character.isDigit(it) || Character.getType(it).toByte() in oracle }))
-        // Texts in lower case, as Kotlin's lowercase() on the JVM, Java's toLowerCase(Locale.ROOT), writes them.
-        for (i in 0 until 50_000) {
+        emit(listOf("O", codePointRanges(java({ Character.isLetter(it) || Character.isDigit(it) || Character.getType(it).toByte() in oracle },
+            org.drivine.cypher.text.CommonUnicode::isOracleAlnum))))
+        // Texts in lower case, as Java's toLowerCase(Locale.ROOT) writes them, of those this JVM can judge.
+        var n = 0
+        while (n < 50_000) {
             val text = searchText(random)
+            if (!ofThisJdk(text)) continue
             emit(listOf("L", text, text.lowercase()))
+            n++
         }
     }
 }

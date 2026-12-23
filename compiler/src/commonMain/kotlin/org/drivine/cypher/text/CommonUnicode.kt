@@ -1,10 +1,11 @@
 package org.drivine.cypher.text
 
 /**
- * What a full-text query's reading asks of Java's Unicode (`org.drivine.cypher.search.TextQuery`), as the pinned JDK answers
- * it, from its tables (`UnicodeTables`, which `gen/Generate.java` writes on that JDK): for the platforms whose own tables are
- * of another Unicode release, Kotlin/Native's and Kotlin/Wasm's. The JVM asks Java itself ([SearchText]); the stand-in fuzz
- * checks each target against Java's answers, and the JVM's tests check this against Java on every code point.
+ * What a full-text query's reading and `toLower()` ask of Java's Unicode (`org.drivine.cypher.search.TextQuery`), as Neo4j's
+ * own JVM answers it, from its tables (`UnicodeTables`, which `gen/UnicodeData.java` writes on the JVM of the Neo4j image the
+ * spec measures, `gen/unicode-data.sh`): on every target, the JVM's too ([SearchText]), so a text is read alike whatever
+ * JVM, Node or Python runs the library, and as Neo4j reads it (liberation-data/drivine-cypher-spec#939). The JVM's tests
+ * check this against the JVM they run on, on every code point of its Unicode release, and the stand-in fuzz each target.
  */
 internal object CommonUnicode {
 
