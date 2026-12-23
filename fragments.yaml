@@ -174,7 +174,7 @@ cases:
       oracle:
         - "COALESCE((SUBSTR(CASE WHEN JSON_VALUE(people_.props, '$.name.type()') = 'string' THEN JSON_VALUE(people_.props, '$.name') END, 1, LENGTH(CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$') END)) = CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$') END), (DBMS_LOB.COMPARE(CASE WHEN JSON_VALUE(people_.props, '$.name.type()') = 'string' THEN JSON_VALUE(people_.props, '$.name' RETURNING CLOB) END, CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$' RETURNING CLOB) END, LENGTH(CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$' RETURNING CLOB) END), 1, 1) = 0), CASE WHEN CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$.length()' RETURNING NUMBER) END = 0 AND CASE WHEN JSON_VALUE(people_.props, '$.name.type()') = 'string' THEN JSON_VALUE(people_.props, '$.name.length()' RETURNING NUMBER) END IS NOT NULL THEN TRUE WHEN CASE WHEN JSON_VALUE(people_.props, '$.name.type()') = 'string' THEN JSON_VALUE(people_.props, '$.name.length()' RETURNING NUMBER) END = 0 AND CASE WHEN JSON_VALUE(JSON($_cy_p), '$.type()') = 'string' THEN JSON_VALUE(JSON($_cy_p), '$.length()' RETURNING NUMBER) END IS NOT NULL THEN FALSE END)"
       sqlite:
-        - "CASE WHEN CASE WHEN json_type((people_.props -> '$.\"name\"')) = 'text' THEN (people_.props -> '$.\"name\"') ->> '$' END IS NOT NULL AND CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END IS NOT NULL THEN substr(CASE WHEN json_type((people_.props -> '$.\"name\"')) = 'text' THEN (people_.props -> '$.\"name\"') ->> '$' END, 1, length(CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END)) = CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END END"
+        - "(COALESCE(people_.props ->> '$.\"name\".\"$t\"', CASE json_type(people_.props, '$.\"name\"') WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'null' THEN NULL ELSE json_type(people_.props, '$.\"name\"') END) = 'text' AND COALESCE(people_.props ->> '$.\"name\".s', people_.props ->> '$.\"name\".v', people_.props ->> '$.\"name\"') >= COALESCE($_cy_p ->> '$.s', $_cy_p ->> '$.v', $_cy_p ->> '$') AND COALESCE(people_.props ->> '$.\"name\".s', people_.props ->> '$.\"name\".v', people_.props ->> '$.\"name\"') < 'B' AND CASE WHEN CASE WHEN json_type((people_.props -> '$.\"name\"')) = 'text' THEN (people_.props -> '$.\"name\"') ->> '$' END IS NOT NULL AND CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END IS NOT NULL THEN substr(CASE WHEN json_type((people_.props -> '$.\"name\"')) = 'text' THEN (people_.props -> '$.\"name\"') ->> '$' END, 1, length(CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END)) = CASE WHEN json_type($_cy_p) = 'text' THEN $_cy_p ->> '$' END END)"
   - name: "A text that ends with one"
     condition: "n.name ENDS WITH $p"
     parameters: {p: "ce"}
@@ -436,7 +436,7 @@ table:
     - form: "n.name IN $l"
       parameters: {"l": ["Ada", "Grace"]}
       rows: [["p1", "p2"], ["p3", "p4"], ["p1", "p2", "p5"], ["p1", "p2"]]
-      digests: {"postgres": ["b7028a085a097ab8", "1e0ce5b6314ec76a", "72f62c473187d97d", "a468f7c291a588d1"], "oracle": ["c9dab39d64146d54", "b924a0da47f22ef3", "c26d93f7e6cd5d3a", "c2fc3e2b3088d191"], "sqlite": ["fffec6a2bff80969", "5aed69db05581667", "2d575c8a54c98d1f", "698ba16a73d12938"]}
+      digests: {"postgres": ["b7028a085a097ab8", "1e0ce5b6314ec76a", "72f62c473187d97d", "a468f7c291a588d1"], "oracle": ["c9dab39d64146d54", "b924a0da47f22ef3", "c26d93f7e6cd5d3a", "c2fc3e2b3088d191"], "sqlite": ["e2da392395b9808f", "5aed69db05581667", "2d575c8a54c98d1f", "22775439f8f5d4a9"]}
     - form: "$t IN n.tags"
       parameters: {"t": "navy"}
       rows: [["p2"], ["p1", "p4"], ["p2", "p5"], ["p2"]]
@@ -450,7 +450,7 @@ table:
     - form: "n.name STARTS WITH $s"
       parameters: {"s": "A"}
       rows: [["p1"], ["p2", "p3"], ["p1", "p5"], ["p1"]]
-      digests: {"postgres": ["88e4f92137a524a9", "f8624fd88460bf92", "144fbe7a5771bcc0", "79cd51d1e2a678f6"], "oracle": ["0cff2204cfe631b0", "4c847686c2ca1466", "35258839cdb99828", "d64209a73619dc02"], "sqlite": ["2cd428879fd82e00", "b7dd71e6fdddfa45", "a647f8c68da50019", "4718e3b74f835a2c"]}
+      digests: {"postgres": ["88e4f92137a524a9", "f8624fd88460bf92", "144fbe7a5771bcc0", "79cd51d1e2a678f6"], "oracle": ["0cff2204cfe631b0", "4c847686c2ca1466", "35258839cdb99828", "d64209a73619dc02"], "sqlite": ["cde6629bd3bf1abe", "b7dd71e6fdddfa45", "a647f8c68da50019", "c137d4283475128b"]}
     - form: "n.name ENDS WITH $s"
       parameters: {"s": "ce"}
       rows: [["p2"], ["p1", "p3"], ["p2", "p5"], ["p2"]]

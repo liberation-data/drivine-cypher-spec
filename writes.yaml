@@ -175,6 +175,50 @@ cases:
       - cypher: "MATCH (n:CyWrite) DETACH DELETE n"
         rows: []
 
+  - name: "Prefixes and lists of a property of every kind"
+    description: "A property that holds texts (the empty one, U+10FFFF and texts past it among them), integers and floats, Long max and the float 2^63, a truth value, a date, a list or nothing, tested by STARTS WITH and IN a list given: STARTS WITH keeps the texts that start with the prefix, by code point, and IN keeps the values equal to an item, an integer beside its float. On SQLite each STARTS WITH and each IN a list of one kind the row must pass is read from the property's range index (liberation-data/drivine-cypher-spec#917); each answer is the one a scan gives. Measured on Neo4j 2026.10.1."
+    steps:
+      - cypher: "CREATE (:CyWrite {id: 'se', k: ''}), (:CyWrite {id: 'sa', k: 'a'}), (:CyWrite {id: 'sab', k: 'ab'}), (:CyWrite {id: 'satop', k: $atop}), (:CyWrite {id: 'sb', k: 'b'}), (:CyWrite {id: 'sB', k: 'B'}), (:CyWrite {id: 'e000', k: $e000}), (:CyWrite {id: 'emoji', k: $emoji}), (:CyWrite {id: 'top', k: $top}), (:CyWrite {id: 'topa', k: $topa}), (:CyWrite {id: 'i1', k: 1}), (:CyWrite {id: 'f1', k: 1.0}), (:CyWrite {id: 'i2', k: 2}), (:CyWrite {id: 'big', k: 9223372036854775807}), (:CyWrite {id: 'bigf', k: 9223372036854775808.0}), (:CyWrite {id: 't', k: true}), (:CyWrite {id: 'd', k: date('2024-01-01')}), (:CyWrite {id: 'l', k: ['a']}), (:CyWrite {id: 'none'})"
+        parameters: {atop: "a\U0010FFFFz", e000: "\uE000", emoji: "\U0001F600", top: "\U0010FFFF", topa: "\U0010FFFFa"}
+        rows: []
+      - note: "Every text starts with the empty text, in code point order."
+        cypher: "MATCH (n:CyWrite) WHERE n.k STARTS WITH $p RETURN n.id ORDER BY n.k"
+        parameters: {p: ""}
+        rows: ["se", "sB", "sa", "sab", "satop", "sb", "e000", "emoji", "top", "topa"]
+      - note: "A text that goes on past U+10FFFF after the prefix still starts with it."
+        cypher: "MATCH (n:CyWrite) WHERE n.k STARTS WITH $p RETURN n.id ORDER BY n.k"
+        parameters: {p: "a"}
+        rows: ["sa", "sab", "satop"]
+      - note: "A prefix of U+10FFFF alone has no text past every one that starts with it."
+        cypher: "MATCH (n:CyWrite) WHERE n.k STARTS WITH $p RETURN n.id ORDER BY n.k DESC"
+        parameters: {p: "\U0010FFFF"}
+        rows: ["topa", "top"]
+      - cypher: "MATCH (n:CyWrite) WHERE n.k STARTS WITH $p RETURN n.id"
+        parameters: {p: "\U0001F600"}
+        rows: ["emoji"]
+      - note: "Under NOT, a value that is no text is neither: only the texts that don't start with it."
+        cypher: "MATCH (n:CyWrite) WHERE NOT n.k STARTS WITH $p RETURN n.id ORDER BY n.id"
+        parameters: {p: "a"}
+        rows: ["e000", "emoji", "sB", "sb", "se", "top", "topa"]
+      - cypher: "MATCH (n:CyWrite) WHERE n.k IN $l RETURN n.id ORDER BY n.id"
+        parameters: {l: ["a", 2, true, null]}
+        rows: ["i2", "sa", "t"]
+      - note: "An integer is in a list that holds its float, and a float in one that holds its integer."
+        cypher: "MATCH (n:CyWrite) WHERE n.k IN $l RETURN n.id ORDER BY n.id"
+        parameters: {l: [1]}
+        rows: ["f1", "i1"]
+      - cypher: "MATCH (n:CyWrite) WHERE n.k IN $l RETURN n.id ORDER BY n.id"
+        parameters: {l: [1.0, "B"]}
+        rows: ["f1", "i1", "sB"]
+      - cypher: "MATCH (n:CyWrite) WHERE NOT n.k IN $l RETURN n.id ORDER BY n.id"
+        parameters: {l: ["a", 1]}
+        rows: ["big", "bigf", "d", "e000", "emoji", "i2", "l", "sB", "sab", "satop", "sb", "se", "t", "top", "topa"]
+      - cypher: "MATCH (n:CyWrite) WHERE n.k IN $l RETURN n.id ORDER BY n.id"
+        parameters: {l: [null]}
+        rows: []
+      - cypher: "MATCH (n:CyWrite) DETACH DELETE n"
+        rows: []
+
   - name: "Typical app round trip"
     description: "Rows from a parameter are merged, related, read back as a view, and detach deleted, as apps do."
     steps:
