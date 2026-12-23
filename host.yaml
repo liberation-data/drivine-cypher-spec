@@ -380,7 +380,7 @@ cases:
         result: null
 
   - name: "drivine_list_text"
-    description: "drivine_list_text(json) is the text of a JSON list as toString() writes it, item by item, as Neo4j writes a list: each item after ', ', a text as it is, without quotes, null as null, an integer as its digits, however long, a float as Java writes a double, NaN and an infinity, as SQLite's JSON writes them, by Java's names, a truth value as true or false, a temporal value's tag as its text, and a list as this writes one. Compiled SQL calls it for toString() of a value of open kind, a node's or a relationship's property among them, where the value is a list as the statement runs, where SQLite gave its JSON text; Oracle calls a function of the store's whose body is the compiler's own SQL, and Postgres too where the host's probe finds JIT won't compile it on every call (listTextStored, #566), else writing that SQL out where it is read; each writes alike. A list that holds a map, whose keys the other stores' SQL doesn't know, or a list nested three deep, fails by name, as the compiler's SQL fails. Null of null, of JSON's null and of a value that is no list."
+    description: "drivine_list_text(json) is the text of a JSON list as toString() writes it, item by item, as Neo4j writes a list: each item after ', ', a text as it is, without quotes, null as null, an integer as its digits, however long, a float as Java writes a double, NaN and an infinity, as SQLite's JSON writes them, by Java's names, a truth value as true or false, a temporal value's tag as its text, a list as this writes one, and a map as {key: value}, each entry after ', ', its key as the user wrote it, in the order of the keys' code points, as Neo4j orders them (since host version 11, #899). Compiled SQL calls it for toString() of a value of open kind, a node's or a relationship's property among them, where the value is a list as the statement runs, where SQLite gave its JSON text; Oracle calls a function of the store's whose body is the compiler's own SQL, and Postgres too where the host's probe finds JIT won't compile it on every call (listTextStored, #566), else writing that SQL out where it is read; each writes alike. A list or a map nested three deep fails by name, as the compiler's SQL fails. Null of null, of JSON's null and of a value that is no list."
     pairs:
       queries.yaml: ["toString() of a list of open kind"]
     steps:
@@ -419,10 +419,21 @@ cases:
         function: "drivine_list_text"
         args: ['[1,"a",["x",[2,"y"]],[1.0,null]]']
         result: '[1, a, [x, [2, y]], [1.0, null]]'
-      - note: "A map's keys the other stores' SQL doesn't know (drivine-cypher-spec#301): it fails by name."
+      - note: "A map within, entry by entry, its keys in the order of their code points, as Neo4j orders them, whatever order the JSON holds them in (drivine-cypher-spec#301, #899). Since host version 11; before, it failed by name."
         function: "drivine_list_text"
-        args: ['[1,{"a":1}]']
-        error: "toString() of a list or a map that holds a map read as the statement runs or a list nested deeper is not compiled to SQL yet: it holds a map"
+        args: ['[1,{"b":"x","a":1,"B":null,"é":true,"😀":2.5}]']
+        result: '[1, {B: null, a: 1, b: x, é: true, 😀: 2.5}]'
+      - note: "A key as the user wrote it: the store holds one that begins with $ with one $ more (see ValueLayout.escape). A temporal value's tag in a map is its text; a list in it is written as one."
+        function: "drivine_list_text"
+        args: ['[{"$$x":1,"d":{"$t":"date","s":"10000020240229","v":"2024-02-29"},"l":[1,"a"]},{}]']
+        result: '[{$x: 1, d: 2024-02-29, l: [1, a]}, {}]'
+      - note: "A map in a map in a list is written, as three deep is; a fourth fails by name."
+        function: "drivine_list_text"
+        args: ['[{"a":{"b":1}}]']
+        result: '[{a: {b: 1}}]'
+      - function: "drivine_list_text"
+        args: ['[{"a":{"b":{"c":1}}}]']
+        error: "toString() of a list or a map that holds a list or a map nested deeper is not compiled to SQL yet: it holds a map 3 deep"
       - note: "Three lists deep is written; a fourth fails by name, as the compiler's SQL writes three."
         function: "drivine_list_text"
         args: ['[[[1]]]']
@@ -1680,4 +1691,4 @@ cases:
     steps:
       - function: "drivine_host_version"
         args: []
-        result: 10
+        result: 11

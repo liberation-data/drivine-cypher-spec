@@ -698,6 +698,8 @@ class PostgresCypherCompiler(
 
     override fun elements(json: String, alias: String) = "jsonb_array_elements($json) WITH ORDINALITY $alias (item, item_no)"
 
+    override fun mapEntries(json: String, alias: String) = "jsonb_each($json) AS $alias (key, value)"
+
     /** `jsonb_array_elements` fails for a value that is no list: a text, a number or a truth value is read as a list of it (#457). */
     override fun oneAsList(json: String) = shared(json) { (x) -> "CASE WHEN jsonb_typeof($x) IN ('string', 'number', 'boolean') THEN jsonb_build_array($x) ELSE $x END" }
 

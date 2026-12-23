@@ -122,9 +122,9 @@ object HostFunctions {
 
     /**
      * `drivine_list_text(json)`: the text of the JSON list as `toString()` writes it, item by item, as Neo4j writes a list,
-     * `[1, a]` ([SqliteCypherValues.listText]), where SQLite gave its JSON text (drivine-cypher-spec#346). A list that holds a
-     * map, or a list three deep, fails the statement by name, as the compiler's SQL fails on the other stores. Null where the
-     * value is null or no list.
+     * `[1, a]` ([SqliteCypherValues.listText]), where SQLite gave its JSON text (drivine-cypher-spec#346), a map it holds as
+     * `{a: 1}` (#301). A list or a map three deep fails the statement by name, as the compiler's SQL fails on the other stores.
+     * Null where the value is null or no list.
      */
     val listText = HostFunction(SqliteFunctions.LIST_TEXT, 1, deterministic = true) { args, _, result ->
         val node = SqliteCypherValues.read(args.text(0))

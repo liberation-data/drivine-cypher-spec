@@ -7,6 +7,7 @@ import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
+import org.junit.jupiter.api.assertDoesNotThrow
 import org.junit.jupiter.api.assertThrows
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -262,41 +263,36 @@ class CompilerRefusalTest {
                 assertFalse(empty.contains("||  ||"), "${compiler::class.simpleName}: $cypher: $empty")
             }
             // A list read as the statement runs is written item by item by the store's function, whose body is the compiler's own
-            // (ListTextStoredTest), and a map in it fails by name as it is read (#346).
+            // (ListTextStoredTest), and a map in it entry by entry, its keys in the order of their code points (#301, #899).
             val listText = if (compiler is SqliteCypherCompiler) "drivine_list_text(" else "g_list_text("
             val sql = compiler.compile("WITH [1, 'a'] AS l RETURN toString(l)").sql
             assertTrue(sql.contains(listText), "${compiler::class.simpleName}: $sql")
-            assertTrue(compiler.listTextBody("x").let { it.contains("it holds ") && it.contains("a map") }, "${compiler::class.simpleName}")
-            // So does a node or a relationship among items of other kinds, held as its properties, a map (refusals.yaml).
-            listOf("MATCH (n) RETURN toString([n, 1])", "MATCH ()-[r]->() RETURN toString([r, 'a'])").forEach { cypher ->
+            assertFalse(compiler.listTextBody("x").contains("'a map'"), "${compiler::class.simpleName}")
+            // A node or a relationship among items of other kinds is written from the value's identity, by its labels or its type,
+            // read by its id: never as its properties, a map.
+            listOf("MATCH (n) RETURN toString([n, 1])" to "'(' ||", "MATCH ()-[r]->() RETURN toString([r, 'a'])" to "'[:' ||").forEach { (cypher, text) ->
                 val among = compiler.compile(cypher).sql
-                assertTrue(among.contains("it holds ") && among.contains("a map"), "${compiler::class.simpleName}: $cypher: $among")
+                assertTrue(among.contains(text), "${compiler::class.simpleName}: $cypher: $among")
             }
             // So is a list given as a parameter, of one kind or many, as Neo4j plans a parameter of any kind: it gave the store's
-            // JSON text, [1,2] on SQLite. A map given as one, whose keys aren't written, is refused by name.
+            // JSON text, [1,2] on SQLite. A map given as one is written entry by entry as it runs, as its keys aren't written.
             listOf(listOf(1, 2), listOf(1, "a")).forEach { l ->
                 val given = compiler.compile("RETURN toString(\$l)", mapOf("l" to l)).sql
                 assertTrue(given.contains(listText), "${compiler::class.simpleName}: $given")
             }
-            val map = assertThrows<CompilerException> { compiler.compile("RETURN toString(\$m)", mapOf("m" to mapOf("a" to 1))) }.message
-            assertEquals("toString() of a map the statement doesn't write in its argument is Cypher, and is not compiled to SQL yet.", map)
-            // A list read as it runs is written three lists deep, and one deeper fails by name, as a map in it does.
-            assertTrue(compiler.listTextBody("x").contains("a list 3 deep"), "${compiler::class.simpleName}")
+            compiler.compile("RETURN toString(\$m)", mapOf("m" to mapOf("a" to 1)))
+            // A list or a map read as it runs is written three deep, and one deeper fails by name.
+            assertTrue(compiler.listTextBody("x").let { it.contains("a list 3 deep") && it.contains("a map 3 deep") }, "${compiler::class.simpleName}")
             // A text past 4,000 bytes among the items, which Oracle reads as null, fails by name there, as it would be written as nothing.
             val long = compiler.compile("MATCH (n) RETURN toString([n.name, 1])").sql.contains("that holds a text past 4,000 bytes is not compiled to SQL on Oracle yet")
             assertEquals(compiler is OracleCypherCompiler, long, "${compiler::class.simpleName}")
-            // Each list form, refused or taken as Neo4j 2026.10.1's Cypher 25 refuses or takes it when it plans the statement
-            // (liberation-data/drivine-cypher-spec#296): a list it types as narrower than List<Any> is refused, and one of any items is
-            // compiled, with its text where the compiler works it out when compiling.
+            // Each list form, of one kind or of any items, as Neo4j 2026.10.1 refused or took it when it planned the statement
+            // (liberation-data/drivine-cypher-spec#296): Neo4j 2026.11 takes each (#899), and so does the compiler, with its text
+            // where it works it out when compiling.
             TO_STRING_LISTS.forEach { form ->
                 val label = "${compiler::class.simpleName}: ${form.cypher}"
-                if (form.refused) {
-                    val refused = assertThrows<CompilerException>(label) { compiler.compile(form.cypher, form.parameters) }.message!!
-                    assertEquals("toString() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j.", refused, label)
-                } else {
-                    val sql = compiler.compile(form.cypher, form.parameters).sql
-                    form.text?.let { assertTrue(sql.contains(it), "$label: $sql") }
-                }
+                val compiled = assertDoesNotThrow(label) { compiler.compile(form.cypher, form.parameters).sql }
+                form.text?.let { assertTrue(compiled.contains(it), "$label: $compiled") }
             }
             // A value whose kind the statement leaves open is compiled as before, as Neo4j plans it.
             compiler.compile("MATCH (n) RETURN toString(n.x)")
@@ -1010,36 +1006,39 @@ class CompilerRefusalTest {
         }
     }
 
-    /** A list given to `toString()`, [refused] or not, with the [text] the compiler works out when compiling, where it does. */
-    private data class ToStringList(val cypher: String, val refused: Boolean, val text: String? = null, val parameters: Map<String, Any?> = emptyMap())
+    /**
+     * A list given to `toString()`, one Neo4j 2026.10.1 typed as [oneKind], narrower than `List<Any>`, and refused, or not, with the
+     * [text] the compiler works out when compiling, where it does.
+     */
+    private data class ToStringList(val cypher: String, val oneKind: Boolean, val text: String? = null, val parameters: Map<String, Any?> = emptyMap())
 
     private companion object {
-        private fun refused(cypher: String) = ToStringList(cypher, true)
+        private fun oneKind(cypher: String, text: String? = null) = ToStringList(cypher, true, text)
         private fun taken(cypher: String, text: String? = null, parameters: Map<String, Any?> = emptyMap()) = ToStringList(cypher, false, text, parameters)
 
         /**
          * The list forms of Neo4j 2026.10.1's three captures (liberation-data/drivine-cypher-spec#296), and others the compiler types
-         * as it does ([org.drivine.cypher.sql.SqlCypherCompiler]'s `listItems`): a list Neo4j types as narrower than List<Any> is refused, one of any items taken. A function that gives a list
-         * needs only a row here.
+         * as it does ([org.drivine.cypher.sql.SqlCypherCompiler]'s `listItems`): a list Neo4j 2026.10.1 typed as narrower than List<Any>
+         * it refused, and one of any items it took; Neo4j 2026.11 takes both (#899). A function that gives a list needs only a row here.
          */
         val TO_STRING_LISTS = listOf(
             // Written of items of one kind: integers and floats are numbers alike, and a list of lists or of maps is of one kind.
-            refused("RETURN toString([1, 2])"), refused("RETURN toString([1, 2.5])"), refused("RETURN toString(['a', 'b'])"),
-            refused("RETURN toString([1.0E20, 0.001])"), refused("RETURN toString([date('2024-01-02')])"),
-            refused("RETURN toString([[1], ['a']])"), refused("RETURN toString([[1], [2]])"), refused("RETURN toString([{a: 1}, {b: 2}])"),
+            oneKind("RETURN toString([1, 2])", "[1, 2]"), oneKind("RETURN toString([1, 2.5])"), oneKind("RETURN toString(['a', 'b'])"),
+            oneKind("RETURN toString([1.0E20, 0.001])"), oneKind("RETURN toString([date('2024-01-02')])"),
+            oneKind("RETURN toString([[1], ['a']])"), oneKind("RETURN toString([[1], [2]])"), oneKind("RETURN toString([{a: 1}, {b: 2}])"),
             // collect() of a property, a node or a value of one kind, bound by a WITH or not, DISTINCT or not.
-            refused("MATCH (p:Person) WITH p ORDER BY p.name RETURN toString(collect(p.born))"),
-            refused("MATCH (p:Person) WITH collect(p.born) AS c RETURN toString(c)"),
-            refused("MATCH (p:Person) WITH collect(p.name) AS c RETURN toString(c)"),
-            refused("MATCH (p:Person) RETURN toString(collect(DISTINCT p.born))"),
-            refused("MATCH (p:Person) RETURN toString(collect(p))"),
-            refused("UNWIND [1964, 1967] AS b WITH collect(b) AS c RETURN toString(c)"), refused("UNWIND [1, 2] AS b RETURN toString(collect(b))"),
+            oneKind("MATCH (p:Person) WITH p ORDER BY p.name RETURN toString(collect(p.born))"),
+            oneKind("MATCH (p:Person) WITH collect(p.born) AS c RETURN toString(c)"),
+            oneKind("MATCH (p:Person) WITH collect(p.name) AS c RETURN toString(c)"),
+            oneKind("MATCH (p:Person) RETURN toString(collect(DISTINCT p.born))"),
+            oneKind("MATCH (p:Person) RETURN toString(collect(p))"),
+            oneKind("UNWIND [1964, 1967] AS b WITH collect(b) AS c RETURN toString(c)"), oneKind("UNWIND [1, 2] AS b RETURN toString(collect(b))"),
             // A function that gives a list of one kind, and a comprehension.
-            refused("MATCH (p:Person {name: 'Keanu'}) RETURN toString(keys(p))"), refused("MATCH (p:Person {name: 'Keanu'}) RETURN toString(labels(p))"),
-            refused("RETURN toString(range(1, 3))"), refused("RETURN toString(split('a,b', ','))"), refused("RETURN toString([x IN [1, 2] | x])"),
+            oneKind("MATCH (p:Person {name: 'Keanu'}) RETURN toString(keys(p))"), oneKind("MATCH (p:Person {name: 'Keanu'}) RETURN toString(labels(p))"),
+            oneKind("RETURN toString(range(1, 3))"), oneKind("RETURN toString(split('a,b', ','))"), oneKind("RETURN toString([x IN [1, 2] | x])"),
             // Bound by a WITH or unwound, held in a write's rows past it.
-            refused("WITH [1, 2] AS l RETURN toString(l)"), refused("UNWIND [[1], [2]] AS x RETURN toString(x)"),
-            refused("WITH [1, 2] AS l CREATE (n) RETURN toString(l)"),
+            oneKind("WITH [1, 2] AS l RETURN toString(l)"), oneKind("UNWIND [[1], [2]] AS x RETURN toString(x)"),
+            oneKind("WITH [1, 2] AS l CREATE (n) RETURN toString(l)"),
             // Of items of many kinds, empty, or with a null, a property or a parameter among them, which is of any kind.
             taken("RETURN toString([1, 'a'])", "[1, a]"), taken("RETURN toString([])", "[]"),
             taken("RETURN toString([null, null])", "[null, null]"), taken("RETURN toString([1, null])", "[1, null]"),
@@ -1063,58 +1062,56 @@ class CompilerRefusalTest {
             // Two lists of one kind compared are a truth value, no list: only + of them is a list (listItems).
             taken("RETURN toString([1, 2] = [1, 2])"),
             taken("RETURN toString([true, 1])", "[true, 1]"), taken("RETURN toString([[1], 1])", "[[1], 1]"), taken("RETURN toString([{a: 1}, 1])", "[{a: 1}, 1]"),
-            // A UNION each of whose queries makes it a list of one kind, of one kind or of two, as Neo4j 2026.10.1 refuses it.
-            refused("CALL { RETURN [1, 2] AS l UNION RETURN [1.5] AS l } RETURN toString(l)"),
-            refused("CALL { RETURN [1, 2] AS l UNION RETURN ['a'] AS l } RETURN toString(l)"),
+            // A UNION each of whose queries makes it a list of one kind, of one kind or of two, as Neo4j 2026.10.1 refused it.
+            oneKind("CALL { RETURN [1, 2] AS l UNION RETURN [1.5] AS l } RETURN toString(l)"),
+            oneKind("CALL { RETURN [1, 2] AS l UNION RETURN ['a'] AS l } RETURN toString(l)"),
             // Maps, nodes and relationships are of one kind; nodes(), relationships(), a variable-length relationship and a
             // pattern comprehension are lists of one kind, as collect() is.
-            refused("MATCH (p:Person)-[r:KNOWS]->() RETURN toString([p, r])"), refused("MATCH (p:Person) RETURN toString([p, {a: 1}])"),
-            refused("MATCH (p:Person) RETURN toString([p {}, p {.name}])"),
-            refused("MATCH path = (:Person)-[:KNOWS]->() RETURN toString(nodes(path))"),
-            refused("MATCH path = (:Person)-[:KNOWS]->() RETURN toString(relationships(path))"),
-            refused("MATCH (:Person)-[r:KNOWS*]->() RETURN toString(r)"),
+            oneKind("MATCH (p:Person)-[r:KNOWS]->() RETURN toString([p, r])"), oneKind("MATCH (p:Person) RETURN toString([p, {a: 1}])"),
+            oneKind("MATCH (p:Person) RETURN toString([p {}, p {.name}])"),
+            oneKind("MATCH path = (:Person)-[:KNOWS]->() RETURN toString(nodes(path))"),
+            oneKind("MATCH path = (:Person)-[:KNOWS]->() RETURN toString(relationships(path))"),
+            oneKind("MATCH (:Person)-[r:KNOWS*]->() RETURN toString(r)"),
             // Not captured: tail() of such a variable keeps its kind, read off the variable bound to them (listItems).
-            refused("MATCH (:Person)-[r:KNOWS*]->() RETURN toString(tail(r))"),
+            oneKind("MATCH (:Person)-[r:KNOWS*]->() RETURN toString(tail(r))"),
             // As captured, past a WITH that limits the rows.
-            refused("MATCH (p:Person {name: 'Keanu'})-[r]->(m) WITH p, r LIMIT 1 RETURN toString([p, r])"),
-            refused("MATCH path = (p:Person)-[:ACTED_IN]->() WITH path LIMIT 1 RETURN toString(nodes(path))"),
-            refused("MATCH path = (p:Person)-[:ACTED_IN]->() WITH path LIMIT 1 RETURN toString(relationships(path))"),
-            refused("MATCH (p:Person)-[r*1..2]->() WITH r LIMIT 1 RETURN toString(r)"),
-            refused("MATCH (p:Person) RETURN toString([(p)-[:ACTED_IN]->(m) | m.title])"),
-            refused("MATCH (p:Person) RETURN toString(collect([p.born, 'x']))"),
+            oneKind("MATCH (p:Person {name: 'Keanu'})-[r]->(m) WITH p, r LIMIT 1 RETURN toString([p, r])"),
+            oneKind("MATCH path = (p:Person)-[:ACTED_IN]->() WITH path LIMIT 1 RETURN toString(nodes(path))"),
+            oneKind("MATCH path = (p:Person)-[:ACTED_IN]->() WITH path LIMIT 1 RETURN toString(relationships(path))"),
+            oneKind("MATCH (p:Person)-[r*1..2]->() WITH r LIMIT 1 RETURN toString(r)"),
+            oneKind("MATCH (p:Person) RETURN toString([(p)-[:ACTED_IN]->(m) | m.title])"),
+            oneKind("MATCH (p:Person) RETURN toString(collect([p.born, 'x']))"),
             // A list of lists of one kind, one a WITH binds, a CASE of texts among texts, floats alone, a comprehension of numbers.
-            refused("MATCH (p:Person) RETURN toString([keys(p), keys(p)])"), refused("MATCH (p:Person) WITH keys(p) AS k RETURN toString(k)"),
-            refused("MATCH (p:Person) RETURN toString([CASE WHEN p.born > 1960 THEN 'a' ELSE 'b' END, 'c'])"),
-            refused("RETURN toString([1.5, 2.5])"), refused("RETURN toString([x IN [1, 2] | x + 1])"),
+            oneKind("MATCH (p:Person) RETURN toString([keys(p), keys(p)])"), oneKind("MATCH (p:Person) WITH keys(p) AS k RETURN toString(k)"),
+            oneKind("MATCH (p:Person) RETURN toString([CASE WHEN p.born > 1960 THEN 'a' ELSE 'b' END, 'c'])"),
+            oneKind("RETURN toString([1.5, 2.5])"), oneKind("RETURN toString([x IN [1, 2] | x + 1])"),
             // Truth values alone are of one kind too (itemOf).
-            refused("RETURN toString([true, false])"),
+            oneKind("RETURN toString([true, false])"),
             // A comprehension with a WHERE and no projection keeps its list's kind, as one with its variable as the projection does.
-            refused("RETURN toString([x IN [1, 2] WHERE x > 1])"),
+            oneKind("RETURN toString([x IN [1, 2] WHERE x > 1])"),
             // One with its variable as the projection keeps the kind of a list a function gives, which its items' own kind can't name.
-            refused("RETURN toString([x IN range(1, 3) | x])"),
+            oneKind("RETURN toString([x IN range(1, 3) | x])"),
             // tail(), a slice and reverse() keep their list's kind, and two lists of one kind joined by + or given to coalesce() are of it.
-            refused("RETURN toString(tail([1, 2]))"), refused("RETURN toString([1, 2][0..1])"), refused("RETURN toString(reverse([1, 2]))"),
-            refused("RETURN toString([1] + [2])"), refused("RETURN toString(coalesce([1, 2], [3]))"),
+            oneKind("RETURN toString(tail([1, 2]))"), oneKind("RETURN toString([1, 2][0..1])"), oneKind("RETURN toString(reverse([1, 2]))"),
+            oneKind("RETURN toString([1] + [2])"), oneKind("RETURN toString(coalesce([1, 2], [3]))"),
             // head(), last() and an item [i] of a list of lists of one kind are a list of it, and so is a CASE each of whose values,
             // its ELSE too, is a list of one kind.
-            refused("RETURN toString(head([[1], [2]]))"), refused("RETURN toString(last([[1], [2]]))"), refused("RETURN toString([[1], [2]][0])"),
+            oneKind("RETURN toString(head([[1], [2]]))"), oneKind("RETURN toString(last([[1], [2]]))"), oneKind("RETURN toString([[1], [2]][0])"),
             // Not captured: so is one of tail(), reverse() or a slice of such a list, which keep its kind (innerItems).
-            refused("RETURN toString(tail([[1], [2]])[0])"), refused("RETURN toString(head(reverse([[1], [2]])))"),
-            refused("RETURN toString([[1], [2]][0..2][0])"),
-            refused("RETURN toString(CASE WHEN true THEN [1, 2] ELSE [3] END)"),
+            oneKind("RETURN toString(tail([[1], [2]])[0])"), oneKind("RETURN toString(head(reverse([[1], [2]])))"),
+            oneKind("RETURN toString([[1], [2]][0..2][0])"),
+            oneKind("RETURN toString(CASE WHEN true THEN [1, 2] ELSE [3] END)"),
             // A CASE one of whose values is a list of any items, or with no ELSE, which may be null, and coalesce() with a null.
             taken("RETURN toString(CASE WHEN true THEN [1, 2] ELSE [1, 'a'] END)"), taken("RETURN toString(CASE WHEN true THEN [1, 2] END)"),
             taken("RETURN toString(coalesce(null, [1, 2]))"),
-            // Not captured: Neo4j probably takes these, as it takes [1, null]. The compiler refuses them, as listItems trusts the
-            // kind of the value compiled, temporal values of one kind (Json.items) or nodes (Entities), before it reads the null item.
-            refused("RETURN toString([date('2024-01-02'), null])"), refused("MATCH (n) RETURN toString([n, null])"),
-            refused("MATCH (n) WITH [n, null] AS l RETURN toString(l)"),
-            // Not captured: Neo4j probably takes collect() of a value of any kind, a parameter or an item unwound from a list of
-            // items of many kinds, as it takes [x IN \$l | x]. The compiler refuses collect() of any value it leaves open (Items.ONE).
-            ToStringList("RETURN toString(collect(\$p))", refused = true, parameters = mapOf("p" to 1)), refused("UNWIND [1, 'a'] AS x RETURN toString(collect(x))"),
-            // Not captured: Neo4j probably takes collect() of two properties joined by +, as it takes [1] + ['a']. The compiler
-            // refuses it, as it takes Items.ONE of each to be the same kind.
-            refused("MATCH (p:Person) RETURN toString(collect(p.born) + collect(p.name))"),
+            // Not captured on 2026.10.1, where listItems typed them by the kind of the value compiled, temporal values of one kind
+            // (Json.items) or nodes (Entities), before it read the null item.
+            oneKind("RETURN toString([date('2024-01-02'), null])"), oneKind("MATCH (n) RETURN toString([n, null])"),
+            oneKind("MATCH (n) WITH [n, null] AS l RETURN toString(l)"),
+            // collect() of a value of any kind, a parameter or an item unwound from a list of items of many kinds (Items.ONE).
+            ToStringList("RETURN toString(collect(\$p))", oneKind = true, parameters = mapOf("p" to 1)), oneKind("UNWIND [1, 'a'] AS x RETURN toString(collect(x))"),
+            // collect() of two properties joined by +, Items.ONE of each the same kind.
+            oneKind("MATCH (p:Person) RETURN toString(collect(p.born) + collect(p.name))"),
         )
     }
 

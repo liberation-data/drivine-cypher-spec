@@ -75,8 +75,9 @@ sealed interface Value {
         /**
          * Where Neo4j types it as a list narrower than `List<Any>`, the one kind ([Items]) of its items: a list written of them, a
          * list a function such as `keys()` or `range()` gives, a list comprehension of items of one kind, `collect()` of a property, a node or a value of one kind, or a variable a `WITH`
-         * binds to one. Neo4j refuses `toString()` of such a list when it plans the statement, and so does the compiler
-         * (drivine4j#420, liberation-data/drivine-cypher-spec#296). Null where an item's kind is left open, as a property's, or two differ.
+         * binds to one. Neo4j 2026.10 refused `toString()` of such a list when it planned the statement, as the compiler did
+         * (liberation-data/drivine-cypher-spec#296), until Neo4j 2026.11 gave its text (#899); what a store may sort and keep of a
+         * list still reads it. Null where an item's kind is left open, as a property's, or two differ.
          */
         val itemsKnown: Items? = null,
         /**
@@ -175,6 +176,14 @@ sealed interface Value {
          * `DELETE` of which takes an expression, where it isn't read (`holdsIdentities`).
          */
         val entityShape: String? = null,
+        /**
+         * Whether it may hold a node or a relationship whose [identity] it doesn't carry: a variable a statement that writes binds,
+         * where its rows keep no identity of what a value holds (no `DELETE` of an expression reads one), and an item an `UNWIND`
+         * binds of a list that holds one. Held as its properties,
+         * such a node is a map to the SQL, so `toString()` of it, which writes a node by its labels, refuses it by name
+         * (liberation-data/drivine-cypher-spec#899).
+         */
+        val entitiesHeld: Boolean = false,
     ) : Value
 
     /**
@@ -203,8 +212,8 @@ sealed interface Value {
 
     /**
      * The kind Neo4j types every item of a list as, where it types the list narrower than `List<Any>` (see [Json.itemsKnown]): an
-     * integer and a float are both numbers, as `[1, 2.5]` is refused as `[1, 2]` is; a map, a node and a relationship are all
-     * [MAP], as `[n, r]` and `[n, {a: 1}]` are refused as `[{a: 1}, {b: 2}]` is; [TEMPORAL] is of temporal values of one kind, as
+     * integer and a float are both numbers, as Neo4j 2026.10 refused `toString([1, 2.5])` as it refused `toString([1, 2])`; a map, a
+     * node and a relationship are all [MAP], as `[n, r]` and `[n, {a: 1}]` were refused as `[{a: 1}, {b: 2}]` was; [TEMPORAL] is of temporal values of one kind, as
      * `[date(…)]`, known from the value compiled ([Json.items]); and [ONE] is of a kind it doesn't name here, as
      * `collect()` of a property or a pattern comprehension, which Neo4j types as a list of one kind or another, never of any, or
      * a `UNION`'s column whose queries give lists of two kinds ([SqlCypherCompiler]'s `unionItems`).

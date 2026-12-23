@@ -1611,6 +1611,18 @@ abstract class SqlCypherCompiler(
     /** [temporalElements] of the JSON list [json] where its items are [temporal] values or lists of them, else [elements]. */
     protected fun elements(json: String, alias: String, temporal: Boolean) = if (temporal) temporalElements(json, alias) else elements(json, alias)
 
+    /**
+     * The entries of the JSON map [json] as rows named [alias], whose key, as the map holds it ([escapedKey]), is [entryKey] and
+     * whose value [entryValue]: what `toString()` of a map read as the statement runs writes (liberation-data/drivine-cypher-spec#301).
+     */
+    protected abstract fun mapEntries(json: String, alias: String): String
+
+    /** The key, a SQL text as the map holds it, of the row named [alias] that [mapEntries] gives. */
+    protected open fun entryKey(alias: String) = "$alias.key"
+
+    /** The value, as JSON, of the row named [alias] that [mapEntries] gives. */
+    protected open fun entryValue(alias: String) = "$alias.value"
+
     /** The item, as JSON, of the row named [alias] that [elements] gives. */
     protected open fun item(alias: String) = "$alias.item"
 
@@ -4091,6 +4103,8 @@ abstract class SqlCypherCompiler(
                     known = itemsKind(unwind.list, select.scope),
                     itemsKnown = innerItems(unwind.list, select.scope),
                     planned = itemsPlannedAsAny(unwind.list, select.scope),
+                    // An item keeps no identity of a node or a relationship it may hold (see [Value.Json.entitiesHeld]).
+                    entitiesHeld = (list as? Value.Json)?.let { it.identity != null || it.entitiesHeld } == true,
                 ),
             )
             select.order += itemNo(name) to false
@@ -5120,6 +5134,8 @@ abstract class SqlCypherCompiler(
                             identity = values[variable]?.identity?.takeIf { holdsIdentities && !written }
                                 ?.let { comparable(Value.Json(propertyOf(row, identityKey(variable)), ordered = true)) },
                             entityShape = values[variable]?.entityShape?.takeIf { !written },
+                            // What it holds is a node or a relationship the row keeps no identity of: see [Value.Json.entitiesHeld].
+                            entitiesHeld = values[variable]?.let { it.entitiesHeld || it.identity != null && (written || !holdsIdentities) } == true,
                         ),
                     )
                     // A list or a path that is null is held as JSON's null, and read as SQL's.
@@ -6310,6 +6326,8 @@ abstract class SqlCypherCompiler(
                         ?: value.copy(planned = plannedAsAny(item.expression, select.scope), itemsPlanned = itemsPlannedAsAny(item.expression, select.scope)))
                         // Built of nodes and relationships alone as what it is bound to is, for a DELETE of what it holds ([deleteValues]).
                         .let { it.copy(entityShape = if (holdsIdentities) entityShape(item.expression, select.scope) else null) }
+                        // Made of a value that may hold a node or a relationship it keeps no identity of, it may too ([Value.Json.entitiesHeld]).
+                        .let { if (it.entitiesHeld || !heldEntitiesRead(item.expression, select.scope)) it else it.copy(entitiesHeld = true) }
                 }
             } } }
             val aggregating = groupsRows(projection, items)
@@ -9200,9 +9218,10 @@ abstract class SqlCypherCompiler(
 
         /**
          * Neo4j's static type of [list] where it is `List<one kind>`, narrower than `List<Any>`, as it infers it when it plans the
-         * statement: the one kind ([Value.Items]) of its items. Neo4j refuses `toString()` of such a list, and so does the compiler
-         * (liberation-data/drivine-cypher-spec#296); every form that makes a list is typed here, and what it gives is carried as
-         * [Value.Json.itemsKnown]. Each form, as it is typed:
+         * statement: the one kind ([Value.Items]) of its items. Neo4j 2026.10 refused `toString()` of such a list, and so did the
+         * compiler (liberation-data/drivine-cypher-spec#296), until Neo4j 2026.11 gave its text (#899); what a store may sort and
+         * keep of a list still reads it, and `toString()` tells a list by it. Every form that makes a list is typed here, and what it
+         * gives is carried as [Value.Json.itemsKnown]. Each form, as it is typed:
          *
          * - a list written: the kind its items share ([itemOf]), integers and floats both numbers, maps, nodes and relationships all
          *   maps; none where an item is null or of a kind left open, two differ, or it is empty, unless [compiled] gives one (below);
@@ -9260,8 +9279,8 @@ abstract class SqlCypherCompiler(
 
         /**
          * Of [list], a list whose every item is a list of one kind ([listItems]), that kind: the kind of the list `head()`, `last()`
-         * or an item `[i]` of it gives, and an `UNWIND` of it binds, as Neo4j 2026.10.1 refuses `toString(head([[1], [2]]))` and
-         * `UNWIND [[1], [2]] AS x RETURN toString(x)` (liberation-data/drivine-cypher-spec#296).
+         * or an item `[i]` of it gives, and an `UNWIND` of it binds, as Neo4j 2026.10.1 typed `head([[1], [2]])` and `x` of
+         * `UNWIND [[1], [2]] AS x` (liberation-data/drivine-cypher-spec#296).
          * Known of a list written, and of `tail()`, `reverse()` or a slice of one; null of anything else.
          */
         private fun innerItems(list: Expression, scope: Map<String, Value>): Value.Items? = when (list) {
@@ -9274,7 +9293,7 @@ abstract class SqlCypherCompiler(
         /**
          * The kind of the items of a `UNION`'s column whose queries give it lists of the kinds [kinds] ([Value.Json.itemsKnown]): a
          * list Neo4j types as narrower than `List<Any>` where every query's is, of one kind or of [Value.Items.ONE] where they differ,
-         * as Neo4j 2026.10.1 refuses `toString()` of one of `[1, 2]` and `['a']` (liberation-data/drivine-cypher-spec#296). Null
+         * as Neo4j 2026.10.1 typed one of `[1, 2]` and `['a']` (liberation-data/drivine-cypher-spec#296). Null
          * where any query's is of any items. Each query's is [listItems]'s; [listItems] reads the column's as a variable's.
          */
         private fun unionItems(kinds: List<Value.Items?>): Value.Items? =
@@ -12933,6 +12952,9 @@ abstract class SqlCypherCompiler(
                     val written = function.arguments.singleOrNull()
                     val maps = name == "tostring" && written != null && openKind(one()) && mayHoldList(written, scope)
                     val open = maps || name == "tostring" && written != null && openKind(one()) && !noList(written, scope) && passesValue(written)
+                    // Of a value that holds a node or a relationship by its identity, each is written from that (liberation-data/drivine-cypher-spec#899).
+                    val identity = (one() as? Value.Json)?.identity?.takeIf { open }
+                    if (open) refuseHeldEntities(written!!, one(), scope)
                     // Of a kind the statement knows, a value that is no text, or null written: its conversion needs no reader of a text.
                     // A parameter's value carried by a `WITH` is of the kind it was given ([Value.Json.given]).
                     val mayBeText = written == null || !(written is Expression.Literal && written.value == null) &&
@@ -12942,7 +12964,8 @@ abstract class SqlCypherCompiler(
                     val made = shared(argument) { (x) ->
                         val worked = rangedIn(function) { absRangedIf(ranged) { if (readsTag) "CASE WHEN ${tagKind(x)} IS NOT NULL THEN ${scalar(tagText(x))} ELSE ${function(name, x, mayBeText)!!} END" else function(name, x, mayBeText)!! } }
                         when {
-                            maps -> textOfOpen(x, worked)
+                            maps -> textOfOpen(x, worked, identity)
+                            open && identity != null -> "CASE WHEN ${isArray(x)} THEN ${scalar(listText(identity, 1, entities = true))} ELSE $worked END"
                             open -> "CASE WHEN ${isArray(x)} THEN ${scalar(listTextOf(x))} ELSE $worked END"
                             else -> worked
                         }
@@ -13002,40 +13025,55 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * `toString` of [value], the argument of [function], where the statement makes it a list or writes it as a map: its text as
-         * Neo4j's Cypher 25 writes it, where its Cypher 5 refuses it, and so did this (drivine4j#420); a list it types as narrower
-         * than `List<Any>`, of items of one kind, written, `[1, 2]`, `[1, 2.5]` or `[date(…)]`, given by a function such as `keys()`, a
-         * comprehension of items of one kind or `collect()` of a property, a node or a value of one kind, or bound by a `WITH` ([listItems], [Value.Json.itemsKnown]), or a list of nodes or
-         * relationships, it refuses still, and so does this (liberation-data/drivine-cypher-spec#296). Each item is written as `toString` writes it, a text without quotes, null as `null`, a list or a
-         * map within as one is, the items after `, ` and each entry `key: value`, in the order of the keys ([CODE_POINT_ORDER]), as
-         * Neo4j orders them: `[1, a]`, `{a: 2, b: x}` of `{b: 'x', a: 2}`. Of a
-         * list that is null, null. What the text of is not known here is refused by name: a list or a map that holds a temporal
-         * value, a map whose keys the statement doesn't write ([textOf]), or a map read as the statement runs, a node or a
-         * relationship among items of other kinds too, which fails as it is read ([itemText]). A list given as a parameter ([givenKind]) is written item by item as it runs,
-         * as Neo4j plans a parameter of any kind, and a map given as one is refused by name: both gave the store's JSON text. Null
-         * where [value] is no list or map the statement makes or is given: compiled as before.
+         * `toString` of [value], the argument of [function], where the statement makes it a list or a map: its text as Neo4j's
+         * Cypher 25 writes it, where its Cypher 5 refuses it (drivine4j#420), of a list of any items, as Neo4j 2026.11 gives a list
+         * it types narrower than `List<Any>` too, `[1, 2]`, `collect()` of a property or `keys()`, which Neo4j 2026.10 refused, and
+         * this did (liberation-data/drivine-cypher-spec#296, #899). Each item is written as `toString` writes it, a text without
+         * quotes, null as `null`, a temporal value as its text, a list or a map within as one is, the items after `, ` and each
+         * entry `key: value`, in the order of the keys ([CODE_POINT_ORDER]), as Neo4j orders them: `[1, a]`, `{a: 2, b: x}` of
+         * `{b: 'x', a: 2}`; a node as its labels in that order, `(:CyTest:Person)`, and a relationship as its type, `[:KNOWS]`
+         * ([entitiesText], and [itemText] over a value's [Value.Json.identity]). A map whose keys the statement doesn't write, one
+         * a `WITH` binds or a parameter gives, or `n {.*}`, is written entry by entry as it runs ([mapText], #301). Of a list
+         * that is null, null. What the text of is not known here is refused by name: a value that holds a node or a relationship
+         * whose identity the row doesn't keep ([Value.Json.entitiesHeld]). Null where [value] is no list or map the statement
+         * makes or is given: compiled as before.
          */
         private fun textOfList(function: Expression.Function, value: Value, scope: Map<String, Value>): Value.Json? {
             val written = function.arguments.single()
-            // Neo4j's Cypher 25 refuses a list it types as narrower than List<Any>, as [1, 2], collect(…) or keys(n), and takes one of many, as [1, 'a'].
-            if (listItems(written, scope, value) != null) {
-                throw CompilerException("${function.name}() takes a number, a text, a truth value, a temporal value, a map or a list of any items, not a list whose items are all of one kind, as in Neo4j.")
-            }
+            if (value is Value.Entities) return Value.Json(scalar(entitiesText(value)), text = true)
             val map = written is Expression.MapLiteral || written is Expression.MapProjection
             val given = givenKind(written, scope)
-            if (!isList(value) && !map && given != Value.Known.LIST) {
-                if ((value as? Value.Json)?.known == Value.Known.MAP || given == Value.Known.MAP) unsupported("toString() of a map the statement doesn't write in its argument")
-                return null
-            }
-            if (hasTemporals(value)) unsupported("toString() of a list or a map that holds a temporal value")
+            val json = value as? Value.Json ?: return null
+            val list = isList(value) || given == Value.Known.LIST || listItems(written, scope, value) != null
+            if (!list && !map && json.known != Value.Known.MAP && given != Value.Known.MAP) return null
+            refuseHeldEntities(written, json, scope)
+            json.identity?.let { identity -> return Value.Json(scalar(shared(identity) { (x) -> "CASE WHEN ${typeOf(x)} IN ('array', 'object') THEN ${heldText(x, entities = true)} END" }), text = true) }
             constantText(written)?.let { return Value.Json(literalJson(it), text = true) }
             return Value.Json(scalar(shared(comparable(json(value))) { (x) -> "CASE WHEN ${typeOf(x)} IN ('array', 'object') THEN ${textOf(written, x, scope)} END" }), text = true)
         }
 
         /**
+         * Refuses `toString()` of [written], compiled as [value], where it holds a node or a relationship whose identity the row
+         * doesn't keep ([Value.Json.entitiesHeld]), itself or through a variable it reads: held as its properties, such a node
+         * would be written as a map.
+         */
+        private fun refuseHeldEntities(written: Expression, value: Value?, scope: Map<String, Value>) {
+            if ((value as? Value.Json)?.entitiesHeld == true || heldEntitiesRead(written, scope)) {
+                unsupported("toString() of a list or a map that may hold a node or a relationship it keeps no identity of")
+            }
+        }
+
+        /** Whether [written] reads a variable that may hold a node or a relationship it keeps no identity of ([Value.Json.entitiesHeld]). */
+        private fun heldEntitiesRead(written: Expression, scope: Map<String, Value>) = variablesIn(written).any { (scope[it] as? Value.Json)?.entitiesHeld == true }
+
+        /** The text of the JSON list or map [x], not null, read as the statement runs: [listText] or [mapText], with [entities] as they take it. */
+        private fun heldText(x: String, entities: Boolean): String =
+            "CASE WHEN ${isArray(x)} THEN ${if (entities) listText(x, 1, entities = true) else listTextOf(x)} ELSE ${mapText(x, 1, entities)} END"
+
+        /**
          * The text, as [textOfList] writes it, of the JSON list or map [json], not null, that [written] gives: of a list or a map the
-         * statement writes, item by item, or entry by entry in the order of their keys, as [writtenText] writes each; of any other list,
-         * item by item as it runs, as [itemText] writes each.
+         * statement writes, item by item, or entry by entry in the order of their keys, as [writtenText] writes each; of any other list
+         * or map, item by item, or entry by entry, as it runs ([heldText]).
          */
         private fun textOf(written: Expression, json: String, scope: Map<String, Value>): String = constantText(written)?.let(::literal) ?: when (written) {
             is Expression.ListLiteral -> shared(json) { (x) ->
@@ -13043,18 +13081,38 @@ abstract class SqlCypherCompiler(
                     .joinToString(" || ', ' || ", prefix = "'[' || ", postfix = " || ']'")
             }
             is Expression.MapLiteral -> entriesText(written.entries, json, scope)
-            is Expression.MapProjection -> entriesText(
+            // Every property's key is known only as it runs.
+            is Expression.MapProjection -> if (Expression.MapProjection.Element.All in written.elements) allText(written, json, scope) else entriesText(
                 written.elements.map { element ->
                     when (element) {
                         is Expression.MapProjection.Element.Selected -> element.key to null
                         is Expression.MapProjection.Element.Entry -> element.key to element.value
                         is Expression.MapProjection.Element.Variable -> element.name to Expression.Variable(element.name)
-                        Expression.MapProjection.Element.All -> unsupported("toString() of a map projection of every property, as n {.*}")
+                        Expression.MapProjection.Element.All -> error("written above")
                     }
                 },
                 json, scope,
             )
-            else -> listTextOf(json)
+            else -> shared(json) { (x) -> heldText(x, entities = false) }
+        }
+
+        /**
+         * The text of the JSON map [json], not null, of the map projection [written] of every property, `n {.*}`, entry by entry as it
+         * runs ([mapText]), as its keys are known only then. Where an entry beside them reads a node, a relationship or a value that
+         * holds one, it is refused by name: such a projection keeps no identity of it, so it would be written as its properties.
+         */
+        private fun allText(written: Expression.MapProjection, json: String, scope: Map<String, Value>): String {
+            val beside = written.elements.flatMap { element ->
+                when (element) {
+                    is Expression.MapProjection.Element.Entry -> variablesIn(element.value)
+                    is Expression.MapProjection.Element.Variable -> setOf(element.name)
+                    else -> emptySet()
+                }
+            }
+            if (beside.any { scope[it].let { v -> v is Value.Node || v is Value.Relationship || v is Value.Entities || v is Value.Path || (v as? Value.Json)?.let { j -> j.identity != null || j.entitiesHeld } == true } }) {
+                unsupported("toString() of a map projection of every property beside a node or a relationship")
+            }
+            return mapText(json, 1)
         }
 
         /**
@@ -13063,7 +13121,9 @@ abstract class SqlCypherCompiler(
          */
         private fun entriesText(entries: List<Pair<String, Expression?>>, json: String, scope: Map<String, Value>): String =
             if (entries.isEmpty()) literal("{}") else shared(json) { (x) ->
-                entries.sortedWith(compareBy(CODE_POINT_ORDER) { it.first }).joinToString(" || ', ' || ", prefix = "'{' || ", postfix = " || '}'") { (key, item) -> "${literal("$key: ")} || ${writtenText(item, propertyOf(x, key), scope)}" }
+                // Each key as the user wrote it, not as the map holds it ([unescapedKey]).
+                entries.sortedWith(compareBy(CODE_POINT_ORDER) { ValueLayout.unescape(it.first) })
+                    .joinToString(" || ', ' || ", prefix = "'{' || ", postfix = " || '}'") { (key, item) -> "${literal("${ValueLayout.unescape(key)}: ")} || ${writtenText(item, propertyOf(x, key), scope)}" }
             }
 
         /**
@@ -13141,14 +13201,27 @@ abstract class SqlCypherCompiler(
         /**
          * `toString` of the JSON [x], bound once, of a kind the statement leaves open ([openKind]), whose text is [worked] where
          * it is no list or map: a list as Neo4j writes one, by the store's function ([listTextOf]), where it gave the store's JSON
-         * text; a map, but for a temporal value's tag, a failure by name, as its keys aren't known here
-         * (liberation-data/drivine-cypher-spec#297, #301 for the map's text). [x] is the one value [worked] reads, so a value an
-         * item's name stands for is written once (#338's multiplier). The failure reads [x] as it runs, so a store that works out a
-         * constant as it plans the statement, Postgres's cast of a failure's text, doesn't raise it where the value is no map.
+         * text (liberation-data/drivine-cypher-spec#297); a map, but for a temporal value's tag, entry by entry as it runs
+         * ([mapText], #301). Where the value holds a node or a relationship by its [identity], each is written from that, by its
+         * labels or its type, as [itemText] writes one; a node or a relationship itself fails by name, as Neo4j's text of one
+         * isn't known here. [x] is the one value [worked] reads, so a value an item's name stands for is written once (#338's
+         * multiplier). The failure reads [x] as it runs, so a store that works out a constant as it plans the statement,
+         * Postgres's cast of a failure's text, doesn't raise it where the value is no map.
          */
-        private fun textOfOpen(x: String, worked: String): String =
-            "CASE WHEN ${isArray(x)} THEN ${scalar(listTextOf(x))} WHEN ${typeOf(x)} = 'object' AND ${tagKind(x)} IS NULL " +
-                "THEN ${scalar("('' || ${textFailure(TEXT_OF_MAP_HELD, "CASE WHEN ${typeOf(x)} = 'object' THEN ${literal("a map")} END")})")} ELSE $worked END"
+        private fun textOfOpen(x: String, worked: String, identity: String?): String {
+            if (identity == null) {
+                return "CASE WHEN ${isArray(x)} THEN ${scalar(listTextOf(x))} WHEN ${typeOf(x)} = 'object' AND ${tagKind(x)} IS NULL " +
+                    "THEN ${scalar(mapText(x, 1))} ELSE $worked END"
+            }
+            return shared(identity) { (i) ->
+                "CASE WHEN ${isArray(x)} THEN ${scalar(listText(i, 1, entities = true))} WHEN ${typeOf(x)} = 'object' AND ${tagKind(x)} IS NULL THEN " +
+                    "CASE WHEN ${heldEntity(i)} THEN ${scalar("('' || ${textFailure(TEXT_OF_ENTITY, "CASE WHEN ${typeOf(x)} = 'object' THEN ${literal("a node or a relationship")} END")})")} " +
+                    "ELSE ${scalar(mapText(i, 1, entities = true))} END ELSE $worked END"
+            }
+        }
+
+        /** Whether the JSON [x], a value's [Value.Json.identity] or an item of one, is a node or a relationship by its id ([identityOf]). */
+        private fun heldEntity(x: String) = "${typeOf(x)} = 'object' AND COALESCE(${propertyOf(x, NODE_ID)}, ${propertyOf(x, RELATIONSHIP_ID)}) IS NOT NULL"
 
         /**
          * The text of the JSON item [json] that [written] gives: a number, a text or a truth value written, as itself; a list or a
@@ -13183,7 +13256,8 @@ abstract class SqlCypherCompiler(
                 else -> null
             }
             is Expression.ListLiteral -> written.items.map { constantText(it) ?: return null }.joinToString(", ", "[", "]")
-            is Expression.MapLiteral -> written.entries.sortedWith(compareBy(CODE_POINT_ORDER) { it.first })
+            // A key as the user wrote it, not as the map holds it ([unescapedKey]).
+            is Expression.MapLiteral -> written.entries.map { (key, item) -> ValueLayout.unescape(key) to item }.sortedWith(compareBy(CODE_POINT_ORDER) { it.first })
                 .map { (key, item) -> "$key: ${constantText(item) ?: return null}" }.joinToString(", ", "{", "}")
             else -> null
         }
@@ -13192,15 +13266,21 @@ abstract class SqlCypherCompiler(
         private fun textFailing(message: String, what: String, of: String) = "('' || ${failureOf(message, literal(what), of)})"
 
         /**
-         * The text of the item [json] of a list or a map read as the statement runs, [depth] lists deep: as `toString` writes a
+         * The text of the item [json] of a list or a map read as the statement runs, [depth] lists or maps deep: as `toString` writes a
          * number or a truth value, a text as it is, null (JSON's or a missing key) as `null`, a temporal value's tag as its text,
-         * as Neo4j writes one in a list (drivine-cypher-spec#346), and a list as [listText] writes it. A map is a failure by name,
-         * as its keys are not known here (#301), and so is a list deeper than [TEXT_DEPTH].
+         * as Neo4j writes one in a list (drivine-cypher-spec#346), a list as [listText] writes it and a map as [mapText] does (#301).
+         * A list or a map deeper than [TEXT_DEPTH] is a failure by name. With [entities], [json] is of a value's
+         * [Value.Json.identity], and a node it holds by its id is written as its labels ([nodeText]), a relationship as its type
+         * ([relationshipText]), as Neo4j 2026.11 writes them in a list (#899).
          */
-        private fun itemText(json: String, depth: Int): String = shared(json) { (x) ->
-            val list = if (depth < TEXT_DEPTH) listText(x, depth + 1) else textFailing(TEXT_OF_HELD, "a list $TEXT_DEPTH deep", x)
+        private fun itemText(json: String, depth: Int, entities: Boolean = false): String = shared(json) { (x) ->
+            val deeper = depth < TEXT_DEPTH
+            val list = if (deeper) listText(x, depth + 1, entities) else textFailing(TEXT_OF_HELD, "a list $TEXT_DEPTH deep", x)
+            val map = if (deeper) mapText(x, depth + 1, entities) else textFailing(TEXT_OF_HELD, "a map $TEXT_DEPTH deep", x)
+            val entity = if (!entities) "" else "WHEN ${propertyOf(x, NODE_ID)} IS NOT NULL THEN ${nodeText(idOf(x, NODE_ID))} " +
+                "WHEN ${propertyOf(x, RELATIONSHIP_ID)} IS NOT NULL THEN ${relationshipText(idOf(x, RELATIONSHIP_ID))} "
             "CASE COALESCE(${typeOf(x)}, 'null') WHEN 'null' THEN 'null' WHEN 'string' THEN ${wholeText(x)} WHEN 'array' THEN $list " +
-                "WHEN 'object' THEN CASE WHEN ${tagKind(x)} IS NOT NULL THEN ${tagText(x)} ELSE ${textFailing(TEXT_OF_HELD, "a map", x)} END " +
+                "WHEN 'object' THEN CASE WHEN ${tagKind(x)} IS NOT NULL THEN ${tagText(x)} ${entity}ELSE $map END " +
                 "ELSE ${text(function("tostring", x)!!)} END"
         }
 
@@ -13214,10 +13294,52 @@ abstract class SqlCypherCompiler(
         fun writtenListText(json: String): String = listText(json, 1)
 
         /** The text of the JSON list [json], not null, read item by item as the statement runs, as [itemText] writes each. */
-        private fun listText(json: String, depth: Int): String {
+        private fun listText(json: String, depth: Int, entities: Boolean = false): String {
             val e = alias("ts")
-            val joined = joinedTexts("CASE WHEN ${itemNo(e)} > 1 THEN ', ' ELSE '' END || ${itemText(item(e), depth)}", itemNo(e))
+            val joined = joinedTexts("CASE WHEN ${itemNo(e)} > 1 THEN ', ' ELSE '' END || ${itemText(item(e), depth, entities)}", itemNo(e))
             return "(SELECT '[' || COALESCE($joined, '') || ']' FROM ${elements(json, e)})"
+        }
+
+        /**
+         * The text of the JSON map [json], not null, read entry by entry as the statement runs: `{` and `}` around each entry
+         * after `, `, its key as the user wrote it ([unescapedKey]), `: ` and its value as [itemText] writes it, in the order of
+         * the keys' code points, as Neo4j orders them (liberation-data/drivine-cypher-spec#301).
+         */
+        private fun mapText(json: String, depth: Int, entities: Boolean = false): String {
+            val e = alias("tm")
+            val key = unescapedKey(entryKey(e))
+            val joined = joinedTexts("', ' || $key || ': ' || ${itemText(entryValue(e), depth, entities)}", bytewise(key))
+            return "(SELECT '{' || COALESCE(SUBSTR($joined, 3), '') || '}' FROM ${mapEntries(json, e)})"
+        }
+
+        /**
+         * The text of the nodes or the relationships [entities], as Neo4j 2026.11 writes a list of them (#899): each as [nodeText]
+         * or [relationshipText] writes it, by its id, after `, `. Null where the list is.
+         */
+        private fun entitiesText(entities: Value.Entities): String = shared(entities.ids) { (ids) ->
+            val u = alias("tu")
+            val id = idOf(item(u), null)
+            val one = if (entities.relationships) relationshipText(id) else nodeText(id)
+            "CASE WHEN $ids IS NOT NULL THEN (SELECT '[' || COALESCE(${joinedTexts("CASE WHEN ${itemNo(u)} > 1 THEN ', ' ELSE '' END || $one", itemNo(u))}, '') || ']' " +
+                "FROM ${elements(ids, u)}) END"
+        }
+
+        /**
+         * The text of the node whose id is [id], as Neo4j 2026.11 writes one in a list: its labels, each after `:`, in the order of
+         * their code points, not as they were written, between `(` and `)`: `(:CyTest:Person)` of `(:Person:CyTest)`.
+         */
+        private fun nodeText(id: String): String {
+            val n = alias("tn")
+            val l = alias("tl")
+            val label = wholeText(item(l))
+            val labels = "(SELECT ${joinedTexts("':' || $label", bytewise(label))} FROM ${elements("$n.labels", l)})"
+            return "(SELECT '(' || COALESCE($labels, '') || ')' FROM $nodes $n WHERE $n.nid = $id)"
+        }
+
+        /** The text of the relationship whose id is [id], as Neo4j 2026.11 writes one in a list: its type, `[:KNOWS]`. */
+        private fun relationshipText(id: String): String {
+            val e = alias("te")
+            return "(SELECT '[:' || $e.type || ']' FROM $edges $e WHERE $e.eid = $id)"
         }
 
         /**
@@ -13810,10 +13932,16 @@ abstract class SqlCypherCompiler(
         val LIST_PASSING = setOf("coalesce", "head", "last")
 
         /**
-         * What `toString()` of a map read as the statement runs fails with, where the statement leaves its kind open and its keys
-         * aren't known here: see `textOfOpen`. What it is follows.
+         * What `toString()` of a node or a relationship read as the statement runs fails with, where the statement leaves its kind
+         * open, as Neo4j's text of one alone isn't known here: see `textOfOpen`. What it is follows.
          */
-        const val TEXT_OF_MAP_HELD = "toString() of a map read as the statement runs is not compiled to SQL yet (liberation-data/drivine-cypher-spec#301): it is"
+        const val TEXT_OF_ENTITY = "toString() of a node or a relationship read as the statement runs is not compiled to SQL yet: it is"
+
+        /** The key a value's [Value.Json.identity] holds a node's id under, which no property of the graph's has: see `identityOf`. */
+        const val NODE_ID = " node"
+
+        /** As [NODE_ID], of a relationship's id. */
+        const val RELATIONSHIP_ID = " relationship"
 
         /**
          * What `toString()` of a list or a map fails with, as it runs, where it holds what its text is not known of here: see

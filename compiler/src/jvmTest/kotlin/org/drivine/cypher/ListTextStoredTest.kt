@@ -53,7 +53,8 @@ class ListTextStoredTest {
             listOf("\"[1, a]\"", "\"2\"", "\"[x, [2, y]]\"", "\"[1.0, null]\"", "\"[2024-02-29]\""),
             store.rows("UNWIND [[1, 'a'], 2, ['x', [2, 'y']], [1.0, null], [date('2024-02-29')]] AS x RETURN toString(x)"),
         )
-        assertContains(store.run("UNWIND [[1, {a: 1}], 2] AS x RETURN toString(x)"), "it holds a map")
+        // A map in one, entry by entry, its keys in the order of their code points (#301, #899).
+        assertEquals(listOf("\"[1, {a: 1, b: x}]\"", "\"2\""), store.rows("UNWIND [[1, {b: 'x', a: 1}], 2] AS x RETURN toString(x)"))
     }
 
     @Test
@@ -65,8 +66,8 @@ class ListTextStoredTest {
             assertEquals(1, Regex(Regex.escape(call)).findAll(sql).count(), "$name: $sql")
             // No list's items are read where the statement is written: the function reads them.
             assertFalse("ts1" in sql, "$name: $sql")
-            // A property is no map, so it has no map's test, which fails by name (#301).
-            assertFalse("#301" in sql, "$name: $sql")
+            // A property is no map, so it has no map's text written out as it runs (#301): its rows are named tm.
+            assertFalse(Regex("\\btm\\d+\\b").containsMatchIn(sql), "$name: $sql")
         }
     }
 
@@ -105,11 +106,11 @@ class ListTextStoredTest {
         val reused = stored()
         reused.compile("RETURN toString(\$l)", mapOf("l" to listOf(Double.NaN)))
         assertContains(reused.compile("RETURN toString(\$l)", mapOf("l" to listOf(1.0, 2.0))).sql, "g_list_text(")
-        // One in a list a list holds is written out too, and a map one holds still fails by name.
+        // One in a list a list holds is written out too, and in a map one holds, entry by entry.
         val nested = stored().compile("UNWIND \$l AS x RETURN toString(x)", mapOf("l" to listOf(listOf(listOf(Double.NaN), mapOf("a" to Double.NaN)), 2))).sql
         assertFalse("g_list_text(" in nested, nested)
         assertContains(nested, "'NaN'")
-        assertContains(nested, "it holds ', 'a map'")
+        assertFalse("'a map'" in nested, nested)
         // So is a fragment's, given one.
         @OptIn(DrivineInternalApi::class)
         val fragment = stored().value("toString(n.p)", mapOf("n" to FragmentVariable.Node("n_")), mapOf("l" to listOf(Double.NaN))).terms.single()

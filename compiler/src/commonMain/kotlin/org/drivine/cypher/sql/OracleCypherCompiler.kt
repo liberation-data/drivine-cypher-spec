@@ -2340,6 +2340,13 @@ class OracleCypherCompiler(
     /** A number, as the key's `NUMBER`; anything else, or a number past one, null. */
     override fun keyValue(json: String) = "JSON_VALUE($json, '\$' RETURNING NUMBER NULL ON ERROR)"
 
+    /** A map's entries as `keyvalue()` lists them, `{"key": …, "value": …}` each, as [keyed] reads one: see [elements]. */
+    override fun mapEntries(json: String, alias: String) = elements("JSON_QUERY($json, '\$.keyvalue()' RETURNING JSON WITH ARRAY WRAPPER)", alias)
+
+    override fun entryKey(alias: String) = text(propertyOf(item(alias), "key"))
+
+    override fun entryValue(alias: String) = propertyOf(item(alias), "value")
+
     /**
      * A list that holds a subquery is read from a lateral view first, [listView]: a subquery in `JSON_TABLE`'s argument
      * reads no table beside it in the `FROM`.

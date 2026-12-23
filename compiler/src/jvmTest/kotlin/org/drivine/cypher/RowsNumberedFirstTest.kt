@@ -77,7 +77,7 @@ class RowsNumberedFirstTest {
         val cypher = "UNWIND [1.0, 1] AS x WITH *, count(*) AS c RETURN toString(x) AS t, c"
         val sql = postgres.compile(cypher, emptyMap()).sql
         assertKeyReadOfFirstRow(sql, cypher)
-        assertTrue("json_build_array(p10.c1, p10.c2) AS result" in sql, sql)
+        assertTrue(Regex("""json_build_array\(p(\d+)\.c1, p\1\.c2\) AS result""").containsMatchIn(sql), sql)
         // A DISTINCT of a star, ordered, is a GROUP BY on Oracle: its key, too, is read of its group's first row.
         val distinct = oracle.compile("UNWIND [1.0, 1] AS x WITH DISTINCT * ORDER BY x RETURN toString(x)", emptyMap()).sql
         val first = OracleRowsNumbered.numbered(distinct)

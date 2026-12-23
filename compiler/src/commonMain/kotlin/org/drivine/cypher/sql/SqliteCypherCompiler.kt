@@ -342,6 +342,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     override fun itemNo(alias: String) = "($alias.key + 1)"
 
+    override fun mapEntries(json: String, alias: String) = "json_each($json) AS $alias"
+
+    /** `json_each` gives a value as [item] reads an item. */
+    override fun entryValue(alias: String) = item(alias)
+
     override fun jsonEquals(x: String, y: String) = "${SqliteFunctions.EQUAL}($x, $y)"
 
     /** [SqliteFunctions.EQUAL] compares a value that holds a null as Cypher does, null where no item or entry differs. */

@@ -117,7 +117,9 @@ object SqliteFunctions {
      * `percentileDisc()` call (liberation-data/drivine-cypher-spec#741). 9 fails `drivine_add` of two integers whose sum is past a
      * long's range, which gave a number SQLite read as a float (liberation-data/drivine-cypher-spec#822). 10 adds
      * `drivine_fts_words`, the words a full-text index's FTS5 side table holds, which its catch-up before a search calls
-     * (liberation-data/drivine-cypher-spec#834).
+     * (liberation-data/drivine-cypher-spec#834). 11 writes a map a list holds in `drivine_list_text`, `{a: 1}`, its keys in
+     * the order of their code points, where it failed by name, and fails a list or a map three deep by its new name
+     * (liberation-data/drivine-cypher-spec#899, #301).
      */
-    const val HOST_VERSION = 10
+    const val HOST_VERSION = 11
 }
