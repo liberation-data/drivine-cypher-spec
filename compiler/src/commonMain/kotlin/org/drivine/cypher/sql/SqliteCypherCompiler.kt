@@ -345,7 +345,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
             val types = when (kind) { "text" -> "'text'"; "boolean" -> "'true', 'false'"; else -> "'integer', 'real'" }
             val paired = buildList {
                 if (items.any { it is Long && paired(it) }) add(FLOAT_2_63)
-                if (items.any { it is Double && paired(it) }) add(LONG_MAX)
+                if (items.any { (it is Double || it is Float) && paired(it) }) add(LONG_MAX)
             }
             val keys = "SELECT j.value FROM json_each(${if (binds(list)) "(SELECT $list)" else list}) j WHERE j.type IN ($types)" +
                 paired.joinToString("") { " UNION ALL SELECT $it" }
@@ -411,8 +411,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      */
     override fun indexHolds(given: Any) = !paired(given)
 
-    /** Whether [given] is Long max or the float 2^63, which Neo4j finds equal, as it casts the float to a long, which saturates. */
-    private fun paired(given: Any) = given == Long.MAX_VALUE || given is Double && given == 9.223372036854775808E18
+    /**
+     * Whether [given] is Long max or the float 2^63, which Neo4j finds equal, as it casts the float to a long, which saturates. A
+     * 32-bit `Float` as its double, which it is bound as (#687).
+     */
+    private fun paired(given: Any) = given == Long.MAX_VALUE || (given is Double || given is Float) && (given as Number).toDouble() == 9.223372036854775808E18
 
     /** SQLite compares an `INTEGER PRIMARY KEY` with a float by its value, so `5.0` reads the row whose key is `5`. */
     override fun keyValue(json: String) = shared(json) { (x) -> "(CASE WHEN json_type($x) IN ('integer', 'real') THEN $x ->> '\$' END)" }
