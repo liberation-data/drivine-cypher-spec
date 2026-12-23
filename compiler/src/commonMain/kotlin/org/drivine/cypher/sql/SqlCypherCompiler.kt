@@ -1111,7 +1111,7 @@ abstract class SqlCypherCompiler(
         }
         // Where a query's rows hold a node or a relationship, each query gives its row's identity beside it, and a query whose rows
         // hold none its value, which is its identity (drivine4j#213): see [Writer.rowIdentity]. Where none does, there is none, nor
-        // where one may hold a node without its identity, as `head(collect(n))` does, which only a UNION ALL, comparing no rows, gives.
+        // where one may hold a node without its identity, as `reduce(a = null, x IN [n] | x)` does, which only a UNION ALL, comparing no rows, gives.
         val identities = projected.any { it.identity } && writer.comparedByProperties(parts.map { (it.last() as Clause.Return).projection }, projected).isEmpty()
         // Where the rows are numbered by their keys ([unionNumbered]), each query works its rows' keys out as columns of its own,
         // `k1`, …, which the numbering reads: Oracle allows no subquery in a `PARTITION BY` (ORA-22818), which such a key may come
@@ -4025,7 +4025,7 @@ abstract class SqlCypherCompiler(
             // A map or a list that holds a node carries a column more, of its identity. Where one query's value has it and another's
             // has none, as `{x: c}` beside `{x: 1}`, the other gives its value as its identity, which it is, so their columns match
             // and what they return compares by identity, as on a graph engine (drivine4j#213). Where the other's may hold a node without
-            // its identity, as `head(collect(n))` does, each gives its value as its identity: of a UNION ALL alone, as without ALL such a
+            // its identity, as `reduce(a = null, x IN [n] | x)` does, each gives its value as its identity: of a UNION ALL alone, as without ALL such a
             // value is refused above (#931).
             val byProperties = comparedByProperties(returns.map { it.projection }, projected)
             val identified = projected.first().scope.keys.filter { variable -> projected.any { (it.scope.getValue(variable) as? Value.Json)?.identity != null } }
@@ -4648,6 +4648,17 @@ abstract class SqlCypherCompiler(
             val item = if (!tested) element(entities.ids, at) else shared(at) { (a) ->
                 "CASE WHEN ${integral(a)} OR ${isJsonNull(a)} THEN ${element(entities.ids, a)} ELSE ${scalar(textFailure(TEXT_INDEX_OF_LIST, typeOf(a)))} END"
             }
+            return takenEntity(entities, item)
+        }
+
+        /**
+         * The node or the relationship of [entities] whose id is [item], the JSON id taken out of its list (by an index, `head()` or
+         * `last()`): its columns read from its row by that id, so it is compared, kept once, grouped and ordered by its identity, as a
+         * node bound by a pattern is (liberation-data/drivine-cypher-spec#931), where it was its properties. Of a list a `collect()`
+         * gathers in the same query, the row is read by a subquery of the aggregate, which [aggregatesFirst] works out first
+         * ([readsAggregateInSubquery]). Null where the list has no such item, as an empty list or one of nulls has not.
+         */
+        private fun takenEntity(entities: Value.Entities, item: String): Value {
             val id = idOf(item, null)
             if (!entities.relationships) return nodeOf(id)
             val row = alias("e")
@@ -8869,10 +8880,10 @@ abstract class SqlCypherCompiler(
                                 }
                             }
                         }
-                    // An item of a list of nodes or relationships is the node or the relationship, so it is compared by its id;
-                    // of one collect gathers in this query, its properties, for a store reads no aggregate from a subquery. A
-                    // pattern comprehension gathers its properties too, but in a subquery of its own, so its item is read by id.
-                    listed is Value.Entities && !contains(expression.subject, ::isAggregate) ->
+                    // An item of a list of nodes or relationships is the node or the relationship, so it is compared by its id; of
+                    // one collect gathers in this query too, whose aggregate [aggregatesFirst] works out first, as the item reads it in
+                    // a subquery (#931). A pattern comprehension gathers its properties, but in a subquery of its own, so its item is read by id.
+                    listed is Value.Entities ->
                         entityAt(listed as Value.Entities, at, givenKind(index, scope) != Value.Known.INTEGER)
                     // An item of a list that holds a node or a relationship holds it by identity too: see [Value.Json.identity].
                     known is Number -> (
@@ -11355,7 +11366,7 @@ abstract class SqlCypherCompiler(
         /**
          * The names of the items of a `UNION`'s queries, each [Projected] of its `RETURN` in [returns], that compare by their
          * properties, not by identity (drivine4j#213): where one query's item holds a node or a relationship by its identity
-         * ([identityOf]) and another's may hold one without it, as `head(collect(n))` does, as [compared] compares the two. An
+         * ([identityOf]) and another's may hold one without it, as `reduce(a = null, x IN [n] | x)` does, as [compared] compares the two. An
          * item holds none where it is written out all the way down ([writtenOut]) or is a value of one kind, as `{x: 1}` or `count(*)` is.
          */
         fun comparedByProperties(returns: List<Projection>, parts: List<Projected>): Set<String> =
@@ -11589,6 +11600,7 @@ abstract class SqlCypherCompiler(
                     val operator = mapOf(
                         Operator.LESS_THAN to "<", Operator.GREATER_THAN to ">", Operator.LESS_THAN_OR_EQUAL to "<=", Operator.GREATER_THAN_OR_EQUAL to ">=",
                     ).getValue(binary.operator)
+                    entityOrdered(left, binary.left, right, binary.right, operator)?.let { return Value.Bool(it) }
                     if (listed(left, right)) Value.Bool(listCompared(left, a, right, b, operator))
                     // Two temporal values' tags of one kind, not durations, by their sort keys, as Cypher orders them: a side in flight
                     // by the key of its text, where it has none.
@@ -11716,6 +11728,35 @@ abstract class SqlCypherCompiler(
             val marker = (given as? Expression.Parameter)?.let { parameters.pattern(it.name, written) }
             return marker?.let { scalar(textOfMarker(it)) } ?: literalJson(written)
         }
+
+        /**
+         * `<`, `<=`, `>` or `>=`, [operator], of [left] and [right], written [leftWritten] and [rightWritten], where either is or holds
+         * a node or a relationship ([holdsEntity]), as Neo4j 2026.11.0 orders them, by their ids: two nodes, or two relationships, by
+         * their ids, and two lists of nodes, or of relationships, by their ids item by item, as Cypher orders two lists
+         * ([listOrder]); null where either is. The SQL stores gave null for two nodes, as maps of their properties, and for two
+         * lists of them, and compared a list that holds a node among other values, or a map that holds one, by its properties,
+         * where Neo4j orders by the node's id (liberation-data/drivine-cypher-spec#931). Beside a value the statement makes a number,
+         * a text, a truth value or a temporal value, or null, a node is in no order, null, as the comparison gives it: null here.
+         * Any other such comparison is refused by name ([ORDER_COMPARED_WITHOUT_IDENTITY]). Null where neither holds one.
+         */
+        private fun entityOrdered(left: Value, leftWritten: Expression, right: Value, rightWritten: Expression, operator: String): String? {
+            if (!holdsEntity(left) && !holdsEntity(right)) return null
+            if (left is Value.Node && right is Value.Node) return "${left.nid} $operator ${right.nid}"
+            if (left is Value.Relationship && right is Value.Relationship) return "${left.eid} $operator ${right.eid}"
+            if (left is Value.Entities && right is Value.Entities && left.relationships == right.relationships) {
+                return shared(left.ids, right.ids) { (p, q) -> "CASE WHEN ${typeOf(p)} = 'array' AND ${typeOf(q)} = 'array' THEN ${listOrder(p, q)} $operator 0 END" }
+            }
+            if (entityless(left, leftWritten) || entityless(right, rightWritten)) return null
+            throw CompilerException(ORDER_COMPARED_WITHOUT_IDENTITY)
+        }
+
+        /**
+         * Whether [value], written [written], is a value no node or relationship is equal to or ordered with: one the statement
+         * makes a number, a text, a truth value or a temporal value, or null written.
+         */
+        private fun entityless(value: Value, written: Expression?): Boolean = written == Expression.Literal(null) || value is Value.Bool ||
+            value is Value.Json && (value.text || value.integer || value.temporal != null ||
+                value.known.let { it == Value.Known.INTEGER || it == Value.Known.FLOAT || it == Value.Known.TEXT || it == Value.Known.BOOLEAN })
 
         /**
          * Whether `<`, `<=`, `>` or `>=` of [left] and [right] compares two lists, item by item: where the statement makes either
@@ -13160,6 +13201,10 @@ abstract class SqlCypherCompiler(
                     // A function the store has no SQL for is named before its arguments are counted: asked of a value that is no
                     // text, which reads no text and so names no function of the store's, nor tells the store it is called (#650).
                     if (function(name, "NULL", mayBeText = false) == null) unsupported("The function ${function.name}()")
+                    // head() or last() of a list of nodes or of relationships alone is the one it takes, by its id, as an item of
+                    // it by its index is ([takenEntity]), so it is compared, kept once, grouped and ordered by its identity
+                    // (liberation-data/drivine-cypher-spec#931).
+                    if (name == "head" || name == "last") (one() as? Value.Entities)?.let { return takenEntity(it, function(name, it.ids)!!) }
                     if (name == "tointeger" || name == "tofloat") conversionOfEntity(function, one())
                     if (name == "tointeger") integerOfList(function, one(), scope)?.let { return it }
                     // A relationship a list holds that the statement deleted is written by the type a row holds ([relationshipText]).
@@ -13276,7 +13321,6 @@ abstract class SqlCypherCompiler(
             if (value is Value.Entities) return Value.Json(scalar(entitiesText(value)), text = true)
             // A node or a relationship alone, by its id, as Neo4j 2026.11.0 writes it, where its properties' JSON was its text (#899).
             entityText(value)?.let { return Value.Json(scalar(it), text = true) }
-            takenEntityText(written, scope)?.let { return Value.Json(scalar(it), text = true) }
             // The allowlist: a node or a relationship is written only from what carries its identity. Any other value that may be or
             // hold one holds it as its properties, a map, which would be written as one, {name: Keanu} where Neo4j writes (:Person).
             if (identityLostIn(written, value, scope)) throw CompilerException(TEXT_OF_NODE)
@@ -13303,27 +13347,6 @@ abstract class SqlCypherCompiler(
                 shared(listed) { (id) -> "CASE WHEN COALESCE(${value.eid}, $id) IS NOT NULL THEN ${relationshipText(id)} END" }
             } ?: "CASE WHEN ${value.eid} IS NOT NULL THEN ${typeText(value.eid, value.type)} END"
             else -> null
-        }
-
-        /**
-         * The text of `head()` or `last()` [written] of a list of nodes or of relationships ([Value.Entities]), the one it takes, by
-         * its id, as [nodeText] or [relationshipText] writes it, as Neo4j 2026.11.0 writes `toString(head([n]))`, `(:CyTest:Person)`
-         * (#899): such an item is compiled as its properties, which keep no identity. Null where [written] is no such call, and of a
-         * list `collect()` gathers in this query, whose ids a store reads from no subquery ([entityAt]), or that calls `rand()` or
-         * `randomUUID()`, compiled again here: that is refused.
-         */
-        private fun takenEntityText(written: Expression, scope: Map<String, Value>): String? {
-            val name = (written as? Expression.Function)?.name?.lowercase()?.takeIf { it == "head" || it == "last" } ?: return null
-            // Compiled again, a list that may hold none, or that calls rand() or randomUUID(), whose values are made once, is not.
-            val list = written.arguments.singleOrNull()?.takeIf { list ->
-                mayHoldEntity(list, scope) && !contains(list) { isAggregate(it) || isAnew(it) }
-            } ?: return null
-            // A toString() within the list, compiled again here, sets the relationships it reads the types of: this one's are kept.
-            val held = typesHeld
-            val entities = expression(list, scope).also { typesHeld = held } as? Value.Entities ?: return null
-            return shared(idOf(function(name, entities.ids)!!, null)) { (id) ->
-                "CASE WHEN $id IS NOT NULL THEN ${if (entities.relationships) relationshipText(id) else nodeText(id)} END"
-            }
         }
 
         /**
@@ -13370,10 +13393,8 @@ abstract class SqlCypherCompiler(
          * number, a text, a truth value or a temporal value: no node, and no map a node is held as, is equal to one, as on Neo4j.
          */
         private fun requireComparable(left: Value, right: Value) {
-            fun scalar(value: Value) = value is Value.Bool || value is Value.Json && (value.text || value.integer || value.temporal != null ||
-                value.known.let { it == Value.Known.INTEGER || it == Value.Known.FLOAT || it == Value.Known.TEXT || it == Value.Known.BOOLEAN })
-            if (!scalar(right)) requireIdentity(left, COMPARED_WITHOUT_IDENTITY)
-            if (!scalar(left)) requireIdentity(right, COMPARED_WITHOUT_IDENTITY)
+            if (!entityless(right, null)) requireIdentity(left, COMPARED_WITHOUT_IDENTITY)
+            if (!entityless(left, null)) requireIdentity(right, COMPARED_WITHOUT_IDENTITY)
         }
 
         /** A value bound in place of a variable a form binds of its own, for [mayHoldEntity]: one that may hold a node, by [held]. */
@@ -14464,6 +14485,16 @@ abstract class SqlCypherCompiler(
         const val ORDERED_WITHOUT_IDENTITY = "ORDER BY, min() or max() of a value that holds a node or a relationship, or may hold one, is not compiled to SQL yet " +
             "(liberation-data/drivine-cypher-spec#931): Neo4j orders a node or a relationship by its id; order by id(n) or a property of it, " +
             "or by the node or the relationship itself, ORDER BY n."
+
+        /**
+         * What `<`, `<=`, `>` or `>=` of a value that holds a node or a relationship is refused with, but two nodes, two
+         * relationships, two lists of either, or one beside a number, a text, a truth value, a temporal value or null: Neo4j
+         * orders a node or a relationship by its id, alone or held in a list or a map, where the SQL stores compared its
+         * properties or gave null (liberation-data/drivine-cypher-spec#931).
+         */
+        const val ORDER_COMPARED_WITHOUT_IDENTITY = "<, <=, > or >= of a value that holds a node or a relationship, or may hold one, is not compiled to SQL yet " +
+            "(liberation-data/drivine-cypher-spec#931): Neo4j orders a node or a relationship by its id; compare id(n) < id(m), " +
+            "or the nodes or the relationships themselves, n < m, or lists of them alone, [n] < [m]."
 
         /** The key a value's [Value.Json.identity] holds a node's id under, which no property of the graph's has: see `identityOf`. */
         const val NODE_ID = " node"

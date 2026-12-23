@@ -12,10 +12,12 @@ import kotlin.test.assertTrue
 
 /**
  * liberation-data/drivine-cypher-spec#931: Neo4j compares, keeps once, groups and orders a node or a relationship by its
- * identity, not its properties. Where a form kept only a node's properties (`coalesce(n, n)`, `head([n])`, `[x IN [1] | n]`,
+ * identity, not its properties. Where a form kept only a node's properties (`coalesce(n, n)`, `[x IN [1] | n]`,
  * `n {.*, s: n}`, `reduce()`), two nodes with equal properties compared as equal and DISTINCT, a grouping and UNION took them as
- * one: each is refused by name on every SQL store. A node or a relationship alone, or a list or a map that keeps its identity,
- * gives Neo4j 2026.11.0's rows on SQLite, ordered by its id, and a path is counted by its nodes and its relationships.
+ * one: each is refused by name on every SQL store. A node or a relationship alone, `head()`, `last()` or an item of a list of
+ * them alone, which is the one it takes by its id, or a list or a map that keeps its identity, gives Neo4j 2026.11.0's rows on
+ * SQLite, ordered by its id, and a path is counted by its nodes and its relationships. `<`, `<=`, `>` and `>=` order two nodes,
+ * two relationships or two lists of either alone by their ids, as Neo4j 2026.11.0 does, and refuse any other value that holds one.
  */
 class IdentityComparedSqliteTest {
 
@@ -27,6 +29,9 @@ class IdentityComparedSqliteTest {
     private val ordered = "ORDER BY, min() or max() of a value that holds a node or a relationship, or may hold one, is not compiled to SQL yet " +
         "(liberation-data/drivine-cypher-spec#931): Neo4j orders a node or a relationship by its id; order by id(n) or a property of it, " +
         "or by the node or the relationship itself, ORDER BY n."
+    private val orderCompared = "<, <=, > or >= of a value that holds a node or a relationship, or may hold one, is not compiled to SQL yet " +
+        "(liberation-data/drivine-cypher-spec#931): Neo4j orders a node or a relationship by its id; compare id(n) < id(m), " +
+        "or the nodes or the relationships themselves, n < m, or lists of them alone, [n] < [m]."
 
     private val compilers = listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g"))
     private val json = ObjectMapper()
@@ -58,6 +63,7 @@ class IdentityComparedSqliteTest {
             "Nodes with equal properties, compared, kept once and grouped by their identity",
             "Relationships and paths with equal properties, compared, kept once and grouped by their identity",
             "Nodes ordered by their identity", "Relationships ordered by their identity",
+            "Nodes and relationships compared by <, <=, > and >= by their ids",
         )
         val spec = CypherSpec.load("writes.yaml").let { it.copy(cases = it.cases.filter { case -> case.name in names }) }
         assertEquals(names, spec.cases.map { it.name }.toSet())
@@ -67,12 +73,12 @@ class IdentityComparedSqliteTest {
                 spec.copy(cases = listOf(case)).tests("sqlite", before = {}) { step -> steps++; rows(store.table(step.cypher, step.parameters)) }.forEach { it.executable.execute() }
             }
         }
-        assertTrue(steps >= 40, "$steps")
+        assertTrue(steps >= 100, "$steps")
     }
 
     @Test
     fun `a form that keeps only a node's properties is refused where it is compared, on every store`() {
-        val forms = listOf("coalesce(%s, [%s])", "head([%s])", "last([%s])", "[x IN [1] | %s]", "%s {.*, s: %s}", "reduce(a = null, x IN [%s] | x)", "coalesce([%s], [%s])")
+        val forms = listOf("coalesce(%s, [%s])", "[x IN [1] | %s]", "%s {.*, s: %s}", "reduce(a = null, x IN [%s] | x)", "coalesce([%s], [%s])")
         forms.forEach { form ->
             val (a, b) = form.replace("%s", "n") to form.replace("%s", "m")
             assertRefused(compared, "$pair RETURN $a = $b", "$pair RETURN $a <> $b", "$pair RETURN $a IN [$b]", "MATCH (n:A) WITH n, n AS m RETURN $a = $b", "$pair AND $a = $b RETURN n")
@@ -83,13 +89,13 @@ class IdentityComparedSqliteTest {
         }
         // Beside the node itself or a list that keeps it, a value bound to such a form, a simple CASE, a relationship's.
         assertRefused(
-            compared, "$pair RETURN head([n]) = m", "$pair RETURN [head([n])] = [m]", "$pair RETURN m IN [coalesce(n, n)]",
-            "MATCH (n:A) WITH head(collect(n)) AS h, n RETURN h = n", "$pair RETURN CASE coalesce(n, n) WHEN coalesce(m, m) THEN 1 END",
-            "MATCH (n:A) UNWIND [[n]] AS l WITH l, [n] AS k RETURN l = k", "MATCH ()-[r]->(), ()-[s]->() RETURN head([r]) = head([s])",
+            compared, "$pair RETURN coalesce(n, n) = m", "$pair RETURN [coalesce(n, n)] = [m]", "$pair RETURN m IN [coalesce(n, n)]",
+            "MATCH (n:A) WITH reduce(a = null, x IN [n] | x) AS h, n RETURN h = n", "$pair RETURN CASE coalesce(n, n) WHEN coalesce(m, m) THEN 1 END",
+            "MATCH (n:A) UNWIND [[n]] AS l WITH l, [n] AS k RETURN l = k", "MATCH ()-[r]->(), ()-[s]->() RETURN coalesce(r, r) = coalesce(s, s)",
         )
         assertRefused(
-            keyed, "MATCH (n:A) UNWIND [[n]] AS l WITH DISTINCT l RETURN count(*)", "MATCH (n:A) WITH head(collect(n)) AS h RETURN DISTINCT h",
-            "MATCH (n:A) RETURN DISTINCT n.name, head([n])", "MATCH (n:A) RETURN DISTINCT collect(coalesce(n, n))",
+            keyed, "MATCH (n:A) UNWIND [[n]] AS l WITH DISTINCT l RETURN count(*)", "MATCH (n:A) WITH [x IN [1] | n] AS h RETURN DISTINCT h",
+            "MATCH (n:A) RETURN DISTINCT n.name, [x IN [1] | n]", "MATCH (n:A) RETURN DISTINCT collect(coalesce(n, n))",
             "MATCH ()-[r]->() RETURN count(DISTINCT coalesce(r, r))",
         )
         // Ordered: any value that holds a node, though it keeps its identity, as Neo4j orders it by the node's id; min() and max() of a node too.
@@ -140,6 +146,90 @@ class IdentityComparedSqliteTest {
             assertEquals(listOf(3L), rows(store.table("MATCH p = ()-[:R]->() RETURN count(DISTINCT p)")))
             assertEquals(listOf(listOf(1L, 3L)), rows(store.table("MATCH p = ()-[:R]->() RETURN count(DISTINCT nodes(p)), count(DISTINCT p)")))
             assertEquals(listOf(0L), rows(store.table("OPTIONAL MATCH p = ()-[:NONE]->() RETURN count(DISTINCT p)")))
+        }
+    }
+
+    @Test
+    fun `head(), last() and an item of a list of nodes or relationships alone are the one they take, by its id, on every store`() {
+        // Compiled on every store: compared, kept once, grouped, put together by UNION and ordered as the node is.
+        listOf(
+            "$pair RETURN head([n]) = head([m])", "$pair RETURN last([n]) <> m", "$pair RETURN head([n]) IN [last([m])]", "$pair RETURN [head([n])] = [m]",
+            "MATCH (n:A) RETURN count(DISTINCT head([n]))", "MATCH (n:A) RETURN DISTINCT last([n]) AS r", "MATCH (n:A) WITH head([n]) AS k, count(*) AS c RETURN c",
+            "MATCH (n:A) RETURN head([n]) AS r UNION MATCH (n:A) RETURN n AS r", "MATCH (n:A) CALL (n) { RETURN head([n]) AS x UNION RETURN n AS x } RETURN count(*)",
+            "MATCH (n:A) RETURN n AS r UNION MATCH (n:A) RETURN head(collect(n)) AS r", "MATCH (n:A) RETURN head(collect(n)) = last(collect(n))",
+            "MATCH (n:A) RETURN collect(n)[0] = collect(n)[1]", "MATCH (n:A) RETURN n.name ORDER BY head([n])", "MATCH (n:A) WITH collect(n) AS l RETURN l[0] < l[1]",
+            "MATCH p = ()-[r]->() RETURN count(DISTINCT head(relationships(p))), head(nodes(p)) = last(nodes(p))", "MATCH ()-[r]->(), ()-[s]->() RETURN head([r]) = head([s])",
+        ).forEach { cypher -> compilers.forEach { compiler -> compiler.compile(cypher) } }
+        // min() and max() of one are refused still, as of the node itself.
+        assertRefused(ordered, "MATCH (n:A) RETURN min(head([n]))", "MATCH (n:A) RETURN max(last(collect(n)))")
+        SqliteStore().use { store ->
+            store.run(nodes)
+            listOf(
+                "$pair RETURN head([n]) = head([m])" to listOf(false, false, false), "$pair RETURN last([n]) IN [head([m])]" to listOf(false, false, false),
+                "MATCH (n:A) WITH n, n AS m RETURN head([n]) = last([m])" to listOf(true, true, true),
+                "MATCH (n:A) RETURN count(DISTINCT head([n]))" to listOf(3L), "MATCH (n:A) RETURN size(collect(DISTINCT last([n])))" to listOf(3L),
+                "MATCH (n:A) WITH DISTINCT head([n]) AS r RETURN count(*)" to listOf(3L), "MATCH (n:A) WITH last([n]) AS k, count(*) AS c RETURN c" to listOf(1L, 1L, 1L),
+                "MATCH (n:A) RETURN head([n]) AS r UNION MATCH (n:A) RETURN head([n]) AS r" to List(3) { mapOf("name" to "x") },
+                // Of collect() in the same query, worked out first, and of a list a WITH binds.
+                "MATCH (n:A) RETURN head(collect(n)) = last(collect(n))" to listOf(false), "MATCH (n:A) RETURN collect(n)[0] = collect(n)[1]" to listOf(false),
+                "MATCH (n:A) RETURN n AS r UNION MATCH (n:A) RETURN head(collect(n)) AS r" to List(3) { mapOf("name" to "x") },
+                "MATCH (n:A) CALL (n) { RETURN {x: n} AS m UNION RETURN {x: head(collect(n))} AS m } RETURN count(*)" to listOf(3L),
+                "MATCH (n:A) WITH collect(n) AS l MATCH (m:A) WHERE head(l) = m RETURN count(*)" to listOf(1L),
+                "MATCH (n:A) WITH collect(n) AS l MATCH (m:A) WHERE last(l) <> m RETURN count(*)" to listOf(2L),
+                "MATCH (n:A) WITH collect(n) AS l UNWIND range(0, 2) AS i RETURN count(DISTINCT l[i])" to listOf(3L),
+                "MATCH (n:A) WITH collect(n) AS l UNWIND l AS m RETURN count(DISTINCT head(l)), count(DISTINCT last(l))" to listOf(listOf(1L, 1L)),
+                "MATCH (n:A) WITH head(collect(n)) AS h, n RETURN h = n" to listOf(true, true, true), "MATCH (n:A) WITH head(collect(n)) AS h RETURN h.name" to listOf("x"),
+                "MATCH (n:A) RETURN toString(head(collect(n))), labels(last(collect(n)))" to listOf(listOf("(:A)", listOf("A"))),
+                // Null: a list of a node an OPTIONAL MATCH didn't find, collect() of none, and an empty list.
+                "MATCH (n:A) OPTIONAL MATCH (z:Zed) RETURN count(DISTINCT head([z, n])), count(DISTINCT last([z, n]))" to listOf(listOf(0L, 3L)),
+                "OPTIONAL MATCH (z:Zed) WITH [z] AS l MATCH (n:A) RETURN head(l) = n" to listOf(null, null, null),
+                "OPTIONAL MATCH (z:Zed) RETURN head(collect(z)), last(collect(z)), collect(z)[0]" to listOf(listOf(null, null, null)),
+                "MATCH (n:A) RETURN head([]) = n" to listOf(null, null, null), "RETURN head([]) IS NULL" to listOf(true),
+            ).forEach { (cypher, expected) -> assertEquals(expected, rows(store.table(cypher)), cypher) }
+            store.run("MATCH (n) DETACH DELETE n")
+            store.run("CREATE (a:A {name: 'x'})-[:R {w: 1}]->(b:A {name: 'x'}), (a)-[:R {w: 1}]->(b)")
+            listOf(
+                "MATCH p = ()-[:R]->() RETURN count(DISTINCT head(relationships(p))), count(DISTINCT head(nodes(p)))" to listOf(listOf(2L, 1L)),
+                "MATCH p = ()-[:R]->() RETURN head(nodes(p)) = last(nodes(p))" to listOf(false, false),
+                "MATCH ()-[r:R]->(), ()-[s:R]->() WHERE id(r) < id(s) RETURN head([r]) = head([s])" to listOf(false),
+                "MATCH ()-[r:R]->() WITH head([r]) AS k, count(*) AS c RETURN c" to listOf(1L, 1L),
+            ).forEach { (cypher, expected) -> assertEquals(expected, rows(store.table(cypher)), cypher) }
+            store.run("MATCH (n) DETACH DELETE n")
+            store.run("CREATE (:A {name: 'c'}), (:A {name: 'b'}), (:A {name: 'a'})")
+            assertEquals(listOf("c", "b", "a"), rows(store.table("MATCH (n:A) RETURN n.name ORDER BY head([n])")))
+            assertEquals(listOf("a", "b", "c"), rows(store.table("MATCH (n:A) RETURN n.name ORDER BY last([n]) DESC")))
+            assertEquals(listOf("a", "b", "c"), rows(store.table("MATCH (n:A) WITH collect(n) AS l UNWIND range(0, 2) AS i WITH l[i] AS x ORDER BY x DESC RETURN x.name")))
+        }
+    }
+
+    @Test
+    fun `two nodes, two relationships and two lists of either alone are ordered by their ids, and any other value holding one is refused`() {
+        // Refused on every store: a list or a map that holds a node among other values, a list of lists, a path, a node beside a
+        // relationship, a value that keeps no identity, and a list of nodes beside a list of other values.
+        assertRefused(
+            orderCompared, "$pair RETURN [n, 1] < [m, 2]", "$pair RETURN [1, n] <= [1, m]", "$pair RETURN {a: n} > {a: m}", "$pair RETURN [[n]] >= [[m]]",
+            "$pair RETURN coalesce(n, n) < m", "$pair RETURN [n] < [1]", "MATCH (n:A) RETURN [n] < []", "MATCH (n:A), ()-[r]->() RETURN n < r",
+            "$pair AND [n, 1] < [m, 1] RETURN count(*)", "MATCH (n:A) WITH collect([n, 1]) AS l RETURN l[0] < l[1]",
+            "MATCH (n:A) WITH [x IN [1] | n] AS l, n RETURN l < [n]",
+        )
+        listOf("$pair RETURN n < m", "$pair RETURN [n] >= [m]", "MATCH (n:A) RETURN n < 1, 'a' > n, [n] < 1, n < null, n < date('2020-01-01')", "MATCH ()-[r]->(), ()-[s]->() RETURN r <= s, [r] > [s]")
+            .forEach { cypher -> compilers.forEach { compiler -> compiler.compile(cypher) } }
+        SqliteStore().use { store ->
+            store.run("CREATE (a:A {name: 'x'})-[:R {w: 1}]->(b:A {name: 'x'}), (a)-[:R {w: 1}]->(b)")
+            listOf(
+                "$pair RETURN [n < m, n <= m, n > m, n >= m]" to listOf(listOf(true, true, false, false)),
+                "MATCH (n:A) WITH n, n AS m RETURN [n < m, n <= m, n > m, n >= m]" to List(2) { listOf(false, true, false, true) },
+                "$pair RETURN [[n] < [m], [n] <= [m], [n] > [m], [head([n])] < [head([m])], head([n]) < last([m])]" to listOf(listOf(true, true, false, true, true)),
+                "MATCH (n:A) WITH n, n AS m RETURN [[n] < [m], [n] <= [m]]" to List(2) { listOf(false, true) },
+                "$pair RETURN [n < 1, 1 < n, n < 'a', [n] < 1, n < null]" to listOf(listOf(null, null, null, null, null)),
+                "MATCH (n:A), (m:A) WHERE n < m RETURN count(*)" to listOf(1L), "MATCH (n:A), (m:A) WHERE [n] >= [m] RETURN count(*)" to listOf(3L),
+                "MATCH (n:A), (m:A) WHERE NOT (n > m) RETURN count(*)" to listOf(3L),
+                "MATCH (n:A) WITH n ORDER BY id(n) WITH collect(n) AS l RETURN [head(l) < last(l), l < l, l <= l]" to listOf(listOf(true, false, true)),
+                "OPTIONAL MATCH (z:Zed) MATCH (n:A) RETURN [z < n, [z] < [n]]" to List(2) { listOf(null, null) },
+                "MATCH ()-[r:R]->(), ()-[s:R]->() WHERE id(r) < id(s) RETURN [r < s, r >= s, [r] < [s]]" to listOf(listOf(true, false, true)),
+                // A property of a node is data, ordered as any.
+                "$pair RETURN [n.name] < [m.name], n.name <= m.name" to listOf(listOf(false, true)),
+            ).forEach { (cypher, expected) -> assertEquals(expected, rows(store.table(cypher)), cypher) }
         }
     }
 }

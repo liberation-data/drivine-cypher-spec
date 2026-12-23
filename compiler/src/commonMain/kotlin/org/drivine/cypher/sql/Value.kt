@@ -172,7 +172,7 @@ sealed interface Value {
          * relationships alone ([SqlCypherCompiler]'s `entityShape`): what it is built as, outermost first, each `L` a list and each
          * `M` a map, around `""`, a node or a relationship, or `*`, a null written. `{key: collect(n)}` is `ML`, and `m.key[0]` of it
          * a node. A `DELETE` deletes such a value by its [identity] where it is a node or a relationship, and refuses any other value
-         * as not compiled yet. Null where it may hold any other value, as `[n, 1]` and `head(collect(n))` may, and in a statement no
+         * as not compiled yet. Null where it may hold any other value, as `[n, 1]` may, and in a statement no
          * `DELETE` of which takes an expression, where it isn't read (`holdsIdentities`).
          */
         val entityShape: String? = null,
@@ -189,7 +189,7 @@ sealed interface Value {
         /**
          * Where a variable holds it, a `WITH`'s, a `CALL`'s `RETURN`'s, a `UNION`'s or a row's a write carries on, whether it is
          * bound to a node or a relationship alone, or null, never a map or a list (SqlCypherCompiler's `entityAlone`), as
-         * `head(collect(n))` is, held as its properties, so a property of it holds none: `x.name` of it is data, compared, kept
+         * `coalesce()` or a `CASE` of nodes is, held as its properties, so a property of it holds none: `x.name` of it is data, compared, kept
          * once, grouped and ordered as any, where the value itself, which keeps no identity, is refused there
          * (liberation-data/drivine-cypher-spec#931). Nothing else is compiled by it.
          */

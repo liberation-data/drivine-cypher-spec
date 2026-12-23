@@ -137,10 +137,10 @@ class UnionIdentityTest {
             "(liberation-data/drivine-cypher-spec#931): key the node or the relationship itself, n, or its id, id(n), or a list or a map that holds it, as [n] or {a: n}."
         each { store, sql ->
             listOf(
-                "MATCH (c:C) RETURN c AS n UNION MATCH (c:C) RETURN head(collect(c)) AS n",
+                "MATCH (c:C) RETURN c AS n UNION MATCH (c:C) RETURN reduce(a = null, x IN [c] | x) AS n",
                 "MATCH (c:C) RETURN c AS n UNION MATCH (c:C) RETURN [x IN [1] | c] AS n",
-                "MATCH (c:C) RETURN COUNT { RETURN c AS n UNION RETURN head([c]) AS n }",
-                "MATCH (c:C) CALL (c) { RETURN {x: c} AS m UNION RETURN {x: head(collect(c))} AS m } RETURN count(*)",
+                "MATCH (c:C) RETURN COUNT { RETURN c AS n UNION RETURN coalesce(c, [c]) AS n }",
+                "MATCH (c:C) CALL (c) { RETURN {x: c} AS m UNION RETURN {x: reduce(a = null, x IN [c] | x)} AS m } RETURN count(*)",
             ).forEach { cypher ->
                 val failure = runCatching { sql(cypher) }.exceptionOrNull()
                 assertEquals(refused, failure?.message, "$store: $cypher")
