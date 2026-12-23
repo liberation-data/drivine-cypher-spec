@@ -3136,6 +3136,30 @@ abstract class SqlCypherCompiler(
         var labelsOf: Map<String, List<String>> = emptyMap()
 
         /**
+         * The labels each node of the `MATCH` whose own `WHERE` is being compiled names in that `MATCH`'s patterns, by its
+         * properties' column, as [labelsOf] gives a fragment's: an equality of such a node's property with a value is then
+         * written with the index of that label ([indexedOf]), as the node's pattern properties are, so a statement's
+         * `WHERE n.id = ${'$'}v` reads the index as `MATCH (n {id: ${'$'}v})` does (liberation-data/drivine-cypher-spec#917). Only of
+         * the labels that `MATCH` names: a node an earlier clause bound, read again here with none, has none. Empty outside a
+         * `MATCH`'s own `WHERE`, as in a `WITH`'s.
+         */
+        private var matchLabels: Map<String, List<String>> = emptyMap()
+
+        /** [compile], with [matchLabels] the labels [match]'s patterns give the nodes [select] binds, and empty after. */
+        private fun <T> matching(match: Clause.Match, select: Select, compile: () -> T): T {
+            val was = matchLabels
+            matchLabels = buildMap {
+                for (pattern in match.patterns) for (node in pattern.nodes) {
+                    val variable = node.variable ?: continue
+                    if (node.labels.isEmpty()) continue
+                    val props = (select.scope[variable] as? Value.Node)?.props ?: continue
+                    put(props, (get(props).orEmpty() + node.labels).distinct())
+                }
+            }
+            return try { compile() } finally { matchLabels = was }
+        }
+
+        /**
          * The labels each of a fragment's rows, by its properties' column, must carry for its condition to hold: those of each
          * test an index answers that the condition's row must pass ([impliedLabels]), as [indexedOf] gives them.
          */
@@ -3166,11 +3190,14 @@ abstract class SqlCypherCompiler(
          * and a library that reads it as one tests the label no more (drivine-cypher-spec#373).
          */
         private fun indexedOf(expression: Expression, value: Expression, scope: Map<String, Value>): IndexedProperty? {
-            if (labelsOf.isEmpty() || !fragmentCondition || conditions != 1) return null
+            // A fragment's own condition, of the labels the library gave; else a statement's `MATCH`'s own `WHERE`, of the labels
+            // its patterns name ([matchLabels]). Either only as the one condition being compiled, not one within it.
+            val known = if (labelsOf.isNotEmpty() && fragmentCondition) labelsOf else matchLabels
+            if (known.isEmpty() || conditions != 1) return null
             val property = expression as? Expression.Property ?: return null
             val name = (property.subject as? Expression.Variable)?.name ?: return null
             val node = scope[name] as? Value.Node ?: return null
-            val labels = labelsOf[node.props]?.takeIf { it.isNotEmpty() } ?: return null
+            val labels = known[node.props]?.takeIf { it.isNotEmpty() } ?: return null
             return IndexedProperty(node.props, property.key, labels, givenRowsScalar(value, scope), givenRowsPairless(value, scope))
         }
 
@@ -3582,14 +3609,14 @@ abstract class SqlCypherCompiler(
             val stepSeed = seed.takeIf { walksAnew }
             if (!match.optional) {
                 walkSeeded(stepSeed) { patterns(row, match.patterns, metByPaths) }
-                return where?.let { filtered(row, it) } ?: row
+                return where?.let { matching(match, row) { filtered(row, it) } } ?: row
             }
             // What is found is read by a lateral query, joined to keep the row when it finds nothing.
             // In a statement that writes, the tests of kinds only the row tells that it reads are of the rows it is read for (#493).
             val (inner, kindTests) = guardedBy(row) {
                 var inner = Select(row.scope).also { it.afterGrouping = row.afterGrouping }
                 walkSeeded(stepSeed) { patterns(inner, match.patterns, metByPaths) }
-                where?.let { inner = if (seed == null) filtered(inner, it) else filtered(inner, seeded(it, seed, madeAnew, inBody = true)) { e -> isSeeded(e, madeAnew) } }
+                where?.let { inner = matching(match, inner) { if (seed == null) filtered(inner, it) else filtered(inner, seeded(it, seed, madeAnew, inBody = true)) { e -> isSeeded(e, madeAnew) } } }
                 guard(inner)
                 inner
             }

@@ -150,12 +150,14 @@ class IntegerFloatPastExactEqualityTest {
         // A row's value is known only as the statement runs: where it may be Long max or the float 2^63, its index test takes
         // the other key too (#603).
         val other = "WHEN '9223372036854775807' THEN 'd' || TO_CHAR(9223372036854775808D) WHEN 'd' || TO_CHAR(9223372036854775808D) THEN '9223372036854775807' END"
-        // A pattern's properties are what an index is read for: a MERGE's lookup, in PL/SQL, and a WHERE read none, and
-        // their comparison alone finds the two.
-        val sql = compiled("UNWIND \$ks AS k MATCH (n:T {k: k}) RETURN n")
-        assertTrue(sql.contains(other), sql)
-        assertTrue(sql.contains("== \"T\")') THEN CASE"), sql)
-        for (none in listOf("UNWIND \$ks AS k MERGE (n:T {k: k})", "UNWIND \$ks AS k MATCH (n:T) WHERE n.k = k RETURN n")) {
+        // A pattern's properties, and a MATCH's own WHERE of the label its pattern names, are what an index is read for
+        // (liberation-data/drivine-cypher-spec#917): a MERGE's lookup, in PL/SQL, reads none, and its comparison alone finds the two.
+        for (indexed in listOf("UNWIND \$ks AS k MATCH (n:T {k: k}) RETURN n", "UNWIND \$ks AS k MATCH (n:T) WHERE n.k = k RETURN n")) {
+            val sql = compiled(indexed)
+            assertTrue(sql.contains(other), sql)
+            assertTrue(sql.contains("== \"T\")') THEN CASE"), sql)
+        }
+        for (none in listOf("UNWIND \$ks AS k MERGE (n:T {k: k})")) {
             val read = compiled(none)
             assertFalse(read.contains("== \"T\")') THEN CASE"), read)
         }
