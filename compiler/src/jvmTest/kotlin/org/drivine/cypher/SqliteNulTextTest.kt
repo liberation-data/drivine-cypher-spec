@@ -30,9 +30,12 @@ class SqliteNulTextTest {
                 Triple("n.k ENDS WITH \$p", "\u0000", """["b"]"""),
                 Triple("n.k ENDS WITH \$p", "b", """["a", "c"]"""),
                 Triple("n.k ENDS WITH \$p", "", """["a", "b", "c", "d", "e"]"""),
+                // A text read from a list given, as a list predicate reads it.
+                Triple("any(x IN \$p WHERE n.k STARTS WITH x)", listOf("\u0000", "c"), """["b"]"""),
+                Triple("any(x IN \$p WHERE n.k ENDS WITH x)", listOf("\u0000b", "c"), """["a"]"""),
                 // A NUL the statement writes itself, as the text compared.
                 Triple("('x' + n.k) STARTS WITH 'x\\u0000'", null, """["b"]"""),
-            )) assertEquals(expected, ids("MATCH (n:T) WHERE $cypher RETURN n.id ORDER BY n.id", mapOf("p" to given), indexed), "$cypher ${given?.map { it.code }} indexed=$indexed")
+            )) assertEquals(expected, ids("MATCH (n:T) WHERE $cypher RETURN n.id ORDER BY n.id", mapOf("p" to given), indexed), "$cypher ${given?.toString()?.map { it.code }} indexed=$indexed")
         }
     }
 
