@@ -3141,22 +3141,40 @@ abstract class SqlCypherCompiler(
          * written with the index of that label ([indexedOf]), as the node's pattern properties are, so a statement's
          * `WHERE n.id = ${'$'}v` reads the index as `MATCH (n {id: ${'$'}v})` does (liberation-data/drivine-cypher-spec#917). Only of
          * the labels that `MATCH` names: a node an earlier clause bound, read again here with none, has none. Empty outside a
-         * `MATCH`'s own `WHERE`, as in a `WITH`'s.
+         * `MATCH`'s own `WHERE`, as in a `WITH`'s, and after a `WITH` that groups, as a pattern's properties are written with no
+         * index's test there (#601, see [groupedLabels]).
          */
         private var matchLabels: Map<String, List<String>> = emptyMap()
 
-        /** [compile], with [matchLabels] the labels [match]'s patterns give the nodes [select] binds, and empty after. */
+        /** The nodes of [matchLabels], by their properties' column, an [equality] wrote a test an index answers for. */
+        private var matchIndexed: MutableSet<String> = mutableSetOf()
+
+        /**
+         * [compile], with [matchLabels] the labels [match]'s patterns give the nodes [select] binds, and empty after. Each node
+         * an index's test was written for is then read through that index ([indexRead]), as one its pattern's properties are.
+         */
         private fun <T> matching(match: Clause.Match, select: Select, compile: () -> T): T {
-            val was = matchLabels
-            matchLabels = buildMap {
+            val was = matchLabels to matchIndexed
+            val written = select.where.size
+            val nodes: Map<String, Pair<Value.Node, List<String>>> = if (select.afterGrouping) emptyMap() else buildMap {
                 for (pattern in match.patterns) for (node in pattern.nodes) {
                     val variable = node.variable ?: continue
                     if (node.labels.isEmpty()) continue
-                    val props = (select.scope[variable] as? Value.Node)?.props ?: continue
-                    put(props, (get(props).orEmpty() + node.labels).distinct())
+                    val value = select.scope[variable] as? Value.Node ?: continue
+                    put(value.props, value to (get(value.props)?.second.orEmpty() + node.labels).distinct())
                 }
             }
-            return try { compile() } finally { matchLabels = was }
+            matchLabels = nodes.mapValues { it.value.second }
+            matchIndexed = mutableSetOf()
+            return try {
+                compile().also {
+                    val condition = select.where.drop(written).joinToString("\n")
+                    for (props in matchIndexed) indexRead(select, nodes.getValue(props).first.nid, condition)
+                }
+            } finally {
+                matchLabels = was.first
+                matchIndexed = was.second
+            }
         }
 
         /**
@@ -3181,8 +3199,8 @@ abstract class SqlCypherCompiler(
         fun sortTerms(expression: Expression, scope: Map<String, Value>): List<String> = sortable(expression(expression, scope))
 
         /**
-         * The property [expression] reads, where it is one of a fragment's node whose labels the library gave ([labelsOf]),
-         * as a pattern's properties name it to an index: null in a statement, which names its own in its patterns. Asked only of
+         * The property [expression] reads, where it is one of a fragment's node whose labels the library gave ([labelsOf]), or in
+         * a statement one of a node whose labels the `MATCH` names ([matchLabels]), as a pattern's properties name it to an index. Asked only of
          * an `=` the row must pass to be kept, as a pattern's properties are: the index's test is null, not false, for a value
          * it doesn't hold (a list, a long text), which under a `NOT`, an `OR` or in a value would keep or drop the wrong rows. And
          * only of the fragment's own condition ([fragmentCondition]), not one within it ([conditions]): a subquery's or a quantifier's `WHERE` may stand
@@ -3191,8 +3209,9 @@ abstract class SqlCypherCompiler(
          */
         private fun indexedOf(expression: Expression, value: Expression, scope: Map<String, Value>): IndexedProperty? {
             // A fragment's own condition, of the labels the library gave; else a statement's `MATCH`'s own `WHERE`, of the labels
-            // its patterns name ([matchLabels]). Either only as the one condition being compiled, not one within it.
-            val known = if (labelsOf.isNotEmpty() && fragmentCondition) labelsOf else matchLabels
+            // its patterns name ([matchLabels]). Either only as the one condition being compiled, not one within it. Not a value's
+            // or an order's subquery's `WHERE`: the library's row it names would be implied a label ([implied]) no row need carry.
+            val known = if (fragmentary) labelsOf.takeIf { fragmentCondition }.orEmpty() else matchLabels
             if (known.isEmpty() || conditions != 1) return null
             val property = expression as? Expression.Property ?: return null
             val name = (property.subject as? Expression.Variable)?.name ?: return null
@@ -4222,12 +4241,7 @@ abstract class SqlCypherCompiler(
                     // which crashed the session there (#601, see groupedLabels).
                     val matched = joined(select) { patternCondition(select) { propertiesMatch(value.props, properties, select.scope, if (select.afterGrouping) emptyList() else node.labels) } }
                     select.where += matched
-                    if (indexedEmitted && node.labels.isNotEmpty() && select.labelled(value.nid) != null) {
-                        select.relabel(value.nid, ::keyedLabels)
-                        // An unwound list whose item is compared so is planned as a few rows, as one an id is set equal to is
-                        // (keyedById): Oracle takes a JSON_TABLE to give 8,168, and hashed every node to them (#617).
-                        for ((item, name) in select.unwound) if (item in matched) fewRows(name)?.let(select.hints::add)
-                    }
+                    if (indexedEmitted && node.labels.isNotEmpty()) indexRead(select, value.nid, matched)
                 }
                 if (node.labels.isNotEmpty() || node.properties != null) anchor(select, value.nid)
                 value
@@ -4752,6 +4766,18 @@ abstract class SqlCypherCompiler(
                     itemLists = projected?.let(::isList) == true, temporals = projected?.let(::hasTemporals) == true,
                 )
             }
+        }
+
+        /**
+         * The node whose key is [nid], which [condition] compares through an index's test, read through that index: its labels
+         * tested by their text ([keyedLabels]), which the index over labels can't answer, where [select] tests them, as a node
+         * read by its key is. An unwound list whose item is compared so is planned as a few rows, as one an id is set equal to is
+         * (keyedById): Oracle takes a JSON_TABLE to give 8,168, and hashed every node to them (#617).
+         */
+        private fun indexRead(select: Select, nid: String, condition: String) {
+            if (select.labelled(nid) == null) return
+            select.relabel(nid, ::keyedLabels)
+            for ((item, name) in select.unwound) if (item in condition) fewRows(name)?.let(select.hints::add)
         }
 
         private fun RelationshipPattern.reversed() = copy(
@@ -11840,6 +11866,7 @@ abstract class SqlCypherCompiler(
                 .let { if (stored || keyed != null) it else "CASE WHEN NOT ${isJsonNull(a)} THEN $it END" }
             else sharedCompared(a, b) { (x, y) -> "CASE WHEN NOT ${isJsonNull(x)} AND NOT ${isJsonNull(y)} THEN ${equals(x, y)} END" }
             if (indexed != null && !hashedJoin) indexedEmitted = true
+            if (indexed != null && !hashedJoin && of != null && of.props in matchLabels) matchIndexed += of.props
             if (indexed != null && of != null && of.props in labelsOf) implied.getOrPut(of.props) { mutableSetOf() } += impliedLabels(of)
             return if (indexed != null) "($indexed AND $equal)" else equal
         }

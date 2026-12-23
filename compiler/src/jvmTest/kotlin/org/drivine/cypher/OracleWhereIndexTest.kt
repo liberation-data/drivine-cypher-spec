@@ -5,6 +5,7 @@ import org.drivine.cypher.api.CypherCompiler
 import org.drivine.cypher.api.GraphOptions
 import org.drivine.cypher.api.Store
 import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -34,6 +35,9 @@ class OracleWhereIndexTest {
             "MATCH (n:Msg) WHERE n.id = \$v RETURN n",
             "MATCH (n:Msg) WHERE n.id = \$v AND n.x = 1 RETURN n",
             "MATCH (m:Msg {id: 'm0'}) OPTIONAL MATCH (n:Msg) WHERE n.id = \$v RETURN n",
+            "MATCH (a)-->(n:Msg) WHERE n.id = \$v RETURN n",
+            "MATCH (a), (n:Msg) WHERE n.id = \$v RETURN n",
+            "MATCH (n:Msg) CALL { WITH n MATCH (m:Msg) WHERE m.id = n.ref RETURN m } RETURN m",
         )) assertTrue(labelled(sql(cypher), "Msg"), "$cypher:\n${sql(cypher)}")
         // Of the label whose index the graph has, of those its pattern names.
         assertTrue(labelled(sql("MATCH (n:A:B) WHERE n.id = \$v RETURN n"), "B"))
@@ -51,7 +55,28 @@ class OracleWhereIndexTest {
             "MATCH (n:Msg) WITH n MATCH (n) WHERE n.id = \$v RETURN n",
             "MATCH (n:Msg) WITH n WHERE n.id = \$v RETURN n",
             "MATCH (n) WHERE n.id = \$v RETURN n",
+            "MATCH (n:Msg)-->(b) WHERE b.id = \$v RETURN b",
+            "MATCH (n:Msg) WHERE n:Msg AND all(x IN [1] WHERE n.id = \$v) RETURN n",
+            "MATCH (n:Msg) WHERE size([x IN [1] WHERE n.id = \$v]) > 0 RETURN n",
+            "MATCH (n:Msg) WHERE size([(n)-->(m) WHERE n.id = \$v | m]) > 0 RETURN n",
+            // After a WITH that groups, as a pattern's properties there: Oracle crashed the session over the index's form (#601).
+            "MATCH (p:Msg) WITH count(p) AS c MATCH (n:Msg) WHERE n.id = \$v RETURN n, c",
         )) assertFalse(labelled(sql(cypher), "Msg"), "$cypher:\n${sql(cypher)}")
+    }
+
+    @Test
+    fun `the node is read through the index, its labels tested by their text, as a pattern's properties have it`() {
+        // The test the index over labels answers had Oracle read every node of the label, and the property only as a filter (#617).
+        for ((where, pattern) in listOf(
+            "MATCH (n:Msg) WHERE n.id = \$v RETURN n" to "MATCH (n:Msg {id: \$v}) RETURN n",
+            "UNWIND \$ks AS k MATCH (n:Msg) WHERE n.id = k RETURN n" to "UNWIND \$ks AS k MATCH (n:Msg {id: k}) RETURN n",
+        )) {
+            val given = mapOf("v" to "m1", "ks" to listOf("a", "b"))
+            val read = sql(where, given)
+            assertFalse("WHERE JSON_EXISTS(n" in read, read)
+            assertTrue("WHERE INSTR(" in read, read)
+            assertEquals("CARDINALITY(" in sql(pattern, given), "CARDINALITY(" in read, read)
+        }
     }
 
     @Test

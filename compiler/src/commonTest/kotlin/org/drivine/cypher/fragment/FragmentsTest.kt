@@ -518,6 +518,12 @@ class FragmentsTest {
             assertTrue(fragment.terms.none { it.contains("CASE WHEN JSON_EXISTS(people_.labels") }, fragment.terms.toString())
             assertEquals(emptyMap(), fragment.impliedLabels, exists)
         }
+        // Nor a value's or an order's MATCH subquery whose pattern names a label of another of the library's rows.
+        val two = people + ("o" to FragmentVariable.Node("others_", listOf("Person")))
+        val matched = "EXISTS { MATCH (n)-[:KNOWS]->(o:Person) WHERE o.name = ${'$'}q }"
+        for (fragment in listOf(oracle().value(matched, two, given), oracle().order(matched, false, two, given))) {
+            assertEquals(emptyMap(), fragment.impliedLabels, matched)
+        }
         // A subquery beside the equality, before or after it, leaves the equality the fragment's own condition's.
         for (beside in listOf(
             "NOT EXISTS { (n)-[:KNOWS]->() WHERE n.name = ${'$'}q } AND n.name = ${'$'}q",
