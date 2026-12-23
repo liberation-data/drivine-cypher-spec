@@ -101,4 +101,27 @@ class IndexedRangeTest {
             assertEquals(rows, store.run(cypher), "$cypher, indexed: $indexed")
         }
     }
+
+    /**
+     * A stored infinity is a number the range index holds, so a range keeps it; and a range within a subquery, a comprehension,
+     * a `CALL` or an `OPTIONAL MATCH` pins no kind of the outer rows, which are ordered as Cypher orders them.
+     */
+    @Test
+    fun `a stored infinity is in a range, and a range within a subquery leaves the outer order Cypher's`() {
+        val create = "CREATE (:T {id: 'i1', k: 1}), (:T {id: 'i2', k: 2}), (:T {id: 'f15', k: 1.5}), (:T {id: 'sa', k: 'a'}), (:T {id: 'sB', k: 'B'}), " +
+            "(:T {id: 'sb', k: 'b'}), (:T {id: 't', k: true}), (:T {id: 'd', k: date('2024-01-01')}), (:T {id: 'none'}), (:T {id: 'inf', k: \$inf}), (:T {id: 'ninf', k: \$ninf})"
+        val all = "[\"d\", \"sB\", \"sa\", \"sb\", \"t\", \"ninf\", \"i1\", \"f15\", \"i2\", \"inf\", \"none\"]"
+        for ((cypher, rows) in listOf(
+            "MATCH (n:T) WHERE n.k > 1 RETURN n.id ORDER BY n.k" to "[\"f15\", \"i2\", \"inf\"]",
+            "MATCH (n:T) WHERE n.k < \$v RETURN n.id ORDER BY n.k DESC" to "[\"f15\", \"i1\", \"ninf\"]",
+            "MATCH (n:T) WHERE COUNT { MATCH (n) WHERE n.k > 1 } >= 0 RETURN n.id ORDER BY n.k" to all,
+            "MATCH (n:T) WHERE size([x IN [n] WHERE x.k > 1]) >= 0 RETURN n.id ORDER BY n.k" to all,
+            "MATCH (n:T) CALL { WITH n MATCH (n) WHERE n.k > 1 RETURN count(*) AS c } RETURN n.id ORDER BY n.k" to all,
+            "MATCH (n:T) OPTIONAL MATCH (n) WHERE n.k > 1 RETURN n.id ORDER BY n.k" to all,
+        )) for (indexed in listOf(false, true)) SqliteStore().use { store ->
+            store.rows(create, mapOf("inf" to Double.POSITIVE_INFINITY, "ninf" to Double.NEGATIVE_INFINITY))
+            if (indexed) store.rangeIndex("T", "k")
+            assertEquals(rows, store.run(cypher, mapOf("v" to 2)), "$cypher, indexed: $indexed")
+        }
+    }
 }
