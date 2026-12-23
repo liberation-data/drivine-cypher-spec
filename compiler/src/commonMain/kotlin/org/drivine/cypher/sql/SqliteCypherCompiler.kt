@@ -748,15 +748,16 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     /**
      * By the texts' UTF-8 bytes, which start with another's where the text starts with it: SQLite's `length` and `substr` of a
      * text stop at a NUL (U+0000), which Neo4j reads as any other character, where of a blob they count every byte
-     * (liberation-data/drivine-cypher-spec#927).
+     * (liberation-data/drivine-cypher-spec#927). `substr` of the empty blob is null, not the empty blob, so the empty text, which
+     * every text starts with, is told by its length, and the bytes are compared by `IS`, which a null is not.
      */
     override fun startsWith(a: String, b: String) = shared(a, b) { (x, y) ->
-        "CASE WHEN $x IS NOT NULL AND $y IS NOT NULL THEN substr(CAST($x AS BLOB), 1, length(CAST($y AS BLOB))) = CAST($y AS BLOB) END"
+        "CASE WHEN $x IS NOT NULL AND $y IS NOT NULL THEN (length(CAST($y AS BLOB)) = 0 OR substr(CAST($x AS BLOB), 1, length(CAST($y AS BLOB))) IS CAST($y AS BLOB)) END"
     }
 
-    /** As [startsWith], by the texts' bytes from the end; the empty text, which every text ends with, by its length. */
+    /** As [startsWith], by the texts' bytes from the end. */
     override fun endsWith(a: String, b: String) = shared(a, b) { (x, y) ->
-        "CASE WHEN $x IS NOT NULL AND $y IS NOT NULL THEN (length(CAST($y AS BLOB)) = 0 OR substr(CAST($x AS BLOB), -length(CAST($y AS BLOB))) = CAST($y AS BLOB)) END"
+        "CASE WHEN $x IS NOT NULL AND $y IS NOT NULL THEN (length(CAST($y AS BLOB)) = 0 OR substr(CAST($x AS BLOB), -length(CAST($y AS BLOB))) IS CAST($y AS BLOB)) END"
     }
 
     override fun containsText(a: String, b: String) = "(instr($a, $b) > 0)"
