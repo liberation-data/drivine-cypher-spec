@@ -39,16 +39,16 @@ class SqliteNulTextTest {
     @Test
     fun `a text shorter than what it is tested to start or end with does neither, and the empty text starts and ends every text`() {
         assertEquals(
-            """[[false,false,false,false,true,true,true,true]]""",
-            ids("RETURN '' STARTS WITH 'a', '' ENDS WITH 'a', 'a' STARTS WITH 'abc', 'a' ENDS WITH 'abc', '' STARTS WITH '', '' ENDS WITH '', 'é' STARTS WITH 'é', 'aé' ENDS WITH 'é'", emptyMap()),
+            """[[false,false,false,false,true,true,true,true,true,true,false]]""",
+            ids("RETURN '' STARTS WITH 'a', '' ENDS WITH 'a', 'a' STARTS WITH 'abc', 'a' ENDS WITH 'abc', '' STARTS WITH '', '' ENDS WITH '', 'é' STARTS WITH 'é', 'aé' ENDS WITH 'é', \$s STARTS WITH '\uD83D\uDE00', \$s ENDS WITH '\uD83D\uDE01', \$s ENDS WITH '\uD83D\uDE00'", mapOf("s" to "\uD83D\uDE00a\uD83D\uDE01")),
         )
     }
 
     @Test
-    fun `a null on either side is null`() {
+    fun `a null or a value not a text on either side is null`() {
         assertEquals(
-            """[[null,null,null,null]]""",
-            ids("RETURN \$n STARTS WITH \$p, \$p STARTS WITH \$n, \$n ENDS WITH \$p, \$p ENDS WITH \$n", mapOf("n" to null, "p" to "\u0000")),
+            """[[null,null,null,null,null,null,null,null]]""",
+            ids("RETURN \$n STARTS WITH \$p, \$p STARTS WITH \$n, \$n ENDS WITH \$p, \$p ENDS WITH \$n, 1 STARTS WITH '1', '1' STARTS WITH 1, 12 ENDS WITH '2', '12' ENDS WITH 2", mapOf("n" to null, "p" to "\u0000")),
         )
     }
 }
