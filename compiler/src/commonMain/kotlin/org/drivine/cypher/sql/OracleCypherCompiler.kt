@@ -1975,7 +1975,8 @@ class OracleCypherCompiler(
      * where every item but a null is of one kind, a text, a number or a truth value, and one the index holds a key of
      * ([indexHolds]): the index keeps no key of an empty text or one past 4,000 bytes, and keys Long max apart from the float
      * 2^63, which `IN` finds equal, so a row equal to such an item would be left out. A null, which nothing is equal to, is
-     * left out of the keys. Oracle reads `class = ? AND key IN (SELECT …)` by the index for each key (liberation-data/drivine-cypher-spec#917).
+     * left out of the keys. Oracle reads `class = ? AND key IN (SELECT …)` by the index for each key, the subquery hinted against
+     * coalescing as each a condition reads is ([OracleSql.uncoalesced]) (liberation-data/drivine-cypher-spec#917).
      */
     override fun indexedIn(property: String, list: String, items: List<Any?>, of: IndexedProperty?): String? {
         val kinds = items.filterNotNull().map { item ->
@@ -1983,7 +1984,7 @@ class OracleCypherCompiler(
         }.toSet()
         val kind = kinds.singleOrNull() ?: return null
         if (items.any { it != null && !indexHolds(it) }) return null
-        val keys = "SELECT ${OracleSql.valueKey("j.item")} FROM JSON_TABLE($list, '\$[*]' COLUMNS (item JSON PATH '\$')) j"
+        val keys = OracleSql.uncoalesced("SELECT ${OracleSql.valueKey("j.item")} FROM JSON_TABLE($list, '\$[*]' COLUMNS (item JSON PATH '\$')) j")
         return labelledHeld(of, listOf(OracleSql.literal(kind), ""), keyIn = keys)
     }
 

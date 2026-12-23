@@ -509,6 +509,11 @@ class FragmentsTest {
         }
         assertEquals(mapOf("n" to listOf("Person")), oracle().condition("n.name = ${'$'}q AND n.age > 1", people, given).impliedLabels)
         assertEquals(emptyMap(), oracle().condition("n.name = ${'$'}q OR n.age > 1", people, given).impliedLabels)
+        // An IN a list given read through the index implies its labels too, where the row must pass it (drivine-cypher-spec#917).
+        val listed = mapOf("l" to listOf("Ada", "Grace"))
+        assertEquals(mapOf("n" to listOf("Person")), oracle().condition("n.name IN ${'$'}l AND n.age > 1", people, listed).impliedLabels)
+        assertEquals(emptyMap(), oracle().condition("n.name IN ${'$'}l OR n.age > 1", people, listed).impliedLabels)
+        assertEquals(emptyMap(), oracle().condition("n.name IN ${'$'}l", people, mapOf("l" to listOf("Ada", 7))).impliedLabels)
         assertEquals(emptyMap(), oracle().condition("NOT n.name = ${'$'}q", people, given).impliedLabels)
         assertEquals(emptyMap(), oracle().value("n.name = ${'$'}q", people, given).impliedLabels)
         assertEquals(emptyMap(), oracle().order("n.name", false, people, given).impliedLabels)

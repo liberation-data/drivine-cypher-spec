@@ -1574,8 +1574,8 @@ abstract class SqlCypherCompiler(
     protected open fun indexAnswers(of: IndexedProperty?): Boolean = false
 
     /**
-     * The labels a node must carry for a test of [indexedEquality], [indexedEqualityOfAny], [indexedKeyEquality] or
-     * [indexedTagEquality] of the property [of] names to be true of it: Oracle's, of the labels whose index it reads, which is
+     * The labels a node must carry for a test of [indexedEquality], [indexedEqualityOfAny], [indexedKeyEquality],
+     * [indexedTagEquality] or [indexedIn] of the property [of] names to be true of it: Oracle's, of the labels whose index it reads, which is
      * null for a node without one. None where the store's test holds for a node of any label, as Postgres's and SQLite's do.
      * A fragment's answer gives them where such a test is one its condition's row must pass ([SqlFragment.impliedLabels]).
      */
@@ -11605,6 +11605,8 @@ abstract class SqlCypherCompiler(
                     val indexed = items?.let { indexedIn(a, b, it, of) }
                     // Its node is then read through the index, as for an equality the MATCH's own WHERE writes (see [indexRead]).
                     if (indexed != null && of != null && of.matched && of.props in matchLabels) matchIndexed += of.props
+                    // A fragment's: its labels are implied, as an equality's are ([impliedLabels]).
+                    if (indexed != null && of != null && of.props in labelsOf) implied.getOrPut(of.props) { mutableSetOf() } += impliedLabels(of)
                     Value.Bool(if (indexed != null) "($indexed AND $tested)" else tested)
                 }
                 Operator.STARTS_WITH -> {
