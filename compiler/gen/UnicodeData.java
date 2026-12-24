@@ -6,9 +6,9 @@ import java.text.BreakIterator;
 import java.util.Locale;
 
 /**
- * Writes org/drivine/cypher/text/UnicodeTables.kt: what a full-text query's reading and Cypher's `toLower()` ask of
+ * Writes org/drivine/cypher/text/UnicodeTables.kt: what a full-text query's reading and Cypher's `toLower()` and `toUpper()` ask of
  * Java's Unicode, as the JVM that runs it answers: the characters a word holds, those Oracle's [[:alnum:]] was measured to
- * hold, each code point's lower case, the characters `String.toLowerCase` counts as cased before a final sigma, and the
+ * hold, each code point's lower case and upper case, the characters `String.toLowerCase` counts as cased before a final sigma, and the
  * classes its word breaks read each character as. CommonUnicode reads them on every target, the JVM's too, so a text is
  * read alike on every host, whatever JVM, Node or Python runs it.
  *
@@ -118,6 +118,17 @@ public class UnicodeData {
             int[] cps = lowered.codePoints().toArray();
             for (int i = 0; i < cps.length; i++) lower.append(i == 0 ? "" : ",").append(Integer.toHexString(cps[i]));
         }
+        StringBuilder upper = new StringBuilder();
+        for (int cp = 0; cp < 0x110000; cp++) {
+            if (cp >= 0xD800 && cp <= 0xDFFF) continue;
+            String one = text(cp);
+            String uppered = one.toUpperCase(Locale.ROOT);
+            if (uppered.equals(one)) continue;
+            if (upper.length() > 0) upper.append(' ');
+            upper.append(Integer.toHexString(cp)).append(':');
+            int[] cps = uppered.codePoints().toArray();
+            for (int i = 0; i < cps.length; i++) upper.append(i == 0 ? "" : ",").append(Integer.toHexString(cps[i]));
+        }
         // Cased, as String.toLowerCase reads a final sigma: a character is cased where it makes the sigma after it final,
         // read where it is in the sigma's word, alone before it or after a digit. A character in no word with a sigma is never
         // asked.
@@ -152,6 +163,8 @@ public class UnicodeData {
                 || Character.getType(cp) == Character.COMBINING_SPACING_MARK)) + "\n\n"
             + "    /** Each code point whose lower case, as `String.toLowerCase(Locale.ROOT)` writes it alone, is another: `cp:lower`. */\n"
             + "    val LOWER: String =\n" + chunks(lower.toString()) + "\n\n"
+            + "    /** Each code point whose upper case, as `String.toUpperCase(Locale.ROOT)` writes it alone, is another: `cp:upper`, one or more. */\n"
+            + "    val UPPER: String =\n" + chunks(upper.toString()) + "\n\n"
             + "    /** The characters `String.toLowerCase` counts as cased before a final sigma, as ranges. */\n"
             + "    val CASED: String =\n" + chunks(ranges(cased)) + "\n\n"
             + "    /** Each code point's classes to the word breaks a final sigma is read by, from where they change: `cp:flags`. */\n"

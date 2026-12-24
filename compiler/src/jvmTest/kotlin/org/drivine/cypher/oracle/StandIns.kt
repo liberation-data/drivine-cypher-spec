@@ -523,12 +523,13 @@ object StandIns {
 
     /**
      * Whether this JVM can judge what Neo4j's JVM's tables give of [text] (`org.drivine.cypher.text.CommonUnicode`): every code
-     * point of it, and of what the tables lower it to, is [judged]. Neo4j's JDK may be of a later Unicode release than this
+     * point of it, and of what the tables lower and upper it to, is [judged]. Neo4j's JDK may be of a later Unicode release than this
      * one; what only it has assigned is checked against Neo4j's JVM itself, by `gen/unicode-data.sh --check`
      * (liberation-data/drivine-cypher-spec#939).
      */
     fun ofThisJdk(text: String): Boolean =
-        (text.codePoints().toArray() + org.drivine.cypher.text.CommonUnicode.lowercase(text).codePoints().toArray()).all(::judged)
+        (text.codePoints().toArray() + org.drivine.cypher.text.CommonUnicode.lowercase(text).codePoints().toArray() +
+            org.drivine.cypher.text.CommonUnicode.uppercase(text).codePoints().toArray()).all(::judged)
 
     /**
      * Whether this JVM's Unicode answers for [cp] are Neo4j's JVM's: on a JDK of 25 or later, every one; on an earlier one,
@@ -577,6 +578,14 @@ object StandIns {
             val text = searchText(random)
             if (!ofThisJdk(text)) continue
             emit(listOf("L", text, text.lowercase()))
+            n++
+        }
+        // Texts in upper case, as Java's toUpperCase(Locale.ROOT) writes them, of those this JVM can judge.
+        n = 0
+        while (n < 50_000) {
+            val text = searchText(random)
+            if (!ofThisJdk(text)) continue
+            emit(listOf("U", text, text.uppercase()))
             n++
         }
     }
