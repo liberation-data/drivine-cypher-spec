@@ -95,7 +95,7 @@ class VectorAmongAfterTest {
         """.trimMargin(),
         SearchStore.SQLITE to """
             |/* drivine:json */
-            |WITH members AS (
+            |WITH members AS MATERIALIZED (
             |    SELECT c.nid, COALESCE(c.props ->> '${'$'}."id".v', (CASE json_type(c.props, '${'$'}."id"') WHEN 'text' THEN c.props ->> '${'$'}."id"' WHEN 'null' THEN NULL ELSE c.props -> '${'$'}."id"' END)) AS id, c.props, g.pos
             |    FROM g_node c
             |    JOIN (
@@ -105,13 +105,13 @@ class VectorAmongAfterTest {
             |      AND json_type(c.props, '${'$'}."embedding"') = 'array'
             |      AND c.nid IN (SELECT f.nid FROM json_each(${'$'}_cy_vec1) v CROSS JOIN g_node f WHERE COALESCE(f.props ->> '${'$'}."id"."${'$'}t"', CASE json_type(f.props, '${'$'}."id"') WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'null' THEN NULL ELSE json_type(f.props, '${'$'}."id"') END) = COALESCE(v.value ->> '${'$'}."${'$'}t"', CASE json_type(v.value, '${'$'}') WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'null' THEN NULL ELSE json_type(v.value, '${'$'}') END) AND COALESCE(f.props ->> '${'$'}."id".s', f.props ->> '${'$'}."id".v', f.props ->> '${'$'}."id"') = COALESCE(v.value ->> '${'$'}.s', v.value ->> '${'$'}.v', v.value ->> '${'$'}') AND instr(f.labels, '"Doc"') > 0)
             |      AND EXISTS (SELECT 1 FROM json_each(c.props, '${'$'}."embedding"') e WHERE e.value <> 0)),
+            |scored AS MATERIALIZED (
+            |    SELECT s.nid AS seed, o.nid, o.id, o.pos, drivine_similarity((o.props -> '${'$'}."embedding"'), (s.props -> '${'$'}."embedding"'), 'COSINE') AS score
+            |    FROM members s
+            |    JOIN members o ON o.pos > s.pos),
             |ranked AS (
             |    SELECT p.seed, p.nid, p.id, p.pos, p.score, ROW_NUMBER() OVER (PARTITION BY p.seed ORDER BY p.score DESC, p.pos, p.nid) AS place
-            |    FROM (
-            |        SELECT s.nid AS seed, o.nid, o.id, o.pos, drivine_similarity((o.props -> '${'$'}."embedding"'), (s.props -> '${'$'}."embedding"'), 'COSINE') AS score
-            |        FROM members s
-            |        JOIN members o ON o.pos > s.pos
-            |    ) p
+            |    FROM scored p
             |    WHERE p.score IS NOT NULL)
             |SELECT json_object(
             |    'seed', s.id,

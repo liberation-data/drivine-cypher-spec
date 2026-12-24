@@ -513,14 +513,19 @@ object VectorSearch {
     /**
      * SQLite has no vector index: every node of the root's labels, and the partition's, that holds an embedding of the vector's
      * size is measured by the library's [org.drivine.cypher.store.SqliteFunctions.SIMILARITY], so the answer is exact.
+     *
+     * Each node is measured once, in a `MATERIALIZED` query of its own, and only its rows are ordered and cut. SQLite 3.53 and
+     * later make the cosine's test of a length ([sqliteLength]) a join to the embedding's items, and with the order and `LIMIT`
+     * in the same query worked the score out at each item: 300 nodes of 384 floats were measured 95,667 times, in 18 s, for
+     * 300 times and 62 ms (liberation-data/drivine-cypher-spec#949).
      */
     private fun sqliteTo(ddl: SqliteDdl, request: VectorRequest, size: Int, vector: String, k: String): String {
         val key = stored(request.property)
         val has = listOf(SqliteSql.hasLabels("c", request.labels + listOfNotNull(request.partitionLabel)), SqliteSql.holdsEmbedding("c", key, size)) +
             listOfNotNull(sqliteLength(request, "c", key))
-        return Query(
-            "$ROW, ${SqliteSql.score("c", key, request.similarity, vector)} AS score",
-            Table(ddl.nodes, "c"), has, listOf("ORDER BY score DESC, c.nid", "LIMIT $k"),
+        val measured = Query("$ROW, ${SqliteSql.score("c", key, request.similarity, vector)} AS score", Table(ddl.nodes, "c"), has)
+        return "WITH $MEASURED AS MATERIALIZED ${measured.nested()}\n" + Query(
+            "m.nid, m.labels, m.props, m.stamp, m.score", Table(MEASURED, "m"), emptyList(), listOf("ORDER BY m.score DESC, m.nid", "LIMIT $k"),
         ).text()
     }
 
@@ -528,6 +533,10 @@ object VectorSearch {
      * Only the roots are measured, so the answer is exact; a pair whose embeddings differ in size has no score, and is left
      * out. SQLite has no `LATERAL`, so every pair is scored once, numbered within its root best first, a tie of two scores by place
      * among the ids, and a root keeps the first `topK`.
+     *
+     * The roots and the pairs' scores are each `MATERIALIZED`, so each pair is measured once: SQLite otherwise wrote the roots'
+     * query out again at each of its three reads and the score at each read of it, and measured 240 roots' 57,360 pairs
+     * 172,080 times (liberation-data/drivine-cypher-spec#949).
      */
     private fun sqliteAmong(ddl: SqliteDdl, request: VectorRequest, among: VectorAmong, scope: SearchParameters): String {
         val key = stored(request.property)
@@ -546,7 +555,7 @@ object VectorSearch {
         )
         val ranked = Query(
             "p.seed, p.nid, p.id, p.pos, p.score, ROW_NUMBER() OVER (PARTITION BY p.seed ORDER BY p.score DESC, p.pos, p.nid) AS place",
-            Derived(scored.text(), "p"), listOf("p.score IS NOT NULL"),
+            Table(SCORED, "p"), listOf("p.score IS NOT NULL"),
         )
         val near = Query(
             SqliteSql.arrayOf(SqliteSql.plainObject(listOf("id" to "r.id", "score" to "r.score")), "r.score DESC, r.pos, r.nid"),
@@ -554,7 +563,8 @@ object VectorSearch {
             listOfNotNull("r.seed = s.nid", "r.place <= ${scope.bound(request.topK)}", among.threshold?.let { "r.score >= ${scope.bound(it)}" }),
         )
         val result = SqliteSql.plainObject(listOf("seed" to "s.id", "near" to "json(${near.nested()})"))
-        return "${SqliteDdl.JSON_ROWS}\nWITH $MEMBERS AS ${members.nested()},\n$RANKED AS ${ranked.nested()}\n" + Query("$result AS result", Table(MEMBERS, "s")).text()
+        return "${SqliteDdl.JSON_ROWS}\nWITH $MEMBERS AS MATERIALIZED ${members.nested()},\n$SCORED AS MATERIALIZED ${scored.nested()},\n" +
+            "$RANKED AS ${ranked.nested()}\n" + Query("$result AS result", Table(MEMBERS, "s")).text()
     }
 
     // ----- The graph engines: drivine4j's grammars' vectorSearchHead, and its NearestAmongBuilder -----
@@ -826,7 +836,11 @@ object VectorSearch {
 
     private const val TWO_TO_63 = 9.223372036854775808E18
 
+    /** A SQLite nearest search's nodes, each measured once ([sqliteTo]). */
+    private const val MEASURED = "measured"
     private const val MEMBERS = "members"
+    /** A SQLite search among ids' pairs of roots, each scored once ([sqliteAmong]). */
+    private const val SCORED = "scored"
     private const val RANKED = "ranked"
     private const val SEED = "seed"
     private const val SEED_ID = "_seedId"

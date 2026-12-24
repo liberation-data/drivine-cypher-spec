@@ -404,6 +404,11 @@ under, `$$e` for a name `$e` that begins with `$` (`ValueLayout.escape`), as the
   bound filter crashed the server (ORA-07445), a written one was dropped (#160). It adds what `FullTextSearch`'s candidates are given:
   its threshold (`score >= threshold`), its predicates, the view's required relationships, `ORDER BY score DESC, nid`,
   and where `searchK` was given its `LIMIT topK`.
+  On SQLite each node is measured once: the nodes and their scores are a `MATERIALIZED` query of their own, and only its
+  rows are ordered and cut. SQLite 3.53 and later make the cosine's test of a length, an `EXISTS` over the embedding's
+  items, a join, and with the order and `LIMIT` in one query worked the score out at each item: 1,000 nodes of 384 floats
+  were measured 361,020 times, in 13 s, for 1,000 times and 70 ms (#949). A search among ids measures each pair once
+  likewise, its roots and its pairs' scores each `MATERIALIZED`.
 - On a graph engine a nearest search's `cypher` is its head: the index's `CALL` (Neo4j's `db.index.vector.queryNodes`,
   Memgraph's `vector_search.search`, FalkorDB's `db.idx.vector.queryNodes`) and each hit as `alias` and its score as
   `scoreAlias` (`n` and `_score` where left out). Memgraph's and FalkorDB's distances are made the score; Neo4j's score
