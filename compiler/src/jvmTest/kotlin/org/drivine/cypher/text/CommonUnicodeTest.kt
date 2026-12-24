@@ -10,15 +10,15 @@ import kotlin.test.assertTrue
  * [CommonUnicode], what every target reads a full-text query and `toLower()` by, from Neo4j's JVM's tables, against the JVM the
  * tests run on: every code point's classes and lower case, every code point beside a capital sigma in each place its word may
  * hold it, and random texts of the characters a final sigma turns on. That JVM may be of an earlier Unicode release than
- * Neo4j's: what it can't judge, a code point it has unassigned or that the tables map to one, is left to
- * [theTablesAreOfNeo4jsUnicodeRelease] and to `gen/unicode-data.sh --check` (liberation-data/drivine-cypher-spec#939). The
- * stand-in fuzz checks each target against Java's answers over fewer texts.
+ * Neo4j's: what it can't judge, a code point Unicode 15.1 or 16.0 assigned or changed or that the tables map to one
+ * ([StandIns.judged]), is left to [theTablesAreOfNeo4jsUnicodeRelease] and to `gen/unicode-data.sh --check`
+ * (liberation-data/drivine-cypher-spec#939). The stand-in fuzz checks each target against Java's answers over fewer texts.
  */
 class CommonUnicodeTest {
 
     private fun show(s: String) = s.codePoints().toArray().joinToString(" ") { it.toString(16) }
 
-    /** Whether this JVM can judge [text]: it has every code point of it assigned, and of what the tables lower it to. */
+    /** Whether this JVM can judge [text]: see [StandIns.ofThisJdk]. */
     private fun judged(text: String) = StandIns.ofThisJdk(text)
 
     @Test
@@ -35,6 +35,12 @@ class CommonUnicodeTest {
         assertTrue((0x363..0x36F).all(CommonUnicode::isWordChar) && (0x1DD3..0x1DE6).all(CommonUnicode::isWordChar))
         // After U+1171E, which 16.0's word breaks read otherwise, a capital sigma is final, as Neo4j's JVM lowers it.
         assertEquals("\uD805\uDF1E\u0345ς", CommonUnicode.lowercase("\uD805\uDF1E\u0345Σ"))
+        // What an earlier JDK leaves unjudged is what it hasn't assigned and what 16.0 reads otherwise, and no more.
+        if (Runtime.version().feature() < 25) {
+            assertEquals(5_812, StandIns.UNICODE_16_ASSIGNED.sumOf { it.count() })
+            assertTrue(StandIns.UNICODE_16_ASSIGNED.none { range -> range.any(Character::isDefined) })
+            assertEquals(90, StandIns.UNICODE_16_CHANGED.size)
+        }
     }
 
     @Test

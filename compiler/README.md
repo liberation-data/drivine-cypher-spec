@@ -1513,7 +1513,8 @@ The JVM is the oracle. `./gradlew jvmOracle` writes, into `build/oracle`:
 - `vector-golden.json`: drivine4j's vector search statements (see [Vector search in the module](#vector-search-in-the-module)),
   which `VectorSearchGoldenTest` reads on every target. Its requests are in `corpus.jsonl` too.
 - `standins-<name>.txt`: what Java gives where the module stands in for it, worked out by Java's own API on the pinned
-  JDK (`StandIns`): `ZoneId.of`'s reading of a zone; a full-text query's classes of characters and its lower case; java.time's calendar dates, and its parse and text of a temporal
+  JDK (`StandIns`): `ZoneId.of`'s reading of a zone; a full-text query's classes of characters and its lower case (the tables'
+  own of the code points Unicode 15.1 and 16.0 assigned or changed, #939); java.time's calendar dates, and its parse and text of a temporal
   value, with java.math's of a duration; `substring`, `Integer.parseInt(s, 16)` and `appendCodePoint` of a string
   literal's escape; a text's UTF-8; SHA-256; case mapping and character classes; `String.format`'s `%s`;
   `parseDouble`'s refusals, `BigInteger`'s reading and `doubleValue`, `BigDecimal`'s text of a double, `Math.rint`;

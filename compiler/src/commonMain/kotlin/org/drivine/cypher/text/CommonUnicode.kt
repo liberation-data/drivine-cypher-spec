@@ -104,7 +104,7 @@ internal object CommonUnicode {
         }
     }
 
-    /** Each run of code points of one break class: its first code point, and the class, as `gen/Generate.java` gives it. */
+    /** Each run of code points of one break class: its first code point, and the class, as `gen/UnicodeData.java` gives it. */
     private val CLASS_STARTS: IntArray by lazy { UnicodeTables.BREAK_CLASSES.split(' ').map { it.substringBefore(':').toInt(16) }.toIntArray() }
     private val CLASSES: IntArray by lazy { UnicodeTables.BREAK_CLASSES.split(' ').map { it.substringAfter(':').toInt(16) }.toIntArray() }
 
@@ -118,7 +118,7 @@ internal object CommonUnicode {
         return CLASSES[lo]
     }
 
-    // The break classes, as gen/Generate.java numbers them.
+    // The break classes, as gen/UnicodeData.java numbers them.
     private const val LET = 1
     private const val DGT = 2
     private const val MID_WORD = 4
