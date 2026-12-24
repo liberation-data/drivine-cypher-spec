@@ -17,6 +17,9 @@ internal object SearchText {
     /** As Java's `String.toLowerCase(Locale.ROOT)` on Neo4j's JVM: what Neo4j's `toLower()` gives. */
     fun lowercase(text: String): String = CommonUnicode.lowercase(text)
 
+    /** As Java's `String.toUpperCase(Locale.ROOT)` on Neo4j's JVM: what Neo4j's `toUpper()` gives. */
+    fun uppercase(text: String): String = CommonUnicode.uppercase(text)
+
     /** The code points of [text], a lone surrogate as itself, as Java's `codePoints()` gives them. */
     fun codePoints(text: String): IntArray = CommonUnicode.codePoints(text)
 }
