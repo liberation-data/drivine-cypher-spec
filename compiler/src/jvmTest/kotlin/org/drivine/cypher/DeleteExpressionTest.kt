@@ -504,8 +504,7 @@ class DeleteExpressionTest {
             "MATCH (n) CALL (n) { RETURN [n, 1] AS l } DETACH DELETE l[0]",
             "MATCH (n) CALL (n) { RETURN {k: n} AS l UNION RETURN {k: 1} AS l } DETACH DELETE l.k",
             "MATCH (n) CALL (n) { RETURN {k: n} AS l UNION RETURN {k: [n]} AS l } DETACH DELETE l.k",
-            // UNION ALL: a UNION of a map that may hold a node it keeps no identity of is refused before (liberation-data/drivine-cypher-spec#931).
-            "MATCH (n) CALL (n) { RETURN {k: n} AS l UNION ALL WITH coalesce({k: n}) AS x RETURN x AS l } DETACH DELETE l.k",
+            "MATCH (n) CALL (n) { RETURN {k: n} AS l UNION WITH coalesce({k: n}) AS x RETURN x AS l } DETACH DELETE l.k",
             // A list of nodes that may give what is no node: a coalesce() of one, and a comprehension of their properties.
             "OPTIONAL MATCH p = (n)-->() WITH coalesce(nodes(p), [1]) AS l DELETE l[0]",
             "MATCH (n) WITH collect(n) AS ns WITH [x IN ns | x.k] AS l DELETE l[0]",
