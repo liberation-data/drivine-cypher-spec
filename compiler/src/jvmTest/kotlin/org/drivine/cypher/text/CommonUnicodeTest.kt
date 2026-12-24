@@ -7,8 +7,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * [CommonUnicode], what every target reads a full-text query and `toLower()` by, from Neo4j's JVM's tables, against the JVM the
- * tests run on: every code point's classes and lower case, every code point beside a capital sigma in each place its word may
+ * [CommonUnicode], what every target reads a full-text query, `toLower()` and `toUpper()` by, from Neo4j's JVM's tables, against the JVM the
+ * tests run on: every code point's classes, lower case and upper case, every code point beside a capital sigma in each place its word may
  * hold it, and random texts of the characters a final sigma turns on. That JVM may be of an earlier Unicode release than
  * Neo4j's: what it can't judge, a code point Unicode 15.1 or 16.0 assigned or changed or that the tables map to one
  * ([StandIns.judged]), is left to [theTablesAreOfNeo4jsUnicodeRelease] and to `gen/unicode-data.sh --check`

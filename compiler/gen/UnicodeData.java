@@ -13,7 +13,7 @@ import java.util.Locale;
  * read alike on every host, whatever JVM, Node or Python runs it.
  *
  * It runs on Neo4j's own JVM, the one in the Neo4j image the spec measures (gen/unicode-data.sh), not the build's: Neo4j's
- * `toLower()` is that JVM's `toLowerCase(Locale.ROOT)`, of that JDK's Unicode release. The tables are committed, and a
+ * `toLower()` and `toUpper()` are that JVM's `toLowerCase(Locale.ROOT)` and `toUpperCase(Locale.ROOT)`, of that JDK's Unicode release. The tables are committed, and a
  * Neo4j that moves to a JDK of another Unicode release is a reviewed run of the script
  * (liberation-data/drivine-cypher-spec#939).
  *

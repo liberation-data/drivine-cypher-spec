@@ -1379,8 +1379,8 @@ and the tables of powers of ten and five the double text and parse use.
 
 What is generated on Neo4j's JVM and committed (`gen/UnicodeData.java`, run by `gen/unicode-data.sh` in the Neo4j image the
 spec measures, through Docker): the answers of Neo4j's JDK's Unicode that a full-text query, an FTS5 index's words and
-`toLower()` are read by, on every target (`UnicodeTables`, #939): the characters a word holds, those Oracle's `[[:alnum:]]`
-was measured to hold, each code point's lower case, the characters `String.toLowerCase` counts as cased before a final
+`toLower()` and `toUpper()` are read by, on every target (`UnicodeTables`, #939, #919): the characters a word holds, those Oracle's `[[:alnum:]]`
+was measured to hold, each code point's lower case and upper case, the characters `String.toLowerCase` counts as cased before a final
 sigma, and the class each character is to the word breaks it reads a final sigma by, measured on `BreakIterator` itself.
 The file's first line names the JDK and the image's digest. When Neo4j moves to a JDK of another Unicode release, set the
 script's default image to the new one, run it and review the change; `gen/unicode-data.sh --check` fails where the
