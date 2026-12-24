@@ -4134,7 +4134,7 @@ abstract class SqlCypherCompiler(
                     known = all.map { it?.known }.distinct().singleOrNull(), given = all.map { it?.given }.distinct().singleOrNull(), anyTyped = all.any { it?.anyTyped == true }, itemsKnown = unionItems(all.map { it?.itemsKnown }), jsonNull = all.any { it?.jsonNull == true },
                     truth = all.all { it?.truth == true }, planned = all.any { it?.planned == true }, itemsPlanned = all.any { it?.itemsPlanned == true },
                     list = all.all { it?.list == true }, itemLists = all.all { it?.itemLists == true }, flat = all.all { it?.flat == true },
-                    integer = all.all { it?.integer == true }, mapTyped = all.all { it?.mapTyped == true }, entityAlone = all.all { it?.entityAlone == true },
+                    integer = all.all { it?.integer == true }, mapTyped = all.all { it?.mapTyped == true }, entityAlone = all.all { it?.entityAlone == true }, entityOrNone = all.all { it?.entityOrNone == true },
                     // Its identity is the column beside it where any query gives one, the first query's own or its value's.
                     identity = if (variable in byProperties) null else value.identity ?: first[variable]?.let { (column, _) -> "$PENDING.${column}_identity" },
                     // It may hold a node or a relationship without its identity where any query's may, or where its identity is dropped
@@ -4191,9 +4191,11 @@ abstract class SqlCypherCompiler(
             givenTree(unwind.list)?.let { unwoundGiven[item(name)] = it }
             // An item of a list that carries the identity of every node and relationship it holds ([identityWhole]), a list of lists
             // of nodes say, carries its own: the item at its place in the list's identity, so it is compared, kept once and grouped
-            // by it, as an item taken by an index is (liberation-data/drivine-cypher-spec#931).
-            val carried = (list as? Value.Json)?.takeIf { inflight == null && identityWhole(it) }
-                ?.let { identityOf(it, item(name), true) { identity -> element(identity, scalar("(${itemNo(name)} - 1)")) } }
+            // by it, as an item taken by an index is (liberation-data/drivine-cypher-spec#931). A value that is no list is its one
+            // item, so its identity is the item's: a map that holds a node, or the node, kept apart from another of equal properties.
+            val carried = (list as? Value.Json)?.takeIf { inflight == null && identityWhole(it) }?.identity?.let { identity ->
+                shared(identity) { (i) -> "CASE WHEN ${typeOf(i)} = 'array' THEN ${element(i, scalar("(${itemNo(name)} - 1)"))} ELSE $i END" }
+            }
             // An item of a list that holds no null holds none, nor is JSON's null; of a list of texts, or of a text, is a text. An item
             // of a list written whose every item is of one known kind is of that kind, as Neo4j types it.
             select.bind(
@@ -4208,6 +4210,7 @@ abstract class SqlCypherCompiler(
                     planned = itemsPlannedAsAny(unwind.list, select.scope),
                     // An item keeps no identity of a node or a relationship it may hold (see [Value.Json.entitiesHeld]), but what it carries.
                     identity = carried,
+                    entityOrNone = carried != null && itemBound(unwind.list, select.scope) === ENTITY_BOUND,
                     entitiesHeld = carried == null && (list as? Value.Json)?.let { holdsEntity(it) || mayHoldEntity(unwind.list, select.scope) } == true,
                     // An item of a list written of map projections, properties() and maps alone is one, as Neo4j types it (#899).
                     mapTyped = (unwind.list as? Expression.ListLiteral)?.items?.let { items -> items.isNotEmpty() && items.all(::mapWritten) } == true,
@@ -5270,6 +5273,7 @@ abstract class SqlCypherCompiler(
                             // What it holds is a node or a relationship the row keeps no identity of: see [Value.Json.entitiesHeld].
                             entitiesHeld = values[variable]?.let { it.entitiesHeld || it.identity != null && (written || !holdsIdentities) } == true,
                             entityAlone = values[variable]?.entityAlone == true,
+                            entityOrNone = values[variable]?.entityOrNone == true,
                         ),
                     )
                     // A list or a path that is null is held as JSON's null, and read as SQL's.
@@ -11666,6 +11670,11 @@ abstract class SqlCypherCompiler(
                         items = itemsOf(left)?.takeIf { it == itemsOf(right) }, anyTyped = itemAnyTyped(left) || itemAnyTyped(right), itemItems = itemItemsOf(left)?.takeIf { it == itemItemsOf(right) },
                         temporals = hasTemporals(left) || hasTemporals(right),
                         list = isList(left) || isList(right), itemLists = holdsLists(left) && (holdsLists(right) || !isList(right)),
+                        // Two lists, one of which carries the identity of every node and relationship it holds and the other holds none
+                        // or carries it too, carry theirs together, as `[n] + [1]` does (liberation-data/drivine-cypher-spec#931).
+                        identity = if (!isList(left) || !isList(right) || listOf(left to binary.left, right to binary.right).any { (value, written) -> !identityWhole(value) && mayHoldEntity(written, scope) } ||
+                            listOf(left, right).none { identityOf(it) != null }) null
+                        else shared(identityOf(left) ?: comparable(json(left)), identityOf(right) ?: comparable(json(right))) { (x, y) -> comparable(Value.Json(add(x, y, ranged = true), ordered = true)) },
                         text = (textLeft && (textRight || isGivenNumber(givenRight))) || (textRight && isGivenNumber(givenLeft)),
                         texts = (holdsTexts(left) && (holdsTexts(right) || textRight)) || (textLeft && holdsTexts(right)),
                     )
@@ -12882,13 +12891,7 @@ abstract class SqlCypherCompiler(
             // tail() and reverse() of a list of nodes or of relationships alone are such a list of the ids they keep, as a slice of
             // it is, so they are compared, kept once, grouped and written by identity as the list is (liberation-data/drivine-cypher-spec#931).
             if (function.name.lowercase() in setOf("tail", "reverse")) (arguments.singleOrNull() as? Value.Entities)?.let { listed ->
-                val tail = function.name.lowercase() == "tail"
-                return Value.Entities(shared(listed.ids) { (x) ->
-                    val e = alias("e")
-                    val order = if (tail) itemNo(e) else "${itemNo(e)} DESC"
-                    "CASE WHEN ${typeOf(x)} = 'array' THEN (SELECT ${comparable(Value.Json(aggregateList(item(e), order), ordered = true))} " +
-                        "FROM ${elementsOf(listed, x, e)}${if (tail) " WHERE ${itemNo(e)} > 1" else ""}) END"
-                }, listed.relationships)
+                return Value.Entities(tailed(listed.ids, listed, function.name.lowercase() == "tail"), listed.relationships)
             }
             return when (val name = function.name.lowercase()) {
                 // A value's key text and the value again, which textGroupedFirst names: the statement can't, as no function's name
@@ -13026,12 +13029,9 @@ abstract class SqlCypherCompiler(
                     "CASE ${reversedKind(x)} WHEN 'string' THEN ${madeText(x) { (t) -> reversedText(t) }} " +
                         "WHEN 'array' THEN (SELECT ${comparable(Value.Json(aggregateList(item(e), "${itemNo(e)} DESC"), ordered = true))} FROM ${elementsOf(one(), x, e)}) END"
                 }, items = itemsOf(one()), anyTyped = itemAnyTyped(one()), itemItems = itemItemsOf(one()), list = isList(one()), itemLists = holdsLists(one()), text = isText(one()), texts = holdsTexts(one()),
-                    temporals = holdsTemporals(one()))
-                "tail" -> Value.Json(shared(comparable(json(one()))) { (x) ->
-                    val e = alias("e")
-                    "CASE WHEN ${typeOf(x)} = 'array' THEN (SELECT ${comparable(Value.Json(aggregateList(item(e), itemNo(e)), ordered = true))} FROM ${elementsOf(one(), x, e)} WHERE ${itemNo(e)} > 1) END"
-                }, items = itemsOf(one()), anyTyped = itemAnyTyped(one()), itemItems = itemItemsOf(one()), list = isList(one()), itemLists = holdsLists(one()), texts = holdsTexts(one()),
-                    temporals = holdsTemporals(one()))
+                    temporals = holdsTemporals(one()), identity = tailedIdentity(one(), tail = false))
+                "tail" -> Value.Json(tailed(comparable(json(one())), one(), tail = true), items = itemsOf(one()), anyTyped = itemAnyTyped(one()), itemItems = itemItemsOf(one()),
+                    list = isList(one()), itemLists = holdsLists(one()), texts = holdsTexts(one()), temporals = holdsTemporals(one()), identity = tailedIdentity(one(), tail = true))
                 // A text is read as Cypher reads it, its case and the spaces around it aside; a number is true but for 0.
                 "toboolean" -> {
                     conversionOfEntity(function, one())
@@ -13399,6 +13399,25 @@ abstract class SqlCypherCompiler(
             is Value.Json -> value.identity != null && !value.entitiesHeld
             is Value.Bool -> false
         }
+
+        /**
+         * [list], a JSON list of [listed]'s items or of their ids or identities, but its first item ([tail]) or in reverse order:
+         * null where it is no list. `tail()` and `reverse()` of a list of nodes or of relationships alone take their ids so, and of
+         * a list that carries the identity of each it holds ([tailedIdentity]) that identity (liberation-data/drivine-cypher-spec#931).
+         */
+        private fun tailed(list: String, listed: Value, tail: Boolean): String = shared(list) { (x) ->
+            val e = alias("e")
+            val order = if (tail) itemNo(e) else "${itemNo(e)} DESC"
+            "CASE WHEN ${typeOf(x)} = 'array' THEN (SELECT ${comparable(Value.Json(aggregateList(item(e), order), ordered = true))} " +
+                "FROM ${elementsOf(listed, x, e)}${if (tail) " WHERE ${itemNo(e)} > 1" else ""}) END"
+        }
+
+        /**
+         * The identity of `tail()` or `reverse()` of [list] ([tailed]), where it carries the identity of every node and relationship it
+         * holds ([identityWhole]), `[n, 1]` or `ns + [id(ns[0])]` say, so the result is compared, kept once and grouped by it: null else.
+         */
+        private fun tailedIdentity(list: Value, tail: Boolean): String? =
+            (list as? Value.Json)?.takeIf { identityWhole(it) }?.identity?.let { tailed(it, list, tail) }
 
         /**
          * Whether [written], compiled as [value], may be or hold a node or a relationship ([mayHoldEntity]) whose identity [value]
@@ -14198,6 +14217,15 @@ abstract class SqlCypherCompiler(
             value is Value.Relationship -> sortTerm(value.eid) { listOf(it) }
             // A list of nodes or of relationships alone by their ids, item by item, as Cypher sorts lists and `<` orders two of them.
             value is Value.Entities -> sortTerm(value.ids) { listSortKeys(it) }
+            // A value each row of which is a node or a relationship or holds none ([Value.Json.entityOrNone]) by its identity: a map
+            // first, then a node by its id, a relationship by its id, then any other value as one of open kind, as Neo4j orders them.
+            value is Value.Json && value.entityOrNone && value.identity != null && !value.entitiesHeld -> sortTerm(value.identity) { i ->
+                fun id(x: String) = "COALESCE(${idOf(x, " node")}, ${idOf(x, " relationship")})"
+                listOf(
+                    shared(i) { (x) -> "CASE WHEN ${typeOf(x)} = 'object' AND ${tagKind(x)} IS NULL THEN CASE WHEN ${idOf(x, " node")} IS NOT NULL THEN 1 WHEN ${idOf(x, " relationship")} IS NOT NULL THEN 2 ELSE 0 END ELSE 3 END" },
+                    shared(i) { (x) -> "CASE WHEN ${typeOf(x)} = 'object' THEN ${id(x)} END" },
+                ) + openSortKey(i)
+            }
             holdsEntity(value) -> throw CompilerException(ORDERED_WITHOUT_IDENTITY)
             // A temporal value the statement makes of a kind sorts by its tag's sort key, a zoned one as the moment it is, then its
             // offset; a duration by its text.

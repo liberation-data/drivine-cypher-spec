@@ -195,6 +195,13 @@ sealed interface Value {
          */
         val entityAlone: Boolean = false,
         /**
+         * Whether, where it carries an [identity], each row is a node or a relationship by its identity or a value that holds none:
+         * an item an `UNWIND` binds of a list written of such values, as `[n, id(n), 'a', null]`. An order sorts it by that identity,
+         * a node by its id among nodes, as Neo4j orders a node beside the values of other kinds (liberation-data/drivine-cypher-spec#931),
+         * where it was refused. Nothing else is compiled by it.
+         */
+        val entityOrNone: Boolean = false,
+        /**
          * Whether Neo4j types it as a map though the statement doesn't write one ([known]): a map projection or `properties()`, or
          * a variable a `WITH`, a `CALL`'s `RETURN` or a `UNION` binds to one, or an `UNWIND` of a list written of maps alone.
          * `toString()` of it writes it entry by entry as it runs, as Neo4j writes a map, where it gave the store's JSON text

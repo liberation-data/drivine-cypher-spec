@@ -80,8 +80,8 @@ class ListTextSqliteTest {
             "MATCH (n:Z) RETURN toString([x IN [1] | n])", "MATCH (n:Z) RETURN toString([x IN [1] | [n]])", "MATCH (n:Z) RETURN toString([x IN [1] | {a: n}])",
             "MATCH (n:Z) RETURN toString([x IN [n, 1] | x])", "MATCH (n:Z) RETURN toString([x IN [n] | [x]])", "MATCH (n:Z) RETURN toString([x IN [[n]] | x])",
             "MATCH (n:Z)-[r]->(m) RETURN toString([(n)-[r]->(m) | [n, r]])", "MATCH (n:Z) RETURN toString([(n)-->(m) | {a: m}])",
-            "MATCH (n:Z) RETURN toString(coalesce([n], []))", "MATCH (n:Z) RETURN toString({a: coalesce([n], [])})", "MATCH (n:Z) RETURN toString(tail([1, n]))",
-            "MATCH (n:Z) RETURN toString([n] + 1)", "MATCH p = ()-->() RETURN toString(nodes(p) + [1])",
+            "MATCH (n:Z) RETURN toString(coalesce([n], []))", "MATCH (n:Z) RETURN toString({a: coalesce([n], [])})",
+            "MATCH (n:Z) RETURN toString([n] + 1)",
             "MATCH (n:Z) RETURN toString([[x IN [1] | n], n])",
             "MATCH (n:Z) RETURN toString(head([[x IN [1] | n]]))", "MATCH (n:Z) RETURN toString(n {a: [x IN [1] | n]})",
             // Carried by a WITH or unwound, and an item a comprehension binds.
@@ -245,6 +245,9 @@ class ListTextSqliteTest {
                 // tail() of a list of nodes or relationships alone, the ids it keeps, and an item an UNWIND binds of a list that keeps
                 // each one's identity (liberation-data/drivine-cypher-spec#931).
                 "MATCH ()-[r:T*]->() RETURN toString(tail(r))" to listOf("[]"), "MATCH (n:Z) RETURN toString(tail([n, n]))" to listOf("[$z]"), "MATCH (n:Z) RETURN toString(reverse([n]))" to listOf("[$z]"),
+                // Of a list that keeps the identity of each node beside other values, the identity tailed or reversed too.
+                "MATCH (n:Z) RETURN toString(tail([1, n]))" to listOf("[$z]"), "MATCH (n:Z) RETURN toString(tail([n, 1] + [n]))" to listOf("[1, $z]"),
+                "MATCH p = shortestPath((a:Z)-[*]->(b:Y)) RETURN toString(nodes(p) + [1])" to listOf("[$z, (:Y), 1]"),
                 "MATCH (n:Z) UNWIND [n, 1] AS x RETURN toString(x)" to listOf(z, "1"), "MATCH (n:Z) UNWIND [[n]] AS x RETURN toString(x)" to listOf("[$z]"),
                 // collect(), its item and DISTINCT.
                 "MATCH (n:Z) RETURN toString(collect(n)[0])" to listOf(z), "MATCH (n:Z) RETURN toString([collect(n)[0]])" to listOf("[$z]"),
@@ -291,7 +294,7 @@ class ListTextSqliteTest {
             "MATCH (n:Z) RETURN reduce(acc = '', x IN [n, 1] | acc + toString(x))", "MATCH (n:Z) RETURN reduce(acc = '', x IN [n] | acc + toString(x))",
             "MATCH (n:Z) RETURN toString(reduce(s = [], x IN [{a: n}] | s + [x.a]))",
             // coalesce(), tail(), reverse() and +.
-            "MATCH (n:Z), (m:Y) RETURN toString(coalesce(n, m))", "MATCH (n:Z) RETURN toString(reverse([n, 1]))",
+            "MATCH (n:Z), (m:Y) RETURN toString(coalesce(n, m))",
             "MATCH (n:Z) RETURN toString(n + [])", "MATCH (n:Z) RETURN toString([] + n)",
             "MATCH (n:Z) RETURN toString(n.name + [n])", "MATCH (n:Z)-[r]->() RETURN toString(coalesce(startNode(r)))",
             "OPTIONAL MATCH (n:Nope) RETURN toString(coalesce(n, n))",

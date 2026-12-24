@@ -437,4 +437,77 @@ class IdentityComparedSqliteTest {
             }
         }
     }
+
+    @Test
+    fun `an item unwound keeps its own identity row by row, a number never read as the node of that id, and a value that is no list is its item`() {
+        SqliteStore().use { store ->
+            store.run(nodes)
+            listOf(
+                // k is m's id: a row that is a number is the number, compared, kept once and written as one, not the node of that id.
+                "$pair WITH n, m, id(m) AS k UNWIND [n, k] AS x RETURN [count(CASE WHEN x = m THEN 1 END), count(CASE WHEN x IN [m] THEN 1 END), " +
+                    "count(CASE WHEN x = n THEN 1 END), count(CASE WHEN x = k THEN 1 END), count(CASE WHEN toString(x) = toString(k) THEN 1 END)]" to listOf(listOf(0L, 0L, 3L, 3L, 3L)),
+                "$pair WITH n, m, id(m) AS k UNWIND [n, k, m] AS x RETURN count(DISTINCT x)" to listOf(5L),
+                "$pair WITH n, m, id(m) AS k UNWIND [n, k, m] AS x WITH x, count(*) AS c RETURN count(*)" to listOf(5L),
+                "MATCH (n:A) UNWIND [[n], [id(n)]] AS x WITH DISTINCT x RETURN count(*)" to listOf(6L),
+                "$pair WITH n, m, id(m) AS k UNWIND [[n], [k]] AS x RETURN count(CASE WHEN x = [m] THEN 1 END), count(CASE WHEN x = [k] THEN 1 END)" to listOf(listOf(0L, 3L)),
+                // A value that is no list is one row, itself, and keeps its identity so: a map that holds a node, or the node.
+                "MATCH (n:A) UNWIND {a: n} AS x RETURN x = {a: n}" to List(3) { true },
+                "$pair UNWIND {a: n} AS x RETURN x = {a: m}" to List(3) { false },
+                "MATCH (n:A) UNWIND CASE WHEN n.name = 'x' THEN n ELSE [n] END AS x RETURN count(DISTINCT x)" to listOf(3L),
+                "MATCH (n:A) UNWIND CASE WHEN n.name = 'x' THEN {a: n} ELSE [n] END AS x WITH DISTINCT x RETURN count(*)" to listOf(3L),
+                "MATCH (n:A) UNWIND CASE WHEN n.name = 'x' THEN {a: n} ELSE [n] END AS x WITH x, count(*) AS c RETURN c" to List(3) { 1L },
+            ).forEach { (cypher, expected) -> assertEquals(expected, rows(store.table(cypher)), cypher) }
+        }
+    }
+
+    @Test
+    fun `a list of nodes alone is ordered item by item by their ids, a null item last and a shorter list first, past nine ids`() {
+        SqliteStore().use { store ->
+            store.run("UNWIND range(1, 25) AS i CREATE (:C {i: i})")
+            val listed = "MATCH (n:C) WITH n ORDER BY id(n) WITH collect(n) AS l"
+            listOf(
+                "MATCH (n:C) RETURN n.i ORDER BY [n]" to (1L..25L).toList(), "MATCH (n:C) RETURN n.i ORDER BY tail([n, n]) DESC" to (25L downTo 1L).toList(),
+                // [] < [a] < [a, b], and [a, null] after [a, b], as Neo4j orders lists.
+                "$listed UNWIND [1, 3, 2, 0] AS i RETURN i ORDER BY l[0..i]" to listOf(0L, 1L, 2L, 3L),
+                "$listed UNWIND [1, 3, 2, 0] AS i RETURN i ORDER BY reverse(l[0..i]) DESC" to listOf(3L, 2L, 1L, 0L),
+                "$listed UNWIND range(0, 24) AS i RETURN i ORDER BY l[i..]" to (0L..24L).toList(),
+                "MATCH (n:C {i: 1}) UNWIND [1, 2, 3] AS k OPTIONAL MATCH (m:C {i: k}) WHERE k > 1 RETURN k ORDER BY [n, m]" to listOf(2L, 3L, 1L),
+                "MATCH (n:C {i: 1}) UNWIND [1, 2, 3] AS k OPTIONAL MATCH (m:C {i: k}) WHERE k > 1 RETURN k ORDER BY [n, m] DESC" to listOf(1L, 3L, 2L),
+            ).forEach { (cypher, expected) -> assertEquals(expected, rows(store.table(cypher)), cypher) }
+        }
+    }
+
+    @Test
+    fun `a list of relationships tailed or sliced compares through collect(), and an item of a list of a node beside a number orders and keeps them apart`() {
+        val graph = "CREATE (s:S), (s)-[:R {w: 1}]->(:A {name: 'x'})-[:R {w: 1}]->(:A {name: 'x'}), (s)-[:R {w: 1}]->(:A {name: 'x'})-[:R {w: 1}]->(:A {name: 'x'})"
+        val paths = "MATCH p = (:S)-[:R*2]->() WITH p ORDER BY id(last(nodes(p)))"
+        val collected = "MATCH (n:A) WITH n ORDER BY id(n) WITH collect(n) AS ns"
+        val cases = listOf("tail(relationships(p))", "relationships(p)[1..]").map { form ->
+            "$paths WITH $form AS v WITH collect(v) AS vs MATCH p = (:S)-[:R*2]->() WITH vs, p ORDER BY id(last(nodes(p))) RETURN [$form = vs[0], vs[0] = vs[1], $form IN vs]" to
+                listOf(listOf(true, false, true), listOf(false, false, true))
+        } + listOf(
+            // Each node beside its id, a text and null: sixteen rows, ordered, the node before the text, the text before the number.
+            "MATCH (n:A) UNWIND [n, id(n), 'a', null] AS x WITH x ORDER BY x RETURN count(*)" to listOf(16L),
+            "$collected UNWIND [ns[2], id(ns[0]), ns[0], {k: 1}, ns[1], 'a', null] AS x RETURN [i IN range(0, 2) WHERE ns[i] = x], toString(x) ORDER BY x" to listOf(
+                listOf(emptyList<Any>(), "{k: 1}"), listOf(listOf(0L), "(:A)"), listOf(listOf(1L), "(:A)"), listOf(listOf(2L), "(:A)"), listOf(emptyList<Any>(), "a"),
+                listOf(emptyList<Any>(), "ID0"), listOf(emptyList<Any>(), null),
+            ),
+            "$collected UNWIND [ns[2], id(ns[0]), ns[0], ns[1], 'a', null] AS x RETURN toString(x) ORDER BY x DESC" to listOf(null, "ID0", "a", "(:A)", "(:A)", "(:A)"),
+            // A node and the number that is its id stay apart, through + and tail() too.
+            "$collected UNWIND tail(ns + [id(ns[1])]) AS x WITH DISTINCT x RETURN count(*)" to listOf(4L),
+            "$collected UNWIND tail(ns + [id(ns[1])]) AS x RETURN count(CASE WHEN x = ns[1] THEN 1 END), count(CASE WHEN x = id(ns[1]) THEN 1 END)" to listOf(listOf(1L, 1L)),
+            "$collected WITH ns + [id(ns[0])] AS v, ns RETURN [v = ns + [id(ns[0])], v = ns + [ns[0]], tail(v) = tail(ns) + [id(ns[0])], tail(v)[0] = ns[1], tail(v)[3] = ns[0]]" to
+                listOf(listOf(true, false, true, true, false)),
+            "$collected WITH ns + [id(ns[0])] AS v RETURN DISTINCT v" to null,
+        )
+        cases.forEach { (cypher, _) -> compilers.forEach { compiler -> compiler.compile(cypher) } }
+        SqliteStore().use { store ->
+            store.run(graph)
+            val id0 = rows(store.table("MATCH (n:A) RETURN min(id(n))")).single().toString()
+            cases.forEach { (cypher, expected) ->
+                val got = rows(store.table(cypher))
+                if (expected == null) assertEquals(1, got.size, cypher) else assertEquals(expected.map { if (it is List<*>) it.map { v -> if (v == "ID0") id0 else v } else if (it == "ID0") id0 else it }, got, cypher)
+            }
+        }
+    }
 }

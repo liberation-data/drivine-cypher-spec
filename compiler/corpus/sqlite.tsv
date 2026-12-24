@@ -3151,7 +3151,7 @@
 5822aa317550	72d8f3237e1b5267	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { MATCH (q)-->(m1) RETURN p.name IS NOT NULL A
 583b9896f2df	a5660508b7cc9023	-	MATCH (n:CyWrite) SET n.x = coalesce(n.d[$k], 0)
 5841dcfe7d34	9810b62d5b67afe3	search	search: {"labels":["Chunk"],"properties":["text"],"query":"graph\\ data"}
-5842f5c2a78d	6d90eb0d98126aef	-	MATCH (n:A) UNWIND [[n]] AS l WITH DISTINCT l RETURN count(*) AS c
+5842f5c2a78d	ecedfe700a72e767	-	MATCH (n:A) UNWIND [[n]] AS l WITH DISTINCT l RETURN count(*) AS c
 584dbe088af2	72d8f3237e1b5267	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY COUNT { MATCH (q)-->(m1) WITH m1 ORDER BY p.name IS N
 5852b52827bb	1704cd3d1ca7d0f7	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { MATCH (q)-->(m1) WITH DISTINCT m1 WHERE EXIS
 58564eba1171	72d8f3237e1b5267	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY size([(q)-->(m1) WHERE EXISTS { (m1)-->() WHERE
