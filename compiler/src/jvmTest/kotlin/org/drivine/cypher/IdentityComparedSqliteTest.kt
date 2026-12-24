@@ -239,6 +239,49 @@ class IdentityComparedSqliteTest {
     }
 
     @Test
+    fun `a write through head(), last() or an item of a list of nodes or relationships acts on the one it takes, and a parameter's map is no node`() {
+        val ordered = "MATCH (n:A) WITH n ORDER BY n.k WITH collect(n) AS l"
+        val orderedR = "MATCH ()-[r:R]->() WITH r ORDER BY r.w WITH collect(r) AS l"
+        val left = "WITH DISTINCT 1 AS one MATCH (n:A) RETURN n.k ORDER BY n.k"
+        val writes = listOf(
+            "$ordered DELETE l[2] $left" to listOf(1L, 2L), "$ordered DETACH DELETE head(l) $left" to listOf(2L, 3L), "$ordered DETACH DELETE l[1] $left" to listOf(1L, 3L),
+            "$ordered UNWIND l AS x DETACH DELETE last(l) $left" to listOf(1L, 2L),
+            "$orderedR DELETE last(l) WITH DISTINCT 1 AS one MATCH ()-[r:R]->() RETURN r.w" to listOf(1L),
+            "$ordered FOREACH (x IN [head(l), last(l)] | SET x.y = x.k) WITH DISTINCT 1 AS one MATCH (n:A) RETURN n.y ORDER BY n.k" to listOf(1L, null, 3L),
+            "$ordered WITH head(l) AS h, last(l) AS t CREATE (h)-[:Q]->(t) WITH DISTINCT 1 AS one MATCH (a)-[:Q]->(b) RETURN [a.k, b.k]" to listOf(listOf(1L, 3L)),
+            "$ordered WITH l[1] AS h, last(l) AS t MERGE (h)-[:Q]->(t) WITH DISTINCT 1 AS one MATCH (a)-[:Q]->(b) RETURN [a.k, b.k]" to listOf(listOf(2L, 3L)),
+            "$ordered MATCH (m:A {k: 1}) SET m += last(l) RETURN m.k" to listOf(3L), "$ordered MATCH (m:A {k: 1}) SET m = l[1] RETURN m.k" to listOf(2L),
+            "$ordered CREATE (c:C {k: last(l).k}) SET c.j = head(l).k RETURN [c.k, c.j]" to listOf(listOf(3L, 1L)),
+            "$ordered UNWIND l AS m RETURN count(head(l)), count(l[5]), size(collect(DISTINCT l[0]))" to listOf(listOf(3L, 0L, 1L)),
+        )
+        writes.forEach { (cypher, _) -> compilers.forEach { compiler -> compiler.compile(cypher) } }
+        val parameters = mapOf("list" to listOf(mapOf("name" to "x"), mapOf("name" to "x")))
+        SqliteStore().use { store ->
+            val seed = "CREATE (a:A {name: 'x', k: 1})-[:R {w: 1}]->(b:A {name: 'x', k: 2}), (a)-[:R {w: 2}]->(b), (:A {name: 'x', k: 3})"
+            writes.forEach { (cypher, expected) ->
+                store.run("MATCH (n) DETACH DELETE n")
+                store.run(seed)
+                assertEquals(expected, rows(store.table(cypher)), cypher)
+            }
+            // A node is no property's value, read from a list by its id too, as in Neo4j.
+            listOf("$ordered MATCH (m:A {k: 1}) SET m.p = head(l)", "$ordered CREATE (:C {p: l[1]})").forEach { cypher ->
+                val failure = runCatching { store.table(cypher) }.exceptionOrNull()
+                assertTrue(failure?.message?.contains("A property is a number, a text, a truth value, a temporal value or a list of them") == true, "$cypher: $failure")
+            }
+            // A parameter's maps, which equal properties make equal, as Neo4j compares maps, are no nodes.
+            listOf(
+                "RETURN [head(${'$'}list) = last(${'$'}list), head(${'$'}list) IN ${'$'}list], count(DISTINCT head(${'$'}list))" to listOf(listOf(listOf(true, true), 1L)),
+                "MATCH (n:A {k: 1}) RETURN [head(${'$'}list) = n, ${'$'}list[0] = n, n IN ${'$'}list]" to listOf(listOf(false, false, false)),
+                "UNWIND ${'$'}list AS r WITH DISTINCT head([r]) AS h RETURN count(*)" to listOf(1L),
+                "UNWIND ${'$'}list AS r WITH head([r]) AS h, count(*) AS c RETURN [c, h.name]" to listOf(listOf(2L, "x")),
+            ).forEach { (cypher, expected) ->
+                compilers.forEach { compiler -> compiler.compile(cypher, parameters) }
+                assertEquals(expected, rows(store.table(cypher, parameters)), cypher)
+            }
+        }
+    }
+
+    @Test
     fun `two nodes, two relationships and two lists of either alone are ordered by their ids, and any other value holding one is refused`() {
         // Refused on every store: a list or a map that holds a node among other values, a list of lists, a path, a node beside a
         // relationship, a value that keeps no identity, and a list of nodes beside a list of other values.
