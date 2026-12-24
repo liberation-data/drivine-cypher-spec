@@ -764,7 +764,9 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     override fun function(name: String, json: String): String? = when (name) {
         "keys" -> shared(json) { (x) -> keysOrFailure(x, typeOf(x), "(SELECT json_group_array(u.k ORDER BY u.k) FROM (SELECT ${unescapedKey("k.key")} AS k FROM json_each($x) k) u)") }
-        "size" -> shared(json) { (x) -> "CASE json_type($x) WHEN 'array' THEN json_quote(json_array_length($x)) WHEN 'text' THEN json_quote(length($x ->> '$')) END" }
+        "size" -> shared(json) { (x) ->
+            "CASE json_type($x) WHEN 'array' THEN json_quote(json_array_length($x)) WHEN 'text' THEN json_quote(${shared("$x ->> '$'") { (t) -> nulGuarded(t, "length", "length($t)") }}) END"
+        }
         "tolower" -> scalar("${SqliteFunctions.LOWER}(${text(json)})")
         "toupper" -> scalar("${SqliteFunctions.UPPER}(${text(json)})")
         "trim" -> scalar("trim(${text(json)}, $WHITESPACE)")
@@ -1055,8 +1057,37 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     }
 
     override fun rightText(text: String, count: String) = shared(text, count) { (t, n) ->
-        "CASE WHEN $t IS NULL OR $n IS NULL THEN NULL WHEN $n >= length($t) THEN $t WHEN $n > 0 THEN substr($t, -$n) ELSE '' END"
+        "CASE WHEN $t IS NULL OR $n IS NULL THEN NULL WHEN $n <= 0 THEN '' WHEN instr($t, char(0)) > 0 THEN ${SqliteFunctions.TEXT}('substr', $t, -$n) " +
+            "WHEN $n >= length($t) THEN $t ELSE substr($t, -$n) END"
     }
+
+    /**
+     * SQLite's `SUBSTR`, which counts a text's characters to its first NUL (U+0000) alone, where Neo4j reads a NUL as any other
+     * character: of a text that holds one, `drivine_text`'s, which counts past it (liberation-data/drivine-cypher-spec#927). With
+     * a [length], only a NUL before the end of what is taken changes it, so only the bytes up to there are searched: four for
+     * each character at most.
+     */
+    override fun substr(text: String, start: String, length: String?) = shared(text, start, *listOfNotNull(length).toTypedArray()) { args ->
+        val (t, s) = args
+        val n = args.getOrNull(2)
+        val held = if (n == null) "instr($t, char(0)) > 0" else "instr(substr(CAST($t AS BLOB), 1, 4 * ($s + $n)), X'00') > 0"
+        val each = listOfNotNull(t, s, n).joinToString(", ")
+        "CASE WHEN $held THEN ${SqliteFunctions.TEXT}('substr', $each) ELSE substr($each) END"
+    }
+
+    /**
+     * SQLite's `REPLACE`, which reads the text, what to replace and what with to their first NUL alone: where one holds a NUL,
+     * `drivine_text`'s (liberation-data/drivine-cypher-spec#927).
+     */
+    override fun replaceText(text: String, search: String, replacement: String, searchBytes: Int?, replacementBytes: Int?) =
+        shared(text, search, replacement) { (t, s, r) ->
+            "CASE WHEN instr($t, char(0)) > 0 OR instr($s, char(0)) > 0 OR instr($r, char(0)) > 0 " +
+                "THEN ${SqliteFunctions.TEXT}('replace', $t, $s, $r) ELSE REPLACE($t, $s, $r) END"
+        }
+
+    /** [native], SQLite's own [operation] of the SQL text [t], or `drivine_text`'s where [t] holds a NUL, which SQLite's own stops at. */
+    private fun nulGuarded(t: String, operation: String, native: String) =
+        "CASE WHEN instr($t, char(0)) > 0 THEN ${SqliteFunctions.TEXT}('$operation', $t) ELSE $native END"
 
     override val temporalSql = SqliteTemporalSql(sharedList)
 

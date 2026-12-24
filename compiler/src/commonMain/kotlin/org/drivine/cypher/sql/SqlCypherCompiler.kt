@@ -2589,6 +2589,12 @@ abstract class SqlCypherCompiler(
     protected abstract fun split(text: String, separator: String): String
 
     /**
+     * `SUBSTR` of the SQL text [text] from the SQL whole number [start], counted from 1, to its end, or [length] characters
+     * where given: see SQLite's, whose own stops at a NUL.
+     */
+    protected open fun substr(text: String, start: String, length: String?) = "SUBSTR($text, $start${length?.let { ", $it" } ?: ""})"
+
+    /**
      * `replace`: the SQL text [text] with each [search] in it made [replacement]; [searchBytes] and [replacementBytes] are
      * how long they are in UTF-8, where the statement gives them.
      */
@@ -13088,10 +13094,9 @@ abstract class SqlCypherCompiler(
                     }) { read ->
                         scalar(shared(read.single()) { (text) ->
                             val start = countOf(function, 1, "start", arguments, text)
-                            val length = if (arguments.size == 3) ", ${countOf(function, 2, "length", arguments, text)}" else ""
                             // The greatest start is past any text, so it is kept as it is rather than counted past Postgres's integer.
                             val position = shared(start) { (s) -> "CASE WHEN $s < $MAX_COUNT THEN $s + 1 ELSE $s END" }
-                            "SUBSTR($text, $position$length)"
+                            substr(text, position, if (arguments.size == 3) countOf(function, 2, "length", arguments, text) else null)
                         })
                     }, text = true)
                 }
@@ -13100,7 +13105,7 @@ abstract class SqlCypherCompiler(
                     Value.Json(madeText(comparable(json(arguments[0])), counts = { listOf(countOf(function, 1, "length", arguments, it)) }) { read ->
                         scalar(shared(read.single()) { (text) ->
                             val count = countOf(function, 1, "length", arguments, text)
-                            if (name == "left") "SUBSTR($text, 1, $count)" else rightText(text, count)
+                            if (name == "left") substr(text, "1", count) else rightText(text, count)
                         })
                     }, text = true)
                 }
