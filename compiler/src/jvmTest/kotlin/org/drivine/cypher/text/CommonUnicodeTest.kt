@@ -18,6 +18,10 @@ class CommonUnicodeTest {
 
     private fun show(s: String) = s.codePoints().toArray().joinToString(" ") { it.toString(16) }
 
+    /** [c] beside a capital sigma in each place its word may hold it, and with a cased mark (U+0345) that only a word or a number takes in after it. */
+    private fun sigmaContexts(c: String) =
+        listOf("${c}Σ", "1${c}Σ", "Α${c}Σ", "ΑΣ${c}", "ΑΣ${c}Β", "Σ${c}", "a-${c}Σ", "Α${c}-Σ", "1,${c}Σ", "${c}ͅΣ", "ΑΣ${c}ͅ", "\$${c}ͅΣ")
+
     /** Whether this JVM can judge [text]: see [StandIns.ofThisJdk]. */
     private fun judged(text: String) = StandIns.ofThisJdk(text)
 
@@ -40,6 +44,14 @@ class CommonUnicodeTest {
             assertEquals(5_812, StandIns.UNICODE_16_ASSIGNED.sumOf { it.count() })
             assertTrue(StandIns.UNICODE_16_ASSIGNED.none { range -> range.any(Character::isDefined) })
             assertEquals(90, StandIns.UNICODE_16_CHANGED.size)
+            // And each code point it excuses as one 16.0 reads otherwise is read otherwise here: as a word's, or by a capital
+            // sigma beside it. An excuse a code point doesn't need would hide a wrong answer of the tables.
+            val unlike = StandIns.UNICODE_16_CHANGED.filter { cp ->
+                val word = Character.isAlphabetic(cp) || Character.getType(cp) == Character.DECIMAL_DIGIT_NUMBER.toInt()
+                CommonUnicode.isWordChar(cp) != word ||
+                    sigmaContexts(String(Character.toChars(cp))).any { CommonUnicode.lowercase(it) != it.lowercase() }
+            }
+            assertEquals(StandIns.UNICODE_16_CHANGED.sorted(), unlike.sorted())
         }
     }
 
@@ -64,9 +76,7 @@ class CommonUnicodeTest {
         val wrong = mutableListOf<String>()
         for (cp in 0..0x10FFFF) {
             val c = if (cp in 0xD800..0xDFFF) cp.toChar().toString() else String(Character.toChars(cp))
-            // Beside it, and with a cased mark (U+0345) that only a word or a number takes in after it.
-            val contexts = listOf("${c}Σ", "1${c}Σ", "Α${c}Σ", "ΑΣ${c}", "ΑΣ${c}Β", "Σ${c}", "a-${c}Σ", "Α${c}-Σ", "1,${c}Σ", "${c}ͅΣ", "ΑΣ${c}ͅ", "\$${c}ͅΣ")
-            for (text in contexts) {
+            for (text in sigmaContexts(c)) {
                 if (judged(text) && CommonUnicode.lowercase(text) != text.lowercase()) wrong += "${show(text)}: Java ${show(text.lowercase())}, ours ${show(CommonUnicode.lowercase(text))}"
             }
         }

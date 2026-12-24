@@ -1381,9 +1381,13 @@ spec measures, through Docker): the answers of Neo4j's JDK's Unicode that a full
 `toLower()` are read by, on every target (`UnicodeTables`, #939): the characters a word holds, those Oracle's `[[:alnum:]]`
 was measured to hold, each code point's lower case, the characters `String.toLowerCase` counts as cased before a final
 sigma, and the class each character is to the word breaks it reads a final sigma by, measured on `BreakIterator` itself.
-The file's first line names the JDK and the image's digest. When Neo4j moves to a JDK of another Unicode release, run the
-script and review the change; `gen/unicode-data.sh --check` fails where the committed tables are not those the image's JVM
-writes. An FTS5 index made before the tables move holds words read by the old ones: drop it and `ensure` it again (#940).
+The file's first line names the JDK and the image's digest. When Neo4j moves to a JDK of another Unicode release, set the
+script's default image to the new one, run it and review the change; `gen/unicode-data.sh --check` fails where the
+committed tables are not those the image's JVM writes. The JVM's tests judge the tables against the test JDK, which may be
+of an earlier release: pin what the new one assigns and reads otherwise in `StandIns` beside `UNICODE_16_ASSIGNED` and
+`UNICODE_16_CHANGED`, and the JDK `judged` trusts whole, and `CommonUnicodeTest.theTablesAreOfNeo4jsUnicodeRelease` checks
+each pinned code point is one the test JDK reads otherwise. An FTS5 index made before the tables move holds words read by
+the old ones: drop it and `ensure` it again (#940).
 
 ### Dependency verification
 
