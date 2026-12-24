@@ -321,8 +321,15 @@ object HostFunctions {
         if (args.isNull(0)) result.nullValue() else result.text(org.drivine.cypher.text.SearchText.uppercase(args.text(0)!!))
     }
 
+    /**
+     * `drivine_text(operation, text, …)`: SQLite's own `length`, `substr` and `replace` of a text by its code points, past a
+     * NUL, where SQLite's own stop: compiled `size()`, `substring()`, `left()`, `right()` and `replace()` call it where a
+     * text holds a NUL (liberation-data/drivine-cypher-spec#927). See [HostText].
+     */
+    val text = HostFunction(SqliteFunctions.TEXT, -1, deterministic = true) { args, count, result -> HostText.text(args, count, result) }
+
     /** Every host function the module implements, in the order each host registers them. */
     val all: List<HostFunction> = listOf(
-        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, ftsWords, lower, upper, hostVersion,
+        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, ftsWords, lower, upper, text, hostVersion,
     )
 }

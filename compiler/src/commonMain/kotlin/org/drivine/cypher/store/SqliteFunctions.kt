@@ -24,6 +24,9 @@ import org.drivine.DrivineInternalApi
  *   `[1.0]`, for SQL that groups by it: the module's alone (`org.drivine.cypher.host.HostFunctions.valueKey`).
  * - [SPLIT], [REVERSE] and [UUID] are Cypher's `split`, `reverse` and `randomUUID`: see [SqliteSplitFunction],
  *   [SqliteReverseFunction] and [SqliteUuidFunction].
+ * - [TEXT] is SQLite's own `length`, `substr` and `replace` past a NUL (U+0000), where SQLite's own stop: compiled `size()`,
+ *   `substring()`, `left()`, `right()` and `replace()` call it where a text holds one. The module's alone
+ *   (`org.drivine.cypher.host.HostFunctions.text`, liberation-data/drivine-cypher-spec#927).
  * - [UPPER] is Cypher's `toUpper`, uppering a text as Java's `toUpperCase(Locale.ROOT)` does, as Neo4j's `toUpper()` does:
  *   the module's alone (`org.drivine.cypher.host.HostFunctions.upper`, liberation-data/drivine-cypher-spec#919).
  * - [MATH] and [ROUND] work out Cypher's functions of numbers, `exp`, `log`, `sin` …, and `round` by a mode, as
@@ -85,6 +88,7 @@ object SqliteFunctions {
     const val VALUE_KEY = "drivine_value_key"
     const val CYPHER = "drivine_cypher"
     const val UPPER = "drivine_upper"
+    const val TEXT = "drivine_text"
     const val SPLIT = "drivine_split"
     const val REVERSE = "drivine_reverse"
     const val UUID = "drivine_uuid"
@@ -131,6 +135,8 @@ object SqliteFunctions {
      * picked the first value and made the part 0 (liberation-data/drivine-cypher-spec#899). 13 makes `drivine_upper` the
      * module's, uppering as Java's `toUpperCase(Locale.ROOT)` and Neo4j's `toUpper()` do, where each library uppered by its
      * own language's rules (liberation-data/drivine-cypher-spec#919).
+     * 14 adds `drivine_text`, SQLite's own `length`, `substr` and `replace` past a NUL, which compiled `size()`, `substring()`,
+     * `left()`, `right()` and `replace()` call where a text holds one (liberation-data/drivine-cypher-spec#927).
      */
-    const val HOST_VERSION = 13
+    const val HOST_VERSION = 14
 }
