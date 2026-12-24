@@ -128,6 +128,74 @@ class SqliteNearestMeasuredOnceTest {
         }
     }
 
+    @Test
+    fun `a k past the candidates gives each of them, and a search of no candidates gives no row`() {
+        for (similarity in SimilarityFunction.entries) {
+            val (store, counting) = store()
+            store.use {
+                val vector = embedding()
+                fun nearest(labels: List<String>, k: Int): List<Long> {
+                    val plan = VectorSearch.plan(SearchStore.SQLITE, GraphOptions("g"), VectorRequest(labels, "embedding", similarity, topK = k, size = dimensions)) as VectorPlan
+                    return store.select(plan.sql!!, plan.parameters + (plan.vector!! to json.writeValueAsString(vector))).map { (it[0] as Number).toLong() }
+                }
+                assertEquals(exactNearest(vector, similarity, 1000), nearest(listOf("Doc"), 1000), "$similarity: k past the candidates")
+                assertEquals(candidates(similarity), counting.calls, "$similarity: k past the candidates")
+                counting.calls = 0
+                assertEquals(emptyList(), nearest(listOf("None"), 10), "$similarity: no candidates")
+                assertEquals(0, counting.calls, "$similarity: no candidates")
+            }
+        }
+    }
+
+    @Test
+    fun `nodes that tie at the k-th score come by nid, through the join back to their rows`() {
+        val counting = Counting()
+        SqliteStore(emptyList()).use { store ->
+            store.register(org.drivine.cypher.store.SqliteFunctions.SIMILARITY, counting, 3)
+            // Two nodes of the query's own embedding, then three that tie below them, then one below those; written out of nid order.
+            val embeddings = mapOf(7L to "[1,0,0]", 3L to "[1,0,0]", 9L to "[1,1,0]", 2L to "[1,1,0]", 5L to "[1,1,0]", 1L to "[0,1,0]")
+            embeddings.forEach { (nid, e) -> store.execute("""INSERT INTO g_node (nid, labels, props) VALUES ($nid, '["Doc"]', '{"id":$nid,"embedding":$e}')""") }
+            for (similarity in SimilarityFunction.entries) {
+                counting.calls = 0
+                val plan = VectorSearch.plan(SearchStore.SQLITE, GraphOptions("g"), VectorRequest(listOf("Doc"), "embedding", similarity, topK = 4, size = 3)) as VectorPlan
+                val rows = store.select(plan.sql!!, plan.parameters + (plan.vector!! to "[1,0,0]"))
+                assertEquals(listOf(3L, 7L, 2L, 5L), rows.map { (it[0] as Number).toLong() }, "$similarity\n${plan.sql}")
+                assertEquals(listOf("""["Doc"]""", """{"id":3,"embedding":[1,0,0]}"""), rows.first().subList(1, 3), "$similarity: the winner's own row")
+                assertEquals(embeddings.size, counting.calls, "$similarity")
+            }
+        }
+    }
+
+    @Test
+    fun `a threshold and a filter keep what passes of the k nearest, as the library and a compiled statement add them`() {
+        val indexes = listOf(VectorIndexSpec("Doc", "embedding", dimensions, SimilarityFunction.COSINE, name = "doc_cos"))
+        val (store, counting) = store(indexes)
+        store.use {
+            val vector = embedding()
+            val scores = embeddings.mapValues { (_, e) -> exact(e, vector, SimilarityFunction.COSINE)!! }
+            val nearest = exactNearest(vector, SimilarityFunction.COSINE, 25)
+            val threshold = scores.getValue(nearest[12])
+            // As a library adds them to the candidates: its threshold, ORDER BY score DESC, nid, and with searchK its LIMIT topK.
+            val plan = VectorSearch.plan(
+                SearchStore.SQLITE, GraphOptions("g"),
+                VectorRequest(listOf("Doc"), "embedding", SimilarityFunction.COSINE, topK = 10, searchK = 25, size = dimensions),
+            ) as VectorPlan
+            val library = store.select(
+                "SELECT v.nid FROM (\n${plan.sql}\n) v WHERE v.score >= \$t AND v.nid % 2 = 0 ORDER BY v.score DESC, v.nid LIMIT 10",
+                plan.parameters + mapOf(plan.vector!! to json.writeValueAsString(vector), "t" to threshold),
+            ).map { (it[0] as Number).toLong() }
+            assertEquals(nearest.take(13).filter { it % 2 == 0L }.take(10), library, "the library's")
+            assertEquals(nodes, counting.calls, "the library's")
+            counting.calls = 0
+            val compiled = store.table(
+                "CALL db.index.vector.queryNodes('doc_cos', 25, \$v) YIELD node, score WHERE score >= \$t AND node.id % 2 = 0 RETURN node.id AS id",
+                mapOf("v" to vector, "t" to threshold),
+            ).map(::firstId)
+            assertEquals(nearest.take(13).filter { it % 2 == 0L }, compiled, "the compiled statement's")
+            assertEquals(nodes, counting.calls, "the compiled statement's")
+        }
+    }
+
     /** The id a compiled statement's row gives first: its one value, or the first of the JSON list of its values. */
     private fun firstId(row: List<String>): Long = json.readTree(row.first()).let { if (it.isArray) it[0] else it }.asLong()
 

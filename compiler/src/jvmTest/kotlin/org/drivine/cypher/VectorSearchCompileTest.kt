@@ -52,7 +52,13 @@ class VectorSearchCompileTest {
         val filtered = "$search('chunk_cos', 3, [1.0, 0.0, 0.0]) YIELD node, score WHERE node.id = \$id RETURN node.id, score"
         for (compiler in compilers()) {
             val sql = compiler.compile(filtered, mapOf("id" to "a")).sql
-            assertEquals(1, Regex("""\bg_node c\b""").findAll(sql).count(), "${compiler::class.simpleName}: the node table is read once, in the candidates:\n$sql")
+            // SQLite's candidates measure each node's nid and score alone, and join the k nearest back to the node table for
+            // their rows, as every candidate's whole row would fill SQLite's temporary space (#949): that join alone is let be.
+            val winners = Regex("""\bLIMIT \S+\s+\) k\s+JOIN g_node c ON c\.nid = k\.nid\b""")
+            val sqlite = compiler is SqliteCypherCompiler
+            if (sqlite) assertEquals(1, winners.findAll(sql).count(), "SqliteCypherCompiler: the k nearest joined back once:\n$sql")
+            val read = if (sqlite) sql.replace(winners, "") else sql
+            assertEquals(1, Regex("""\bg_node c\b""").findAll(read).count(), "${compiler::class.simpleName}: the node table is read once, in the candidates:\n$sql")
             assertTrue(!Regex("""JOIN g_node \w+ ON \w+\.nid = v\d+\.nid""").containsMatchIn(sql), "${compiler::class.simpleName}: no join back:\n$sql")
         }
     }

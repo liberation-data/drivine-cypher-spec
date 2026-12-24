@@ -517,16 +517,18 @@ object VectorSearch {
      * Each node is measured once, in a `MATERIALIZED` query of its own, and only its rows are ordered and cut. SQLite 3.53 and
      * later make the cosine's test of a length ([sqliteLength]) a join to the embedding's items, and with the order and `LIMIT`
      * in the same query worked the score out at each item: 300 nodes of 384 floats were measured 95,667 times, in 18 s, for
-     * 300 times and 62 ms (liberation-data/drivine-cypher-spec#949).
+     * 300 times and 62 ms (liberation-data/drivine-cypher-spec#949). That query keeps each node's `nid` and score alone, and
+     * the k nearest are joined back to the node table by `nid`, a lookup of its key each, for their rows: kept whole, every
+     * candidate's row would be copied into SQLite's temporary space, some 460 MB at 100,000 nodes of 384 floats.
      */
     private fun sqliteTo(ddl: SqliteDdl, request: VectorRequest, size: Int, vector: String, k: String): String {
         val key = stored(request.property)
         val has = listOf(SqliteSql.hasLabels("c", request.labels + listOfNotNull(request.partitionLabel)), SqliteSql.holdsEmbedding("c", key, size)) +
             listOfNotNull(sqliteLength(request, "c", key))
-        val measured = Query("$ROW, ${SqliteSql.score("c", key, request.similarity, vector)} AS score", Table(ddl.nodes, "c"), has)
-        return "WITH $MEASURED AS MATERIALIZED ${measured.nested()}\n" + Query(
-            "m.nid, m.labels, m.props, m.stamp, m.score", Table(MEASURED, "m"), emptyList(), listOf("ORDER BY m.score DESC, m.nid", "LIMIT $k"),
-        ).text()
+        val measured = Query("c.nid, ${SqliteSql.score("c", key, request.similarity, vector)} AS score", Table(ddl.nodes, "c"), has)
+        val nearest = Query("m.nid, m.score", Table(MEASURED, "m"), tail = listOf("ORDER BY m.score DESC, m.nid", "LIMIT $k"))
+        return "WITH $MEASURED AS MATERIALIZED ${measured.nested()}\n" +
+            Query("$ROW, k.score", OnceReached(nearest.text(), "k", ddl.nodes, "c"), tail = listOf("ORDER BY k.score DESC, k.nid")).text()
     }
 
     /**
@@ -836,7 +838,7 @@ object VectorSearch {
 
     private const val TWO_TO_63 = 9.223372036854775808E18
 
-    /** A SQLite nearest search's nodes, each measured once ([sqliteTo]). */
+    /** A SQLite nearest search's nodes, each its `nid` and its score, measured once ([sqliteTo]). */
     private const val MEASURED = "measured"
     private const val MEMBERS = "members"
     /** A SQLite search among ids' pairs of roots, each scored once ([sqliteAmong]). */
