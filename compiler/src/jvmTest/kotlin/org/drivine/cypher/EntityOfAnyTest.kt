@@ -121,9 +121,12 @@ class EntityOfAnyTest {
     }
 
     @Test
-    fun `labels() and type() of an item unwound, or carried past a write, are refused`() {
-        // Neo4j reads each as the row has it: an accepted gap, refused, not answered otherwise.
-        assertEquals("fails: labels() takes a node.", run("MATCH (a:P {k: 'a'}) UNWIND [a, 1] AS x RETURN labels(x)"))
+    fun `labels() and type() of an item unwound are read as the row has it, and of one carried past a write are refused`() {
+        // An item unwound of a list that keeps each node's identity keeps it, read as the row has it, as Neo4j reads it: the node's
+        // labels, and a failure for a number (liberation-data/drivine-cypher-spec#931).
+        assertEquals("fails: [SQLITE_ERROR] SQL error or missing database (labels() takes a node, as in Neo4j, not a number)", run("MATCH (a:P {k: 'a'}) UNWIND [a, 1] AS x RETURN labels(x)"))
+        assertEquals("[[\"P\"]]", run("MATCH (a:P {k: 'a'}) UNWIND [a, 1] AS x WITH x WHERE x <> 1 RETURN labels(x)"))
+        // Neo4j reads this one as the row has it too: an accepted gap, refused, not answered otherwise.
         assertEquals("fails: labels() takes a node.", run("MATCH (a:P {k: 'a'}) WITH a, [a, 1] AS l SET a.z = 1 RETURN labels(l[0])"))
         assertEquals("[[\"P\"]]", run("MATCH (a:P {k: 'a'}) SET a.z = 1 WITH a, [a, 1] AS l RETURN labels(l[0])"))
     }

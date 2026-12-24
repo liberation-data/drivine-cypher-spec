@@ -82,8 +82,7 @@ class ListTextSqliteTest {
             "MATCH (n:Z)-[r]->(m) RETURN toString([(n)-[r]->(m) | [n, r]])", "MATCH (n:Z) RETURN toString([(n)-->(m) | {a: m}])",
             "MATCH (n:Z) RETURN toString(coalesce([n], []))", "MATCH (n:Z) RETURN toString({a: coalesce([n], [])})", "MATCH (n:Z) RETURN toString(tail([1, n]))",
             "MATCH (n:Z) RETURN toString([n] + 1)", "MATCH p = ()-->() RETURN toString(nodes(p) + [1])",
-            // tail() of a variable-length relationship two long was written [{w: 1}].
-            "MATCH ()-[r:T*]->() RETURN toString(tail(r))", "MATCH (n:Z) RETURN toString([[x IN [1] | n], n])",
+            "MATCH (n:Z) RETURN toString([[x IN [1] | n], n])",
             "MATCH (n:Z) RETURN toString(head([[x IN [1] | n]]))", "MATCH (n:Z) RETURN toString(n {a: [x IN [1] | n]})",
             // Carried by a WITH or unwound, and an item a comprehension binds.
             "MATCH (n:Z) WITH [x IN [1] | n] AS l RETURN toString(l)", "MATCH (n:Z) WITH coalesce([n], []) AS l RETURN toString([l])",
@@ -129,7 +128,7 @@ class ListTextSqliteTest {
     fun `a map Neo4j types as one is written entry by entry, and a node alone by its labels, where each gave its JSON text`() {
         val compilers = listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g"))
         // A node a form keeps no identity of, alone, is refused, where it gave its properties' JSON text, {"name":"z"}.
-        listOf("MATCH (n:Z) RETURN toString(coalesce(null, n))", "MATCH (n:Z) UNWIND [n, 1] AS x RETURN toString(x)", "MATCH (n:Z) RETURN [x IN [n, 1] | toString(x)]").forEach { cypher ->
+        listOf("MATCH (n:Z) RETURN toString(coalesce(null, n))", "MATCH (n:Z) RETURN [x IN [n, 1] | toString(x)]").forEach { cypher ->
             compilers.forEach { compiler ->
                 val failure = runCatching { compiler.compile(cypher) }.exceptionOrNull()
                 assertTrue(failure is CompilerException && failure.message == TEXT_OF_NODE, "${compiler::class.simpleName}: $cypher: $failure")
@@ -243,6 +242,10 @@ class ListTextSqliteTest {
                 "MATCH (n:Z) RETURN toString([x IN [n] | x.name])" to listOf("[z]"), "MATCH (n:Z) RETURN toString([x IN [n, 1] | x.name])" to listOf("[z, null]"),
                 "MATCH (n:Z) RETURN toString([(n)-->(m) | m {.name}])" to listOf("[{name: y}]"),
                 "MATCH ()-[r:T*]->() RETURN toString(r)" to listOf("[[:T]]"),
+                // tail() of a list of nodes or relationships alone, the ids it keeps, and an item an UNWIND binds of a list that keeps
+                // each one's identity (liberation-data/drivine-cypher-spec#931).
+                "MATCH ()-[r:T*]->() RETURN toString(tail(r))" to listOf("[]"), "MATCH (n:Z) RETURN toString(tail([n, n]))" to listOf("[$z]"), "MATCH (n:Z) RETURN toString(reverse([n]))" to listOf("[$z]"),
+                "MATCH (n:Z) UNWIND [n, 1] AS x RETURN toString(x)" to listOf(z, "1"), "MATCH (n:Z) UNWIND [[n]] AS x RETURN toString(x)" to listOf("[$z]"),
                 // collect(), its item and DISTINCT.
                 "MATCH (n:Z) RETURN toString(collect(n)[0])" to listOf(z), "MATCH (n:Z) RETURN toString([collect(n)[0]])" to listOf("[$z]"),
                 "MATCH (n:Z) RETURN toString(collect([n]))" to listOf("[[$z]]"), "MATCH (n:Z) RETURN toString(collect(DISTINCT [n, 1]))" to listOf("[[$z, 1]]"),
@@ -288,8 +291,8 @@ class ListTextSqliteTest {
             "MATCH (n:Z) RETURN reduce(acc = '', x IN [n, 1] | acc + toString(x))", "MATCH (n:Z) RETURN reduce(acc = '', x IN [n] | acc + toString(x))",
             "MATCH (n:Z) RETURN toString(reduce(s = [], x IN [{a: n}] | s + [x.a]))",
             // coalesce(), tail(), reverse() and +.
-            "MATCH (n:Z), (m:Y) RETURN toString(coalesce(n, m))", "MATCH (n:Z) RETURN toString(tail([n, n]))", "MATCH (n:Z) RETURN toString(reverse([n, 1]))",
-            "MATCH (n:Z) RETURN toString(reverse([n]))", "MATCH (n:Z) RETURN toString(n + [])", "MATCH (n:Z) RETURN toString([] + n)",
+            "MATCH (n:Z), (m:Y) RETURN toString(coalesce(n, m))", "MATCH (n:Z) RETURN toString(reverse([n, 1]))",
+            "MATCH (n:Z) RETURN toString(n + [])", "MATCH (n:Z) RETURN toString([] + n)",
             "MATCH (n:Z) RETURN toString(n.name + [n])", "MATCH (n:Z)-[r]->() RETURN toString(coalesce(startNode(r)))",
             "OPTIONAL MATCH (n:Nope) RETURN toString(coalesce(n, n))",
             // Every property beside the node itself, and every key of a map that holds one.
@@ -297,8 +300,7 @@ class ListTextSqliteTest {
             // A comprehension's projection of more than its pattern's variable, or of a node it doesn't bind.
             "MATCH (n:Z)-[r]->() RETURN toString([x IN [1] | endNode(r)])", "MATCH (n:Z) RETURN toString([(n)-->(m) | [m]])",
             "MATCH (n:Z) RETURN toString([x IN [{a: n}] | x.a])",
-            // An item an UNWIND or a comprehension binds of a list that holds a node beside other values.
-            "MATCH (n:Z) UNWIND [n, 1] AS x RETURN toString(x)", "MATCH (n:Z) UNWIND [[n]] AS x RETURN toString(x)",
+            // An item a comprehension binds of a list that holds a node beside other values.
             "MATCH (n:Z) RETURN [x IN [n, 1] | toString(x)]", "MATCH (n:Z) RETURN [x IN [[n]] | toString(x)]",
             "MATCH (n:Z) RETURN any(x IN [n, 1] WHERE toString(x) = 'z')", "MATCH (n:Z) FOREACH (x IN [n, 1] | SET n.t = toString(x))",
             // A value only part of which keeps the identity: each is refused whole.

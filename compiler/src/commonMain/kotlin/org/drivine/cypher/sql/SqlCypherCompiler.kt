@@ -4189,6 +4189,11 @@ abstract class SqlCypherCompiler(
             select.afterRows = name
             select.unwound[item(name)] = name
             givenTree(unwind.list)?.let { unwoundGiven[item(name)] = it }
+            // An item of a list that carries the identity of every node and relationship it holds ([identityWhole]), a list of lists
+            // of nodes say, carries its own: the item at its place in the list's identity, so it is compared, kept once and grouped
+            // by it, as an item taken by an index is (liberation-data/drivine-cypher-spec#931).
+            val carried = (list as? Value.Json)?.takeIf { inflight == null && identityWhole(it) }
+                ?.let { identityOf(it, item(name), true) { identity -> element(identity, scalar("(${itemNo(name)} - 1)")) } }
             // An item of a list that holds no null holds none, nor is JSON's null; of a list of texts, or of a text, is a text. An item
             // of a list written whose every item is of one known kind is of that kind, as Neo4j types it.
             select.bind(
@@ -4201,8 +4206,9 @@ abstract class SqlCypherCompiler(
                     known = itemsKind(unwind.list, select.scope),
                     itemsKnown = innerItems(unwind.list, select.scope),
                     planned = itemsPlannedAsAny(unwind.list, select.scope),
-                    // An item keeps no identity of a node or a relationship it may hold (see [Value.Json.entitiesHeld]).
-                    entitiesHeld = (list as? Value.Json)?.let { holdsEntity(it) || mayHoldEntity(unwind.list, select.scope) } == true,
+                    // An item keeps no identity of a node or a relationship it may hold (see [Value.Json.entitiesHeld]), but what it carries.
+                    identity = carried,
+                    entitiesHeld = carried == null && (list as? Value.Json)?.let { holdsEntity(it) || mayHoldEntity(unwind.list, select.scope) } == true,
                     // An item of a list written of map projections, properties() and maps alone is one, as Neo4j types it (#899).
                     mapTyped = (unwind.list as? Expression.ListLiteral)?.items?.let { items -> items.isNotEmpty() && items.all(::mapWritten) } == true,
                 ),
@@ -12873,6 +12879,17 @@ abstract class SqlCypherCompiler(
             if (function.name == "#keyvalue") return regrouped((function.arguments.single() as Expression.Variable).name, Value.Json(keyOfText(json(one()).sql)))
             if (function.name.startsWith("#typed:")) return regrouped(function.name, json(one()))
             if (function.name == "#rownumber") return Value.Json(scalar(rowNumbering ?: throw CompilerException("#rownumber() is the compiler's own.")), integer = true)
+            // tail() and reverse() of a list of nodes or of relationships alone are such a list of the ids they keep, as a slice of
+            // it is, so they are compared, kept once, grouped and written by identity as the list is (liberation-data/drivine-cypher-spec#931).
+            if (function.name.lowercase() in setOf("tail", "reverse")) (arguments.singleOrNull() as? Value.Entities)?.let { listed ->
+                val tail = function.name.lowercase() == "tail"
+                return Value.Entities(shared(listed.ids) { (x) ->
+                    val e = alias("e")
+                    val order = if (tail) itemNo(e) else "${itemNo(e)} DESC"
+                    "CASE WHEN ${typeOf(x)} = 'array' THEN (SELECT ${comparable(Value.Json(aggregateList(item(e), order), ordered = true))} " +
+                        "FROM ${elementsOf(listed, x, e)}${if (tail) " WHERE ${itemNo(e)} > 1" else ""}) END"
+                }, listed.relationships)
+            }
             return when (val name = function.name.lowercase()) {
                 // A value's key text and the value again, which textGroupedFirst names: the statement can't, as no function's name
                 // begins with '#'.
@@ -13513,15 +13530,20 @@ abstract class SqlCypherCompiler(
             else -> false
         }
 
-        /** Whether [list] is known to be a list of nodes or of relationships alone, or null: one bound, `nodes()`, `relationships()`, written or collected of them. */
+        /**
+         * Whether [list] is known to be a list of nodes or of relationships alone, or null: one bound, `nodes()`, `relationships()`,
+         * written or collected of them, and `tail()`, `reverse()` or a slice of one.
+         */
         private fun entitiesAlone(list: Expression, scope: Map<String, Value>): Boolean = when (list) {
             is Expression.Variable -> scope[list.name] is Value.Entities
             is Expression.ListLiteral -> list.items.all { it == Expression.Literal(null) || entityAlone(it, scope) }
             is Expression.Function -> when (list.name.lowercase()) {
                 "nodes", "relationships" -> true
                 "collect" -> list.arguments.singleOrNull()?.let { entityAlone(it, scope) } == true
+                "tail", "reverse" -> list.arguments.singleOrNull()?.let { entitiesAlone(it, scope) } == true
                 else -> false
             }
+            is Expression.Slice -> entitiesAlone(list.subject, scope)
             else -> false
         }
         /** The text of the JSON list or map [x], not null, read as the statement runs: [listText] or [heldMapText], with [entities] as they take it. */
@@ -14174,6 +14196,8 @@ abstract class SqlCypherCompiler(
             // one, or may, is refused (liberation-data/drivine-cypher-spec#931).
             value is Value.Node -> sortTerm(value.nid) { listOf(it) }
             value is Value.Relationship -> sortTerm(value.eid) { listOf(it) }
+            // A list of nodes or of relationships alone by their ids, item by item, as Cypher sorts lists and `<` orders two of them.
+            value is Value.Entities -> sortTerm(value.ids) { listSortKeys(it) }
             holdsEntity(value) -> throw CompilerException(ORDERED_WITHOUT_IDENTITY)
             // A temporal value the statement makes of a kind sorts by its tag's sort key, a zoned one as the moment it is, then its
             // offset; a duration by its text.

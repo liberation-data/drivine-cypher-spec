@@ -1374,7 +1374,8 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (n:A) RETURN DISTINCT coalesce(n, n) AS r"
         rows: [{name: "x"}, {name: "x"}, {name: "x"}]
-      - only: [neo4j]
+      - note: "An item unwound of a list that keeps the identity of each node it holds keeps it, on the SQL stores too (#931)."
+        only: [neo4j, sql]
         cypher: "MATCH (n:A) UNWIND [[n]] AS l WITH DISTINCT l RETURN count(*) AS c"
         rows: [3]
       - note: "And where a query of a UNION without ALL gives it (#931)."
@@ -1483,7 +1484,8 @@ cases:
       - only: [neo4j]
         cypher: "MATCH (n:A) RETURN n.name AS r ORDER BY coalesce(n, n)"
         rows: ["c", "b", "a"]
-      - only: [neo4j]
+      - note: "A list of nodes alone is ordered by their ids, item by item, on the SQL stores too (liberation-data/drivine-cypher-spec#931)."
+        only: [neo4j, sql]
         cypher: "MATCH (n:A) RETURN n.name AS r ORDER BY [n]"
         rows: ["c", "b", "a"]
       - only: [neo4j]
