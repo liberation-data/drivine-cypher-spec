@@ -3,6 +3,9 @@ package org.drivine.cypher.text
 
 /** What a full-text query's reading asks of Java's Unicode, as Eclipse Adoptium 25.0.5+8-LTS in neo4j:2026.10.1 (neo4j@sha256:44ad2a2504fd7d27df1d1e976f2d481e4266a0814d3657f2d5df62124ce657f1) answers it: see CommonUnicode. */
 internal object UnicodeTables {
+    /** The feature release of the JDK the tables were written on, which orders them: a later JDK's Unicode is later. */
+    const val JDK_RELEASE: Int = 25
+
     /** The characters a word holds: Java's Alphabetic, its Nd and `_`, as ranges. */
     val WORD: String =
     "30-39 41-5a 5f-5f 61-7a aa-aa b5-b5 ba-ba c0-d6 d8-f6 f8-2c1 2c6-2d1 2e0-2e4 2ec-2ec 2ee-2ee 345-345" +

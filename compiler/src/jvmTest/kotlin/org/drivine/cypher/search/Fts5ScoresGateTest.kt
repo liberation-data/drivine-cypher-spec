@@ -194,7 +194,11 @@ class Fts5ScoresGateTest {
             store.rows("CREATE (:Doc:Blog {id: 'b4', body: 'graph data soup'})")
             store.rows("MATCH (d:Doc {id: 'graphs'}) SET d:Blog")
             val first = FullTextSearch.plan(SearchStore.SQLITE, GraphOptions(SqliteStore.GRAPH), SearchRequest(listOf("Doc", "Blog"), listOf("body"), "graph", SearchIndex(fts5 = side))) as SearchPlan
-            assertEquals(SqliteSql.fullTextCatchUp("${SqliteStore.GRAPH}_node", side, "Doc", SqlStoreDdl.storedKeys(listOf("body"))), first.catchUp)
+            assertEquals(
+                SqliteSql.fullTextRetokenized("${SqliteStore.GRAPH}_node", side, "Doc", "${SqliteStore.GRAPH}_schema") +
+                    SqliteSql.fullTextCatchUp("${SqliteStore.GRAPH}_node", side, "Doc", SqlStoreDdl.storedKeys(listOf("body"))),
+                first.catchUp,
+            )
             assertEquals(listOf(listOf("1")), store.sql(first.behind!!), "the writes are queued")
             for (query in listOf("graph", "graph data", "+graph -kiwi", "\"short note\"", "kiw*", "soup -kiwi", "\"graph graph\"")) {
                 val plan = FullTextSearch.plan(SearchStore.SQLITE, GraphOptions(SqliteStore.GRAPH), SearchRequest(listOf("Doc", "Blog"), listOf("body"), query, SearchIndex(fts5 = side)))
