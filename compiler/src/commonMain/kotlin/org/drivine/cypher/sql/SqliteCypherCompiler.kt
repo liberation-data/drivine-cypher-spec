@@ -338,7 +338,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * 3.53): so a list of more than one class has none. Long max and the float 2^63, which `=` finds equal, each bring the
      * other's key (liberation-data/drivine-cypher-spec#917, drivine-cypher-spec#601).
      */
-    override fun indexedIn(property: String, list: String, items: List<Any?>): String? {
+    override fun indexedIn(property: String, list: String, items: List<Any?>, of: IndexedProperty?): String? {
         val classes = items.filterNotNull().map { if (it is String) "text" else if (it is Boolean) "boolean" else "number" }.toSet()
         val kind = classes.singleOrNull() ?: return null
         return SqlText.arrowRead(property)?.let { (props, path) ->
@@ -745,10 +745,20 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     /** `%` of two whole numbers, and of any other two `mod`, which keeps the fraction: SQLite's `%` takes whole numbers alone. */
     override fun modulo(a: String, b: String) = shared(a, b) { (x, y) -> "CASE WHEN typeof($x) = 'integer' AND typeof($y) = 'integer' THEN $x % $y ELSE mod($x, $y) END" }
 
-    override fun startsWith(a: String, b: String) = shared(a, b) { (x, y) -> "CASE WHEN $x IS NOT NULL AND $y IS NOT NULL THEN substr($x, 1, length($y)) = $y END" }
+    /**
+     * By the texts' UTF-8 bytes, which start with another's where the text starts with it: SQLite's `length` and `substr` of a
+     * text stop at a NUL (U+0000), which Neo4j reads as any other character, where of a blob they count every byte
+     * (liberation-data/drivine-cypher-spec#927). `substr` of the empty blob is null, not the empty blob, so the empty text, which
+     * every text starts with, is told by its length, and the bytes are compared by `IS`, which a null is not.
+     */
+    override fun startsWith(a: String, b: String) = shared(a, b) { (x, y) ->
+        "CASE WHEN $x IS NOT NULL AND $y IS NOT NULL THEN (length(CAST($y AS BLOB)) = 0 OR substr(CAST($x AS BLOB), 1, length(CAST($y AS BLOB))) IS CAST($y AS BLOB)) END"
+    }
 
-    override fun endsWith(a: String, b: String) =
-        shared(a, b) { (x, y) -> "CASE WHEN $x IS NOT NULL AND $y IS NOT NULL THEN ($y = '' OR substr($x, -length($y)) = $y) END" }
+    /** As [startsWith], by the texts' bytes from the end. */
+    override fun endsWith(a: String, b: String) = shared(a, b) { (x, y) ->
+        "CASE WHEN $x IS NOT NULL AND $y IS NOT NULL THEN (length(CAST($y AS BLOB)) = 0 OR substr(CAST($x AS BLOB), -length(CAST($y AS BLOB))) IS CAST($y AS BLOB)) END"
+    }
 
     override fun containsText(a: String, b: String) = "(instr($a, $b) > 0)"
 

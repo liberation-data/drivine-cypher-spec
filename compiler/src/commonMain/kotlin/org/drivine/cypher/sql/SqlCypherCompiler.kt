@@ -1534,9 +1534,10 @@ abstract class SqlCypherCompiler(
     /**
      * As [indexedRange], for `IN` the list the statement is given at [list], each of whose [items] is a text, a finite number, a
      * truth value or null: a test the index answers that holds wherever the property equals one of them, as `=` finds them equal
-     * (liberation-data/drivine-cypher-spec#917). Null where the store has none.
+     * (liberation-data/drivine-cypher-spec#917). [of] is the property's node, where its labels are known, as for an equality.
+     * Null where the store has none.
      */
-    protected open fun indexedIn(property: String, list: String, items: List<Any?>): String? = null
+    protected open fun indexedIn(property: String, list: String, items: List<Any?>, of: IndexedProperty? = null): String? = null
 
     /** The ordering [operator] as it reads with its sides swapped: `$v < n.p` is `n.p > $v`. */
     private fun flipped(operator: String): String = when (operator) { "<" -> ">"; ">" -> "<"; "<=" -> ">="; else -> "<=" }
@@ -1578,8 +1579,8 @@ abstract class SqlCypherCompiler(
     protected open fun indexAnswers(of: IndexedProperty?): Boolean = false
 
     /**
-     * The labels a node must carry for a test of [indexedEquality], [indexedEqualityOfAny], [indexedKeyEquality] or
-     * [indexedTagEquality] of the property [of] names to be true of it: Oracle's, of the labels whose index it reads, which is
+     * The labels a node must carry for a test of [indexedEquality], [indexedEqualityOfAny], [indexedKeyEquality],
+     * [indexedTagEquality] or [indexedIn] of the property [of] names to be true of it: Oracle's, of the labels whose index it reads, which is
      * null for a node without one. None where the store's test holds for a node of any label, as Postgres's and SQLite's do.
      * A fragment's answer gives them where such a test is one its condition's row must pass ([SqlFragment.impliedLabels]).
      */
@@ -3180,7 +3181,7 @@ abstract class SqlCypherCompiler(
          */
         private var matchLabels: Map<String, List<String>> = emptyMap()
 
-        /** The nodes of [matchLabels], by their properties' column, an [equality] wrote a test an index answers for. */
+        /** The nodes of [matchLabels], by their properties' column, an [equality], or an `IN` a list given ([indexedIn]), wrote a test an index answers for. */
         private var matchIndexed: MutableSet<String> = mutableSetOf()
 
         /**
@@ -11697,7 +11698,12 @@ abstract class SqlCypherCompiler(
                         conjunct && nodeProperty(binary.left, scope) && items.any { it != null } &&
                             items.all { it == null || it is String || it is Boolean || (it is Number && (it !is Double || it.isFinite()) && (it !is Float || it.isFinite())) }
                     }
-                    val indexed = items?.let { indexedIn(a, b, it) }
+                    val of = items?.let { indexedOf(binary.left, binary.right, scope) }
+                    val indexed = items?.let { indexedIn(a, b, it, of) }
+                    // Its node is then read through the index, as for an equality the MATCH's own WHERE writes (see [indexRead]).
+                    if (indexed != null && of != null && of.matched && of.props in matchLabels) matchIndexed += of.props
+                    // A fragment's: its labels are implied, as an equality's are ([impliedLabels]).
+                    if (indexed != null && of != null && of.props in labelsOf) implied.getOrPut(of.props) { mutableSetOf() } += impliedLabels(of)
                     Value.Bool(if (indexed != null) "($indexed AND $tested)" else tested)
                 }
                 Operator.STARTS_WITH -> {

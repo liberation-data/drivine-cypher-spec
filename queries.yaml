@@ -10528,7 +10528,7 @@ cases:
       - only: [neo4j, sql]
         cypher: "UNWIND [1964, 1967] AS b WITH collect(b) AS c RETURN toString(c)"
         rows: ["[1964, 1967]"]
-      - note: "Neo4j 2026.10.1 refused these too (liberation-data/drivine-cypher-spec#296): of numbers, integers and floats alike, of lists, of maps, collect() of a property, keys(), labels(), split(), range(), a comprehension, and an item unwound from a list of lists of integers. collect() keeps the order the nodes are read in, as the graph was written."
+      - note: "Neo4j 2026.10.1 refused these too (liberation-data/drivine-cypher-spec#296): of numbers, integers and floats alike, of lists, of maps, collect() of a property, keys(), labels(), split(), range(), a comprehension, and an item unwound from a list of lists of integers. collect() keeps the order of its rows, which Neo4j reads a label's nodes in as it may, a fresh graph alike: a WITH … ORDER BY before it fixes it."
         only: [neo4j, sql]
         cypher: "RETURN toString([1, 2.5])"
         rows: ["[1, 2.5]"]
@@ -10542,11 +10542,11 @@ cases:
         cypher: "RETURN toString([{a: 1}, {b: 2}])"
         rows: ["[{a: 1}, {b: 2}]"]
       - only: [neo4j, sql]
-        cypher: "MATCH (p:Person) WITH collect(p.name) AS c RETURN toString(c)"
-        rows: ["[Keanu, Carrie, Laurence, Hugo]"]
+        cypher: "MATCH (p:Person) WITH p ORDER BY p.name WITH collect(p.name) AS c RETURN toString(c)"
+        rows: ["[Carrie, Hugo, Keanu, Laurence]"]
       - only: [neo4j, sql]
-        cypher: "MATCH (p:Person) RETURN toString(collect(DISTINCT p.born))"
-        rows: ["[1964, 1967, 1961]"]
+        cypher: "MATCH (p:Person) WITH p ORDER BY p.born RETURN toString(collect(DISTINCT p.born))"
+        rows: ["[1961, 1964, 1967]"]
       - only: [neo4j, sql]
         cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString(keys(p))"
         rows: ["[born, name]"]
@@ -10585,11 +10585,12 @@ cases:
         cypher: "MATCH (:Person {name: 'Keanu'})-[r:KNOWS*]->() RETURN toString(r)"
         rows: ["[[:KNOWS]]"]
       - only: [neo4j, sql]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([(p)-[:ACTED_IN]->(m) | m.title])"
-        rows: ["[The Matrix, The Matrix Reloaded, Johnny Mnemonic]"]
+        note: "A pattern comprehension gives its items in the order Neo4j walks the relationships, which differs between two stores of the same graph, so each here matches one movie, and the list is of two in a known order."
+        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([(p)-[:ACTED_IN]->(m) WHERE m.title = 'The Matrix' | m.title] + [(p)-[:ACTED_IN]->(m) WHERE m.title = 'Johnny Mnemonic' | m.title])"
+        rows: ["[The Matrix, Johnny Mnemonic]"]
       - only: [neo4j, sql]
-        cypher: "MATCH (p:Person) RETURN toString(collect([p.born, 'x']))"
-        rows: ["[[1964, x], [1967, x], [1961, x], [null, x]]"]
+        cypher: "MATCH (p:Person) WITH p ORDER BY p.name RETURN toString(collect([p.born, 'x']))"
+        rows: ["[[1967, x], [null, x], [1964, x], [1961, x]]"]
       - only: [neo4j, sql]
         cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([keys(p), keys(p)])"
         rows: ["[[born, name], [born, name]]"]
@@ -10688,9 +10689,9 @@ cases:
       - only: [neo4j, sql]
         cypher: "RETURN toString({at: date('2024-03-15')})"
         rows: ["{at: 2024-03-15}"]
-      - note: "Each node as its labels, in the order the nodes are read, as the graph wrote them."
+      - note: "Each node as its labels, in the order a WITH … ORDER BY gives the nodes: by whether each is a Code, then a Movie, so that nodes it leaves in either order are of one text."
         only: [neo4j, sql]
-        cypher: "MATCH (n) RETURN toString(collect(n))"
+        cypher: "MATCH (n) WITH n ORDER BY n:Code, n:Movie RETURN toString(collect(n))"
         rows: ["[(:CyTest:Person), (:CyTest:Person), (:CyTest:Person), (:CyTest:Person), (:CyTest:Movie), (:CyTest:Movie), (:CyTest:Movie), (:Code:CyTest), (:Code:CyTest)]"]
       - note: "Every property, in the order of the keys' code points; the text '7' and the number 7 alike."
         only: [neo4j, sql]
