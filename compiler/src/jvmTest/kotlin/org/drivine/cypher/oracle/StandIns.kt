@@ -521,15 +521,63 @@ object StandIns {
         return out.joinToString(",")
     }
 
+    /**
+     * Whether this JVM can judge what Neo4j's JVM's tables give of [text] (`org.drivine.cypher.text.CommonUnicode`): every code
+     * point of it, and of what the tables lower it to, is [judged]. Neo4j's JDK may be of a later Unicode release than this
+     * one; what only it has assigned is checked against Neo4j's JVM itself, by `gen/unicode-data.sh --check`
+     * (liberation-data/drivine-cypher-spec#939).
+     */
+    fun ofThisJdk(text: String): Boolean =
+        (text.codePoints().toArray() + org.drivine.cypher.text.CommonUnicode.lowercase(text).codePoints().toArray()).all(::judged)
+
+    /**
+     * Whether this JVM's Unicode answers for [cp] are Neo4j's JVM's: on a JDK of 25 or later, every one; on an earlier one,
+     * all but those Unicode 15.1 and 16.0 assigned ([UNICODE_16_ASSIGNED]) and those whose classes 16.0 changed
+     * ([UNICODE_16_CHANGED]).
+     */
+    fun judged(cp: Int): Boolean = Runtime.version().feature() >= 25 || cp !in UNICODE_16_CHANGED && UNICODE_16_ASSIGNED.none { cp in it }
+
+    /**
+     * The code points Unicode 15.0 had that 16.0 reads otherwise, as JDK 21 and Neo4j's JDK 25.0.5 answer them: the
+     * combining Latin small letters, which 16.0 makes Alphabetic, so a word's, and U+1171E AHOM CONSONANT SIGN MEDIAL RA,
+     * which the word breaks read otherwise; and the code points neither assigns that JDK 25's word breaks read otherwise, as
+     * the ideographs' blocks moved: no longer letters past Khitan's, letters past CJK Extension I's. Measured on every code
+     * point (liberation-data/drivine-cypher-spec#939).
+     */
+    val UNICODE_16_CHANGED: Set<Int> = ((0x363..0x36F) + (0x1DD3..0x1DE6) + 0x1171E + (0x18CD6..0x18CFE) + (0x2EBE1..0x2EBEF)).toSet()
+
+    /**
+     * The 5,812 code points Unicode 15.1 and 16.0 assigned, which JDK 25 has defined and JDK 21 not, measured on every code
+     * point (liberation-data/drivine-cypher-spec#939).
+     */
+    val UNICODE_16_ASSIGNED: List<IntRange> = listOf(
+        0x897..0x897, 0x1B4E..0x1B4F, 0x1B7F..0x1B7F, 0x1C89..0x1C8A, 0x2427..0x2429, 0x2FFC..0x2FFF, 0x31E4..0x31E5,
+        0x31EF..0x31EF, 0xA7CB..0xA7CD, 0xA7DA..0xA7DC, 0x105C0..0x105F3, 0x10D40..0x10D65, 0x10D69..0x10D85, 0x10D8E..0x10D8F,
+        0x10EC2..0x10EC4, 0x10EFC..0x10EFC, 0x11380..0x11389, 0x1138B..0x1138B, 0x1138E..0x1138E, 0x11390..0x113B5,
+        0x113B7..0x113C0, 0x113C2..0x113C2, 0x113C5..0x113C5, 0x113C7..0x113CA, 0x113CC..0x113D5, 0x113D7..0x113D8,
+        0x113E1..0x113E2, 0x116D0..0x116E3, 0x11BC0..0x11BE1, 0x11BF0..0x11BF9, 0x11F5A..0x11F5A, 0x13460..0x143FA,
+        0x16100..0x16139, 0x16D40..0x16D79, 0x18CFF..0x18CFF, 0x1CC00..0x1CCF9, 0x1CD00..0x1CEB3, 0x1E5D0..0x1E5FA,
+        0x1E5FF..0x1E5FF, 0x1F8B2..0x1F8BB, 0x1F8C0..0x1F8C1, 0x1FA89..0x1FA89, 0x1FA8F..0x1FA8F, 0x1FABE..0x1FABE,
+        0x1FAC6..0x1FAC6, 0x1FADC..0x1FADC, 0x1FADF..0x1FADF, 0x1FAE9..0x1FAE9, 0x1FBCB..0x1FBEF, 0x2EBF0..0x2EE5D,
+    )
+
     private fun search(random: Random, emit: (List<String>) -> Unit) {
-        // Java's own classes, as drivine4j's TextQuery reads them: `[^\p{IsAlphabetic}\p{Nd}_]` and its Oracle's [[:alnum:]].
-        emit(listOf("W", codePointRanges { Character.isAlphabetic(it) || Character.getType(it) == Character.DECIMAL_DIGIT_NUMBER.toInt() || it == '_'.code }))
+        // Java's own classes, as drivine4j's TextQuery reads them: `[^\p{IsAlphabetic}\p{Nd}_]` and its Oracle's [[:alnum:]],
+        // of each code point this JVM can judge; of another, the tables' own answer (see [judged]).
+        fun java(test: (Int) -> Boolean, tables: (Int) -> Boolean): (Int) -> Boolean =
+            { cp -> if (judged(cp)) test(cp) else tables(cp) }
+        emit(listOf("W", codePointRanges(java({ Character.isAlphabetic(it) || Character.getType(it) == Character.DECIMAL_DIGIT_NUMBER.toInt() || it == '_'.code },
+            org.drivine.cypher.text.CommonUnicode::isWordChar))))
         val oracle = setOf(Character.LETTER_NUMBER, Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK)
-        emit(listOf("O", codePointRanges { Character.isLetter(it) || Character.isDigit(it) || Character.getType(it).toByte() in oracle }))
-        // Texts in lower case, as Kotlin's lowercase() on the JVM, Java's toLowerCase(Locale.ROOT), writes them.
-        for (i in 0 until 50_000) {
+        emit(listOf("O", codePointRanges(java({ Character.isLetter(it) || Character.isDigit(it) || Character.getType(it).toByte() in oracle },
+            org.drivine.cypher.text.CommonUnicode::isOracleAlnum))))
+        // Texts in lower case, as Java's toLowerCase(Locale.ROOT) writes them, of those this JVM can judge.
+        var n = 0
+        while (n < 50_000) {
             val text = searchText(random)
+            if (!ofThisJdk(text)) continue
             emit(listOf("L", text, text.lowercase()))
+            n++
         }
     }
 }
