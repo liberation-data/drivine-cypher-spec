@@ -607,6 +607,58 @@ before it, so its two such parses brought the instance within tens of MB of `PGA
 more that numbering a group's rows first added to those statements (#721) failed the case with ORA-04036. Measure a
 statement's PGA before taking the hint out.
 
+### Upper and lower case on Postgres and Oracle
+
+`toUpper()` and `toLower()` give Java's `toUpperCase(Locale.ROOT)` and `toLowerCase(Locale.ROOT)`, as Neo4j's do, on every
+store (#919). SQLite calls the module's `drivine_upper` and `drivine_lower`. Postgres and Oracle compile them to their own
+`upper` and `lower`, which map a code point to one or none and know no final sigma, so the compiled SQL writes Java's cases
+around them. A text that holds none of the characters below is cased by the store's function alone, as before, so it pays
+one test of a character class.
+
+- **Uppered to several.** The 102 code points Java uppers to several, as Unicode's unconditional special casing has them
+  (`ß` to `SS`, `ﬁ` to `FI`, `ΐ` to three code points), come from the module's `UPPER` table
+  (`CommonUnicode.upperedToSeveral`). Postgres uppers a text that holds one a character at a time, by a JSON map of them
+  or by `upper`. Oracle, which can't split a text so where it may be a CLOB, replaces each before `UPPER`.
+- **Later than the store's tables.** Some letters are cased in Unicode 16.0, Neo4j's JDK 25's, but not in the store's
+  tables, as measured on every code point. On Postgres (17, as the test container runs it) that's the 27 pairs of
+  letters 16.0 gave a case. On Oracle 23.26 it's 20 letters (`ɐ` to `Ɐ` …), `Ⱥ` and `Ⱦ`. Each is mapped as Java maps it.
+  Oracle's `UPPER` also maps U+A7D3 and U+A7D5, which have no upper case, to code points Unicode leaves unassigned:
+  those are put back.
+- **İ** lowers to `i` and a combining dot above, as Java lowers it, where both stores lower it to `i`.
+- **The final sigma.** A capital sigma lowers to `ς` where a cased character is before it in its word and none after,
+  and to `σ` elsewhere. Java reads a word by its legacy `BreakIterator`: letters joined across one character that may
+  stand between them (`'`, `.`, `-` …), digits across one that may stand between digits, letters and digits in turn, and
+  a mark with the letter before it. The SQL reads those runs in two regular-expression steps (`FinalSigma`): the last `Σ`
+  of a run with a cased character before it is marked; then a mark with a cased character after it in its run is `σ`,
+  and any other `ς`. Oracle's regular expressions have no lookaround and are capped at 512 bytes (ORA-12733), so Oracle
+  reads the common characters that join letters and the combining diacritical marks alone. `FinalSigmaTest` holds both
+  sets to Java's rule on Greek and Latin text, and the spec's case "Upper and lower case as Neo4j writes them" holds each
+  store to Neo4j's rows.
+
+  It differs from Java's rule only on texts no real word is in, and so is documented, not exact. Measured on 100,000
+  texts of characters chosen to break it, 6.1% on Postgres and 8.5% on Oracle lower a sigma otherwise. Of 200,000 texts of
+  Greek and Latin words, digits, accents and punctuation, and of every code point alone, none does, on either store. The
+  classes it differs on:
+  - a character Java counts as cased that its word breaks don't read as a letter (`ⒶΣ`, `ᴬΣ`, U+0345);
+  - kana and ideographs, which Java reads as words of their own (`アΣ`, `一‧Σ`);
+  - a titlecase letter after the sigma (`AΣǅ`), which the stores' `[:upper:]` and `[:lower:]` don't hold;
+  - a joiner (U+200C, U+200D) after a character that stands between letters (`ΣΣ.`, U+200D, `a`);
+  - a mark the stores read as a letter (U+0345, U+0363 to U+036F, the combining letters of U+1AB0 to U+1AFF and
+    U+1DC0 to U+1DFF) after a character that stands between letters (`a.`, U+0363, `Σ`), which Java's word breaks read
+    with that character.
+
+  A text that already holds U+E000, the private use character that marks a sigma between the two steps, has its sigmas
+  lowered by the store's `lower` alone, to `σ`, so that the U+E000 is kept.
+
+  An exact sigma would need a function each store keeps (#951).
+- **A text that grows past 4,000 bytes on Oracle.** A `VARCHAR2` is cut off past 4,000 bytes where `REPLACE` makes it
+  longer, so a short text that holds one of these characters is cased as a `VARCHAR2` only where it can't grow past them:
+  up to 1,333 bytes for `toUpper()` (`ΐ` takes 2 bytes, its upper case 6) and 2,666 for `toLower()` (`Ⱦ` takes 2, `ⱦ` 3).
+  A longer one is cased as a CLOB.
+- **The SQL's size.** A call site of `toUpper()` writes about 1.7 KB more SQL on Postgres and 8.6 KB on Oracle, whose
+  replacements are written once for each of the forms a text takes there (a short text, a CLOB, the empty text).
+  `toLower()` writes about 2.3 KB on Postgres and 4.4 KB on Oracle.
+
 ### A chain of WITHs
 
 Each store merges a `WITH`'s query into the query that reads it, and writes each of its values out again wherever that

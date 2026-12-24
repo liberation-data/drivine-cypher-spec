@@ -1150,13 +1150,45 @@ class PostgresCypherCompiler(
 
     override fun containsText(a: String, b: String) = "strpos($a, $b) > 0"
 
+    /**
+     * The SQL text [t] lowered as Java's `toLowerCase(Locale.ROOT)` lowers it, as Neo4j's `toLower()` does: Postgres's `lower`
+     * lowers `İ` to `i`, where Java lowers it to `i` and a combining dot above; leaves the capitals later than its tables
+     * ([LATER_CAPITALS]); and lowers each `Σ` to `σ`, where Java lowers one that ends a word to `ς`: one with a cased
+     * character before it in its word, and none after. A text that holds one of these is written so first, a `Σ` as `ς`
+     * where [SIGMA]'s steps read it as ending its word; any other, as before, by `lower` alone. A text that holds U+E000,
+     * which marks a sigma on the way, has its sigmas lowered by `lower` alone, so that the U+E000 it holds is kept
+     * (liberation-data/drivine-cypher-spec#919).
+     */
+    private fun lowered(t: String): String {
+        val replaced = LOWER_REPLACED.entries.fold(t) { text, (from, to) -> "replace($text, '$from', '$to')" }
+        fun sql(text: String) = text.replace("'", "''")
+        // Bound once, as it is read twice: the replacements add no U+E000, so the text replaced holds one where the text does.
+        val written = shared(replaced) { (r) ->
+            val marked = "regexp_replace($r, '${sql(SIGMA.marked)}', '${sql(SIGMA.markedWith)}', 'g')"
+            val steps = "replace(regexp_replace($marked, '${sql(SIGMA.unmarked)}', '${sql(SIGMA.unmarkedWith)}', 'g'), '${FinalSigma.MARK}', 'ς')"
+            "lower(CASE WHEN strpos($r, 'Σ') > 0 AND strpos($r, '${FinalSigma.MARK}') = 0 THEN $steps ELSE $r END)"
+        }
+        return "CASE WHEN $t ~ '[Σ${LOWER_REPLACED.keys.joinToString("")}]' THEN $written ELSE lower($t) END"
+    }
+
+    /**
+     * The SQL text [t] uppered as Java's `toUpperCase(Locale.ROOT)` uppers it, as Neo4j's `toUpper()` does: Postgres's `upper`
+     * maps each code point to one, as Java does but for the 102 Java uppers to several (`ß` to `SS`, a ligature to its
+     * letters) and the small letters later than its tables ([LATER_SMALLS]), measured on every code point. A text that holds
+     * one of those is uppered a character at a time, each by
+     * [UPPERED_TO_SEVERAL] or by `upper`; any other, as before, by `upper` alone (liberation-data/drivine-cypher-spec#919).
+     */
+    private fun uppered(t: String) =
+        "CASE WHEN $t ~ $SEVERAL_CLASS THEN (SELECT string_agg(COALESCE($UPPERED_TO_SEVERAL ->> s.c, upper(s.c)), '' ORDER BY s.i) " +
+            "FROM regexp_split_to_table($t, '') WITH ORDINALITY s (c, i)) ELSE upper($t) END"
+
     override fun function(name: String, json: String): String? = when (name) {
         "keys" -> shared(json) { (x) ->
             keysOrFailure(x, "jsonb_typeof($x)", "(SELECT COALESCE(jsonb_agg(u.k ORDER BY u.k), '[]'::jsonb) FROM (SELECT ${unescapedKey("o.k")} AS k FROM jsonb_object_keys($x) o (k)) u)")
         }
         "size" -> "CASE jsonb_typeof($json) WHEN 'array' THEN to_jsonb(jsonb_array_length($json)) WHEN 'string' THEN to_jsonb(length($json #>> '{}')) END"
-        "tolower" -> "to_jsonb(lower(${text(json)}))"
-        "toupper" -> "to_jsonb(upper(${text(json)}))"
+        "tolower" -> shared(text(json)) { (t) -> "to_jsonb(${lowered(t)})" }
+        "toupper" -> shared(text(json)) { (t) -> "to_jsonb(${uppered(t)})" }
         "trim" -> "to_jsonb(btrim(${text(json)}))"
         "tostring" -> "to_jsonb(${asText(json)})"
         // Of a value the statement may not know is a text, [function] with mayBeText reads one: see [toInteger].
@@ -1680,6 +1712,45 @@ class PostgresCypherCompiler(
     override fun withoutLabel(labels: String, label: String) = "($labels - ${literal(label)})"
 
     companion object {
+        /** The code points of [UPPER_MAPPED], as a character class of Postgres's regular expressions (see [uppered]). */
+        private val SEVERAL_CLASS by lazy { "'[" + UPPER_MAPPED.keys.joinToString("") + "]'" }
+
+        /**
+         * What [uppered] maps a character at a time: each code point Java uppers to several, and the small letters later than
+         * Postgres's tables ([LATER_SMALLS]), each with what Java uppers it to.
+         */
+        private val UPPER_MAPPED: Map<String, String> by lazy {
+            org.drivine.cypher.text.CommonUnicode.upperedToSeveral + LATER_SMALLS.associate { cp ->
+                val one = org.drivine.cypher.text.CommonUnicode.codePointText(cp)
+                one to org.drivine.cypher.text.SearchText.uppercase(one)
+            }
+        }
+
+        /**
+         * Letters Unicode 16.0 gives a case, which Postgres's tables (17, as the test container runs it) don't: Garay, U+1C89,
+         * U+A7CB … Measured on every code point (liberation-data/drivine-cypher-spec#919).
+         */
+        private val LATER_SMALLS = listOf(0x19B, 0x264, 0x1C8A, 0xA7CD, 0xA7DB) + (0x10D70..0x10D85)
+        private val LATER_CAPITALS = listOf(0x1C89, 0xA7CB, 0xA7CC, 0xA7DA, 0xA7DC) + (0x10D50..0x10D65)
+
+        /** What [lowered] replaces before `lower`: `İ`, and the capitals later than Postgres's tables, as Java lowers them. */
+        private val LOWER_REPLACED: Map<String, String> by lazy {
+            (listOf(0x130) + LATER_CAPITALS).associate { cp ->
+                val one = org.drivine.cypher.text.CommonUnicode.codePointText(cp)
+                one to org.drivine.cypher.text.SearchText.lowercase(one)
+            }
+        }
+
+        /** The final sigma's two steps, of every character Java's word breaks join letters across (see [lowered]). */
+        private val SIGMA = FinalSigma(FinalSigma.MID_WORD)
+
+        /** What Java uppers each of [SEVERAL_CLASS] to, as a JSON object (see [uppered], [UPPER_MAPPED]). */
+        private val UPPERED_TO_SEVERAL by lazy {
+            "'" + UPPER_MAPPED.entries.joinToString(",", "{", "}") { (from, to) ->
+                "\"$from\":\"$to\""
+            } + "'::jsonb"
+        }
+
         /** Sixteen digits, as a number from 2^53 has, after [pastExactContainer]'s `translate` makes each digit a 9. */
         private const val SIXTEEN_NINES = "9999999999999999"
 

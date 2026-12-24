@@ -12090,8 +12090,10 @@ abstract class SqlCypherCompiler(
         /**
          * What [expression] gives, worked out from the values the statement is given, as far as an index's test needs it: a
          * text, a number or a truth value; null where it is none of those, may be null, or isn't known here. A text another
-         * case of is written twice, as a letter's other case takes half as many bytes again at most (Oracle's `LOWER` and
-         * `UPPER` map a letter to one letter), so [heldCase] holds it to what the longer could be. A trimmed text is the text
+         * case of is written as long as that case could be, so [heldCase] holds it to what the longer could be: lowered, a
+         * code point takes half as many bytes again at most (`Ⱦ` to `ⱦ`), so twice; uppered, three times as many (`ΐ` to
+         * `Ϊ́`, as Java uppers it, and Neo4j's `toUpper()` does on every store, liberation-data/drivine-cypher-spec#919), so
+         * three times. A trimmed text is the text
          * as given, as a store's trim takes off less than Kotlin's whitespace (Oracle's spaces alone, so a tab stays): it is
          * no longer, and is empty only where each of its characters is whitespace to Kotlin or a control character.
          */
@@ -12100,7 +12102,8 @@ abstract class SqlCypherCompiler(
             is Expression.Function -> {
                 val arguments = expression.arguments
                 when (expression.name.lowercase()) {
-                    "tolower", "toupper" -> (arguments.singleOrNull()?.let(::worked) as? String)?.let { it + it }
+                    "tolower" -> (arguments.singleOrNull()?.let(::worked) as? String)?.let { it + it }
+                    "toupper" -> (arguments.singleOrNull()?.let(::worked) as? String)?.let { it + it + it }
                     "trim", "ltrim", "rtrim" ->
                         (arguments.singleOrNull()?.let(::worked) as? String)?.takeIf { it.any { c -> !c.isWhitespace() && c > ' ' } }
                     "tostring" -> when (val value = arguments.singleOrNull()?.let(::worked)) {

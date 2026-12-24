@@ -445,6 +445,8 @@ class FragmentsTest {
             "n.name = toLower(${'$'}p)" to mapOf("p" to ""),
             "n.name = toLower(${'$'}p)" to mapOf("p" to "x".repeat(4001)),
             "n.name = toLower(${'$'}p) + ${'$'}p" to mapOf("p" to "a".repeat(3000)),
+            // ΐ uppers to three code points, 2 bytes to 6, so 700 of them, 1,400 bytes, upper to 4,200 (drivine-cypher-spec#919).
+            "n.name = toUpper(${'$'}p)" to mapOf("p" to "\u0390".repeat(700)),
             "n.name = trim(${'$'}p)" to mapOf("p" to "   "),
             "n.name = coalesce(${'$'}l, ${'$'}p)" to mapOf("l" to listOf(1L), "p" to "Ada"),
             "n.name = coalesce(${'$'}q, ${'$'}p)" to mapOf("q" to null, "p" to ""),

@@ -3078,12 +3078,49 @@ class OracleCypherCompiler(
         } + " END"
     }
 
+    /**
+     * The SQL text [t] lowered as Java's `toLowerCase(Locale.ROOT)` lowers it, as Neo4j's `toLower()` does. Oracle's `LOWER`
+     * lowers `İ` to `i`, where Java lowers it to `i` and a combining dot above; leaves `Ⱥ` and `Ⱦ`, later than its tables; and
+     * lowers each `Σ` to `σ`, where Java lowers one that ends a word to `ς`. A text that holds one of these is written so first,
+     * a `Σ` as `ς` where [SIGMA]'s steps read it as ending its word; any other, as before, by `LOWER` alone. A text that holds
+     * U+E000, which marks a sigma on the way, has its sigmas lowered by `LOWER` alone, so that the U+E000 it holds is kept.
+     * A `VARCHAR2` is cut off past 4,000 bytes where `REPLACE` makes it longer, and a code point replaced or marked takes half
+     * as many bytes again at most (`Ⱦ` to `ⱦ`, `Σ` to U+E000), so a longer one is null here and lowered as a CLOB: see
+     * [texts] (liberation-data/drivine-cypher-spec#919).
+     */
+    private fun lowered(t: String): String {
+        val replaced = LOWER_REPLACED.entries.fold(t) { text, (from, to) -> "REPLACE($text, '$from', '$to')" }
+        fun sql(text: String) = text.replace("'", "''")
+        val marked = "REGEXP_REPLACE($replaced, '${sql(SIGMA.marked)}', '${sql(SIGMA.markedWith)}')"
+        val steps = "REPLACE(REGEXP_REPLACE($marked, '${sql(SIGMA.unmarked)}', '${sql(SIGMA.unmarkedWith)}'), '${FinalSigma.MARK}', 'ς')"
+        val written = "LOWER(CASE WHEN INSTR($t, 'Σ') > 0 AND INSTR($t, '${FinalSigma.MARK}') = 0 THEN $steps ELSE $replaced END)"
+        val fits = if (long) written else "CASE WHEN LENGTHB($t) <= ${SHORT_TEXT * 2 / 3} THEN $written END"
+        return "CASE WHEN REGEXP_LIKE($t, '[Σ${LOWER_REPLACED.keys.joinToString("")}]') THEN $fits ELSE LOWER($t) END"
+    }
+
+    /**
+     * The SQL text [t] uppered as Java's `toUpperCase(Locale.ROOT)` uppers it, as Neo4j's `toUpper()` does. Oracle's `UPPER`
+     * maps each code point to one or none, so where a text holds one Java uppers otherwise it is first replaced by Java's upper
+     * case: the 102 Java uppers to several (`ß` to `SS`, a ligature to its letters), and the 20 letters later than Oracle's
+     * tables (`ɐ` to `Ɐ` …). And `UPPER` maps U+A7D3 and U+A7D5, which have no upper case, to U+A7D2 and U+A7D4, which
+     * Unicode has not assigned: those are put back after it. A text that holds none of these is uppered by `UPPER` alone, as
+     * before. Measured on every code point, Oracle 23.26 (liberation-data/drivine-cypher-spec#919). A `VARCHAR2` is cut off
+     * past 4,000 bytes where `REPLACE` makes it longer, and a code point replaced takes three times as many bytes at most
+     * (`ΐ` to `Ϊ́`), so a longer one is null here and uppered as a CLOB: see [texts].
+     */
+    private fun uppered(t: String): String {
+        val replaced = UPPER_REPLACED.entries.fold(t) { text, (from, to) -> "REPLACE($text, '$from', '$to')" }
+        val fixed = UPPER_PUT_BACK.entries.fold("UPPER($replaced)") { text, (from, to) -> "REPLACE($text, '$from', '$to')" }
+        val fits = if (long) fixed else "CASE WHEN LENGTHB($t) <= ${SHORT_TEXT / 3} THEN $fixed END"
+        return "CASE WHEN REGEXP_LIKE($t, '[${UPPER_REPLACED.keys.joinToString("") + UPPER_PUT_BACK.values.joinToString("")}]') THEN $fits ELSE UPPER($t) END"
+    }
+
     private fun functionOf(name: String, json: String): String? = when (name) {
         // A text past 4,000 bytes, null as a VARCHAR2, is measured as a CLOB (#298); a text null as both is empty (#416).
         "size" -> "CASE ${kind(json)} WHEN 'array' THEN JSON_SCALAR(JSON_VALUE($json, '\$.size()' RETURNING NUMBER)) " +
             "WHEN 'string' THEN JSON_SCALAR(COALESCE(LENGTH(JSON_VALUE($json, '\$')), LENGTH(JSON_VALUE($json, '\$' RETURNING CLOB)), 0)) END"
-        "tolower" -> madeText(json) { (t) -> scalar("LOWER($t)") }
-        "toupper" -> madeText(json) { (t) -> scalar("UPPER($t)") }
+        "tolower" -> madeText(json) { (t) -> scalar(lowered(t)) }
+        "toupper" -> madeText(json) { (t) -> scalar(uppered(t)) }
         "trim" -> madeText(json) { (t) -> scalar("TRIM($t)") }
         // A text past 4,000 bytes, which asText reads as null, is read as a CLOB; an empty one, null as both, is empty (#416).
         "tostring" -> "COALESCE(JSON_SCALAR(${asText(json)}), JSON_SCALAR(${longText(json)}), CASE WHEN ${kind(json)} = 'string' THEN ${literalJson("")} END)"
@@ -4060,6 +4097,30 @@ class OracleCypherCompiler(
     private fun kind(json: String) = "JSON_VALUE($json, '\$.type()')"
 
     companion object {
+        /** What [lowered] replaces before Oracle's `LOWER`: `İ` as Java lowers it, and `Ⱥ` and `Ⱦ`, which Oracle 23.26 leaves. */
+        private val LOWER_REPLACED: Map<String, String> = mapOf("\u0130" to "i\u0307", "\u023A" to "\u2C65", "\u023E" to "\u2C66")
+
+        /**
+         * The final sigma's two steps, of the common characters Java's word breaks join letters across and the common marks: of
+         * every one, the first step is past Oracle's 512 bytes of a regular expression (ORA-12733). See [lowered].
+         */
+        private val SIGMA = FinalSigma(FinalSigma.MID_WORD_COMMON, FinalSigma.MARKS_COMMON)
+
+        /**
+         * What [uppered] replaces before Oracle's `UPPER`: each code point Java uppers to several, and each Java uppers to one
+         * that Oracle 23.26's `UPPER` leaves as it is (measured on every code point), with what Java uppers it to.
+         */
+        private val UPPER_REPLACED: Map<String, String> by lazy {
+            val later = listOf(0x19B, 0x23F, 0x240, 0x250, 0x251, 0x252, 0x25C, 0x261, 0x264, 0x265, 0x266, 0x26A, 0x26B, 0x26C, 0x271, 0x27D, 0x282, 0x287, 0x29D, 0x29E)
+            org.drivine.cypher.text.CommonUnicode.upperedToSeveral + later.associate { cp ->
+                val one = org.drivine.cypher.text.CommonUnicode.codePointText(cp)
+                one to org.drivine.cypher.text.SearchText.uppercase(one)
+            }
+        }
+
+        /** What Oracle 23.26's `UPPER` maps a code point with no upper case to, and the code point it is (see [uppered]). */
+        private val UPPER_PUT_BACK: Map<String, String> = mapOf("\uA7D2" to "\uA7D3", "\uA7D4" to "\uA7D5")
+
         /** 2^63 as a BINARY_DOUBLE: a double at or above it, or at or below its negative, casts to a long's end, as Java casts it. */
         private const val LONG_END = "9223372036854775808D"
 

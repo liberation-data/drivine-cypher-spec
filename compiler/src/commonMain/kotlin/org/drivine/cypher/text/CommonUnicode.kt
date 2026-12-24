@@ -117,6 +117,22 @@ internal object CommonUnicode {
     private val LOWER: Map<Int, IntArray> by lazy { caseMap(UnicodeTables.LOWER) }
     private val UPPER: Map<Int, IntArray> by lazy { caseMap(UnicodeTables.UPPER) }
 
+    /**
+     * Each code point Java uppers to several, as Unicode's unconditional special casing has it (`ß` to `SS`, `ﬁ` to `FI`), and
+     * what to: the 102 of Neo4j's JVM's tables, where a SQL store's own `upper` maps a code point to one or none
+     * (liberation-data/drivine-cypher-spec#919).
+     */
+    val upperedToSeveral: Map<String, String> by lazy {
+        UPPER.filterValues { it.size > 1 }.entries.associate { (cp, upper) ->
+            text(intArrayOf(cp)) to text(upper)
+        }
+    }
+
+    /** The code point [cp] as a text: one character, or a surrogate pair past U+FFFF. */
+    fun codePointText(cp: Int): String = text(intArrayOf(cp))
+
+    private fun text(cps: IntArray) = StringBuilder().also { out -> cps.forEach { appendCodePoint(out, it) } }.toString()
+
     /** A table of `cp:mapped` entries, `mapped` one or more code points, as `gen/UnicodeData.java` writes [UnicodeTables.LOWER] and [UnicodeTables.UPPER]. */
     private fun caseMap(table: String): Map<Int, IntArray> = table.split(' ').associate { entry ->
         entry.substringBefore(':').toInt(16) to entry.substringAfter(':').split(',').map { it.toInt(16) }.toIntArray()
