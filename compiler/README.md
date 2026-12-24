@@ -234,7 +234,10 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
      `SELECT` of its own, past SQLite's 500 in one `UNION ALL`. Where `sql` reads the table, the plan's
      `catchUp` holds the statements that bring the table up to date: the node table's triggers, SQL alone so that a plain
      `sqlite3` still writes the store (one of SQLite 3.43 or later, built with FTS5, as a trigger deletes from the
-     table), keep the label's count and length and queue each node written (`<table>_q`), and
+     table: that floor is for writing; what the module's SQL reads takes 3.44 or later, as an aggregate ordered within
+     its call, `json_group_array(… ORDER BY …)`, a search among ids' and compiled Cypher's alike, fails on 3.43, and the
+     three libraries ship SQLite 3.53 or later, drivine4j refusing compiled Cypher below 3.53.2), keep the label's
+     count and length and queue each node written (`<table>_q`), and
      `catchUp` writes the queued nodes' words into the table (`SqliteSql.fullTextCatchUp`). The library runs the plan's
      `behind` first, a read that gives 1 where the queue holds a node, and `catchUp` only where it does, then `sql`, in
      the search's transaction: a statement that writes takes SQLite's write lock even where it writes nothing, so a
@@ -405,6 +408,14 @@ under, `$$e` for a name `$e` that begins with `$` (`ValueLayout.escape`), as the
   bound filter crashed the server (ORA-07445), a written one was dropped (#160). It adds what `FullTextSearch`'s candidates are given:
   its threshold (`score >= threshold`), its predicates, the view's required relationships, `ORDER BY score DESC, nid`,
   and where `searchK` was given its `LIMIT topK`.
+  On SQLite each node is measured once: the nodes and their scores are a `MATERIALIZED` query of their own, and only its
+  rows are ordered and cut. SQLite 3.53 and later make the cosine's test of a length, an `EXISTS` over the embedding's
+  items, a join, and with the order and `LIMIT` in one query worked the score out at each item: 1,000 nodes of 384 floats
+  were measured 361,020 times, in 13 s, for 1,000 times and 70 ms (#949). That query keeps each node's `nid` and score
+  alone, and the k nearest are joined back to the node table by `nid`, a lookup of its key each, for their rows: kept
+  whole, every candidate's row would be copied into SQLite's temporary space, some 460 MB at 100,000 nodes of 384 floats.
+  This join of the k nearest within the candidates is the only second read of the node table. A search among ids
+  measures each pair once likewise, its roots and its pairs' scores each `MATERIALIZED`.
 - On a graph engine a nearest search's `cypher` is its head: the index's `CALL` (Neo4j's `db.index.vector.queryNodes`,
   Memgraph's `vector_search.search`, FalkorDB's `db.idx.vector.queryNodes`) and each hit as `alias` and its score as
   `scoreAlias` (`n` and `_score` where left out). Memgraph's and FalkorDB's distances are made the score; Neo4j's score
@@ -1187,7 +1198,8 @@ A direct-only function changes the process's state, so SQLite lets only the host
 trigger or view of the database's. A function that throws fails its statement with its message (`drivine_gc_heap: the
 floor is 0 bytes or more, not -1.`), as an exception escaping into SQLite would end the host's process.
 
-It takes SQLite 3.31.0 or later (the init refuses an older one), and serves one SQLite a process: a second SQLite (a copy
+It takes SQLite 3.31.0 or later (the init refuses an older one; the SQL it compiles takes 3.44 or later, as an
+aggregate ordered within its call does), and serves one SQLite a process: a second SQLite (a copy
 of another version, linked into another library) that loads it is refused, as its functions would call the first one's
 routines. The headers it is compiled against are SQLite 3.54.1's, pinned in `native/sqlite/sqlite.properties` with the
 amalgamation's URL and SHA3-256 and each header's SHA-256; to move them, take both headers from a newer amalgamation,
