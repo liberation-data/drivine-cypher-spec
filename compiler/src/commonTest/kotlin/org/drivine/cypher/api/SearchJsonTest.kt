@@ -134,14 +134,19 @@ class SearchJsonTest {
         )
         val made = sql("{\"fts5\": \"g_ft_1\"}")
         assertTrue(made.contains("g_ft_1 MATCH") && made.contains("g_ft_1_v") && made.contains("g_ft_stats"), made)
-        // What the library runs first: the table's catch-up of the nodes its queue names, and the test of whether it's behind.
+        // What the library runs first: every node of the label queued where the table's words were read by other tables, and
+        // its record given this version's (#940); the table's catch-up of the nodes its queue names; and the test of whether
+        // it's behind, either way.
         val plan = CypherJson.readTree(made) as ObjectNode
+        val catchUp = TypedJson.value(plan["catchUp"]!!) as List<*>
+        assertTrue(catchUp[0].toString().startsWith("INSERT OR IGNORE INTO g_ft_1_q (nid) SELECT c.nid FROM g_node c"), made)
+        assertTrue(catchUp[1].toString().startsWith("UPDATE g_schema SET details = json_set(details, '$.words', "), made)
         assertEquals(
             listOf("DELETE FROM g_ft_1 WHERE rowid IN (SELECT nid FROM g_ft_1_q)", "DELETE FROM g_ft_1_q"),
-            (TypedJson.value(plan["catchUp"]!!) as List<*>).let { listOf(it.first(), it.last()) },
+            listOf(catchUp[2], catchUp.last()),
         )
-        assertTrue((TypedJson.value(plan["catchUp"]!!) as List<*>)[1].toString().contains("drivine_fts_words("), made)
-        assertEquals("SELECT EXISTS (SELECT 1 FROM g_ft_1_q)", TypedJson.value(plan["behind"]!!))
+        assertTrue(catchUp[3].toString().contains("drivine_fts_words("), made)
+        assertTrue(TypedJson.value(plan["behind"]!!).toString().startsWith("SELECT EXISTS (SELECT 1 FROM g_ft_1_q) OR EXISTS (SELECT 1 FROM g_schema WHERE "), made)
         // None made: every node of the label scored, as before, with nothing to run first.
         assertEquals(sql("{}"), sql("{\"fts5\": null}"))
         assertTrue(!sql("{}").contains("MATCH") && !sql("{}").contains("catchUp") && !sql("{}").contains("behind"))
