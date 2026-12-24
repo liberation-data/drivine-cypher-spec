@@ -49,7 +49,7 @@ class IdentityGateSqliteTest {
 
     @Test
     fun `each line gives Neo4j's answer on SQLite or, where it may, is refused by name, and compiles on Postgres and Oracle`() {
-        assertTrue(lines.size == 106 && lines.first().id == "seed", "${lines.size}")
+        assertTrue(lines.size == 107 && lines.first().id == "seed", "${lines.size}")
         val wrong = mutableListOf<String>()
         SqliteStore().use { store ->
             store.register("drivine_reverse", object : org.sqlite.Function() {

@@ -109,10 +109,16 @@ class UnionIdentityTest {
                     assertTrue(head.startsWith("${i + 1} AS part, "), "$store: $head")
                     assertTrue(head.endsWith(" AS result, q.identity AS identity"), "$store: $head")
                 }
-                // An item that may be a number, `c.x`, is keyed before the identity (drivine-cypher-spec#315, #683).
-                val groupBy = unionGroupBy(compiled)
-                if ("c.x" !in cypher) assertEquals("GROUP BY u.result, u.identity", groupBy, "$store: $compiled")
-                else assertTrue(groupBy.startsWith("GROUP BY ") && groupBy.endsWith(", u.identity"), "$store: $compiled")
+                // An item that may be a number, `c.x`, is keyed before the identity (drivine-cypher-spec#315, #683). A map or a list that
+                // holds a node is keyed by its numbers' values, as one that holds none is, and its identity so too (#931).
+                if ("{x:" in cypher) assertTrue("u.identity" in compiled, "$store: $compiled")
+                else {
+                    val groupBy = unionGroupBy(compiled)
+                    if ("c.x" !in cypher) assertEquals("GROUP BY u.result, u.identity", groupBy, "$store: $compiled")
+                    // Its identity, the node's beside the number, keyed by the number's value too (#931), or as it is where the store compares
+                    // a number by its value.
+                    else assertTrue(groupBy.startsWith("GROUP BY ") && (groupBy.endsWith(", u.identity") || "u.identity -> " in groupBy), "$store: $compiled")
+                }
                 // What the statement gives is the result alone, as before.
                 assertTrue(Regex("""^SELECT (/\*\+ [A-Z_ ]+ \*/ )?d\.result FROM \(\n""").containsMatchIn(compiled), "$store: $compiled")
             }
@@ -182,6 +188,7 @@ class UnionIdentityTest {
         // The first query's too, where it is the one without, and after the CALL the value is read by that identity.
         val first = postgres.compile("MATCH (c:C) CALL (c) { RETURN {x: 1} AS m UNION ALL RETURN {x: c} AS m } RETURN count(DISTINCT m)").sql
         assertTrue("CAST(q" in first && ".c1 AS jsonb) AS c1_identity" in first, first)
-        assertTrue(Regex("""count\(DISTINCT NULLIF\(c\d+\.c1_identity""").containsMatchIn(first), first)
+        // Counted by that identity, its numbers by their values (#931).
+        assertTrue(Regex("""count\(DISTINCT [^\n]*NULLIF\(c\d+\.c1_identity""").containsMatchIn(first), first)
     }
 }

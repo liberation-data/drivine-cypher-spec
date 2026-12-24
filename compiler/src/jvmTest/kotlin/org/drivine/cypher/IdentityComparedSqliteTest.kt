@@ -616,4 +616,132 @@ class IdentityComparedSqliteTest {
             assertEquals(listOf(listOf(1L, 10L)), rows(store.table(ownList)), ownList)
         }
     }
+
+    @Test
+    fun `collect() of an item that keeps its identity leaves a null out of its identity as of its value, so each item stays at its place`() {
+        val starts = "MATCH (n:Start) WITH n ORDER BY id(n) WITH collect(n) AS ns, collect(id(n)) AS ids"
+        val cases = listOf(
+            // ids are [1, 2]: a null left out of the value and kept in its identity put each node at the next item's place.
+            "$starts UNWIND [null, ns[0], 1, null, ns[1]] AS y WITH ns, collect(y) AS c RETURN [c[0] = ns[0], c[1] = 1, c[2] = ns[1], c[2] = 1, size(c)]" to
+                listOf(listOf(true, true, true, false, 3L)),
+            "$starts UNWIND [null, ns[0], 1, null, ns[1]] AS y WITH ns, collect(y) AS c UNWIND c AS z RETURN [z = ns[0], z = ns[1], z = 1]" to
+                listOf(listOf(true, false, false), listOf(false, false, true), listOf(false, true, false)),
+            "$starts UNWIND [x IN [null, ns[0], 1, null, ns[1]] | [x]] AS y WITH ns, collect(y[0]) AS c RETURN [c[0] = ns[0], c[2] = ns[1], size(c)]" to listOf(listOf(true, true, 3L)),
+            "$starts UNWIND [ns[0], null, ns[1], 1, ns[0]] AS y WITH ns, collect(DISTINCT y) AS c RETURN [c[0] = ns[0], c[1] = ns[1], c[2] = 1, size(c)]" to
+                listOf(listOf(true, true, true, 3L)),
+            "$starts UNWIND [0, 1, 2] AS k WITH ns, k ORDER BY k WITH ns, collect([null, ns[1], ns[0]][k]) AS c RETURN [c[0] = ns[1], c[1] = ns[0], size(c)]" to
+                listOf(listOf(true, true, 2L)),
+        )
+        cases.forEach { (cypher, _) -> compilers.forEach { compiler -> compiler.compile(cypher) } }
+        SqliteStore().use { store ->
+            store.run("CREATE (:Start {name: 'x'}), (:Start {name: 'x'})")
+            assertEquals(listOf(1L, 2L), rows(store.table("MATCH (n:Start) RETURN id(n) ORDER BY id(n)")))
+            cases.forEach { (cypher, expected) -> assertEquals(expected, rows(store.table(cypher)), cypher) }
+        }
+    }
+
+    @Test
+    fun `an unwound item reads the identity of its list worked out once for the row, so its SQL grows by each operation's own, not by every read of the item`() {
+        val starts = "MATCH (n:Start) WITH collect(n) AS ns, collect(id(n)) AS ids"
+        // openCypher-shaped t1 of the #931 probe, Oracle hung on (its JSON_TABLEs, worked out again at each read of the item by
+        // count(DISTINCT …)'s keys), with fewer and more operations: each added + or slice costs about the same.
+        // From a list that is no list of nodes alone on, whose own identity the first + makes once.
+        val lists = listOf("ns[0..1] + ids[0..1]", "ns[0..1] + ids[0..1] + ns[1..]", "ns[0..1] + ids[0..1] + ns[1..] + ids[1..]", "ns[0..1] + ids[0..1] + ns[1..] + ids[1..] + ns")
+        val forms = listOf<(String) -> String>({ "$starts WITH $it AS l UNWIND tail(l) AS x RETURN count(DISTINCT x)" }, { "$starts UNWIND tail($it) AS x RETURN count(DISTINCT x)" })
+        compilers.forEach { compiler ->
+            forms.forEach { form ->
+                val sizes = lists.map { compiler.compile(form(it)).sql.length }
+                val steps = sizes.zipWithNext { a, b -> b - a }
+                // Linear in the operations: no step past twice the least of them, nor the whole past a bound.
+                assertTrue(steps.all { it < 2 * steps.min() + 2_000 } && sizes.last() < 160_000, "${compiler::class.simpleName}: ${form("l")}: $sizes")
+            }
+        }
+        SqliteStore().use { store ->
+            store.run("CREATE (:Start {name: 'x'}), (:Start {name: 'x'})")
+            assertEquals(listOf(3L), rows(store.table(forms[0](lists[2]))))
+            assertEquals(listOf(3L), rows(store.table(forms[1](lists[2]))))
+        }
+    }
+
+    @Test
+    fun `each operation that carries a list's identity, chained deeper, grows the compiled SQL by about its own size each time, on every store`() {
+        val starts = "MATCH (n:Start) WITH collect(n) AS ns, collect(id(n)) AS ids"
+        val operations = linkedMapOf<String, (String) -> String>(
+            "slice" to { "($it)[0..]" }, "+" to { "$it + [1]" }, "+ nodes" to { "ns + $it" }, "tail" to { "tail($it)" }, "reverse" to { "reverse($it)" },
+            "comprehension" to { "[y IN $it | y]" }, "filtered" to { "[y IN $it WHERE y IS NOT NULL]" }, "index" to { "[$it, [1]][0]" },
+            "reduce" to { "reduce(a = [], y IN $it | a + [y])" }, "quantified" to { "[y IN $it WHERE any(z IN ns + [y] WHERE z = y)]" },
+        )
+        // Each operation alone, and all of them in turn, from either end of the list.
+        val chains = operations.map { (name, op) -> name to List(5) { op } } +
+            listOf("mixed" to operations.values.toList().take(5), "mixed, reversed" to operations.values.toList().takeLast(5).reversed())
+        val consumers = listOf<(String) -> String>(
+            { "$starts UNWIND $it AS x RETURN count(DISTINCT x)" },
+            { "$starts WITH $it AS l UNWIND l AS x RETURN count(DISTINCT x)" },
+            { "$starts RETURN size($it)" },
+            { "$starts UNWIND [1, 2] AS k WITH collect($it) AS c UNWIND c[0] AS x RETURN count(DISTINCT x)" },
+        )
+        val wrong = mutableListOf<String>()
+        compilers.forEach { compiler ->
+            listOf("ns", "ns + ids").forEach { base ->
+                chains.forEach { (name, ops) ->
+                    consumers.forEachIndexed { c, consumer ->
+                        // A depth refused by name is null: a refusal is no runaway.
+                        val sizes = (1..5).map { depth ->
+                            runCatching { compiler.compile(consumer(ops.take(depth).fold(base) { list, op -> op(list) })).sql.length }
+                                .onFailure { if (it !is CompilerException) throw it }.getOrNull()
+                        }
+                        val steps = sizes.zipWithNext { a, b -> if (a != null && b != null) b - a else null }.drop(1).filterNotNull()
+                        val linear = when (name) {
+                            // An operation alone, after the first, which may make the list's identity, adds about as much each time.
+                            in operations.keys - "quantified" -> steps.isEmpty() || steps.max() <= 1.6 * steps.min() + 3_000
+                            // A comprehension that compares its items within one that does reads both the list and its identity, so
+                            // it at most doubles, and is refused by name past CARRIED_ABOVE.
+                            "quantified" -> sizes.zipWithNext { a, b -> a == null || b == null || b <= 2.6 * a }.all { it }
+                            else -> true
+                        }
+                        if (!linear || sizes.any { it != null && it > 300_000 }) wrong += "${compiler::class.simpleName}: $base, $name, consumer $c: $sizes"
+                    }
+                }
+            }
+        }
+        assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
+    }
+
+    @Test
+    fun `an item beside a node keys its numbers by their values, as one alone does, in a DISTINCT, a group, collect(DISTINCT …) and a UNION`() {
+        // Two nodes of equal properties, so a node keyed by its properties would be one: each row of n below is one of them.
+        val cases = listOf(
+            "MATCH (n:Start) UNWIND [n, 1, 1.0] AS x WITH DISTINCT x RETURN count(*)" to listOf(3L),
+            "MATCH (n:Start) UNWIND [n, 1, 1.0, 0.0, -0.0] AS x WITH x, count(*) AS c RETURN count(*)" to listOf(4L),
+            "MATCH (n:Start) UNWIND [n, 1, 1.0, 0.0, -0.0] AS x RETURN size(collect(DISTINCT x))" to listOf(4L),
+            "MATCH (n:Start) UNWIND [n, 1, 1.0] AS x RETURN [count(DISTINCT x), count(DISTINCT [x]), count(DISTINCT {a: x})]" to listOf(listOf(3L, 3L, 3L)),
+            "MATCH (n:Start) WITH collect(n) AS ns UNWIND [ns + [1], ns + [1.0]] AS x RETURN count(DISTINCT x)" to listOf(1L),
+            "MATCH (n:Start) WITH collect(n) AS ns UNWIND [ns + [1], ns + [1.0]] AS x WITH DISTINCT x RETURN count(*)" to listOf(1L),
+            "MATCH (n:Start) UNWIND [[n, 1], [n, 1.0]] AS x WITH x, count(*) AS c RETURN count(*)" to listOf(2L),
+            "MATCH (n:Start) UNWIND [n, 1] AS x RETURN x UNION MATCH (n:Start) UNWIND [n, 1.0] AS x RETURN x" to listOf(mapOf("k" to 1), mapOf("k" to 1), 1L),
+            "MATCH (n:Start) UNWIND [n, 0.0] AS x RETURN x UNION MATCH (n:Start) UNWIND [n, -0.0] AS x RETURN x" to listOf(mapOf("k" to 1), mapOf("k" to 1), 0.0),
+            "CALL { MATCH (n:Start) UNWIND [n, 1] AS x RETURN x UNION MATCH (n:Start) UNWIND [n, 1.0] AS x RETURN x } RETURN count(*)" to listOf(3L),
+            // Past a double's whole range and past 2^53, as alone: 1e300, -1e300 and the greatest double apart, an integer past 2^53
+            // apart from the double nearest it, as SQLite compares them (drivine-cypher-spec#309).
+            "MATCH (n:Start) UNWIND [n, 1e300, -1e300, 1.7976931348623157e308] AS x WITH DISTINCT x RETURN count(*)" to listOf(5L),
+            "MATCH (n:Start) UNWIND [n, 1e200, 2e200] AS x WITH x, count(*) AS c RETURN count(*)" to listOf(4L),
+            "MATCH (n:Start) UNWIND [n, 9007199254740993, 9007199254740992.0] AS x RETURN count(DISTINCT x)" to listOf(4L),
+        )
+        cases.forEach { (cypher, _) -> compilers.forEach { compiler -> compiler.compile(cypher) } }
+        SqliteStore().use { store ->
+            store.run("CREATE (:Start {k: 1}), (:Start {k: 1})")
+            cases.forEach { (cypher, expected) -> assertEquals(expected, rows(store.table(cypher)), cypher) }
+        }
+        // Oracle groups by no subquery (ORA-22818): an unwound item's identity is a column of the row, which its key reads.
+        val oracle = OracleCypherCompiler("g")
+        listOf(
+            "MATCH (n:Start) WITH collect(n) AS ns, collect(id(n)) AS ids UNWIND tail(ids + ns) AS x WITH x, count(*) AS c RETURN count(*)",
+            "MATCH (n:Start) UNWIND [n, 1e200, 2e200] AS x WITH x, count(*) AS c RETURN count(*)",
+            "MATCH (n:Start) UNWIND [n, 1e300, -1e300, 1.7976931348623157e308] AS x WITH DISTINCT x RETURN count(*)",
+        ).forEach { cypher ->
+            val sql = oracle.compile(cypher).sql
+            val groupings = Regex("""(GROUP BY|PARTITION BY)[^\n]*""").findAll(sql).map { it.value }.toList()
+            assertTrue(groupings.isNotEmpty() && groupings.none { "SELECT" in it.uppercase() }, "$cypher: $groupings")
+        }
+    }
 }

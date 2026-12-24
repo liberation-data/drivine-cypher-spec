@@ -682,10 +682,15 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
             "${bareNaN(item("e"))?.let { ", CASE WHEN $it THEN ${itemNo("e")} END" }.orEmpty()}) d)"
     }
 
-    /** Each item read at its place: `json_each` is no table a join can look a place up in, so a join reads it whole for each. */
+    /**
+     * Each item read at its place: `json_each` is no table a join can look a place up in, so a join reads it whole for each. Its
+     * identity grouped as [distinctItems] groups an item, a number by its value and a list or a map by [SqliteFunctions.VALUE_KEY],
+     * so `1` and `1.0` beside a node are one, as they are alone (liberation-data/drivine-cypher-spec#931).
+     */
     override fun firstOfEach(list: String, identities: String) =
         "(SELECT json_group_array(json($list -> ('\$[' || f.first || ']')) ORDER BY f.first) " +
-            "FROM (SELECT min(e.key) AS first FROM ${elements(identities, "e")} GROUP BY ${SqliteFunctions.CANONICAL}(${item("e")})" +
+            "FROM (SELECT min(e.key) AS first FROM ${elements(identities, "e")} GROUP BY CASE WHEN e.type IN ('integer', 'real') THEN NULL " +
+            "${keyedContainer("e.value", "e.type")} ELSE ${SqliteFunctions.CANONICAL}(${item("e")}) END, CASE WHEN e.type IN ('integer', 'real') THEN e.value END" +
             "${bareNaN(item("e"))?.let { ", CASE WHEN $it THEN ${itemNo("e")} END" }.orEmpty()}) f)"
 
     /** The first of the values in order, the nulls left out: SQLite's `min` and `max` order no JSON. */
