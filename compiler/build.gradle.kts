@@ -76,8 +76,8 @@ val generateGrammar = tasks.register<AntlrKotlinTask>("generateGrammar") {
 }
 
 /**
- * The zone ids of the pinned JDK, the tables of powers the double text and parse use, and its Unicode's tables for a full-text
- * query and the regular expressions off the JVM: see gen/Generate.java.
+ * The zone ids of the pinned JDK, the tables of powers the double text and parse use, and its Unicode's tables for the
+ * regular expressions off the JVM: see gen/Generate.java. A full-text query's are Neo4j's JVM's, committed: gen/unicode-data.sh.
  */
 val generateTables = tasks.register<Exec>("generateTables") {
     val generator = layout.projectDirectory.file("gen/Generate.java")

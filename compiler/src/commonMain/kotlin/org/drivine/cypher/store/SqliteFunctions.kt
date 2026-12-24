@@ -22,8 +22,10 @@ import org.drivine.DrivineInternalApi
  * - [EQUAL], [CANONICAL] and [ADD] compare, group and add them: see [SqliteEqualFunction],
  *   [SqliteCanonicalFunction] and [SqliteAddFunction]. [VALUE_KEY] keys a list or a map as Cypher compares it, `[1]` as
  *   `[1.0]`, for SQL that groups by it: the module's alone (`org.drivine.cypher.host.HostFunctions.valueKey`).
- * - [UPPER], [SPLIT], [REVERSE] and [UUID] are Cypher's `toUpper`, `split`, `reverse` and `randomUUID`: see
- *   [SqliteUpperFunction], [SqliteSplitFunction], [SqliteReverseFunction] and [SqliteUuidFunction].
+ * - [SPLIT], [REVERSE] and [UUID] are Cypher's `split`, `reverse` and `randomUUID`: see [SqliteSplitFunction],
+ *   [SqliteReverseFunction] and [SqliteUuidFunction].
+ * - [UPPER] is Cypher's `toUpper`, uppering a text as Java's `toUpperCase(Locale.ROOT)` does, as Neo4j's `toUpper()` does:
+ *   the module's alone (`org.drivine.cypher.host.HostFunctions.upper`, liberation-data/drivine-cypher-spec#919).
  * - [MATH] and [ROUND] work out Cypher's functions of numbers, `exp`, `log`, `sin` …, and `round` by a mode, as
  *   Neo4j does: see [SqliteMathFunction] and [SqliteRoundFunction].
  * - [REGEX_GROUP] and [REGEX_REPLACE] read and replace what a regular expression matches: see
@@ -126,7 +128,9 @@ object SqliteFunctions {
      * in the order of their code points, where it failed by name, and fails a list or a map three deep by its new name
      * (liberation-data/drivine-cypher-spec#899, #301), and fails `drivine_percentile` at a percentile of NaN beside a value,
      * and `drivine_temporal_arithmetic` of a duration scaled to a part of NaN, as Neo4j 2026.11.0 fails each, where 2026.10.1
-     * picked the first value and made the part 0 (liberation-data/drivine-cypher-spec#899).
+     * picked the first value and made the part 0 (liberation-data/drivine-cypher-spec#899). 13 makes `drivine_upper` the
+     * module's, uppering as Java's `toUpperCase(Locale.ROOT)` and Neo4j's `toUpper()` do, where each library uppered by its
+     * own language's rules (liberation-data/drivine-cypher-spec#919).
      */
-    const val HOST_VERSION = 12
+    const val HOST_VERSION = 13
 }

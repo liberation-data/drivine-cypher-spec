@@ -314,9 +314,10 @@ byte.
 
 The query is read as Java reads it on every target: a word's characters are Java's `\p{IsAlphabetic}`, `\p{Nd}` and `_`, and
 its lower case is Java's `String.toLowerCase(Locale.ROOT)`, a final sigma among it, which Java reads by the word around it as
-`BreakIterator` finds the word. The JVM asks Java; the other targets read tables of the pinned JDK's answers
-(`org.drivine.cypher.text.CommonUnicode`, see [Building](#building)), which the stand-in fuzz checks on every target and the
-JVM's tests check against Java on every code point. Lengths are in characters (drivine4j#665 measures them in words), and the
+`BreakIterator` finds the word, on Neo4j's JVM. Every target, the JVM's too, reads tables of that JVM's answers
+(`org.drivine.cypher.text.CommonUnicode`, see [Building](#building)), so a query and an FTS5 index's words are read alike by
+every library whatever runtime it is on, and of Neo4j's Unicode release (#939). The stand-in fuzz checks them on every
+target, and the JVM's tests check them against Java on every code point of the test JDK's Unicode release. Lengths are in characters (drivine4j#665 measures them in words), and the
 Neo4j and Memgraph are given the query as it is. FalkorDB is given it in RediSearch's syntax, so that it finds what Neo4j's
 index finds (drivine4j#666): each term quoted, which RediSearch matches word for word and doesn't stem; the scoring terms
 ORed, and all of them together too, weighted, so that a node holding every term ranks first; a required term ANDed and the
@@ -1085,6 +1086,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 | `drivine_trunc(number)` | the number with its fraction cut off, a whole number where one holds it, as Postgres's and Oracle's `TRUNC` give it; a float within two units of its last place of a whole number is that whole number (SQLite's binary misses `33.001 * 1e6` by that much); past a whole number's range, the float. Null of null. Deterministic. |
 | `drivine_to_char(value, pattern)` | a timestamp in a pattern of `YYYY`, `MM`, `DD`, `HH24`, `MI`, `SS`, `IYYY`, `IW`, `DDD` and quoted text, its year signed before 0 (`-0044`), or a number in an `FM` pattern (`FM0000`, `FM9999999999990.999999999`), rounded half away from zero, as Postgres's and Oracle's `to_char` write those compiled SQL writes; null where either is null. Deterministic. |
 | `drivine_lower(text)` | the text lowered as Java's `toLowerCase(Locale.ROOT)` lowers it, as Neo4j's `toLower()` does and as `drivine_fts_words` lowers a node's words: İ to i and a combining dot, a final Σ to ς, Georgian Mtavruli to Mkhedruli; null of null. Compiled `toLower()`, a full-text search without an FTS5 index, and a uniqueness constraint's sample call it (liberation-data/drivine-cypher-spec#916). Deterministic. |
+| `drivine_upper(text)` | the text uppered as Java's `toUpperCase(Locale.ROOT)` uppers it, as Neo4j's `toUpper()` does: ß to SS, a ligature to its letters (ﬁ to FI), ŉ to ʼN, ᾳ to ΑΙ; null of null. Compiled `toUpper()` calls it (liberation-data/drivine-cypher-spec#919). Deterministic. |
 | `drivine_host_version()` | the version of these functions' forms, `SqliteFunctions.HOST_VERSION`, which a host checks: see below. Deterministic. |
 | `drivine_extension_version()` | the module's version, as it was built (`-Pcompiler.version`, the Maven form: `0.36.0`, `0.36.0-rc.1`), so a host can check it loaded the library it meant to. Deterministic. |
 | `drivine_gc_collect()` | NULL, having collected: see below. Direct-only. |
@@ -1095,7 +1097,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 The compiled SQL calls the host functions in the forms the spec's `host.yaml` pins, which change now and then
 (`drivine_temporal`'s `add_time` took a float of seconds before version 1; version 2 adds `drivine_temporal_arithmetic`;
 version 3 adds `drivine_temporal`'s `duration`, and fails a duration past a 64-bit integer's length in both, #498; version 4
-adds `drivine_value_key`, #315; version 5 adds `drivine_list_text`, #346; version 6 adds `drivine_to_float`, drivine4j#696; version 7 adds `drivine_to_integer`, #668; version 8 adds `drivine_percentile`, #741; version 9 fails `drivine_add` of two integers past a long's range, #822; version 10 adds `drivine_fts_words`, #834; version 11 makes `drivine_lower` the module's, #916; version 12 writes a map a list holds in `drivine_list_text`, and fails `drivine_percentile` at a percentile of NaN and `drivine_temporal_arithmetic` of a duration scaled to a part of NaN, as Neo4j 2026.11.0 fails each, #899).
+adds `drivine_value_key`, #315; version 5 adds `drivine_list_text`, #346; version 6 adds `drivine_to_float`, drivine4j#696; version 7 adds `drivine_to_integer`, #668; version 8 adds `drivine_percentile`, #741; version 9 fails `drivine_add` of two integers past a long's range, #822; version 10 adds `drivine_fts_words`, #834; version 11 makes `drivine_lower` the module's, #916; version 12 writes a map a list holds in `drivine_list_text`, and fails `drivine_percentile` at a percentile of NaN and `drivine_temporal_arithmetic` of a duration scaled to a part of NaN, as Neo4j 2026.11.0 fails each, #899; version 13 makes `drivine_upper` the module's, #919).
 `SqliteFunctions.HOST_VERSION` is the version of the forms the compiler's SQL calls, bumped with each change to them, in the same change as their `host.yaml` steps;
 `drivine_host_version()` gives the version of the functions registered. A host that registers the functions itself
 (drivine4j on xerial, the TypeScript and Python libraries) checks the two agree once on each connection, right after
@@ -1385,10 +1387,20 @@ one named cause of the store layout 2 by a marker it leaves in the SQL where the
 
 What the build generates (`gen/Generate.java`, run on the pinned JDK): the zone ids that JDK's `ZoneId.of` takes, which
 the other targets check a zone name against, as their own zone databases (the OS's, Node's ICU) are other tzdb releases;
-the tables of powers of ten and five the double text and parse use; and the answers of that JDK's Unicode that a full-text
-query is read by off the JVM (`UnicodeTables`): the characters a word holds, those Oracle's `[[:alnum:]]` was measured to
-hold, each code point's lower case, the characters `String.toLowerCase` counts as cased before a final sigma, and the class
-each character is to the word breaks it reads a final sigma by, measured on `BreakIterator` itself.
+and the tables of powers of ten and five the double text and parse use.
+
+What is generated on Neo4j's JVM and committed (`gen/UnicodeData.java`, run by `gen/unicode-data.sh` in the Neo4j image the
+spec measures, through Docker): the answers of Neo4j's JDK's Unicode that a full-text query, an FTS5 index's words and
+`toLower()` and `toUpper()` are read by, on every target (`UnicodeTables`, #939, #919): the characters a word holds, those Oracle's `[[:alnum:]]`
+was measured to hold, each code point's lower case and upper case, the characters `String.toLowerCase` counts as cased before a final
+sigma, and the class each character is to the word breaks it reads a final sigma by, measured on `BreakIterator` itself.
+The file's first line names the JDK and the image's digest. When Neo4j moves to a JDK of another Unicode release, set the
+script's default image to the new one, run it and review the change; `gen/unicode-data.sh --check` fails where the
+committed tables are not those the image's JVM writes. The JVM's tests judge the tables against the test JDK, which may be
+of an earlier release: pin what the new one assigns and reads otherwise in `StandIns` beside `UNICODE_16_ASSIGNED` and
+`UNICODE_16_CHANGED`, and the JDK `judged` trusts whole, and `CommonUnicodeTest.theTablesAreOfNeo4jsUnicodeRelease` checks
+each pinned code point is one the test JDK reads otherwise. An FTS5 index made before the tables move holds words read by
+the old ones: drop it and `ensure` it again (#940).
 
 ### Dependency verification
 
@@ -1518,7 +1530,8 @@ The JVM is the oracle. `./gradlew jvmOracle` writes, into `build/oracle`:
 - `vector-golden.json`: drivine4j's vector search statements (see [Vector search in the module](#vector-search-in-the-module)),
   which `VectorSearchGoldenTest` reads on every target. Its requests are in `corpus.jsonl` too.
 - `standins-<name>.txt`: what Java gives where the module stands in for it, worked out by Java's own API on the pinned
-  JDK (`StandIns`): `ZoneId.of`'s reading of a zone; a full-text query's classes of characters and its lower case; java.time's calendar dates, and its parse and text of a temporal
+  JDK (`StandIns`): `ZoneId.of`'s reading of a zone; a full-text query's classes of characters and its lower case (the tables'
+  own of the code points Unicode 15.1 and 16.0 assigned or changed, #939); java.time's calendar dates, and its parse and text of a temporal
   value, with java.math's of a duration; `substring`, `Integer.parseInt(s, 16)` and `appendCodePoint` of a string
   literal's escape; a text's UTF-8; SHA-256; case mapping and character classes; `String.format`'s `%s`;
   `parseDouble`'s refusals, `BigInteger`'s reading and `doubleValue`, `BigDecimal`'s text of a double, `Math.rint`;

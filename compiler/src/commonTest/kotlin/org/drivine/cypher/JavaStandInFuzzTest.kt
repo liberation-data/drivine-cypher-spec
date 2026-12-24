@@ -244,14 +244,19 @@ class JavaStandInFuzzTest {
 
     /**
      * A full-text query's reading ([SearchText]): Java's classes of a word's characters and of Oracle's `[[:alnum:]]`, over
-     * every code point, and Java's lower case of texts a final sigma's word turns on. The tables the targets but the JVM
-     * read ([CommonUnicode]) are checked on every target, the JVM's among them, as well as what each target reads.
+     * every code point, and Java's lower case of texts a final sigma's word turns on and Java's upper case of texts, of what the JDK that wrote them can
+     * judge (`StandIns.judged`). Every target reads them by Neo4j's JVM's tables ([CommonUnicode]), checked here as
+     * [SearchText] reads them and as the tables do (liberation-data/drivine-cypher-spec#939).
      */
     @Test
     fun searchTextIsReadAsJavaReadsIt() = check("search") { fields ->
         when (fields[0]) {
             "W" -> unlikeCodePoints(fields[1], SearchText::isWordChar) ?: unlikeCodePoints(fields[1], CommonUnicode::isWordChar)?.let { "tables: $it" }
             "O" -> unlikeCodePoints(fields[1], SearchText::isOracleAlnum) ?: unlikeCodePoints(fields[1], CommonUnicode::isOracleAlnum)?.let { "tables: $it" }
+            "U" -> {
+                val (_, text, java) = fields
+                differs(java, SearchText.uppercase(text)) ?: differs(java, CommonUnicode.uppercase(text))?.let { "tables: $it" }
+            }
             else -> {
                 val (_, text, java) = fields
                 differs(java, SearchText.lowercase(text)) ?: differs(java, CommonUnicode.lowercase(text))?.let { "tables: $it" }

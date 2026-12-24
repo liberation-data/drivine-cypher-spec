@@ -88,9 +88,6 @@ class ListTextSqliteTest {
             // Carried by a WITH or unwound, and an item a comprehension binds.
             "MATCH (n:Z) WITH [x IN [1] | n] AS l RETURN toString(l)", "MATCH (n:Z) WITH coalesce([n], []) AS l RETURN toString([l])",
             "MATCH (n:Z) UNWIND [x IN [1] | [n]] AS y RETURN toString(y)", "MATCH (n:Z) RETURN [x IN [[n]] | toString(x)]",
-            // head() or last() of a list of nodes or relationships alone, within a list or a map or bound by a WITH, was [{name: z}].
-            "MATCH (n:Z) RETURN toString([head([n])])", "MATCH (n:Z) RETURN toString({a: last([n])})", "MATCH (n:Z) WITH head([n]) AS q RETURN toString([q])",
-            "MATCH (n:Z) RETURN toString([head(collect(n))])", "MATCH p = ()-->() RETURN toString([last(relationships(p))])",
             // Every key of a map that holds a node, `m {.*}`, was its properties: {a: {name: z}}.
             "MATCH (n:Z) WITH {a: n} AS m RETURN toString(m {.*})", "MATCH (n:Z) WITH {a: n} AS m WITH m {.*} AS p RETURN toString(p)",
         ).forEach { cypher ->
@@ -170,6 +167,13 @@ class ListTextSqliteTest {
                 "MATCH (n:Z)-[r]->(y) RETURN toString(endNode(r))" to "(:Y)", "MATCH (n:Z) RETURN toString(CASE WHEN n.b > 0 THEN n END)" to "(:Z)",
                 "OPTIONAL MATCH (n:Nope) RETURN toString(n)" to "null", "OPTIONAL MATCH ()-[r:NOPE]->() RETURN toString(r)" to "null",
                 "OPTIONAL MATCH (n:Nope) RETURN toString(head([n]))" to "null",
+                // head(), last() or an item of a list of nodes or relationships alone is the one it takes, by its id, so within a
+                // list or a map, carried by a WITH or a CALL, it is written by its labels, where it was refused (liberation-data/drivine-cypher-spec#931).
+                "MATCH (n:Z) RETURN toString([head([n])])" to "[(:Z)]", "MATCH (n:Z) RETURN toString({a: last([n])})" to "{a: (:Z)}",
+                "MATCH (n:Z) WITH head([n]) AS q RETURN toString([q])" to "[(:Z)]", "MATCH (n:Z) RETURN toString([head(collect(n))])" to "[(:Z)]",
+                "MATCH p = (:Z)-->() RETURN toString([last(relationships(p))])" to "[[:T]]", "MATCH (n:Z) WITH collect(n) AS ns RETURN toString([head(ns)])" to "[(:Z)]",
+                "CALL { MATCH (n:Z) RETURN head([n]) AS h } RETURN toString(h)" to "(:Z)", "CALL { MATCH (n:Z) RETURN head([n]) AS h } RETURN toString([h])" to "[(:Z)]",
+                "MATCH (n:Z) RETURN toString(collect([n, head([n])]))" to "[[(:Z), (:Z)]]",
             ).forEach { (cypher, text) -> assertEquals(listOf(text), store.rows(cypher).take(1).map { json.readTree(it).let { t -> if (t.isNull) "null" else t.asText() } }, cypher) }
             assertEquals(listOf("{name: z}", "{B: 2, b: 1, l: [1, x], name: z, q: a\"b}", "{a: 1}"), store.rows("MATCH (n:Z) UNWIND [n {.name}, properties(n), {a: 1}] AS m RETURN toString(m)").map { json.readTree(it).asText() })
             // A map whose kind only the row tells, unwound or collected, fails by name as it runs, where it gave its JSON text.
@@ -276,9 +280,8 @@ class ListTextSqliteTest {
         }
         // Each form that keeps no identity of a node or a relationship it may give, which compiled to its properties, {b: 1, name: z}.
         listOf(
-            // A CALL subquery's RETURN of such a form, and of head() of a list of nodes, which holds the node's properties.
-            "CALL { MATCH (n:Z) RETURN [x IN [1] | n] AS l } RETURN toString(l)", "CALL { MATCH (n:Z) RETURN head([n]) AS h } RETURN toString(h)",
-            "CALL { MATCH (n:Z) RETURN head([n]) AS h } RETURN toString([h])",
+            // A CALL subquery's RETURN of such a form.
+            "CALL { MATCH (n:Z) RETURN [x IN [1] | n] AS l } RETURN toString(l)",
             // reduce(): its accumulator, its item, and a toString() within its step of either.
             "MATCH p = shortestPath((a:Z)-[*]->(b:Y)) RETURN toString(reduce(acc = [], x IN nodes(p) | acc + [x]))",
             "MATCH (n:Z) RETURN toString(reduce(acc = null, x IN [n] | x))", "MATCH (n:Z) RETURN toString(reduce(acc = n, x IN [1] | acc))",
@@ -298,14 +301,13 @@ class ListTextSqliteTest {
             "MATCH (n:Z) UNWIND [n, 1] AS x RETURN toString(x)", "MATCH (n:Z) UNWIND [[n]] AS x RETURN toString(x)",
             "MATCH (n:Z) RETURN [x IN [n, 1] | toString(x)]", "MATCH (n:Z) RETURN [x IN [[n]] | toString(x)]",
             "MATCH (n:Z) RETURN any(x IN [n, 1] WHERE toString(x) = 'z')", "MATCH (n:Z) FOREACH (x IN [n, 1] | SET n.t = toString(x))",
-            // head() or last() of a list of nodes within another value, which holds the node's properties.
-            "MATCH (n:Z) WITH collect(n) AS ns RETURN toString([head(ns)])", "MATCH (n:Z) RETURN toString(collect([n, head([n])]))",
             // A value only part of which keeps the identity: each is refused whole.
             "MATCH (n:Z) RETURN toString([n, coalesce(n, n)])", "MATCH (n:Z) WITH [n, [x IN [1] | n]] AS m RETURN toString(m[0])",
             "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m RETURN toString(m {.b})", "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m RETURN toString(m.a)",
             "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m RETURN toString(m['a'])", "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m, 'a' AS k RETURN toString([m[k]])",
-            // A function the walk doesn't name passes on what its arguments may hold: min() of a list of nodes.
-            "MATCH (n:Z) RETURN toString(min([n]))",
+            // A function the walk doesn't name passes on what its arguments may hold: coalesce() of a list of nodes alone. min() of
+            // one is refused before its text, as it would be ordered by its nodes' properties (liberation-data/drivine-cypher-spec#931).
+            "MATCH (n:Z) RETURN toString(coalesce([n]))",
         ).forEach(::assertRefused)
         // Oracle works out a reduce()'s step in a function given the row as JSON, where a node is its properties: refused there alone.
         SqliteStore().use { store ->

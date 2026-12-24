@@ -1,10 +1,11 @@
 package org.drivine.cypher.text
 
 /**
- * What a full-text query's reading asks of Java's Unicode (`org.drivine.cypher.search.TextQuery`), as the pinned JDK answers
- * it, from its tables (`UnicodeTables`, which `gen/Generate.java` writes on that JDK): for the platforms whose own tables are
- * of another Unicode release, Kotlin/Native's and Kotlin/Wasm's. The JVM asks Java itself ([SearchText]); the stand-in fuzz
- * checks each target against Java's answers, and the JVM's tests check this against Java on every code point.
+ * What a full-text query's reading, `toLower()` and `toUpper()` ask of Java's Unicode (`org.drivine.cypher.search.TextQuery`), as Neo4j's
+ * own JVM answers it, from its tables (`UnicodeTables`, which `gen/UnicodeData.java` writes on the JVM of the Neo4j image the
+ * spec measures, `gen/unicode-data.sh`): on every target, the JVM's too ([SearchText]), so a text is read alike whatever
+ * JVM, Node or Python runs the library, and as Neo4j reads it (liberation-data/drivine-cypher-spec#939). The JVM's tests
+ * check this against the JVM they run on, on every code point of its Unicode release, and the stand-in fuzz each target.
  */
 internal object CommonUnicode {
 
@@ -34,6 +35,22 @@ internal object CommonUnicode {
                 val lower = LOWER[cp]
                 if (lower == null) appendCodePoint(out, cp) else lower.forEach { appendCodePoint(out, it) }
             }
+        }
+        return out.toString()
+    }
+
+    /**
+     * [text] as Java's `String.toUpperCase(Locale.ROOT)` writes it: each code point's upper case, one or more code points, as
+     * Unicode's unconditional special casing has it (`ß` as `SS`, `ﬁ` as `FI`). Java reads no context in upper-casing but a
+     * Lithuanian or Turkic locale's, so each code point is uppered alone.
+     */
+    fun uppercase(text: String): String {
+        val cps = codePoints(text)
+        if (cps.none { UPPER.containsKey(it) }) return text
+        val out = StringBuilder(text.length)
+        for (cp in cps) {
+            val upper = UPPER[cp]
+            if (upper == null) appendCodePoint(out, cp) else upper.forEach { appendCodePoint(out, it) }
         }
         return out.toString()
     }
@@ -97,13 +114,15 @@ internal object CommonUnicode {
     private val ORACLE_ALNUM by lazy { Ranges(UnicodeTables.ORACLE_ALNUM) }
     private val CASED by lazy { Ranges(UnicodeTables.CASED) }
 
-    private val LOWER: Map<Int, IntArray> by lazy {
-        UnicodeTables.LOWER.split(' ').associate { entry ->
-            entry.substringBefore(':').toInt(16) to entry.substringAfter(':').split(',').map { it.toInt(16) }.toIntArray()
-        }
+    private val LOWER: Map<Int, IntArray> by lazy { caseMap(UnicodeTables.LOWER) }
+    private val UPPER: Map<Int, IntArray> by lazy { caseMap(UnicodeTables.UPPER) }
+
+    /** A table of `cp:mapped` entries, `mapped` one or more code points, as `gen/UnicodeData.java` writes [UnicodeTables.LOWER] and [UnicodeTables.UPPER]. */
+    private fun caseMap(table: String): Map<Int, IntArray> = table.split(' ').associate { entry ->
+        entry.substringBefore(':').toInt(16) to entry.substringAfter(':').split(',').map { it.toInt(16) }.toIntArray()
     }
 
-    /** Each run of code points of one break class: its first code point, and the class, as `gen/Generate.java` gives it. */
+    /** Each run of code points of one break class: its first code point, and the class, as `gen/UnicodeData.java` gives it. */
     private val CLASS_STARTS: IntArray by lazy { UnicodeTables.BREAK_CLASSES.split(' ').map { it.substringBefore(':').toInt(16) }.toIntArray() }
     private val CLASSES: IntArray by lazy { UnicodeTables.BREAK_CLASSES.split(' ').map { it.substringAfter(':').toInt(16) }.toIntArray() }
 
@@ -117,7 +136,7 @@ internal object CommonUnicode {
         return CLASSES[lo]
     }
 
-    // The break classes, as gen/Generate.java numbers them.
+    // The break classes, as gen/UnicodeData.java numbers them.
     private const val LET = 1
     private const val DGT = 2
     private const val MID_WORD = 4
