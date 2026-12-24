@@ -4193,9 +4193,7 @@ abstract class SqlCypherCompiler(
             // of nodes say, carries its own: the item at its place in the list's identity, so it is compared, kept once and grouped
             // by it, as an item taken by an index is (liberation-data/drivine-cypher-spec#931). A value that is no list is its one
             // item, so its identity is the item's: a map that holds a node, or the node, kept apart from another of equal properties.
-            val carried = (list as? Value.Json)?.takeIf { inflight == null && identityWhole(it) }?.identity?.let { identity ->
-                shared(identity) { (i) -> "CASE WHEN ${typeOf(i)} = 'array' THEN ${element(i, scalar("(${itemNo(name)} - 1)"))} ELSE $i END" }
-            }
+            val carried = list.takeIf { inflight == null }?.let { itemIdentity(it, itemNo(name)) }
             // An item of a list that holds no null holds none, nor is JSON's null; of a list of texts, or of a text, is a text. An item
             // of a list written whose every item is of one known kind is of that kind, as Neo4j types it.
             select.bind(
@@ -4768,13 +4766,16 @@ abstract class SqlCypherCompiler(
         private fun listComprehension(comprehension: Expression.ListComprehension, listed: Value, scope: Map<String, Value>, routed: Boolean): Value {
             val list = rowItems(listed, comparable(json(listed)))
             val name = alias("x")
+            val identity = itemIdentity(listed, itemNo(name))
             val inner = placed(scope + (
                 comprehension.variable to
                     Value.Json(
                         item(name), temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), items = itemItemsOf(listed), temporals = itemTemporalsOf(listed), list = holdsLists(listed),
                         known = itemsKind(comprehension.list, scope),
-                        // An item keeps no identity of a node or a relationship it may hold, as an UNWIND's doesn't ([Value.Json.entitiesHeld]).
-                        entitiesHeld = holdsEntity(listed),
+                        // An item keeps no identity of a node or a relationship it may hold ([Value.Json.entitiesHeld]), but what the list
+                        // carries of it ([itemIdentity]), as an UNWIND's does.
+                        identity = identity,
+                        entitiesHeld = identity == null && holdsEntity(listed),
                     )
                 ), comprehension.variable, listOfNotNull(comprehension.where, comprehension.projection), itemNo(name))
             // In a statement that writes, where tests of kinds are gathered, those of its items' (#493): its condition's of each item,
@@ -4794,14 +4795,16 @@ abstract class SqlCypherCompiler(
                 kindErrors!! += "EXISTS (${predicateQuery("SELECT 1 FROM ${elementsOf(listed, list, name)} WHERE ${failing.joinToString(" OR ")}")})"
             }
             // Of null, null, as in Cypher, and not an empty list.
+            fun gathered(value: String) = shared(list) { (items) ->
+                "CASE WHEN NOT ${isJsonNull(items)} THEN (SELECT ${aggregateList(value, itemNo(name))} FROM ${elementsOf(listed, items, name)}$filter) END"
+            }
+            // What it gathers carries the identity of each node and relationship it holds where each item it gathers does, the item
+            // itself or its projection ([identityWhole]): gathered alike, item for item (liberation-data/drivine-cypher-spec#931).
+            val gatheredItem = projected ?: inner.getValue(comprehension.variable)
+            val gatheredIdentity = identityOf(gatheredItem)?.takeIf { identityWhole(gatheredItem) }?.let { comparable(Value.Json(gathered(it), ordered = true)) }
             return Value.Json(
-                overItems(
-                    listed,
-                    shared(list) { (items) ->
-                        "CASE WHEN NOT ${isJsonNull(items)} THEN (SELECT ${aggregateList(projection, itemNo(name))} FROM ${elementsOf(listed, items, name)}$filter) END"
-                    },
-                    truth = false, comprehension.list, scope,
-                ),
+                overItems(listed, gathered(projection), truth = false, comprehension.list, scope),
+                identity = gatheredIdentity,
                 ordered = true,
                 items = if (projected != null) (projected as? Value.Json)?.temporal else itemsOf(listed),
                 anyTyped = if (projected != null) itemAnyTyped(projected) else itemAnyTyped(listed),
@@ -4818,30 +4821,43 @@ abstract class SqlCypherCompiler(
          * read as [member] reads one where [routed].
          */
         private fun entityComprehension(comprehension: Expression.ListComprehension, listed: Value.Entities, scope: Map<String, Value>, routed: Boolean): Value {
-            val name = alias("x")
             var kind: Value? = null
-            val list = bindsUngathered(listed.ids) { (ids) ->
-                val (from, item) = entityItems(ids, listed.relationships, name)
-                val inner = placed(scope + (comprehension.variable to item), comprehension.variable, listOfNotNull(comprehension.where, comprehension.projection), itemNo(name))
-                // In a statement that writes, the tests of kinds its items read, any item's, strictly (#493).
-                val (projected, filter) = itemsTested(from) {
-                    (comprehension.projection?.let { member(it, inner, routed) } ?: item) to comprehension.where?.let { " WHERE ${condition(it, inner)}" }.orEmpty()
+            // What it gathers of each item, [gathered] of its projection, or null where it gathers nothing of one.
+            fun gather(gathered: (Value) -> String?): String? {
+                val name = alias("x")
+                var none = false
+                val list = bindsUngathered(listed.ids) { (ids) ->
+                    val (from, item) = entityItems(ids, listed.relationships, name)
+                    val inner = placed(scope + (comprehension.variable to item), comprehension.variable, listOfNotNull(comprehension.where, comprehension.projection), itemNo(name))
+                    // In a statement that writes, the tests of kinds its items read, any item's, strictly (#493).
+                    val (projected, filter) = itemsTested(from) {
+                        (comprehension.projection?.let { member(it, inner, routed) } ?: item) to comprehension.where?.let { " WHERE ${condition(it, inner)}" }.orEmpty()
+                    }
+                    kind = projected
+                    val value = gathered(projected) ?: return@bindsUngathered "NULL".also { none = true }
+                    // Of null, null, as in Cypher, and not an empty list.
+                    "CASE WHEN $ids IS NOT NULL THEN (SELECT ${aggregateList(value, itemNo(name))} $from$filter) END"
                 }
-                kind = projected
-                val value = when (projected) {
+                return list.takeUnless { none }
+            }
+            val list = gather { projected ->
+                when (projected) {
                     is Value.Node -> scalar(projected.nid)
                     is Value.Relationship -> scalar(projected.eid)
                     else -> json(projected).sql
                 }
-                // Of null, null, as in Cypher, and not an empty list.
-                "CASE WHEN $ids IS NOT NULL THEN (SELECT ${aggregateList(value, itemNo(name))} $from$filter) END"
-            }
+            }!!
             return when (val projected = kind) {
                 is Value.Node -> Value.Entities(comparable(Value.Json(list, ordered = true)), false)
                 is Value.Relationship -> Value.Entities(comparable(Value.Json(list, ordered = true)), true)
                 else -> Value.Json(
                     list, ordered = true, items = (projected as? Value.Json)?.temporal, anyTyped = projected?.let(::itemAnyTyped) == true, itemItems = projected?.let(::itemsOf), list = true,
                     itemLists = projected?.let(::isList) == true, temporals = projected?.let(::hasTemporals) == true,
+                    // A projection that keeps the identity of each node and relationship it holds, `[x IN ns | [x, 1]]`, is gathered
+                    // beside it, as a list comprehension's is (liberation-data/drivine-cypher-spec#931): worked out again for it.
+                    identity = projected?.takeIf { identityWhole(it) && identityOf(it) != null }?.let {
+                        gather { again -> identityOf(again)?.takeIf { identityWhole(again) } }?.let { identity -> comparable(Value.Json(identity, ordered = true)) }
+                    },
                 )
             }
         }
@@ -8975,12 +8991,25 @@ abstract class SqlCypherCompiler(
                 val start = expression(expression.initial, scope)
                 val initial = comparable(json(start))
                 val listed = expression(expression.list, scope)
-                val list = comparable(json(listed))
+                // Of a list that carries the identity of each node and relationship it holds, each item is taken beside its own
+                // ([itemIdentity]), a pair of them, so the step compares it by that identity, as a comprehension's item is
+                // (liberation-data/drivine-cypher-spec#931): a list of such pairs, null where the list is no list, as reduce() gives.
+                val paired = (listed as? Value.Json)?.takeIf { identityWhole(it) && it.identity != null }
+                val list = if (paired == null) comparable(json(listed)) else shared(comparable(json(listed))) { (x) ->
+                    val e = alias("e")
+                    val pair = jsonArray(listOf(item(e), itemIdentity(paired, itemNo(e))!!))
+                    "CASE WHEN ${typeOf(x)} = 'array' THEN (SELECT ${comparable(Value.Json(aggregateList(pair, itemNo(e)), ordered = true))} FROM ${elementsOf(listed, x, e)}) END"
+                }
                 val own = setOf(expression.accumulator, expression.variable)
                 // Each item is of the kind of the list's items where the statement writes them so; the accumulator's is left open.
                 val known = itemsKind(expression.list, scope)
-                // Neither keeps the identity of a node or a relationship it may hold ([Value.Json.entitiesHeld]).
-                val itemsHeld = holdsEntity(listed)
+                // Neither keeps the identity of a node or a relationship it may hold ([Value.Json.entitiesHeld]), but the item what the
+                // list carries of it.
+                val itemsHeld = paired == null && holdsEntity(listed)
+                fun itemOf(item: String) = Value.Json(
+                    if (paired == null) item else element(item, literalJson(0)), temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known,
+                    identity = paired?.let { element(item, literalJson(1)) }, entitiesHeld = itemsHeld,
+                )
                 val accumulatorHeld = mayHoldEntity(expression, scope)
                 // What the step reads of the row and of the parameters, for a store that works it out where it reads neither.
                 // The UUID a subquery there unwinds first, made for the row ([seeded]), among them, and the place of each item of a
@@ -9001,7 +9030,7 @@ abstract class SqlCypherCompiler(
                     val hinting = startHints()
                     val literals = parameters.literalsBound
                     try {
-                        probed { binds { expression(expression.expression, scope + mapOf(expression.accumulator to Value.Json("NULL", entitiesHeld = accumulatorHeld), expression.variable to Value.Json("NULL", temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known, entitiesHeld = itemsHeld))) } }
+                        probed { binds { expression(expression.expression, scope + mapOf(expression.accumulator to Value.Json("NULL", entitiesHeld = accumulatorHeld), expression.variable to itemOf("NULL"))) } }
                     } finally {
                         endHints(hinting)
                         parameters.unbindLiterals(literals)
@@ -9012,7 +9041,7 @@ abstract class SqlCypherCompiler(
                     reduce(
                         alias("f"), initial, list,
                         step = { accumulator, item ->
-                            val inner = scope + mapOf(expression.accumulator to Value.Json(accumulator, entitiesHeld = accumulatorHeld), expression.variable to Value.Json(item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known, entitiesHeld = itemsHeld))
+                            val inner = scope + mapOf(expression.accumulator to Value.Json(accumulator, entitiesHeld = accumulatorHeld), expression.variable to itemOf(item))
                             // Its step reads the accumulator, so a test of a kind in it fails as it runs, in turn, as in Neo4j (#493).
                             ungathered { comparable(json(expression(expression.expression, inner))) }
                         },
@@ -9021,7 +9050,7 @@ abstract class SqlCypherCompiler(
                             // A value read from the map is of the kind the statement made it.
                             // A node, or what holds one, is its properties in the map: it keeps no identity there ([Value.Json.entitiesHeld]).
                             val inner = read.associateWith { scope.getValue(it).let { value -> (value as? Value.Json).let { v -> Value.Json(propertyOf(map, it), temporal = v?.temporal, anyTyped = v?.anyTyped == true, items = v?.items, known = v?.known, given = v?.given, entitiesHeld = holdsEntity(value)) } } } +
-                                mapOf(expression.accumulator to Value.Json(accumulator, entitiesHeld = accumulatorHeld), expression.variable to Value.Json(item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known, entitiesHeld = itemsHeld))
+                                mapOf(expression.accumulator to Value.Json(accumulator, entitiesHeld = accumulatorHeld), expression.variable to itemOf(item))
                             val was = givenParameters
                             givenParameters = given.associateWith {
                                 Value.Json(propertyOf(map, "$$it"), temporal = Temporal.ofValue(parameters.value(it)), given = givenKind(Expression.Parameter(it), emptyMap()))
@@ -9071,6 +9100,8 @@ abstract class SqlCypherCompiler(
                     else -> Value.Json(
                         gathered(json(projected).sql), ordered = true, items = (projected as? Value.Json)?.temporal, anyTyped = itemAnyTyped(projected), itemItems = itemsOf(projected), list = true,
                         itemLists = isList(projected), temporals = hasTemporals(projected),
+                        // A projection that keeps the identity of each node and relationship it holds is gathered beside it (#931).
+                        identity = identityOf(projected)?.takeIf { identityWhole(projected) }?.let { comparable(Value.Json(gathered(it), ordered = true)) },
                     )
                 }
             }
@@ -9144,8 +9175,11 @@ abstract class SqlCypherCompiler(
                         // Over a list of nodes or relationships, each item is the node or the relationship, read from its table.
                         if (listed is Value.Entities) bindsUngathered(listed.ids) { (ids) -> entityItems(ids, listed.relationships, name).let { (from, item) -> quantified(from, item, "$ids IS NULL", itemNo(name)) } }
                         else bindsUngathered(rowItems(listed, comparable(json(listed)))) { (items) ->
-                            // An item keeps no identity of a node or a relationship it may hold ([Value.Json.entitiesHeld]).
-                            val item = Value.Json(item(name), temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = itemsKind(expression.list, scope), entitiesHeld = holdsEntity(listed))
+                            // An item keeps no identity of a node or a relationship it may hold ([Value.Json.entitiesHeld]), but what the
+                            // list carries of it ([itemIdentity]).
+                            val identity = itemIdentity(listed, itemNo(name))
+                            val item = Value.Json(item(name), temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = itemsKind(expression.list, scope),
+                                identity = identity, entitiesHeld = identity == null && holdsEntity(listed))
                             quantified("FROM ${elementsOf(listed, items, name)}", item, isJsonNull(items), itemNo(name))
                         },
                         truth = true, expression.list, scope,
@@ -11414,6 +11448,8 @@ abstract class SqlCypherCompiler(
             return when {
                 entity(left) && right is Value.Json && !held(right) && writtenOut(binary.right) -> identity(left) to right
                 entity(right) && left is Value.Json && !held(left) && writtenOut(binary.left) -> left to identity(right)
+                // A sum carries each side's identity apart ([Value.Json.identity] of `+`), item for item: it keeps it.
+                binary.operator == Operator.ADD -> left to right
                 held(left) && right is Value.Json && !held(right) && !writtenOut(binary.right) -> plain(left) to right
                 held(right) && left is Value.Json && !held(left) && !writtenOut(binary.left) -> left to plain(right)
                 else -> left to right
@@ -13024,11 +13060,7 @@ abstract class SqlCypherCompiler(
                     Value.Json(madeText(*arguments.map { comparable(json(it)) }.toTypedArray(), empty = listOf(""), whereFirstEmpty = true,
                         whereSecondEmpty = { texts: List<String> -> characters(texts[0]) }.takeUnless { (given(function.arguments[1]) as? String).orEmpty().isNotEmpty() }) { (text, separator) -> split(text, separator) }, list = true, texts = true)
                 }
-                "reverse" -> Value.Json(shared(comparable(json(one()))) { (x) ->
-                    val e = alias("e")
-                    "CASE ${reversedKind(x)} WHEN 'string' THEN ${madeText(x) { (t) -> reversedText(t) }} " +
-                        "WHEN 'array' THEN (SELECT ${comparable(Value.Json(aggregateList(item(e), "${itemNo(e)} DESC"), ordered = true))} FROM ${elementsOf(one(), x, e)}) END"
-                }, items = itemsOf(one()), anyTyped = itemAnyTyped(one()), itemItems = itemItemsOf(one()), list = isList(one()), itemLists = holdsLists(one()), text = isText(one()), texts = holdsTexts(one()),
+                "reverse" -> Value.Json(tailed(comparable(json(one())), one(), tail = false, texts = true), items = itemsOf(one()), anyTyped = itemAnyTyped(one()), itemItems = itemItemsOf(one()), list = isList(one()), itemLists = holdsLists(one()), text = isText(one()), texts = holdsTexts(one()),
                     temporals = holdsTemporals(one()), identity = tailedIdentity(one(), tail = false))
                 "tail" -> Value.Json(tailed(comparable(json(one())), one(), tail = true), items = itemsOf(one()), anyTyped = itemAnyTyped(one()), itemItems = itemItemsOf(one()),
                     list = isList(one()), itemLists = holdsLists(one()), texts = holdsTexts(one()), temporals = holdsTemporals(one()), identity = tailedIdentity(one(), tail = true))
@@ -13402,22 +13434,37 @@ abstract class SqlCypherCompiler(
 
         /**
          * [list], a JSON list of [listed]'s items or of their ids or identities, but its first item ([tail]) or in reverse order:
-         * null where it is no list. `tail()` and `reverse()` of a list of nodes or of relationships alone take their ids so, and of
-         * a list that carries the identity of each it holds ([tailedIdentity]) that identity (liberation-data/drivine-cypher-spec#931).
+         * null where it is no list, but a text reversed where [texts] says it may be one, as `reverse()` of a text is. `tail()` and
+         * `reverse()` of a list of nodes or of relationships alone take their ids so, and of a list that carries the identity of each
+         * it holds ([tailedIdentity]) that identity (liberation-data/drivine-cypher-spec#931): item for item, as the identity holds
+         * each at the list's place of it.
          */
-        private fun tailed(list: String, listed: Value, tail: Boolean): String = shared(list) { (x) ->
+        private fun tailed(list: String, listed: Value, tail: Boolean, texts: Boolean = false): String = shared(list) { (x) ->
             val e = alias("e")
             val order = if (tail) itemNo(e) else "${itemNo(e)} DESC"
-            "CASE WHEN ${typeOf(x)} = 'array' THEN (SELECT ${comparable(Value.Json(aggregateList(item(e), order), ordered = true))} " +
+            val kinds = if (texts) "CASE ${reversedKind(x)} WHEN 'string' THEN ${madeText(x) { (t) -> reversedText(t) }} WHEN 'array'" else "CASE WHEN ${typeOf(x)} = 'array'"
+            "$kinds THEN (SELECT ${comparable(Value.Json(aggregateList(item(e), order), ordered = true))} " +
                 "FROM ${elementsOf(listed, x, e)}${if (tail) " WHERE ${itemNo(e)} > 1" else ""}) END"
         }
 
         /**
          * The identity of `tail()` or `reverse()` of [list] ([tailed]), where it carries the identity of every node and relationship it
          * holds ([identityWhole]), `[n, 1]` or `ns + [id(ns[0])]` say, so the result is compared, kept once and grouped by it: null else.
+         * A row on which the value is no list has itself as its identity, so `reverse()` of a text is that text reversed there too,
+         * not null, which no value would be equal to.
          */
         private fun tailedIdentity(list: Value, tail: Boolean): String? =
-            (list as? Value.Json)?.takeIf { identityWhole(it) }?.identity?.let { tailed(it, list, tail) }
+            (list as? Value.Json)?.takeIf { identityWhole(it) }?.identity?.let { tailed(it, list, tail, texts = !tail) }
+
+        /**
+         * The identity of the item at [itemNo], counted from 1, of [list], where it carries the identity of every node and relationship
+         * it holds ([identityWhole]): the item at its place in the list's identity, so an item an `UNWIND`, a list comprehension or a
+         * quantifier binds is compared, kept once and grouped by it, as an item taken by an index is (liberation-data/drivine-cypher-spec#931).
+         * A value that is no list is its one item, so its identity is the item's. Null where the list carries none.
+         */
+        private fun itemIdentity(list: Value, itemNo: String): String? = (list as? Value.Json)?.takeIf { identityWhole(it) }?.identity?.let { identity ->
+            shared(identity) { (i) -> "CASE WHEN ${typeOf(i)} = 'array' THEN ${element(i, scalar("($itemNo - 1)"))} ELSE $i END" }
+        }
 
         /**
          * Whether [written], compiled as [value], may be or hold a node or a relationship ([mayHoldEntity]) whose identity [value]
@@ -13462,8 +13509,23 @@ abstract class SqlCypherCompiler(
          */
         private fun itemBound(list: Expression, scope: Map<String, Value>): Value = when {
             !mayHoldEntity(list, scope) -> heldBy(false)
-            entitiesAlone(list, scope) || list is Expression.ListLiteral && list.items.all { entityAlone(it, scope) || !mayHoldEntity(it, scope) } -> ENTITY_BOUND
+            entitiesAlone(list, scope) || entitiesOrNone(list, scope) -> ENTITY_BOUND
             else -> heldBy(true)
+        }
+
+        /**
+         * Whether each item of [list] is known to be a node or a relationship, or to hold none, for [itemBound]: a list written of
+         * them, `[n, 1]`, a `+` of such lists, of a list of nodes or of relationships alone and of values that hold none, `ns + [1]`,
+         * and `tail()`, `reverse()` or a slice of such a list.
+         */
+        private fun entitiesOrNone(list: Expression, scope: Map<String, Value>): Boolean = when (list) {
+            is Expression.ListLiteral -> list.items.all { entityAlone(it, scope) || !mayHoldEntity(it, scope) }
+            is Expression.Binary -> list.operator == Operator.ADD && listOf(list.left, list.right).all { side ->
+                entitiesAlone(side, scope) || entitiesOrNone(side, scope) || entityAlone(side, scope) || !mayHoldEntity(side, scope)
+            }
+            is Expression.Function -> list.name.lowercase() in setOf("tail", "reverse") && list.arguments.singleOrNull()?.let { entitiesOrNone(it, scope) } == true
+            is Expression.Slice -> entitiesOrNone(list.subject, scope)
+            else -> false
         }
 
         /**
@@ -14218,13 +14280,15 @@ abstract class SqlCypherCompiler(
             // A list of nodes or of relationships alone by their ids, item by item, as Cypher sorts lists and `<` orders two of them.
             value is Value.Entities -> sortTerm(value.ids) { listSortKeys(it) }
             // A value each row of which is a node or a relationship or holds none ([Value.Json.entityOrNone]) by its identity: a map
-            // first, then a node by its id, a relationship by its id, then any other value as one of open kind, as Neo4j orders them.
-            value is Value.Json && value.entityOrNone && value.identity != null && !value.entitiesHeld -> sortTerm(value.identity) { i ->
+            // first, then a node by its id, a relationship by its id, then any other value as one of open kind, as Neo4j orders them,
+            // a number by the store's number keys too where it keeps any, as any value of open kind is (see numberKeys), read of
+            // its identity, which is the number itself on such a row: its identity is no sign here that it is no number.
+            value is Value.Json && value.entityOrNone && value.identity != null && !value.entitiesHeld -> SortTerm(value.identity, numbered(value.copy(identity = null))) { i, keys ->
                 fun id(x: String) = "COALESCE(${idOf(x, " node")}, ${idOf(x, " relationship")})"
                 listOf(
                     shared(i) { (x) -> "CASE WHEN ${typeOf(x)} = 'object' AND ${tagKind(x)} IS NULL THEN CASE WHEN ${idOf(x, " node")} IS NOT NULL THEN 1 WHEN ${idOf(x, " relationship")} IS NOT NULL THEN 2 ELSE 0 END ELSE 3 END" },
                     shared(i) { (x) -> "CASE WHEN ${typeOf(x)} = 'object' THEN ${id(x)} END" },
-                ) + openSortKey(i)
+                ) + if (mayBeJsonNull(value)) jsonNullSortKey(i, keys) else openSortKey(i, keys)
             }
             holdsEntity(value) -> throw CompilerException(ORDERED_WITHOUT_IDENTITY)
             // A temporal value the statement makes of a kind sorts by its tag's sort key, a zoned one as the moment it is, then its

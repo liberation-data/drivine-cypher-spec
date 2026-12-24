@@ -138,7 +138,7 @@ class UnionIdentityTest {
         each { store, sql ->
             listOf(
                 "MATCH (c:C) RETURN c AS n UNION MATCH (c:C) RETURN reduce(a = null, x IN [c] | x) AS n",
-                "MATCH (c:C) RETURN c AS n UNION MATCH (c:C) RETURN [x IN [1] | c] AS n",
+                "MATCH (c:C) RETURN c AS n UNION MATCH (c:C) RETURN reduce(a = [], x IN [1] | a + [c]) AS n",
                 "MATCH (c:C) RETURN COUNT { RETURN c AS n UNION RETURN coalesce(c, [c]) AS n }",
                 "MATCH (c:C) CALL (c) { RETURN {x: c} AS m UNION RETURN {x: reduce(a = null, x IN [c] | x)} AS m } RETURN count(*)",
             ).forEach { cypher ->

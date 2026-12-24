@@ -1291,7 +1291,8 @@ cases:
       - only: [neo4j]
         cypher: "MATCH (n:A) RETURN count(DISTINCT coalesce(n, n)) AS r"
         rows: [3]
-      - only: [neo4j]
+      - note: "A list comprehension gathers the node it projects by its identity on the SQL stores too, where it kept its properties, so it was refused (#931)."
+        only: [neo4j, sql]
         cypher: "MATCH (n:A) RETURN count(DISTINCT [x IN [1] | n]) AS r"
         rows: [3]
       - note: "head(), last() and an item by its index of a list of nodes alone are the node, by its id, on the SQL stores too, where they were its properties and two nodes with equal properties were one, so they were refused (#931): of [n], of collect(n) in the same query or bound, and of a list of a node an OPTIONAL MATCH didn't find, null. Recorded on Neo4j 2026.11.0."

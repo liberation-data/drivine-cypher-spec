@@ -77,16 +77,10 @@ class ListTextSqliteTest {
         val compilers = listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g"))
         // Each was written [{name: Z}], its properties, where Neo4j writes the node by its labels.
         listOf(
-            "MATCH (n:Z) RETURN toString([x IN [1] | n])", "MATCH (n:Z) RETURN toString([x IN [1] | [n]])", "MATCH (n:Z) RETURN toString([x IN [1] | {a: n}])",
-            "MATCH (n:Z) RETURN toString([x IN [n, 1] | x])", "MATCH (n:Z) RETURN toString([x IN [n] | [x]])", "MATCH (n:Z) RETURN toString([x IN [[n]] | x])",
-            "MATCH (n:Z)-[r]->(m) RETURN toString([(n)-[r]->(m) | [n, r]])", "MATCH (n:Z) RETURN toString([(n)-->(m) | {a: m}])",
             "MATCH (n:Z) RETURN toString(coalesce([n], []))", "MATCH (n:Z) RETURN toString({a: coalesce([n], [])})",
             "MATCH (n:Z) RETURN toString([n] + 1)",
-            "MATCH (n:Z) RETURN toString([[x IN [1] | n], n])",
-            "MATCH (n:Z) RETURN toString(head([[x IN [1] | n]]))", "MATCH (n:Z) RETURN toString(n {a: [x IN [1] | n]})",
             // Carried by a WITH or unwound, and an item a comprehension binds.
-            "MATCH (n:Z) WITH [x IN [1] | n] AS l RETURN toString(l)", "MATCH (n:Z) WITH coalesce([n], []) AS l RETURN toString([l])",
-            "MATCH (n:Z) UNWIND [x IN [1] | [n]] AS y RETURN toString(y)", "MATCH (n:Z) RETURN [x IN [[n]] | toString(x)]",
+            "MATCH (n:Z) WITH coalesce([n], []) AS l RETURN toString([l])",
             // Every key of a map that holds a node, `m {.*}`, was its properties: {a: {name: z}}.
             "MATCH (n:Z) WITH {a: n} AS m RETURN toString(m {.*})", "MATCH (n:Z) WITH {a: n} AS m WITH m {.*} AS p RETURN toString(p)",
         ).forEach { cypher ->
@@ -128,7 +122,7 @@ class ListTextSqliteTest {
     fun `a map Neo4j types as one is written entry by entry, and a node alone by its labels, where each gave its JSON text`() {
         val compilers = listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g"))
         // A node a form keeps no identity of, alone, is refused, where it gave its properties' JSON text, {"name":"z"}.
-        listOf("MATCH (n:Z) RETURN toString(coalesce(null, n))", "MATCH (n:Z) RETURN [x IN [n, 1] | toString(x)]").forEach { cypher ->
+        listOf("MATCH (n:Z) RETURN toString(coalesce(null, n))").forEach { cypher ->
             compilers.forEach { compiler ->
                 val failure = runCatching { compiler.compile(cypher) }.exceptionOrNull()
                 assertTrue(failure is CompilerException && failure.message == TEXT_OF_NODE, "${compiler::class.simpleName}: $cypher: $failure")
@@ -286,12 +280,10 @@ class ListTextSqliteTest {
         }
         // Each form that keeps no identity of a node or a relationship it may give, which compiled to its properties, {b: 1, name: z}.
         listOf(
-            // A CALL subquery's RETURN of such a form.
-            "CALL { MATCH (n:Z) RETURN [x IN [1] | n] AS l } RETURN toString(l)",
             // reduce(): its accumulator, its item, and a toString() within its step of either.
             "MATCH p = shortestPath((a:Z)-[*]->(b:Y)) RETURN toString(reduce(acc = [], x IN nodes(p) | acc + [x]))",
             "MATCH (n:Z) RETURN toString(reduce(acc = null, x IN [n] | x))", "MATCH (n:Z) RETURN toString(reduce(acc = n, x IN [1] | acc))",
-            "MATCH (n:Z) RETURN reduce(acc = '', x IN [n, 1] | acc + toString(x))", "MATCH (n:Z) RETURN reduce(acc = '', x IN [n] | acc + toString(x))",
+            "MATCH (n:Z) RETURN reduce(acc = '', x IN [n] | acc + toString(x))",
             "MATCH (n:Z) RETURN toString(reduce(s = [], x IN [{a: n}] | s + [x.a]))",
             // coalesce(), tail(), reverse() and +.
             "MATCH (n:Z), (m:Y) RETURN toString(coalesce(n, m))",
@@ -300,20 +292,51 @@ class ListTextSqliteTest {
             "OPTIONAL MATCH (n:Nope) RETURN toString(coalesce(n, n))",
             // Every property beside the node itself, and every key of a map that holds one.
             "MATCH (n:Z) RETURN toString(n {.*, self: n})", "MATCH (n:Z) WITH {a: n} AS m RETURN toString(m {.*})",
-            // A comprehension's projection of more than its pattern's variable, or of a node it doesn't bind.
-            "MATCH (n:Z)-[r]->() RETURN toString([x IN [1] | endNode(r)])", "MATCH (n:Z) RETURN toString([(n)-->(m) | [m]])",
-            "MATCH (n:Z) RETURN toString([x IN [{a: n}] | x.a])",
-            // An item a comprehension binds of a list that holds a node beside other values.
-            "MATCH (n:Z) RETURN [x IN [n, 1] | toString(x)]", "MATCH (n:Z) RETURN [x IN [[n]] | toString(x)]",
-            "MATCH (n:Z) RETURN any(x IN [n, 1] WHERE toString(x) = 'z')", "MATCH (n:Z) FOREACH (x IN [n, 1] | SET n.t = toString(x))",
+            // An item a FOREACH binds of a list that holds a node beside other values.
+            "MATCH (n:Z) FOREACH (x IN [n, 1] | SET n.t = toString(x))",
             // A value only part of which keeps the identity: each is refused whole.
-            "MATCH (n:Z) RETURN toString([n, coalesce(n, n)])", "MATCH (n:Z) WITH [n, [x IN [1] | n]] AS m RETURN toString(m[0])",
-            "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m RETURN toString(m {.b})", "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m RETURN toString(m.a)",
-            "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m RETURN toString(m['a'])", "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m, 'a' AS k RETURN toString([m[k]])",
+            "MATCH (n:Z) RETURN toString([n, coalesce(n, n)])", "MATCH (n:Z) WITH [n, reduce(a = [], x IN [1] | a + [n])] AS m RETURN toString(m[0])",
             // A function the walk doesn't name passes on what its arguments may hold: coalesce() of a list of nodes alone. min() of
             // one is refused before its text, as it would be ordered by its nodes' properties (liberation-data/drivine-cypher-spec#931).
             "MATCH (n:Z) RETURN toString(coalesce([n]))",
         ).forEach(::assertRefused)
+        // Each form above whose every node keeps its identity, a list comprehension's projection or item, a pattern comprehension's
+        // projection, an item a quantifier binds, gives Neo4j 2026.11.0's text, the node by its labels (liberation-data/drivine-cypher-spec#931):
+        // each row's first value as JSON.
+        SqliteStore().use { store ->
+            store.run(checklistGraph)
+            listOf(
+                "MATCH (n:Z) RETURN toString([x IN [1] | n])" to "\"[(:Beta:Z:alpha)]\"",
+                "MATCH (n:Z) RETURN toString([x IN [1] | [n]])" to "\"[[(:Beta:Z:alpha)]]\"",
+                "MATCH (n:Z) RETURN toString([x IN [1] | {a: n}])" to "\"[{a: (:Beta:Z:alpha)}]\"",
+                "MATCH (n:Z) RETURN toString([x IN [n, 1] | x])" to "\"[(:Beta:Z:alpha), 1]\"",
+                "MATCH (n:Z) RETURN toString([x IN [[n]] | x])" to "\"[[(:Beta:Z:alpha)]]\"",
+                "MATCH (n:Z) RETURN toString([[x IN [1] | n], n])" to "\"[[(:Beta:Z:alpha)], (:Beta:Z:alpha)]\"",
+                "MATCH (n:Z) RETURN toString(head([[x IN [1] | n]]))" to "\"[(:Beta:Z:alpha)]\"",
+                "MATCH (n:Z) RETURN toString(n {a: [x IN [1] | n]})" to "\"{a: [(:Beta:Z:alpha)]}\"",
+                "MATCH (n:Z) WITH [x IN [1] | n] AS l RETURN toString(l)" to "\"[(:Beta:Z:alpha)]\"",
+                "MATCH (n:Z) UNWIND [x IN [1] | [n]] AS y RETURN toString(y)" to "\"[(:Beta:Z:alpha)]\"",
+                "MATCH (n:Z) RETURN [x IN [[n]] | toString(x)]" to "[\"[(:Beta:Z:alpha)]\"]",
+                "MATCH (n:Z) RETURN [x IN [n, 1] | toString(x)]" to "[\"(:Beta:Z:alpha)\",\"1\"]",
+                "CALL { MATCH (n:Z) RETURN [x IN [1] | n] AS l } RETURN toString(l)" to "\"[(:Beta:Z:alpha)]\"",
+                "MATCH (n:Z) RETURN reduce(acc = '', x IN [n, 1] | acc + toString(x))" to "\"(:Beta:Z:alpha)1\"",
+                "MATCH (n:Z)-[r]->() RETURN toString([x IN [1] | endNode(r)])" to "\"[(:Y)]\"",
+                "MATCH (n:Z) RETURN toString([x IN [{a: n}] | x.a])" to "\"[(:Beta:Z:alpha)]\"",
+                "MATCH (n:Z) RETURN any(x IN [n, 1] WHERE toString(x) = 'z')" to "false",
+                "MATCH (n:Z) WITH [n, [x IN [1] | n]] AS m RETURN toString(m[0])" to "\"(:Beta:Z:alpha)\"",
+                "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m RETURN toString(m {.b})" to "\"{b: [(:Beta:Z:alpha)]}\"",
+                "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m RETURN toString(m.a)" to "\"(:Beta:Z:alpha)\"",
+                "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m RETURN toString(m['a'])" to "\"(:Beta:Z:alpha)\"",
+                "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m, 'a' AS k RETURN toString([m[k]])" to "\"[(:Beta:Z:alpha)]\"",
+                "MATCH (n:Z) RETURN toString([x IN [n] | [x]])" to "\"[[(:Beta:Z:alpha)]]\"",
+                "MATCH (n:Z)-[r]->(m) RETURN toString([(n)-[r]->(m) | [n, r]])" to "\"[[(:Beta:Z:alpha), [:T]]]\"",
+                "MATCH (n:Z) RETURN toString([(n)-->(m) | {a: m}])" to "\"[{a: (:Y)}]\"",
+                "MATCH (n:Z) RETURN toString([(n)-->(m) | [m]])" to "\"[[(:Y)]]\"",
+            ).forEach { (cypher, want) ->
+                assertEquals(listOf(want), store.rows(cypher), cypher)
+                listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g")).forEach { it.compile(cypher) }
+            }
+        }
         // Oracle works out a reduce()'s step in a function given the row as JSON, where a node is its properties: refused there alone.
         SqliteStore().use { store ->
             store.run(checklistGraph)

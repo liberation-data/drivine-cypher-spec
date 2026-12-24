@@ -12,8 +12,8 @@ import kotlin.test.assertTrue
 
 /**
  * liberation-data/drivine-cypher-spec#931: Neo4j compares, keeps once, groups and orders a node or a relationship by its
- * identity, not its properties. Where a form kept only a node's properties (`coalesce(n, n)`, `[x IN [1] | n]`,
- * `n {.*, s: n}`, `reduce()`), two nodes with equal properties compared as equal and DISTINCT, a grouping and UNION took them as
+ * identity, not its properties. Where a form kept only a node's properties (`coalesce(n, n)`, `n {.*, s: n}`,
+ * `reduce()`), two nodes with equal properties compared as equal and DISTINCT, a grouping and UNION took them as
  * one: each is refused by name on every SQL store. A node or a relationship alone, `head()`, `last()` or an item of a list of
  * them alone, which is the one it takes by its id, or a list or a map that keeps its identity, gives Neo4j 2026.11.0's rows on
  * SQLite, ordered by its id, and a path is counted by its nodes and its relationships. `<`, `<=`, `>` and `>=` order two nodes,
@@ -50,8 +50,8 @@ class IdentityComparedSqliteTest {
 
     private fun rows(table: List<List<String>>): List<Any?> = table.map { row -> row.map { value(json.readTree(it)) }.let { if (it.size == 1) it[0] else it } }
 
-    private fun assertRefused(message: String, vararg statements: String) = statements.forEach { cypher ->
-        compilers.forEach { compiler ->
+    private fun assertRefused(message: String, vararg statements: String, oracleOnly: Boolean = false) = statements.forEach { cypher ->
+        compilers.filter { !oracleOnly || it is OracleCypherCompiler }.forEach { compiler ->
             val failure = runCatching { compiler.compile(cypher) }.exceptionOrNull()
             assertTrue(failure is CompilerException && failure.message == message, "${compiler::class.simpleName}: $cypher: $failure")
         }
@@ -81,7 +81,7 @@ class IdentityComparedSqliteTest {
 
     @Test
     fun `a form that keeps only a node's properties is refused where it is compared, on every store`() {
-        val forms = listOf("coalesce(%s, [%s])", "[x IN [1] | %s]", "%s {.*, s: %s}", "reduce(a = null, x IN [%s] | x)", "coalesce([%s], [%s])")
+        val forms = listOf("coalesce(%s, [%s])", "%s {.*, s: %s}", "reduce(a = null, x IN [%s] | x)", "coalesce([%s], [%s])")
         forms.forEach { form ->
             val (a, b) = form.replace("%s", "n") to form.replace("%s", "m")
             assertRefused(compared, "$pair RETURN $a = $b", "$pair RETURN $a <> $b", "$pair RETURN $a IN [$b]", "MATCH (n:A) WITH n, n AS m RETURN $a = $b", "$pair AND $a = $b RETURN n")
@@ -97,8 +97,8 @@ class IdentityComparedSqliteTest {
             "MATCH ()-[r]->(), ()-[s]->() RETURN coalesce(r, r) = coalesce(s, s)",
         )
         assertRefused(
-            keyed, "MATCH (n:A) UNWIND [[x IN [1] | n]] AS l WITH DISTINCT l RETURN count(*)", "MATCH (n:A) WITH [x IN [1] | n] AS h RETURN DISTINCT h",
-            "MATCH (n:A) RETURN DISTINCT n.name, [x IN [1] | n]", "MATCH (n:A) RETURN DISTINCT collect(coalesce(n, n))",
+            keyed, "MATCH (n:A) UNWIND [reduce(a = [], x IN [1] | a + [n])] AS l WITH DISTINCT l RETURN count(*)", "MATCH (n:A) WITH reduce(a = [], x IN [1] | a + [n]) AS h RETURN DISTINCT h",
+            "MATCH (n:A) RETURN DISTINCT n.name, n {.*, s: n}", "MATCH (n:A) RETURN DISTINCT collect(coalesce(n, n))",
             "MATCH ()-[r]->() RETURN count(DISTINCT coalesce(r, r))",
         )
         // Ordered: any value that holds a node but a list of nodes or relationships alone, though it keeps its identity, as Neo4j orders it by
@@ -346,11 +346,11 @@ class IdentityComparedSqliteTest {
         listOf("$collected RETURN tail(l) = l[1..], reverse(l)[0] = l[1]", "$collected WITH tail(l) AS k, count(*) AS c RETURN c", "$collected RETURN DISTINCT l[1..] AS k")
             .forEach { cypher -> compilers.forEach { compiler -> compiler.compile(cypher) } }
         // A list a form keeps no identity of, tailed or sliced, is refused still.
-        assertRefused(keyed, "MATCH (n:A) WITH tail([x IN [1, 2] | n]) AS k, count(*) AS c RETURN c", "MATCH (n:A) RETURN DISTINCT [x IN [1, 2] | n][1..] AS k",
-            "MATCH (n:A) RETURN count(DISTINCT reverse([x IN [1] | n]))")
-        assertRefused(compared, "$pair RETURN tail([x IN [1, 2] | n]) = tail([x IN [1, 2] | m])")
+        assertRefused(keyed, "MATCH (n:A) WITH tail(reduce(a = [], x IN [1, 2] | a + [n])) AS k, count(*) AS c RETURN c", "MATCH (n:A) RETURN DISTINCT reduce(a = [], x IN [1, 2] | a + [n])[1..] AS k",
+            "MATCH (n:A) RETURN count(DISTINCT reverse(reduce(a = [], x IN [1, 2] | a + [n])))")
+        assertRefused(compared, "$pair RETURN tail(reduce(a = [], x IN [1, 2] | a + [n])) = tail(reduce(a = [], x IN [1, 2] | a + [m]))")
         // Ordered: a list of them alone by their ids, as the whole list is; a list a form keeps no identity of is refused still.
-        assertRefused(ordered, "MATCH (n:A) RETURN 1 ORDER BY tail([x IN [1, 2] | n])", "MATCH (n:A) RETURN min(tail([n, n]))")
+        assertRefused(ordered, "MATCH (n:A) RETURN 1 ORDER BY tail(reduce(a = [], x IN [1, 2] | a + [n]))", "MATCH (n:A) RETURN min(tail([n, n]))")
         SqliteStore().use { store ->
             store.run(graph)
             forms.forEach { form ->
@@ -508,6 +508,112 @@ class IdentityComparedSqliteTest {
                 val got = rows(store.table(cypher))
                 if (expected == null) assertEquals(1, got.size, cypher) else assertEquals(expected.map { if (it is List<*>) it.map { v -> if (v == "ID0") id0 else v } else if (it == "ID0") id0 else it }, got, cypher)
             }
+        }
+    }
+
+    @Test
+    fun `tail(), reverse(), + and a slice of a list of nodes beside values keep each item's identity at its place, and an unwound item of them orders by kind as Neo4j does`() {
+        val collected = "MATCH (n:A) WITH n ORDER BY id(n) WITH collect(n) AS ns"
+        val mixed = "[ns[0], 1, ns[1], null, [2], ns[2]]"
+        SqliteStore().use { store ->
+            // reverse() of a text calls drivine_reverse, which each library registers itself.
+            store.register("drivine_reverse", object : org.sqlite.Function() {
+                override fun xFunc() = result(value_text(0)?.reversed())
+            }, 1)
+            store.run(nodes)
+            store.run("MATCH (a:A) WITH a ORDER BY id(a) LIMIT 1 MATCH (b:A) WHERE id(b) > id(a) CREATE (a)-[:R {w: 1}]->(b)")
+            val equalTo = "[i IN range(0, size(l) - 1) | [j IN range(0, 3) WHERE l[i] = [ns[0], ns[1], ns[2], 1][j]]]"
+            listOf<Pair<String, Any?>>(
+                // Item by item: a node is the node at its place, a number the number, never the node at the next place or of that id.
+                "$collected WITH ns, tail($mixed) AS l RETURN $equalTo" to listOf(listOf(listOf(3L), listOf(1L), emptyList<Any>(), emptyList(), listOf(2L))),
+                "$collected WITH ns, reverse($mixed) AS l RETURN [l[0] = ns[2], l[1] = [2], l[2] IS NULL, l[3] = ns[1], l[4] = 1, l[5] = ns[0], l[5] = ns[1]]" to
+                    listOf(listOf(true, true, true, true, true, true, false)),
+                "$collected WITH ns, tail(tail([ns[0], 1, ns[1], null, ns[2]])) AS l RETURN [l[0] = ns[1], l[2] = ns[2], l[0] = ns[0]]" to listOf(listOf(true, true, false)),
+                "$collected WITH ns, reverse(tail([ns[0], 1, ns[1], 7, ns[2]])) AS l RETURN [l[0] = ns[2], l[1] = 7, l[2] = ns[1], l[3] = 1]" to listOf(listOf(true, true, true, true)),
+                "$collected WITH ns, [1] + ns AS l RETURN [l[0] = 1, l[1] = ns[0], l[3] = ns[2], l[1] = ns[1]]" to listOf(listOf(true, true, true, false)),
+                "$collected WITH ns, ns + ns AS l RETURN [l[3] = ns[0], l[4] = ns[1], l[1] = ns[0]]" to listOf(listOf(true, true, false)),
+                "$collected WITH ns, ([1, ns[1]] + ns)[1..4] AS l RETURN [l[0] = ns[1], l[1] = ns[0], l[2] = ns[1], l[0] = ns[0]]" to listOf(listOf(true, true, true, false)),
+                "$collected WITH ns, reverse([ns[0], 1] + [ns[1]]) AS l RETURN [l[0] = ns[1], l[2] = ns[0], l[0] = ns[0]]" to listOf(listOf(true, true, false)),
+                "$collected WITH ns, [ns[0], [1, ns[1]]] AS l RETURN [tail(l)[0][1] = ns[1], reverse(l)[0][1] = ns[1], reverse(l)[1] = ns[0]]" to listOf(listOf(true, true, true)),
+                // Collected, and taken back by an index.
+                "$collected WITH ns, collect(tail([1, ns[0], ns[1]])) AS c RETURN [c[0][0] = ns[0], c[0][1] = ns[1], c[0][0] = ns[1]]" to listOf(listOf(true, true, false)),
+                "$collected UNWIND tail([ns[0], ns[1], 1]) + reverse([2, ns[2]]) AS x WITH ns, collect(x) AS c RETURN [c[0] = ns[1], c[1] = 1, c[2] = ns[2], c[3] = 2]" to
+                    listOf(listOf(true, true, true, true)),
+                "$collected UNWIND ([1, ns[1]] + [2, ns[0]])[1..] AS x RETURN [x = ns[1], x = ns[0]]" to listOf(listOf(true, false), listOf(false, false), listOf(false, true)),
+                "$collected UNWIND [ns[0], 'a'] + [[ns[1]], []] AS x RETURN count(DISTINCT x)" to listOf(4L),
+                // A row on which the list is a text: reverse() of it is the text reversed, equal to it and kept apart from the list.
+                "$collected WITH ns, CASE WHEN size(ns) > 1 THEN 'ab' ELSE [ns[0]] END AS v RETURN reverse(v) = 'ba'" to listOf(true),
+                "$collected UNWIND [1, 2] AS k WITH ns, CASE WHEN k = 1 THEN 'ab' ELSE [ns[0], 1] END AS v RETURN count(DISTINCT reverse(v)), collect(reverse(v) = 'ba')" to
+                    listOf(listOf(2L, listOf(true, false))),
+                "$collected UNWIND [1, 2] AS k WITH ns, CASE WHEN k = 1 THEN 'ab' ELSE [ns[0], 1] END AS v WITH reverse(v) AS r, count(*) AS c RETURN c" to listOf(1L, 1L),
+                // Unwound of a list of a node, a relationship and values of each kind: Neo4j's order, a map, the nodes by their ids, the
+                // relationship, a list, a temporal value, a text, a truth value, the numbers, NaN, then null; reversed descending.
+                "$collected MATCH ()-[r]->() WITH ns, collect(r)[0] AS r UNWIND [ns[2], 1e300, r, {k: 1}, null, ns[0], 0.0 / 0.0, [1], date('2020-01-01'), 'a', true, -1e300, ns[1]] AS x " +
+                    "RETURN [i IN range(0, 2) WHERE ns[i] = x][0], x = r, toString(x) ORDER BY x" to listOf(
+                    listOf(null, false, "{k: 1}"), listOf(0L, false, "(:A)"), listOf(1L, false, "(:A)"), listOf(2L, false, "(:A)"), listOf(null, true, "[:R]"),
+                    listOf(null, false, "[1]"), listOf(null, false, "2020-01-01"), listOf(null, false, "a"), listOf(null, false, "true"), listOf(null, false, "-1.0E300"),
+                    listOf(null, false, "1.0E300"), listOf(null, false, "NaN"), listOf(null, null, null),
+                ),
+                "$collected UNWIND [ns[2], 1, ns[0], 'a', null, {k: 1}] AS x RETURN [i IN range(0, 2) WHERE ns[i] = x][0], toString(x) ORDER BY x DESC" to listOf(
+                    listOf(null, null), listOf(null, "1"), listOf(null, "a"), listOf(2L, "(:A)"), listOf(0L, "(:A)"), listOf(null, "{k: 1}"),
+                ),
+                // A term after one that ties decides, null among them.
+                "$collected UNWIND [ns[0], 1, null] AS x UNWIND [2, 1] AS y RETURN [toString(x), y] ORDER BY x, y" to
+                    listOf(listOf("(:A)", 1L), listOf("(:A)", 2L), listOf("1", 1L), listOf("1", 2L), listOf(null, 1L), listOf(null, 2L)),
+            ).forEach { (cypher, expected) -> assertEquals(expected, rows(store.table(cypher)), cypher) }
+        }
+        // On Oracle a number among them is ordered by its number keys, as any value of open kind is, where Oracle's JSON orders
+        // one through a NUMBER, in which 1e200 and -1e200 are out of range (drivine-cypher-spec#309).
+        val sql = OracleCypherCompiler("g").compile("MATCH (n:A) UNWIND [n, 1e200, -1e200] AS x RETURN x ORDER BY x").sql
+        assertTrue(sql.substringAfterLast("ORDER BY").contains("RETURNING BINARY_DOUBLE NULL ON ERROR TYPE(STRICT)"), sql)
+    }
+
+    @Test
+    fun `an item of a comprehension over a list that keeps each one's identity keeps its own, and an UNWIND of a + of nodes and values orders them`() {
+        // Two :Start nodes, made first so their ids are the numbers the lists hold beside them, each a path of one and of two hops
+        // through the same relationships: every tail of a path has a twin, the other :Start's.
+        val graph = "CREATE (s1:Start {name: 'x'}), (s2:Start {name: 'x'}), (a:A {name: 'x'}), (b:A {name: 'x'}), (s1)-[:R {w: 1}]->(a), (s2)-[:R {w: 1}]->(a), (a)-[:R {w: 1}]->(b)"
+        val starts = "MATCH (n:Start) WITH n ORDER BY id(n) WITH collect(n) AS ns, collect(id(n)) AS ids"
+        val cases = listOf(
+            "MATCH p = (:Start)-[:R*1..2]->() WITH tail(relationships(p)) AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]])" to listOf(2L),
+            "MATCH p = (:Start)-[:R*1..2]->() WITH relationships(p)[1..] AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]])" to listOf(2L),
+            "MATCH (n:Start) WITH collect(n) AS ns UNWIND ns + [1, 'a'] AS x WITH x ORDER BY x RETURN collect(x IS NULL)" to listOf(listOf(false, false, false, false)),
+            "MATCH (n:Start) WITH collect(n) AS ns, collect(id(n)) AS ids WITH ns[0..1] + ids[0..1] + ns[1..] + ids[1..] AS l UNWIND tail(l) AS x RETURN count(DISTINCT x)" to listOf(3L),
+            "MATCH (n:Start) WITH collect(n) AS ns, collect(id(n)) AS ids WITH reverse(ns + ids) AS l RETURN size([y IN l WHERE y = l[0]])" to listOf(1L),
+            // The item of a comprehension, a quantifier and reduce() over such a list is the node or the number at its place, never the
+            // node of that id, and what a comprehension gathers of them keeps each one's identity.
+            "$starts WITH ns, ids, ns + ids AS l RETURN [size([y IN l WHERE y = ns[0]]), size([y IN l WHERE y = ids[0]]), size([y IN l WHERE y IN ns])]" to listOf(listOf(1L, 1L, 2L)),
+            "$starts RETURN [single(y IN reverse(ns + ids) WHERE y = ns[1]), any(y IN tail(ids + ns) WHERE y = ids[0]), all(y IN ns[1..] + ids[1..] WHERE y <> ns[0])]" to
+                listOf(listOf(true, false, true)),
+            "$starts WITH ns, ids, [y IN ns + ids | y] AS m RETURN [m = ns + ids, m[2] = ids[0], m[0] = ns[0], m[0] = ns[1], [y IN m WHERE y <> ids[0]] = [ns[0], ns[1], ids[1]]]" to
+                listOf(listOf(true, true, true, false, true)),
+            "$starts UNWIND [[y IN ns + ids | y], [y IN ids + ns | y]] AS m RETURN count(DISTINCT m)" to listOf(2L),
+            // A comprehension that gathers a node, of any list, gathers it by its identity: two of equal properties stay apart.
+            "MATCH (n:Start), (m:Start) WHERE id(n) < id(m) RETURN [[x IN [1] | n] = [x IN [1] | m], [x IN [1, 2] | n][1..] = [n], tail([x IN [1, 2] | n]) = tail([x IN [1, 2] | m])]" to
+                listOf(listOf(false, true, false)),
+            "MATCH (n:Start) WITH [x IN [1] | n] AS h RETURN count(DISTINCT h)" to listOf(2L),
+            "MATCH (n:Start) UNWIND [[x IN [1] | n]] AS l WITH DISTINCT l RETURN count(*)" to listOf(2L),
+        )
+        cases.forEach { (cypher, _) -> compilers.forEach { compiler -> compiler.compile(cypher) } }
+        // reduce()'s step: its item is the node or the number at its place too. Oracle works the step out in a function given the row
+        // as JSON, where a node the row holds is its properties, so a step that compares one is refused there by name, as before.
+        val reduced = "$starts RETURN [reduce(c = 0, y IN ns + ids | c + CASE WHEN y = ns[0] THEN 10 WHEN y = ids[0] THEN 1 ELSE 0 END), " +
+            "reduce(c = 0, y IN reverse(ids + ns) | c + CASE WHEN y = ns[1] THEN 10 WHEN y = ids[1] THEN 1 ELSE 0 END), reduce(c = 0, y IN tail(ns + ids) | c + CASE WHEN y = ns[0] THEN 1 ELSE 0 END)]"
+        PostgresCypherCompiler("g").compile(reduced)
+        assertRefused(compared, reduced, oracleOnly = true)
+        // A step that reads no node of the row compiles on every store: a number that is a node's id is the number, not the node.
+        val ownList = "$starts RETURN [reduce(c = 0, y IN ns + ids | c + CASE WHEN y = 1 THEN 1 ELSE 0 END), reduce(c = 0, y IN reverse(ids + ns) | c * 10 + CASE WHEN y = 2 THEN 1 ELSE 0 END)]"
+        compilers.forEach { compiler -> compiler.compile(ownList) }
+        SqliteStore().use { store ->
+            // reverse() of a text calls drivine_reverse, which each library registers itself.
+            store.register("drivine_reverse", object : org.sqlite.Function() {
+                override fun xFunc() = result(value_text(0)?.reversed())
+            }, 1)
+            store.run(graph)
+            assertEquals(listOf(1L, 2L), rows(store.table("MATCH (n:Start) RETURN id(n) ORDER BY id(n)")))
+            cases.forEach { (cypher, expected) -> assertEquals(expected, rows(store.table(cypher)), cypher) }
+            assertEquals(listOf(listOf(11L, 11L, 0L)), rows(store.table(reduced)), reduced)
+            assertEquals(listOf(listOf(1L, 10L)), rows(store.table(ownList)), ownList)
         }
     }
 }
