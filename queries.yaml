@@ -10544,7 +10544,8 @@ cases:
         cypher: "MATCH (p:Person) WITH p ORDER BY p.born RETURN toString(collect(DISTINCT p.born))"
         rows: ["[1961, 1964, 1967]"]
       - only: [neo4j, sql]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString(keys(p))"
+        note: "keys() of a node lists its properties in the order Neo4j keeps them, which follows the order the store first met each property's name, not the order the CREATE wrote them, so it differs between two stores of the same graph (liberation-data/drivine-cypher-spec#944): the keys are ordered before collect()."
+        cypher: "MATCH (p:Person {name: 'Keanu'}) UNWIND keys(p) AS k WITH k ORDER BY k RETURN toString(collect(k))"
         rows: ["[born, name]"]
       - only: [neo4j, sql]
         cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString(labels(p))"
@@ -10588,11 +10589,12 @@ cases:
         cypher: "MATCH (p:Person) WITH p ORDER BY p.name RETURN toString(collect([p.born, 'x']))"
         rows: ["[[1967, x], [null, x], [1964, x], [1961, x]]"]
       - only: [neo4j, sql]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([keys(p), keys(p)])"
-        rows: ["[[born, name], [born, name]]"]
+        note: "keys() of a node of one property, Hugo, whose list has one order however the store met its properties' names (liberation-data/drivine-cypher-spec#944)."
+        cypher: "MATCH (p:Person {name: 'Hugo'}) RETURN toString([keys(p), keys(p)])"
+        rows: ["[[name], [name]]"]
       - only: [neo4j, sql]
-        cypher: "MATCH (p:Person {name: 'Keanu'}) WITH keys(p) AS k RETURN toString(k)"
-        rows: ["[born, name]"]
+        cypher: "MATCH (p:Person {name: 'Hugo'}) WITH keys(p) AS k RETURN toString(k)"
+        rows: ["[name]"]
       - only: [neo4j, sql]
         cypher: "MATCH (p:Person {name: 'Keanu'}) RETURN toString([CASE WHEN p.born > 1960 THEN 'a' ELSE 'b' END, 'c'])"
         rows: ["[a, c]"]
