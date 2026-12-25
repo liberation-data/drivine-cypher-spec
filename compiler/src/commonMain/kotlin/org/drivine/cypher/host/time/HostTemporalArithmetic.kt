@@ -233,7 +233,7 @@ internal object HostTemporalArithmetic {
 
     /** The offset the zoned text [text] ends with, as `Temporals.offset` gives it. */
     private fun offset(text: String): String {
-        val written = Temporal.OFFSET_REGEX.find(text)?.value ?: "Z"
+        val written = Temporal.OFFSET_REGEX.find(Temporal.ZONE_REGEX.replace(text, ""))?.value ?: "Z"
         return written.replace(Temporal.ZERO_OFFSET, "Z").replace(Temporal.OFFSET_WITHOUT_COLON, "$1:$2")
     }
 

@@ -469,6 +469,12 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     open fun zonedMoved(moment: String, duration: String, sign: Int): String? = null
 
     /**
+     * Whether the store holds a moment in a time zone by name (#255): its tag's `z`, read with its text, and a moment's text
+     * with the zone after its offset. Where it doesn't, every statement compiles as it did before zones, byte for byte.
+     */
+    open val zonesHeld: Boolean = false
+
+    /**
      * The canonical text of the moment the SQL text [text] writes in a time zone by name, `…[Europe/Stockholm]`, its wall clock
      * resolved there as a literal's is, or at the offset [hint], a SQL text, where the zone has it then (#255). Null on a store
      * that holds no moment in a zone by name yet.

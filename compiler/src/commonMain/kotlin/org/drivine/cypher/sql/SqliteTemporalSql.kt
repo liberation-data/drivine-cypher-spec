@@ -49,8 +49,21 @@ class SqliteTemporalSql(shared: (List<String>, (List<String>) -> String) -> Stri
      * each library's own regular expressions, and Java's `$` matches before a line break that ends the text too, where
      * JavaScript's does not. The spec's `host.yaml` pins what each library reads a pattern compiled SQL gives it as.
      */
-    override fun regex(pattern: String) =
-        if (pattern.endsWith("$") && pattern.dropLast(1).takeLastWhile { it == '\\' }.length % 2 == 0) pattern.dropLast(1) + "\\z" else pattern
+    /**
+     * [pattern] as SQLite's regular expressions read it, ending at `\z`. SQLite holds a moment in a time zone by name (#255), so a
+     * moment's text and its offset are read with the zone after the offset, where there is one.
+     */
+    override fun regex(pattern: String): String {
+        val zoned = when (pattern) {
+            Temporal.OFFSET -> Temporal.ZONED_OFFSET
+            Temporal.DATE_TIME.pattern -> Temporal.ZONED_DATE_TIME
+            else -> pattern
+        }
+        return if (zoned.endsWith("$") && zoned.dropLast(1).takeLastWhile { it == '\\' }.length % 2 == 0) zoned.dropLast(1) + "\\z" else zoned
+    }
+
+    /** SQLite holds a moment in a time zone by name (#255). */
+    override val zonesHeld = true
 
     override fun group(text: String, pattern: String, group: Int) = "${SqliteFunctions.REGEX_GROUP}($text, $pattern, $group)"
 

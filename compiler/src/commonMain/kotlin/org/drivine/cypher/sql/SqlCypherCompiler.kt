@@ -1334,7 +1334,7 @@ abstract class SqlCypherCompiler(
      * The tag [tag] with the time zone by name [zone], a SQL text, as its `z`, after its other keys: [tag] as it is where
      * [zone] is null, so a moment in no zone is tagged as it always was (#255).
      */
-    protected abstract fun withZone(tag: String, zone: String): String
+    protected open fun withZone(tag: String, zone: String): String = tag
 
 
     /** A SQL text as a literal, of the store's type of text. */
@@ -1351,7 +1351,7 @@ abstract class SqlCypherCompiler(
                 listOf(ValueLayout.KIND to literalJson(ValueLayout.word(kind)), ValueLayout.TEXT to scalar(v)) +
                     listOfNotNull(temporals.sortKey(t, kind)?.let { ValueLayout.KEY to scalar(it) }),
             )
-            val tag = if (kind == Temporal.DATE_TIME) withZone(entries(temporals.unzoned(t)), temporals.zoneOf(t)) else entries(t)
+            val tag = if (kind == Temporal.DATE_TIME && temporalSql.zonesHeld) withZone(entries(temporals.unzoned(t)), temporals.zoneOf(t)) else entries(t)
             "CASE WHEN $t IS NOT NULL THEN $tag END"
         }
         val inflight = shared(text) { (t) ->
@@ -1392,6 +1392,10 @@ abstract class SqlCypherCompiler(
      * statement runs: as [tagged], of a kind the statement doesn't know. Null where [text] is.
      */
     protected fun taggedOf(kind: String, text: String): String = shared(kind, text) { (k, t) ->
+        if (!temporalSql.zonesHeld) {
+            val entries = listOf(ValueLayout.KIND to scalar(k), ValueLayout.TEXT to scalar(t), ValueLayout.KEY to scalar(temporals.sortKeyOf(t, k)))
+            return@shared "CASE WHEN $t IS NOT NULL THEN ${tagObject(entries)} END"
+        }
         // A moment in a time zone by name holds its text without it, and the zone as its `z` (#255).
         val datetime = "$k = '${Temporal.DATE_TIME.function}'"
         val v = "CASE WHEN $datetime THEN ${temporals.unzoned(t)} ELSE $t END"
@@ -10676,7 +10680,7 @@ abstract class SqlCypherCompiler(
                 }
                 if (kind == Temporal.DURATION && Temporals.pastLongLength(canonical)) throw CompilerException(Temporals.pastRange("'${written.value}'"))
                 // A moment in a zone by name, on a store that holds none yet (#255).
-                Temporal.ZONE_REGEX.find(canonical)?.let { if (temporalSql.zonedAt("''") == null) unsupported("The time zone '${it.groupValues[1]}'") }
+                Temporal.ZONE_REGEX.find(canonical)?.let { if (!temporalSql.zonesHeld) unsupported("The time zone '${it.groupValues[1]}'") }
                 return taggedLiteral(kind, canonical)
             }
             if (written is Expression.MapLiteral) {
@@ -11176,7 +11180,7 @@ abstract class SqlCypherCompiler(
                 // A zone by name, as Neo4j reads one, on a store that holds a moment in one: `[` and its id, which the temporal
                 // functions read a zone by name by (#255).
                 org.drivine.cypher.time.CommonZones.id(zone)?.let { region ->
-                    if (temporalSql.zonedAt("''") != null) return "[$region]"
+                    if (temporalSql.zonesHeld) return "[$region]"
                     unsupported("The time zone '$zone'")
                 }
                 if (CommonTime.isRegion(zone)) unsupported("The time zone '$zone'")

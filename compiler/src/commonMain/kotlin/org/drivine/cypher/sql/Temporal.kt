@@ -13,7 +13,7 @@ enum class Temporal(val pattern: String, val zoned: Boolean = false) {
     LOCAL_TIME("^[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]+)?)?$"),
     TIME("^[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]+)?)?(Z|[+-][0-9]{2}:?[0-9]{2})$", zoned = true),
     LOCAL_DATE_TIME("^-?[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]+)?)?$"),
-    DATE_TIME("^-?[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]+)?)?(Z|[+-][0-9]{2}:?[0-9]{2})(\\[[A-Za-z0-9_/+-]+\\])?$", zoned = true),
+    DATE_TIME("^-?[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]+)?)?(Z|[+-][0-9]{2}:?[0-9]{2})$", zoned = true),
 
     /** `P1Y2M3W4DT5H6M7.5S`, each part optional and signed, or the whole negated: its parts are read by [DURATION_PARTS]. */
     DURATION("^(-?)P((-?[0-9.]+)Y)?((-?[0-9.]+)M)?((-?[0-9.]+)W)?((-?[0-9.]+)D)?(T((-?[0-9.]+)H)?((-?[0-9.]+)M)?((-?[0-9.]+)S)?)?$");
@@ -65,11 +65,17 @@ enum class Temporal(val pattern: String, val zoned: Boolean = false) {
             "days" to (DURATION_DAYS to 9), "hours" to (DURATION_TIME to 2), "minutes" to (DURATION_TIME to 4), "seconds" to (DURATION_TIME to 6),
         )
 
+        /** The offset a zoned text ends with. */
+        const val OFFSET = "(Z|[+-][0-9]{2}:?[0-9]{2})$"
+
         /**
-         * The offset a zoned text ends with, its group 1, and after it, a moment's, the time zone by name it is in, where it is in
-         * one: `[Europe/Stockholm]`, its group 2 (liberation-data/drivine-cypher-spec#255).
+         * [OFFSET] on a store that holds a moment in a time zone by name: the offset, its group 1, and after it the zone a moment
+         * is in, where it is in one, `[Europe/Stockholm]`, its group 2 (liberation-data/drivine-cypher-spec#255).
          */
-        const val OFFSET = "(Z|[+-][0-9]{2}:?[0-9]{2})(\\[[A-Za-z0-9_/+-]+\\])?$"
+        const val ZONED_OFFSET = "(Z|[+-][0-9]{2}:?[0-9]{2})(\\[[A-Za-z0-9_/+-]+\\])?$"
+
+        /** [DATE_TIME]'s pattern on a store that holds a moment in a time zone by name: with the zone after its offset, where it has one (#255). */
+        val ZONED_DATE_TIME: String = DATE_TIME.pattern.removeSuffix("$") + "(\\[[A-Za-z0-9_/+-]+\\])?$"
 
         /** The time zone by name a moment's canonical text ends with, `[Europe/Stockholm]`: its id, group 1. */
         val ZONE_REGEX = Regex("\\[([A-Za-z0-9_/+-]+)\\]$")

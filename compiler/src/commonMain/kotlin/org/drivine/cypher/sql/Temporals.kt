@@ -179,7 +179,7 @@ class Temporals(
     fun sortKey(text: String, kind: Temporal): String? = when {
         kind == Temporal.DURATION -> null
         // A moment in a time zone by name: the key of its text at its offset, then the zone's id, as [key] works it out (#255).
-        kind == Temporal.DATE_TIME -> shared(listOf(text)) { (t) ->
+        kind == Temporal.DATE_TIME && sql.zonesHeld -> shared(listOf(text)) { (t) ->
             "${offsetKey(unzoned(t), kind)} || COALESCE(' ' || ${zoneOf(t)}, '')"
         }
         else -> offsetKey(text, kind)
@@ -574,11 +574,11 @@ class Temporals(
                 val open = own != null && time.kinds.any { !it.zoned }
                 // A zone by name given, `'[Europe/Stockholm]'`, its id, and the zone by name of the moment that gives the time (#255).
                 val region = timezone?.takeIf { it.startsWith("'[") }?.let { "'" + it.removePrefix("'[").removeSuffix("]'") + "'" }
-                val ownZone = time?.takeIf { kind == Temporal.DATE_TIME && Temporal.DATE_TIME in it.kinds }?.let { zoneOf(text(it)) }
+                val ownZone = time?.takeIf { sql.zonesHeld && kind == Temporal.DATE_TIME && Temporal.DATE_TIME in it.kinds }?.let { zoneOf(text(it)) }
                 val made = when {
                     !kind.zoned -> overFields(day, clock, fields, null, kind, pastOf)
                     // A moment of a moment in a zone by name keeps the zone, its wall clock resolved there again.
-                    timezone == null && ownZone != null && sql.zonedAt("''") != null -> shared(listOf(ownZone)) { (z) ->
+                    timezone == null && ownZone != null && sql.zonesHeld -> shared(listOf(ownZone)) { (z) ->
                         val offsetMade = overFields(day, clock, fields, own?.let { if (open) "COALESCE($it, 'Z')" else it }, kind, pastOf)
                         "CASE WHEN $z IS NULL THEN $offsetMade ELSE ${sql.zonedAt("${overFields(day, clock, fields, null, Temporal.LOCAL_DATE_TIME, pastOf)} || '[' || $z || ']'")} END"
                     }
@@ -792,7 +792,7 @@ class Temporals(
         val minutes = "CASE WHEN $o = 'Z' THEN 0 ELSE $sign * (${sql.number("SUBSTR($o, 2, 2)")} * 60 + ${sql.number("SUBSTR(REPLACE($o, ':', ''), 4, 2)")}) END"
         when (name) {
             // A moment in a time zone by name gives the zone's id; any other, its offset (#255).
-            "timezone" -> "COALESCE(${zoneOf(text)}, $o)"
+            "timezone" -> if (sql.zonesHeld) "COALESCE(${zoneOf(text)}, $o)" else o
             "offset" -> o
             "offsetMinutes" -> minutes
             else -> "($minutes) * 60"
@@ -956,7 +956,7 @@ class Temporals(
         if (overrides == null || (overrides.fields.isEmpty() && overrides.timezone == null)) {
             // A moment in a zone by name is truncated on its wall clock and resolved in its zone again, at its offset where the
             // zone has it then, as Neo4j truncates one (#255).
-            if (from == Temporal.DATE_TIME && to == Temporal.DATE_TIME && sql.zonedAt("''") != null) return shared(listOf(text)) { (whole) ->
+            if (from == Temporal.DATE_TIME && to == Temporal.DATE_TIME && sql.zonesHeld) return shared(listOf(text)) { (whole) ->
                 val zoned = shared(listOf(toMicros(whole))) { (t) ->
                     sql.zonedAt("${format(sql.truncate(unit, sql.local(t, from))!!, Temporal.LOCAL_DATE_TIME)} || '[' || ${zoneOf(whole)} || ']'", offset(whole))!!
                 }

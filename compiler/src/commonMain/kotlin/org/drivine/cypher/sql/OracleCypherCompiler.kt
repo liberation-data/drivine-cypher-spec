@@ -1866,9 +1866,7 @@ class OracleCypherCompiler(
      */
     override fun tagKind(json: String) = shared(json) { (x) -> "CASE WHEN JSON_VALUE($x, '\$.type()') = 'object' THEN JSON_VALUE($x, '\$.\"\$t\"') END" }
 
-    override fun tagText(json: String) = "(JSON_VALUE($json, '\$.v') || CASE WHEN JSON_VALUE($json, '\$.z') IS NOT NULL THEN '[' || JSON_VALUE($json, '\$.z') || ']' END)"
-
-    override fun withZone(tag: String, zone: String) = shared(tag, zone) { (t, z) -> "CASE WHEN $z IS NULL THEN $t ELSE JSON_MERGEPATCH($t, JSON_OBJECT('z' VALUE $z)) END" }
+    override fun tagText(json: String) = "JSON_VALUE($json, '\$.v')"
 
     override fun tagKey(json: String) = "JSON_VALUE($json, '\$.s')"
 
