@@ -1976,6 +1976,20 @@ cases:
       - function: "drivine_similarity"
         args: [{"$blob": "010000803f"}, null, "COSINE"]
         result: null
+      - note: "A BLOB that is no packed embedding is no vector: empty, of another form's byte, or of a length past its form byte that is no whole number of 32-bit floats."
+        function: "drivine_similarity"
+        args: [{"$blob": ""}, {"$blob": "010000803f"}, "COSINE"]
+        result: null
+      - function: "drivine_similarity"
+        args: ["[1.0]", {"$blob": "020000803f"}, "EUCLIDEAN"]
+        result: null
+      - function: "drivine_similarity"
+        args: [{"$blob": "010000803f00"}, "[1.0]", "EUCLIDEAN"]
+        result: null
+      - note: "A similarity of another name fails the statement, naming it."
+        function: "drivine_similarity"
+        args: ["[1.0]", "[1.0]", "DOT"]
+        error: "drivine_similarity takes COSINE or EUCLIDEAN, not DOT."
 
   - name: "drivine_host_version"
     description: "drivine_host_version() is the version of the drivine_ functions' contract, the forms of their arguments and results this file pins, as the compiler's SqliteFunctions.HOST_VERSION is. A library checks it once on each connection it registers the functions on, and fails where it is not the compiler's, or the function is missing: then the functions are not those the compiled SQL calls. No compiled statement calls it, so its case pairs no store case."

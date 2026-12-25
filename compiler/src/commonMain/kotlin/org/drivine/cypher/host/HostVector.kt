@@ -59,9 +59,12 @@ internal object HostVector {
         if (score == null) result.nullValue() else result.double(score)
     }
 
-    /** The argument [i] as values: a packed embedding's, or a JSON array of numbers'; null where it is neither. */
+    /**
+     * The argument [i] as values: a packed embedding's, or a JSON array of numbers'; null where it is neither. An empty BLOB
+     * is none, which xerial hands over as null and the native extension as no bytes.
+     */
     private fun vector(args: HostArgs, i: Int): DoubleArray? = when (args.type(i)) {
-        SqlType.BLOB -> unpacked(args.blob(i)!!)
+        SqlType.BLOB -> unpacked(args.blob(i) ?: ByteArray(0))
         SqlType.TEXT -> numbers(args.text(i)!!)
         else -> null
     }

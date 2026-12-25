@@ -10011,7 +10011,7 @@ forms:
     items:
       - {spec: {"kind": "FULLTEXT_INDEX", "label": "Doc", "properties": ["title", "body"]}, form: "current"}
   - name: "SQLite: a full-text index made before its FTS5 side table"
-    description: "A full-text index an earlier version made, in form 2: a record alone, no side table. It is stale, kept and searched by reading every node of its label until it is made again, in form 3, the form SQLite makes a full-text index in since its FTS5 side table (#834); every other item on SQLite, and on Postgres and Oracle, is still made in form 2."
+    description: "A full-text index an earlier version made, in form 2: a record alone, no side table. It is stale, kept and searched by reading every node of its label until it is made again, in form 3, the form SQLite makes a full-text index in since its FTS5 side table (#834); a vector index on SQLite is made in form 3 too, its side table of packed embeddings, and one of form 2 is built in place at the next ensure (its case's `inPlace`); every other item on SQLite, and on Postgres and Oracle, is still made in form 2."
     store: "sqlite"
     listing: "indexes.FULLTEXT_INDEX"
     rows:

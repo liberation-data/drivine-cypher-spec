@@ -84,6 +84,16 @@ class VectorSideTableTest {
     }
 
     @Test
+    fun `on xerial, as a library registers them, a BLOB that is no packed embedding is no vector, an empty one too`() = SqliteStore().use { store ->
+        // xerial hands an empty BLOB over as null, where the native extension hands over no bytes: each is no vector.
+        for (blob in listOf("x''", "x'00'", "x'020000803f'", "x'010000803f00'")) {
+            assertEquals(listOf(listOf<Any?>(null)), store.select("SELECT drivine_similarity($blob, x'010000803f', 'COSINE')"), blob)
+            assertEquals(listOf(listOf<Any?>(null)), store.select("SELECT drivine_similarity('[1.0]', $blob, 'EUCLIDEAN')"), blob)
+        }
+        assertEquals(listOf(listOf<Any?>(1.0)), store.select("SELECT drivine_similarity(x'010000803f', '[2.0]', 'COSINE')"))
+    }
+
+    @Test
     fun `a record of form 2 built in place keeps its name and its aliases`() = SqliteStore().use { store ->
         store.sql(
             "INSERT INTO ${ddl.catalog} (kind, label, properties, name, object_name, details) VALUES ('VECTOR_INDEX', 'Doc', '[\"e\"]', 'doc_e', NULL, " +
