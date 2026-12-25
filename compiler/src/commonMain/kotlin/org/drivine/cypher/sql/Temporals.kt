@@ -404,8 +404,8 @@ class Temporals(
         // offset now, which isn't worked out yet.
         if (zone.startsWith("'[")) {
             if (kind != Temporal.DATE_TIME) throw unsupportedZone(zone)
-            val at = sql.zonedAt("$date || 'T' || $time || $zone") ?: throw unsupportedZone(zone)
-            return inYearOf?.let { throw unsupportedZone(zone) } ?: at
+            val local = "$date || 'T' || $time"
+            return sql.zonedAt("${inYearOf?.let { sql.sameYear(it, local) } ?: local} || $zone") ?: throw unsupportedZone(zone)
         }
         val text = when (kind) {
             Temporal.DATE -> date
@@ -954,12 +954,15 @@ class Temporals(
     fun truncate(unit: String, text: String, from: Temporal, to: Temporal, overrides: Overrides? = null): String? {
         if (sql.truncate(unit, "NULL") == null) return null
         if (overrides == null || (overrides.fields.isEmpty() && overrides.timezone == null)) {
-            // A truncation of a year from 1000 on is of one too, so is written as such.
-            return written(shared(listOf(toMicros(text))) { (t) ->
-                sql.truncate(unit, sql.local(t, from))!!.let { cut ->
-                    if (sql.truncatesAd(unit)) sql.asAd(t, listOf(cut)) { format(cut, to, offset(t, from, to)) } else format(cut, to, offset(t, from, to))
+            // A moment in a zone by name is truncated on its wall clock and resolved in its zone again, at its offset where the
+            // zone has it then, as Neo4j truncates one (#255).
+            if (from == Temporal.DATE_TIME && to == Temporal.DATE_TIME && sql.zonedAt("''") != null) return shared(listOf(text)) { (whole) ->
+                val zoned = shared(listOf(toMicros(whole))) { (t) ->
+                    sql.zonedAt("${format(sql.truncate(unit, sql.local(t, from))!!, Temporal.LOCAL_DATE_TIME)} || '[' || ${zoneOf(whole)} || ']'", offset(whole))!!
                 }
-            })
+                "CASE WHEN ${zoneOf(whole)} IS NOT NULL THEN $zoned ELSE ${truncatedAsIs(unit, unzoned(whole), from, to)} END"
+            }
+            return truncatedAsIs(unit, text, from, to)
         }
         // A `nanosecond` given may write one past the microsecond, so the value is not [written], as [of]'s is not.
         val mark: (String) -> String = if ("nanosecond" in overrides.fields) { made -> made } else ::written
@@ -967,6 +970,15 @@ class Temporals(
             shared(listOf(sql.truncate(unit, sql.local(t, from))!!)) { (cut) -> overridden(cut, unit, to, overrides, overrides.timezone ?: offset(t, from, to)) }
         })
     }
+
+    /** [truncate] with nothing laid over, of a value in no zone by name. */
+    private fun truncatedAsIs(unit: String, text: String, from: Temporal, to: Temporal): String =
+        // A truncation of a year from 1000 on is of one too, so is written as such.
+        written(shared(listOf(toMicros(text))) { (t) ->
+            sql.truncate(unit, sql.local(t, from))!!.let { cut ->
+                if (sql.truncatesAd(unit)) sql.asAd(t, listOf(cut)) { format(cut, to, offset(t, from, to)) } else format(cut, to, offset(t, from, to))
+            }
+        })
 
     /**
      * The text of [kind] of the timestamp [cut], cut short to [unit], with the fields [overrides] gives in place of its own,

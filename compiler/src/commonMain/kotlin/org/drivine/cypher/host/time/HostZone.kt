@@ -23,9 +23,10 @@ import org.drivine.cypher.time.CommonZones
  *   of one the zone skips, the wall clock read at the offset before the change, so that its wall clock comes out moved
  *   forward by the gap. A `preferred` the wall clock can't have is passed over, as a moment moved by a day keeps its offset
  *   only where it can.
- * - `at(text)`: the canonical text of the moment [text] writes in a zone by name, `…[Europe/Stockholm]`, with or without its
+ * - `at(text, hint)`: the canonical text of the moment [text] writes in a zone by name, `…[Europe/Stockholm]`, with or without its
  *   offset, as a literal's is worked out ([org.drivine.cypher.sql.Temporals.canonical]): its wall clock resolved in the zone as
- *   `utc` resolves it, and an offset it writes checked as `check` checks it.
+ *   `utc` resolves it, and an offset it writes checked as `check` checks it. With `hint`, an offset's text, the wall clock is at
+ *   it where the zone has it then, as a moment truncated or laid over keeps its offset where it can.
  * - `in(text, zone)`: the canonical text of the moment [text], a moment's text with its offset and maybe a zone, at the same
  *   instant in the zone [zone], as Neo4j moves a moment into another zone (`datetime({datetime: x, timezone: 'Europe/Stockholm'})`).
  * - `between(from, to, unit)`: the duration between the moments [from], in a zone by name, and [to], as Neo4j counts it,
@@ -42,7 +43,7 @@ internal object HostZone {
 
     fun zone(args: HostArgs, count: Int, result: HostResult) {
         val operation = if (count > 0) args.text(0) else null
-        val required = when (operation) { "utc", "between" -> 3; else -> count }
+        val required = when (operation) { "utc", "between" -> 3; "at" -> 2; else -> count }
         if ((1 until minOf(count, required)).any { args.isNull(it) }) return result.nullValue()
         fun arg(i: Int): String {
             if (i >= count) throw IllegalArgumentException("${SqliteFunctions.ZONE}('$operation', …) takes $i arguments after the operation, not ${count - 1}.")
@@ -66,8 +67,21 @@ internal object HostZone {
                 val preferred = if (count > 3 && !args.isNull(3)) seconds(args, 3) else null
                 result.text(SqliteTimestamps.write(JavaTime.plus(local, -utcOffset(rules, seconds(local), preferred).toLong(), 0)))
             }
-            "at" -> result.text(org.drivine.cypher.sql.Temporals.canonical(arg(1), org.drivine.cypher.sql.Temporal.DATE_TIME)
-                ?: throw IllegalArgumentException("'${arg(1)}' is no moment in a time zone."))
+            "at" -> {
+                // With a preferred offset, `hint`: the wall clock at it where the zone has it then, as `ZonedDateTime.ofLocal` keeps one.
+                val hint = if (count > 2 && !args.isNull(2)) arg(2) else null
+                val text = arg(1)
+                val hinted = hint?.let { offset ->
+                    val zone = text.substring(text.lastIndexOf('['))
+                    try {
+                        org.drivine.cypher.sql.Temporals.canonical(text.substringBeforeLast('[') + offset + zone, org.drivine.cypher.sql.Temporal.DATE_TIME)
+                    } catch (e: org.drivine.cypher.time.CommonTime.TemporalException) {
+                        null
+                    }
+                }
+                result.text(hinted ?: org.drivine.cypher.sql.Temporals.canonical(text, org.drivine.cypher.sql.Temporal.DATE_TIME)
+                    ?: throw IllegalArgumentException("'$text' is no moment in a time zone."))
+            }
             "in" -> {
                 val rules = rules(2)
                 val utc = HostTemporal.utcOf(arg(1))

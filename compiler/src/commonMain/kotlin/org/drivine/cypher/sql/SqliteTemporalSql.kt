@@ -101,7 +101,7 @@ class SqliteTemporalSql(shared: (List<String>, (List<String>) -> String) -> Stri
     override fun durationOfFields(fields: Map<String, String>): String =
         if (fields.isEmpty()) "'PT0S'" else temporal("duration", *fields.flatMap { (name, value) -> listOf("'$name'", value) }.toTypedArray())
 
-    override fun zonedAt(text: String) = "${SqliteFunctions.ZONE}('at', $text)"
+    override fun zonedAt(text: String, hint: String?) = "${SqliteFunctions.ZONE}('at', $text${hint?.let { ", $it" } ?: ""})"
 
     override fun zonedIn(text: String, zone: String) = "${SqliteFunctions.ZONE}('in', $text, $zone)"
 

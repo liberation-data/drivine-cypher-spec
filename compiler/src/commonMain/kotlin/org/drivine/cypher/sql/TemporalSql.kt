@@ -470,9 +470,10 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
 
     /**
      * The canonical text of the moment the SQL text [text] writes in a time zone by name, `…[Europe/Stockholm]`, its wall clock
-     * resolved there as a literal's is (#255). Null on a store that holds no moment in a zone by name yet.
+     * resolved there as a literal's is, or at the offset [hint], a SQL text, where the zone has it then (#255). Null on a store
+     * that holds no moment in a zone by name yet.
      */
-    open fun zonedAt(text: String): String? = null
+    open fun zonedAt(text: String, hint: String? = null): String? = null
 
     /** The canonical text of the moment [text] at the same instant in the time zone by name [zone], a SQL text (#255): null as [zonedAt]. */
     open fun zonedIn(text: String, zone: String): String? = null
