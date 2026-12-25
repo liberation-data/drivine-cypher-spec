@@ -2,6 +2,7 @@ package org.drivine.cypher
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.drivine.cypher.api.GraphOptions
+import org.drivine.cypher.api.Refusal
 import org.drivine.cypher.api.SearchStore
 import org.drivine.cypher.api.VectorIndex
 import org.drivine.cypher.api.VectorPlan
@@ -137,5 +138,69 @@ class VectorSideSearchTest {
             assertEquals(twoPlan(null).sql, through.sql)
             assertEquals(listOf(21L, 22L), search(store, through, listOf(1.0, 2.0)).map { it.first })
         }
+    }
+
+    @Test
+    fun `a partition's search reads the partition label's side table, and its catch-up packs that label's nodes`() {
+        SqliteStore().use { store ->
+            (1L..60L).forEach { insert(store, it, if (it % 2 == 0L) "[\"Doc\",\"TenantA\"]" else "[\"Doc\",\"TenantB\"]", embedding()) }
+            SqliteDdl("g").createIndex(VectorIndexSpec("TenantA", "embedding", dimensions, SimilarityFunction.COSINE), null)
+                .forEach { store.sql((it as DdlStatement.Text).statement) }
+            val tenant = SqliteDdl("g").vectors("TenantA", "embedding")
+            fun partitioned(table: String?) = VectorSearch.plan(
+                SearchStore.SQLITE, GraphOptions("g"),
+                VectorRequest(listOf("Doc"), "embedding", SimilarityFunction.COSINE, topK = 8, size = dimensions, partitionLabel = "TenantA",
+                    index = VectorIndex(dimensions = dimensions, table = table)),
+            ) as VectorPlan
+            val vector = embedding()
+            val byJson = search(store, partitioned(null), vector)
+            assertTrue(byJson.all { it.first % 2 == 0L }, "$byJson")
+            val indexed = partitioned(tenant)
+            assertAlike(byJson, search(store, indexed, vector), "a partition, every node queued")
+            indexed.catchUp.forEach { store.sql(it) }
+            assertEquals(listOf(listOf("30")), store.sql("SELECT count(*) FROM $tenant"))
+            assertAlike(byJson, search(store, indexed, vector), "a partition, caught up")
+        }
+    }
+
+    @Test
+    fun `a property whose name begins with a dollar is packed and searched at the key it is held under`() {
+        SqliteStore().use { store ->
+            // Store layout 2 holds `$e` under `$$e` (ValueLayout.escape).
+            (1L..40L).forEach { nid ->
+                store.execute("""INSERT INTO g_node (nid, labels, props) VALUES ($nid, '["Doc"]', '${json.writeValueAsString(mapOf("\$\$" + "e" to embedding()))}')""")
+            }
+            SqliteDdl("g").createIndex(VectorIndexSpec("Doc", "\$e", dimensions, SimilarityFunction.EUCLIDEAN), null)
+                .forEach { store.sql((it as DdlStatement.Text).statement) }
+            val dollar = SqliteDdl("g").vectors("Doc", "\$e")
+            fun dollarPlan(table: String?) = VectorSearch.plan(
+                SearchStore.SQLITE, GraphOptions("g"),
+                VectorRequest(listOf("Doc"), "\$e", SimilarityFunction.EUCLIDEAN, topK = 5, size = dimensions, index = VectorIndex(dimensions = dimensions, table = table)),
+            ) as VectorPlan
+            val vector = embedding()
+            val byJson = search(store, dollarPlan(null), vector)
+            assertEquals(5, byJson.size)
+            val indexed = dollarPlan(dollar)
+            indexed.catchUp.forEach { store.sql(it) }
+            assertEquals(listOf(listOf("40")), store.sql("SELECT count(*) FROM $dollar"))
+            assertAlike(byJson, search(store, indexed, vector), "a dollar property, caught up")
+        }
+    }
+
+    @Test
+    fun `a side table that isn't a name Drivine makes is refused, and a blank one is none`() {
+        assertEquals(Refusal("The vector index's side table 'g_v2_x; DROP TABLE g_node' isn't a name Drivine makes."), VectorSearch.plan(
+            SearchStore.SQLITE, GraphOptions("g"),
+            VectorRequest(listOf("Doc"), "embedding", SimilarityFunction.COSINE, topK = 3, size = dimensions,
+                index = VectorIndex(dimensions = dimensions, table = "g_v2_x; DROP TABLE g_node")),
+        ))
+        // Another store reads no side table, and so refuses none.
+        assertTrue(VectorSearch.plan(
+            SearchStore.POSTGRES, GraphOptions("g"),
+            VectorRequest(listOf("Doc"), "embedding", SimilarityFunction.COSINE, topK = 3, size = dimensions,
+                index = VectorIndex(dimensions = dimensions, table = "not a name")),
+        ) is VectorPlan)
+        val blank = plan(" ", SimilarityFunction.COSINE, 3)
+        assertEquals(plan(null, SimilarityFunction.COSINE, 3), blank)
     }
 }

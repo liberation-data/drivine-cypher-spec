@@ -27,7 +27,7 @@ import org.drivine.schema.SimilarityFunction
 /**
  * What the library found of the vector index a search goes through.
  *
- * @param dimensions on Postgres and Oracle, the size of the embeddings the index on the property was made for, as the catalog
+ * @param dimensions on Postgres, Oracle and SQLite, the size of the embeddings the index on the property was made for, as the catalog
  *   records it for the label searched ([VectorRequest.partitionLabel], or the root's first); null where none is made. A nearest search goes through the index only where it is the query vector's
  *   size, and measures every node otherwise; a search among ids with a `searchK` goes through any index made, and one
  *   without measures every pair.
@@ -247,7 +247,7 @@ object VectorSearch {
                 val vector = scope.reserved()
                 val nearest = request.searchK ?: request.topK
                 val sql = candidates(store, graph.name, request, "\$$vector", scope.bound(nearest))
-                val table = sqliteTable(request, request.size!!).takeIf { store == SearchStore.SQLITE }
+                val table = if (store == SearchStore.SQLITE) sqliteTable(request, request.size!!) else null
                 VectorPlan(
                     sql = sql, cypher = null, parameters = scope.bindings(), vector = vector, labelCheck = null, indexK = nearest,
                     behind = table?.let(SqliteSql::vectorBehind),
@@ -287,8 +287,19 @@ object VectorSearch {
         }
     }
 
-    /** On SQLite, the index's side table where it is made for vectors of [size], which a nearest search reads; null where none is. */
-    private fun sqliteTable(request: VectorRequest, size: Int): String? = request.index.table?.takeIf { request.index.dimensions == size }
+    /**
+     * On SQLite, the index's side table where it is made for vectors of [size], which a nearest search reads; null where none
+     * is, a blank one none. Refused where it isn't a name Drivine makes, as it is written into the statement as it is, as a
+     * full-text search's FTS5 table is.
+     */
+    private fun sqliteTable(request: VectorRequest, size: Int): String? {
+        val table = request.index.table?.takeIf { it.isNotBlank() } ?: return null
+        require(SIDE_TABLE.matches(table)) { "The vector index's side table '$table' isn't a name Drivine makes." }
+        return table.takeIf { request.index.dimensions == size }
+    }
+
+    /** The side tables Drivine makes: letters, digits and underscores, so one is written into a statement as it is. */
+    private val SIDE_TABLE = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
     /**
      * The key a node's `props` holds [property] at, which the vector index is made over, as the DDL's index (`PostgresDdl`,
@@ -322,7 +333,7 @@ object VectorSearch {
 
     /**
      * What a search among ids warns of: one that goes through an index, as `searchK` is given, that its answer is the
-     * index's, approximate. SQLite makes no vector index, so it measures every pair whatever dimensions a request gives.
+     * index's, approximate. A search among ids on SQLite reads no side table yet (#834), so it measures every pair whatever dimensions a request gives.
      */
     private fun amongWarnings(store: SearchStore, request: VectorRequest, among: VectorAmong): List<String> {
         val throughIndex = store.graphEngine || (store != SearchStore.SQLITE && request.index.dimensions != null)

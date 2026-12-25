@@ -384,7 +384,7 @@ order (numbers by value, text by code point, temporals by time), and every store
   embedding is tested for a length as it is matched, so one of no length is no root: Neo4j's index refuses to be asked by
   one, and Memgraph's and FalkorDB's give one as a neighbour (#409). A neighbour the index doesn't give a root is
   missed, and the plan warns so: for `All` that a root's neighbours can be incomplete, for `After` that pairs can be
-  missed. SQLite makes no index, and measures every pair either way.
+  missed. SQLite reads no side table among ids yet (#834), and measures every pair either way.
 
 Of two neighbours that score exactly alike, the one placed first among the ids comes first (#412): on a SQL store by each
 root's place, then its `nid`; on a graph engine by `_next` where every pair is measured; and through the index by
@@ -402,7 +402,8 @@ under, `$$e` for a name `$e` that begins with `$` (`ValueLayout.escape`), as the
 - On a SQL store a nearest search's `sql` is one `SELECT` of the ranked candidates, each node's row (`nid`, `labels`,
   `props` and `stamp`) and its `score`: the nearest
   `searchK` (or `topK`) nodes of the root's labels, through Postgres's HNSW index or Oracle's side table and its vector
-  index, or measured one by one (and on SQLite always so, by the library's `drivine_similarity`). By cosine, a node whose
+  index, or measured one by one (on SQLite by the module's `drivine_similarity`, each node the index's side table holds by its
+  packed embedding and each queued since by its JSON, #834). By cosine, a node whose
   embedding has no length, all zeros, is left out, as Neo4j's cosine index leaves it out (#160). The search reads the
   embedding by the expression the module's DDL makes the index over, so the index answers it. The library reads its
   projection from the candidates' own columns, with no second join of its node table: on Oracle 23.26 such a join, on

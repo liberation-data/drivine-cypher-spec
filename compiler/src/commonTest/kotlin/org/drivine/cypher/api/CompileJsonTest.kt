@@ -243,6 +243,9 @@ class CompileJsonTest {
             val byJson = compile(tables)
             assertTrue(byJson.startsWith("{\"sql\":") && "g_v2_side" !in byJson, byJson)
         }
+        // A side table is written into the statement as it is: one that isn't a name Drivine makes is refused.
+        val odd = compile(", \"vectorTables\": {\"chunk_cos\": \"g_v2_side v; --\"}")
+        assertTrue(odd.startsWith("{\"refusal\":") && "isn't a name Drivine makes" in odd, odd)
         for (tables in listOf("[\"g_v2_side\"]", "{\"chunk_cos\": 1}")) {
             assertEquals("{\"error\":\"A request's vectorTables are {<index name>: <side table>, …}.\"}", compile(", \"vectorTables\": $tables"), tables)
         }

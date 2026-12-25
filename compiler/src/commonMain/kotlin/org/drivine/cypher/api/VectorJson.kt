@@ -19,7 +19,7 @@ import org.drivine.schema.SimilarityFunction
  * `store` is `postgres`, `oracle`, `sqlite`, `neo4j`, `memgraph` or `falkordb`; `graph`, with its `name`, is the SQL stores'.
  * `vector` is [VectorRequest]: `labels` (or one `label`, not both), `property`, `similarity` (`COSINE` or `EUCLIDEAN`), `topK`,
  * and where they apply `searchK`, `size` (the query vector's, on a nearest search on a SQL store), `partitionLabel`, `index`
- * (`{"dimensions": …}` on Postgres and Oracle, `{"table": …}` on SQLite where the index's record names its side table,
+ * (`{"dimensions": …}` on Postgres and Oracle, and on SQLite with `"table"` where the index's record names its side table,
  * `{"name": …}` on a graph engine, left out where there's none), `among`
  * (`{"ids": […], "idProperty": …, "threshold": …, "neighbours": …}`, `neighbours` `"all"`, as when it's left out, or
  * `"after"`: [AmongNeighbours]; each of `ids` on a SQL store a text, the id's JSON as the node holds it, on a graph engine the

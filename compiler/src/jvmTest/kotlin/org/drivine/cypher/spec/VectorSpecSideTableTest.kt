@@ -54,17 +54,40 @@ class VectorSpecSideTableTest {
             val byJson = store(sideTables = false)
             val bySide = store(sideTables = true, caughtUp = caughtUp)
             var compared = 0
+            var failed = 0
             spec["cases"].forEach { case -> case["steps"].forEachIndexed { i, step ->
-                if (step["rows"] == null) return@forEachIndexed
                 val parameters = step["parameters"]?.let { mapper.convertValue(it, Map::class.java) as Map<String, Any?> } ?: emptyMap()
+                val where = "${case["name"].asText()}, step ${i + 1}, caught up: $caughtUp"
+                // A step that fails fails through the side tables too: a vector of another size, of zeros or of text.
+                if (step["error"]?.asBoolean() == true) {
+                    assertTrue(bySide.run(step["cypher"].asText(), parameters).startsWith("fails"), where)
+                    failed++
+                    return@forEachIndexed
+                }
+                if (step["rows"] == null) return@forEachIndexed
                 val json = byJson.run(step["cypher"].asText(), parameters)
                 if (json.startsWith("fails")) return@forEachIndexed
                 val side = bySide.run(step["cypher"].asText(), parameters)
-                val where = "${case["name"].asText()}, step ${i + 1}, caught up: $caughtUp"
                 assertTrue(alike(mapper.readTree(json), mapper.readTree(side)), "$where\nJSON: $json\nside: $side")
                 compared++
             } }
             assertTrue(compared > 10, "compared $compared steps")
+            assertTrue(failed > 5, "failed $failed steps")
+            byJson.close(); bySide.close()
+        }
+    }
+
+    @Test
+    fun `a query vector worked out as the statement runs, of another size or of no length, fails through the side tables as through the JSON`() {
+        for (caughtUp in listOf(false, true)) {
+            val byJson = store(sideTables = false)
+            val bySide = store(sideTables = true, caughtUp = caughtUp)
+            for (id in listOf("e", "z")) {
+                val cypher = "MATCH (q:Chunk {id: '$id'}) CALL db.index.vector.queryNodes('chunk_cos', 2, q.embedding) YIELD node, score RETURN node.id, score"
+                val json = byJson.run(cypher)
+                assertTrue(json.startsWith("fails"), "$id by JSON: $json")
+                assertEquals(json, bySide.run(cypher), "$id through the side table, caught up: $caughtUp")
+            }
             byJson.close(); bySide.close()
         }
     }

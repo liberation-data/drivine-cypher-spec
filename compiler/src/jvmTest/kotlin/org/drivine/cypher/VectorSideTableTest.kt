@@ -56,6 +56,9 @@ class VectorSideTableTest {
         store.sql("INSERT INTO $nodes (labels, props, stamp) VALUES ('[\"Doc\"]', '{\"id\": \"p\", \"e\": [2.0, 0.0, 0.0]}', '{}')")
         store.sql("UPDATE $nodes SET props = json_set(props, '$.e', json('[0.0, 2.0, 0.0]')) WHERE props ->> '$.id' = 'p'")
         assertPacked(store, "a plain sqlite3's writes")
+        // INSERT OR REPLACE deletes the row it replaces without its delete trigger: the insert's queues the node all the same.
+        store.sql("INSERT OR REPLACE INTO $nodes (nid, labels, props, stamp) SELECT nid, labels, json_set(props, '$.e', json('[0.0, 0.0, 3.0]')), stamp FROM $nodes WHERE props ->> '$.id' = 'p'")
+        assertPacked(store, "a plain sqlite3's INSERT OR REPLACE")
     }
 
     @Test
