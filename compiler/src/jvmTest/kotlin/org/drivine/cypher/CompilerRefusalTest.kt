@@ -249,10 +249,13 @@ class CompilerRefusalTest {
                 "MATCH (n) RETURN toString(head([n]).name)", "MATCH (n) RETURN toString(coalesce(n, n).name)", "MATCH (n) RETURN toString([x IN [n] | x.name])",
                 "MATCH (n) RETURN toString([(n)-->(m) | m.name])", "MATCH (n) RETURN toString([(n)-->(m) | m {.name}])", "MATCH (n) RETURN toString(COUNT { MATCH (n)-->() })",
                 "MATCH (n) RETURN toString(EXISTS { (n)-->() })", "MATCH (n) RETURN toString(any(x IN [n] WHERE x:Person))", "MATCH (n) RETURN toString(reduce(s = 0, x IN [n] | s + 1))",
-            ).forEach { cypher -> assertDoesNotThrow("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) } }
-            listOf(
+                // A value the statement builds holds each node by its token (liberation-data/drivine-cypher-spec#931).
                 "MATCH (n) RETURN toString(coalesce(n, n))", "MATCH (n) RETURN toString([x IN [1] | n])", "MATCH (n) RETURN toString(properties({a: coalesce(n, n)}))",
                 "MATCH (n) RETURN toString([n] + 1)", "MATCH (n) WITH [x IN [1] | n] AS l RETURN toString({l: l})",
+            ).forEach { cypher -> assertDoesNotThrow("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) } }
+            listOf(
+                // reduce() over a list of nodes alone holds each item as its properties.
+                "MATCH (n) RETURN toString(reduce(acc = null, x IN [n] | x))", "MATCH (n) RETURN toString([reduce(acc = null, x IN [n] | x)])",
             ).forEach { cypher ->
                 val refused = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message!!
                 assertTrue(refused.startsWith("toString() of a value that may be or hold a node or a relationship it keeps no identity of"), "$cypher: $refused")

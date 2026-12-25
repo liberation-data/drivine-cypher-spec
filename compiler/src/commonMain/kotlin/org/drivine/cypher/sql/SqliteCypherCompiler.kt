@@ -87,6 +87,13 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     private fun isNumber(json: String) = "json_type($json) IN ('integer', 'real')"
 
     /**
+     * The number [number], an `INTEGER` or a `REAL` as SQLite reads it, as a key: itself, but the float 2^63, which Neo4j finds
+     * equal to the greatest long, 2^63 - 1, as it reads a float past a long's range as that long (liberation-data/drivine-cypher-spec#931):
+     * the greatest long. SQLite compares an integer with a float exactly, so the two were kept apart.
+     */
+    private fun numberKey(number: String) = "CASE WHEN $number = 9.2233720368547758E18 THEN 9223372036854775807 ELSE $number END"
+
+    /**
      * A number by its value as SQLite reads it out of the JSON, `->>`, an `INTEGER` or a `REAL`, and any other value by its JSON
      * text: SQLite groups a value by its text, where `1` and `1.0`, and `0`, `0.0` and `-0.0`, are equal numbers, as in Neo4j,
      * and other stores, keep them (drivine-cypher-spec#309). SQLite compares an integer with a float exactly, so an integer
@@ -95,7 +102,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * key a number so too ([distinctByValue], [unionKeys], [distinctItems]; drivine-cypher-spec#315).
      */
     override fun groupedValue(json: String) =
-        listOf("CASE WHEN ${isNumber(json)} THEN NULL ${keyedContainer(json)} ELSE $json END", "CASE WHEN ${isNumber(json)} THEN $json ->> '\$' END")
+        listOf("CASE WHEN ${isNumber(json)} THEN NULL ${keyedContainer(json)} ELSE $json END", "CASE WHEN ${isNumber(json)} THEN ${numberKey("$json ->> '\$'")} END")
 
     /** Lists and maps are keyed by [SqliteFunctions.VALUE_KEY], each number in them by its value: see [groupedValue]. */
     override val keysContainers = true
@@ -131,7 +138,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun distinctCount(json: String, counted: String): String {
         val nan = bareNaN(counted)
         val others = "CASE WHEN ${nan?.let { "$it OR " }.orEmpty()}${isNumber(json)} THEN NULL ${keyedContainer(json)} ELSE $counted END"
-        return "(count(DISTINCT $others) + count(DISTINCT CASE WHEN ${isNumber(json)} THEN $json ->> '\$' END)" +
+        return "(count(DISTINCT $others) + count(DISTINCT CASE WHEN ${isNumber(json)} THEN ${numberKey("$json ->> '\$'")} END)" +
             "${nan?.let { " + count(CASE WHEN $it THEN 1 END)" }.orEmpty()})"
     }
 
@@ -660,6 +667,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     override fun aggregateList(value: String, order: String?) = "json_group_array(json($value)${order?.let { " ORDER BY $it" }.orEmpty()})"
 
+    override fun aggregateMap(key: String, value: String) = "json_group_object($key, json($value))"
+
     override fun collect(value: String, order: String?) =
         "json_group_array(json($value)${order?.let { " ORDER BY $it" }.orEmpty()}) FILTER (WHERE $value IS NOT NULL)"
 
@@ -676,17 +685,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun distinctItems(list: String, temporal: Boolean, numbers: Boolean, containers: Boolean): String {
         val number = "e.type IN ('integer', 'real')"
         val keys = if (!numbers) "${SqliteFunctions.CANONICAL}(${item("e")})"
-        else "CASE WHEN $number THEN NULL ${keyedContainer("e.value", "e.type")} ELSE ${SqliteFunctions.CANONICAL}(${item("e")}) END, CASE WHEN $number THEN e.value END"
+        else "CASE WHEN $number THEN NULL ${keyedContainer("e.value", "e.type")} ELSE ${SqliteFunctions.CANONICAL}(${item("e")}) END, CASE WHEN $number THEN ${numberKey("e.value")} END"
         return "(SELECT json_group_array(json(d.item) ORDER BY d.first) FROM (SELECT min(${itemNo("e")}) AS first, ${item("e")} AS item " +
             "FROM ${elements(list, "e")} GROUP BY $keys" +
             "${bareNaN(item("e"))?.let { ", CASE WHEN $it THEN ${itemNo("e")} END" }.orEmpty()}) d)"
     }
-
-    /** Each item read at its place: `json_each` is no table a join can look a place up in, so a join reads it whole for each. */
-    override fun firstOfEach(list: String, identities: String) =
-        "(SELECT json_group_array(json($list -> ('\$[' || f.first || ']')) ORDER BY f.first) " +
-            "FROM (SELECT min(e.key) AS first FROM ${elements(identities, "e")} GROUP BY ${SqliteFunctions.CANONICAL}(${item("e")})" +
-            "${bareNaN(item("e"))?.let { ", CASE WHEN $it THEN ${itemNo("e")} END" }.orEmpty()}) f)"
 
     /** The first of the values in order, the nulls left out: SQLite's `min` and `max` order no JSON. */
     override fun extreme(value: String, min: Boolean, key: String?): String {

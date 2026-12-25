@@ -61,6 +61,19 @@ a host tells it from a text (liberation-data/drivine-cypher-spec#483). A path is
 comes back as its properties (#164). Each library decodes the rows itself. Untyped, a statement compiles byte for byte
 as it did before, and the corpus checks that.
 
+### Nodes a value holds
+
+Within the SQL, a list, a map or any other value the statement builds holds each node or relationship in it as its token,
+`{"$n": id}` or `{"$r": id}`, in the value's one JSON text (`Value.Held`, liberation-data/drivine-cypher-spec#931). A
+user's map key that begins with `$` is held with another `$` before it, so no map a statement writes or is given spells a
+token. Every operation on the value (an index, `head()`, `last()`, a slice, `tail()`, `reverse()`, `+`, a comprehension,
+a quantifier, `reduce()`, an `UNWIND`, `collect()`) moves each token with its item, and `=`, `IN`, `DISTINCT`, a group, a
+`UNION` and an order key the value as any JSON value is keyed, a token by its kind and its id, so two nodes with equal
+properties stay apart. A list of nodes alone is a list of their ids, which becomes tokens where it meets other values. A
+property, `keys()` or `properties()` of an item that may be a node reads the node's by its id. The statement's last
+`RETURN` writes each token as the node's or the relationship's properties, read as the statement ends, so a host never
+sees one.
+
 ### Long constant literals
 
 A list or a map literal that is constant (texts, truth values and numbers, in lists and maps, and no null) and holds
