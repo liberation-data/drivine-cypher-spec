@@ -2,6 +2,8 @@ package org.drivine.cypher.store.ddl
 
 import org.drivine.DrivineInternalApi
 import org.drivine.cypher.store.SqliteSql
+import org.drivine.cypher.store.marker.SchemaMarker
+import org.drivine.cypher.store.marker.StoreStamp
 import org.drivine.cypher.store.SqliteSql.hasLabel
 import org.drivine.schema.ConstraintSpec
 import org.drivine.schema.FullTextIndexSpec
@@ -91,6 +93,28 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         lockSeed,
     ).map { it.trimIndent() }
 
+    /**
+     * An index of each of Drivine's own two labels, the store stamp's and the schema marker's, over the test their statements
+     * already make, so opening a store reads those few nodes through them and not every node: a store of 1.46 million
+     * nodes opened in 0.1 s, not 1.2 s to 4.6 s (liberation-data/drivine-cypher-spec#936). Each holds a row or a few. They are
+     * named as the base indexes are, not as a layout's generated objects ([org.drivine.cypher.store.marker.StoreLayout]), so
+     * an earlier version of Drivine opens a store that has them as one that hasn't. The marker's is `_node_marker`, not
+     * `_node_schema`, which is the [catalog] of a graph named `<name>_node` in the same file.
+     *
+     * They are not in the [ddl], so a store [made] before them is still made, and a connection that may only read the file
+     * opens it as before. A library runs them after the store is made or found, where [indexesMade] finds fewer than
+     * there are, and carries on where SQLite refuses the write (`SQLITE_READONLY`, `SQLITE_BUSY`, `SQLITE_LOCKED`): the
+     * store is read as it is, without them, until a connection that writes makes them.
+     */
+    val openIndexes: List<String> = listOf(
+        "CREATE INDEX IF NOT EXISTS ${name}_node_store ON $nodes (nid) WHERE ${hasLabel("", StoreStamp.LABEL)}",
+        "CREATE INDEX IF NOT EXISTS ${name}_node_marker ON $nodes (nid) WHERE ${hasLabel("", SchemaMarker.LABEL)}",
+    )
+
+    /** How many of the [openIndexes] are there, by name in any case: a library runs them only where it is fewer. */
+    val indexesMade: String = openIndexes.map { madeName(it)!! }
+        .joinToString(", ", "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND lower(name) IN (", ")") { "'$it'" }
+
     override val lockTable: String get() = "CREATE TABLE IF NOT EXISTS $lock (name TEXT PRIMARY KEY)"
 
     override val lockSeed: String get() = "INSERT OR IGNORE INTO $lock (name) VALUES ('$lockRow')"
@@ -106,13 +130,16 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      */
     val made: String = run {
         // A statement that makes nothing, the lock table's row, is there where the rest are: the [ddl] made them together.
-        val making = ddl.mapNotNull { Regex("IF NOT EXISTS (\\w+)").find(it)?.groupValues?.get(1)?.lowercase() }
+        val making = ddl.mapNotNull(::madeName)
         val names = making.joinToString(", ") { "'$it'" }
         val rows = ddl.size - making.size
         val keyed = listOf(nodes, edges).joinToString(", ") { "'${it.lowercase()}'" }
         "SELECT CASE WHEN EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND lower(name) IN ($keyed) AND sql NOT LIKE '%KEY AUTOINCREMENT%')" +
             " THEN $REUSES_IDS ELSE COUNT(*)${if (rows > 0) " + $rows" else ""} END FROM sqlite_master WHERE lower(name) IN ($names)"
     }
+
+    /** The name, in lower case, of what [statement] makes `IF NOT EXISTS`, as [made] and [indexesMade] look for it; null for a statement that makes nothing. */
+    private fun madeName(statement: String): String? = Regex("IF NOT EXISTS (\\w+)").find(statement)?.groupValues?.get(1)?.lowercase()
 
     /** [text] as a schema statement, as drivine4j's grammar gave it. */
     private fun statement(text: String): String = text.trimIndent()

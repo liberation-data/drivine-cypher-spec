@@ -182,6 +182,8 @@ class StoreDdlTest {
         assertEquals(texts(tables["sqlite"]!!["ddl"]!!), sqlite.ddl, "sqlite ddl")
         assertEquals(tables["sqlite"]!!["made"]!!.textValue(), sqlite.made, "sqlite made")
         assertEquals(tables["sqlite"]!!["file"]!!.textValue(), SqliteDdl.FILE, "sqlite file")
+        assertEquals(texts(tables["sqlite"]!!["indexes"]!!), sqlite.openIndexes, "sqlite indexes")
+        assertEquals(tables["sqlite"]!!["indexesMade"]!!.textValue(), sqlite.indexesMade, "sqlite indexesMade")
     }
 
     @Test
