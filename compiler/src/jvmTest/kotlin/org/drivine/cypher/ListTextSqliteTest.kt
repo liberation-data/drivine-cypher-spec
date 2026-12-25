@@ -73,7 +73,6 @@ class ListTextSqliteTest {
 
     @Test
     fun `a node or a relationship a value holds is written by its labels or its type, through every form that builds the value`() {
-        val refused = TEXT_OF_NODE
         val compilers = listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g"))
         // Each was written [{name: Z}], its properties, where Neo4j writes the node by its labels.
         listOf(
@@ -107,12 +106,14 @@ class ListTextSqliteTest {
                 }
             }
         }
-        // reduce() over a list of nodes alone holds each item as its properties: refused.
-        listOf("MATCH (n:Z) RETURN toString(reduce(acc = null, x IN [n] | x))").forEach { cypher ->
-            compilers.forEach { compiler ->
-                val failure = runCatching { compiler.compile(cypher) }.exceptionOrNull()
-                assertTrue(failure is CompilerException && failure.message == refused, "${compiler::class.simpleName}: $cypher: $failure")
-            }
+        // reduce() over a list of nodes alone holds each item by its token too, and so writes it by its labels.
+        SqliteStore().use { store ->
+            store.run("CREATE (:Z:alpha:Beta {name: 'z'})")
+            listOf("MATCH (n:Z) RETURN toString(reduce(acc = null, x IN [n] | x))" to "(:Beta:Z:alpha)", "MATCH (n:Z) RETURN toString(reduce(acc = [], x IN [n, n] | acc + x))" to "[(:Beta:Z:alpha), (:Beta:Z:alpha)]")
+                .forEach { (cypher, text) ->
+                    compilers.forEach { it.compile(cypher) }
+                    assertEquals(listOf(text), rows(store.table(cypher)), cypher)
+                }
         }
         SqliteStore().use { store ->
             store.run("CREATE (:Z:alpha:Beta {name: 'z'})-[:T]->(:Y)")
@@ -375,7 +376,7 @@ class ListTextSqliteTest {
             "CountStar" to ("MATCH (n:Z) RETURN toString({c: count(*)})" to "{c: 1}"),
             "Case" to ("MATCH (n:Z) RETURN toString(CASE WHEN true THEN n END)" to z),
             "ListComprehension" to ("MATCH (n:Z) RETURN toString([x IN [n] | x])" to "[$z]"),
-            "Reduce" to ("MATCH (n:Z) RETURN toString(reduce(acc = null, x IN [n] | x))" to null),
+            "Reduce" to ("MATCH (n:Z) RETURN toString(reduce(acc = null, x IN [n] | x))" to z),
             "PatternComprehension" to ("MATCH (n:Z) RETURN toString([(n)-->(m) | m])" to "[(:Y)]"),
             // A pattern is a condition alone, as in Neo4j: here, a CASE's.
             "PatternPredicate" to ("MATCH (n:Z) RETURN toString(CASE WHEN (n)-->() THEN n END)" to z),

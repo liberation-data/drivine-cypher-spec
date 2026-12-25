@@ -91,9 +91,23 @@ class NonFiniteCompileTest {
             val cypher = "UNWIND \$l AS x RETURN count(DISTINCT $value)"
             assertFalse(counted(PostgresCypherCompiler("g").compile(cypher, nan).sql), cypher)
         }
-        // A value read from a map that holds a node may be the node's token (liberation-data/drivine-cypher-spec#931): compiled, its
-        // NaN kept as the store keeps a value of open kind.
-        OracleCypherCompiler("g").compile("UNWIND [0.0] AS z MATCH (p:A) WITH {p: p, x: z / z} AS m RETURN collect(DISTINCT m.x)")
+        // A value read from a map that holds a node may be the node's token (liberation-data/drivine-cypher-spec#931): its NaN kept
+        // apart as the store keeps a value of open kind's, so the two stay as long.
+        val identified = OracleCypherCompiler("g").compile("UNWIND [0.0] AS z MATCH (p:A) WITH {p: p, x: z / z} AS m RETURN collect(DISTINCT m.x)").sql
+        val plain = OracleCypherCompiler("g").compile("UNWIND [0.0] AS z MATCH (p:A) WITH {p: 1, x: z / z} AS m RETURN collect(DISTINCT m.x)").sql
+        assertTrue(Regex("IS NAN").containsMatchIn(identified), identified)
+        assertEquals(Regex("THEN [a-z]\\.item_no END").findAll(plain).count(), Regex("THEN [a-z]\\.item_no END").findAll(identified).count(), identified)
+        // As it runs: each NaN apart, the infinities and 1 and 1.0 each once, as without the node (queries.yaml's "NaN worked out"),
+        // and a map holding one compared as any other.
+        SqliteStore().use { store ->
+            store.run("CREATE (:A)")
+            val maps = "MATCH (p:A) UNWIND [0.0 / 0.0, 0.0 / 0.0, 1.0 / 0.0, 1.0 / 0.0, -1.0 / 0.0, 1, 1.0] AS v WITH {p: p, x: v} AS m"
+            listOf(
+                "$maps RETURN count(DISTINCT m.x)" to "[5]", "$maps RETURN size(collect(DISTINCT m.x))" to "[5]",
+                "$maps WITH DISTINCT m.x AS x RETURN count(*)" to "[5]", "$maps WITH m.x AS x, count(*) AS c RETURN count(*)" to "[5]",
+                "$maps RETURN count(DISTINCT m)" to "[4]", "$maps WITH [m.p, m.x] AS l RETURN count(DISTINCT l[1]), count(DISTINCT l)" to "[[5,4]]",
+            ).forEach { (cypher, expected) -> assertEquals(expected, store.table(cypher).map { row -> row.singleOrNull() ?: row.joinToString(",", "[", "]") }.toString(), cypher) }
+        }
     }
 
     @Test

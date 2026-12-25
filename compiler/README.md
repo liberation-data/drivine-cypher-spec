@@ -67,12 +67,15 @@ Within the SQL, a list, a map or any other value the statement builds holds each
 `{"$n": id}` or `{"$r": id}`, in the value's one JSON text (`Value.Held`, liberation-data/drivine-cypher-spec#931). A
 user's map key that begins with `$` is held with another `$` before it, so no map a statement writes or is given spells a
 token. Every operation on the value (an index, `head()`, `last()`, a slice, `tail()`, `reverse()`, `+`, a comprehension,
-a quantifier, `reduce()`, an `UNWIND`, `collect()`) moves each token with its item, and `=`, `IN`, `DISTINCT`, a group, a
-`UNION` and an order key the value as any JSON value is keyed, a token by its kind and its id, so two nodes with equal
-properties stay apart. A list of nodes alone is a list of their ids, which becomes tokens where it meets other values. A
-property, `keys()` or `properties()` of an item that may be a node reads the node's by its id. The statement's last
-`RETURN` writes each token as the node's or the relationship's properties, read as the statement ends, so a host never
-sees one.
+a quantifier, `reduce()`, an `UNWIND`, `collect()`) moves each token with its item, and `=`, `IN`, `DISTINCT`, a group and a
+`UNION` key the value as any JSON value is keyed, a token by its kind and its id, so two nodes with equal properties stay
+apart. An order sorts a value that may itself be a token as Cypher orders kinds, a map before a node and a node before a
+relationship, each by its id; an order, `min()`, `max()`, or `<` and the like of two values, by a list or a map that holds a
+token is refused by name, as a store would order the token as a map. A list of nodes alone is a list of their ids, which
+becomes tokens where it meets other values. A property, `keys()` or `properties()` of an item that may be a node reads the
+node's by its id. The statement's last `RETURN` writes each token as the node's or the relationship's properties, read as
+the statement ends, so a host never sees one: to the depth the compiler knows a token may be at, so a `reduce()` whose step
+nests what it gathers deeper than three lists or maps is refused by name.
 
 ### Long constant literals
 

@@ -8905,17 +8905,24 @@ abstract class SqlCypherCompiler(
                 val start = expression(expression.initial, scope)
                 val listed = expression(expression.list, scope)
                 // Where it may hold a node or a relationship, each is its token ([carried]) in its start, its items and each step, and
-                // it may hold one at any depth ([Value.Held.anyDepth]); but over a list of nodes, whose items are their properties.
-                val carries = mayHoldEntity(expression, scope) && listed !is Value.Entities
-                val held = if (carries) Value.Held.anyDepth() else null
-                val initial = comparable(if (carries) carried(start) else json(start))
-                val list = comparable(json(listed))
+                // it may hold one at any depth ([Value.Held.anyDepth]): over a list of nodes alone too, each item its token, so what it
+                // gives compares, keeps once and groups each by its identity, never by its properties.
+                val carries = mayHoldEntity(expression, scope)
+                val held = if (carries) Value.Held.anyDepth(REDUCE_DEPTH) else null
+                val started = if (carries) carried(start) else json(start)
+                val initial = comparable(started)
+                // How deep a token is in what its start or any step gives: past [REDUCE_DEPTH], deeper than [held] says, where it
+                // would be read as a map and given as a token, refused by name, as `[acc, x]` nests deeper with each item.
+                var deepest = started.held?.depth ?: -1
+                fun stepped(value: Value): Value.Json = carried(value).also { deepest = maxOf(deepest, it.held?.depth ?: -1) }
+                val items = if (carries) carried(listed) else json(listed)
+                val list = comparable(items)
                 val own = setOf(expression.accumulator, expression.variable)
                 // Each item is of the kind of the list's items where the statement writes them so; the accumulator's is left open.
                 val known = itemsKind(expression.list, scope)
                 // Neither keeps the identity of a node or a relationship it holds without its token ([Value.Json.entitiesHeld]).
-                val itemsHeld = holdsEntity(listed) && (listed as? Value.Json)?.held == null
-                val itemHeld = (listed as? Value.Json)?.held?.items
+                val itemsHeld = holdsEntity(listed) && items.held == null
+                val itemHeld = items.held?.items
                 val accumulatorHeld = mayHoldEntity(expression, scope) && !carries
                 // What the step reads of the row and of the parameters, for a store that works it out where it reads neither.
                 // The UUID a subquery there unwinds first, made for the row ([seeded]), among them, and the place of each item of a
@@ -8943,31 +8950,33 @@ abstract class SqlCypherCompiler(
                     }
                     comparable(Value.Json(jsonObject(read.map { it to json(scope.getValue(it)).sql } + given.map { "$$it" to parameters.json(it) }), ordered = true))
                 }
+                val reduced = reduce(
+                    alias("f"), initial, list,
+                    step = { accumulator, item ->
+                        val inner = scope + mapOf(expression.accumulator to Value.Json(accumulator, entitiesHeld = accumulatorHeld, held = held), expression.variable to Value.Json(item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known, entitiesHeld = itemsHeld, held = itemHeld))
+                        // Its step reads the accumulator, so a test of a kind in it fails as it runs, in turn, as in Neo4j (#493).
+                        ungathered { comparable(expression(expression.expression, inner).let { if (carries) stepped(it) else json(it) }) }
+                    },
+                    context = context,
+                    contextStep = { accumulator, item, map ->
+                        // A value read from the map is of the kind the statement made it.
+                        // A node, or what holds one, is its properties in the map: it keeps no identity there ([Value.Json.entitiesHeld]).
+                        val inner = read.associateWith { scope.getValue(it).let { value -> (value as? Value.Json).let { v -> Value.Json(propertyOf(map, it), temporal = v?.temporal, anyTyped = v?.anyTyped == true, items = v?.items, known = v?.known, given = v?.given, entitiesHeld = holdsEntity(value)) } } } +
+                            mapOf(expression.accumulator to Value.Json(accumulator, entitiesHeld = accumulatorHeld, held = held), expression.variable to Value.Json(item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known, entitiesHeld = itemsHeld, held = itemHeld))
+                        val was = givenParameters
+                        givenParameters = given.associateWith {
+                            Value.Json(propertyOf(map, "$$it"), temporal = Temporal.ofValue(parameters.value(it)), given = givenKind(Expression.Parameter(it), emptyMap()))
+                        }
+                        try {
+                            ungathered { comparable(expression(expression.expression, inner).let { if (carries) stepped(it) else json(it) }) }
+                        } finally {
+                            givenParameters = was
+                        }
+                    },
+                )
+                if (deepest > REDUCE_DEPTH) throw CompilerException(REDUCE_HELD_DEEP)
                 Value.Json(
-                    reduce(
-                        alias("f"), initial, list,
-                        step = { accumulator, item ->
-                            val inner = scope + mapOf(expression.accumulator to Value.Json(accumulator, entitiesHeld = accumulatorHeld, held = held), expression.variable to Value.Json(item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known, entitiesHeld = itemsHeld, held = itemHeld))
-                            // Its step reads the accumulator, so a test of a kind in it fails as it runs, in turn, as in Neo4j (#493).
-                            ungathered { comparable(expression(expression.expression, inner).let { if (carries) carried(it) else json(it) }) }
-                        },
-                        context = context,
-                        contextStep = { accumulator, item, map ->
-                            // A value read from the map is of the kind the statement made it.
-                            // A node, or what holds one, is its properties in the map: it keeps no identity there ([Value.Json.entitiesHeld]).
-                            val inner = read.associateWith { scope.getValue(it).let { value -> (value as? Value.Json).let { v -> Value.Json(propertyOf(map, it), temporal = v?.temporal, anyTyped = v?.anyTyped == true, items = v?.items, known = v?.known, given = v?.given, entitiesHeld = holdsEntity(value)) } } } +
-                                mapOf(expression.accumulator to Value.Json(accumulator, entitiesHeld = accumulatorHeld, held = held), expression.variable to Value.Json(item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known, entitiesHeld = itemsHeld, held = itemHeld))
-                            val was = givenParameters
-                            givenParameters = given.associateWith {
-                                Value.Json(propertyOf(map, "$$it"), temporal = Temporal.ofValue(parameters.value(it)), given = givenKind(Expression.Parameter(it), emptyMap()))
-                            }
-                            try {
-                                ungathered { comparable(expression(expression.expression, inner).let { if (carries) carried(it) else json(it) }) }
-                            } finally {
-                                givenParameters = was
-                            }
-                        },
-                    ),
+                    reduced,
                     // It may hold what its start, its list or a value of the row its step reads holds (#347).
                     temporals = hasTemporals(start) || hasTemporals(listed) || read.any { hasTemporals(scope.getValue(it)) },
                     // Its step may give JSON's null, as a null written or read from a map does.
@@ -11580,6 +11589,17 @@ abstract class SqlCypherCompiler(
                     if (left is Value.Entities && right is Value.Entities && left.relationships == right.relationships) {
                         return Value.Bool(listCompared(Value.Json(left.ids, list = true), left.ids, Value.Json(right.ids, list = true), right.ids, operator))
                     }
+                    // Of two values that may each be or hold one, a store would order two tokens as maps, where Neo4j orders them by id:
+                    // refused by name. A node beside a relationship is null, as values of two kinds are.
+                    fun holding(value: Value) = identityOf(value) != null || value is Value.Path || (value as? Value.Json)?.entitiesHeld == true
+                    val kinds = setOf(left::class, right::class)
+                    if (holding(left) && holding(right) && kinds != setOf(Value.Node::class, Value.Relationship::class)) throw CompilerException(COMPARED_HELD)
+                    // Of one, it is compared as a value holds it, its token ([carried]): beside a value of another kind, null, and a list
+                    // of them beside a list of other values item by item, so `[n] < []` is false, as in Neo4j.
+                    if (holding(left) != holding(right) && (left is Value.Entities || right is Value.Entities)) {
+                        val (x, y) = carried(left) to carried(right)
+                        return Value.Bool(listCompared(x, comparable(x), y, comparable(y), operator))
+                    }
                     if (listed(left, right)) Value.Bool(listCompared(left, a, right, b, operator))
                     // Two temporal values' tags of one kind, not durations, by their sort keys, as Cypher orders them: a side in flight
                     // by the key of its text, where it has none.
@@ -14177,6 +14197,28 @@ abstract class SqlCypherCompiler(
         /** Whether [value] is sorted by the store's [numberKeys]: where it keeps any, and the value may be a number. */
         private fun numbered(value: Value.Json) = keepsNumberKeys && value.mayBeNumber()
 
+        /**
+         * What [sortTerm] sorts [value] by, a value that may hold a node's or a relationship's token ([Value.Held]): where it may be one
+         * itself, as Cypher orders values of several kinds, a map before a node, a node before a relationship, and a relationship before
+         * any other value, each node or relationship by its id, then as the value is sorted otherwise (liberation-data/drivine-cypher-spec#931).
+         * A store orders a token as the map it is, so where one may be within a list or a map, the order is refused by name.
+         */
+        private fun heldSortTerm(value: Value.Json): SortTerm {
+            val held = value.held!!
+            if (held.items != null || held.entries != null) throw CompilerException(ORDER_OF_HELD)
+            val (carried, numbered, sorts) = sortTerm(value.copy(held = null))
+            return SortTerm(carried, numbered) { column, keys ->
+                val node = Value.Held.NODE
+                val relationship = Value.Held.RELATIONSHIP
+                listOf(
+                    shared(column) { (x) ->
+                        "CASE WHEN ${isToken(x, node)} THEN 1 WHEN ${isToken(x, relationship)} THEN 2 WHEN ${typeOf(x)} = 'object' AND ${tagKind(x)} IS NULL THEN 0 ELSE 3 END"
+                    },
+                    shared(column) { (x) -> "CASE WHEN ${isToken(x, node)} THEN ${idOf(x, node)} WHEN ${isToken(x, relationship)} THEN ${idOf(x, relationship)} END" },
+                ) + sorts(column, keys)
+            }
+        }
+
         /** A [SortTerm] of a value of one kind, which no number key sorts. */
         private fun sortTerm(carried: String, sorts: (String) -> List<String>) = SortTerm(carried, false) { column, _ -> sorts(column) }
 
@@ -14194,6 +14236,7 @@ abstract class SqlCypherCompiler(
             value is Value.Node -> sortTerm(scalar(value.nid)) { listOf(sortKey(it)) }
             value is Value.Relationship -> sortTerm(scalar(value.eid)) { listOf(sortKey(it)) }
             value is Value.Entities -> sortTerm(value.ids) { listSortKeys(it) }
+            value is Value.Json && value.held != null -> heldSortTerm(value)
             // A temporal value the statement makes of a kind sorts by its tag's sort key, a zoned one as the moment it is, then its
             // offset; a duration by its text.
             value is Value.Json && value.temporal != null ->
@@ -14495,6 +14538,24 @@ abstract class SqlCypherCompiler(
         const val TEXT_OF_NODE = "toString() of a value that may be or hold a node or a relationship it keeps no identity of is not compiled to SQL yet " +
             "(liberation-data/drivine-cypher-spec#899): write labels(n), type(r) or a property of it, or the node or the relationship itself, " +
             "alone or in a list or a map, as toString([n, r]) or toString({a: n})."
+
+        /** How deep a token may be in what reduce() gives ([Value.Held.anyDepth]): a list or a map of nodes within two others. */
+        const val REDUCE_DEPTH = 3
+
+        /** Why a reduce() that holds a node or a relationship deeper than [REDUCE_DEPTH] is refused. */
+        const val REDUCE_HELD_DEEP = "reduce() that holds a node or a relationship within more than three lists or maps, as a step that puts " +
+            "what it gathers in a list or a map of its own does, is not compiled to SQL yet (liberation-data/drivine-cypher-spec#931): " +
+            "gather the nodes into one list with +, as reduce(acc = [], x IN l | acc + [x])."
+
+        /** Why an order by a list or a map that may hold a node or a relationship is refused. */
+        const val ORDER_OF_HELD = "An order by a list or a map that holds a node or a relationship is not compiled to SQL yet " +
+            "(liberation-data/drivine-cypher-spec#931): Neo4j orders a node or a relationship by its id within it, and a map before a node; " +
+            "order by the node or the relationship itself, ORDER BY n, or by its id."
+
+        /** Why <, <=, > and >= of two values that may hold a node or a relationship among others are refused. */
+        const val COMPARED_HELD = "<, <=, > or >= of two values that may hold a node or a relationship among others is not compiled to SQL yet " +
+            "(liberation-data/drivine-cypher-spec#931): Neo4j orders a node or a relationship by its id within them; compare the nodes or the " +
+            "relationships themselves, n < m, or their ids."
 
         /** Why min() and max() of a value that holds a node or a relationship among others are refused. */
         const val ORDERED_HELD = "min() or max() of a list or a map that holds a node or a relationship is not compiled to SQL yet " +

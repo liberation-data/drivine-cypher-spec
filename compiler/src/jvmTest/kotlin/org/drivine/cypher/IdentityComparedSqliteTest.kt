@@ -346,4 +346,98 @@ class IdentityComparedSqliteTest {
             assertTrue(groupings.isNotEmpty() && groupings.none { "SELECT" in it.uppercase() }, "$cypher: $groupings")
         }
     }
+
+    @Test
+    fun `an order by a value that may be a node sorts a map first, then nodes by their ids, past ten too, and an order by a list or a map that holds one is refused by name`() {
+        // Twelve nodes, named in the order opposite to their ids: a token ordered as a map would order ids 10 to 12 by their text, before 2.
+        SqliteStore().use { store ->
+            store.run("UNWIND range(1, 12) AS i CREATE (:A {name: 100 - i})")
+            val byId = (99 downTo 88).map { it.toLong() }
+            listOf(
+                "MATCH (n:A) WITH n ORDER BY coalesce(n, n) RETURN collect(n.name)" to listOf(byId),
+                "MATCH (n:A) WITH n ORDER BY coalesce(n, n) DESC RETURN collect(n.name)" to listOf(byId.reversed()),
+                "MATCH (n:A) WITH n ORDER BY CASE WHEN true THEN n END RETURN collect(n.name)" to listOf(byId),
+                "MATCH (n:A) UNWIND [n, 1] AS x WITH x ORDER BY x WHERE x <> 1 RETURN collect(x.name)" to listOf(byId),
+                // Of several kinds, as Cypher orders them: a map, the nodes, a list, a text, then null last; descending, the other way.
+                "MATCH (n:A) WITH collect(n) AS ns UNWIND ns + [{a: 1}, 'a', [1], null] AS x WITH x ORDER BY x RETURN collect(coalesce(x.name, x))" to
+                    listOf(listOf(mapOf("a" to 1)) + byId + listOf(listOf(1L), "a")),
+                "MATCH (n:A) WITH collect(n) AS ns UNWIND ns + [{a: 1}, 'a', [1], null] AS x WITH x ORDER BY x DESC RETURN collect(coalesce(x.name, x))" to
+                    listOf(listOf("a", listOf(1L)) + byId.reversed() + listOf(mapOf("a" to 1))),
+                "MATCH (n:A) WITH collect(n) AS ns UNWIND ns + [{a: 1}] AS x WITH x ORDER BY x DESC LIMIT 1 RETURN x.name" to listOf(88L),
+            ).forEach { (cypher, expected) ->
+                compilers.forEach { it.compile(cypher) }
+                assertEquals(expected, rows(store.table(cypher)), cypher)
+            }
+        }
+        listOf("MATCH (n:A) RETURN n ORDER BY {a: n}", "MATCH (n:A) RETURN n ORDER BY [n, 1] DESC", "MATCH (n:A) WITH n {.*, s: n} AS m ORDER BY m RETURN m",
+            "MATCH (n:A) UNWIND [[n], [1]] AS x RETURN x ORDER BY x", "MATCH (n:A) RETURN n ORDER BY reduce(a = [], x IN [n] | a + [x])",
+            // reduce() may hold one at any depth.
+            "MATCH (n:A) RETURN n ORDER BY reduce(a = null, x IN [n] | x)").forEach { cypher ->
+            compilers.forEach { compiler ->
+                val failure = runCatching { compiler.compile(cypher) }.exceptionOrNull()
+                assertTrue(failure is CompilerException && failure.message!!.startsWith("An order by a list or a map that holds a node or a relationship is not compiled to SQL yet"), "${compiler::class.simpleName}: $cypher: $failure")
+            }
+        }
+    }
+
+    @Test
+    fun `less than of two values that may each hold a node is refused by name, and of one beside a value that holds none is Neo4j's`() {
+        listOf(
+            "$pair RETURN [1, n] < [1, m]", "$pair RETURN {a: n} >= {a: m}", "$pair RETURN coalesce(n, n) < m", "$pair RETURN [n] <= [m, 1]",
+            "MATCH (n:A) WITH n, n AS m RETURN [n, 1] < [m, 2]", "$pair UNWIND [n, 1] AS x UNWIND [m, 2] AS y RETURN x < y",
+            "$pair RETURN reduce(a = null, x IN [n] | x) < reduce(a = null, x IN [m] | x)",
+        ).forEach { cypher ->
+            compilers.forEach { compiler ->
+                val failure = runCatching { compiler.compile(cypher) }.exceptionOrNull()
+                assertTrue(failure is CompilerException && failure.message!!.startsWith("<, <=, > or >= of two values that may hold a node or a relationship among others is not compiled"), "${compiler::class.simpleName}: $cypher: $failure")
+            }
+        }
+        SqliteStore().use { store ->
+            store.run(nodes)
+            listOf(
+                // A list is less than another it starts with, whatever it holds; a node beside a value of another kind is not ordered.
+                "$pair WITH n, m LIMIT 1 RETURN [n] < [], [] < [n], [n] < [1], [n] < 1, coalesce(n, n) < 1, n < 1, [n, 1] < [2], [n] < [{name: 'x'}]" to
+                    listOf(listOf(false, true, null, null, null, null, null, null)),
+                // Two nodes, two lists of them alone, as before.
+                "$pair WITH n, m LIMIT 1 RETURN n < m, [n] < [m], head([n]) < last([m])" to listOf(listOf(true, true, true)),
+            ).forEach { (cypher, expected) ->
+                compilers.forEach { it.compile(cypher) }
+                assertEquals(expected, rows(store.table(cypher)), cypher)
+            }
+        }
+    }
+
+    @Test
+    fun `reduce() over a list of nodes alone holds each by its token, so what it gives compares, keeps once, groups and reads as the node`() {
+        val single = "reduce(a = null, x IN [n] | x)"
+        SqliteStore().use { store ->
+            store.run(nodes)
+            listOf(
+                "$pair RETURN $single = ${single.replace("[n]", "[m]")}, $single IN [${single.replace("[n]", "[m]")}], $single = m, [$single] = [m]" to List(3) { listOf(false, false, false, false) },
+                "MATCH (n:A) WITH n, $single AS r RETURN r = n, r IN [n], r.name, labels(r), toString(r)" to List(3) { listOf(true, true, "x", listOf("A"), "(:A)") },
+                "MATCH (n:A) RETURN count(DISTINCT $single), size(collect(DISTINCT $single))" to listOf(listOf(3L, 3L)),
+                "MATCH (n:A) WITH DISTINCT $single AS r RETURN count(*)" to listOf(3L),
+                "MATCH (n:A) WITH $single AS r, count(*) AS c RETURN c" to List(3) { 1L },
+                "MATCH (n:A) RETURN $single AS r UNION MATCH (n:A) RETURN n AS r" to List(3) { mapOf("name" to "x") },
+                "MATCH (n:A) WITH collect(n) AS l UNWIND reduce(a = [], x IN l | a + [x]) AS y RETURN count(DISTINCT y)" to listOf(3L),
+                "MATCH (n:A) WITH n ORDER BY id(n) WITH collect(n) AS l RETURN reduce(a = null, x IN l | x) = l[2], reduce(a = null, x IN l | x) = l[1]" to listOf(listOf(true, false)),
+                // What it gives is the nodes' properties, at each depth it may hold one at: never a token.
+                "MATCH (n:A) WITH collect(n) AS l RETURN reduce(a = [], x IN l | a + [[x, [x]]])" to
+                    listOf(List(3) { listOf(mapOf("name" to "x"), listOf(mapOf("name" to "x"))) }),
+            ).forEach { (cypher, expected) ->
+                compilers.forEach { it.compile(cypher) }
+                assertEquals(expected, rows(store.table(cypher)), cypher)
+            }
+        }
+        // A step that nests what it gathers ever deeper holds a node past the depth known: refused by name, where it gave the token.
+        listOf(
+            "MATCH (n:A) WITH collect(n) AS l RETURN reduce(a = [], x IN l | [a, x])", "MATCH (n:A) WITH collect(n) AS l RETURN reduce(a = null, x IN l | {a: a, b: x})",
+            "MATCH (n:A) RETURN reduce(a = [[[[n]]]], x IN [1] | a)",
+        ).forEach { cypher ->
+            compilers.forEach { compiler ->
+                val failure = runCatching { compiler.compile(cypher) }.exceptionOrNull()
+                assertTrue(failure is CompilerException && failure.message!!.startsWith("reduce() that holds a node or a relationship within more than three lists or maps"), "${compiler::class.simpleName}: $cypher: $failure")
+            }
+        }
+    }
 }

@@ -1250,7 +1250,7 @@ cases:
         rows: [["[[:KNOWS], 1]", "[[:KNOWS]]"]]
 
   - name: "Nodes with equal properties, compared, kept once and grouped by their identity"
-    description: "Neo4j compares a node by its identity, not its properties: of three nodes with equal properties, two are not equal, DISTINCT, a grouping and UNION keep each apart, and a node is equal to itself, alone or held in a list or a map. The SQL stores do so too: a value the statement builds holds each node in it by its token, so coalesce(n, n), [x IN [1] | n], n {.*, s: n}, head(), last(), an item, an UNWIND's item and the rest keep it, where a form that kept only its properties compared two such nodes as equal and took them as one (liberation-data/drivine-cypher-spec#931). reduce() over a list of nodes alone still holds each item as its properties on the SQL stores, so its step is Neo4j's alone here. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."
+    description: "Neo4j compares a node by its identity, not its properties: of three nodes with equal properties, two are not equal, DISTINCT, a grouping and UNION keep each apart, and a node is equal to itself, alone or held in a list or a map. The SQL stores do so too: a value the statement builds holds each node in it by its token, so coalesce(n, n), [x IN [1] | n], n {.*, s: n}, head(), last(), an item, an UNWIND's item and the rest keep it, where a form that kept only its properties compared two such nodes as equal and took them as one (liberation-data/drivine-cypher-spec#931). So does reduce(), over a list of nodes alone too, where it held each item as its properties. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."
     steps:
       - cypher: "CREATE (:CyWrite:A {name: 'x'}), (:CyWrite:A {name: 'x'}), (:CyWrite:A {name: 'x'})"
       - note: "Two of the nodes, each pair once (recorded on Neo4j 2026.11.0)."
@@ -1335,9 +1335,15 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:A), (m:A) WHERE id(n) < id(m) RETURN n {.*, s: n} = m {.*, s: m} AS r"
         rows: [false, false, false]
-      - only: [neo4j]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:A), (m:A) WHERE id(n) < id(m) RETURN reduce(a = null, x IN [n] | x) IN [reduce(a = null, x IN [m] | x)] AS r"
         rows: [false, false, false]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A) RETURN count(DISTINCT reduce(a = null, x IN [n] | x)) AS r"
+        rows: [3]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A) WITH reduce(a = null, x IN [n] | x) AS k, count(*) AS c RETURN c AS r"
+        rows: [1, 1, 1]
       - only: [neo4j, sql]
         cypher: "MATCH (n:A) WITH n, n AS m RETURN coalesce(n, n) = coalesce(m, m) AS r"
         rows: [true, true, true]
@@ -1510,7 +1516,7 @@ cases:
         rows: [2]
 
   - name: "Nodes ordered by their identity"
-    description: "Neo4j orders a node or a relationship by its id, not its properties, in ORDER BY, min() and max(): here the nodes are made in an order their names reverse. The SQL stores sorted their properties; each now orders a node or a relationship alone, and a list of them alone item by item, by its id, as Neo4j does, in ORDER BY, takes min() and max() of a node or a relationship alone by its id, and refuses by name min() and max() of a list or a map that holds one (refusals.yaml's \"The least or the greatest of a list or a map that holds a node\") (liberation-data/drivine-cypher-spec#931). A node's id rises in the order a CREATE makes them on each store. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."
+    description: "Neo4j orders a node or a relationship by its id, not its properties, in ORDER BY, min() and max(): here the nodes are made in an order their names reverse. The SQL stores sorted their properties; each now orders a node or a relationship alone, and a list of them alone item by item, by its id, as Neo4j does, in ORDER BY, takes min() and max() of a node or a relationship alone by its id, orders a value that may be a node or a relationship among values of other kinds as Cypher orders their kinds, a map before a node and a node before a relationship, each by its id, and refuses by name min() and max() of a list or a map that holds one (refusals.yaml's \"The least or the greatest of a list or a map that holds a node\") and an order by one (refusals.yaml's \"An order by a list or a map that holds a node\"), which a SQL store would order as maps (liberation-data/drivine-cypher-spec#931). A node's id rises in the order a CREATE makes them on each store. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."
     steps:
       - cypher: "CREATE (:CyWrite:A {name: 'c'}), (:CyWrite:A {name: 'b'}), (:CyWrite:A {name: 'a'})"
       - only: [neo4j, sql]
@@ -1539,16 +1545,23 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:A) RETURN n.name AS r ORDER BY [n]"
         rows: ["c", "b", "a"]
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:A) RETURN n.name AS r ORDER BY {a: n} DESC"
         rows: ["a", "b", "c"]
       - only: [neo4j]
         cypher: "MATCH (n:A) WITH min([n]) AS lo, max([n]) AS hi RETURN lo, hi"
         rows: [[[{name: "c"}], [{name: "a"}]]]
       - note: "A map projection that holds the node orders by its keys' values first: by name here (recorded on Neo4j 2026.11.0)."
-        only: [neo4j, sql]
+        only: [neo4j]
         cypher: "MATCH (n:A) RETURN n.name AS r ORDER BY n {.*, s: n}"
         rows: ["a", "b", "c"]
+      - note: "An item of a list that holds nodes beside a map, a text and a list: the map first, then the nodes by their ids, then the list and the text, as Cypher orders their kinds, where a SQL store ordered a node's token as a map, after the map and by its id's text (#931)."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A) WITH collect(n) AS ns UNWIND ns + [{name: 'z'}, 'a', [1]] AS x WITH x ORDER BY x RETURN collect(x) AS r"
+        rows: [[{name: "z"}, {name: "c"}, {name: "b"}, {name: "a"}, [1], "a"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A) WITH collect(n) AS ns UNWIND ns + [{name: 'z'}, 'a', [1]] AS x WITH x ORDER BY x DESC RETURN collect(x) AS r"
+        rows: [["a", [1], {name: "a"}, {name: "b"}, {name: "c"}, {name: "z"}]]
 
   - name: "Relationships ordered by their identity"
     description: "As \"Nodes ordered by their identity\", of relationships made in an order their w reverses: ORDER BY r, min() and max() order them by id on each store (liberation-data/drivine-cypher-spec#931). Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."
@@ -1565,7 +1578,7 @@ cases:
         rows: [3, 2, 1]
 
   - name: "Nodes and relationships compared by <, <=, > and >= by their ids"
-    description: "Neo4j orders a node or a relationship by its id in <, <=, > and >=, alone or held in a list or a map, not by its properties, and gives null of one beside a number, a text, a truth value or null: of two nodes with equal properties, the one of the lesser id is less. The SQL stores gave null of two nodes and of two lists of them, held as maps of their properties, and compared a list that holds one among other values by its properties (liberation-data/drivine-cypher-spec#931). Each now orders two nodes, two relationships and two lists of either alone by their ids, as Neo4j does, and gives null beside a value of another kind (liberation-data/drivine-cypher-spec#931); a list or a map that holds one among other values is compared as JSON, so two that hold different nodes are null, where Neo4j orders them by the nodes' ids (the steps on Neo4j alone). Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."
+    description: "Neo4j orders a node or a relationship by its id in <, <=, > and >=, alone or held in a list or a map, not by its properties, and gives null of one beside a number, a text, a truth value or null: of two nodes with equal properties, the one of the lesser id is less. The SQL stores gave null of two nodes and of two lists of them, held as maps of their properties, and compared a list that holds one among other values by its properties (liberation-data/drivine-cypher-spec#931). Each now orders two nodes, two relationships and two lists of either alone by their ids, as Neo4j does, and gives null beside a value of another kind (liberation-data/drivine-cypher-spec#931); two values that may each be or hold one among other values are refused by name (refusals.yaml's \"Two values that may hold a node, compared by <, <=, > or >=\"), where a SQL store gave null, and a list of them beside a list of other values is compared item by item, so `[n] < []` is false, as in Neo4j. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."
     steps:
       - cypher: "CREATE (a:CyWrite:A {name: 'x'})-[:R {w: 1}]->(b:CyWrite:A {name: 'x'}), (a)-[:R {w: 1}]->(b)"
       - note: "Two nodes with equal properties, the first by id before the second (recorded on Neo4j 2026.11.0)."
@@ -1674,17 +1687,17 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH ()-[r:R]->(), ()-[s:R]->() WHERE id(r) < id(s) RETURN [r] < [s] AS x"
         rows: [true]
-      - note: "A list or a map that holds a node among other values, a list of lists of them, a path, or a node beside a relationship or a list of other values: Neo4j orders a node by its id there too, and the SQL stores refuse each by name (refusals.yaml's \"A value that may hold a node it keeps no identity of, compared, kept once, grouped or ordered\", #931), where they compared its properties or gave null. Recorded on Neo4j 2026.11.0."
+      - note: "A list or a map that holds a node among other values, a list of lists of them, a path, or a node beside a relationship or a list of other values: Neo4j orders a node by its id there too, and the SQL stores refuse each by name (refusals.yaml's \"Two values that may hold a node, compared by <, <=, > or >=\", #931), where they gave null. Recorded on Neo4j 2026.11.0."
         only: [neo4j]
         cypher: "MATCH (n:A), (m:A) WHERE id(n) < id(m) RETURN [1, n] < [1, m] AS r"
         rows: [true]
       - only: [neo4j]
         cypher: "MATCH (n:A), (m:A) WHERE id(n) < id(m) RETURN [n, 1] < [m, 2] AS r"
         rows: [true]
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:A) WITH n, n AS m RETURN [n, 1] < [m, 2] AS r"
         rows: [true, true]
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:A) WITH n, n AS m RETURN [1, n] < [1, m] AS r"
         rows: [false, false]
       - only: [neo4j]
@@ -1705,7 +1718,7 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:A), (m:A) WHERE id(n) < id(m) RETURN [n] < [1] AS r"
         rows: [null]
-      - only: [neo4j]
+      - only: [neo4j, sql]
         cypher: "MATCH (n:A), (m:A) WHERE id(n) < id(m) RETURN [n] < [] AS r"
         rows: [false]
       - only: [neo4j]
