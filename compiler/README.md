@@ -637,6 +637,18 @@ before it, so its two such parses brought the instance within tens of MB of `PGA
 more that numbering a group's rows first added to those statements (#721) failed the case with ORA-04036. Measure a
 statement's PGA before taking the hint out.
 
+### Oracle's hard parse and a + of lists
+
+A `+` whose sides' kinds the statement leaves open is written for each kind they may be (a number, a text, a list, a map),
+and reads each side some fifty times. A `+` of `+`s reads the inner one's subquery as often again, and Oracle's hard parse
+grows combinatorially with it: of the `UNWIND` of `ns[0..1] + ids[0..1] + ns[1..] + ids[1..]` over two nodes, two sides
+parsed in 49 ms, three in 29 s, and four never: `EXPLAIN PLAN` of it ran 27 minutes before it was killed. Neither
+`NO_QUERY_TRANSFORMATION`, cost-based transformations turned off, `OPTIMIZER_FEATURES_ENABLE = '11.2.0.4'` nor `NO_MERGE`
+of the `WITH`s' views planned it. So on Oracle a `+` of two values the statement knows are lists, and `reverse()` of one,
+is written as a list's alone (`knownListsAlone` in `OracleCypherCompiler`): the same rows from narrower SQL, parsed in
+0.12 s (#931). Postgres and SQLite write each kind as before. The SQL Oracle never planned is kept as a repro in
+`src/jvmTest/resources/oracle/list-sum-unwind/` (`OracleListSumTest`).
+
 ### A chain of WITHs
 
 Each store merges a `WITH`'s query into the query that reads it, and writes each of its values out again wherever that

@@ -1778,6 +1778,7 @@
 31e8bc027b9a	99df31258d65c9c8	-	UNWIND [1, 1, 2] AS i WITH i, count(*) AS c WHERE CASE WHEN count(*) > 1 THEN true ELSE false END RE
 31f9f0dfd033	31335a490fdcb52a	-	WITH time('10:15-0530') AS t RETURN {timezone: t.timezone, minute: t.minute}
 31fa2280cbd5	f8ae6a44dcfb3576	search	search: {"labels":["Chunk"],"properties":["text"],"query":"\"la la\""}
+31fb98adb94c	dc61671bbec7272f	-	MATCH (n:Movie) WITH collect(n) AS ns, collect(id(n)) AS ids WITH ns[0..1] + ids[0..1] + ns[1..] + i
 31fc79e4d544	4eeb1497617946b5	-	MATCH (n:CyWrite) WITH n ORDER BY n.k WITH collect(n) AS l UNWIND [l[-1], l[0 + 1]] AS x DETACH DELE
 31fef922263b	ad0963f29c1140bf	-	MATCH (n:CyWrite) FOREACH (i IN [1] | CREATE (a:CyNew {name: 'x'}), (m:CyMade {f: EXISTS { (a)-[:NEX
 31fffeb5c0b2	12052f7eca2382a3	-	MATCH (p:Person {name: 'Keanu'}) RETURN type(p)
@@ -5668,6 +5669,7 @@ a08a410af4f4	34569df5fb21e372	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p RE
 a0a003cd4fea	c6b0b12d5eca1b5f	-	MATCH (p:Person {name: 'Keanu'}) WITH p, 0 AS k RETURN p[k]
 a0a6c2cc0214	99c1130cad278be3	search	search: {"labels":["Chunk"],"properties":["text"],"query":"\"Graph data\" +snake_case data* -python
 a0a708c0cde7	3e9fb94c3d96e2b9	-	MATCH ()-[r]->() WITH r, [r] AS l DETACH DELETE l[0], startNode(r)
+a0ab453591f6	41759add260559a6	-	MATCH (n:Movie) WITH collect(n) AS ns, collect(id(n)) AS ids WITH ns[0..1] + ids[0..1] + ns[1..] + i
 a0c114352974	54d1c8fcf41ef457	-	MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1, count(*) AS c2 ORDER BY EXISTS
 a0c7a9587620	29b042db580cf6c6	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY EXISTS { MATCH (q) ((p)-->(b))+ () RETURN q AS
 a0cc437dc8c2	505dc59ab4194948	-	MATCH (n:Person) WITH n ORDER BY n.name RETURN (n)-->() AS c
@@ -7831,6 +7833,7 @@ de78382af11a	027fbbcbd276ad5c	-	RETURN toString([1.5, 2.5])
 de7cd80648f5	d8d513f3f7002bf7	-	RETURN sin($p)
 de83c593fe82	f6036274fd318f2d	-	RETURN [toString(duration.between(datetime('9999-12-31T20:00:00+14:00'), datetime('9999-12-31T20:00:
 de85b98064db	280fe73be8859c1b	-	MATCH (n:CyWrite) WITH n.id AS id, n.text AS text RETURN [id, text] ORDER BY id
+de872b6bd407	4a12b2cc9feb73db	-	MATCH (n:Movie) WITH collect(n) AS ns WITH ns[0..1] + ns[0..1] + ns[1..] + ns[1..] AS l RETURN size(
 de8897f0b3e5	11d0b1e67cb91b9f	-	MATCH (a:A) RETURN a AS n UNION MATCH (b:B) RETURN b AS n
 de8c250ab9b1	76792fb7b5bba046	-	UNWIND [1, 'a'] AS x RETURN toString(x)
 de8d85dcae27	a8a4877759081416	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS k WHER

@@ -909,6 +909,18 @@ abstract class SqlCypherCompiler(
     /** Whether values are bound here at all, as [binds] asks first: not where a subquery would take an aggregate from its group. */
     protected val bindsHere get() = sharing
 
+    /**
+     * Whether a value the statement knows is a list is written as only a list, where an operation on it would otherwise be
+     * written for each kind it may be: Oracle's ([listSum], and `reverse()`); Postgres and SQLite write each kind, as before.
+     */
+    protected open val knownListsAlone get() = false
+
+    /**
+     * The `+` of [a] and [b], two values the statement knows are lists, where the store writes it as only a list
+     * ([knownListsAlone]); else null, and it is written as the `+` of values of any kind.
+     */
+    protected open fun listSum(a: String, b: String): String? = null
+
     /** [body] over the sides [a] and [b] of a `+`, as [shared] binds them: see Oracle's. */
     protected open fun sharedSum(a: String, b: String, body: (List<String>) -> String): String = shared(a, b, body = body)
 
@@ -11657,8 +11669,8 @@ abstract class SqlCypherCompiler(
                 }
                 // Two lists of nodes, or of relationships, are together a list of them.
                 Operator.ADD -> if (left is Value.Entities && right is Value.Entities && left.relationships == right.relationships) {
-                    val gathered = if (left.gathered != null || right.gathered != null) shared(a, b) { (x, y) -> add(x, y, ranged = true) } else null
-                    Value.Entities(shared(left.ids, right.ids) { (x, y) -> add(x, y, ranged = true) }, left.relationships, gathered)
+                    val gathered = if (left.gathered != null || right.gathered != null) shared(a, b) { (x, y) -> listSum(x, y) ?: add(x, y, ranged = true) } else null
+                    Value.Entities(shared(left.ids, right.ids) { (x, y) -> listSum(x, y) ?: add(x, y, ranged = true) }, left.relationships, gathered)
                 } else {
                     // Two lists of items of one kind are, together, a list of that kind, and so of lists of items of one kind. A side the statement makes a text, not given,
                     // is written as its own text; a text put together with a text, or a number given, is a text.
@@ -11674,10 +11686,12 @@ abstract class SqlCypherCompiler(
                     // ([carried]), so the sum keeps their identities.
                     val holding = identityOf(left) != null || identityOf(right) != null
                     val (a, b) = if (holding) comparable(carried(left)) to comparable(carried(right)) else a to b
+                    // Two sides the statement knows are lists: see [listSum].
+                    val lists = isList(left) && isList(right)
                     Value.Json(
                         sharedSum(a, b) { (x, y) ->
                             val given = (givenLeft ?: MadeText.takeIf { textLeft }) to (givenRight ?: MadeText.takeIf { textRight })
-                            temporalRefused(binary, left, right, x, y, truthsRead.zip(besideRead) { a, b -> a || b }, besideRead) { addTagged(x, left, y, right, textLeft, textRight) { p, q -> rangedIn(binary) { add(p, q, given, truths, maps, integerMade(binary.left) && integerMade(binary.right), ranged) } } }
+                            temporalRefused(binary, left, right, x, y, truthsRead.zip(besideRead) { a, b -> a || b }, besideRead) { addTagged(x, left, y, right, textLeft, textRight) { p, q -> rangedIn(binary) { (if (lists) listSum(p, q) else null) ?: add(p, q, given, truths, maps, integerMade(binary.left) && integerMade(binary.right), ranged) } } }
                         }.let { sum -> sumTested(binary, left, right, a, b, scope, sum) },
                         items = itemsOf(left)?.takeIf { it == itemsOf(right) }, anyTyped = itemAnyTyped(left) || itemAnyTyped(right), itemItems = itemItemsOf(left)?.takeIf { it == itemItemsOf(right) },
                         temporals = hasTemporals(left) || hasTemporals(right),
@@ -12976,8 +12990,10 @@ abstract class SqlCypherCompiler(
                     Value.Entities(shared(list.ids) { (x) -> "CASE WHEN ${typeOf(x)} = 'array' THEN (SELECT ${comparable(Value.Json(aggregateList(item(e), "${itemNo(e)} DESC"), ordered = true))} FROM ${elements(x, e)}) END" }, list.relationships, flat = list.flat)
                 } ?: Value.Json(shared(comparable(json(one()))) { (x) ->
                     val e = alias("e")
-                    "CASE ${reversedKind(x)} WHEN 'string' THEN ${madeText(x) { (t) -> reversedText(t) }} " +
-                        "WHEN 'array' THEN (SELECT ${comparable(Value.Json(aggregateList(item(e), "${itemNo(e)} DESC"), ordered = true))} FROM ${elementsOf(one(), x, e)}) END"
+                    val reversed = "(SELECT ${comparable(Value.Json(aggregateList(item(e), "${itemNo(e)} DESC"), ordered = true))} FROM ${elementsOf(one(), x, e)})"
+                    // A list the statement knows is one, where the store writes it alone: see [knownListsAlone].
+                    if (knownListsAlone && isList(one())) "CASE WHEN ${reversedKind(x)} = 'array' THEN $reversed END"
+                    else "CASE ${reversedKind(x)} WHEN 'string' THEN ${madeText(x) { (t) -> reversedText(t) }} WHEN 'array' THEN $reversed END"
                 }, items = itemsOf(one()), anyTyped = itemAnyTyped(one()), itemItems = itemItemsOf(one()), list = isList(one()), itemLists = holdsLists(one()), text = isText(one()), texts = holdsTexts(one()),
                     temporals = holdsTemporals(one()), held = (one() as? Value.Json)?.held)
                 "tail" -> (one() as? Value.Entities)?.let { list ->

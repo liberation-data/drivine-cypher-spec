@@ -2600,6 +2600,21 @@ class OracleCypherCompiler(
         a), b)
 
     /**
+     * A list the statement knows is one is written as only a list: its `+` and its `reverse()` read it once or twice, where
+     * written for each kind ([add] tests a number, a text, a list, a map) they read each side some fifty times. A `+` of
+     * `+`s so written reads the inner one's subquery as often again, and Oracle (23.26) took minutes to plan the `UNWIND`
+     * of one: `WITH ns[0..1] + ids[0..1] + ns[1..] + ids[1..] AS l UNWIND tail(l) AS x` over two nodes never finished its
+     * `EXPLAIN PLAN` (half an hour), three sides took 29 s and two 49 ms; written as lists, 0.1 s (#931). No setting of the
+     * optimizer's (`NO_QUERY_TRANSFORMATION`, cost-based transformations off, the features of 11.2) nor `NO_MERGE` of
+     * the `WITH`'s views planned it faster: it is the statement's size.
+     */
+    override val knownListsAlone get() = true
+
+    /** Two lists put together, or null where either is null: [add]'s lists' branch alone. See [knownListsAlone]. */
+    override fun listSum(a: String, b: String) = direct(direct(
+        "CASE WHEN ${kind(a)} = 'array' AND ${kind(b)} = 'array' THEN JSON_QUERY(JSON_ARRAY($a, $b RETURNING JSON), '\$[*][*]' RETURNING JSON WITH ARRAY WRAPPER) END", a), b)
+
+    /**
      * [sql] with each value it reads out of the JSON [json] with `JSON_VALUE(json, '$…')` read from the properties by the
      * property's own path instead, where [json] is a property as [propertyOf] reads it, `JSON_QUERY(props, '$.a' RETURNING
      * JSON)`. Oracle closed the session (ORA-03113) on statements, one row each, that took a text past 32 KB out of a

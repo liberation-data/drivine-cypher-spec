@@ -3041,6 +3041,7 @@
 54fafba5ab69	1f0e2e4d070fd93e	-	MATCH (n:A) RETURN n.name AS r ORDER BY [n]
 54fd16761846	3ae5eb1c6ce95dec	-	CALL db.labels() YIELD label WHERE label STARTS WITH 'A'
 550d6e78e228	5fb6d833cd04f069	-	CREATE (:CyWrite {i: 1, k: 9007199254740993}), (:CyWrite {i: 2, k: 9007199254740992.0}), (:CyWrite {
+550f94407177	fcffe3b8052b5d0f	-	MATCH (n:Movie) WITH collect(n) AS ns WITH ns[0..1] + ns[0..1] + ns[1..] + ns[1..] AS l RETURN size(
 55162d8ddab3	aaad6b028ef865f7	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY COUNT { MATCH (q)-->(m1
 551d73f051a2	bdffbc3fbc1810c1	-	MATCH (:Person {name: 'Keanu'})-[r:KNOWS]->() WITH r MATCH (a)-[r]-(b) RETURN a.name + '-' + b.name
 551f26a856ea	a4c97bc186fcf235	-	RETURN right('hello', round(2.7))
@@ -3740,6 +3741,7 @@
 6758ec5aa794	72d8f3237e1b5267	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY COUNT { MATCH (q)-->(m1) CALL (*) { RETURN m1 A
 675970df83e2	5e54add73b242d2e	-	UNWIND $rows AS r CREATE (m:CyWriteT {m: r.n, v: r.d.v}) RETURN [m.m, m.v] AS mv ORDER BY mv
 675d28180cd9	29b84e1fa3a245f3	-	MATCH (n:CyTemporal {id: 'f'}) RETURN localtime({hour: 1, minute: 0, second: 0, millisecond: $ms})
+676411a5bac8	7c9686a4a5dcbfaf	-	MATCH (n:Movie) WITH collect(n) AS ns, collect(id(n)) AS ids WITH ns[0..1] + ids[0..1] + ns[1..] + i
 6772deee6f6a	c7be820792f5c8ed	-	UNWIND [1, 1, 2] AS i WITH i, count(*) AS c WHERE CASE WHEN count(*) > 1 THEN true ELSE false END RE
 6773ab5aa557	d5ee3871c5b4fa2d	-	RETURN [toString(duration('P1M') / 2.5), toString(duration('P1M') * 1.5), toString(duration('P1M') *
 677800108c56	6a4b51cb06a06fff	vector	vector: {"labels":["Doc","Chunk"],"property":"embedding","similarity":"EUCLIDEAN","size":3,"topK":10
@@ -5343,6 +5345,7 @@
 94c4cad746e7	22f086a0fb0b366b	-	WITH toFloat(2) AS c RETURN left(null, c)
 94cbc42b3d02	54d1c8fcf41ef457	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND COUNT { (q)-->(m1) WHERE COUNT { (m1) ((p)-->(b))+
 94cde5071d4b	2ad94489d9f0f53c	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND EXISTS { MATCH (q)-->(m1) CALL (*) { MATCH (m1)-->
+94d21daa872d	2b3a5e11567fcb5d	-	MATCH (n:Movie) WITH collect(n) AS ns, collect(id(n)) AS ids WITH ns[0..1] + ids[0..1] + ns[1..] + i
 94d4b63865f5	dca0f422062e11a5	-	CREATE (:CyWrite {d: time('10:11:12Z'), x: 1})-[:CY_HAS {w: 1}]->(:CyWriteT {v: 1})
 94d972ed3e3d	b564f7b82dec9768	-	MATCH (p:Person) WITH p AS q, count(*) AS c WHERE COUNT { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY
 94e35e7d13b0	5b360bc07a3b4a04	typed	MATCH (p:Person) WHERE p.name = 'Keanu' RETURN p
