@@ -284,6 +284,11 @@ object HostFunctions {
         result.long(SqliteFunctions.HOST_VERSION.toLong())
     }
 
+    /** `drivine_writes_1()`: 1, the write level this module writes at, which a store's write floor tests a client for (#255). */
+    val writes = HostFunction(SqliteFunctions.WRITES_FUNCTION, 0, deterministic = true) { _, _, result ->
+        result.long(org.drivine.cypher.store.marker.LayoutGate.WRITES.toLong())
+    }
+
     /**
      * `drivine_temporal_arithmetic(operator, x, y)`: `+`, `-`, `*` or `/` where a side is a tag of a temporal value read from the
      * store, as Postgres and Oracle work it out by the function they keep (drivine4j#418): see [HostTemporalArithmetic].
@@ -327,6 +332,6 @@ object HostFunctions {
 
     /** Every host function the module implements, in the order each host registers them. */
     val all: List<HostFunction> = listOf(
-        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, zone, temporalArithmetic, trunc, toChar, ftsWords, lower, upper, hostVersion,
+        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, zone, temporalArithmetic, trunc, toChar, ftsWords, lower, upper, hostVersion, writes,
     )
 }

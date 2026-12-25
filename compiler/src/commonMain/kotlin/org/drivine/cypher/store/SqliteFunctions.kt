@@ -110,6 +110,14 @@ object SqliteFunctions {
     const val HOST_VERSION_FUNCTION = "drivine_host_version"
 
     /**
+     * The write level this module's hosts write at, [org.drivine.cypher.store.marker.LayoutGate.WRITES]: a function each
+     * registers and no older one does. A store's write floor ([org.drivine.cypher.store.ddl.SqliteDdl.raiseFloor]) calls it in a
+     * trigger on every write, so a client that doesn't register it fails the write as SQLite prepares it ("no such function"),
+     * and its reads go on (liberation-data/drivine-cypher-spec#255).
+     */
+    const val WRITES_FUNCTION = "drivine_writes_1"
+
+    /**
      * The version of the host functions' contract: the forms of their arguments and results the compiler's SQL calls them
      * with, which the spec's host.yaml pins. A change to a function's form bumps it, in the same change as its host.yaml
      * steps, so a host that registers older functions fails on connecting, not mid-statement. 1 is the first a function
@@ -134,7 +142,8 @@ object SqliteFunctions {
      * picked the first value and made the part 0 (liberation-data/drivine-cypher-spec#899). 13 makes `drivine_upper` the
      * module's, uppering as Java's `toUpperCase(Locale.ROOT)` and Neo4j's `toUpper()` do, where each library uppered by its
      * own language's rules (liberation-data/drivine-cypher-spec#919). 14 adds `drivine_zone`, a time zone by name as Neo4j's
-     * JVM reads it, of the IANA database it holds (liberation-data/drivine-cypher-spec#255).
+     * JVM reads it, of the IANA database it holds, and `drivine_writes_1`, the write level a store's write floor tests for
+     * (liberation-data/drivine-cypher-spec#255).
      */
     const val HOST_VERSION = 14
 }

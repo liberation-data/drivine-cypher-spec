@@ -854,6 +854,7 @@ abstract class SqlCypherCompiler(
         Aggregates(::isAggregate, ::children, ::isAnew).check(query)
         // A moment in a time zone by name given, on a store that holds none yet, which would keep its offset and lose its zone (#255).
         if (!temporalSql.zonesHeld) parameters.values.firstNotNullOfOrNull(::zoneGiven)?.let { unsupported("The time zone '$it'") }
+        mayMakeZone = temporalSql.zonesHeld && parameters.values.any { zoneGiven(it) != null }
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
         val writes = query.unions.isEmpty() && query.clauses.any(::writes)
         val reads = if (pastRangeWorkedOut) worksOutPastRange(query, parameters) else false
@@ -886,8 +887,18 @@ abstract class SqlCypherCompiler(
         val values = writer.parameters.values
         val body = writer.procedure(query)
         // The constant literals the body bound are entries of the object too, written after it.
-        return CompiledCypher(procedure(body), if (writer.parameters.bindsLiterals) writer.parameters.values else values, nonFinite)
+        return CompiledCypher(
+            procedure(body), if (writer.parameters.bindsLiterals) writer.parameters.values else values, nonFinite,
+            raisesFloor = org.drivine.cypher.store.marker.LayoutGate.WRITES.takeIf { mayMakeZone },
+        )
     }
+
+    /**
+     * Whether the statement compiling may make a moment in a time zone by name: a text it writes or a parameter gives that is one,
+     * a zone by name it reads, or a text read as a moment as it runs, which may be one. A statement that writes and may is
+     * [CompiledCypher.raisesFloor]'s (#255). Conservative: a store's floor may be raised by a statement that makes none.
+     */
+    protected var mayMakeZone = false
 
     /**
      * [body] over [values], each read by name where one is long: bound once in a subquery, so a body that reads
@@ -10698,7 +10709,10 @@ abstract class SqlCypherCompiler(
                 }
                 if (kind == Temporal.DURATION && Temporals.pastLongLength(canonical)) throw CompilerException(Temporals.pastRange("'${written.value}'"))
                 // A moment in a zone by name, on a store that holds none yet (#255).
-                Temporal.ZONE_REGEX.find(canonical)?.let { if (!temporalSql.zonesHeld) unsupported("The time zone '${it.groupValues[1]}'") }
+                Temporal.ZONE_REGEX.find(canonical)?.let {
+                    if (!temporalSql.zonesHeld) unsupported("The time zone '${it.groupValues[1]}'")
+                    mayMakeZone = true
+                }
                 return taggedLiteral(kind, canonical)
             }
             if (written is Expression.MapLiteral) {
@@ -10772,6 +10786,8 @@ abstract class SqlCypherCompiler(
                 given.temporal != null -> of(temporals.convert(tagTextOf(given), given.temporal, kind))
                 // A value of a kind not known here: a text read as its shape tells, or a temporal value's tag by the kind it names.
                 else -> of(comparable(inFlight(given)).let { row -> shared(row) { (x) ->
+                    // A text read as a moment as the statement runs may be one in a zone by name (#255).
+                    if (kind == Temporal.DATE_TIME && temporalSql.zonesHeld) mayMakeZone = true
                     val fromText = if (kind == Temporal.DURATION) temporals.duration(text(x)) else temporals.convert(text(x), kind)
                     val fromTag = if (kind == Temporal.DURATION) "CASE WHEN ${tagKind(x)} = '${kind.function}' THEN ${tagText(x)} END"
                         else temporals.byTag(tagKind(x), tagText(x)) { from, t -> temporals.convert(t, from, kind) }
@@ -11198,7 +11214,10 @@ abstract class SqlCypherCompiler(
                 // A zone by name, as Neo4j reads one, on a store that holds a moment in one: `[` and its id, which the temporal
                 // functions read a zone by name by (#255).
                 org.drivine.cypher.time.CommonZones.id(zone)?.let { region ->
-                    if (temporalSql.zonesHeld) return "[$region]"
+                    if (temporalSql.zonesHeld) {
+                        mayMakeZone = true
+                        return "[$region]"
+                    }
                     unsupported("The time zone '$zone'")
                 }
                 // A name ZoneId.of reads by its prefix (`UT`, `UTC+01:00`), which the database's ids don't hold: Neo4j reads some

@@ -2021,6 +2021,14 @@ cases:
         args: ["utc", "Europe/Stockholm", null, null]
         result: null
 
+  - name: "drivine_writes_1"
+    description: "drivine_writes_1() is 1, the write level a host of this module writes at (LayoutGate.WRITES): a moment in a time zone by name, which an earlier client would write back at its offset with its zone lost. A store's write floor (store.yaml's SQLite raiseFloor) calls it in a trigger on each write, so a client that doesn't register it is refused its writes as SQLite prepares them, and keeps its reads (liberation-data/drivine-cypher-spec#255). No compiled statement calls it, so its case pairs no store case."
+    pairs: {}
+    steps:
+      - function: "drivine_writes_1"
+        args: []
+        result: 1
+
   - name: "drivine_host_version"
     description: "drivine_host_version() is the version of the drivine_ functions' contract, the forms of their arguments and results this file pins, as the compiler's SqliteFunctions.HOST_VERSION is. A library checks it once on each connection it registers the functions on, and fails where it is not the compiler's, or the function is missing: then the functions are not those the compiled SQL calls. No compiled statement calls it, so its case pairs no store case."
     pairs: {}

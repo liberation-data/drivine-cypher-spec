@@ -137,7 +137,11 @@ internal object StoreJson {
                 answer["session"] = OracleSession.STATEMENTS
                 answer["labelled"] = ddl.labelledIndexesQuery()
             }
-            is SqliteDdl -> { answer["ddl"] = ddl.ddl; answer["ensuring"] = null }
+            is SqliteDdl -> {
+                answer["ddl"] = ddl.ddl; answer["ensuring"] = null
+                // The write floor, raised before a statement that may write a moment in a time zone by name (#255).
+                answer["raiseFloor"] = ddl.raiseFloor
+            }
             else -> {}
         }
         LayoutGate.declaration(ddl)?.let { declaration -> answer["gate"] = linkedMapOf("declaration" to declaration, "refusals" to LayoutGate.refusals(ddl)) }

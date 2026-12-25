@@ -11,6 +11,13 @@ data class CompiledCypher(
     val parameters: Map<String, Any?>,
     val nonFinite: Boolean = false,
     val columns: List<ResultColumn> = emptyList(),
+    /**
+     * The write level the store's write floor is to be raised to before the statement runs, where it writes and may write a
+     * moment in a time zone by name, which an earlier client would write back with its zone lost
+     * ([org.drivine.cypher.store.marker.LayoutGate.WRITES]): the library runs the store's `raiseFloor` first, once for each
+     * store in each process. Null for any other statement (liberation-data/drivine-cypher-spec#255).
+     */
+    val raisesFloor: Int? = null,
 )
 
 /**

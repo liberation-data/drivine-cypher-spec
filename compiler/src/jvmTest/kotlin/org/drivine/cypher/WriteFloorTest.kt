@@ -1,0 +1,78 @@
+package org.drivine.cypher
+
+import org.drivine.cypher.sql.PostgresCypherCompiler
+import org.drivine.cypher.sql.SqliteCypherCompiler
+import org.drivine.cypher.store.ddl.SqliteDdl
+import org.drivine.cypher.store.marker.LayoutGate
+import java.io.File
+import java.sql.DriverManager
+import java.sql.SQLException
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import org.junit.jupiter.api.assertThrows
+
+/**
+ * A store that may hold a moment in a time zone by name refuses an earlier client's writes, which would write such a moment
+ * back with its zone lost, and keeps its reads (liberation-data/drivine-cypher-spec#255): a statement that writes and may make
+ * one raises the store's floor first ([org.drivine.cypher.sql.CompiledCypher.raisesFloor]), and SQLite's floor is a trigger
+ * that calls a function only a client of the write level registers.
+ */
+class WriteFloorTest {
+    private val sqlite = SqliteCypherCompiler(SqliteStore.GRAPH)
+
+    @Test
+    fun `a statement that writes and may make a moment in a zone by name raises the floor, and no other does`() {
+        val stockholm = ZonedDateTime.of(2020, 6, 1, 12, 0, 0, 0, ZoneId.of("Europe/Stockholm"))
+        val raising = listOf(
+            "CREATE (n:Z {d: datetime('2020-06-01T12:00[Europe/Stockholm]')})" to emptyMap(),
+            "CREATE (n:Z {d: datetime({year: 2020, month: 6, day: 1, timezone: 'Europe/Stockholm'})})" to emptyMap(),
+            "CREATE (n:Z {d: \$d})" to mapOf("d" to stockholm),
+            "CREATE (n:Z {d: [\$d]})" to mapOf("d" to stockholm),
+            // A text read as a moment as the statement runs may be one in a zone: conservative.
+            "CREATE (n:Z {d: datetime(\$s)})" to mapOf("s" to "2020-06-01T12:00+02:00"),
+            "MATCH (m:Z) SET m.d = datetime(m.s)" to emptyMap(),
+        )
+        raising.forEach { (cypher, parameters) -> assertEquals(LayoutGate.WRITES, sqlite.compile(cypher, parameters).raisesFloor, cypher) }
+        val not = listOf(
+            "CREATE (n:Z {d: datetime('2020-06-01T12:00+02:00')})" to emptyMap(),
+            "CREATE (n:Z {d: datetime('2020-06-01T12:00+02:00') + duration('P1D')})" to emptyMap(),
+            "RETURN datetime('2020-06-01T12:00[Europe/Stockholm]')" to emptyMap(),
+            "MATCH (n:Z) RETURN datetime(n.s)" to emptyMap(),
+            "CREATE (n:Z {d: \$d})" to mapOf("d" to stockholm.toOffsetDateTime()),
+        )
+        not.forEach { (cypher, parameters) -> assertEquals(null, sqlite.compile(cypher, parameters).raisesFloor, cypher) }
+        // A store that holds no zone raises none.
+        assertEquals(null, PostgresCypherCompiler("g").compile("CREATE (n:Z {d: datetime('2020-06-01T12:00+02:00')})").raisesFloor)
+    }
+
+    @Test
+    fun `a raised floor refuses a client without the write level its writes, keeps its reads, and lets this one write`() {
+        val file = File.createTempFile("drivine-floor", ".db").also { it.delete(); it.deleteOnExit() }
+        val ddl = SqliteDdl(SqliteStore.GRAPH)
+        SqliteStore(url = "jdbc:sqlite:${file.path}").use { store ->
+            store.execute("INSERT INTO ${ddl.nodes} (labels, props) VALUES ('[\"Z\"]', '{}')")
+            // An earlier client writes as it did before the floor is raised.
+            DriverManager.getConnection("jdbc:sqlite:${file.path}").use { old -> old.createStatement().use { it.execute("INSERT INTO ${ddl.nodes} (labels, props) VALUES ('[\"Z\"]', '{}')") } }
+            ddl.raiseFloor.forEach { store.sql(it) }
+            ddl.raiseFloor.forEach { store.sql(it) }
+            assertEquals(listOf(listOf("${LayoutGate.WRITES}")), store.sql("SELECT writes FROM ${ddl.floor}"))
+            assertEquals("[\"2020-06-01T12:00:00+02:00[Europe/Stockholm]\"]", store.run("CREATE (n:Z {d: datetime('2020-06-01T12:00[Europe/Stockholm]')}) RETURN toString(n.d)"))
+        }
+        DriverManager.getConnection("jdbc:sqlite:${file.path}").use { old ->
+            for (write in listOf(
+                "INSERT INTO ${ddl.nodes} (labels, props) VALUES ('[\"Z\"]', '{}')",
+                "UPDATE ${ddl.nodes} SET props = '{}'",
+                "DELETE FROM ${ddl.nodes}",
+                "INSERT INTO ${ddl.edges} (src, dst, type) VALUES (1, 1, 'R')",
+            )) {
+                val refused = assertThrows<SQLException>(write) { old.createStatement().use { it.execute(write) } }
+                assertTrue(LayoutGate.SQLITE_FLOOR_REFUSAL in refused.message!!, "$write: ${refused.message}")
+            }
+            assertEquals(3, old.createStatement().use { s -> s.executeQuery("SELECT count(*) FROM ${ddl.nodes}").use { it.next(); it.getInt(1) } })
+        }
+        assertEquals(mapOf(LayoutGate.Refusal.VERSION.word to mapOf("message" to LayoutGate.SQLITE_FLOOR_REFUSAL)), LayoutGate.refusals(ddl))
+    }
+}
