@@ -1963,6 +1963,43 @@ cases:
       - function: "drivine_zone"
         args: ["check", "Europe/Stockholm", "2020-06-01 12:00:00", 18000]
         error: "The offset +05:00 is none the time zone Europe/Stockholm has at that moment, as in Neo4j (22003, numeric value out of range)."
+      - note: "at(text, hint): the canonical text of a wall clock in a zone, as a literal's is worked out: the earlier moment of an hour repeated, one skipped moved forward, and with a hint, the offset kept where the zone has it."
+        function: "drivine_zone"
+        args: ["at", "2020-06-01T12:00:00.000000[Europe/Stockholm]"]
+        result: "2020-06-01T12:00:00+02:00[Europe/Stockholm]"
+      - function: "drivine_zone"
+        args: ["at", "2020-03-29T02:30:00.000000[Europe/Stockholm]"]
+        result: "2020-03-29T03:30:00+02:00[Europe/Stockholm]"
+      - function: "drivine_zone"
+        args: ["at", "2020-10-25T02:30:00.000000[Europe/Stockholm]"]
+        result: "2020-10-25T02:30:00+02:00[Europe/Stockholm]"
+      - function: "drivine_zone"
+        args: ["at", "2020-10-25T02:00:00.000000[Europe/Stockholm]", "+01:00"]
+        result: "2020-10-25T02:00:00+01:00[Europe/Stockholm]"
+      - note: "A hint the wall clock can't have is passed over."
+        function: "drivine_zone"
+        args: ["at", "2020-06-01T12:00:00.000000[Europe/Stockholm]", "+05:00"]
+        result: "2020-06-01T12:00:00+02:00[Europe/Stockholm]"
+      - note: "in(text, zone): the same instant in another zone, nanoseconds kept."
+        function: "drivine_zone"
+        args: ["in", "2020-06-01T12:00:00+02:00[Europe/Stockholm]", "America/New_York"]
+        result: "2020-06-01T06:00:00-04:00[America/New_York]"
+      - function: "drivine_zone"
+        args: ["in", "2020-06-01T10:00:00.123456789Z", "Europe/Stockholm"]
+        result: "2020-06-01T12:00:00.123456789+02:00[Europe/Stockholm]"
+      - note: "between(from, to, unit): the duration on the first moment's wall clock in its zone, as Neo4j counts it across a change of the clocks."
+        function: "drivine_zone"
+        args: ["between", "2020-03-28T12:00:00+01:00[Europe/Stockholm]", "2020-03-29T12:00:00+02:00[Europe/Stockholm]", null]
+        result: "P1D"
+      - function: "drivine_zone"
+        args: ["between", "2020-03-28T12:00:00+01:00[Europe/Stockholm]", "2020-03-29T12:00:00+02:00[Europe/Stockholm]", "seconds"]
+        result: "PT23H"
+      - function: "drivine_zone"
+        args: ["between", "2020-03-28T12:00:00+01:00[Europe/Stockholm]", "2020-03-29T11:00:00+02:00[Europe/Stockholm]", "days"]
+        result: "PT0S"
+      - function: "drivine_zone"
+        args: ["between", "2020-06-01T12:00:00+02:00[Europe/Stockholm]", "2020-06-02T12:00:00-04:00[America/New_York]", null]
+        result: "P1DT6H"
       - function: "drivine_zone"
         args: ["offset", "Mars/Olympus", "2020-06-01 10:00:00"]
         error: "'Mars/Olympus' is no time zone Drivine knows: the IANA database 2026e holds none of that id."
