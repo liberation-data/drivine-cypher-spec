@@ -552,7 +552,12 @@ abstract class SqlCypherCompiler(
             is SchemaDdlResult.Refused -> throw CompilerException(ddl.message)
             else -> throw CompilerException(SCHEMA_COMMAND)
         }
-        return compile(CypherReader.read(cypher), parameters)
+        return try {
+            compile(CypherReader.read(cypher), parameters)
+        } catch (e: Temporals.UnsupportedZone) {
+            // A time zone by name where the store or the operation doesn't take one yet (#255).
+            throw CompilerException("The time zone '${e.zone}' is Cypher, and is not compiled to SQL yet.", e)
+        }
     }
 
     /**
@@ -10660,6 +10665,9 @@ abstract class SqlCypherCompiler(
                 } catch (e: IsoTemporalText.OffsetWithSeconds) {
                     // And one in a form the extended form doesn't write it in, `+020559` (#737).
                     unsupported("The offset with seconds '${e.offset}'")
+                } catch (e: Temporals.Companion.ZoneOffsetOfSeconds) {
+                    // A moment in a zone by name at its local mean time, an offset of seconds, which no store's text holds yet (#255).
+                    unsupported("A moment in the time zone '${e.zone}' at an offset of seconds, its local mean time,")
                 } catch (e: NumberFormatException) {
                     throw CompilerException("'${written.value}' is no ${function.name}.", e)
                 } catch (e: IllegalArgumentException) {
@@ -10667,6 +10675,8 @@ abstract class SqlCypherCompiler(
                     throw CompilerException("'${written.value}' is no ${function.name}: ${e.message}", e)
                 }
                 if (kind == Temporal.DURATION && Temporals.pastLongLength(canonical)) throw CompilerException(Temporals.pastRange("'${written.value}'"))
+                // A moment in a zone by name, on a store that holds none yet (#255).
+                Temporal.ZONE_REGEX.find(canonical)?.let { if (temporalSql.zonedAt("''") == null) unsupported("The time zone '${it.groupValues[1]}'") }
                 return taggedLiteral(kind, canonical)
             }
             if (written is Expression.MapLiteral) {
@@ -11151,7 +11161,7 @@ abstract class SqlCypherCompiler(
          */
         private fun zone(zone: String): String {
             val id = offset(zone)
-            if (!Regex("Z|[+-][0-9]{2}:[0-9]{2}").matches(zone)) throw CompilerException("'$zone' is no time zone.")
+            if (!id.startsWith("[") && !Regex("Z|[+-][0-9]{2}:[0-9]{2}").matches(zone)) throw CompilerException("'$zone' is no time zone.")
             return "'$id'"
         }
 
@@ -11163,6 +11173,12 @@ abstract class SqlCypherCompiler(
         private fun offset(zone: String): String {
             val id = CommonTime.offsetId(zone)
             if (id == null) {
+                // A zone by name, as Neo4j reads one, on a store that holds a moment in one: `[` and its id, which the temporal
+                // functions read a zone by name by (#255).
+                org.drivine.cypher.time.CommonZones.id(zone)?.let { region ->
+                    if (temporalSql.zonedAt("''") != null) return "[$region]"
+                    unsupported("The time zone '$zone'")
+                }
                 if (CommonTime.isRegion(zone)) unsupported("The time zone '$zone'")
                 throw CompilerException("'$zone' is no time zone.")
             }

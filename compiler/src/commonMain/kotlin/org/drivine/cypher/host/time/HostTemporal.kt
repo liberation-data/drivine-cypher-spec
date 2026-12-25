@@ -117,6 +117,9 @@ internal object HostTemporal {
         Temporal.DURATION -> throw IllegalArgumentException("A duration is no moment.")
     }
 
+    /** The UTC wall clock of the moment's text [text], with its offset and maybe a zone by name: as `utc` gives it. */
+    internal fun utcOf(text: String): LocalDateTime = utc(text, Temporal.DATE_TIME)
+
     private fun utc(text: String, kind: Temporal): LocalDateTime = when (kind) {
         // A moment in a time zone by name is at the offset its text gives, the zone's then (#255).
         Temporal.DATE_TIME -> inUtc(JavaTime.parseOffsetDateTime(withColon(Temporal.ZONE_REGEX.replace(text, ""))))

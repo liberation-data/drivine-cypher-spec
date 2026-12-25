@@ -101,6 +101,10 @@ class SqliteTemporalSql(shared: (List<String>, (List<String>) -> String) -> Stri
     override fun durationOfFields(fields: Map<String, String>): String =
         if (fields.isEmpty()) "'PT0S'" else temporal("duration", *fields.flatMap { (name, value) -> listOf("'$name'", value) }.toTypedArray())
 
+    override fun zonedAt(text: String) = "${SqliteFunctions.ZONE}('at', $text)"
+
+    override fun zonedIn(text: String, zone: String) = "${SqliteFunctions.ZONE}('in', $text, $zone)"
+
     /** By the host's temporal arithmetic, which moves a moment in a time zone by name through the module's zones (#255). */
     override fun zonedMoved(moment: String, duration: String, sign: Int): String {
         val moved = "${TemporalArithmeticFunction.HOST}('${if (sign < 0) "-" else "+"}', json_object('${ValueLayout.KIND}', '${Temporal.DATE_TIME.function}', '${ValueLayout.TEXT}', $moment), " +

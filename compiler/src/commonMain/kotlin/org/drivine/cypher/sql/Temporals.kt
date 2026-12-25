@@ -400,6 +400,13 @@ class Temporals(
             val checked = made(fields + mapOf("day" to d, "year" to y, "month" to m), timezone, kind, inYearOf)
             "CASE WHEN $d > ${sql.daysIn(y, m)} THEN ${refuse!!(PAST_MONTH_END, "CAST($d AS ${sql.textType})")} ELSE $checked END"
         }
+        // A zone by name, `'[Europe/Stockholm]'`: the wall clock resolved in it, as a literal's is (#255). A time takes the zone's
+        // offset now, which isn't worked out yet.
+        if (zone.startsWith("'[")) {
+            if (kind != Temporal.DATE_TIME) throw unsupportedZone(zone)
+            val at = sql.zonedAt("$date || 'T' || $time || $zone") ?: throw unsupportedZone(zone)
+            return inYearOf?.let { throw unsupportedZone(zone) } ?: at
+        }
         val text = when (kind) {
             Temporal.DATE -> date
             Temporal.LOCAL_DATE_TIME -> "$date || 'T' || $time"
@@ -410,6 +417,12 @@ class Temporals(
         }
         return convert(inYearOf?.let { sql.sameYear(it, text) } ?: text, kind, kind, keepFraction = false)
     }
+
+    /** A zone by name the statement gives where it isn't compiled yet: refused, naming it. */
+    private fun unsupportedZone(zone: String) = UnsupportedZone(zone.trim('\'', '[', ']'))
+
+    /** A time zone by name where it isn't compiled yet, which the compiler refuses as Cypher it doesn't compile (#255). */
+    class UnsupportedZone(val zone: String) : IllegalArgumentException("The time zone '$zone'")
 
     /**
      * Whether the [fields]' day is one its month has for certain: a day every month has, or a day, month and year the statement

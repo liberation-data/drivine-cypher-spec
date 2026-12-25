@@ -23,6 +23,11 @@ import org.drivine.cypher.time.CommonZones
  *   of one the zone skips, the wall clock read at the offset before the change, so that its wall clock comes out moved
  *   forward by the gap. A `preferred` the wall clock can't have is passed over, as a moment moved by a day keeps its offset
  *   only where it can.
+ * - `at(text)`: the canonical text of the moment [text] writes in a zone by name, `…[Europe/Stockholm]`, with or without its
+ *   offset, as a literal's is worked out ([org.drivine.cypher.sql.Temporals.canonical]): its wall clock resolved in the zone as
+ *   `utc` resolves it, and an offset it writes checked as `check` checks it.
+ * - `in(text, zone)`: the canonical text of the moment [text], a moment's text with its offset and maybe a zone, at the same
+ *   instant in the zone [zone], as Neo4j moves a moment into another zone (`datetime({datetime: x, timezone: 'Europe/Stockholm'})`).
  * - `check(zone, local, offset)`: `offset` where the wall clock `local` has it in the zone; else it fails, as Neo4j fails a
  *   text that writes an offset the zone doesn't have then (`2020-06-01T12:00+05:00[Europe/Stockholm]`, 22003).
  *
@@ -57,6 +62,17 @@ internal object HostZone {
                 val preferred = if (count > 3 && !args.isNull(3)) seconds(args, 3) else null
                 result.text(SqliteTimestamps.write(JavaTime.plus(local, -utcOffset(rules, seconds(local), preferred).toLong(), 0)))
             }
+            "at" -> result.text(org.drivine.cypher.sql.Temporals.canonical(arg(1), org.drivine.cypher.sql.Temporal.DATE_TIME)
+                ?: throw IllegalArgumentException("'${arg(1)}' is no moment in a time zone."))
+            "in" -> {
+                val rules = rules(2)
+                val utc = HostTemporal.utcOf(arg(1))
+                val offset = rules.offsetAt(seconds(utc))
+                result.text(org.drivine.cypher.sql.Temporals.canonical(
+                    SqliteTimestamps.write(JavaTime.plus(utc, offset.toLong(), 0)).replace(' ', 'T') + nanosPast(arg(1)) + "[${arg(2)}]",
+                    org.drivine.cypher.sql.Temporal.DATE_TIME,
+                ) ?: throw IllegalArgumentException("'${arg(1)}' is no moment."))
+            }
             "check" -> {
                 val offset = seconds(args, 3.also { arg(it) })
                 if (offset !in rules(1).validOffsets(seconds(clock(2)))) {
@@ -64,7 +80,7 @@ internal object HostZone {
                 }
                 result.long(offset.toLong())
             }
-            else -> throw IllegalArgumentException("${SqliteFunctions.ZONE} takes 'id', 'offset', 'utc' or 'check', not '$operation'.")
+            else -> throw IllegalArgumentException("${SqliteFunctions.ZONE} takes 'id', 'offset', 'utc', 'at', 'in' or 'check', not '$operation'.")
         }
     }
 
@@ -81,6 +97,15 @@ internal object HostZone {
 
     /** The argument [i], an offset in seconds, given as an integer or its text. */
     private fun seconds(args: HostArgs, i: Int): Int = if (args.type(i) == SqlType.INTEGER) args.long(i).toInt() else args.text(i)!!.toInt()
+
+    /**
+     * The digits of [text]'s fraction of a second past the microsecond, which SQLite's timestamp doesn't keep: none where it has
+     * none, so that a moment moved into another zone keeps its nanoseconds.
+     */
+    private fun nanosPast(text: String): String {
+        val fraction = Regex("\\.([0-9]+)").find(text.substringAfter('T'))?.groupValues?.get(1) ?: return ""
+        return if (fraction.length > 6) fraction.substring(6) else ""
+    }
 
     /** Seconds of [clock] since 1970-01-01T00:00, its fraction left out. */
     fun seconds(clock: LocalDateTime): Long =

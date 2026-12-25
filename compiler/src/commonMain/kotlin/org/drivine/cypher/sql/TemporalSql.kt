@@ -468,6 +468,15 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
      */
     open fun zonedMoved(moment: String, duration: String, sign: Int): String? = null
 
+    /**
+     * The canonical text of the moment the SQL text [text] writes in a time zone by name, `…[Europe/Stockholm]`, its wall clock
+     * resolved there as a literal's is (#255). Null on a store that holds no moment in a zone by name yet.
+     */
+    open fun zonedAt(text: String): String? = null
+
+    /** The canonical text of the moment [text] at the same instant in the time zone by name [zone], a SQL text (#255): null as [zonedAt]. */
+    open fun zonedIn(text: String, zone: String): String? = null
+
     /** The zoned text [text] without the offset it ends with. */
     fun unzoned(text: String) = replace(text, "'${regex(Temporal.OFFSET)}'", "''")
 
