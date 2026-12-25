@@ -8915,6 +8915,22 @@ abstract class SqlCypherCompiler(
                 // would be read as a map and given as a token, refused by name, as `[acc, x]` nests deeper with each item.
                 var deepest = started.held?.depth ?: -1
                 fun stepped(value: Value): Value.Json = carried(value).also { deepest = maxOf(deepest, it.held?.depth ?: -1) }
+                // Where it starts a list or a text, and its step is a `+` of it, which gives no map and no node of a value that is
+                // neither, it is never a map nor a node: put on a list by `+`, it holds no token as an item of it ([plainAccumulator]),
+                // so the step `a + [x]` holds a node no deeper than its items do.
+                val plain = (isList(started) || isText(started)) && started.held?.copy(items = null)?.takeIf { it.depth >= 0 } == null &&
+                    (expression.expression as? Expression.Binary)?.let { step ->
+                        step.operator == Operator.ADD && Expression.Variable(expression.accumulator) in listOf(step.left, step.right)
+                    } == true
+                fun <T> accumulating(accumulator: String, body: () -> T): T {
+                    val was = plainAccumulator
+                    plainAccumulator = accumulator.takeIf { plain }
+                    try {
+                        return body()
+                    } finally {
+                        plainAccumulator = was
+                    }
+                }
                 val items = if (carries) carried(listed) else json(listed)
                 val list = comparable(items)
                 val own = setOf(expression.accumulator, expression.variable)
@@ -8955,20 +8971,22 @@ abstract class SqlCypherCompiler(
                     step = { accumulator, item ->
                         val inner = scope + mapOf(expression.accumulator to Value.Json(accumulator, entitiesHeld = accumulatorHeld, held = held), expression.variable to Value.Json(item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known, entitiesHeld = itemsHeld, held = itemHeld))
                         // Its step reads the accumulator, so a test of a kind in it fails as it runs, in turn, as in Neo4j (#493).
-                        ungathered { comparable(expression(expression.expression, inner).let { if (carries) stepped(it) else json(it) }) }
+                        ungathered { comparable(accumulating(accumulator) { expression(expression.expression, inner) }.let { if (carries) stepped(it) else json(it) }) }
                     },
                     context = context,
                     contextStep = { accumulator, item, map ->
                         // A value read from the map is of the kind the statement made it.
-                        // A node, or what holds one, is its properties in the map: it keeps no identity there ([Value.Json.entitiesHeld]).
-                        val inner = read.associateWith { scope.getValue(it).let { value -> (value as? Value.Json).let { v -> Value.Json(propertyOf(map, it), temporal = v?.temporal, anyTyped = v?.anyTyped == true, items = v?.items, known = v?.known, given = v?.given, entitiesHeld = holdsEntity(value)) } } } +
+                        // A node, or what holds one without its token, is its properties in the map: it keeps no identity there
+                        // ([Value.Json.entitiesHeld]). What holds tokens holds them there too ([Value.Held]), so a node's property read of
+                        // one is the node's (liberation-data/drivine-cypher-spec#931).
+                        val inner = read.associateWith { scope.getValue(it).let { value -> (value as? Value.Json).let { v -> Value.Json(propertyOf(map, it), temporal = v?.temporal, anyTyped = v?.anyTyped == true, items = v?.items, known = v?.known, given = v?.given, held = v?.held, entitiesHeld = if (v?.held != null) v.entitiesHeld else holdsEntity(value)) } } } +
                             mapOf(expression.accumulator to Value.Json(accumulator, entitiesHeld = accumulatorHeld, held = held), expression.variable to Value.Json(item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = known, entitiesHeld = itemsHeld, held = itemHeld))
                         val was = givenParameters
                         givenParameters = given.associateWith {
                             Value.Json(propertyOf(map, "$$it"), temporal = Temporal.ofValue(parameters.value(it)), given = givenKind(Expression.Parameter(it), emptyMap()))
                         }
                         try {
-                            ungathered { comparable(expression(expression.expression, inner).let { if (carries) stepped(it) else json(it) }) }
+                            ungathered { comparable(accumulating(accumulator) { expression(expression.expression, inner) }.let { if (carries) stepped(it) else json(it) }) }
                         } finally {
                             givenParameters = was
                         }
@@ -9874,7 +9892,8 @@ abstract class SqlCypherCompiler(
             // One that may be a node's or a relationship's token is left to property(), which reads the node's ([tokenProperty]).
             is Value.Json -> if (subject.fromList && subject.temporal == null && subject.rowKeys == null && temporals.fieldName(key) == null &&
                 (subject.known == null || subject.known == Value.Known.MAP) && subject.held?.self != true)
-                Value.Json(ofMap(subject, comparable(subject), maps) { itemValue(it, key) }, temporals = subject.temporals, jsonNull = !subject.flat)
+                // An entry holds the tokens the map's entries may ([Value.Held]), so the statement's end resolves them.
+                Value.Json(ofMap(subject, comparable(subject), maps) { itemValue(it, key) }, held = subject.held?.entries, temporals = subject.temporals, jsonNull = !subject.flat)
             else null
             else -> null
         }
@@ -9950,7 +9969,8 @@ abstract class SqlCypherCompiler(
                     subject.rowKeys?.let { keys -> Value.Json(rowValue(keys + key), temporal = kind, anyTyped = subject.anyTyped, rowKeys = keys + key, jsonNull = !subject.flat) }
                         ?: Value.Json(mapProperty(subject, comparable(subject), key, maps = true), temporal = kind, anyTyped = subject.anyTyped, jsonNull = !subject.flat)
                 }
-                ?: temporalField(subject, key, maps) ?: subject.rowKeys?.let { keys -> Value.Json(rowValue(keys + key), rowKeys = keys + key, jsonNull = !subject.flat) }
+                // An entry, read from the map or from the row a write holds it in, holds the tokens the map's entries may ([Value.Held]).
+                ?: temporalField(subject, key, maps) ?: subject.rowKeys?.let { keys -> Value.Json(rowValue(keys + key), rowKeys = keys + key, held = subject.held?.entries, jsonNull = !subject.flat) }
                 ?: mapProperty(subject, comparable(subject), key, maps).let { taken ->
                     Value.Json(taken, held = subject.held?.entries, temporals = subject.temporals, jsonNull = !subject.flat)
                 }
@@ -10155,7 +10175,7 @@ abstract class SqlCypherCompiler(
                 val kinds = Temporal.entries.filter { temporals.field("NULL", it, name) != null }
                 val read = temporals.byTag(tagKind(x), tagText(x), kinds) { kind, t -> scalar(temporals.field(t, kind, name)!!.sql) }
                 "CASE WHEN ${tagKind(x)} IS NOT NULL THEN $read ELSE ${mapProperty(subject, x, key, maps)} END"
-            }, temporals = subject.temporals)
+            }, held = subject.held?.entries, temporals = subject.temporals)
         }
 
         /**
@@ -11313,7 +11333,9 @@ abstract class SqlCypherCompiler(
                             element.key to ((if (routed) storedProperty(subject, element.key, maps) else null) ?: property(subject, element.key, maps))
                         }
                     is Expression.MapProjection.Element.Entry -> element.key to member(element.value, scope, routed)
-                    is Expression.MapProjection.Element.Variable -> element.name to (scope[element.name] ?: throw CompilerException("${element.name} is not defined."))
+                    // Keyed by the variable's name, escaped as any key the statement writes is ([ValueLayout.escape]): a variable named
+                    // `$n` spells no node's token, nor `$t` a temporal value's tag (liberation-data/drivine-cypher-spec#931).
+                    is Expression.MapProjection.Element.Variable -> ValueLayout.escape(element.name) to (scope[element.name] ?: throw CompilerException("${element.name} is not defined."))
                     Expression.MapProjection.Element.All -> error("filtered")
                 }
             }
@@ -11657,7 +11679,7 @@ abstract class SqlCypherCompiler(
                         list = isList(left) || isList(right), itemLists = holdsLists(left) && (holdsLists(right) || !isList(right)),
                         text = (textLeft && (textRight || isGivenNumber(givenRight))) || (textRight && isGivenNumber(givenLeft)),
                         texts = (holdsTexts(left) && (holdsTexts(right) || textRight)) || (textLeft && holdsTexts(right)),
-                        held = if (holding) summedHeld(carried(left).held, carried(right).held) else null,
+                        held = if (holding) summedHeld(left, right) else null,
                     )
                 }
                 // In a statement that writes, a side only the row tells is a text, a list, a map or a truth value fails it, as in Neo4j (drivine4j#420).
@@ -13519,7 +13541,7 @@ abstract class SqlCypherCompiler(
                     when (element) {
                         is Expression.MapProjection.Element.Selected -> element.key to null
                         is Expression.MapProjection.Element.Entry -> element.key to element.value
-                        is Expression.MapProjection.Element.Variable -> element.name to Expression.Variable(element.name)
+                        is Expression.MapProjection.Element.Variable -> ValueLayout.escape(element.name) to Expression.Variable(element.name)
                         Expression.MapProjection.Element.All -> error("written above")
                     }
                 },
@@ -14050,14 +14072,24 @@ abstract class SqlCypherCompiler(
 
         /**
          * Where a `+` of values that hold tokens [left] and [right] ([Value.Held]) may hold them: a list's items, or an item put on
-         * a list, among its items; a map's entries among its entries.
+         * a list, among its items; a map's entries among its entries. A side that may be no list may be put on the other as an
+         * item, whole, so what it holds itself, a token or a map's entries, is among the items too, as `[1] + {a: n}` holds it:
+         * not a list, nor the accumulator of a reduce() that is never a map nor a node ([plainAccumulator]).
          */
-        private fun summedHeld(left: Value.Held?, right: Value.Held?): Value.Held? {
-            val sides = listOfNotNull(left, right)
-            val items = Value.Held.of(sides.flatMap { listOf(it.items, Value.Held.TOKEN.takeIf { _ -> it.self }) })
-            val entries = Value.Held.of(sides.map { it.entries })
+        private fun summedHeld(left: Value, right: Value): Value.Held? {
+            fun whole(side: Value) = !isList(side) && !(side is Value.Json && side.sql == plainAccumulator)
+            val sides = listOf(left, right).mapNotNull { side -> carried(side).held?.let { it to whole(side) } }
+            val items = Value.Held.of(sides.flatMap { (it, whole) -> listOf(it.items, it.copy(items = null).takeIf { held -> whole && held.depth >= 0 }) })
+            val entries = Value.Held.of(sides.map { it.first.entries })
             return Value.Held(items = items, entries = entries).takeIf { it.depth >= 0 }
         }
+
+        /**
+         * The accumulator of the reduce() whose step is being compiled, where it is never a map nor a node: its start is a list or a
+         * text, and its step a `+` of it, which gives neither of a value that is neither. Put on a list by `+`, it holds no token
+         * as an item of it ([summedHeld]), whatever its [Value.Held.anyDepth] says it may hold.
+         */
+        private var plainAccumulator: String? = null
 
         /**
          * [value], where it may itself be a token ([Value.Held.self]), as the node's or the relationship's properties it names, as

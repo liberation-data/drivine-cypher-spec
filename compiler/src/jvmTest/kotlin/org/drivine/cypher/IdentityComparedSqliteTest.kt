@@ -433,11 +433,73 @@ class IdentityComparedSqliteTest {
         listOf(
             "MATCH (n:A) WITH collect(n) AS l RETURN reduce(a = [], x IN l | [a, x])", "MATCH (n:A) WITH collect(n) AS l RETURN reduce(a = null, x IN l | {a: a, b: x})",
             "MATCH (n:A) RETURN reduce(a = [[[[n]]]], x IN [1] | a)",
+            // A map put on a list by `+` is an item of it: one deep enough, there, nests deeper.
+            "MATCH (n:A) RETURN reduce(a = {}, x IN [{b: {c: [n]}}, [1]] | x + a)",
         ).forEach { cypher ->
             compilers.forEach { compiler ->
                 val failure = runCatching { compiler.compile(cypher) }.exceptionOrNull()
                 assertTrue(failure is CompilerException && failure.message!!.startsWith("reduce() that holds a node or a relationship within more than three lists or maps"), "${compiler::class.simpleName}: $cypher: $failure")
             }
+        }
+    }
+
+    @Test
+    fun `a key read of a map that holds a node, unwound, read from a write's row or summed onto a list, is the node, and never its token`() {
+        val x = mapOf("name" to "x")
+        SqliteStore().use { store ->
+            store.run("CREATE (:A {name: 'x'})")
+            listOf(
+                // A key of an unwound item, which `JSON_TABLE` or `json_each` takes out, gave the token.
+                "MATCH (n:A) WITH collect({a: n}) AS c UNWIND c AS x RETURN x.a, x.a.name" to listOf(listOf(x, "x")),
+                "MATCH (n:A) WITH collect({a: n}) AS c UNWIND c AS x WITH x.a AS y RETURN y, y.name" to listOf(listOf(x, "x")),
+                "MATCH (n:A) WITH collect({a: [n]}) AS c UNWIND c AS x RETURN x.a, x.a[0]" to listOf(listOf(listOf(x), x)),
+                "MATCH (n:A) WITH [{a: n}, {a: 1}] AS l UNWIND l AS x RETURN x.a ORDER BY x.a" to listOf(x, 1L),
+                "MATCH (n:A) WITH collect({a: n}) AS c UNWIND c AS x RETURN DISTINCT x.a" to listOf(x),
+                "MATCH (n:A) WITH collect({a: n}) AS c UNWIND c AS x RETURN collect(x.a)" to listOf(listOf(x)),
+                // A key named as a temporal value's field is read as one of a map's.
+                "MATCH (n:A) WITH collect({year: n}) AS c UNWIND c AS x RETURN x.year, x.year.name" to listOf(listOf(x, "x")),
+                // A key of a map a statement that writes holds in its row.
+                "MATCH (n:A) WITH n, {a: {b: n}} AS m SET n.k = 1 WITH m RETURN m.a, m.a.b, m.a.b.name" to
+                    listOf(listOf(mapOf("b" to mapOf("name" to "x", "k" to 1)), mapOf("name" to "x", "k" to 1), "x")),
+                // A map or a value that may be a node put on a list as an item holds it as an item does.
+                "MATCH (n:A) RETURN [1] + {a: n}, {a: n} + [1], ([1] + {a: n})[1].a.name, [1] + CASE WHEN true THEN {a: n} END" to
+                    listOf(listOf(listOf(1L, mapOf("a" to x + ("k" to 1))), listOf(mapOf("a" to x + ("k" to 1)), 1L), "x", listOf(1L, mapOf("a" to x + ("k" to 1))))),
+            ).forEach { (cypher, expected) ->
+                compilers.forEach { it.compile(cypher) }
+                assertEquals(expected, rows(store.table(cypher)), cypher)
+            }
+        }
+    }
+
+    @Test
+    fun `a map projection's entry of a variable named with a dollar is the user's key, and spells no token nor a temporal value's tag`() {
+        SqliteStore().use { store ->
+            store.run("CREATE (:C {k: 1})")
+            listOf(
+                "MATCH (c:C) WITH c, 1 AS `\$n` RETURN c {`\$n`}, [c {`\$n`}][0] = c, [c, c {`\$n`}][1]" to
+                    listOf(listOf(mapOf("\$\$n" to 1), false, mapOf("\$\$n" to 1))),
+                "MATCH (c:C) WITH c, 1 AS `\$t`, 2 AS `\$r` RETURN c {`\$t`, `\$r`, .k}" to listOf(mapOf("\$\$t" to 1, "\$\$r" to 2, "k" to 1)),
+                "MATCH (c:C) WITH c, 1 AS `\$n` RETURN toString(c {`\$n`})" to listOf("{\$n: 1}"),
+            ).forEach { (cypher, expected) ->
+                compilers.forEach { it.compile(cypher) }
+                assertEquals(expected, rows(store.table(cypher)), cypher)
+            }
+        }
+    }
+
+    @Test
+    fun `on Oracle, a step of reduce() reads a node's property of a value of the row that holds it as its token, as of an item`() {
+        // Oracle works the step out in a function given the row as JSON: its values there held no tokens, so `l[0].name` read the
+        // token's own key, null, where the other stores read the node's.
+        val sql = OracleCypherCompiler("g").compile("MATCH (n:A) WITH [n, 1] AS l RETURN reduce(s = '', x IN [1] | s + l[0].name)").sql
+        val function = sql.substringAfter("FUNCTION ").substringBefore("\nEND;")
+        // The node read by the id `l[0]` holds, bound once ([shared]); the accumulator, a text, is no longer made the properties of
+        // the nodes it might hold, as it was where `l[0].name` was taken for a node's property without its identity.
+        assertTrue(Regex("""nid = JSON_VALUE\(sh\d+\.v\d+, '\${'$'}\."\${'$'}n"'""").containsMatchIn(function), function)
+        assertTrue("JSON_VALUE(cy_value, '\$.\"\$n\"'" !in function, function)
+        SqliteStore().use { store ->
+            store.run("CREATE (:A {name: 'x'})")
+            assertEquals(listOf("x"), rows(store.table("MATCH (n:A) WITH [n, 1] AS l RETURN reduce(s = '', x IN [1] | s + l[0].name)")))
         }
     }
 }
