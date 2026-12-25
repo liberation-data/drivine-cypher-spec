@@ -1,0 +1,128 @@
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.zone.ZoneOffsetTransition;
+import java.time.zone.ZoneOffsetTransitionRule;
+import java.time.zone.ZoneRules;
+import java.time.zone.ZoneRulesProvider;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeSet;
+
+/**
+ * Writes org/drivine/cypher/time/ZoneTables.kt: every time zone by name the JVM that runs it holds, and each zone's rules as
+ * `java.time.zone.ZoneRules` gives them, its offset before its first change, each change, and the changes it makes each year
+ * after its last, so CommonZones works a zone's offset out on every target, the JVM's too, as Neo4j does, whatever JVM, Node or
+ * Python runs it.
+ *
+ * It runs on Neo4j's own JVM, the one in the Neo4j image the spec measures (gen/tz-data.sh), not the build's: Neo4j reads a zone
+ * by name through that JVM's `ZoneId.of`, of that JDK's IANA database. The tables are committed, and a Neo4j that moves to a JDK
+ * of another database is a reviewed run of the script (liberation-data/drivine-cypher-spec#255).
+ *
+ * Each zone's rules are one line: its offset before any change; then each change, the epoch second it is made at and the offset
+ * after it, the first at its second and each after by the seconds since the one before; then each yearly rule, as
+ * `ZoneOffsetTransitionRule` holds it: the month, the day-of-month indicator, the day of the week (0 for none), the second of the
+ * day (86400 for the end of the day), how that time is read (`U` UTC, `W` wall, `S` standard), and the standard offset and the
+ * offsets before and after. Numbers are base 36, signed. Zones of the same rules share a line.
+ *
+ *   java TzData <output file> <the image it runs in>
+ */
+public class TzData {
+
+    public static void main(String[] args) throws IOException {
+        Path out = Path.of(args[0]);
+        Files.createDirectories(out.getParent());
+        Files.writeString(out, zoneTables(args[1]), StandardCharsets.UTF_8);
+    }
+
+    private static String n(long v) {
+        return Long.toString(v, 36);
+    }
+
+    private static String rules(ZoneRules rules) {
+        StringBuilder out = new StringBuilder();
+        List<ZoneOffsetTransition> changes = rules.getTransitions();
+        ZoneOffset first = changes.isEmpty() ? rules.getOffset(Instant.EPOCH) : changes.get(0).getOffsetBefore();
+        out.append(n(first.getTotalSeconds())).append(';');
+        long previous = 0;
+        for (int i = 0; i < changes.size(); i++) {
+            ZoneOffsetTransition change = changes.get(i);
+            if (i > 0) out.append(' ');
+            long at = change.getInstant().getEpochSecond();
+            out.append(n(i == 0 ? at : at - previous)).append(':').append(n(change.getOffsetAfter().getTotalSeconds()));
+            previous = at;
+        }
+        out.append(';');
+        List<ZoneOffsetTransitionRule> yearly = rules.getTransitionRules();
+        for (int i = 0; i < yearly.size(); i++) {
+            ZoneOffsetTransitionRule rule = yearly.get(i);
+            if (i > 0) out.append(' ');
+            int second = rule.isMidnightEndOfDay() ? 86400 : rule.getLocalTime().toSecondOfDay();
+            String definition = switch (rule.getTimeDefinition()) {
+                case UTC -> "U";
+                case WALL -> "W";
+                case STANDARD -> "S";
+            };
+            out.append(n(rule.getMonth().getValue())).append(',')
+                .append(n(rule.getDayOfMonthIndicator())).append(',')
+                .append(n(rule.getDayOfWeek() == null ? 0 : rule.getDayOfWeek().getValue())).append(',')
+                .append(n(second)).append(',').append(definition).append(',')
+                .append(n(rule.getStandardOffset().getTotalSeconds())).append(',')
+                .append(n(rule.getOffsetBefore().getTotalSeconds())).append(',')
+                .append(n(rule.getOffsetAfter().getTotalSeconds()));
+        }
+        return out.toString();
+    }
+
+    private static String zoneTables(String image) {
+        String version = ZoneRulesProvider.getVersions("UTC").lastKey();
+        String jvm = System.getProperty("java.vendor.version", System.getProperty("java.vendor")) + " " + System.getProperty("java.runtime.version");
+        TreeSet<String> ids = new TreeSet<>(ZoneId.getAvailableZoneIds());
+        Map<String, Integer> lines = new LinkedHashMap<>();
+        List<String> zones = new ArrayList<>();
+        for (String id : ids) {
+            String line = rules(ZoneId.of(id).getRules());
+            Integer at = lines.get(line);
+            if (at == null) {
+                at = lines.size();
+                lines.put(line, at);
+            }
+            zones.add(id + "=" + n(at));
+        }
+        StringBuilder out = new StringBuilder();
+        out.append("// Generated by gen/TzData.java on ").append(jvm).append(" in ").append(image)
+            .append(". Do not edit: run gen/tz-data.sh (liberation-data/drivine-cypher-spec#255).\n");
+        out.append("package org.drivine.cypher.time\n\n");
+        out.append("/** Every time zone by name, and its rules, as ").append(jvm).append(" in ").append(image)
+            .append(" holds them: IANA ").append(version).append(". See gen/TzData.java for how a line is written. */\n");
+        out.append("internal object ZoneTables {\n");
+        out.append("    /** The IANA database's release. */\n");
+        out.append("    const val VERSION: String = \"").append(version).append("\"\n\n");
+        out.append("    /** Each zone's id and the line of its rules, in [RULES], base 36, in the order of their ids. */\n");
+        out.append("    val ZONES: String =\n").append(chunks(String.join(" ", zones))).append("\n\n");
+        out.append("    /** The rules, a line each. */\n");
+        out.append("    val RULES: Array<String> = arrayOf(\n");
+        for (String line : lines.keySet()) {
+            out.append(chunks(line)).append(",\n");
+        }
+        out.append("    )\n}\n");
+        return out.toString();
+    }
+
+    /** A long text as Kotlin string literals joined by `+`, of 100 characters or so each. */
+    private static String chunks(String text) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < text.length(); i += 100) {
+            if (i > 0) out.append(" +\n");
+            out.append("        \"").append(text, i, Math.min(text.length(), i + 100)).append('"');
+        }
+        if (text.isEmpty()) out.append("        \"\"");
+        return out.toString();
+    }
+}
