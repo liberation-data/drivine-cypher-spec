@@ -8469,15 +8469,11 @@ cases:
       - note: "Taken so, a map or a list holding the other relationship is different, though neither has a property."
         cypher: "MATCH (:Person {name: 'Keanu'})-[r1:KNOWS]->(), (:Person {name: 'Laurence'})-[r2:KNOWS]->() WITH r1, r2, collect({x: r1}) AS l RETURN [[{x: r2}][0] = {x: r1}, head([{x: r2}]) = {x: r1}, [[r1], [r2]][1..2] = [[r1]], {x: r2} IN l, head(l) = {x: r2}]"
         rows: [[false, false, false, false, false]]
-      - note: "A map written out of what was taken from a list holds what it held; one of properties written out, a CASE or a parameter holds none."
-        cypher: "MATCH (p:Person {name: 'Keanu'})-[r:ACTED_IN]->(:Movie {title: 'The Matrix'}) WITH p, r, collect({x: r}) AS ms RETURN [{a: {x: r}} = {a: ms[0]}, {a: {x: r}} = {a: {x: {role: 'Neo'}}}, {x: r} IN [ms[0]], {x: r} = CASE WHEN p.born > 0 THEN {x: {role: 'Neo'}} END, {x: r} = $m]"
+      - note: "A map written out of what was taken from a list holds what it held; one of properties written out, a map projection of every property, a CASE or a parameter holds none."
+        cypher: "MATCH (p:Person {name: 'Keanu'})-[r:ACTED_IN]->(:Movie {title: 'The Matrix'}) WITH p, r, collect({x: r}) AS ms RETURN [{a: {x: r}} = {a: ms[0]}, {a: {x: r}} = {a: {x: {role: 'Neo'}}}, {name: 'Keanu', born: 1964, x: r} = p {.*, x: r}, {x: r} IN [ms[0]], {x: r} = CASE WHEN p.born > 0 THEN {x: {role: 'Neo'}} END, {x: r} = $m]"
         parameters: {m: {x: {role: "Neo"}}}
-        rows: [[true, false, true, false, false]]
-      - note: "A map projection of every property beside a relationship keeps the relationship as its properties on a SQL store, which refuses comparing it by name (refusals.yaml's \"A value that may hold a node it keeps no identity of, compared, kept once, grouped or ordered\", liberation-data/drivine-cypher-spec#931), where it compared the properties."
-        only: [neo4j]
-        cypher: "MATCH (p:Person {name: 'Keanu'})-[r:ACTED_IN]->(:Movie {title: 'The Matrix'}) WITH p, r RETURN {name: 'Keanu', born: 1964, x: r} = p {.*, x: r}"
-        rows: [true]
-      - note: "Unwound, read by a comprehension or a reduce, or against properties(), a map holding a relationship still compares by identity. The SQL stores refuse these by name (refusals.yaml's \"A value that may hold a node it keeps no identity of, compared, kept once, grouped or ordered\", liberation-data/drivine-cypher-spec#931), where they compared them by properties (drivine4j#211)."
+        rows: [[true, false, true, true, false, false]]
+      - note: "Unwound, read by a comprehension or a reduce, or against properties(), a map holding a relationship still compares by identity. The SQL compilers compare these by properties (drivine4j#211)."
         cypher: "MATCH (:Person {name: 'Keanu'})-[r1:KNOWS]->(), (:Person {name: 'Laurence'})-[r2:KNOWS]->() UNWIND [{x: r1}] AS m RETURN [m = {x: r2}, m = {x: r1}, {x: r1} = {x: properties(r1)}, reduce(a = null, n IN [m] | n) = {x: r2}, [y IN [{x: r1}] | y][0] = {x: r2}]"
         except: [sql]
         rows: [[false, true, false, false, false]]
