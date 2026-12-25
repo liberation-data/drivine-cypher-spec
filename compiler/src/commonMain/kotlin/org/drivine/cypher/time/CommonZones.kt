@@ -18,7 +18,8 @@ internal object CommonZones {
 
     private val byLowerCase: Map<String, String> by lazy { zones.keys.associateBy { it.lowercase() } }
 
-    private val parsed = HashMap<Int, Rules>()
+    /** Each line's rules, read once when first asked for: `lazy`, so threads that ask at once read the same. */
+    private val parsed: Array<Lazy<Rules>> = Array(ZoneTables.RULES.size) { line -> lazy { Rules.of(ZoneTables.RULES[line]) } }
 
     /** Every zone's id, as the database writes it. */
     val ids: Set<String> get() = zones.keys
@@ -32,7 +33,7 @@ internal object CommonZones {
     /** The rules of the zone whose id is [id], as [id] gives it; null where there is none. */
     fun rules(id: String): Rules? {
         val line = zones[id] ?: return null
-        return parsed[line] ?: Rules.of(ZoneTables.RULES[line]).also { parsed[line] = it }
+        return parsed[line].value
     }
 
     /** A change of a zone's offset: at the epoch second [at], from [before] to [after], each in seconds. */
@@ -54,7 +55,7 @@ internal object CommonZones {
         /** The change this rule makes in [year]. */
         fun change(year: Long): Change {
             var day = if (dayOfMonth < 0) {
-                epochDay(year, month, lengthOfMonth(year, month) + 1 + dayOfMonth)
+                epochDay(year, month, CommonTime.lengthOfMonth(year.toInt(), month) + 1 + dayOfMonth)
             } else {
                 epochDay(year, month, dayOfMonth)
             }
@@ -72,23 +73,27 @@ internal object CommonZones {
         }
     }
 
-    /** A zone's rules: its offset before its first change, its changes in order, and the changes it makes each year after them. */
+    /**
+     * A zone's rules: its offset before its first change, its changes in order, and the changes it makes each year after them.
+     * As in `java.time`, the yearly rules are read only after an explicit change: a zone of none is at [initial] always.
+     */
     class Rules(val initial: Int, val changes: List<Change>, val yearly: List<Yearly>) {
-
-        private val years = HashMap<Long, List<Change>>()
 
         /** The offset after the last explicit change, the yearly rules' years are found by. */
         private val lastOffset: Int = changes.lastOrNull()?.after ?: initial
 
-        /** The changes the yearly rules make in [year], in order. */
-        fun changesOf(year: Long): List<Change> = years.getOrPut(year) { yearly.map { it.change(year) } }
+        /**
+         * The changes the yearly rules make in [year], in order. Worked out each time, not kept: a year is a few sums, and a
+         * cache of every year a statement names would grow for the life of the process, and be written by threads at once.
+         */
+        fun changesOf(year: Long): List<Change> = yearly.map { it.change(year) }
 
         /** The year the local date of the epoch second [at], at the last explicit offset, is in. */
         private fun yearAt(at: Long): Long = yearOf((at + lastOffset).floorDiv(86400L))
 
         /** The offset, in seconds, the zone is at the epoch second [at]. */
         fun offsetAt(at: Long): Int {
-            if (yearly.isNotEmpty() && (changes.isEmpty() || at > changes.last().at)) {
+            if (yearly.isNotEmpty() && changes.isNotEmpty() && at > changes.last().at) {
                 val inYear = changesOf(yearAt(at))
                 for (change in inYear) if (at < change.at) return change.before
                 return inYear.last().after
@@ -111,10 +116,10 @@ internal object CommonZones {
             val from = local - 2 * 86400L - 18 * 3600L
             val to = local + 2 * 86400L + 18 * 3600L
             val explicit = changes.filter { it.at in from..to }
-            if (yearly.isEmpty() || (changes.isNotEmpty() && to <= changes.last().at)) return explicit
+            if (yearly.isEmpty() || changes.isEmpty() || to <= changes.last().at) return explicit
             val first = yearAt(from)
             val last = yearAt(to)
-            val made = (first..last).flatMap { changesOf(it) }.filter { it.at in from..to && (changes.isEmpty() || it.at > changes.last().at) }
+            val made = (first..last).flatMap { changesOf(it) }.filter { it.at in from..to && it.at > changes.last().at }
             return explicit + made
         }
 
@@ -156,14 +161,6 @@ internal object CommonZones {
     }
 
     // ----- The proleptic Gregorian calendar, as java.time counts it -----
-
-    private fun isLeap(year: Long): Boolean = year % 4 == 0L && (year % 100 != 0L || year % 400 == 0L)
-
-    private fun lengthOfMonth(year: Long, month: Int): Int = when (month) {
-        2 -> if (isLeap(year)) 29 else 28
-        4, 6, 9, 11 -> 30
-        else -> 31
-    }
 
     /** Days since 1970-01-01 of [year]-[month]-[day]. */
     fun epochDay(year: Long, month: Int, day: Int): Long {
