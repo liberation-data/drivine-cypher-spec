@@ -109,7 +109,7 @@ object LowerCopies {
      * them, which a test on every target holds this to, and `host.yaml`'s `drivine_lower` case pins as its `version`.
      *
      * A store whose copies `drivine_lower` lowers ([org.drivine.cypher.store.ddl.StoreDdl.copiesLoweredByModule], SQLite
-     * today) records each label's copies with it, its catalog row of kind `lower-copies` holding
+     * today) records each label's copies with it, its catalog row of kind `LOWER_COPY` holding
      * `{"lowering": "<LOWERING>"}` in `details`, written on each record; any other store's record holds no stamp, so its
      * copies read as stale once it moves to this lowering. A record with another, or with none, was lowered otherwise (by
      * an older JDK's tables, a library's own language before #916, or the database): the schema plan fills its copies in
