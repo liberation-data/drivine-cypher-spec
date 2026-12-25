@@ -1,12 +1,15 @@
 package org.drivine.cypher
 
 import org.drivine.cypher.store.SqliteSql
+import org.drivine.cypher.store.ddl.DdlStatement
 import org.drivine.cypher.store.ddl.SqliteDdl
 import org.drivine.cypher.store.marker.SchemaMarker
 import org.drivine.cypher.store.marker.SqliteMarkerStatements
 import org.drivine.cypher.store.marker.SqliteStoreStampStatements
 import org.drivine.cypher.store.marker.StoreStamp
 import org.drivine.cypher.store.marker.StoreLayout
+import org.drivine.cypher.store.migrate.MigrationStatements
+import org.drivine.schema.made
 import org.sqlite.SQLiteConfig
 import java.io.File
 import java.sql.DriverManager
@@ -29,7 +32,11 @@ class SqliteOpenIndexesTest {
 
     @Test
     fun `the stamp's and the marker's statements each read its label's index, not every node`() {
-        SqliteStore().use { store ->
+        // Alone, and beside the stamp's and the marker's uniqueness constraints, partial indexes over the same labels, as a library makes them.
+        for (constrained in listOf(false, true)) SqliteStore().use { store ->
+            if (constrained) listOf(StoreStamp.CONSTRAINT, SchemaMarker.CONSTRAINT).forEach { spec ->
+                ddl.createConstraint(spec.made()).forEach { store.sql((it as DdlStatement.Text).statement) }
+            }
             ddl.openIndexes.forEach { store.sql(it) }
             val stamp = SqliteStoreStampStatements(ddl)
             val marker = SqliteMarkerStatements(ddl)
@@ -37,6 +44,7 @@ class SqliteOpenIndexesTest {
                 "readStamps" to (stamp.readStamps to StoreStamp.LABEL),
                 "assignIfAbsent" to (stamp.assignIfAbsent to StoreStamp.LABEL),
                 "restampLayout" to (stamp.restampLayout to StoreStamp.LABEL),
+                "migration stampLayout" to (MigrationStatements.Sqlite(ddl).stampLayout to StoreStamp.LABEL),
                 "marker read" to (marker.read(SchemaMarker.SCOPE_PROPERTY) to SchemaMarker.LABEL),
                 "marker merge" to (marker.merge to SchemaMarker.LABEL),
                 "marker deleteAllButNewest" to (marker.deleteAllButNewest to SchemaMarker.LABEL),
@@ -47,8 +55,8 @@ class SqliteOpenIndexesTest {
                 val (statement, label) = pair
                 val steps = plan(store, statement)
                 val index = if (label == StoreStamp.LABEL) "${SqliteStore.GRAPH}_node_store" else "${SqliteStore.GRAPH}_node_schema"
-                assertTrue(steps.any { "USING INDEX $index" in it || "USING COVERING INDEX $index" in it }, "$name reads $index: $steps")
-                assertTrue(steps.none { it.matches(Regex("SCAN (n|m|${ddl.nodes})( .*)?")) && "INDEX" !in it }, "$name scans every node: $steps")
+                assertTrue(steps.any { "USING INDEX $index" in it || "USING COVERING INDEX $index" in it }, "$name reads $index (constrained: $constrained): $steps")
+                assertTrue(steps.none { it.matches(Regex("SCAN (n|m|${ddl.nodes})( .*)?")) && "INDEX" !in it }, "$name scans every node (constrained: $constrained): $steps")
             }
         }
     }
@@ -68,6 +76,14 @@ class SqliteOpenIndexesTest {
             assertEquals(ddl.ddl.size, count(ddl.made))
             assertEquals(0, count(ddl.indexesMade))
             // A library tries them, and SQLite refuses the write: it carries on with the store as it is.
+            val refused = assertFailsWith<SQLException> { c.createStatement().use { it.execute(ddl.openIndexes.first()) } }
+            assertTrue("READONLY" in refused.message!!.uppercase(), refused.message)
+            assertEquals(1, c.createStatement().use { s -> s.executeQuery(SqliteStoreStampStatements(ddl).readStamps).use { var n = 0; while (it.next()) n++; n } })
+        }
+        // A connection with `query_only` set is refused them alike, and reads the stamp without them.
+        DriverManager.getConnection("jdbc:sqlite:${file.path}").use { c ->
+            c.createStatement().use { it.execute("PRAGMA query_only = 1") }
+            assertEquals(0, c.createStatement().use { s -> s.executeQuery(ddl.indexesMade).use { it.next(); it.getInt(1) } })
             val refused = assertFailsWith<SQLException> { c.createStatement().use { it.execute(ddl.openIndexes.first()) } }
             assertTrue("READONLY" in refused.message!!.uppercase(), refused.message)
             assertEquals(1, c.createStatement().use { s -> s.executeQuery(SqliteStoreStampStatements(ddl).readStamps).use { var n = 0; while (it.next()) n++; n } })

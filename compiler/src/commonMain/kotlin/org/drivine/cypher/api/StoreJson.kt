@@ -36,7 +36,9 @@ import org.drivine.schema.made
  *   - on a SQL store, `ddl`, the statements that make the graph's tables, indexes and functions, in order; `ensuring`, the
  *     block that makes them only where the store's version is not the module's, and on Postgres then the function of
  *     failure where the session finds none (`PostgresDdl.fail`, not in `ddl`) (null on SQLite, whose `ddl` is all
- *     `IF NOT EXISTS`); and on Oracle, `functions`, each function's own statement, and `versions`, each function's
+ *     `IF NOT EXISTS`); on SQLite, `indexes`, the index of each of Drivine's own two labels, not in `ddl`, which a library
+ *     runs after it where `indexesMade` counts fewer and carries on where SQLite refuses the write ([SqliteDdl.openIndexes],
+ *     #936); and on Oracle, `functions`, each function's own statement, and `versions`, each function's
  *     `-- drivine:<hash>` by name, which `ensuring` reads to make again a function of another version; and `storedFunctions`, `{"probes": {…}, "noFunction": […]}`:
  *     in `probes`, the statement that finds whether the session may call the functions each compiler flag names, by the
  *     flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`, `failStored`); in `functions`, for each flag, each function

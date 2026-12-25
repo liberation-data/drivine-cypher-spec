@@ -111,7 +111,7 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
     )
 
     /** How many of the [openIndexes] are there, by name in any case: a library runs them only where it is fewer. */
-    val indexesMade: String = openIndexes.map { Regex("IF NOT EXISTS (\\w+)").find(it)!!.groupValues[1].lowercase() }
+    val indexesMade: String = openIndexes.map { madeName(it)!! }
         .joinToString(", ", "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND lower(name) IN (", ")") { "'$it'" }
 
     override val lockTable: String get() = "CREATE TABLE IF NOT EXISTS $lock (name TEXT PRIMARY KEY)"
@@ -129,13 +129,16 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      */
     val made: String = run {
         // A statement that makes nothing, the lock table's row, is there where the rest are: the [ddl] made them together.
-        val making = ddl.mapNotNull { Regex("IF NOT EXISTS (\\w+)").find(it)?.groupValues?.get(1)?.lowercase() }
+        val making = ddl.mapNotNull(::madeName)
         val names = making.joinToString(", ") { "'$it'" }
         val rows = ddl.size - making.size
         val keyed = listOf(nodes, edges).joinToString(", ") { "'${it.lowercase()}'" }
         "SELECT CASE WHEN EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND lower(name) IN ($keyed) AND sql NOT LIKE '%KEY AUTOINCREMENT%')" +
             " THEN $REUSES_IDS ELSE COUNT(*)${if (rows > 0) " + $rows" else ""} END FROM sqlite_master WHERE lower(name) IN ($names)"
     }
+
+    /** The name, in lower case, of what [statement] makes `IF NOT EXISTS`, as [made] and [indexesMade] look for it; null for a statement that makes nothing. */
+    private fun madeName(statement: String): String? = Regex("IF NOT EXISTS (\\w+)").find(statement)?.groupValues?.get(1)?.lowercase()
 
     /** [text] as a schema statement, as drivine4j's grammar gave it. */
     private fun statement(text: String): String = text.trimIndent()
