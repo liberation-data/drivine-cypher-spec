@@ -17,10 +17,14 @@ import org.drivine.cypher.time.CommonZones
  * - `id(name)`: the zone's id, as the database writes it, read in any case; a link is its own id. Null where the database
  *   holds no such zone.
  * - `offset(zone, utc)`: the offset, in seconds, the zone is at the moment whose UTC wall clock is the timestamp `utc`.
- * - `utc(zone, local, preferred)`: the UTC wall clock of the moment whose wall clock in the zone is the timestamp `local`.
- *   Of a wall clock the zone repeats, the earlier moment, unless `preferred`, an offset in seconds or null, is one the wall
- *   clock has; of one the zone skips, the wall clock read at the offset before the change, so that its wall clock comes out
- *   moved forward by the gap, as Neo4j moves it. A `preferred` offset the wall clock can't have fails, as Neo4j fails it.
+ * - `utc(zone, local, preferred)`: the UTC wall clock of the moment whose wall clock in the zone is the timestamp `local`,
+ *   as `java.time`'s `ZonedDateTime.ofLocal` resolves it, which Neo4j makes and moves a moment in a zone by. Of a wall clock
+ *   the zone repeats, `preferred`, an offset in seconds or null, where it is one the wall clock has, else the earlier moment;
+ *   of one the zone skips, the wall clock read at the offset before the change, so that its wall clock comes out moved
+ *   forward by the gap. A `preferred` the wall clock can't have is passed over, as a moment moved by a day keeps its offset
+ *   only where it can.
+ * - `check(zone, local, offset)`: `offset` where the wall clock `local` has it in the zone; else it fails, as Neo4j fails a
+ *   text that writes an offset the zone doesn't have then (`2020-06-01T12:00+05:00[Europe/Stockholm]`, 22003).
  *
  * Null where any argument after the operation but `preferred` is null. A timestamp is read and written as `drivine_temporal`
  * reads and writes one ([SqliteTimestamps]); a zone that isn't an id the database holds fails, naming it.
@@ -50,28 +54,33 @@ internal object HostZone {
             "utc" -> {
                 val rules = rules(1)
                 val local = clock(2)
-                val preferred = if (count > 3 && !args.isNull(3)) {
-                    if (args.type(3) == SqlType.INTEGER) args.long(3).toInt() else arg(3).toInt()
-                } else null
+                val preferred = if (count > 3 && !args.isNull(3)) seconds(args, 3) else null
                 result.text(SqliteTimestamps.write(JavaTime.plus(local, -utcOffset(rules, seconds(local), preferred).toLong(), 0)))
             }
-            else -> throw IllegalArgumentException("${SqliteFunctions.ZONE} takes 'id', 'offset' or 'utc', not '$operation'.")
+            "check" -> {
+                val offset = seconds(args, 3.also { arg(it) })
+                if (offset !in rules(1).validOffsets(seconds(clock(2)))) {
+                    throw IllegalArgumentException("The offset ${offsetText(offset)} is none the time zone ${arg(1)} has at that moment, as in Neo4j (22003, numeric value out of range).")
+                }
+                result.long(offset.toLong())
+            }
+            else -> throw IllegalArgumentException("${SqliteFunctions.ZONE} takes 'id', 'offset', 'utc' or 'check', not '$operation'.")
         }
     }
 
     /**
-     * The offset a wall clock at [local], seconds of the wall clock since 1970-01-01T00:00, is read at in [rules]: [preferred]
-     * where it is one of its offsets, else the earlier; the offset before the change where the zone skips it. A [preferred]
-     * offset it can't have fails.
+     * The offset a wall clock at [local], seconds of the wall clock since 1970-01-01T00:00, is read at in [rules], as
+     * `ZonedDateTime.ofLocal` reads it: [preferred] where it is one of its offsets, else the earlier; the offset before the
+     * change where the zone skips it.
      */
     fun utcOffset(rules: CommonZones.Rules, local: Long, preferred: Int?): Int {
         val valid = rules.validOffsets(local)
-        if (preferred != null) {
-            if (preferred in valid) return preferred
-            throw IllegalArgumentException("The offset ${offsetText(preferred)} is none the time zone has at that moment, as in Neo4j (22003, numeric value out of range).")
-        }
+        if (preferred != null && preferred in valid) return preferred
         return valid.firstOrNull() ?: rules.gapAt(local)?.before ?: rules.offsetAt(local)
     }
+
+    /** The argument [i], an offset in seconds, given as an integer or its text. */
+    private fun seconds(args: HostArgs, i: Int): Int = if (args.type(i) == SqlType.INTEGER) args.long(i).toInt() else args.text(i)!!.toInt()
 
     /** Seconds of [clock] since 1970-01-01T00:00, its fraction left out. */
     fun seconds(clock: LocalDateTime): Long =

@@ -1891,7 +1891,7 @@ cases:
         result: null
 
   - name: "drivine_zone"
-    description: "drivine_zone(operation, …) reads a time zone by name as Neo4j does, of the IANA database Neo4j's JVM holds (2026e, the module's ZoneTables; liberation-data/drivine-cypher-spec#255). id(name) is the zone's id as the database writes it, read in any case, a link its own id, null where it holds none. offset(zone, utc) is the zone's offset in seconds at the moment whose UTC wall clock is the timestamp. utc(zone, local, preferred) is the UTC wall clock of the moment whose wall clock in the zone is local: of a wall clock the zone repeats, the earlier moment unless preferred, an offset in seconds, is one it has; of one it skips, the wall clock read at the offset before the change, so it comes out moved forward by the gap; a preferred offset it can't have fails, as Neo4j fails it. Null where an argument but preferred is null; a zone the database doesn't hold fails, naming it."
+    description: "drivine_zone(operation, …) reads a time zone by name as Neo4j does, of the IANA database Neo4j's JVM holds (2026e, the module's ZoneTables; liberation-data/drivine-cypher-spec#255). id(name) is the zone's id as the database writes it, read in any case, a link its own id, null where it holds none. offset(zone, utc) is the zone's offset in seconds at the moment whose UTC wall clock is the timestamp. utc(zone, local, preferred) is the UTC wall clock of the moment whose wall clock in the zone is local, as java.time's ZonedDateTime.ofLocal resolves it, which Neo4j makes and moves a zoned moment by: of a wall clock the zone repeats, preferred, an offset in seconds, where it has it, else the earlier moment; of one it skips, the wall clock read at the offset before the change, so it comes out moved forward by the gap; a preferred offset it can't have is passed over. check(zone, local, offset) is the offset where the wall clock has it in the zone, and fails otherwise, as Neo4j fails a text that writes an offset the zone doesn't have then (22003). Null where an argument but preferred is null; a zone the database doesn't hold fails, naming it."
     pairs:
       temporal.yaml: ["A moment in a time zone by name", "A local moment a zone skips or repeats", "Arithmetic and truncation of a moment in a zone across a change of its clocks"]
     steps:
@@ -1945,10 +1945,17 @@ cases:
       - function: "drivine_zone"
         args: ["utc", "Europe/Stockholm", "2020-06-01 12:00:00", 7200]
         result: "2020-06-01T10:00:00.000000"
-      - note: "An offset the wall clock can't have in the zone fails, as Neo4j fails datetime('2020-06-01T12:00+05:00[Europe/Stockholm]')."
+      - note: "A preferred offset the wall clock can't have is passed over, as a moment moved by a day keeps its offset only where it can: 03:30 of the day the clocks go forward, preferring the +01:00 of the day before, is at +02:00."
         function: "drivine_zone"
-        args: ["utc", "Europe/Stockholm", "2020-06-01 12:00:00", 18000]
-        error: "The offset +05:00 is none the time zone has at that moment, as in Neo4j (22003, numeric value out of range)."
+        args: ["utc", "Europe/Stockholm", "2020-03-29 03:30:00", 3600]
+        result: "2020-03-29T01:30:00.000000"
+      - note: "check gives an offset the wall clock has in the zone, and fails one it can't have, as Neo4j fails datetime('2020-06-01T12:00+05:00[Europe/Stockholm]')."
+        function: "drivine_zone"
+        args: ["check", "Europe/Stockholm", "2020-10-25 02:30:00", 3600]
+        result: 3600
+      - function: "drivine_zone"
+        args: ["check", "Europe/Stockholm", "2020-06-01 12:00:00", 18000]
+        error: "The offset +05:00 is none the time zone Europe/Stockholm has at that moment, as in Neo4j (22003, numeric value out of range)."
       - function: "drivine_zone"
         args: ["offset", "Mars/Olympus", "2020-06-01 10:00:00"]
         error: "'Mars/Olympus' is no time zone Drivine knows: the IANA database 2026e holds none of that id."
