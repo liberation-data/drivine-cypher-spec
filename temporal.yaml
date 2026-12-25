@@ -3626,3 +3626,93 @@ cases:
       - only: [neo4j, sql]
         cypher: "CREATE (n:CyTemporal {t: datetime('1500-06-15T10:00Z')}) RETURN [n.t.epochSeconds, n.t.dayOfWeek, toString(n.t - duration({days: 100}))]"
         rows: [[-14817477600, 5, "1500-03-07T10:00:00Z"]]
+
+  - name: "A moment in a time zone by name"
+    description: "A datetime may be in a time zone by name, of the IANA database Neo4j's JVM holds (2026e on Neo4j 2026.10.1, Temurin 25.0.5): its offset is the zone's at that moment, and it keeps the zone, written after the offset (liberation-data/drivine-cypher-spec#255). A name is read in any case and written as the database writes it; a link is kept as written. Neo4j 2026.10.1's answers, recorded with cypher-shell."
+    steps:
+      - only: [neo4j]
+        cypher: "WITH datetime('2020-06-01T12:00[Europe/Stockholm]') AS d RETURN [toString(d), d.timezone, d.offset, d.offsetSeconds, d.epochSeconds]"
+        rows: [["2020-06-01T12:00:00+02:00[Europe/Stockholm]", "Europe/Stockholm", "+02:00", 7200, 1591005600]]
+      - only: [neo4j]
+        cypher: "RETURN [toString(datetime('2020-06-01T12:00[europe/stockholm]')), toString(datetime('2020-06-01T12:00[US/Eastern]')), toString(datetime('2020-06-01T12:00[UTC]')), toString(datetime('2020-06-01T12:00[Etc/GMT-2]'))]"
+        rows: [["2020-06-01T12:00:00+02:00[Europe/Stockholm]", "2020-06-01T12:00:00-04:00[US/Eastern]", "2020-06-01T12:00:00Z[UTC]", "2020-06-01T12:00:00+02:00[Etc/GMT-2]"]]
+      - note: "A zone's rules hold in any year: its recurring rules far ahead, and its local mean time before standard time, an offset with seconds."
+        only: [neo4j]
+        cypher: "WITH datetime('1800-07-01T12:00[Europe/Stockholm]') AS old RETURN [toString(datetime('2500-07-01T12:00[Europe/Stockholm]')), toString(old), old.offset, old.offsetSeconds, toString(datetime('9999-12-31T23:59[America/New_York]'))]"
+        rows: [["2500-07-01T12:00:00+02:00[Europe/Stockholm]", "1800-07-01T12:00:00+00:53:28[Europe/Stockholm]", "+00:53:28", 3208, "9999-12-31T23:59:00-05:00[America/New_York]"]]
+      - note: "Made from a map, from a local moment, or from another zone's moment, which keeps its instant."
+        only: [neo4j]
+        cypher: "RETURN [toString(datetime({year: 2020, month: 6, day: 1, timezone: 'UTC'})), toString(datetime({datetime: localdatetime('2020-06-01T12:00'), timezone: 'Europe/Stockholm'})), toString(datetime({datetime: datetime('2020-06-01T12:00[Europe/Stockholm]'), timezone: 'America/New_York'})), toString(datetime({year: 2020, month: 6, day: 1, timezone: 'Etc/GMT-2'}))]"
+        rows: [["2020-06-01T00:00:00Z[UTC]", "2020-06-01T12:00:00+02:00[Europe/Stockholm]", "2020-06-01T06:00:00-04:00[America/New_York]", "2020-06-01T00:00:00+02:00[Etc/GMT-2]"]]
+      - note: "A moment's local fields, its date and its time: a time keeps the offset alone."
+        only: [neo4j]
+        cypher: "WITH datetime('2017-07-01T23:30[Europe/Stockholm]') AS d RETURN [toString(localdatetime(d)), toString(date(d)), toString(time(d)), time(d).timezone]"
+        rows: [["2017-07-01T23:30:00", "2017-07-01", "23:30:00+02:00", "+02:00"]]
+      - note: "An offset the zone doesn't have at that moment, a zone the database doesn't hold, and an offset written as a zone's name, each fail, as Neo4j fails them."
+        only: [neo4j]
+        cypher: "RETURN datetime('2020-06-01T12:00+05:00[Europe/Stockholm]')"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN datetime('2020-06-01T12:00[Mars/Olympus]')"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN datetime('2020-06-01T12:00[GMT+2]')"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN datetime('2020-06-01T12:00[UTC+02:00]')"
+        error: true
+
+  - name: "A local moment a zone skips or repeats"
+    description: "A local moment in the hour a zone skips as its clocks go forward is moved forward by the gap; one in the hour it repeats as they go back takes the earlier offset, unless the text gives the later one (liberation-data/drivine-cypher-spec#255). Neo4j 2026.10.1's answers."
+    steps:
+      - only: [neo4j]
+        cypher: "RETURN [toString(datetime({year: 2020, month: 3, day: 29, hour: 2, minute: 30, timezone: 'Europe/Stockholm'})), toString(datetime('2020-03-29T02:30[Europe/Stockholm]')), toString(datetime({date: date('2020-03-29'), hour: 2, minute: 30, timezone: 'Europe/Stockholm'}))]"
+        rows: [["2020-03-29T03:30:00+02:00[Europe/Stockholm]", "2020-03-29T03:30:00+02:00[Europe/Stockholm]", "2020-03-29T03:30:00+02:00[Europe/Stockholm]"]]
+      - only: [neo4j]
+        cypher: "RETURN [toString(datetime({year: 2020, month: 10, day: 25, hour: 2, minute: 30, timezone: 'Europe/Stockholm'})), toString(datetime('2020-10-25T02:30+01:00[Europe/Stockholm]'))]"
+        rows: [["2020-10-25T02:30:00+02:00[Europe/Stockholm]", "2020-10-25T02:30:00+01:00[Europe/Stockholm]"]]
+
+  - name: "Arithmetic and truncation of a moment in a zone across a change of its clocks"
+    description: "A duration's months and days move a zoned moment's local date and time, and its seconds its instant: a day across the change keeps the time of day, 24 hours doesn't; a local moment the change skips is moved forward. Between two zoned moments a duration counts the local days, and its seconds the instants'. A truncation works the zone's offset out again for the moment it truncates to (liberation-data/drivine-cypher-spec#255). Neo4j 2026.10.1's answers."
+    steps:
+      - only: [neo4j]
+        cypher: "RETURN [toString(datetime('2020-03-28T12:00[Europe/Stockholm]') + duration('P1D')), toString(datetime('2020-03-28T12:00[Europe/Stockholm]') + duration('PT24H')), toString(datetime('2020-02-29T02:30[Europe/Stockholm]') + duration('P1M')), toString(datetime('2020-10-24T12:00[Europe/Stockholm]') + duration('P1D'))]"
+        rows: [["2020-03-29T12:00:00+02:00[Europe/Stockholm]", "2020-03-29T13:00:00+02:00[Europe/Stockholm]", "2020-03-29T03:30:00+02:00[Europe/Stockholm]", "2020-10-25T12:00:00+01:00[Europe/Stockholm]"]]
+      - only: [neo4j]
+        cypher: "RETURN [toString(datetime('2020-03-29T12:00[Europe/Stockholm]') - duration('P1D')), toString(datetime('2020-03-30T02:30[Europe/Stockholm]') - duration('P1D'))]"
+        rows: [["2020-03-28T12:00:00+01:00[Europe/Stockholm]", "2020-03-29T03:30:00+02:00[Europe/Stockholm]"]]
+      - only: [neo4j]
+        cypher: "WITH datetime('2020-03-28T12:00[Europe/Stockholm]') AS a, datetime('2020-03-29T12:00[Europe/Stockholm]') AS b RETURN [toString(duration.between(a, b)), toString(duration.inSeconds(a, b)), toString(duration.between(a, datetime('2020-03-29T12:00+02:00'))), toString(duration.between(datetime('2020-06-01T12:00[Europe/Stockholm]'), datetime('2020-06-02T12:00[America/New_York]')))]"
+        rows: [["P1D", "PT23H", "P1D", "P1DT6H"]]
+      - only: [neo4j]
+        cypher: "RETURN [toString(datetime.truncate('day', datetime('2020-03-29T12:00[Europe/Stockholm]'))), toString(datetime.truncate('hour', datetime('2020-03-29T03:30[Europe/Stockholm]'))), toString(datetime.truncate('day', datetime('2020-03-29T12:00[Europe/Stockholm]'), {timezone: 'America/New_York'})), toString(datetime.truncate('millennium', date({year: 2017, month: 10, day: 11}), {timezone: 'Europe/Stockholm'}))]"
+        rows: [["2020-03-29T00:00:00+01:00[Europe/Stockholm]", "2020-03-29T03:00:00+02:00[Europe/Stockholm]", "2020-03-29T00:00:00-04:00[America/New_York]", "2000-01-01T00:00:00+01:00[Europe/Stockholm]"]]
+
+  - name: "Equality and order of moments in zones"
+    description: "Two moments are equal where their instant, their offset and their zone are: a moment in a zone is no moment with only the offset, nor one in another zone, nor one of another offset, at the same instant; so DISTINCT and grouping keep each. They order by instant, then by offset, then one with no zone before one with, then by the zone's name (liberation-data/drivine-cypher-spec#255). Neo4j 2026.10.1's answers."
+    steps:
+      - only: [neo4j]
+        cypher: "WITH datetime('2020-06-01T12:00[Europe/Stockholm]') AS s RETURN [s = datetime('2020-06-01T12:00+02:00'), s = datetime('2020-06-01T12:00[Europe/Berlin]'), s = datetime('2020-06-01T12:00+02:00[Europe/Stockholm]'), datetime('2020-06-01T12:00+02:00') = datetime('2020-06-01T10:00Z'), [s] = [datetime('2020-06-01T12:00+02:00')], {d: s} = {d: datetime('2020-06-01T12:00[Europe/Stockholm]')}]"
+        rows: [[false, false, true, false, false, true]]
+      - only: [neo4j]
+        cypher: "WITH datetime('2020-06-01T12:00[Europe/Stockholm]') AS s RETURN [s < datetime('2020-06-01T12:00+02:00'), s > datetime('2020-06-01T12:00+02:00'), datetime('2020-06-01T12:00[Europe/Berlin]') < s]"
+        rows: [[false, true, true]]
+      - only: [neo4j]
+        cypher: "UNWIND [datetime('2020-06-01T12:00[Europe/Stockholm]'), datetime('2020-06-01T13:00+03:00'), datetime('2020-06-01T11:00+01:00'), datetime('2020-06-01T10:00Z'), datetime('2020-06-01T12:00+02:00'), datetime('2020-06-01T06:00[America/New_York]'), datetime('2020-06-01T13:00[Europe/Moscow]'), datetime('2020-06-01T12:00[Europe/Berlin]')] AS d WITH d ORDER BY d RETURN collect(toString(d))"
+        rows: [["2020-06-01T06:00:00-04:00[America/New_York]", "2020-06-01T10:00:00Z", "2020-06-01T11:00:00+01:00", "2020-06-01T12:00:00+02:00", "2020-06-01T12:00:00+02:00[Europe/Berlin]", "2020-06-01T12:00:00+02:00[Europe/Stockholm]", "2020-06-01T13:00:00+03:00", "2020-06-01T13:00:00+03:00[Europe/Moscow]"]]
+      - only: [neo4j]
+        cypher: "UNWIND [datetime('2020-06-01T12:00[Europe/Stockholm]'), datetime('2020-06-01T12:00+02:00'), datetime('2020-06-01T12:00[Europe/Berlin]'), datetime('2020-06-01T12:00+02:00[Europe/Stockholm]')] AS d RETURN [count(DISTINCT d), size(collect(DISTINCT toString(d)))]"
+        rows: [[3, 3]]
+      - only: [neo4j]
+        cypher: "UNWIND [datetime('2020-06-01T12:00[Europe/Stockholm]'), datetime('2020-06-01T12:00+02:00')] AS d RETURN [toString(min(d)), toString(max(d))]"
+        rows: [["2020-06-01T12:00:00+02:00", "2020-06-01T12:00:00+02:00[Europe/Stockholm]"]]
+
+  - name: "A moment in a zone stored and read"
+    description: "A node's property keeps a moment's zone, alone and in a list, and is found by a moment equal to it, not by one of its offset alone, by an index too (liberation-data/drivine-cypher-spec#255). Neo4j 2026.10.1's answers."
+    steps:
+      - only: [neo4j]
+        cypher: "CREATE (n:CyTemporal {zoned: datetime('2020-06-01T12:00[europe/stockholm]'), list: [datetime('2020-06-01T12:00[US/Eastern]')]}) RETURN [toString(n.zoned), n.zoned.timezone, [x IN n.list | toString(x)][0]]"
+        rows: [["2020-06-01T12:00:00+02:00[Europe/Stockholm]", "Europe/Stockholm", "2020-06-01T12:00:00-04:00[US/Eastern]"]]
+      - only: [neo4j]
+        cypher: "MATCH (n:CyTemporal) WHERE n.zoned IS NOT NULL RETURN [size([x IN collect(n) WHERE x.zoned = datetime('2020-06-01T12:00[Europe/Stockholm]')]), size([x IN collect(n) WHERE x.zoned = datetime('2020-06-01T12:00+02:00')])]"
+        rows: [[1, 0]]
