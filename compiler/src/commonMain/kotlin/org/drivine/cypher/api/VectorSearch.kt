@@ -539,8 +539,9 @@ object VectorSearch {
     // ----- SQLite: drivine4j's SqliteSelect nearestTo and nearestAmong -----
 
     /**
-     * SQLite has no vector index: every node of the root's labels, and the partition's, that holds an embedding of the vector's
-     * size is measured by the library's [org.drivine.cypher.store.SqliteFunctions.SIMILARITY], so the answer is exact.
+     * Every node of the root's labels, and the partition's, that holds an embedding of the vector's size is measured by the
+     * module's [org.drivine.cypher.store.SqliteFunctions.SIMILARITY], so the answer is exact: where the index's side table is
+     * made for that size ([VectorIndex.table]), each node it holds by its packed embedding, and each queued since by its JSON.
      *
      * Each node is measured once, in a `MATERIALIZED` query of its own, and only its rows are ordered and cut. SQLite 3.53 and
      * later make the cosine's test of a length ([sqliteLength]) a join to the embedding's items, and with the order and `LIMIT`
@@ -559,13 +560,14 @@ object VectorSearch {
         val source = table?.let { Queued(SqliteSql.vectorQueue(it), "q", ddl.nodes, "c") } ?: Table(ddl.nodes, "c")
         val byJson = Query("c.nid, ${SqliteSql.score("c", key, request.similarity, vector)} AS score", source, has)
         // Where the index's side table is made, each node it holds is measured by its packed embedding, the vector packed once, and
-        // only a node queued since, which it doesn't hold yet, by its JSON (#834): right whatever the queue holds.
+        // only a node queued since, which it doesn't hold yet, by its JSON (#834): right whatever the queue holds. Of either, a
+        // node with no score, an embedding not all numbers that the catch-up packs none of, is no hit, queued or packed.
         val measured = if (table == null) byJson.nested() else ("(\n    " + (
             "SELECT p.nid, p.score FROM (SELECT v.nid, ${SqliteFunctions.SIMILARITY}(v.embedding, " +
                 "(SELECT ${SqliteFunctions.VECTOR_PACK}($vector, $size)), ${SqliteSql.literal(request.similarity.name)}) AS score " +
                 "FROM $table v JOIN ${ddl.nodes} c ON c.nid = v.nid WHERE $labels " +
                 "AND NOT EXISTS (SELECT 1 FROM ${SqliteSql.vectorQueue(table)} q WHERE q.nid = v.nid)) p WHERE p.score IS NOT NULL\n" +
-                "UNION ALL\n" + byJson.text()
+                "UNION ALL\n" + Query("j.nid, j.score", Derived(byJson.text(), "j"), listOf("j.score IS NOT NULL")).text()
             ).under() + ")")
         val nearest = Query("m.nid, m.score", Table(MEASURED, "m"), tail = listOf("ORDER BY m.score DESC, m.nid", "LIMIT $k"))
         return "WITH $MEASURED AS MATERIALIZED $measured\n" +

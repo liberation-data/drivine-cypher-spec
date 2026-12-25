@@ -1974,7 +1974,7 @@ catalog:
           SELECT json_object('kind', kind, 'label', label, 'properties', json(properties), 'name', name, 'details', json(details))
           FROM drivine_schema c
           WHERE kind IN ('VECTOR_INDEX')
-            AND (object_name IS NULL OR EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = c.object_name))
+            AND (object_name IS NULL OR EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = c.object_name))
           ORDER BY label, properties
         RANGE_INDEX: |-
           /* drivine:json */
@@ -4751,7 +4751,7 @@ cases:
                 INSERT OR IGNORE INTO drivine_v2_Chunkembedding_7e60bd64_q (nid) SELECT new.nid WHERE instr(new.labels, '"Chunk"') > 0;
                 DELETE FROM drivine_v2_Chunkembedding_7e60bd64_q WHERE nid = old.nid AND NOT instr(new.labels, '"Chunk"') > 0;
             END
-          - "UPDATE drivine_schema SET object_name = 'drivine_v2_Chunkembedding_7e60bd64', details = '{\"form\": 3, \"dimensions\": 384, \"similarity\": \"COSINE\"}' WHERE kind = 'VECTOR_INDEX' AND label = 'Chunk' AND properties = '[\"embedding\"]'"
+          - "UPDATE drivine_schema SET name = 'Chunk_embedding_vector', object_name = 'drivine_v2_Chunkembedding_7e60bd64', details = json_set(details, '$.form', 3) WHERE kind = 'VECTOR_INDEX' AND label = 'Chunk' AND properties = '[\"embedding\"]'"
       neo4j:
         create:
           - |-
@@ -4944,7 +4944,7 @@ cases:
                 INSERT OR IGNORE INTO drivine_v2_Chunkvec_f0370b61_q (nid) SELECT new.nid WHERE instr(new.labels, '"Chunk"') > 0;
                 DELETE FROM drivine_v2_Chunkvec_f0370b61_q WHERE nid = old.nid AND NOT instr(new.labels, '"Chunk"') > 0;
             END
-          - "UPDATE drivine_schema SET object_name = 'drivine_v2_Chunkvec_f0370b61', details = '{\"form\": 3, \"dimensions\": 3, \"similarity\": \"EUCLIDEAN\"}' WHERE kind = 'VECTOR_INDEX' AND label = 'Chunk' AND properties = '[\"vec\"]'"
+          - "UPDATE drivine_schema SET name = 'Chunk_vec_vector', object_name = 'drivine_v2_Chunkvec_f0370b61', details = json_set(details, '$.form', 3) WHERE kind = 'VECTOR_INDEX' AND label = 'Chunk' AND properties = '[\"vec\"]'"
       neo4j:
         create:
           - |-
@@ -5144,7 +5144,7 @@ cases:
                 INSERT OR IGNORE INTO drivine_v2_Chunktuned_be8d03f9_q (nid) SELECT new.nid WHERE instr(new.labels, '"Chunk"') > 0;
                 DELETE FROM drivine_v2_Chunktuned_be8d03f9_q WHERE nid = old.nid AND NOT instr(new.labels, '"Chunk"') > 0;
             END
-          - "UPDATE drivine_schema SET object_name = 'drivine_v2_Chunktuned_be8d03f9', details = '{\"form\": 3, \"dimensions\": 8, \"similarity\": \"COSINE\"}' WHERE kind = 'VECTOR_INDEX' AND label = 'Chunk' AND properties = '[\"tuned\"]'"
+          - "UPDATE drivine_schema SET name = 'chunk_tuned', object_name = 'drivine_v2_Chunktuned_be8d03f9', details = json_set(details, '$.form', 3) WHERE kind = 'VECTOR_INDEX' AND label = 'Chunk' AND properties = '[\"tuned\"]'"
       neo4j:
         create:
           - |-

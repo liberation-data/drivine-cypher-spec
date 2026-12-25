@@ -6,6 +6,7 @@ import org.drivine.cypher.store.ddl.SqliteDdl
 import org.drivine.schema.VectorIndexSpec
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * A vector index's side table on SQLite holds, once caught up, what packing every node of its label from scratch gives, after
@@ -68,5 +69,28 @@ class VectorSideTableTest {
         val item = org.drivine.cypher.store.ddl.CatalogItem(org.drivine.schema.SchemaItemKind.VECTOR_INDEX, "Doc", listOf("e"), record[3])
         ddl.dropIndex(item).forEach { store.sql((it as DdlStatement.Text).statement) }
         assertEquals(emptyList(), store.sql("SELECT name FROM sqlite_master WHERE name LIKE '$side%' ORDER BY name"))
+    }
+
+    @Test
+    fun `the record is listed while its side table is there, and not once it's gone, so an ensure makes the index again`() = SqliteStore().use { store ->
+        indexed(store)
+        val listed = { store.sql(ddl.listIndexesQuery(org.drivine.schema.SchemaItemKind.VECTOR_INDEX)).flatten().filterNotNull().joinToString() }
+        assertTrue("Doc" in listed(), listed())
+        store.sql("DROP TABLE $side")
+        assertTrue("Doc" !in listed(), listed())
+    }
+
+    @Test
+    fun `a record of form 2 built in place keeps its name and its aliases`() = SqliteStore().use { store ->
+        store.sql(
+            "INSERT INTO ${ddl.catalog} (kind, label, properties, name, object_name, details) VALUES ('VECTOR_INDEX', 'Doc', '[\"e\"]', 'doc_e', NULL, " +
+                "'{\"form\": 2, \"dimensions\": 3, \"similarity\": \"COSINE\", \"aliases\": [\"old_e\"]}')",
+        )
+        val found = org.drivine.cypher.store.ddl.CatalogItem(org.drivine.schema.SchemaItemKind.VECTOR_INDEX, "Doc", listOf("e"), "doc_e")
+        ddl.builtInPlace(spec, found)!!.forEach { store.sql((it as DdlStatement.Text).statement) }
+        assertEquals(
+            listOf(listOf("doc_e", side, "3", "[\"old_e\"]")),
+            store.sql("SELECT name, object_name, details ->> '$.form', details -> '$.aliases' FROM ${ddl.catalog} WHERE kind = 'VECTOR_INDEX'"),
+        )
     }
 }

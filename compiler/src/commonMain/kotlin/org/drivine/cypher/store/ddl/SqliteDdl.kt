@@ -26,9 +26,8 @@ import org.drivine.schema.VectorIndexSpec
  *   does not hold, so it is not constrained, as on the graph engines; and it finds a node as a range index does, so no range
  *   index is made beside it.
  *
- * A vector index is recorded, so that a schema that declares one is applied, and nothing is made for it: a search measures
- * every node it may find. A full-text index is an FTS5 side table of its label's nodes' words, kept by triggers
- * ([createIndex], drivine-cypher-spec#834).
+ * A vector index is a side table of its label's nodes' embeddings, packed, and a full-text index an FTS5 side table of their
+ * words, each kept by triggers ([createIndex], drivine-cypher-spec#834).
  *
  * Every statement here is safe to run again, so the store is made by running them all where [made] finds it is not all
  * there. A node's `nid` and a relationship's `eid` are `AUTOINCREMENT` keys, so an id is never given again once its row is
@@ -132,8 +131,8 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
 
     /**
      * Forgets [item], and drops the index it was made as. SQLite has no block to read the record's object in, so the index
-     * is named again from the item's kind, label and properties, as this version names it. Nothing was made for a vector
-     * index, so nothing is dropped for one; a full-text index's FTS5 table is dropped before, by [dropIndex].
+     * is named again from the item's kind, label and properties, as this version names it. A vector index's and a full-text
+     * index's side tables are dropped before, by [dropIndex].
      */
     private fun forgotten(item: CatalogItem): List<DdlStatement> {
         val kind = when (item.kind) {
@@ -188,9 +187,9 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      */
     override fun builtInPlace(spec: IndexSpec, found: CatalogItem): List<DdlStatement>? = (spec as? VectorIndexSpec)?.let {
         val side = vectors(spec.label, spec.property)
-        // The store's tables stand already, as its record does: no create of them goes first.
-        (vector(spec, side) + "UPDATE $catalog SET object_name = ${literal(side)}, details = ${literal(formed(vectorDetails(spec), VECTOR_FORM))} WHERE ${recordOf(found)}")
-            .map { DdlStatement.Text(statement(it)) }
+        // The store's tables stand already, as its record does: no create of them goes first. The record is [remade], so it
+        // keeps its name and its aliases.
+        (vector(spec, side).map { statement(it) } + remade(found, side)).map { DdlStatement.Text(it) }
     }
 
     override fun dropIndex(item: CatalogItem): List<DdlStatement> = when (item.kind) {
@@ -397,9 +396,11 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         ORDER BY part, label, properties
     """.trimIndent()
 
-    // A full-text index's record names its FTS5 side table, a table; every other record's object is an index (#834).
-    override fun listIndexesQuery(kind: SchemaItemKind): String =
-        listed(literal(kind.name), if (kind == SchemaItemKind.RANGE_INDEX) listOf(RANGE) else emptyList(), if (kind == SchemaItemKind.FULLTEXT_INDEX) "'table'" else "'index'")
+    // A full-text and a vector index's record names its side table, a table; every other record's object is an index (#834).
+    override fun listIndexesQuery(kind: SchemaItemKind): String = listed(
+        literal(kind.name), if (kind == SchemaItemKind.RANGE_INDEX) listOf(RANGE) else emptyList(),
+        if (kind == SchemaItemKind.FULLTEXT_INDEX || kind == SchemaItemKind.VECTOR_INDEX) "'table'" else "'index'",
+    )
 
     override fun listConstraintsQuery(): String = listed(literal(SchemaItemKind.UNIQUENESS_CONSTRAINT.name), listOf(UNIQUE))
 

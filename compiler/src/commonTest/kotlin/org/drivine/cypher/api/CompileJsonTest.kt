@@ -230,6 +230,25 @@ class CompileJsonTest {
     }
 
     @Test
+    fun aGraphsVectorTablesAreTheSideTablesASqliteVectorSearchReads() {
+        // liberation-data/drivine-cypher-spec#834: an index named in vectorTables is searched through its side table on SQLite.
+        val chunk = "{\"name\": \"chunk_cos\", \"label\": \"Chunk\", \"property\": \"embedding\", \"dimensions\": 3, \"similarity\": \"COSINE\"}"
+        fun compile(tables: String) = CompileJson.compile(
+            "{\"store\": \"sqlite\", \"graph\": {\"name\": \"g\", \"vectorIndexes\": [$chunk]$tables}, " +
+                "\"cypher\": \"CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score RETURN node.id, score\"}",
+        )
+        val through = compile(", \"vectorTables\": {\"chunk_cos\": \"g_v2_side\"}")
+        assertTrue("FROM g_v2_side v" in through && "g_v2_side_q" in through, through)
+        for (tables in listOf("", ", \"vectorTables\": null", ", \"vectorTables\": {\"other\": \"g_v2_side\"}")) {
+            val byJson = compile(tables)
+            assertTrue(byJson.startsWith("{\"sql\":") && "g_v2_side" !in byJson, byJson)
+        }
+        for (tables in listOf("[\"g_v2_side\"]", "{\"chunk_cos\": 1}")) {
+            assertEquals("{\"error\":\"A request's vectorTables are {<index name>: <side table>, …}.\"}", compile(", \"vectorTables\": $tables"), tables)
+        }
+    }
+
+    @Test
     fun oraclesRowsAsTextIsABooleanFalseWhereLeftOut() {
         fun write(graph: String, store: String = "oracle") =
             CompileJson.compile("{\"store\": \"$store\", \"graph\": $graph, \"cypher\": \"UNWIND [1, 2, 3] AS i CREATE (n:N {i: i}) RETURN n.i\"}")

@@ -87,8 +87,8 @@ class VectorSideSearchTest {
             val before = search(store, plan(null, SimilarityFunction.COSINE, 10), vector)
             val found = CatalogItem(SchemaItemKind.VECTOR_INDEX, "Doc", listOf("embedding"), spec.effectiveName)
             SqliteDdl("g").builtInPlace(spec, found)!!.forEach { store.sql((it as DdlStatement.Text).statement) }
-            assertEquals(listOf(listOf(side, "{\"form\": 3, \"dimensions\": $dimensions, \"similarity\": \"COSINE\"}")),
-                store.sql("SELECT object_name, details FROM g_schema WHERE kind = 'VECTOR_INDEX'"))
+            assertEquals(listOf(listOf(spec.effectiveName, side, "{\"form\":3,\"dimensions\":$dimensions,\"similarity\":\"COSINE\"}")),
+                store.sql("SELECT name, object_name, details FROM g_schema WHERE kind = 'VECTOR_INDEX'"))
             val indexed = plan(side, SimilarityFunction.COSINE, 10)
             assertEquals(listOf(listOf("1")), store.sql(indexed.behind!!))
             indexed.catchUp.forEach { store.sql(it) }
@@ -97,6 +97,25 @@ class VectorSideSearchTest {
             // Run again, as a second process's ensure would: nothing changes.
             SqliteDdl("g").builtInPlace(spec, found)!!.forEach { store.sql((it as DdlStatement.Text).statement) }
             assertEquals(listOf(listOf("0")), store.sql(indexed.behind!!))
+        }
+    }
+
+    @Test
+    fun `a node whose embedding of the index's size isn't all numbers is no hit, queued or packed`() {
+        for (similarity in SimilarityFunction.entries) SqliteStore().use { store ->
+            (1L..5L).forEach { insert(store, it, "[\"Doc\"]", embedding()) }
+            insert(store, 6, "[\"Doc\"]", List(dimensions) { if (it == 3) "a" else 1.0 })
+            insert(store, 7, "[\"Doc\"]", List(dimensions) { if (it == 3) null else 1.0 })
+            SqliteDdl("g").createIndex(VectorIndexSpec("Doc", "embedding", dimensions, similarity), null)
+                .forEach { store.sql((it as DdlStatement.Text).statement) }
+            val indexed = plan(side, similarity, 20)
+            val vector = embedding()
+            fun hits() = store.select(indexed.sql!!, indexed.parameters + (indexed.vector!! to json.writeValueAsString(vector)))
+                .map { (it[0] as Number).toLong() to it[4] }
+            val queued = hits()
+            assertEquals((1L..5L).toList(), queued.map { it.first }.sorted(), "$similarity, queued: $queued")
+            indexed.catchUp.forEach { store.sql(it) }
+            assertEquals((1L..5L).toList(), hits().map { it.first }.sorted(), "$similarity, packed")
         }
     }
 
