@@ -1485,6 +1485,13 @@ cases:
       - function: "drivine_temporal"
         args: ["duration", "days", "5"]
         error: "drivine_temporal('duration', …) takes a number of days."
+      - note: "key(text, kind): the sort key s of a moment's canonical text, as Temporals.key works it out, the zone by name after it (#255): SQLite keys a moment so, as its inline SQL, written out at each read inside an aggregate, grew too long."
+        function: "drivine_temporal"
+        args: ["key", "2020-06-01T12:00:00+02:00", "DATE_TIME"]
+        result: "10000020200601100000000000000072000"
+      - function: "drivine_temporal"
+        args: ["key", "2020-06-01T12:00:00+02:00[Europe/Stockholm]", "DATE_TIME"]
+        result: "10000020200601100000000000000072000 Europe/Stockholm"
 
   - name: "drivine_trunc"
     description: "drivine_trunc(number) cuts the number's fraction off, as Postgres's and Oracle's TRUNC do, and gives a whole number where one holds it, where SQLite's own trunc gives a float, which JSON writes 2.0. A float within two units of its last place of a whole number is that whole number: SQLite works out a fraction of a second in binary, which misses it by that much (33.001 seconds times a million is 33000999.999999996, and those microseconds are 33001000). A float past a whole number's range, an infinity among them, is the float. Null of null."

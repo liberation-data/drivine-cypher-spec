@@ -62,8 +62,25 @@ class SqliteTemporalSql(shared: (List<String>, (List<String>) -> String) -> Stri
         return if (zoned.endsWith("$") && zoned.dropLast(1).takeLastWhile { it == '\\' }.length % 2 == 0) zoned.dropLast(1) + "\\z" else zoned
     }
 
+    /**
+     * A moment's sort key by the host's temporal function, which works it out of the text as `Temporals.key` does, its zone by name
+     * after it (#255): written out inline, at each read of it inside an aggregate, a moment's key and its zone's took 120,000
+     * characters for min() of a moved moment.
+     */
+    override fun storedKey(text: String, kind: Temporal): String? =
+        if (kind == Temporal.DATE_TIME) temporal("key", text, "'${Temporal.DATE_TIME.name}'") else null
+
     /** SQLite holds a moment in a time zone by name (#255). */
     override val zonesHeld = true
+
+    /**
+     * The brackets written by their code points, not as texts: a `'['` beside a regular expression's argument reads, to a tool
+     * that finds the patterns in the SQL, as a pattern of its own (SqliteRegexpPatternsTest).
+     */
+    override fun bracketed(zone: String) = "(char(91) || $zone || char(93))"
+
+    /** char(), as `''` beside a regular expression's argument reads as a quote within a text to the tool that finds its patterns. */
+    override val emptyText = "char()"
 
     override fun group(text: String, pattern: String, group: Int) = "${SqliteFunctions.REGEX_GROUP}($text, $pattern, $group)"
 
@@ -124,7 +141,7 @@ class SqliteTemporalSql(shared: (List<String>, (List<String>) -> String) -> Stri
     override fun zonedMoved(moment: String, duration: String, sign: Int): String {
         val moved = "${TemporalArithmeticFunction.HOST}('${if (sign < 0) "-" else "+"}', json_object('${ValueLayout.KIND}', '${Temporal.DATE_TIME.function}', '${ValueLayout.TEXT}', $moment), " +
             "json_object('${ValueLayout.KIND}', '${Temporal.DURATION.function}', '${ValueLayout.TEXT}', $duration))"
-        return "(($moved ->> '\$.${ValueLayout.TEXT}') || COALESCE('[' || ($moved ->> '\$.${ValueLayout.ZONE}') || ']', ''))"
+        return "(($moved ->> '\$.${ValueLayout.TEXT}') || COALESCE(${bracketed("($moved ->> '\$.${ValueLayout.ZONE}')")}, char()))"
     }
 
     /** The JSON text, a SQL literal, of the tag of the duration of the canonical text [text]. */

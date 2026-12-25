@@ -474,6 +474,12 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
      */
     open val zonesHeld: Boolean = false
 
+    /** The time zone by name [zone], a SQL text, as a moment's text writes it after its offset: `[Europe/Stockholm]` (#255). */
+    open fun bracketed(zone: String): String = "('[' || $zone || ']')"
+
+    /** The empty text, as this store's SQL writes it beside a zone's text (#255). */
+    open val emptyText: String = "''"
+
     /**
      * The canonical text of the moment the SQL text [text] writes in a time zone by name, `…[Europe/Stockholm]`, its wall clock
      * resolved there as a literal's is, or at the offset [hint], a SQL text, where the zone has it then (#255). Null on a store

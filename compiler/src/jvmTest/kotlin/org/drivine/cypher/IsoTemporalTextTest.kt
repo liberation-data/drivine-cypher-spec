@@ -171,10 +171,26 @@ class IsoTemporalTextTest {
             Triple("datetime", "2015-07-21+01:00", "'2015-07-21+01:00' is no datetime."),
             // A year padded to ten digits, past the nine Neo4j reads.
             Triple("date", "+0000002015-07-21", "'+0000002015-07-21' is no date."),
-            // A named zone, as before (#255).
-            Triple("datetime", "2015-07-21T21:40:32.142+02:00[Europe/Stockholm]", "'2015-07-21T21:40:32.142+02:00[Europe/Stockholm]' is no datetime."),
-            Triple("datetime", "2015-07-21T21:40:32.142-04[America/New_York]", "'2015-07-21T21:40:32.142-04[America/New_York]' is no datetime."),
         ).forEach { (function, text, message) -> refused(function, text, message) }
+    }
+
+    @Test
+    fun `a moment in a time zone by name is read on SQLite, and refused as not compiled on Postgres and Oracle`() {
+        // SQLite holds a moment in a zone by name (#255); Postgres and Oracle refuse one till they do.
+        listOf(
+            "2015-07-21T21:40:32.142+02:00[Europe/Stockholm]" to "2015-07-21T21:40:32.142+02:00[Europe/Stockholm]",
+            "2015-07-21T21:40:32.142-04[America/New_York]" to "2015-07-21T21:40:32.142-04:00[America/New_York]",
+        ).forEach { (text, canonical) ->
+            assertEquals("\"$canonical\"", value("RETURN toString(datetime('$text'))"), "datetime('$text')")
+            compilers.filter { it !is SqliteCypherCompiler }.forEach { compiler ->
+                val zone = text.substringAfter('[').removeSuffix("]")
+                assertEquals(
+                    "The time zone '$zone' is Cypher, and is not compiled to SQL yet.",
+                    assertThrows<CompilerException> { compiler.compile("RETURN datetime('$text')") }.message,
+                    "${compiler::class.simpleName}: datetime('$text')",
+                )
+            }
+        }
     }
 
     @Test

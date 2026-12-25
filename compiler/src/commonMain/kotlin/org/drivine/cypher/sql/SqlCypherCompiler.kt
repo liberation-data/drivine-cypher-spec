@@ -1324,6 +1324,13 @@ abstract class SqlCypherCompiler(
     /** The text `v` of the JSON [json], a temporal value's tag. */
     protected abstract fun tagText(json: String): String
 
+    /**
+     * The text `v` of the JSON [json], a tag in flight, which has no key `s`: its whole text, a moment's zone by name in it, as a
+     * tag in flight holds it, where a tag with its key holds the zone apart, as `z` ([tagText] reads both). Read as [tagText] is
+     * on a store that holds no zone (#255).
+     */
+    protected open fun inFlightText(json: String): String = tagText(json)
+
     /** The sort key `s` of the JSON [json], a temporal value's tag: null where it has none, a duration's. */
     protected abstract fun tagKey(json: String): String
 
@@ -1351,7 +1358,7 @@ abstract class SqlCypherCompiler(
                 listOf(ValueLayout.KIND to literalJson(ValueLayout.word(kind)), ValueLayout.TEXT to scalar(v)) +
                     listOfNotNull(temporals.sortKey(t, kind)?.let { ValueLayout.KEY to scalar(it) }),
             )
-            val tag = if (kind == Temporal.DATE_TIME && temporalSql.zonesHeld) withZone(entries(temporals.unzoned(t)), temporals.zoneOf(t)) else entries(t)
+            val tag = if (kind == Temporal.DATE_TIME && temporals.mayBeZoned(text)) withZone(entries(temporals.unzoned(t)), temporals.zoneOf(t)) else entries(t)
             "CASE WHEN $t IS NOT NULL THEN $tag END"
         }
         val inflight = shared(text) { (t) ->
@@ -1372,11 +1379,11 @@ abstract class SqlCypherCompiler(
      */
     protected fun completed(json: String): String = shared(json) { (j) ->
         "CASE WHEN ${tagKind(j)} IS NOT NULL AND ${tagKind(j)} <> '${Temporal.DURATION.function}' AND ${tagKey(j)} IS NULL " +
-            "THEN ${taggedOf(tagKind(j), tagText(j))} ELSE $j END"
+            "THEN ${taggedOf(tagKind(j), inFlightText(j))} ELSE $j END"
     }
 
     /** The sort key of the JSON [json], a tag that may be in flight: its key `s`, or where it has none, the key of its text. */
-    protected fun keyOf(json: String): String = "COALESCE(${tagKey(json)}, ${temporals.sortKeyOf(tagText(json), tagKind(json), compared = true)})"
+    protected fun keyOf(json: String): String = "COALESCE(${tagKey(json)}, ${temporals.sortKeyOf(inFlightText(json), tagKind(json), compared = true)})"
 
     /** [value] in flight, where the statement works it out as it runs (see [Value.Json.inflight]); else [value]. */
     protected fun inFlight(value: Value.Json): Value.Json = value.inflight?.let { value.copy(sql = it, inflight = null) } ?: value

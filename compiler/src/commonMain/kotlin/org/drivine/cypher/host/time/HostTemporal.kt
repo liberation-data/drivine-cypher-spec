@@ -13,6 +13,7 @@ import org.drivine.cypher.host.HostArgs
 import org.drivine.cypher.host.HostResult
 import org.drivine.cypher.host.SqlType
 import org.drivine.cypher.sql.Temporal
+import org.drivine.cypher.sql.Temporals
 import org.drivine.cypher.sql.TemporalSql
 import org.drivine.cypher.store.SqliteFunctions
 import org.drivine.cypher.store.SqliteTimestamps
@@ -50,6 +51,7 @@ internal object HostTemporal {
      * - `seconds_between(from, to)` and `nanos_between(from, to)`: `Duration.between`'s seconds, floored, and the
      *   nanoseconds past them, 0 to 999,999,999, exact over the whole range.
      * - `truncate(timestamp, unit)`: to one of [TemporalSql.UNITS].
+     * - `key(text, kind)`: the sort key `s` of the canonical text of [Temporal] kind, as `Temporals.key` gives it (#255).
      * - `duration(field, number, …)`: the canonical text of the duration of the fields, each named as Cypher's map names it
      *   (`days`, `seconds`…), worked out exactly in decimals, failing by name where its length passes a Long: see
      *   [HostTemporalArithmetic.duration].
@@ -93,6 +95,9 @@ internal object HostTemporal {
             "nanos_between" -> result.long(JavaTime.between(clock(1), clock(2)).second)
             "truncate" -> result.text(write(truncate(clock(1), arg(2))))
             "duration" -> HostTemporalArithmetic.duration(args, count, result)
+            // The sort key of a moment's canonical text, a zone by name's after it, as `Temporals.key` works it out (#255): SQLite's
+            // moments are keyed so, as the inline SQL of each, written out at each read inside an aggregate, ran past 120,000 characters.
+            "key" -> Temporals.key(kind(arg(2)), arg(1))?.let { result.text(it) } ?: result.nullValue()
             else -> throw IllegalArgumentException("${SqliteFunctions.TEMPORAL} has no operation $operation.")
         }
     }
