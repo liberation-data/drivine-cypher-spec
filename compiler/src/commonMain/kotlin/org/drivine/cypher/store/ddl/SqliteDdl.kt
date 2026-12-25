@@ -107,8 +107,8 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * store is read as it is, without them, until a connection that writes makes them.
      */
     val openIndexes: List<String> = listOf(
-        "CREATE INDEX IF NOT EXISTS ${name}_node_store ON $nodes (nid) WHERE ${SqliteSql.holdsLabel("labels", StoreStamp.LABEL)}",
-        "CREATE INDEX IF NOT EXISTS ${name}_node_marker ON $nodes (nid) WHERE ${SqliteSql.holdsLabel("labels", SchemaMarker.LABEL)}",
+        "CREATE INDEX IF NOT EXISTS ${name}_node_store ON $nodes (nid) WHERE ${hasLabel("", StoreStamp.LABEL)}",
+        "CREATE INDEX IF NOT EXISTS ${name}_node_marker ON $nodes (nid) WHERE ${hasLabel("", SchemaMarker.LABEL)}",
     )
 
     /** How many of the [openIndexes] are there, by name in any case: a library runs them only where it is fewer. */
