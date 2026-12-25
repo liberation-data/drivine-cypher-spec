@@ -166,7 +166,7 @@ class StorePlanTest {
     private fun storeCase(name: String): JsonNode = store["cases"]!!.firstOrNull { it["name"]!!.textValue() == name } ?: fail("store.yaml has no case $name")
 
     /**
-     * The DDL [execute] names on [id]: a `store.yaml` case's create, drop or dropUnnamed, or a step of its `recreate`
+     * The DDL [execute] names on [id]: a `store.yaml` case's create, drop, dropUnnamed or inPlace, or a step of its `recreate`
      * (`leftover`, `build`, `swap`, `finish`, `remade`), the marker's, or a statement given whole.
      */
     private fun ddl(id: String, execute: JsonNode): List<PlanAction.Execute> {
@@ -174,6 +174,8 @@ class StorePlanTest {
         execute["create"]?.let { return ddl(prefix(id) + storeCase(it.textValue()!!)["stores"]!![id]!!["create"]!!.map(::statement)) }
         execute["drop"]?.let { return ddl(storeCase(it.textValue()!!)["stores"]!![id]!!["drop"]!!.map(::statement)) }
         execute["dropUnnamed"]?.let { return ddl(storeCase(it.textValue()!!)["stores"]!![id]!!["dropUnnamed"]!!.map(::statement)) }
+        // An item of an earlier form brought to this version's in place (SQLite's vector index, #834), as its case's `inPlace` pins it.
+        execute["inPlace"]?.let { return ddl(storeCase(it.textValue()!!)["stores"]!![id]!!["inPlace"]!!.map(::statement)) }
         // A uniqueness constraint made again in its place (drivine-cypher-spec#135 §4), as its case's `recreate` pins it.
         for (step in listOf("leftover", "build", "swap", "finish")) {
             execute[step]?.let { return ddl(storeCase(it.textValue()!!)["stores"]!![id]!!["recreate"]!![step]!!.map(::statement)) }

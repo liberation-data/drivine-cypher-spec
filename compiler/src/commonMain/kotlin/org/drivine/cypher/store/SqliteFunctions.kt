@@ -12,7 +12,9 @@ import org.drivine.DrivineInternalApi
  * - [DELETE] deletes the nodes a statement selected, and counts them: see [SqliteDeleteFunction].
  * - [LOWER_COPIES] fills in the lowercased copies of a property, and counts the nodes it wrote: see
  *   [SqliteLowerCopiesFunction].
- * - [SIMILARITY] scores an embedding against a vector: see [SqliteSimilarityFunction].
+ * - [SIMILARITY] scores an embedding against a vector, each packed or a JSON array of numbers, and [VECTOR_PACK] packs one
+ *   for SQLite's vector side table: the module's alone (`org.drivine.cypher.host.HostFunctions.similarity` and
+ *   `vectorPack`, liberation-data/drivine-cypher-spec#834), so every host scores alike.
  * - [REGEXP_COUNT] counts the matches of a regular expression, and [REGEXP] is SQLite's `REGEXP`
  *   operator: see [SqliteRegexpCountFunction] and [SqliteRegexpFunction].
  * - [EPOCH] reads a moment as nanoseconds since the epoch: see [SqliteEpochFunction].
@@ -70,6 +72,7 @@ object SqliteFunctions {
     const val DELETE = "drivine_delete"
     const val LOWER_COPIES = "drivine_lower_copies"
     const val SIMILARITY = "drivine_similarity"
+    const val VECTOR_PACK = "drivine_vector_pack"
     const val REGEXP_COUNT = "drivine_regexp_count"
     const val LOWER = "drivine_lower"
 
@@ -131,6 +134,8 @@ object SqliteFunctions {
      * picked the first value and made the part 0 (liberation-data/drivine-cypher-spec#899). 13 makes `drivine_upper` the
      * module's, uppering as Java's `toUpperCase(Locale.ROOT)` and Neo4j's `toUpper()` do, where each library uppered by its
      * own language's rules (liberation-data/drivine-cypher-spec#919).
+     * 14 makes `drivine_similarity` the module's, its arithmetic pinned, reading a packed embedding as well as a JSON one, and
+     * adds `drivine_vector_pack`, which packs one for SQLite's vector side table (liberation-data/drivine-cypher-spec#834).
      */
-    const val HOST_VERSION = 13
+    const val HOST_VERSION = 14
 }

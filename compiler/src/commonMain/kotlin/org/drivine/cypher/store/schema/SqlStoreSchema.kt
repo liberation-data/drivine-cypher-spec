@@ -829,8 +829,8 @@ class OracleSchema(override val ddl: OracleDdl) : SqlStoreSchema() {
 class SqliteSchema(override val ddl: SqliteDdl) : SqlStoreSchema() {
 
     /**
-     * A range index and a uniqueness constraint are one index each, of the label's nodes. A vector index is recorded and
-     * not made; a full-text index is an FTS5 side table, no index, which its record names (drivine-cypher-spec#834).
+     * A range index and a uniqueness constraint are one index each, of the label's nodes. A vector index is a side
+     * table of packed embeddings, and a full-text index an FTS5 side table, no index, which its record names (drivine-cypher-spec#834).
      */
     override fun madeAs(spec: SchemaItemSpec): List<MadeObject> {
         val parts = listOf(spec.label) + spec.properties

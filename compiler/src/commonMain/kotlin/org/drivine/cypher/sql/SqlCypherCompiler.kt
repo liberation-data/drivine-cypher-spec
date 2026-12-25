@@ -162,6 +162,9 @@ abstract class SqlCypherCompiler(
      */
     var vectorIndexes: List<VectorIndexSpec> = emptyList()
 
+    /** On SQLite, each vector index's side table, by the index's name: see `GraphOptions.vectorTables`. */
+    var vectorTables: Map<String, String> = emptyMap()
+
     /** The store the shared module writes a vector search's candidates for: see [VectorSearch.candidates]. */
     protected abstract val searchStore: SearchStore
 
@@ -3817,7 +3820,7 @@ abstract class SqlCypherCompiler(
             else queryVector(json(expression(search.vector, select.scope)).sql, index)
             val request = VectorRequest(
                 labels = listOf(index.label), property = index.property, similarity = index.similarity, topK = 1,
-                size = index.dimensions, index = VectorIndex(dimensions = index.dimensions),
+                size = index.dimensions, index = VectorIndex(dimensions = index.dimensions, table = vectorTables[index.effectiveName]),
             )
             val candidates = VectorSearch.candidates(searchStore, graphName, request, vector, k)
             val name = alias("v")

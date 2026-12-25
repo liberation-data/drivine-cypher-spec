@@ -73,6 +73,9 @@ enum class Store(val id: String) {
  * @param vectorIndexes the graph's vector indexes, as its catalog records them: what `db.index.vector.queryNodes` searches by
  *   name, its label, property, dimensions and similarity, as a SQL store keeps no index a statement can name
  *   (liberation-data/drivine-cypher-spec#160). An index not given is refused as Neo4j refuses one that does not exist.
+ * @param vectorTables on SQLite, the side table of packed embeddings each vector index's record names (its `object_name`), by the
+ *   index's name, where it is made in that form: `db.index.vector.queryNodes` then reads it, and a node it doesn't hold yet
+ *   by its JSON. An index not named here is searched by each node's JSON, as one of form 2 is (liberation-data/drivine-cypher-spec#834).
  * @param bindLiterals on every store, whether a constant list or map literal of 16 leaves or more, the outermost, is bound as a
  *   parameter of the statement rather than written into its SQL (`SqlCypherCompiler.bindLiterals`, liberation-data/drivine4j#955):
  *   true where left out. Statements that differ only in such a literal are then one SQL text, which a store parses once. False
@@ -101,6 +104,7 @@ data class GraphOptions(
     val oracleReencodeJson: Boolean = false,
     val oracleReadsAsText: Boolean = false,
     val vectorIndexes: List<VectorIndexSpec> = emptyList(),
+    val vectorTables: Map<String, String> = emptyMap(),
     val temporalArithmeticStored: Boolean = true,
     val indexKinds: Set<Triple<String, String, IndexKind>> = emptySet(),
     val bindLiterals: Boolean = true,
@@ -215,6 +219,7 @@ object CypherCompiler {
             Store.SQLITE -> SqliteCypherCompiler(graph.name)
         }
         compiler.vectorIndexes = graph.vectorIndexes
+        compiler.vectorTables = graph.vectorTables
         compiler.bindLiterals = graph.bindLiterals
         (compiler as? OracleCypherCompiler)?.apply {
             indexKinds = graph.indexKinds
