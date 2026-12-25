@@ -11201,7 +11201,8 @@ abstract class SqlCypherCompiler(
                     if (temporalSql.zonesHeld) return "[$region]"
                     unsupported("The time zone '$zone'")
                 }
-                if (CommonTime.isRegion(zone)) unsupported("The time zone '$zone'")
+                // A name the database holds none of is no zone, as Neo4j fails it, an offset written as a zone's name among them
+                // (`GMT+2`, `UTC+02:00`), which java.time's ZoneId.of would read but Neo4j doesn't (#255).
                 throw CompilerException("'$zone' is no time zone.")
             }
             if (id.count { it == ':' } == 2) unsupported("The offset with seconds '$zone'")

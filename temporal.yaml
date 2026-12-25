@@ -3661,6 +3661,9 @@ cases:
       - only: [neo4j, sqlite]
         cypher: "RETURN datetime('2020-06-01T12:00[UTC+02:00]')"
         error: true
+      - only: [neo4j, sqlite]
+        cypher: "RETURN datetime({year: 2020, month: 6, day: 1, timezone: 'GMT+2'})"
+        error: true
 
   - name: "A local moment a zone skips or repeats"
     description: "A local moment in the hour a zone skips as its clocks go forward is moved forward by the gap; one in the hour it repeats as they go back takes the earlier offset, unless the text gives the later one (liberation-data/drivine-cypher-spec#255). Neo4j 2026.10.1's answers."
