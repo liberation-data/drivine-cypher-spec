@@ -3708,7 +3708,7 @@ cases:
         rows: [["2020-06-01T12:00:00+02:00", "2020-06-01T12:00:00+02:00[Europe/Stockholm]"]]
 
   - name: "A moment in a zone stored and read"
-    description: "A node's property keeps a moment's zone, alone and in a list, and is found by a moment equal to it, not by one of its offset alone, by an index too (liberation-data/drivine-cypher-spec#255). Neo4j 2026.10.1's answers."
+    description: "A node's property keeps a moment's zone, alone and in a list, and is found by a moment equal to it, not by one of its offset alone (liberation-data/drivine-cypher-spec#255). Neo4j 2026.10.1's answers."
     steps:
       - only: [neo4j]
         cypher: "CREATE (n:CyTemporal {zoned: datetime('2020-06-01T12:00[europe/stockholm]'), list: [datetime('2020-06-01T12:00[US/Eastern]')]}) RETURN [toString(n.zoned), n.zoned.timezone, [x IN n.list | toString(x)][0]]"
