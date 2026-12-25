@@ -33,7 +33,8 @@ import org.drivine.schema.SimilarityFunction
  * @param name on a graph engine, the index's name where it isn't `<label>_<property>_vector`; a blank one is none.
  * @param table on SQLite, the side table of packed embeddings the index's record names (its `object_name`), where it is made
  *   in that form; null where the record names none, as one of form 2 doesn't: the search then measures each node's JSON
- *   (liberation-data/drivine-cypher-spec#834).
+ *   (liberation-data/drivine-cypher-spec#834). A nearest search reads it only where [dimensions], the record's, are the
+ *   query vector's size, as Postgres goes through its index, and measures each node's JSON otherwise.
  */
 @DrivineInternalApi
 data class VectorIndex(val dimensions: Int? = null, val name: String? = null, val table: String? = null)
@@ -245,14 +246,14 @@ object VectorSearch {
                 val vector = scope.reserved()
                 val nearest = request.searchK ?: request.topK
                 val sql = candidates(store, graph.name, request, "\$$vector", scope.bound(nearest))
-                val table = request.index.table.takeIf { store == SearchStore.SQLITE }
+                val table = sqliteTable(request, request.size!!).takeIf { store == SearchStore.SQLITE }
                 VectorPlan(
                     sql = sql, cypher = null, parameters = scope.bindings(), vector = vector, labelCheck = null, indexK = nearest,
                     behind = table?.let(SqliteSql::vectorBehind),
                     catchUp = table?.let {
                         SqliteSql.vectorCatchUp(
                             SqliteDdl(graph.name).nodes, it, request.partitionLabel ?: request.labels.first(), stored(request.property),
-                            request.index.dimensions ?: request.size!!,
+                            request.size!!,
                         )
                     } ?: emptyList(),
                 )
@@ -284,6 +285,9 @@ object VectorSearch {
             else -> sqliteTo(SqliteDdl(graph), request, size, vector, k)
         }
     }
+
+    /** On SQLite, the index's side table where it is made for vectors of [size], which a nearest search reads; null where none is. */
+    private fun sqliteTable(request: VectorRequest, size: Int): String? = request.index.table?.takeIf { request.index.dimensions == size }
 
     /**
      * The key a node's `props` holds [property] at, which the vector index is made over, as the DDL's index (`PostgresDdl`,
@@ -547,7 +551,8 @@ object VectorSearch {
     private fun sqliteTo(ddl: SqliteDdl, request: VectorRequest, size: Int, vector: String, k: String): String {
         val key = stored(request.property)
         val labels = SqliteSql.hasLabels("c", request.labels + listOfNotNull(request.partitionLabel))
-        val table = request.index.table
+        // Through the table only where it holds embeddings of the vector's size, as Postgres's index (#834).
+        val table = sqliteTable(request, size)
         val queued = table?.let { "EXISTS (SELECT 1 FROM ${SqliteSql.vectorQueue(it)} q WHERE q.nid = c.nid)" }
         val has = listOfNotNull(labels, SqliteSql.holdsEmbedding("c", key, size), sqliteLength(request, "c", key), queued)
         val byJson = Query("c.nid, ${SqliteSql.score("c", key, request.similarity, vector)} AS score", Table(ddl.nodes, "c"), has)

@@ -1,5 +1,5 @@
 {
-  "source" : "drivine4j 8be5e760, written by its own code (VectorGoldenWriter, not committed): only parameter names are normalized, the SQL stores' $_pN to $_cy_vec<N+1>, and the graph engines' $_vector…, $_among… names to $_cy_vec<n> in the order the statement first names them. The query vector's own binding, [0.1, 0.2, 0.3], is left out of parameters and named by \"vector\". The graph engines' 84 answers that write an index name, a label or a property with a quote or a backslash into the CALL between single quotes, or a root label that is no plain identifier into the among MATCH, were then edited by a script to write it escaped, as a Cypher string or a backtick-quoted label (liberation-data/drivine-cypher-spec#217). On store layout 2 (#161), Oracle's vector table is named as layout 2 names its objects, `<graph>_v2_…` for `<graph>_v_…`: that name alone was changed in its answers. The 168 SQL answers of a nearest search by cosine were then edited by a script to leave out a stored embedding of no length, as Neo4j's cosine index does, and the 40 of a search among ids by cosine to leave out such a root (liberation-data/drivine-cypher-spec#160). The 70 SQL answers of a search among ids were then edited by a script to read each root's place among the ids, as the search for each pair once reads it, and to break a tie of two neighbours' scores by their places, then their node ids; and Neo4j's and Memgraph's 32 answers of one (FalkorDB's 16 are as drivine4j wrote them, as no FalkorDB client can bind a map keyed by any id: #416), to bind each id's place as a map, `_cy_vec2`, the later parameters numbered on, read each hit's place by it, where the hit's id is text, keep a hit by its place in place of its id, and break a tie of two scores by place (liberation-data/drivine-cypher-spec#412). The 70 SQL answers of a search among ids were then edited by a script to find each root as a lookup by its id finds it, through the index over the id (IdSql.hasIdIn), and to join it to its place by the index's own expressions, the given ids read as each id's JSON, and to read each id back as IdSql.keyText reads it, so a temporal id is found by its tag (drivine4j#868); on Oracle the ids' subquery of that condition carries NO_COALESCE_SQ, as the others do (#252). The graph engines' 48 answers of a search among ids were then edited by a script to group what the index finds, and each root with its place, by node, so a hit's place is found whatever kind its id is, on FalkorDB too, no hit filtered by label, as one that is no root has no place, the map of places unbound and the later parameters numbered back (#422, #416). On Oracle each id of a search among ids was then edited by a script to be read as extended JSON, as a float id is written (#474). The graph engines' 27 answers of a search among ids by cosine were then edited by a script to leave out a root whose embedding has no length (#409). The graph engines' 48 were then edited by a script to give each root's and each neighbour's place beside its id, and to leave a root out of its own hits, and through the index to give a node the engine takes two of the ids for both its places. The SQLite answers of a nearest search were then edited by a script to measure each node once, its nid and score alone, in a MATERIALIZED query of its own, order and cut only its rows, and join the k nearest back to the node table by nid for their rows, as SQLite 3.53 and later worked the score out at each item of a cosine's embedding where the order and LIMIT were in the same query, and every candidate's whole row kept would fill SQLite's temporary space (liberation-data/drivine-cypher-spec#949). The SQLite answers of a search among ids were then edited by a script to make the roots' query MATERIALIZED, and to score each pair once in a MATERIALIZED query of its own, which the ranking reads, as SQLite wrote both out again at each read and measured each pair three times (#949).",
+  "source" : "drivine4j 8be5e760, written by its own code (VectorGoldenWriter, not committed): only parameter names are normalized, the SQL stores' $_pN to $_cy_vec<N+1>, and the graph engines' $_vector…, $_among… names to $_cy_vec<n> in the order the statement first names them. The query vector's own binding, [0.1, 0.2, 0.3], is left out of parameters and named by \"vector\". The graph engines' 84 answers that write an index name, a label or a property with a quote or a backslash into the CALL between single quotes, or a root label that is no plain identifier into the among MATCH, were then edited by a script to write it escaped, as a Cypher string or a backtick-quoted label (liberation-data/drivine-cypher-spec#217). On store layout 2 (#161), Oracle's vector table is named as layout 2 names its objects, `<graph>_v2_…` for `<graph>_v_…`: that name alone was changed in its answers. The 168 SQL answers of a nearest search by cosine were then edited by a script to leave out a stored embedding of no length, as Neo4j's cosine index does, and the 40 of a search among ids by cosine to leave out such a root (liberation-data/drivine-cypher-spec#160). The 70 SQL answers of a search among ids were then edited by a script to read each root's place among the ids, as the search for each pair once reads it, and to break a tie of two neighbours' scores by their places, then their node ids; and Neo4j's and Memgraph's 32 answers of one (FalkorDB's 16 are as drivine4j wrote them, as no FalkorDB client can bind a map keyed by any id: #416), to bind each id's place as a map, `_cy_vec2`, the later parameters numbered on, read each hit's place by it, where the hit's id is text, keep a hit by its place in place of its id, and break a tie of two scores by place (liberation-data/drivine-cypher-spec#412). The 70 SQL answers of a search among ids were then edited by a script to find each root as a lookup by its id finds it, through the index over the id (IdSql.hasIdIn), and to join it to its place by the index's own expressions, the given ids read as each id's JSON, and to read each id back as IdSql.keyText reads it, so a temporal id is found by its tag (drivine4j#868); on Oracle the ids' subquery of that condition carries NO_COALESCE_SQ, as the others do (#252). The graph engines' 48 answers of a search among ids were then edited by a script to group what the index finds, and each root with its place, by node, so a hit's place is found whatever kind its id is, on FalkorDB too, no hit filtered by label, as one that is no root has no place, the map of places unbound and the later parameters numbered back (#422, #416). On Oracle each id of a search among ids was then edited by a script to be read as extended JSON, as a float id is written (#474). The graph engines' 27 answers of a search among ids by cosine were then edited by a script to leave out a root whose embedding has no length (#409). The graph engines' 48 were then edited by a script to give each root's and each neighbour's place beside its id, and to leave a root out of its own hits, and through the index to give a node the engine takes two of the ids for both its places. The SQLite answers of a nearest search were then edited by a script to measure each node once, its nid and score alone, in a MATERIALIZED query of its own, order and cut only its rows, and join the k nearest back to the node table by nid for their rows, as SQLite 3.53 and later worked the score out at each item of a cosine's embedding where the order and LIMIT were in the same query, and every candidate's whole row kept would fill SQLite's temporary space (liberation-data/drivine-cypher-spec#949). The SQLite answers of a search among ids were then edited by a script to make the roots' query MATERIALIZED, and to score each pair once in a MATERIALIZED query of its own, which the ranking reads, as SQLite wrote both out again at each read and measured each pair three times (#949). The SQLite searches through a vector index's side table (an index with a \"table\", liberation-data/drivine-cypher-spec#834), each answer with its \"behind\" and \"catchUp\", were written by the module, as drivine4j had none.",
   "entries" : [ {
     "request" : {
       "store" : "postgres",
@@ -15774,6 +15774,226 @@
         "_cy_vec3" : 0.25,
         "_cy_vec4" : 5
       }
+    }
+  }, {
+    "request" : {
+      "store" : "sqlite",
+      "graph" : {
+        "name" : "g"
+      },
+      "vector" : {
+        "labels" : [ "Doc" ],
+        "property" : "embedding",
+        "similarity" : "COSINE",
+        "size" : 3,
+        "topK" : 10,
+        "index" : {
+          "dimensions" : 3,
+          "table" : "g_v2_Docembedding_00000000"
+        }
+      }
+    },
+    "answer" : {
+      "sql" : "WITH measured AS MATERIALIZED (\n    SELECT p.nid, p.score FROM (SELECT v.nid, drivine_similarity(v.embedding, (SELECT drivine_vector_pack($_cy_vec1, 3)), 'COSINE') AS score FROM g_v2_Docembedding_00000000 v JOIN g_node c ON c.nid = v.nid WHERE instr(c.labels, '\"Doc\"') > 0 AND NOT EXISTS (SELECT 1 FROM g_v2_Docembedding_00000000_q q WHERE q.nid = v.nid)) p WHERE p.score IS NOT NULL\n    UNION ALL\n    SELECT c.nid, drivine_similarity((c.props -> '$.\"embedding\"'), $_cy_vec1, 'COSINE') AS score\n    FROM g_node c\n    WHERE instr(c.labels, '\"Doc\"') > 0\n      AND json_type(c.props, '$.\"embedding\"') = 'array' AND json_array_length(c.props, '$.\"embedding\"') = 3\n      AND EXISTS (SELECT 1 FROM json_each(c.props, '$.\"embedding\"') e WHERE e.value <> 0)\n      AND EXISTS (SELECT 1 FROM g_v2_Docembedding_00000000_q q WHERE q.nid = c.nid))\nSELECT c.nid, c.labels, c.props, c.stamp, k.score\nFROM (\n    SELECT m.nid, m.score\n    FROM measured m\n    ORDER BY m.score DESC, m.nid\n    LIMIT $_cy_vec2\n) k\nJOIN g_node c ON c.nid = k.nid\nORDER BY k.score DESC, k.nid",
+      "parameters" : {
+        "_cy_vec2" : 10
+      },
+      "vector" : "_cy_vec1",
+      "behind" : "SELECT EXISTS (SELECT 1 FROM g_v2_Docembedding_00000000_q)",
+      "catchUp" : [ "DELETE FROM g_v2_Docembedding_00000000 WHERE nid IN (SELECT nid FROM g_v2_Docembedding_00000000_q)", "INSERT INTO g_v2_Docembedding_00000000 (nid, embedding) SELECT p.nid, p.e FROM (SELECT c.nid, drivine_vector_pack(c.props -> '$.\"embedding\"', 3) AS e FROM g_node c JOIN g_v2_Docembedding_00000000_q q ON q.nid = c.nid WHERE instr(c.labels, '\"Doc\"') > 0) p WHERE p.e IS NOT NULL", "DELETE FROM g_v2_Docembedding_00000000_q" ]
+    }
+  }, {
+    "request" : {
+      "store" : "sqlite",
+      "graph" : {
+        "name" : "g"
+      },
+      "vector" : {
+        "labels" : [ "Doc" ],
+        "property" : "embedding",
+        "similarity" : "COSINE",
+        "size" : 3,
+        "topK" : 10,
+        "partitionLabel" : "Tenant_1",
+        "index" : {
+          "dimensions" : 3,
+          "table" : "g_v2_Tenant_1embedding_00000000"
+        }
+      }
+    },
+    "answer" : {
+      "sql" : "WITH measured AS MATERIALIZED (\n    SELECT p.nid, p.score FROM (SELECT v.nid, drivine_similarity(v.embedding, (SELECT drivine_vector_pack($_cy_vec1, 3)), 'COSINE') AS score FROM g_v2_Tenant_1embedding_00000000 v JOIN g_node c ON c.nid = v.nid WHERE instr(c.labels, '\"Doc\"') > 0 AND instr(c.labels, '\"Tenant_1\"') > 0 AND NOT EXISTS (SELECT 1 FROM g_v2_Tenant_1embedding_00000000_q q WHERE q.nid = v.nid)) p WHERE p.score IS NOT NULL\n    UNION ALL\n    SELECT c.nid, drivine_similarity((c.props -> '$.\"embedding\"'), $_cy_vec1, 'COSINE') AS score\n    FROM g_node c\n    WHERE instr(c.labels, '\"Doc\"') > 0 AND instr(c.labels, '\"Tenant_1\"') > 0\n      AND json_type(c.props, '$.\"embedding\"') = 'array' AND json_array_length(c.props, '$.\"embedding\"') = 3\n      AND EXISTS (SELECT 1 FROM json_each(c.props, '$.\"embedding\"') e WHERE e.value <> 0)\n      AND EXISTS (SELECT 1 FROM g_v2_Tenant_1embedding_00000000_q q WHERE q.nid = c.nid))\nSELECT c.nid, c.labels, c.props, c.stamp, k.score\nFROM (\n    SELECT m.nid, m.score\n    FROM measured m\n    ORDER BY m.score DESC, m.nid\n    LIMIT $_cy_vec2\n) k\nJOIN g_node c ON c.nid = k.nid\nORDER BY k.score DESC, k.nid",
+      "parameters" : {
+        "_cy_vec2" : 10
+      },
+      "vector" : "_cy_vec1",
+      "behind" : "SELECT EXISTS (SELECT 1 FROM g_v2_Tenant_1embedding_00000000_q)",
+      "catchUp" : [ "DELETE FROM g_v2_Tenant_1embedding_00000000 WHERE nid IN (SELECT nid FROM g_v2_Tenant_1embedding_00000000_q)", "INSERT INTO g_v2_Tenant_1embedding_00000000 (nid, embedding) SELECT p.nid, p.e FROM (SELECT c.nid, drivine_vector_pack(c.props -> '$.\"embedding\"', 3) AS e FROM g_node c JOIN g_v2_Tenant_1embedding_00000000_q q ON q.nid = c.nid WHERE instr(c.labels, '\"Tenant_1\"') > 0) p WHERE p.e IS NOT NULL", "DELETE FROM g_v2_Tenant_1embedding_00000000_q" ]
+    }
+  }, {
+    "request" : {
+      "store" : "sqlite",
+      "graph" : {
+        "name" : "g"
+      },
+      "vector" : {
+        "labels" : [ "Doc", "Chunk" ],
+        "property" : "embedding",
+        "similarity" : "COSINE",
+        "size" : 3,
+        "topK" : 10,
+        "index" : {
+          "dimensions" : 3,
+          "table" : "g_v2_Docembedding_00000000"
+        }
+      }
+    },
+    "answer" : {
+      "sql" : "WITH measured AS MATERIALIZED (\n    SELECT p.nid, p.score FROM (SELECT v.nid, drivine_similarity(v.embedding, (SELECT drivine_vector_pack($_cy_vec1, 3)), 'COSINE') AS score FROM g_v2_Docembedding_00000000 v JOIN g_node c ON c.nid = v.nid WHERE instr(c.labels, '\"Doc\"') > 0 AND instr(c.labels, '\"Chunk\"') > 0 AND NOT EXISTS (SELECT 1 FROM g_v2_Docembedding_00000000_q q WHERE q.nid = v.nid)) p WHERE p.score IS NOT NULL\n    UNION ALL\n    SELECT c.nid, drivine_similarity((c.props -> '$.\"embedding\"'), $_cy_vec1, 'COSINE') AS score\n    FROM g_node c\n    WHERE instr(c.labels, '\"Doc\"') > 0 AND instr(c.labels, '\"Chunk\"') > 0\n      AND json_type(c.props, '$.\"embedding\"') = 'array' AND json_array_length(c.props, '$.\"embedding\"') = 3\n      AND EXISTS (SELECT 1 FROM json_each(c.props, '$.\"embedding\"') e WHERE e.value <> 0)\n      AND EXISTS (SELECT 1 FROM g_v2_Docembedding_00000000_q q WHERE q.nid = c.nid))\nSELECT c.nid, c.labels, c.props, c.stamp, k.score\nFROM (\n    SELECT m.nid, m.score\n    FROM measured m\n    ORDER BY m.score DESC, m.nid\n    LIMIT $_cy_vec2\n) k\nJOIN g_node c ON c.nid = k.nid\nORDER BY k.score DESC, k.nid",
+      "parameters" : {
+        "_cy_vec2" : 10
+      },
+      "vector" : "_cy_vec1",
+      "behind" : "SELECT EXISTS (SELECT 1 FROM g_v2_Docembedding_00000000_q)",
+      "catchUp" : [ "DELETE FROM g_v2_Docembedding_00000000 WHERE nid IN (SELECT nid FROM g_v2_Docembedding_00000000_q)", "INSERT INTO g_v2_Docembedding_00000000 (nid, embedding) SELECT p.nid, p.e FROM (SELECT c.nid, drivine_vector_pack(c.props -> '$.\"embedding\"', 3) AS e FROM g_node c JOIN g_v2_Docembedding_00000000_q q ON q.nid = c.nid WHERE instr(c.labels, '\"Doc\"') > 0) p WHERE p.e IS NOT NULL", "DELETE FROM g_v2_Docembedding_00000000_q" ]
+    }
+  }, {
+    "request" : {
+      "store" : "sqlite",
+      "graph" : {
+        "name" : "g"
+      },
+      "vector" : {
+        "labels" : [ "Doc", "Chunk" ],
+        "property" : "embedding",
+        "similarity" : "COSINE",
+        "size" : 3,
+        "topK" : 10,
+        "partitionLabel" : "Tenant_1",
+        "index" : {
+          "dimensions" : 3,
+          "table" : "g_v2_Tenant_1embedding_00000000"
+        }
+      }
+    },
+    "answer" : {
+      "sql" : "WITH measured AS MATERIALIZED (\n    SELECT p.nid, p.score FROM (SELECT v.nid, drivine_similarity(v.embedding, (SELECT drivine_vector_pack($_cy_vec1, 3)), 'COSINE') AS score FROM g_v2_Tenant_1embedding_00000000 v JOIN g_node c ON c.nid = v.nid WHERE instr(c.labels, '\"Doc\"') > 0 AND instr(c.labels, '\"Chunk\"') > 0 AND instr(c.labels, '\"Tenant_1\"') > 0 AND NOT EXISTS (SELECT 1 FROM g_v2_Tenant_1embedding_00000000_q q WHERE q.nid = v.nid)) p WHERE p.score IS NOT NULL\n    UNION ALL\n    SELECT c.nid, drivine_similarity((c.props -> '$.\"embedding\"'), $_cy_vec1, 'COSINE') AS score\n    FROM g_node c\n    WHERE instr(c.labels, '\"Doc\"') > 0 AND instr(c.labels, '\"Chunk\"') > 0 AND instr(c.labels, '\"Tenant_1\"') > 0\n      AND json_type(c.props, '$.\"embedding\"') = 'array' AND json_array_length(c.props, '$.\"embedding\"') = 3\n      AND EXISTS (SELECT 1 FROM json_each(c.props, '$.\"embedding\"') e WHERE e.value <> 0)\n      AND EXISTS (SELECT 1 FROM g_v2_Tenant_1embedding_00000000_q q WHERE q.nid = c.nid))\nSELECT c.nid, c.labels, c.props, c.stamp, k.score\nFROM (\n    SELECT m.nid, m.score\n    FROM measured m\n    ORDER BY m.score DESC, m.nid\n    LIMIT $_cy_vec2\n) k\nJOIN g_node c ON c.nid = k.nid\nORDER BY k.score DESC, k.nid",
+      "parameters" : {
+        "_cy_vec2" : 10
+      },
+      "vector" : "_cy_vec1",
+      "behind" : "SELECT EXISTS (SELECT 1 FROM g_v2_Tenant_1embedding_00000000_q)",
+      "catchUp" : [ "DELETE FROM g_v2_Tenant_1embedding_00000000 WHERE nid IN (SELECT nid FROM g_v2_Tenant_1embedding_00000000_q)", "INSERT INTO g_v2_Tenant_1embedding_00000000 (nid, embedding) SELECT p.nid, p.e FROM (SELECT c.nid, drivine_vector_pack(c.props -> '$.\"embedding\"', 3) AS e FROM g_node c JOIN g_v2_Tenant_1embedding_00000000_q q ON q.nid = c.nid WHERE instr(c.labels, '\"Tenant_1\"') > 0) p WHERE p.e IS NOT NULL", "DELETE FROM g_v2_Tenant_1embedding_00000000_q" ]
+    }
+  }, {
+    "request" : {
+      "store" : "sqlite",
+      "graph" : {
+        "name" : "g"
+      },
+      "vector" : {
+        "labels" : [ "Doc" ],
+        "property" : "embedding",
+        "similarity" : "EUCLIDEAN",
+        "size" : 3,
+        "topK" : 10,
+        "index" : {
+          "dimensions" : 3,
+          "table" : "g_v2_Docembedding_00000000"
+        }
+      }
+    },
+    "answer" : {
+      "sql" : "WITH measured AS MATERIALIZED (\n    SELECT p.nid, p.score FROM (SELECT v.nid, drivine_similarity(v.embedding, (SELECT drivine_vector_pack($_cy_vec1, 3)), 'EUCLIDEAN') AS score FROM g_v2_Docembedding_00000000 v JOIN g_node c ON c.nid = v.nid WHERE instr(c.labels, '\"Doc\"') > 0 AND NOT EXISTS (SELECT 1 FROM g_v2_Docembedding_00000000_q q WHERE q.nid = v.nid)) p WHERE p.score IS NOT NULL\n    UNION ALL\n    SELECT c.nid, drivine_similarity((c.props -> '$.\"embedding\"'), $_cy_vec1, 'EUCLIDEAN') AS score\n    FROM g_node c\n    WHERE instr(c.labels, '\"Doc\"') > 0\n      AND json_type(c.props, '$.\"embedding\"') = 'array' AND json_array_length(c.props, '$.\"embedding\"') = 3\n      AND EXISTS (SELECT 1 FROM g_v2_Docembedding_00000000_q q WHERE q.nid = c.nid))\nSELECT c.nid, c.labels, c.props, c.stamp, k.score\nFROM (\n    SELECT m.nid, m.score\n    FROM measured m\n    ORDER BY m.score DESC, m.nid\n    LIMIT $_cy_vec2\n) k\nJOIN g_node c ON c.nid = k.nid\nORDER BY k.score DESC, k.nid",
+      "parameters" : {
+        "_cy_vec2" : 10
+      },
+      "vector" : "_cy_vec1",
+      "behind" : "SELECT EXISTS (SELECT 1 FROM g_v2_Docembedding_00000000_q)",
+      "catchUp" : [ "DELETE FROM g_v2_Docembedding_00000000 WHERE nid IN (SELECT nid FROM g_v2_Docembedding_00000000_q)", "INSERT INTO g_v2_Docembedding_00000000 (nid, embedding) SELECT p.nid, p.e FROM (SELECT c.nid, drivine_vector_pack(c.props -> '$.\"embedding\"', 3) AS e FROM g_node c JOIN g_v2_Docembedding_00000000_q q ON q.nid = c.nid WHERE instr(c.labels, '\"Doc\"') > 0) p WHERE p.e IS NOT NULL", "DELETE FROM g_v2_Docembedding_00000000_q" ]
+    }
+  }, {
+    "request" : {
+      "store" : "sqlite",
+      "graph" : {
+        "name" : "g"
+      },
+      "vector" : {
+        "labels" : [ "Doc" ],
+        "property" : "embedding",
+        "similarity" : "EUCLIDEAN",
+        "size" : 3,
+        "topK" : 10,
+        "partitionLabel" : "Tenant_1",
+        "index" : {
+          "dimensions" : 3,
+          "table" : "g_v2_Tenant_1embedding_00000000"
+        }
+      }
+    },
+    "answer" : {
+      "sql" : "WITH measured AS MATERIALIZED (\n    SELECT p.nid, p.score FROM (SELECT v.nid, drivine_similarity(v.embedding, (SELECT drivine_vector_pack($_cy_vec1, 3)), 'EUCLIDEAN') AS score FROM g_v2_Tenant_1embedding_00000000 v JOIN g_node c ON c.nid = v.nid WHERE instr(c.labels, '\"Doc\"') > 0 AND instr(c.labels, '\"Tenant_1\"') > 0 AND NOT EXISTS (SELECT 1 FROM g_v2_Tenant_1embedding_00000000_q q WHERE q.nid = v.nid)) p WHERE p.score IS NOT NULL\n    UNION ALL\n    SELECT c.nid, drivine_similarity((c.props -> '$.\"embedding\"'), $_cy_vec1, 'EUCLIDEAN') AS score\n    FROM g_node c\n    WHERE instr(c.labels, '\"Doc\"') > 0 AND instr(c.labels, '\"Tenant_1\"') > 0\n      AND json_type(c.props, '$.\"embedding\"') = 'array' AND json_array_length(c.props, '$.\"embedding\"') = 3\n      AND EXISTS (SELECT 1 FROM g_v2_Tenant_1embedding_00000000_q q WHERE q.nid = c.nid))\nSELECT c.nid, c.labels, c.props, c.stamp, k.score\nFROM (\n    SELECT m.nid, m.score\n    FROM measured m\n    ORDER BY m.score DESC, m.nid\n    LIMIT $_cy_vec2\n) k\nJOIN g_node c ON c.nid = k.nid\nORDER BY k.score DESC, k.nid",
+      "parameters" : {
+        "_cy_vec2" : 10
+      },
+      "vector" : "_cy_vec1",
+      "behind" : "SELECT EXISTS (SELECT 1 FROM g_v2_Tenant_1embedding_00000000_q)",
+      "catchUp" : [ "DELETE FROM g_v2_Tenant_1embedding_00000000 WHERE nid IN (SELECT nid FROM g_v2_Tenant_1embedding_00000000_q)", "INSERT INTO g_v2_Tenant_1embedding_00000000 (nid, embedding) SELECT p.nid, p.e FROM (SELECT c.nid, drivine_vector_pack(c.props -> '$.\"embedding\"', 3) AS e FROM g_node c JOIN g_v2_Tenant_1embedding_00000000_q q ON q.nid = c.nid WHERE instr(c.labels, '\"Tenant_1\"') > 0) p WHERE p.e IS NOT NULL", "DELETE FROM g_v2_Tenant_1embedding_00000000_q" ]
+    }
+  }, {
+    "request" : {
+      "store" : "sqlite",
+      "graph" : {
+        "name" : "g"
+      },
+      "vector" : {
+        "labels" : [ "Doc", "Chunk" ],
+        "property" : "embedding",
+        "similarity" : "EUCLIDEAN",
+        "size" : 3,
+        "topK" : 10,
+        "index" : {
+          "dimensions" : 3,
+          "table" : "g_v2_Docembedding_00000000"
+        }
+      }
+    },
+    "answer" : {
+      "sql" : "WITH measured AS MATERIALIZED (\n    SELECT p.nid, p.score FROM (SELECT v.nid, drivine_similarity(v.embedding, (SELECT drivine_vector_pack($_cy_vec1, 3)), 'EUCLIDEAN') AS score FROM g_v2_Docembedding_00000000 v JOIN g_node c ON c.nid = v.nid WHERE instr(c.labels, '\"Doc\"') > 0 AND instr(c.labels, '\"Chunk\"') > 0 AND NOT EXISTS (SELECT 1 FROM g_v2_Docembedding_00000000_q q WHERE q.nid = v.nid)) p WHERE p.score IS NOT NULL\n    UNION ALL\n    SELECT c.nid, drivine_similarity((c.props -> '$.\"embedding\"'), $_cy_vec1, 'EUCLIDEAN') AS score\n    FROM g_node c\n    WHERE instr(c.labels, '\"Doc\"') > 0 AND instr(c.labels, '\"Chunk\"') > 0\n      AND json_type(c.props, '$.\"embedding\"') = 'array' AND json_array_length(c.props, '$.\"embedding\"') = 3\n      AND EXISTS (SELECT 1 FROM g_v2_Docembedding_00000000_q q WHERE q.nid = c.nid))\nSELECT c.nid, c.labels, c.props, c.stamp, k.score\nFROM (\n    SELECT m.nid, m.score\n    FROM measured m\n    ORDER BY m.score DESC, m.nid\n    LIMIT $_cy_vec2\n) k\nJOIN g_node c ON c.nid = k.nid\nORDER BY k.score DESC, k.nid",
+      "parameters" : {
+        "_cy_vec2" : 10
+      },
+      "vector" : "_cy_vec1",
+      "behind" : "SELECT EXISTS (SELECT 1 FROM g_v2_Docembedding_00000000_q)",
+      "catchUp" : [ "DELETE FROM g_v2_Docembedding_00000000 WHERE nid IN (SELECT nid FROM g_v2_Docembedding_00000000_q)", "INSERT INTO g_v2_Docembedding_00000000 (nid, embedding) SELECT p.nid, p.e FROM (SELECT c.nid, drivine_vector_pack(c.props -> '$.\"embedding\"', 3) AS e FROM g_node c JOIN g_v2_Docembedding_00000000_q q ON q.nid = c.nid WHERE instr(c.labels, '\"Doc\"') > 0) p WHERE p.e IS NOT NULL", "DELETE FROM g_v2_Docembedding_00000000_q" ]
+    }
+  }, {
+    "request" : {
+      "store" : "sqlite",
+      "graph" : {
+        "name" : "g"
+      },
+      "vector" : {
+        "labels" : [ "Doc", "Chunk" ],
+        "property" : "embedding",
+        "similarity" : "EUCLIDEAN",
+        "size" : 3,
+        "topK" : 10,
+        "partitionLabel" : "Tenant_1",
+        "index" : {
+          "dimensions" : 3,
+          "table" : "g_v2_Tenant_1embedding_00000000"
+        }
+      }
+    },
+    "answer" : {
+      "sql" : "WITH measured AS MATERIALIZED (\n    SELECT p.nid, p.score FROM (SELECT v.nid, drivine_similarity(v.embedding, (SELECT drivine_vector_pack($_cy_vec1, 3)), 'EUCLIDEAN') AS score FROM g_v2_Tenant_1embedding_00000000 v JOIN g_node c ON c.nid = v.nid WHERE instr(c.labels, '\"Doc\"') > 0 AND instr(c.labels, '\"Chunk\"') > 0 AND instr(c.labels, '\"Tenant_1\"') > 0 AND NOT EXISTS (SELECT 1 FROM g_v2_Tenant_1embedding_00000000_q q WHERE q.nid = v.nid)) p WHERE p.score IS NOT NULL\n    UNION ALL\n    SELECT c.nid, drivine_similarity((c.props -> '$.\"embedding\"'), $_cy_vec1, 'EUCLIDEAN') AS score\n    FROM g_node c\n    WHERE instr(c.labels, '\"Doc\"') > 0 AND instr(c.labels, '\"Chunk\"') > 0 AND instr(c.labels, '\"Tenant_1\"') > 0\n      AND json_type(c.props, '$.\"embedding\"') = 'array' AND json_array_length(c.props, '$.\"embedding\"') = 3\n      AND EXISTS (SELECT 1 FROM g_v2_Tenant_1embedding_00000000_q q WHERE q.nid = c.nid))\nSELECT c.nid, c.labels, c.props, c.stamp, k.score\nFROM (\n    SELECT m.nid, m.score\n    FROM measured m\n    ORDER BY m.score DESC, m.nid\n    LIMIT $_cy_vec2\n) k\nJOIN g_node c ON c.nid = k.nid\nORDER BY k.score DESC, k.nid",
+      "parameters" : {
+        "_cy_vec2" : 10
+      },
+      "vector" : "_cy_vec1",
+      "behind" : "SELECT EXISTS (SELECT 1 FROM g_v2_Tenant_1embedding_00000000_q)",
+      "catchUp" : [ "DELETE FROM g_v2_Tenant_1embedding_00000000 WHERE nid IN (SELECT nid FROM g_v2_Tenant_1embedding_00000000_q)", "INSERT INTO g_v2_Tenant_1embedding_00000000 (nid, embedding) SELECT p.nid, p.e FROM (SELECT c.nid, drivine_vector_pack(c.props -> '$.\"embedding\"', 3) AS e FROM g_node c JOIN g_v2_Tenant_1embedding_00000000_q q ON q.nid = c.nid WHERE instr(c.labels, '\"Tenant_1\"') > 0) p WHERE p.e IS NOT NULL", "DELETE FROM g_v2_Tenant_1embedding_00000000_q" ]
     }
   } ]
 }

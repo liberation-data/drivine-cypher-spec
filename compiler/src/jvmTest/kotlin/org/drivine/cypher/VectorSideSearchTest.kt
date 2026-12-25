@@ -99,4 +99,24 @@ class VectorSideSearchTest {
             assertEquals(listOf(listOf("0")), store.sql(indexed.behind!!))
         }
     }
+
+    @Test
+    fun `a vector of another size than the index's measures each node's JSON, as Postgres measures past its index`() {
+        SqliteStore().use { store ->
+            (1L..20L).forEach { insert(store, it, "[\"Doc\"]", embedding()) }
+            insert(store, 21, "[\"Doc\"]", listOf(1.0, 2.0))
+            insert(store, 22, "[\"Doc\"]", listOf(2.0, 1.0))
+            SqliteDdl("g").createIndex(VectorIndexSpec("Doc", "embedding", dimensions, SimilarityFunction.COSINE), null)
+                .forEach { store.sql((it as DdlStatement.Text).statement) }
+            fun twoPlan(table: String?) = VectorSearch.plan(
+                SearchStore.SQLITE, GraphOptions("g"),
+                VectorRequest(listOf("Doc"), "embedding", SimilarityFunction.COSINE, topK = 5, size = 2, index = VectorIndex(dimensions = dimensions, table = table)),
+            ) as VectorPlan
+            val through = twoPlan(side)
+            assertEquals(null, through.behind)
+            assertEquals(emptyList(), through.catchUp)
+            assertEquals(twoPlan(null).sql, through.sql)
+            assertEquals(listOf(21L, 22L), search(store, through, listOf(1.0, 2.0)).map { it.first })
+        }
+    }
 }

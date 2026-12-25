@@ -153,7 +153,9 @@ not the other's, which Oracle would evaluate over `props` as a filter on each ro
 (liberation-data/drivine-cypher-spec#306): an indexed lookup of 100 nodes took 4.18 ms on Oracle 23.26.4 with both, 1.37 ms
 with the one. Given no kind, as before #306, both are compared, and Oracle reads through whichever index is there. On every store,
 `vectorIndexes`, the graph's vector indexes as its catalog records them, `[{name, label, property, dimensions, similarity}, …]`
-(`GraphOptions.vectorIndexes`, `SqlCypherCompiler.vectorIndexes`), is what `db.index.vector.queryNodes` finds by name:
+(`GraphOptions.vectorIndexes`, `SqlCypherCompiler.vectorIndexes`), is what `db.index.vector.queryNodes` finds by name, and
+on SQLite `vectorTables`, `{<index name>: <side table>, …}`, the table each index's record names, which the search reads
+(`GraphOptions.vectorTables`; an index left out is searched by each node's JSON, liberation-data/drivine-cypher-spec#834):
 see [Vector search in the module](#vector-search-in-the-module). `typed`, false where left out, asks for the rows' nodes and
 relationships tagged and for the columns: see [Columns and typed rows](#columns-and-typed-rows). The answer is one of:
 
@@ -448,7 +450,11 @@ Over JSON it is the same entry, `CompileJson.compile`: a request with `vector` i
 
 The answer is `{"sql": …, "parameters": {…}, "vector": …, "labelCheck": …, "indexK": …, "warnings": […]}`, with `cypher`
 in place of `sql` on a graph engine, `"timeoutMillis": …` after the warnings where the plan gives one, and on a graph
-engine's search among ids `"places": […]` last; or
+engine's search among ids `"places": […]` last; on SQLite, where the request's `index` gives `{"table": …}`, the side table
+the index's record names (its `object_name`; liberation-data/drivine-cypher-spec#834), `"catchUp": […]` and `"behind": …`
+last. The library runs `behind`, and `catchUp` where it gives 1, then `sql`, in the search's transaction, as a full-text
+search's, with the same lock rules; but where `catchUp` can't run the library runs `sql` as it is, which reads each queued
+node's embedding from its JSON, so the search is right either way and only slower; or
 `{"refusal": …}`, or `{"error": …}` where the request is no request. An `among`'s `neighbours` is `"all"` or `"after"`.
 
 **Compiled Cypher.** The compiler compiles Neo4j's `CALL db.index.vector.queryNodes(index, k, vector) YIELD node, score`

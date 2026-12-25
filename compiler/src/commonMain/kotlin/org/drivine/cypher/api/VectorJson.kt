@@ -19,14 +19,16 @@ import org.drivine.schema.SimilarityFunction
  * `store` is `postgres`, `oracle`, `sqlite`, `neo4j`, `memgraph` or `falkordb`; `graph`, with its `name`, is the SQL stores'.
  * `vector` is [VectorRequest]: `labels` (or one `label`, not both), `property`, `similarity` (`COSINE` or `EUCLIDEAN`), `topK`,
  * and where they apply `searchK`, `size` (the query vector's, on a nearest search on a SQL store), `partitionLabel`, `index`
- * (`{"dimensions": …}` on Postgres and Oracle, `{"name": …}` on a graph engine, left out where there's none), `among`
+ * (`{"dimensions": …}` on Postgres and Oracle, `{"table": …}` on SQLite where the index's record names its side table,
+ * `{"name": …}` on a graph engine, left out where there's none), `among`
  * (`{"ids": […], "idProperty": …, "threshold": …, "neighbours": …}`, `neighbours` `"all"`, as when it's left out, or
  * `"after"`: [AmongNeighbours]; each of `ids` on a SQL store a text, the id's JSON as the node holds it, on a graph engine the
  * id as the node holds it, a text, a number, `true` or `false`, or a value tagged as a request's parameter is
  * (`{"$float": …}`, `{"$temporal": …, "text": …}`): [VectorAmong.ids]), and on a graph engine `alias` and `scoreAlias` where they aren't `n` and `_score`. The answer
  * is `{"sql": …, "parameters": {…}, "vector": …, "labelCheck": …, "indexK": …, "warnings": […]}`, on a graph engine `cypher`
  * in place of `sql`, and `"timeoutMillis": …` after the warnings where the plan gives one, and on a graph
- * engine's search among ids `"places": […]` after that ([VectorPlan.places]); or `{"refusal": …}`, or
+ * engine's search among ids `"places": […]` after that ([VectorPlan.places]), and on SQLite through a side table `catchUp`
+ * and `behind` last ([VectorPlan.catchUp], [VectorPlan.behind]); or `{"refusal": …}`, or
  * `{"error": …}` where the request is no request. `vector` is the parameter the library binds its query vector as, null among
  * ids; `labelCheck` is null but on a graph engine's nearest search of a root the index's label alone doesn't make. The
  * `parameters` are tagged as a compiled statement's are.
@@ -58,6 +60,8 @@ internal object VectorJson {
                 append(",\"warnings\":"); TypedJson.write(result.warnings, this)
                 result.timeoutMillis?.let { append(",\"timeoutMillis\":").append(it) }
                 result.places?.let { append(",\"places\":"); TypedJson.write(it, this) }
+                if (result.catchUp.isNotEmpty()) { append(",\"catchUp\":"); TypedJson.write(result.catchUp, this) }
+                if (result.behind != null) { append(",\"behind\":"); TypedJson.write(result.behind, this) }
                 append('}')
             }.toString()
         }
@@ -94,7 +98,7 @@ internal object VectorJson {
             searchK = count(vector, "searchK"),
             size = count(vector, "size"),
             partitionLabel = text(vector, "partitionLabel"),
-            index = VectorIndex(dimensions = index?.let { count(it, "dimensions") }, name = index?.let { text(it, "name") }),
+            index = VectorIndex(dimensions = index?.let { count(it, "dimensions") }, name = index?.let { text(it, "name") }, table = index?.let { text(it, "table") }),
             among = among,
             alias = text(vector, "alias") ?: "n",
             scoreAlias = text(vector, "scoreAlias") ?: "_score",
