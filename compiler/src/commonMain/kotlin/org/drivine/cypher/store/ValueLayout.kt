@@ -35,6 +35,9 @@ object ValueLayout {
     /** The tag's key that holds a temporal value's sort key. */
     const val KEY = "s"
 
+    /** A moment's time zone by name, its id, where it is in one, beside [TEXT], its offset at that moment (#255). */
+    const val ZONE = "z"
+
     /** The temporal kinds in Cypher's order of them, as it orders values of several kinds: a tag's rank among its kinds. */
     val ORDER: List<Temporal> = listOf(Temporal.DATE_TIME, Temporal.LOCAL_DATE_TIME, Temporal.DATE, Temporal.TIME, Temporal.LOCAL_TIME, Temporal.DURATION)
 
@@ -44,19 +47,24 @@ object ValueLayout {
     /** The kind [word] names, or null. */
     fun kindOf(word: String): Temporal? = Temporal.entries.firstOrNull { it.function == word }
 
-    /** The tag of the canonical text [v] of [kind]: see the class. */
-    fun tag(kind: Temporal, v: String): ObjectNode = ObjectNode().apply {
-        put(KIND, word(kind))
-        put(TEXT, v)
-        Temporals.key(kind, v)?.let { put(KEY, it) }
-    }
+    /**
+     * The tag of the canonical text [v] of [kind]: see the class. A moment in a time zone by name, whose text ends with it
+     * (`…+02:00[Europe/Stockholm]`), holds the text before it as [TEXT], its offset at that moment, which a reader that knows
+     * no zone reads the right instant by, and the zone's id as [ZONE] (#255).
+     */
+    fun tag(kind: Temporal, v: String): ObjectNode = ObjectNode().apply { tagMap(kind, v).forEach { (k, value) -> put(k, value) } }
 
     /** [tag] as a Kotlin map, in its keys' order. */
     fun tagMap(kind: Temporal, v: String): Map<String, String> = buildMap {
+        val zone = if (kind == Temporal.DATE_TIME) Temporal.ZONE_REGEX.find(v) else null
         put(KIND, word(kind))
-        put(TEXT, v)
+        put(TEXT, zone?.let { v.substring(0, it.range.first) } ?: v)
         Temporals.key(kind, v)?.let { put(KEY, it) }
+        zone?.let { put(ZONE, it.groupValues[1]) }
     }
+
+    /** A tag's text as the canonical text of its value: [TEXT], and the time zone by name a moment is in after it, `[Europe/Stockholm]` (#255). */
+    fun text(node: ObjectNode): String = node[TEXT]!!.textValue()!! + (node[ZONE]?.textValue()?.let { "[$it]" } ?: "")
 
     /** The user's map key [key] as it is held: with one more `$` before it where it begins with one. */
     fun escape(key: String): String = if (key.startsWith('$')) "$$key" else key
@@ -73,8 +81,8 @@ object ValueLayout {
      * unescaped is, with [typed], `{"$t": "map", "v": map}`, so it is not taken for a tag.
      */
     fun read(node: JsonNode, typed: Boolean = false): JsonNode = when {
-        isTag(node) -> if (!typed) TextNode(node[TEXT]!!.textValue()!!)
-        else ObjectNode().apply { set<JsonNode>(KIND, node[KIND]!!); set<JsonNode>(TEXT, node[TEXT]!!) }
+        isTag(node) -> if (!typed) TextNode(text(node as ObjectNode))
+        else ObjectNode().apply { set<JsonNode>(KIND, node[KIND]!!); put(TEXT, text(node as ObjectNode)) }
         node is ObjectNode -> {
             val map = ObjectNode().apply { node.properties().forEach { (key, value) -> set<JsonNode>(unescape(key), read(value, typed)) } }
             if (typed && map.has(KIND)) ObjectNode().apply { put(KIND, "map"); set<JsonNode>(TEXT, map) } else map
@@ -92,7 +100,7 @@ object ValueLayout {
     fun readValue(value: Any?, typed: Boolean = false): Any? = when (value) {
         is Map<*, *> -> {
             val kind = (value[KIND] as? String)?.let(::kindOf)
-            val text = value[TEXT] as? String
+            val text = (value[TEXT] as? String)?.let { v -> (value[ZONE] as? String)?.let { "$v[$it]" } ?: v }
             when {
                 kind != null && text != null -> if (typed) mapOf(KIND to value[KIND], TEXT to text) else text
                 else -> {

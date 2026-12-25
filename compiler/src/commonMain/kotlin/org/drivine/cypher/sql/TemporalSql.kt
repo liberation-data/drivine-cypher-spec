@@ -461,6 +461,13 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     /** The text [text] with every match of [pattern], a SQL text, replaced by [replacement]. */
     open fun replace(text: String, pattern: String, replacement: String) = "REGEXP_REPLACE($text, $pattern, $replacement)"
 
+    /**
+     * The text of the moment in a time zone by name [moment], a SQL text, moved by the duration text [duration], later or with
+     * [sign] -1 earlier, as Neo4j moves one (#255): its months and days on its wall clock, resolved in the zone, its time on its
+     * instant. Null on a store that holds no moment in a zone by name yet.
+     */
+    open fun zonedMoved(moment: String, duration: String, sign: Int): String? = null
+
     /** The zoned text [text] without the offset it ends with. */
     fun unzoned(text: String) = replace(text, "'${regex(Temporal.OFFSET)}'", "''")
 

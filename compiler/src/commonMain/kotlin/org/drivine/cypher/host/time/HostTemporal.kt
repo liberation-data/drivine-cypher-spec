@@ -111,14 +111,15 @@ internal object HostTemporal {
     internal fun local(text: String, kind: Temporal): LocalDateTime = when (kind) {
         Temporal.DATE -> LocalDateTime(JavaTime.parseDate(text), LocalTime(0, 0))
         Temporal.LOCAL_DATE_TIME -> JavaTime.parseDateTime(text)
-        Temporal.DATE_TIME -> JavaTime.parseDateTime(unzoned(text))
+        Temporal.DATE_TIME -> JavaTime.parseDateTime(unzoned(Temporal.ZONE_REGEX.replace(text, "")))
         Temporal.LOCAL_TIME -> LocalDateTime(EPOCH_DAY, JavaTime.parseTime(text))
         Temporal.TIME -> LocalDateTime(EPOCH_DAY, JavaTime.parseTime(unzoned(text)))
         Temporal.DURATION -> throw IllegalArgumentException("A duration is no moment.")
     }
 
     private fun utc(text: String, kind: Temporal): LocalDateTime = when (kind) {
-        Temporal.DATE_TIME -> inUtc(JavaTime.parseOffsetDateTime(withColon(text)))
+        // A moment in a time zone by name is at the offset its text gives, the zone's then (#255).
+        Temporal.DATE_TIME -> inUtc(JavaTime.parseOffsetDateTime(withColon(Temporal.ZONE_REGEX.replace(text, ""))))
         Temporal.TIME -> inUtc(JavaTime.parseOffsetDateTime("${EPOCH_DAY}T${withColon(text)}"))
         else -> local(text, kind)
     }

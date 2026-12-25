@@ -235,7 +235,9 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     /** Its keys in the order SQLite's store writes an object's, by their text, so a tag worked out is the same text as one stored. */
     override fun tagObject(entries: List<Pair<String, String>>) = jsonObject(entries.sortedBy { it.first })
 
-    override fun tagText(json: String) = "($json ->> '\$.v')"
+    override fun tagText(json: String) = "(($json ->> '\$.v') || COALESCE('[' || ($json ->> '\$.z') || ']', ''))"
+
+    override fun withZone(tag: String, zone: String) = shared(tag, zone) { (t, z) -> "CASE WHEN $z IS NULL THEN $t ELSE json_set($t, '\$.z', $z) END" }
 
     override fun tagKey(json: String) = "($json ->> '\$.s')"
 

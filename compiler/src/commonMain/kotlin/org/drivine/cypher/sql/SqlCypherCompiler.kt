@@ -1325,6 +1325,13 @@ abstract class SqlCypherCompiler(
     /** A tag of the JSON values [entries], in their order: the store's object of them, as [jsonObject] writes one by default. */
     protected open fun tagObject(entries: List<Pair<String, String>>): String = jsonObject(entries)
 
+    /**
+     * The tag [tag] with the time zone by name [zone], a SQL text, as its `z`, after its other keys: [tag] as it is where
+     * [zone] is null, so a moment in no zone is tagged as it always was (#255).
+     */
+    protected abstract fun withZone(tag: String, zone: String): String
+
+
     /** A SQL text as a literal, of the store's type of text. */
     protected open fun textLiteralOf(text: String) = "'${text.replace("'", "''")}'"
 
@@ -1335,9 +1342,12 @@ abstract class SqlCypherCompiler(
     protected fun tagged(kind: Temporal, text: String): Value.Json {
         val key = temporals.sortKey(text, kind)
         val sql = shared(text) { (t) ->
-            val entries = listOf(ValueLayout.KIND to literalJson(ValueLayout.word(kind)), ValueLayout.TEXT to scalar(t)) +
-                listOfNotNull(temporals.sortKey(t, kind)?.let { ValueLayout.KEY to scalar(it) })
-            "CASE WHEN $t IS NOT NULL THEN ${tagObject(entries)} END"
+            fun entries(v: String) = tagObject(
+                listOf(ValueLayout.KIND to literalJson(ValueLayout.word(kind)), ValueLayout.TEXT to scalar(v)) +
+                    listOfNotNull(temporals.sortKey(t, kind)?.let { ValueLayout.KEY to scalar(it) }),
+            )
+            val tag = if (kind == Temporal.DATE_TIME) withZone(entries(temporals.unzoned(t)), temporals.zoneOf(t)) else entries(t)
+            "CASE WHEN $t IS NOT NULL THEN $tag END"
         }
         val inflight = shared(text) { (t) ->
             "CASE WHEN $t IS NOT NULL THEN ${tagObject(listOf(ValueLayout.KIND to literalJson(ValueLayout.word(kind)), ValueLayout.TEXT to scalar(t)))} END"
@@ -1377,8 +1387,11 @@ abstract class SqlCypherCompiler(
      * statement runs: as [tagged], of a kind the statement doesn't know. Null where [text] is.
      */
     protected fun taggedOf(kind: String, text: String): String = shared(kind, text) { (k, t) ->
-        val entries = listOf(ValueLayout.KIND to scalar(k), ValueLayout.TEXT to scalar(t), ValueLayout.KEY to scalar(temporals.sortKeyOf(t, k)))
-        "CASE WHEN $t IS NOT NULL THEN ${tagObject(entries)} END"
+        // A moment in a time zone by name holds its text without it, and the zone as its `z` (#255).
+        val datetime = "$k = '${Temporal.DATE_TIME.function}'"
+        val v = "CASE WHEN $datetime THEN ${temporals.unzoned(t)} ELSE $t END"
+        val entries = listOf(ValueLayout.KIND to scalar(k), ValueLayout.TEXT to scalar(v), ValueLayout.KEY to scalar(temporals.sortKeyOf(t, k)))
+        "CASE WHEN $t IS NOT NULL THEN ${withZone(tagObject(entries), "CASE WHEN $datetime THEN ${temporals.zoneOf(t)} END")} END"
     }
 
     /** The tag of the canonical text [canonical] of [kind], a value the statement writes, worked out here. */

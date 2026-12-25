@@ -331,7 +331,9 @@ class PostgresCypherCompiler(
 
     override fun tagKind(json: String) = "($json ->> '\$t')"
 
-    override fun tagText(json: String) = "($json ->> 'v')"
+    override fun tagText(json: String) = "(($json ->> 'v') || COALESCE('[' || ($json ->> 'z') || ']', ''))"
+
+    override fun withZone(tag: String, zone: String) = shared(tag, zone) { (t, z) -> "CASE WHEN $z IS NULL THEN $t ELSE $t || jsonb_build_object('z', $z) END" }
 
     override fun tagKey(json: String) = "($json ->> 's')"
 
