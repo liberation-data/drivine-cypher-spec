@@ -136,6 +136,22 @@ interface StoreDdl {
      */
     fun forgottenUnbuilt(item: CatalogItem): String? = null
 
+    /**
+     * Whether the store's lowercased copies are lowered by `drivine_lower`, the module's lowering
+     * ([org.drivine.cypher.store.LowerCopies.LOWERING]), so their record holds the version they were lowered by, and one
+     * recorded with another, or with none, is filled in again (liberation-data/drivine-cypher-spec#960). True on SQLite,
+     * whose `drivine_lower_copies` lowers by it. False where the store lowers its copies itself: Postgres and Oracle in
+     * the database, the graph engines by `toLower()`. A SQL store whose copies move to the module's lowering
+     * (liberation-data/drivine-cypher-spec#953, Postgres and Oracle) flips this in the same change, and nothing else: the
+     * copies it lowered itself, recorded with no stamp, then read as stale and are filled in again.
+     *
+     * So a store's record holds the stamp, `{"lowering": "<LOWERING>"}` in its catalog row's `details`, only where this
+     * is true, and holds none otherwise. A record stamped while the store still lowered by its own rules would read as
+     * current once this flips, and its copies would never be filled in again: lookups would miss nodes, silently.
+     */
+    val copiesLoweredByModule: Boolean
+        get() = false
+
     /** Whether a build the data refuses can leave its index behind, invalid ([droppedIncomplete]): Postgres's online builds. */
     val buildsLeaveInvalidIndexes: Boolean
         get() = false
