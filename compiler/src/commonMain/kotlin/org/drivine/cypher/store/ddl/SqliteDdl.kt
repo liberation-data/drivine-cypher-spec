@@ -2,6 +2,8 @@ package org.drivine.cypher.store.ddl
 
 import org.drivine.DrivineInternalApi
 import org.drivine.cypher.store.SqliteSql
+import org.drivine.cypher.store.marker.SchemaMarker
+import org.drivine.cypher.store.marker.StoreStamp
 import org.drivine.cypher.store.SqliteSql.hasLabel
 import org.drivine.schema.ConstraintSpec
 import org.drivine.schema.FullTextIndexSpec
@@ -90,6 +92,27 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         lockTable,
         lockSeed,
     ).map { it.trimIndent() }
+
+    /**
+     * An index of each of Drivine's own two labels, the store stamp's and the schema marker's, over the test their statements
+     * already make, so opening a store reads those few nodes through them and not every node: a store of 1.46 million
+     * nodes opened in 0.1 s, not 1.2 s to 4.6 s (liberation-data/drivine-cypher-spec#936). Each holds a row or a few. They are
+     * named as the base indexes are, not as a layout's generated objects ([org.drivine.cypher.store.marker.StoreLayout]), so
+     * an earlier version of Drivine opens a store that has them as one that hasn't.
+     *
+     * They are not in the [ddl], so a store [made] before them is still made, and a connection that may only read the file
+     * opens it as before. A library runs them after the store is made or found, where [indexesMade] finds fewer than
+     * there are, and carries on where SQLite refuses the write (`SQLITE_READONLY`, `SQLITE_BUSY`, `SQLITE_LOCKED`): the
+     * store is read as it is, without them, until a connection that writes makes them.
+     */
+    val openIndexes: List<String> = listOf(
+        "CREATE INDEX IF NOT EXISTS ${name}_node_store ON $nodes (nid) WHERE ${SqliteSql.holdsLabel("labels", StoreStamp.LABEL)}",
+        "CREATE INDEX IF NOT EXISTS ${name}_node_schema ON $nodes (nid) WHERE ${SqliteSql.holdsLabel("labels", SchemaMarker.LABEL)}",
+    )
+
+    /** How many of the [openIndexes] are there, by name in any case: a library runs them only where it is fewer. */
+    val indexesMade: String = openIndexes.map { Regex("IF NOT EXISTS (\\w+)").find(it)!!.groupValues[1].lowercase() }
+        .joinToString(", ", "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND lower(name) IN (", ")") { "'$it'" }
 
     override val lockTable: String get() = "CREATE TABLE IF NOT EXISTS $lock (name TEXT PRIMARY KEY)"
 

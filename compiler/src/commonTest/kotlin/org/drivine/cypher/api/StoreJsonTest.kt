@@ -56,7 +56,10 @@ class StoreJsonTest {
                     assertEquals(ddl.ddl, texts(got["ddl"])); assertEquals(ddl.ensuring, text(got["ensuring"])); assertEquals(ddl.functions, texts(got["functions"]))
                     assertEquals(ddl.versions, (got["versions"] as ObjectNode).properties().associate { (k, v) -> k to v.textValue()!! })
                 }
-                is SqliteDdl -> { assertEquals(ddl.ddl, texts(got["ddl"])); assertTrue(got["ensuring"]!!.isNull) }
+                is SqliteDdl -> {
+                    assertEquals(ddl.ddl, texts(got["ddl"])); assertTrue(got["ensuring"]!!.isNull)
+                    assertEquals(ddl.openIndexes, texts(got["indexes"])); assertEquals(ddl.indexesMade, text(got["indexesMade"]))
+                }
                 else -> assertTrue(got["ddl"] == null && got["ensuring"] == null, "on $target, $store: a graph engine has no DDL of its own: $got")
             }
             val stamp = StoreStampStatements.of(ddl)

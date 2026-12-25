@@ -137,7 +137,7 @@ internal object StoreJson {
                 answer["session"] = OracleSession.STATEMENTS
                 answer["labelled"] = ddl.labelledIndexesQuery()
             }
-            is SqliteDdl -> { answer["ddl"] = ddl.ddl; answer["ensuring"] = null }
+            is SqliteDdl -> { answer["ddl"] = ddl.ddl; answer["ensuring"] = null; answer["indexes"] = ddl.openIndexes; answer["indexesMade"] = ddl.indexesMade }
             else -> {}
         }
         LayoutGate.declaration(ddl)?.let { declaration -> answer["gate"] = linkedMapOf("declaration" to declaration, "refusals" to LayoutGate.refusals(ddl)) }
