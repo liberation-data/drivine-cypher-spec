@@ -113,8 +113,8 @@ object LowerCopies {
      * `{"lowering": "<LOWERING>"}` in `details`, written on each record; any other store's record holds no stamp, so its
      * copies read as stale once it moves to this lowering. A record with another, or with none, was lowered otherwise (by
      * an older JDK's tables, a library's own language before #916, or the database): the schema plan fills its copies in
-     * again, which rewrites only the nodes whose copy differs, and a lookup reads it as not filled in, lowering the
-     * property itself until then (liberation-data/drivine-cypher-spec#960).
+     * again, which rewrites only the nodes whose copy differs, and until then a library's lookup takes it as not filled
+     * in, by the same rule, lowering the property itself (liberation-data/drivine-cypher-spec#960).
      */
     const val LOWERING = "6dbe5b5caee78baf"
     fun of(property: String): String = PREFIX + property
