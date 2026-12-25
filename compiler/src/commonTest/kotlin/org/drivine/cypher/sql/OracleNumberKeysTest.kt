@@ -24,6 +24,13 @@ class OracleNumberKeysTest {
     private fun exactOf(n: String, d: String) =
         "CASE WHEN ABS($n) > 9007199254740992 THEN $n - (CAST(FLOOR($d / 4294967296) AS NUMBER) * 4294967296 + CAST($d - FLOOR($d / 4294967296) * 4294967296 AS NUMBER)) ELSE 0 END"
 
+    /**
+     * [exactOf] as a group, a DISTINCT and a UNION key it: the float 2^63 as Long max is, -1, as Neo4j finds the two equal
+     * (liberation-data/drivine-cypher-spec#931).
+     */
+    private fun exactKeyOf(n: String, d: String) =
+        "CASE WHEN ABS($n) > 9007199254740992 THEN $n - (${whole(d)}) WHEN $n IS NULL AND $d = 9223372036854775808 THEN -1 ELSE 0 END"
+
     /** That the double [d] is a whole one from 2^53 to 2^63, either sign, where alone a `NUMBER` is read to tell numbers apart. */
     private fun pastExactDoubles(d: String) = "ABS($d) >= 9007199254740992 AND ABS($d) <= 9223372036854775808"
 
@@ -208,7 +215,7 @@ class OracleNumberKeysTest {
      * [n]: its JSON only where it is no number, its double, then its exact key past 2^53 alone.
      */
     private fun groupKeys(v: String, d: String, n: String) =
-        listOf("CASE WHEN $d IS NULL THEN $v END", d, "CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(n, d)} END", containerKey(v))
+        listOf("CASE WHEN $d IS NULL THEN $v END", d, "CASE WHEN ${pastExactDoubles(d)} THEN ${exactKeyOf(n, d)} END", containerKey(v))
 
     /** Oracle's whole numbers of 16 digits below 2^53, written out (drivine-cypher-spec#582). */
     private val below2p53of16 = "[1-8][0-9]{15}|900[0-6][0-9]{12}|9007[0-0][0-9]{11}|90071[0-8][0-9]{10}|900719[0-8][0-9]{9}|9007199[0-1][0-9]{8}|" +
@@ -397,7 +404,7 @@ class OracleNumberKeysTest {
         // A number whose double is a whole one past 2^53 by the NUMBER it is, an integer's read and a double's worked out of it,
         // so 2^53 + 2 and 9007199254740994.0 are counted once (drivine-cypher-spec#547); any other by its double.
         assertTrue("count(DISTINCT CASE WHEN $d IS NAN OR ${pastExactDoubles(d)} THEN NULL ELSE $d END)" in sql, sql)
-        assertTrue("count(DISTINCT CASE WHEN ${pastExactDoubles(d)} THEN COALESCE(${big("n1.props", "$.k")}, ${whole(d)}) END)" in sql, sql)
+        assertTrue("count(DISTINCT CASE WHEN ${pastExactDoubles(d)} THEN COALESCE(${big("n1.props", "$.k")}, CASE WHEN $d = 9223372036854775808 THEN 9223372036854775807 ELSE ${whole(d)} END) END)" in sql, sql)
         // The NUMBER is read only there, under the guard of the double.
         assertEquals(1, Regex(Regex.escape(big("n1.props", "$.k"))).findAll(sql).count(), sql)
         assertTrue("count(CASE WHEN ${double("n1.props", "$.k")} IS NAN THEN 1 END)" in sql, sql)
@@ -492,7 +499,7 @@ class OracleNumberKeysTest {
         // (drivine-cypher-spec#547).
         val d = double("u1.item", "$")
         assertTrue("count(DISTINCT CASE WHEN ${pastExactDoubles(d)} THEN NULL ELSE $d END)" in unwound, unwound)
-        assertTrue("count(DISTINCT CASE WHEN ${pastExactDoubles(d)} THEN COALESCE(${big("u1.item", "$")}, ${whole(d)}) END)" in unwound, unwound)
+        assertTrue("count(DISTINCT CASE WHEN ${pastExactDoubles(d)} THEN COALESCE(${big("u1.item", "$")}, CASE WHEN $d = 9223372036854775808 THEN 9223372036854775807 ELSE ${whole(d)} END) END)" in unwound, unwound)
         val worked = compiler.compile("MATCH (n:K) RETURN max(n.k + 0)", emptyMap()).sql
         assertTrue(Regex("KEEP \\(DENSE_RANK FIRST ORDER BY .* DESC NULLS LAST, JSON_VALUE\\(.* RETURNING BINARY_DOUBLE NULL ON ERROR TYPE\\(STRICT\\)\\) DESC NULLS LAST, CASE WHEN ABS\\(JSON_VALUE\\(.* END DESC NULLS LAST\\)").containsMatchIn(worked), worked)
         // Under the aggregate, nothing is bound in a subquery.
@@ -589,7 +596,8 @@ class OracleNumberKeysTest {
         val d = double("u.result", "$")
         val groupBy = sql.lines().single { it.trim().startsWith("GROUP BY ") }.trim()
         assertTrue(groupBy.startsWith("GROUP BY CASE WHEN $d IS NULL THEN u.result END, $d, CASE WHEN ${pastExactDoubles(d)} THEN CASE WHEN ABS("), sql)
-        assertTrue(groupBy.endsWith(" - (CAST(FLOOR($d / 4294967296) AS NUMBER) * 4294967296 + CAST($d - FLOOR($d / 4294967296) * 4294967296 AS NUMBER)) ELSE 0 END END"), sql)
+        assertTrue(groupBy.endsWith(" - (CAST(FLOOR($d / 4294967296) AS NUMBER) * 4294967296 + CAST($d - FLOOR($d / 4294967296) * 4294967296 AS NUMBER)) WHEN " +
+            "${big("u.result", "$")} IS NULL AND $d = 9223372036854775808 THEN -1 ELSE 0 END END"), sql)
         assertTrue("SELECT COALESCE(CASE WHEN $d IS NULL THEN u.result END, CASE WHEN $d IS NOT NULL THEN CASE WHEN MIN(${big("u.result", "$")}) KEEP (DENSE_RANK FIRST ORDER BY u.part, u.n) IS NOT NULL" in sql, sql)
         // Of a row of several, each item that may be a number at its place; one that is a text is no number, and has no keys.
         val row = compiler.compile("RETURN 1 AS a, 'x' AS b UNION RETURN 1.0 AS a, 'y' AS b", emptyMap()).sql
@@ -630,7 +638,7 @@ class OracleNumberKeysTest {
         val d = double("e.item", "$")
         // An unwound item is of no kind the statement knows: a list or a map is keyed apart, by its numbers' values (drivine-cypher-spec#582).
         // Its keys worked out once for each item, in a query of its own, which the numbering reads (drivine-cypher-spec#587).
-        assertTrue("(SELECT /*+ NO_MERGE */ e.item_no, e.item, CASE WHEN $d IS NULL AND JSON_VALUE(e.item, '$.type()') NOT IN ('array', 'object') THEN e.item END AS k1, $d AS k2, CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(big("e.item", "$"), d)} END AS k3, CASE WHEN JSON_VALUE(e.item, '$.type()') IN ('array', 'object') THEN " in sql, sql)
+        assertTrue("(SELECT /*+ NO_MERGE */ e.item_no, e.item, CASE WHEN $d IS NULL AND JSON_VALUE(e.item, '$.type()') NOT IN ('array', 'object') THEN e.item END AS k1, $d AS k2, CASE WHEN ${pastExactDoubles(d)} THEN ${exactKeyOf(big("e.item", "$"), d)} END AS k3, CASE WHEN JSON_VALUE(e.item, '$.type()') IN ('array', 'object') THEN " in sql, sql)
         assertTrue("ROW_NUMBER() OVER (PARTITION BY k.k1, k.k2, k.k3, k.k4, k.k5 ORDER BY k.item_no)" in sql, sql)
         // Of texts, by the item alone, as before.
         val texts = compiler.compile("UNWIND ['a', 'b'] AS x RETURN collect(DISTINCT x)", emptyMap()).sql

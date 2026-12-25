@@ -61,6 +61,25 @@ a host tells it from a text (liberation-data/drivine-cypher-spec#483). A path is
 comes back as its properties (#164). Each library decodes the rows itself. Untyped, a statement compiles byte for byte
 as it did before, and the corpus checks that.
 
+### Nodes a value holds
+
+Within the SQL, a list, a map or any other value the statement builds holds each node or relationship in it as its token,
+`{"$n": id}` or `{"$r": id}`, in the value's one JSON text (`Value.Held`, liberation-data/drivine-cypher-spec#931). A
+user's map key that begins with `$` is held with another `$` before it, so no map a statement writes or is given spells a
+token. Every operation on the value (an index, `head()`, `last()`, a slice, `tail()`, `reverse()`, `+`, a comprehension,
+a quantifier, `reduce()`, an `UNWIND`, `collect()`) moves each token with its item, and `=`, `IN`, `DISTINCT`, a group and a
+`UNION` key the value as any JSON value is keyed, a token by its kind and its id, so two nodes with equal properties stay
+apart. An order sorts a value that may itself be a token as Cypher orders kinds, a map before a node and a node before a
+relationship, each by its id; an order, or `<` and the like of two values, by a list or a map that holds a token is refused
+by name, as a store would order the token as a map, and so are `min()` and `max()` of any value built that is or holds one.
+A list of nodes alone is a list of their ids, which becomes tokens where it meets other values. A property, a map
+projection, `keys()`, `properties()`, `labels()` or `type()` of an item that may be a node reads the node's by its id;
+`id()`, `elementId()`, `startNode()`, `endNode()`, a label's test, a pattern, a `SET` or a `REMOVE` of it, and a `DELETE`
+of it but where it is built of nodes and relationships alone (`m.a` of `{a: n}`), are refused by name, as of any value that
+isn't a node or a relationship the statement binds. The statement's last `RETURN` writes each token as the node's or the
+relationship's properties, read as the statement ends, so a host never sees one: to the depth the compiler knows a token
+may be at, so a `reduce()` whose step nests what it gathers deeper than three lists or maps is refused by name.
+
 ### Long constant literals
 
 A list or a map literal that is constant (texts, truth values and numbers, in lists and maps, and no null) and holds
@@ -617,6 +636,18 @@ The rows are the same. drivine4j's live suite runs the case on a session that al
 before it, so its two such parses brought the instance within tens of MB of `PGA_AGGREGATE_LIMIT` (2 GB), and the few MB
 more that numbering a group's rows first added to those statements (#721) failed the case with ORA-04036. Measure a
 statement's PGA before taking the hint out.
+
+### Oracle's hard parse and a + of lists
+
+A `+` whose sides' kinds the statement leaves open is written for each kind they may be (a number, a text, a list, a map),
+and reads each side some fifty times. A `+` of `+`s reads the inner one's subquery as often again, and Oracle's hard parse
+grows combinatorially with it: of the `UNWIND` of `ns[0..1] + ids[0..1] + ns[1..] + ids[1..]` over two nodes, two sides
+parsed in 49 ms, three in 29 s, and four never: `EXPLAIN PLAN` of it ran 27 minutes before it was killed. Neither
+`NO_QUERY_TRANSFORMATION`, cost-based transformations turned off, `OPTIMIZER_FEATURES_ENABLE = '11.2.0.4'` nor `NO_MERGE`
+of the `WITH`s' views planned it. So on Oracle a `+` of two values the statement knows are lists, and `reverse()` of one,
+is written as a list's alone (`knownListsAlone` in `OracleCypherCompiler`): the same rows from narrower SQL, parsed in
+0.12 s (#931). Postgres and SQLite write each kind as before. The SQL Oracle never planned is kept as a repro in
+`src/jvmTest/resources/oracle/list-sum-unwind/` (`OracleListSumTest`).
 
 ### A chain of WITHs
 
