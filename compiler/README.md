@@ -1389,6 +1389,16 @@ What the build generates (`gen/Generate.java`, run on the pinned JDK): the zone 
 the other targets check a zone name against, as their own zone databases (the OS's, Node's ICU) are other tzdb releases;
 and the tables of powers of ten and five the double text and parse use.
 
+What is also generated on Neo4j's JVM and committed (`gen/TzData.java`, run by `gen/tz-data.sh`, alike): every time zone
+by name that JVM's IANA database holds (2026e in Neo4j 2026.10.1), and each zone's rules: its offset before its first change,
+each change, and the changes it makes each year after (`ZoneTables`, #255). `CommonZones` reads them on every target, the
+JVM's too, and answers as `java.time.zone.ZoneRules` does over them: a zone's offset at an instant, and the offsets a local
+moment may have in it, none in an hour the zone skips and two in an hour it repeats. `CommonZonesTest` makes each zone's
+rules into `java.time`'s own (`ZoneRules.of`) and asks both alike, so the test JDK's own database, of whatever release, plays
+no part; `gen/tz-data.sh --check` fails where the committed tables are not the image's. When Neo4j moves to a JDK of another
+IANA release, set the script's default image to the new one, run it and review the change. The compiler doesn't read them
+yet: zones by name are still refused, and taken in a later step of #255.
+
 What is generated on Neo4j's JVM and committed (`gen/UnicodeData.java`, run by `gen/unicode-data.sh` in the Neo4j image the
 spec measures, through Docker): the answers of Neo4j's JDK's Unicode that a full-text query, an FTS5 index's words and
 `toLower()` and `toUpper()` are read by, on every target (`UnicodeTables`, #939, #919): the characters a word holds, those Oracle's `[[:alnum:]]`
