@@ -108,6 +108,25 @@ object SqliteSql {
         "DELETE FROM ${fullTextQueue(side)}",
     )
 
+    /** The queue of the nodes whose embedding the vector side table [side] is behind on, which the node table's triggers fill. */
+    fun vectorQueue(side: String): String = "${side}_q"
+
+    /** Whether the vector side table [side] is behind the nodes: a node queued that [vectorCatchUp] hasn't packed yet. */
+    fun vectorBehind(side: String): String = "SELECT EXISTS (SELECT 1 FROM ${vectorQueue(side)})"
+
+    /**
+     * What packs the embedding [key] of each node of [label] queued for the vector side table [side], of [dimensions] values,
+     * then empties the queue (drivine-cypher-spec#834): a library runs it before a vector search where [vectorBehind] tells.
+     * A node whose property isn't a list of numbers of that size gets no row. A search is right without it, reading a queued
+     * node's JSON; it only keeps the queue short.
+     */
+    fun vectorCatchUp(nodes: String, side: String, label: String, key: String, dimensions: Int): List<String> = listOf(
+        "DELETE FROM $side WHERE nid IN (SELECT nid FROM ${vectorQueue(side)})",
+        "INSERT INTO $side (nid, embedding) SELECT p.nid, p.e FROM (SELECT c.nid, ${SqliteFunctions.VECTOR_PACK}(${column("c", "props")} -> ${path(key)}, $dimensions) AS e " +
+            "FROM $nodes c JOIN ${vectorQueue(side)} q ON q.nid = c.nid WHERE ${holdsLabel("c.labels", label)}) p WHERE p.e IS NOT NULL",
+        "DELETE FROM ${vectorQueue(side)}",
+    )
+
     /** The queue of the nodes whose text the side table [side] is behind on, which the node table's triggers fill. */
     fun fullTextQueue(side: String): String = "${side}_q"
 
