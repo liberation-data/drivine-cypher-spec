@@ -28,6 +28,10 @@ import org.drivine.cypher.time.CommonZones
  *   `utc` resolves it, and an offset it writes checked as `check` checks it.
  * - `in(text, zone)`: the canonical text of the moment [text], a moment's text with its offset and maybe a zone, at the same
  *   instant in the zone [zone], as Neo4j moves a moment into another zone (`datetime({datetime: x, timezone: 'Europe/Stockholm'})`).
+ * - `between(from, to, unit)`: the duration between the moments [from], in a zone by name, and [to], as Neo4j counts it,
+ *   as `ZonedDateTime.until` does: [to] moved into [from]'s zone, the whole months between their wall clocks, then the whole
+ *   days, each added to [from] in its zone, then the seconds and nanoseconds between the instants. [unit] null for all of
+ *   them, or `months`, `days` or `seconds` alone, as `duration.inMonths`, `inDays` and `inSeconds` count them.
  * - `check(zone, local, offset)`: `offset` where the wall clock `local` has it in the zone; else it fails, as Neo4j fails a
  *   text that writes an offset the zone doesn't have then (`2020-06-01T12:00+05:00[Europe/Stockholm]`, 22003).
  *
@@ -38,7 +42,7 @@ internal object HostZone {
 
     fun zone(args: HostArgs, count: Int, result: HostResult) {
         val operation = if (count > 0) args.text(0) else null
-        val required = when (operation) { "utc" -> 3; else -> count }
+        val required = when (operation) { "utc", "between" -> 3; else -> count }
         if ((1 until minOf(count, required)).any { args.isNull(it) }) return result.nullValue()
         fun arg(i: Int): String {
             if (i >= count) throw IllegalArgumentException("${SqliteFunctions.ZONE}('$operation', …) takes $i arguments after the operation, not ${count - 1}.")
@@ -73,6 +77,7 @@ internal object HostZone {
                     org.drivine.cypher.sql.Temporal.DATE_TIME,
                 ) ?: throw IllegalArgumentException("'${arg(1)}' is no moment."))
             }
+            "between" -> result.text(between(arg(1), arg(2), if (count > 3 && !args.isNull(3)) arg(3) else null))
             "check" -> {
                 val offset = seconds(args, 3.also { arg(it) })
                 if (offset !in rules(1).validOffsets(seconds(clock(2)))) {
@@ -97,6 +102,54 @@ internal object HostZone {
 
     /** The argument [i], an offset in seconds, given as an integer or its text. */
     private fun seconds(args: HostArgs, i: Int): Int = if (args.type(i) == SqlType.INTEGER) args.long(i).toInt() else args.text(i)!!.toInt()
+
+    /** `between`'s duration, the canonical text of it, of the moments [from], in a zone by name, and [to], by [unit]. */
+    private fun between(from: String, to: String, unit: String?): String {
+        val zone = org.drivine.cypher.sql.Temporal.ZONE_REGEX.find(from)?.groupValues?.get(1)
+            ?: throw IllegalArgumentException("'$from' is no moment in a time zone by name.")
+        val rules = CommonZones.rules(zone) ?: throw IllegalArgumentException("'$zone' is no time zone Drivine knows: the IANA database ${CommonZones.VERSION} holds none of that id.")
+        val fromUtc = HostTemporal.utcOf(from)
+        val toUtc = HostTemporal.utcOf(to)
+        fun inZone(utc: LocalDateTime) = JavaTime.plus(utc, rules.offsetAt(seconds(utc)).toLong(), 0)
+        val fromLocal = inZone(fromUtc)
+        val toLocal = inZone(toUtc)
+        fun instantsBetween(a: LocalDateTime, b: LocalDateTime) = JavaTime.between(a, b)
+        fun duration(months: Long = 0, days: Long = 0, secondsAndNanos: Pair<Long, Long> = 0L to 0L) = org.drivine.cypher.sql.Temporals.durationOfFields(
+            mapOf(
+                "months" to com.ionspin.kotlin.bignum.decimal.BigDecimal.fromLong(months),
+                "days" to com.ionspin.kotlin.bignum.decimal.BigDecimal.fromLong(days),
+                "seconds" to com.ionspin.kotlin.bignum.decimal.BigDecimal.fromLong(secondsAndNanos.first),
+                "nanoseconds" to com.ionspin.kotlin.bignum.decimal.BigDecimal.fromLong(secondsAndNanos.second),
+            ),
+        )
+        return when (unit) {
+            "seconds" -> duration(secondsAndNanos = instantsBetween(fromUtc, toUtc))
+            "months" -> duration(months = JavaTime.monthsBetween(fromLocal, toLocal))
+            "days" -> duration(days = daysUntil(fromLocal, toLocal))
+            else -> {
+                var offset = rules.offsetAt(seconds(fromUtc))
+                fun resolved(wall: LocalDateTime): LocalDateTime {
+                    val utc = seconds(wall) - utcOffset(rules, seconds(wall), offset)
+                    offset = rules.offsetAt(utc)
+                    return JavaTime.plus(wall, utc + offset - seconds(wall), 0)
+                }
+                val months = JavaTime.monthsBetween(fromLocal, toLocal)
+                val afterMonths = if (months == 0L) fromLocal else resolved(LocalDateTime(JavaTime.plusMonths(fromLocal.date, months), fromLocal.time))
+                val days = daysUntil(afterMonths, toLocal)
+                val afterDays = if (days == 0L) afterMonths else resolved(LocalDateTime(JavaTime.plusDays(afterMonths.date, days), afterMonths.time))
+                duration(months, days, instantsBetween(JavaTime.plus(afterDays, -offset.toLong(), 0), toUtc))
+            }
+        }
+    }
+
+    /** The whole days from [from] to [to], as `LocalDateTime.until(to, DAYS)` counts them: a day not whole isn't counted. */
+    private fun daysUntil(from: LocalDateTime, to: LocalDateTime): Long {
+        fun day(c: LocalDateTime) = CommonZones.epochDay(c.year.toLong(), c.month.number, c.day)
+        var end = day(to)
+        val start = day(from)
+        if (end > start && to.time < from.time) end -= 1 else if (end < start && to.time > from.time) end += 1
+        return end - start
+    }
 
     /**
      * The digits of [text]'s fraction of a second past the microsecond, which SQLite's timestamp doesn't keep: none where it has

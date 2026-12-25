@@ -105,6 +105,8 @@ class SqliteTemporalSql(shared: (List<String>, (List<String>) -> String) -> Stri
 
     override fun zonedIn(text: String, zone: String) = "${SqliteFunctions.ZONE}('in', $text, $zone)"
 
+    override fun zonedBetween(from: String, to: String, unit: String?) = "${SqliteFunctions.ZONE}('between', $from, $to, ${unit?.let { "'$it'" } ?: "NULL"})"
+
     /** By the host's temporal arithmetic, which moves a moment in a time zone by name through the module's zones (#255). */
     override fun zonedMoved(moment: String, duration: String, sign: Int): String {
         val moved = "${TemporalArithmeticFunction.HOST}('${if (sign < 0) "-" else "+"}', json_object('${ValueLayout.KIND}', '${Temporal.DATE_TIME.function}', '${ValueLayout.TEXT}', $moment), " +

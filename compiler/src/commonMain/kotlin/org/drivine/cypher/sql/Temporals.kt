@@ -572,10 +572,22 @@ class Temporals(
                     }
                 }
                 val open = own != null && time.kinds.any { !it.zoned }
+                // A zone by name given, `'[Europe/Stockholm]'`, its id, and the zone by name of the moment that gives the time (#255).
+                val region = timezone?.takeIf { it.startsWith("'[") }?.let { "'" + it.removePrefix("'[").removeSuffix("]'") + "'" }
+                val ownZone = time?.takeIf { kind == Temporal.DATE_TIME && Temporal.DATE_TIME in it.kinds }?.let { zoneOf(text(it)) }
                 val made = when {
                     !kind.zoned -> overFields(day, clock, fields, null, kind, pastOf)
+                    // A moment of a moment in a zone by name keeps the zone, its wall clock resolved there again.
+                    timezone == null && ownZone != null && sql.zonedAt("''") != null -> shared(listOf(ownZone)) { (z) ->
+                        val offsetMade = overFields(day, clock, fields, own?.let { if (open) "COALESCE($it, 'Z')" else it }, kind, pastOf)
+                        "CASE WHEN $z IS NULL THEN $offsetMade ELSE ${sql.zonedAt("${overFields(day, clock, fields, null, Temporal.LOCAL_DATE_TIME, pastOf)} || '[' || $z || ']'")} END"
+                    }
                     timezone == null -> overFields(day, clock, fields, own?.let { if (open) "COALESCE($it, 'Z')" else it }, kind, pastOf)
                     own == null -> overFields(day, clock, fields, timezone, kind, pastOf)
+                    // A moment moved into a zone by name: its instant there.
+                    region != null && kind == Temporal.DATE_TIME -> sql.zonedIn(overFields(day, clock, fields, if (open) "COALESCE($own, 'Z')" else own, kind, pastOf), region)
+                        ?: throw unsupportedZone(timezone)
+                    region != null -> throw unsupportedZone(timezone)
                     else -> moved(overFields(day, clock, fields, if (open) "COALESCE($own, $timezone)" else own, kind, pastOf), kind, timezone)
                 }
                 // A value given that is null, or of a kind that hasn't what it is to give, or a time zone an expression gives that
@@ -1403,7 +1415,18 @@ class Temporals(
      * with a date is read as its time of day, of the other's kind, so a date is its midnight (drivine4j#418). Where either is
      * a time of day, the duration has neither months nor days, only its time (`PT27H30M`, #894).
      */
-    fun between(from: String, to: String, kind: Temporal, unit: String? = null, toKind: Temporal = kind): String =
+    fun between(from: String, to: String, kind: Temporal, unit: String? = null, toKind: Temporal = kind): String {
+        // From a moment in a zone by name to a moment, counted on its wall clock in its zone, as Neo4j counts it (#255).
+        if (kind == Temporal.DATE_TIME && toKind == Temporal.DATE_TIME) sql.zonedBetween("%F%", "%T%", unit)?.let { zoned ->
+            return shared(listOf(from, to)) { (f, t) ->
+                "CASE WHEN ${zoneOf(f)} IS NOT NULL THEN ${zoned.replace("%F%", f).replace("%T%", t)} ELSE ${offsetBetween(f, t, kind, unit, toKind)} END"
+            }
+        }
+        return offsetBetween(from, to, kind, unit, toKind)
+    }
+
+    /** [between] of moments in no zone by name, or of other kinds. */
+    private fun offsetBetween(from: String, to: String, kind: Temporal, unit: String? = null, toKind: Temporal = kind): String =
         // inMonths beside a time of day tests each side's text for null as well as reading it: bound once, so a side's text,
         // which may be long, isn't written out again in each kind of the other's a store reads a side of (#903).
         if (unit == "months" && (kind in TIMES || toKind in TIMES)) shared(listOf(from, to)) { (f, t) -> sidesBetween(f, t, kind, unit, toKind) }

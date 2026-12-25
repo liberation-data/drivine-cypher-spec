@@ -477,6 +477,12 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     /** The canonical text of the moment [text] at the same instant in the time zone by name [zone], a SQL text (#255): null as [zonedAt]. */
     open fun zonedIn(text: String, zone: String): String? = null
 
+    /**
+     * The duration text between the moment [from], in a zone by name, and the moment [to], counted on [from]'s wall clock in its
+     * zone, by [unit] (null for the whole, or `months`, `days` or `seconds`), as Neo4j counts it (#255): null as [zonedAt].
+     */
+    open fun zonedBetween(from: String, to: String, unit: String?): String? = null
+
     /** The zoned text [text] without the offset it ends with. */
     fun unzoned(text: String) = replace(text, "'${regex(Temporal.OFFSET)}'", "''")
 
