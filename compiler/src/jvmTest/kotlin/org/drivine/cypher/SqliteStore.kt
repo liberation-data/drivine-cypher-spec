@@ -17,6 +17,8 @@ internal class SqliteStore(
     vectorIndexes: List<org.drivine.schema.VectorIndexSpec> = emptyList(),
     /** Where the store is: in memory, or a file a test opens from two connections, each a store of its own. */
     url: String = "jdbc:sqlite::memory:",
+    /** Each vector index's side table, by its name, as a library gives its catalog's (`GraphOptions.vectorTables`, #834). */
+    vectorTables: Map<String, String> = emptyMap(),
 ) : AutoCloseable {
     private val connection: Connection = SqliteHost.connection(url).also { c ->
         // As each library's SQLite connection has it on: a DETACH DELETE of a node takes its relationships by ON DELETE CASCADE.
@@ -26,7 +28,7 @@ internal class SqliteStore(
         // drivine_similarity is the module's now, among HostFunctions.all (#834); a test that counts its calls registers its own over it ([register]).
     }
 
-    private val compiler = SqliteCypherCompiler(GRAPH).also { it.vectorIndexes = vectorIndexes }
+    private val compiler = SqliteCypherCompiler(GRAPH).also { it.vectorIndexes = vectorIndexes; it.vectorTables = vectorTables }
 
     /**
      * What [cypher] gives, given [parameters]: its rows' first values as JSON text, or `fails` and the message; [typed] as a

@@ -201,6 +201,9 @@ object CompileJson {
             "A request's vectorIndexes are [{name, label, property, dimensions, similarity}, …]."
         }
         val vectorIndexes = (vectorGiven as ArrayNode?)?.map(::vectorIndex).orEmpty()
+        val tablesGiven = graph["vectorTables"]?.takeUnless { it.isNull }
+        require(tablesGiven == null || tablesGiven.isObject && tablesGiven.all { it.isTextual }) { "A request's vectorTables are {<index name>: <side table>, …}." }
+        val vectorTables = (tablesGiven as ObjectNode?)?.fieldNames()?.asSequence()?.associateWith { tablesGiven[it]!!.textValue()!! }.orEmpty()
         return GraphOptions(
             name = name,
             nullsEqualStored = flag(graph, "nullsEqualStored"),
@@ -210,6 +213,7 @@ object CompileJson {
             oracleReencodeJson = flag(graph, "oracleReencodeJson", default = false),
             oracleReadsAsText = flag(graph, "oracleReadsAsText", default = false),
             vectorIndexes = vectorIndexes,
+            vectorTables = vectorTables,
             temporalArithmeticStored = flag(graph, "temporalArithmeticStored"),
             indexKinds = indexKinds,
             bindLiterals = flag(graph, "bindLiterals"),
