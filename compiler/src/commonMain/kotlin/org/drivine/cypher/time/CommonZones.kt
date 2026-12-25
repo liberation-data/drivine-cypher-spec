@@ -98,14 +98,19 @@ internal object CommonZones {
                 for (change in inYear) if (at < change.at) return change.before
                 return inYear.last().after
             }
+            val next = firstAfter(at)
+            return if (next == 0) initial else changes[next - 1].after
+        }
+
+        /** The index of the first explicit change made after the epoch second [at], by binary search; their count where none is. */
+        private fun firstAfter(at: Long): Int {
             var lo = 0
-            var hi = changes.size - 1
-            var found = -1
-            while (lo <= hi) {
+            var hi = changes.size
+            while (lo < hi) {
                 val mid = (lo + hi) ushr 1
-                if (changes[mid].at <= at) { found = mid; lo = mid + 1 } else hi = mid - 1
+                if (changes[mid].at <= at) lo = mid + 1 else hi = mid
             }
-            return if (found < 0) initial else changes[found].after
+            return lo
         }
 
         /**
@@ -115,7 +120,10 @@ internal object CommonZones {
         private fun changesAround(local: Long): List<Change> {
             val from = local - 2 * 86400L - 18 * 3600L
             val to = local + 2 * 86400L + 18 * 3600L
-            val explicit = changes.filter { it.at in from..to }
+            val explicit = buildList {
+                var i = firstAfter(from - 1)
+                while (i < changes.size && changes[i].at <= to) add(changes[i++])
+            }
             if (yearly.isEmpty() || changes.isEmpty() || to <= changes.last().at) return explicit
             val first = yearAt(from)
             val last = yearAt(to)
