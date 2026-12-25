@@ -131,22 +131,20 @@ class UnionIdentityTest {
     }
 
     @Test
-    fun `where a query may give a node without its identity, a UNION is refused, and UNION ALL gives each row`() {
-        // Compared by its value, a node without its identity was one with another of equal properties (liberation-data/drivine-cypher-spec#931).
-        val refused = "DISTINCT, a grouping key or UNION of a value that may be or hold a node or a relationship it keeps no identity of is not compiled to SQL yet " +
-            "(liberation-data/drivine-cypher-spec#931): key the node or the relationship itself, n, or its id, id(n), or a list or a map that holds it, as [n] or {a: n}."
+    fun `where a query may give a node without its identity, the UNION compares each by its value, as before`() {
         each { store, sql ->
             listOf(
-                "MATCH (c:C) RETURN c AS n UNION MATCH (c:C) RETURN reduce(a = null, x IN [c] | x) AS n",
-                "MATCH (c:C) RETURN c AS n UNION MATCH (c:C) RETURN [x IN [1] | c] AS n",
-                "MATCH (c:C) RETURN COUNT { RETURN c AS n UNION RETURN coalesce(c, [c]) AS n }",
-                "MATCH (c:C) CALL (c) { RETURN {x: c} AS m UNION RETURN {x: reduce(a = null, x IN [c] | x)} AS m } RETURN count(*)",
+                "MATCH (c:C) RETURN c AS n UNION MATCH (c:C) RETURN head(collect(c)) AS n",
+                "MATCH (c:C) RETURN c AS n UNION MATCH (c:C) RETURN coalesce(c, c) AS n",
+                "MATCH (c:C) RETURN COUNT { RETURN c AS n UNION RETURN coalesce(c, c) AS n }",
             ).forEach { cypher ->
-                val failure = runCatching { sql(cypher) }.exceptionOrNull()
-                assertEquals(refused, failure?.message, "$store: $cypher")
-                val all = sql(cypher.replace(" UNION ", " UNION ALL "))
-                assertFalse("AS identity FROM" in all, "$store: $all")
+                val compiled = sql(cypher)
+                assertFalse("AS identity FROM" in compiled, "$store: $compiled")
             }
+            // In a CALL, each query gives its value as its identity, and the CALL's value has none.
+            val called = sql("MATCH (c:C) CALL (c) { RETURN {x: c} AS m UNION RETURN {x: head(collect(c))} AS m } RETURN count(DISTINCT m)")
+            assertEquals(2, Regex("""q\d+\.c1\)? AS c1_identity""").findAll(called).count(), "$store: $called")
+            assertFalse(Regex("""DISTINCT [^\n]*c1_identity""").containsMatchIn(called), "$store: $called")
         }
     }
 

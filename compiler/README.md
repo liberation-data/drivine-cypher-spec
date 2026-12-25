@@ -1452,7 +1452,10 @@ committed tables are not those the image's JVM writes. The JVM's tests judge the
 of an earlier release: pin what the new one assigns and reads otherwise in `StandIns` beside `UNICODE_16_ASSIGNED` and
 `UNICODE_16_CHANGED`, and the JDK `judged` trusts whole, and `CommonUnicodeTest.theTablesAreOfNeo4jsUnicodeRelease` checks
 each pinned code point is one the test JDK reads otherwise. An FTS5 index made before the tables move holds words read by
-the old ones: drop it and `ensure` it again (#940).
+the old ones: drop it and `ensure` it again (#940). Where the lower cases, the cased characters or the break classes move,
+so does `LowerCopies.LOWERING`, the digest of them `drivine_lower`'s version is (`LoweringVersionTest` fails until it is
+set, with `host.yaml`'s `drivine_lower` `version` and the SQLite rows of `plans.yaml`'s `readLowerCopies` that hold it):
+SQLite's lowercased copies recorded with the old one are filled in again at the next `ensure` (#960), with no drop.
 
 ### Dependency verification
 

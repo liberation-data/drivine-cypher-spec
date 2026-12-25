@@ -1,5 +1,7 @@
 package org.drivine.cypher.text
 
+import org.drivine.cypher.json.Sha256
+
 /**
  * What a full-text query's reading, `toLower()` and `toUpper()` ask of Java's Unicode (`org.drivine.cypher.search.TextQuery`), as Neo4j's
  * own JVM answers it, from its tables (`UnicodeTables`, which `gen/UnicodeData.java` writes on the JVM of the Neo4j image the
@@ -37,6 +39,25 @@ internal object CommonUnicode {
             }
         }
         return out.toString()
+    }
+
+    /**
+     * The revision of the rules [lowercase] lowers by beside its tables: bumped by a change to how it reads them (the
+     * final sigma's word, what counts as cased), which no table shows, so that [loweringDigest], and with it the stamp
+     * SQLite's lowercased copies are recorded with, moves too (liberation-data/drivine-cypher-spec#960).
+     */
+    private const val LOWERING_RULES = 1
+
+    /**
+     * The version of [lowercase], which `org.drivine.cypher.store.LowerCopies.LOWERING` pins: the first 16 hex digits of
+     * the SHA-256 of the rules' revision and of each table it lowers by, named, the lower cases, the characters cased
+     * before a final sigma and the classes its words are broken by. It moves only where the lowering may: a JDK release
+     * that leaves those tables alone, or a change to the full-text and upper-case tables, leaves it.
+     */
+    fun loweringDigest(): String {
+        val input = "drivine_lower rules $LOWERING_RULES\nLOWER ${UnicodeTables.LOWER}\nCASED ${UnicodeTables.CASED}\n" +
+            "BREAK_CLASSES ${UnicodeTables.BREAK_CLASSES}\n"
+        return Sha256.digest(input.encodeToByteArray()).take(8).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
     }
 
     /**
