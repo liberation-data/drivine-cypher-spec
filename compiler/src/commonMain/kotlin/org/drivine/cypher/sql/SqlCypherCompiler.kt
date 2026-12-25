@@ -5951,6 +5951,9 @@ abstract class SqlCypherCompiler(
         /** What `SET n = …` and `SET n += …` write: a node's properties, its stamp among them, a relationship's, or a map. */
         private fun properties(value: Value): String = when (value) {
             is Value.Relationship -> value.props
+            // Of a value that may be a node's or a relationship's token, the properties of the one it names ([unwrapped]), as of the
+            // node itself: never the token, whose key no property has (liberation-data/drivine-cypher-spec#931).
+            is Value.Json -> comparable(unwrapped(value))
             else -> comparable(json(value))
         }
 
@@ -8876,8 +8879,11 @@ abstract class SqlCypherCompiler(
                         }
                         // In a statement that writes, an index or a key of another kind than its subject takes fails it, as in Neo4j (#493):
                         // read as one of no tested kind, beside the test.
-                        val read = if (!checking) item(subject(), tested = true)
-                        else subject().let { list -> item(list, tested = false).let { taken -> afterAggregate(listOf(expression.subject, index)) { kindTested(indexTest(list, at), taken) { indexFailing(list, at, taken) } } } }
+                        // Of a value that may be a node's or a relationship's token, a text key reads the node's property ([unwrapped]),
+                        // as `x.name` does, never the token's own key (liberation-data/drivine-cypher-spec#931).
+                        val keyedSubject = { (listed as? Value.Json)?.takeIf { it.held?.self == true }?.let { comparable(unwrapped(it)) } ?: subject() }
+                        val read = if (!checking) item(keyedSubject(), tested = true)
+                        else keyedSubject().let { list -> item(list, tested = false).let { taken -> afterAggregate(listOf(expression.subject, index)) { kindTested(indexTest(list, at), taken) { indexFailing(list, at, taken) } } } }
                         // Of a node or a relationship the statement deleted, a failure, as a read of a property by name is (drivine4j#420).
                         readOfDeleted(listed, read).let { taken ->
                             Value.Json(

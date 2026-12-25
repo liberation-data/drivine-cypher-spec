@@ -502,4 +502,46 @@ class IdentityComparedSqliteTest {
             assertEquals(listOf("x"), rows(store.table("MATCH (n:A) WITH [n, 1] AS l RETURN reduce(s = '', x IN [1] | s + l[0].name)")))
         }
     }
+
+    @Test
+    fun `a key given as it runs, of a value that may be a node or a relationship, reads its property, and never its token's key`() {
+        // `x[k]` read the token's own key, null, where `x.name` read the node's.
+        val one = "MATCH (n:A) WITH n ORDER BY id(n) LIMIT 1"
+        SqliteStore().use { store ->
+            store.run("CREATE (:A {name: 'x'})-[:P {w: 1}]->(:A {name: 'x'})")
+            listOf(
+                "$one WITH [n, 1] AS l, 'name' AS k RETURN l[0][k], [x IN l | x[k]], reduce(s = '', x IN l[0..1] | s + x[k])" to listOf(listOf("x", listOf("x", null), "x")),
+                "$one WITH n, 'name' AS k UNWIND [n, {name: 'y'}] AS x RETURN x[k]" to listOf("x", "y"),
+                "$one WITH n, [n, 1] AS l, 0 AS i, 'name' AS k RETURN l[i][k], l[i][k] = n.name" to listOf(listOf("x", true)),
+                "$one WITH n, {a: n} AS m, 'a' AS k, 'name' AS j RETURN m[k][j], m[k] = n" to listOf(listOf("x", true)),
+                "$one WITH [n, 1] AS l, 'name' AS k RETURN toString(l[0][k]), size(l[0][k])" to listOf(listOf("x", 1L)),
+                // A key that begins with `$` is the node's property of that name, which it hasn't: never the token's id.
+                "$one WITH [n, 1] AS l, '\$n' AS k RETURN l[0][k], {`\$n`: 5}[k]" to listOf(listOf(null, 5L)),
+                "MATCH ()-[r:P]->() WITH r, 'w' AS k RETURN [r, {w: 2}][0][k], [x IN [r, {w: 2}] | x[k]]" to listOf(listOf(1L, listOf(1L, 2L))),
+                // In a statement that writes, which tests the key's kind as it runs, too.
+                "$one WITH n, [n, {name: 'y'}] AS l, 'name' AS k SET n.z = 1 RETURN l[0][k], l[1][k], [x IN l | x[k]]" to listOf(listOf("x", "y", listOf("x", "y"))),
+            ).forEach { (cypher, expected) ->
+                compilers.forEach { it.compile(cypher) }
+                assertEquals(expected, rows(store.table(cypher)), cypher)
+            }
+        }
+    }
+
+    @Test
+    fun `SET of the properties of a value that may be a node writes the node's properties, and never its token`() {
+        // `SET z += l[0]` wrote the token itself, a property `$n` holding the node's id, and no `name`.
+        val one = "MATCH (n:A) WITH n ORDER BY id(n) LIMIT 1"
+        SqliteStore().use { store ->
+            store.run("CREATE (:A {name: 'x'})")
+            listOf(
+                "$one WITH [n, 1] AS l CREATE (z:Z) SET z += l[0] RETURN z.name, keys(z)" to listOf(listOf("x", listOf("name"))),
+                "$one WITH {a: n} AS m CREATE (z:Z) SET z = m.a RETURN z.name, keys(z)" to listOf(listOf("x", listOf("name"))),
+                "$one WITH n, [n, {name: 'y'}] AS l UNWIND l AS x CREATE (z:Z) SET z = x RETURN z.name, keys(z)" to listOf(listOf("x", listOf("name")), listOf("y", listOf("name"))),
+            ).forEach { (cypher, expected) ->
+                compilers.forEach { it.compile(cypher) }
+                assertEquals(expected, rows(store.table(cypher)), cypher)
+            }
+            assertEquals(listOf(listOf("name")), rows(store.table("MATCH (z:Z) WITH DISTINCT keys(z) AS k RETURN k")))
+        }
+    }
 }
