@@ -118,12 +118,13 @@ object SqliteSql {
      * What packs the embedding [key] of each node of [label] queued for the vector side table [side], of [dimensions] values,
      * then empties the queue (drivine-cypher-spec#834): a library runs it before a vector search where [vectorBehind] tells.
      * A node whose property isn't a list of numbers of that size gets no row. A search is right without it, reading a queued
-     * node's JSON; it only keeps the queue short.
+     * node's JSON; it only keeps the queue short. The queued nodes are read from the queue, by SQLite's `CROSS JOIN`, which keeps
+     * the order written: joined the other way, SQLite read every node to pack 100 queued of 300,000, in 32 s.
      */
     fun vectorCatchUp(nodes: String, side: String, label: String, key: String, dimensions: Int): List<String> = listOf(
         "DELETE FROM $side WHERE nid IN (SELECT nid FROM ${vectorQueue(side)})",
         "INSERT INTO $side (nid, embedding) SELECT p.nid, p.e FROM (SELECT c.nid, ${SqliteFunctions.VECTOR_PACK}(${column("c", "props")} -> ${path(key)}, $dimensions) AS e " +
-            "FROM $nodes c JOIN ${vectorQueue(side)} q ON q.nid = c.nid WHERE ${holdsLabel("c.labels", label)}) p WHERE p.e IS NOT NULL",
+            "FROM ${vectorQueue(side)} q CROSS JOIN $nodes c ON c.nid = q.nid WHERE ${holdsLabel("c.labels", label)}) p WHERE p.e IS NOT NULL",
         "DELETE FROM ${vectorQueue(side)}",
     )
 

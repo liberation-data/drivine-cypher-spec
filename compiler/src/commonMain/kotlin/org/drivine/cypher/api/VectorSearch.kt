@@ -7,6 +7,7 @@ import org.drivine.cypher.search.OnceReached
 import org.drivine.cypher.search.Paired
 import org.drivine.cypher.search.Placed
 import org.drivine.cypher.search.Query
+import org.drivine.cypher.search.Queued
 import org.drivine.cypher.search.SearchParameters
 import org.drivine.cypher.search.Table
 import org.drivine.cypher.search.under
@@ -553,9 +554,10 @@ object VectorSearch {
         val labels = SqliteSql.hasLabels("c", request.labels + listOfNotNull(request.partitionLabel))
         // Through the table only where it holds embeddings of the vector's size, as Postgres's index (#834).
         val table = sqliteTable(request, size)
-        val queued = table?.let { "EXISTS (SELECT 1 FROM ${SqliteSql.vectorQueue(it)} q WHERE q.nid = c.nid)" }
-        val has = listOfNotNull(labels, SqliteSql.holdsEmbedding("c", key, size), sqliteLength(request, "c", key), queued)
-        val byJson = Query("c.nid, ${SqliteSql.score("c", key, request.similarity, vector)} AS score", Table(ddl.nodes, "c"), has)
+        val has = listOfNotNull(labels, SqliteSql.holdsEmbedding("c", key, size), sqliteLength(request, "c", key))
+        // Through the table, only the queued nodes are read by their JSON, from the queue.
+        val source = table?.let { Queued(SqliteSql.vectorQueue(it), "q", ddl.nodes, "c") } ?: Table(ddl.nodes, "c")
+        val byJson = Query("c.nid, ${SqliteSql.score("c", key, request.similarity, vector)} AS score", source, has)
         // Where the index's side table is made, each node it holds is measured by its packed embedding, the vector packed once, and
         // only a node queued since, which it doesn't hold yet, by its JSON (#834): right whatever the queue holds.
         val measured = if (table == null) byJson.nested() else ("(\n    " + (
