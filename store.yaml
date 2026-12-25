@@ -1680,8 +1680,8 @@ tables:
     file: "SELECT file FROM pragma_database_list WHERE name = 'main'"
     indexes:
       - "CREATE INDEX IF NOT EXISTS drivine_node_store ON drivine_node (nid) WHERE instr(labels, '\"DrivineStore\"') > 0"
-      - "CREATE INDEX IF NOT EXISTS drivine_node_schema ON drivine_node (nid) WHERE instr(labels, '\"_DrivineSchema\"') > 0"
-    indexesMade: "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND lower(name) IN ('drivine_node_store', 'drivine_node_schema')"
+      - "CREATE INDEX IF NOT EXISTS drivine_node_marker ON drivine_node (nid) WHERE instr(labels, '\"_DrivineSchema\"') > 0"
+    indexesMade: "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND lower(name) IN ('drivine_node_store', 'drivine_node_marker')"
 generated:
   # The digests of what each marker of a generated function stands for (GeneratedFunctions; see README.md, The store
   # layout), the Postgres DDL's digest at each PostgresDdl.VERSION, and each Oracle function's version comment.

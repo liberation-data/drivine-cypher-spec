@@ -54,7 +54,7 @@ class SqliteOpenIndexesTest {
             for ((name, pair) in statements) {
                 val (statement, label) = pair
                 val steps = plan(store, statement)
-                val index = if (label == StoreStamp.LABEL) "${SqliteStore.GRAPH}_node_store" else "${SqliteStore.GRAPH}_node_schema"
+                val index = if (label == StoreStamp.LABEL) "${SqliteStore.GRAPH}_node_store" else "${SqliteStore.GRAPH}_node_marker"
                 assertTrue(steps.any { "USING INDEX $index" in it || "USING COVERING INDEX $index" in it }, "$name reads $index (constrained: $constrained): $steps")
                 assertTrue(steps.none { it.matches(Regex("SCAN (n|m|${ddl.nodes})( .*)?")) && "INDEX" !in it }, "$name scans every node (constrained: $constrained): $steps")
             }
@@ -119,6 +119,20 @@ class SqliteOpenIndexesTest {
             }
             assertEquals(emptyList(), StoreLayout.oldObjects(ddl, parse(after)))
             assertEquals(StoreLayout.ownObjects(ddl, parse(before)), StoreLayout.ownObjects(ddl, parse(after)))
+        }
+    }
+
+    @Test
+    fun `their names are no other graph's in the same file, so two graphs whose names differ by a suffix both open`() {
+        // Graph `g`'s indexes begin `g_node_`, as graph `g_node`'s base objects do: none may share a name, which SQLite refuses.
+        val other = SqliteDdl("${SqliteStore.GRAPH}_node")
+        for (otherFirst in listOf(false, true)) SqliteStore().use { store ->
+            val steps = if (otherFirst) listOf(other.ddl + other.openIndexes, ddl.openIndexes) else listOf(ddl.openIndexes, other.ddl + other.openIndexes)
+            steps.forEach { statements -> statements.forEach { store.execute(it) } }
+            for (graph in listOf(ddl, other)) {
+                assertEquals(listOf(listOf("${graph.ddl.size}")), store.sql(graph.made), "${graph.name} made (its fellow first: $otherFirst)")
+                assertEquals(listOf(listOf("${graph.openIndexes.size}")), store.sql(graph.indexesMade), "${graph.name} indexes (its fellow first: $otherFirst)")
+            }
         }
     }
 

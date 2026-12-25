@@ -98,7 +98,8 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * already make, so opening a store reads those few nodes through them and not every node: a store of 1.46 million
      * nodes opened in 0.1 s, not 1.2 s to 4.6 s (liberation-data/drivine-cypher-spec#936). Each holds a row or a few. They are
      * named as the base indexes are, not as a layout's generated objects ([org.drivine.cypher.store.marker.StoreLayout]), so
-     * an earlier version of Drivine opens a store that has them as one that hasn't.
+     * an earlier version of Drivine opens a store that has them as one that hasn't. The marker's is `_node_marker`, not
+     * `_node_schema`, which is the [catalog] of a graph named `<name>_node` in the same file.
      *
      * They are not in the [ddl], so a store [made] before them is still made, and a connection that may only read the file
      * opens it as before. A library runs them after the store is made or found, where [indexesMade] finds fewer than
@@ -107,7 +108,7 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      */
     val openIndexes: List<String> = listOf(
         "CREATE INDEX IF NOT EXISTS ${name}_node_store ON $nodes (nid) WHERE ${SqliteSql.holdsLabel("labels", StoreStamp.LABEL)}",
-        "CREATE INDEX IF NOT EXISTS ${name}_node_schema ON $nodes (nid) WHERE ${SqliteSql.holdsLabel("labels", SchemaMarker.LABEL)}",
+        "CREATE INDEX IF NOT EXISTS ${name}_node_marker ON $nodes (nid) WHERE ${SqliteSql.holdsLabel("labels", SchemaMarker.LABEL)}",
     )
 
     /** How many of the [openIndexes] are there, by name in any case: a library runs them only where it is fewer. */
