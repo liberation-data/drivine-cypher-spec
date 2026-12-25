@@ -70,12 +70,15 @@ token. Every operation on the value (an index, `head()`, `last()`, a slice, `tai
 a quantifier, `reduce()`, an `UNWIND`, `collect()`) moves each token with its item, and `=`, `IN`, `DISTINCT`, a group and a
 `UNION` key the value as any JSON value is keyed, a token by its kind and its id, so two nodes with equal properties stay
 apart. An order sorts a value that may itself be a token as Cypher orders kinds, a map before a node and a node before a
-relationship, each by its id; an order, `min()`, `max()`, or `<` and the like of two values, by a list or a map that holds a
-token is refused by name, as a store would order the token as a map. A list of nodes alone is a list of their ids, which
-becomes tokens where it meets other values. A property, `keys()` or `properties()` of an item that may be a node reads the
-node's by its id. The statement's last `RETURN` writes each token as the node's or the relationship's properties, read as
-the statement ends, so a host never sees one: to the depth the compiler knows a token may be at, so a `reduce()` whose step
-nests what it gathers deeper than three lists or maps is refused by name.
+relationship, each by its id; an order, or `<` and the like of two values, by a list or a map that holds a token is refused
+by name, as a store would order the token as a map, and so are `min()` and `max()` of any value built that is or holds one.
+A list of nodes alone is a list of their ids, which becomes tokens where it meets other values. A property, a map
+projection, `keys()`, `properties()`, `labels()` or `type()` of an item that may be a node reads the node's by its id;
+`id()`, `elementId()`, `startNode()`, `endNode()`, a label's test, a pattern, a `SET` or a `REMOVE` of it, and a `DELETE`
+of it but where it is built of nodes and relationships alone (`m.a` of `{a: n}`), are refused by name, as of any value that
+isn't a node or a relationship the statement binds. The statement's last `RETURN` writes each token as the node's or the
+relationship's properties, read as the statement ends, so a host never sees one: to the depth the compiler knows a token
+may be at, so a `reduce()` whose step nests what it gathers deeper than three lists or maps is refused by name.
 
 ### Long constant literals
 

@@ -677,7 +677,7 @@
 12b820580f9a	6d74c41c1c61a36c	-	RETURN size($i)
 12d797381229	24dd64394dc09f8d	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY EXISTS { MATCH (q)-->(m
 12ddbed6a39a	d2bc735a6c86f87c	-	MATCH (n:CyTemporal) WHERE n.id =~ 'time[0-9]' RETURN n.id ORDER BY n.at
-12de06726136	53936eb0a3eb2a0a	-	MATCH (n) RETURN max([n, 1])
+12de06726136	24704f2126bc7dd8	-	MATCH (n) RETURN max([n, 1])
 12e91efd76a0	b8890d90fc9a5e63	-	MATCH (p:Person) WITH p AS q RETURN q.name AS name ORDER BY EXISTS { MATCH (n0:Person {name: name})-
 12e947e4f77f	72d8f3237e1b5267	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY COUNT { MATCH (q)-->(m1) CALL { WITH m1 MATCH (m1)-->
 12ee49f1c827	c63278aae45c2580	-	RETURN false OR 'foo'
@@ -2577,7 +2577,7 @@
 4774e05a9104	a0dffa1b98febcce	vector	vector: {"labels":["Doc"],"property":"embedding","similarity":"COSINE","size":3,"topK":10,"searchK":
 477619daae52	7d8767ef9420ad33	-	WITH date('1984-10-11') AS d, localtime('12:31:14.645') AS lt WITH localdatetime({date: d, time: lt,
 477912836e02	e9a95fcd33b9c3ee	-	MATCH (p:Person) WITH DISTINCT p AS q WHERE COUNT { MATCH (q)-->(m1) CALL (*) { MATCH (m1) ((p)-->(b
-477970b8341a	53936eb0a3eb2a0a	-	MATCH (n) RETURN min([n])
+477970b8341a	24704f2126bc7dd8	-	MATCH (n) RETURN min([n])
 478814d18146	36a0fbcba5d081b8	-	UNWIND [1, 2, 3] AS o RETURN o, COUNT { UNWIND range($a, o) AS j RETURN j }
 4788fba586f8	afbfa86fe9bf8497	-	RETURN toInteger(CASE WHEN false THEN [1] END)
 4796ca013f23	3edd2d14c2b0d2ae	-	WITH null AS xs RETURN xs[1..]
@@ -4526,7 +4526,7 @@
 7d68027710d1	e8389d7332b74ffb	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { MATCH (q)-->(m1) RETURN CASE WHEN EXISTS { C
 7d695fb0eb10	22a1b7fa65b108a8	-	CREATE (:CyTemporal {id: 'a', from: localdatetime('2024-01-31T23:00'), to: localdatetime('2024-03-01
 7d70d45c04c4	4fb38cc4b7f16b3d	-	UNWIND [[1, 2], [3], [0, 9, 9], [2, 1]] AS xs WITH xs[0] < 2 AS k, min(xs) AS lo, max(xs) AS hi RETU
-7d75c9e0dbf3	53936eb0a3eb2a0a	-	MATCH (n) RETURN min({a: n})
+7d75c9e0dbf3	24704f2126bc7dd8	-	MATCH (n) RETURN min({a: n})
 7d789360956e	4d838ee1612310bb	-	MATCH (p:Person) WITH p ORDER BY p.name RETURN [coalesce(p.born) + 1, toUpper(coalesce(p.name)), siz
 7d802869f952	600c2783ab190861	-	UNWIND [[0, 2, 1, 12], [5000, 10, 3, 13]] AS p RETURN [toString(localdatetime({year: p[0], week: p[1
 7d890219e19d	298ebd1f2b99b508	-	MATCH (a) WITH 1 AS x CALL db.labels() YIELD label WHERE label = a.kind RETURN label
@@ -6383,7 +6383,7 @@ b14fd701f725	01b0a29d93f5a78a	-	MATCH (p:Person) WITH p AS q ORDER BY COUNT { MA
 b159fdd385b6	bc93f1fde8d1e74e	typed	MATCH (p:Person) RETURN count(*), count(p.born)
 b1624ccc4b3e	54d1c8fcf41ef457	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND EXISTS { (q)-->(m1) WHERE size([w2 IN [m1] WHERE E
 b16abc720b02	24305d06a7da539d	-	MATCH (p:Person) WITH DISTINCT p AS q WHERE size([(q)-->(m1) WHERE EXISTS { (m1) ((a)-->(b))+ () } |
-b16c735f5c12	53936eb0a3eb2a0a	-	MATCH (n:A) WITH min([n]) AS lo, max([n]) AS hi RETURN lo, hi
+b16c735f5c12	24704f2126bc7dd8	-	MATCH (n:A) WITH min([n]) AS lo, max([n]) AS hi RETURN lo, hi
 b1719e2273e5	9b012b546e3105c8	-	UNWIND [['a', time('01:00:00+02:00')], ['b', time('22:00:00Z')], ['c', time('23:30:00Z')], ['d', tim
 b17218789620	78cd689a12be6b41	-	RETURN $t AS t
 b187a367a28b	61448ba36678dfd5	-	MATCH (a) ((x)-[:R]->(y))+ (y) RETURN a
@@ -7305,6 +7305,7 @@ cba6385410e3	450dad22374571f6	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p RE
 cbb13ec520ce	7388ef391f8173d3	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND EXISTS { (q)-->(m1) WHERE COUNT { MATCH (m1)-->()
 cbbcac8e9711	4e55c27c601560a3	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { MATCH (q)-->(m1) WHERE COUNT { (m1) ((a)-->(
 cbbfed400bba	99af5b9749574b7c	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND EXISTS { (q)-->(m1) WHERE COUNT { (m1)-->() WHERE
+cbdafded19a3	24704f2126bc7dd8	-	MATCH (n) WITH [n, 1] AS l RETURN max(l[0])
 cbdd3a76dd42	a1020efbaa75ba0a	vectorIndexes	CALL db.index.vector.queryNodes('place_l2', 100, [0.0, 0.0, 0.0]) YIELD node, score RETURN node.id,
 cbdec213bd3f	d5914eb3e1489c4a	-	MATCH (n:CyWrite) FOREACH (i IN [1] | MERGE (a:CyNew {name: 'x'})-[:CyR]->(m:CyMade {f: n.id})) WITH
 cbec1f5986d5	a21b4637f0addcec	-	MATCH (n:CyWrite) CREATE (a:CyNew {name: 'x'})-[r:CyR {f: (z)-[:NEXT]->() AND (size([(a)-[:NEXT]->(q

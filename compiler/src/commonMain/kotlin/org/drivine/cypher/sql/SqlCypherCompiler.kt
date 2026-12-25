@@ -4636,7 +4636,7 @@ abstract class SqlCypherCompiler(
 
         /**
          * labels() or type() of [subject], where it is no node or relationship the statement binds: null written gives null, as
-         * in Neo4j, and so does a value of any kind that holds a node or a relationship by its [Value.Json.identity] (an item of
+         * in Neo4j, and so does a value of any kind that holds a node or a relationship as its token ([Value.Json.held]) (an item of
          * a list written, as `[a, 1]`, by an index), whose kind only the row tells. Neo4j reads such a value as the row has it:
          * the node's labels or the relationship's type by its id under [key], read by [read], null for null, and for any other
          * kind a failure of the statement, in a statement that only reads too ("Invalid input for function 'labels()': Expected a
@@ -4866,10 +4866,9 @@ abstract class SqlCypherCompiler(
         private var holdsTypes = false
 
         /**
-         * Whether a row holds, beside each value that holds a node or a relationship by its identity ([Value.Json.identity]),
-         * that identity, at [identityKey]: in a statement a `DELETE` of which takes an expression, not a variable, so a node or a
-         * relationship a list or a map holds is deleted by its id, as Neo4j deletes `friends[0]` and `m.key` ([deleteValues]).
-         * No other row holds it.
+         * Whether a row's values carry what each is built of ([Value.Json.entityShape]): in a statement a `DELETE` of which takes an
+         * expression, not a variable, so a node or a relationship a list or a map holds is deleted by its token's id, as Neo4j deletes
+         * `friends[0]` and `m.key` ([deleteValues]). No other row's values carry it.
          */
         private var holdsIdentities = false
 
@@ -5010,7 +5009,7 @@ abstract class SqlCypherCompiler(
          * Whether [expression] reads the graph past the row, where a `DELETE` changes what it reads: a subquery, `EXISTS`, a
          * pattern predicate or a pattern comprehension, anywhere in it, or a variable bound in [scope] to a relationship, a list
          * of them or a path, whose properties and ends are read of the relationships' table, or to a value that holds nodes or
-         * relationships by their [Value.Json.identity], as `{x: r}` does, whose `type()` is read of that table by its id. A node's
+         * relationships as their tokens ([Value.Json.held]), as `{x: r}` does, whose `type()` is read of that table by its id. A node's
          * reads are the same until the nodes are deleted, last.
          */
         private fun readsGraph(expression: Expression, scope: Map<String, Value>): Boolean {
@@ -5998,8 +5997,8 @@ abstract class SqlCypherCompiler(
          * kind the statement knows that is none of them, a label's test and a property of a node or a relationship among them, is
          * refused as it compiles, as Neo4j refuses it when it plans the statement. Of the rest, only a value built of nodes and
          * relationships alone ([entityShape]) that is one of them is deleted, so what each row gives is a node, a relationship or
-         * null: a node or a relationship a list or a map holds is read by its identity, which a row carries where the statement
-         * [holdsIdentities]. Any other value is refused as not compiled yet, though Neo4j may delete what it gives. Only what
+         * null: a node or a relationship a list or a map holds is read by its token's id, and the row carries its shape where the
+         * statement [holdsIdentities]. Any other value is refused as not compiled yet, though Neo4j may delete what it gives. Only what
          * [delete] refuses is deleted so: what it deletes compiles as before.
          */
         private fun deleteValues(delete: Clause.Delete) {
@@ -13297,7 +13296,7 @@ abstract class SqlCypherCompiler(
          * quotes, null as `null`, a temporal value as its text, a list or a map within as one is, the items after `, ` and each
          * entry `key: value`, in the order of the keys ([CODE_POINT_ORDER]), as Neo4j orders them: `[1, a]`, `{a: 2, b: x}` of
          * `{b: 'x', a: 2}`; a node as its labels in that order, `(:CyTest:Person)`, and a relationship as its type, `[:KNOWS]`
-         * ([entitiesText], and [itemText] over a value's [Value.Json.identity]). A map whose keys the statement doesn't write, one
+         * ([entitiesText], and [itemText] over a value that holds tokens, [Value.Json.held]). A map whose keys the statement doesn't write, one
          * a `WITH` binds or a parameter gives, or `n {.*}`, is written entry by entry as it runs ([mapText], #301). Of a list
          * that is null, null. A node or a relationship is written only from what carries its identity, the allowlist: any other
          * value that may be or hold one ([mayHoldEntity]), whose value doesn't carry the identity of each ([identityWhole]), is
@@ -13364,7 +13363,7 @@ abstract class SqlCypherCompiler(
 
         /**
          * Whether [value] is or holds a node or a relationship as the compiler knows it: one itself, a list of them, a path, or a
-         * value that holds one by its [Value.Json.identity] or may hold one without it ([Value.Json.entitiesHeld]).
+         * value that holds one as its token ([Value.Json.held]) or may hold one without it ([Value.Json.entitiesHeld]).
          */
         private fun holdsEntity(value: Value): Boolean = when (value) {
             is Value.Node, is Value.Relationship, is Value.Entities, is Value.Path -> true
@@ -13375,7 +13374,7 @@ abstract class SqlCypherCompiler(
         /**
          * Whether [value] carries the identity of every node and relationship it may hold, so `toString()` may write each by its
          * labels or its type (#899): a node, a relationship, a list of them or a path, or a value that holds them by its
-         * [Value.Json.identity] and holds none without it. A value of no other kind does: a node in it is its properties.
+         * token ([Value.Json.held]) and holds none without it. A value of no other kind does: a node in it is its properties.
          */
         private fun identityWhole(value: Value): Boolean = when (value) {
             is Value.Node, is Value.Relationship, is Value.Entities, is Value.Path -> true
@@ -13522,8 +13521,8 @@ abstract class SqlCypherCompiler(
             "CASE WHEN ${isArray(x)} THEN ${if (entities) listText(x, 1, entities = true) else listTextOf(x)} ELSE ${heldMapText(x, entities)} END"
 
         /**
-         * The text of the JSON map [x], not null, read as the statement runs ([mapText]); with [entities], [x] is of a value's
-         * [Value.Json.identity], and where it is a node or a relationship by its id, it is written as one ([nodeText],
+         * The text of the JSON map [x], not null, read as the statement runs ([mapText]); with [entities], [x] is of a value that
+         * holds tokens ([Value.Json.held]), and where it is a node's or a relationship's token, it is written as one ([nodeText],
          * [relationshipText]), as Neo4j 2026.11.0 writes one alone, `m.a` of `{a: n}` say (#899).
          */
         private fun heldMapText(x: String, entities: Boolean): String = if (!entities) mapText(x, 1) else
@@ -13652,7 +13651,7 @@ abstract class SqlCypherCompiler(
          * `toString` of the JSON [x], bound once, of a kind the statement leaves open ([openKind]), whose text is [worked] where
          * it is no list or map: a list as Neo4j writes one, by the store's function ([listTextOf]), where it gave the store's JSON
          * text (liberation-data/drivine-cypher-spec#297); a map, but for a temporal value's tag, entry by entry as it runs
-         * ([mapText], #301). Where the value holds a node or a relationship by its [identity], each is written from that, by its
+         * ([mapText], #301). Where the value holds a node or a relationship as its token ([Value.Json.held]), each is written from that, by its
          * labels or its type, as [itemText] writes one, and so is a node or a relationship it is, as `m.a` of `{a: n}`, as Neo4j
          * 2026.11.0 writes one alone (#899). [x] is the one value [worked] reads, so a value an item's name stands for is written once (#338's
          * multiplier). The failure reads [x] as it runs, so a store that works out a constant as it plans the statement,
@@ -13715,8 +13714,8 @@ abstract class SqlCypherCompiler(
          * The text of the item [json] of a list or a map read as the statement runs, [depth] lists or maps deep: as `toString` writes a
          * number or a truth value, a text as it is, null (JSON's or a missing key) as `null`, a temporal value's tag as its text,
          * as Neo4j writes one in a list (drivine-cypher-spec#346), a list as [listText] writes it and a map as [mapText] does (#301).
-         * A list or a map deeper than [TEXT_DEPTH] is a failure by name. With [entities], [json] is of a value's
-         * [Value.Json.identity], and a node it holds by its id is written as its labels ([nodeText]), a relationship as its type
+         * A list or a map deeper than [TEXT_DEPTH] is a failure by name. With [entities], [json] is of a value that
+         * holds tokens ([Value.Json.held]), and a node it holds as its token is written as its labels ([nodeText]), a relationship as its type
          * ([relationshipText]), as Neo4j 2026.11 writes them in a list (#899).
          */
         private fun itemText(json: String, depth: Int, entities: Boolean = false): String = shared(json) { (x) ->
@@ -14595,9 +14594,9 @@ abstract class SqlCypherCompiler(
             "(liberation-data/drivine-cypher-spec#931): Neo4j orders a node or a relationship by its id within them; compare the nodes or the " +
             "relationships themselves, n < m, or their ids."
 
-        /** Why min() and max() of a value that holds a node or a relationship among others are refused. */
-        const val ORDERED_HELD = "min() or max() of a list or a map that holds a node or a relationship is not compiled to SQL yet " +
-            "(liberation-data/drivine-cypher-spec#931): Neo4j orders a node or a relationship by its id within it; take the least of " +
+        /** Why min() and max() of a value the statement builds that is or holds a node or a relationship are refused. */
+        const val ORDERED_HELD = "min() or max() of a value the statement builds that is or holds a node or a relationship is not compiled to SQL yet " +
+            "(liberation-data/drivine-cypher-spec#931): Neo4j orders a node or a relationship by its id, within a list or a map too; take the least of " +
             "the nodes or the relationships themselves, min(n), or of their ids."
 
         /** The key a node's token holds its id under, which no map a user writes has: see [Value.Held]. */

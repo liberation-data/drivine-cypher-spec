@@ -12,9 +12,10 @@ sealed interface Value {
      * A JSON value: `jsonb`, or with [ordered] `json`, whose object keys keep the order they were written in. Where
      * the statement makes it of a [temporal] kind (a constructor, a parameter of a `java.time` type, temporal
      * arithmetic), it is that kind's tag, `{"$t", "v", "s"}` (see [org.drivine.cypher.store.ValueLayout]); where it makes it a list whose every item is of one, [items] is that
-     * kind, so an item taken from it, unwound or indexed, is of it. Where it is a map or a list the statement builds that holds
-     * a node or a relationship, [identity] is the same value, as JSON that compares, with each node or relationship in it as
-     * its id: it is compared by that, as a graph engine compares what it holds by identity, not by its properties.
+     * kind, so an item taken from it, unwound or indexed, is of it. Where it is a value the statement builds that is or holds a
+     * node or a relationship, [sql] holds each as its token, `{"$n": id}` or `{"$r": id}`, and [held] says where: it is compared
+     * by that, as a graph engine compares what it holds by identity, not by its properties, which are read through the token
+     * where they are asked for, and where the statement returns it.
      */
     data class Json(
         val sql: String,
@@ -171,17 +172,16 @@ sealed interface Value {
          * Where a variable holds it, a `WITH`'s, a `CALL`'s `RETURN`'s or a row's a write carries on, and it is built of nodes and
          * relationships alone ([SqlCypherCompiler]'s `entityShape`): what it is built as, outermost first, each `L` a list and each
          * `M` a map, around `""`, a node or a relationship, or `*`, a null written. `{key: collect(n)}` is `ML`, and `m.key[0]` of it
-         * a node. A `DELETE` deletes such a value by its [identity] where it is a node or a relationship, and refuses any other value
+         * a node. A `DELETE` deletes such a value by its token ([held]) where it is a node or a relationship, and refuses any other value
          * as not compiled yet. Null where it may hold any other value, as `[n, 1]` and `head(collect(n))` may, and in a statement no
          * `DELETE` of which takes an expression, where it isn't read (`holdsIdentities`).
          */
         val entityShape: String? = null,
         /**
-         * Whether it may hold a node or a relationship whose [identity] it doesn't carry: any value compiled of an expression that may
-         * be or hold one (SqlCypherCompiler's `mayHoldEntity`) with no identity, or with one built of such a part, as `[x IN [1] | n]`
-         * and `[n, coalesce(n, m)]` are (`withIdentityHeld`); a variable a statement that writes binds, where its rows keep no
-         * identity of what a value holds (no `DELETE` of an expression reads one); and an item an `UNWIND`, a comprehension, a
-         * quantifier or a `reduce()` binds of a list that holds one, and its accumulator. Held as its properties, such a node is a
+         * Whether it may hold a node or a relationship whose token ([held]) it doesn't carry: any value compiled of an expression that may
+         * be or hold one (SqlCypherCompiler's `mayHoldEntity`) with no token, or with one built of such a part
+         * (`withIdentityHeld`); and an item an `UNWIND`, a comprehension, a
+         * quantifier or a `reduce()` binds of a list that holds one so, and its accumulator. Held as its properties, such a node is a
          * map to the SQL, so `toString()` of it, which writes a node by its labels, refuses it by name
          * (liberation-data/drivine-cypher-spec#899). Nothing else is compiled by it.
          */
