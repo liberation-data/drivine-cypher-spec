@@ -852,6 +852,8 @@ abstract class SqlCypherCompiler(
     private fun checked(query: Query, parameters: Map<String, Any?>): CompiledCypher {
         // An aggregate in a WHERE, or in the ORDER BY of a projection that neither aggregates nor is DISTINCT, too.
         Aggregates(::isAggregate, ::children, ::isAnew).check(query)
+        // A moment in a time zone by name given, on a store that holds none yet, which would keep its offset and lose its zone (#255).
+        if (!temporalSql.zonesHeld) parameters.values.firstNotNullOfOrNull(::zoneGiven)?.let { unsupported("The time zone '$it'") }
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
         val writes = query.unions.isEmpty() && query.clauses.any(::writes)
         val reads = if (pastRangeWorkedOut) worksOutPastRange(query, parameters) else false
@@ -1346,6 +1348,15 @@ abstract class SqlCypherCompiler(
 
     /** A SQL text as a literal, of the store's type of text. */
     protected open fun textLiteralOf(text: String) = "'${text.replace("'", "''")}'"
+
+    /** The time zone by name of a moment [value] holds, at any depth of its lists and maps, as a parameter gives it: null where none is (#255). */
+    private fun zoneGiven(value: Any?): String? = when (value) {
+        null -> null
+        is Map<*, *> -> value.values.firstNotNullOfOrNull(::zoneGiven)
+        is List<*> -> value.firstNotNullOfOrNull(::zoneGiven)
+        is Array<*> -> value.firstNotNullOfOrNull(::zoneGiven)
+        else -> runCatching { CypherJson.temporalTag(value) }.getOrNull()?.let { it[ValueLayout.ZONE]?.textValue() }
+    }
 
     /**
      * The tag of the temporal value of [kind] whose canonical text the SQL [text] gives, worked out as the statement runs: its
