@@ -23,10 +23,7 @@ internal class SqliteStore(
         c.createStatement().use { s -> s.execute("PRAGMA foreign_keys = ON") }
         c.createStatement().use { s -> SqliteDdl(GRAPH).ddl.forEach { s.execute(it.trimIndent()) } }
         Function.create(c, "drivine_cypher", Procedure(c))
-        // drivine_similarity, which each library registers itself, for a vector search to compile against: a test that reads a score registers its own over it ([register]).
-        if (vectorIndexes.isNotEmpty()) Function.create(c, org.drivine.cypher.store.SqliteFunctions.SIMILARITY, object : Function() {
-            override fun xFunc() = error("drivine_similarity isn't registered in the test store")
-        }, 3, 0)
+        // drivine_similarity is the module's now, among HostFunctions.all (#834); a test that counts its calls registers its own over it ([register]).
     }
 
     private val compiler = SqliteCypherCompiler(GRAPH).also { it.vectorIndexes = vectorIndexes }

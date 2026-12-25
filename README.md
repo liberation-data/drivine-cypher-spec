@@ -666,7 +666,7 @@ A case has a `name`, unique in the file, a `description`, `pairs`, and its steps
 
 | Keys | What it checks |
 |---|---|
-| `function`, `args`, `result` | The SQLite function, called with `args`, gives `result`. Each argument and the result is a SQL value: a text (the JSON text a function of JSON values takes, a rounding mode, or a regular expression), a whole number, a float, or null. A text result is compared exactly. `regexp` is called as SQLite calls it for `text REGEXP pattern`: `regexp(pattern, text)`, the pattern first. |
+| `function`, `args`, `result` | The SQLite function, called with `args`, gives `result`. Each argument and the result is a SQL value: a text (the JSON text a function of JSON values takes, a rounding mode, or a regular expression), a whole number, a float, a BLOB, written `{$blob: "<hexadecimal>"}` (a packed embedding, #834), or null. A text result is compared exactly. `regexp` is called as SQLite calls it for `text REGEXP pattern`: `regexp(pattern, text)`, the pattern first. |
 | `function`, `args`, `error` | The SQLite function, called with `args`, fails, and its message holds `error`. |
 | `function`, `ascending` | The function of one argument, called on each of `ascending` in turn, gives values that ascend as SQLite orders them, each before the next. For `drivine_sort_key` of a list, whose text is each library's own: only its order is pinned. |
 | `key`, `result` | The sort key `s` of the temporal value whose kind's word and canonical text `key` gives, `{kind, v}`, is `result`, a text of digits, or null for a duration (see [Values in the store](#values-in-the-store)): as `Temporals.key` gives it, as each store's SQL works it out, and as any writer of the store layout must. |

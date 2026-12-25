@@ -1890,10 +1890,97 @@ cases:
         args: [null]
         result: null
 
+  - name: "drivine_vector_pack"
+    description: "drivine_vector_pack(embedding, dimensions) is a JSON array of numbers packed as SQLite's vector side table holds it: the byte 01 (its form, 32-bit floats), then each number rounded to the nearest 32-bit float, little-endian, as a vector index holds it. Null where it isn't an array of dimensions numbers, so the node is no candidate. A BLOB is written {$blob: \"<hexadecimal>\"}. The catch-up before a vector search on SQLite calls it, once for each node written since (liberation-data/drivine-cypher-spec#834)."
+    pairs:
+      vector.yaml: ["Cosine", "Euclidean"]
+    steps:
+      - note: "A JSON array of numbers, packed: the byte 01, then each a 32-bit float, little-endian."
+        function: "drivine_vector_pack"
+        args: ["[1.0, 0.0, -2.5]", 3]
+        result: {"$blob": "010000803f00000000000020c0"}
+      - note: "Each number rounded to the nearest 32-bit float, as a vector index holds it."
+        function: "drivine_vector_pack"
+        args: ["[0.1, 0.2]", 2]
+        result: {"$blob": "01cdcccc3dcdcc4c3e"}
+      - note: "A whole number packs as its float."
+        function: "drivine_vector_pack"
+        args: ["[1, 2]", 2]
+        result: {"$blob": "010000803f00000040"}
+      - note: "Of another size than the index's: null, so the node is no candidate."
+        function: "drivine_vector_pack"
+        args: ["[1.0, 2.0]", 3]
+        result: null
+      - note: "Not an array of numbers alone."
+        function: "drivine_vector_pack"
+        args: ["[1.0, \"a\", 2.0]", 3]
+        result: null
+      - function: "drivine_vector_pack"
+        args: ["{\"a\": 1}", 1]
+        result: null
+      - function: "drivine_vector_pack"
+        args: ["[]", 0]
+        result: {"$blob": "01"}
+      - note: "Null of null."
+        function: "drivine_vector_pack"
+        args: [null, 3]
+        result: null
+
+  - name: "drivine_similarity"
+    description: "drivine_similarity(embedding, vector, similarity) is a vector search's score of an embedding against a vector on SQLite, each a packed embedding (drivine_vector_pack's) or a JSON array of numbers, by COSINE or EUCLIDEAN, in [0, 1], higher the nearer: (1 + cos) / 2, and 1 / (1 + d²), as the graph engines, Postgres and Oracle score them. Null where either is neither, where they differ in size, or where a cosine is asked of one with no length. Worked out alike on every host: each value as a double (a packed one's 32-bit float widened), the sums taken in the values' order, no fused multiply-add, so ties order alike in every library. It was each library's own (liberation-data/drivine-cypher-spec#834)."
+    pairs:
+      vector.yaml: ["Cosine", "Euclidean"]
+    steps:
+      - note: "Two packed embeddings of the same direction: 1."
+        function: "drivine_similarity"
+        args: [{"$blob": "010000803f0000004000004040"}, {"$blob": "0100000040000080400000c040"}, "COSINE"]
+        result: 1.0
+      - note: "At a right angle: 0.5; opposite: 0."
+        function: "drivine_similarity"
+        args: [{"$blob": "010000803f00000000"}, {"$blob": "01000000000000803f"}, "COSINE"]
+        result: 0.5
+      - function: "drivine_similarity"
+        args: [{"$blob": "010000803f00000000"}, {"$blob": "01000080bf00000000"}, "COSINE"]
+        result: 0.0
+      - note: "A packed embedding against a JSON vector, as a search over the side table gives its query either way."
+        function: "drivine_similarity"
+        args: [{"$blob": "01cdcccc3dcdcc4c3e9a99993e"}, "[0.1, 0.2, 0.3]", "COSINE"]
+        result: 0.9999999999999999
+      - note: "Two JSON vectors, as the search over the node table's JSON has it."
+        function: "drivine_similarity"
+        args: ["[0.1, 0.2, 0.3]", "[0.3, 0.2, 0.1]", "COSINE"]
+        result: 0.8571428571428572
+      - note: "Euclidean: 1 / (1 + d²)."
+        function: "drivine_similarity"
+        args: [{"$blob": "010000000000000000"}, {"$blob": "010000404000008040"}, "EUCLIDEAN"]
+        result: 0.038461538461538464
+      - function: "drivine_similarity"
+        args: ["[1.0, 2.0]", "[1.0, 2.0]", "EUCLIDEAN"]
+        result: 1.0
+      - note: "A cosine of a vector with no length: null, which has no direction."
+        function: "drivine_similarity"
+        args: [{"$blob": "010000000000000000"}, {"$blob": "010000803f00000000"}, "COSINE"]
+        result: null
+      - note: "Euclidean of the zero vector is a distance like any other."
+        function: "drivine_similarity"
+        args: [{"$blob": "010000000000000000"}, {"$blob": "010000803f00000000"}, "EUCLIDEAN"]
+        result: 0.5
+      - note: "Of two sizes: null."
+        function: "drivine_similarity"
+        args: [{"$blob": "010000803f00000040"}, {"$blob": "010000803f0000004000004040"}, "COSINE"]
+        result: null
+      - note: "Not a vector: null."
+        function: "drivine_similarity"
+        args: ["[1.0, \"a\"]", {"$blob": "010000803f00000040"}, "COSINE"]
+        result: null
+      - function: "drivine_similarity"
+        args: [{"$blob": "010000803f"}, null, "COSINE"]
+        result: null
+
   - name: "drivine_host_version"
     description: "drivine_host_version() is the version of the drivine_ functions' contract, the forms of their arguments and results this file pins, as the compiler's SqliteFunctions.HOST_VERSION is. A library checks it once on each connection it registers the functions on, and fails where it is not the compiler's, or the function is missing: then the functions are not those the compiled SQL calls. No compiled statement calls it, so its case pairs no store case."
     pairs: {}
     steps:
       - function: "drivine_host_version"
         args: []
-        result: 13
+        result: 14

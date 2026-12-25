@@ -321,8 +321,21 @@ object HostFunctions {
         if (args.isNull(0)) result.nullValue() else result.text(org.drivine.cypher.text.SearchText.uppercase(args.text(0)!!))
     }
 
+    /**
+     * `drivine_vector_pack(embedding, dimensions)`: a JSON array of numbers packed as SQLite's vector side table holds it,
+     * which its catch-up writes (liberation-data/drivine-cypher-spec#834). See [HostVector.pack].
+     */
+    val vectorPack = HostFunction(SqliteFunctions.VECTOR_PACK, 2, deterministic = true) { args, _, result -> HostVector.pack(args, result) }
+
+    /**
+     * `drivine_similarity(embedding, vector, similarity)`: a vector search's score of an embedding against a vector, each
+     * packed or a JSON array of numbers, worked out alike on every host. It was each library's own
+     * (liberation-data/drivine-cypher-spec#834). See [HostVector.similarity].
+     */
+    val similarity = HostFunction(SqliteFunctions.SIMILARITY, 3, deterministic = true) { args, _, result -> HostVector.similarity(args, result) }
+
     /** Every host function the module implements, in the order each host registers them. */
     val all: List<HostFunction> = listOf(
-        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, ftsWords, lower, upper, hostVersion,
+        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, ftsWords, lower, upper, vectorPack, similarity, hostVersion,
     )
 }
