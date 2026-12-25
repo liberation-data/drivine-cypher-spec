@@ -182,6 +182,17 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         is TextIndexSpec -> throw unsupportedTextIndex(spec, engine)
     }
 
+    /**
+     * A vector index of an earlier form is a record alone: its side table is made as [createIndex] makes it, every node of its
+     * label queued, and the record names the table and says [VECTOR_FORM], keeping its name.
+     */
+    override fun builtInPlace(spec: IndexSpec, found: CatalogItem): List<DdlStatement>? = (spec as? VectorIndexSpec)?.let {
+        val side = vectors(spec.label, spec.property)
+        // The store's tables stand already, as its record does: no create of them goes first.
+        (vector(spec, side) + "UPDATE $catalog SET object_name = ${literal(side)}, details = ${literal(formed(vectorDetails(spec), VECTOR_FORM))} WHERE ${recordOf(found)}")
+            .map { DdlStatement.Text(statement(it)) }
+    }
+
     override fun dropIndex(item: CatalogItem): List<DdlStatement> = when (item.kind) {
         SchemaItemKind.FULLTEXT_INDEX -> fullTextDropped(texts(item.label, item.properties))
         SchemaItemKind.VECTOR_INDEX -> vectorDropped(vectors(item.label, item.properties.single()))

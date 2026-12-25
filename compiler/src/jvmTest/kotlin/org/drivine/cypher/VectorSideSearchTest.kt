@@ -7,7 +7,9 @@ import org.drivine.cypher.api.VectorIndex
 import org.drivine.cypher.api.VectorPlan
 import org.drivine.cypher.api.VectorRequest
 import org.drivine.cypher.api.VectorSearch
+import org.drivine.cypher.store.ddl.CatalogItem
 import org.drivine.cypher.store.ddl.DdlStatement
+import org.drivine.schema.SchemaItemKind
 import org.drivine.cypher.store.ddl.SqliteDdl
 import org.drivine.schema.SimilarityFunction
 import org.drivine.schema.VectorIndexSpec
@@ -71,6 +73,30 @@ class VectorSideSearchTest {
             store.execute("UPDATE g_node SET props = json_set(props, '$.embedding', json('${json.writeValueAsString(embedding())}')) WHERE nid = 7")
             assertEquals(listOf(listOf("1")), store.sql(indexed.behind!!))
             assertAlike(search(store, plan(null, similarity, 10), vector), search(store, indexed, vector), "$similarity, with nodes written since")
+        }
+    }
+
+    @Test
+    fun `a store whose vector index is a record of form 2 has its side table built in place, and its search finds what it found`() {
+        SqliteStore().use { store ->
+            (1L..200L).forEach { insert(store, it, "[\"Doc\"]", embedding()) }
+            val spec = VectorIndexSpec("Doc", "embedding", dimensions, SimilarityFunction.COSINE)
+            // As a version before #834 made it: the record alone, of form 2.
+            store.sql("""INSERT INTO g_schema (kind, label, properties, name, object_name, details) VALUES ('VECTOR_INDEX', 'Doc', '["embedding"]', '${spec.effectiveName}', NULL, '{"form": 2, "dimensions": $dimensions, "similarity": "COSINE"}')""")
+            val vector = embedding()
+            val before = search(store, plan(null, SimilarityFunction.COSINE, 10), vector)
+            val found = CatalogItem(SchemaItemKind.VECTOR_INDEX, "Doc", listOf("embedding"), spec.effectiveName)
+            SqliteDdl("g").builtInPlace(spec, found)!!.forEach { store.sql((it as DdlStatement.Text).statement) }
+            assertEquals(listOf(listOf(side, "{\"form\": 3, \"dimensions\": $dimensions, \"similarity\": \"COSINE\"}")),
+                store.sql("SELECT object_name, details FROM g_schema WHERE kind = 'VECTOR_INDEX'"))
+            val indexed = plan(side, SimilarityFunction.COSINE, 10)
+            assertEquals(listOf(listOf("1")), store.sql(indexed.behind!!))
+            indexed.catchUp.forEach { store.sql(it) }
+            assertEquals(listOf(listOf("200")), store.sql("SELECT count(*) FROM $side"))
+            assertAlike(before, search(store, indexed, vector), "built in place")
+            // Run again, as a second process's ensure would: nothing changes.
+            SqliteDdl("g").builtInPlace(spec, found)!!.forEach { store.sql((it as DdlStatement.Text).statement) }
+            assertEquals(listOf(listOf("0")), store.sql(indexed.behind!!))
         }
     }
 }

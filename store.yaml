@@ -4581,7 +4581,7 @@ cases:
           - "COALESCE(props ->> '$.\"__drivine.lower.email\".s', props ->> '$.\"__drivine.lower.email\".v', props ->> '$.\"__drivine.lower.email\"')"
           - "instr(labels, '\"Person\"') > 0"
   - name: "Vector index by cosine"
-    description: "Postgres's hnsw index with its opclass; Oracle's side table, trigger, backfill and vector index; SQLite's record alone."
+    description: "Postgres's hnsw index with its opclass; Oracle's side table, trigger, backfill and vector index; SQLite's side table of packed embeddings, its queue and triggers, and its record (#834)."
     spec:
       kind: "VECTOR_INDEX"
       label: "Chunk"
@@ -4700,15 +4700,58 @@ cases:
                 COMMIT;
             END;
       sqlite:
-        form: 2
-        digest: "1bf6b3f922e6a279991fc66d81a5d920af724d0282c42073fd1a502cff7c2ec9"
+        form: 3
+        digest: "dccf8837e18e72d4e414074c4269e5ea79ea848b6d8ce7796ea2a40c5f34687b"
         create:
+          - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunkembedding_7e60bd64 (nid INTEGER PRIMARY KEY REFERENCES drivine_node (nid) ON DELETE CASCADE, embedding BLOB NOT NULL)"
+          - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunkembedding_7e60bd64_q (nid INTEGER PRIMARY KEY)"
+          - "INSERT OR IGNORE INTO drivine_v2_Chunkembedding_7e60bd64_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '\"Chunk\"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_v2_Chunkembedding_7e60bd64 WHERE nid = c.nid)"
+          - |-
+            CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunkembedding_7e60bd64_i AFTER INSERT ON drivine_node WHEN instr(new.labels, '"Chunk"') > 0 BEGIN
+                INSERT OR IGNORE INTO drivine_v2_Chunkembedding_7e60bd64_q (nid) VALUES (new.nid);
+            END
+          - |-
+            CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunkembedding_7e60bd64_d AFTER DELETE ON drivine_node WHEN instr(old.labels, '"Chunk"') > 0 BEGIN
+                DELETE FROM drivine_v2_Chunkembedding_7e60bd64 WHERE nid = old.nid;
+                DELETE FROM drivine_v2_Chunkembedding_7e60bd64_q WHERE nid = old.nid;
+            END
+          - |-
+            CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunkembedding_7e60bd64_u AFTER UPDATE OF labels, props ON drivine_node WHEN instr(old.labels, '"Chunk"') > 0 OR instr(new.labels, '"Chunk"') > 0 BEGIN
+                DELETE FROM drivine_v2_Chunkembedding_7e60bd64 WHERE nid = old.nid;
+                INSERT OR IGNORE INTO drivine_v2_Chunkembedding_7e60bd64_q (nid) SELECT new.nid WHERE instr(new.labels, '"Chunk"') > 0;
+                DELETE FROM drivine_v2_Chunkembedding_7e60bd64_q WHERE nid = old.nid AND NOT instr(new.labels, '"Chunk"') > 0;
+            END
           - |-
             INSERT INTO drivine_schema (kind, label, properties, name, object_name, details)
-            VALUES ('VECTOR_INDEX', 'Chunk', '["embedding"]', 'Chunk_embedding_vector', NULL, '{"form": 2, "dimensions": 384, "similarity": "COSINE"}')
+            VALUES ('VECTOR_INDEX', 'Chunk', '["embedding"]', 'Chunk_embedding_vector', 'drivine_v2_Chunkembedding_7e60bd64', '{"form": 3, "dimensions": 384, "similarity": "COSINE"}')
             ON CONFLICT (kind, label, properties) DO NOTHING
         drop:
+          - "DROP TRIGGER IF EXISTS drivine_v2_Chunkembedding_7e60bd64_i"
+          - "DROP TRIGGER IF EXISTS drivine_v2_Chunkembedding_7e60bd64_d"
+          - "DROP TRIGGER IF EXISTS drivine_v2_Chunkembedding_7e60bd64_u"
+          - "DROP TABLE IF EXISTS drivine_v2_Chunkembedding_7e60bd64"
+          - "DROP TABLE IF EXISTS drivine_v2_Chunkembedding_7e60bd64_q"
           - "DELETE FROM drivine_schema WHERE kind = 'VECTOR_INDEX' AND label = 'Chunk' AND properties = '[\"embedding\"]'"
+        inPlace:
+          - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunkembedding_7e60bd64 (nid INTEGER PRIMARY KEY REFERENCES drivine_node (nid) ON DELETE CASCADE, embedding BLOB NOT NULL)"
+          - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunkembedding_7e60bd64_q (nid INTEGER PRIMARY KEY)"
+          - "INSERT OR IGNORE INTO drivine_v2_Chunkembedding_7e60bd64_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '\"Chunk\"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_v2_Chunkembedding_7e60bd64 WHERE nid = c.nid)"
+          - |-
+            CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunkembedding_7e60bd64_i AFTER INSERT ON drivine_node WHEN instr(new.labels, '"Chunk"') > 0 BEGIN
+                INSERT OR IGNORE INTO drivine_v2_Chunkembedding_7e60bd64_q (nid) VALUES (new.nid);
+            END
+          - |-
+            CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunkembedding_7e60bd64_d AFTER DELETE ON drivine_node WHEN instr(old.labels, '"Chunk"') > 0 BEGIN
+                DELETE FROM drivine_v2_Chunkembedding_7e60bd64 WHERE nid = old.nid;
+                DELETE FROM drivine_v2_Chunkembedding_7e60bd64_q WHERE nid = old.nid;
+            END
+          - |-
+            CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunkembedding_7e60bd64_u AFTER UPDATE OF labels, props ON drivine_node WHEN instr(old.labels, '"Chunk"') > 0 OR instr(new.labels, '"Chunk"') > 0 BEGIN
+                DELETE FROM drivine_v2_Chunkembedding_7e60bd64 WHERE nid = old.nid;
+                INSERT OR IGNORE INTO drivine_v2_Chunkembedding_7e60bd64_q (nid) SELECT new.nid WHERE instr(new.labels, '"Chunk"') > 0;
+                DELETE FROM drivine_v2_Chunkembedding_7e60bd64_q WHERE nid = old.nid AND NOT instr(new.labels, '"Chunk"') > 0;
+            END
+          - "UPDATE drivine_schema SET object_name = 'drivine_v2_Chunkembedding_7e60bd64', details = '{\"form\": 3, \"dimensions\": 384, \"similarity\": \"COSINE\"}' WHERE kind = 'VECTOR_INDEX' AND label = 'Chunk' AND properties = '[\"embedding\"]'"
       neo4j:
         create:
           - |-
@@ -4850,15 +4893,58 @@ cases:
                 COMMIT;
             END;
       sqlite:
-        form: 2
-        digest: "ef497048952b22cfc284cf0ebec5ca9346ff1e4eeb2cc1320e29b5d03b723067"
+        form: 3
+        digest: "5fa125b533f685e3d893099b10e43fd196bebf903fdc47a5e30b7a873649dd91"
         create:
+          - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunkvec_f0370b61 (nid INTEGER PRIMARY KEY REFERENCES drivine_node (nid) ON DELETE CASCADE, embedding BLOB NOT NULL)"
+          - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunkvec_f0370b61_q (nid INTEGER PRIMARY KEY)"
+          - "INSERT OR IGNORE INTO drivine_v2_Chunkvec_f0370b61_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '\"Chunk\"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_v2_Chunkvec_f0370b61 WHERE nid = c.nid)"
+          - |-
+            CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunkvec_f0370b61_i AFTER INSERT ON drivine_node WHEN instr(new.labels, '"Chunk"') > 0 BEGIN
+                INSERT OR IGNORE INTO drivine_v2_Chunkvec_f0370b61_q (nid) VALUES (new.nid);
+            END
+          - |-
+            CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunkvec_f0370b61_d AFTER DELETE ON drivine_node WHEN instr(old.labels, '"Chunk"') > 0 BEGIN
+                DELETE FROM drivine_v2_Chunkvec_f0370b61 WHERE nid = old.nid;
+                DELETE FROM drivine_v2_Chunkvec_f0370b61_q WHERE nid = old.nid;
+            END
+          - |-
+            CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunkvec_f0370b61_u AFTER UPDATE OF labels, props ON drivine_node WHEN instr(old.labels, '"Chunk"') > 0 OR instr(new.labels, '"Chunk"') > 0 BEGIN
+                DELETE FROM drivine_v2_Chunkvec_f0370b61 WHERE nid = old.nid;
+                INSERT OR IGNORE INTO drivine_v2_Chunkvec_f0370b61_q (nid) SELECT new.nid WHERE instr(new.labels, '"Chunk"') > 0;
+                DELETE FROM drivine_v2_Chunkvec_f0370b61_q WHERE nid = old.nid AND NOT instr(new.labels, '"Chunk"') > 0;
+            END
           - |-
             INSERT INTO drivine_schema (kind, label, properties, name, object_name, details)
-            VALUES ('VECTOR_INDEX', 'Chunk', '["vec"]', 'Chunk_vec_vector', NULL, '{"form": 2, "dimensions": 3, "similarity": "EUCLIDEAN"}')
+            VALUES ('VECTOR_INDEX', 'Chunk', '["vec"]', 'Chunk_vec_vector', 'drivine_v2_Chunkvec_f0370b61', '{"form": 3, "dimensions": 3, "similarity": "EUCLIDEAN"}')
             ON CONFLICT (kind, label, properties) DO NOTHING
         drop:
+          - "DROP TRIGGER IF EXISTS drivine_v2_Chunkvec_f0370b61_i"
+          - "DROP TRIGGER IF EXISTS drivine_v2_Chunkvec_f0370b61_d"
+          - "DROP TRIGGER IF EXISTS drivine_v2_Chunkvec_f0370b61_u"
+          - "DROP TABLE IF EXISTS drivine_v2_Chunkvec_f0370b61"
+          - "DROP TABLE IF EXISTS drivine_v2_Chunkvec_f0370b61_q"
           - "DELETE FROM drivine_schema WHERE kind = 'VECTOR_INDEX' AND label = 'Chunk' AND properties = '[\"vec\"]'"
+        inPlace:
+          - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunkvec_f0370b61 (nid INTEGER PRIMARY KEY REFERENCES drivine_node (nid) ON DELETE CASCADE, embedding BLOB NOT NULL)"
+          - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunkvec_f0370b61_q (nid INTEGER PRIMARY KEY)"
+          - "INSERT OR IGNORE INTO drivine_v2_Chunkvec_f0370b61_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '\"Chunk\"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_v2_Chunkvec_f0370b61 WHERE nid = c.nid)"
+          - |-
+            CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunkvec_f0370b61_i AFTER INSERT ON drivine_node WHEN instr(new.labels, '"Chunk"') > 0 BEGIN
+                INSERT OR IGNORE INTO drivine_v2_Chunkvec_f0370b61_q (nid) VALUES (new.nid);
+            END
+          - |-
+            CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunkvec_f0370b61_d AFTER DELETE ON drivine_node WHEN instr(old.labels, '"Chunk"') > 0 BEGIN
+                DELETE FROM drivine_v2_Chunkvec_f0370b61 WHERE nid = old.nid;
+                DELETE FROM drivine_v2_Chunkvec_f0370b61_q WHERE nid = old.nid;
+            END
+          - |-
+            CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunkvec_f0370b61_u AFTER UPDATE OF labels, props ON drivine_node WHEN instr(old.labels, '"Chunk"') > 0 OR instr(new.labels, '"Chunk"') > 0 BEGIN
+                DELETE FROM drivine_v2_Chunkvec_f0370b61 WHERE nid = old.nid;
+                INSERT OR IGNORE INTO drivine_v2_Chunkvec_f0370b61_q (nid) SELECT new.nid WHERE instr(new.labels, '"Chunk"') > 0;
+                DELETE FROM drivine_v2_Chunkvec_f0370b61_q WHERE nid = old.nid AND NOT instr(new.labels, '"Chunk"') > 0;
+            END
+          - "UPDATE drivine_schema SET object_name = 'drivine_v2_Chunkvec_f0370b61', details = '{\"form\": 3, \"dimensions\": 3, \"similarity\": \"EUCLIDEAN\"}' WHERE kind = 'VECTOR_INDEX' AND label = 'Chunk' AND properties = '[\"vec\"]'"
       neo4j:
         create:
           - |-
@@ -5007,15 +5093,58 @@ cases:
                 COMMIT;
             END;
       sqlite:
-        form: 2
-        digest: "bc9e42cbb397e14bff3a55023c5519047aeb0292fbf2b86e7b9158d9be556bb8"
+        form: 3
+        digest: "14a1799a645ea315499fc1cd7d9748ef9eb20d3016b669109fdfbf23d928defe"
         create:
+          - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunktuned_be8d03f9 (nid INTEGER PRIMARY KEY REFERENCES drivine_node (nid) ON DELETE CASCADE, embedding BLOB NOT NULL)"
+          - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunktuned_be8d03f9_q (nid INTEGER PRIMARY KEY)"
+          - "INSERT OR IGNORE INTO drivine_v2_Chunktuned_be8d03f9_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '\"Chunk\"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_v2_Chunktuned_be8d03f9 WHERE nid = c.nid)"
+          - |-
+            CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunktuned_be8d03f9_i AFTER INSERT ON drivine_node WHEN instr(new.labels, '"Chunk"') > 0 BEGIN
+                INSERT OR IGNORE INTO drivine_v2_Chunktuned_be8d03f9_q (nid) VALUES (new.nid);
+            END
+          - |-
+            CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunktuned_be8d03f9_d AFTER DELETE ON drivine_node WHEN instr(old.labels, '"Chunk"') > 0 BEGIN
+                DELETE FROM drivine_v2_Chunktuned_be8d03f9 WHERE nid = old.nid;
+                DELETE FROM drivine_v2_Chunktuned_be8d03f9_q WHERE nid = old.nid;
+            END
+          - |-
+            CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunktuned_be8d03f9_u AFTER UPDATE OF labels, props ON drivine_node WHEN instr(old.labels, '"Chunk"') > 0 OR instr(new.labels, '"Chunk"') > 0 BEGIN
+                DELETE FROM drivine_v2_Chunktuned_be8d03f9 WHERE nid = old.nid;
+                INSERT OR IGNORE INTO drivine_v2_Chunktuned_be8d03f9_q (nid) SELECT new.nid WHERE instr(new.labels, '"Chunk"') > 0;
+                DELETE FROM drivine_v2_Chunktuned_be8d03f9_q WHERE nid = old.nid AND NOT instr(new.labels, '"Chunk"') > 0;
+            END
           - |-
             INSERT INTO drivine_schema (kind, label, properties, name, object_name, details)
-            VALUES ('VECTOR_INDEX', 'Chunk', '["tuned"]', 'chunk_tuned', NULL, '{"form": 2, "dimensions": 8, "similarity": "COSINE"}')
+            VALUES ('VECTOR_INDEX', 'Chunk', '["tuned"]', 'chunk_tuned', 'drivine_v2_Chunktuned_be8d03f9', '{"form": 3, "dimensions": 8, "similarity": "COSINE"}')
             ON CONFLICT (kind, label, properties) DO NOTHING
         drop:
+          - "DROP TRIGGER IF EXISTS drivine_v2_Chunktuned_be8d03f9_i"
+          - "DROP TRIGGER IF EXISTS drivine_v2_Chunktuned_be8d03f9_d"
+          - "DROP TRIGGER IF EXISTS drivine_v2_Chunktuned_be8d03f9_u"
+          - "DROP TABLE IF EXISTS drivine_v2_Chunktuned_be8d03f9"
+          - "DROP TABLE IF EXISTS drivine_v2_Chunktuned_be8d03f9_q"
           - "DELETE FROM drivine_schema WHERE kind = 'VECTOR_INDEX' AND label = 'Chunk' AND properties = '[\"tuned\"]'"
+        inPlace:
+          - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunktuned_be8d03f9 (nid INTEGER PRIMARY KEY REFERENCES drivine_node (nid) ON DELETE CASCADE, embedding BLOB NOT NULL)"
+          - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunktuned_be8d03f9_q (nid INTEGER PRIMARY KEY)"
+          - "INSERT OR IGNORE INTO drivine_v2_Chunktuned_be8d03f9_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '\"Chunk\"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_v2_Chunktuned_be8d03f9 WHERE nid = c.nid)"
+          - |-
+            CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunktuned_be8d03f9_i AFTER INSERT ON drivine_node WHEN instr(new.labels, '"Chunk"') > 0 BEGIN
+                INSERT OR IGNORE INTO drivine_v2_Chunktuned_be8d03f9_q (nid) VALUES (new.nid);
+            END
+          - |-
+            CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunktuned_be8d03f9_d AFTER DELETE ON drivine_node WHEN instr(old.labels, '"Chunk"') > 0 BEGIN
+                DELETE FROM drivine_v2_Chunktuned_be8d03f9 WHERE nid = old.nid;
+                DELETE FROM drivine_v2_Chunktuned_be8d03f9_q WHERE nid = old.nid;
+            END
+          - |-
+            CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunktuned_be8d03f9_u AFTER UPDATE OF labels, props ON drivine_node WHEN instr(old.labels, '"Chunk"') > 0 OR instr(new.labels, '"Chunk"') > 0 BEGIN
+                DELETE FROM drivine_v2_Chunktuned_be8d03f9 WHERE nid = old.nid;
+                INSERT OR IGNORE INTO drivine_v2_Chunktuned_be8d03f9_q (nid) SELECT new.nid WHERE instr(new.labels, '"Chunk"') > 0;
+                DELETE FROM drivine_v2_Chunktuned_be8d03f9_q WHERE nid = old.nid AND NOT instr(new.labels, '"Chunk"') > 0;
+            END
+          - "UPDATE drivine_schema SET object_name = 'drivine_v2_Chunktuned_be8d03f9', details = '{\"form\": 3, \"dimensions\": 8, \"similarity\": \"COSINE\"}' WHERE kind = 'VECTOR_INDEX' AND label = 'Chunk' AND properties = '[\"tuned\"]'"
       neo4j:
         create:
           - |-
@@ -9865,7 +9994,7 @@ forms:
     store: "sqlite"
     listing: "indexes.VECTOR_INDEX"
     rows:
-      - {"kind": "VECTOR_INDEX", "label": "Chunk", "properties": ["embedding"], "name": "Chunk_embedding_vector", "details": {"form": 2, "dimensions": 384, "similarity": "COSINE"}}
+      - {"kind": "VECTOR_INDEX", "label": "Chunk", "properties": ["embedding"], "name": "Chunk_embedding_vector", "details": {"form": 3, "dimensions": 384, "similarity": "COSINE"}}
     listed:
       - {"kind": "VECTOR_INDEX", "label": "Chunk", "properties": ["embedding"], "name": "Chunk_embedding_vector", "dimensions": 384, "similarity": "COSINE"}
     items:
