@@ -37,8 +37,9 @@ class TemporalOfItsKindJvmTest {
         OffsetDateTime.of(1971, 1, 1, 0, 0, 0, 0, seconds) to
             "A value given as a DATE_TIME isn't one: 1971-01-01T00:00:00-00:44:30 (the store holds an offset to the minute).",
         OffsetTime.of(12, 0, 0, 0, seconds) to "A value given as a TIME isn't one: 12:00-00:44:30 (the store holds an offset to the minute).",
+        // A moment in a zone by name is given with its zone after its offset (#255).
         ZonedDateTime.of(1971, 1, 1, 0, 0, 0, 0, ZoneId.of("Africa/Monrovia")) to
-            "A value given as a DATE_TIME isn't one: 1971-01-01T00:00:00-00:44:30 (the store holds an offset to the minute).",
+            "A value given as a DATE_TIME isn't one: 1971-01-01T00:00:00-00:44:30[Africa/Monrovia] (the store holds an offset to the minute).",
     )
 
     @Test
@@ -91,6 +92,8 @@ class TemporalOfItsKindJvmTest {
             Period.of(-1, 0, 0),
         )) {
             for (compiler in compilers) {
+                // A moment in a zone by name is held by SQLite alone, and refused by name on Postgres and Oracle (ZonedParametersTest, #255).
+                if (value is ZonedDateTime && compiler !is SqliteCypherCompiler) continue
                 val bound = compiler.compile("RETURN \$t AS r", mapOf("t" to value)).parameters.values.joinToString()
                 assertTrue("\"\$t\":" in bound, "${compiler::class.simpleName}: $value is bound as $bound")
             }

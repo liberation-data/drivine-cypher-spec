@@ -3636,7 +3636,7 @@ cases:
       - only: [neo4j, sqlite]
         cypher: "RETURN [toString(datetime('2020-06-01T12:00[europe/stockholm]')), toString(datetime('2020-06-01T12:00[US/Eastern]')), toString(datetime('2020-06-01T12:00[UTC]')), toString(datetime('2020-06-01T12:00[Etc/GMT-2]'))]"
         rows: [["2020-06-01T12:00:00+02:00[Europe/Stockholm]", "2020-06-01T12:00:00-04:00[US/Eastern]", "2020-06-01T12:00:00Z[UTC]", "2020-06-01T12:00:00+02:00[Etc/GMT-2]"]]
-      - note: "A zone's rules hold in any year: its recurring rules far ahead, and its local mean time before standard time, an offset with seconds, which no store's text holds yet."
+      - note: "A zone's rules hold in any year: its recurring rules far ahead, and its local mean time before standard time, an offset with seconds, which no store's text holds yet (liberation-data/drivine-cypher-spec#968)."
         only: [neo4j]
         cypher: "WITH datetime('1800-07-01T12:00[Europe/Stockholm]') AS old RETURN [toString(datetime('2500-07-01T12:00[Europe/Stockholm]')), toString(old), old.offset, old.offsetSeconds, toString(datetime('9999-12-31T23:59[America/New_York]'))]"
         rows: [["2500-07-01T12:00:00+02:00[Europe/Stockholm]", "1800-07-01T12:00:00+00:53:28[Europe/Stockholm]", "+00:53:28", 3208, "9999-12-31T23:59:00-05:00[America/New_York]"]]

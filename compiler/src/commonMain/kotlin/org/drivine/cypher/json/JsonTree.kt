@@ -349,8 +349,8 @@ object CypherJson {
         "A value given as a ${kind.name} isn't one: $text" +
             (if (kind.zoned && OFFSET_WITH_SECONDS.containsMatchIn(text)) " (the store holds an offset to the minute)." else ".")
 
-    /** An offset with seconds that a zoned text ends with: `-00:44:30`, `+024530`. */
-    private val OFFSET_WITH_SECONDS = Regex("[0-9][+-][0-9]{2}:?[0-9]{2}:?[0-9]{2}$")
+    /** An offset with seconds that a zoned text ends with, before a time zone by name where it is in one: `-00:44:30`, `+024530`, `-00:44:30[Africa/Monrovia]`. */
+    private val OFFSET_WITH_SECONDS = Regex("[0-9][+-][0-9]{2}:?[0-9]{2}:?[0-9]{2}(\\[[^\\]]+])?$")
 
     /** [value] as compact JSON text: as [encoder] writes it where it does (decimals written plain aside), else as its tree. */
     fun writeValueAsString(value: Any?, plainDecimals: Boolean = false, encoder: CypherEncoder? = null): String {
