@@ -11,6 +11,7 @@ import org.drivine.cypher.json.ObjectNode
 import org.drivine.cypher.number.DoubleText
 import org.drivine.cypher.sql.Temporal
 import org.drivine.cypher.text.CommonUnicode
+import org.drivine.cypher.text.MapKeyText
 import kotlin.math.floor
 import kotlin.math.sign
 
@@ -199,7 +200,8 @@ object SqliteCypherValues {
      * item after `, `: a text as it is, without quotes; null as `null`; an integer as its digits, however long; a float as Java
      * writes a double ([DoubleText]), NaN ([NAN]) and an infinity by Java's names; a truth value as `true` or `false`; a temporal
      * value's tag ([ValueLayout.isTag]) as its text; a list as this writes one; a map as `{key: value}`, each entry after `, `,
-     * its key as the user wrote it ([ValueLayout.unescape]), in the order of the keys' code points, as Neo4j orders them
+     * its key as the user wrote it ([ValueLayout.unescape]), between backticks where it is no identifier, as Neo4j writes it
+     * ([MapKeyText], drivine-cypher-spec#966), in the order of the keys' code points, as Neo4j orders them
      * (drivine-cypher-spec#301). A list or a map [LIST_TEXT_DEPTH] deep fails by name ([ListTextHeld]).
      */
     fun listText(list: ArrayNode): String = listText(list, 1)
@@ -207,7 +209,7 @@ object SqliteCypherValues {
     private fun listText(list: JsonNode, depth: Int): String = list.joinToString(", ", "[", "]") { itemText(it, depth) }
 
     private fun mapText(map: ObjectNode, depth: Int): String = map.properties().map { (key, value) -> ValueLayout.unescape(key) to value }
-        .sortedWith { a, b -> codePointOrder(a.first, b.first) }.joinToString(", ", "{", "}") { (key, value) -> "$key: ${itemText(value, depth)}" }
+        .sortedWith { a, b -> codePointOrder(a.first, b.first) }.joinToString(", ", "{", "}") { (key, value) -> "${MapKeyText.of(key)}: ${itemText(value, depth)}" }
 
     private fun itemText(node: JsonNode, depth: Int): String = when {
         node.isNull -> "null"

@@ -513,7 +513,7 @@ table:
     - form: "toString(n.age) = $s"
       parameters: {"s": "36"}
       rows: [["p1"], ["p2", "p3"], ["p1", "p5"], ["p1"]]
-      digests: {"postgres": ["ee0502df159454c1", "d6958dde9c678555", "0cfc1dfa5bf9ba45", "a5c19f63a1727c83"], "oracle": ["177200346b673295", "dcc29db6b16c1a78", "7e44cc0cfe84298e", "9225c65f7701060f"], "sqlite": ["c8f4137f9cad7f0a", "b4d5f86dfae6617e", "f18ebe2f3a4d0e1d", "5113479244085715"]}
+      digests: {"postgres": ["a2d223d7afdd854d", "a6d1447787431d8b", "7160bf3f0af4a0d7", "09570f30aef002e1"], "oracle": ["177200346b673295", "dcc29db6b16c1a78", "7e44cc0cfe84298e", "9225c65f7701060f"], "sqlite": ["c8f4137f9cad7f0a", "b4d5f86dfae6617e", "f18ebe2f3a4d0e1d", "5113479244085715"]}
     - form: "size(n.tags) = $c"
       parameters: {"c": 1}
       rows: [["p2"], ["p1", "p4"], ["p2", "p5"], ["p2"]]
