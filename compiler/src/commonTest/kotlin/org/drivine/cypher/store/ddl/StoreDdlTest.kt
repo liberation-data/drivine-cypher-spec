@@ -247,7 +247,8 @@ class StoreDdlTest {
                 val statements = ddl.create(made, existing).drop(tables.getValue(id).size).map { ((ddl.blocking(it) ?: it) as DdlStatement.Text).statement }
                 assertEquals(
                     expected["digest"]?.textValue(), digest(statements),
-                    "$name on $id: its create is not the form $form it is pinned to. A change to what a create makes is a new form",
+                    "$name on $id: its create is not the form $form it is pinned to. A change to what a create makes is a new form; " +
+                        "one to how it fills the item, which stores the same objects, rows and words, moves the digest alone (#959)",
                 )
                 checked++
             }

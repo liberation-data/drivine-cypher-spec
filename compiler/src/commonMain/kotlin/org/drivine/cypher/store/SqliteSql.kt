@@ -99,12 +99,14 @@ object SqliteSql {
      * the label written again of its words ([SqliteFunctions.FTS_WORDS]), and the queue emptied. Run before a search (a
      * SQLite search plan's `catchUp`, `org.drivine.cypher.api.SearchPlan`), and as the index is made: the triggers on the node table queue a node whose text may have changed, and can call no function a
      * library registers, so a store a plain `sqlite3` writes is caught up here. Safe to run again: a row is taken out before
-     * it is written.
+     * it is written. The queued nodes are read from the queue, by SQLite's `CROSS JOIN`, which keeps the order written: joined
+     * the other way, SQLite, which has no statistics of either table, read every node to find the few queued
+     * (drivine-cypher-spec#959).
      */
     fun fullTextCatchUp(nodes: String, side: String, label: String, keys: List<String>): List<String> = listOf(
         "DELETE FROM $side WHERE rowid IN (SELECT nid FROM ${fullTextQueue(side)})",
-        "INSERT INTO $side (rowid, w) SELECT c.nid, ${SqliteFunctions.FTS_WORDS}(${joinedText("c", keys)}) FROM $nodes c " +
-            "JOIN ${fullTextQueue(side)} d ON d.nid = c.nid WHERE ${holdsLabel("c.labels", label)}",
+        "INSERT INTO $side (rowid, w) SELECT c.nid, ${SqliteFunctions.FTS_WORDS}(${joinedText("c", keys)}) FROM ${fullTextQueue(side)} d " +
+            "CROSS JOIN $nodes c ON c.nid = d.nid WHERE ${holdsLabel("c.labels", label)}",
         "DELETE FROM ${fullTextQueue(side)}",
     )
 
