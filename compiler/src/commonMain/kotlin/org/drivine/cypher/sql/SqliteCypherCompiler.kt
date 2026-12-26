@@ -293,7 +293,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
                 else -> return null
             }
             val key = if (binds(value)) sharedBound(value) { (x) -> SqliteSql.valueKey(x) } else SqliteSql.valueKey(value)
-            "${SqliteSql.indexClass(props, path)} = $kind AND ${SqliteSql.indexKey(props, path)} $bound $key"
+            "${likely("${SqliteSql.indexClass(props, path)} = $kind")} AND ${likely("${SqliteSql.indexKey(props, path)} $bound $key")}"
         }
 
     /**
@@ -306,8 +306,19 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         SqlText.arrowRead(property)?.let { (props, path) ->
             val key = SqliteSql.indexKey(props, path)
             val low = if (binds(value)) sharedBound(value) { (x) -> SqliteSql.valueKey(x) } else SqliteSql.valueKey(value)
-            "${SqliteSql.indexClass(props, path)} = 'text' AND $key >= $low" + (prefixEnd(prefix)?.let { " AND $key < ${if ('\u0000' in it) "(${literalJson(it)} ->> '\$')" else literal(it)}" } ?: "")
+            "${likely("${SqliteSql.indexClass(props, path)} = 'text'")} AND ${likely("$key >= $low")}" +
+                (prefixEnd(prefix)?.let { " AND ${likely("$key < ${if ('\u0000' in it) "(${literalJson(it)} ->> '\$')" else literal(it)}")}" } ?: "")
         }
+
+    /**
+     * A range's or a prefix's index test, marked to SQLite as leaving out few rows: it holds wherever the comparison beside it
+     * does, so it narrows no more than that, and SQLite, which with no `sqlite_stat1` guesses a term's narrowing from the
+     * index's shape alone, would otherwise take a class and a range over its key to narrow more than the equalities another index
+     * answers, and read nearly every node of the label for each row where those equalities read a few. So marked, a range with
+     * no equality beside it is still read from its index, and where equalities beside it have an index, theirs is
+     * (liberation-data/drivine-cypher-spec#972).
+     */
+    private fun likely(term: String): String = "likely($term)"
 
     /**
      * The least text past every one that starts with [prefix]: the prefix with its last code point one higher, or, where that
@@ -386,6 +397,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
             // A number's range takes in the one other number Neo4j finds equal to it, if any: Long max's reaches up to the
             // float 2^63, and the float's down to Long max (drivine-cypher-spec#601). SQLite orders the two apart, with none between.
             // A value known to be no list is compared by its key's equality, IN the key and its pair's, which SQLite reads the index by.
+            if (scalar && !paired) return@let "${SqliteSql.indexClass(props, path)} = ${side(value, SqliteSql::valueClass)} AND $held = ${side(value, SqliteSql::valueKey)}"
             if (scalar) return@let "${SqliteSql.indexClass(props, path)} = ${side(value, SqliteSql::valueClass)} AND $held IN (${side(value, ::pairedLow)}, ${side(value, ::pairedHigh)})"
             val low: (String) -> String = { x -> "CASE WHEN json_type($x) = 'array' THEN '' ELSE ${if (numbers) pairedLow(x) else SqliteSql.valueKey(x)} END" }
             val high: (String) -> String = { x -> "CASE WHEN json_type($x) = 'array' THEN X'' ELSE ${if (numbers) pairedHigh(x) else SqliteSql.valueKey(x)} END" }

@@ -49,6 +49,57 @@ class IndexedRangeTest {
         store.select("EXPLAIN QUERY PLAN ${compiled.sql}", compiled.parameters).joinToString(" / ") { it.last().toString() }
     }
 
+    /**
+     * With no `sqlite_stat1`, SQLite guesses a term's narrowing from the index's shape: a range's index test, a class and a
+     * range over its key, it took to narrow more than four equalities a composite index answers, and read nearly every node of
+     * the label for each account and span (liberation-data/drivine-cypher-spec#972). Marked as leaving out few rows, the
+     * equalities' index is read, and a range alone is still read from its own.
+     */
+    @Test
+    fun `a range beside equalities a composite index answers leaves the read to that index, with no statistics`() {
+        SqliteStore().use { store ->
+            store.run("UNWIND range(0, 5999) AS i CREATE (:Attachment {account: 'a' + toString(i % 5), timeSpan: i / 40, at: i})")
+            store.rangeIndex("Attachment", "account", "timeSpan")
+            store.rangeIndex("Attachment", "at")
+            fun plan(cypher: String, parameters: Map<String, Any?>) = SqliteCypherCompiler(SqliteStore.GRAPH).compile(cypher, parameters)
+                .let { compiled -> store.select("EXPLAIN QUERY PLAN ${compiled.sql}", compiled.parameters).joinToString(" / ") { it.last().toString() } }
+            val both = "UNWIND \$accounts AS account UNWIND \$spans AS span MATCH (a:Attachment {account: account, timeSpan: span}) WHERE a.at >= \$since RETURN count(a)"
+            val parameters = mapOf("accounts" to (0..4).map { "a$it" }, "spans" to (0..149).toList(), "since" to Long.MIN_VALUE)
+            val plan = plan(both, parameters)
+            assertTrue(Regex("USING INDEX g_ix2_AttachmentaccounttimeSpan\\w+ \\(<expr>=\\? AND <expr>=\\? AND <expr>=\\? AND <expr>=\\?\\)").containsMatchIn(plan), plan)
+            assertEquals(listOf("6000"), store.rows(both, parameters))
+            val alone = plan("MATCH (a:Attachment) WHERE a.at >= \$since RETURN a.at ORDER BY a.at LIMIT 5", mapOf("since" to 5990))
+            assertTrue(Regex("SEARCH \\w+ USING (COVERING )?INDEX g_ix2_Attachmentat\\w+ \\(<expr>=\\? AND <expr>>\\?\\)").containsMatchIn(alone), alone)
+            assertFalse("TEMP B-TREE" in alone, alone)
+        }
+    }
+
+    /**
+     * The equality's index test takes the item's own key alone only where no item given is Long max or the float 2^63, which
+     * Neo4j finds equal and SQLite keys apart: where one is, the test still takes in both, so the node holding the other is
+     * found (liberation-data/drivine-cypher-spec#972).
+     */
+    @Test
+    fun `a given list holding Long max or the float 2^63 still finds the node holding the other`() {
+        // The timeSpan key's test of the item's key and its pair's.
+        val PAIRED = "\$.\"timeSpan\"') IN ("
+        SqliteStore().use { store ->
+            store.run("CREATE (:Attachment {account: 'a', timeSpan: \$long, at: 1}), (:Attachment {account: 'b', timeSpan: \$float, at: 1})",
+                mapOf("long" to Long.MAX_VALUE, "float" to 9.223372036854775807E18))
+            store.rangeIndex("Attachment", "account", "timeSpan")
+            store.rangeIndex("Attachment", "at")
+            val cypher = "UNWIND \$spans AS span MATCH (a:Attachment {account: \$account, timeSpan: span}) WHERE a.at >= 0 RETURN a.account"
+            for ((account, span) in listOf("a" to 9.223372036854775807E18, "b" to Long.MAX_VALUE)) {
+                val parameters = mapOf("account" to account, "spans" to listOf(1, span))
+                assertTrue(PAIRED in SqliteCypherCompiler(SqliteStore.GRAPH).compile(cypher, parameters).sql, "$span")
+                assertEquals(listOf("\"$account\""), store.rows(cypher, parameters), "$span")
+            }
+            val plain = SqliteCypherCompiler(SqliteStore.GRAPH).compile(cypher, mapOf("account" to "a", "spans" to listOf(1, 2))).sql
+            assertFalse(PAIRED in plain, plain)
+            assertTrue("\$.\"timeSpan\"') = " in plain, plain)
+        }
+    }
+
     @Test
     fun `a range is read from the index, and ordered by it where the condition fixes the property's kind`() {
         for ((cypher, parameters) in listOf(
