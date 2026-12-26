@@ -158,7 +158,8 @@ JavaScript registers each as a call of the module's own, rather than keeping a c
 ```
 
 `store` is `postgres`, `oracle` or `sqlite`. `graph` has the graph's `name`; the rest of it is Oracle's, and may be left
-out: `nullsEqualStored`, `eraStored` and `temporalArithmeticStored` (true where left out), `indexedProperties`, `oracleRowsAsText`, `oracleReencodeJson` and
+out: `nullsEqualStored`, `eraStored`, `temporalArithmeticStored` and `casingStored` (true where left out, see
+[Upper and lower case on Postgres and Oracle](#upper-and-lower-case-on-postgres-and-oracle) for the last), `indexedProperties`, `oracleRowsAsText`, `oracleReencodeJson` and
 `oracleReadsAsText` (false where left out, see [Oracle's rows as text](#oracles-rows-as-text),
 [Oracle's documents encoded again](#oracles-documents-encoded-again) and [Oracle's reads as text](#oracles-reads-as-text)). On Postgres,
 `listTextStored`, false where left out, has `toString()` of a list of open kind call the graph's `<graph>_list_text` where
@@ -179,11 +180,13 @@ see [Vector search in the module](#vector-search-in-the-module). `typed`, false 
 relationships tagged and for the columns: see [Columns and typed rows](#columns-and-typed-rows). The answer is one of:
 
 - `{"sql": …, "parameters": {…}, "setup": […], "warnings": […], "nonFinite": false}`, and on Oracle
-  `"storedFunctions": {"nullsEqual": …, "era": …, "temporalArithmetic": …}`. Run `setup` first (on Postgres, the function a statement that
+  `"storedFunctions": {"nullsEqual": …, "era": …, "temporalArithmetic": …}`, with `"fail": true` after them where the
+  statement calls `<graph>_fail` and `"casing": true` where it calls the functions of casing. Run `setup` first (on Postgres, the function a statement that
   writes is), then `sql`, binding `parameters`, each as given: the compiler names them, and binds some of its own, a long
   constant literal's `_cyl_<n>` among them (see [Long constant literals](#long-constant-literals)). `nonFinite` says NaN or an infinity may come back in the rows as
   `{"$numberDouble": "NaN"}`. `storedFunctions` says which of the graph's stored functions the statement calls: a store
-  without them is compiled for again with `nullsEqualStored`, `eraStored` or `temporalArithmeticStored` false.
+  without them is compiled for again with `nullsEqualStored`, `eraStored`, `temporalArithmeticStored`, `failStored` or
+  `casingStored` false.
   With `typed`, it has `"columns"` too: `[{"name": "p", "kind": "node"}, …]`.
 - `{"refusal": "<message>"}`: the compiler refuses the statement, with the message the spec's refusals pin.
 - `{"error": "<message>"}`: the request is no request.
@@ -657,6 +660,99 @@ is written as a list's alone (`knownListsAlone` in `OracleCypherCompiler`): the 
 0.12 s (#931). Postgres and SQLite write each kind as before. The SQL Oracle never planned is kept as a repro in
 `src/jvmTest/resources/oracle/list-sum-unwind/` (`OracleListSumTest`).
 
+### Upper and lower case on Postgres and Oracle
+
+`toUpper()` and `toLower()` give Java's `toUpperCase(Locale.ROOT)` and `toLowerCase(Locale.ROOT)`, as Neo4j's do, on every
+store (#919). SQLite calls the module's `drivine_upper` and `drivine_lower`. Postgres and Oracle compile them to their own
+`upper` and `lower`, which map a code point to one or none and know no final sigma, so the compiled SQL writes Java's cases
+around them. A text that holds none of the characters below is cased by the store's function alone, as before, so it pays
+one test of a character class.
+
+- **Uppered to several.** The 102 code points Java uppers to several, as Unicode's unconditional special casing has them
+  (`ß` to `SS`, `ﬁ` to `FI`, `ΐ` to three code points), come from the module's `UPPER` table
+  (`CommonUnicode.upperedToSeveral`). Postgres uppers a text that holds one a character at a time, by a JSON map of them
+  or by `upper`. Oracle, which can't split a text so where it may be a CLOB, replaces each before `UPPER`.
+- **Later than the store's tables.** Some letters are cased in Unicode 16.0, Neo4j's JDK 25's, but not in the store's
+  tables, as measured on every code point. On Postgres (17, as the test container runs it) that's the 27 pairs of
+  letters 16.0 gave a case. On Oracle 23.26 it's 20 letters (`ɐ` to `Ɐ` …), `Ⱥ` and `Ⱦ`. Each is mapped as Java maps it.
+  Oracle's `UPPER` also maps U+A7D3 and U+A7D5, which have no upper case, to code points Unicode leaves unassigned:
+  those are put back.
+- **İ** lowers to `i` and a combining dot above, as Java lowers it, where both stores lower it to `i`.
+- **The final sigma.** A capital sigma lowers to `ς` where a cased character is before it in its word and none after,
+  and to `σ` elsewhere. Java reads a word by its legacy `BreakIterator`: letters joined across one character that may
+  stand between them (`'`, `.`, `-` …), digits across one that may stand between digits, letters and digits in turn, and
+  a mark with the letter before it. The SQL reads those runs in two regular-expression steps (`FinalSigma`): the last `Σ`
+  of a run with a cased character before it is marked; then a mark with a cased character after it in its run is `σ`,
+  and any other `ς`. Oracle's regular expressions have no lookaround and are capped at 512 bytes (ORA-12733), so Oracle
+  reads the common characters that join letters and the combining diacritical marks alone. `FinalSigmaTest` holds both
+  sets to Java's rule on Greek and Latin text, and the spec's case "Upper and lower case as Neo4j writes them" holds each
+  store to Neo4j's rows.
+
+  It differs from Java's rule only on texts no real word is in, and so is documented, not exact. Measured on 100,000
+  texts of characters chosen to break it, 6.1% on Postgres and 8.5% on Oracle lower a sigma otherwise. Of 200,000 texts of
+  Greek and Latin words, digits, accents and punctuation, and of every code point alone, none does, on either store. The
+  classes it differs on:
+  - a character Java counts as cased that its word breaks don't read as a letter (`ⒶΣ`, `ᴬΣ`, U+0345);
+  - kana and ideographs, which Java reads as words of their own (`アΣ`, `一‧Σ`);
+  - a titlecase letter after the sigma (`AΣǅ`), which the stores' `[:upper:]` and `[:lower:]` don't hold;
+  - a joiner (U+200C, U+200D) after a character that stands between letters (`ΣΣ.`, U+200D, `a`);
+  - a mark the stores read as a letter (U+0345, U+0363 to U+036F, the combining letters of U+1AB0 to U+1AFF and
+    U+1DC0 to U+1DFF) after a character that stands between letters (`a.`, U+0363, `Σ`), which Java's word breaks read
+    with that character.
+
+  A text that already holds U+E000, the private use character that marks a sigma between the two steps, has its sigmas
+  lowered by the store's `lower` alone, to `σ`, so that the U+E000 is kept.
+
+  An exact sigma would need a function each store keeps (#951).
+- **A text that grows past 4,000 bytes on Oracle.** A `VARCHAR2` is cut off past 4,000 bytes where `REPLACE` makes it
+  longer, so a short text that holds one of these characters is cased as a `VARCHAR2` only where it can't grow past them:
+  up to 1,333 bytes for `toUpper()` (`ΐ` takes 2 bytes, its upper case 6) and 2,666 for `toLower()` (`Ⱦ` takes 2, `ⱦ` 3).
+  A longer one is cased as a CLOB.
+- **The SQL's size.** A call site of `toUpper()` writes about 1.7 KB more SQL on Postgres, and `toLower()` about 2.3 KB.
+  On Oracle each calls the store's functions of casing (`OracleCypherCompiler.casingFunctions`): `<graph>_upper_short`
+  and `<graph>_lower_short` of the text as a `VARCHAR2`, and where that gives null, as it does past the bytes above,
+  `<graph>_upper` and `<graph>_lower` of it as a CLOB, the forms the text takes there. Each function is `OracleCasing`'s
+  SQL over its argument, run as a query, so its text, its null and its type are what that SQL written out gives; and
+  `DETERMINISTIC`. Written out, the casing was about 8.6 KB for `toUpper()` and 4.4 KB for `toLower()` at each of
+  those forms, and a statement that groups by `toUpper(p.name)` and orders by it beside `count(*)`, as queries.yaml's
+  "Implicit grouping key" and "Order by a key's expression beside an aggregate" do, took Oracle past
+  `PGA_AGGREGATE_LIMIT` to parse (ORA-04036), every time, as a sort term did (#774). `casingStored`, true where left out,
+  says the session may call them; `storeStatements`' probe of it calls each (below). A store whose user may not make a
+  function has none, and a library compiles with `casingStored` false there, which writes the casing out as before: such
+  a statement may meet ORA-04036 there still. A statement that calls them says `"casing": true` in its
+  `storedFunctions`. A fragment takes the same flag, and says the same ([Fragments](#fragments)). And the schema plan's
+  sample of the keys a refill would make lowers each by `<graph>_lower_short` where the plan is asked with
+  `casingStored` (true where left out), else written out as before: it reads each key four times, so a key of three
+  properties wrote some 15 KB of the lowering, about 1.3 KB with the calls (`OracleSchema(ddl, casingStored)`, `schemaPlan`'s `casingStored`, below).
+- **The lowercased copies, by the same lowering.** A `@CaseInsensitive` property's copy (`__drivine.lower.<property>`)
+  is compared with `toLower($p)` by a lookup, so it is written by the same SQL, from one source on each store:
+  `PostgresCasing.lower` and `OracleCasing.lower` (#953). Compiled `toLower()` writes it where it is read on Postgres. The
+  store keeps it as a function, `<graph>_lower(text)`, made with its functions (Postgres's `drivine:23`, an Oracle function
+  versioned by its body, which compiled `toLower()` calls with `casingStored`), and every copy is written through that: Postgres's `<graph>_lowered`, which a save and a bulk import write
+  copies by; each library's Oracle write block; each library's fill of the copies on both stores, which writes
+  `<graph>_lower(<property>)` and compares the copy a node holds with that; and a uniqueness constraint's sample of the
+  keys a refill would make (on Oracle by `<graph>_lower_short`, the same lowering over the `VARCHAR2` a key is grouped
+  as, null past 2,666 bytes as written out, or written out with `casingStored` false). On Oracle a library writes neither by hand: its fill writes and compares each copy by
+  `OracleDdl.lowered(value, casingStored)` and its write block sets the copy by `OracleDdl.loweredInto(target, value,
+  casingStored)` (through the JSON entry, `storeStatements`' `lowering`, below), with `casingStored` as its probe finds it,
+  so a store whose session may not call `<graph>_lower` lowers its copies by the same SQL written out, and a lookup
+  compiled with `casingStored` false lowers its value so too. A copy written by the store's own `lower`, before #953, differs from it on `İ`, a final sigma
+  and the later letters, and a lookup would miss its node: those copies' records hold no lowering, so the next `ensure`
+  fills them in again (#960), and until then a lookup lowers the property itself. `LowerCopies.LOWERING`, the version a
+  record holds, is the digest of the SQL of both stores too, so a change to either fills the copies in again.
+  An ensure makes `<graph>_lower` before anything calls it (on Postgres in the one block that replaces `<graph>_lowered`),
+  so on a store not yet ensured to it a write that calls it fails, naming it, and writes no copy. An earlier version
+  doesn't refuse a store a later one made: while both run, as in a rolling deploy, its Oracle write block lowers by
+  `LOWER`, and its Postgres ensure makes the store `drivine:22` again, `<graph>_lowered` lowering by `lower` for every
+  process until a later version ensures again, and the copies it writes so are under a record already current. On
+  Postgres the later version heals them: its `ensuring` (on a provider's first connection, or the plan's `prepare`)
+  finds the store at another layout and runs the `ddl`, whose last statement but the mark takes the lowering off every
+  record of the copies (`PostgresDdl.staleLowerCopies`), so its next `ensure` fills each in again, and until then its
+  lookups lower the property themselves. Neither Oracle nor SQLite keeps a mark an earlier version moves back: there
+  the copies an earlier version writes are under a record already current, which no `ensure` fills in again, and a
+  lookup misses their nodes. Once no earlier version runs, `recreate()` each item over the copies, or
+  `SchemaManager.recreateAll`, which fills every copy in again, recorded or not.
+
 ### A chain of WITHs
 
 Each store merges a `WITH`'s query into the query that reads it, and writes each of its values out again wherever that
@@ -842,12 +938,13 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     file opens it: the library runs them after the store is made or found where `indexesMade` is fewer, and carries on
     where SQLite refuses the write (`SQLITE_READONLY`, `SQLITE_BUSY`, `SQLITE_LOCKED`);
   - on Oracle, `functions` and `versions` (each function's `-- drivine:<hash>`), and `storedFunctions`, `{"probes": {…}, "functions": {…}, "noFunction": […]}`:
-    in `probes`, by each compiler flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`, `failStored`), the statement
+    in `probes`, by each compiler flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`, `failStored`, `casingStored`), the statement
     that finds whether the session may call the functions the flag names (`nullsEqualStored`'s calls `<graph>_nulls_equal`
     and `<graph>_text_float`, which `toFloat()` reads a text by on the same flag, drivine4j#696; `temporalArithmeticStored`'s calls the function of
     temporal arithmetic and `<graph>_list_text`, which `toString()` of a list of open kind calls on the same flag, #346, and
     `<graph>_key_text`, which a map's text writes each key by on that flag, and `<graph>_list_text` in turn, #966;
-    `failStored`'s calls `<graph>_fail(NULL)`, which gives null, #400); in `functions`, by the same flag's name, each function it gates by its name and the
+    `failStored`'s calls `<graph>_fail(NULL)`, which gives null, #400; `casingStored`'s calls `<graph>_lower`,
+    `<graph>_lower_short`, `<graph>_upper` and `<graph>_upper_short`, #919); in `functions`, by the same flag's name, each function it gates by its name and the
     statement that calls that one alone, so a library whose flag's probe fails names the function the session may not call; and in `noFunction`, the Oracle error numbers that
     mean it may not (904, 942, 1031, 6575).
     A library compiles with every flag it may call (drivine4j#808, #811), and `failStored` only where it opts in; and `session`, the statements a library runs once
@@ -893,9 +990,20 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     the `constraint` that keeps one, after `prepare`.
 
   With `stampParameters`, `restamp: true` or `markerParameters`, the answer is `{"parameters": {…}}`, what the stamp's
-  `assignIfAbsent`, its `restampLayout` or the marker's `merge` binds; a request gives one of the three at most.
+  `assignIfAbsent`, its `restampLayout` or the marker's `merge` binds. On Oracle, with `lowering: {"value": "<SQL>",
+  "casingStored": …}`, the answer is `{"lowering": "<SQL>"}`: the CLOB `value` lowered as compiled `toLower()` lowers it, a
+  call of `<graph>_lower` where `casingStored`, else `OracleCasing.lower` written out; and with `"into": "<variable>"` too,
+  the PL/SQL statement that sets that CLOB variable to it, `v := <graph>_lower(value);` or `SELECT … INTO v FROM DUAL;`,
+  whose `value` is a CLOB variable (not a column, other SQL or a `JSON_OBJECT_T`'s `get_clob`), #919. A library's Oracle fill of the lowercased
+  copies writes and compares each copy by the first, and its write block sets each copy by the second, with
+  `casingStored` as `storedFunctions`' probe of it finds it. A request gives one of the four at most.
   `store.yaml` and `marker.yaml` pin every statement.
-- **`schemaPlan`** names a store, as `storeStatements` does, and one of:
+- **`schemaPlan`** names a store, as `storeStatements` does, on Oracle `casingStored` beside it (true where left out),
+  given with each `start` and `resume` as the library's probe of it finds it (`storeStatements`' `storedFunctions`), and
+  one of the following. With it, a refill's sample (`store.yaml`'s `refilled` sample) lowers each key by
+  `<graph>_lower_short`; false, it writes the lowering out, as `store.yaml`'s sample with `casingStored: false` pins it
+  (#919). The state holds no flag: a resume given another than the round that sampled is refused, as a state that does
+  not match its request, so a plan never samples by one lowering and goes on by the other. In Kotlin, `StoreSchema.of(ddl, casingStored)` or `OracleSchema(ddl, casingStored)`. The rest:
   - `validate`, a request: `{"refusal": …}`, null where nothing conflicts;
   - `start`, a request, and `now`, the host's clock in milliseconds, or `resume`, the state the last answer gave, with
     `outcomes`, what each of its actions did, and `now`: `{"run": [<action>, …], "state": <state>}`, the actions to run in
@@ -970,6 +1078,18 @@ A library's object manager writes its own SQL, and asks for the parts of it that
 - `EXISTS { pattern [WHERE …] }` of one pattern that starts at a node bound already (the library's row, or one an enclosing pattern or quantifier binds), written bare, through nodes and relationships, a variable length among them unnamed, with properties of these forms; or `EXISTS { MATCH pattern [WHERE …] }`; no other subquery.
 
 Anything else is refused by name: `The fragment API doesn't take <form>: …`. What a library writes around its fragments (a seek's chain of terms, a group, an aggregate, a view's projection, a collection's sort) stays its own SQL, with fragments within it.
+
+**The graph's flags** hold for a fragment as for a statement: on Oracle, `nullsEqualStored`, `eraStored`,
+`temporalArithmeticStored`, `failStored` and `casingStored`, given in the request's `graph` (true where left out but
+`failStored`), or in Kotlin on the `OracleCypherCompiler` a library keeps (its constructor's, and the `failStored` and
+`casingStored` it sets). The answer's `storedFunctions` says which of the store's functions the terms call, `"casing": true`
+among them where `toLower()` or `toUpper()` calls the functions of casing, and the compiler's own `callsStored…` say the
+same of the last statement or fragment it compiled, each set back as the next begins. A library whose session may not
+call one compiles the fragment again with that flag false, as it compiles a statement, rather than refuse it (with
+`eraStored` false, a fragment whose temporal key needs a function a statement declares is refused still, above). With
+`casingStored` false, `toLower()` and `toUpper()` write the casing out: every case and form of `fragments.yaml` gives on
+Oracle the terms it pinned before the functions, which `FragmentsTest` holds to the digests pinned then (#919).
+`fragments.yaml` pins the terms compiled with every flag left out.
 
 The spec's `fragments.yaml` pins each case's terms on each store and the rows Neo4j gives for it, and its `table` puts each condition form in each place a library puts one (alone, under `NOT`, beside `OR`, `AND`-ed) and each value form in an order both ways, with the rows Neo4j gives and each store's terms' digests: the module's `FragmentsTest` holds every target to the terms, and each library's runner its store to the rows.
 
@@ -1459,9 +1579,10 @@ searches words its later one read, which differ where the later release reads a 
 once what an `ensure` that builds the index pays; so does the first search of an index made anew, whose record a create
 leaves without the version, so as not to change the form the store records it in. A connection that can't write
 searches without the index until a search that can has run: run one after upgrading and before serving, as after a bulk load. Where the lower cases, the cased characters or the break classes move,
-so does `LowerCopies.LOWERING`, the digest of them `drivine_lower`'s version is (`LoweringVersionTest` fails until it is
-set, with `host.yaml`'s `drivine_lower` `version` and the SQLite rows of `plans.yaml`'s `readLowerCopies` that hold it):
-SQLite's lowercased copies recorded with the old one are filled in again at the next `ensure` (#960), with no drop.
+or the SQL Postgres and Oracle lower by (`PostgresCasing`, `OracleCasing`), so does `LowerCopies.LOWERING`, the digest of
+them the module's lowering's version is (`LoweringVersionTest` fails until it is set, with `host.yaml`'s `drivine_lower`
+`version` and the rows of `plans.yaml`'s `readLowerCopies` that hold it): each SQL store's lowercased copies recorded with
+the old one are filled in again at the next `ensure` (#960, #953), with no drop.
 
 ### Dependency verification
 

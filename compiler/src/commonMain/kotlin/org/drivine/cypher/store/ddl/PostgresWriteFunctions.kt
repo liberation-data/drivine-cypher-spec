@@ -1,6 +1,7 @@
 package org.drivine.cypher.store.ddl
 
 import org.drivine.DrivineInternalApi
+import org.drivine.cypher.sql.PostgresCasing
 import org.drivine.cypher.store.LowerCopies
 
 /**
@@ -24,8 +25,9 @@ import org.drivine.cypher.store.LowerCopies
  *   not planned again for each node. Its name holds the store's version, as the other prepared queries' do.
  *   So each step that finds a node, `node`, `ref` and `patch`, carries `id`: one without it is refused.
  * - `<graph>_owns(bag, key)` says whether a property bag owns a stored key.
+ * - `<graph>_lower(text)` lowers a text as compiled `toLower()` does, Java's `Locale.ROOT` lowering ([PostgresCasing]).
  * - `<graph>_lowered(props, keys)` gives the properties with the lowercased copy of each of `keys`, each
- *   named as the properties hold it, the copy under the user's name: see [LowerCopies].
+ *   named as the properties hold it, the copy under the user's name, lowered by `<graph>_lower`: see [LowerCopies].
  * - `<graph>_write(plan, shapes, mark, returns, patched_if)` carries out the plan. `shapes` are the
  *   shapes its steps name by number, each `{labels, key}`; `mark` is the stamp new relationship tokens
  *   are taken from; `returns` is what to give back (`STAMPS`, `EACH_STAMP` or `COUNT`); `patched_if`,
@@ -54,6 +56,14 @@ class PostgresWriteFunctions internal constructor(private val graph: PostgresDdl
      */
     val lowered = "${graph.name}_lowered"
 
+    /**
+     * The function a text is lowered by as compiled `toLower()` lowers it, `<graph>_lower(text)`: [PostgresCasing.lower] over
+     * its argument, the one source of the lowering. [lowered] writes each copy by it, and each library's fill of the copies
+     * calls it, both where the copy is written and where it is compared with what it should be, so a copy is lowered as a
+     * lookup's `copy = toLower($p)` lowers its value (liberation-data/drivine-cypher-spec#953).
+     */
+    val lower = "${graph.name}_lower"
+
     /** The function that carries out a plan. */
     val write = "${graph.name}_write"
 
@@ -61,7 +71,7 @@ class PostgresWriteFunctions internal constructor(private val graph: PostgresDdl
      * The statements that make the functions, each safe to run again. The find an earlier version made, which took the id
      * as text, is dropped first: one that takes it as JSON is another function to Postgres, and would stand beside it.
      */
-    val ddl: List<String> get() = listOf("DROP FUNCTION IF EXISTS $find(jsonb, text, text)", finding(), owning(), lowering(), writing())
+    val ddl: List<String> get() = listOf("DROP FUNCTION IF EXISTS $find(jsonb, text, text)", finding(), owning(), lowerFunction(), lowering(), writing())
 
     private fun finding(): String = """
 CREATE OR REPLACE FUNCTION $find(p_labels jsonb, p_key text, p_id jsonb) RETURNS $nodes AS ${'$'}fn${'$'}
@@ -122,9 +132,18 @@ ${'$'}fn${'$'} LANGUAGE plpgsql IMMUTABLE
 """.trim()
 
     /**
+     * `<graph>_lower(p_text)`: [PostgresCasing.lower] of the text, null of null. SQL, immutable and parallel safe, as each
+     * function it calls is, so an index's expression or a parallel scan may call it; the text replaced is bound in a
+     * subquery of its own, as compiled `toLower()` binds it.
+     */
+    private fun lowerFunction(): String =
+        "CREATE OR REPLACE FUNCTION $lower(p_text text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS ${'$'}fn${'$'}\n" +
+            "SELECT ${PostgresCasing.lower("p_text")}\n${'$'}fn${'$'}"
+
+    /**
      * `<graph>_lowered(props, keys)`: [props] with the lowercased copy of each property [keys] names,
-     * and without the copy of one that has no value. Postgres lowercases it, as it lowercases what a
-     * lookup compares the copy with. See [LowerCopies].
+     * and without the copy of one that has no value. Lowered by [lower], as compiled `toLower()` lowers
+     * what a lookup compares the copy with (liberation-data/drivine-cypher-spec#953). See [LowerCopies].
      *
      * Each of [keys] names a property as [props] holds it ([org.drivine.cypher.store.ValueLayout.escape]),
      * `$$mail` for the user's `$mail`, and the copy is named for the user's name, `__drivine.lower.$mail`,
@@ -144,7 +163,7 @@ BEGIN
         IF v_props ->> v_key IS NULL THEN
             v_props := v_props - v_copy;
         ELSE
-            v_props := v_props || jsonb_build_object(v_copy, lower(v_props ->> v_key));
+            v_props := v_props || jsonb_build_object(v_copy, $lower(v_props ->> v_key));
         END IF;
     END LOOP;
     RETURN v_props;

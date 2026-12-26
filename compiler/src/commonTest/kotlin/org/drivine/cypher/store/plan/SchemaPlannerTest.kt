@@ -428,35 +428,44 @@ class SchemaPlannerTest {
     }
 
     @Test
-    fun onSqliteCopiesRecordedByAnotherLoweringOrNoneAreFilledInAgain() {
-        // SQLite's copies are drivine_lower's: a record counts only where it holds the module's lowering (#960). One of an
-        // older JDK's tables, one recorded before the record held any (its details {}, read as null), and one of the
-        // record's old two columns are each filled in again; the current one is not.
+    fun onSqlStoresCopiesRecordedByAnotherLoweringOrNoneAreFilledInAgain() {
+        // A SQL store's copies are the module's lowering's, drivine_lower on SQLite and the store's <graph>_lower on Postgres
+        // and Oracle (#953): a record counts only where it holds the module's lowering (#960). One of an older JDK's tables or
+        // an earlier SQL, one recorded before the record held any (its details {}, read as null, as every Postgres and Oracle
+        // record the database's lower() wrote), and one of the record's old two columns are each filled in again; the
+        // current one is not.
         val stale = "0123456789abcdef"
-        assertTrue(SqliteDdl("drivine").copiesLoweredByModule)
-        assertEquals(
-            listOf(PlanAction.FillLowerCopies("Person", listOf("email"))),
-            fillsRecordedAs(SqliteSchema(sqlite), "sqlite", listOf(listOf("Person", "email", stale), listOf("Person", "name", LowerCopies.LOWERING))),
-        )
-        assertEquals(
-            listOf(PlanAction.FillLowerCopies("Person", listOf("name"))),
-            fillsRecordedAs(SqliteSchema(sqlite), "sqlite", listOf(listOf("Person", "email", LowerCopies.LOWERING), listOf("Person", "name", null))),
-        )
-        assertEquals(
-            listOf(PlanAction.FillLowerCopies("Person", listOf("email", "name"))),
-            fillsRecordedAs(SqliteSchema(sqlite), "sqlite", listOf(listOf("Person", "email"), listOf("Person", "name"))),
-        )
-        assertEquals(
-            emptyList(),
-            fillsRecordedAs(SqliteSchema(sqlite), "sqlite", listOf(listOf("Person", "email", LowerCopies.LOWERING), listOf("Person", "name", LowerCopies.LOWERING))),
-        )
+        val stores = listOf(SqliteSchema(sqlite) to "sqlite", PostgresSchema(PostgresDdl("drivine")) to "postgres", OracleSchema(OracleDdl("drivine")) to "oracle")
+        for ((schema, id) in stores) {
+            assertTrue(schema.ddl.copiesLoweredByModule, id)
+            assertEquals(
+                listOf(PlanAction.FillLowerCopies("Person", listOf("email"))),
+                fillsRecordedAs(schema, id, listOf(listOf("Person", "email", stale), listOf("Person", "name", LowerCopies.LOWERING))),
+                id,
+            )
+            assertEquals(
+                listOf(PlanAction.FillLowerCopies("Person", listOf("name"))),
+                fillsRecordedAs(schema, id, listOf(listOf("Person", "email", LowerCopies.LOWERING), listOf("Person", "name", null))),
+                id,
+            )
+            assertEquals(
+                listOf(PlanAction.FillLowerCopies("Person", listOf("email", "name"))),
+                fillsRecordedAs(schema, id, listOf(listOf("Person", "email"), listOf("Person", "name"))),
+                id,
+            )
+            assertEquals(
+                emptyList(),
+                fillsRecordedAs(schema, id, listOf(listOf("Person", "email", LowerCopies.LOWERING), listOf("Person", "name", LowerCopies.LOWERING))),
+                id,
+            )
+        }
     }
 
     @Test
     fun onStoresThatLowerTheirOwnCopiesARecordCountsWithoutALowering() {
-        // Postgres and Oracle lower in the database, and the graph engines by toLower(): their records hold no lowering, as
-        // two columns or with a null third, and one recorded is not filled in again, whatever a third column says.
-        val stores = listOf(PostgresSchema(PostgresDdl("drivine")) to "postgres", OracleSchema(OracleDdl("drivine")) to "oracle", Neo4jSchema() to "neo4j")
+        // The graph engines lower their copies by toLower(): their records hold no lowering, as two columns or with a null
+        // third, and one recorded is not filled in again, whatever a third column says.
+        val stores = listOf(Neo4jSchema() to "neo4j")
         for ((schema, id) in stores) {
             assertFalse(schema.ddl.copiesLoweredByModule, id)
             assertEquals(emptyList(), fillsRecordedAs(schema, id, listOf(listOf("Person", "email"), listOf("Person", "name"))), id)
@@ -471,9 +480,10 @@ class SchemaPlannerTest {
 
     @Test
     fun aSqlStoreThatMovesToTheModulesLoweringFillsInWhatItRecordedWithoutAStamp() {
-        // Postgres and Oracle record their copies with no stamp while they lower them in the database (#960). Once their
-        // copies move to drivine_lower (#953 flips copiesLoweredByModule), those records, two columns or a null lowering,
-        // read as stale and are filled in again; had they been stamped before, they would read as current, never healed.
+        // Postgres and Oracle recorded their copies with no stamp while they lowered them in the database (#960). Now their
+        // copies are the module's lowering (#953 flips copiesLoweredByModule), those records, two columns or a null
+        // lowering, read as stale and are filled in again; had they been stamped before, they would read as current, never healed.
+        assertTrue(PostgresDdl("drivine").copiesLoweredByModule && OracleDdl("drivine").copiesLoweredByModule)
         for (rows in listOf(listOf(listOf("Person", "email")), listOf(listOf("Person", "email", null)))) {
             assertEquals(setOf("email"), recordedCopies(rows, "Person", stamped = false), "$rows, lowered by the store")
             assertEquals(emptySet(), recordedCopies(rows, "Person", stamped = true), "$rows, lowered by the module")

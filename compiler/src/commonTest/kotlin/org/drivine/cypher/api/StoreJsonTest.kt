@@ -92,6 +92,7 @@ class StoreJsonTest {
                 "temporalArithmeticStored" to "SELECT JSON_SERIALIZE(g_temporal_arith('+', JSON('{\"\$t\":\"date\",\"v\":\"2024-01-01\"}'), JSON('{\"\$t\":\"duration\",\"v\":\"P1D\"}'))), " +
                     "g_key_text('a'), g_list_text(JSON('[1]')) FROM DUAL",
                 "failStored" to "SELECT g_fail(NULL) FROM DUAL",
+                "casingStored" to "SELECT LENGTH(g_lower(TO_CLOB('A'))), g_lower_short('A'), LENGTH(g_upper(TO_CLOB('a'))), g_upper_short('a') FROM DUAL",
             ),
             (got["probes"] as ObjectNode).properties().associate { (k, v) -> k to v.textValue()!! },
             "on $target",
@@ -266,7 +267,7 @@ class StoreJsonTest {
             "{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\", \"stampParameters\": {\"storeId\": \"s\"}}}" to "stampParameters gives assignedAt as text",
             "{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\", \"stampParameters\": 1}}" to "stampParameters gives storeId as text",
             "{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\", \"restamp\": false}}" to "restamp is true",
-            "{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\", \"restamp\": true, \"markerParameters\": {}}}" to "A storeStatements request gives one of stampParameters, restamp and markerParameters",
+            "{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\", \"restamp\": true, \"markerParameters\": {}}}" to "A storeStatements request gives one of stampParameters, restamp, markerParameters and lowering",
             "{\"storeStatements\": {\"store\": \"sqlite\", \"graph\": \"g\", \"markerParameters\": 1}}" to "markerParameters gives {",
             "{\"storeStatements\": {\"store\": \"sqlite\", \"graph\": \"g\", \"markerParameters\": {\"items\": \"\", \"appliedAt\": 1}}}" to "markerParameters gives scope as text",
             "{\"storeStatements\": {\"store\": \"sqlite\", \"graph\": \"g\", \"markerParameters\": {\"scope\": \"s\", \"version\": 1, \"items\": \"\", \"appliedAt\": 1}}}" to "markerParameters gives version as text or null",

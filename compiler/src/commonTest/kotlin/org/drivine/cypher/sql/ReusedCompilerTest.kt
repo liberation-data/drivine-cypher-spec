@@ -36,6 +36,10 @@ class ReusedCompilerTest {
             ("MATCH (n:K) WHERE n.i > 1 RETURN n.i" to emptyMap<String, Any?>()) to ("MATCH (n:K) RETURN n.i" to emptyMap()),
             ("MATCH (n:K) RETURN n.l = [1]" to emptyMap<String, Any?>()) to ("MATCH (n:K) RETURN n.i" to emptyMap()),
             ("CREATE (n:K {x: \$p})" to mapOf<String, Any?>("p" to 2.0)) to ("CREATE (n:K {x: \$p})" to mapOf("p" to mapOf("\$numberLong" to "5"))),
+            // A truncation the first knew of a year from 1600 on, by the SQL of the names it bound: the second, a truncation of
+            // another year bound to the same names, was read so too, and left out its test of a year Oracle holds none of.
+            ("MATCH (n:CyTemporal) RETURN toString(date.truncate('month', n.d, {day: n.d30}))" to emptyMap<String, Any?>()) to
+                ("MATCH (n:CyTemporal) RETURN toString(date.truncate('month', n.d, {year: 2023, day: n.d29}))" to emptyMap()),
         )
         for ((before, after) in pairs) {
             val reused = OracleCypherCompiler("g")
@@ -92,6 +96,24 @@ class ReusedCompilerTest {
     }
 
     @Test
+    fun eachStoreChecksTheNamesToStringWritesAsAFreshCompilerDoesAfterAPatternIsMatched() {
+        // toString() of a node checks each label's name by the store's match of a pattern: written as for the last `=~`'s
+        // pattern, the one a statement before gave, or one before it in the same statement, rather than as for its own.
+        val named = "MATCH (n:Person) RETURN toString(n)"
+        for (store in stores) {
+            val alone = store().compile(named).sql
+            for (pattern in listOf("(?:a)b", "(?m)^a", "(a)\\\\1")) {
+                val matched = "RETURN 'ab' =~ '$pattern'"
+                val reused = store()
+                reused.compile(matched)
+                assertEquals(alone, reused.compile(named).sql, "${reused::class.simpleName}: $named after $matched")
+                val both = store().compile("MATCH (n:Person) WHERE n.name =~ '$pattern' RETURN toString(n)").sql
+                assertEquals(nameCheck(alone), nameCheck(both), "${reused::class.simpleName}: toString(n) beside =~ '$pattern'")
+            }
+        }
+    }
+
+    @Test
     fun eachStoreCompilesAFragmentAfterAWriteAndAWriteAfterAFragmentAsAFreshCompilerDoes() {
         val variables = mapOf("n" to FragmentVariable.Node("n_", listOf("K")))
         val parameters = mapOf<String, Any?>("p" to 1.5)
@@ -127,6 +149,12 @@ class ReusedCompilerTest {
                 }
             }
         }
+    }
+
+    /** How toString() checks a name in [sql], from its `':' || ` to the failure it gives, each row's name left out. */
+    private fun nameCheck(sql: String): String {
+        val at = sql.indexOf("'[A-Za-z_][A-Za-z0-9_]*'")
+        return sql.substring(sql.lastIndexOf("':' || ", at), sql.indexOf(" ELSE ('' || ", at)).replace(Regex("""\b[a-z]+\d+\b"""), "#")
     }
 
     /** The spans of [sql]'s parenthesised subqueries that end by naming the rows [alias]: `(SELECT … FROM (…) alias)`. */

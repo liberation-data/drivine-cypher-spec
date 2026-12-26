@@ -24,8 +24,10 @@ object OracleFunctionProbes {
      * read the probe alike) and
      * `temporalArithmeticStored` (which calls `<graph>_era` and the key in turn, so where they are missing it is there
      * but not valid, drivine4j#811, and the list's text, `toString()`'s, which the compiler calls on the same flag,
-     * drivine-cypher-spec#346, as it does a map's key's text, which the list's text calls in turn, #966), and `failStored` (the function a refusal as the statement runs calls, which gives null of
-     * null, drivine-cypher-spec#400). Each gives a row where the session may call them all.
+     * drivine-cypher-spec#346, as it does a map's key's text, which the list's text calls in turn, #966), `failStored` (the function a refusal as the statement runs calls, which gives null of
+     * null, drivine-cypher-spec#400), and `casingStored` (the functions compiled `toLower()` and `toUpper()` call, over a CLOB
+     * and a `VARCHAR2` each, of which `<graph>_lower` is the one each library's fill and write block lower a copy by,
+     * drivine-cypher-spec#919). Each gives a row where the session may call them all.
      */
     fun probes(graph: String): Map<String, String> =
         calls(graph).mapValues { (_, each) -> "SELECT ${each.values.joinToString(", ")} FROM DUAL" }
@@ -50,6 +52,7 @@ object OracleFunctionProbes {
         val listText = OracleCypherCompiler.listTextName(graph)
         val keyText = OracleCypherCompiler.keyTextName(graph)
         val fail = FailFunction.name(graph)
+        val casing = OracleCypherCompiler.casingNames(graph)
         return linkedMapOf(
             "nullsEqualStored" to linkedMapOf(nullsEqual to "$nullsEqual(JSON('[1]'), JSON('[1]'))", textFloat to "$textFloat('1')"),
             "eraStored" to linkedMapOf(
@@ -64,6 +67,13 @@ object OracleFunctionProbes {
                 listText to "$listText(JSON('[1]'))",
             ),
             "failStored" to linkedMapOf(fail to "$fail(NULL)"),
+            // A CLOB's length, so the probe's row holds no LOB.
+            "casingStored" to linkedMapOf(
+                casing.lower to "LENGTH(${casing.lower}(TO_CLOB('A')))",
+                casing.lowerShort to "${casing.lowerShort}('A')",
+                casing.upper to "LENGTH(${casing.upper}(TO_CLOB('a')))",
+                casing.upperShort to "${casing.upperShort}('a')",
+            ),
         )
     }
 
