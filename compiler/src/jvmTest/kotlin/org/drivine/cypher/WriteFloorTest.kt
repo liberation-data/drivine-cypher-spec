@@ -84,4 +84,21 @@ class WriteFloorTest {
         }
         assertEquals(mapOf(LayoutGate.Refusal.VERSION.word to mapOf("message" to LayoutGate.SQLITE_FLOOR_REFUSAL)), LayoutGate.refusals(ddl))
     }
+
+    @Test
+    fun `a library's save of a moment in a zone by name raises the floor on SQLite, and is refused where the store holds none`() {
+        val stockholm = ZonedDateTime.of(2020, 6, 1, 12, 0, 0, 0, ZoneId.of("Europe/Stockholm"))
+        assertEquals(LayoutGate.WRITES, org.drivine.cypher.store.StoreValues.raisesFloor(mapOf("at" to listOf(stockholm)), org.drivine.cypher.api.Store.SQLITE))
+        assertEquals(null, org.drivine.cypher.store.StoreValues.raisesFloor(stockholm.toOffsetDateTime(), org.drivine.cypher.api.Store.SQLITE))
+        for (store in listOf(org.drivine.cypher.api.Store.POSTGRES, org.drivine.cypher.api.Store.ORACLE)) {
+            assertEquals(null, org.drivine.cypher.store.StoreValues.raisesFloor(stockholm, store))
+            assertEquals("The time zone 'Europe/Stockholm' is Cypher, and is not compiled to SQL yet.", org.drivine.cypher.store.StoreValues.refusal(mapOf("at" to stockholm), store), store.id)
+        }
+        // The JSON request a library's save plan writes by.
+        val zoned = "{\"\$temporal\": \"DATE_TIME\", \"text\": \"2020-06-01T12:00+02:00[Europe/Stockholm]\"}"
+        val sqlite = org.drivine.cypher.api.CompileJson.compile("{\"write\": $zoned, \"store\": \"sqlite\"}")
+        assertTrue("\"raisesFloor\":1" in sqlite && "\"z\":\"Europe/Stockholm\"" in sqlite, sqlite)
+        assertTrue("raisesFloor" !in org.drivine.cypher.api.CompileJson.compile("{\"write\": {\"\$temporal\": \"DATE_TIME\", \"text\": \"2020-06-01T12:00+02:00\"}, \"store\": \"sqlite\"}"))
+        assertTrue("The time zone 'Europe/Stockholm'" in org.drivine.cypher.api.CompileJson.compile("{\"write\": $zoned, \"store\": \"postgres\"}"))
+    }
 }
