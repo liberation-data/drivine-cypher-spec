@@ -110,9 +110,8 @@ class UnionIdentityTest {
                     assertTrue(head.endsWith(" AS result, q.identity AS identity"), "$store: $head")
                 }
                 // An item that may be a number, `c.x`, is keyed before the identity (drivine-cypher-spec#315, #683).
-                val groupBy = unionGroupBy(compiled)
-                if ("c.x" !in cypher) assertEquals("GROUP BY u.result, u.identity", groupBy, "$store: $compiled")
-                else assertTrue(groupBy.startsWith("GROUP BY ") && groupBy.endsWith(", u.identity"), "$store: $compiled")
+                // The identity keyed as the result is, its numbers by their values (liberation-data/drivine-cypher-spec#931).
+                assertTrue(Regex("""(GROUP BY|PARTITION BY) [^\n]*u\.identity""").containsMatchIn(compiled), "$store: $compiled")
                 // What the statement gives is the result alone, as before.
                 assertTrue(Regex("""^SELECT (/\*\+ [A-Z_ ]+ \*/ )?d\.result FROM \(\n""").containsMatchIn(compiled), "$store: $compiled")
             }
@@ -131,7 +130,7 @@ class UnionIdentityTest {
     }
 
     @Test
-    fun `where a query may give a node without its identity, the UNION compares each by its value, as before`() {
+    fun `head() of collect() and coalesce() of nodes keep their identity, so a UNION compares them by it`() {
         each { store, sql ->
             listOf(
                 "MATCH (c:C) RETURN c AS n UNION MATCH (c:C) RETURN head(collect(c)) AS n",
@@ -139,12 +138,11 @@ class UnionIdentityTest {
                 "MATCH (c:C) RETURN COUNT { RETURN c AS n UNION RETURN coalesce(c, c) AS n }",
             ).forEach { cypher ->
                 val compiled = sql(cypher)
-                assertFalse("AS identity FROM" in compiled, "$store: $compiled")
+                assertTrue("AS identity FROM" in compiled, "$store: $compiled")
             }
-            // In a CALL, each query gives its value as its identity, and the CALL's value has none.
+            // In a CALL, each query's map holds the node's token in its one column (liberation-data/drivine-cypher-spec#931).
             val called = sql("MATCH (c:C) CALL (c) { RETURN {x: c} AS m UNION RETURN {x: head(collect(c))} AS m } RETURN count(DISTINCT m)")
-            assertEquals(2, Regex("""q\d+\.c1\)? AS c1_identity""").findAll(called).count(), "$store: $called")
-            assertFalse(Regex("""DISTINCT [^\n]*c1_identity""").containsMatchIn(called), "$store: $called")
+            assertFalse("_identity" in called, "$store: $called")
         }
     }
 
@@ -169,17 +167,16 @@ class UnionIdentityTest {
     }
 
     @Test
-    fun `in a CALL, a query whose map holds no node gives its value as its identity beside one whose map does`() {
+    fun `in a CALL, a query whose map holds a node gives it in the map's one column, as one whose map holds none does`() {
         val postgres = PostgresCypherCompiler("g")
         // Each query's columns, after the number Postgres gives its row where it keeps each group's first (drivine-cypher-spec#683).
         fun heads(cypher: String) = Regex("""SELECT (?:\d+ AS part, ROW_NUMBER\(\) OVER \(\) AS n, )?(q\d+\..*?) FROM \(\n""").findAll(postgres.compile(cypher).sql).map { it.groupValues[1].replace(Regex("""q\d+\."""), "q.") }.toList()
+        // A map that holds a node holds its token in its one column (liberation-data/drivine-cypher-spec#931): one column each.
         assertEquals(
-            listOf("q.c1, q.c1_identity", "q.c1, q.c1 AS c1_identity"),
+            listOf("q.c1", "q.c1"),
             heads("MATCH (c:C) CALL (c) { RETURN {x: c} AS m UNION RETURN {x: {x: 1}} AS m } RETURN count(*)"),
         )
-        // The first query's too, where it is the one without, and after the CALL the value is read by that identity.
         val first = postgres.compile("MATCH (c:C) CALL (c) { RETURN {x: 1} AS m UNION ALL RETURN {x: c} AS m } RETURN count(DISTINCT m)").sql
-        assertTrue("CAST(q" in first && ".c1 AS jsonb) AS c1_identity" in first, first)
-        assertTrue(Regex("""count\(DISTINCT NULLIF\(c\d+\.c1_identity""").containsMatchIn(first), first)
+        assertTrue("_identity" !in first, first)
     }
 }

@@ -17,6 +17,15 @@ internal class Table(private val name: String, private val alias: String) : RowS
     override fun reading(readers: List<String>): String = "$name $alias"
 }
 
+/**
+ * The nodes queued in [queue], named [queued], each joined to its row of [nodes], named [row], by `nid`: read from the queue,
+ * as SQLite's `CROSS JOIN` keeps its tables in the order written. Joined the other way, SQLite read every row of the node
+ * table to find 100 queued of 300,000 (liberation-data/drivine-cypher-spec#834). SQLite's alone.
+ */
+internal class Queued(private val queue: String, private val queued: String, private val nodes: String, private val row: String) : RowSource {
+    override fun reading(readers: List<String>): String = "$queue $queued CROSS JOIN $nodes $row ON $row.nid = $queued.nid"
+}
+
 /** A query written elsewhere, as rows named [alias]. */
 internal class Derived(private val query: String, private val alias: String) : RowSource {
     override fun reading(readers: List<String>): String = "(\n    ${query.under()}\n) $alias"

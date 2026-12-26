@@ -43,7 +43,7 @@ class CalledUnionColumnsTest {
     }
 
     @Test
-    fun `on Postgres, only that jsonb is cast, not a node's columns or a map's identity beside it`() {
+    fun `on Postgres, only that jsonb is cast, not a node's columns`() {
         val postgres = PostgresCypherCompiler("g")
         fun heads(cypher: String) = partHeads(postgres.compile(cypher).sql).map { it.replace(Regex("""q\d+\."""), "q.") }
         assertEquals(
@@ -51,7 +51,8 @@ class CalledUnionColumnsTest {
             heads("CALL { MATCH (p:Person) RETURN p AS n, [1] AS v UNION ALL MATCH (p:Person) RETURN p AS n, 1 AS v } RETURN n, v"),
         )
         assertEquals(
-            listOf("q.c1, q.c1_identity", "CAST(q.c1 AS json) AS c1, q.c1_identity"),
+            // A map that holds a node holds its token in its one column (liberation-data/drivine-cypher-spec#931): no identity beside it.
+            listOf("q.c1", "CAST(q.c1 AS json) AS c1"),
             heads("MATCH (p:Person) CALL { WITH p RETURN {n: p} AS v UNION ALL WITH p RETURN CASE WHEN true THEN {n: p} END AS v } RETURN count(DISTINCT v)"),
         )
     }
