@@ -198,7 +198,7 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
     fun lowered(value: String, casingStored: Boolean): String = OracleCypherCompiler.lowered(name, value, casingStored)
 
     /**
-     * The PL/SQL statement that sets the CLOB variable [target] to [value], a CLOB variable or other SQL, lowered as [lowered]
+     * The PL/SQL statement that sets the CLOB variable [target] to [value], a CLOB variable, lowered as [lowered]
      * lowers it ([OracleCypherCompiler.loweredInto]): each library's write block writes a `@CaseInsensitive` property's copy
      * by it, with `casingStored` as its probe finds it.
      */

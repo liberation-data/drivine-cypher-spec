@@ -4656,8 +4656,9 @@ class OracleCypherCompiler(
         /**
          * The PL/SQL statement that sets [target], a CLOB variable, to [value], a CLOB, lowered as [lowered] lowers it: with
          * [casingStored] an assignment that calls `<graph>_lower`, else a query of [OracleCasing.lower] written out, as the
-         * function's body runs it. [value] is SQL, a variable or a column, not a PL/SQL call such as a `JSON_OBJECT_T`'s
-         * `get_clob`: a library's write block reads the property into a variable first.
+         * function's body runs it. [value] is a CLOB variable, read alike by both: not a column, which neither form has a row
+         * of, nor a PL/SQL call such as a `JSON_OBJECT_T`'s `get_clob`, which the query may not call, nor SQL alone, which
+         * the assignment may not run: a library's write block reads the property into a variable first.
          */
         @DrivineInternalApi
         fun loweredInto(graph: String, target: String, value: String, casingStored: Boolean): String =

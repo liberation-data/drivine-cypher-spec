@@ -945,7 +945,7 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
   "casingStored": …}`, the answer is `{"lowering": "<SQL>"}`: the CLOB `value` lowered as compiled `toLower()` lowers it, a
   call of `<graph>_lower` where `casingStored`, else `OracleCasing.lower` written out; and with `"into": "<variable>"` too,
   the PL/SQL statement that sets that CLOB variable to it, `v := <graph>_lower(value);` or `SELECT … INTO v FROM DUAL;`,
-  whose `value` is SQL (a variable, not a `JSON_OBJECT_T`'s `get_clob`), #919. A library's Oracle fill of the lowercased
+  whose `value` is a CLOB variable (not a column, other SQL or a `JSON_OBJECT_T`'s `get_clob`), #919. A library's Oracle fill of the lowercased
   copies writes and compares each copy by the first, and its write block sets each copy by the second, with
   `casingStored` as `storedFunctions`' probe of it finds it. A request gives one of the four at most.
   `store.yaml` and `marker.yaml` pin every statement.
