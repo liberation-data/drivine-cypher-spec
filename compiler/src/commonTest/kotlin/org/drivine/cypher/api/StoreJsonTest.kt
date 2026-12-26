@@ -56,7 +56,10 @@ class StoreJsonTest {
                     assertEquals(ddl.ddl, texts(got["ddl"])); assertEquals(ddl.ensuring, text(got["ensuring"])); assertEquals(ddl.functions, texts(got["functions"]))
                     assertEquals(ddl.versions, (got["versions"] as ObjectNode).properties().associate { (k, v) -> k to v.textValue()!! })
                 }
-                is SqliteDdl -> { assertEquals(ddl.ddl, texts(got["ddl"])); assertTrue(got["ensuring"]!!.isNull) }
+                is SqliteDdl -> {
+                    assertEquals(ddl.ddl, texts(got["ddl"])); assertTrue(got["ensuring"]!!.isNull)
+                    assertEquals(ddl.raiseFloor, texts(got["raiseFloor"]))
+                }
                 else -> assertTrue(got["ddl"] == null && got["ensuring"] == null, "on $target, $store: a graph engine has no DDL of its own: $got")
             }
             val stamp = StoreStampStatements.of(ddl)
@@ -167,22 +170,30 @@ class StoreJsonTest {
     fun postgresAndOracleGiveHowASessionDeclaresItsLayoutAndTheGatesRefusalsByTheirCodes() {
         val postgres = answer("{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\"}}")["gate"]!!
         assertEquals(
-            "{\"declaration\":{\"setting\":\"drivine.layout\",\"layout\":2,\"options\":\"-c drivine.layout=2\"," +
-                "\"statement\":\"SET drivine.layout = '2'\",\"transaction\":\"SELECT set_config('drivine.layout', '2', true)\"}," +
+            "{\"declaration\":{\"setting\":\"drivine.layout\",\"layout\":2,\"options\":\"-c drivine.layout=2 -c drivine.writes=1\"," +
+                "\"statement\":\"SET drivine.layout = '2'\",\"transaction\":\"SELECT set_config('drivine.layout', '2', true)\"," +
+                "\"writesSetting\":\"drivine.writes\",\"writes\":1,\"writesStatement\":\"SET drivine.writes = '1'\",\"writesTransaction\":\"SELECT set_config('drivine.writes', '1', true)\"}," +
                 "\"refusals\":{\"version\":{\"sqlState\":\"ZD623\"},\"migrating\":{\"sqlState\":\"ZD624\"}}}",
             CypherJson.writeValueAsString(postgres),
             "on $target",
         )
         val oracle = answer("{\"storeStatements\": {\"store\": \"oracle\", \"graph\": \"g\"}}")["gate"]!!
         assertEquals(
-            "{\"declaration\":{\"setting\":\"drivine.layout\",\"layout\":2,\"statement\":\"CALL DBMS_SESSION.SET_CONTEXT('CLIENTCONTEXT', 'drivine.layout', '2')\"}," +
+            "{\"declaration\":{\"setting\":\"drivine.layout\",\"layout\":2,\"statement\":\"CALL DBMS_SESSION.SET_CONTEXT('CLIENTCONTEXT', 'drivine.layout', '2')\"," +
+                "\"writesSetting\":\"drivine.writes\",\"writes\":1,\"writesStatement\":\"CALL DBMS_SESSION.SET_CONTEXT('CLIENTCONTEXT', 'drivine.writes', '1')\"}," +
                 "\"refusals\":{\"version\":{\"errorCode\":20623,\"wrappedBy\":[4088]},\"migrating\":{\"errorCode\":20624,\"wrappedBy\":[4088]}}}",
             CypherJson.writeValueAsString(oracle),
             "on $target",
         )
         // Not yet one of the session's statements: until a gate reads it, a session that may not call DBMS_SESSION isn't refused for it.
         assertTrue(oracle["declaration"]!!["statement"]!!.textValue() !in OracleSession.STATEMENTS, "on $target")
-        for (store in listOf("sqlite", "neo4j", "memgraph", "falkordb")) {
+        // SQLite's write floor: its level is a function the host registers, and an earlier client's update is refused as SQLite prepares it (#255).
+        assertEquals(
+            "{\"declaration\":{\"writes\":1,\"function\":\"drivine_writes_1\"},\"refusals\":{\"version\":{\"message\":\"no such function: drivine_writes_\"}}}",
+            CypherJson.writeValueAsString(answer("{\"storeStatements\": {\"store\": \"sqlite\", \"graph\": \"g\"}}")["gate"]!!),
+            "on $target",
+        )
+        for (store in listOf("neo4j", "memgraph", "falkordb")) {
             assertTrue(answer("{\"storeStatements\": {\"store\": \"$store\", \"graph\": \"g\"}}")["gate"] == null, "on $target, $store has no gate")
         }
     }

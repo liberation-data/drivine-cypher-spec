@@ -107,7 +107,7 @@ object LayoutRepair {
                 values[name] = was
             }
         }
-        return Rewrite(StoreValues.text(values, store, widen = false), changes, invalid)
+        return Rewrite(StoreValues.text(values, store, widen = false), changes, invalid, StoreValues.raisesFloor(values, store))
     }
 
     private fun change(kind: Kind) = when {
@@ -129,7 +129,8 @@ object LayoutRepair {
         else -> LayoutMigration.one(it, kind, store)
     }
 
-    private fun tagValue(node: ObjectNode) = TemporalValue(ValueLayout.kindOf(node[ValueLayout.KIND]!!.textValue()!!)!!, node[ValueLayout.TEXT]!!.textValue()!!)
+    /** A tag's value: its text, and a moment's zone by name after it, which the tag holds apart (#255). */
+    private fun tagValue(node: ObjectNode) = TemporalValue(ValueLayout.kindOf(node[ValueLayout.KIND]!!.textValue()!!)!!, ValueLayout.text(node))
 
     /**
      * [node], a value of the property [name], read as layout 2 holds it: a tag its temporal value, a key of two `$` the

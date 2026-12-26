@@ -50,6 +50,8 @@ object StoreValues {
     fun text(value: Any?, store: Store, encoder: CypherEncoder? = null, widen: Boolean = true): String {
         val tree = CypherJson.valueToTree(value, encoder).let { if (widen) widened(it) else it }
         nonFiniteRefusal(store, tree)?.let { throw CompilerException(it) }
+        // A moment in a time zone by name, which only SQLite holds yet, refused elsewhere as a statement given one is (#255).
+        if (store != Store.SQLITE) zoneHeld(tree)?.let { throw CompilerException("The time zone '$it' is Cypher, and is not compiled to SQL yet.") }
         return when (store) {
             Store.POSTGRES -> postgres(tree, encoder)
             Store.SQLITE -> sqlite(tree, encoder)
@@ -58,6 +60,32 @@ object StoreValues {
                 CypherJson.writeValueAsString(oracleDoubles(tree) {}, encoder = encoder)
             }
         }
+    }
+
+    /** The time zone by name of a moment the tree [tree] holds, a tag's `z`, at any depth: null where it holds none (#255). */
+    private fun zoneHeld(tree: JsonNode): String? = when {
+        ValueLayout.isTag(tree) -> tree[ValueLayout.ZONE]?.textValue()
+        tree is ObjectNode -> tree.properties().firstNotNullOfOrNull { zoneHeld(it.value) }
+        tree is ArrayNode -> tree.firstNotNullOfOrNull { zoneHeld(it) }
+        else -> null
+    }
+
+    /**
+     * The write level the store's write floor is raised to before [value] is written to [store]: where it holds a moment in a
+     * time zone by name, on SQLite, which an earlier client would write back with its zone lost
+     * ([org.drivine.cypher.store.marker.LayoutGate.WRITES]); null otherwise. A library's save, which writes [text], runs the
+     * store's `raiseFloor` first where this isn't null, as it does before a compiled statement's `raisesFloor` (#255).
+     */
+    fun raisesFloor(value: Any?, store: Store): Int? =
+        org.drivine.cypher.store.marker.LayoutGate.WRITES.takeIf { store == Store.SQLITE && zone(value) != null }
+
+    /** The time zone by name of a moment [value] holds, at any depth of its lists and maps, as a parameter or a save gives it: null where it holds none (#255). */
+    internal fun zone(value: Any?): String? = when (value) {
+        null -> null
+        is Map<*, *> -> value.values.firstNotNullOfOrNull(::zone)
+        is List<*> -> value.firstNotNullOfOrNull(::zone)
+        is Array<*> -> value.firstNotNullOfOrNull(::zone)
+        else -> runCatching { CypherJson.temporalTag(value) }.getOrNull()?.let { it[ValueLayout.ZONE]?.textValue() }
     }
 
     /**

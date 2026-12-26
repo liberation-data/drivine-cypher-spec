@@ -91,6 +91,31 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         lockSeed,
     ).map { it.trimIndent() }
 
+    /** The store's write floor, one row: the write level a client writes at to write to it ([raiseFloor]). */
+    val floor: String = "${name}_floor"
+
+    /**
+     * What raises the store's write floor to [org.drivine.cypher.store.marker.LayoutGate.WRITES], before a statement that may
+     * write a moment in a time zone by name, which an earlier client would write back with its zone lost (#255): the floor's
+     * table and row, and a trigger on each update of the node and the relationship tables that calls
+     * [org.drivine.cypher.store.SqliteFunctions.WRITES_FUNCTION], which an earlier client hasn't, so its updates fail as SQLite
+     * prepares them ("no such function"), an insert that updates on a conflict among them (the schema marker's `merge`), and its reads, inserts and deletes, which lose no zone, go on. Each is safe to run again; a library runs them once for each
+     * store in each process, remembered as raised only once the transaction they ran in commits, as one rolled back leaves no
+     * floor. Made only as a store first may hold such a moment, so a store that never does is as it was, its
+     * `made` and its read-only opens too.
+     */
+    val raiseFloor: List<String> get() = listOf(
+        "CREATE TABLE IF NOT EXISTS $floor (writes INTEGER NOT NULL)",
+        "INSERT INTO $floor (writes) SELECT ${org.drivine.cypher.store.marker.LayoutGate.WRITES} WHERE NOT EXISTS (SELECT 1 FROM $floor)",
+        "UPDATE $floor SET writes = ${org.drivine.cypher.store.marker.LayoutGate.WRITES} WHERE writes < ${org.drivine.cypher.store.marker.LayoutGate.WRITES}",
+    ) + listOf(nodes to "n", edges to "e").map { (table, t) ->
+        // On an update alone: what loses a moment's zone is an earlier client writing the moment back, which updates it. Its
+        // inserts and deletes lose none, and SQLite refuses a statement whose trigger calls a function it hasn't as it prepares
+        // it, whatever rows it changes, so a trigger on an insert would refuse drivine4j's no-op stamp of the store too
+        // (`assignIfAbsent`, run as it opens one), and with it every read.
+        "CREATE TRIGGER IF NOT EXISTS ${floor}_${t}u BEFORE UPDATE ON $table BEGIN SELECT ${org.drivine.cypher.store.SqliteFunctions.WRITES_FUNCTION}(); END"
+    }
+
     override val lockTable: String get() = "CREATE TABLE IF NOT EXISTS $lock (name TEXT PRIMARY KEY)"
 
     override val lockSeed: String get() = "INSERT OR IGNORE INTO $lock (name) VALUES ('$lockRow')"

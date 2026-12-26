@@ -29,7 +29,9 @@ class VectorAmongTypedIdsTest {
                 val sql = (VectorSearch.plan(search, GraphOptions("g"), request(neighbours, searchK, dimensions, idProperty)) as VectorPlan).sql!!
                 val key = org.drivine.cypher.store.ValueLayout.escape(idProperty)
                 val what = "${search.id} $idProperty $neighbours $searchK:\n$sql"
-                assertTrue("${IdSql.keyText(store, "c", key)} AS id" in sql, what)
+                // On SQLite a datetime id in a zone by name is read with its zone (#255).
+                val id = if (store == Store.SQLITE) IdSql.zonedKeyText("c", key) else IdSql.keyText(store, "c", key)
+                assertTrue("$id AS id" in sql, what)
                 val nodes = if (store == Store.SQLITE) "g_node" else null
                 assertTrue(IdSql.hasIdIn(store, "c", key, "\$_cy_vec1", nodes, listOf("Doc"), uncoalesced = store == Store.ORACLE) in sql, what)
                 val columns = IndexKey.column(store, "c", key)

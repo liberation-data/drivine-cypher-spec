@@ -35,7 +35,8 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  * `parameters` may be left out. With `"typed": true` (false where left out),
  * the rows' nodes and relationships are tagged with their labels and type: see [org.drivine.cypher.sql.ColumnKind].
  *
- * The answer is [Compiled] (`sql`, `parameters`, `setup`, `warnings`, `nonFinite`, and on Oracle `storedFunctions`:
+ * The answer is [Compiled] (`sql`, `parameters`, `setup`, `warnings`, `nonFinite`, `raisesFloor` where the statement raises
+ * the store's write floor (#255), and on Oracle `storedFunctions`:
  * `{"nullsEqual": …, "era": …, "temporalArithmetic": …}`, with `"fail": true` after them where the statement calls the store's
  * function of failure (`failStored`), and with `typed` `columns`: `[{"name": "p", "kind": "node"}, …]`), `{"refusal": "<message>"}` where the compiler refuses the statement, or
  * `{"error": "<message>"}` where the request is no request.
@@ -138,6 +139,8 @@ object CompileJson {
                 append(",\"setup\":"); TypedJson.write(result.setup, this)
                 append(",\"warnings\":"); TypedJson.write(result.warnings, this)
                 append(",\"nonFinite\":").append(result.nonFinite)
+                // Only where it raises one, so an answer of any other statement is byte for byte as before (#255).
+                result.raisesFloor?.let { append(",\"raisesFloor\":").append(it) }
                 result.storedFunctions?.let { append(",\"storedFunctions\":{\"nullsEqual\":").append(it.nullsEqual).append(",\"era\":").append(it.era).append(",\"temporalArithmetic\":").append(it.temporalArithmetic).append(storedFail(it)).append('}') }
                 // Only where asked, so an answer to a request without it is byte for byte as before.
                 if (call.typed) {

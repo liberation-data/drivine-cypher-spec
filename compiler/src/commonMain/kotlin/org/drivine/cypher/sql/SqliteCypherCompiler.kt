@@ -235,7 +235,14 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     /** Its keys in the order SQLite's store writes an object's, by their text, so a tag worked out is the same text as one stored. */
     override fun tagObject(entries: List<Pair<String, String>>) = jsonObject(entries.sortedBy { it.first })
 
-    override fun tagText(json: String) = "($json ->> '\$.v')"
+    // The empty text written as char(), not '', which a tool that finds a regular expression's patterns in the SQL reads, beside
+    // one, as a quote within a text (SqliteRegexpPatternsTest).
+    override fun tagText(json: String) = "(($json ->> '\$.v') || COALESCE(${temporalSql.bracketed("($json ->> '\$.z')")}, char()))"
+
+    // Read too where a tag has no key `s`, which a duration hasn't: no tag with its zone apart lacks its key.
+    override fun inFlightText(json: String) = "($json ->> '\$.v')"
+
+    override fun withZone(tag: String, zone: String) = shared(tag, zone) { (t, z) -> "CASE WHEN $z IS NULL THEN $t ELSE json_set($t, '\$.z', $z) END" }
 
     override fun tagKey(json: String) = "($json ->> '\$.s')"
 
@@ -633,7 +640,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * The SQL value the JSON [x] sorts by among values of its kind: a temporal value's tag by its sort key, a duration, which has
      * none, by its text; any other as `->>` reads it.
      */
-    private fun sortValue(x: String) = "CASE WHEN ${tagKind(x)} IS NOT NULL THEN COALESCE(${tagKey(x)}, ${tagText(x)}) ELSE ($x ->> '$') END"
+    private fun sortValue(x: String) = "CASE WHEN ${tagKind(x)} IS NOT NULL THEN COALESCE(${tagKey(x)}, ${inFlightText(x)}) ELSE ($x ->> '$') END"
 
     /**
      * Where the kind comes, then the SQL value `->>` reads, which orders a number before a text, and a truth value, 1 or 0, among
@@ -645,7 +652,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * number, whose text the value is, which comes after every number.
      */
     override fun openSortKey(json: String) = shared(json) { (x) ->
-        (if (nonFinite) "CASE WHEN ${isNaN(x)} THEN '5' ELSE " else "") + "CASE json_type($x) WHEN 'object' THEN ${tagRank(x, "'1'") { "'2~$it' || COALESCE(${tagKey(x)}, ${tagText(x)})" }} WHEN 'array' THEN '2!' || ${SqliteFunctions.SORT_KEY}($x) WHEN 'text' THEN '3' " +
+        (if (nonFinite) "CASE WHEN ${isNaN(x)} THEN '5' ELSE " else "") + "CASE json_type($x) WHEN 'object' THEN ${tagRank(x, "'1'") { "'2~$it' || COALESCE(${tagKey(x)}, ${inFlightText(x)})" }} WHEN 'array' THEN '2!' || ${SqliteFunctions.SORT_KEY}($x) WHEN 'text' THEN '3' " +
             "WHEN 'true' THEN '4' WHEN 'false' THEN '4' WHEN 'integer' THEN '5' WHEN 'real' THEN '5' END" + if (nonFinite) " END" else ""
     }.let { rank -> listOf(rank, shared(json) { (x) -> "($x ->> '$')" }) }
 
@@ -693,7 +700,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         val direction = if (min) "ASC" else "DESC"
         // A tag's sort key in its kind's rank, so a value of any other kind reads no tag (see [openSortKey]).
         val order = if (key != null) "${kindOrder(value)} $direction, $key $direction" else
-            "CASE ${typeOf(value)} WHEN 'object' THEN ${tagRank(value, "'1'") { "'2~$it' || COALESCE(${tagKey(value)}, ${tagText(value)})" }} WHEN 'array' THEN '2' WHEN 'string' THEN '3' " +
+            "CASE ${typeOf(value)} WHEN 'object' THEN ${tagRank(value, "'1'") { "'2~$it' || COALESCE(${tagKey(value)}, ${inFlightText(value)})" }} WHEN 'array' THEN '2' WHEN 'string' THEN '3' " +
                 "WHEN 'boolean' THEN '4' WHEN 'number' THEN '5' END $direction, " +
                 // A list by its items, as [sortKey] orders one, not as its text, which put [3] after [10] (drivine4j#271).
                 "CASE WHEN ${typeOf(value)} = 'array' THEN ${SqliteFunctions.SORT_KEY}($value) ELSE ($value ->> '$') END $direction"

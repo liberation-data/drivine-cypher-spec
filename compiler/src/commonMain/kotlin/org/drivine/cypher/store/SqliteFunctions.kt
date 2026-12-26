@@ -93,6 +93,9 @@ object SqliteFunctions {
     const val TRUNC = "drivine_trunc"
     const val TO_CHAR = "drivine_to_char"
     const val TEMPORAL = "drivine_temporal"
+
+    /** A time zone by name: its id, its offset at an instant, and the instant of a wall clock in it ([org.drivine.cypher.host.time.HostZone]). */
+    const val ZONE = "drivine_zone"
     const val FLOAT_TEXT = "drivine_float_text"
     const val SORT_KEY = "drivine_sort_key"
     const val LIST_ORDER = "drivine_list_order"
@@ -105,6 +108,14 @@ object SqliteFunctions {
     const val FAIL = "drivine_fail"
     const val REGEXP = "regexp"
     const val HOST_VERSION_FUNCTION = "drivine_host_version"
+
+    /**
+     * The write level this module's hosts write at, [org.drivine.cypher.store.marker.LayoutGate.WRITES]: a function each
+     * registers and no older one does. A store's write floor ([org.drivine.cypher.store.ddl.SqliteDdl.raiseFloor]) calls it in a
+     * trigger on every update, so a client that doesn't register it fails the update as SQLite prepares it ("no such function"),
+     * and its reads go on (liberation-data/drivine-cypher-spec#255).
+     */
+    const val WRITES_FUNCTION = "drivine_writes_1"
 
     /**
      * The version of the host functions' contract: the forms of their arguments and results the compiler's SQL calls them
@@ -130,7 +141,9 @@ object SqliteFunctions {
      * and `drivine_temporal_arithmetic` of a duration scaled to a part of NaN, as Neo4j 2026.11.0 fails each, where 2026.10.1
      * picked the first value and made the part 0 (liberation-data/drivine-cypher-spec#899). 13 makes `drivine_upper` the
      * module's, uppering as Java's `toUpperCase(Locale.ROOT)` and Neo4j's `toUpper()` do, where each library uppered by its
-     * own language's rules (liberation-data/drivine-cypher-spec#919).
+     * own language's rules (liberation-data/drivine-cypher-spec#919). 14 adds `drivine_zone`, a time zone by name as Neo4j's
+     * JVM reads it, of the IANA database it holds, and `drivine_writes_1`, the write level a store's write floor tests for
+     * (liberation-data/drivine-cypher-spec#255).
      */
-    const val HOST_VERSION = 13
+    const val HOST_VERSION = 14
 }

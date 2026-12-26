@@ -103,7 +103,7 @@ internal object HostTemporalArithmetic {
                 SqliteCypherValues.isNaN(node) -> Side(null, null, null, "number", double = Double.NaN)
                 node is ObjectNode && node[ValueLayout.KIND]?.isTextual == true -> {
                     val word = node[ValueLayout.KIND]!!.textValue()!!
-                    Side(ValueLayout.kindOf(word), node[ValueLayout.TEXT]?.textValue(), null, word)
+                    Side(ValueLayout.kindOf(word), node[ValueLayout.TEXT]?.textValue()?.let { ValueLayout.text(node) }, null, word)
                 }
                 else -> Side(null, null, null, if (node.isTextual) "string" else if (node is ObjectNode) "map" else if (node.isBoolean) "boolean" else "list")
             }
@@ -118,6 +118,7 @@ internal object HostTemporalArithmetic {
         val kind = moment.kind!!
         val text = moment.v!!
         val (months, days, wholeSeconds, nanos) = exactParts(duration.v!!, sign)
+        if (kind == Temporal.DATE_TIME) Temporal.ZONE_REGEX.find(text)?.let { zone -> return zonedMoved(text, zone.groupValues[1], months, days, wholeSeconds, nanos) }
         // Each step writes SQLite's timestamp, which keeps microseconds: the nanoseconds past them, the moment's and the
         // duration's, are added beside it, a microsecond carried into it where they come to one, and written after its six
         // digits, as the inline SQL adds them (drivine-cypher-spec#246). A date takes the whole days of the duration's time
@@ -144,6 +145,39 @@ internal object HostTemporalArithmetic {
         val dated = kind != Temporal.LOCAL_TIME && kind != Temporal.TIME
         if (dated && (clock.year > 9999 || clock.year < -9999)) throw IllegalArgumentException("${Temporals.LONG_YEAR} ${SqliteTimestamps.write(clock)}")
         return format(SqliteTimestamps.write(clock), kind, if (kind.zoned) offset(text) else null, past)
+    }
+
+    /**
+     * The text of the moment [text] in the time zone [zone] moved by [months], [days], [seconds] and [nanos], as Neo4j moves one,
+     * as `ZonedDateTime.plus` does (#255): the months, then the days, on its wall clock, each resolved in the zone with the
+     * offset it had as the one preferred (`ZonedDateTime.ofLocal`), a wall clock the zone skips moved forward by the gap; then
+     * the seconds and nanoseconds on its instant, at the zone's offset there.
+     */
+    private fun zonedMoved(text: String, zone: String, months: Long, days: Long, seconds: Long, nanos: Long): String {
+        val rules = HostZone.rulesOf(zone)
+        var clock = HostTemporal.local(text, Temporal.DATE_TIME)
+        var offset = zoneOffset(text)
+        fun resolved(wall: LocalDateTime): LocalDateTime = HostZone.resolved(rules, wall, offset).let { (moved, now) -> offset = now; moved }
+        if (months != 0L) clock = resolved(LocalDateTime(JavaTime.plusMonths(clock.date, months), clock.time))
+        if (days != 0L) clock = resolved(LocalDateTime(JavaTime.plusDays(clock.date, days), clock.time))
+        if (seconds != 0L || nanos != 0L) {
+            val utc = JavaTime.plus(JavaTime.plus(clock, -offset.toLong(), 0), seconds, nanos)
+            offset = rules.offsetAt(HostZone.seconds(utc))
+            clock = JavaTime.plus(utc, offset.toLong(), 0)
+        }
+        if (clock.year > 9999 || clock.year < -9999) throw IllegalArgumentException("${Temporals.LONG_YEAR} ${SqliteTimestamps.write(clock)}")
+        if (offset % 60 != 0) throw Temporals.Companion.ZoneOffsetOfSeconds(zone)
+        val date = clock.date.toString()
+        val time = listOf(clock.hour, clock.minute, clock.second).joinToString(":") { it.toString().padStart(2, '0') } + Temporals.fraction(clock.nanosecond)
+        return "${date}T$time${if (offset == 0) "Z" else HostZone.offsetText(offset)}[$zone]"
+    }
+
+    /** The offset, in seconds, the zoned text [text] gives. */
+    private fun zoneOffset(text: String): Int {
+        val o = offset(text)
+        if (o == "Z") return 0
+        val sign = if (o[0] == '-') -1 else 1
+        return sign * (o.substring(1, 3).toInt() * 3600 + o.substring(4, 6).toInt() * 60)
     }
 
     /**
@@ -192,7 +226,7 @@ internal object HostTemporalArithmetic {
 
     /** The offset the zoned text [text] ends with, as `Temporals.offset` gives it. */
     private fun offset(text: String): String {
-        val written = Temporal.OFFSET_REGEX.find(text)?.value ?: "Z"
+        val written = Temporal.OFFSET_REGEX.find(Temporal.ZONE_REGEX.replace(text, ""))?.value ?: "Z"
         return written.replace(Temporal.ZERO_OFFSET, "Z").replace(Temporal.OFFSET_WITHOUT_COLON, "$1:$2")
     }
 

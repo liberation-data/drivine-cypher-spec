@@ -461,6 +461,38 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
     /** The text [text] with every match of [pattern], a SQL text, replaced by [replacement]. */
     open fun replace(text: String, pattern: String, replacement: String) = "REGEXP_REPLACE($text, $pattern, $replacement)"
 
+    /**
+     * The text of the moment in a time zone by name [moment], a SQL text, moved by the duration text [duration], later or with
+     * [sign] -1 earlier, as Neo4j moves one (#255): its months and days on its wall clock, resolved in the zone, its time on its
+     * instant. Null on a store that holds no moment in a zone by name yet.
+     */
+    open fun zonedMoved(moment: String, duration: String, sign: Int): String? = null
+
+    /**
+     * Whether the store holds a moment in a time zone by name (#255): its tag's `z`, read with its text, and a moment's text
+     * with the zone after its offset. Where it doesn't, every statement compiles as it did before zones, byte for byte.
+     */
+    open val zonesHeld: Boolean = false
+
+    /** The time zone by name [zone], a SQL text, as a moment's text writes it after its offset: `[Europe/Stockholm]` (#255). */
+    open fun bracketed(zone: String): String = "('[' || $zone || ']')"
+
+    /**
+     * The canonical text of the moment the SQL text [text] writes in a time zone by name, `…[Europe/Stockholm]`, its wall clock
+     * resolved there as a literal's is, or at the offset [hint], a SQL text, where the zone has it then (#255). Null on a store
+     * that holds no moment in a zone by name yet.
+     */
+    open fun zonedAt(text: String, hint: String? = null): String? = null
+
+    /** The canonical text of the moment [text] at the same instant in the time zone by name [zone], a SQL text (#255): null as [zonedAt]. */
+    open fun zonedIn(text: String, zone: String): String? = null
+
+    /**
+     * The duration text between the moment [from], in a zone by name, and the moment [to], counted on [from]'s wall clock in its
+     * zone, by [unit] (null for the whole, or `months`, `days` or `seconds`), as Neo4j counts it (#255): null as [zonedAt].
+     */
+    open fun zonedBetween(from: String, to: String, unit: String?): String? = null
+
     /** The zoned text [text] without the offset it ends with. */
     fun unzoned(text: String) = replace(text, "'${regex(Temporal.OFFSET)}'", "''")
 
