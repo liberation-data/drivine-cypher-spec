@@ -326,9 +326,12 @@ abstract class SqlCypherCompiler(
      * Sets back what the statements and fragments compiled before left, as each is compiled from its start, so a compiler kept
      * and given one after another compiles each as a fresh one does (drivine-cypher-spec#540): see Oracle's. Fragments a library
      * writes into one statement may name their [bound] subqueries alike, as each name is read only within the subquery it names.
+     * And the pattern of the last `=~` ([patternGiven]), which one refused left behind, and toString()'s check of a name read as
+     * its own (#977).
      */
     protected open fun started() {
         shares = 0
+        patternGiven = null
     }
 
     /**
@@ -11681,7 +11684,8 @@ abstract class SqlCypherCompiler(
                         val misread = misreadComputed(text(x))?.let { "WHEN $it THEN ${scalar(textFailure(COMPUTED_MISREAD, text(x)))} " } ?: ""
                         "CASE WHEN ${holdsBackreference(text(x))} THEN ${scalar(textFailure(COMPUTED_BACKREFERENCE, text(x)))} $construct$misread" + "ELSE $x END"
                     }
-                    Value.Bool(matchedText(a, pattern))
+                    // Its own: toString()'s check of a name matches a pattern of its own after it (#977).
+                    Value.Bool(matchedText(a, pattern)).also { patternGiven = null }
                 }
                 Operator.ENDS_WITH -> Value.Bool(searchedTexts(a, b) { texts -> shared(*texts.toTypedArray()) { (x, y) -> endsWith(x, y) } })
                 Operator.CONTAINS -> Value.Bool(searchedTexts(a, b) { (x, y) -> containsText(x, y) })

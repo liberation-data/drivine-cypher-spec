@@ -3476,7 +3476,8 @@ class OracleCypherCompiler(
      * too, #919); its parameters read as extended
      * JSON ([extended], [extendedParameters]), whose leak read a later write's same-named `{"${'$'}numberLong": …}` map as a float,
      * the wrong value; the reads it hints ([readsCompared], [readsByPlace], [keyed]) and plans for one row ([oneRow]); and
-     * what its temporal SQL knew of the values it bound ([OracleTemporalSql.started]).
+     * what its temporal SQL knew of the values it bound ([OracleTemporalSql.started]); and which of its `gk` sources are a group's
+     * keys and which a count's ([keyViews], [countViews]), whose names the next statement gives its own again (#977).
      */
     override fun started() {
         super.started()
@@ -3491,6 +3492,8 @@ class OracleCypherCompiler(
         readsByPlace = false
         keyed.clear()
         oneRow.clear()
+        keyViews.clear()
+        countViews.clear()
         temporalSql.started()
     }
 

@@ -96,6 +96,24 @@ class ReusedCompilerTest {
     }
 
     @Test
+    fun eachStoreChecksTheNamesToStringWritesAsAFreshCompilerDoesAfterAPatternIsMatched() {
+        // toString() of a node checks each label's name by the store's match of a pattern: written as for the last `=~`'s
+        // pattern, the one a statement before gave, or one before it in the same statement, rather than as for its own.
+        val named = "MATCH (n:Person) RETURN toString(n)"
+        for (store in stores) {
+            val alone = store().compile(named).sql
+            for (pattern in listOf("(?:a)b", "(?m)^a", "(a)\\\\1")) {
+                val matched = "RETURN 'ab' =~ '$pattern'"
+                val reused = store()
+                reused.compile(matched)
+                assertEquals(alone, reused.compile(named).sql, "${reused::class.simpleName}: $named after $matched")
+                val both = store().compile("MATCH (n:Person) WHERE n.name =~ '$pattern' RETURN toString(n)").sql
+                assertEquals(nameCheck(alone), nameCheck(both), "${reused::class.simpleName}: toString(n) beside =~ '$pattern'")
+            }
+        }
+    }
+
+    @Test
     fun eachStoreCompilesAFragmentAfterAWriteAndAWriteAfterAFragmentAsAFreshCompilerDoes() {
         val variables = mapOf("n" to FragmentVariable.Node("n_", listOf("K")))
         val parameters = mapOf<String, Any?>("p" to 1.5)
@@ -131,6 +149,12 @@ class ReusedCompilerTest {
                 }
             }
         }
+    }
+
+    /** How toString() checks a name in [sql], from its `':' || ` to the failure it gives, each row's name left out. */
+    private fun nameCheck(sql: String): String {
+        val at = sql.indexOf("'[A-Za-z_][A-Za-z0-9_]*'")
+        return sql.substring(sql.lastIndexOf("':' || ", at), sql.indexOf(" ELSE ('' || ", at)).replace(Regex("""\b[a-z]+\d+\b"""), "#")
     }
 
     /** The spans of [sql]'s parenthesised subqueries that end by naming the rows [alias]: `(SELECT … FROM (…) alias)`. */

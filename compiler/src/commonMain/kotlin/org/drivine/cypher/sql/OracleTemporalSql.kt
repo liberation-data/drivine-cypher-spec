@@ -227,7 +227,8 @@ class OracleTemporalSql(
      * Sets back what the last statement or fragment knew of its values, as the compiler begins the next
      * (drivine-cypher-spec#540): [worked], [readFrom1600], [pastDays] and [literals] are keyed by SQL, which reads the names
      * each binds, and the next binds its own to the same names. Kept, a truncation of a year bound to names the last read as
-     * from 1600 on was read so too, and its test of a year Oracle holds none of left out.
+     * from 1600 on was read so too, and its test of a year Oracle holds none of left out. And [unmovedReads], counted of the
+     * statement alone.
      */
     internal fun started() {
         worked.clear()
