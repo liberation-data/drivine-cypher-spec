@@ -135,20 +135,26 @@ class VectorPackerTest {
     }
 
     @Test
-    fun `a node replaced in place, with recursive triggers on or off, keeps no stale row`() = SqliteStore().use { store ->
+    fun `a node replaced in place, with recursive triggers and foreign keys on or off, keeps no stale row`() = SqliteStore().use { store ->
         made(store)
         packers(store)
-        for (recursive in listOf("OFF", "ON")) {
+        for (recursive in listOf("OFF", "ON")) for (foreignKeys in listOf("OFF", "ON")) {
+            val what = "recursive triggers $recursive, foreign keys $foreignKeys"
             store.sql("PRAGMA recursive_triggers = $recursive")
+            store.sql("PRAGMA foreign_keys = $foreignKeys")
             store.sql("INSERT INTO $nodes (labels, props) VALUES ('[\"Doc\"]', '{\"e\": [1.0, 2.0, 3.0]}')")
             val nid = store.sql("SELECT max(nid) FROM $nodes").single().single()
-            assertEquals(0, queued(store), "$recursive: packed")
+            assertEquals(0, queued(store), "$what: packed")
             store.sql("INSERT OR REPLACE INTO $nodes (nid, labels, props) VALUES ($nid, '[\"Doc\"]', '{\"e\": [3.0, 2.0, 1.0]}')")
-            assertEquals(0, queued(store), "$recursive: replaced by a vector, queued")
-            assertEquals(reference(store), rows(store), "$recursive: replaced by a vector")
+            assertEquals(0, queued(store), "$what: replaced by a vector, queued")
+            assertEquals(reference(store), rows(store), "$what: replaced by a vector")
+            // Replaced by no vector, the node's old row is gone or the node stays queued, as the catch-up alone leaves it, so a
+            // search never reads the old embedding.
             store.sql("INSERT OR REPLACE INTO $nodes (nid, labels, props) VALUES ($nid, '[\"Doc\"]', '{\"e\": \"x\"}')")
+            val waiting = store.sql("SELECT nid FROM ${SqliteSql.vectorQueue(side)}").map { it.single() }.toSet()
+            assertEquals(reference(store), rows(store).filter { it[0] !in waiting }, "$what: replaced by no vector, before the catch-up")
             catchUp(store)
-            assertEquals(reference(store), rows(store), "$recursive: replaced by no vector")
+            assertEquals(reference(store), rows(store), "$what: replaced by no vector")
         }
     }
 
@@ -234,6 +240,11 @@ class VectorPackerTest {
             written(packing, "MATCH (n:Doc {id: 'new size'}) SET n.e = [9.0, 9.0, 9.0, 9.0]")
             assertEquals(0, queued(packing), "a write at the new size is packed in its statement")
             assertEquals(reference(packing, 4), rows(packing), "the side table after it")
+            // The old size's trigger, still on the queue beside the new one's, touches nothing, whichever fires first.
+            assertEquals(2, packing.sql("SELECT count(*) FROM temp.sqlite_master WHERE type = 'trigger'").single().single()!!.toInt())
+            written(packing, "UNWIND range(1, 5) AS i CREATE (:Doc {id: 'both ' + i, e: [toFloat(i), 1.0, 2.0, 3.0]})")
+            assertEquals(0, queued(packing), "beside the stale trigger: queued")
+            assertEquals(reference(packing, 4), rows(packing), "beside the stale trigger: the side table")
         } }
     }
 
@@ -262,6 +273,14 @@ class VectorPackerTest {
             catchUp(packing, 4)
             assertEquals(0, queued(packing), "caught up")
             assertEquals(reference(packing, 4), rows(packing), "the side table is packing from scratch at the new size")
+            // Replaced in place by no vector, where no delete trigger takes its row out, the stale trigger leaves the node queued.
+            packing.sql("PRAGMA foreign_keys = OFF")
+            val nid = packing.sql("SELECT nid FROM $nodes WHERE props ->> '$.id' = 'new size'").single().single()
+            packing.sql("INSERT OR REPLACE INTO $nodes (nid, labels, props) VALUES ($nid, '[\"Doc\"]', '{\"id\": \"new size\", \"e\": \"x\"}')")
+            packing.sql("PRAGMA foreign_keys = ON")
+            assertEquals(1, queued(packing), "replaced by no vector through the stale trigger: queued")
+            catchUp(packing, 4)
+            assertEquals(reference(packing, 4), rows(packing), "the side table after the catch-up")
 
             packers(packing)
             written(packing, "CREATE (:Doc {id: 'new size again', e: [4.0, 3.0, 2.0, 1.0]})")
