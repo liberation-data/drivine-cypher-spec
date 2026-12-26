@@ -3475,7 +3475,8 @@ class OracleCypherCompiler(
      * [org.drivine.cypher.api.StoredFunctions]: kept, the last two said a statement after one that called them called them
      * too, #919); its parameters read as extended
      * JSON ([extended], [extendedParameters]), whose leak read a later write's same-named `{"${'$'}numberLong": …}` map as a float,
-     * the wrong value; and the reads it hints ([readsCompared], [readsByPlace], [keyed]) and plans for one row ([oneRow]).
+     * the wrong value; the reads it hints ([readsCompared], [readsByPlace], [keyed]) and plans for one row ([oneRow]); and
+     * what its temporal SQL knew of the values it bound ([OracleTemporalSql.started]).
      */
     override fun started() {
         super.started()
@@ -3490,6 +3491,7 @@ class OracleCypherCompiler(
         readsByPlace = false
         keyed.clear()
         oneRow.clear()
+        temporalSql.started()
     }
 
     override fun startHints(): Any? = (readsCompared to readsByPlace).also { readsCompared = false; readsByPlace = false }

@@ -957,7 +957,8 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
   given with each `start` and `resume` as the library's probe of it finds it (`storeStatements`' `storedFunctions`), and
   one of the following. With it, a refill's sample (`store.yaml`'s `refilled` sample) lowers each key by
   `<graph>_lower_short`; false, it writes the lowering out, as `store.yaml`'s sample with `casingStored: false` pins it
-  (#919). In Kotlin, `StoreSchema.of(ddl, casingStored)` or `OracleSchema(ddl, casingStored)`. The rest:
+  (#919). The state holds no flag: a resume given another than the round that sampled is refused, as a state that does
+  not match its request, so a plan never samples by one lowering and goes on by the other. In Kotlin, `StoreSchema.of(ddl, casingStored)` or `OracleSchema(ddl, casingStored)`. The rest:
   - `validate`, a request: `{"refusal": …}`, null where nothing conflicts;
   - `start`, a request, and `now`, the host's clock in milliseconds, or `resume`, the state the last answer gave, with
     `outcomes`, what each of its actions did, and `now`: `{"run": [<action>, …], "state": <state>}`, the actions to run in

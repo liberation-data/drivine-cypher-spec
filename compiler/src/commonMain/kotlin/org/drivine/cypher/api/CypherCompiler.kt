@@ -99,7 +99,8 @@ enum class Store(val id: String) {
  *   statement groups and orders by it (ORA-04036). A store an earlier version made gains them when it is next ensured, where
  *   its user may make a function: compile again with false where [Compiled.storedFunctions] says the statement calls them and
  *   the session may not, as for [nullsEqualStored]. A library lowers a `@CaseInsensitive` property's copy by the same flag:
- *   `OracleDdl.lowered` and `OracleDdl.loweredInto`.
+ *   `OracleDdl.lowered` and `OracleDdl.loweredInto`; and plans its schema by it, which samples a refill's keys so:
+ *   `StoreSchema.of(ddl, casingStored)`.
  */
 data class GraphOptions(
     val name: String,

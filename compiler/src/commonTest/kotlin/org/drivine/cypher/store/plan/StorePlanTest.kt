@@ -128,6 +128,7 @@ class StorePlanTest {
         }
         // Some of plans.yaml's Oracle runs sample a refill: each is replayed with the lowering written out too.
         assertTrue(refilledWrittenOut > 0, "no Oracle run sampled a refill")
+        assertEquals(2 * refilledWrittenOut, resumedOtherwise, "each Oracle run that sampled a refill was resumed with the other casingStored")
     }
 
     /** Plans [request] on [id] round by round, as [expected] gives the rounds, and checks the report. */
@@ -139,9 +140,10 @@ class StorePlanTest {
         var step = planner.start(request, first)
         // The same plan through the JSON entry, as TypeScript and Python run it (drivine-cypher-spec#107): each round's actions
         // and the report must be the Kotlin planner's, written as PlanJson writes them.
-        val store = "\"store\": \"$id\", \"graph\": ${CypherJson.writeValueAsString(CypherJson.valueToTree(graph))}" +
-            (if (casingStored) "" else ", \"casingStored\": false")
-        fun ask(rest: String): JsonNode = CypherJson.readTree(org.drivine.cypher.api.CompileJson.compile("{\"schemaPlan\": {$store, $rest}}"))
+        fun store(casing: Boolean) = "\"store\": \"$id\", \"graph\": ${CypherJson.writeValueAsString(CypherJson.valueToTree(graph))}" +
+            (if (casing) "" else ", \"casingStored\": false")
+        fun ask(rest: String, casing: Boolean = casingStored): JsonNode =
+            CypherJson.readTree(org.drivine.cypher.api.CompileJson.compile("{\"schemaPlan\": {${store(casing)}, $rest}}"))
         // As a host writes them, plain: a row's `$t` stays as it is, not as the layout writes a value.
         fun json(value: Any?): String = PlanJson.writePlain(value)
         var answer = ask("\"start\": ${json(PlanJson.requestTree(request))}, \"now\": $first")
@@ -155,7 +157,15 @@ class StorePlanTest {
             assertEquals(run.state.toJson(), crossed.toJson(), "$name: round $r's state as JSON")
             val now = rounds.getOrNull(r + 1)?.get("now")?.longValue() ?: done
             step = planner.resume(crossed, outcomes, now)
-            answer = ask("\"resume\": ${CypherJson.writeValueAsString(answer["state"]!!)}, \"outcomes\": ${json(outcomes.map(PlanJson::outcomeTree))}, \"now\": $now")
+            val resume = "\"resume\": ${CypherJson.writeValueAsString(answer["state"]!!)}, \"outcomes\": ${json(outcomes.map(PlanJson::outcomeTree))}, \"now\": $now"
+            // A resume asked with the other casingStored than the round that sampled a refill on Oracle is refused, as a state
+            // that doesn't match its request, rather than planned on with the other lowering (#919).
+            if (id == "oracle" && actions.any { it is PlanAction.Query && it.purpose == Purpose.SAMPLE && ("_lower_short(" in it.statement || "REGEXP_LIKE(" in it.statement) }) {
+                val other = ask(resume, !casingStored)
+                assertTrue("does not match its request" in (other["error"]?.textValue() ?: ""), "$name: round $r resumed with casingStored ${!casingStored}: $other")
+                resumedOtherwise++
+            }
+            answer = ask(resume)
         }
         val report = assertIs<PlanStep.Done>(step, "$name: done after ${rounds.size} round(s)").report
         assertEquals(json(PlanJson.report(report)), answer["done"]?.let(CypherJson::writeValueAsString), "$name: the report through the JSON entry: $answer")
@@ -173,6 +183,9 @@ class StorePlanTest {
 
     /** How many Oracle runs that sample a refill [eachPlanRunsOnEachStoreAsDrivine4jRanIt] replayed with `casingStored` false. */
     private var refilledWrittenOut = 0
+
+    /** How many Oracle rounds that sampled a refill were resumed with the other `casingStored`, and refused. */
+    private var resumedOtherwise = 0
 
     // ----- The statements, by their names in store.yaml and marker.yaml -----
 

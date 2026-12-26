@@ -36,6 +36,10 @@ class ReusedCompilerTest {
             ("MATCH (n:K) WHERE n.i > 1 RETURN n.i" to emptyMap<String, Any?>()) to ("MATCH (n:K) RETURN n.i" to emptyMap()),
             ("MATCH (n:K) RETURN n.l = [1]" to emptyMap<String, Any?>()) to ("MATCH (n:K) RETURN n.i" to emptyMap()),
             ("CREATE (n:K {x: \$p})" to mapOf<String, Any?>("p" to 2.0)) to ("CREATE (n:K {x: \$p})" to mapOf("p" to mapOf("\$numberLong" to "5"))),
+            // A truncation the first knew of a year from 1600 on, by the SQL of the names it bound: the second, a truncation of
+            // another year bound to the same names, was read so too, and left out its test of a year Oracle holds none of.
+            ("MATCH (n:CyTemporal) RETURN toString(date.truncate('month', n.d, {day: n.d30}))" to emptyMap<String, Any?>()) to
+                ("MATCH (n:CyTemporal) RETURN toString(date.truncate('month', n.d, {year: 2023, day: n.d29}))" to emptyMap()),
         )
         for ((before, after) in pairs) {
             val reused = OracleCypherCompiler("g")
