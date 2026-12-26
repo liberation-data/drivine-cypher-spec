@@ -126,7 +126,7 @@ sealed interface CompileResult
  * @param storedFunctions on Oracle, which of the graph's stored functions [sql] calls; null on the other stores.
  * @param raisesFloor the write level the store's write floor is raised to before [sql] runs, where it writes and may write a
  *   moment in a time zone by name: the library runs the store's `raiseFloor` (`storeStatements`) first, once for each store in
- *   each process; null otherwise (liberation-data/drivine-cypher-spec#255).
+ *   each process, remembered as raised only once the transaction it ran in commits; null otherwise (liberation-data/drivine-cypher-spec#255).
  * @param columns the columns of the statement's rows, each named as a graph engine names it, and of the kind the compiler
  *   knows it holds: see [ColumnKind]. None for a statement that returns nothing.
  */

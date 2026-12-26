@@ -165,7 +165,8 @@ relationships tagged and for the columns: see [Columns and typed rows](#columns-
   without them is compiled for again with `nullsEqualStored`, `eraStored` or `temporalArithmeticStored` false.
   With `typed`, it has `"columns"` too: `[{"name": "p", "kind": "node"}, …]`. On SQLite, a statement that writes and may make
   a moment in a time zone by name has `"raisesFloor": 1`: the library runs the store's `raiseFloor` (`storeStatements`)
-  before it, once for each store in each process, so an earlier Drivine is refused its updates there (#255).
+  before it, once for each store in each process, remembered as raised only once the transaction it ran in commits, so an
+  earlier Drivine is refused its updates there (#255).
 - `{"refusal": "<message>"}`: the compiler refuses the statement, with the message the spec's refusals pin.
 - `{"error": "<message>"}`: the request is no request.
 
@@ -803,7 +804,8 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     that makes them where the store's version is not the module's, and on Postgres then `<graph>_fail` where the session
     finds none, which `ddl` doesn't hold (null on SQLite; see [A refusal as a statement runs](#a-refusal-as-a-statement-runs));
   - on SQLite, `raiseFloor`, the statements that raise the store's write floor, run before a statement or a save whose
-    answer has `raisesFloor`, once for each store in each process: the floor's table, and a trigger on each update of the
+    answer has `raisesFloor`, once for each store in each process, remembered only once its transaction commits (a
+    rolled-back one leaves no floor): the floor's table, and a trigger on each update of the
     node and the relationship tables that calls `drivine_writes_1()`, which an earlier Drivine doesn't register, so its
     updates are refused and its reads, inserts and deletes go on (#255);
   - on Oracle, `functions` and `versions` (each function's `-- drivine:<hash>`), and `storedFunctions`, `{"probes": {…}, "functions": {…}, "noFunction": […]}`:
