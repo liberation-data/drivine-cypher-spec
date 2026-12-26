@@ -8,6 +8,7 @@ import org.drivine.cypher.sql.Temporals.Companion.NANOS
 import org.drivine.cypher.sql.Temporals.Companion.OFFSET_BIAS
 import org.drivine.cypher.sql.Temporals.Companion.TIME_BIAS
 import org.drivine.cypher.sql.Temporals.Companion.YEAR_BIAS
+import org.drivine.cypher.store.LowerCopies
 import org.drivine.cypher.store.PostgresSql
 import org.drivine.cypher.store.PostgresSql.hasLabel
 import org.drivine.schema.ConstraintSpec
@@ -107,7 +108,19 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         "CREATE INDEX IF NOT EXISTS $countDeltasIndex ON $countDeltas (kind, name)",
         lockTable,
         lockSeed,
-    ).map { it.trimIndent() } + writes.ddl + temporalKeyFunction() + heldFunction() + TemporalArithmeticFunction.postgres(name) + listKeyFunction() + listTextFunction() + toFloatFunction() + "COMMENT ON TABLE $nodes IS '$VERSION'" }
+    ).map { it.trimIndent() } + writes.ddl + temporalKeyFunction() + heldFunction() + TemporalArithmeticFunction.postgres(name) + listKeyFunction() + listTextFunction() + toFloatFunction() + staleLowerCopies + "COMMENT ON TABLE $nodes IS '$VERSION'" }
+
+    /**
+     * Takes the lowering off every record of the lowercased copies ([LowerCopies.KIND]), so the next ensure fills each in
+     * again, by [PostgresWriteFunctions.lower], and stamps it current (liberation-data/drivine-cypher-spec#960). Part of
+     * [ddl], it runs only where [ensuring] finds the store at another layout than [VERSION]. An earlier version, ensuring a
+     * store a later one made, makes it its own layout again, `<graph>_lowered` lowering by `lower` for every process, so the
+     * copies written then lie under records already current, which nothing else would fill in again: a later version's
+     * ensuring, on its first connection or the plan's, then finds the store at the earlier layout, and this sends every
+     * copy through the fill. On a store being made, the catalog holds no record.
+     */
+    private val staleLowerCopies: String
+        get() = "UPDATE $catalog SET details = details - '${LowerCopies.STAMP}' WHERE kind = '${LowerCopies.KIND}'"
 
     /**
      * The edge table's two indexes, over each end and the type, as [ddl] makes them: what a traversal from either end reads,
@@ -814,8 +827,10 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
          * two datetimes on the first one's wall clock, gives no days between a time of day and another value, and counts the
          * months to an earlier time of day at a month's end to the day before, as Neo4j does (#876, #894, #897); 21 gives null
          * of `inMonths` with a time of day beside a null (#903); 22 writes a map a list holds in `<graph>_list_text`'s text, where
-         * it failed by name (#899, #301); 23 makes the `_lower` function, compiled `toLower()`'s lowering, Java's `Locale.ROOT`
-         * one, which `_lowered` writes each lowercased copy by, where it wrote them by Postgres's own `lower` (#953).
+         * it failed by name (#899, #301); 23 adds, among others, the `_lower` function, compiled `toLower()`'s lowering, Java's
+         * `Locale.ROOT` one, which `_lowered` writes each lowercased copy by, where it wrote them by Postgres's own `lower`, and
+         * takes the lowering off every record of the copies where it finds the store at another layout, so the next ensure
+         * fills them in again (#953).
          */
         const val VERSION = "drivine:23"
 

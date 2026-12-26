@@ -119,5 +119,11 @@ object LowerCopies {
      * in, by the same rule, lowering the property itself (liberation-data/drivine-cypher-spec#960).
      */
     const val LOWERING = "09c087a042be55a5"
+
+    /** The kind of the catalog row that records a label's copies on a SQL store, which holds [LOWERING] under [STAMP] in `details`. */
+    const val KIND = "LOWER_COPY"
+
+    /** The key of `details`, in a [KIND] row, that holds the lowering its copies were filled in by. */
+    const val STAMP = "lowering"
     fun of(property: String): String = PREFIX + property
 }

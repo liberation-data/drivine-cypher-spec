@@ -156,6 +156,25 @@ class StoreDdlTest {
         }
     }
 
+    /**
+     * Postgres's `ddl`, which its `ensuring` runs only where the node table's mark is another layout's, takes the lowering off
+     * every record of the lowercased copies just before it sets the mark: a later version, ensuring a store an earlier one
+     * made its own again, fills in every copy the earlier one wrote by `lower` (#953, #960). Within the mark's test, so a
+     * store already at [PostgresDdl.VERSION] keeps its records; neither Oracle nor SQLite, which keep no such mark, touches them.
+     */
+    @Test
+    fun postgresTakesTheLoweringOffTheCopiesRecordsWhereItMovesTheMark() {
+        val reset = "UPDATE ${postgres.catalog} SET details = details - '${LowerCopies.STAMP}' WHERE kind = '${LowerCopies.KIND}'"
+        assertEquals(listOf(reset, "COMMENT ON TABLE ${postgres.nodes} IS '${PostgresDdl.VERSION}'"), postgres.ddl.takeLast(2))
+        val ensuring = postgres.ensuring
+        val probe = "IF obj_description(to_regclass('${postgres.nodes}'), 'pg_class') IS DISTINCT FROM '${PostgresDdl.VERSION}' THEN"
+        val inside = ensuring.lastIndexOf(probe)
+        val atMark = ensuring.indexOf("$reset;\n    COMMENT ON TABLE ${postgres.nodes} IS '${PostgresDdl.VERSION}';\n        END IF;")
+        assertTrue(inside > 0 && atMark > inside, ensuring.take(400))
+        assertEquals(1, Regex(Regex.escape(reset)).findAll(ensuring).count())
+        for (text in listOf(oracle.ensuring) + oracle.functions + sqlite.ddl) assertTrue(LowerCopies.KIND !in text, text.take(200))
+    }
+
     /** [org.drivine.cypher.store.OracleSql.clob]: a text that fits one literal is one, a longer one pieces each well within a PL/SQL literal's 32,767 bytes. */
     @Test
     fun aClobLiteralIsInPiecesAPlSqlLiteralHolds() {

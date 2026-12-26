@@ -684,9 +684,14 @@ one test of a character class.
   so on a store not yet ensured to it a write that calls it fails, naming it, and writes no copy. An earlier version
   doesn't refuse a store a later one made: while both run, as in a rolling deploy, its Oracle write block lowers by
   `LOWER`, and its Postgres ensure makes the store `drivine:22` again, `<graph>_lowered` lowering by `lower` for every
-  process until a later version ensures again; the copies it writes so are under a record already current, which no
-  `ensure` fills in again, and a lookup misses their nodes. Once no earlier version runs, `recreate()` each item over
-  the copies, or `SchemaManager.recreateAll`, which fills every copy in again, recorded or not.
+  process until a later version ensures again, and the copies it writes so are under a record already current. On
+  Postgres the later version heals them: its `ensuring` (on a provider's first connection, or the plan's `prepare`)
+  finds the store at another layout and runs the `ddl`, whose last statement but the mark takes the lowering off every
+  record of the copies (`PostgresDdl.staleLowerCopies`), so its next `ensure` fills each in again, and until then its
+  lookups lower the property themselves. Neither Oracle nor SQLite keeps a mark an earlier version moves back: there
+  the copies an earlier version writes are under a record already current, which no `ensure` fills in again, and a
+  lookup misses their nodes. Once no earlier version runs, `recreate()` each item over the copies, or
+  `SchemaManager.recreateAll`, which fills every copy in again, recorded or not.
 
 ### A chain of WITHs
 
