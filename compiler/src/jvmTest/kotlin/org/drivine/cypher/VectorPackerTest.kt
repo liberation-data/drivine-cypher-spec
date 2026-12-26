@@ -55,9 +55,10 @@ class VectorPackerTest {
     private fun written(store: SqliteStore, cypher: String) = store.run(cypher).also { assertTrue(!it.startsWith("fails"), "$cypher: $it") }
 
     @Test
-    fun `the packers the store builds are the module's, for names with a quote, a double quote, a backslash, a dollar and a dot`() = SqliteStore().use { store ->
-        val labels = listOf("Doc", "Do'c", "Do\"c", "Do\\c", "\$Doc", "Do.c", "a'b\"c\\d\$e.f")
-        val properties = listOf("e", "e'x", "e\"x", "e\\x", "\$e", "e.x", "\$a'b\"c\\d.e")
+    fun `the packers the store builds are the module's, for names with a quote, a double quote, a backslash, a dollar, a dot, a backtick, unicode, and a long one`() = SqliteStore().use { store ->
+        val long = "L".repeat(300)
+        val labels = listOf("Doc", "Do'c", "Do\"c", "Do\\c", "\$Doc", "Do.c", "a'b\"c\\d\$e.f", "Do`c", "Dök 文書 🙂", long, "\$\$")
+        val properties = listOf("e", "e'x", "e\"x", "e\\x", "\$e", "e.x", "\$a'b\"c\\d.e", "e`x", "é 埋め込み 🙂", long, "\$\$")
         val specs = labels.zip(properties).mapIndexed { i, (label, property) -> VectorIndexSpec(label, property, 2 + i) }
         specs.forEach { made(store, it) }
         val expected = specs.map { SqliteSql.vectorPacker(nodes, ddl.catalog, ddl.vectors(it.label, it.property), it.label, ValueLayout.escape(it.property), it.dimensions) }
@@ -68,7 +69,7 @@ class VectorPackerTest {
         for (index in specs) {
             val table = ddl.vectors(index.label, index.property)
             val embedding = List(index.dimensions) { (it + 1).toDouble() }.joinToString(", ", "[", "]")
-            written(store, "CREATE (:`${index.label}` {`${index.property}`: $embedding})")
+            written(store, "CREATE (:`${index.label.replace("`", "``")}` {`${index.property.replace("`", "``")}`: $embedding})")
             assertEquals(listOf(listOf("0")), store.sql(SqliteSql.vectorBehind(table)), "${index.label}.${index.property}: queued")
             assertEquals(1, store.sql("SELECT nid FROM $table").size, "${index.label}.${index.property}: packed")
         }
@@ -89,6 +90,10 @@ class VectorPackerTest {
             "a label added" to "MATCH (n:Other {id: 'o'}) SET n:Doc",
             "a label removed" to "MATCH (n:Doc {id: 'before'}) REMOVE n:Doc",
             "a node deleted" to "MATCH (n:Doc {id: 'o'}) DETACH DELETE n",
+            "a relationship made, with a node" to "MATCH (a:Doc {id: 'a'}) CREATE (a)-[:R {e: [1.0, 1.0, 1.0]}]->(:Doc {id: 'r', e: [2.0, 0.0, 1.0]})",
+            "a relationship's property set" to "MATCH (:Doc {id: 'a'})-[r:R]->() SET r.e = [0.0, 0.0, 1.0]",
+            "many nodes in one statement" to "UNWIND range(1, 25) AS i CREATE (:Doc {id: 'many' + i, e: [toFloat(i), 1.0, 0.0]})",
+            "many embeddings set in one statement" to "MATCH (n:Doc) WHERE n.id STARTS WITH 'many' SET n.e = [0.0, toFloat(size(n.id)), 1.0]",
         ).forEach { (what, cypher) ->
             written(store, cypher)
             assertEquals(0, queued(store), "$what: queued")
@@ -98,6 +103,74 @@ class VectorPackerTest {
         store.sql("INSERT INTO $nodes (labels, props) VALUES ('[\"Doc\"]', '{\"id\": \"plain\", \"e\": [3.0, 0.0, 0.0]}')")
         assertEquals(0, queued(store), "a plain insert: queued")
         assertEquals(reference(store), rows(store), "a plain insert: the side table")
+    }
+
+    @Test
+    fun `a write rolled back, whole or to a savepoint, takes its packing with it, and the packers run in a transaction work`() = SqliteStore().use { store ->
+        made(store)
+        store.sql("BEGIN")
+        packers(store)
+        written(store, "CREATE (:Doc {id: 'a', e: [1.0, 2.0, 3.0]})")
+        store.sql("COMMIT")
+        assertEquals(0, queued(store), "packed in the transaction the packers were made in")
+        val before = rows(store)
+        assertEquals(1, before.size)
+        store.sql("BEGIN")
+        written(store, "MATCH (n:Doc {id: 'a'}) SET n.e = [3.0, 2.0, 1.0]")
+        written(store, "CREATE (:Doc {id: 'b', e: [0.0, 1.0, 0.0]})")
+        store.sql("ROLLBACK")
+        assertEquals(0, queued(store), "rolled back: queued")
+        assertEquals(before, rows(store), "rolled back: the side table")
+        assertEquals(reference(store), rows(store), "rolled back: the reference")
+        store.sql("BEGIN")
+        written(store, "CREATE (:Doc {id: 'kept', e: [0.0, 0.0, 1.0]})")
+        store.sql("SAVEPOINT s")
+        written(store, "MATCH (n:Doc {id: 'a'}) SET n.e = 'x'")
+        written(store, "CREATE (:Doc {id: 'gone', e: [1.0, 1.0, 1.0]})")
+        store.sql("ROLLBACK TO s")
+        store.sql("COMMIT")
+        assertEquals(0, queued(store), "rolled back to a savepoint: queued")
+        assertEquals(reference(store), rows(store), "rolled back to a savepoint: the side table")
+        assertEquals(2, rows(store).size)
+    }
+
+    @Test
+    fun `a node replaced in place, with recursive triggers on or off, keeps no stale row`() = SqliteStore().use { store ->
+        made(store)
+        packers(store)
+        for (recursive in listOf("OFF", "ON")) {
+            store.sql("PRAGMA recursive_triggers = $recursive")
+            store.sql("INSERT INTO $nodes (labels, props) VALUES ('[\"Doc\"]', '{\"e\": [1.0, 2.0, 3.0]}')")
+            val nid = store.sql("SELECT max(nid) FROM $nodes").single().single()
+            assertEquals(0, queued(store), "$recursive: packed")
+            store.sql("INSERT OR REPLACE INTO $nodes (nid, labels, props) VALUES ($nid, '[\"Doc\"]', '{\"e\": [3.0, 2.0, 1.0]}')")
+            assertEquals(0, queued(store), "$recursive: replaced by a vector, queued")
+            assertEquals(reference(store), rows(store), "$recursive: replaced by a vector")
+            store.sql("INSERT OR REPLACE INTO $nodes (nid, labels, props) VALUES ($nid, '[\"Doc\"]', '{\"e\": \"x\"}')")
+            catchUp(store)
+            assertEquals(reference(store), rows(store), "$recursive: replaced by no vector")
+        }
+    }
+
+    @Test
+    fun `two graphs in one file each pack their own`() = SqliteStore().use { store ->
+        val other = SqliteDdl("h")
+        other.ddl.forEach { store.sql(it.trimIndent()) }
+        made(store)
+        other.createIndex(spec, null).forEach { store.sql((it as DdlStatement.Text).statement) }
+        packers(store)
+        store.sql(other.vectorPackers).forEach { store.sql(it.single()!!) }
+        assertEquals(2, store.sql("SELECT count(*) FROM temp.sqlite_master WHERE type = 'trigger'").single().single()!!.toInt())
+        store.sql("INSERT INTO $nodes (labels, props) VALUES ('[\"Doc\"]', '{\"e\": [1.0, 2.0, 3.0]}')")
+        store.sql("INSERT INTO ${other.nodes} (labels, props) VALUES ('[\"Doc\"]', '{\"e\": [4.0, 5.0, 6.0]}'), ('[\"Doc\"]', '{\"e\": [7.0, 8.0, 9.0]}')")
+        val otherSide = other.vectors("Doc", "e")
+        assertEquals(0, queued(store))
+        assertEquals(listOf(listOf("0")), store.sql(SqliteSql.vectorBehind(otherSide)))
+        assertEquals(reference(store), rows(store))
+        assertEquals(
+            store.sql("SELECT nid, hex(drivine_vector_pack(props -> '$.\"e\"', 3)) FROM ${other.nodes} ORDER BY nid"),
+            store.sql("SELECT nid, hex(embedding) FROM $otherSide ORDER BY nid"),
+        )
     }
 
     @Test

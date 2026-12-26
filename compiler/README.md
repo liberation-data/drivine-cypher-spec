@@ -456,7 +456,8 @@ the index's record names (its `object_name`; liberation-data/drivine-cypher-spec
 last. The library runs `behind`, and `catchUp` where it gives 1, then `sql`, in the search's transaction, as a full-text
 search's, with the same lock rules; but where `catchUp` can't run the library runs `sql` as it is, which reads each queued
 node's embedding from its JSON, so the search is right either way and only slower. A connection that has run
-`storeStatements`' `vectorPackers` packs its own writes as it makes them, so there `behind` gives 0 (see `storeStatements`); or
+`storeStatements`' `vectorPackers` packs its own writes as it makes them, so `behind` gives 0 unless a node is queued
+otherwise: by a write without the packers, or as no embedding of the index's size (see `storeStatements`); or
 `{"refusal": …}`, or `{"error": …}` where the request is no request. An `among`'s `neighbours` is `"all"` or `"after"`.
 
 **Compiled Cypher.** The compiler compiles Neo4j's `CALL db.index.vector.queryNodes(index, k, vector) YIELD node, score`
@@ -857,7 +858,8 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     that packs a node's embedding in the statement that writes it (`SqliteSql.vectorPacker`, which the catalog's SQL builds
     byte for byte). **The adoption contract, the same in every library:** on each connection it writes through, after it
     registers the module's functions, a library runs `vectorPackers` and runs each row it gives; and it runs it again on the
-    connection after it makes a vector index. Its own writes then leave the queue empty, so a vector search's `behind` gives
+    connection after it makes a vector index, or makes one again or in place. A `TEMP` trigger made in a transaction goes
+    with it if it rolls back, so a library runs them outside one, or in the one that makes the index. Its own writes then leave the queue empty, so a vector search's `behind` gives
     0 and its `catchUp` doesn't run; a node whose property isn't a list of numbers of the index's size stays queued, as does one
     written while it is queued already (the store's trigger finds it there and inserts nothing), and a write through a connection without the triggers, a plain `sqlite3`'s, queues as before, for the catch-up. A trigger is
     the connection's alone and changes nothing in the store, so a missing or stale one, of an index another connection
