@@ -58,8 +58,8 @@ internal class SqliteStore(
     }
 
     /** Makes the range index over [property] of the nodes of [label], as the store's DDL makes it. */
-    fun rangeIndex(label: String, property: String) = connection.createStatement().use { s ->
-        SqliteDdl(GRAPH).createIndex(org.drivine.schema.RangeIndexSpec(label, property), null)
+    fun rangeIndex(label: String, vararg properties: String) = connection.createStatement().use { s ->
+        SqliteDdl(GRAPH).createIndex(org.drivine.schema.RangeIndexSpec(label, properties.toList()), null)
             .forEach { s.execute((it as org.drivine.cypher.store.ddl.DdlStatement.Text).statement) }
     }
 
