@@ -12,6 +12,7 @@ import org.drivine.cypher.json.ObjectNode
 import org.drivine.cypher.json.TemporalValue
 import org.drivine.cypher.json.jvmDoubleText
 import org.drivine.cypher.json.parseDouble
+import org.drivine.cypher.sql.SqlCypherCompiler
 import org.drivine.cypher.sql.Temporal
 import org.drivine.schema.SimilarityFunction
 import org.drivine.schema.VectorIndexSpec
@@ -93,7 +94,14 @@ object CompileJson {
             "\"parserCacheRenewals\":${CypherCompiler.parserCacheRenewals},\"parserCacheHeld\":${CypherCompiler.parserCacheHeld}}}"
     }
 
-    fun compile(request: String): String {
+    fun compile(request: String): String = compile(request, CypherCompiler::compiler)
+
+    /**
+     * [request] answered as [compile] answers it, its statement or fragment compiled by the compiler [compilerOf] gives for its
+     * store and graph: a fresh one for each request there, and one kept for many by the check that a compiler reused compiles
+     * as a fresh one does (`ReusedCompilerSweepTest`, drivine-cypher-spec#977).
+     */
+    internal fun compile(request: String, compilerOf: (Store, GraphOptions) -> SqlCypherCompiler): String {
         val tree = try {
             CypherJson.readTree(request) as? ObjectNode ?: throw IllegalArgumentException("A request is a JSON object.")
         } catch (e: Exception) {
@@ -123,14 +131,14 @@ object CompileJson {
         // The statements of a bulk import: see BulkJson.
         if (tree.has(BulkJson.KIND)) return BulkJson.answer(tree)
         if (tree.has("settings")) return settings(tree["settings"])
-        if (tree.has("fragment")) return FragmentJson.answer(tree)
+        if (tree.has("fragment")) return FragmentJson.answer(tree, compilerOf)
         val call = try {
             read(tree)
         } catch (e: Exception) {
             return error(e.message ?: e.toString())
         }
         // A value bound is one given, or text, so it nests no deeper than the request: writing it can't be refused.
-        return when (val result = CypherCompiler.compile(call.store, call.graph, call.cypher, call.parameters, call.typed)) {
+        return when (val result = CypherCompiler.compile(compilerOf(call.store, call.graph), call.store, call.cypher, call.parameters, call.typed)) {
             is Refusal -> refusal(result.message)
             is Compiled -> StringBuilder().apply {
                 append("{\"sql\":"); TypedJson.write(result.sql, this)

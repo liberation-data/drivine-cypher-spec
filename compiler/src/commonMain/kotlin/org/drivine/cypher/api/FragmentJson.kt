@@ -5,6 +5,7 @@ import org.drivine.cypher.json.ArrayNode
 import org.drivine.cypher.json.JsonNode
 import org.drivine.cypher.json.ObjectNode
 import org.drivine.cypher.sql.FragmentVariable
+import org.drivine.cypher.sql.SqlCypherCompiler
 import org.drivine.cypher.sql.SqlFragment
 
 /**
@@ -30,13 +31,13 @@ internal object FragmentJson {
 
     private val PARTS = listOf("condition", "value", "order")
 
-    fun answer(tree: ObjectNode): String {
+    fun answer(tree: ObjectNode, compilerOf: (Store, GraphOptions) -> SqlCypherCompiler = CypherCompiler::compiler): String {
         val request = try {
             read(tree)
         } catch (e: Exception) {
             return CompileJson.error(e.message ?: e.toString())
         }
-        val compiler = CypherCompiler.compiler(request.store, request.graph)
+        val compiler = compilerOf(request.store, request.graph)
         val fragment = try {
             when (request.part) {
                 "condition" -> compiler.condition(request.cypher, request.variables, request.parameters)

@@ -187,8 +187,11 @@ object CypherCompiler {
      * [cypher] compiled as the [compile] above compiles it, and with [typed] its rows' nodes and relationships tagged with their
      * labels and type, in the columns [ColumnKind.tagged] names. Untyped, the SQL is byte for byte the other's.
      */
-    fun compile(store: Store, graph: GraphOptions, cypher: String, parameters: Map<String, Any?>, typed: Boolean): CompileResult {
-        val compiler = compiler(store, graph)
+    fun compile(store: Store, graph: GraphOptions, cypher: String, parameters: Map<String, Any?>, typed: Boolean): CompileResult =
+        compile(compiler(store, graph), store, cypher, parameters, typed)
+
+    /** [cypher] compiled by [compiler], the store's [compiler] of a graph, as the [compile] above compiles it. */
+    internal fun compile(compiler: SqlCypherCompiler, store: Store, cypher: String, parameters: Map<String, Any?>, typed: Boolean): CompileResult {
         val compiled = try {
             compiler.compile(cypher, parameters, typed)
         } catch (e: Exception) {
