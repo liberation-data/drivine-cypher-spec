@@ -129,16 +129,23 @@ class FinalSigmaTest {
     fun `a text that holds the sigma's mark is lowered without the steps, so the mark it holds is kept`() {
         val postgres = PostgresCypherCompiler("g").compile("RETURN toLower(${'$'}p)", mapOf("p" to "ΑΣ")).sql
         assertTrue(postgres.contains("strpos(") && postgres.contains(", '${FinalSigma.MARK}') = 0 THEN "), postgres)
-        val oracle = OracleCypherCompiler("g").compile("RETURN toLower(${'$'}p)", mapOf("p" to "ΑΣ")).sql
+        // Written out where the session may not call the store's functions of casing, and in those functions alike.
+        val oracle = OracleCypherCompiler("g").apply { casingStored = false }.compile("RETURN toLower(${'$'}p)", mapOf("p" to "ΑΣ")).sql
         assertTrue(oracle.contains(", '${FinalSigma.MARK}') = 0 THEN "), oracle)
+        assertTrue(OracleCypherCompiler.casingFunctions("g").values.filter { "LOWER(" in it }.all { it.contains(", '${FinalSigma.MARK}') = 0 THEN ") })
     }
 
     @Test
     fun `Oracle cases a text that may grow past 4,000 bytes as a CLOB, as REPLACE cuts a VARCHAR2 off there`() {
         // ΐ uppers from 2 bytes to 6, and Ⱦ, İ and the mark take half as many bytes again.
-        val upper = OracleCypherCompiler("g").compile("RETURN toUpper(${'$'}p)", mapOf("p" to "ß")).sql
+        // Written out where the session may not call the store's functions of casing; else the VARCHAR2's function is so.
+        val upper = OracleCypherCompiler("g").apply { casingStored = false }.compile("RETURN toUpper(${'$'}p)", mapOf("p" to "ß")).sql
         assertTrue(upper.contains("LENGTHB(") && upper.contains(") <= 1333 THEN "), upper)
-        val lower = OracleCypherCompiler("g").compile("RETURN toLower(${'$'}p)", mapOf("p" to "ΑΣ")).sql
+        val lower = OracleCypherCompiler("g").apply { casingStored = false }.compile("RETURN toLower(${'$'}p)", mapOf("p" to "ΑΣ")).sql
         assertTrue(lower.contains("LENGTHB(") && lower.contains(") <= 2666 THEN "), lower)
+        // Each function written in lines: read as one.
+        val functions = OracleCypherCompiler.casingFunctions("g").mapValues { (_, text) -> text.replace(Regex("\n +"), " ") }
+        assertTrue(functions.getValue("g_upper_short").contains("LENGTHB(p_text) <= 1333 THEN ") && "LENGTHB(" !in functions.getValue("g_upper"))
+        assertTrue(functions.getValue("g_lower_short").contains("LENGTHB(p_text) <= 2666 THEN ") && "LENGTHB(" !in functions.getValue("g_lower"))
     }
 }

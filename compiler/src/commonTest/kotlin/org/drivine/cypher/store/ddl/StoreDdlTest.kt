@@ -612,7 +612,9 @@ class StoreDdlTest {
      * on Postgres, the store's `<graph>_lower` is [PostgresCasing.lower] over its argument, `<graph>_lowered` writes each
      * copy by it, a refilled sample groups by it, and compiled `toLower()` writes the same expression where it is read; on
      * Oracle, `<graph>_lower`, which each library's write block and fill call, is [OracleCasing.lower] over a CLOB, and
-     * compiled `toLower()` and a refilled sample write it over a `VARCHAR2`. None lowers by the store's own `lower` alone.
+     * `<graph>_lower_short` over a `VARCHAR2`, which compiled `toLower()` calls, or writes out where the session may not call
+     * them, as a refilled sample writes it; `<graph>_upper` and `<graph>_upper_short` are [OracleCasing.upper] alike. None
+     * lowers by the store's own `lower` alone.
      */
     @Test
     fun copiesAndCompiledToLowerAreLoweredByOneSourceOnEachSqlStore() {
@@ -642,9 +644,28 @@ class StoreDdlTest {
         assertEquals(lower, oracle.lower)
         // Its body is OracleCasing.lower over the CLOB, written in lines a space at a time.
         assertTrue(OracleCasing.lower("p_text", clob = true) in oraFunction.replace(Regex("\n +"), " "), oraFunction)
-        val oraSql = org.drivine.cypher.sql.OracleCypherCompiler("g").compile("MATCH (n:Person) RETURN toLower(n.name) AS name").sql
+        // Compiled toLower() calls it, and its VARCHAR2's twin, `<graph>_lower_short`, which is OracleCasing.lower over a VARCHAR2;
+        // compiled where the session may not call them, it writes the same expression out (liberation-data/drivine-cypher-spec#919).
+        val casing = org.drivine.cypher.sql.OracleCypherCompiler.casingFunctions(graph)
+        val toLower = "MATCH (n:Person) RETURN toLower(n.name) AS name"
+        val oraCalled = org.drivine.cypher.sql.OracleCypherCompiler("g").compile(toLower).sql
+        assertTrue("g_lower(" in oraCalled && "g_lower_short(" in oraCalled && nativeLower.find(oraCalled) == null, oraCalled)
+        val oraSql = org.drivine.cypher.sql.OracleCypherCompiler("g").apply { casingStored = false }.compile(toLower).sql
+        val oraShort = casing.getValue("${graph}_lower_short")
+        assertTrue(OracleCasing.lower("p_text", clob = false) in oraShort.replace(Regex("\n +"), " "), oraShort)
         for (piece in pieces(OracleCasing.lower("t", clob = false), "REGEXP_LIKE(t, ")) {
-            assertTrue(piece in oraSql && piece in oraFunction, piece)
+            assertTrue(piece in oraSql && piece in oraFunction && piece in oraShort, piece)
+        }
+        // toUpper()'s functions alike are OracleCasing.upper over a CLOB and a VARCHAR2, which toUpper() written out writes.
+        val toUpper = org.drivine.cypher.sql.OracleCypherCompiler("g").apply { casingStored = false }.compile("MATCH (n:Person) RETURN toUpper(n.name) AS name").sql
+        for ((name, clob) in listOf("${graph}_upper" to true, "${graph}_upper_short" to false)) {
+            val made = oracle.functions.single { it.startsWith("CREATE OR REPLACE FUNCTION $name(") }
+            assertTrue(OracleCasing.upper("p_text", clob) in made.replace(Regex("\n +"), " "), made)
+            // Its test of the characters it replaces, and the first of its replacements.
+            val upper = OracleCasing.upper("t", clob)
+            for (piece in listOf(upper.substringAfter("REGEXP_LIKE(t, ").substringBefore(")"), "'" + upper.substringAfter("REPLACE(t, '").substringBefore(")"))) {
+                assertTrue(piece.length > 5 && piece in toUpper && piece in made, piece)
+            }
         }
         val oraSample = org.drivine.cypher.store.schema.OracleSchema(oracle).sampleRefilledConflictsQuery(UniquenessConstraintSpec("Person", listOf("email"), ignoreCase = true), 5)
         for (piece in pieces(OracleCasing.lower("t", clob = false), "REGEXP_LIKE(t, ")) {
