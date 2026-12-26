@@ -623,9 +623,10 @@ class Temporals(
                     }
                     timezone == null -> overFields(day, clock, fields, own?.let { if (open) "COALESCE($it, 'Z')" else it }, kind, pastOf)
                     own == null -> overFields(day, clock, fields, timezone, kind, pastOf)
-                    // A moment moved into a zone by name: its instant there.
-                    region != null && kind == Temporal.DATE_TIME -> sql.zonedIn(overFields(day, clock, fields, if (open) "COALESCE($own, 'Z')" else own, kind, pastOf), region)
-                        ?: throw unsupportedZone(timezone)
+                    // A moment moved into a zone by name: its instant there. A local value, where the base's kind is known only as the
+                    // statement runs, is given the zone, its wall clock resolved there, as one of a kind known is, not read at UTC and moved.
+                    region != null && kind == Temporal.DATE_TIME -> (sql.zonedIn(overFields(day, clock, fields, if (open) "COALESCE($own, 'Z')" else own, kind, pastOf), region)
+                        ?: throw unsupportedZone(timezone)).let { moved -> if (!open) moved else "CASE WHEN $own IS NULL THEN ${overFields(day, clock, fields, timezone, kind, pastOf)} ELSE $moved END" }
                     region != null -> throw unsupportedZone(timezone)
                     else -> moved(overFields(day, clock, fields, if (open) "COALESCE($own, $timezone)" else own, kind, pastOf), kind, timezone)
                 }

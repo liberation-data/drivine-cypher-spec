@@ -104,6 +104,39 @@ class ZonedMomentsSqliteTest {
     }
 
     @Test
+    fun `a local value of a kind the statement doesn't know, given a zone by name, is given it, not moved from UTC`() {
+        SqliteStore().use { store ->
+            // As of a kind known: its wall clock in the zone, the earlier of an hour repeated. Each gave the wall clock read at UTC
+            // and moved, an hour later in June, the later 01:30 in October.
+            assertEquals(
+                "[\"2020-06-01T12:00:00+01:00[Europe/London]\", \"2020-06-01T13:00:00+01:00[Europe/London]\", \"2020-10-25T01:30:00+01:00[Europe/London]\"]",
+                store.run("UNWIND [localdatetime('2020-06-01T12:00'), datetime('2020-06-01T12:00Z'), localdatetime('2020-10-25T01:30')] AS x RETURN toString(datetime({datetime: x, timezone: 'Europe/London'}))"),
+            )
+            assertEquals(
+                "[\"2020-06-01T12:00:00+01:00[Europe/London]\", \"2020-06-01T13:00:00+01:00[Europe/London]\"]",
+                store.run("UNWIND [localtime('12:00'), time('12:00Z')] AS t RETURN toString(datetime({date: date('2020-06-01'), time: t, timezone: 'Europe/London'}))"),
+            )
+        }
+    }
+
+    @Test
+    fun `a repair of a row keeps a moment's zone by name`() {
+        SqliteStore().use { store ->
+            store.run("CREATE (:Z {d: datetime('2020-06-01T12:00[Europe/Stockholm]'), l: [datetime('2020-06-01T12:00[Europe/Berlin]')]})")
+            // A key of one `$`, which layout 1 wrote, has the row written again: each moment of it gave its offset alone, its zone lost.
+            val props = store.sql("SELECT json_set(props, '\$.\"\$x\"', 1) FROM g_node").single().single()!!
+            val declarations = listOf(org.drivine.cypher.store.migrate.LayoutMigration.Declaration("Z", "d", org.drivine.cypher.store.migrate.LayoutMigration.Kind.of("datetime")!!))
+            val repaired = org.drivine.cypher.store.migrate.LayoutRepair.repair(props, org.drivine.cypher.api.Store.SQLITE, listOf("Z"), declarations)
+            assertEquals(true, repaired.changed)
+            store.execute("UPDATE g_node SET props = '${repaired.props.replace("'", "''")}'")
+            assertEquals(
+                "[[\"2020-06-01T12:00:00+02:00[Europe/Stockholm]\",\"2020-06-01T12:00:00+02:00[Europe/Berlin]\"]]",
+                store.run("MATCH (n:Z) RETURN [toString(n.d), toString(n.l[0])]"),
+            )
+        }
+    }
+
+    @Test
     fun `a moment moved into a zone by name keeps its instant in an hour the zone repeats`() {
         SqliteStore().use { store ->
             // 01:30Z is the later 01:30 in London and the later 02:30 in Stockholm, where each gave the earlier, an hour before.

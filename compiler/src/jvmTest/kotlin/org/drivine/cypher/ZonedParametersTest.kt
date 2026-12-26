@@ -47,4 +47,22 @@ class ZonedParametersTest {
             compiler.compile("RETURN \$d", mapOf("d" to stockholm.toOffsetDateTime()))
         }
     }
+
+    @Test
+    fun `a value written for Postgres or Oracle refuses a zone as a statement does, and SQLite's keeps it`() {
+        // A host's write of a value as the store holds it, as a save writes one: Postgres and Oracle each wrote the zone as a `z` neither
+        // reads, so it was read back at its offset alone, though keyed with its zone.
+        fun write(store: String, value: Any?) = org.drivine.cypher.store.StoreValues.text(value, org.drivine.cypher.api.Store.of(store)!!)
+        listOf("postgres", "oracle").forEach { store ->
+            given.forEach { d ->
+                assertEquals(
+                    "The time zone 'Europe/Stockholm' is Cypher, and is not compiled to SQL yet.",
+                    assertThrows<CompilerException> { write(store, d) }.message,
+                    "$store: $d",
+                )
+            }
+            assertEquals(false, "\"z\"" in write(store, stockholm.toOffsetDateTime()), store)
+        }
+        assertEquals(true, "\"z\":\"Europe/Stockholm\"" in write("sqlite", stockholm), write("sqlite", stockholm))
+    }
 }
