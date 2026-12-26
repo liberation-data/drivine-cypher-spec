@@ -3674,6 +3674,10 @@ cases:
       - only: [neo4j, sqlite]
         cypher: "RETURN [toString(datetime({year: 2020, month: 10, day: 25, hour: 2, minute: 30, timezone: 'Europe/Stockholm'})), toString(datetime('2020-10-25T02:30+01:00[Europe/Stockholm]'))]"
         rows: [["2020-10-25T02:30:00+02:00[Europe/Stockholm]", "2020-10-25T02:30:00+01:00[Europe/Stockholm]"]]
+      - note: "A moment of the later offset in the hour repeated: made of it again, or with a field laid over, it keeps its offset; moved by a day, it keeps the offset it had where it can; truncated, it is made as one written is, at the earlier."
+        only: [neo4j, sqlite]
+        cypher: "WITH datetime('2020-10-25T02:30+01:00[Europe/Stockholm]') AS late RETURN [toString(datetime(late)), toString(datetime({datetime: late})), toString(datetime({datetime: late, minute: 10})), toString(datetime.truncate('hour', late)), toString(datetime.truncate('hour', late, {minute: 10})), toString(datetime('2020-10-24T02:30+02:00[Europe/Stockholm]') + duration('P1D')), toString(datetime('2020-10-26T02:30+01:00[Europe/Stockholm]') - duration('P1D'))]"
+        rows: [["2020-10-25T02:30:00+01:00[Europe/Stockholm]", "2020-10-25T02:30:00+01:00[Europe/Stockholm]", "2020-10-25T02:10:00+01:00[Europe/Stockholm]", "2020-10-25T02:00:00+02:00[Europe/Stockholm]", "2020-10-25T02:10:00+02:00[Europe/Stockholm]", "2020-10-25T02:30:00+02:00[Europe/Stockholm]", "2020-10-25T02:30:00+01:00[Europe/Stockholm]"]]
 
   - name: "Arithmetic and truncation of a moment in a zone across a change of its clocks"
     description: "A duration's months and days move a zoned moment's local date and time, and its seconds its instant: a day across the change keeps the time of day, 24 hours doesn't; a local moment the change skips is moved forward. Between two zoned moments a duration counts the local days, and its seconds the instants'. A truncation works the zone's offset out again for the moment it truncates to (liberation-data/drivine-cypher-spec#255). Neo4j 2026.10.1's answers."

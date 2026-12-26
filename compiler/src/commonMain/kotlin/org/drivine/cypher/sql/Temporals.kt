@@ -616,7 +616,7 @@ class Temporals(
                     // A moment of a moment in a zone by name keeps the zone, its wall clock resolved there again.
                     timezone == null && ownZone != null && sql.zonesHeld -> shared(listOf(ownZone)) { (z) ->
                         val offsetMade = overFields(day, clock, fields, own?.let { if (open) "COALESCE($it, 'Z')" else it }, kind, pastOf)
-                        "CASE WHEN $z IS NULL THEN $offsetMade ELSE ${sql.zonedAt("${overFields(day, clock, fields, null, Temporal.LOCAL_DATE_TIME, pastOf)} || ${sql.bracketed(z)}")} END"
+                        "CASE WHEN $z IS NULL THEN $offsetMade ELSE ${sql.zonedAt("${overFields(day, clock, fields, null, Temporal.LOCAL_DATE_TIME, pastOf)} || ${sql.bracketed(z)}", own)} END"
                     }
                     timezone == null -> overFields(day, clock, fields, own?.let { if (open) "COALESCE($it, 'Z')" else it }, kind, pastOf)
                     own == null -> overFields(day, clock, fields, timezone, kind, pastOf)
@@ -990,11 +990,12 @@ class Temporals(
     fun truncate(unit: String, text: String, from: Temporal, to: Temporal, overrides: Overrides? = null): String? {
         if (sql.truncate(unit, "NULL") == null) return null
         if (overrides == null || (overrides.fields.isEmpty() && overrides.timezone == null)) {
-            // A moment in a zone by name is truncated on its wall clock and resolved in its zone again, at its offset where the
-            // zone has it then, as Neo4j truncates one (#255).
+            // A moment in a zone by name is truncated on its wall clock and resolved in its zone again, as a moment written is
+            // (the earlier of an hour repeated), as Neo4j truncates one (#255).
             if (from == Temporal.DATE_TIME && to == Temporal.DATE_TIME && mayBeZoned(text)) return shared(listOf(text)) { (whole) ->
                 val zoned = shared(listOf(toMicros(whole))) { (t) ->
-                    sql.zonedAt("${format(sql.truncate(unit, sql.local(t, from))!!, Temporal.LOCAL_DATE_TIME)} || ${sql.bracketed(zoneOf(whole))}", offset(whole))!!
+                    // Resolved as a moment written is, the earlier of an hour repeated, as Neo4j truncates one: not at its own offset.
+                    sql.zonedAt("${format(sql.truncate(unit, sql.local(t, from))!!, Temporal.LOCAL_DATE_TIME)} || ${sql.bracketed(zoneOf(whole))}")!!
                 }
                 "CASE WHEN ${zoneOf(whole)} IS NOT NULL THEN $zoned ELSE ${truncatedAsIs(unit, unzoned(whole), from, to)} END"
             }
