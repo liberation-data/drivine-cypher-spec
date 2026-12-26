@@ -28,11 +28,15 @@ class FragmentsTest {
 
     private fun json(node: JsonNode?) = CypherJson.writeValueAsString(node)
 
-    /** The request for [case] on [store], as a library writes it. */
-    fun request(case: JsonNode, store: String): String {
+    /**
+     * The request for [case] on [store], as a library writes it; with [casingStored] false, as one whose session may not call
+     * Oracle's functions of casing (#919).
+     */
+    fun request(case: JsonNode, store: String, casingStored: Boolean = true): String {
         val part = listOf("condition", "value", "order").single { case[it] != null }
         val descending = case["descending"]?.let { ", \"descending\": ${json(it)}" }.orEmpty()
-        return "{\"store\": \"$store\", \"graph\": {\"name\": ${json(spec["graph"])}, \"indexedProperties\": ${json(spec["indexed"])}}, " +
+        val casing = if (casingStored) "" else ", \"casingStored\": false"
+        return "{\"store\": \"$store\", \"graph\": {\"name\": ${json(spec["graph"])}, \"indexedProperties\": ${json(spec["indexed"])}$casing}, " +
             "\"fragment\": {\"$part\": ${json(case[part])}$descending, \"variables\": ${json(spec["variables"])}}, " +
             "\"parameters\": ${case["parameters"]?.let(::json) ?: "{}"}}"
     }
@@ -182,6 +186,83 @@ class FragmentsTest {
                 assertEquals(stored, answer["storedFunctions"]?.get("nullsEqual")?.booleanValue(), "$fragment: $answer")
             }
         }
+    }
+
+    @Test
+    fun aFragmentSaysItCallsTheStoresFunctionsOfCasingAsAStatementDoesAndWritesThemOutWhereItMayNot() {
+        // drivine-cypher-spec#919: toLower() and toUpper() call the store's functions of casing where the graph keeps them, and
+        // say so; compiled with casingStored false, as a statement is, they write the casing out and call none.
+        val names = OracleCypherCompiler.casingNames("g")
+        fun ask(stored: Boolean?, fragment: String) = CypherJson.readTree(CompileJson.compile(
+            "{\"store\": \"oracle\", \"graph\": {\"name\": \"g\"${stored?.let { ", \"casingStored\": $it" }.orEmpty()}}, " +
+                "\"fragment\": {$fragment, \"variables\": {\"n\": {\"node\": \"people_\"}}}, \"parameters\": {\"p\": \"Ada\"}}",
+        ))
+        for (fragment in listOf("\"condition\": \"toLower(n.name) = toLower(\$p)\"", "\"value\": \"toUpper(n.name)\"", "\"order\": \"toLower(n.name)\"")) {
+            for (stored in listOf(null, true, false)) {
+                val answer = ask(stored, fragment)
+                val terms = (answer["terms"] as ArrayNode).map { it.textValue()!! }
+                val calls = stored != false
+                assertEquals(calls, terms.any { term -> names.all.any { "$it(" in term } }, "$fragment, $stored: $answer")
+                // Said only where it calls them, as a statement's answer says it, so an answer that calls none is as before.
+                assertEquals(if (calls) true else null, answer["storedFunctions"]?.get("casing")?.booleanValue(), "$fragment, $stored: $answer")
+                // The Kotlin compiler a library keeps, its flag set, gives the same terms.
+                val oracle = OracleCypherCompiler("g").also { it.casingStored = stored ?: true }
+                val variables = mapOf("n" to FragmentVariable.Node("people_"))
+                val part = fragment.substringBefore(':').trim('"')
+                val cypher = fragment.substringAfter(": ").trim('"')
+                val kotlin = when (part) {
+                    "condition" -> oracle.condition(cypher, variables, mapOf("p" to "Ada"))
+                    "value" -> oracle.value(cypher, variables, mapOf("p" to "Ada"))
+                    else -> oracle.order(cypher, false, variables, mapOf("p" to "Ada"))
+                }
+                assertEquals(terms, kotlin.terms, "$fragment, $stored")
+                assertEquals(calls, oracle.callsStoredCasing, "$fragment, $stored")
+            }
+        }
+    }
+
+    /**
+     * Compiled with `casingStored` false, as a library whose session may not call Oracle's functions of casing compiles them,
+     * each case and each form of the table gives on Oracle the terms it gave before the functions (#919): those that call
+     * none the terms `fragments.yaml` pins, and those that call them the terms it pinned before, held here by their digests
+     * ([CASING_WRITTEN_OUT]), on every target.
+     */
+    @Test
+    fun withTheCasingWrittenOutEachCaseAndFormGivesOnOracleTheTermsItGaveBeforeTheFunctions() {
+        val names = OracleCypherCompiler.casingNames(spec["graph"]!!.textValue()!!)
+        fun calls(terms: List<String>) = terms.any { term -> names.all.any { "$it(" in term } }
+        fun terms(case: JsonNode, casingStored: Boolean) =
+            (CypherJson.readTree(CompileJson.compile(request(case, "oracle", casingStored)))["terms"] as ArrayNode).map { it.textValue()!! }
+        val used = mutableSetOf<String>()
+        for (case in spec["cases"]!!) {
+            val name = case["name"]!!.textValue()!!
+            val pinned = (case["sql"]!!["oracle"] as ArrayNode).map { it.textValue()!! }
+            val off = terms(case, casingStored = false)
+            assertTrue(!calls(off), "$name calls the functions of casing with casingStored false: $off")
+            val before = CASING_WRITTEN_OUT[name]
+            assertEquals(before != null, calls(pinned), "$name: a case pinned before the functions is one whose terms call them")
+            if (before == null) assertEquals(pinned, off, name) else assertEquals(before.single(), digestOf(off), name).also { used += name }
+        }
+        val table = spec["table"]!!
+        val positions = (table["positions"] as ArrayNode).map { it.textValue()!! }
+        for (entry in table["conditions"]!!) {
+            val form = entry["form"]!!.textValue()!!
+            positions.forEachIndexed { i, position ->
+                val case = tableCase("condition", position.replace("{f}", form), entry["parameters"])
+                val expected = CASING_WRITTEN_OUT[form]?.get(i)?.also { used += form } ?: entry["digests"]!!["oracle"]!![i]!!.textValue()
+                assertEquals(expected, digestOf(terms(case, casingStored = false)), "$form in $position")
+                assertEquals(form in CASING_WRITTEN_OUT, calls(terms(case, casingStored = true)), "$form in $position")
+            }
+        }
+        for (entry in table["orders"]!!) {
+            val value = entry["value"]!!.textValue()!!
+            listOf(false, true).forEachIndexed { i, descending ->
+                val case = tableCase("order", value, null, descending)
+                val expected = CASING_WRITTEN_OUT[value]?.get(i)?.also { used += value } ?: entry["digests"]!!["oracle"]!![i]!!.textValue()
+                assertEquals(expected, digestOf(terms(case, casingStored = false)), "order by $value, descending $descending")
+            }
+        }
+        assertEquals(CASING_WRITTEN_OUT.keys, used, "each digest pinned before the functions is of a case or a form fragments.yaml has")
     }
 
     @Test
@@ -603,10 +684,27 @@ class FragmentsTest {
     fun digest(case: JsonNode, store: String): String {
         val got = CypherJson.readTree(CompileJson.compile(request(case, store)))
         val terms = (got["terms"] as? ArrayNode)?.map { it.textValue()!! } ?: throw AssertionError("on $target, $store: $got")
-        return org.drivine.cypher.json.sha256(terms.joinToString("\n").encodeToByteArray()).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }.take(16)
+        return digestOf(terms)
     }
+
+    /** The first 16 hexadecimal digits of the SHA-256 of [terms], joined by a line feed. */
+    private fun digestOf(terms: List<String>): String =
+        org.drivine.cypher.json.sha256(terms.joinToString("\n").encodeToByteArray()).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }.take(16)
 
     private companion object {
         val STORES = listOf("postgres", "oracle", "sqlite")
+
+        /**
+         * What `fragments.yaml` pinned on Oracle before the functions of casing (#919, at 12392b2c^), for each case and each
+         * form of its table whose terms now call them: a case's terms' digest, and a form's digests in its positions, or an
+         * order's ascending and descending. Compiled with `casingStored` false, each gives them still.
+         */
+        val CASING_WRITTEN_OUT = mapOf(
+            "A text equal to one, either in lower case" to listOf("216490805e2e7699"),
+            "A lowered copy equal to a text in lower case past 4,000 bytes, which the index holds no key of: only the label's node, though a node of another label holds the same" to listOf("dde8d9e71bd8522b"),
+            "toLower(n.id) = toLower(\$u)" to listOf("d1f1603c547c2d42", "2b8ddb2e27d49916", "66a00e4754c49d16", "c2611bfd1351e159"),
+            "toUpper(n.id) = \$u" to listOf("e930b41d2daa943d", "8926137aab701ee3", "9a4aa4099c4cbbff", "b59e30e6737e6c69"),
+            "toLower(n.id)" to listOf("a99a54b4582a9579", "62619eb7fb236687"),
+        )
     }
 }

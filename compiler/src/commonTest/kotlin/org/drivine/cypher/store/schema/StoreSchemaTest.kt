@@ -97,8 +97,14 @@ class StoreSchemaTest {
         for (case in store["schema"]!!["samples"]!!) {
             val spec = spec(case["spec"]!!) as ConstraintSpec
             val limit = case["limit"]!!.longValue().toInt()
+            // On Oracle, compiled toLower()'s flag: a refill's keys lowered by <graph>_lower_short, or written out (#919).
+            val casingStored = case["casingStored"]?.booleanValue() ?: true
             for ((id, expected) in stores(case["stores"]!!)) {
-                val schema = if (id == "neo4j4") Neo4jSchema("id") else schemas.getValue(id)
+                val schema = when (id) {
+                    "neo4j4" -> Neo4jSchema("id")
+                    "oracle" -> OracleSchema(OracleDdl(graph), casingStored)
+                    else -> schemas.getValue(id)
+                }
                 // A refill's sample is of the spec as declared, its keys lowercased as its copies are filled in.
                 val sampled = if (case["refilled"]?.booleanValue() == true) schema.sampleRefilledConflictsQuery(spec, limit) else schema.sampleConflictsQuery(spec, limit)
                 assertEquals(expected.textValue(), sampled, "$id: the sample of $spec")

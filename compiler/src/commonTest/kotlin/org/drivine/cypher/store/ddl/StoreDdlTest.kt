@@ -667,7 +667,11 @@ class StoreDdlTest {
                 assertTrue(piece.length > 5 && piece in toUpper && piece in made, piece)
             }
         }
-        val oraSample = org.drivine.cypher.store.schema.OracleSchema(oracle).sampleRefilledConflictsQuery(UniquenessConstraintSpec("Person", listOf("email"), ignoreCase = true), 5)
+        // A refill's sample lowers its keys by `<graph>_lower_short` where the session may call it, else written out (#919).
+        val refilled = UniquenessConstraintSpec("Person", listOf("email"), ignoreCase = true)
+        val oraSampleCalled = org.drivine.cypher.store.schema.OracleSchema(oracle).sampleRefilledConflictsQuery(refilled, 5)
+        assertTrue("${graph}_lower_short(" in oraSampleCalled && "REGEXP_LIKE(" !in oraSampleCalled, oraSampleCalled)
+        val oraSample = org.drivine.cypher.store.schema.OracleSchema(oracle, casingStored = false).sampleRefilledConflictsQuery(refilled, 5)
         for (piece in pieces(OracleCasing.lower("t", clob = false), "REGEXP_LIKE(t, ")) {
             assertTrue(piece in oraSample, piece)
         }

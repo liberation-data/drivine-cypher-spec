@@ -3471,7 +3471,9 @@ class OracleCypherCompiler(
     /**
      * Sets Oracle's per-statement reads back, so a compiler reused after a statement compiles the next as a fresh one does
      * (drivine-cypher-spec#540): which of the graph's stored functions it calls ([callsStoredNullsEqual], [callsStoredEra],
-     * [callsStoredTemporalArithmetic], read back as [org.drivine.cypher.api.StoredFunctions]); its parameters read as extended
+     * [callsStoredTemporalArithmetic], [callsStoredFail], [callsStoredCasing], read back as
+     * [org.drivine.cypher.api.StoredFunctions]: kept, the last two said a statement after one that called them called them
+     * too, #919); its parameters read as extended
      * JSON ([extended], [extendedParameters]), whose leak read a later write's same-named `{"${'$'}numberLong": …}` map as a float,
      * the wrong value; and the reads it hints ([readsCompared], [readsByPlace], [keyed]) and plans for one row ([oneRow]).
      */
@@ -3480,6 +3482,8 @@ class OracleCypherCompiler(
         callsStoredNullsEqual = false
         callsStoredEra = false
         callsStoredTemporalArithmetic = false
+        callsStoredFail = false
+        callsStoredCasing = false
         extended.clear()
         extendedParameters.clear()
         readsCompared = false
@@ -4652,6 +4656,17 @@ class OracleCypherCompiler(
         @DrivineInternalApi
         fun lowered(graph: String, value: String, casingStored: Boolean): String =
             if (casingStored) "${lowerName(graph)}($value)" else OracleCasing.lower(value, clob = true)
+
+        /**
+         * The SQL [value], a `VARCHAR2`, lowered as compiled `toLower()` lowers a text it reads as one: with [casingStored], by
+         * the store's `<graph>_lower_short`, else by [OracleCasing.lower] written out over the `VARCHAR2`. Both give null of
+         * null, and null where the lowering might pass what a `VARCHAR2` holds (past 2,666 bytes), the function being that
+         * SQL over its argument. Written out it is some 1.2 KB at each place it is read: the schema plan's sample of a
+         * refill's keys ([org.drivine.cypher.store.schema.OracleSchema]) reads each key four times (#919).
+         */
+        @DrivineInternalApi
+        fun loweredShort(graph: String, value: String, casingStored: Boolean): String =
+            if (casingStored) "${casingNames(graph).lowerShort}($value)" else OracleCasing.lower(value, clob = false)
 
         /**
          * The PL/SQL statement that sets [target], a CLOB variable, to [value], a CLOB, lowered as [lowered] lowers it: with

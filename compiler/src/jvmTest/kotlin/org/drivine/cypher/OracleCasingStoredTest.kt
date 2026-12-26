@@ -185,4 +185,51 @@ class OracleCasingStoredTest {
         assertTrue("\"error\"" in asked("{\"value\": \"x\"}"))
         assertTrue("\"error\"" in CompileJson.compile("{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\", \"lowering\": {\"value\": \"x\", \"casingStored\": true}}}"))
     }
+
+    @Test
+    fun `a compiler kept for the next statement says only the functions of casing and of failure that statement calls`() {
+        // Kept, the flags said the statement after one that called them called them too: a library that reads the compiler's
+        // own flags, as drivine4j's fragments do, would refuse or compile again a statement that needs no function.
+        val oracle = OracleCypherCompiler("g").also { it.failStored = true }
+        val cased = oracle.compile("MATCH (n:Person) RETURN toUpper(n.name) AS v").sql
+        assertTrue(oracle.callsStoredCasing && "${names.upperShort}(" in cased, cased)
+        val plain = oracle.compile("MATCH (n:Person) RETURN n.name AS v").sql
+        assertFalse(oracle.callsStoredCasing, plain)
+        val failing = oracle.compile("UNWIND [1] AS x RETURN x * 2").sql
+        assertTrue(oracle.callsStoredFail && "g_fail(" in failing, failing)
+        oracle.compile("RETURN 1 AS x")
+        assertFalse(oracle.callsStoredFail)
+        // And a fragment after a statement, as a library's object manager compiles them with one compiler.
+        oracle.compile("MATCH (n:Person) RETURN toLower(n.name) AS v")
+        val people = mapOf("n" to org.drivine.cypher.sql.FragmentVariable.Node("people_"))
+        oracle.condition("n.name = 'Ada'", people)
+        assertFalse(oracle.callsStoredCasing)
+        oracle.condition("toLower(n.name) = 'ada'", people)
+        assertTrue(oracle.callsStoredCasing)
+    }
+
+    @Test
+    fun `a refill's sample lowers its keys by the store's short function, or written out as before where it may not`() {
+        // A key of three properties: written out, the lowering stands four times for each, in the SELECT, both PARTITION BYs
+        // and the IS NOT NULL, some 1.2 KB each: about 15 KB of SQL where the calls write about 1.3 KB.
+        val spec = org.drivine.schema.UniquenessConstraintSpec("Person", listOf("email", "handle", "site"), ignoreCase = true)
+        val on = org.drivine.cypher.store.schema.OracleSchema(OracleDdl("g")).sampleRefilledConflictsQuery(spec, 10)
+        val off = org.drivine.cypher.store.schema.OracleSchema(OracleDdl("g"), casingStored = false).sampleRefilledConflictsQuery(spec, 10)
+        assertEquals(12, Regex("""\b${names.lowerShort}\(""").findAll(on).count(), on)
+        assertFalse("REGEXP_LIKE(" in on, on)
+        assertTrue(on.length < 2_000, "${on.length}")
+        assertTrue(off.length > 12_000 && off.length > on.length * 8, "${off.length} against ${on.length}")
+        assertFalse(names.all.any { "$it(" in off }, off)
+        // Each call stands where the lowering written out stood, over the same VARCHAR2: the SQL written out is as before.
+        assertEquals(off, writtenOut(on, mapOf(names.lowerShort to { t -> OracleCasing.lower(t, clob = false) })))
+        // The function is that lowering over its argument, a VARCHAR2 to a VARCHAR2, null of null: both give null past 2,666 bytes alike.
+        assertEquals(OracleCypherCompiler.loweredShort("g", "x", casingStored = false), OracleCasing.lower("x", clob = false))
+        assertEquals("${names.lowerShort}(x)", OracleCypherCompiler.loweredShort("g", "x", casingStored = true))
+        // The schema plan through the JSON entry takes the flag beside the store, and refuses another value for it.
+        fun listings(flag: String) = CompileJson.compile("{\"schemaPlan\": {\"store\": \"oracle\", \"graph\": \"g\"$flag, \"listings\": {}}}")
+        assertFalse("\"error\"" in listings(", \"casingStored\": false"))
+        assertTrue("\"error\"" in listings(", \"casingStored\": \"no\""))
+        val schema = org.drivine.cypher.store.schema.StoreSchema.of(OracleDdl("g"), casingStored = false)
+        assertEquals(off, schema.sampleRefilledConflictsQuery(spec, 10))
+    }
 }

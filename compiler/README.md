@@ -681,7 +681,10 @@ one test of a character class.
   says the session may call them; `storeStatements`' probe of it calls each (below). A store whose user may not make a
   function has none, and a library compiles with `casingStored` false there, which writes the casing out as before: such
   a statement may meet ORA-04036 there still. A statement that calls them says `"casing": true` in its
-  `storedFunctions`.
+  `storedFunctions`. A fragment takes the same flag, and says the same ([Fragments](#fragments)). And the schema plan's
+  sample of the keys a refill would make lowers each by `<graph>_lower_short` where the plan is asked with
+  `casingStored` (true where left out), else written out as before: it reads each key four times, so a key of three
+  properties wrote some 15 KB of the lowering, about 1.3 KB with the calls (`OracleSchema(ddl, casingStored)`, `schemaPlan`'s `casingStored`, below).
 - **The lowercased copies, by the same lowering.** A `@CaseInsensitive` property's copy (`__drivine.lower.<property>`)
   is compared with `toLower($p)` by a lookup, so it is written by the same SQL, from one source on each store:
   `PostgresCasing.lower` and `OracleCasing.lower` (#953). Compiled `toLower()` writes it where it is read on Postgres. The
@@ -689,7 +692,8 @@ one test of a character class.
   versioned by its body, which compiled `toLower()` calls with `casingStored`), and every copy is written through that: Postgres's `<graph>_lowered`, which a save and a bulk import write
   copies by; each library's Oracle write block; each library's fill of the copies on both stores, which writes
   `<graph>_lower(<property>)` and compares the copy a node holds with that; and a uniqueness constraint's sample of the
-  keys a refill would make. On Oracle a library writes neither by hand: its fill writes and compares each copy by
+  keys a refill would make (on Oracle by `<graph>_lower_short`, the same lowering over the `VARCHAR2` a key is grouped
+  as, null past 2,666 bytes as written out, or written out with `casingStored` false). On Oracle a library writes neither by hand: its fill writes and compares each copy by
   `OracleDdl.lowered(value, casingStored)` and its write block sets the copy by `OracleDdl.loweredInto(target, value,
   casingStored)` (through the JSON entry, `storeStatements`' `lowering`, below), with `casingStored` as its probe finds it,
   so a store whose session may not call `<graph>_lower` lowers its copies by the same SQL written out, and a lookup
@@ -949,7 +953,11 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
   copies writes and compares each copy by the first, and its write block sets each copy by the second, with
   `casingStored` as `storedFunctions`' probe of it finds it. A request gives one of the four at most.
   `store.yaml` and `marker.yaml` pin every statement.
-- **`schemaPlan`** names a store, as `storeStatements` does, and one of:
+- **`schemaPlan`** names a store, as `storeStatements` does, on Oracle `casingStored` beside it (true where left out),
+  given with each `start` and `resume` as the library's probe of it finds it (`storeStatements`' `storedFunctions`), and
+  one of the following. With it, a refill's sample (`store.yaml`'s `refilled` sample) lowers each key by
+  `<graph>_lower_short`; false, it writes the lowering out, as `store.yaml`'s sample with `casingStored: false` pins it
+  (#919). In Kotlin, `StoreSchema.of(ddl, casingStored)` or `OracleSchema(ddl, casingStored)`. The rest:
   - `validate`, a request: `{"refusal": …}`, null where nothing conflicts;
   - `start`, a request, and `now`, the host's clock in milliseconds, or `resume`, the state the last answer gave, with
     `outcomes`, what each of its actions did, and `now`: `{"run": [<action>, …], "state": <state>}`, the actions to run in
@@ -1024,6 +1032,18 @@ A library's object manager writes its own SQL, and asks for the parts of it that
 - `EXISTS { pattern [WHERE …] }` of one pattern that starts at a node bound already (the library's row, or one an enclosing pattern or quantifier binds), written bare, through nodes and relationships, a variable length among them unnamed, with properties of these forms; or `EXISTS { MATCH pattern [WHERE …] }`; no other subquery.
 
 Anything else is refused by name: `The fragment API doesn't take <form>: …`. What a library writes around its fragments (a seek's chain of terms, a group, an aggregate, a view's projection, a collection's sort) stays its own SQL, with fragments within it.
+
+**The graph's flags** hold for a fragment as for a statement: on Oracle, `nullsEqualStored`, `eraStored`,
+`temporalArithmeticStored`, `failStored` and `casingStored`, given in the request's `graph` (true where left out but
+`failStored`), or in Kotlin on the `OracleCypherCompiler` a library keeps (its constructor's, and the `failStored` and
+`casingStored` it sets). The answer's `storedFunctions` says which of the store's functions the terms call, `"casing": true`
+among them where `toLower()` or `toUpper()` calls the functions of casing, and the compiler's own `callsStored…` say the
+same of the last statement or fragment it compiled, each set back as the next begins. A library whose session may not
+call one compiles the fragment again with that flag false, as it compiles a statement, rather than refuse it (with
+`eraStored` false, a fragment whose temporal key needs a function a statement declares is refused still, above). With
+`casingStored` false, `toLower()` and `toUpper()` write the casing out: every case and form of `fragments.yaml` gives on
+Oracle the terms it pinned before the functions, which `FragmentsTest` holds to the digests pinned then (#919).
+`fragments.yaml` pins the terms compiled with every flag left out.
 
 The spec's `fragments.yaml` pins each case's terms on each store and the rows Neo4j gives for it, and its `table` puts each condition form in each place a library puts one (alone, under `NOT`, beside `OR`, `AND`-ed) and each value form in an order both ways, with the rows Neo4j gives and each store's terms' digests: the module's `FragmentsTest` holds every target to the terms, and each library's runner its store to the rows.
 
