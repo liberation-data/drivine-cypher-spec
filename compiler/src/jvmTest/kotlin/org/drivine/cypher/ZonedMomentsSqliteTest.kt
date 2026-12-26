@@ -33,6 +33,21 @@ class ZonedMomentsSqliteTest {
     }
 
     @Test
+    fun `a text of a moment in a zone, made a value of another kind, is that moment's, as a literal's is`() {
+        SqliteStore().use { store ->
+            val text = "2020-03-29T02:30:15.5[Europe/Stockholm]"
+            fun of(x: String) = "[toString(date($x)), toString(localdatetime($x)), toString(time($x)), toString(localtime($x))]"
+            val literal = store.run("RETURN ${of("'$text'")}")
+            // The wall clock the zone skips, moved forward by the gap, as the literal reads it.
+            assertEquals("[[\"2020-03-29\",\"2020-03-29T03:30:15.500\",\"03:30:15.500+02:00\",\"03:30:15.500\"]]", literal)
+            // Each gave null, of a parameter or a stored text.
+            assertEquals(literal, store.run("RETURN ${of("\$s")}", mapOf("s" to text)))
+            store.run("CREATE (:Z {s: '$text'})")
+            assertEquals(literal, store.run("MATCH (n:Z) RETURN ${of("n.s")}"))
+        }
+    }
+
+    @Test
     fun `a truncation with fields laid over keeps the moment's zone, the offset worked out again`() {
         SqliteStore().use { store ->
             assertEquals(

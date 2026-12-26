@@ -364,12 +364,15 @@ class Temporals(
     /**
      * The text of [to] the text [text] is, whatever kind its shape tells: null where it is none. On a store that holds a moment
      * in a time zone by name, a text that ends with one is made a moment as a literal's is ([TemporalSql.zonedAt]), with its
-     * offset or without, and fails where its offset or zone is none the zone database has, as Neo4j fails it (#255).
+     * offset or without, and fails where its offset or zone is none the zone database has, as Neo4j fails it (#255); made a value
+     * of another kind, it is that moment's, as a literal's is (`date('2020-06-01T23:30[Europe/Stockholm]')`), where it gave null.
      */
     fun convert(text: String, to: Temporal): String {
-        // A text of a moment in a time zone by name, its offset written or not, is read as a literal's is, its zone kept (#255).
-        if (to == Temporal.DATE_TIME && sql.zonesHeld) return shared(listOf(text)) { (t) ->
-            "CASE WHEN ${zoneOf(t)} IS NOT NULL THEN ${sql.zonedAt(t)} ELSE ${byKind(t) { from, x -> convert(x, from, to, keepFraction = true) }} END"
+        // A text of a moment in a time zone by name, its offset written or not, is read as a literal's is, its zone kept, and made
+        // a value of another kind as a literal's is, of the moment resolved in its zone (#255).
+        if (sql.zonesHeld) return shared(listOf(text)) { (t) ->
+            val zoned = sql.zonedAt(t)!!.let { at -> if (to == Temporal.DATE_TIME) at else shared(listOf(at)) { (z) -> convert(z, Temporal.DATE_TIME, to, keepFraction = true) } }
+            "CASE WHEN ${zoneOf(t)} IS NOT NULL THEN $zoned ELSE ${byKind(t) { from, x -> convert(x, from, to, keepFraction = true) }} END"
         }
         return byKind(text) { from, t -> convert(t, from, to) }
     }

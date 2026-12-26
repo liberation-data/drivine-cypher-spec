@@ -11,8 +11,9 @@ import org.drivine.cypher.time.CommonZones
 
 /**
  * The body of SQLite's `drivine_zone`: a time zone by name, as Neo4j reads it, through [CommonZones], the IANA database
- * Neo4j's JVM holds (liberation-data/drivine-cypher-spec#255). The compiler makes every operation on a moment in a zone of
- * these two and its offset arithmetic: the zone's offset at an instant, and the instant of a wall clock in the zone.
+ * Neo4j's JVM holds (liberation-data/drivine-cypher-spec#255). Compiled SQL calls `at`, `in` and `between`, each worked out of
+ * two primitives, the zone's offset at an instant and the instant of a wall clock in the zone, which `offset` and `utc` give
+ * on their own, as `id` and `check` give a zone's id and test an offset, for a host's checks (`host.yaml`); no statement calls those.
  *
  * - `id(name)`: the zone's id, as the database writes it, read in any case; a link is its own id. Null where the database
  *   holds no such zone.
