@@ -46,6 +46,7 @@ class VectorSearchGoldenTest {
             val way = when {
                 vector.has("among") -> "among " + (if (vector.has("index")) "indexed" else "exact")
                 store in setOf("neo4j", "memgraph", "falkordb") -> "nearest"
+                vector["index"]?.has("table") == true -> "nearest side table"
                 vector["index"]?.get("dimensions")?.longValue() == vector["size"]!!.longValue() -> "nearest indexed"
                 else -> "nearest exact"
             }
@@ -58,8 +59,8 @@ class VectorSearchGoldenTest {
             }
         }
         for (store in listOf("sqlite", "neo4j", "memgraph", "falkordb")) for (similarity in SimilarityFunction.entries) for (labels in listOf("1", "2")) {
-            val nearest = if (store == "sqlite") "nearest exact" else "nearest"
-            for (partition in listOf("false", "true")) assertTrue(listOf(store, nearest, similarity.name, partition, labels) in shapes, "the golden lacks $store $nearest ${similarity.name} $partition $labels")
+            val nearest = if (store == "sqlite") listOf("nearest exact", "nearest side table") else listOf("nearest")
+            for (way in nearest) for (partition in listOf("false", "true")) assertTrue(listOf(store, way, similarity.name, partition, labels) in shapes, "the golden lacks $store $way ${similarity.name} $partition $labels")
             assertTrue(listOf(store, "among exact", similarity.name, "false", labels) in shapes, "the golden lacks $store among ${similarity.name} $labels")
         }
         // Names that must be written as what they are: a label, a property and an id with a quote, a backslash and a backtick.
@@ -81,6 +82,7 @@ class VectorSearchGoldenTest {
                 is Refusal -> "refused: ${result.message}"
                 is VectorPlan -> unlikeAnswer(answer, store, vector, result.sql, result.cypher, result.labelCheck, result.vector)
                     ?: unlikeParameters(answer["parameters"]!!, result.parameters)
+                    ?: unlikeCatchUp(answer, result.behind, result.catchUp)
             }
             if (problem != null) wrong += "${CypherJson.writeValueAsString(request)}: $problem"
         }
@@ -101,6 +103,7 @@ class VectorSearchGoldenTest {
                     got["labelCheck"]?.textValue(), got["vector"]?.textValue(),
                 ) ?: unlikeParameters(answer["parameters"]!!, TypedJson.value(got["parameters"]!!) as Map<*, *>)
                     ?: unlikeWarnings(store, request, got["warnings"])
+                    ?: unlikeCatchUp(answer, got["behind"]?.textValue(), (got["catchUp"] as? ArrayNode)?.map { it.textValue()!! }.orEmpty())
             }
             if (problem != null) wrong += "${CypherJson.writeValueAsString(request)}: $problem"
         }
@@ -120,12 +123,20 @@ class VectorSearchGoldenTest {
         return if (alike) null else "warnings $texts"
     }
 
+    /**
+     * What of the plan's [behind] and [catchUp] is unlike [answer]'s: a SQLite search through a vector index's side table
+     * (#834) gives both, and every other search neither. Null where they are alike.
+     */
+    private fun unlikeCatchUp(answer: ObjectNode, behind: String?, catchUp: List<String>): String? =
+        unlike(answer["behind"]?.textValue(), behind)
+            ?: (answer["catchUp"] as? ArrayNode)?.map { it.textValue()!! }.orEmpty().let { if (it == catchUp) null else "catchUp $catchUp, not $it" }
+
     /** What of the module's answer is unlike drivine4j's [answer], its parameters aside; null where none is. */
     private fun unlikeAnswer(answer: ObjectNode, store: SearchStore, request: VectorRequest, sql: String?, cypher: String?, labelCheck: String?, vector: String?): String? = when {
         answer.has("cypher") -> unlike(answer["cypher"]!!.textValue(), cypher)
             ?: unlike(answer["labelCheck"]?.textValue(), labelCheck)
             ?: unlike(answer["vector"]?.textValue(), vector)
-        answer.has("sql") -> unlike(answer["sql"]!!.textValue(), sql) ?: unlike(null, vector)
+        answer.has("sql") -> unlike(answer["sql"]!!.textValue(), sql) ?: unlike(answer["vector"]?.textValue(), vector)
         else -> unlike(answer["drivine4j"]!!.textValue(), sql?.let { projected(it, store, request) }) ?: unlike(answer["vector"]!!.textValue(), vector)
     }
 
@@ -181,7 +192,7 @@ class VectorSearchGoldenTest {
             searchK = vector["searchK"]?.longValue()?.toInt(),
             size = vector["size"]?.longValue()?.toInt(),
             partitionLabel = vector["partitionLabel"]?.textValue(),
-            index = VectorIndex(dimensions = index?.get("dimensions")?.longValue()?.toInt(), name = index?.get("name")?.textValue()),
+            index = VectorIndex(dimensions = index?.get("dimensions")?.longValue()?.toInt(), name = index?.get("name")?.textValue(), table = index?.get("table")?.textValue()),
             among = among?.let { VectorAmong(texts(it["ids"]!!), it["idProperty"]!!.textValue()!!, it["threshold"]?.doubleValue()) },
             alias = vector["alias"]?.textValue() ?: "n",
         )

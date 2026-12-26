@@ -132,7 +132,7 @@ object Oracle {
 
     /**
      * The corpus's requests, in its order: each spec statement for each store, the typed ones, Oracle's graph options, Oracle's
-     * rows as text, and requests that are no request.
+     * rows as text, its values encoded again, its reads as text and its casing written out, and requests that are no request.
      */
     internal fun corpusRequests(spec: File): List<String> = buildList {
         val statements = statements(spec)
@@ -162,6 +162,11 @@ object Oracle {
         for ((cypher, parameters) in statements) {
             val text = request("oracle", cypher, parameters, READS_AS_TEXT)
             if (CompileJson.compile(text) != CompileJson.compile(request("oracle", cypher, parameters))) add(text)
+        }
+        // Oracle's casing written out (#919): each spec statement whose SQL the option changes, every one with toLower() or toUpper().
+        for ((cypher, parameters) in statements) {
+            val written = request("oracle", cypher, parameters, CASING_WRITTEN_OUT)
+            if (CompileJson.compile(written) != CompileJson.compile(request("oracle", cypher, parameters))) add(written)
         }
         // Full-text searches: each of the golden's requests, and searches that are no request.
         addAll(searchRequests())
@@ -329,6 +334,9 @@ object Oracle {
 
     /** The graph of Oracle's reads as text: see [corpusRequests]. */
     private val READS_AS_TEXT: Map<String, Any?> = mapOf("name" to "g", "oracleReadsAsText" to true)
+
+    /** The graph of Oracle's casing written out, where the session may not call the store's functions of it: see [corpusRequests]. */
+    private val CASING_WRITTEN_OUT: Map<String, Any?> = mapOf("name" to "g", "casingStored" to false)
 
     /** Writes that return rows the spec's statements have no form of, for Oracle's rows as text: a long text given, many rows. */
     private val ROWS_AS_TEXT_WRITES: List<Pair<String, Map<String, Any?>>> = listOf(
