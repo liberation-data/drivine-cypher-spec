@@ -10,6 +10,7 @@ import org.drivine.DrivineInternalApi
 import org.drivine.cypher.CompilerException
 import org.drivine.cypher.CypherReader
 import org.drivine.cypher.Procedure
+import org.drivine.cypher.text.MapKeyText
 import org.drivine.cypher.time.CommonTime
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.number
@@ -1651,6 +1652,14 @@ abstract class SqlCypherCompiler(
      * whose value [entryValue]: what `toString()` of a map read as the statement runs writes (liberation-data/drivine-cypher-spec#301).
      */
     protected abstract fun mapEntries(json: String, alias: String): String
+
+    /**
+     * The text of the map's key [key], a text, as `toString()` writes it in a map's text: as it is where it is an identifier,
+     * else between backticks, as Neo4j writes it (`org.drivine.cypher.text.MapKeyText`, drivine-cypher-spec#966). Each store
+     * calls a function of its own that works it out by the same tables: SQLite the module's `drivine_key_text`, Postgres and
+     * Oracle the graph's `<graph>_key_text`.
+     */
+    protected abstract fun mapKeyText(key: String): String
 
     /** The key, a SQL text as the map holds it, of the row named [alias] that [mapEntries] gives. */
     protected open fun entryKey(alias: String) = "$alias.key"
@@ -13485,13 +13494,14 @@ abstract class SqlCypherCompiler(
 
         /**
          * The text of the JSON map [json], not null, whose [entries] the statement writes, each its key and what gives it: in the
-         * order of their keys ([CODE_POINT_ORDER]), as Neo4j writes a map, not as written.
+         * order of their keys ([CODE_POINT_ORDER]), as Neo4j writes a map, not as written, each key between backticks where it is
+         * no identifier ([MapKeyText], drivine-cypher-spec#966).
          */
         private fun entriesText(entries: List<Pair<String, Expression?>>, json: String, scope: Map<String, Value>): String =
             if (entries.isEmpty()) literal("{}") else shared(json) { (x) ->
-                // Each key as the user wrote it, not as the map holds it ([unescapedKey]).
+                // Each key as the user wrote it, not as the map holds it ([unescapedKey]), between backticks where it is no identifier ([MapKeyText]).
                 entries.sortedWith(compareBy(CODE_POINT_ORDER) { ValueLayout.unescape(it.first) })
-                    .joinToString(" || ', ' || ", prefix = "'{' || ", postfix = " || '}'") { (key, item) -> "${literal("${ValueLayout.unescape(key)}: ")} || ${writtenText(item, propertyOf(x, key), scope)}" }
+                    .joinToString(" || ', ' || ", prefix = "'{' || ", postfix = " || '}'") { (key, item) -> "${literal("${MapKeyText.of(ValueLayout.unescape(key))}: ")} || ${writtenText(item, propertyOf(x, key), scope)}" }
             }
 
         /**
@@ -13622,9 +13632,9 @@ abstract class SqlCypherCompiler(
                 else -> null
             }
             is Expression.ListLiteral -> written.items.map { constantText(it) ?: return null }.joinToString(", ", "[", "]")
-            // A key as the user wrote it, not as the map holds it ([unescapedKey]).
+            // A key as the user wrote it, not as the map holds it ([unescapedKey]), between backticks where it is no identifier ([MapKeyText]).
             is Expression.MapLiteral -> written.entries.map { (key, item) -> ValueLayout.unescape(key) to item }.sortedWith(compareBy(CODE_POINT_ORDER) { it.first })
-                .map { (key, item) -> "$key: ${constantText(item) ?: return null}" }.joinToString(", ", "{", "}")
+                .map { (key, item) -> "${MapKeyText.of(key)}: ${constantText(item) ?: return null}" }.joinToString(", ", "{", "}")
             else -> null
         }
 
@@ -13668,13 +13678,14 @@ abstract class SqlCypherCompiler(
 
         /**
          * The text of the JSON map [json], not null, read entry by entry as the statement runs: `{` and `}` around each entry
-         * after `, `, its key as the user wrote it ([unescapedKey]), `: ` and its value as [itemText] writes it, in the order of
-         * the keys' code points, as Neo4j orders them (liberation-data/drivine-cypher-spec#301).
+         * after `, `, its key as the user wrote it ([unescapedKey]), between backticks where it is no identifier ([mapKeyText],
+         * #966), `: ` and its value as [itemText] writes it, in the order of the keys' code points, as Neo4j orders them
+         * (liberation-data/drivine-cypher-spec#301).
          */
         private fun mapText(json: String, depth: Int, entities: Boolean = false): String {
             val e = alias("tm")
             val key = unescapedKey(entryKey(e))
-            val joined = joinedTexts("', ' || $key || ': ' || ${itemText(entryValue(e), depth, entities)}", bytewise(key))
+            val joined = joinedTexts("', ' || ${mapKeyText(key)} || ': ' || ${itemText(entryValue(e), depth, entities)}", bytewise(key))
             return "(SELECT '{' || COALESCE(SUBSTR($joined, 3), '') || '}' FROM ${mapEntries(json, e)})"
         }
 

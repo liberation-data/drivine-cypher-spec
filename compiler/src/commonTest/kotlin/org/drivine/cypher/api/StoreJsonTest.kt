@@ -87,7 +87,7 @@ class StoreJsonTest {
                 "nullsEqualStored" to "SELECT g_nulls_equal(JSON('[1]'), JSON('[1]')), g_text_float('1') FROM DUAL",
                 "eraStored" to "SELECT g_era('0000-01-01'), g_era_date('-0001-01-01'), g_temporal_key('date', '2024-01-01') FROM DUAL",
                 "temporalArithmeticStored" to "SELECT JSON_SERIALIZE(g_temporal_arith('+', JSON('{\"\$t\":\"date\",\"v\":\"2024-01-01\"}'), JSON('{\"\$t\":\"duration\",\"v\":\"P1D\"}'))), " +
-                    "g_list_text(JSON('[1]')) FROM DUAL",
+                    "g_key_text('a'), g_list_text(JSON('[1]')) FROM DUAL",
                 "failStored" to "SELECT g_fail(NULL) FROM DUAL",
             ),
             (got["probes"] as ObjectNode).properties().associate { (k, v) -> k to v.textValue()!! },
@@ -121,7 +121,7 @@ class StoreJsonTest {
             flag to (each as ObjectNode).properties().associate { (name, sql) -> name to sql.textValue()!! }
         }
         assertEquals(probes.keys, functions.keys, "on $target, a function list for each flag")
-        assertEquals(listOf("g_temporal_arith", "g_list_text"), functions.getValue("temporalArithmeticStored").keys.toList(), "on $target")
+        assertEquals(listOf("g_temporal_arith", "g_key_text", "g_list_text"), functions.getValue("temporalArithmeticStored").keys.toList(), "on $target")
         assertEquals(listOf("g_era", "g_era_date", "g_temporal_key"), functions.getValue("eraStored").keys.toList(), "on $target")
         val called = Regex("\\b(g_[a-z_]+)\\(")
         for ((flag, each) in functions) {

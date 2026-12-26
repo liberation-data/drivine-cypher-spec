@@ -33,6 +33,8 @@ import org.drivine.DrivineInternalApi
  * - [FLOAT_TEXT] writes a float as Java does, for `toString`, [SORT_KEY] orders a list as Cypher does, and [LIST_ORDER]
  *   compares two lists as Cypher does: see [SqliteFloatTextFunction], [SqliteSortKeyFunction] and [SqliteListOrderFunction].
  *   [LIST_TEXT] writes a list as `toString` does, `[1, a]`: the module's alone (`org.drivine.cypher.host.HostFunctions.listText`).
+ *   [KEY_TEXT] writes a map's key as `toString` does, between backticks where it is no identifier: the module's alone
+ *   (`org.drivine.cypher.host.HostFunctions.keyText`, liberation-data/drivine-cypher-spec#966).
  * - [TO_FLOAT] reads a text as `toFloat` does, Java's `Double.parseDouble` then a number Cypher writes: the module's alone
  *   (`org.drivine.cypher.host.HostFunctions.toFloat`, drivine4j#696).
  * - [TO_INTEGER] reads a decimal text as `toInteger` does, exactly, and fails one past a long's range: the module's alone
@@ -97,6 +99,9 @@ object SqliteFunctions {
     const val SORT_KEY = "drivine_sort_key"
     const val LIST_ORDER = "drivine_list_order"
     const val LIST_TEXT = "drivine_list_text"
+
+    /** `drivine_key_text(key)`: a map's key as `toString()` writes it in a map's text, between backticks where it is no identifier (drivine-cypher-spec#966). */
+    const val KEY_TEXT = "drivine_key_text"
     const val TO_FLOAT = "drivine_to_float"
     const val TO_INTEGER = "drivine_to_integer"
     const val PERCENTILE = "drivine_percentile"
@@ -130,7 +135,9 @@ object SqliteFunctions {
      * and `drivine_temporal_arithmetic` of a duration scaled to a part of NaN, as Neo4j 2026.11.0 fails each, where 2026.10.1
      * picked the first value and made the part 0 (liberation-data/drivine-cypher-spec#899). 13 makes `drivine_upper` the
      * module's, uppering as Java's `toUpperCase(Locale.ROOT)` and Neo4j's `toUpper()` do, where each library uppered by its
-     * own language's rules (liberation-data/drivine-cypher-spec#919).
+     * own language's rules (liberation-data/drivine-cypher-spec#919). 14 adds `drivine_key_text`, which a map's text writes
+     * each key by, between backticks where it is no identifier, as Neo4j writes it, and `drivine_list_text` writes a map's
+     * keys so (liberation-data/drivine-cypher-spec#966).
      */
-    const val HOST_VERSION = 13
+    const val HOST_VERSION = 14
 }

@@ -24,7 +24,7 @@ object OracleFunctionProbes {
      * read the probe alike) and
      * `temporalArithmeticStored` (which calls `<graph>_era` and the key in turn, so where they are missing it is there
      * but not valid, drivine4j#811, and the list's text, `toString()`'s, which the compiler calls on the same flag,
-     * drivine-cypher-spec#346), and `failStored` (the function a refusal as the statement runs calls, which gives null of
+     * drivine-cypher-spec#346, as it does a map's key's text, which the list's text calls in turn, #966), and `failStored` (the function a refusal as the statement runs calls, which gives null of
      * null, drivine-cypher-spec#400). Each gives a row where the session may call them all.
      */
     fun probes(graph: String): Map<String, String> =
@@ -48,6 +48,7 @@ object OracleFunctionProbes {
         val textFloat = OracleCypherCompiler.textFloatName(graph)
         val arithmetic = TemporalArithmeticFunction.name(graph)
         val listText = OracleCypherCompiler.listTextName(graph)
+        val keyText = OracleCypherCompiler.keyTextName(graph)
         val fail = FailFunction.name(graph)
         return linkedMapOf(
             "nullsEqualStored" to linkedMapOf(nullsEqual to "$nullsEqual(JSON('[1]'), JSON('[1]'))", textFloat to "$textFloat('1')"),
@@ -59,6 +60,7 @@ object OracleFunctionProbes {
             "temporalArithmeticStored" to linkedMapOf(
                 arithmetic to "JSON_SERIALIZE($arithmetic('+', JSON('{\"\$t\":\"date\",\"v\":\"2024-01-01\"}'), " +
                     "JSON('{\"\$t\":\"duration\",\"v\":\"P1D\"}')))",
+                keyText to "$keyText('a')",
                 listText to "$listText(JSON('[1]'))",
             ),
             "failStored" to linkedMapOf(fail to "$fail(NULL)"),

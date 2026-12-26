@@ -12,6 +12,7 @@ import org.drivine.cypher.number.TextInteger
 import org.drivine.cypher.sql.RoundingMode
 import org.drivine.cypher.store.SqliteCypherValues
 import org.drivine.cypher.store.SqliteFunctions
+import org.drivine.cypher.text.MapKeyText
 
 /**
  * The host functions of [SqliteFunctions] that the module implements, which each host registers on SQLite as they are:
@@ -134,6 +135,15 @@ object HostFunctions {
         } catch (e: SqliteCypherValues.ListTextHeld) {
             result.error(e.message!!)
         }
+    }
+
+    /**
+     * `drivine_key_text(key)`: the map's key [key] as `toString()` writes it in a map's text, as Neo4j writes it ([MapKeyText]):
+     * as it is where it is an identifier, else between backticks, a backtick doubled and a backslash written `\u005c`
+     * (drivine-cypher-spec#966). Null of null.
+     */
+    val keyText = HostFunction(SqliteFunctions.KEY_TEXT, 1, deterministic = true) { args, _, result ->
+        if (args.isNull(0)) result.nullValue() else result.text(MapKeyText.of(args.text(0)!!))
     }
 
     /**
@@ -323,6 +333,6 @@ object HostFunctions {
 
     /** Every host function the module implements, in the order each host registers them. */
     val all: List<HostFunction> = listOf(
-        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, ftsWords, lower, upper, hostVersion,
+        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, keyText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, ftsWords, lower, upper, hostVersion,
     )
 }

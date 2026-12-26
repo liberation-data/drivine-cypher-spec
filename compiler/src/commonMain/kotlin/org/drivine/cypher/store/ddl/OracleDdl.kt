@@ -157,6 +157,9 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      */
     val temporalArithmetic: String = TemporalArithmeticFunction.name(name)
 
+    /** The function a map's text writes each key by, as Neo4j writes a key (`OracleCypherCompiler.keyTextFunction`, drivine-cypher-spec#966); made before [listText], which calls it. */
+    val keyText: String = OracleCypherCompiler.keyTextName(name)
+
     /**
      * The function a compiled Cypher statement writes a list's text by, as `toString()` writes it (see
      * `OracleCypherCompiler.listTextFunction`, drivine-cypher-spec#346), called where [temporalArithmetic] may be.
@@ -181,6 +184,7 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         eraDate to OracleCypherCompiler.eraDateFunction(eraDate),
         temporalKey to OracleCypherCompiler.temporalKeyFunction(temporalKey),
         temporalArithmetic to TemporalArithmeticFunction.oracle(name),
+        keyText to OracleCypherCompiler.keyTextFunction(name),
         listText to OracleCypherCompiler.listTextFunction(name),
         fail to FailFunction.oracle(name),
     ) }
@@ -200,7 +204,7 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         }
     }
 
-    /** What makes each function the store keeps, [nullsEqual], [textFloat], [era], [eraDate], [temporalKey], [temporalArithmetic], [listText] and [fail]: safe to run again. */
+    /** What makes each function the store keeps, [nullsEqual], [textFloat], [era], [eraDate], [temporalKey], [temporalArithmetic], [keyText], [listText] and [fail]: safe to run again. */
     val functions: List<String> by lazy { made.values.toList() }
 
     /**

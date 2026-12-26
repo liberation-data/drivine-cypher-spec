@@ -273,7 +273,9 @@ class CompilerRefusalTest {
                 // A map's keys in the order of their code points, at any depth, as Neo4j 2026.10.1 writes them, not as written:
                 // U+FF01 is before U+1F600, whose UTF-16 surrogate U+D83D String.compareTo puts first.
                 "RETURN toString({b: 1, a: [{d: true, c: 'x'}]})" to "{a: [{c: x, d: true}], b: 1}",
-                "RETURN toString({`\uD83D\uDE00`: 1, `\uFF01`: 2, z: 3})" to "{z: 3, \uFF01: 2, \uD83D\uDE00: 1}",
+                // Each key no identifier between backticks, as Neo4j writes it (#966); Neo4j orders them in UTF-16 order,
+                // `{z: 3, `😀`: 1, `！`: 2}`, which is #969.
+                "RETURN toString({`\uD83D\uDE00`: 1, `\uFF01`: 2, z: 3})" to "{z: 3, `\uFF01`: 2, `\uD83D\uDE00`: 1}",
             ).forEach { (cypher, text) ->
                 val sql = compiler.compile(cypher).sql
                 assertTrue(sql.contains(text), "${compiler::class.simpleName}: $cypher: $sql")

@@ -1136,6 +1136,13 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:Person) RETURN toString(properties(n))"
         rows: ["{born: 1964, name: Z}"]
+      - note: "A property's name that is no identifier is written between backticks, as Neo4j writes a key (recorded on Neo4j 2026.11.0, liberation-data/drivine-cypher-spec#966)."
+        only: [neo4j, sql]
+        cypher: "CREATE (n:CyWrite:Keys {`$n`: 1, `a b`: 2, k: 3}) RETURN toString(properties(n))"
+        rows: ["{`$n`: 1, `a b`: 2, k: 3}"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:Keys) RETURN toString([properties(n)]), toString(n {.*})"
+        rows: [["[{`$n`: 1, `a b`: 2, k: 3}]", "{`$n`: 1, `a b`: 2, k: 3}"]]
       - note: "A node or a relationship alone, bound, taken by head() or unwound from a list of it (recorded on Neo4j 2026.11.0): the SQL stores refused each, as Neo4j's text of one alone wasn't known."
         only: [neo4j, sql]
         cypher: "MATCH (n:Person) RETURN toString(n)"
