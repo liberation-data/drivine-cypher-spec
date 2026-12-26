@@ -680,6 +680,13 @@ one test of a character class.
   and the later letters, and a lookup would miss its node: those copies' records hold no lowering, so the next `ensure`
   fills them in again (#960), and until then a lookup lowers the property itself. `LowerCopies.LOWERING`, the version a
   record holds, is the digest of the SQL of both stores too, so a change to either fills the copies in again.
+  An ensure makes `<graph>_lower` before anything calls it (on Postgres in the one block that replaces `<graph>_lowered`),
+  so on a store not yet ensured to it a write that calls it fails, naming it, and writes no copy. An earlier version
+  doesn't refuse a store a later one made: while both run, as in a rolling deploy, its Oracle write block lowers by
+  `LOWER`, and its Postgres ensure makes the store `drivine:22` again, `<graph>_lowered` lowering by `lower` for every
+  process until a later version ensures again; the copies it writes so are under a record already current, which no
+  `ensure` fills in again, and a lookup misses their nodes. Once no earlier version runs, `recreate()` each item over
+  the copies, or `SchemaManager.recreateAll`, which fills every copy in again, recorded or not.
 
 ### A chain of WITHs
 
