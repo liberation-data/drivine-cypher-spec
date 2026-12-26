@@ -1,6 +1,8 @@
 package org.drivine.cypher.store.schema
 
 import org.drivine.DrivineInternalApi
+import org.drivine.cypher.sql.OracleCasing
+import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.store.OracleSql
 import org.drivine.cypher.store.PostgresSql
 import org.drivine.cypher.store.SqliteFunctions
@@ -10,6 +12,7 @@ import org.drivine.cypher.store.ddl.CatalogItem
 import org.drivine.cypher.store.ddl.DdlStatement
 import org.drivine.cypher.store.ddl.OracleDdl
 import org.drivine.cypher.store.ddl.PostgresDdl
+import org.drivine.cypher.store.ddl.PostgresWriteFunctions
 import org.drivine.cypher.store.ddl.SqlStoreDdl
 import org.drivine.cypher.store.ValueLayout
 import org.drivine.cypher.store.ddl.SqliteDdl
@@ -21,6 +24,7 @@ import org.drivine.schema.SchemaItemSpec
 import org.drivine.schema.SimilarityFunction
 import org.drivine.schema.VectorIndexSpec
 import org.drivine.schema.made
+import kotlin.jvm.JvmOverloads
 
 /**
  * The schema of a SQL store: what Drivine made is read back from the graph's catalog, a record a row, as a map of its
@@ -561,9 +565,9 @@ class PostgresSchema(override val ddl: PostgresDdl) : SqlStoreSchema() {
     /** A node's element id is its `nid`; [limit] of a key's nodes at most are named, the first made first. */
     override fun sampleConflictsQuery(spec: ConstraintSpec, limit: Int): String = sample(spec, SqlStoreDdl.storedKeys(spec.properties).map { PostgresSql.property("n", it) }, limit)
 
-    /** Each key lowercased as the copies are filled in, with `lower`. */
+    /** Each key lowercased as the copies are filled in, by the store's `<graph>_lower` ([PostgresWriteFunctions.lower]). */
     override fun sampleRefilledConflictsQuery(spec: ConstraintSpec, limit: Int): String =
-        sample(spec.made(), SqlStoreDdl.storedKeys(spec.properties).map { "lower(${PostgresSql.property("n", it)})" }, limit)
+        sample(spec.made(), SqlStoreDdl.storedKeys(spec.properties).map { "${ddl.writes.lower}(${PostgresSql.property("n", it)})" }, limit)
 
     private fun sample(spec: ConstraintSpec, keys: List<String>, limit: Int): String {
         val entries = spec.properties.zip(keys).joinToString(", ") { (property, key) -> "${PostgresSql.literal(property)}, $key" }
@@ -583,9 +587,14 @@ class PostgresSchema(override val ddl: PostgresDdl) : SqlStoreSchema() {
     }
 }
 
-/** Oracle's schema: errors told by their vendor code, and a range index listed `INCOMPLETE` made whole. */
+/**
+ * Oracle's schema: errors told by their vendor code, and a range index listed `INCOMPLETE` made whole. [casingStored] is
+ * the compiler flag of that name (`GraphOptions.casingStored`), true where left out: whether the session may call the
+ * graph's functions of casing, as `storeStatements`' probe of it finds, which the sample of a refill's keys lowers them by
+ * ([sampleRefilledConflictsQuery]).
+ */
 @DrivineInternalApi
-class OracleSchema(override val ddl: OracleDdl) : SqlStoreSchema() {
+class OracleSchema @JvmOverloads constructor(override val ddl: OracleDdl, val casingStored: Boolean = true) : SqlStoreSchema() {
 
     override val statuses: Set<String>
         get() = setOf(OracleDdl.INCOMPLETE)
@@ -798,9 +807,15 @@ class OracleSchema(override val ddl: OracleDdl) : SqlStoreSchema() {
     private fun sampled(key: String) =
         "COALESCE(JSON_VALUE(n.props, ${OracleSql.path(key, ".${ValueLayout.TEXT}")}), JSON_VALUE(n.props, ${OracleSql.path(key)}))"
 
-    /** Each key lowercased as the copies are filled in, with `LOWER`. */
+    /**
+     * Each key lowercased as the copies are filled in, by [OracleCasing.lower], which the store's `<graph>_lower` is over a
+     * CLOB: here over the `VARCHAR2` a key is grouped as, so a key whose lowering may pass 4,000 bytes (past 2,666) is
+     * null, and not sampled, as one past 4,000 bytes was before. With [casingStored], by the store's `<graph>_lower_short`,
+     * that SQL over its argument; else written out, some 1.2 KB for each key at each of the four places the sample reads it,
+     * about 15 KB of SQL for a key of three properties, where the calls write about 1.3 KB (#919).
+     */
     override fun sampleRefilledConflictsQuery(spec: ConstraintSpec, limit: Int): String =
-        sample(spec.made(), SqlStoreDdl.storedKeys(spec.properties).map { "LOWER(JSON_VALUE(n.props, ${OracleSql.path(it)}))" }, limit)
+        sample(spec.made(), SqlStoreDdl.storedKeys(spec.properties).map { OracleCypherCompiler.loweredShort(ddl.name, "JSON_VALUE(n.props, ${OracleSql.path(it)})", casingStored) }, limit)
 
     private fun sample(spec: ConstraintSpec, keys: List<String>, limit: Int): String {
         val aliases = keys.indices.map { "k$it" }

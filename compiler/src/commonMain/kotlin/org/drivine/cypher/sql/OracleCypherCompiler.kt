@@ -157,6 +157,25 @@ class OracleCypherCompiler(
         private set
 
     /**
+     * Whether `toLower()` and `toUpper()` call the store's functions of casing ([casingNames]), which a store made by an
+     * earlier version, or by a user who may not make a function, does not have: `GraphOptions.casingStored`, true where it is
+     * not set. False, they write [OracleCasing]'s SQL where they are read, as before (liberation-data/drivine-cypher-spec#919).
+     * Set before [compile].
+     */
+    var casingStored: Boolean = true
+
+    /**
+     * Whether the statement compiled calls a function of [casingNames], which a store made by an earlier version, or by a user
+     * who may not make a function, does not have: compiled again with `casingStored = false`, it calls none, and writes the
+     * casing out where it is read.
+     */
+    var callsStoredCasing = false
+        private set
+
+    /** The store's functions of casing [cased] calls, with [casingStored]. */
+    internal val storedCasing = casingNames(graph)
+
+    /**
      * Whether the statement compiled calls [eraName]'s function, which a store made by an earlier version, or by a user who
      * may not make a function, does not have: compiled again with `eraStored = false`, it calls none, and its text past the
      * microsecond is tested inline, as it gives the same rows but takes Oracle longer to plan.
@@ -3078,12 +3097,32 @@ class OracleCypherCompiler(
         } + " END"
     }
 
+    /**
+     * The text [t] uppered or lowered as Java does ([OracleCasing]): with [casingStored], by the store's function of it, over a
+     * CLOB or, as [texts] first reads a text, a `VARCHAR2` ([casingNames]); else [OracleCasing]'s SQL written out where it is
+     * read, some 4 KB for `toLower()` and 8 KB for `toUpper()` at each of the forms a text takes. Written out, a statement that
+     * groups by `toUpper(p.name)` and orders by it beside `count(*)` took Oracle past `PGA_AGGREGATE_LIMIT` to parse
+     * (ORA-04036, liberation-data/drivine-cypher-spec#919), as #774's sort term did. Each function is the SQL written out over
+     * its argument, so the two give the same text, null and type alike: a `VARCHAR2` null where it might not fit, and a CLOB.
+     */
+    private fun cased(t: String, upper: Boolean): String {
+        if (!casingStored) return if (upper) OracleCasing.upper(t, clob = long) else OracleCasing.lower(t, clob = long)
+        callsStoredCasing = true
+        val name = when {
+            upper && long -> storedCasing.upper
+            upper -> storedCasing.upperShort
+            long -> storedCasing.lower
+            else -> storedCasing.lowerShort
+        }
+        return "$name($t)"
+    }
+
     private fun functionOf(name: String, json: String): String? = when (name) {
         // A text past 4,000 bytes, null as a VARCHAR2, is measured as a CLOB (#298); a text null as both is empty (#416).
         "size" -> "CASE ${kind(json)} WHEN 'array' THEN JSON_SCALAR(JSON_VALUE($json, '\$.size()' RETURNING NUMBER)) " +
             "WHEN 'string' THEN JSON_SCALAR(COALESCE(LENGTH(JSON_VALUE($json, '\$')), LENGTH(JSON_VALUE($json, '\$' RETURNING CLOB)), 0)) END"
-        "tolower" -> madeText(json) { (t) -> scalar("LOWER($t)") }
-        "toupper" -> madeText(json) { (t) -> scalar("UPPER($t)") }
+        "tolower" -> madeText(json) { (t) -> scalar(cased(t, upper = false)) }
+        "toupper" -> madeText(json) { (t) -> scalar(cased(t, upper = true)) }
         "trim" -> madeText(json) { (t) -> scalar("TRIM($t)") }
         // A text past 4,000 bytes, which asText reads as null, is read as a CLOB; an empty one, null as both, is empty (#416).
         "tostring" -> "COALESCE(JSON_SCALAR(${asText(json)}), JSON_SCALAR(${longText(json)}), CASE WHEN ${kind(json)} = 'string' THEN ${literalJson("")} END)"
@@ -3432,21 +3471,30 @@ class OracleCypherCompiler(
     /**
      * Sets Oracle's per-statement reads back, so a compiler reused after a statement compiles the next as a fresh one does
      * (drivine-cypher-spec#540): which of the graph's stored functions it calls ([callsStoredNullsEqual], [callsStoredEra],
-     * [callsStoredTemporalArithmetic], read back as [org.drivine.cypher.api.StoredFunctions]); its parameters read as extended
+     * [callsStoredTemporalArithmetic], [callsStoredFail], [callsStoredCasing], read back as
+     * [org.drivine.cypher.api.StoredFunctions]: kept, the last two said a statement after one that called them called them
+     * too, #919); its parameters read as extended
      * JSON ([extended], [extendedParameters]), whose leak read a later write's same-named `{"${'$'}numberLong": …}` map as a float,
-     * the wrong value; and the reads it hints ([readsCompared], [readsByPlace], [keyed]) and plans for one row ([oneRow]).
+     * the wrong value; the reads it hints ([readsCompared], [readsByPlace], [keyed]) and plans for one row ([oneRow]); and
+     * what its temporal SQL knew of the values it bound ([OracleTemporalSql.started]); and which of its `gk` sources are a group's
+     * keys and which a count's ([keyViews], [countViews]), whose names the next statement gives its own again (#977).
      */
     override fun started() {
         super.started()
         callsStoredNullsEqual = false
         callsStoredEra = false
         callsStoredTemporalArithmetic = false
+        callsStoredFail = false
+        callsStoredCasing = false
         extended.clear()
         extendedParameters.clear()
         readsCompared = false
         readsByPlace = false
         keyed.clear()
         oneRow.clear()
+        keyViews.clear()
+        countViews.clear()
+        temporalSql.started()
     }
 
     override fun startHints(): Any? = (readsCompared to readsByPlace).also { readsCompared = false; readsByPlace = false }
@@ -4541,6 +4589,102 @@ class OracleCypherCompiler(
             "END;",
         ).joinToString("\n")
 
+        /** The function [lowerFunction] makes for the graph [graph]: what it adds to the name is at most 16 long. */
+        fun lowerName(graph: String) = "${graph}_lower"
+
+        /**
+         * The names of the graph [graph]'s functions of casing, which compiled `toLower()` and `toUpper()` call with
+         * `GraphOptions.casingStored` ([casingFunctions]): what each adds to the name is at most 16 long.
+         */
+        @DrivineInternalApi
+        fun casingNames(graph: String) = CasingNames(lowerName(graph), "${graph}_lower_short", "${graph}_upper", "${graph}_upper_short")
+
+        /**
+         * The graph [graph]'s functions of casing, each by its name and its text, as [lowerFunction]'s is: `<graph>_lower` and
+         * `<graph>_upper`, a CLOB to a CLOB, [OracleCasing.lower] and [OracleCasing.upper] over it; and `<graph>_lower_short` and
+         * `<graph>_upper_short`, a `VARCHAR2` to a `VARCHAR2`, the same over a `VARCHAR2`, null where the text might grow past
+         * what one holds, as the compiler first reads a text and then, where that gives null, reads it as a CLOB
+         * (liberation-data/drivine-cypher-spec#919). Each is the SQL compiled `toLower()` or `toUpper()` writes out where the
+         * store has none, so the two give the same.
+         */
+        @DrivineInternalApi
+        fun casingFunctions(graph: String): Map<String, String> {
+            val names = casingNames(graph)
+            return linkedMapOf(
+                names.lower to lowerFunction(graph),
+                names.lowerShort to casingFunction(names.lowerShort, OracleCasing.lower("p_text", clob = false), clob = false),
+                names.upper to casingFunction(names.upper, OracleCasing.upper("p_text", clob = true), clob = true),
+                names.upperShort to casingFunction(names.upperShort, OracleCasing.upper("p_text", clob = false), clob = false),
+            )
+        }
+
+        /**
+         * The function [lowerName] names for the graph [graph], `<graph>_lower(p_text)`, which lowers a CLOB as compiled
+         * `toLower()` lowers a text: [OracleCasing.lower] over its argument, the one source of the lowering. Each library's
+         * write block writes a lowercased copy by it, and its fill of the copies calls it, so a copy is lowered as a lookup's
+         * `copy = toLower($p)` lowers its value (liberation-data/drivine-cypher-spec#953): [lowered] and [loweredInto] write
+         * that call, or the lowering itself on a store the session may not call it on. Null of null; `DETERMINISTIC`, as
+         * each function it calls is.
+         *
+         * The store's copy is part of the store layout the three libraries share: `CREATE OR REPLACE ` and this text, its version
+         * comment after its first line's end ([org.drivine.cypher.store.ddl.OracleDdl.versions]), which changes with its body.
+         */
+        @DrivineInternalApi
+        fun lowerFunction(graph: String): String = casingFunction(lowerName(graph), OracleCasing.lower("p_text", clob = true), clob = true)
+
+        /**
+         * The function [name] of `p_text`, a CLOB to a CLOB where [clob], else a `VARCHAR2` to a `VARCHAR2`, that gives [body],
+         * SQL over `p_text`, worked out by a query as the compiled SQL works it out: null of null.
+         */
+        private fun casingFunction(name: String, body: String, clob: Boolean): String {
+            val type = if (clob) "CLOB" else "VARCHAR2"
+            return listOf(
+                "FUNCTION $name(p_text $type) RETURN $type DETERMINISTIC IS",
+                "    r ${if (clob) "CLOB" else "VARCHAR2(32767)"};",
+                "BEGIN",
+                "    IF p_text IS NULL THEN",
+                "        RETURN NULL;",
+                "    END IF;",
+                "    SELECT ${lines(body, "        ")}",
+                "        INTO r FROM DUAL;",
+                "    RETURN r;",
+                "END;",
+            ).joinToString("\n")
+        }
+
+        /**
+         * The SQL [value], a CLOB, lowered as compiled `toLower()` lowers a text: with [casingStored], by the store's
+         * `<graph>_lower` ([lowerName]), else by [OracleCasing.lower] written out. A library's fill of the lowercased copies
+         * writes and compares each by it (liberation-data/drivine-cypher-spec#919), so on a store whose session may not call
+         * the function, as `casingStored`'s probe finds, the copies are lowered as the compiled lookups lower their value.
+         */
+        @DrivineInternalApi
+        fun lowered(graph: String, value: String, casingStored: Boolean): String =
+            if (casingStored) "${lowerName(graph)}($value)" else OracleCasing.lower(value, clob = true)
+
+        /**
+         * The SQL [value], a `VARCHAR2`, lowered as compiled `toLower()` lowers a text it reads as one: with [casingStored], by
+         * the store's `<graph>_lower_short`, else by [OracleCasing.lower] written out over the `VARCHAR2`. Both give null of
+         * null, and null where the lowering might pass what a `VARCHAR2` holds (past 2,666 bytes), the function being that
+         * SQL over its argument. Written out it is some 1.2 KB at each place it is read: the schema plan's sample of a
+         * refill's keys ([org.drivine.cypher.store.schema.OracleSchema]) reads each key four times (#919).
+         */
+        @DrivineInternalApi
+        fun loweredShort(graph: String, value: String, casingStored: Boolean): String =
+            if (casingStored) "${casingNames(graph).lowerShort}($value)" else OracleCasing.lower(value, clob = false)
+
+        /**
+         * The PL/SQL statement that sets [target], a CLOB variable, to [value], a CLOB, lowered as [lowered] lowers it: with
+         * [casingStored] an assignment that calls `<graph>_lower`, else a query of [OracleCasing.lower] written out, as the
+         * function's body runs it. [value] is a CLOB variable, read alike by both: not a column, which neither form has a row
+         * of, nor a PL/SQL call such as a `JSON_OBJECT_T`'s `get_clob`, which the query may not call, nor SQL alone, which
+         * the assignment may not run: a library's write block reads the property into a variable first.
+         */
+        @DrivineInternalApi
+        fun loweredInto(graph: String, target: String, value: String, casingStored: Boolean): String =
+            if (casingStored) "$target := ${lowered(graph, value, true)};"
+            else "SELECT ${lines(lowered(graph, value, false), "    ")} INTO $target FROM DUAL;"
+
         /**
          * The SQL [sql] in lines of about [LINE] characters, each after the first begun with [indent], broken at a space outside
          * a quoted text, so a function's source keeps no line past what `user_source` holds of one.
@@ -4995,4 +5139,14 @@ class OracleCypherCompiler(
             "END;",
         )).joinToString("\n")
     }
+}
+
+/**
+ * The names of a graph's functions of casing on Oracle ([OracleCypherCompiler.casingFunctions]): [lower] and [upper] over a
+ * CLOB, [lowerShort] and [upperShort] over a `VARCHAR2`.
+ */
+@DrivineInternalApi
+data class CasingNames(val lower: String, val lowerShort: String, val upper: String, val upperShort: String) {
+    /** Each name, in the order the store makes them. */
+    val all: List<String> get() = listOf(lower, lowerShort, upper, upperShort)
 }

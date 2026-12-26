@@ -91,6 +91,16 @@ enum class Store(val id: String) {
  *   the function when it is next ensured, where its user may make a function: on Oracle compile again with false where
  *   [Compiled.storedFunctions] says the statement calls it and the session may not, as for [nullsEqualStored]. SQLite's
  *   failure gives the message alone already, and is compiled alike either way.
+ * @param casingStored on Oracle, whether the store keeps the graph's functions of casing, `<graph>_lower`, `<graph>_lower_short`,
+ *   `<graph>_upper` and `<graph>_upper_short` ([OracleCypherCompiler.casingFunctions], liberation-data/drivine-cypher-spec#919):
+ *   true where left out, and `toLower()` and `toUpper()` call them, over a CLOB and over a `VARCHAR2` as a text is read. False,
+ *   they write the casing out where it is read, some 4 KB of SQL for `toLower()` and 8 KB for `toUpper()` at each of the
+ *   forms a text takes, which gives the same text but which Oracle may take past `PGA_AGGREGATE_LIMIT` to parse where a
+ *   statement groups and orders by it (ORA-04036). A store an earlier version made gains them when it is next ensured, where
+ *   its user may make a function: compile again with false where [Compiled.storedFunctions] says the statement calls them and
+ *   the session may not, as for [nullsEqualStored]. A library lowers a `@CaseInsensitive` property's copy by the same flag:
+ *   `OracleDdl.lowered` and `OracleDdl.loweredInto`; and plans its schema by it, which samples a refill's keys so:
+ *   `StoreSchema.of(ddl, casingStored)`.
  */
 data class GraphOptions(
     val name: String,
@@ -106,6 +116,7 @@ data class GraphOptions(
     val bindLiterals: Boolean = true,
     val listTextStored: Boolean = false,
     val failStored: Boolean = false,
+    val casingStored: Boolean = true,
 )
 
 /** What compiling a statement gives: the SQL, or the compiler's refusal of the statement. */
@@ -139,9 +150,16 @@ data class Compiled(
 
 /**
  * Which of the graph's stored functions an Oracle statement calls: see [GraphOptions]. [fail] is the function a refusal as the
- * statement runs calls, only where compiled with [GraphOptions.failStored].
+ * statement runs calls, only where compiled with [GraphOptions.failStored]; [casing], the functions `toLower()` and `toUpper()`
+ * call, only where compiled with [GraphOptions.casingStored].
  */
-data class StoredFunctions(val nullsEqual: Boolean, val era: Boolean, val temporalArithmetic: Boolean = false, val fail: Boolean = false)
+data class StoredFunctions(
+    val nullsEqual: Boolean,
+    val era: Boolean,
+    val temporalArithmetic: Boolean = false,
+    val fail: Boolean = false,
+    val casing: Boolean = false,
+)
 
 /**
  * The compiler refuses the statement, with [message]: what each library throws, as the spec's refusals pin it. Or a
@@ -219,19 +237,21 @@ object CypherCompiler {
         (compiler as? OracleCypherCompiler)?.apply {
             indexKinds = graph.indexKinds
             failStored = graph.failStored
+            casingStored = graph.casingStored
         }
         return compiler
     }
 
     /**
      * Whether a statement or a fragment [compiler] compiled, as the SQL texts [written], calls each function the store keeps
-     * beside the graph, on Oracle: null elsewhere. The function of failure is said to be called only where [written] calls it,
-     * as the compiler may write a failure into SQL it then sets aside.
+     * beside the graph, on Oracle: null elsewhere. The function of failure and those of casing are said to be called only where
+     * [written] calls them, as the compiler may write SQL it then sets aside.
      */
     internal fun storedFunctions(compiler: SqlCypherCompiler, written: List<String>): StoredFunctions? =
         (compiler as? OracleCypherCompiler)?.let {
             val fail = it.callsStoredFail && written.any { text -> "${it.storedFail}(" in text }
-            StoredFunctions(it.callsStoredNullsEqual, it.callsStoredEra, it.callsStoredTemporalArithmetic, fail)
+            val casing = it.callsStoredCasing && written.any { text -> it.storedCasing.all.any { name -> "$name(" in text } }
+            StoredFunctions(it.callsStoredNullsEqual, it.callsStoredEra, it.callsStoredTemporalArithmetic, fail, casing)
         }
 
     /**

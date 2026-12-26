@@ -326,9 +326,12 @@ abstract class SqlCypherCompiler(
      * Sets back what the statements and fragments compiled before left, as each is compiled from its start, so a compiler kept
      * and given one after another compiles each as a fresh one does (drivine-cypher-spec#540): see Oracle's. Fragments a library
      * writes into one statement may name their [bound] subqueries alike, as each name is read only within the subquery it names.
+     * And the pattern of the last `=~` ([patternGiven]), which one refused left behind, and toString()'s check of a name read as
+     * its own (#977).
      */
     protected open fun started() {
         shares = 0
+        patternGiven = null
     }
 
     /**
@@ -11681,7 +11684,8 @@ abstract class SqlCypherCompiler(
                         val misread = misreadComputed(text(x))?.let { "WHEN $it THEN ${scalar(textFailure(COMPUTED_MISREAD, text(x)))} " } ?: ""
                         "CASE WHEN ${holdsBackreference(text(x))} THEN ${scalar(textFailure(COMPUTED_BACKREFERENCE, text(x)))} $construct$misread" + "ELSE $x END"
                     }
-                    Value.Bool(matchedText(a, pattern))
+                    // Its own: toString()'s check of a name matches a pattern of its own after it (#977).
+                    Value.Bool(matchedText(a, pattern)).also { patternGiven = null }
                 }
                 Operator.ENDS_WITH -> Value.Bool(searchedTexts(a, b) { texts -> shared(*texts.toTypedArray()) { (x, y) -> endsWith(x, y) } })
                 Operator.CONTAINS -> Value.Bool(searchedTexts(a, b) { (x, y) -> containsText(x, y) })
@@ -12012,8 +12016,10 @@ abstract class SqlCypherCompiler(
         /**
          * What [expression] gives, worked out from the values the statement is given, as far as an index's test needs it: a
          * text, a number or a truth value; null where it is none of those, may be null, or isn't known here. A text another
-         * case of is written twice, as a letter's other case takes half as many bytes again at most (Oracle's `LOWER` and
-         * `UPPER` map a letter to one letter), so [heldCase] holds it to what the longer could be. A trimmed text is the text
+         * case of is written as long as that case could be, so [heldCase] holds it to what the longer could be: lowered, a
+         * code point takes half as many bytes again at most (`Ⱦ` to `ⱦ`), so twice; uppered, three times as many (`ΐ` to
+         * `Ϊ́`, as Java uppers it, and Neo4j's `toUpper()` does on every store, liberation-data/drivine-cypher-spec#919), so
+         * three times. A trimmed text is the text
          * as given, as a store's trim takes off less than Kotlin's whitespace (Oracle's spaces alone, so a tab stays): it is
          * no longer, and is empty only where each of its characters is whitespace to Kotlin or a control character.
          */
@@ -12022,7 +12028,8 @@ abstract class SqlCypherCompiler(
             is Expression.Function -> {
                 val arguments = expression.arguments
                 when (expression.name.lowercase()) {
-                    "tolower", "toupper" -> (arguments.singleOrNull()?.let(::worked) as? String)?.let { it + it }
+                    "tolower" -> (arguments.singleOrNull()?.let(::worked) as? String)?.let { it + it }
+                    "toupper" -> (arguments.singleOrNull()?.let(::worked) as? String)?.let { it + it + it }
                     "trim", "ltrim", "rtrim" ->
                         (arguments.singleOrNull()?.let(::worked) as? String)?.takeIf { it.any { c -> !c.isWhitespace() && c > ' ' } }
                     "tostring" -> when (val value = arguments.singleOrNull()?.let(::worked)) {

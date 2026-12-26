@@ -95,6 +95,9 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
 
     override val lockSeed: String get() = "INSERT OR IGNORE INTO $lock (name) VALUES ('$lockRow')"
 
+    /** `drivine_lower_copies` lowers by the module's `drivine_lower`, so the copies' record holds its version. */
+    override val copiesLoweredByModule: Boolean get() = true
+
     /**
      * Counts what of the [ddl] makes is there: each table and index, by its name in any case. A user who may only read the
      * file, or a connection with `query_only` set, is refused a `CREATE ... IF NOT EXISTS` even over a table that is there,

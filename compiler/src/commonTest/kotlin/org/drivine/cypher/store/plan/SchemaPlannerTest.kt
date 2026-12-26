@@ -1,15 +1,21 @@
 package org.drivine.cypher.store.plan
 
+import org.drivine.cypher.store.LowerCopies
 import org.drivine.cypher.store.ddl.DdlStatement
 import org.drivine.cypher.store.ddl.Neo4jDdl
+import org.drivine.cypher.store.ddl.OracleDdl
+import org.drivine.cypher.store.ddl.PostgresDdl
 import org.drivine.cypher.store.ddl.SqliteDdl
 import org.drivine.cypher.store.marker.MarkerStatements
 import org.drivine.cypher.store.marker.SchemaMarker
 import org.drivine.cypher.store.schema.Cause
 import org.drivine.cypher.store.schema.FalkorDbSchema
 import org.drivine.cypher.store.schema.Neo4jSchema
+import org.drivine.cypher.store.schema.OracleSchema
+import org.drivine.cypher.store.schema.PostgresSchema
 import org.drivine.cypher.store.schema.SqliteSchema
 import org.drivine.cypher.store.schema.StoreError
+import org.drivine.cypher.store.schema.StoreSchema
 import org.drivine.schema.EnsureResult
 import org.drivine.schema.FalkorDbVectorOptions
 import org.drivine.schema.FullTextIndexSpec
@@ -26,6 +32,7 @@ import org.drivine.schema.UniquenessConstraintSpec
 import org.drivine.schema.VectorIndexSpec
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -304,6 +311,7 @@ class SchemaPlannerTest {
                         PlanOutcome.Rows(listOf(mapOf("a" to listOf(1L, 1.5, true, null, "x\"y")), "v1")),
                         PlanOutcome.Ran,
                         PlanOutcome.Failed(StoreError(Cause("23505", 0, null, null, "duplicate"), Cause(code = "N/A", gqlStatus = "50N42"))),
+                        PlanOutcome.Rows(listOf(listOf("Person", "email", LowerCopies.LOWERING), listOf("Person", "name", null), listOf("Doc", "title"))),
                     ),
                 ),
                 PlanRound(2, listOf(PlanAction.Query("SHOW INDEXES", purpose = Purpose.LISTING))),
@@ -351,7 +359,7 @@ class SchemaPlannerTest {
                 when {
                     it is PlanAction.Query && it.purpose == Purpose.LISTING -> PlanOutcome.Rows(listed)
                     // A record of another label, and one that isn't a record, are not this one's.
-                    it is PlanAction.ReadLowerCopies -> PlanOutcome.Rows(listOf(listOf("Person", "email"), listOf("Doc", "name"), "Person"))
+                    it is PlanAction.ReadLowerCopies -> PlanOutcome.Rows(listOf(listOf("Person", "email", LowerCopies.LOWERING), listOf("Doc", "name", LowerCopies.LOWERING), "Person"))
                     it is PlanAction.Query -> PlanOutcome.Rows(emptyList())
                     else -> PlanOutcome.Ran
                 }
@@ -378,7 +386,7 @@ class SchemaPlannerTest {
             step = planner.resume(step.state, actions.map {
                 when {
                     it is PlanAction.Query && it.statement == sqlite.listConstraintsQuery() -> PlanOutcome.Rows(ListingRows.rows("sqlite", listOf(constraint), constraints = true))
-                    it is PlanAction.ReadLowerCopies -> PlanOutcome.Rows(listOf(listOf("Person", "name")))
+                    it is PlanAction.ReadLowerCopies -> PlanOutcome.Rows(listOf(listOf("Person", "name", LowerCopies.LOWERING)))
                     it is PlanAction.Query -> PlanOutcome.Rows(emptyList())
                     else -> PlanOutcome.Ran
                 }
@@ -387,6 +395,103 @@ class SchemaPlannerTest {
         assertEquals(emptyList(), run.filterIsInstance<PlanAction.FillLowerCopies>())
         val report = assertIs<PlanStep.Done>(step).report
         assertEquals("Person_name_ci_unique", assertIs<EnsureResult.AlreadyMatching>(report.item!!.result).info.owningConstraint)
+    }
+
+    /**
+     * The fills an enforce of a range index over `Person`'s `email` and `name` that ignores case, listed as there, plans on
+     * [schema] (the store [id] of [ListingRows]), its record of the copies read as [records].
+     */
+    private fun fillsRecordedAs(schema: StoreSchema, id: String, records: List<Any?>): List<PlanAction> {
+        val ignoring = RangeIndexSpec("Person", listOf("email", "name"), ignoreCase = true)
+        val item = SchemaItemInfo(SchemaItemKind.RANGE_INDEX, "Person", ignoring.made().properties, ignoring.effectiveName)
+        val planner = SchemaPlanner(schema)
+        var step = planner.start(request(Operation.Enforce(), DeclaredCatalog(null, items = listOf(ignoring))), 0)
+        val run = mutableListOf<PlanAction>()
+        while (step is PlanStep.Run) {
+            val actions = step.actions
+            run += actions
+            step = planner.resume(step.state, actions.map {
+                when {
+                    it is PlanAction.Query && it.statement == schema.ddl.listConstraintsQuery() -> PlanOutcome.Rows(emptyList())
+                    it is PlanAction.Query && it.purpose == Purpose.LISTING -> PlanOutcome.Rows(ListingRows.rows(id, listOf(item), constraints = false))
+                    it is PlanAction.ReadLowerCopies -> PlanOutcome.Rows(records)
+                    it is PlanAction.Query -> PlanOutcome.Rows(emptyList())
+                    else -> PlanOutcome.Ran
+                }
+            }, 0)
+        }
+        val report = assertIs<PlanStep.Done>(step).report
+        assertNull(report.failure, id)
+        assertIs<EnsureResult.AlreadyMatching>(report.owners.single().results.single().result, id)
+        assertEquals(listOf(PlanAction.ReadLowerCopies("Person", listOf("email", "name"))), run.filterIsInstance<PlanAction.ReadLowerCopies>(), id)
+        return run.filterIsInstance<PlanAction.FillLowerCopies>()
+    }
+
+    @Test
+    fun onSqlStoresCopiesRecordedByAnotherLoweringOrNoneAreFilledInAgain() {
+        // A SQL store's copies are the module's lowering's, drivine_lower on SQLite and the store's <graph>_lower on Postgres
+        // and Oracle (#953): a record counts only where it holds the module's lowering (#960). One of an older JDK's tables or
+        // an earlier SQL, one recorded before the record held any (its details {}, read as null, as every Postgres and Oracle
+        // record the database's lower() wrote), and one of the record's old two columns are each filled in again; the
+        // current one is not.
+        val stale = "0123456789abcdef"
+        val stores = listOf(SqliteSchema(sqlite) to "sqlite", PostgresSchema(PostgresDdl("drivine")) to "postgres", OracleSchema(OracleDdl("drivine")) to "oracle")
+        for ((schema, id) in stores) {
+            assertTrue(schema.ddl.copiesLoweredByModule, id)
+            assertEquals(
+                listOf(PlanAction.FillLowerCopies("Person", listOf("email"))),
+                fillsRecordedAs(schema, id, listOf(listOf("Person", "email", stale), listOf("Person", "name", LowerCopies.LOWERING))),
+                id,
+            )
+            assertEquals(
+                listOf(PlanAction.FillLowerCopies("Person", listOf("name"))),
+                fillsRecordedAs(schema, id, listOf(listOf("Person", "email", LowerCopies.LOWERING), listOf("Person", "name", null))),
+                id,
+            )
+            assertEquals(
+                listOf(PlanAction.FillLowerCopies("Person", listOf("email", "name"))),
+                fillsRecordedAs(schema, id, listOf(listOf("Person", "email"), listOf("Person", "name"))),
+                id,
+            )
+            assertEquals(
+                emptyList(),
+                fillsRecordedAs(schema, id, listOf(listOf("Person", "email", LowerCopies.LOWERING), listOf("Person", "name", LowerCopies.LOWERING))),
+                id,
+            )
+        }
+    }
+
+    @Test
+    fun onStoresThatLowerTheirOwnCopiesARecordCountsWithoutALowering() {
+        // The graph engines lower their copies by toLower(): their records hold no lowering, as two columns or with a null
+        // third, and one recorded is not filled in again, whatever a third column says.
+        val stores = listOf(Neo4jSchema() to "neo4j")
+        for ((schema, id) in stores) {
+            assertFalse(schema.ddl.copiesLoweredByModule, id)
+            assertEquals(emptyList(), fillsRecordedAs(schema, id, listOf(listOf("Person", "email"), listOf("Person", "name"))), id)
+            assertEquals(emptyList(), fillsRecordedAs(schema, id, listOf(listOf("Person", "email", null), listOf("Person", "name", "0123456789abcdef"))), id)
+            assertEquals(
+                listOf(PlanAction.FillLowerCopies("Person", listOf("name"))),
+                fillsRecordedAs(schema, id, listOf(listOf("Person", "email"), listOf("Doc", "name"))),
+                id,
+            )
+        }
+    }
+
+    @Test
+    fun aSqlStoreThatMovesToTheModulesLoweringFillsInWhatItRecordedWithoutAStamp() {
+        // Postgres and Oracle recorded their copies with no stamp while they lowered them in the database (#960). Now their
+        // copies are the module's lowering (#953 flips copiesLoweredByModule), those records, two columns or a null
+        // lowering, read as stale and are filled in again; had they been stamped before, they would read as current, never healed.
+        assertTrue(PostgresDdl("drivine").copiesLoweredByModule && OracleDdl("drivine").copiesLoweredByModule)
+        for (rows in listOf(listOf(listOf("Person", "email")), listOf(listOf("Person", "email", null)))) {
+            assertEquals(setOf("email"), recordedCopies(rows, "Person", stamped = false), "$rows, lowered by the store")
+            assertEquals(emptySet(), recordedCopies(rows, "Person", stamped = true), "$rows, lowered by the module")
+        }
+        assertEquals(setOf("email"), recordedCopies(listOf(listOf("Person", "email", LowerCopies.LOWERING)), "Person", stamped = true))
+        assertEquals(emptySet(), recordedCopies(listOf(listOf("Person", "email", "0123456789abcdef")), "Person", stamped = true))
+        // A row of another label, of another length, or no row, is no record of the label's.
+        assertEquals(emptySet(), recordedCopies(listOf(listOf("Doc", "email"), listOf("Person"), listOf("Person", "email", null, 1), "Person"), "Person", stamped = false))
     }
 
     @Test
