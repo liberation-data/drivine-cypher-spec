@@ -805,6 +805,11 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
   - on a SQL store, `ddl`, the statements that make the graph's tables, indexes and functions, and `ensuring`, the block
     that makes them where the store's version is not the module's, and on Postgres then `<graph>_fail` where the session
     finds none, which `ddl` doesn't hold (null on SQLite; see [A refusal as a statement runs](#a-refusal-as-a-statement-runs));
+  - on SQLite, `indexes`, an index of each of Drivine's own labels, the store stamp's and the schema marker's, so opening
+    the store reads them and not every node (liberation-data/drivine-cypher-spec#936), and `indexesMade`, how many of them
+    are there. They are not in `ddl`, so a store made before them is made still and a connection that may only read the
+    file opens it: the library runs them after the store is made or found where `indexesMade` is fewer, and carries on
+    where SQLite refuses the write (`SQLITE_READONLY`, `SQLITE_BUSY`, `SQLITE_LOCKED`);
   - on Oracle, `functions` and `versions` (each function's `-- drivine:<hash>`), and `storedFunctions`, `{"probes": {…}, "functions": {…}, "noFunction": […]}`:
     in `probes`, by each compiler flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`, `failStored`), the statement
     that finds whether the session may call the functions the flag names (`nullsEqualStored`'s calls `<graph>_nulls_equal`
