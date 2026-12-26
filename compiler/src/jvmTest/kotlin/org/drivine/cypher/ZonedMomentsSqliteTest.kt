@@ -33,17 +33,50 @@ class ZonedMomentsSqliteTest {
     }
 
     @Test
-    fun `a text of a moment in a zone, made a value of another kind, is that moment's, as a literal's is`() {
+    fun `a text in a zone by name is read by datetime() alone, and only with a time of day, as Neo4j reads it`() {
+        // Neo4j fails each with 22007, or 22003 for an offset Z the zone hasn't then; most gave a value, the zone's moment made of the kind.
+        val invalid = listOf(
+            "date('2020-06-01[Europe/Stockholm]')", "date('2020-06-01T12:00[Europe/Stockholm]')", "date('2020-06-01T12:00+02:00[Europe/Stockholm]')",
+            "localdatetime('2020-06-01T12:00[Europe/Stockholm]')", "time('12:00[Europe/Stockholm]')", "time('2020-06-01T12:00[Europe/Stockholm]')",
+            "time('12:00+01:00[Europe/Stockholm]')", "localtime('12:00[Europe/Stockholm]')", "localtime('2020-06-01T12:00[Europe/Stockholm]')",
+            "datetime('12:00[Europe/Stockholm]')", "datetime('2020-06-01[Europe/Stockholm]')", "datetime('2020-06[Europe/Stockholm]')",
+            "datetime('2020-06-01T12:00Z[Europe/Stockholm]')", "datetime('2020-06-01T12:00Z[Europe/London]')",
+            "datetime('2020-06-01T12:00 [Europe/Stockholm]')", "datetime('2020-06-01T12:00[Europe/Stockholm] ')",
+        )
+        listOf(org.drivine.cypher.sql.SqliteCypherCompiler("g"), org.drivine.cypher.sql.PostgresCypherCompiler("g"), org.drivine.cypher.sql.OracleCypherCompiler("g")).forEach { compiler ->
+            invalid.forEach { literal -> org.junit.jupiter.api.assertThrows<CompilerException>("${compiler::class.simpleName}: $literal") { compiler.compile("RETURN $literal") } }
+        }
         SqliteStore().use { store ->
-            val text = "2020-03-29T02:30:15.5[Europe/Stockholm]"
+            // Neo4j's other forms, an hour alone, an offset without its colon and a zone in lower case, with the fraction kept.
+            assertEquals(
+                "[[\"2020-06-01T12:00:00+02:00[Europe/Stockholm]\",\"2020-06-01T12:00:00+02:00[Europe/Stockholm]\",\"2020-06-01T12:00:00+02:00[Europe/Stockholm]\"," +
+                    "\"2020-06-01T12:00:00.500+02:00[Europe/Stockholm]\",\"2020-06-01T12:00:00+02:00[Europe/Stockholm]\",\"2020-06-01T12:00:00+02:00[Europe/Stockholm]\"]]",
+                store.run(
+                    "RETURN [toString(datetime('2020-06-01T12[Europe/Stockholm]')), toString(datetime('2020W23-1T12:00[Europe/Stockholm]')), " +
+                        "toString(datetime('2020-153T12:00[Europe/Stockholm]')), toString(datetime('20200601T120000.5[Europe/Stockholm]')), " +
+                        "toString(datetime('2020-06-01T12:00+0200[Europe/Stockholm]')), toString(datetime('2020-06-01T12:00[europe/stockholm]'))]",
+                ),
+            )
+            // A text an expression gives that is none of a kind gives null, as any text that is no value of it does.
+            val texts = listOf("2020-06-01T12:00[Europe/Stockholm]", "2020-06-01T12:00+02:00[Europe/Stockholm]", "12:00[Europe/Stockholm]", "2020-06-01[Europe/Stockholm]")
             fun of(x: String) = "[toString(date($x)), toString(localdatetime($x)), toString(time($x)), toString(localtime($x))]"
-            val literal = store.run("RETURN ${of("'$text'")}")
-            // The wall clock the zone skips, moved forward by the gap, as the literal reads it.
-            assertEquals("[[\"2020-03-29\",\"2020-03-29T03:30:15.500\",\"03:30:15.500+02:00\",\"03:30:15.500\"]]", literal)
-            // Each gave null, of a parameter or a stored text.
-            assertEquals(literal, store.run("RETURN ${of("\$s")}", mapOf("s" to text)))
-            store.run("CREATE (:Z {s: '$text'})")
-            assertEquals(literal, store.run("MATCH (n:Z) RETURN ${of("n.s")}"))
+            val nulls = "[[null,null,null,null]]"
+            texts.forEach { text -> assertEquals(nulls, store.run("RETURN ${of("\$s")}", mapOf("s" to text)), text) }
+            store.run("CREATE (:Y {l: ${texts.joinToString(", ", "[", "]") { "'$it'" }}})")
+            assertEquals("[[[null,null,null,null],[null,null,null,null],[null,null,null,null],[null,null,null,null]]]", store.run("MATCH (n:Y) RETURN [x IN n.l | ${of("x")}]"))
+            assertEquals(
+                "[[\"2020-06-01T12:00:00+02:00[Europe/Stockholm]\",\"2020-06-01T12:00:00+02:00[Europe/Stockholm]\",null,null]]",
+                store.run("MATCH (n:Y) RETURN [x IN n.l | toString(datetime(x))]"),
+            )
+            // An offset Z before a zone that has another then fails, as Neo4j fails it.
+            assertEquals(true, store.run("RETURN datetime(\$s)", mapOf("s" to "2020-06-01T12:00Z[Europe/London]")).startsWith("fails"))
+            // A moment in a zone, not its text, is made a value of each kind, of a kind known or not.
+            val moment = "datetime('2020-06-01T12:30[Europe/Stockholm]')"
+            val made = "[[\"2020-06-01\",\"2020-06-01T12:30:00\",\"12:30:00+02:00\",\"12:30:00\"]]"
+            assertEquals(made, store.run("RETURN ${of(moment)}"))
+            assertEquals(made, store.run("UNWIND [$moment, 1] AS x WITH x WHERE x <> 1 RETURN ${of("x")}"))
+            store.run("CREATE (:Z {d: $moment})")
+            assertEquals(made, store.run("MATCH (n:Z) RETURN ${of("n.d")}"))
         }
     }
 

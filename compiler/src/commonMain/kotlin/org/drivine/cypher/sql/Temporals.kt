@@ -352,16 +352,15 @@ class Temporals(
 
     /**
      * The text of [to] the text [text] is, whatever kind its shape tells: null where it is none. On a store that holds a moment
-     * in a time zone by name, a text that ends with one is made a moment as a literal's is ([TemporalSql.zonedAt]), with its
-     * offset or without, and fails where its offset or zone is none the zone database has, as Neo4j fails it (#255); made a value
-     * of another kind, it is that moment's, as a literal's is (`date('2020-06-01T23:30[Europe/Stockholm]')`), where it gave null.
+     * in a time zone by name, a text that ends with one after a time of day is made a moment as a literal's is ([TemporalSql.zonedAt]),
+     * with its offset or without, and fails where its offset or zone is none the zone database has, as Neo4j fails it (#255). Neo4j
+     * reads a zone by name in datetime()'s text alone, and only after a time of day: any other text that ends with one is none.
      */
     fun convert(text: String, to: Temporal): String {
-        // A text of a moment in a time zone by name, its offset written or not, is read as a literal's is, its zone kept, and made
-        // a value of another kind as a literal's is, of the moment resolved in its zone (#255).
         if (sql.zonesHeld) return shared(listOf(text)) { (t) ->
-            val zoned = sql.zonedAt(t)!!.let { at -> if (to == Temporal.DATE_TIME) at else shared(listOf(at)) { (z) -> convert(z, Temporal.DATE_TIME, to, keepFraction = true) } }
-            "CASE WHEN ${zoneOf(t)} IS NOT NULL THEN $zoned ELSE ${byKind(t) { from, x -> convert(x, from, to, keepFraction = true) }} END"
+            val of = byKind(t) { from, x -> convert(x, from, to, keepFraction = true) }
+            if (to == Temporal.DATE_TIME) "CASE WHEN ${sql.group(t, literal(sql.regex(CLOCK_ZONE_SUFFIX)), 1)} IS NOT NULL THEN ${sql.zonedAt(t)} ELSE $of END"
+            else "CASE WHEN ${zoneOf(t)} IS NOT NULL THEN NULL ELSE $of END"
         }
         return byKind(text) { from, t -> convert(t, from, to) }
     }
@@ -1720,6 +1719,12 @@ class Temporals(
     companion object {
         /** A moment's time zone by name, at the end of its text, `[Europe/Stockholm]`: its id group 1 (#255). */
         const val ZONE_SUFFIX = "\\x5B([A-Za-z0-9_/+-]+)\\x5D$"
+
+        /**
+         * [ZONE_SUFFIX] right after a time of day and its offset, `T12:00+02:00[Europe/Stockholm]`, the only place Neo4j reads a zone by
+         * name in a text: its id group 1 (#255). Any other text with one is none, which no kind's pattern reads.
+         */
+        const val CLOCK_ZONE_SUFFIX = "T[0-9]{2}[0-9:.,+Z-]*\\x5B([A-Za-z0-9_/+-]+)\\x5D$"
         /** The units a truncation cuts a value to a moment of its own year by: of no week, nor of a decade or longer ([overridden]). */
         private val SAME_YEAR_UNITS = setOf("year", "quarter", "month", "day", "hour", "minute", "second", "millisecond", "microsecond")
 
@@ -1785,11 +1790,10 @@ class Temporals(
         fun canonical(text: String, kind: Temporal): String? {
             // A duration's seconds to more than nine places, which Neo4j fails to parse, is none (#491).
             if (kind == Temporal.DURATION) return if (Temporal.DURATION.regex.matches(text) && !pastNanoseconds(text)) canonicalDuration(text) else null
-            // A moment in a time zone by name, its offset there worked out of the zone's rules (#255): a moment's text, or of
-            // another kind, the text of that kind the moment's is.
+            // A moment in a time zone by name, its offset there worked out of the zone's rules (#255). Neo4j reads a zone by name in
+            // datetime()'s text alone, and only after a time of day: a text of another kind, or of no time, that ends with one is none.
             Temporal.ZONE_REGEX.find(text)?.let { found ->
-                val zoned = zoned(text.substring(0, found.range.first), found.groupValues[1]) ?: return null
-                return if (kind == Temporal.DATE_TIME) zoned else canonical(zoned.substringBefore('['), kind)
+                return if (kind == Temporal.DATE_TIME) zoned(text.substring(0, found.range.first), found.groupValues[1]) else null
             }
             // A year past 9999, or before -9999, as ISO 8601 and Neo4j write one, signed (`+999999999-12-31`): read as the year of the
             // same place in the Gregorian calendar's 400-year cycle, which has the same days, and written back with its own.
@@ -1835,6 +1839,8 @@ class Temporals(
             val rules = org.drivine.cypher.time.CommonZones.rules(id)!!
             // The moment as the extended form writes it, as a literal in another form Neo4j reads is (`-04` for `-04:00`, #737).
             val base = IsoTemporalText.extended(base, Temporal.DATE_TIME)
+            // A date with no time of day before the zone is no moment in it, as Neo4j reads it (22007).
+            if ('T' !in base) return null
             val written = Regex("(Z|[+-][0-9]{2}:?[0-9]{2})$").find(base)
             val local = canonical(if (written != null) base.substring(0, written.range.first) else base, Temporal.LOCAL_DATE_TIME) ?: return null
             val parts = Regex("^([+-]?[0-9]+)-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?(\\.[0-9]+)?$").matchEntire(local) ?: return null

@@ -3628,7 +3628,7 @@ cases:
         rows: [[-14817477600, 5, "1500-03-07T10:00:00Z"]]
 
   - name: "A moment in a time zone by name"
-    description: "A datetime may be in a time zone by name, of the IANA database Neo4j's JVM holds (2026e on Neo4j 2026.10.1, Temurin 25.0.5): its offset is the zone's at that moment, and it keeps the zone, written after the offset (liberation-data/drivine-cypher-spec#255). A name is read in any case and written as the database writes it; a link is kept as written. Neo4j 2026.10.1's answers, recorded with cypher-shell."
+    description: "A datetime may be in a time zone by name, of the IANA database Neo4j's JVM holds (2026e on Neo4j 2026.10.1, Temurin 25.0.5): its offset is the zone's at that moment, and it keeps the zone, written after the offset (liberation-data/drivine-cypher-spec#255). Only datetime() reads a zone by name in a text, and only after a time of day. A name is read in any case and written as the database writes it; a link is kept as written. Neo4j 2026.10.1's answers, recorded with cypher-shell."
     steps:
       - only: [neo4j, sqlite]
         cypher: "WITH datetime('2020-06-01T12:00[Europe/Stockholm]') AS d RETURN [toString(d), d.timezone, d.offset, d.offsetSeconds, d.epochSeconds]"
@@ -3664,6 +3664,63 @@ cases:
       - only: [neo4j, sqlite]
         cypher: "RETURN datetime({year: 2020, month: 6, day: 1, timezone: 'GMT+2'})"
         error: true
+      - note: "A zone by name after a moment's text in each other form Neo4j reads: an hour alone, a week date, an ordinal day, the basic form, an offset without its colon, and the zone in lower case; a fraction is kept."
+        only: [neo4j, sqlite]
+        cypher: "RETURN [toString(datetime('2020-06-01T12[Europe/Stockholm]')), toString(datetime('2020W23-1T12:00[Europe/Stockholm]')), toString(datetime('2020-153T12:00[Europe/Stockholm]')), toString(datetime('20200601T1200[Europe/Stockholm]')), toString(datetime('2020-06-01T12:00+0200[Europe/Stockholm]')), toString(datetime('2020-06-01T12:00[europe/stockholm]')), datetime('2020-06-01T12:00:00.5[Europe/Stockholm]').millisecond]"
+        rows: [["2020-06-01T12:00:00+02:00[Europe/Stockholm]", "2020-06-01T12:00:00+02:00[Europe/Stockholm]", "2020-06-01T12:00:00+02:00[Europe/Stockholm]", "2020-06-01T12:00:00+02:00[Europe/Stockholm]", "2020-06-01T12:00:00+02:00[Europe/Stockholm]", "2020-06-01T12:00:00+02:00[Europe/Stockholm]", 500]]
+      - cypher: "RETURN date('2020-06-01[Europe/Stockholm]')"
+        only: [neo4j, sql]
+        note: "Neo4j: 22007. A zone by name is read in datetime()'s text alone: date(), localdatetime(), time() and localtime() fail on a text with one, with a time of day or not, and with an offset or not."
+        error: true
+      - cypher: "RETURN date('2020-06-01T12:00[Europe/Stockholm]')"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN localdatetime('2020-06-01T12:00[Europe/Stockholm]')"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN time('12:00[Europe/Stockholm]')"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN time('2020-06-01T12:00[Europe/Stockholm]')"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN time('12:00+01:00[Europe/Stockholm]')"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN localtime('12:00[Europe/Stockholm]')"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN localtime('2020-06-01T12:00[Europe/Stockholm]')"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN datetime('12:00[Europe/Stockholm]')"
+        only: [neo4j, sql]
+        note: "Neo4j: 22007. A zone by name follows a time of day: datetime() of a time alone, a date or a year and month with one fails, though a year and month alone is a moment, at midnight UTC."
+        error: true
+      - cypher: "RETURN datetime('2020-06-01[Europe/Stockholm]')"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN datetime('2020-06[Europe/Stockholm]')"
+        only: [neo4j, sql]
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime('2020-06'))"
+        rows: ["2020-06-01T00:00:00Z"]
+      - cypher: "RETURN datetime('2020-06-01T12:00 [Europe/Stockholm]')"
+        only: [neo4j, sql]
+        note: "Neo4j: 22007. A space before the zone, or after it."
+        error: true
+      - cypher: "RETURN datetime('2020-06-01T12:00[Europe/Stockholm] ')"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "RETURN datetime('2020-06-01T12:00Z[Europe/Stockholm]')"
+        only: [neo4j, sql]
+        note: "Neo4j: 22003, numeric value out of range: an offset Z, which the zone hasn't then."
+        error: true
+      - only: [neo4j, sqlite]
+        note: "Z where the zone is at no offset then is its offset, as Neo4j 2026.10.1 reads it."
+        cypher: "RETURN [toString(datetime('2020-01-15T12:00Z[Europe/London]')), toString(datetime('2020-06-01T12:00+00:00[UTC]'))]"
+        rows: [["2020-01-15T12:00:00Z[Europe/London]", "2020-06-01T12:00:00Z[UTC]"]]
 
   - name: "A local moment a zone skips or repeats"
     description: "A local moment in the hour a zone skips as its clocks go forward is moved forward by the gap; one in the hour it repeats as they go back takes the earlier offset, unless the text gives the later one (liberation-data/drivine-cypher-spec#255). Neo4j 2026.10.1's answers."
