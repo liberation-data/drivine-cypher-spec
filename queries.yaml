@@ -10713,6 +10713,12 @@ cases:
         cypher: "RETURN toString([{`$n`: 1, `1a`: 2}, {x: {`a-b`: 3}}])"
         rows: ["[{`$n`: 1, `1a`: 2}, {x: {`a-b`: 3}}]"]
       - only: [neo4j, sql]
+        cypher: "RETURN toString({`a b`: toUpper('x'), k: 2, `$n`: 1 + 1})"
+        rows: ["{`$n`: 2, `a b`: X, k: 2}"]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1] AS i RETURN toString({`1a`: i, `a-b`: [i]})"
+        rows: ["{`1a`: 1, `a-b`: [1]}"]
+      - only: [neo4j, sql]
         cypher: "RETURN toString($m), toString([$m])"
         parameters: {m: {"x\\y": 1, "$q": 2, "日本": 3}}
         rows: [["{`$q`: 2, `x\\u005cy`: 1, 日本: 3}", "[{`$q`: 2, `x\\u005cy`: 1, 日本: 3}]"]]

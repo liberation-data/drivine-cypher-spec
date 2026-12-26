@@ -3,7 +3,7 @@ package org.drivine.cypher.text
 /**
  * A map's key as `toString()` writes it in a map's text, as Neo4j writes it (`org.neo4j.util.Stringifier.backtick`,
  * liberation-data/drivine-cypher-spec#966): as it is where it is an identifier in every Cypher version Neo4j reads, else
- * between backticks, a backtick in it doubled and a backslash written as the six characters `\`. A key is an identifier
+ * between backticks, a backtick in it doubled and a backslash written as the six characters `\u005c`. A key is an identifier
  * where its first character starts one and each after it may follow, by the tables measured in Neo4j's own classes
  * ([CommonUnicode.isIdentifierStart], [CommonUnicode.isIdentifierPart]); those hold no character past the Basic Multilingual
  * Plane, so a key with one is always quoted, as Neo4j quotes it. The empty key is quoted too: ``` `` ```.

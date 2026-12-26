@@ -157,13 +157,13 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      */
     val temporalArithmetic: String = TemporalArithmeticFunction.name(name)
 
+    /** The function a map's text writes each key by, as Neo4j writes a key (`OracleCypherCompiler.keyTextFunction`, drivine-cypher-spec#966); made before [listText], which calls it. */
+    val keyText: String = OracleCypherCompiler.keyTextName(name)
+
     /**
      * The function a compiled Cypher statement writes a list's text by, as `toString()` writes it (see
      * `OracleCypherCompiler.listTextFunction`, drivine-cypher-spec#346), called where [temporalArithmetic] may be.
      */
-    /** The function a map's text writes each key by, as Neo4j writes a key (`OracleCypherCompiler.keyTextFunction`, drivine-cypher-spec#966); made before [listText], which calls it. */
-    val keyText: String = OracleCypherCompiler.keyTextName(name)
-
     val listText: String = OracleCypherCompiler.listTextName(name)
 
     /**

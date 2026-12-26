@@ -13494,13 +13494,14 @@ abstract class SqlCypherCompiler(
 
         /**
          * The text of the JSON map [json], not null, whose [entries] the statement writes, each its key and what gives it: in the
-         * order of their keys ([CODE_POINT_ORDER]), as Neo4j writes a map, not as written.
+         * order of their keys ([CODE_POINT_ORDER]), as Neo4j writes a map, not as written, each key between backticks where it is
+         * no identifier ([MapKeyText], drivine-cypher-spec#966).
          */
         private fun entriesText(entries: List<Pair<String, Expression?>>, json: String, scope: Map<String, Value>): String =
             if (entries.isEmpty()) literal("{}") else shared(json) { (x) ->
-                // Each key as the user wrote it, not as the map holds it ([unescapedKey]).
+                // Each key as the user wrote it, not as the map holds it ([unescapedKey]), between backticks where it is no identifier ([MapKeyText]).
                 entries.sortedWith(compareBy(CODE_POINT_ORDER) { ValueLayout.unescape(it.first) })
-                    .joinToString(" || ', ' || ", prefix = "'{' || ", postfix = " || '}'") { (key, item) -> "${literal("${ValueLayout.unescape(key)}: ")} || ${writtenText(item, propertyOf(x, key), scope)}" }
+                    .joinToString(" || ', ' || ", prefix = "'{' || ", postfix = " || '}'") { (key, item) -> "${literal("${MapKeyText.of(ValueLayout.unescape(key))}: ")} || ${writtenText(item, propertyOf(x, key), scope)}" }
             }
 
         /**
@@ -13677,8 +13678,9 @@ abstract class SqlCypherCompiler(
 
         /**
          * The text of the JSON map [json], not null, read entry by entry as the statement runs: `{` and `}` around each entry
-         * after `, `, its key as the user wrote it ([unescapedKey]), `: ` and its value as [itemText] writes it, in the order of
-         * the keys' code points, as Neo4j orders them (liberation-data/drivine-cypher-spec#301).
+         * after `, `, its key as the user wrote it ([unescapedKey]), between backticks where it is no identifier ([mapKeyText],
+         * #966), `: ` and its value as [itemText] writes it, in the order of the keys' code points, as Neo4j orders them
+         * (liberation-data/drivine-cypher-spec#301).
          */
         private fun mapText(json: String, depth: Int, entities: Boolean = false): String {
             val e = alias("tm")

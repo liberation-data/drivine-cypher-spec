@@ -177,15 +177,6 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
     /** The function compiled Cypher writes a list's text by, as `toString()` writes it: see [listTextFunction]. */
     val listText: String = listTextName(name)
 
-    /**
-     * Makes [listText]: the text of a JSON list, as `toString()` writes it, item by item, as Neo4j writes a list (`[1, a]`), the
-     * query the compiler writes for it (`SqlCypherCompiler.listTextBody`) over its argument, where it gave the store's JSON
-     * text (drivine-cypher-spec#346). Compiled Cypher calls it for `toString()` of a value of open kind, a property among them,
-     * where the value is a list as the statement runs, and the host's probe finds JIT won't compile it on every call
-     * ([PostgresFunctionProbes], drivine-cypher-spec#566): the query written out where it is read cost every such `toString()`
-     * some 5,000 characters. SQL, as [listKeyFunction]'s is, its body a text in quotes, not dollars, so the block [ensuring] makes
-     * the store in reads it as one statement.
-     */
     /** The function a map's text writes each key by: see [keyTextFunction]. */
     val keyText: String = keyTextName(name)
 
@@ -209,6 +200,15 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         if (range.first == range.last) char(range.first) else "${char(range.first)}-${char(range.last)}"
     }
 
+    /**
+     * Makes [listText]: the text of a JSON list, as `toString()` writes it, item by item, as Neo4j writes a list (`[1, a]`), the
+     * query the compiler writes for it (`SqlCypherCompiler.listTextBody`) over its argument, where it gave the store's JSON
+     * text (drivine-cypher-spec#346). Compiled Cypher calls it for `toString()` of a value of open kind, a property among them,
+     * where the value is a list as the statement runs, and the host's probe finds JIT won't compile it on every call
+     * ([PostgresFunctionProbes], drivine-cypher-spec#566): the query written out where it is read cost every such `toString()`
+     * some 5,000 characters. SQL, as [listKeyFunction]'s is, its body a text in quotes, not dollars, so the block [ensuring] makes
+     * the store in reads it as one statement.
+     */
     private fun listTextFunction(): String =
         "CREATE OR REPLACE FUNCTION $listText(cy_list jsonb) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS '" +
             "SELECT ${PostgresCypherCompiler(name).listTextBody("cy_list")}".replace("'", "''") + "'"
