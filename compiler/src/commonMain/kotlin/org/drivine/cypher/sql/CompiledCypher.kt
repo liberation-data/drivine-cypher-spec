@@ -15,7 +15,8 @@ data class CompiledCypher(
      * The write level the store's write floor is to be raised to before the statement runs, where it writes and may write a
      * moment in a time zone by name, which an earlier client would write back with its zone lost
      * ([org.drivine.cypher.store.marker.LayoutGate.WRITES]): the library runs the store's `raiseFloor` first, once for each
-     * store in each process. Null for any other statement (liberation-data/drivine-cypher-spec#255).
+     * store in each process, remembered as raised only once the transaction it ran in commits. Null for any other statement
+     * (liberation-data/drivine-cypher-spec#255).
      */
     val raisesFloor: Int? = null,
 )

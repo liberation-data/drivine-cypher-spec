@@ -100,7 +100,8 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * table and row, and a trigger on each update of the node and the relationship tables that calls
      * [org.drivine.cypher.store.SqliteFunctions.WRITES_FUNCTION], which an earlier client hasn't, so its updates fail as SQLite
      * prepares them ("no such function"), an insert that updates on a conflict among them (the schema marker's `merge`), and its reads, inserts and deletes, which lose no zone, go on. Each is safe to run again; a library runs them once for each
-     * store in each process. Made only as a store first may hold such a moment, so a store that never does is as it was, its
+     * store in each process, remembered as raised only once the transaction they ran in commits, as one rolled back leaves no
+     * floor. Made only as a store first may hold such a moment, so a store that never does is as it was, its
      * `made` and its read-only opens too.
      */
     val raiseFloor: List<String> get() = listOf(
