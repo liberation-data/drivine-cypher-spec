@@ -136,7 +136,8 @@ object LayoutMigration {
      * is not one; a list is made a list of the kind's values, item by item, and is invalid whole where any item is. A
      * temporal kind's value is its text, which must be a text of that kind as ISO 8601 writes it (`2024-03-15`,
      * `10:30`, `2024-03-15T10:30:00.123+02:00`, `P1DT2H`), a space in place of the `T` between a date and its time too, and
-     * a named zone after an offset (`+01:00[Europe/Paris]`) dropped, as layout 2 holds none; it is held canonical, its tag
+     * a named zone after an offset (`+01:00[Europe/Paris]`) dropped, as layout 2 holds none, but on SQLite, which holds one,
+     * kept where the IANA database names it (#255); it is held canonical, its tag
      * worked out of it; one with an offset with seconds (`+00:09:21`), which layout 2 holds none of, is invalid. A float's
      * is a number. Bytes are base64 text, or a list of whole numbers from -128 to 255, those from 128 read as unsigned. A value a store can't hold in layout 2, NaN on Postgres say, is invalid too, with the
      * message a write is refused with. A row of two labels that declare one property two kinds has it invalid.
@@ -246,7 +247,7 @@ object LayoutMigration {
         val temporal = kind.temporal
         if (temporal != null) {
             val text = node.takeIf { it.isTextual }?.textValue() ?: throw Kept("${CypherJson.writeValueAsString(node)} is no text, so no ${kind.word}.")
-            return TemporalValue(temporal, canonical(text, temporal, kind))
+            return TemporalValue(temporal, canonical(text, temporal, kind, store))
         }
         // A float: a number of any form, or Oracle's double; NaN and the infinities as the texts a save of layout 1 wrote.
         when (val extended = oracleExtended(node, store)) {
@@ -284,15 +285,22 @@ object LayoutMigration {
     /** A date and its time apart by a space, as Python's `str` writes a moment: the two in the groups. */
     private val SPACED = Regex("""^(-?[0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{2}:.*)$""")
 
-    /** The canonical text of [kind] of [text], a text of that kind: see [rewrite]. */
-    private fun canonical(text: String, kind: Temporal, declared: Kind): String {
+    /**
+     * The canonical text of [kind] of [text], a text of that kind: see [rewrite]. On SQLite, which holds a moment in a time zone
+     * by name, a moment's zone the IANA database names is kept, its offset one the zone has then (#255).
+     */
+    private fun canonical(text: String, kind: Temporal, declared: Kind, store: Store? = null): String {
         var given = text
+        var zone: String? = null
         NAMED_ZONE.find(given)?.let { found ->
             val before = found.groupValues[1]
             if (!Temporal.OFFSET_REGEX.containsMatchIn(before) && !OFFSET_WITH_SECONDS.containsMatchIn(before)) {
                 throw Kept("'$text' names a zone without its offset, which layout 2 can't hold: give the offset, as in 2024-03-15T10:30+01:00.")
             }
             given = before
+            if (store == Store.SQLITE && kind == Temporal.DATE_TIME) {
+                zone = Temporal.ZONE_REGEX.find(text)?.groupValues?.get(1)?.takeIf { org.drivine.cypher.time.CommonZones.id(it) != null }
+            }
         }
         SPACED.find(given)?.let { given = "${it.groupValues[1]}T${it.groupValues[2]}" }
         if (kind != Temporal.DURATION) OFFSET_WITH_SECONDS.find(given)?.let { throw Kept("'$text' has the offset with seconds ${it.value}, which layout 2 can't hold.") }
@@ -301,7 +309,7 @@ object LayoutMigration {
         if (found == null) throw Kept("'$text' is no ${declared.word}.")
         if (found != kind) throw Kept("'$text' is a ${found.function}, not a ${declared.word}.")
         val canonical = try {
-            Temporals.canonical(given, kind)
+            Temporals.canonical(given + (zone?.let { "[$it]" } ?: ""), kind)
         } catch (e: Exception) {
             throw Kept("'$text' is no ${declared.word}: ${e.message}")
         }

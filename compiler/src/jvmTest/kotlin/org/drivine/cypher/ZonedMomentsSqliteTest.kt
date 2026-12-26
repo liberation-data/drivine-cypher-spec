@@ -137,6 +137,25 @@ class ZonedMomentsSqliteTest {
     }
 
     @Test
+    fun `a migration on SQLite keeps the zone by name of a moment layout 1 wrote, and refuses an offset the zone hasn't then`() {
+        SqliteStore().use { store ->
+            val declarations = listOf("c", "e", "x").map { org.drivine.cypher.store.migrate.LayoutMigration.Declaration("Z", it, org.drivine.cypher.store.migrate.LayoutMigration.Kind.of("datetime")!!) }
+            // As java.time's ZonedDateTime wrote them: a zone by name, and a zone of a fixed offset, which no store holds, dropped as before.
+            val rewrite = org.drivine.cypher.store.migrate.LayoutMigration.rewrite(
+                "{\"c\":\"2020-06-01T12:00+02:00[Europe/Berlin]\",\"e\":\"2024-03-15T10:30+01:00[GMT+01:00]\",\"x\":\"2020-06-01T12:00+05:00[Europe/Berlin]\"}",
+                org.drivine.cypher.api.Store.SQLITE, listOf("Z"), declarations,
+            )
+            assertEquals(listOf("x"), rewrite.invalid.map { it.property })
+            store.execute("INSERT INTO g_node (labels, props) VALUES ('[\"Z\"]', '${rewrite.props.replace("'", "''")}')")
+            // The zone was dropped: the moment at its offset alone, equal to no moment Neo4j holds of it.
+            assertEquals(
+                "[[\"2020-06-01T12:00:00+02:00[Europe/Berlin]\",\"2024-03-15T10:30:00+01:00\",true]]",
+                store.run("MATCH (n:Z) RETURN [toString(n.c), toString(n.e), n.c = datetime('2020-06-01T12:00[Europe/Berlin]')]"),
+            )
+        }
+    }
+
+    @Test
     fun `a moment moved into a zone by name keeps its instant in an hour the zone repeats`() {
         SqliteStore().use { store ->
             // 01:30Z is the later 01:30 in London and the later 02:30 in Stockholm, where each gave the earlier, an hour before.
