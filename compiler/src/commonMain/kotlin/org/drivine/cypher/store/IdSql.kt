@@ -107,7 +107,10 @@ object IdSql {
         requireId(key)
         return when (store) {
             Store.POSTGRES -> "CASE WHEN jsonb_typeof(${PostgresSql.value(alias, key)}) = 'string' THEN '$TEXT_MARK' || ${PostgresSql.property(alias, key)} ELSE ${keyText(store, alias, key)} END"
-            Store.SQLITE -> "CASE WHEN ${SqliteSql.type(alias, key)} = 'text' THEN '$TEXT_MARK' || ${SqliteSql.property(alias, key)} ELSE ${keyText(store, alias, key)} END"
+            // A moment in a time zone by name, which SQLite holds, keys with its zone after its text, so two at one instant and
+            // offset in two zones, two ids Neo4j keeps apart, key apart (#255).
+            Store.SQLITE -> "CASE WHEN ${SqliteSql.type(alias, key)} = 'text' THEN '$TEXT_MARK' || ${SqliteSql.property(alias, key)} " +
+                "ELSE ${keyText(store, alias, key)} || COALESCE(char(91) || (${SqliteSql.value(alias, key)} ->> '\$.${ValueLayout.ZONE}') || char(93), char()) END"
             Store.ORACLE -> "CASE WHEN JSON_VALUE($alias.props, ${OracleSql.path(key, ".type()")}) = 'string' THEN '$TEXT_MARK' || JSON_VALUE($alias.props, ${OracleSql.path(key)}) ELSE ${keyText(store, alias, key)} END"
         }
     }
@@ -115,7 +118,7 @@ object IdSql {
     /**
      * The key a write plan keys an id by on [store], as [planKey] reads it back from the node that holds it: [json] is the
      * id's JSON as the store's layout holds it ([StoreValues.text]). A text is [TEXT_MARK] and its text; a temporal value's
-     * tag its text `v`; a number on Postgres the text `jsonb` gives back for it, `numeric`'s, with no exponent ([numericText]),
+     * tag its text `v`, and a moment's zone by name after it, `[Europe/Stockholm]`, where it is in one (#255); a number on Postgres the text `jsonb` gives back for it, `numeric`'s, with no exponent ([numericText]),
      * on Oracle the plain digits `JSON_VALUE` reads it as, a float held as extended JSON's double too (`3.0` as `3`, `1.0E-7`
      * as `0.0000001`), and on SQLite its JSON as written; a truth value its word. So each library keys its ids as the store
      * reads them, with no rule of its own.
@@ -125,7 +128,8 @@ object IdSql {
         val double = node.takeIf { store == Store.ORACLE && it.isObject && it.size() == 1 }?.get(StoreValues.DOUBLE)?.textValue()
         return when {
             node.isTextual -> TEXT_MARK + node.textValue()
-            ValueLayout.isTag(node) -> node[ValueLayout.TEXT]!!.textValue()!!
+            // Its text, a moment's zone by name after it where it is in one, as [planKey] reads it on SQLite (#255).
+            ValueLayout.isTag(node) -> ValueLayout.text(node as org.drivine.cypher.json.ObjectNode)
             node.isNumber && store == Store.POSTGRES -> numericText(json.trim())
             node.isNumber && store == Store.ORACLE -> plain(numericText(json.trim()))
             double != null -> plain(numericText(double))
