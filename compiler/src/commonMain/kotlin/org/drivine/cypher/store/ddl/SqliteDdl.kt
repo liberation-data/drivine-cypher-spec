@@ -2,6 +2,8 @@ package org.drivine.cypher.store.ddl
 
 import org.drivine.DrivineInternalApi
 import org.drivine.cypher.store.SqliteSql
+import org.drivine.cypher.store.marker.SchemaMarker
+import org.drivine.cypher.store.marker.StoreStamp
 import org.drivine.cypher.store.SqliteSql.hasLabel
 import org.drivine.schema.ConstraintSpec
 import org.drivine.schema.FullTextIndexSpec
@@ -26,9 +28,8 @@ import org.drivine.schema.VectorIndexSpec
  *   does not hold, so it is not constrained, as on the graph engines; and it finds a node as a range index does, so no range
  *   index is made beside it.
  *
- * A vector index is recorded, so that a schema that declares one is applied, and nothing is made for it: a search measures
- * every node it may find. A full-text index is an FTS5 side table of its label's nodes' words, kept by triggers
- * ([createIndex], drivine-cypher-spec#834).
+ * A vector index is a side table of its label's nodes' embeddings, packed, and a full-text index an FTS5 side table of their
+ * words, each kept by triggers ([createIndex], drivine-cypher-spec#834).
  *
  * Every statement here is safe to run again, so the store is made by running them all where [made] finds it is not all
  * there. A node's `nid` and a relationship's `eid` are `AUTOINCREMENT` keys, so an id is never given again once its row is
@@ -91,9 +92,34 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         lockSeed,
     ).map { it.trimIndent() }
 
+    /**
+     * An index of each of Drivine's own two labels, the store stamp's and the schema marker's, over the test their statements
+     * already make, so opening a store reads those few nodes through them and not every node: a store of 1.46 million
+     * nodes opened in 0.1 s, not 1.2 s to 4.6 s (liberation-data/drivine-cypher-spec#936). Each holds a row or a few. They are
+     * named as the base indexes are, not as a layout's generated objects ([org.drivine.cypher.store.marker.StoreLayout]), so
+     * an earlier version of Drivine opens a store that has them as one that hasn't. The marker's is `_node_marker`, not
+     * `_node_schema`, which is the [catalog] of a graph named `<name>_node` in the same file.
+     *
+     * They are not in the [ddl], so a store [made] before them is still made, and a connection that may only read the file
+     * opens it as before. A library runs them after the store is made or found, where [indexesMade] finds fewer than
+     * there are, and carries on where SQLite refuses the write (`SQLITE_READONLY`, `SQLITE_BUSY`, `SQLITE_LOCKED`): the
+     * store is read as it is, without them, until a connection that writes makes them.
+     */
+    val openIndexes: List<String> = listOf(
+        "CREATE INDEX IF NOT EXISTS ${name}_node_store ON $nodes (nid) WHERE ${hasLabel("", StoreStamp.LABEL)}",
+        "CREATE INDEX IF NOT EXISTS ${name}_node_marker ON $nodes (nid) WHERE ${hasLabel("", SchemaMarker.LABEL)}",
+    )
+
+    /** How many of the [openIndexes] are there, by name in any case: a library runs them only where it is fewer. */
+    val indexesMade: String = openIndexes.map { madeName(it)!! }
+        .joinToString(", ", "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND lower(name) IN (", ")") { "'$it'" }
+
     override val lockTable: String get() = "CREATE TABLE IF NOT EXISTS $lock (name TEXT PRIMARY KEY)"
 
     override val lockSeed: String get() = "INSERT OR IGNORE INTO $lock (name) VALUES ('$lockRow')"
+
+    /** `drivine_lower_copies` lowers by the module's `drivine_lower`, so the copies' record holds its version. */
+    override val copiesLoweredByModule: Boolean get() = true
 
     /**
      * Counts what of the [ddl] makes is there: each table and index, by its name in any case. A user who may only read the
@@ -106,13 +132,16 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      */
     val made: String = run {
         // A statement that makes nothing, the lock table's row, is there where the rest are: the [ddl] made them together.
-        val making = ddl.mapNotNull { Regex("IF NOT EXISTS (\\w+)").find(it)?.groupValues?.get(1)?.lowercase() }
+        val making = ddl.mapNotNull(::madeName)
         val names = making.joinToString(", ") { "'$it'" }
         val rows = ddl.size - making.size
         val keyed = listOf(nodes, edges).joinToString(", ") { "'${it.lowercase()}'" }
         "SELECT CASE WHEN EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND lower(name) IN ($keyed) AND sql NOT LIKE '%KEY AUTOINCREMENT%')" +
             " THEN $REUSES_IDS ELSE COUNT(*)${if (rows > 0) " + $rows" else ""} END FROM sqlite_master WHERE lower(name) IN ($names)"
     }
+
+    /** The name, in lower case, of what [statement] makes `IF NOT EXISTS`, as [made] and [indexesMade] look for it; null for a statement that makes nothing. */
+    private fun madeName(statement: String): String? = Regex("IF NOT EXISTS (\\w+)").find(statement)?.groupValues?.get(1)?.lowercase()
 
     /** [text] as a schema statement, as drivine4j's grammar gave it. */
     private fun statement(text: String): String = text.trimIndent()
@@ -132,8 +161,8 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
 
     /**
      * Forgets [item], and drops the index it was made as. SQLite has no block to read the record's object in, so the index
-     * is named again from the item's kind, label and properties, as this version names it. Nothing was made for a vector
-     * index, so nothing is dropped for one; a full-text index's FTS5 table is dropped before, by [dropIndex].
+     * is named again from the item's kind, label and properties, as this version names it. A vector index's and a full-text
+     * index's side tables are dropped before, by [dropIndex].
      */
     private fun forgotten(item: CatalogItem): List<DdlStatement> {
         val kind = when (item.kind) {
@@ -171,8 +200,10 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
             val name = objectName(RANGE, listOf(spec.label) + spec.properties)
             statements("CREATE INDEX IF NOT EXISTS $name ON ${over(spec.label, spec.keys)}", recorded(spec, name))
         }
-        // Recorded and not made: SQLite has no vector index of its own.
-        is VectorIndexSpec -> statements(recorded(spec, null, vectorDetails(spec)))
+        // A side table of each node's embedding, packed, which a search reads in place of its JSON (drivine-cypher-spec#834): see [vector].
+        is VectorIndexSpec -> vectors(spec.label, spec.property).let { side ->
+            statements(*vector(spec, side).toTypedArray(), recorded(spec, side, vectorDetails(spec)))
+        }
         // An FTS5 side table that narrows a search and counts its words (drivine-cypher-spec#834): see [fullText].
         is FullTextIndexSpec -> texts(spec.label, spec.properties).let { side ->
             statements(*fullText(spec, side).toTypedArray(), recorded(spec, side, analyzerDetails(spec.analyzer)))
@@ -180,11 +211,78 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         is TextIndexSpec -> throw unsupportedTextIndex(spec, engine)
     }
 
-    override fun dropIndex(item: CatalogItem): List<DdlStatement> =
-        (if (item.kind == SchemaItemKind.FULLTEXT_INDEX) fullTextDropped(texts(item.label, item.properties)) else emptyList()) + forgotten(item)
+    /**
+     * A vector index of an earlier form is a record alone: its side table is made as [createIndex] makes it, every node of its
+     * label queued, and the record names the table and says [VECTOR_FORM], keeping its name.
+     */
+    override fun builtInPlace(spec: IndexSpec, found: CatalogItem): List<DdlStatement>? = (spec as? VectorIndexSpec)?.let {
+        val side = vectors(spec.label, spec.property)
+        // The store's tables stand already, as its record does: no create of them goes first. The record is [remade], so it
+        // keeps its name and its aliases.
+        (vector(spec, side).map { statement(it) } + remade(found, side)).map { DdlStatement.Text(it) }
+    }
 
-    /** A full-text index is made in [FULL_TEXT_FORM], as an FTS5 side table; every other item in [CURRENT_FORM]. */
-    override fun currentForm(kind: SchemaItemKind): Int = if (kind == SchemaItemKind.FULLTEXT_INDEX) FULL_TEXT_FORM else CURRENT_FORM
+    override fun dropIndex(item: CatalogItem): List<DdlStatement> = when (item.kind) {
+        SchemaItemKind.FULLTEXT_INDEX -> fullTextDropped(texts(item.label, item.properties))
+        SchemaItemKind.VECTOR_INDEX -> vectorDropped(vectors(item.label, item.properties.single()))
+        else -> emptyList()
+    } + forgotten(item)
+
+    /**
+     * A full-text index is made in [FULL_TEXT_FORM], as an FTS5 side table; a vector index in [VECTOR_FORM], as a side table of
+     * packed embeddings; every other item in [CURRENT_FORM].
+     */
+    override fun currentForm(kind: SchemaItemKind): Int = when (kind) {
+        SchemaItemKind.FULLTEXT_INDEX -> FULL_TEXT_FORM
+        SchemaItemKind.VECTOR_INDEX -> VECTOR_FORM
+        else -> CURRENT_FORM
+    }
+
+    /**
+     * What makes the vector index [spec] as the side table [side] (drivine-cypher-spec#834), each statement safe to run again:
+     * - [side], each node's embedding of the index's label packed (`drivine_vector_pack`: a byte of its form, then each value a
+     *   32-bit float), by its `nid`, which a search reads in place of the JSON. The JSON in the node's `props` is still the
+     *   value; this is kept from it, as Oracle's vector side table is. A node whose property isn't a list of the index's size
+     *   has no row, and so is no candidate, as on every store.
+     * - `<side>_q` ([SqliteSql.vectorQueue]), the nodes whose embedding may have changed and is not packed into [side] yet.
+     * - Triggers on the node table, of SQL alone, as the full-text index's are, so a plain `sqlite3` still writes the store:
+     *   they queue a node of the label written, take a changed one's row out of [side], and forget a deleted one.
+     * Every node of the label [side] doesn't hold is queued, so the catch-up before a search packs them: an index made over
+     * nodes already there, or over a record of form 2, which made no table, is filled so, once.
+     */
+    private fun vector(spec: VectorIndexSpec, side: String): List<String> {
+        val queue = SqliteSql.vectorQueue(side)
+        fun labelled(row: String) = SqliteSql.holdsLabel("$row.labels", spec.label)
+        return listOf(
+            "CREATE TABLE IF NOT EXISTS $side (nid INTEGER PRIMARY KEY REFERENCES $nodes (nid) ON DELETE CASCADE, embedding BLOB NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS $queue (nid INTEGER PRIMARY KEY)",
+            "INSERT OR IGNORE INTO $queue (nid) SELECT c.nid FROM $nodes c WHERE ${labelled("c")} AND NOT EXISTS (SELECT 1 FROM $side WHERE nid = c.nid)",
+            """
+                CREATE TRIGGER IF NOT EXISTS ${side}_i AFTER INSERT ON $nodes WHEN ${labelled("new")} BEGIN
+                    INSERT OR IGNORE INTO $queue (nid) VALUES (new.nid);
+                END
+            """,
+            """
+                CREATE TRIGGER IF NOT EXISTS ${side}_d AFTER DELETE ON $nodes WHEN ${labelled("old")} BEGIN
+                    DELETE FROM $side WHERE nid = old.nid;
+                    DELETE FROM $queue WHERE nid = old.nid;
+                END
+            """,
+            """
+                CREATE TRIGGER IF NOT EXISTS ${side}_u AFTER UPDATE OF labels, props ON $nodes WHEN ${labelled("old")} OR ${labelled("new")} BEGIN
+                    DELETE FROM $side WHERE nid = old.nid;
+                    INSERT OR IGNORE INTO $queue (nid) SELECT new.nid WHERE ${labelled("new")};
+                    DELETE FROM $queue WHERE nid = old.nid AND NOT ${labelled("new")};
+                END
+            """,
+        )
+    }
+
+    /** What drops the vector index whose side table is [side]: its triggers and its tables. */
+    private fun vectorDropped(side: String): List<DdlStatement> = listOf(
+        "DROP TRIGGER IF EXISTS ${side}_i", "DROP TRIGGER IF EXISTS ${side}_d", "DROP TRIGGER IF EXISTS ${side}_u",
+        "DROP TABLE IF EXISTS $side", "DROP TABLE IF EXISTS ${SqliteSql.vectorQueue(side)}",
+    ).map { DdlStatement.Text(statement(it)) }
 
     /** The table of each full-text index's statistics: its label's count of nodes and their texts' summed length. */
     val fullTextStats = "${name}_ft_stats"
@@ -328,9 +426,11 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         ORDER BY part, label, properties
     """.trimIndent()
 
-    // A full-text index's record names its FTS5 side table, a table; every other record's object is an index (#834).
-    override fun listIndexesQuery(kind: SchemaItemKind): String =
-        listed(literal(kind.name), if (kind == SchemaItemKind.RANGE_INDEX) listOf(RANGE) else emptyList(), if (kind == SchemaItemKind.FULLTEXT_INDEX) "'table'" else "'index'")
+    // A full-text and a vector index's record names its side table, a table; every other record's object is an index (#834).
+    override fun listIndexesQuery(kind: SchemaItemKind): String = listed(
+        literal(kind.name), if (kind == SchemaItemKind.RANGE_INDEX) listOf(RANGE) else emptyList(),
+        if (kind == SchemaItemKind.FULLTEXT_INDEX || kind == SchemaItemKind.VECTOR_INDEX) "'table'" else "'index'",
+    )
 
     override fun listConstraintsQuery(): String = listed(literal(SchemaItemKind.UNIQUENESS_CONSTRAINT.name), listOf(UNIQUE))
 
@@ -347,6 +447,9 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
          * until it is made again.
          */
         const val FULL_TEXT_FORM = 3
+
+        /** The form a SQLite vector index is made in: a side table of packed embeddings (drivine-cypher-spec#834); 2 was its record alone. */
+        const val VECTOR_FORM = 3
 
         /** What [made] gives for a store whose tables give a deleted row's id again. */
         const val REUSES_IDS = -1

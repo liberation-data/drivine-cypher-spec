@@ -51,9 +51,11 @@ def refused(what, connection, sql, message):
 
 
 def sql_value(value):
-    """A value of the spec's files as a SQL value: {$float: ...} the float it names, and the rest as JSON gives it."""
+    """A value of the spec's files as a SQL value: {$float: ...} the float it names, {$blob: ...} the bytes, and the rest as JSON gives it."""
     if isinstance(value, dict) and set(value) == {"$float"}:
         return float(value["$float"].replace("Infinity", "inf"))
+    if isinstance(value, dict) and set(value) == {"$blob"}:
+        return bytes.fromhex(value["$blob"])
     if isinstance(value, (dict, list, bool)):
         raise ValueError(f"No SQL value of {value!r}")
     return value

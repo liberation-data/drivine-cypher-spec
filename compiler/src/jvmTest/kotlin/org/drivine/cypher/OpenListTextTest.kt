@@ -82,7 +82,7 @@ class OpenListTextTest {
         // A map written among a list's items is no item of a known kind; its keys in the order of their code points, not as written.
         assertEquals("{a: 1, b: [x]}", sqlite("RETURN toString(head([{b: ['x'], a: 1}, 2]))"))
         // A key that begins with $, which the store holds with one $ more, as the user wrote it.
-        assertEquals("{\$a: 1, b: null}", sqlite("WITH \$m AS m RETURN toString(m.a)", mapOf("m" to mapOf("a" to mapOf("\$a" to 1, "b" to null)))))
+        assertEquals("{`\$a`: 1, b: null}", sqlite("WITH \$m AS m RETURN toString(m.a)", mapOf("m" to mapOf("a" to mapOf("\$a" to 1, "b" to null)))))
         // A temporal value in it is its text.
         assertEquals("{d: 2024-01-02}", sqlite("WITH \$m AS m RETURN toString(m.a)", mapOf("m" to mapOf("a" to mapOf("d" to java.time.LocalDate.of(2024, 1, 2))))))
     }

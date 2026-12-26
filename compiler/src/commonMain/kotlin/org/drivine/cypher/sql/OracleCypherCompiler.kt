@@ -13,6 +13,7 @@ import org.drivine.cypher.store.Stamps
 import org.drivine.cypher.store.ValueLayout
 import org.drivine.cypher.store.ddl.SqlStoreDdl
 import org.drivine.cypher.store.schema.SqlText
+import org.drivine.cypher.text.MapKeyText
 
 /**
  * Compiles a Cypher statement to SQL over a graph's tables on Oracle: see [SqlCypherCompiler].
@@ -157,6 +158,25 @@ class OracleCypherCompiler(
         private set
 
     /**
+     * Whether `toLower()` and `toUpper()` call the store's functions of casing ([casingNames]), which a store made by an
+     * earlier version, or by a user who may not make a function, does not have: `GraphOptions.casingStored`, true where it is
+     * not set. False, they write [OracleCasing]'s SQL where they are read, as before (liberation-data/drivine-cypher-spec#919).
+     * Set before [compile].
+     */
+    var casingStored: Boolean = true
+
+    /**
+     * Whether the statement compiled calls a function of [casingNames], which a store made by an earlier version, or by a user
+     * who may not make a function, does not have: compiled again with `casingStored = false`, it calls none, and writes the
+     * casing out where it is read.
+     */
+    var callsStoredCasing = false
+        private set
+
+    /** The store's functions of casing [cased] calls, with [casingStored]. */
+    internal val storedCasing = casingNames(graph)
+
+    /**
      * Whether the statement compiled calls [eraName]'s function, which a store made by an earlier version, or by a user who
      * may not make a function, does not have: compiled again with `eraStored = false`, it calls none, and its text past the
      * microsecond is tested inline, as it gives the same rows but takes Oracle longer to plan.
@@ -175,10 +195,10 @@ class OracleCypherCompiler(
     private val storedTemporalArithmetic = if (temporalArithmeticStored) TemporalArithmeticFunction.name(graph) else null
 
     /**
-     * Whether the statement compiled calls [TemporalArithmeticFunction.name]'s function or [listTextName]'s, which a store made
-     * by an earlier version, or by a user who may not make a function, does not have: compiled again with
-     * `temporalArithmeticStored = false`, it calls neither, such arithmetic fails by name as it runs, and a list's text is
-     * written out where it is read (drivine-cypher-spec#346).
+     * Whether the statement compiled calls [TemporalArithmeticFunction.name]'s function, [listTextName]'s or [keyTextName]'s,
+     * which a store made by an earlier version, or by a user who may not make a function, does not have: compiled again with
+     * `temporalArithmeticStored = false`, it calls none, such arithmetic fails by name as it runs, a list's text is written out
+     * where it is read (drivine-cypher-spec#346), and a map's key as it is (#966).
      */
     var callsStoredTemporalArithmetic = false
         private set
@@ -220,6 +240,9 @@ class OracleCypherCompiler(
 
     /** The store's function [storedListText] calls, where the session may call it. */
     private val storedListText = listTextName(graph)
+
+    /** The store's function [mapKeyText] calls. */
+    private val storedKeyText = keyTextName(graph)
 
     override fun literalJson(value: Any?) =
         if (value is Double) "JSON_SCALAR(TO_BINARY_DOUBLE(${literal(org.drivine.cypher.json.jvmDoubleText(value))}))"
@@ -1134,8 +1157,10 @@ class OracleCypherCompiler(
      * 2^53 and the float 2^53; apart for any two that are not, which Oracle's JSON, compared through a decimal `NUMBER`, found
      * equal: 1e200 and -1e200, 1e-200 and 0, the integer 2^53 + 1 and the float 2^53 (drivine-cypher-spec#547).
      */
-    private fun exactNumberKeys(json: String) =
-        groupedNumberKeys(json).let { (d, n) -> listOf(d, "CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(n, d)} END") }
+    private fun exactNumberKeys(json: String, ordered: Boolean = false) =
+        // As `=` keys them ([exactOf]'s equality): a group, a DISTINCT and a UNION keep Long max and the float 2^63 as one, as Neo4j
+        // finds them equal (liberation-data/drivine-cypher-spec#931); an order keeps them apart, as Neo4j orders them.
+        groupedNumberKeys(json).let { (d, n) -> listOf(d, "CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(n, d, equality = !ordered)} END") }
 
     /**
      * A value that may be a number grouped by its value alone: a number by its [exactNumberKeys], any other value by its JSON,
@@ -1799,7 +1824,8 @@ class OracleCypherCompiler(
         val big = pastExactDoubles(d)
         val doubles = if (apart) "CASE WHEN $d IS NAN OR $big THEN NULL ELSE $d END" else "CASE WHEN $big THEN NULL ELSE $d END"
         return "($others + count(DISTINCT $doubles) + " +
-            "count(DISTINCT CASE WHEN $big THEN COALESCE($n, ${OracleSql.wholeNumber(d)}) END)" +
+            // The float 2^63 counted as Long max, as Neo4j finds the two equal ([exactOf]'s equality, liberation-data/drivine-cypher-spec#931).
+            "count(DISTINCT CASE WHEN $big THEN COALESCE($n, CASE WHEN $d = $LONG_BOUND THEN 9223372036854775807 ELSE ${OracleSql.wholeNumber(d)} END) END)" +
             "${if (apart) " + count(CASE WHEN $d IS NAN THEN 1 END)" else ""})"
     }
 
@@ -2363,6 +2389,15 @@ class OracleCypherCompiler(
     /** A map's entries as `keyvalue()` lists them, `{"key": …, "value": …}` each, as [keyed] reads one: see [elements]. */
     override fun mapEntries(json: String, alias: String) = elements("JSON_QUERY($json, '\$.keyvalue()' RETURNING JSON WITH ARRAY WRAPPER)", alias)
 
+    /**
+     * The graph's `<graph>_key_text` ([keyTextFunction]), on the flag the list's text is called on ([storedListText]), as
+     * `<graph>_list_text` calls it in turn; a key Oracle reads as null, the empty one, is written ``` `` ```, as Neo4j writes
+     * it. Where the session may not call it, a store an earlier version made, the key as it is, as that version wrote it
+     * until the store is ensured.
+     */
+    override fun mapKeyText(key: String) =
+        storedTemporalArithmetic?.let { callsStoredTemporalArithmetic = true; "$storedKeyText($key)" } ?: key
+
     override fun entryKey(alias: String) = text(propertyOf(item(alias), "key"))
 
     override fun entryValue(alias: String) = propertyOf(item(alias), "value")
@@ -2410,6 +2445,8 @@ class OracleCypherCompiler(
             "FROM (SELECT LEVEL n FROM DUAL CONNECT BY LEVEL <= GREATEST(NVL($size, 0), 1)) $place WHERE $place.n <= $size) $alias"
     }
 
+    override fun aggregateMap(key: String, value: String) = "COALESCE(JSON_OBJECTAGG(KEY $key VALUE $value NULL ON NULL RETURNING JSON), JSON('{}'))"
+
     override fun aggregateList(value: String, order: String?) =
         "COALESCE(JSON_ARRAYAGG($value${order?.let { " ORDER BY $it" }.orEmpty()} NULL ON NULL RETURNING JSON), JSON('[]'))"
 
@@ -2452,11 +2489,6 @@ class OracleCypherCompiler(
             "ORDER BY $items.item_no) AS n FROM $elements) d WHERE d.n = 1)"
     }
 
-    override fun firstOfEach(list: String, identities: String) =
-        "(SELECT ${aggregateList("v.item", "v.item_no")} FROM ${elements(list, "v")} JOIN (SELECT d.item_no FROM (SELECT e.item_no, " +
-            "ROW_NUMBER() OVER (PARTITION BY e.item${bareNaN("e.item")?.let { ", CASE WHEN $it THEN e.item_no END" }.orEmpty()} ORDER BY e.item_no) AS n " +
-            "FROM ${elements(identities, "e")}) d WHERE d.n = 1) f ON f.item_no = v.item_no)"
-
     /** Of the values of the kind that comes first, or last, as [kindOrder] orders them; by [key] first where there is one. */
     override fun extreme(value: String, min: Boolean, key: String?): String {
         val direction = if (min) "ASC" else "DESC"
@@ -2466,7 +2498,7 @@ class OracleCypherCompiler(
         // ([pastExactDoubles]), by its exact key ([exactOf]), so an integer past 2^53 and a float of its double are told apart
         // (drivine-cypher-spec#547); of those still equal, MIN or MAX of the JSON, as before. The NUMBER is read of no other
         // value: read for each, the property was named five times, and min() and max() took 17% longer.
-        val order = if (key == null) (listOf(sortRank(value)) + exactNumberKeys(value)).joinToString(", ") { "$it $direction NULLS LAST" }
+        val order = if (key == null) (listOf(sortRank(value)) + exactNumberKeys(value, ordered = true)).joinToString(", ") { "$it $direction NULLS LAST" }
             else "${kindOrder(value)} $direction NULLS LAST, $key $direction NULLS LAST"
         return "${if (min) "MIN" else "MAX"}(${nullIfJsonNull(value)}) KEEP (DENSE_RANK FIRST ORDER BY $order)"
     }
@@ -2600,6 +2632,21 @@ class OracleCypherCompiler(
         a), b)
 
     /**
+     * A list the statement knows is one is written as only a list: its `+` and its `reverse()` read it once or twice, where
+     * written for each kind ([add] tests a number, a text, a list, a map) they read each side some fifty times. A `+` of
+     * `+`s so written reads the inner one's subquery as often again, and Oracle (23.26) took minutes to plan the `UNWIND`
+     * of one: `WITH ns[0..1] + ids[0..1] + ns[1..] + ids[1..] AS l UNWIND tail(l) AS x` over two nodes never finished its
+     * `EXPLAIN PLAN` (half an hour), three sides took 29 s and two 49 ms; written as lists, 0.1 s (#931). No setting of the
+     * optimizer's (`NO_QUERY_TRANSFORMATION`, cost-based transformations off, the features of 11.2) nor `NO_MERGE` of
+     * the `WITH`'s views planned it faster: it is the statement's size.
+     */
+    override val knownListsAlone get() = true
+
+    /** Two lists put together, or null where either is null: [add]'s lists' branch alone. See [knownListsAlone]. */
+    override fun listSum(a: String, b: String) = direct(direct(
+        "CASE WHEN ${kind(a)} = 'array' AND ${kind(b)} = 'array' THEN JSON_QUERY(JSON_ARRAY($a, $b RETURNING JSON), '\$[*][*]' RETURNING JSON WITH ARRAY WRAPPER) END", a), b)
+
+    /**
      * [sql] with each value it reads out of the JSON [json] with `JSON_VALUE(json, '$…')` read from the properties by the
      * property's own path instead, where [json] is a property as [propertyOf] reads it, `JSON_QUERY(props, '$.a' RETURNING
      * JSON)`. Oracle closed the session (ORA-03113) on statements, one row each, that took a text past 32 KB out of a
@@ -2717,9 +2764,6 @@ class OracleCypherCompiler(
     private fun holdsNaN(json: String) = shared(json) { (x) ->
         "(${isNaN(x)} OR ${kind(x)} IN ('array', 'object') AND INSTR(JSON_SERIALIZE($x RETURNING CLOB EXTENDED), '$EXTENDED_NAN') > 0)"
     }
-
-    /** `JSON_EQUAL`, which compares values larger than `=` does, with ORA-40180 past about 32 KB. */
-    override fun identityEquals(x: String, y: String) = "JSON_EQUAL($x, $y)"
 
     override fun idTokens(ids: String, key: String) = "JSON(REGEXP_REPLACE(JSON_SERIALIZE($ids RETURNING CLOB), '(-?[0-9]+)', ${literal("{\"$key\": \\1}")}))"
 
@@ -3078,12 +3122,32 @@ class OracleCypherCompiler(
         } + " END"
     }
 
+    /**
+     * The text [t] uppered or lowered as Java does ([OracleCasing]): with [casingStored], by the store's function of it, over a
+     * CLOB or, as [texts] first reads a text, a `VARCHAR2` ([casingNames]); else [OracleCasing]'s SQL written out where it is
+     * read, some 4 KB for `toLower()` and 8 KB for `toUpper()` at each of the forms a text takes. Written out, a statement that
+     * groups by `toUpper(p.name)` and orders by it beside `count(*)` took Oracle past `PGA_AGGREGATE_LIMIT` to parse
+     * (ORA-04036, liberation-data/drivine-cypher-spec#919), as #774's sort term did. Each function is the SQL written out over
+     * its argument, so the two give the same text, null and type alike: a `VARCHAR2` null where it might not fit, and a CLOB.
+     */
+    private fun cased(t: String, upper: Boolean): String {
+        if (!casingStored) return if (upper) OracleCasing.upper(t, clob = long) else OracleCasing.lower(t, clob = long)
+        callsStoredCasing = true
+        val name = when {
+            upper && long -> storedCasing.upper
+            upper -> storedCasing.upperShort
+            long -> storedCasing.lower
+            else -> storedCasing.lowerShort
+        }
+        return "$name($t)"
+    }
+
     private fun functionOf(name: String, json: String): String? = when (name) {
         // A text past 4,000 bytes, null as a VARCHAR2, is measured as a CLOB (#298); a text null as both is empty (#416).
         "size" -> "CASE ${kind(json)} WHEN 'array' THEN JSON_SCALAR(JSON_VALUE($json, '\$.size()' RETURNING NUMBER)) " +
             "WHEN 'string' THEN JSON_SCALAR(COALESCE(LENGTH(JSON_VALUE($json, '\$')), LENGTH(JSON_VALUE($json, '\$' RETURNING CLOB)), 0)) END"
-        "tolower" -> madeText(json) { (t) -> scalar("LOWER($t)") }
-        "toupper" -> madeText(json) { (t) -> scalar("UPPER($t)") }
+        "tolower" -> madeText(json) { (t) -> scalar(cased(t, upper = false)) }
+        "toupper" -> madeText(json) { (t) -> scalar(cased(t, upper = true)) }
         "trim" -> madeText(json) { (t) -> scalar("TRIM($t)") }
         // A text past 4,000 bytes, which asText reads as null, is read as a CLOB; an empty one, null as both, is empty (#416).
         "tostring" -> "COALESCE(JSON_SCALAR(${asText(json)}), JSON_SCALAR(${longText(json)}), CASE WHEN ${kind(json)} = 'string' THEN ${literalJson("")} END)"
@@ -3432,21 +3496,30 @@ class OracleCypherCompiler(
     /**
      * Sets Oracle's per-statement reads back, so a compiler reused after a statement compiles the next as a fresh one does
      * (drivine-cypher-spec#540): which of the graph's stored functions it calls ([callsStoredNullsEqual], [callsStoredEra],
-     * [callsStoredTemporalArithmetic], read back as [org.drivine.cypher.api.StoredFunctions]); its parameters read as extended
+     * [callsStoredTemporalArithmetic], [callsStoredFail], [callsStoredCasing], read back as
+     * [org.drivine.cypher.api.StoredFunctions]: kept, the last two said a statement after one that called them called them
+     * too, #919); its parameters read as extended
      * JSON ([extended], [extendedParameters]), whose leak read a later write's same-named `{"${'$'}numberLong": …}` map as a float,
-     * the wrong value; and the reads it hints ([readsCompared], [readsByPlace], [keyed]) and plans for one row ([oneRow]).
+     * the wrong value; the reads it hints ([readsCompared], [readsByPlace], [keyed]) and plans for one row ([oneRow]); and
+     * what its temporal SQL knew of the values it bound ([OracleTemporalSql.started]); and which of its `gk` sources are a group's
+     * keys and which a count's ([keyViews], [countViews]), whose names the next statement gives its own again (#977).
      */
     override fun started() {
         super.started()
         callsStoredNullsEqual = false
         callsStoredEra = false
         callsStoredTemporalArithmetic = false
+        callsStoredFail = false
+        callsStoredCasing = false
         extended.clear()
         extendedParameters.clear()
         readsCompared = false
         readsByPlace = false
         keyed.clear()
         oneRow.clear()
+        keyViews.clear()
+        countViews.clear()
+        temporalSql.started()
     }
 
     override fun startHints(): Any? = (readsCompared to readsByPlace).also { readsCompared = false; readsByPlace = false }
@@ -4521,6 +4594,63 @@ class OracleCypherCompiler(
         @DrivineInternalApi
         fun listTextName(graph: String) = "${graph}_list_text"
 
+        /** The function the store keeps beside the graph [graph]'s tables that writes a map's key as `toString()` does: see [keyTextFunction]. */
+        @DrivineInternalApi
+        fun keyTextName(graph: String) = "${graph}_key_text"
+
+        /**
+         * The function [keyTextName] names for the graph [graph]: the map's key `k` as `toString()` writes it in a map's text, as
+         * Neo4j writes it (`org.drivine.cypher.text.MapKeyText`, drivine-cypher-spec#966). As it is where it is an identifier, its
+         * first character one an identifier starts with and each after it one an identifier may hold, by the tables measured in
+         * Neo4j, each a list of ranges of four hexadecimal digits apiece, searched by halves; else between backticks, a backtick
+         * doubled and a backslash written `\u005c`. A character's code point is read from `ASCIISTR`, which writes one past ASCII
+         * as `\XXXX`, and one past the Basic Multilingual Plane as two such, which no identifier holds. Oracle reads the empty
+         * key as null: it is written ``` `` ```, as Neo4j writes the empty key.
+         *
+         * Part of the store layout, as [listTextFunction] is: its version comment follows its first line.
+         */
+        @DrivineInternalApi
+        fun keyTextFunction(graph: String): String {
+            fun hex(ranges: List<IntRange>) = ranges.joinToString("") { it.first.toString(16).padStart(4, '0') + it.last.toString(16).padStart(4, '0') }
+            return listOf(
+                "FUNCTION ${keyTextName(graph)}(k VARCHAR2) RETURN VARCHAR2 DETERMINISTIC IS",
+                "    starts CONSTANT VARCHAR2(32767) := '${hex(MapKeyText.startRanges)}';",
+                "    parts CONSTANT VARCHAR2(32767) := '${hex(MapKeyText.partRanges)}';",
+                "    c VARCHAR2(16);",
+                "    a VARCHAR2(64);",
+                "    cp PLS_INTEGER;",
+                "    FUNCTION holds(t VARCHAR2, v PLS_INTEGER) RETURN BOOLEAN IS",
+                "        lo PLS_INTEGER := 0;",
+                "        hi PLS_INTEGER := LENGTH(t) / 8 - 1;",
+                "        m PLS_INTEGER;",
+                "    BEGIN",
+                "        WHILE lo <= hi LOOP",
+                "            m := TRUNC((lo + hi) / 2);",
+                "            IF v < TO_NUMBER(SUBSTR(t, m * 8 + 1, 4), 'XXXX') THEN hi := m - 1;",
+                "            ELSIF v > TO_NUMBER(SUBSTR(t, m * 8 + 5, 4), 'XXXX') THEN lo := m + 1;",
+                "            ELSE RETURN TRUE;",
+                "            END IF;",
+                "        END LOOP;",
+                "        RETURN FALSE;",
+                "    END;",
+                "BEGIN",
+                "    IF k IS NULL THEN RETURN '``'; END IF;",
+                "    FOR i IN 1 .. LENGTH(k) LOOP",
+                "        c := SUBSTR(k, i, 1);",
+                "        a := ASCIISTR(c);",
+                "        IF a = c THEN cp := ASCII(c);",
+                "        ELSIF LENGTH(a) = 5 THEN cp := TO_NUMBER(SUBSTR(a, 2), 'XXXX');",
+                "        ELSE cp := -1;",
+                "        END IF;",
+                "        IF cp < 0 OR NOT holds(CASE WHEN i = 1 THEN starts ELSE parts END, cp) THEN",
+                "            RETURN '`' || REPLACE(REPLACE(k, '\\', '\\u005c'), '`', '``') || '`';",
+                "        END IF;",
+                "    END LOOP;",
+                "    RETURN k;",
+                "END;",
+            ).joinToString("\n")
+        }
+
         /**
          * The function [listTextName] names for the graph [graph], which gives the text of a JSON list as `toString()` writes it,
          * item by item, as Neo4j writes a list (`[1, a]`): the query the compiler writes for it (`SqlCypherCompiler.listTextBody`)
@@ -4540,6 +4670,102 @@ class OracleCypherCompiler(
             "    RETURN r;",
             "END;",
         ).joinToString("\n")
+
+        /** The function [lowerFunction] makes for the graph [graph]: what it adds to the name is at most 16 long. */
+        fun lowerName(graph: String) = "${graph}_lower"
+
+        /**
+         * The names of the graph [graph]'s functions of casing, which compiled `toLower()` and `toUpper()` call with
+         * `GraphOptions.casingStored` ([casingFunctions]): what each adds to the name is at most 16 long.
+         */
+        @DrivineInternalApi
+        fun casingNames(graph: String) = CasingNames(lowerName(graph), "${graph}_lower_short", "${graph}_upper", "${graph}_upper_short")
+
+        /**
+         * The graph [graph]'s functions of casing, each by its name and its text, as [lowerFunction]'s is: `<graph>_lower` and
+         * `<graph>_upper`, a CLOB to a CLOB, [OracleCasing.lower] and [OracleCasing.upper] over it; and `<graph>_lower_short` and
+         * `<graph>_upper_short`, a `VARCHAR2` to a `VARCHAR2`, the same over a `VARCHAR2`, null where the text might grow past
+         * what one holds, as the compiler first reads a text and then, where that gives null, reads it as a CLOB
+         * (liberation-data/drivine-cypher-spec#919). Each is the SQL compiled `toLower()` or `toUpper()` writes out where the
+         * store has none, so the two give the same.
+         */
+        @DrivineInternalApi
+        fun casingFunctions(graph: String): Map<String, String> {
+            val names = casingNames(graph)
+            return linkedMapOf(
+                names.lower to lowerFunction(graph),
+                names.lowerShort to casingFunction(names.lowerShort, OracleCasing.lower("p_text", clob = false), clob = false),
+                names.upper to casingFunction(names.upper, OracleCasing.upper("p_text", clob = true), clob = true),
+                names.upperShort to casingFunction(names.upperShort, OracleCasing.upper("p_text", clob = false), clob = false),
+            )
+        }
+
+        /**
+         * The function [lowerName] names for the graph [graph], `<graph>_lower(p_text)`, which lowers a CLOB as compiled
+         * `toLower()` lowers a text: [OracleCasing.lower] over its argument, the one source of the lowering. Each library's
+         * write block writes a lowercased copy by it, and its fill of the copies calls it, so a copy is lowered as a lookup's
+         * `copy = toLower($p)` lowers its value (liberation-data/drivine-cypher-spec#953): [lowered] and [loweredInto] write
+         * that call, or the lowering itself on a store the session may not call it on. Null of null; `DETERMINISTIC`, as
+         * each function it calls is.
+         *
+         * The store's copy is part of the store layout the three libraries share: `CREATE OR REPLACE ` and this text, its version
+         * comment after its first line's end ([org.drivine.cypher.store.ddl.OracleDdl.versions]), which changes with its body.
+         */
+        @DrivineInternalApi
+        fun lowerFunction(graph: String): String = casingFunction(lowerName(graph), OracleCasing.lower("p_text", clob = true), clob = true)
+
+        /**
+         * The function [name] of `p_text`, a CLOB to a CLOB where [clob], else a `VARCHAR2` to a `VARCHAR2`, that gives [body],
+         * SQL over `p_text`, worked out by a query as the compiled SQL works it out: null of null.
+         */
+        private fun casingFunction(name: String, body: String, clob: Boolean): String {
+            val type = if (clob) "CLOB" else "VARCHAR2"
+            return listOf(
+                "FUNCTION $name(p_text $type) RETURN $type DETERMINISTIC IS",
+                "    r ${if (clob) "CLOB" else "VARCHAR2(32767)"};",
+                "BEGIN",
+                "    IF p_text IS NULL THEN",
+                "        RETURN NULL;",
+                "    END IF;",
+                "    SELECT ${lines(body, "        ")}",
+                "        INTO r FROM DUAL;",
+                "    RETURN r;",
+                "END;",
+            ).joinToString("\n")
+        }
+
+        /**
+         * The SQL [value], a CLOB, lowered as compiled `toLower()` lowers a text: with [casingStored], by the store's
+         * `<graph>_lower` ([lowerName]), else by [OracleCasing.lower] written out. A library's fill of the lowercased copies
+         * writes and compares each by it (liberation-data/drivine-cypher-spec#919), so on a store whose session may not call
+         * the function, as `casingStored`'s probe finds, the copies are lowered as the compiled lookups lower their value.
+         */
+        @DrivineInternalApi
+        fun lowered(graph: String, value: String, casingStored: Boolean): String =
+            if (casingStored) "${lowerName(graph)}($value)" else OracleCasing.lower(value, clob = true)
+
+        /**
+         * The SQL [value], a `VARCHAR2`, lowered as compiled `toLower()` lowers a text it reads as one: with [casingStored], by
+         * the store's `<graph>_lower_short`, else by [OracleCasing.lower] written out over the `VARCHAR2`. Both give null of
+         * null, and null where the lowering might pass what a `VARCHAR2` holds (past 2,666 bytes), the function being that
+         * SQL over its argument. Written out it is some 1.2 KB at each place it is read: the schema plan's sample of a
+         * refill's keys ([org.drivine.cypher.store.schema.OracleSchema]) reads each key four times (#919).
+         */
+        @DrivineInternalApi
+        fun loweredShort(graph: String, value: String, casingStored: Boolean): String =
+            if (casingStored) "${casingNames(graph).lowerShort}($value)" else OracleCasing.lower(value, clob = false)
+
+        /**
+         * The PL/SQL statement that sets [target], a CLOB variable, to [value], a CLOB, lowered as [lowered] lowers it: with
+         * [casingStored] an assignment that calls `<graph>_lower`, else a query of [OracleCasing.lower] written out, as the
+         * function's body runs it. [value] is a CLOB variable, read alike by both: not a column, which neither form has a row
+         * of, nor a PL/SQL call such as a `JSON_OBJECT_T`'s `get_clob`, which the query may not call, nor SQL alone, which
+         * the assignment may not run: a library's write block reads the property into a variable first.
+         */
+        @DrivineInternalApi
+        fun loweredInto(graph: String, target: String, value: String, casingStored: Boolean): String =
+            if (casingStored) "$target := ${lowered(graph, value, true)};"
+            else "SELECT ${lines(lowered(graph, value, false), "    ")} INTO $target FROM DUAL;"
 
         /**
          * The SQL [sql] in lines of about [LINE] characters, each after the first begun with [indent], broken at a space outside
@@ -4995,4 +5221,14 @@ class OracleCypherCompiler(
             "END;",
         )).joinToString("\n")
     }
+}
+
+/**
+ * The names of a graph's functions of casing on Oracle ([OracleCypherCompiler.casingFunctions]): [lower] and [upper] over a
+ * CLOB, [lowerShort] and [upperShort] over a `VARCHAR2`.
+ */
+@DrivineInternalApi
+data class CasingNames(val lower: String, val lowerShort: String, val upper: String, val upperShort: String) {
+    /** Each name, in the order the store makes them. */
+    val all: List<String> get() = listOf(lower, lowerShort, upper, upperShort)
 }

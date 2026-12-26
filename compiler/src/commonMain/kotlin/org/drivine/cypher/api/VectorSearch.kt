@@ -7,12 +7,15 @@ import org.drivine.cypher.search.OnceReached
 import org.drivine.cypher.search.Paired
 import org.drivine.cypher.search.Placed
 import org.drivine.cypher.search.Query
+import org.drivine.cypher.search.Queued
 import org.drivine.cypher.search.SearchParameters
 import org.drivine.cypher.search.Table
+import org.drivine.cypher.search.under
 import org.drivine.cypher.store.IdSql
 import org.drivine.cypher.store.IndexKey
 import org.drivine.cypher.store.OracleSql
 import org.drivine.cypher.store.PostgresSql
+import org.drivine.cypher.store.SqliteFunctions
 import org.drivine.cypher.store.SqliteSql
 import org.drivine.cypher.store.ValueLayout
 import org.drivine.cypher.store.ddl.CypherNames
@@ -24,14 +27,18 @@ import org.drivine.schema.SimilarityFunction
 /**
  * What the library found of the vector index a search goes through.
  *
- * @param dimensions on Postgres and Oracle, the size of the embeddings the index on the property was made for, as the catalog
+ * @param dimensions on Postgres, Oracle and SQLite, the size of the embeddings the index on the property was made for, as the catalog
  *   records it for the label searched ([VectorRequest.partitionLabel], or the root's first); null where none is made. A nearest search goes through the index only where it is the query vector's
  *   size, and measures every node otherwise; a search among ids with a `searchK` goes through any index made, and one
  *   without measures every pair.
  * @param name on a graph engine, the index's name where it isn't `<label>_<property>_vector`; a blank one is none.
+ * @param table on SQLite, the side table of packed embeddings the index's record names (its `object_name`), where it is made
+ *   in that form; null where the record names none, as one of form 2 doesn't: the search then measures each node's JSON
+ *   (liberation-data/drivine-cypher-spec#834). A nearest search reads it only where [dimensions], the record's, are the
+ *   query vector's size, as Postgres goes through its index, and measures each node's JSON otherwise.
  */
 @DrivineInternalApi
-data class VectorIndex(val dimensions: Int? = null, val name: String? = null)
+data class VectorIndex(val dimensions: Int? = null, val name: String? = null, val table: String? = null)
 
 /**
  * A search among ids: for each root among [ids] that holds the embedding, its nearest among the others. By cosine a
@@ -159,6 +166,12 @@ sealed interface VectorResult
  *   `TIMEOUT`); null to run it as it runs any statement.
  * @param places on a graph engine's search among ids, for each of [VectorAmong.ids] as given, a repeat too, the place of it among
  *   the ids the statement binds, each once: what a row's `pos` is. Null for any other search.
+ * @param behind on SQLite, where the index's side table is made ([VectorIndex.table]), whether it is behind the nodes: a node
+ *   written since that it hasn't packed. The library runs it, and [catchUp] where it gives 1, before [sql], in the search's
+ *   transaction, as it runs a full-text search's (liberation-data/drivine-cypher-spec#834). [sql] is right without them,
+ *   measuring a node not packed yet by its JSON; they keep the queue short, so the search reads the packed table. Null and
+ *   empty for any other search.
+ * @param catchUp what packs the nodes [behind] tells of.
  */
 @DrivineInternalApi
 data class VectorPlan(
@@ -171,6 +184,8 @@ data class VectorPlan(
     val warnings: List<String> = emptyList(),
     val timeoutMillis: Long? = null,
     val places: List<Int>? = null,
+    val behind: String? = null,
+    val catchUp: List<String> = emptyList(),
 ) : VectorResult
 
 /**
@@ -232,7 +247,17 @@ object VectorSearch {
                 val vector = scope.reserved()
                 val nearest = request.searchK ?: request.topK
                 val sql = candidates(store, graph.name, request, "\$$vector", scope.bound(nearest))
-                VectorPlan(sql = sql, cypher = null, parameters = scope.bindings(), vector = vector, labelCheck = null, indexK = nearest)
+                val table = if (store == SearchStore.SQLITE) sqliteTable(request, request.size!!) else null
+                VectorPlan(
+                    sql = sql, cypher = null, parameters = scope.bindings(), vector = vector, labelCheck = null, indexK = nearest,
+                    behind = table?.let(SqliteSql::vectorBehind),
+                    catchUp = table?.let {
+                        SqliteSql.vectorCatchUp(
+                            SqliteDdl(graph.name).nodes, it, request.partitionLabel ?: request.labels.first(), stored(request.property),
+                            request.size!!,
+                        )
+                    } ?: emptyList(),
+                )
             }
         } catch (e: IllegalArgumentException) {
             Refusal(e.message ?: e.toString())
@@ -261,6 +286,20 @@ object VectorSearch {
             else -> sqliteTo(SqliteDdl(graph), request, size, vector, k)
         }
     }
+
+    /**
+     * On SQLite, the index's side table where it is made for vectors of [size], which a nearest search reads; null where none
+     * is, a blank one none. Refused where it isn't a name Drivine makes, as it is written into the statement as it is, as a
+     * full-text search's FTS5 table is.
+     */
+    private fun sqliteTable(request: VectorRequest, size: Int): String? {
+        val table = request.index.table?.takeIf { it.isNotBlank() } ?: return null
+        require(SIDE_TABLE.matches(table)) { "The vector index's side table '$table' isn't a name Drivine makes." }
+        return table.takeIf { request.index.dimensions == size }
+    }
+
+    /** The side tables Drivine makes: letters, digits and underscores, so one is written into a statement as it is. */
+    private val SIDE_TABLE = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
     /**
      * The key a node's `props` holds [property] at, which the vector index is made over, as the DDL's index (`PostgresDdl`,
@@ -294,7 +333,7 @@ object VectorSearch {
 
     /**
      * What a search among ids warns of: one that goes through an index, as `searchK` is given, that its answer is the
-     * index's, approximate. SQLite makes no vector index, so it measures every pair whatever dimensions a request gives.
+     * index's, approximate. A search among ids on SQLite reads no side table yet (#834), so it measures every pair whatever dimensions a request gives.
      */
     private fun amongWarnings(store: SearchStore, request: VectorRequest, among: VectorAmong): List<String> {
         val throughIndex = store.graphEngine || (store != SearchStore.SQLITE && request.index.dimensions != null)
@@ -511,8 +550,9 @@ object VectorSearch {
     // ----- SQLite: drivine4j's SqliteSelect nearestTo and nearestAmong -----
 
     /**
-     * SQLite has no vector index: every node of the root's labels, and the partition's, that holds an embedding of the vector's
-     * size is measured by the library's [org.drivine.cypher.store.SqliteFunctions.SIMILARITY], so the answer is exact.
+     * Every node of the root's labels, and the partition's, that holds an embedding of the vector's size is measured by the
+     * module's [org.drivine.cypher.store.SqliteFunctions.SIMILARITY], so the answer is exact: where the index's side table is
+     * made for that size ([VectorIndex.table]), each node it holds by its packed embedding, and each queued since by its JSON.
      *
      * Each node is measured once, in a `MATERIALIZED` query of its own, and only its rows are ordered and cut. SQLite 3.53 and
      * later make the cosine's test of a length ([sqliteLength]) a join to the embedding's items, and with the order and `LIMIT`
@@ -523,11 +563,25 @@ object VectorSearch {
      */
     private fun sqliteTo(ddl: SqliteDdl, request: VectorRequest, size: Int, vector: String, k: String): String {
         val key = stored(request.property)
-        val has = listOf(SqliteSql.hasLabels("c", request.labels + listOfNotNull(request.partitionLabel)), SqliteSql.holdsEmbedding("c", key, size)) +
-            listOfNotNull(sqliteLength(request, "c", key))
-        val measured = Query("c.nid, ${SqliteSql.score("c", key, request.similarity, vector)} AS score", Table(ddl.nodes, "c"), has)
+        val labels = SqliteSql.hasLabels("c", request.labels + listOfNotNull(request.partitionLabel))
+        // Through the table only where it holds embeddings of the vector's size, as Postgres's index (#834).
+        val table = sqliteTable(request, size)
+        val has = listOfNotNull(labels, SqliteSql.holdsEmbedding("c", key, size), sqliteLength(request, "c", key))
+        // Through the table, only the queued nodes are read by their JSON, from the queue.
+        val source = table?.let { Queued(SqliteSql.vectorQueue(it), "q", ddl.nodes, "c") } ?: Table(ddl.nodes, "c")
+        val byJson = Query("c.nid, ${SqliteSql.score("c", key, request.similarity, vector)} AS score", source, has)
+        // Where the index's side table is made, each node it holds is measured by its packed embedding, the vector packed once, and
+        // only a node queued since, which it doesn't hold yet, by its JSON (#834): right whatever the queue holds. Of either, a
+        // node with no score, an embedding not all numbers that the catch-up packs none of, is no hit, queued or packed.
+        val measured = if (table == null) byJson.nested() else ("(\n    " + (
+            "SELECT p.nid, p.score FROM (SELECT v.nid, ${SqliteFunctions.SIMILARITY}(v.embedding, " +
+                "(SELECT ${SqliteFunctions.VECTOR_PACK}($vector, $size)), ${SqliteSql.literal(request.similarity.name)}) AS score " +
+                "FROM $table v JOIN ${ddl.nodes} c ON c.nid = v.nid WHERE $labels " +
+                "AND NOT EXISTS (SELECT 1 FROM ${SqliteSql.vectorQueue(table)} q WHERE q.nid = v.nid)) p WHERE p.score IS NOT NULL\n" +
+                "UNION ALL\n" + Query("j.nid, j.score", Derived(byJson.text(), "j"), listOf("j.score IS NOT NULL")).text()
+            ).under() + ")")
         val nearest = Query("m.nid, m.score", Table(MEASURED, "m"), tail = listOf("ORDER BY m.score DESC, m.nid", "LIMIT $k"))
-        return "WITH $MEASURED AS MATERIALIZED ${measured.nested()}\n" +
+        return "WITH $MEASURED AS MATERIALIZED $measured\n" +
             Query("$ROW, k.score", OnceReached(nearest.text(), "k", ddl.nodes, "c"), tail = listOf("ORDER BY k.score DESC, k.nid")).text()
     }
 

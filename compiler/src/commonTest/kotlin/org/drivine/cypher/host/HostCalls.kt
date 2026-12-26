@@ -16,7 +16,17 @@ internal fun sqlValue(node: JsonNode): Any? = when {
     node.isIntegralNumber -> node.longValue()
     node.isNumber -> node.doubleValue()
     node.isObject && node.keys() == setOf("\$float") -> parseDouble(node["\$float"]!!.textValue() ?: error("No float $node"))
+    node.isObject && node.keys() == setOf("\$blob") -> Blob(node["\$blob"]!!.textValue() ?: error("No blob $node"))
     else -> error("No SQL value of $node")
+}
+
+/** A BLOB, as host.yaml writes one: `{"$blob": "<hexadecimal>"}`, compared by its bytes. */
+internal data class Blob(val hex: String) {
+    val bytes: ByteArray get() = ByteArray(hex.length / 2) { hex.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
+
+    companion object {
+        fun of(bytes: ByteArray) = Blob(bytes.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') })
+    }
 }
 
 private fun unreadable(message: String): Nothing = throw Unreadable(message)
@@ -91,7 +101,7 @@ internal class Given(private val values: List<Any?>, private val floatText: Bool
 
     override fun text16(i: Int): String? = text(i)
 
-    override fun blob(i: Int): ByteArray? = text(i)?.encodeToByteArray()
+    override fun blob(i: Int): ByteArray? = (values[i] as? Blob)?.bytes ?: text(i)?.encodeToByteArray()
 }
 
 /** A call's result: its value, as the spec writes one, or why it failed. */
@@ -106,6 +116,6 @@ internal class Captured : HostResult {
     override fun double(value: Double) { this.value = if (value.isNaN()) null else value }
     override fun text(value: String) { this.value = value }
     override fun text16(value: String) { this.value = value }
-    override fun blob(value: ByteArray) { this.value = value }
+    override fun blob(value: ByteArray) { this.value = Blob.of(value) }
     override fun error(message: String) { failed = message }
 }
