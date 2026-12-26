@@ -107,13 +107,21 @@ class SqliteRepairRunTest {
             val again = repair(c, RepairRequest(declarations))
             assertEquals(Status.REPAIRED, again.status, again.message)
             assertEquals(0L, again.tables.values.sumOf { it.changed }, again.message)
+            assertEquals(listOf(0L), floors(c), "a repair that writes no moment in a time zone by name leaves the store as it was, with no write floor (#255)")
         }
     }
+
+    /** How many of the store's write floor tables there are: 0 or 1 (#255). */
+    private fun floors(c: Connection): List<Any?> =
+        run(c, "SELECT json_object('n', count(*)) FROM sqlite_master WHERE type = 'table' AND name = '${ddl.floor}'", emptyMap(), query = true).map { (it as Map<*, *>)["n"] }
 
     @Test
     fun aMomentInAZoneByNameARepairMakesRaisesTheStoresWriteFloor() {
         store().use { c ->
             insert(c, """["Event"]""", """{"at":"2024-03-15T10:30+01:00[Europe/Paris]"}""")
+            val dry = repair(c, RepairRequest(listOf(Declaration("Event", "at", Kind.DATE_TIME)), dryRun = true))
+            assertEquals(Status.DRY_RUN, dry.status, dry.message)
+            assertEquals(listOf(0L), floors(c), "a dry run raises no floor")
             val report = repair(c, RepairRequest(listOf(Declaration("Event", "at", Kind.DATE_TIME))))
             assertEquals(Status.REPAIRED, report.status, report.message)
             // An earlier client would write the moment back at its offset alone, its zone lost: its updates are refused (#255).
