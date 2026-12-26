@@ -107,12 +107,22 @@ object LayoutMigration {
     /**
      * A row rewritten: [props], the JSON text layout 2 holds it as; [changes], what was changed, property by property, in
      * the row's order, empty where nothing was, so the row needs no write; and [invalid], each value that is not of its
-     * declared kind, kept as it was.
+     * declared kind, kept as it was; [raisesFloor], as [StoreValues.raisesFloor] gives it, where the row holds a moment in a
+     * time zone by name on SQLite, before whose write the store's write floor is raised ([floor], #255).
      */
-    data class Rewrite(val props: String, val changes: List<Changed>, val invalid: List<Invalid>) {
+    data class Rewrite(val props: String, val changes: List<Changed>, val invalid: List<Invalid>, val raisesFloor: Int? = null) {
         /** Whether the row is to be written: whether anything was changed. */
         val changed: Boolean get() = changes.isNotEmpty()
     }
+
+    /**
+     * What raises [ddl]'s write floor, run in a batch's transaction before its writes, where a row it writes of [rewrites]
+     * holds a moment in a time zone by name, which an earlier client would write back with its zone lost, as a statement
+     * that may write one raises it (#255): none otherwise.
+     */
+    internal fun floor(ddl: org.drivine.cypher.store.ddl.SqlStoreDdl, rewrites: List<Rewrite>): List<MigrationAction.Execute> =
+        if (rewrites.none { it.changed && it.raisesFloor != null }) emptyList()
+        else (ddl as? org.drivine.cypher.store.ddl.SqliteDdl)?.raiseFloor.orEmpty().map { MigrationAction.Execute(it, purpose = "floor") }
 
     /**
      * Why [declarations] can't be used: two that declare one label's property two kinds. Null where they can. A
@@ -183,7 +193,7 @@ object LayoutMigration {
         }
         // A list stored already of whole and fractional numbers is kept as it is: widened (#377), it would be so in a row the
         // migration writes for another change, and not in one it leaves.
-        return Rewrite(StoreValues.text(values, store, widen = false), changes, invalid)
+        return Rewrite(StoreValues.text(values, store, widen = false), changes, invalid, StoreValues.raisesFloor(values, store))
     }
 
     /**

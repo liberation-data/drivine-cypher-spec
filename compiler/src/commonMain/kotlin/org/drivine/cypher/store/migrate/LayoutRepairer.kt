@@ -103,8 +103,10 @@ class LayoutRepairer(private val ddl: SqlStoreDdl) {
         var report = state.report
         var last = state.after
         val writes = mutableListOf<MigrationAction.Execute>()
+        val rewrites = mutableListOf<LayoutMigration.Rewrite>()
         for (row in rows.map { it.toRow() }) {
             val done = LayoutRepair.repair(row.props, statements.store, row.labels, state.request.declarations)
+            if (!state.request.dryRun) rewrites += done
             report = report.scanned(table, row, done, emptyList(), state.request.declarations)
             if (done.changed && !state.request.dryRun) {
                 writes += MigrationAction.Execute(RepairStatements.update(statements, table),
@@ -116,7 +118,7 @@ class LayoutRepairer(private val ddl: SqlStoreDdl) {
         val nextTable = if (more) table else if (table == Table.NODES) Table.EDGES else null
         val nextAfter = if (more) last else 0L
         val next = state.copy(table = nextTable, after = nextAfter, report = report)
-        val transaction = listOfNotNull(writes.takeIf { it.isNotEmpty() }?.let { MigrationAction.Transaction(it) })
+        val transaction = listOfNotNull(writes.takeIf { it.isNotEmpty() }?.let { MigrationAction.Transaction(LayoutMigration.floor(ddl, rewrites) + it) })
         return when {
             nextTable != null -> RepairStep.Run(transaction + query(next, nextTable, nextAfter), next)
             transaction.isEmpty() -> RepairStep.Done(finished(next))

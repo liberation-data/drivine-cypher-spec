@@ -6,10 +6,13 @@ import org.drivine.cypher.store.marker.SqliteStoreStampStatements
 import org.drivine.cypher.store.marker.StoreStamp
 import org.drivine.cypher.store.migrate.LayoutMigration.Declaration
 import org.drivine.cypher.store.migrate.LayoutMigration.Kind
+import org.drivine.cypher.store.migrate.LayoutMigrator
 import org.drivine.cypher.store.migrate.LayoutRepairer
 import org.drivine.cypher.store.migrate.MigrationAction
 import org.drivine.cypher.store.migrate.MigrationOutcome
 import org.drivine.cypher.store.migrate.MigrationReport
+import org.drivine.cypher.store.migrate.MigrationRequest
+import org.drivine.cypher.store.migrate.MigrationStep
 import org.drivine.cypher.store.migrate.RepairRequest
 import org.drivine.cypher.store.migrate.RepairStep
 import org.drivine.cypher.store.migrate.Status
@@ -22,7 +25,8 @@ import kotlin.test.assertEquals
  * A repair ([LayoutRepairer], liberation-data/drivine-cypher-spec#623) run on a real SQLite, the store with no version gate,
  * end to end: a graph of layout 2 that a client of layout 1 wrote to after its stamp is found by a query comparing a
  * declared date only once repaired, and a second repair changes nothing. Each statement is run as a library runs it: its
- * `$name` parameters bound in order, a query's rows each the JSON object it gives.
+ * `$name` parameters bound in order, a query's rows each the JSON object it gives. A migration ([LayoutMigrator]) too, where
+ * it keeps a moment's zone by name and raises the store's write floor (#255).
  */
 class SqliteRepairRunTest {
 
@@ -103,6 +107,51 @@ class SqliteRepairRunTest {
             val again = repair(c, RepairRequest(declarations))
             assertEquals(Status.REPAIRED, again.status, again.message)
             assertEquals(0L, again.tables.values.sumOf { it.changed }, again.message)
+        }
+    }
+
+    @Test
+    fun aMomentInAZoneByNameARepairMakesRaisesTheStoresWriteFloor() {
+        store().use { c ->
+            insert(c, """["Event"]""", """{"at":"2024-03-15T10:30+01:00[Europe/Paris]"}""")
+            val report = repair(c, RepairRequest(listOf(Declaration("Event", "at", Kind.DATE_TIME))))
+            assertEquals(Status.REPAIRED, report.status, report.message)
+            // An earlier client would write the moment back at its offset alone, its zone lost: its updates are refused (#255).
+            assertEquals(listOf(org.drivine.cypher.store.marker.LayoutGate.WRITES.toLong()),
+                run(c, "SELECT json_object('w', writes) FROM ${ddl.floor}", emptyMap(), query = true).map { (it as Map<*, *>)["w"] })
+        }
+    }
+
+    @Test
+    fun aMomentInAZoneByNameAMigrationKeepsRaisesTheStoresWriteFloor() {
+        store().use { c ->
+            run(c, "UPDATE drivine_node SET props = json_set(props, '\$.layout', 1)", emptyMap(), query = false)
+            insert(c, """["Event"]""", """{"at":"2024-03-15T10:30+01:00[Europe/Paris]"}""")
+            val migrator = LayoutMigrator(ddl)
+            var step = migrator.start(MigrationRequest(listOf(Declaration("Event", "at", Kind.DATE_TIME))))
+            while (step is MigrationStep.Run) {
+                val outcomes = step.actions.map { action ->
+                    when (action) {
+                        is MigrationAction.Query -> MigrationOutcome.Rows(run(c, action.statement, action.parameters, query = true))
+                        is MigrationAction.Execute -> { run(c, action.statement, action.parameters, query = false); MigrationOutcome.Ran }
+                        is MigrationAction.Transaction -> {
+                            c.autoCommit = false
+                            action.statements.forEach { run(c, it.statement, it.parameters, query = false) }
+                            c.commit(); c.autoCommit = true
+                            MigrationOutcome.Ran
+                        }
+                        MigrationAction.Prepare -> { ddl.ddl.forEach { s -> c.createStatement().use { it.execute(s) } }; MigrationOutcome.Ran }
+                        else -> throw AssertionError("A SQLite migration of a stamped graph runs no $action.")
+                    }
+                }
+                step = migrator.resume(step.state, outcomes)
+            }
+            val report = (step as MigrationStep.Done).report
+            assertEquals(Status.MIGRATED, report.status, report.message)
+            assertEquals(listOf("Europe/Paris"), run(c, "SELECT json_object('z', json_extract(props, '\$.at.z')) FROM drivine_node WHERE nid = 2", emptyMap(), query = true).map { (it as Map<*, *>)["z"] })
+            // An earlier client of layout 2 would write the moment back at its offset alone, its zone lost: its updates are refused (#255).
+            assertEquals(listOf(org.drivine.cypher.store.marker.LayoutGate.WRITES.toLong()),
+                run(c, "SELECT json_object('w', writes) FROM ${ddl.floor}", emptyMap(), query = true).map { (it as Map<*, *>)["w"] })
         }
     }
 

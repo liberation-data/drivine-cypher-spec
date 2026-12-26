@@ -107,7 +107,7 @@ object LayoutRepair {
                 values[name] = was
             }
         }
-        return Rewrite(StoreValues.text(values, store, widen = false), changes, invalid)
+        return Rewrite(StoreValues.text(values, store, widen = false), changes, invalid, StoreValues.raisesFloor(values, store))
     }
 
     private fun change(kind: Kind) = when {
