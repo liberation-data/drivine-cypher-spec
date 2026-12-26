@@ -73,10 +73,6 @@ object StoreValues {
     }
 
     /**
-     * Why [store]'s layout can't hold [value], the message [text] refuses it with; null where it holds it. A migration
-     * keeps such a value as it was, naming it (see [org.drivine.cypher.store.migrate.LayoutMigration]).
-     */
-    /**
      * The write level the store's write floor is raised to before [value] is written to [store]: where it holds a moment in a
      * time zone by name, on SQLite, which an earlier client would write back with its zone lost
      * ([org.drivine.cypher.store.marker.LayoutGate.WRITES]); null otherwise. A library's save, which writes [text], runs the
@@ -85,8 +81,8 @@ object StoreValues {
     fun raisesFloor(value: Any?, store: Store): Int? =
         org.drivine.cypher.store.marker.LayoutGate.WRITES.takeIf { store == Store.SQLITE && zone(value) != null }
 
-    /** The time zone by name of a moment [value] holds, at any depth of its lists and maps: null where it holds none (#255). */
-    private fun zone(value: Any?): String? = when (value) {
+    /** The time zone by name of a moment [value] holds, at any depth of its lists and maps, as a parameter or a save gives it: null where it holds none (#255). */
+    internal fun zone(value: Any?): String? = when (value) {
         null -> null
         is Map<*, *> -> value.values.firstNotNullOfOrNull(::zone)
         is List<*> -> value.firstNotNullOfOrNull(::zone)
@@ -94,6 +90,10 @@ object StoreValues {
         else -> runCatching { CypherJson.temporalTag(value) }.getOrNull()?.let { it[ValueLayout.ZONE]?.textValue() }
     }
 
+    /**
+     * Why [store]'s layout can't hold [value], the message [text] refuses it with; null where it holds it. A migration
+     * keeps such a value as it was, naming it (see [org.drivine.cypher.store.migrate.LayoutMigration]).
+     */
     fun refusal(value: Any?, store: Store): String? = try {
         text(value, store)
         null

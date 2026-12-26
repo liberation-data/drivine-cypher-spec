@@ -163,7 +163,9 @@ relationships tagged and for the columns: see [Columns and typed rows](#columns-
   constant literal's `_cyl_<n>` among them (see [Long constant literals](#long-constant-literals)). `nonFinite` says NaN or an infinity may come back in the rows as
   `{"$numberDouble": "NaN"}`. `storedFunctions` says which of the graph's stored functions the statement calls: a store
   without them is compiled for again with `nullsEqualStored`, `eraStored` or `temporalArithmeticStored` false.
-  With `typed`, it has `"columns"` too: `[{"name": "p", "kind": "node"}, …]`.
+  With `typed`, it has `"columns"` too: `[{"name": "p", "kind": "node"}, …]`. On SQLite, a statement that writes and may make
+  a moment in a time zone by name has `"raisesFloor": 1`: the library runs the store's `raiseFloor` (`storeStatements`)
+  before it, once for each store in each process, so an earlier Drivine is refused its updates there (#255).
 - `{"refusal": "<message>"}`: the compiler refuses the statement, with the message the spec's refusals pin.
 - `{"error": "<message>"}`: the request is no request.
 
@@ -736,7 +738,10 @@ of its own, so the three libraries read rows, key a temporal value and judge a g
   the value (`StoreValues.text` on the JVM; each compiler's parameters are spelled as it spells them but not widened, as a
   statement may read one, and a list given to be stored is widened as the statement writes it), so a library's save plan
   and a node's properties are held as `CREATE` holds them, and as the other libraries hold them, with no writer of its own.
-  `host.yaml`'s "Values a save writes" pins it.
+  `host.yaml`'s "Values a save writes" pins it. A value that holds a moment in a time zone by name is
+  `{"value": …, "raisesFloor": 1}` on SQLite, and the library runs the store's `raiseFloor` before it saves it, as before a
+  statement whose answer has it (`StoreValues.raisesFloor`); on Postgres and Oracle, which hold none yet, it is refused by
+  name (#255).
 - **`rewrite`** takes a row of a layout-1 store, a node's or a relationship's `props` as the store gives their text
   (Postgres's `props::text`, SQLite's text, Oracle's `JSON_SERIALIZE(props EXTENDED)`), the store, the node's labels or the
   relationship's type, and what the migration is told of the properties' kinds,
@@ -797,6 +802,10 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
   - on a SQL store, `ddl`, the statements that make the graph's tables, indexes and functions, and `ensuring`, the block
     that makes them where the store's version is not the module's, and on Postgres then `<graph>_fail` where the session
     finds none, which `ddl` doesn't hold (null on SQLite; see [A refusal as a statement runs](#a-refusal-as-a-statement-runs));
+  - on SQLite, `raiseFloor`, the statements that raise the store's write floor, run before a statement or a save whose
+    answer has `raisesFloor`, once for each store in each process: the floor's table, and a trigger on each update of the
+    node and the relationship tables that calls `drivine_writes_1()`, which an earlier Drivine doesn't register, so its
+    updates are refused and its reads, inserts and deletes go on (#255);
   - on Oracle, `functions` and `versions` (each function's `-- drivine:<hash>`), and `storedFunctions`, `{"probes": {…}, "functions": {…}, "noFunction": […]}`:
     in `probes`, by each compiler flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`, `failStored`), the statement
     that finds whether the session may call the functions the flag names (`nullsEqualStored`'s calls `<graph>_nulls_equal`
@@ -843,7 +852,12 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     alone, for a pooler in transaction mode; Oracle's `statement` joins `session` when the gate is made. And `refusals`, the
     store's two refusals by their words, `version` ("upgrade Drivine") and `migrating` ("wait for the migration"), each
     its `sqlState` on Postgres (`ZD623`, `ZD624`) and on Oracle its `errorCode` (20623, 20624) and the codes that wrap it
-    on a `TRUNCATE` (`wrappedBy`, 4088): a library tells them apart by these codes, never by a message;
+    on a `TRUNCATE` (`wrappedBy`, 4088): a library tells them apart by these codes, never by a message. Beside the layout,
+    `declaration` gives the write level a store's write floor reads (#255): `writesSetting` (`drivine.writes`), `writes` (1)
+    and `writesStatement`, and on Postgres `writesTransaction`, its startup `options` declaring both. On SQLite, which has no
+    session a trigger can read, `gate` is `{"declaration": {"writes": 1, "function": "drivine_writes_1"}, "refusals":
+    {"version": {"message": "no such function: drivine_writes_"}}}`: the level is the host function each connection
+    registers, and an earlier client's update of a floored store fails with that message, the one refusal told by it;
   - `stamp` and `marker`, the statements of each node's stamp and of the schema marker, as `marker.yaml` pins them, each with
     the `constraint` that keeps one, after `prepare`.
 
@@ -1087,6 +1101,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 | `drivine_to_char(value, pattern)` | a timestamp in a pattern of `YYYY`, `MM`, `DD`, `HH24`, `MI`, `SS`, `IYYY`, `IW`, `DDD` and quoted text, its year signed before 0 (`-0044`), or a number in an `FM` pattern (`FM0000`, `FM9999999999990.999999999`), rounded half away from zero, as Postgres's and Oracle's `to_char` write those compiled SQL writes; null where either is null. Deterministic. |
 | `drivine_lower(text)` | the text lowered as Java's `toLowerCase(Locale.ROOT)` lowers it, as Neo4j's `toLower()` does and as `drivine_fts_words` lowers a node's words: İ to i and a combining dot, a final Σ to ς, Georgian Mtavruli to Mkhedruli; null of null. Compiled `toLower()`, a full-text search without an FTS5 index, and a uniqueness constraint's sample call it (liberation-data/drivine-cypher-spec#916). Deterministic. |
 | `drivine_upper(text)` | the text uppered as Java's `toUpperCase(Locale.ROOT)` uppers it, as Neo4j's `toUpper()` does: ß to SS, a ligature to its letters (ﬁ to FI), ŉ to ʼN, ᾳ to ΑΙ; null of null. Compiled `toUpper()` calls it (liberation-data/drivine-cypher-spec#919). Deterministic. |
+| `drivine_writes_1()` | 1, the write level a host of the module writes at (`LayoutGate.WRITES`), which a store's write floor (`storeStatements`' SQLite `raiseFloor`) calls in a trigger on each update, so a client that doesn't register it is refused its updates (#255). No compiled statement calls it. Deterministic. |
 | `drivine_host_version()` | the version of these functions' forms, `SqliteFunctions.HOST_VERSION`, which a host checks: see below. Deterministic. |
 | `drivine_extension_version()` | the module's version, as it was built (`-Pcompiler.version`, the Maven form: `0.36.0`, `0.36.0-rc.1`), so a host can check it loaded the library it meant to. Deterministic. |
 | `drivine_gc_collect()` | NULL, having collected: see below. Direct-only. |
