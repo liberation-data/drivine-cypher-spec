@@ -28,6 +28,8 @@ import org.drivine.cypher.store.IdSql
 import org.drivine.cypher.store.LowerCopies
 import org.drivine.cypher.store.PostgresSql
 import org.drivine.cypher.store.ValueLayout
+import org.drivine.cypher.sql.OracleCasing
+import org.drivine.cypher.sql.PostgresCasing
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -575,7 +577,7 @@ class StoreDdlTest {
         val ddl = PostgresDdl(graph).writes.ddl.joinToString("\n")
         val copy = "v_copy := '${LowerCopies.PREFIX}' || CASE WHEN left(v_key, 2) = '\$\$' THEN substr(v_key, 2) ELSE v_key END;"
         assertTrue(copy in ddl, "the copy is named for the user's name:\n$ddl")
-        assertTrue("jsonb_build_object(v_copy, lower(v_props ->> v_key))" in ddl && "v_props - v_copy;" in ddl, ddl)
+        assertTrue("jsonb_build_object(v_copy, ${graph}_lower(v_props ->> v_key))" in ddl && "v_props - v_copy;" in ddl, ddl)
         // The CASE, as Kotlin: ValueLayout.unescape. A key of one `$` alone, drivine4j's until its port, is named as it is.
         fun sqlCopy(key: String) = LowerCopies.PREFIX + if (key.take(2) == "\$\$") key.drop(1) else key
         for (user in listOf("mail", "\$mail", "\$\$x", "\$", "")) {
@@ -585,6 +587,82 @@ class StoreDdlTest {
         }
         assertEquals(LowerCopies.of("\$mail"), sqlCopy("\$mail"), "a key of one \$ alone")
     }
+
+    /**
+     * A lowercased copy and a lookup's `toLower($p)` are lowered by one source on each SQL store (drivine-cypher-spec#953):
+     * on Postgres, the store's `<graph>_lower` is [PostgresCasing.lower] over its argument, `<graph>_lowered` writes each
+     * copy by it, a refilled sample groups by it, and compiled `toLower()` writes the same expression where it is read; on
+     * Oracle, `<graph>_lower`, which each library's write block and fill call, is [OracleCasing.lower] over a CLOB, and
+     * compiled `toLower()` and a refilled sample write it over a `VARCHAR2`. None lowers by the store's own `lower` alone.
+     */
+    @Test
+    fun copiesAndCompiledToLowerAreLoweredByOneSourceOnEachSqlStore() {
+        val lower = "${graph}_lower"
+        val pgLower = postgres.ddl.single { it.startsWith("CREATE OR REPLACE FUNCTION $lower(") }
+        assertEquals(
+            "CREATE OR REPLACE FUNCTION $lower(p_text text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS \$fn\$\n" +
+                "SELECT ${PostgresCasing.lower("p_text")}\n\$fn\$",
+            pgLower,
+        )
+        assertEquals(lower, postgres.writes.lower)
+        // Its function comes before what calls it, and the copy is written by it, never by `lower` of the property.
+        val writes = postgres.writes.ddl
+        val lowered = writes.single { it.startsWith("CREATE OR REPLACE FUNCTION ${postgres.writes.lowered}(") }
+        assertTrue(writes.indexOf(pgLower) < writes.indexOf(lowered))
+        assertTrue("$lower(v_props ->> v_key)" in lowered && nativeLower.find(lowered) == null, "a copy written by Postgres's own lower: $lowered")
+        // A compiled toLower() writes the same expression: its test of the characters lowered otherwise, and its sigma's step.
+        val pgSql = org.drivine.cypher.sql.PostgresCypherCompiler(graph).compile("MATCH (n:Person) RETURN toLower(n.name) AS name").sql
+        for (piece in pieces(PostgresCasing.lower("t"), "t ")) {
+            assertTrue(piece in pgSql && piece in pgLower, piece)
+        }
+        val pgSample = org.drivine.cypher.store.schema.PostgresSchema(postgres).sampleRefilledConflictsQuery(UniquenessConstraintSpec("Person", listOf("email"), ignoreCase = true), 5)
+        assertTrue("$lower(" in pgSample && nativeLower.find(pgSample) == null, pgSample)
+
+        val oraFunction = oracle.functions.single { it.startsWith("CREATE OR REPLACE FUNCTION $lower(") }
+        assertTrue(oraFunction.startsWith("CREATE OR REPLACE FUNCTION $lower(p_text CLOB) RETURN CLOB DETERMINISTIC IS "), oraFunction)
+        assertEquals(lower, oracle.lower)
+        // Its body is OracleCasing.lower over the CLOB, written in lines a space at a time.
+        assertTrue(OracleCasing.lower("p_text", clob = true) in oraFunction.replace(Regex("\n +"), " "), oraFunction)
+        val oraSql = org.drivine.cypher.sql.OracleCypherCompiler("g").compile("MATCH (n:Person) RETURN toLower(n.name) AS name").sql
+        for (piece in pieces(OracleCasing.lower("t", clob = false), "REGEXP_LIKE(t, ")) {
+            assertTrue(piece in oraSql && piece in oraFunction, piece)
+        }
+        val oraSample = org.drivine.cypher.store.schema.OracleSchema(oracle).sampleRefilledConflictsQuery(UniquenessConstraintSpec("Person", listOf("email"), ignoreCase = true), 5)
+        for (piece in pieces(OracleCasing.lower("t", clob = false), "REGEXP_LIKE(t, ")) {
+            assertTrue(piece in oraSample, piece)
+        }
+    }
+
+    /**
+     * `store.yaml`'s `lowerCopies`, which each library runs on each SQL store: each copy is the value as Java's
+     * `toLowerCase(Locale.ROOT)` lowers it, the module's lowering, and each lookup it `finds` lowers to it and each it
+     * `misses` doesn't, so the cases say what Neo4j's `toLower()` gives. Each value holds a character a store's own lower()
+     * lowers otherwise, or none to show it doesn't, so a copy written by it would fail the case on a store
+     * (drivine-cypher-spec#953).
+     */
+    @Test
+    fun lowerCopiesPinsJavasLoweringOfEachValueAndTheLookupsItServes() {
+        val copies = store["lowerCopies"]!!
+        assertEquals(listOf("postgres", "oracle", "sqlite"), texts(copies["stores"]!!))
+        val values = copies["values"]!!.toList()
+        assertTrue(values.size >= 6, "lowerCopies pins too few values: ${values.size}")
+        for (case in values) {
+            val value = case["value"]!!.textValue()!!
+            val lowered = case["lowered"]!!.textValue()!!
+            assertEquals(org.drivine.cypher.text.SearchText.lowercase(value), lowered, value)
+            for (query in texts(case["finds"]!!)) assertEquals(lowered, org.drivine.cypher.text.SearchText.lowercase(query), "$value found by $query")
+            for (query in texts(case["misses"]!!)) assertTrue(org.drivine.cypher.text.SearchText.lowercase(query) != lowered, "$value missed by $query")
+        }
+    }
+
+    /** Of a lowering [sql] over `t`, the character class tested after [test], and the final sigma's first step, its first group on. */
+    private fun pieces(sql: String, test: String): List<String> = listOf(
+        sql.substringAfter(test).substringBefore(" THEN ").substringBefore(")"),
+        "'(" + sql.substringAfter("'(").substringBefore("', '"),
+    ).also { found -> assertTrue(found.all { it.length > 5 }, found.toString()) }
+
+    /** A call of the store's own `lower`, not of a function whose name ends in it. */
+    private val nativeLower = Regex("(?<![A-Za-z_])lower\\(")
 
     @Test
     fun eachReadCompilesToSqlThatHoldsItsIndexsExpressions() {

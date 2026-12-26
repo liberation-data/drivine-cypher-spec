@@ -3079,26 +3079,6 @@ class OracleCypherCompiler(
     }
 
     /**
-     * The SQL text [t] lowered as Java's `toLowerCase(Locale.ROOT)` lowers it, as Neo4j's `toLower()` does. Oracle's `LOWER`
-     * lowers `İ` to `i`, where Java lowers it to `i` and a combining dot above; leaves `Ⱥ` and `Ⱦ`, later than its tables; and
-     * lowers each `Σ` to `σ`, where Java lowers one that ends a word to `ς`. A text that holds one of these is written so first,
-     * a `Σ` as `ς` where [SIGMA]'s steps read it as ending its word; any other, as before, by `LOWER` alone. A text that holds
-     * U+E000, which marks a sigma on the way, has its sigmas lowered by `LOWER` alone, so that the U+E000 it holds is kept.
-     * A `VARCHAR2` is cut off past 4,000 bytes where `REPLACE` makes it longer, and a code point replaced or marked takes half
-     * as many bytes again at most (`Ⱦ` to `ⱦ`, `Σ` to U+E000), so a longer one is null here and lowered as a CLOB: see
-     * [texts] (liberation-data/drivine-cypher-spec#919).
-     */
-    private fun lowered(t: String): String {
-        val replaced = LOWER_REPLACED.entries.fold(t) { text, (from, to) -> "REPLACE($text, '$from', '$to')" }
-        fun sql(text: String) = text.replace("'", "''")
-        val marked = "REGEXP_REPLACE($replaced, '${sql(SIGMA.marked)}', '${sql(SIGMA.markedWith)}')"
-        val steps = "REPLACE(REGEXP_REPLACE($marked, '${sql(SIGMA.unmarked)}', '${sql(SIGMA.unmarkedWith)}'), '${FinalSigma.MARK}', 'ς')"
-        val written = "LOWER(CASE WHEN INSTR($t, 'Σ') > 0 AND INSTR($t, '${FinalSigma.MARK}') = 0 THEN $steps ELSE $replaced END)"
-        val fits = if (long) written else "CASE WHEN LENGTHB($t) <= ${SHORT_TEXT * 2 / 3} THEN $written END"
-        return "CASE WHEN REGEXP_LIKE($t, '[Σ${LOWER_REPLACED.keys.joinToString("")}]') THEN $fits ELSE LOWER($t) END"
-    }
-
-    /**
      * The SQL text [t] uppered as Java's `toUpperCase(Locale.ROOT)` uppers it, as Neo4j's `toUpper()` does. Oracle's `UPPER`
      * maps each code point to one or none, so where a text holds one Java uppers otherwise it is first replaced by Java's upper
      * case: the 102 Java uppers to several (`ß` to `SS`, a ligature to its letters), and the 20 letters later than Oracle's
@@ -3119,7 +3099,7 @@ class OracleCypherCompiler(
         // A text past 4,000 bytes, null as a VARCHAR2, is measured as a CLOB (#298); a text null as both is empty (#416).
         "size" -> "CASE ${kind(json)} WHEN 'array' THEN JSON_SCALAR(JSON_VALUE($json, '\$.size()' RETURNING NUMBER)) " +
             "WHEN 'string' THEN JSON_SCALAR(COALESCE(LENGTH(JSON_VALUE($json, '\$')), LENGTH(JSON_VALUE($json, '\$' RETURNING CLOB)), 0)) END"
-        "tolower" -> madeText(json) { (t) -> scalar(lowered(t)) }
+        "tolower" -> madeText(json) { (t) -> scalar(OracleCasing.lower(t, clob = long)) }
         "toupper" -> madeText(json) { (t) -> scalar(uppered(t)) }
         "trim" -> madeText(json) { (t) -> scalar("TRIM($t)") }
         // A text past 4,000 bytes, which asText reads as null, is read as a CLOB; an empty one, null as both, is empty (#416).
@@ -4097,15 +4077,6 @@ class OracleCypherCompiler(
     private fun kind(json: String) = "JSON_VALUE($json, '\$.type()')"
 
     companion object {
-        /** What [lowered] replaces before Oracle's `LOWER`: `İ` as Java lowers it, and `Ⱥ` and `Ⱦ`, which Oracle 23.26 leaves. */
-        private val LOWER_REPLACED: Map<String, String> = mapOf("\u0130" to "i\u0307", "\u023A" to "\u2C65", "\u023E" to "\u2C66")
-
-        /**
-         * The final sigma's two steps, of the common characters Java's word breaks join letters across and the common marks: of
-         * every one, the first step is past Oracle's 512 bytes of a regular expression (ORA-12733). See [lowered].
-         */
-        private val SIGMA = FinalSigma(FinalSigma.MID_WORD_COMMON, FinalSigma.MARKS_COMMON)
-
         /**
          * What [uppered] replaces before Oracle's `UPPER`: each code point Java uppers to several, and each Java uppers to one
          * that Oracle 23.26's `UPPER` leaves as it is (measured on every code point), with what Java uppers it to.
@@ -4597,6 +4568,33 @@ class OracleCypherCompiler(
             "    r VARCHAR2(32767);",
             "BEGIN",
             "    SELECT ${lines(OracleCypherCompiler(graph).listTextBody("cy_list"), "        ")}",
+            "        INTO r FROM DUAL;",
+            "    RETURN r;",
+            "END;",
+        ).joinToString("\n")
+
+        /** The function [lowerFunction] makes for the graph [graph]: what it adds to the name is at most 16 long. */
+        fun lowerName(graph: String) = "${graph}_lower"
+
+        /**
+         * The function [lowerName] names for the graph [graph], `<graph>_lower(p_text)`, which lowers a CLOB as compiled
+         * `toLower()` lowers a text: [OracleCasing.lower] over its argument, the one source of the lowering. Each library's
+         * write block writes a lowercased copy by it, and its fill of the copies calls it, so a copy is lowered as a lookup's
+         * `copy = toLower($p)` lowers its value (liberation-data/drivine-cypher-spec#953). Null of null; `DETERMINISTIC`, as
+         * each function it calls is.
+         *
+         * The store's copy is part of the store layout the three libraries share: `CREATE OR REPLACE ` and this text, its version
+         * comment after its first line's end ([org.drivine.cypher.store.ddl.OracleDdl.versions]), which changes with its body.
+         */
+        @DrivineInternalApi
+        fun lowerFunction(graph: String): String = listOf(
+            "FUNCTION ${lowerName(graph)}(p_text CLOB) RETURN CLOB DETERMINISTIC IS",
+            "    r CLOB;",
+            "BEGIN",
+            "    IF p_text IS NULL THEN",
+            "        RETURN NULL;",
+            "    END IF;",
+            "    SELECT ${lines(OracleCasing.lower("p_text", clob = true), "        ")}",
             "        INTO r FROM DUAL;",
             "    RETURN r;",
             "END;",

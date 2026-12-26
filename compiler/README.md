@@ -669,6 +669,17 @@ one test of a character class.
 - **The SQL's size.** A call site of `toUpper()` writes about 1.7 KB more SQL on Postgres and 8.6 KB on Oracle, whose
   replacements are written once for each of the forms a text takes there (a short text, a CLOB, the empty text).
   `toLower()` writes about 2.3 KB on Postgres and 4.4 KB on Oracle.
+- **The lowercased copies, by the same lowering.** A `@CaseInsensitive` property's copy (`__drivine.lower.<property>`)
+  is compared with `toLower($p)` by a lookup, so it is written by the same SQL, from one source on each store:
+  `PostgresCasing.lower` and `OracleCasing.lower` (#953). Compiled `toLower()` writes it where it is read. The store keeps
+  it as a function, `<graph>_lower(text)`, made with its functions (Postgres's `drivine:23`, an Oracle function versioned by
+  its body), and every copy is written through that: Postgres's `<graph>_lowered`, which a save and a bulk import write
+  copies by; each library's Oracle write block; each library's fill of the copies on both stores, which writes
+  `<graph>_lower(<property>)` and compares the copy a node holds with that; and a uniqueness constraint's sample of the
+  keys a refill would make. A copy written by the store's own `lower`, before #953, differs from it on `İ`, a final sigma
+  and the later letters, and a lookup would miss its node: those copies' records hold no lowering, so the next `ensure`
+  fills them in again (#960), and until then a lookup lowers the property itself. `LowerCopies.LOWERING`, the version a
+  record holds, is the digest of the SQL of both stores too, so a change to either fills the copies in again.
 
 ### A chain of WITHs
 
@@ -1453,9 +1464,10 @@ of an earlier release: pin what the new one assigns and reads otherwise in `Stan
 `UNICODE_16_CHANGED`, and the JDK `judged` trusts whole, and `CommonUnicodeTest.theTablesAreOfNeo4jsUnicodeRelease` checks
 each pinned code point is one the test JDK reads otherwise. An FTS5 index made before the tables move holds words read by
 the old ones: drop it and `ensure` it again (#940). Where the lower cases, the cased characters or the break classes move,
-so does `LowerCopies.LOWERING`, the digest of them `drivine_lower`'s version is (`LoweringVersionTest` fails until it is
-set, with `host.yaml`'s `drivine_lower` `version` and the SQLite rows of `plans.yaml`'s `readLowerCopies` that hold it):
-SQLite's lowercased copies recorded with the old one are filled in again at the next `ensure` (#960), with no drop.
+or the SQL Postgres and Oracle lower by (`PostgresCasing`, `OracleCasing`), so does `LowerCopies.LOWERING`, the digest of
+them the module's lowering's version is (`LoweringVersionTest` fails until it is set, with `host.yaml`'s `drivine_lower`
+`version` and the rows of `plans.yaml`'s `readLowerCopies` that hold it): each SQL store's lowercased copies recorded with
+the old one are filled in again at the next `ensure` (#960, #953), with no drop.
 
 ### Dependency verification
 

@@ -128,6 +128,12 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
 
     override val lockSeed: String get() = "INSERT INTO $lock (name) VALUES ('$lockRow') ON CONFLICT DO NOTHING"
 
+    /**
+     * The copies are lowered by the store's `<graph>_lower` ([PostgresWriteFunctions.lower]), compiled `toLower()`'s
+     * lowering, so their record holds its version (liberation-data/drivine-cypher-spec#953).
+     */
+    override val copiesLoweredByModule: Boolean get() = true
+
     /** The function compiled Cypher reads a temporal value's text through before a timestamp is read of it: see [heldFunction]. */
     val held: String = heldName(name)
 
@@ -808,9 +814,10 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
          * two datetimes on the first one's wall clock, gives no days between a time of day and another value, and counts the
          * months to an earlier time of day at a month's end to the day before, as Neo4j does (#876, #894, #897); 21 gives null
          * of `inMonths` with a time of day beside a null (#903); 22 writes a map a list holds in `<graph>_list_text`'s text, where
-         * it failed by name (#899, #301).
+         * it failed by name (#899, #301); 23 makes the `_lower` function, compiled `toLower()`'s lowering, Java's `Locale.ROOT`
+         * one, which `_lowered` writes each lowercased copy by, where it wrote them by Postgres's own `lower` (#953).
          */
-        const val VERSION = "drivine:22"
+        const val VERSION = "drivine:23"
 
         /** The function the store of the graph [graph] keeps that works out a temporal value's sort key: see [temporalKey]. */
         fun temporalKeyName(graph: String) = "${graph}_temporal_key"

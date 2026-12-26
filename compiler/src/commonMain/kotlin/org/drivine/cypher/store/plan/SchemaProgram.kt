@@ -930,7 +930,7 @@ internal class SchemaProgram(
      * `IndexManager.fillIn` and `LowerCopyCatalog.fillIn`: fills in the lowercased copies [spec] is made over, where it
      * ignores case; [again], asked only then, where they are filled in whether or not recorded. Otherwise the record is
      * read first, on a schema connection, which drivine4j doesn't catch, and those recorded are left out. On a store whose
-     * copies `drivine_lower` writes ([org.drivine.cypher.store.ddl.StoreDdl.copiesLoweredByModule]), a copy counts as
+     * copies the module's lowering writes ([org.drivine.cypher.store.ddl.StoreDdl.copiesLoweredByModule]), a copy counts as
      * recorded only where its record holds the lowering it was written by, and that is [LowerCopies.LOWERING]: one
      * lowered otherwise, or recorded with none, is filled in again (liberation-data/drivine-cypher-spec#960). A fill or
      * its record that fails, through the auto-commit manager, fails the owner.
@@ -1855,7 +1855,7 @@ internal fun javaDuration(millis: Long): String {
 
 /**
  * The properties of [label] whose lowercased copies [rows], a [PlanAction.ReadLowerCopies]'s, record as filled in: each
- * row `[label, property]` or `[label, property, lowering]`. Where the copies are lowered by `drivine_lower` ([stamped],
+ * row `[label, property]` or `[label, property, lowering]`. Where the copies are lowered by the module's lowering ([stamped],
  * [org.drivine.cypher.store.ddl.StoreDdl.copiesLoweredByModule]), only a record whose lowering is
  * [LowerCopies.LOWERING] counts: one with another, or none, was lowered otherwise, and is filled in again
  * (liberation-data/drivine-cypher-spec#960). Elsewhere a record counts whatever it holds.

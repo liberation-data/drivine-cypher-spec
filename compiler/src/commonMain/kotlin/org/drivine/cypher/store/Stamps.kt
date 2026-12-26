@@ -104,18 +104,20 @@ object LowerCopies {
     const val PREFIX = "__drivine.lower."
 
     /**
-     * The version of the lowering `drivine_lower` gives ([org.drivine.cypher.host.HostFunctions.lower]): 16 hex digits,
-     * the module's `CommonUnicode.loweringDigest()` of the tables `gen/UnicodeData.java` writes and the rules that read
-     * them, which a test on every target holds this to, and `host.yaml`'s `drivine_lower` case pins as its `version`.
+     * The version of the module's lowering, as `drivine_lower` gives it on SQLite ([org.drivine.cypher.host.HostFunctions.lower])
+     * and the store's `<graph>_lower` on Postgres and Oracle (`PostgresCasing`, `OracleCasing`): 16 hex digits, the module's
+     * `CommonUnicode.loweringDigest()` of the tables `gen/UnicodeData.java` writes, the rules that read them, and the SQL
+     * each of Postgres and Oracle lowers by, which a test on every target holds this to, and `host.yaml`'s `drivine_lower`
+     * case pins as its `version`.
      *
-     * A store whose copies `drivine_lower` lowers ([org.drivine.cypher.store.ddl.StoreDdl.copiesLoweredByModule], SQLite
-     * today) records each label's copies with it, its catalog row of kind `LOWER_COPY` holding
-     * `{"lowering": "<LOWERING>"}` in `details`, written on each record; any other store's record holds no stamp, so its
-     * copies read as stale once it moves to this lowering. A record with another, or with none, was lowered otherwise (by
-     * an older JDK's tables, a library's own language before #916, or the database): the schema plan fills its copies in
+     * A store whose copies the module's lowering lowers ([org.drivine.cypher.store.ddl.StoreDdl.copiesLoweredByModule]:
+     * SQLite, Postgres and Oracle) records each label's copies with it, its catalog row of kind `LOWER_COPY` holding
+     * `{"lowering": "<LOWERING>"}` in `details`, written on each record; a graph engine's record holds no stamp. A record
+     * with another, or with none, was lowered otherwise (by an older JDK's tables, a library's own language before #916,
+     * the database's own `lower` before #953, or an earlier SQL of the store's): the schema plan fills its copies in
      * again, which rewrites only the nodes whose copy differs, and until then a library's lookup takes it as not filled
      * in, by the same rule, lowering the property itself (liberation-data/drivine-cypher-spec#960).
      */
-    const val LOWERING = "6dbe5b5caee78baf"
+    const val LOWERING = "09c087a042be55a5"
     fun of(property: String): String = PREFIX + property
 }

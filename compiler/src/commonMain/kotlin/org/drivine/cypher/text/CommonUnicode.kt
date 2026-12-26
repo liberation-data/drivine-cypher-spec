@@ -49,14 +49,20 @@ internal object CommonUnicode {
     private const val LOWERING_RULES = 1
 
     /**
-     * The version of [lowercase], which `org.drivine.cypher.store.LowerCopies.LOWERING` pins: the first 16 hex digits of
-     * the SHA-256 of the rules' revision and of each table it lowers by, named, the lower cases, the characters cased
-     * before a final sigma and the classes its words are broken by. It moves only where the lowering may: a JDK release
-     * that leaves those tables alone, or a change to the full-text and upper-case tables, leaves it.
+     * The version of the module's lowering, which `org.drivine.cypher.store.LowerCopies.LOWERING` pins: the first 16 hex
+     * digits of the SHA-256 of the rules' revision and of each table [lowercase] lowers by, named, the lower cases, the
+     * characters cased before a final sigma and the classes its words are broken by; and of the SQL Postgres and Oracle
+     * lower by, the module's `PostgresCasing` and `OracleCasing`, which the store's `<graph>_lower` is and its lowercased
+     * copies are written by (liberation-data/drivine-cypher-spec#953). It moves only where a lowering may: a JDK release
+     * that leaves those tables alone, or a change to the full-text and upper-case tables, leaves it; a change to either
+     * store's SQL moves it, so the copies it wrote are filled in again.
      */
     fun loweringDigest(): String {
         val input = "drivine_lower rules $LOWERING_RULES\nLOWER ${UnicodeTables.LOWER}\nCASED ${UnicodeTables.CASED}\n" +
-            "BREAK_CLASSES ${UnicodeTables.BREAK_CLASSES}\n"
+            "BREAK_CLASSES ${UnicodeTables.BREAK_CLASSES}\n" +
+            "POSTGRES ${org.drivine.cypher.sql.PostgresCasing.lower("t")}\n" +
+            "ORACLE ${org.drivine.cypher.sql.OracleCasing.lower("t", clob = true)}\n" +
+            "ORACLE_SHORT ${org.drivine.cypher.sql.OracleCasing.lower("t", clob = false)}\n"
         return Sha256.digest(input.encodeToByteArray()).take(8).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
     }
 
