@@ -68,6 +68,13 @@ class IndexedRangeTest {
             val plan = plan(both, parameters)
             assertTrue(Regex("USING INDEX g_ix2_AttachmentaccounttimeSpan\\w+ \\(<expr>=\\? AND <expr>=\\? AND <expr>=\\? AND <expr>=\\?\\)").containsMatchIn(plan), plan)
             assertEquals(listOf("6000"), store.rows(both, parameters))
+            // An item read by a key so long its value is bound is compared beside the index, not within a subquery (#358).
+            val long = "span" + "x".repeat(220)
+            val bound = "UNWIND \$rows AS row MATCH (a:Attachment {account: row.account, timeSpan: row.$long}) WHERE a.at >= \$since RETURN count(a)"
+            val rows = mapOf("rows" to (0..4).flatMap { a -> (0..149).map { s -> mapOf("account" to "a$a", long to s) } }, "since" to Long.MIN_VALUE)
+            val boundPlan = plan(bound, rows)
+            assertTrue(Regex("USING INDEX g_ix2_AttachmentaccounttimeSpan\\w+ \\(<expr>=\\? AND <expr>=\\? AND <expr>=\\? AND <expr>=\\?\\)").containsMatchIn(boundPlan), boundPlan)
+            assertEquals(listOf("6000"), store.rows(bound, rows))
             val alone = plan("MATCH (a:Attachment) WHERE a.at >= \$since RETURN a.at ORDER BY a.at LIMIT 5", mapOf("since" to 5990))
             assertTrue(Regex("SEARCH \\w+ USING (COVERING )?INDEX g_ix2_Attachmentat\\w+ \\(<expr>=\\? AND <expr>>\\?\\)").containsMatchIn(alone), alone)
             assertFalse("TEMP B-TREE" in alone, alone)

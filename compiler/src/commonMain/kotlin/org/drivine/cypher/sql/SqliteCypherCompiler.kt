@@ -392,15 +392,14 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * SQLite splits no row compared as a range, so the class and each end of the range are each read from the value apart.
      */
     override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean, numbers: Boolean, paired: Boolean, containers: Boolean): String? {
-        if (scalar && !numbers) return indexedEquality(property, value, of)
+        // A value known to be no list and no number, or neither number SQLite keys apart from its equal, is compared by its key alone.
+        if (scalar && (!numbers || !paired)) return indexedEquality(property, value, of)
         return SqlText.arrowRead(property)?.let { (props, path) ->
             val held = SqliteSql.indexKey(props, path)
             val side: (String, (String) -> String) -> String = { x, read -> if (binds(x)) sharedBound(x) { (v) -> read(v) } else read(x) }
             // A number's range takes in the one other number Neo4j finds equal to it, if any: Long max's reaches up to the
             // float 2^63, and the float's down to Long max (drivine-cypher-spec#601). SQLite orders the two apart, with none between.
-            // A value known to be no list is compared by its key's equality, IN the key and its pair's, which SQLite reads the index by;
-            // by its key alone where it is known to be neither of the two.
-            if (scalar && !paired) return@let "${SqliteSql.indexClass(props, path)} = ${side(value, SqliteSql::valueClass)} AND $held = ${side(value, SqliteSql::valueKey)}"
+            // A value known to be no list is compared by its key's equality, IN the key and its pair's, which SQLite reads the index by.
             if (scalar) return@let "${SqliteSql.indexClass(props, path)} = ${side(value, SqliteSql::valueClass)} AND $held IN (${side(value, ::pairedLow)}, ${side(value, ::pairedHigh)})"
             val low: (String) -> String = { x -> "CASE WHEN json_type($x) = 'array' THEN '' ELSE ${if (numbers) pairedLow(x) else SqliteSql.valueKey(x)} END" }
             val high: (String) -> String = { x -> "CASE WHEN json_type($x) = 'array' THEN X'' ELSE ${if (numbers) pairedHigh(x) else SqliteSql.valueKey(x)} END" }
