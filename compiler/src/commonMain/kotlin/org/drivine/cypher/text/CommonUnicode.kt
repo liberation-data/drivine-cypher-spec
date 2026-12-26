@@ -17,6 +17,12 @@ internal object CommonUnicode {
     /** Whether Oracle's `[[:alnum:]]` was measured to hold [cp]: a letter, a decimal digit, a letter number or a mark. */
     fun isOracleAlnum(cp: Int): Boolean = ORACLE_ALNUM.holds(cp)
 
+    /** Whether a map's key may start with [cp] and be written without backticks, as Neo4j's `toString()` writes it ([MapKeyText]). */
+    fun isIdentifierStart(cp: Int): Boolean = IDENTIFIER_START.holds(cp)
+
+    /** Whether a map's key may hold [cp] after its first character and be written without backticks ([MapKeyText]). */
+    fun isIdentifierPart(cp: Int): Boolean = IDENTIFIER_PART.holds(cp)
+
     /**
      * [text] as Java's `String.toLowerCase(Locale.ROOT)` writes it: each code point's lower case, and a capital sigma
      * final (`ς`) where Java reads it so: after a cased character of its word, and before none. Java reads the word by
@@ -133,6 +139,8 @@ internal object CommonUnicode {
 
     private val WORD by lazy { Ranges(UnicodeTables.WORD) }
     private val ORACLE_ALNUM by lazy { Ranges(UnicodeTables.ORACLE_ALNUM) }
+    private val IDENTIFIER_START by lazy { Ranges(UnicodeTables.IDENTIFIER_START) }
+    private val IDENTIFIER_PART by lazy { Ranges(UnicodeTables.IDENTIFIER_PART) }
     private val CASED by lazy { Ranges(UnicodeTables.CASED) }
 
     private val LOWER: Map<Int, IntArray> by lazy { caseMap(UnicodeTables.LOWER) }

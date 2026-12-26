@@ -13,6 +13,7 @@ import org.drivine.cypher.store.Stamps
 import org.drivine.cypher.store.ValueLayout
 import org.drivine.cypher.store.ddl.SqlStoreDdl
 import org.drivine.cypher.store.schema.SqlText
+import org.drivine.cypher.text.MapKeyText
 
 /**
  * Compiles a Cypher statement to SQL over a graph's tables on Oracle: see [SqlCypherCompiler].
@@ -175,10 +176,10 @@ class OracleCypherCompiler(
     private val storedTemporalArithmetic = if (temporalArithmeticStored) TemporalArithmeticFunction.name(graph) else null
 
     /**
-     * Whether the statement compiled calls [TemporalArithmeticFunction.name]'s function or [listTextName]'s, which a store made
-     * by an earlier version, or by a user who may not make a function, does not have: compiled again with
-     * `temporalArithmeticStored = false`, it calls neither, such arithmetic fails by name as it runs, and a list's text is
-     * written out where it is read (drivine-cypher-spec#346).
+     * Whether the statement compiled calls [TemporalArithmeticFunction.name]'s function, [listTextName]'s or [keyTextName]'s,
+     * which a store made by an earlier version, or by a user who may not make a function, does not have: compiled again with
+     * `temporalArithmeticStored = false`, it calls none, such arithmetic fails by name as it runs, a list's text is written out
+     * where it is read (drivine-cypher-spec#346), and a map's key as it is (#966).
      */
     var callsStoredTemporalArithmetic = false
         private set
@@ -220,6 +221,9 @@ class OracleCypherCompiler(
 
     /** The store's function [storedListText] calls, where the session may call it. */
     private val storedListText = listTextName(graph)
+
+    /** The store's function [mapKeyText] calls. */
+    private val storedKeyText = keyTextName(graph)
 
     override fun literalJson(value: Any?) =
         if (value is Double) "JSON_SCALAR(TO_BINARY_DOUBLE(${literal(org.drivine.cypher.json.jvmDoubleText(value))}))"
@@ -2365,6 +2369,15 @@ class OracleCypherCompiler(
 
     /** A map's entries as `keyvalue()` lists them, `{"key": …, "value": …}` each, as [keyed] reads one: see [elements]. */
     override fun mapEntries(json: String, alias: String) = elements("JSON_QUERY($json, '\$.keyvalue()' RETURNING JSON WITH ARRAY WRAPPER)", alias)
+
+    /**
+     * The graph's `<graph>_key_text` ([keyTextFunction]), on the flag the list's text is called on ([storedListText]), as
+     * `<graph>_list_text` calls it in turn; a key Oracle reads as null, the empty one, is written ``` `` ```, as Neo4j writes
+     * it. Where the session may not call it, a store an earlier version made, the key as it is, as that version wrote it
+     * until the store is ensured.
+     */
+    override fun mapKeyText(key: String) =
+        storedTemporalArithmetic?.let { callsStoredTemporalArithmetic = true; "$storedKeyText($key)" } ?: key
 
     override fun entryKey(alias: String) = text(propertyOf(item(alias), "key"))
 
@@ -4532,6 +4545,63 @@ class OracleCypherCompiler(
         /** The function the store keeps beside the graph [graph]'s tables that writes a list's text as `toString()` does: see [listTextFunction]. */
         @DrivineInternalApi
         fun listTextName(graph: String) = "${graph}_list_text"
+
+        /** The function the store keeps beside the graph [graph]'s tables that writes a map's key as `toString()` does: see [keyTextFunction]. */
+        @DrivineInternalApi
+        fun keyTextName(graph: String) = "${graph}_key_text"
+
+        /**
+         * The function [keyTextName] names for the graph [graph]: the map's key `k` as `toString()` writes it in a map's text, as
+         * Neo4j writes it (`org.drivine.cypher.text.MapKeyText`, drivine-cypher-spec#966). As it is where it is an identifier, its
+         * first character one an identifier starts with and each after it one an identifier may hold, by the tables measured in
+         * Neo4j, each a list of ranges of four hexadecimal digits apiece, searched by halves; else between backticks, a backtick
+         * doubled and a backslash written `\u005c`. A character's code point is read from `ASCIISTR`, which writes one past ASCII
+         * as `\XXXX`, and one past the Basic Multilingual Plane as two such, which no identifier holds. Oracle reads the empty
+         * key as null: it is written ``` `` ```, as Neo4j writes the empty key.
+         *
+         * Part of the store layout, as [listTextFunction] is: its version comment follows its first line.
+         */
+        @DrivineInternalApi
+        fun keyTextFunction(graph: String): String {
+            fun hex(ranges: List<IntRange>) = ranges.joinToString("") { it.first.toString(16).padStart(4, '0') + it.last.toString(16).padStart(4, '0') }
+            return listOf(
+                "FUNCTION ${keyTextName(graph)}(k VARCHAR2) RETURN VARCHAR2 DETERMINISTIC IS",
+                "    starts CONSTANT VARCHAR2(32767) := '${hex(MapKeyText.startRanges)}';",
+                "    parts CONSTANT VARCHAR2(32767) := '${hex(MapKeyText.partRanges)}';",
+                "    c VARCHAR2(16);",
+                "    a VARCHAR2(64);",
+                "    cp PLS_INTEGER;",
+                "    FUNCTION holds(t VARCHAR2, v PLS_INTEGER) RETURN BOOLEAN IS",
+                "        lo PLS_INTEGER := 0;",
+                "        hi PLS_INTEGER := LENGTH(t) / 8 - 1;",
+                "        m PLS_INTEGER;",
+                "    BEGIN",
+                "        WHILE lo <= hi LOOP",
+                "            m := TRUNC((lo + hi) / 2);",
+                "            IF v < TO_NUMBER(SUBSTR(t, m * 8 + 1, 4), 'XXXX') THEN hi := m - 1;",
+                "            ELSIF v > TO_NUMBER(SUBSTR(t, m * 8 + 5, 4), 'XXXX') THEN lo := m + 1;",
+                "            ELSE RETURN TRUE;",
+                "            END IF;",
+                "        END LOOP;",
+                "        RETURN FALSE;",
+                "    END;",
+                "BEGIN",
+                "    IF k IS NULL THEN RETURN '``'; END IF;",
+                "    FOR i IN 1 .. LENGTH(k) LOOP",
+                "        c := SUBSTR(k, i, 1);",
+                "        a := ASCIISTR(c);",
+                "        IF a = c THEN cp := ASCII(c);",
+                "        ELSIF LENGTH(a) = 5 THEN cp := TO_NUMBER(SUBSTR(a, 2), 'XXXX');",
+                "        ELSE cp := -1;",
+                "        END IF;",
+                "        IF cp < 0 OR NOT holds(CASE WHEN i = 1 THEN starts ELSE parts END, cp) THEN",
+                "            RETURN '`' || REPLACE(REPLACE(k, '\\', '\\u005c'), '`', '``') || '`';",
+                "        END IF;",
+                "    END LOOP;",
+                "    RETURN k;",
+                "END;",
+            ).joinToString("\n")
+        }
 
         /**
          * The function [listTextName] names for the graph [graph], which gives the text of a JSON list as `toString()` writes it,

@@ -10702,6 +10702,26 @@ cases:
         cypher: "RETURN toString($m)"
         parameters: {m: {a: 1}}
         rows: ["{a: 1}"]
+      - note: "A key that is no identifier is written between backticks, a backtick in it doubled and a backslash written as the six characters of its escape, as Neo4j writes a key (recorded on Neo4j 2026.11.0, liberation-data/drivine-cypher-spec#966): a map written, one a WITH binds, one in a list and one given."
+        only: [neo4j, sql]
+        cypher: "RETURN toString({`$n`: 1, `a b`: 2, a: 3, ``: 4, `é`: 5, `a``b`: 6})"
+        rows: ["{``: 4, `$n`: 1, a: 3, `a b`: 2, `a``b`: 6, é: 5}"]
+      - only: [neo4j, sql]
+        cypher: "WITH {`$n`: 1, `a b`: 2, a: 3} AS m RETURN toString(m)"
+        rows: ["{`$n`: 1, a: 3, `a b`: 2}"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString([{`$n`: 1, `1a`: 2}, {x: {`a-b`: 3}}])"
+        rows: ["[{`$n`: 1, `1a`: 2}, {x: {`a-b`: 3}}]"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString({`a b`: toUpper('x'), k: 2, `$n`: 1 + 1})"
+        rows: ["{`$n`: 2, `a b`: X, k: 2}"]
+      - only: [neo4j, sql]
+        cypher: "UNWIND [1] AS i RETURN toString({`1a`: i, `a-b`: [i]})"
+        rows: ["{`1a`: 1, `a-b`: [1]}"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString($m), toString([$m])"
+        parameters: {m: {"x\\y": 1, "$q": 2, "日本": 3}}
+        rows: [["{`$q`: 2, `x\\u005cy`: 1, 日本: 3}", "[{`$q`: 2, `x\\u005cy`: 1, 日本: 3}]"]]
 
   - name: "A keyword as a variable"
     description: "A word Cypher keeps for its clauses and operators, as end, match or case, may name a variable, as Neo4j takes it (drivine4j#635)."

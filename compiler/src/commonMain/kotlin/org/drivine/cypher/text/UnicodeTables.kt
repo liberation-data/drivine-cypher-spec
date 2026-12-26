@@ -665,4 +665,90 @@ internal object UnicodeTables {
     "1ee73:0 1ee74:1 1ee78:0 1ee79:1 1ee7d:0 1ee7e:1 1ee7f:0 1ee80:1 1ee8a:0 1ee8b:1 1ee9c:0 1eea1:1 1eea" +
     "4:0 1eea5:1 1eeaa:0 1eeab:1 1eebc:0 1f100:2 1f10d:0 1fbf0:2 1fbfa:0 20000:1 2ee5e:0 2f800:1 323b0:0 " +
     "e0020:100 e007f:0 e0100:80 e01f0:0"
+
+    /**
+     * The characters a map's key may start with and still be written without backticks by `toString()`, as
+     * `org.neo4j.util.UnicodeHelper.isIdentifierInAllVersions` of the Neo4j these tables were measured in answers it
+     * for the character alone, as ranges: see `MapKeyText`.
+     */
+    val IDENTIFIER_START: String =
+    "41-5a 5f-5f 61-7a aa-aa b5-b5 ba-ba c0-d6 d8-f6 f8-2c1 2c6-2d1 2e0-2e4 2ec-2ec 2ee-2ee 370-374 376-3" +
+    "77 37a-37d 37f-37f 386-386 388-38a 38c-38c 38e-3a1 3a3-3f5 3f7-481 48a-52f 531-556 559-559 560-588 5" +
+    "d0-5ea 5ef-5f2 620-64a 66e-66f 671-6d3 6d5-6d5 6e5-6e6 6ee-6ef 6fa-6fc 6ff-6ff 710-710 712-72f 74d-7" +
+    "a5 7b1-7b1 7ca-7ea 7f4-7f5 7fa-7fa 800-815 81a-81a 824-824 828-828 840-858 860-86a 8a0-8b4 8b6-8c7 9" +
+    "04-939 93d-93d 950-950 958-961 971-980 985-98c 98f-990 993-9a8 9aa-9b0 9b2-9b2 9b6-9b9 9bd-9bd 9ce-9" +
+    "ce 9dc-9dd 9df-9e1 9f0-9f1 9fc-9fc a05-a0a a0f-a10 a13-a28 a2a-a30 a32-a33 a35-a36 a38-a39 a59-a5c a" +
+    "5e-a5e a72-a74 a85-a8d a8f-a91 a93-aa8 aaa-ab0 ab2-ab3 ab5-ab9 abd-abd ad0-ad0 ae0-ae1 af9-af9 b05-b" +
+    "0c b0f-b10 b13-b28 b2a-b30 b32-b33 b35-b39 b3d-b3d b5c-b5d b5f-b61 b71-b71 b83-b83 b85-b8a b8e-b90 b" +
+    "92-b95 b99-b9a b9c-b9c b9e-b9f ba3-ba4 ba8-baa bae-bb9 bd0-bd0 c05-c0c c0e-c10 c12-c28 c2a-c39 c3d-c" +
+    "3d c58-c5a c60-c61 c80-c80 c85-c8c c8e-c90 c92-ca8 caa-cb3 cb5-cb9 cbd-cbd cde-cde ce0-ce1 cf1-cf2 d" +
+    "04-d0c d0e-d10 d12-d3a d3d-d3d d4e-d4e d54-d56 d5f-d61 d7a-d7f d85-d96 d9a-db1 db3-dbb dbd-dbd dc0-d" +
+    "c6 e01-e30 e32-e33 e40-e46 e81-e82 e84-e84 e86-e8a e8c-ea3 ea5-ea5 ea7-eb0 eb2-eb3 ebd-ebd ec0-ec4 e" +
+    "c6-ec6 edc-edf f00-f00 f40-f47 f49-f6c f88-f8c 1000-102a 103f-103f 1050-1055 105a-105d 1061-1061 106" +
+    "5-1066 106e-1070 1075-1081 108e-108e 10a0-10c5 10c7-10c7 10cd-10cd 10d0-10fa 10fc-1248 124a-124d 125" +
+    "0-1256 1258-1258 125a-125d 1260-1288 128a-128d 1290-12b0 12b2-12b5 12b8-12be 12c0-12c0 12c2-12c5 12c" +
+    "8-12d6 12d8-1310 1312-1315 1318-135a 1380-138f 13a0-13f5 13f8-13fd 1401-166c 166f-167f 1681-169a 16a" +
+    "0-16ea 16ee-16f8 1700-170c 170e-1711 1720-1731 1740-1751 1760-176c 176e-1770 1780-17b3 17d7-17d7 17d" +
+    "c-17dc 1820-1878 1880-1884 1887-18a8 18aa-18aa 18b0-18f5 1900-191e 1950-196d 1970-1974 1980-19ab 19b" +
+    "0-19c9 1a00-1a16 1a20-1a54 1aa7-1aa7 1b05-1b33 1b45-1b4b 1b83-1ba0 1bae-1baf 1bba-1be5 1c00-1c23 1c4" +
+    "d-1c4f 1c5a-1c7d 1c80-1c88 1c90-1cba 1cbd-1cbf 1ce9-1cec 1cee-1cf3 1cf5-1cf6 1cfa-1cfa 1d00-1dbf 1e0" +
+    "0-1f15 1f18-1f1d 1f20-1f45 1f48-1f4d 1f50-1f57 1f59-1f59 1f5b-1f5b 1f5d-1f5d 1f5f-1f7d 1f80-1fb4 1fb" +
+    "6-1fbc 1fbe-1fbe 1fc2-1fc4 1fc6-1fcc 1fd0-1fd3 1fd6-1fdb 1fe0-1fec 1ff2-1ff4 1ff6-1ffc 203f-2040 205" +
+    "4-2054 2071-2071 207f-207f 2090-209c 2102-2102 2107-2107 210a-2113 2115-2115 2119-211d 2124-2124 212" +
+    "6-2126 2128-2128 212a-212d 212f-2139 213c-213f 2145-2149 214e-214e 2160-2188 2c00-2c2e 2c30-2c5e 2c6" +
+    "0-2ce4 2ceb-2cee 2cf2-2cf3 2d00-2d25 2d27-2d27 2d2d-2d2d 2d30-2d67 2d6f-2d6f 2d80-2d96 2da0-2da6 2da" +
+    "8-2dae 2db0-2db6 2db8-2dbe 2dc0-2dc6 2dc8-2dce 2dd0-2dd6 2dd8-2dde 3005-3007 3021-3029 3031-3035 303" +
+    "8-303c 3041-3096 309d-309f 30a1-30fa 30fc-30ff 3105-312f 3131-318e 31a0-31bf 31f0-31ff 3400-4dbf 4e0" +
+    "0-9ffc a000-a48c a4d0-a4fd a500-a60c a610-a61f a62a-a62b a640-a66e a67f-a69d a6a0-a6ef a717-a71f a72" +
+    "2-a788 a78b-a7bf a7c2-a7ca a7f5-a801 a803-a805 a807-a80a a80c-a822 a840-a873 a882-a8b3 a8f2-a8f7 a8f" +
+    "b-a8fb a8fd-a8fe a90a-a925 a930-a946 a960-a97c a984-a9b2 a9cf-a9cf a9e0-a9e4 a9e6-a9ef a9fa-a9fe aa0" +
+    "0-aa28 aa40-aa42 aa44-aa4b aa60-aa76 aa7a-aa7a aa7e-aaaf aab1-aab1 aab5-aab6 aab9-aabd aac0-aac0 aac" +
+    "2-aac2 aadb-aadd aae0-aaea aaf2-aaf4 ab01-ab06 ab09-ab0e ab11-ab16 ab20-ab26 ab28-ab2e ab30-ab5a ab5" +
+    "c-ab69 ab70-abe2 ac00-d7a3 d7b0-d7c6 d7cb-d7fb f900-fa6d fa70-fad9 fb00-fb06 fb13-fb17 fb1d-fb1d fb1" +
+    "f-fb28 fb2a-fb36 fb38-fb3c fb3e-fb3e fb40-fb41 fb43-fb44 fb46-fbb1 fbd3-fd3d fd50-fd8f fd92-fdc7 fdf" +
+    "0-fdfb fe33-fe34 fe4d-fe4f fe70-fe74 fe76-fefc ff21-ff3a ff3f-ff3f ff41-ff5a ff66-ffbe ffc2-ffc7 ffc" +
+    "a-ffcf ffd2-ffd7 ffda-ffdc"
+
+    /** The characters a map's key may hold after its first and still be written without backticks: `a` and the character, as ranges. */
+    val IDENTIFIER_PART: String =
+    "30-39 41-5a 5f-5f 61-7a aa-aa b5-b5 ba-ba c0-d6 d8-f6 f8-2c1 2c6-2d1 2e0-2e4 2ec-2ec 2ee-2ee 300-374" +
+    " 376-377 37a-37d 37f-37f 386-386 388-38a 38c-38c 38e-3a1 3a3-3f5 3f7-481 483-487 48a-52f 531-556 559" +
+    "-559 560-588 58f-58f 591-5bd 5bf-5bf 5c1-5c2 5c4-5c5 5c7-5c7 5d0-5ea 5ef-5f2 60b-60b 610-61a 620-669" +
+    " 66e-6d3 6d5-6dc 6df-6e8 6ea-6fc 6ff-6ff 710-74a 74d-7b1 7c0-7f5 7fa-7fa 7fd-82d 840-85b 860-86a 8a0" +
+    "-8b4 8b6-8c7 8d3-8e1 8e3-963 966-96f 971-983 985-98c 98f-990 993-9a8 9aa-9b0 9b2-9b2 9b6-9b9 9bc-9c4" +
+    " 9c7-9c8 9cb-9ce 9d7-9d7 9dc-9dd 9df-9e3 9e6-9f3 9fb-9fc 9fe-9fe a01-a03 a05-a0a a0f-a10 a13-a28 a2a" +
+    "-a30 a32-a33 a35-a36 a38-a39 a3c-a3c a3e-a42 a47-a48 a4b-a4d a51-a51 a59-a5c a5e-a5e a66-a75 a81-a83" +
+    " a85-a8d a8f-a91 a93-aa8 aaa-ab0 ab2-ab3 ab5-ab9 abc-ac5 ac7-ac9 acb-acd ad0-ad0 ae0-ae3 ae6-aef af1" +
+    "-af1 af9-aff b01-b03 b05-b0c b0f-b10 b13-b28 b2a-b30 b32-b33 b35-b39 b3c-b44 b47-b48 b4b-b4d b55-b57" +
+    " b5c-b5d b5f-b63 b66-b6f b71-b71 b82-b83 b85-b8a b8e-b90 b92-b95 b99-b9a b9c-b9c b9e-b9f ba3-ba4 ba8" +
+    "-baa bae-bb9 bbe-bc2 bc6-bc8 bca-bcd bd0-bd0 bd7-bd7 be6-bef bf9-bf9 c00-c0c c0e-c10 c12-c28 c2a-c39" +
+    " c3d-c44 c46-c48 c4a-c4d c55-c56 c58-c5a c60-c63 c66-c6f c80-c83 c85-c8c c8e-c90 c92-ca8 caa-cb3 cb5" +
+    "-cb9 cbc-cc4 cc6-cc8 cca-ccd cd5-cd6 cde-cde ce0-ce3 ce6-cef cf1-cf2 d00-d0c d0e-d10 d12-d44 d46-d48" +
+    " d4a-d4e d54-d57 d5f-d63 d66-d6f d7a-d7f d81-d83 d85-d96 d9a-db1 db3-dbb dbd-dbd dc0-dc6 dca-dca dcf" +
+    "-dd4 dd6-dd6 dd8-ddf de6-def df2-df3 e01-e3a e3f-e4e e50-e59 e81-e82 e84-e84 e86-e8a e8c-ea3 ea5-ea5" +
+    " ea7-ebd ec0-ec4 ec6-ec6 ec8-ecd ed0-ed9 edc-edf f00-f00 f18-f19 f20-f29 f35-f35 f37-f37 f39-f39 f3e" +
+    "-f47 f49-f6c f71-f84 f86-f97 f99-fbc fc6-fc6 1000-1049 1050-109d 10a0-10c5 10c7-10c7 10cd-10cd 10d0-" +
+    "10fa 10fc-1248 124a-124d 1250-1256 1258-1258 125a-125d 1260-1288 128a-128d 1290-12b0 12b2-12b5 12b8-" +
+    "12be 12c0-12c0 12c2-12c5 12c8-12d6 12d8-1310 1312-1315 1318-135a 135d-135f 1380-138f 13a0-13f5 13f8-" +
+    "13fd 1401-166c 166f-167f 1681-169a 16a0-16ea 16ee-16f8 1700-170c 170e-1714 1720-1734 1740-1753 1760-" +
+    "176c 176e-1770 1772-1773 1780-17d3 17d7-17d7 17db-17dd 17e0-17e9 180b-180d 1810-1819 1820-1878 1880-" +
+    "18aa 18b0-18f5 1900-191e 1920-192b 1930-193b 1946-196d 1970-1974 1980-19ab 19b0-19c9 19d0-19d9 1a00-" +
+    "1a1b 1a20-1a5e 1a60-1a7c 1a7f-1a89 1a90-1a99 1aa7-1aa7 1ab0-1abd 1abf-1ac0 1b00-1b4b 1b50-1b59 1b6b-" +
+    "1b73 1b80-1bf3 1c00-1c37 1c40-1c49 1c4d-1c7d 1c80-1c88 1c90-1cba 1cbd-1cbf 1cd0-1cd2 1cd4-1cfa 1d00-" +
+    "1df9 1dfb-1f15 1f18-1f1d 1f20-1f45 1f48-1f4d 1f50-1f57 1f59-1f59 1f5b-1f5b 1f5d-1f5d 1f5f-1f7d 1f80-" +
+    "1fb4 1fb6-1fbc 1fbe-1fbe 1fc2-1fc4 1fc6-1fcc 1fd0-1fd3 1fd6-1fdb 1fe0-1fec 1ff2-1ff4 1ff6-1ffc 203f-" +
+    "2040 2054-2054 2071-2071 207f-207f 2090-209c 20a0-20bf 20d0-20dc 20e1-20e1 20e5-20f0 2102-2102 2107-" +
+    "2107 210a-2113 2115-2115 2119-211d 2124-2124 2126-2126 2128-2128 212a-212d 212f-2139 213c-213f 2145-" +
+    "2149 214e-214e 2160-2188 2c00-2c2e 2c30-2c5e 2c60-2ce4 2ceb-2cf3 2d00-2d25 2d27-2d27 2d2d-2d2d 2d30-" +
+    "2d67 2d6f-2d6f 2d7f-2d96 2da0-2da6 2da8-2dae 2db0-2db6 2db8-2dbe 2dc0-2dc6 2dc8-2dce 2dd0-2dd6 2dd8-" +
+    "2dde 2de0-2dff 3005-3007 3021-302f 3031-3035 3038-303c 3041-3096 3099-309a 309d-309f 30a1-30fa 30fc-" +
+    "30ff 3105-312f 3131-318e 31a0-31bf 31f0-31ff 3400-4dbf 4e00-9ffc a000-a48c a4d0-a4fd a500-a60c a610-" +
+    "a62b a640-a66f a674-a67d a67f-a6f1 a717-a71f a722-a788 a78b-a7bf a7c2-a7ca a7f5-a827 a82c-a82c a838-" +
+    "a838 a840-a873 a880-a8c5 a8d0-a8d9 a8e0-a8f7 a8fb-a8fb a8fd-a92d a930-a953 a960-a97c a980-a9c0 a9cf-" +
+    "a9d9 a9e0-a9fe aa00-aa36 aa40-aa4d aa50-aa59 aa60-aa76 aa7a-aac2 aadb-aadd aae0-aaef aaf2-aaf6 ab01-" +
+    "ab06 ab09-ab0e ab11-ab16 ab20-ab26 ab28-ab2e ab30-ab5a ab5c-ab69 ab70-abea abec-abed abf0-abf9 ac00-" +
+    "d7a3 d7b0-d7c6 d7cb-d7fb f900-fa6d fa70-fad9 fb00-fb06 fb13-fb17 fb1d-fb28 fb2a-fb36 fb38-fb3c fb3e-" +
+    "fb3e fb40-fb41 fb43-fb44 fb46-fbb1 fbd3-fd3d fd50-fd8f fd92-fdc7 fdf0-fdfc fe00-fe0f fe20-fe2f fe33-" +
+    "fe34 fe4d-fe4f fe69-fe69 fe70-fe74 fe76-fefc ff04-ff04 ff10-ff19 ff21-ff3a ff3f-ff3f ff41-ff5a ff66-" +
+    "ffbe ffc2-ffc7 ffca-ffcf ffd2-ffd7 ffda-ffdc ffe0-ffe1 ffe5-ffe6"
 }

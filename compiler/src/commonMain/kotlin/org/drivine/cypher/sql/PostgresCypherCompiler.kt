@@ -700,6 +700,9 @@ class PostgresCypherCompiler(
 
     override fun mapEntries(json: String, alias: String) = "jsonb_each($json) AS $alias (key, value)"
 
+    /** The graph's `<graph>_key_text`, a SQL function Postgres inlines: see `PostgresDdl.keyText`. */
+    override fun mapKeyText(key: String) = "$storedKeyText($key)"
+
     /** `jsonb_array_elements` fails for a value that is no list: a text, a number or a truth value is read as a list of it (#457). */
     override fun oneAsList(json: String) = shared(json) { (x) -> "CASE WHEN jsonb_typeof($x) IN ('string', 'number', 'boolean') THEN jsonb_build_array($x) ELSE $x END" }
 
@@ -1018,6 +1021,9 @@ class PostgresCypherCompiler(
 
     /** The store's function [storedListText] calls. */
     private val storedListText = PostgresDdl.listTextName(graph)
+
+    /** The store's function [mapKeyText] calls. */
+    private val storedKeyText = PostgresDdl.keyTextName(graph)
 
     /** The store's function `toFloat()` reads a text that is no plain decimal by, as Neo4j reads it (`PostgresDdl.toFloat`, drivine4j#696). */
     private val storedToFloat = PostgresDdl.toFloatName(graph)

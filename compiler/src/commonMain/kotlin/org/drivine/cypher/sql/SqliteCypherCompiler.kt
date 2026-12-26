@@ -438,6 +438,9 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     override fun mapEntries(json: String, alias: String) = "json_each($json) AS $alias"
 
+    /** The module's `drivine_key_text` ([SqliteFunctions.KEY_TEXT]), by `MapKeyText`. */
+    override fun mapKeyText(key: String) = "${SqliteFunctions.KEY_TEXT}($key)"
+
     /** `json_each` gives a value as [item] reads an item. */
     override fun entryValue(alias: String) = item(alias)
 

@@ -380,7 +380,7 @@ cases:
         result: null
 
   - name: "drivine_list_text"
-    description: "drivine_list_text(json) is the text of a JSON list as toString() writes it, item by item, as Neo4j writes a list: each item after ', ', a text as it is, without quotes, null as null, an integer as its digits, however long, a float as Java writes a double, NaN and an infinity, as SQLite's JSON writes them, by Java's names, a truth value as true or false, a temporal value's tag as its text, a list as this writes one, and a map as {key: value}, each entry after ', ', its key as the user wrote it, in the order of the keys' code points, as Neo4j orders them (since host version 12, #899). Compiled SQL calls it for toString() of a value of open kind, a node's or a relationship's property among them, where the value is a list as the statement runs, where SQLite gave its JSON text; Oracle calls a function of the store's whose body is the compiler's own SQL, and Postgres too where the host's probe finds JIT won't compile it on every call (listTextStored, #566), else writing that SQL out where it is read; each writes alike. A list or a map nested three deep fails by name, as the compiler's SQL fails. Null of null, of JSON's null and of a value that is no list."
+    description: "drivine_list_text(json) is the text of a JSON list as toString() writes it, item by item, as Neo4j writes a list: each item after ', ', a text as it is, without quotes, null as null, an integer as its digits, however long, a float as Java writes a double, NaN and an infinity, as SQLite's JSON writes them, by Java's names, a truth value as true or false, a temporal value's tag as its text, a list as this writes one, and a map as {key: value}, each entry after ', ', its key as the user wrote it, between backticks where it is no identifier, as drivine_key_text writes it (since host version 14, #966), in the order of the keys' code points, as Neo4j orders them (since host version 12, #899). Compiled SQL calls it for toString() of a value of open kind, a node's or a relationship's property among them, where the value is a list as the statement runs, where SQLite gave its JSON text; Oracle calls a function of the store's whose body is the compiler's own SQL, and Postgres too where the host's probe finds JIT won't compile it on every call (listTextStored, #566), else writing that SQL out where it is read; each writes alike. A list or a map nested three deep fails by name, as the compiler's SQL fails. Null of null, of JSON's null and of a value that is no list."
     pairs:
       queries.yaml: ["toString() of a list of open kind"]
     steps:
@@ -422,11 +422,11 @@ cases:
       - note: "A map within, entry by entry, its keys in the order of their code points, as Neo4j orders them, whatever order the JSON holds them in (drivine-cypher-spec#301, #899). Since host version 12; before, it failed by name."
         function: "drivine_list_text"
         args: ['[1,{"b":"x","a":1,"B":null,"é":true,"😀":2.5}]']
-        result: '[1, {B: null, a: 1, b: x, é: true, 😀: 2.5}]'
+        result: '[1, {B: null, a: 1, b: x, é: true, `😀`: 2.5}]'
       - note: "A key as the user wrote it: the store holds one that begins with $ with one $ more (see ValueLayout.escape). A temporal value's tag in a map is its text; a list in it is written as one."
         function: "drivine_list_text"
         args: ['[{"$$x":1,"d":{"$t":"date","s":"10000020240229","v":"2024-02-29"},"l":[1,"a"]},{}]']
-        result: '[{$x: 1, d: 2024-02-29, l: [1, a]}, {}]'
+        result: '[{`$x`: 1, d: 2024-02-29, l: [1, a]}, {}]'
       - note: "A map in a map in a list is written, as three deep is; a fourth fails by name."
         function: "drivine_list_text"
         args: ['[{"a":{"b":1}}]']
@@ -1815,6 +1815,78 @@ cases:
         args: [null]
         result: null
 
+  - name: "drivine_key_text"
+    description: "drivine_key_text(key) is a map's key as toString() writes it in a map's text, as Neo4j writes it (org.neo4j.util.Stringifier.backtick): as it is where it is an identifier in every Cypher version Neo4j reads, its first character one an identifier starts with and each after it one an identifier may hold, by the tables measured in Neo4j's own classes (UnicodeTables.IDENTIFIER_START and IDENTIFIER_PART), which hold no character past the Basic Multilingual Plane; else between backticks, a backtick doubled and a backslash written as the six characters \\u005c. The empty key is quoted. Null of null. The module's HostFunctions.keyText gives it, and drivine_list_text writes a map's keys by it; Postgres and Oracle call the store's <graph>_key_text, which works it out by the same tables (since host version 14, liberation-data/drivine-cypher-spec#966). Each result was measured on Neo4j 2026.11.0, as toString() of a map with the key."
+    pairs:
+      queries.yaml: ["toString of a list or a map"]
+    steps:
+      - function: "drivine_key_text"
+        args: ['a']
+        result: 'a'
+      - function: "drivine_key_text"
+        args: ['_x']
+        result: '_x'
+      - function: "drivine_key_text"
+        args: ['a1']
+        result: 'a1'
+      - function: "drivine_key_text"
+        args: ['MATCH']
+        result: 'MATCH'
+      - function: "drivine_key_text"
+        args: ['é']
+        result: 'é'
+      - function: "drivine_key_text"
+        args: ['日本']
+        result: '日本'
+      - function: "drivine_key_text"
+        args: ['x́']
+        result: 'x́'
+      - function: "drivine_key_text"
+        args: ['']
+        result: '``'
+      - function: "drivine_key_text"
+        args: ['$n']
+        result: '`$n`'
+      - function: "drivine_key_text"
+        args: ['1a']
+        result: '`1a`'
+      - function: "drivine_key_text"
+        args: ['a b']
+        result: '`a b`'
+      - function: "drivine_key_text"
+        args: ['a-b']
+        result: '`a-b`'
+      - function: "drivine_key_text"
+        args: ['a.b']
+        result: '`a.b`'
+      - function: "drivine_key_text"
+        args: ['a`b']
+        result: '`a``b`'
+      - function: "drivine_key_text"
+        args: ['ab$']
+        result: '`ab$`'
+      - function: "drivine_key_text"
+        args: ['a·']
+        result: '`a·`'
+      - function: "drivine_key_text"
+        args: ['a‍b']
+        result: '`a‍b`'
+      - function: "drivine_key_text"
+        args: ['́x']
+        result: '`́x`'
+      - function: "drivine_key_text"
+        args: ['١']
+        result: '`١`'
+      - function: "drivine_key_text"
+        args: ['😀']
+        result: '`😀`'
+      - function: "drivine_key_text"
+        args: ['a\b']
+        result: '`a\u005cb`'
+      - note: "Null of null."
+        function: "drivine_key_text"
+        args: [null]
+        result: null
   - name: "drivine_upper"
     description: "drivine_upper(text) is a text uppered as Java's toUpperCase(Locale.ROOT) uppers it, which is what Neo4j's toUpper() gives (measured on Neo4j 2026.10.1: ß, the ligatures, ŉ, ǰ, ΐ, ᾳ, ᾀ and ẖ among them), each code point alone, to one or more, as Unicode's unconditional special casing has it. Null of null. Compiled toUpper() calls it. The module's HostFunctions.upper gives it, and each library registers that, not its own language's uppering (liberation-data/drivine-cypher-spec#919)."
     pairs:
