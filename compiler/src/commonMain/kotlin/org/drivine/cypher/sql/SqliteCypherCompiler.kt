@@ -315,7 +315,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * does, so it narrows no more than that, and SQLite, which with no `sqlite_stat1` guesses a term's narrowing from the
      * index's shape alone, would otherwise take a class and a range over its key to narrow more than the equalities another index
      * answers, and read nearly every node of the label for each row where those equalities read a few. So marked, a range with
-     * no equality beside it is still read from its index, and where equalities beside it have an index, theirs is
+     * no equality beside it is still read from its index, and where equalities beside it have an index, theirs is, unless
+     * another index answers some of them with the range's property after them, which SQLite still takes to narrow more
      * (liberation-data/drivine-cypher-spec#972).
      */
     private fun likely(term: String): String = "likely($term)"
@@ -385,7 +386,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * The key is tested as a range, from the value's key to itself, or for a list from the empty text to the empty blob, which
      * holds every text: SQLite reads the index by a range as by an equality, where an `OR` beside the key had it read every node
      * of the label for each row. Where the value is known to be no list or map ([scalar]) the key is compared as it is, and a
-     * number's also with the one other number Neo4j finds equal to it ([pairedLow], [pairedHigh]).
+     * number's also with the one other number Neo4j finds equal to it ([pairedLow], [pairedHigh]), unless it is known to be
+     * neither of the two ([paired] false), when its key alone is (drivine-cypher-spec#972).
      * A value [shared] would bind is bound beside each side of the test, in a subquery of its own, as in [indexedEquality]:
      * SQLite splits no row compared as a range, so the class and each end of the range are each read from the value apart.
      */
@@ -396,7 +398,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
             val side: (String, (String) -> String) -> String = { x, read -> if (binds(x)) sharedBound(x) { (v) -> read(v) } else read(x) }
             // A number's range takes in the one other number Neo4j finds equal to it, if any: Long max's reaches up to the
             // float 2^63, and the float's down to Long max (drivine-cypher-spec#601). SQLite orders the two apart, with none between.
-            // A value known to be no list is compared by its key's equality, IN the key and its pair's, which SQLite reads the index by.
+            // A value known to be no list is compared by its key's equality, IN the key and its pair's, which SQLite reads the index by;
+            // by its key alone where it is known to be neither of the two.
             if (scalar && !paired) return@let "${SqliteSql.indexClass(props, path)} = ${side(value, SqliteSql::valueClass)} AND $held = ${side(value, SqliteSql::valueKey)}"
             if (scalar) return@let "${SqliteSql.indexClass(props, path)} = ${side(value, SqliteSql::valueClass)} AND $held IN (${side(value, ::pairedLow)}, ${side(value, ::pairedHigh)})"
             val low: (String) -> String = { x -> "CASE WHEN json_type($x) = 'array' THEN '' ELSE ${if (numbers) pairedLow(x) else SqliteSql.valueKey(x)} END" }

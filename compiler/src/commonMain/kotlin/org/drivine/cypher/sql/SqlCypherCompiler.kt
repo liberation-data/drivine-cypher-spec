@@ -1489,7 +1489,7 @@ abstract class SqlCypherCompiler(
      * index answers that holds wherever the comparison could, so it leaves out no row the comparison keeps. A number's text
      * differs where its JSON doesn't (`1` and `1.0`). Null where the store has none (#617). [numbers] is false where the
      * value is known to be no number: a text, a truth value, a list or a map. [paired] is false where it is known to be no
-     * number the store's index keys apart from one equal to it ([indexHolds]), as Long max and the float 2^63 are on Oracle:
+     * number the store's index keys apart from one equal to it ([indexHolds]), as Long max and the float 2^63 are on Oracle and SQLite:
      * each item of a list the statement gives, none of them such a number ([IndexedProperty.pairless]). [containers] is true
      * where it is known to be a list or a map the statement makes or is given, which may hold numbers (drivine-cypher-spec#596).
      */
@@ -12172,9 +12172,10 @@ abstract class SqlCypherCompiler(
         /**
          * Whether [expression] is an item unwound from a list the statement gives, or a key of one ([givenRows]), at which no
          * item is a number the store's index keys apart from one equal to it ([indexHolds]): Long max and the float 2^63 on
-         * Oracle. Its index test then takes the item's own key alone. A test of either of two keys of a value the row holds,
+         * Oracle and SQLite. Its index test then takes the item's own key alone. A test of either of two keys of a value the row holds,
          * `IN (key, other key)`, is one Oracle reads no index by where a statement finds two nodes for each row: it joins every
-         * node of the label to the rows instead (drivine-cypher-spec#676). A whole number past a long, which no long holds, is
+         * node of the label to the rows instead (drivine-cypher-spec#676); and SQLite, with no statistics, read a range's index
+         * beside it in place of the equalities' (drivine-cypher-spec#972). A whole number past a long, which no long holds, is
          * taken to be such a number, and so is a list or a map that holds one at any depth: Oracle's lax path may read a list
          * of one item as that item.
          */
