@@ -479,7 +479,7 @@ class IdentityComparedSqliteTest {
                 "MATCH (c:C) WITH c, 1 AS `\$n` RETURN c {`\$n`}, [c {`\$n`}][0] = c, [c, c {`\$n`}][1]" to
                     listOf(listOf(mapOf("\$\$n" to 1), false, mapOf("\$\$n" to 1))),
                 "MATCH (c:C) WITH c, 1 AS `\$t`, 2 AS `\$r` RETURN c {`\$t`, `\$r`, .k}" to listOf(mapOf("\$\$t" to 1, "\$\$r" to 2, "k" to 1)),
-                "MATCH (c:C) WITH c, 1 AS `\$n` RETURN toString(c {`\$n`})" to listOf("{\$n: 1}"),
+                "MATCH (c:C) WITH c, 1 AS `\$n` RETURN toString(c {`\$n`})" to listOf("{`\$n`: 1}"),
             ).forEach { (cypher, expected) ->
                 compilers.forEach { it.compile(cypher) }
                 assertEquals(expected, rows(store.table(cypher)), cypher)
