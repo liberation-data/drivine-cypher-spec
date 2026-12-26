@@ -10739,7 +10739,7 @@ abstract class SqlCypherCompiler(
                 val zoneWritten = written.entries.firstOrNull { it.first == "timezone" }?.second
                 val zoneGiven = zoneWritten?.takeIf { it is Expression.Literal || it is Expression.Parameter }?.let { given(it) } as? String
                 val zoneJson = fields["timezone"]?.let { comparable(json(it)) }
-                val timezone = zoneGiven?.let { "'${offset(it)}'" } ?: zoneJson?.let { text(it) }
+                val timezone = zoneGiven?.let { "'${offset(it)}'" } ?: zoneJson?.let { zoneText(it) }
                 val guard = zoneGuard(function, zoneWritten, zoneJson)
                 if (fields.keys.any { it in Temporals.CALENDAR_FIELDS }) {
                     val date = calendarDate(function, written)
@@ -11087,7 +11087,7 @@ abstract class SqlCypherCompiler(
                     value == Expression.Literal(null) -> throw CompilerException("$name() takes a time zone, not null.")
                     value is Expression.Literal -> (value.value as? String)?.let { zone(it) } ?: throw CompilerException("$name() takes a time zone, not ${org.drivine.cypher.text.JavaText.of(value.value)}.")
                     value is Expression.Parameter && given(value) is String -> zone(given(value) as String)
-                    else -> text(zoneJson!!)
+                    else -> zoneText(zoneJson!!)
                 }
             }
             val guard = zoneGuard(function, zoneRead, zoneJson)
@@ -11208,6 +11208,15 @@ abstract class SqlCypherCompiler(
             }
             if (id.count { it == ':' } == 2) unsupported("The offset with seconds '$zone'")
             return id
+        }
+
+        /**
+         * The text of the time zone the JSON [zone], an expression's, gives. On a store that holds a zone by name, the value made
+         * reads it before [zoneGuard] tests it, and failed parsing that value where it is no offset: it fails here, as the guard
+         * fails it, naming the zone (#255).
+         */
+        private fun zoneText(zone: String): String = if (!temporalSql.zonesHeld) text(zone) else shared(text(zone)) { (z) ->
+            "CASE WHEN $z IS NULL OR ${temporalSql.matches(z, literal(temporalSql.regex("^${Temporal.OFFSET}")))} THEN $z ELSE ${textFailure(ZONE_NOT_COMPILED, z)} END"
         }
 
         /**

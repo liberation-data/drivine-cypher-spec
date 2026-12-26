@@ -761,7 +761,10 @@ class Temporals(
             "hour", "minute", "second", "millisecond", "microsecond", "nanosecond" -> if (!timed) null else shared(listOf(text)) { (t) ->
                 val time = if (dated) sub(t, "${sql.position(t, "'T'")} + 1") else t
                 shared(listOf(time)) { (c) ->
-                    val local = if (kind.zoned) sub(c, "1", "LENGTH($c) - CASE WHEN ${sub(c, "LENGTH($c)", "1")} = 'Z' THEN 1 ELSE 6 END") else c
+                    fun beforeOffset(z: String) = sub(z, "1", "LENGTH($z) - CASE WHEN ${sub(z, "LENGTH($z)", "1")} = 'Z' THEN 1 ELSE 6 END")
+                    // A fraction is read before the offset, so before a time zone by name after it, where there may be one (#255).
+                    val local = if (kind == Temporal.DATE_TIME && name in FRACTION_FIELDS && mayBeZoned(text)) shared(listOf(unzoned(c))) { (z) -> beforeOffset(z) }
+                        else if (kind.zoned) beforeOffset(c) else c
                     val nanos = int(sub("${sub(local, "10")} || '000000000'", "1", "9"))
                     when (name) {
                         "hour" -> int(sub(c, "1", "2"))

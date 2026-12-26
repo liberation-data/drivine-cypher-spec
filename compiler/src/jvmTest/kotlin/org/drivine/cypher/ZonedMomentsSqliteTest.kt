@@ -47,4 +47,31 @@ class ZonedMomentsSqliteTest {
             assertEquals("[\"2020-03-29T05:00:00Z\"]", store.run("RETURN toString(datetime.truncate('day', datetime('2020-03-29T12:00Z'), {hour: 5}))"))
         }
     }
+
+    @Test
+    fun `a moment's fraction of a second is read before its zone`() {
+        SqliteStore().use { store ->
+            store.run("CREATE (:Z {d: datetime('2020-06-01T12:30:15.5[Europe/Stockholm]')})")
+            // Each gave the digits of the zone's offset after the fraction, or in place of none: 2 nanoseconds, 500.
+            assertEquals(
+                "[[0,0,0,500,500000,500000000]]",
+                store.run("WITH datetime('2020-06-01T12:30[Europe/Stockholm]') AS d MATCH (n:Z) RETURN [d.millisecond, d.microsecond, d.nanosecond, n.d.millisecond, n.d.microsecond, n.d.nanosecond]"),
+            )
+        }
+    }
+
+    @Test
+    fun `a time zone by name an expression gives fails naming it, not the value made of it`() {
+        SqliteStore().use { store ->
+            store.run("CREATE (:Z {z: 'Europe/Stockholm'}), (:Z {z: '+05:00'})")
+            assertEquals(
+                "[\"2020-01-01T00:00:00+05:00\"]",
+                store.run("MATCH (n:Z) WHERE n.z STARTS WITH '+' RETURN toString(datetime({year: 2020, timezone: n.z}))"),
+            )
+            listOf("{year: 2020, timezone: n.z}", "{date: date('2020-01-01'), timezone: n.z}").forEach { map ->
+                val failed = store.run("MATCH (n:Z) RETURN toString(datetime($map))")
+                assertEquals(true, failed.startsWith("fails") && "not compiled to SQL yet: Europe/Stockholm" in failed, failed)
+            }
+        }
+    }
 }
