@@ -24,15 +24,17 @@ import org.drivine.cypher.store.ValueLayout
  *   opens. It joins [org.drivine.cypher.store.ddl.OracleSession]'s statements, which each library runs already, when the
  *   gate is made: until then a session that may not call `DBMS_SESSION` (a database that revokes it from `PUBLIC`) would be
  *   refused for a declaration nothing reads.
- * - SQLite has no session a trigger can read, and no gate: a repair ([org.drivine.cypher.store.migrate.LayoutRepairer])
- *   re-encodes what an older client wrote.
+ * - SQLite has no session a trigger can read, and no layout gate: a repair ([org.drivine.cypher.store.migrate.LayoutRepairer])
+ *   re-encodes what an older client wrote. Its write floor ([WRITES]) is a host function the client registers instead.
  *
  * The declaration is a claim, not a credential: any session may make it. It is enough for the gate's purpose, which is
  * that no older client makes it.
  *
  * The store's refusals ([refusals]) are two, told apart by their codes, never by their messages: [Refusal.VERSION], the
  * version gate's, where the session declares less than the store's layout ("upgrade Drivine"), and [Refusal.MIGRATING],
- * the migration's, where another session migrates the graph ("wait for the migration to end").
+ * the migration's, where another session migrates the graph ("wait for the migration to end"). SQLite's write floor
+ * raises no code of its own, so its one refusal, [Refusal.VERSION], is told apart by SQLite's message
+ * ([SQLITE_FLOOR_REFUSAL]).
  */
 @DrivineInternalApi
 object LayoutGate {
@@ -98,7 +100,8 @@ object LayoutGate {
 
     /**
      * The refusals [ddl]'s store raises, by their words: on Postgres each `{"sqlState": …}`, and on Oracle each
-     * `{"errorCode": …, "wrappedBy": [4088]}`, the number without its sign, as a driver gives it; null on a store with no gate.
+     * `{"errorCode": …, "wrappedBy": [4088]}`, the number without its sign, as a driver gives it; on SQLite `version` alone,
+     * `{"message": …}`, what its error holds ([SQLITE_FLOOR_REFUSAL]); null on a store with no gate.
      */
     fun refusals(ddl: StoreDdl): Map<String, Map<String, Any>>? = when (ddl) {
         is PostgresDdl -> Refusal.entries.associate { it.word to mapOf("sqlState" to it.postgres) }
