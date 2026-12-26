@@ -455,7 +455,8 @@ engine's search among ids `"places": […]` last; on SQLite, where the request's
 the index's record names (its `object_name`; liberation-data/drivine-cypher-spec#834), `"catchUp": […]` and `"behind": …`
 last. The library runs `behind`, and `catchUp` where it gives 1, then `sql`, in the search's transaction, as a full-text
 search's, with the same lock rules; but where `catchUp` can't run the library runs `sql` as it is, which reads each queued
-node's embedding from its JSON, so the search is right either way and only slower; or
+node's embedding from its JSON, so the search is right either way and only slower. A connection that has run
+`storeStatements`' `vectorPackers` packs its own writes as it makes them, so there `behind` gives 0 (see `storeStatements`); or
 `{"refusal": …}`, or `{"error": …}` where the request is no request. An `among`'s `neighbours` is `"all"` or `"after"`.
 
 **Compiled Cypher.** The compiler compiles Neo4j's `CALL db.index.vector.queryNodes(index, k, vector) YIELD node, score`
@@ -851,6 +852,18 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     store's two refusals by their words, `version` ("upgrade Drivine") and `migrating` ("wait for the migration"), each
     its `sqlState` on Postgres (`ZD623`, `ZD624`) and on Oracle its `errorCode` (20623, 20624) and the codes that wrap it
     on a `TRUNCATE` (`wrappedBy`, 4088): a library tells them apart by these codes, never by a message;
+  - on SQLite, `vectorPackers` (liberation-data/drivine-cypher-spec#834): a `SELECT` over the graph's catalog that gives a
+    row, `packer`, for each vector index made as a side table and still there: a `CREATE TEMP TRIGGER` on the index's queue
+    that packs a node's embedding in the statement that writes it (`SqliteSql.vectorPacker`, which the catalog's SQL builds
+    byte for byte). **The adoption contract, the same in every library:** on each connection it writes through, after it
+    registers the module's functions, a library runs `vectorPackers` and runs each row it gives; and it runs it again on the
+    connection after it makes a vector index. Its own writes then leave the queue empty, so a vector search's `behind` gives
+    0 and its `catchUp` doesn't run; a node whose property isn't a list of numbers of the index's size stays queued, as does one
+    written while it is queued already (the store's trigger finds it there and inserts nothing), and a write through a connection without the triggers, a plain `sqlite3`'s, queues as before, for the catch-up. A trigger is
+    the connection's alone and changes nothing in the store, so a missing or stale one, of an index another connection
+    dropped or made again at another size, only costs the optimisation: the catch-up keeps every search right, and running
+    `vectorPackers` again makes the new size's trigger (a stale one packs nothing, as it packs only at the size the catalog
+    records);
   - `stamp` and `marker`, the statements of each node's stamp and of the schema marker, as `marker.yaml` pins them, each with
     the `constraint` that keeps one, after `prepare`.
 

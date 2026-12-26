@@ -1,7 +1,9 @@
 package org.drivine.cypher.store.ddl
 
 import org.drivine.DrivineInternalApi
+import org.drivine.cypher.store.SqliteFunctions
 import org.drivine.cypher.store.SqliteSql
+import org.drivine.cypher.store.ValueLayout
 import org.drivine.cypher.store.SqliteSql.hasLabel
 import org.drivine.schema.ConstraintSpec
 import org.drivine.schema.FullTextIndexSpec
@@ -253,6 +255,43 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         "DROP TRIGGER IF EXISTS ${side}_i", "DROP TRIGGER IF EXISTS ${side}_d", "DROP TRIGGER IF EXISTS ${side}_u",
         "DROP TABLE IF EXISTS $side", "DROP TABLE IF EXISTS ${SqliteSql.vectorQueue(side)}",
     ).map { DdlStatement.Text(statement(it)) }
+
+    /**
+     * The statement that builds, for each vector index of the graph made as a side table ([VECTOR_FORM]) and still there, the
+     * `TEMP` trigger that packs a node's embedding in the statement that writes it ([SqliteSql.vectorPacker], phase 2 (b) of
+     * drivine-cypher-spec#834): a row each, `packer`, the trigger's text, built in SQL from the index's record (its label, its
+     * property as a node holds it, [ValueLayout.escape], its dimensions and its side table) byte for byte as
+     * [SqliteSql.vectorPacker] writes it. A library runs it on each connection it writes through, after registering the module's
+     * functions, and runs each row; and again after it makes a vector index. A connection that doesn't, or whose triggers are
+     * stale, only queues its writes for the catch-up, which keeps a search right: the trigger is an optimisation, and changes
+     * nothing in the store. A side table not of the name form Drivine makes is passed over, as its name is written into the trigger.
+     */
+    val vectorPackers: String = run {
+        // The property as a node's props hold it ([ValueLayout.escape]), and each part quoted as [SqliteSql.quoted] and
+        // [SqliteSql.literal] quote it: SQLite's quote() doubles a single quote, as literal() does.
+        val key = "CASE WHEN substr(s.properties ->> '$[0]', 1, 1) = '$' THEN '$' || (s.properties ->> '$[0]') ELSE s.properties ->> '$[0]' END"
+        fun jsonQuoted(text: String) = """'"' || replace(replace($text, '\', '\\'), '"', '\"') || '"'"""
+        val queued = "t || '${SqliteSql.vectorQueue("")}'"
+        """
+        SELECT 'CREATE TEMP TRIGGER IF NOT EXISTS ' || t || '_pack_' || d || ' AFTER INSERT ON main.' || $queued || ' BEGIN' || char(10) ||
+            '    INSERT OR REPLACE INTO ' || t || ' (nid, embedding) SELECT p.nid, p.e FROM (SELECT c.nid, ${SqliteFunctions.VECTOR_PACK}(c.props -> ' || quote('$.' || ${jsonQuoted("k")}) || ', ' || d || ') AS e ' ||
+            'FROM $nodes c WHERE c.nid = new.nid AND instr(c.labels, ' || quote(${jsonQuoted("l")}) || ') > 0 ' ||
+            'AND EXISTS (SELECT 1 FROM $catalog WHERE kind = ''VECTOR_INDEX'' AND object_name = ' || quote(t) || ' AND details ->> ''$.dimensions'' = ' || d || ')) p WHERE p.e IS NOT NULL;' || char(10) ||
+            '    DELETE FROM ' || $queued || ' WHERE nid = new.nid AND EXISTS (SELECT 1 FROM ' || t || ' WHERE nid = new.nid);' || char(10) ||
+            'END' AS packer
+        FROM (
+            SELECT s.object_name AS t, s.details ->> '$.dimensions' AS d, s.label AS l, $key AS k
+            FROM $catalog s
+            WHERE s.kind = 'VECTOR_INDEX' AND s.details ->> '$.$FORM' = $VECTOR_FORM
+              AND json_type(s.details, '$.dimensions') = 'integer' AND s.details ->> '$.dimensions' > 0
+              AND json_array_length(s.properties) = 1
+              AND s.object_name GLOB '[A-Za-z_]*' AND s.object_name NOT GLOB '*[^A-Za-z0-9_]*'
+              AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = s.object_name)
+              AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = s.object_name || '${SqliteSql.vectorQueue("")}')
+        )
+        ORDER BY t
+        """.trimIndent()
+    }
 
     /** The table of each full-text index's statistics: its label's count of nodes and their texts' summed length. */
     val fullTextStats = "${name}_ft_stats"

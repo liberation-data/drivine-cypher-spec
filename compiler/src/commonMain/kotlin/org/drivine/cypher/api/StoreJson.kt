@@ -47,7 +47,9 @@ import org.drivine.schema.made
  *     compared by its code points whatever the session's NLS settings ([OracleSession]); on Postgres, `session`,
  *     `{"options", "statements"}`: the startup options each connection the library opens is opened with, and the
  *     statements it runs on a connection the application opened, so JIT compiles none of its statements
- *     ([PostgresSession], #841); and on Oracle, `labelled`, the
+ *     ([PostgresSession], #841); on SQLite, `vectorPackers`, the statement whose rows are the `TEMP` triggers that pack a
+ *     node's embedding as it is written, which a library runs on each connection it writes through and again after it makes
+ *     a vector index (`SqliteDdl.vectorPackers`, drivine-cypher-spec#834); and on Oracle, `labelled`, the
  *     query that lists the graph's labelled indexes, a row of `kind`, `label` and `properties` each, whose labels and first
  *     properties a library gives the compiler as `indexedProperties`, each with its kind, `range` for a `RANGE_INDEX` and
  *     `unique` for a `UNIQUENESS_CONSTRAINT` (`GraphOptions.indexKinds`, #306) ([OracleDdl.labelledIndexesQuery]);
@@ -137,7 +139,7 @@ internal object StoreJson {
                 answer["session"] = OracleSession.STATEMENTS
                 answer["labelled"] = ddl.labelledIndexesQuery()
             }
-            is SqliteDdl -> { answer["ddl"] = ddl.ddl; answer["ensuring"] = null }
+            is SqliteDdl -> { answer["ddl"] = ddl.ddl; answer["ensuring"] = null; answer["vectorPackers"] = ddl.vectorPackers }
             else -> {}
         }
         LayoutGate.declaration(ddl)?.let { declaration -> answer["gate"] = linkedMapOf("declaration" to declaration, "refusals" to LayoutGate.refusals(ddl)) }

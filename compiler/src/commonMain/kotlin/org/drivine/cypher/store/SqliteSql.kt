@@ -128,6 +128,31 @@ object SqliteSql {
         "DELETE FROM ${vectorQueue(side)}",
     )
 
+    /**
+     * The trigger that packs a node's embedding in the statement that writes it, on a connection that makes it (phase 2 (b) of
+     * drivine-cypher-spec#834): a `TEMP` trigger on the queue `<side>_q` of the vector side table [side], which the store's own
+     * triggers fill as a node of [label] is written, packing the node's embedding [key] of [dimensions] values as
+     * [vectorCatchUp] packs it, so the bytes are the same, and taking the node off the queue only where a row was packed. So the
+     * queue stays empty on a library's own writes, and a search reads no JSON; a node whose property isn't such a list stays
+     * queued for the catch-up, as does every write through a connection without it, a plain `sqlite3`'s, and a node written while
+     * it is queued already: the store's trigger then inserts nothing into the queue (`INSERT OR IGNORE`), so this one doesn't fire.
+     *
+     * It is on the queue, not the node table, as SQLite fires a `TEMP` trigger before the store's own, whatever the order
+     * they were made in: one on the node table would pack before the store's trigger took the row out again. It packs only while
+     * the graph's [catalog] records the index at [dimensions]: an index made again at another size, by another connection,
+     * keeps the side table's name, and the queue's trigger, bound to the new table, would otherwise pack at the old size. The
+     * size in its name makes the packers run again after that a trigger of its own. It is the connection's alone and changes
+     * nothing in the store. A library runs the triggers [org.drivine.cypher.store.ddl.SqliteDdl.vectorPackers] builds from the
+     * catalog, in SQL; this is the one it builds, written once in Kotlin to pin it by.
+     */
+    fun vectorPacker(nodes: String, catalog: String, side: String, label: String, key: String, dimensions: Int): String =
+        "CREATE TEMP TRIGGER IF NOT EXISTS ${side}_pack_$dimensions AFTER INSERT ON main.${vectorQueue(side)} BEGIN\n" +
+            "    INSERT OR REPLACE INTO $side (nid, embedding) SELECT p.nid, p.e FROM (SELECT c.nid, ${SqliteFunctions.VECTOR_PACK}(${column("c", "props")} -> ${path(key)}, $dimensions) AS e " +
+            "FROM $nodes c WHERE c.nid = new.nid AND ${holdsLabel("c.labels", label)} " +
+            "AND EXISTS (SELECT 1 FROM $catalog WHERE kind = 'VECTOR_INDEX' AND object_name = ${literal(side)} AND details ->> '$.dimensions' = $dimensions)) p WHERE p.e IS NOT NULL;\n" +
+            "    DELETE FROM ${vectorQueue(side)} WHERE nid = new.nid AND EXISTS (SELECT 1 FROM $side WHERE nid = new.nid);\n" +
+            "END"
+
     /** The queue of the nodes whose text the side table [side] is behind on, which the node table's triggers fill. */
     fun fullTextQueue(side: String): String = "${side}_q"
 

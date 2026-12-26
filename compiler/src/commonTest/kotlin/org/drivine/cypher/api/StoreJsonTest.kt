@@ -56,9 +56,14 @@ class StoreJsonTest {
                     assertEquals(ddl.ddl, texts(got["ddl"])); assertEquals(ddl.ensuring, text(got["ensuring"])); assertEquals(ddl.functions, texts(got["functions"]))
                     assertEquals(ddl.versions, (got["versions"] as ObjectNode).properties().associate { (k, v) -> k to v.textValue()!! })
                 }
-                is SqliteDdl -> { assertEquals(ddl.ddl, texts(got["ddl"])); assertTrue(got["ensuring"]!!.isNull) }
+                is SqliteDdl -> {
+                    assertEquals(ddl.ddl, texts(got["ddl"])); assertTrue(got["ensuring"]!!.isNull)
+                    // What a library runs on each connection it writes through, so a write packs its embedding in its statement (#834).
+                    assertEquals(ddl.vectorPackers, text(got["vectorPackers"]), "on $target, $store")
+                }
                 else -> assertTrue(got["ddl"] == null && got["ensuring"] == null, "on $target, $store: a graph engine has no DDL of its own: $got")
             }
+            if (ddl !is SqliteDdl) assertTrue(got["vectorPackers"] == null, "on $target, $store has no packers: $got")
             val stamp = StoreStampStatements.of(ddl)
             val stamps = got["stamp"]!!
             assertEquals(
