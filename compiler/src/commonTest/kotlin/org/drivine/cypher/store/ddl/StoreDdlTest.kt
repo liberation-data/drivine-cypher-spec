@@ -15,6 +15,7 @@ import org.drivine.cypher.number.target
 import org.drivine.schema.ConstraintSpec
 import org.drivine.schema.FalkorDbVectorOptions
 import org.drivine.schema.FullTextIndexSpec
+import org.drivine.schema.IndexSpec
 import org.drivine.schema.Neo4jVectorOptions
 import org.drivine.schema.RangeIndexSpec
 import org.drivine.schema.SchemaItemKind
@@ -203,6 +204,9 @@ class StoreDdlTest {
                     "$name: create on $id",
                 )
                 assertEquals(expectedOf(expected["drop"]!!), attempt { ddl.drop(named) }, "$name: drop on $id")
+                // What brings one of an earlier form to this version's in place, where the store can (SQLite's vector index, #834).
+                val inPlace = (made as? IndexSpec)?.let { ddl.builtInPlace(it, named) }
+                assertEquals(expected["inPlace"]?.let(::statements), inPlace?.map { mapOf("text" to (it as DdlStatement.Text).statement) }, "$name: inPlace on $id")
                 assertEquals(expectedOf(expected["dropUnnamed"] ?: expected["drop"]!!), attempt { ddl.drop(unnamed) }, "$name: drop unnamed on $id")
                 // The turn an ensure takes to build it, where the store builds in turns (Postgres, #382; Oracle, drivine4j#777).
                 val claim = ddl.buildClaim(made).takeIf { create.isArray }

@@ -153,7 +153,9 @@ not the other's, which Oracle would evaluate over `props` as a filter on each ro
 (liberation-data/drivine-cypher-spec#306): an indexed lookup of 100 nodes took 4.18 ms on Oracle 23.26.4 with both, 1.37 ms
 with the one. Given no kind, as before #306, both are compared, and Oracle reads through whichever index is there. On every store,
 `vectorIndexes`, the graph's vector indexes as its catalog records them, `[{name, label, property, dimensions, similarity}, …]`
-(`GraphOptions.vectorIndexes`, `SqlCypherCompiler.vectorIndexes`), is what `db.index.vector.queryNodes` finds by name:
+(`GraphOptions.vectorIndexes`, `SqlCypherCompiler.vectorIndexes`), is what `db.index.vector.queryNodes` finds by name, and
+on SQLite `vectorTables`, `{<index name>: <side table>, …}`, the table each index's record names, which the search reads
+(`GraphOptions.vectorTables`; an index left out is searched by each node's JSON, liberation-data/drivine-cypher-spec#834):
 see [Vector search in the module](#vector-search-in-the-module). `typed`, false where left out, asks for the rows' nodes and
 relationships tagged and for the columns: see [Columns and typed rows](#columns-and-typed-rows). The answer is one of:
 
@@ -383,7 +385,7 @@ order (numbers by value, text by code point, temporals by time), and every store
   embedding is tested for a length as it is matched, so one of no length is no root: Neo4j's index refuses to be asked by
   one, and Memgraph's and FalkorDB's give one as a neighbour (#409). A neighbour the index doesn't give a root is
   missed, and the plan warns so: for `All` that a root's neighbours can be incomplete, for `After` that pairs can be
-  missed. SQLite makes no index, and measures every pair either way.
+  missed. SQLite reads no side table among ids yet (#834), and measures every pair either way.
 
 Of two neighbours that score exactly alike, the one placed first among the ids comes first (#412): on a SQL store by each
 root's place, then its `nid`; on a graph engine by `_next` where every pair is measured; and through the index by
@@ -401,7 +403,8 @@ under, `$$e` for a name `$e` that begins with `$` (`ValueLayout.escape`), as the
 - On a SQL store a nearest search's `sql` is one `SELECT` of the ranked candidates, each node's row (`nid`, `labels`,
   `props` and `stamp`) and its `score`: the nearest
   `searchK` (or `topK`) nodes of the root's labels, through Postgres's HNSW index or Oracle's side table and its vector
-  index, or measured one by one (and on SQLite always so, by the library's `drivine_similarity`). By cosine, a node whose
+  index, or measured one by one (on SQLite by the module's `drivine_similarity`, each node the index's side table holds by its
+  packed embedding and each queued since by its JSON, #834). By cosine, a node whose
   embedding has no length, all zeros, is left out, as Neo4j's cosine index leaves it out (#160). The search reads the
   embedding by the expression the module's DDL makes the index over, so the index answers it. The library reads its
   projection from the candidates' own columns, with no second join of its node table: on Oracle 23.26 such a join, on
@@ -449,7 +452,11 @@ Over JSON it is the same entry, `CompileJson.compile`: a request with `vector` i
 
 The answer is `{"sql": …, "parameters": {…}, "vector": …, "labelCheck": …, "indexK": …, "warnings": […]}`, with `cypher`
 in place of `sql` on a graph engine, `"timeoutMillis": …` after the warnings where the plan gives one, and on a graph
-engine's search among ids `"places": […]` last; or
+engine's search among ids `"places": […]` last; on SQLite, where the request's `index` gives `{"table": …}`, the side table
+the index's record names (its `object_name`; liberation-data/drivine-cypher-spec#834), `"catchUp": […]` and `"behind": …`
+last. The library runs `behind`, and `catchUp` where it gives 1, then `sql`, in the search's transaction, as a full-text
+search's, with the same lock rules; but where `catchUp` can't run the library runs `sql` as it is, which reads each queued
+node's embedding from its JSON, so the search is right either way and only slower; or
 `{"refusal": …}`, or `{"error": …}` where the request is no request. An `among`'s `neighbours` is `"all"` or `"after"`.
 
 **Compiled Cypher.** The compiler compiles Neo4j's `CALL db.index.vector.queryNodes(index, k, vector) YIELD node, score`
@@ -1089,6 +1096,8 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 | `drivine_lower(text)` | the text lowered as Java's `toLowerCase(Locale.ROOT)` lowers it, as Neo4j's `toLower()` does and as `drivine_fts_words` lowers a node's words: İ to i and a combining dot, a final Σ to ς, Georgian Mtavruli to Mkhedruli; null of null. Compiled `toLower()`, a full-text search without an FTS5 index, and a uniqueness constraint's sample call it (liberation-data/drivine-cypher-spec#916). Deterministic. |
 | `drivine_upper(text)` | the text uppered as Java's `toUpperCase(Locale.ROOT)` uppers it, as Neo4j's `toUpper()` does: ß to SS, a ligature to its letters (ﬁ to FI), ŉ to ʼN, ᾳ to ΑΙ; null of null. Compiled `toUpper()` calls it (liberation-data/drivine-cypher-spec#919). Deterministic. |
 | `drivine_text(operation, text, …)` | SQLite's own `length(text)`, `substr(text, start[, length])` and `replace(text, search, replacement)`, by the text's code points and reading their arguments as SQLite's do, but past a NUL (U+0000), where SQLite's own stop; null where an argument is null. Compiled `size()`, `substring()`, `left()`, `right()` and `replace()` call it where a text holds a NUL, and SQLite's own where none does: `substring()` with a length and `left()` search only the bytes up to what they take (liberation-data/drivine-cypher-spec#927). Deterministic. |
+| `drivine_vector_pack(embedding, dimensions)` | the JSON array of numbers packed as SQLite's vector side table holds it, a BLOB: the byte `01`, its form, then each number rounded to the nearest 32-bit float, little-endian; null where it isn't an array of `dimensions` numbers, or is null. A vector search's catch-up packs each node queued since with it, and the search packs its query vector (liberation-data/drivine-cypher-spec#834). Deterministic. |
+| `drivine_similarity(embedding, vector, similarity)` | a vector search's score of the embedding against the vector, each packed (`drivine_vector_pack`'s) or a JSON array of numbers, by `COSINE`, `(1 + cos) / 2`, or `EUCLIDEAN`, `1 / (1 + d²)`, as the other stores score them: each value a double, summed in their order. Null where either is neither (an empty BLOB, one of another form's byte, or of a length that is no whole number of floats among them), where they differ in size, or where a cosine is asked of one with no length; another similarity fails the statement, naming it. Each library had its own before version 14 (#834). Deterministic. |
 | `drivine_host_version()` | the version of these functions' forms, `SqliteFunctions.HOST_VERSION`, which a host checks: see below. Deterministic. |
 | `drivine_extension_version()` | the module's version, as it was built (`-Pcompiler.version`, the Maven form: `0.36.0`, `0.36.0-rc.1`), so a host can check it loaded the library it meant to. Deterministic. |
 | `drivine_gc_collect()` | NULL, having collected: see below. Direct-only. |
@@ -1099,7 +1108,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 The compiled SQL calls the host functions in the forms the spec's `host.yaml` pins, which change now and then
 (`drivine_temporal`'s `add_time` took a float of seconds before version 1; version 2 adds `drivine_temporal_arithmetic`;
 version 3 adds `drivine_temporal`'s `duration`, and fails a duration past a 64-bit integer's length in both, #498; version 4
-adds `drivine_value_key`, #315; version 5 adds `drivine_list_text`, #346; version 6 adds `drivine_to_float`, drivine4j#696; version 7 adds `drivine_to_integer`, #668; version 8 adds `drivine_percentile`, #741; version 9 fails `drivine_add` of two integers past a long's range, #822; version 10 adds `drivine_fts_words`, #834; version 11 makes `drivine_lower` the module's, #916; version 12 writes a map a list holds in `drivine_list_text`, and fails `drivine_percentile` at a percentile of NaN and `drivine_temporal_arithmetic` of a duration scaled to a part of NaN, as Neo4j 2026.11.0 fails each, #899; version 13 makes `drivine_upper` the module's, #919; version 14 adds `drivine_text`, #927).
+adds `drivine_value_key`, #315; version 5 adds `drivine_list_text`, #346; version 6 adds `drivine_to_float`, drivine4j#696; version 7 adds `drivine_to_integer`, #668; version 8 adds `drivine_percentile`, #741; version 9 fails `drivine_add` of two integers past a long's range, #822; version 10 adds `drivine_fts_words`, #834; version 11 makes `drivine_lower` the module's, #916; version 12 writes a map a list holds in `drivine_list_text`, and fails `drivine_percentile` at a percentile of NaN and `drivine_temporal_arithmetic` of a duration scaled to a part of NaN, as Neo4j 2026.11.0 fails each, #899; version 13 makes `drivine_upper` the module's, #919; version 14 adds `drivine_text`, #927, makes `drivine_similarity` the module's, reading a packed embedding as well as a JSON one, and adds `drivine_vector_pack`, #834).
 `SqliteFunctions.HOST_VERSION` is the version of the forms the compiler's SQL calls, bumped with each change to them, in the same change as their `host.yaml` steps;
 `drivine_host_version()` gives the version of the functions registered. A host that registers the functions itself
 (drivine4j on xerial, the TypeScript and Python libraries) checks the two agree once on each connection, right after

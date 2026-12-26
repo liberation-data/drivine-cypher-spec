@@ -622,6 +622,14 @@ internal class SchemaProgram(
             log(LogLevel.INFO, INDEX_MANAGER, "Completed $engine ${spec.kind} on ${spec.label}${spec.properties}: ${store.incompleteness(existing)}")
             return EnsureResult.Created(completed)
         }
+        if (form is ItemForm.Stale && store.matchesShape(existing, spec)) {
+            // One the store can bring to this version's form in place, keeping what it holds (SQLite's vector index, #834).
+            store.ddl.builtInPlace(spec, existing.catalogItem)?.let { statements ->
+                ddl(statements)
+                log(LogLevel.INFO, INDEX_MANAGER, "Built $engine ${spec.kind} on ${spec.label}${spec.properties} in place, in this version's form (form ${form.expected}; found ${form.found})")
+                return EnsureResult.AlreadyMatching(existing)
+            }
+        }
         return if (store.matchesShape(existing, spec)) {
             keepForm(spec, form)
             // Made by another process, or an earlier run: it may still be being built, or its build may have failed.

@@ -7055,7 +7055,7 @@ cases:
                 - ["INFO", "SchemaManager", "Schema for owner 'schema' on 'default': 0 created, 0 already matching, 1 recreated, 0 needing attention"]
   - case: "30i"
     name: "A vector and a full-text index of another form, kept"
-    description: "On Postgres and SQLite their records say form 0: each is kept and said so, and fails nothing."
+    description: "On Postgres and SQLite their records say form 0: each is kept and said so, and fails nothing; but SQLite's vector index, a record alone before form 3, is built in place, its side table made and its record moved to form 3 (#834)."
     stores: ["postgres", "sqlite"]
     catalogs:
       - {owner: null, version: null, items: ["Vector index by cosine", "Full-text index"]}
@@ -7092,6 +7092,10 @@ cases:
                   - {query: {listing: "indexes.FULLTEXT_INDEX"}, rows: [{"kind": "FULLTEXT_INDEX", "label": "Doc", "properties": ["title", "body"], "name": "Doc_title_body_fulltext", "details": {"form": 0}}]}
               - now: 1000000
                 actions:
+                  - {execute: {inPlace: "Vector index by cosine"}}
+                  - {query: {listing: "indexes.FULLTEXT_INDEX"}, rows: [{"kind": "FULLTEXT_INDEX", "label": "Doc", "properties": ["title", "body"], "name": "Doc_title_body_fulltext", "details": {"form": 0}}]}
+              - now: 1000000
+                actions:
                   - {writeMarker: {scope: "schema", version: null, items: "VECTOR_INDEX:Chunk:embedding:Chunk_embedding_vector\nFULLTEXT_INDEX:Doc:title,body:Doc_title_body_fulltext"}}
             done: 1000000
             report:
@@ -7099,7 +7103,7 @@ cases:
                 - {"owner": null, "results": [{"spec": "Vector index by cosine", "alreadyMatching": {"kind": "VECTOR_INDEX", "label": "Chunk", "properties": ["embedding"], "name": "Chunk_embedding_vector", "dimensions": 384, "similarity": "COSINE"}}, {"spec": "Full-text index", "alreadyMatching": {"kind": "FULLTEXT_INDEX", "label": "Doc", "properties": ["title", "body"], "name": "Doc_title_body_fulltext"}}], "marker": {"version": null, "items": "VECTOR_INDEX:Chunk:embedding:Chunk_embedding_vector\nFULLTEXT_INDEX:Doc:title,body:Doc_title_body_fulltext"}}
               log:
                 - ["INFO", "SchemaManager", "Applying schema for owner 'schema' on 'default': 2 items (forceRecreate=false, versionChanged=false, version=null)"]
-                - ["WARN", "IndexManager", "{engine} VECTOR_INDEX on Chunk[embedding] is of another form than this version makes (form 2 expected, found form 0): it is kept and used as it is. SchemaManager.recreateAll(null) makes it again."]
+                - ["INFO", "IndexManager", "Built {engine} VECTOR_INDEX on Chunk[embedding] in place, in this version's form (form 3; found form 0)"]
                 - ["WARN", "IndexManager", "{engine} FULLTEXT_INDEX on Doc[title, body] is of another form than this version makes (form 3 expected, found form 0): it is kept and used as it is. SchemaManager.recreateAll(null) makes it again."]
                 - ["INFO", "SchemaManager", "Schema for owner 'schema' on 'default': 0 created, 2 already matching, 0 recreated, 0 needing attention"]
   - case: "30j"
