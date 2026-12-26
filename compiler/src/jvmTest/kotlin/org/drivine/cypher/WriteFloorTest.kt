@@ -49,7 +49,7 @@ class WriteFloorTest {
     }
 
     @Test
-    fun `a raised floor refuses a client without the write level its writes, keeps its reads, and lets this one write`() {
+    fun `a raised floor refuses a client without the write level its updates, keeps its reads, inserts and deletes, and lets this one write`() {
         val file = File.createTempFile("drivine-floor", ".db").also { it.delete(); it.deleteOnExit() }
         val ddl = SqliteDdl(SqliteStore.GRAPH)
         SqliteStore(url = "jdbc:sqlite:${file.path}").use { store ->
@@ -62,16 +62,17 @@ class WriteFloorTest {
             assertEquals("[\"2020-06-01T12:00:00+02:00[Europe/Stockholm]\"]", store.run("CREATE (n:Z {d: datetime('2020-06-01T12:00[Europe/Stockholm]')}) RETURN toString(n.d)"))
         }
         DriverManager.getConnection("jdbc:sqlite:${file.path}").use { old ->
-            for (write in listOf(
-                "INSERT INTO ${ddl.nodes} (labels, props) VALUES ('[\"Z\"]', '{}')",
-                "UPDATE ${ddl.nodes} SET props = '{}'",
-                "DELETE FROM ${ddl.nodes}",
-                "INSERT INTO ${ddl.edges} (src, dst, type) VALUES (1, 1, 'R')",
-            )) {
+            // An update, which would write a zoned moment back with its zone lost, is refused.
+            for (write in listOf("UPDATE ${ddl.nodes} SET props = '{}'", "UPDATE ${ddl.edges} SET props = '{}'")) {
                 val refused = assertThrows<SQLException>(write) { old.createStatement().use { it.execute(write) } }
                 assertTrue(LayoutGate.SQLITE_FLOOR_REFUSAL in refused.message!!, "$write: ${refused.message}")
             }
+            // Its reads go on, and its inserts and deletes, which lose no zone: drivine4j's stamp of the store as it opens one,
+            // an insert that inserts nothing, among them.
             assertEquals(3, old.createStatement().use { s -> s.executeQuery("SELECT count(*) FROM ${ddl.nodes}").use { it.next(); it.getInt(1) } })
+            old.createStatement().use { it.execute("INSERT INTO ${ddl.nodes} (labels, props) SELECT '[\"Z\"]', '{}' WHERE NOT EXISTS (SELECT 1 FROM ${ddl.nodes})") }
+            old.createStatement().use { it.execute("INSERT INTO ${ddl.nodes} (labels, props) VALUES ('[\"Y\"]', '{}')") }
+            old.createStatement().use { it.execute("DELETE FROM ${ddl.nodes} WHERE labels = '[\"Y\"]'") }
         }
         assertEquals(mapOf(LayoutGate.Refusal.VERSION.word to mapOf("message" to LayoutGate.SQLITE_FLOOR_REFUSAL)), LayoutGate.refusals(ddl))
     }

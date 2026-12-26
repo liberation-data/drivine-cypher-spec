@@ -49,7 +49,7 @@ object LayoutGate {
      * The write level a session of this module's declares beside its layout, under [WRITES_SETTING]: the kinds of value it
      * writes and reads back whole. 1 is a moment in a time zone by name, which an earlier client would write back at its offset
      * alone, its zone lost. A store that holds one has a write floor of 1 ([org.drivine.cypher.store.ddl.SqliteDdl.raiseFloor]),
-     * which refuses a client of a lower level, or none, its writes, its reads going on (liberation-data/drivine-cypher-spec#255).
+     * which refuses a client of a lower level, or none, its updates, which would write such a moment back, its reads, inserts and deletes going on (liberation-data/drivine-cypher-spec#255).
      * On SQLite, which has no session a trigger can read, the level is a function the client registers,
      * [org.drivine.cypher.store.SqliteFunctions.WRITES_FUNCTION].
      */
