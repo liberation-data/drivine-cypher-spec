@@ -48,8 +48,6 @@ object StoreValues {
      * what a statement binds the value as where it reads it, and what a layout migration keeps of a value stored already.
      */
     fun text(value: Any?, store: Store, encoder: CypherEncoder? = null, widen: Boolean = true): String {
-        // A moment in a time zone by name, on a store that holds none yet, would be kept at its offset, its zone lost (#255).
-        if (store != Store.SQLITE) zone(value)?.let { throw CompilerException("The time zone '$it' is Cypher, and is not compiled to SQL yet.") }
         val tree = CypherJson.valueToTree(value, encoder).let { if (widen) widened(it) else it }
         nonFiniteRefusal(store, tree)?.let { throw CompilerException(it) }
         // A moment in a time zone by name, which only SQLite holds yet, refused elsewhere as a statement given one is (#255).
