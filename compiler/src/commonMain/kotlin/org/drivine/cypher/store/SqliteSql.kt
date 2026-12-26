@@ -108,11 +108,64 @@ object SqliteSql {
         "DELETE FROM ${fullTextQueue(side)}",
     )
 
+    /** The queue of the nodes whose embedding the vector side table [side] is behind on, which the node table's triggers fill. */
+    fun vectorQueue(side: String): String = "${side}_q"
+
+    /** Whether the vector side table [side] is behind the nodes: a node queued that [vectorCatchUp] hasn't packed yet. */
+    fun vectorBehind(side: String): String = "SELECT EXISTS (SELECT 1 FROM ${vectorQueue(side)})"
+
+    /**
+     * What packs the embedding [key] of each node of [label] queued for the vector side table [side], of [dimensions] values,
+     * then empties the queue (drivine-cypher-spec#834): a library runs it before a vector search where [vectorBehind] tells.
+     * A node whose property isn't a list of numbers of that size gets no row. A search is right without it, reading a queued
+     * node's JSON; it only keeps the queue short. The queued nodes are read from the queue, by SQLite's `CROSS JOIN`, which keeps
+     * the order written: joined the other way, SQLite read every node to pack 100 queued of 300,000, in 32 s.
+     */
+    fun vectorCatchUp(nodes: String, side: String, label: String, key: String, dimensions: Int): List<String> = listOf(
+        "DELETE FROM $side WHERE nid IN (SELECT nid FROM ${vectorQueue(side)})",
+        "INSERT INTO $side (nid, embedding) SELECT p.nid, p.e FROM (SELECT c.nid, ${SqliteFunctions.VECTOR_PACK}(${column("c", "props")} -> ${path(key)}, $dimensions) AS e " +
+            "FROM ${vectorQueue(side)} q CROSS JOIN $nodes c ON c.nid = q.nid WHERE ${holdsLabel("c.labels", label)}) p WHERE p.e IS NOT NULL",
+        "DELETE FROM ${vectorQueue(side)}",
+    )
+
     /** The queue of the nodes whose text the side table [side] is behind on, which the node table's triggers fill. */
     fun fullTextQueue(side: String): String = "${side}_q"
 
     /** Whether the side table [side] is behind the nodes: a node queued that [fullTextCatchUp] hasn't written yet. */
     fun fullTextBehind(side: String): String = "SELECT EXISTS (SELECT 1 FROM ${fullTextQueue(side)})"
+
+    /**
+     * Whether the side table [side] is behind, as [fullTextBehind] tells, or its words were read by other tables than this
+     * version's: its record in [catalog] keeps the tables' version (`details.words`, `SearchText.tablesVersion`) of another,
+     * or none, as an index made before it was kept does (liberation-data/drivine-cypher-spec#940).
+     */
+    fun fullTextBehind(side: String, catalog: String): String =
+        "SELECT EXISTS (SELECT 1 FROM ${fullTextQueue(side)}) OR EXISTS (SELECT 1 FROM $catalog WHERE ${staleWords(side)})"
+
+    /**
+     * What a search runs before [fullTextCatchUp] where [fullTextBehind] tells: where the side table [side]'s words were read by
+     * other tables than this version's, every node of [label] is queued, so the catch-up reads its words again, and the
+     * record in [catalog] is given this version's. A search pays for it once after the tables move, as an index made anew
+     * would; the queue is the one the catch-up already empties (liberation-data/drivine-cypher-spec#940).
+     */
+    fun fullTextRetokenized(nodes: String, side: String, label: String, catalog: String): List<String> = listOf(
+        "INSERT OR IGNORE INTO ${fullTextQueue(side)} (nid) SELECT c.nid FROM $nodes c WHERE ${holdsLabel("c.labels", label)} " +
+            "AND EXISTS (SELECT 1 FROM $catalog WHERE ${staleWords(side)})",
+        "UPDATE $catalog SET details = json_set(details, '$.words', ${literal(org.drivine.cypher.text.SearchText.tablesVersion)}) WHERE ${staleWords(side)}",
+    )
+
+    /**
+     * Whether a record of [side]'s index keeps no tables' version, or one of an earlier release than this version's, or of the
+     * same release and other tables: never one of a later release, which a library of a later version wrote, so two
+     * versions sharing a store don't read each other's words again on every search (`SearchText.tablesVersion`).
+     */
+    private fun staleWords(side: String): String {
+        val words = "(details ->> '$.words')"
+        val release = "CAST(substr($words, 1, instr($words, ':') - 1) AS INTEGER)"
+        val ours = org.drivine.cypher.text.SearchText
+        return "kind = 'FULLTEXT_INDEX' AND object_name = ${literal(side)} AND ($words IS NULL OR $release < ${ours.tablesRelease} " +
+            "OR ($release = ${ours.tablesRelease} AND $words IS NOT ${literal(ours.tablesVersion)}))"
+    }
 
     /** [searchedText] before it is lowered: what a full-text search measures a text's length by (drivine4j#604). */
     fun joinedText(alias: String, keys: List<String>): String =
@@ -146,7 +199,7 @@ object SqliteSql {
 
     /**
      * The score the graph engines give the embedding under [key] of [alias] against the vector [vector], by [similarity]: in
-     * `[0, 1]`, higher the nearer, as `PostgresSql.score` gives it, measured by the library's [SqliteFunctions.SIMILARITY].
+     * `[0, 1]`, higher the nearer, as `PostgresSql.score` gives it, measured by the module's [SqliteFunctions.SIMILARITY] (`HostFunctions.similarity`, #834).
      */
     fun score(alias: String, key: String, similarity: SimilarityFunction, vector: String): String =
         "${SqliteFunctions.SIMILARITY}(${value(alias, key)}, $vector, ${literal(similarity.name)})"
