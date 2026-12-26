@@ -89,9 +89,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     /**
      * The number [number], an `INTEGER` or a `REAL` as SQLite reads it, as a key: itself, but the float 2^63, which Neo4j finds
      * equal to the greatest long, 2^63 - 1, as it reads a float past a long's range as that long (liberation-data/drivine-cypher-spec#931):
-     * the greatest long. SQLite compares an integer with a float exactly, so the two were kept apart.
+     * the greatest long. SQLite compares an integer with a float exactly, so the two were kept apart. [number] is written
+     * once, as a key of an expression is written out at each place it is grouped by: each caller tests it is a number first,
+     * so it is never null, and `COALESCE` of `NULLIF` gives the same key as a `CASE` that read it twice (#255).
      */
-    private fun numberKey(number: String) = "CASE WHEN $number = 9.2233720368547758E18 THEN 9223372036854775807 ELSE $number END"
+    private fun numberKey(number: String) = "COALESCE(NULLIF($number, 9.2233720368547758E18), 9223372036854775807)"
 
     /**
      * A number by its value as SQLite reads it out of the JSON, `->>`, an `INTEGER` or a `REAL`, and any other value by its JSON
