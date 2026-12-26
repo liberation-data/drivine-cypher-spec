@@ -239,7 +239,8 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
      three libraries ship SQLite 3.53 or later, drivine4j refusing compiled Cypher below 3.53.2), keep the label's
      count and length and queue each node written (`<table>_q`), and
      `catchUp` writes the queued nodes' words into the table (`SqliteSql.fullTextCatchUp`). The library runs the plan's
-     `behind` first, a read that gives 1 where the queue holds a node, and `catchUp` only where it does, then `sql`, in
+     `behind` first, a read that gives 1 where the queue holds a node, or where the index's words were read by other
+     tables than the module's (#940), and `catchUp` only where it does, then `sql`, in
      the search's transaction: a statement that writes takes SQLite's write lock even where it writes nothing, so a
      `catchUp` run before every search would make each one a writer. Where `catchUp` can't run, on a connection that
      can't write or where SQLite is busy, the library plans the search again with `fts5` null, which reads no part of the
@@ -1400,8 +1401,17 @@ script's default image to the new one, run it and review the change; `gen/unicod
 committed tables are not those the image's JVM writes. The JVM's tests judge the tables against the test JDK, which may be
 of an earlier release: pin what the new one assigns and reads otherwise in `StandIns` beside `UNICODE_16_ASSIGNED` and
 `UNICODE_16_CHANGED`, and the JDK `judged` trusts whole, and `CommonUnicodeTest.theTablesAreOfNeo4jsUnicodeRelease` checks
-each pinned code point is one the test JDK reads otherwise. An FTS5 index made before the tables move holds words read by
-the old ones: drop it and `ensure` it again (#940). Where the lower cases, the cased characters or the break classes move,
+each pinned code point is one the test JDK reads otherwise. An FTS5 index whose words were read by other tables is read
+again by the next search: its record keeps the version of the tables its words were read by (`details.words`,
+`SearchText.tablesVersion`, the release of the JDK they were written on and their hash), and where that is missing, of an
+earlier release, or of this release and other tables, as for an index made before the record kept it, the catch-up before
+a search queues every node of its label and stamps this version's (#940). A version of a later release is left as it is,
+so two versions of different releases sharing a store during a rolling deploy don't read each other's words again on
+every search (two of one release and other tables do, until one is gone); a library taken back to an earlier version
+searches words its later one read, which differ where the later release reads a character otherwise. That search pays
+once what an `ensure` that builds the index pays; so does the first search of an index made anew, whose record a create
+leaves without the version, so as not to change the form the store records it in. A connection that can't write
+searches without the index until a search that can has run: run one after upgrading and before serving, as after a bulk load. Where the lower cases, the cased characters or the break classes move,
 so does `LowerCopies.LOWERING`, the digest of them `drivine_lower`'s version is (`LoweringVersionTest` fails until it is
 set, with `host.yaml`'s `drivine_lower` `version` and the SQLite rows of `plans.yaml`'s `readLowerCopies` that hold it):
 SQLite's lowercased copies recorded with the old one are filled in again at the next `ensure` (#960), with no drop.

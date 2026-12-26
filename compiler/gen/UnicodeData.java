@@ -155,6 +155,8 @@ public class UnicodeData {
             + "package org.drivine.cypher.text\n\n"
             + "/** What a full-text query's reading asks of Java's Unicode, as " + jvm + " answers it: see CommonUnicode. */\n"
             + "internal object UnicodeTables {\n"
+            + "    /** The feature release of the JDK the tables were written on, which orders them: a later JDK's Unicode is later. */\n"
+            + "    const val JDK_RELEASE: Int = " + Runtime.version().feature() + "\n\n"
             + "    /** The characters a word holds: Java's Alphabetic, its Nd and `_`, as ranges. */\n"
             + "    val WORD: String =\n" + chunks(ranges(cp -> Character.isAlphabetic(cp) || Character.getType(cp) == Character.DECIMAL_DIGIT_NUMBER || cp == '_')) + "\n\n"
             + "    /** What Oracle's `[[:alnum:]]` was measured to hold: Java's letters, digits, letter numbers and marks, as ranges. */\n"

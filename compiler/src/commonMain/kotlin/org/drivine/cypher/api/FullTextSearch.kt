@@ -182,9 +182,11 @@ object FullTextSearch {
                 cypher = null,
                 parameters = scope.bindings(),
                 catchUp = side?.let {
-                    SqliteSql.fullTextCatchUp(SqliteDdl(graph.name).nodes, it, request.labels.first(), SqlStoreDdl.storedKeys(request.properties))
+                    val ddl = SqliteDdl(graph.name)
+                    SqliteSql.fullTextRetokenized(ddl.nodes, it, request.labels.first(), ddl.catalog) +
+                        SqliteSql.fullTextCatchUp(ddl.nodes, it, request.labels.first(), SqlStoreDdl.storedKeys(request.properties))
                 } ?: emptyList(),
-                behind = side?.let(SqliteSql::fullTextBehind),
+                behind = side?.let { SqliteSql.fullTextBehind(it, SqliteDdl(graph.name).catalog) },
             )
         } catch (e: IllegalArgumentException) {
             Refusal(e.message ?: e.toString())
