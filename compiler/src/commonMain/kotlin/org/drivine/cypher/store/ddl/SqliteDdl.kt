@@ -276,7 +276,8 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         SELECT 'CREATE TEMP TRIGGER IF NOT EXISTS ' || t || '_pack_' || d || ' AFTER INSERT ON main.' || $queued || ' BEGIN' || char(10) ||
             '    INSERT OR REPLACE INTO ' || t || ' (nid, embedding) SELECT p.nid, p.e FROM (SELECT c.nid, ${SqliteFunctions.VECTOR_PACK}(c.props -> ' || quote('$.' || ${jsonQuoted("k")}) || ', ' || d || ') AS e ' ||
             'FROM $nodes c WHERE c.nid = new.nid AND instr(c.labels, ' || quote(${jsonQuoted("l")}) || ') > 0 ' ||
-            'AND EXISTS (SELECT 1 FROM $catalog WHERE kind = ''VECTOR_INDEX'' AND object_name = ' || quote(t) || ' AND details ->> ''$.dimensions'' = ' || d || ')) p WHERE p.e IS NOT NULL;' || char(10) ||
+            'AND EXISTS (SELECT 1 FROM $catalog WHERE kind = ''VECTOR_INDEX'' AND object_name = ' || quote(t) || ' AND details ->> ''$.$FORM'' = $VECTOR_FORM ' ||
+            'AND details ->> ''$.dimensions'' = ' || d || ')) p WHERE p.e IS NOT NULL;' || char(10) ||
             '    DELETE FROM ' || $queued || ' WHERE nid = new.nid AND EXISTS (SELECT 1 FROM ' || t || ' WHERE nid = new.nid);' || char(10) ||
             'END' AS packer
         FROM (

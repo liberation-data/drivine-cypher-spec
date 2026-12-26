@@ -863,9 +863,10 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     0 and its `catchUp` doesn't run; a node whose property isn't a list of numbers of the index's size stays queued, as does one
     written while it is queued already (the store's trigger finds it there and inserts nothing), and a write through a connection without the triggers, a plain `sqlite3`'s, queues as before, for the catch-up. A trigger is
     the connection's alone and changes nothing in the store, so a missing or stale one, of an index another connection
-    dropped or made again at another size, only costs the optimisation: the catch-up keeps every search right, and running
-    `vectorPackers` again makes the new size's trigger (a stale one packs nothing, as it packs only at the size the catalog
-    records);
+    dropped or made again at another size, only costs the optimisation: each trigger packs only while the graph's catalog
+    records its index at the trigger's size and as a side table (its form), so a stale one packs nothing and leaves the
+    write queued, the catch-up keeps every search right, and running `vectorPackers` again makes the new size's trigger.
+    The module builds each trigger's text, guard and all, so this holds alike in every library;
   - `stamp` and `marker`, the statements of each node's stamp and of the schema marker, as `marker.yaml` pins them, each with
     the `constraint` that keeps one, after `prepare`.
 

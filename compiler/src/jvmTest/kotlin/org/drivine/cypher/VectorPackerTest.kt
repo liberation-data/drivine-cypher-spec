@@ -238,6 +238,55 @@ class VectorPackerTest {
     }
 
     @Test
+    fun `a stale packer packs nothing after the index is made again at another size, the catch-up packs at the new size, and the packers run again pack it at once`() {
+        val file = Files.createTempFile("packers", ".db").toFile().also { it.deleteOnExit() }
+        val url = "jdbc:sqlite:${file.absolutePath}"
+        SqliteStore(url = url).use { packing -> SqliteStore(url = url).use { other ->
+            made(other)
+            packers(packing)
+            written(packing, "CREATE (:Doc {id: 'a', e: [1.0, 0.0, 0.0]})")
+            assertEquals(0, queued(packing), "packed at the first size")
+
+            // Made again at 4 on the other connection: the side table keeps its name, and the packing connection's trigger is stale.
+            val record = other.sql("SELECT name FROM ${ddl.catalog} WHERE kind = 'VECTOR_INDEX'").single().single()
+            ddl.dropIndex(CatalogItem(SchemaItemKind.VECTOR_INDEX, "Doc", listOf("e"), record)).forEach { other.sql((it as DdlStatement.Text).statement) }
+            made(other, VectorIndexSpec("Doc", "e", 4))
+            catchUp(other, 4)
+            assertEquals(reference(other, 4), rows(other), "caught up at the new size")
+
+            written(packing, "CREATE (:Doc {id: 'old size', e: [0.0, 1.0, 0.0]})")
+            assertEquals(1, queued(packing), "an old-size embedding written through the stale trigger stays queued")
+            assertEquals(reference(packing, 4), rows(packing), "and is not packed at the old size")
+            written(packing, "CREATE (:Doc {id: 'new size', e: [1.0, 2.0, 3.0, 4.0]})")
+            assertEquals(2, queued(packing), "the stale trigger packs no new-size write either")
+            catchUp(packing, 4)
+            assertEquals(0, queued(packing), "caught up")
+            assertEquals(reference(packing, 4), rows(packing), "the side table is packing from scratch at the new size")
+
+            packers(packing)
+            written(packing, "CREATE (:Doc {id: 'new size again', e: [4.0, 3.0, 2.0, 1.0]})")
+            assertEquals(0, queued(packing), "the packers run again make the new size's trigger, which packs at once")
+            assertEquals(reference(packing, 4), rows(packing), "the side table after it")
+        } }
+    }
+
+    @Test
+    fun `a packer packs nothing while the index's record is at another form, and the node stays queued for the catch-up`() = SqliteStore().use { store ->
+        made(store)
+        packers(store)
+        written(store, "CREATE (:Doc {id: 'a', e: [1.0, 2.0, 3.0]})")
+        assertEquals(0, queued(store), "packed at the side table's form")
+        store.sql("UPDATE ${ddl.catalog} SET details = json_set(details, '$.form', ${SqliteDdl.VECTOR_FORM + 1}) WHERE kind = 'VECTOR_INDEX'")
+        assertEquals(emptyList(), store.sql(ddl.vectorPackers), "no packer for a record at another form")
+        written(store, "CREATE (:Doc {id: 'b', e: [0.0, 1.0, 0.0]})")
+        assertEquals(1, queued(store), "a write while the record is at another form is queued")
+        assertEquals(1, rows(store).size, "and not packed")
+        catchUp(store)
+        assertEquals(0, queued(store), "caught up")
+        assertEquals(reference(store), rows(store), "the side table after the catch-up")
+    }
+
+    @Test
     fun `a search answers alike with the packers and without them, before the catch-up and after it`() {
         val json = ObjectMapper()
         val writes = listOf(

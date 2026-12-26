@@ -1,6 +1,8 @@
 package org.drivine.cypher.store
 
 import org.drivine.DrivineInternalApi
+import org.drivine.cypher.store.ddl.SqlStoreDdl
+import org.drivine.cypher.store.ddl.SqliteDdl
 import org.drivine.schema.SimilarityFunction
 
 /**
@@ -139,8 +141,9 @@ object SqliteSql {
      *
      * It is on the queue, not the node table, as SQLite fires a `TEMP` trigger before the store's own, whatever the order
      * they were made in: one on the node table would pack before the store's trigger took the row out again. It packs only while
-     * the graph's [catalog] records the index at [dimensions]: an index made again at another size, by another connection,
-     * keeps the side table's name, and the queue's trigger, bound to the new table, would otherwise pack at the old size. The
+     * the graph's [catalog] records the index at [dimensions] and as a side table ([SqliteDdl.VECTOR_FORM]): an index made again
+     * at another size, or in a later form, by another connection, keeps the side table's name, and the queue's trigger, bound to
+     * the new table, would otherwise pack at the old size or into a table of another form. The
      * size in its name makes the packers run again after that a trigger of its own. It is the connection's alone and changes
      * nothing in the store. A library runs the triggers [org.drivine.cypher.store.ddl.SqliteDdl.vectorPackers] builds from the
      * catalog, in SQL; this is the one it builds, written once in Kotlin to pin it by.
@@ -149,7 +152,8 @@ object SqliteSql {
         "CREATE TEMP TRIGGER IF NOT EXISTS ${side}_pack_$dimensions AFTER INSERT ON main.${vectorQueue(side)} BEGIN\n" +
             "    INSERT OR REPLACE INTO $side (nid, embedding) SELECT p.nid, p.e FROM (SELECT c.nid, ${SqliteFunctions.VECTOR_PACK}(${column("c", "props")} -> ${path(key)}, $dimensions) AS e " +
             "FROM $nodes c WHERE c.nid = new.nid AND ${holdsLabel("c.labels", label)} " +
-            "AND EXISTS (SELECT 1 FROM $catalog WHERE kind = 'VECTOR_INDEX' AND object_name = ${literal(side)} AND details ->> '$.dimensions' = $dimensions)) p WHERE p.e IS NOT NULL;\n" +
+            "AND EXISTS (SELECT 1 FROM $catalog WHERE kind = 'VECTOR_INDEX' AND object_name = ${literal(side)} AND details ->> '$.${SqlStoreDdl.FORM}' = ${SqliteDdl.VECTOR_FORM} " +
+            "AND details ->> '$.dimensions' = $dimensions)) p WHERE p.e IS NOT NULL;\n" +
             "    DELETE FROM ${vectorQueue(side)} WHERE nid = new.nid AND EXISTS (SELECT 1 FROM $side WHERE nid = new.nid);\n" +
             "END"
 
