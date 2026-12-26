@@ -1535,7 +1535,20 @@ class Temporals(
      * SQL, not one for each pair of kinds. Where the store reads a side once ([TemporalSql.readsSidesOnce]), a side whose kind
      * the statement knows is given here too, its kind a SQL literal (`'date'`), so the duration is worked out once (#870).
      */
-    fun betweenTags(fromKind: String, fromText: String, toKind: String, toText: String, unit: String? = null): String =
+    fun betweenTags(fromKind: String, fromText: String, toKind: String, toText: String, unit: String? = null): String {
+        // From a moment in a zone by name to a moment, counted on its wall clock in its zone, as [between] of known kinds counts it (#255).
+        if (sql.zonesHeld) sql.zonedBetween("%F%", "%T%", unit)?.let { zoned ->
+            return shared(listOf(fromKind, toKind, fromText, toText)) { (fk, tk, ft, tt) ->
+                val dateTime = "'${Temporal.DATE_TIME.function}'"
+                "CASE WHEN $fk = $dateTime AND $tk = $dateTime AND ${zoneOf(ft)} IS NOT NULL THEN ${zoned.replace("%F%", ft).replace("%T%", tt)} " +
+                    "ELSE ${offsetBetweenTags(fk, ft, tk, tt, unit)} END"
+            }
+        }
+        return offsetBetweenTags(fromKind, fromText, toKind, toText, unit)
+    }
+
+    /** [betweenTags] of moments in no zone by name, or of other kinds. */
+    private fun offsetBetweenTags(fromKind: String, fromText: String, toKind: String, toText: String, unit: String? = null): String =
         shared(listOf(fromKind, toKind, fromText, toText)) { (fk, tk, ft, tt) ->
             // Where the store reads a side once ([TemporalSql.readsSidesOnce]), the kinds whose side is the same SQL share one `WHEN`:
             // a side is read alike beside most kinds of the other, and on Oracle each copy of a value from before 1600 is moved by

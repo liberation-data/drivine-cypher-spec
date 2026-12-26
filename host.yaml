@@ -1987,6 +1987,10 @@ cases:
       - function: "drivine_zone"
         args: ["in", "2020-06-01T10:00:00.123456789Z", "Europe/Stockholm"]
         result: "2020-06-01T12:00:00.123456789+02:00[Europe/Stockholm]"
+      - note: "in(text, zone) keeps the instant where the zone repeats the wall clock: the later 01:30 in London."
+        function: "drivine_zone"
+        args: ["in", "2020-10-25T01:30:00Z", "Europe/London"]
+        result: "2020-10-25T01:30:00Z[Europe/London]"
       - note: "between(from, to, unit): the duration on the first moment's wall clock in its zone, as Neo4j counts it across a change of the clocks."
         function: "drivine_zone"
         args: ["between", "2020-03-28T12:00:00+01:00[Europe/Stockholm]", "2020-03-29T12:00:00+02:00[Europe/Stockholm]", null]

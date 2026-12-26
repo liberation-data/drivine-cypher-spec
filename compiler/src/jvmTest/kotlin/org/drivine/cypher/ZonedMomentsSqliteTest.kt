@@ -89,4 +89,31 @@ class ZonedMomentsSqliteTest {
             }
         }
     }
+
+    @Test
+    fun `the duration between two moments of kinds the statement doesn't know is counted in the first's zone`() {
+        SqliteStore().use { store ->
+            val (from, to) = "datetime('2020-10-25T02:30+01:00[Europe/Stockholm]')" to "datetime('2020-06-02T03:00+02:00[Europe/Stockholm]')"
+            fun of(a: String, b: String) = "[toString(duration.between($a, $b)), toString(duration.inDays($a, $b))]"
+            // On the first's wall clock in its zone, the second moved into it, as of literals: not at the first's offset.
+            assertEquals("[[\"P-4M-22DT-23H-30M\",\"P-144D\"]]", store.run("RETURN ${of(from, to)}"))
+            store.run("CREATE (:Z {l: [$from, $to]})")
+            // Each gave P-4M-23DT-30M and P-145D.
+            assertEquals("[[\"P-4M-22DT-23H-30M\",\"P-144D\"]]", store.run("MATCH (n:Z) RETURN ${of("n.l[0]", "n.l[1]")}"))
+        }
+    }
+
+    @Test
+    fun `a moment moved into a zone by name keeps its instant in an hour the zone repeats`() {
+        SqliteStore().use { store ->
+            // 01:30Z is the later 01:30 in London and the later 02:30 in Stockholm, where each gave the earlier, an hour before.
+            assertEquals(
+                "[[\"2020-10-25T01:30:00Z[Europe/London]\",\"2020-10-25T02:30:00+01:00[Europe/Stockholm]\",\"2020-10-25T01:30:00Z[Europe/London]\"]]",
+                store.run(
+                    "WITH datetime('2020-10-25T01:30Z') AS d RETURN [toString(datetime({datetime: d, timezone: 'Europe/London'})), " +
+                        "toString(datetime({datetime: d, timezone: 'Europe/Stockholm'})), toString(datetime({datetime: datetime('2020-10-25T02:30+01:00[Europe/Stockholm]'), timezone: 'Europe/London'}))]",
+                ),
+            )
+        }
+    }
 }

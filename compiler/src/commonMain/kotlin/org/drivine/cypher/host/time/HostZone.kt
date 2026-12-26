@@ -87,8 +87,11 @@ internal object HostZone {
                 val rules = rules(2)
                 val utc = HostTemporal.utcOf(arg(1))
                 val offset = rules.offsetAt(seconds(utc))
+                // At the offset the zone has at that instant, which a wall clock the zone repeats needs to keep the instant: without it,
+                // it was read as the earlier moment. An offset of seconds, local mean time, is left to be refused as a wall clock's is.
+                val at = if (offset % 60 == 0) offsetText(offset) else ""
                 result.text(org.drivine.cypher.sql.Temporals.canonical(
-                    SqliteTimestamps.write(JavaTime.plus(utc, offset.toLong(), 0)).replace(' ', 'T') + nanosPast(arg(1)) + "[${arg(2)}]",
+                    SqliteTimestamps.write(JavaTime.plus(utc, offset.toLong(), 0)).replace(' ', 'T') + nanosPast(arg(1)) + at + "[${arg(2)}]",
                     org.drivine.cypher.sql.Temporal.DATE_TIME,
                 ) ?: throw IllegalArgumentException("'${arg(1)}' is no moment."))
             }
