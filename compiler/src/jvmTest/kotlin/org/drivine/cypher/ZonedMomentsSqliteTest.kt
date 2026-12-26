@@ -156,6 +156,21 @@ class ZonedMomentsSqliteTest {
     }
 
     @Test
+    fun `a moment at its zone's local mean time is refused where the statement writes it, and fails by name where it is worked out`() {
+        // An offset of seconds, Stockholm's before 1879, which no store's text holds yet (#968): the failure as the statement runs
+        // was the refusal's fragment, no sentence.
+        val message = "A moment in the time zone 'Europe/Stockholm' at an offset of seconds, its local mean time, is Cypher, and is not compiled to SQL yet."
+        assertEquals(message, org.junit.jupiter.api.assertThrows<CompilerException> { org.drivine.cypher.sql.SqliteCypherCompiler("g").compile("RETURN datetime('1800-07-01T12:00[Europe/Stockholm]')") }.message)
+        SqliteStore().use { store ->
+            store.run("CREATE (:Z {d: datetime('1900-07-01T12:00[Europe/Stockholm]')})")
+            listOf("n.d - duration('P100Y')", "datetime({datetime: localdatetime('1800-07-01T12:00'), timezone: 'Europe/Stockholm'})").forEach { moment ->
+                val failed = store.run("MATCH (n:Z) RETURN toString($moment)")
+                assertEquals(true, failed.startsWith("fails") && message in failed, failed)
+            }
+        }
+    }
+
+    @Test
     fun `a moment moved into a zone by name keeps its instant in an hour the zone repeats`() {
         SqliteStore().use { store ->
             // 01:30Z is the later 01:30 in London and the later 02:30 in Stockholm, where each gave the earlier, an hour before.

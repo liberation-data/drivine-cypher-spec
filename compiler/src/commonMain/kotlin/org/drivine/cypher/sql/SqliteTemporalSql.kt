@@ -79,9 +79,6 @@ class SqliteTemporalSql(shared: (List<String>, (List<String>) -> String) -> Stri
      */
     override fun bracketed(zone: String) = "(char(91) || $zone || char(93))"
 
-    /** char(), as `''` beside a regular expression's argument reads as a quote within a text to the tool that finds its patterns. */
-    override val emptyText = "char()"
-
     override fun group(text: String, pattern: String, group: Int) = "${SqliteFunctions.REGEX_GROUP}($text, $pattern, $group)"
 
     override fun number(text: String) = "CAST(NULLIF($text, '') AS NUMERIC)"

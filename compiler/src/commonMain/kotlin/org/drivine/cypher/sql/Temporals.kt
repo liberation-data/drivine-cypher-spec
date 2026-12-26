@@ -180,24 +180,6 @@ class Temporals(
         return "CASE ${(first + own).joinToString(" ")} END"
     }
 
-    // ----- The stored tag's sort key -----
-
-    /**
-     * The sort key `s` of the canonical text [text] of [kind], a SQL text, as [key] works it out in Kotlin, by text and integer
-     * arithmetic on the text alone, never from a store's timestamp, which holds neither every year nor nanoseconds: null where
-     * [text] is null, and for a duration, which has no order.
-     */
-    fun sortKey(text: String, kind: Temporal): String? = when {
-        kind == Temporal.DURATION -> null
-        // A moment in a time zone by name: the key of its text at its offset, then the zone's id, as [key] works it out (#255).
-        // A store that keys a moment by a function of its own, its zone by name and all, keys it so.
-        kind == Temporal.DATE_TIME && sql.storedKey(text, kind) != null -> sql.storedKey(text, kind)
-        kind == Temporal.DATE_TIME && mayBeZoned(text) -> shared(listOf(text)) { (t) ->
-            "${offsetKey(unzoned(t), kind)} || COALESCE(' ' || ${zoneOf(t)}, ${sql.emptyText})"
-        }
-        else -> offsetKey(text, kind)
-    }
-
     /**
      * Whether the moment's SQL text [text] may be in a time zone by name as the statement runs: not where it is a literal
      * that holds none, which the statement writes, nor on a store that holds none (#255). Such a text takes no zone's branch.
@@ -210,8 +192,15 @@ class Temporals(
     /** The id of the time zone by name the moment's text [text] ends with: null where it ends with none (#255). */
     fun zoneOf(text: String): String = sql.group(text, literal(sql.regex(ZONE_SUFFIX)), 1)
 
-    /** [sortKey] of a text with no time zone by name. */
-    private fun offsetKey(text: String, kind: Temporal): String? = sql.storedKey(text, kind) ?: shared(listOf(text)) { (t) ->
+    // ----- The stored tag's sort key -----
+
+    /**
+     * The sort key `s` of the canonical text [text] of [kind], a SQL text, as [key] works it out in Kotlin, by text and integer
+     * arithmetic on the text alone, never from a store's timestamp, which holds neither every year nor nanoseconds: null where
+     * [text] is null, and for a duration, which has no order. SQLite, the store that holds a moment in a time zone by name, keys
+     * a moment by the host's function ([TemporalSql.storedKey]), its zone and all (#255).
+     */
+    fun sortKey(text: String, kind: Temporal): String? = if (kind == Temporal.DURATION) null else sql.storedKey(text, kind) ?: shared(listOf(text)) { (t) ->
         fun sub(of: String, from: String, length: String? = null) = "SUBSTR($of, $from${length?.let { ", $it" }.orEmpty()})"
         fun int(of: String) = sql.integer(of)
         val len = "LENGTH($t)"
@@ -1901,9 +1890,11 @@ class Temporals(
 
         /**
          * A moment in the zone [zone] at an offset of seconds, its local mean time before standard time, which no store's
-         * text of a moment holds yet: refused, as not compiled (#255).
+         * text of a moment holds yet: refused, as not compiled, where the statement writes it, and failing so where it is worked
+         * out as the statement runs, or a migration reads it (#255, liberation-data/drivine-cypher-spec#968).
          */
-        class ZoneOffsetOfSeconds(val zone: String) : IllegalArgumentException("A moment in the time zone '$zone' at an offset of seconds, its local mean time")
+        class ZoneOffsetOfSeconds(val zone: String) :
+            IllegalArgumentException("A moment in the time zone '$zone' at an offset of seconds, its local mean time, is Cypher, and is not compiled to SQL yet.")
 
         /**
          * A second's fraction of [nanos] nanoseconds as the canonical text writes it, as `Instant.toString` does: none for a

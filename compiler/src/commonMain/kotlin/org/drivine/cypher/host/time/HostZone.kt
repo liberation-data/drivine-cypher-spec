@@ -50,10 +50,7 @@ internal object HostZone {
             if (i >= count) throw IllegalArgumentException("${SqliteFunctions.ZONE}('$operation', …) takes $i arguments after the operation, not ${count - 1}.")
             return args.text(i)!!
         }
-        fun rules(i: Int): CommonZones.Rules {
-            val name = arg(i)
-            return CommonZones.rules(name) ?: throw IllegalArgumentException("'$name' is no time zone Drivine knows: the IANA database ${CommonZones.VERSION} holds none of that id.")
-        }
+        fun rules(i: Int): CommonZones.Rules = rulesOf(arg(i))
         fun clock(i: Int): LocalDateTime = try {
             JavaTime.parseDateTime(arg(i).replace(' ', 'T'))
         } catch (e: JavaParseException) {
@@ -107,6 +104,20 @@ internal object HostZone {
         }
     }
 
+    /** The rules of the time zone [name], an id the database holds: else it fails, naming it. */
+    fun rulesOf(name: String): CommonZones.Rules =
+        CommonZones.rules(name) ?: throw IllegalArgumentException("'$name' is no time zone Drivine knows: the IANA database ${CommonZones.VERSION} holds none of that id.")
+
+    /**
+     * The wall clock [wall] resolved in [rules] as `ZonedDateTime.ofLocal` resolves it ([utcOffset]), at [preferred] where it
+     * can be, one the zone skips moved forward by the gap; and the offset it is at.
+     */
+    fun resolved(rules: CommonZones.Rules, wall: LocalDateTime, preferred: Int?): Pair<LocalDateTime, Int> {
+        val utc = seconds(wall) - utcOffset(rules, seconds(wall), preferred)
+        val offset = rules.offsetAt(utc)
+        return JavaTime.plus(wall, utc + offset - seconds(wall), 0) to offset
+    }
+
     /**
      * The offset a wall clock at [local], seconds of the wall clock since 1970-01-01T00:00, is read at in [rules], as
      * `ZonedDateTime.ofLocal` reads it: [preferred] where it is one of its offsets, else the earlier; the offset before the
@@ -125,7 +136,7 @@ internal object HostZone {
     private fun between(from: String, to: String, unit: String?): String {
         val zone = org.drivine.cypher.sql.Temporal.ZONE_REGEX.find(from)?.groupValues?.get(1)
             ?: throw IllegalArgumentException("'$from' is no moment in a time zone by name.")
-        val rules = CommonZones.rules(zone) ?: throw IllegalArgumentException("'$zone' is no time zone Drivine knows: the IANA database ${CommonZones.VERSION} holds none of that id.")
+        val rules = rulesOf(zone)
         val fromUtc = HostTemporal.utcOf(from)
         val toUtc = HostTemporal.utcOf(to)
         fun inZone(utc: LocalDateTime) = JavaTime.plus(utc, rules.offsetAt(seconds(utc)).toLong(), 0)
@@ -146,11 +157,7 @@ internal object HostZone {
             "days" -> duration(days = daysUntil(fromLocal, toLocal))
             else -> {
                 var offset = rules.offsetAt(seconds(fromUtc))
-                fun resolved(wall: LocalDateTime): LocalDateTime {
-                    val utc = seconds(wall) - utcOffset(rules, seconds(wall), offset)
-                    offset = rules.offsetAt(utc)
-                    return JavaTime.plus(wall, utc + offset - seconds(wall), 0)
-                }
+                fun resolved(wall: LocalDateTime): LocalDateTime = HostZone.resolved(rules, wall, offset).let { (moved, now) -> offset = now; moved }
                 val months = JavaTime.monthsBetween(fromLocal, toLocal)
                 val afterMonths = if (months == 0L) fromLocal else resolved(LocalDateTime(JavaTime.plusMonths(fromLocal.date, months), fromLocal.time))
                 val days = daysUntil(afterMonths, toLocal)

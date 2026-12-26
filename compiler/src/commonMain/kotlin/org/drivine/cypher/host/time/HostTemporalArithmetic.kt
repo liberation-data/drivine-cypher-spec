@@ -18,7 +18,6 @@ import org.drivine.cypher.store.SqliteCypherValues
 import org.drivine.cypher.store.SqliteFunctions
 import org.drivine.cypher.store.SqliteTimestamps
 import org.drivine.cypher.store.ValueLayout
-import org.drivine.cypher.time.CommonZones
 
 /**
  * `drivine_temporal_arithmetic(operator, x, y)`: SQLite's function of temporal arithmetic (liberation-data/drivine4j#418), the
@@ -155,16 +154,10 @@ internal object HostTemporalArithmetic {
      * the seconds and nanoseconds on its instant, at the zone's offset there.
      */
     private fun zonedMoved(text: String, zone: String, months: Long, days: Long, seconds: Long, nanos: Long): String {
-        val rules = CommonZones.rules(zone) ?: throw IllegalArgumentException("'$zone' is no time zone Drivine knows: the IANA database ${CommonZones.VERSION} holds none of that id.")
+        val rules = HostZone.rulesOf(zone)
         var clock = HostTemporal.local(text, Temporal.DATE_TIME)
         var offset = zoneOffset(text)
-        fun resolved(wall: LocalDateTime): LocalDateTime {
-            val utc = HostZone.seconds(wall) - HostZone.utcOffset(rules, HostZone.seconds(wall), offset)
-            val now = rules.offsetAt(utc)
-            val moved = JavaTime.plus(wall, utc + now - HostZone.seconds(wall), 0)
-            offset = now
-            return moved
-        }
+        fun resolved(wall: LocalDateTime): LocalDateTime = HostZone.resolved(rules, wall, offset).let { (moved, now) -> offset = now; moved }
         if (months != 0L) clock = resolved(LocalDateTime(JavaTime.plusMonths(clock.date, months), clock.time))
         if (days != 0L) clock = resolved(LocalDateTime(JavaTime.plusDays(clock.date, days), clock.time))
         if (seconds != 0L || nanos != 0L) {
