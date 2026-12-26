@@ -249,14 +249,18 @@ class CompilerRefusalTest {
                 "MATCH (n) RETURN toString(head([n]).name)", "MATCH (n) RETURN toString(coalesce(n, n).name)", "MATCH (n) RETURN toString([x IN [n] | x.name])",
                 "MATCH (n) RETURN toString([(n)-->(m) | m.name])", "MATCH (n) RETURN toString([(n)-->(m) | m {.name}])", "MATCH (n) RETURN toString(COUNT { MATCH (n)-->() })",
                 "MATCH (n) RETURN toString(EXISTS { (n)-->() })", "MATCH (n) RETURN toString(any(x IN [n] WHERE x:Person))", "MATCH (n) RETURN toString(reduce(s = 0, x IN [n] | s + 1))",
-            ).forEach { cypher -> assertDoesNotThrow("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) } }
-            listOf(
+                // A value the statement builds holds each node by its token (liberation-data/drivine-cypher-spec#931).
                 "MATCH (n) RETURN toString(coalesce(n, n))", "MATCH (n) RETURN toString([x IN [1] | n])", "MATCH (n) RETURN toString(properties({a: coalesce(n, n)}))",
                 "MATCH (n) RETURN toString([n] + 1)", "MATCH (n) WITH [x IN [1] | n] AS l RETURN toString({l: l})",
-            ).forEach { cypher ->
-                val refused = assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message!!
+                // reduce() over a list of nodes alone too, each item its token.
+                "MATCH (n) RETURN toString(reduce(acc = null, x IN [n] | x))", "MATCH (n) RETURN toString([reduce(acc = null, x IN [n] | x)])",
+            ).forEach { cypher -> assertDoesNotThrow("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) } }
+            // A node the step of a reduce() reads of the row, on Oracle, whose function is given the row as JSON, where the node is its properties.
+            val cypher = "MATCH (n) RETURN reduce(acc = '', x IN [1] | acc + toString(n))"
+            if (compiler is OracleCypherCompiler) {
+                val refused = assertThrows<CompilerException>(cypher) { compiler.compile(cypher) }.message!!
                 assertTrue(refused.startsWith("toString() of a value that may be or hold a node or a relationship it keeps no identity of"), "$cypher: $refused")
-            }
+            } else assertDoesNotThrow("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }
         }
     }
 
@@ -273,7 +277,9 @@ class CompilerRefusalTest {
                 // A map's keys in the order of their code points, at any depth, as Neo4j 2026.10.1 writes them, not as written:
                 // U+FF01 is before U+1F600, whose UTF-16 surrogate U+D83D String.compareTo puts first.
                 "RETURN toString({b: 1, a: [{d: true, c: 'x'}]})" to "{a: [{c: x, d: true}], b: 1}",
-                "RETURN toString({`\uD83D\uDE00`: 1, `\uFF01`: 2, z: 3})" to "{z: 3, \uFF01: 2, \uD83D\uDE00: 1}",
+                // Each key no identifier between backticks, as Neo4j writes it (#966); Neo4j orders them in UTF-16 order,
+                // `{z: 3, `😀`: 1, `！`: 2}`, which is #969.
+                "RETURN toString({`\uD83D\uDE00`: 1, `\uFF01`: 2, z: 3})" to "{z: 3, `\uFF01`: 2, `\uD83D\uDE00`: 1}",
             ).forEach { (cypher, text) ->
                 val sql = compiler.compile(cypher).sql
                 assertTrue(sql.contains(text), "${compiler::class.simpleName}: $cypher: $sql")

@@ -1,6 +1,7 @@
 package org.drivine.cypher.store.plan
 
 import org.drivine.cypher.CompilerException
+import org.drivine.cypher.store.LowerCopies
 import org.drivine.cypher.store.ddl.BuildClaim
 import org.drivine.cypher.store.ddl.CatalogItem
 import org.drivine.cypher.store.ddl.DdlStatement
@@ -621,6 +622,14 @@ internal class SchemaProgram(
             log(LogLevel.INFO, INDEX_MANAGER, "Completed $engine ${spec.kind} on ${spec.label}${spec.properties}: ${store.incompleteness(existing)}")
             return EnsureResult.Created(completed)
         }
+        if (form is ItemForm.Stale && store.matchesShape(existing, spec)) {
+            // One the store can bring to this version's form in place, keeping what it holds (SQLite's vector index, #834).
+            store.ddl.builtInPlace(spec, existing.catalogItem)?.let { statements ->
+                ddl(statements)
+                log(LogLevel.INFO, INDEX_MANAGER, "Built $engine ${spec.kind} on ${spec.label}${spec.properties} in place, in this version's form (form ${form.expected}; found ${form.found})")
+                return EnsureResult.AlreadyMatching(existing)
+            }
+        }
         return if (store.matchesShape(existing, spec)) {
             keepForm(spec, form)
             // Made by another process, or an earlier run: it may still be being built, or its build may have failed.
@@ -928,8 +937,11 @@ internal class SchemaProgram(
     /**
      * `IndexManager.fillIn` and `LowerCopyCatalog.fillIn`: fills in the lowercased copies [spec] is made over, where it
      * ignores case; [again], asked only then, where they are filled in whether or not recorded. Otherwise the record is
-     * read first, on a schema connection, which drivine4j doesn't catch, and those recorded are left out. A fill or its
-     * record that fails, through the auto-commit manager, fails the owner.
+     * read first, on a schema connection, which drivine4j doesn't catch, and those recorded are left out. On a store whose
+     * copies the module's lowering writes ([org.drivine.cypher.store.ddl.StoreDdl.copiesLoweredByModule]), a copy counts as
+     * recorded only where its record holds the lowering it was written by, and that is [LowerCopies.LOWERING]: one
+     * lowered otherwise, or recorded with none, is filled in again (liberation-data/drivine-cypher-spec#960). A fill or
+     * its record that fails, through the auto-commit manager, fails the owner.
      */
     private fun fillIn(spec: SchemaItemSpec, again: () -> Boolean) {
         val properties = spec.lowercased.ifEmpty { return }
@@ -937,9 +949,7 @@ internal class SchemaProgram(
             val read = PlanAction.ReadLowerCopies(spec.label, properties)
             val outcome = io.ask(read)
             if (outcome is PlanOutcome.Failed) throw RawFailure(outcome.error, read, io.lastRound)
-            val recorded = (outcome as PlanOutcome.Rows).rows.mapNotNull { row ->
-                (row as? List<*>)?.takeIf { it.size == 2 && it[0] == spec.label }?.get(1) as? String
-            }.toSet()
+            val recorded = recordedCopies((outcome as PlanOutcome.Rows).rows, spec.label, store.ddl.copiesLoweredByModule)
             properties.filter { it !in recorded }
         }
         if (missing.isEmpty()) return
@@ -1850,3 +1860,16 @@ internal fun javaDuration(millis: Long): String {
     if (fraction > 0) text.append('.').append(fraction.toString().padStart(3, '0').trimEnd('0'))
     return text.append('S').toString()
 }
+
+/**
+ * The properties of [label] whose lowercased copies [rows], a [PlanAction.ReadLowerCopies]'s, record as filled in: each
+ * row `[label, property]` or `[label, property, lowering]`. Where the copies are lowered by the module's lowering ([stamped],
+ * [org.drivine.cypher.store.ddl.StoreDdl.copiesLoweredByModule]), only a record whose lowering is
+ * [LowerCopies.LOWERING] counts: one with another, or none, was lowered otherwise, and is filled in again
+ * (liberation-data/drivine-cypher-spec#960). Elsewhere a record counts whatever it holds.
+ */
+internal fun recordedCopies(rows: List<Any?>, label: String, stamped: Boolean): Set<String> = rows.mapNotNull { row ->
+    (row as? List<*>)?.takeIf { it.size in 2..3 && it[0] == label }
+        ?.takeIf { !stamped || it.getOrNull(2) == LowerCopies.LOWERING }
+        ?.get(1) as? String
+}.toSet()

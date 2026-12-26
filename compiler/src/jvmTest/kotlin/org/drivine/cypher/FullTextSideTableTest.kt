@@ -244,6 +244,8 @@ class FullTextSideTableTest {
     @Test
     fun `behind, the catch-up and the search read one snapshot in one transaction, so a write between them misses no node`() = twoConnections { searcher, writer ->
         val indexed = plan("alpha", side)
+        // The first search reads the new index's words once and stamps its record with the tables' version (#940).
+        indexed.catchUp.forEach { searcher.execute(it) }
         // As a library runs a search: BEGIN (deferred), then behind, which takes the snapshot that sql reads too.
         searcher.execute("BEGIN")
         assertEquals(listOf(listOf("0")), searcher.sql(indexed.behind!!), "the side table is caught up as the search begins")
@@ -264,6 +266,8 @@ class FullTextSideTableTest {
     @Test
     fun `behind and the search run as statements apart read two states, and miss a node whose text never changed`() = twoConnections { searcher, writer ->
         val indexed = plan("alpha", side)
+        // The first search reads the new index's words once and stamps its record with the tables' version (#940).
+        indexed.catchUp.forEach { searcher.execute(it) }
         // Why the contract asks for one transaction: each statement of its own reads the store as it is then.
         assertEquals(listOf(listOf("0")), searcher.sql(indexed.behind!!), "the side table is caught up as the search begins")
         writer.touch()
@@ -278,6 +282,8 @@ class FullTextSideTableTest {
         store.rows("CREATE (:Doc {id: 'a', body: 'alpha beta'}), (:Doc {id: 'b', body: 'alpha'})")
         store.fullTextIndex("Doc", "body")
         val indexed = plan("alpha", side)
+        // The first search reads the new index's words once and stamps its record with the tables' version (#940).
+        indexed.catchUp.forEach { store.sql(it) }
         assertEquals(setOf("a", "b"), scores(store, indexed).keys, "the index's search with its figures")
         store.sql("DELETE FROM $stats WHERE object_name = '$side'")
         assertEquals(listOf(listOf("0")), store.sql(indexed.behind!!), "nothing is queued")
