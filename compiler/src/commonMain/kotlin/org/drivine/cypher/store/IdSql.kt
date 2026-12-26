@@ -80,6 +80,15 @@ object IdSql {
         Store.SQLITE -> SqliteSql.hasLabels(alias, labels)
     }
 
+    /**
+     * The id held under [key] of the node [alias] on SQLite as [keyText] reads it, and a moment's zone by name after it,
+     * `[Europe/Stockholm]`, where it is in one: so two ids at one instant and offset in two zones, which Neo4j keeps apart, read
+     * apart, as a write plan keys them and as a search reports them (#255). [keyText] itself is left as it is: the full-text
+     * index expression reads it.
+     */
+    fun zonedKeyText(alias: String, key: String): String =
+        "${keyText(Store.SQLITE, alias, key)} || COALESCE(char(91) || (${SqliteSql.value(alias, key)} ->> '\$.${ValueLayout.ZONE}') || char(93), char())"
+
     /** Refuses the stamp as an id: [IndexKey.column] is made over a property, and Postgres's stamp column is no `jsonb`. */
     private fun requireId(key: String) =
         require(key != Stamps.PROPERTY) { "An id is a property of the node, not its stamp (${Stamps.PROPERTY})." }
@@ -110,7 +119,7 @@ object IdSql {
             // A moment in a time zone by name, which SQLite holds, keys with its zone after its text, so two at one instant and
             // offset in two zones, two ids Neo4j keeps apart, key apart (#255).
             Store.SQLITE -> "CASE WHEN ${SqliteSql.type(alias, key)} = 'text' THEN '$TEXT_MARK' || ${SqliteSql.property(alias, key)} " +
-                "ELSE ${keyText(store, alias, key)} || COALESCE(char(91) || (${SqliteSql.value(alias, key)} ->> '\$.${ValueLayout.ZONE}') || char(93), char()) END"
+                "ELSE ${zonedKeyText(alias, key)} END"
             Store.ORACLE -> "CASE WHEN JSON_VALUE($alias.props, ${OracleSql.path(key, ".type()")}) = 'string' THEN '$TEXT_MARK' || JSON_VALUE($alias.props, ${OracleSql.path(key)}) ELSE ${keyText(store, alias, key)} END"
         }
     }

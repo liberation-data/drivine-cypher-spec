@@ -28,4 +28,16 @@ class ZonedIdKeyTest {
         // A moment in no zone keys as it always did: its text.
         assertEquals("2020-06-01T12:00:00+02:00", IdSql.planKeyOf(Store.SQLITE, CypherJson.writeValueAsString(org.drivine.cypher.store.ValueLayout.tag(Temporal.DATE_TIME, "2020-06-01T12:00:00+02:00"))))
     }
+
+    @Test
+    fun `a search reports an id in a zone by name with its zone, and one in none as it always did`() {
+        SqliteStore().use { store ->
+            listOf("2020-06-01T12:00+02:00[Europe/Stockholm]", "2020-06-01T12:00+02:00").forEachIndexed { i, id ->
+                val json = StoreValues.text(TemporalValue(Temporal.DATE_TIME, id), Store.SQLITE).replace("'", "''")
+                store.execute("INSERT INTO g_node (nid, labels, props) VALUES (${i + 1}, '[\"Z\"]', json_object('id', json('$json')))")
+            }
+            val read = store.sql("SELECT ${IdSql.zonedKeyText("c", "id")} FROM g_node c ORDER BY c.nid").map { it.single() }
+            assertEquals(listOf("2020-06-01T12:00:00+02:00[Europe/Stockholm]", "2020-06-01T12:00:00+02:00"), read)
+        }
+    }
 }
